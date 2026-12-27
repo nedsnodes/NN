@@ -25,6 +25,7 @@ class World:
     """The origin repository with its merges, the job's own checkout, the time, and everything the command sends.
 
     A test file holds the names of its tests. If broken.txt names the file itself, it can't be imported.
+    If it names a tests folder, that folder's conftest.py can't be loaded.
     """
 
     def __init__(self, folder: Path, capsys):
@@ -97,13 +98,16 @@ class World:
         return subprocess.CompletedProcess(command, problem, json.dumps(sent), "")
 
     def _pytest(self, command: list[str], folder: Path, timeout: float) -> subprocess.CompletedProcess:
-        """Like the real pytest: a path that doesn't exist gives exit 4 and runs nothing, and lastfailed is written only when it changes."""
+        """Like the real pytest: a path that doesn't exist gives exit 4 and runs nothing, and lastfailed is written only when it changes.
+
+        A folder whose conftest.py can't be loaded is one failure of a run of everything. A run that is given one of its files gives exit 4.
+        """
         top = self.paths.checkout
         if folder not in (top, top / GDOCS) or timeout != 7200 or not {"-q", "--tb=no", "--continue-on-collection-errors"} <= set(command):
             self.surprises.append(f"{command} in {folder}")
         part = "nn" if folder == top else "nn_gdocs"
         prefix = "" if folder == top else GDOCS
-        named = [argument for argument in command if argument.endswith("__test.py")]
+        named = [argument for argument in command if argument.endswith(("__test.py", "/tests"))]
         assert command[len(command) - len(named) :] == named
         self.pytest_runs.append((part, [prefix + name for name in named]))
         self.now += self.pytest_seconds
@@ -113,14 +117,17 @@ class World:
         outcome = self.no_verdict.get(part) or (self.no_verdict.get("older commits") if head != self.git("rev-parse", "main") else None)
         if isinstance(outcome, Exception):
             raise outcome
-        if outcome or not all((folder / name).is_file() for name in named):
+        broken = {*(top / BROKEN).read_text(encoding="utf-8").split(), *self.fails_everywhere, *self.fails_once}
+        if outcome or not all((folder / name).is_file() and str(Path(prefix + name).parent) not in broken for name in named):
             return subprocess.CompletedProcess(command, outcome or 4, "", "")
 
         files = [folder / name for name in named] or [path for path in folder.rglob("*__test.py") if part == "nn_gdocs" or not path.is_relative_to(top / GDOCS)]
-        broken = {*(top / BROKEN).read_text(encoding="utf-8").split(), *self.fails_everywhere, *self.fails_once}
         tests = []
         for path in files:
-            name = str(path.relative_to(folder))
+            name, tests_folder = str(path.relative_to(folder)), str(path.parent.relative_to(folder))
+            if prefix + tests_folder in broken:
+                tests.append(tests_folder)
+                continue
             tests += [name] if prefix + name in broken else [f"{name}::{test}" for test in path.read_text(encoding="utf-8").split()]
         failed = {test for test in tests if prefix + test in broken}
         self.fails_once -= {prefix + test for test in tests}
@@ -294,6 +301,19 @@ def test_a_new_test_file_that_cannot_be_imported_is_the_fault_of_the_merge_that_
     world.merge(A, THREE)
     world.later()
     assert sorted(world.breaks()) == sorted([(old_fault, [A], [MANAGER, "zoo_one"]), (new_fault, [THREE], [MANAGER, "zoo_two"])])
+
+
+def test_a_broken_conftest_is_the_fault_of_its_merge_and_hides_no_other_failure(world):
+    folder = "src/nn/yak/tests"
+    world.merge(files={f"{folder}/five__test.py": "test_f"})
+    folder_fault = world.merge(folder, branch="zoo_one/task")
+    world.merge(folder)
+    test_fault = world.merge(folder, A, branch="zoo_two/task")
+    world.merge(folder, A)
+    out = world.later()
+    assert (out["output_state"], sorted(out["failing"]), out["chance_failures"]) == ("failed", sorted([A, folder]), [])
+    assert sorted(world.breaks()) == sorted([(folder_fault, [folder], [MANAGER, "zoo_one"]), (test_fault, [A], [MANAGER, "zoo_two"])])
+    assert folder in world.text_for("zoo_one") and A in world.text_for("zoo_two")
 
 
 def test_a_known_failure_is_silent_until_the_test_has_passed_again(world):
