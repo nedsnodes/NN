@@ -82,6 +82,24 @@ def test_an_option_for_one_value_that_is_given_twice_is_wrong_usage(google, run_
     assert wrong_usage.value.code == 2 and capsys.readouterr().out == "" and doc.snapshot() == before
 
 
+def test_a_change_list_and_a_new_docs_title_need_no_option_but_come_once(google, run_command, capsys, tmp_path) -> None:
+    doc = google.add(google.text(HEADER + "One beta.\n"))
+    changes = tmp_path / "changes.json"
+    changes.write_text(json.dumps([{"op": "replace", "find": "beta", "text": "NEW"}]))
+    for argv in (
+        ["doc_change_list_apply", google.doc_id],
+        ["doc_change_list_apply", google.doc_id, str(changes), "--changes", str(changes)],
+        ["create"],
+        ["create", "Fresh", "--title", "Fresh"],
+    ):
+        with pytest.raises(SystemExit) as wrong_usage:
+            run_command(*argv)
+        assert wrong_usage.value.code == 2 and capsys.readouterr().out == "" and google.writes_received == 0, argv
+    assert run_command("doc_change_list_apply", google.doc_id, str(changes)).state == "applied" and doc.view() == HEADER + "One NEW.\n"
+    created = run_command("create", "Fresh page")
+    assert created.state == "ok" and google.docs[created.out["document_id"]].title == "Fresh page", created
+
+
 # Finding text (section 2).
 
 
