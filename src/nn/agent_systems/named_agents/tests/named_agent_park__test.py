@@ -1247,11 +1247,17 @@ def test_the_wait_of_an_automatic_park_begins_only_when_the_session_is_live(read
 
 
 @A_CODER
-@pytest.mark.parametrize("left_behind", ["an uncommitted change", "a commit that isn't on origin"])
-def test_an_automatic_park_checks_the_worktree_even_after_the_first_turn_alone(ready, automatic, park, left_behind):
+@pytest.mark.parametrize(
+    ("left_behind", "entry"),
+    [("an uncommitted change", WITH_ROOM), ("a commit that isn't on origin", WITH_ROOM), ("an uncommitted change", FULL)],
+    ids=["an uncommitted change", "an unpushed commit", "an uncommitted change and 300,000 tokens"],
+)
+def test_an_automatic_park_checks_the_worktree_even_after_the_first_turn_alone(ready, automatic, park, left_behind, entry):
+    write_entries(ready, entry)
     busy(ready, 0, 5)
     ready.at(3, lambda: LEFT_BEHIND[left_behind][0](ready))
     message = assert_goes_on_with_a_message(ready, automatic())
+    assert re.search(r"\bpark again\b|\bnamed_agent_park\b", message), message
     code, output = park()
     assert code == 1 and output["reasons"] and all(reason in message for reason in output["reasons"])
 
