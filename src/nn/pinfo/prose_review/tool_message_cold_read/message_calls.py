@@ -14,7 +14,7 @@ from typing import Any
 
 from nn.common.prompt_file__common import read_prompt_file
 from nn.pinfo.prose_review.tool_message_cold_read.message_pieces import Batch, Program
-from nn.pinfo.prose_review.tool_message_cold_read.message_sightings import Sighting
+from nn.pinfo.prose_review.tool_message_cold_read.message_sightings import Sighting, find_rarest_sighting
 
 FOLDER = Path(__file__).parent
 CALLS = ("list", "read", "compare")
@@ -126,9 +126,8 @@ def _show_for_reader(messages: Sequence[ListedMessage], batch: Batch, sightings:
     lines = []
     for message in messages:
         lines += ["", _show_text(message.id, message.text), _show_line("Situation", message.shown_when)]
-        seen = [sightings[piece] for number in message.pieces if (piece := batch.pieces[number - 1]) in sightings]
-        if seen:
-            newest = max(seen, key=lambda sighting: sighting.newest_time).newest_case
+        if rarest := find_rarest_sighting([batch.pieces[number - 1] for number in message.pieces], sightings):
+            newest = rarest.newest_case
             lines.append(_show_line("Real case, what the agent had run", newest.command) if newest.command else "- Real case, from a hook")
             lines.append(_show_line("Real case, what it saw", newest.excerpt))
     return "\n".join(lines).strip()
@@ -217,5 +216,5 @@ def _read_numbers(item: dict[str, Any], name: str, piece_count: int) -> list[int
 
 
 if __name__ == "__main__":
-    print("tool_message_cold_read: run it as: uv run python -m nn.pinfo.prose_review.tool_message_cold_read", file=sys.stderr)
+    print("tool_message_cold_read: Run the package instead: uv run python -m nn.pinfo.prose_review.tool_message_cold_read", file=sys.stderr)
     sys.exit(2)

@@ -43,12 +43,19 @@ from nn.pinfo.prose_review.tool_message_cold_read.cold_read_records import (
 )
 from nn.pinfo.prose_review.tool_message_cold_read.message_calls import CALLS, MISLED, AskModel, BatchReading, prompt_file, read_batch, setup_file
 from nn.pinfo.prose_review.tool_message_cold_read.message_pieces import Batch, Program, build_batches, is_program, read_program
-from nn.pinfo.prose_review.tool_message_cold_read.message_sightings import DAYS_COUNTED, Sighting, can_be_counted, count_sightings, find_missing_transcripts
+from nn.pinfo.prose_review.tool_message_cold_read.message_sightings import (
+    DAYS_COUNTED,
+    Sighting,
+    count_sightings,
+    find_missing_transcripts,
+    find_rarest_sighting,
+)
 
 TOOL_NAME = "tool_message_cold_read"
 COMMAND = f"uv run --project ~/NN python -m nn.pinfo.prose_review.{TOOL_NAME}"
 REPO_ROOT = Path(__file__).resolve().parents[5]
 PACK_FOLDER = Path(".local/state/nn-agents/mini-agent-packs")  # in the home folder
+NOTICE_FILE = Path(__file__).with_name("tool_message_notice__prompt.md")
 DEFAULT_OWNER = "prose_review_system_manager"
 MAX_NEW_BATCHES, MAX_OLD_BATCHES = 10, 3  # a run
 MIN_TIMES_SEEN = 5  # for a guessed finding to be sent
@@ -214,7 +221,8 @@ def list_findings(reading: BatchReading, found_at: str) -> list[Finding]:
 
 def count_times_seen(finding: Finding, sightings: dict[str, Sighting]) -> int:
     """A message came at most as often as its rarest piece. 0 if none of its pieces can be counted."""
-    return min((sightings[piece].count if piece in sightings else 0 for piece in finding.pieces if can_be_counted(piece)), default=0)
+    rarest = find_rarest_sighting(finding.pieces, sightings)
+    return rarest.count if rarest else 0
 
 
 def show_finding(finding: Finding, main: Main, sightings: dict[str, Sighting]) -> dict[str, Any]:
@@ -260,12 +268,7 @@ def choose_findings_to_send(records: Records, pieces: set[str], sightings: dict[
 
 
 def build_notice(findings: list[dict[str, Any]]) -> str:
-    opening = (
-        f"{len(findings)} message(s) of your programs misled an AI reader, or left it guessing. The reader saw each message as an agent does, without the "
-        "code. For each one, look at the code, decide whether to change the message, and record your decision with the command at the end. The right "
-        "step and the better wording come from a model that saw only part of the code, so they can be mistaken."
-    )
-    parts = [opening]
+    parts = []
     for finding in findings:
         lines = [f"## {finding['id']}: {finding['program']}, line {finding['line']} ({finding['verdict']})"]
         if finding["other_programs"]:
@@ -275,23 +278,14 @@ def build_notice(findings: list[dict[str, Any]]) -> str:
             f"- When an agent gets it: {finding['shown_when']}",
             f"- How often agents got it in the last {DAYS_COUNTED} days, as far as code can count it: {finding['times_seen']}",
             f"- Right next step, judged from the code: {finding['right_step']}",
-            f"- What the reader would do: {finding['reader_step']}",
+            f"- What the AI reader would have done: {finding['reader_step']}",
         ]
         if finding["reader_guesses"]:
-            lines.append(f"- What the reader had to guess: {finding['reader_guesses']}")
+            lines.append(f"- What the AI reader had to guess: {finding['reader_guesses']}")
         lines += [f"- Reason: {finding['reason']}", f"- Better wording: {finding['better_wording']}"]
         parts.append("\n".join(lines))
     ids = " ".join(finding["id"] for finding in findings)
-    parts.append(
-        "## Record your decisions\n"
-        "Run this once for each decision, with only the IDs that it holds for:\n"
-        f"{COMMAND} record_decision {ids} --decision DECISION --reason TEXT\n"
-        "- accepted: you have changed the message, or will\n"
-        "- declined: the finding is right, but not worth a change\n"
-        "- mistaken: the finding is wrong\n"
-        "--reason is optional. If a program isn't yours, pass its finding on to the owner."
-    )
-    return "\n\n".join(parts)
+    return read_prompt_file(NOTICE_FILE, count=len(findings), findings="\n\n".join(parts), command=COMMAND, ids=ids)
 
 
 def send_findings(main: Main, folder: RecordsFolder, sightings: dict[str, Sighting], output: dict[str, Any]) -> None:
@@ -349,7 +343,7 @@ def run_cold_read(outside: Outside, program_paths: list[str], dry_run: bool) -> 
             output["output_state"] = "error"
         elif dry_run:
             return {
-                "output_state": "planned",
+                "output_state": "findings_listed" if output["findings_to_send"] else "planned",
                 "dry_run": True,
                 "changed": bool(batches or output["findings_to_send"]),
                 "warnings": output["warnings"],
@@ -386,12 +380,13 @@ def _read_and_send(outside: Outside, folder: RecordsFolder, program_paths: list[
     output["warnings"] += find_missing_transcripts(outside.home)
     sightings = count_sightings(wanted | waiting, outside.home, started)
     batches = build_batches(selected, wanted) if is_trial else choose_batches(main, records, unread, sightings, started)
+    ask = build_ask(outside, main)
+    build_notice([])  # like build_ask, so that a missing or broken file stops the run before any model runs
     if dry_run:
         # Of those that wait since an earlier run. What the batches will bring isn't known yet.
         output["findings_to_send"] = [] if is_trial else [finding.id for finding in choose_findings_to_send(records, pieces, sightings)]
         return batches
 
-    ask = build_ask(outside, main)
     readings = []
     trial_findings: list[Finding] = []
     next_try = "Run the trial again once." if is_trial else "The next runs try it again by themselves."
@@ -477,7 +472,7 @@ def build_parser() -> ToolArgumentParser:
         "run",
         help="read the unread messages that are next, and send the findings",
         description="Exit 0 if the run sent no finding, 1 if it sent at least one (a trial: found one), 2 if anything failed. Reads the unread messages that "
-        "are next, and sends the findings to the programs' owners.",
+        "are next, and sends the findings to the programs' owners. With --dry_run: exit 0 if no finding waits to be sent, 1 if at least one does, 2 if anything failed.",
     )
     run.add_argument(
         "--program", action="append", default=[], metavar="PATH", help="a trial of this program, from the top of the repo: send and save nothing. Repeatable"
@@ -540,5 +535,5 @@ def main(
 
 
 if __name__ == "__main__":
-    print(f"{TOOL_NAME}: run it as: {COMMAND}", file=sys.stderr)
+    print(f"{TOOL_NAME}: Run the package instead: {COMMAND}", file=sys.stderr)
     sys.exit(2)
