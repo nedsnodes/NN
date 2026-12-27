@@ -1733,7 +1733,7 @@ def test_the_owner_and_each_agent_in_the_entry_get_one_message(command: Command,
         owns = to == owners.get(owner, owner)
         assert ("you own the doc" in message, "names you" in message, "go on with whatever waited" in message) == (owns, not owns, True)
         for_leader = to == "agent_systems_manager" and "nn-leader" in (owner, *notified)
-        assert ("pass it on" in message, "meant for nn-leader" in message, "tell that agent" in message) == (for_leader, for_leader, False)
+        assert ("pass it on" in message, "meant for nn-leader" in message, "tell that agent" in message) == (for_leader, for_leader, owns)
     assert [entry["notified_agents"] for entry in output["entries_removed"]] == [list(notified)] and removals(command) == 1
 
 
@@ -1748,7 +1748,8 @@ def test_a_message_has_the_decisions_and_the_comments_and_names_the_others(comma
     assert (code, len(command.messages), set(told_to(output))) == (0, 3, names)
     for message in command.messages:
         text = message.partition("--to ")[2].partition(" ")[2]
-        assert "Page DOC" in text and "Summary of suggest.a" in text and "tell that agent" not in text
+        assert "Page DOC" in text and "Summary of suggest.a" in text
+        assert ("tell that agent" in text) is (option(message.split(), "--to") == "tools_manager")
         for part in ("AAAA", "text of AAAA", "Why cut this?", "suggest.b", "text of suggest.b", "Say it shorter.", *WHO_ANSWERS_AND_HOW):
             assert part in text
         assert all(name in text for name in names - {option(message.split(), "--to")})
@@ -1769,7 +1770,8 @@ def test_a_message_with_only_comments_has_only_the_parts_for_comments(command: C
     for to, message in zip(command.order(), command.messages, strict=True):
         assert "[Page DOC](https://docs.google.com/document/d/DOC" in message and "tools_manager" in message and "Why is this here?" in message
         assert all(part in message for part in WHO_ANSWERS_AND_HOW)
-        assert not any(part in message for part in ("Accepted:", "Rejected:", "(no summary)", "go on with whatever waited", "tell that agent"))
+        assert not any(part in message for part in ("Accepted:", "Rejected:", "(no summary)", "go on with whatever waited"))
+        assert ("tell that agent" in message) is (to == "tools_manager")
         assert ("you own the doc" in message, "names you" in message) == (to == "tools_manager", to != "tools_manager")
         assert ("pass it on" in message, "meant for nn-leader" in message) == (to == "agent_systems_manager",) * 2
 
@@ -1793,6 +1795,46 @@ def test_a_message_has_all_that_the_user_wrote_since_the_last_answer(command: Co
             "each line of the user's stands on a line of its own, in order"
         )
         assert "Answered long ago." not in message
+
+
+@pytest.mark.parametrize("action", ["ACCEPT", "REJECT"])
+def test_a_decision_comes_with_what_the_user_wrote_on_that_suggestion(command: Command, action: str) -> None:
+    words = ["Cut  this.\nIt is too  long.", "And  this\ntoo.", "Written after the decision."]
+    posts = [(HUMAN, "Answered long ago."), (CLAUDE, "The answer."), (HUMAN, words[0]), (HUMAN, words[1]), (HUMAN, ""), (HUMAN, words[2])]
+    replies = [post(user, content, 3 - number / 10, f"reply_{number}", command.now) for number, (user, content) in enumerate(posts)]
+    replies[4]["suggestionAction"] = action
+    status = {"ACCEPT": "ACCEPTED", "REJECT": "REJECTED"}[action]
+    with_words = suggested("suggest.a", now=command.now, status=status, replies=replies)
+    without = [suggested(name, (HUMAN, action, hours), now=command.now) for name, hours in (("suggest.b", 2), ("suggest.c", 1))]
+    set_doc(command, with_words, *without)
+    code, output = command.tell_decisions()
+    assert (code, len(command.messages), output["counts"]["new_comments"]) == (0, 2, 0)
+    for listed in (*output["decided_suggestions"], *output["decisions_told"]):
+        assert [(decision["id"], decision["messages"]) for decision in listed["decisions"]] == [("suggest.a", words), ("suggest.b", []), ("suggest.c", [])]
+    for message in command.messages:
+        assert "Answered long ago." not in message and "The answer." not in message
+        lines = [line for line in message.splitlines() if line.strip()]
+        a, b, c = (next(number for number, line in enumerate(lines) if name in line) for name in ("suggest.a", "suggest.b", "suggest.c"))
+        between = iter(lines[a + 1 : b])
+        assert all(any(part in line for line in between) for part in "\n".join(words).split("\n"))
+        assert c == b + 1  # nothing stands under a decision without words
+
+
+@pytest.mark.parametrize("hours, reopened_by, told", [(2, HUMAN, True), (47.9, HUMAN, True), (48, HUMAN, False), (2, STRANGER, False)])
+def test_reopening_a_thread_without_words_does_not_hide_the_users_words(command: Command, hours: float, reopened_by: str, told: bool) -> None:
+    """The age that counts is that of the words."""
+    set_doc(command, waits=(waiting("AAAA", 0.1, now=command.now, words="", by=(HUMAN, reopened_by, reopened_by)),))
+    (entry,) = command.drive.docs["DOC"]["comments"]
+    entry["headPost"] = post(HUMAN, "Cut this.", hours, "post_0", command.now)
+    entry["replies"][0] |= {"createTime": ago(0.2, command.now), "updateTime": ago(0.2, command.now), "commentAction": "RESOLVE"}
+    entry["replies"][0].pop("content", None)
+    entry["replies"][1]["commentAction"] = "REOPEN"
+    code, output = command.tell_decisions()
+    assert (code, output["counts"]["new_comments"]) == (0, int(told))
+    assert told_to(output) == ({"tools_manager": ["AAAA"], "efficiency_manager": ["AAAA"]} if told else {})
+    assert all(comment["messages"] == ["Cut this."] for listed in output["decisions_told"] for comment in listed["new_comments"])
+    assert ["Cut this." in message for message in command.messages] == ([True, True] if told else [])
+    assert told_to(command.tell_decisions(after=A_MINUTE)[1]) == {}
 
 
 @pytest.mark.parametrize("dry_run", [True, False])
@@ -1884,7 +1926,7 @@ def test_a_run_without_apply_does_not_settle_who_is_told(command: Command) -> No
     assert told_to(command.tell_decisions(mode=())[1]) == {"tools_manager": ["suggest.a"]}
     set_doc(command, accepted(command))
     code, planned = command.tell_decisions(mode=())
-    assert (code, planned["changed"], planned["entries_removed"], removals(command), command.messages) == (0, True, [], 0, [])
+    assert (code, planned["changed"], planned["entries_removed"], removals(command), command.messages) == (0, True, REMOVED, 0, [])
     code, output = command.tell_decisions()
     assert (code, planned["decisions_told"]) == (0, output["decisions_told"])
     assert set(told_to(output)) == {"tools_manager", "efficiency_manager"}
@@ -1950,6 +1992,7 @@ def with_open(command: Command, name: str, *decided: dict[str, Any]) -> None:
 def test_the_entry_is_removed_only_when_nothing_by_an_agent_is_open(command: Command, name: str) -> None:
     decided, kept = accepted(command), OPEN_OR_NOT[name][1]
     with_open(command, name, decided)
+    assert command.tell_decisions(mode=())[1]["entries_removed"] == ([] if kept else REMOVED)
     code, output = command.tell_decisions()
     assert (code, len(told_to(output)), output["entries_removed"], removals(command)) == (0, 2, [] if kept else REMOVED, int(not kept))
     if kept:  # it is removed as soon as nothing is open, though everybody was told long before
@@ -2000,9 +2043,11 @@ def test_a_removal_that_fails_is_tried_again(command: Command, change_exit: int,
         done, output = command.tell_decisions(after=A_MINUTE)
         assert (done, len(told_to(output)), output["entries_removed"], len(output["errors"])) == (code, told, [], int(code == 2))
         assert (removals(command), output["changed"]) == (1, bool(told))
+        not_removed = [(entry["doc_id"], entry["doc_title"], bool(entry["why"])) for entry in output["entries_not_removed"]]
+        assert not_removed == ([("DOC", "Page DOC", True)] if change_exit == 1 else [])
     command.change_exit = 0
     done, output = command.tell_decisions(after=A_MINUTE)
-    assert (done, told_to(output), output["entries_removed"], output["changed"]) == (0, {}, REMOVED, True)
+    assert (done, told_to(output), output["entries_removed"], output["entries_not_removed"], output["changed"]) == (0, {}, REMOVED, [], True)
 
 
 @pytest.mark.parametrize("read_exit", [1, 2])
