@@ -1,4 +1,4 @@
-# Install on ned-box, after src/nn/operations/maintenance/nn-job.conf: copy this file, nn-doc-header-sweep.timer and src/nn/operations/maintenance/job_failure_alert/nn-job-failure-alert@.service to ~/.config/systemd/user/, then
+# Install on ned-box, after src/nn/operations/maintenance/NN_job.conf: copy this file, nn-doc-header-sweep.timer and src/nn/operations/maintenance/job_failure_alert/nn-job-failure-alert@.service to ~/.config/systemd/user/, then
 #   systemctl --user daemon-reload && systemctl --user enable --now nn-doc-header-sweep.timer
 [Unit]
 Description=NN doc headers: write certain owners, and the #last-edit time after edits nn-gdocs didn't make

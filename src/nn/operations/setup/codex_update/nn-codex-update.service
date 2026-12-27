@@ -1,4 +1,4 @@
-# Install on ned-box, after src/nn/operations/maintenance/nn-job.conf: copy this file and nn-codex-update.timer to ~/.config/systemd/user/, then
+# Install on ned-box, after src/nn/operations/maintenance/NN_job.conf: copy this file and nn-codex-update.timer to ~/.config/systemd/user/, then
 #   systemctl --user daemon-reload && systemctl --user enable --now nn-codex-update.timer
 # It needs ../../maintenance/job_failure_alert/nn-job-failure-alert@.service, installed as that file says.
 [Unit]

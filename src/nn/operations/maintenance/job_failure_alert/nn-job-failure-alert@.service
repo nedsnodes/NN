@@ -1,4 +1,4 @@
-# Tells maintenance_manager when another job fails. Install on ned-box, after src/nn/operations/maintenance/nn-job.conf: copy this file to ~/.config/systemd/user/, then
+# Tells maintenance_manager when another job fails. Install on ned-box, after src/nn/operations/maintenance/NN_job.conf: copy this file to ~/.config/systemd/user/, then
 #   systemctl --user daemon-reload
 # To use it, add this line to the [Unit] section of the job's .service file, and copy and reload that one too:
 #   OnFailure=nn-job-failure-alert@%N.service

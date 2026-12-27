@@ -1,4 +1,4 @@
-# Install on ned-box, after src/nn/operations/maintenance/nn-job.conf: copy this file and src/nn/operations/maintenance/job_failure_alert/nn-job-failure-alert@.service to ~/.config/systemd/user/, then
+# Install on ned-box, after src/nn/operations/maintenance/NN_job.conf: copy this file and src/nn/operations/maintenance/job_failure_alert/nn-job-failure-alert@.service to ~/.config/systemd/user/, then
 #   systemctl --user daemon-reload && systemctl --user enable --now nn-doc-change-watcher.service
 # After a merge that changes doc_change_watcher: pull ~/NN, then systemctl --user restart nn-doc-change-watcher.service. The checks it starts always run the code in ~/NN.
 [Unit]

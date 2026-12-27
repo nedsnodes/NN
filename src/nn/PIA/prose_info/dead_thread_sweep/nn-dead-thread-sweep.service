@@ -1,4 +1,4 @@
-# Install on ned-box, after src/nn/operations/maintenance/nn-job.conf: copy this file, nn-dead-thread-sweep.timer and src/nn/operations/maintenance/job_failure_alert/nn-job-failure-alert@.service to ~/.config/systemd/user/, then
+# Install on ned-box, after src/nn/operations/maintenance/NN_job.conf: copy this file, nn-dead-thread-sweep.timer and src/nn/operations/maintenance/job_failure_alert/nn-job-failure-alert@.service to ~/.config/systemd/user/, then
 #   systemctl --user daemon-reload && systemctl --user enable --now nn-dead-thread-sweep.timer
 [Unit]
 Description=NN docs: delete the finished comment threads and suggestion records that the claude account started
