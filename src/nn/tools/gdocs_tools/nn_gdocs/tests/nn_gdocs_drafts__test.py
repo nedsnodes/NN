@@ -2247,3 +2247,21 @@ def test_a_new_run_in_a_draft_is_a_list_if_it_starts_at_1(google, run_command, d
     assert result.state == "applied" and doc.lines()[1:] == [("text", "Above."), *lines, ("text", "Below.")], (result, doc.lines())
     assert any("2. two" in warning for warning in result.out["warnings"]) == (kind == "text"), result
     assert not doc.wrong_indents() and (header == HEADER or doc.lines(accepted=False) == old)
+
+
+@pytest.mark.parametrize(
+    ("old", "new", "typed"),
+    [
+        ("p\nq\n", "1. p\n2. q\n", ["1. p", "2. q"]),
+        ("- p\n- q\n", "1. p\n2. q\n", ["1. p", "2. q"]),
+        ("p\nq\n", "1. pp new words\n2. qq other words\n", ["2. qq other words"]),
+    ],
+    ids=["text", "bullets", "text_with_other_words"],
+)
+def test_a_warning_names_each_old_line_whose_new_number_stays_typed(google, run_command, draft, old, new, typed) -> None:
+    google.add(google.text(HEADER), google.text("p\nq\n", bullet="-" in old), google.text("End.\n"))
+    file = draft()
+    _edit(file, (f"{HEADER}{old}", f"{HEADER}{new}"))
+    result = run_command("doc_draft_apply", str(file))
+    warnings = "\n".join(result.out["warnings"])
+    assert result.state == "applied" and all(line in warnings for line in typed), result
