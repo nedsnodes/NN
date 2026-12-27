@@ -507,6 +507,7 @@ def examine_user_edits(doc: dict[str, Any], doc_id: str, doc_title: str, config:
         "doc_id": doc_id,
         "doc_title": doc_title,
         "notified_agents": notified_agents,
+        "revision_id": doc.get("revision_id"),
         "has_open_item": has_open_item_by_agent(doc, config.agent_user_ids),
         "has_pending_item": has_open_item_by_agent(doc, config.agent_user_ids, pending),
         "user_edits": user_edits,

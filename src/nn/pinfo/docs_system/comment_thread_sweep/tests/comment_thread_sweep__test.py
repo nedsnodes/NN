@@ -2269,10 +2269,11 @@ def test_a_second_read_without_notified_agents_is_an_error_and_the_removal_is_tr
     assert (code, told_to(output), output["entries_removed"], removals(command)) == (0, {}, REMOVED, 1)
 
 
-def test_a_doc_without_a_revision_id_keeps_its_agents_and_stops_no_other_work(command: Command) -> None:
+@pytest.mark.parametrize("mode", [("--apply",), ()], ids=["apply", "dry_run"])
+def test_a_doc_without_a_revision_id_keeps_its_agents_and_stops_no_other_work(command: Command, mode: tuple[str, ...]) -> None:
     set_doc(command, accepted(command))
-    command.second_read = without_notified_agents(command, {"notified_agents": ["efficiency_manager"], "revision_id": None})
-    code, output = command.tell_decisions()
+    command.drive.docs["DOC"]["revision_id"] = None
+    code, output = command.tell_decisions(mode=mode)
     assert (code, output["entries_removed"], output["errors"], removals(command)) == (0, [], [], 0)
     assert [entry["doc_id"] for entry in output["entries_not_removed"]] == ["DOC"]
 

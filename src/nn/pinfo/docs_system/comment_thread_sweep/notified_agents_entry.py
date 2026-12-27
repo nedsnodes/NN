@@ -96,6 +96,10 @@ def remove_finished_entries(
         is_finished = doc["user_edits"] is not None and not doc["has_open_item"] and (dry_run or is_everything_told(doc["user_edits"], read_state()))
         if not (is_idle or is_finished):
             continue
+        if not doc["revision_id"]:  # as for an account that may only comment on the doc, so that no later run can do it either
+            why = "Google gives this account no revision ID of the doc, so its list can't be emptied safely"
+            refused.append({"doc_id": doc_id, "doc_title": title, "why": why})
+            continue
         if not dry_run:
             command = ["read", doc_id, "--include-closed"]
             try:
@@ -111,10 +115,6 @@ def remove_finished_entries(
                 if user_edits is not None and not is_everything_told(user_edits, read_state()):
                     continue
                 doc = record
-                if not fresh.get("revision_id"):  # as for an account that may only comment on the doc, so that no later run can do it either
-                    why = "Google gives this account no revision ID of the doc, so its list can't be emptied safely"
-                    refused.append({"doc_id": doc_id, "doc_title": title, "why": why})
-                    continue
                 command = ["notified_agents_change", doc_id, "--remove_all", "--if_revision_id", fresh["revision_id"]]
                 run_gdocs(command)
             except SweepError as error:
