@@ -58,7 +58,7 @@ Files and doc titles don't match until this is done, and the export of prompts a
 2. Run each of these with --dry-run first and read what it would do, then without it. NN_FOLDER_ID is folder_id in ~/.config/nn-agents/nn-agents.json.
    - `TOOL apply_titles names.json --docs all --folder NN_FOLDER_ID --account ACCOUNT --journal journal_docs.jsonl`
    - `TOOL apply_text names.json --docs all --account ACCOUNT --journal journal_docs.jsonl`
-3. Exit 1 lists under left what wasn't changed, and why. #suggest docs are among them. If the change there is PAC (NN_glossary says what is), such as a new name that the user has approved everywhere, run apply_text again with `--suggest_docs edit`, and with --docs and the IDs of just these docs. Otherwise suggest it with `GDOCS doc_change_list_apply`. Where a pending suggestion is in the way, tell the doc's owner. The doc of AGENTS.md is never part of all. Suggest the change there, without asking the user first, and never edit it directly. Its ID stands beside AGENTS.md in ~/.config/nedsnodes/docs-export.json.
+3. Exit 1 lists under left what wasn't changed, and why. #suggest docs are among them. If the change there is PAC (NN_glossary says what is), such as a new name that the user has approved everywhere, run apply_text again with `--suggest_docs edit`, and with --docs and the IDs of just these docs. Otherwise suggest it with `GDOCS doc_change_list_apply`. Where a pending suggestion is in the way, tell the doc's owner. The doc of AGENTS.md is never part of all. Suggest the change there with `--mode suggest`, without asking the user first, and never edit it directly. Its ID stands beside AGENTS.md in ~/.config/nedsnodes/docs-export.json.
 
 ## 5. Check, and tell
 

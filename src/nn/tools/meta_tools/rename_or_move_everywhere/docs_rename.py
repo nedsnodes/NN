@@ -306,7 +306,7 @@ def rename_text(docs: Docs, job: Job, scope: DocsScope, *, dry_run: bool) -> dic
         if not scope.allows(doc["document_id"]):
             if scope.only is None:
                 report["kept"][doc["title"]] = (
-                    f"agents never edit this doc directly: suggest each change there with nn-gdocs doc_change_list_apply ({len(doc['hits'])} places)"
+                    f"agents never edit this doc directly: suggest each change there with nn-gdocs doc_change_list_apply --mode suggest ({len(doc['hits'])} places)"
                 )
             continue
         left = []
