@@ -442,12 +442,14 @@ def test_a_replacement_in_a_link_beside_suggested_text_leaves_the_rest_as_it_is(
     before = doc.view()
     if in_one_write:
         out = _apply(run_mcp_tool, google, {"op": "replace", "find": find, "text": "NEW"}, {"op": "insert_after", "find": find, "text": " more"})
-        assert out["output_state"] == "applied", out
+        ids = {suggestion_id for change in out["changes"] for suggestion_id in change["suggestion_ids"]}
+        assert out["output_state"] == "applied" and ids == {s["suggestionId"] for s in doc.suggestions}, (out, doc.suggestions)
     else:
         assert run_command("suggest-insert", google.doc_id, "--after", find, "--text", " more").state == "ok"
         assert run_command("suggest-replace", google.doc_id, "--find", find, "--replace", "NEW").state == "ok"
     assert doc.view() == f"{SUGGEST_HEADER}{expected}\n" and doc.view(accepted=False) == before, doc.view()
     _assert_only_pending(doc, find, "NEW more")
+    assert len(doc.suggestions) == (1 if in_one_write else 2), doc.suggestions
 
 
 @pytest.mark.parametrize(
