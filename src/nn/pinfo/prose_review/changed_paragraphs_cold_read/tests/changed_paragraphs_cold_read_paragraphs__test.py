@@ -168,10 +168,11 @@ def test_all_copies_of_a_paragraph_are_changed_if_there_are_more_than_before(too
 
 ABOVE_A_RULE = "Parent: walrus__AA · Owner: walrus_manager · Status: #live\nRead to use: walrus_glossary\n\n---\n\n"
 WITHOUT_A_RULE = "Owner: walrus_manager · Status: #live\n\n"
+SHORT = "Parent: walrus__AA\n\n"
 BODY = [paragraph(number) for number in range(4)]
 
 
-@pytest.mark.parametrize("header", [ABOVE_A_RULE, WITHOUT_A_RULE], ids=["above a rule", "without a rule"])
+@pytest.mark.parametrize("header", [ABOVE_A_RULE, WITHOUT_A_RULE, SHORT], ids=["above a rule", "without a rule", "short"])
 def test_the_header_is_never_read(tool, header):
     changed_header = header.replace("walrus", "walrus_seal")
     ran = tool.run(changed_header + join(BODY), header + join(BODY))
