@@ -82,10 +82,10 @@
   },
   {
     "id": "cold_read_stop_for_nothing",
-    "problem": "The cold-read Stop hook stopped replies for nothing: of 61 stops only 6 led to a cold read, mostly because a reply linked a doc only so that the user could decide on a suggestion.",
-    "report": "PR 554",
+    "problem": "The cold-read Stop hook stopped replies for nothing: of 61 stops only 6 led to a cold read, mostly because a reply linked a doc only so that the user could decide on a suggestion. An agent whose worktree is older than PR 688 still runs the old hook, so its hits don't count.",
+    "report": "PR 688",
     "owner": "prose_review_system_manager",
-    "fixed": "2026-12-26T12:31:38Z",
+    "fixed": "2026-12-27T01:21:14Z",
     "kinds": [
       "SAY"
     ],
