@@ -78,7 +78,10 @@ def test_a_new_name_that_is_another_spelling_of_the_old_one_is_no_old_name(trial
 
 @pytest.mark.parametrize(
     ("name", "text", "expected"),
-    [("notes.txt", "red__car RED_CAR_FILE\n", "red_car RED_CAR_FILE\n"), ("page.md", "red\\_\\_car RED\\_CAR\\_FILE\n", "red\\_car RED\\_CAR\\_FILE\n")],
+    [
+        ("notes.txt", "red__car RED_CAR_FILE RedCar\n", "red_car RED_CAR_FILE RedCar\n"),
+        ("page.md", "red\\_\\_car RED\\_CAR\\_FILE\n", "red\\_car RED\\_CAR\\_FILE\n"),
+    ],
     ids=["plain", "escaped"],
 )
 def test_a_spelling_that_would_stay_the_same_needs_no_decision(trial: RenameTrial, name: str, text: str, expected: str) -> None:
