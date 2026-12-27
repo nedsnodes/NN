@@ -1891,11 +1891,6 @@ _HEADING_STYLES = frozenset({"TITLE", "SUBTITLE", *(f"HEADING_{level}" for level
 _READ_HEADING_STYLES = _HEADING_STYLES - {"SUBTITLE"}
 
 
-def _is_top_level_unordered(bullet: Any, lists_map: dict[str, Any]) -> bool:
-    """True for a real list item at nesting level 0 whose list is bulleted, not numbered."""
-    return isinstance(bullet, dict) and int(bullet.get("nestingLevel") or 0) == 0 and not _is_numbered(bullet, lists_map)
-
-
 def _is_numbered(bullet: dict[str, Any], lists_map: dict[str, Any]) -> bool:
     """Whether a list item has a number or letter at its own nesting level."""
     level = max(0, int(bullet.get("nestingLevel") or 0))
