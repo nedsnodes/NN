@@ -2169,49 +2169,55 @@ def _insert_numbered_item(doc, before: str) -> None:
             "Mid.\nPlain.\n1. x\n2. run tests\n",
             "Mid.\n1. run tests\n2. merge\nPlain.\n1. x\n2. run tests\n",
             lambda _: None,
-            "Mid.\n1. run tests\n2. merge\nPlain.\n1. x\n2. run tests\n",
+            "Mid.\n+1. run tests\n+2. merge\nPlain.\n1. x\n2. run tests\n",
         ),
         (
             "1. first\nMid.\n2. run tests\nPlain.\n",
             "1. first\nMid.\n9. run tests\nThen:\n2. run tests\nPlain.\n",
             lambda _: None,
-            "1. first\nMid.\n9. run tests\nThen:\n2. run tests\nPlain.\n",
+            "1. first\nMid.\n+9. run tests\nThen:\n2. run tests\nPlain.\n",
         ),
         (
             "1. first\nMid.\nPlain.\n2. x\n3. run tests\n",
             "1. first\nMid.\n1. run tests\nPlain.\n2. x\n",
             lambda doc: _insert_numbered_item(doc, "first"),
-            "1. run tests\n2. first\nMid.\n1. run tests\nPlain.\n3. x\n",
+            "1. run tests\n2. first\nMid.\n+1. run tests\nPlain.\n3. x\n",
         ),
         (
             "1. first\n2. run tests\nMid.\nPlain.\n",
             "1. first\n2. run tests\nMid.\n1. merge\n2. run tests\nPlain.\n",
             lambda doc: _insert_numbered_item(doc, "first"),
-            "1. run tests\n2. first\n3. run tests\nMid.\n1. merge\n2. run tests\nPlain.\n",
+            "1. run tests\n2. first\n3. run tests\nMid.\n+1. merge\n+2. run tests\nPlain.\n",
         ),
         (
             "1. first\nMid.\n2. run tests\nPlain.\nLow.\n",
             "1. first\nMid.\n1. run tests\nThen:\n2. run tests\nPlain.\nLow.\n",
             lambda doc: _insert_numbered_item(doc, "End."),
-            "1. first\nMid.\n1. run tests\nThen:\n2. run tests\nPlain.\nLow.\n3. run tests\n",
+            "1. first\nMid.\n+1. run tests\nThen:\n2. run tests\nPlain.\nLow.\n3. run tests\n",
         ),
         (
             "1. first\n2. run tests\nMid.\nrun tests\n",
             "1. first\n2. run tests\nMid.\n1. run tests\n",
             lambda doc: _insert_numbered_item(doc, "first"),
-            "1. run tests\n2. first\n3. run tests\nMid.\n1. run tests\n",
+            "1. run tests\n2. first\n3. run tests\nMid.\n+1. run tests\n",
         ),
         (
             "1. run tests\nMid.\nrun tests\nmerge\n",
             "1. run tests\nMid.\n1. run tests\n2. merge\n",
             lambda doc: _insert_numbered_item(doc, "merge"),
-            "1. run tests\nMid.\n1. run tests\n2. run tests\n2. merge\n",
+            "1. run tests\nMid.\n+1. run tests\n2. run tests\n+2. merge\n",
         ),
         (
             "1. run tests\n2. first\nMid.\nPlain.\n",
             "1. run tests\n2. first\nMid.\n1. merge\n2. run tests\nPlain.\n",
             lambda doc: doc.someone_deletes("run tests\n"),
-            "1. first\nMid.\n1. merge\n2. run tests\nPlain.\n",
+            "1. first\nMid.\n+1. merge\n+2. run tests\nPlain.\n",
+        ),
+        (
+            "run tests\nMid.\n1. first\n2. run tests\n",
+            "2. run tests\nMid.\n1. first\n2. run tests\n",
+            lambda doc: doc.someone_deletes("first\nrun tests\n"),
+            "+2. run tests\nMid.\n",
         ),
     ],
     ids=[
@@ -2223,20 +2229,25 @@ def _insert_numbered_item(doc, before: str) -> None:
         "one_added_and_a_plain_line_numbered",
         "one_added_right_below_a_numbered_plain_line",
         "one_deleted",
+        "one_deleted_and_a_plain_line_numbered_like_it",
     ],
 )
 def test_a_new_number_stays_when_an_item_has_the_same_words(google, run_command, draft, saved, ours, theirs, after) -> None:
-    """Also when someone else added or deleted such an item after the draft was saved."""
-    lines = [re.fullmatch(r"(\d\. )?(.*)", line).groups() for line in saved.splitlines()]
-    items = [google.text(f"{words}\n", bullet="number" if number else False) for number, words in lines]
-    doc = google.add(google.text(HEADER), *items, google.text("End.\n"))
+    """Also when someone else added or deleted such an item after the draft was saved. In ``after``, + marks a new number: typed text or a real item."""
+
+    def kinds(line: str) -> list[tuple[str, str]]:
+        mark, number, words = re.fullmatch(r"(\+?)(\d\. )?(.*)", line).groups()
+        return [("number", words) if number else ("text", words), *([("text", number + words)] if mark else [])]
+
+    lines = [kinds(line)[0] for line in f"{HEADER}{saved}End.".splitlines()]
+    doc = google.add(*(google.text(f"{words}\n", bullet="number" if kind == "number" else False) for kind, words in lines))
     file = draft()
     _edit(file, (f"{HEADER}{saved}End.\n", f"{HEADER}{ours}End.\n"))
     theirs(doc)
-    old = {line for line in doc.lines() if line[0] == "number"}
     assert run_command("doc_draft_apply", str(file)).state == "applied"
-    assert draft("draft again").read_text() == f"{HEADER}{after}End.\n"
-    assert old <= set(doc.lines())
+    after = f"{HEADER}{after}End.\n"
+    assert draft("draft again").read_text() == after.replace("+", "")
+    assert all(line in kinds(wanted) for line, wanted in zip(doc.lines(), after.splitlines(), strict=True)), doc.lines()
 
 
 @pytest.mark.parametrize("changes", [[], [("2. two", "7. two")], [("2. two", "1. two"), ("3. three", "1. three")]], ids=len)
