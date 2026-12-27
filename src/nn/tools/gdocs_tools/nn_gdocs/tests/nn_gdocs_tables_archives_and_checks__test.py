@@ -250,6 +250,8 @@ def test_check_table_widths_looks_only_in_the_folder_it_is_given(folder, run_com
     assert run_command("check-table-widths", "Other_abcdefghijklmnopqrstuvwxyz").state == "ok"
     _add_table(folder, other, 330, 330)
     assert run_command("check-table-widths", "Other_abcdefghijklmnopqrstuvwxyz").state == "wide_tables_found"
+    both = json.dumps(run_command("check-table-widths").out)
+    assert "FolderDoc0_" in both and other.doc_id in both and "FolderDoc1_" not in both, both
 
 
 OLD_TEXT = "Some words that were read before. " * 5
@@ -308,15 +310,17 @@ def test_check_cold_read_counts_the_words_changed_since(folder, run_command) -> 
 
 
 @pytest.mark.parametrize(("changed", "state"), [(30, "current"), (31, "changed")])
-@pytest.mark.parametrize("how", ["added", "removed", "replaced"])
+@pytest.mark.parametrize("how", ["added", "removed", "replaced", "scattered"])
 def test_a_doc_needs_a_new_cold_read_after_more_than_30_changed_words(folder, run_command, how, changed, state) -> None:
     words = [f"w{i}" for i in range(100)]
     now = {
         "added": [*words, *(f"x{i}" for i in range(changed))],
         "removed": words[changed:],
         "replaced": [*(f"x{i}" for i in range(changed)), *words[changed:]],
+        "scattered": [f"x{i}" if i % 3 == 0 and i < 3 * changed else word for i, word in enumerate(words)],
     }
-    doc = folder.add(folder.text("Owner: a changed header · #edit\n" + " ".join(now[how]) + "\n"), title="Page")
+    between = "\n" if how == "scattered" else " "  # a line break instead of a space changes no word
+    doc = folder.add(folder.text("Owner: a changed header · #edit\n" + between.join(now[how]) + "\n"), title="Page")
     doc.drive = {"parents": [folder.nn_folder_id]}
     _save_cold_read(folder.doc_id, " ".join(words) + "\n")
     assert run_command("check_cold_read", folder.doc_id).state == state

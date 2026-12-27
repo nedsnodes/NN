@@ -687,6 +687,7 @@ def test_a_narrowed_read_and_the_mcp_tool_count_what_they_leave_out(google, run_
         assert not any(out.get(name) for name in ("comments", "suggestion_threads", "suggestions", "links")), out
     asked = run_mcp_tool("gdocs_read", doc_id_or_url=google.doc_id, include_comments=True, include_suggestions=True, include_links=True)
     assert all(asked.get(name) for name in ("comments", "suggestion_threads", "links")), asked
+    assert all(suggestion in json.dumps(asked["suggestions"]) for suggestion in ("suggest.agent", "suggest.user")), asked
     asked = json.dumps(run_command("read", google.doc_id, "--tail-chars", "3", "--include-comments").out["comments"])
     assert "comment.agent" in asked and "comment.user" in asked and "comment.closed" not in asked
     everything = json.dumps(run_command("read", google.doc_id).out)
