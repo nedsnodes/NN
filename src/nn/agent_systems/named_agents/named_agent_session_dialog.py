@@ -27,7 +27,7 @@ from nn.common.transcript_read__common import SUBAGENT_REPORT_OPENING
 
 PACIFIC = ZoneInfo("America/Los_Angeles")
 PREVIOUS_DIALOG_MAX_CHARACTERS = 200_000
-LAUNCH_PROVENANCE_PROMPT_FILE = Path(__file__).with_name("named_agent_start__provenance__prompt.md")
+LAUNCH_PROVENANCE_PROMPT_FILE = Path(__file__).with_name("named_agent_start_provenance__prompt.md")
 PEER_MESSAGE_PATTERN = re.compile(r"<cross-session-message([^>]*)>\n?(.*?)\n?</cross-session-message>", re.DOTALL)
 SLASH_COMMAND_PATTERN = re.compile(r"<command-name>(.*?)</command-name>", re.DOTALL)
 SLASH_COMMAND_ARGUMENTS_PATTERN = re.compile(r"<command-args>(.*?)</command-args>", re.DOTALL)

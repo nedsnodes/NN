@@ -108,8 +108,8 @@ NAMED_AGENT_START_COMMAND = f"uv run --project ~/NN python -m {NAMED_AGENT_START
 NAMED_AGENT_START_INSIDE_TMUX_FLAG = "--inside-tmux"
 NAMED_AGENT_START_EXIT_CODES = {"started": 0, "first_prompt_written": 0, "already_running": 1}
 # The first prompt's opening line and its last line, which says the launch wrote it; masters in NN Agent Instructions.
-NAMED_AGENT_FIRST_PROMPT_OPENING_FILE = Path(__file__).with_name("named_agent_start__opening__prompt.md")
-NAMED_AGENT_FIRST_PROMPT_PROVENANCE_FILE = Path(__file__).with_name("named_agent_start__provenance__prompt.md")
+NAMED_AGENT_FIRST_PROMPT_OPENING_FILE = Path(__file__).with_name("named_agent_start_opening__prompt.md")
+NAMED_AGENT_FIRST_PROMPT_PROVENANCE_FILE = Path(__file__).with_name("named_agent_start_provenance__prompt.md")
 # Names and accounts become file names and a tmux target, where ":" and "." mean window and pane.
 NAMED_AGENT_START_ARGUMENT_PATTERN = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]*")
 NN_AGENTS_CONFIG_FILE_NAME = "nn-agents.json"

@@ -12,7 +12,7 @@ the file by hand: {"case": {repo, number, title, body, branch, base_ref, head_sh
 
 run has the code of the checkout that it runs from, and claude as its caller is signed in. The merge gate's review-replay
 instead tests main's code with the gate's own sign-in.
-  --prompts FOLDER    holds all five pull_request_mini_agent_review__*prompt.md files.
+  --prompts FOLDER    holds all five pull_request_mini_agent_review*__prompt.md files.
   --review_rules_commit REF    the commit whose rules the second pass gets, instead of origin/main. Its setup file also sets the model,
                       effort, tools and time limit of both passes.
   --find_only         only the first pass.

@@ -47,8 +47,8 @@ TOOL_NAME = "send_named_agent_message"
 COMMAND = f"uv run --project ~/NN python -m nn.agent_systems.named_agents.{TOOL_NAME}"
 DEFAULT_MESSAGES_FOLDER = Path.home() / ".local" / "state" / "nn-agents" / "messages"
 # Masters in NN Agent Instructions.
-SENDER_PROMPT_FILE = Path(__file__).with_name("send_named_agent_message__sender__prompt.md")
-RECIPIENT_PROMPT_FILE = Path(__file__).with_name("send_named_agent_message__recipient__prompt.md")
+SENDER_PROMPT_FILE = Path(__file__).with_name("send_named_agent_message_sender__prompt.md")
+RECIPIENT_PROMPT_FILE = Path(__file__).with_name("send_named_agent_message_recipient__prompt.md")
 SENDING_MODEL = "claude-haiku-5-5"
 SEND_TIMEOUT_S = HOOK_TIMEOUT_S + 90  # the hook may wait for a start before the send
 SEND_COMMAND_TIMEOUT_S = SEND_TIMEOUT_S + 30  # for the whole command, with up to 3 recipients messaged at once

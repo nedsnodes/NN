@@ -1055,7 +1055,7 @@ def test_a_dry_run_as_a_real_process(repo_copy, tmp_path, argv):
     assert run_copy(repo_copy, tmp_path, *BOTH, *argv)[0] == 0
 
 
-@pytest.mark.parametrize("name", ["AGENTS.md", "NN_glossary.md", "cold_read__mini_agent_setup.json", "cold_read__fast_clarify__prompt.md"])
+@pytest.mark.parametrize("name", ["AGENTS.md", "NN_glossary.md", "cold_read__mini_agent_setup.json", "cold_read_fast_clarify__prompt.md"])
 def test_a_missing_setup_context_or_prompt_file_is_an_error_that_names_it(repo_copy, tmp_path, name):
     (target,) = repo_copy.glob(name) if name == "AGENTS.md" else (repo_copy / "src/nn/pinfo").rglob(name)
     content = target.read_bytes()

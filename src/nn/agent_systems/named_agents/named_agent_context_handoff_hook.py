@@ -49,7 +49,7 @@ TRANSCRIPT_TAIL_BYTES = 2_000_000
 # The reminder's text, with {percent}, {threshold}, {name} and {note}, the session's own note file; its master is in NN Agent Instructions.
 # Read the same way as nn.common.prompt_file__common.read_prompt_file, without importing it (see above).
 REMINDER_FILE = Path(__file__).with_name("named_agent_context_handoff_hook__prompt.md")
-PARK_WAITS_FILE = Path(__file__).with_name("named_agent_context_handoff_hook__park_waits__prompt.md")  # with {helper} and {note}
+PARK_WAITS_FILE = Path(__file__).with_name("named_agent_context_handoff_hook_park_waits__prompt.md")  # with {helper} and {note}
 # The park helper's tmux session is NAME and one of these: while it waits for quiet, and while it ends NAME's session.
 QUIET_PARK_SESSION_SUFFIX = "-quiet-park"
 PARK_HELPER_SESSION_SUFFIXES = (QUIET_PARK_SESSION_SUFFIX, "-park")  # "-park" is named_agent_message_wake_hook.PARK_SESSION_SUFFIX

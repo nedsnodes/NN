@@ -36,11 +36,11 @@ from nn.agent_systems.named_agents.named_agent_start_context import (
 )
 from nn.common.prompt_file__common import read_prompt_file
 
-RESUMED_PROMPT_FILE = Path(__file__).with_name("named_agent_start_context__resumed__prompt.md")
-CRASHED_AGAIN_PROMPT_FILE = Path(__file__).with_name("named_agent_start_context__crashed_again__prompt.md")
+RESUMED_PROMPT_FILE = Path(__file__).with_name("named_agent_start_context_resumed__prompt.md")
+CRASHED_AGAIN_PROMPT_FILE = Path(__file__).with_name("named_agent_start_context_crashed_again__prompt.md")
 SESSION_HANDOFF_NOTE_PROMPT_FILE = Path(__file__).with_name("named_agent_session_handoff_note__prompt.md")
-SESSION_HANDOFF_NOTE_PREVIOUS_DIALOG_PROMPT_FILE = Path(__file__).with_name("named_agent_session_handoff_note__previous_dialog__prompt.md")
-SESSION_HANDOFF_NOTE_REOPENED_PROMPT_FILE = Path(__file__).with_name("named_agent_session_handoff_note__reopened__prompt.md")
+SESSION_HANDOFF_NOTE_PREVIOUS_DIALOG_PROMPT_FILE = Path(__file__).with_name("named_agent_session_handoff_note_previous_dialog__prompt.md")
+SESSION_HANDOFF_NOTE_REOPENED_PROMPT_FILE = Path(__file__).with_name("named_agent_session_handoff_note_reopened__prompt.md")
 FIRST_PROMPT_MAX_BYTES = 47_999
 # Four such sections fit in it.
 SESSION_HANDOFF_NOTE_SECTION_MAX_BYTES = 10_000

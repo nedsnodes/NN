@@ -32,7 +32,7 @@ COMBINED_TEST_REPORT_GRACE_S = 15
 # Each repo's commands, as [folder, command] pairs: sync downloads the packages and runs first, so a failed download means
 # that the tests didn't run; commands are the rest, run at the same time. A test compares NN's with ci.yml's.
 # NN's are read from the combined files, so a PR that changes CI, or moves a folder CI uses, is tested with its own list.
-COMBINED_TEST_COMMANDS_PATH = Path(__file__).resolve().with_name("pull_request_combined_test__commands.json")
+COMBINED_TEST_COMMANDS_PATH = Path(__file__).resolve().with_name("pull_request_combined_test_commands.json")
 COMBINED_TEST_NN_REPO = "nedsnodes/NN"
 COMBINED_TEST_SELECTOR = "python -m nn.test_systems.affected_tests_run"
 # Some command at the top of the repo must be one of these, or a PR could pass with no tests run.
