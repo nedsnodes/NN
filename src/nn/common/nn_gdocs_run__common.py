@@ -57,7 +57,7 @@ def run_nn_gdocs(
     An error names the arguments only up to the first option: an option can hold a temporary path, and a caller that
     reports each problem once needs the same text when the same call fails again.
     """
-    command = [str(nn_gdocs or find_nn_gdocs()), *(["--account", account] if account else []), *arguments]
+    command = [str(nn_gdocs or find_nn_gdocs()), *([] if account is None else ["--account", account]), *arguments]
     shown = " ".join(takewhile(lambda argument: not argument.startswith("-"), arguments))[:NN_GDOCS_SHOWN_ARGUMENTS_MAX_CHARS]
     try:
         done = run(command, capture_output=True, text=True, timeout=timeout_s, check=False)
