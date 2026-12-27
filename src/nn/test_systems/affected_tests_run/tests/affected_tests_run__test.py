@@ -6,12 +6,15 @@ The files of the temporary repository have made-up names, because a real file th
 from __future__ import annotations
 
 import json
+import os
 import re
 import shutil
 import subprocess
 import sys
+import tempfile
 import time
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -51,6 +54,7 @@ OTHER_FILES = {
     ".github/workflows/zoo.yml": "",
     ".gitignore": "zoo_ignored/\n",
     "src/nn/__init__.py": "",
+    "src/conftest.py": "",
     "src/nn/conftest.py": "",
     CODE: "",
     ZOO + "__init__.py": "",
@@ -347,6 +351,7 @@ def test_a_deleted_test_file_is_not_run(repo, plan):
         ["pyproject.toml"],
         ["uv.lock"],
         [".python-version"],
+        ["src/conftest.py"],
         ["src/nn/conftest.py"],
         [".github/workflows/zoo.yml"],
         [FAR + "zoo_alone__prompt.md"],
@@ -389,6 +394,26 @@ def test_how_both_pytests_are_started(repo, start):
     assert fake.temporary["nn"] != fake.temporary["gdocs"]
     assert not any(path.exists() for path in fake.temporary.values())
     assert (repo.contents(), repo.git("status", "--porcelain")) == (before, status)
+
+
+@pytest.mark.parametrize("free", [9 * 1024**3, 0], ids=["enough space", "none"])
+def test_the_temporary_folders_are_in_memory_when_it_has_space(repo, start, tmp_path, monkeypatch, free):
+    memory, usual = Path("/dev/shm"), tmp_path / "usual"
+    if free and not os.access(memory, os.W_OK):
+        pytest.skip("there is no /dev/shm here")
+    usual.mkdir()
+    repo.write(ZOO + "zoo_whole.py")
+    fake = FakeRun()
+    with monkeypatch.context() as patch:
+        # This test's own run may have its temporary folder in memory already.
+        patch.setenv("TMPDIR", str(usual))
+        patch.setattr(tempfile, "tempdir", str(usual))
+        patch.setattr(os, "statvfs", lambda path: SimpleNamespace(f_frsize=1, f_bsize=1, f_blocks=10**12, f_bfree=free, f_bavail=free))
+        start("--then-others", fake=fake)
+    assert set(fake.temporary) == {"nn", "others", "gdocs"}
+    for folder in fake.temporary.values():
+        assert folder.is_relative_to(memory if free else usual) and folder.is_relative_to(usual) == (not free)
+        assert not folder.exists()
 
 
 def test_all_tests_run_on_at_most_six_processes_even_with_a_path_for_pytest(repo, start):
