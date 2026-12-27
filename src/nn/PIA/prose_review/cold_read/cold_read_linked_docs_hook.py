@@ -55,9 +55,10 @@ NAMED_AGENT_NAME_PATTERN = re.compile(
 DOC_LINK = re.compile(r"docs\.google\.com/document/(?:u/\d+/)?d/([A-Za-z0-9_-]+)")
 CHECK_TIMEOUT_S = 20  # the hook's timeout in settings.json must allow this once per new snapshot and once per 8 linked docs
 MAX_PARALLEL_CHECKS = 8
-READ_WORD = r"(?<!cold[- ])\b(?:re)?ready?\b"
-ASKS_TO_READ = re.compile(READ_WORD, re.IGNORECASE)
-SAYS_NOT_TO_READ = re.compile(rf"(?:n't|\b(?:not|no need|never))\b[^.;:]{{0,40}}?{READ_WORD}", re.IGNORECASE)  # "no need to read it", "isn't ready"
+READ_WORD = r"\b(?:ready(?: for \w+)? to read|(?:re)?ready?)\b(?!-)"  # not "read-only"
+ASKS_TO_READ = re.compile(rf"(?<!cold[- ]){READ_WORD}|\bplease review\b", re.IGNORECASE)
+# "no need to read it", "isn't ready to read". It ends at the first read word, "cold-read" included: "hasn't been cold-read, but is ready" asks.
+SAYS_NOT_TO_READ = re.compile(rf"(?:n't|\b(?:not|no need|never))\b[^,.;:?!]{{0,40}}?{READ_WORD}", re.IGNORECASE)
 LINK_TARGET = re.compile(r"https?://[^\s)>]+")
 LIST_TITLE = re.compile(r"__list\s*$")
 REASON_FILE = Path(__file__).with_name("cold_read_linked_docs_hook__prompt.md")
@@ -146,7 +147,7 @@ def include_fixes_in_snapshots(session_id: str, snapshots_folder: Path, check: C
 
 
 def docs_linked_for_reading(reply: str) -> list[str]:
-    """The ID of each doc linked on a line that says read, reread or ready, other than in "cold read" or after a "not".
+    """The ID of each doc linked on a line that says read, reread, ready or "please review", other than in "cold read" or after a "not".
 
     A line that mentions a suggestion doesn't count: there the user is asked to accept or reject it, not to read the doc.
     """
