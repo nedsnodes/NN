@@ -71,20 +71,22 @@ def _unchanged(state: str, reason: str, found: dict[str, Any], values: DriveValu
     return {"output_state": state, "changed": False, **found, "header_changes": [], **values.as_json(), "reasons": [reason], "warnings": []}
 
 
-def _how_to_finish(exc: RuntimeError, is_unclear: bool, has_edits: bool, is_header_done: bool, pinned_to: str | None) -> str:
-    """The error for a write that failed: what is written, and how to finish. pinned_to is the doc's version if the caller gave --if_revision_id."""
+def _how_to_finish(exc: RuntimeError, has_edits: bool, is_header_done: bool, approved_at: str | None) -> str:
+    """The error for a write that failed: what is written, and how to finish. approved_at is the doc's version, if the command records an approval."""
+    is_unclear = isinstance(exc, WriteUnconfirmedError)
     what = exc.what if isinstance(exc, WriteUnconfirmedError) else str(exc)
+    again = "run the same command again once: it writes only what is still missing"
     if has_edits and not is_header_done:
         if not is_unclear:
             return f"Nothing was written: {what}"
-        again = "run the same command again"
-        if pinned_to:
-            again = "read the doc. If its text below the header is still what the user approved, run the same command again with the revision_id of that read"
-        return f"The header may be changed, and Drive isn't: {what}. To finish, {again}."
-    header_is = "The header is changed already. " if is_header_done else ""
-    pinned = f", but with --if_revision_id {pinned_to}, which the change of the header made" if is_header_done and pinned_to else ""
-    drive = "may not have" if is_unclear else "doesn't have"
-    return f"Drive {drive} the new value: {what}. {header_is}To finish, once the cause is gone, run the same command again{pinned}."
+        done = "The header may be changed, and Drive isn't"
+        if approved_at:
+            again = f"read the doc. If its text below the header is still what the user approved, {again}. Give it --if_revision_id with the revision_id of that read"
+    else:
+        done = f"{'The header is changed already. ' if is_header_done else ''}Drive {'may not have' if is_unclear else 'does not have'} the new value"
+        if approved_at:
+            again += f". Give it --if_revision_id {approved_at}, so that it covers no other text than now"
+    return f"{done}: {what}. To finish, {again}. If it fails the same way, tell tools_manager."
 
 
 def _change(
@@ -133,7 +135,7 @@ def _change(
         except RuntimeError as exc:
             is_unclear = isinstance(exc, WriteUnconfirmedError)
             _log({**entry, "outcome": "unconfirmed" if is_unclear else "failed"}, client.account)
-            raise RuntimeError(_how_to_finish(exc, is_unclear, bool(edits), is_header_done, revision if if_revision_id else None)) from exc
+            raise RuntimeError(_how_to_finish(exc, bool(edits), is_header_done, revision if command == "doc_approval_record" else None)) from exc
         _log({**entry, "outcome": "done"}, client.account)
         return {**done, "revision_id": revision}
     raise AssertionError("the last try returns")

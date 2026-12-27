@@ -104,23 +104,27 @@ def header_date(raw: dict[str, Any], name: str) -> str | None:
 
 
 def date_on_record(raw: dict[str, Any], drive: DatedValue | None, name: str) -> DatedValue | None:
-    """The review or approval that is known: Drive's, or else the header's, which has only its time."""
+    """The review or approval that is known: Drive's, or the header's, which has only its time, if Drive has none or an earlier one.
+
+    The user may set a later time in the header by hand, to skip a review.
+    """
     time = header_date(raw, name)
-    return drive or (DatedValue(time) if time and time != "pending" else None)
+    is_header_later = time is not None and time != "pending" and (drive is None or time > drive.time)
+    return DatedValue(time) if time and is_header_later else drive
 
 
 def shown_doc_values(raw: dict[str, Any], drive: DriveValues | None, error: str | None = None) -> dict[str, Any]:
-    """What a read says: each value from Drive, or from the header if Drive has none. Without an answer from Drive, all are None, with the error."""
+    """What a read says: each value from Drive, or from the header if Drive has none or an earlier date. Without an answer from Drive, all are None, with the error."""
     if drive is None:
         return {"owner": None, "owner_from": None, "last_full_review": None, "user_approval": None, "drive_values_error": error}
 
-    def shown(value: DatedValue | None, name: str) -> dict[str, Any] | None:
+    def shown(in_drive: DatedValue | None, name: str) -> dict[str, Any] | None:
+        value = date_on_record(raw, in_drive, name)
         if value is None:
-            in_header = date_on_record(raw, None, name)
-            return in_header and {"time": in_header.time, "text_changed": None, "from": "header"}
+            return None
         is_known = value.fingerprint is not None and re.fullmatch(FINGERPRINT_PATTERN, value.fingerprint)
         text_changed = text_fingerprint(raw, suggestions_accepted=name == FULL_REVIEW) != value.fingerprint if is_known else None
-        return {"time": value.time, "text_changed": text_changed, "from": "drive"}
+        return {"time": value.time, "text_changed": text_changed, "from": "drive" if value is in_drive else "header"}
 
     owner = drive.owner or doc_owner(raw)
     return {

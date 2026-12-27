@@ -17,7 +17,7 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
-from nn_gdocs.doc_header_edit import header_lines, is_below_paragraphs_only
+from nn_gdocs.doc_header_edit import is_below_paragraphs_only
 from nn_gdocs.doc_text_index import _build_char_index_map_with_links, _extract_header_elements, _first_horizontal_rule_index, _flatten_tabs, find_header_lines
 from nn_gdocs.nn_agents_config import scratchpad_id
 
@@ -151,7 +151,7 @@ def cold_read_line(raw: dict[str, Any]) -> str | None:
     To add no Drive calls to every read, a doc counts as NN's here if it has an NN header.
     """
     try:
-        line: str | None = check_cold_read(raw, in_nn_folder=lambda: bool(header_lines(_tab_bodies(raw)[0], may_be_untagged=True)))["line"]
+        line: str | None = check_cold_read(raw, in_nn_folder=lambda: bool(_split_header(_tab_bodies(raw)[0])[0]))["line"]
     except Exception as exc:  # noqa: BLE001 - this is only a reminder
         sys.stderr.write(f"nn-gdocs: warning: couldn't check the doc's cold read: {type(exc).__name__}: {' '.join(str(exc).split())}\n")
         return None

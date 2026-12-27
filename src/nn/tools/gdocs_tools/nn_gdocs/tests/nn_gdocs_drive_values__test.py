@@ -241,6 +241,13 @@ def test_a_later_time_in_the_header_stays_when_drive_has_none(add, run, command,
     assert OLD in json.dumps(out) and f"#last_{tag}: {OLD}" in _header(doc) and list(_properties(doc).values()) == [OLD]
 
 
+def test_a_later_time_that_the_user_sets_in_the_header_counts(add, run) -> None:
+    doc = add(LONG.replace("review: pending", "review: 2021-01-01"), last_full_review=f"{OLD} v1:0123456789abcdef")
+    assert run(["read"]).out["last_full_review"] == {"time": "2021-01-01", "text_changed": None, "from": "header"}
+    run(["doc_full_review_record"], "--time", "2020-06-06")
+    assert _properties(doc) == {"nn_last_full_review": "2021-01-01"} and "review: 2021-01-01" in _header(doc)
+
+
 def test_the_time_of_a_review_that_has_a_fingerprint_does_not_take_it_away(add, run) -> None:
     doc = add()
     run(["doc_full_review_record"], "--fingerprint", "v1:0123456789abcdef", "--time", OLD)
@@ -349,7 +356,7 @@ def test_an_approval_whose_header_change_got_no_answer_is_logged_and_can_be_fini
     failed = run(LIVE, *(["--if_revision_id", run(["read"]).out["revision_id"]] if is_pinned else []))
     google.write_failure = None
     assert failed.state == "error" and "#live" in _header(doc) and not _properties(doc)
-    assert ("revision_id" in failed.reasons) == is_pinned
+    assert "revision_id" in failed.reasons
     assert run(LIVE, *(["--if_revision_id", run(["read"]).out["revision_id"]] if is_pinned else [])).state == "ok"
     assert "nn_user_approval" in _properties(doc) and [entry["outcome"] for entry in _log()] == ["unconfirmed", "done"]
 

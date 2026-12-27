@@ -1039,6 +1039,14 @@ def test_words_changed_in_a_header_line_on_what_to_read_need_no_new_cold_read(fo
     assert run_command("check_cold_read", folder.doc_id).state == "changed" and cold_read_line()
 
 
+def test_a_pending_line_break_in_the_header_does_not_hide_that_a_cold_read_is_due(folder, run_command, cold_read_line) -> None:
+    folder.add(folder.text("Parent: x · #raw"), folder.text("\n", inserted_by="suggest.a"), folder.text(f" Related: a\n{OLD_TEXT}\n"), title="Page").drive = {
+        "parents": [folder.nn_folder_id]
+    }
+    _save_cold_read("Another", "")
+    assert run_command("check_cold_read", folder.doc_id).state == "never" and cold_read_line()
+
+
 @pytest.mark.parametrize("record", ["not JSON", "[]", '{"text": "a"}', '{"read_at": "x", "text": 5}'])
 def test_a_cold_read_record_that_can_not_be_used_is_unknown(folder, run_command, record) -> None:
     folder.add(folder.text(HEADER + "Text.\n")).drive = {"parents": [folder.nn_folder_id]}
