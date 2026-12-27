@@ -447,7 +447,8 @@ def test_without_a_session_name_a_push_from_elsewhere_goes_through_with_one_line
     for start in ("HEAD", f"{ME}/task"):  # makes the branch, then updates it
         done = machine.push("-q", f"{start}:refs/heads/{OTHER}/x", agent=None, cwd=checkout)
         [line] = done.stderr.splitlines()
-        assert "check" in line and "branch" in line
+        # The branch, that it wasn't checked, the two reasons why, and who may push to it.
+        assert all(part in line for part in (f"{OTHER}/x", "check", SESSION_NAME, "NN-worktrees", "own agent")), line
         assert machine.remote(f"{OTHER}/x") == machine.git(checkout, "rev-parse", start).stdout.strip()
 
 
