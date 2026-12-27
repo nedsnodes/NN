@@ -86,6 +86,33 @@ LIST_ITEMS = {
 LIST_OF_PRESET = {"BULLET_DISC_CIRCLE_SQUARE": "kix.list", "NUMBERED_DECIMAL_ALPHA_ROMAN": "kix.numbers"}
 
 
+# Items of other lists: their names are for text(), and their lists are in every doc. Each list has the same kind of number at its two levels.
+OTHER_LIST_ITEMS = {
+    "number of a second list": {"listId": "kix.second"},
+    "nested number of a second list": {"listId": "kix.second", "nestingLevel": 1},
+    "number from 5": {"listId": "kix.from_5"},
+    "number from 12": {"listId": "kix.from_12"},
+    "number with a bracket": {"listId": "kix.bracket"},
+    "letter": {"listId": "kix.letters"},
+    "roman number": {"listId": "kix.roman"},
+}
+
+
+def _numbered_levels(glyph_type: str = "DECIMAL", *, first: int = 1, mark: str = ".") -> dict[str, Any]:
+    levels = [{"glyphType": glyph_type, "glyphFormat": f"%{level}{mark}", "startNumber": first if level == 0 else 1} for level in range(2)]
+    return {"listProperties": {"nestingLevels": levels}}
+
+
+OTHER_LISTS = {
+    "kix.second": _numbered_levels(),
+    "kix.from_5": _numbered_levels(first=5),
+    "kix.from_12": _numbered_levels(first=12),
+    "kix.bracket": _numbered_levels(mark=")"),
+    "kix.letters": _numbered_levels("ALPHA"),
+    "kix.roman": _numbered_levels("UPPER_ROMAN"),
+}
+
+
 def _list_indent(bullet: dict[str, Any] | None) -> dict[str, Any]:
     """The indent of a list item at its level. It stays when the bullet is taken off, unless a write clears it."""
     if bullet is None:
@@ -106,13 +133,13 @@ def text(
 ) -> list[Token]:
     """Tokens for a piece of a doc. A paragraph ends with a line break, whose token holds the paragraph's bullet and style.
 
-    bullet is a name in LIST_ITEMS, or True for a plain one."""
+    bullet is a name in LIST_ITEMS or OTHER_LIST_ITEMS, or True for a plain one."""
     text_style: dict[str, Any] = {"link": {"url": link}} if link else {}
     text_style |= {"weightedFontFamily": {"fontFamily": font, "weight": 400}} if font else {}
     tokens = [_char(u, text_style=text_style, inserted_by=inserted_by, deleted_by=deleted_by) for u in _units(content)]
     for token in tokens:
         if token["unit"] == "\n":
-            token["bullet"] = LIST_ITEMS["bullet" if bullet is True else bullet] if bullet else None
+            token["bullet"] = (LIST_ITEMS | OTHER_LIST_ITEMS)["bullet" if bullet is True else bullet] if bullet else None
             token["paragraph_style"] |= {"namedStyleType": style or "NORMAL_TEXT"} | _list_indent(token["bullet"])
     return tokens
 
@@ -950,6 +977,10 @@ class FakeDoc:
                 "lists": {"kix.list": bullets, "kix.numbers": numbers},
             }
             body |= tab.segments_as_json()
+            body["lists"] |= copy.deepcopy(OTHER_LISTS)
+            for properties in body["lists"].values():
+                for level in properties["listProperties"]["nestingLevels"]:
+                    level.setdefault("startNumber", 1)  # Google gives it for every level
             if any(token["kind"] == "picture" for token in tab.tokens):
                 body["inlineObjects"] = {PICTURE_ID: {"objectId": PICTURE_ID, "inlineObjectProperties": {"embeddedObject": {"imageProperties": {}}}}}
             if parameters.get("commentsViewMode"):

@@ -1007,6 +1007,13 @@ def test_a_doc_needs_a_new_cold_read_after_more_than_30_changed_words(folder, ru
     assert run_command("check_cold_read", folder.doc_id).state == state
 
 
+def test_the_numbers_of_list_items_are_no_changed_words(folder, run_command) -> None:
+    items = "".join(f"w{i}\n" for i in range(40))
+    folder.add(folder.text(HEADER), folder.text(items, bullet="number"), folder.text("End.\n"), title="Page").drive = {"parents": [folder.nn_folder_id]}
+    _save_cold_read(folder.doc_id, items + "End.\n")
+    assert run_command("check_cold_read", folder.doc_id).state == "current"
+
+
 @pytest.mark.parametrize("line", ["Read to use:", "Read to change:"])
 def test_words_changed_in_a_header_line_on_what_to_read_need_no_new_cold_read(folder, run_command, line) -> None:
     pages = " ".join(f"page{i}" for i in range(40))
