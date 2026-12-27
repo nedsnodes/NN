@@ -181,8 +181,15 @@
     "src/nn/tools/docs/technique_choice__runbook.md": {
       "applied_suggestion_ids": []
     },
-    "src/nn/tools/gdocs_tools/docs/gdocs_tools__runbook.md": {
+    "src/nn/tools/gdocs_tools/docs/doc_change_watcher__HLD.md": {
       "applied_suggestion_ids": []
+    },
+    "src/nn/tools/gdocs_tools/docs/gdocs_tools__runbook.md": {
+      "applied_suggestion_ids": [
+        "suggest.5m9sm0t89a2w",
+        "suggest.cofjqwxhu06j",
+        "suggest.dml736r9qwbi"
+      ]
     },
     "src/nn/tools/meta_tools/docs/meta_tool_adoption__HLD.md": {
       "applied_suggestion_ids": []
@@ -224,7 +231,7 @@
     "src/nn/tools/tools__list.md": {
       "applied_suggestion_ids": []
     },
-    "src/nn/user_experience/docs/user_tasks__runbook.md": {
+    "src/nn/user_experience/docs/user_tasks_list_updating__runbook.md": {
       "applied_suggestion_ids": []
     },
     "src/nn/user_experience/user_experience__AA.md": {
