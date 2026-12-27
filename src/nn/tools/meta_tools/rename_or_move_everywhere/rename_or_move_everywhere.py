@@ -11,7 +11,7 @@ import re
 import subprocess
 import sys
 from collections import Counter
-from collections.abc import Callable, Iterable, Sequence
+from collections.abc import Callable, Collection, Iterable, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field, replace
 from fnmatch import fnmatch
@@ -19,6 +19,7 @@ from itertools import pairwise
 from pathlib import Path
 from typing import Any
 
+from nn.design_to_main.git_and_github.git_hooks_install.git_hook_check import TOKEN_ANYWHERE
 from nn.PIA.prose_info.plain_text_masters_export.plain_text_masters_export import PLAIN_TEXT_MASTERS
 from nn.tools.meta_tools.rename_or_move_everywhere.name_matching import AGENT, GITHUB_APP, KINDS, WORD, Hit, NameMatcher, Rename, stands_in_new
 
@@ -37,6 +38,7 @@ DOC_FOLDER = "doc_folder"
 MACHINE = "machine"
 MACHINE_NAME = "machine_name"  # a file's or folder's name on this machine that needs or has a decision
 MACHINE_EXPORTED = "machine_exported"  # instructions, written from their Google Doc
+_TITLES_OF_MASTERS = {path: title for title, path in PLAIN_TEXT_MASTERS.items()}
 DECIDED_ELSEWHERE = (EXPORTED, AGENTS_MD, MACHINE_EXPORTED)  # the Google Doc's own places are decided, not their copies
 
 # Where a name can stand on ned-box outside Git and the docs. A folder is searched without the folders below it.
@@ -146,6 +148,9 @@ def read_job(text: str) -> Job:
     if twice := [name for name, count in agents.items() if count > 1]:
         raise ValueError(f"two agents can't both become {twice[0]}")
     matcher = NameMatcher(renames)
+    for rename in renames:
+        if again := next((hit for hit in matcher.hits(rename.new, is_code=True) if not hit.unsure), None):
+            raise ValueError(f"{rename.new} holds the old name {again.text}, so a second run would rename it again; use two names files, one after the other")
     given = [Decision(**item) for item in data.get("decisions") or []]
     decisions = []
     for decision in given:
@@ -171,7 +176,11 @@ def hits_to_change(path: str, text: str, matcher: NameMatcher, *, is_code: bool)
 def decision_for(path: str, text: str, hit: Hit, decisions: Sequence[Decision]) -> tuple[int, Decision] | None:
     """The first decision whose find holds this hit, and where that find starts. A sure hit needs none, so only a find with more words around it is meant for it."""
     for decision in decisions:
-        if not fnmatch(path, decision.path) or (not hit.unsure and len(decision.find) == hit.end - hit.start):
+        if not fnmatch(path, decision.path):
+            continue
+        if decision.new is not None and len(decision.new) > len(hit.text) and stands_in_new(text, hit.start, hit.end, hit.text, decision.new):
+            return hit.start, replace(decision, new=None, why="it has its new wording")
+        if not hit.unsure and len(decision.find) == hit.end - hit.start:
             continue
         at = text.find(decision.find, max(0, hit.start - len(decision.find)))
         while 0 <= at <= hit.start:
@@ -210,11 +219,11 @@ def changes_in(path: str, text: str, matcher: NameMatcher, decisions: Sequence[D
             open_hits.append(hit)
         elif found[1].new is not None:
             sentences.add(Change(found[0], found[0] + len(found[1].find), found[1].new, True))
-    alone = [name for name in names if not any(name.start < sentence.end and sentence.start < name.end for sentence in sentences)]
+    alone = [name for name in names if not any(sentence.start <= name.start and name.end <= sentence.end for sentence in sentences)]
     changes = sorted([*alone, *sentences], key=lambda change: change.start)
     for before, after in pairwise(changes):
         if after.start < before.end:
-            raise ValueError(f"{path}: two decisions overlap at {text[before.start : after.end]!r}")
+            raise ValueError(f"{path}: a decision overlaps another one, or cuts a name, at {text[before.start : after.end]!r}")
     return changes, open_hits
 
 
@@ -237,8 +246,12 @@ def places_in(group: str, path: str, text: str, matcher: NameMatcher, decisions:
 
 
 def _title_of_copy(path: str) -> str:
-    """The title of the Google Doc that this file is a copy of, for a file that has its doc's name."""
-    return path.rsplit("/", 1)[-1].removesuffix(".md")
+    """The title of the Google Doc that this file is a copy of."""
+    return _TITLES_OF_MASTERS.get(path) or path.rsplit("/", 1)[-1].removesuffix(".md")
+
+
+def _why_file_kept(path: str, exported: Collection[str], job: Job) -> str | None:
+    return why_kept(path, job) or (why_kept(f"doc:{_title_of_copy(path)}", job) if path in exported else None)
 
 
 def _new_name(name: str, matcher: NameMatcher, decisions: Sequence[Decision]) -> str:
@@ -338,7 +351,7 @@ def plan_repo(repo: Path, job: Job, matcher: NameMatcher, plan: Plan) -> None:
     exported |= {name for path in exported for name in (_new_name(path, matcher, job.decisions), _with_new_folders(path, matcher, job.decisions))}
     for path in files:
         new_path = _new_name(path, matcher, job.decisions)
-        why = why_kept(path, job) or (why_kept(f"doc:{_title_of_copy(path)}", job) if path in exported else None)
+        why = _why_file_kept(path, exported, job)
         stays = _is_never_moved(path) or _leads_to(repo, path, new_path)
         if not why:
             plan.places += [place for place in places_in(REPO_NAME, path, path, matcher, job.decisions, is_code=True) if place.unsure or stays]
@@ -440,6 +453,7 @@ def plan_machine(home: Path, job: Job, matcher: NameMatcher, plan: Plan) -> None
             continue
         text = _read_text(path)
         if text is not None:
+            text = TOKEN_ANYWHERE.sub(lambda token: b"*" * len(token[0]), text.encode()).decode()
             group = MACHINE_EXPORTED if any(fnmatch(shown, pattern) for pattern in MACHINE_INSTRUCTIONS) else MACHINE
             found = places_in(group, shown, text, matcher, job.decisions, is_code=not shown.endswith(".md"))
             plan.places += [replace(place, context=place.longer_name) for place in found]  # a line of settings can hold a secret
@@ -609,8 +623,8 @@ def leave_exports_for_later(repo: Path, job: Job, plan: Plan, matcher: NameMatch
     """Take the exported files' new names out of the plan's moves; write nothing."""
     exported, manifest = exported_files(repo, tracked_files(repo))
     links = {}
-    new_paths = {path: path if why_kept(path, job) else _with_new_folders(path, matcher, job.decisions) for path in exported}
-    names = {path.rsplit("/", 1)[-1] for path in exported if not why_kept(path, job)}
+    new_paths = {path: path if _why_file_kept(path, exported, job) else _with_new_folders(path, matcher, job.decisions) for path in exported}
+    names = {path.rsplit("/", 1)[-1] for path in exported if not _why_file_kept(path, exported, job)}
     names |= {name.replace("_", r"\_") for name in names}
     exported |= set(new_paths.values())
     for move in plan.moves:
