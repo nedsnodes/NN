@@ -446,7 +446,10 @@ def run_reviewers_in_parallel(
         pack, brief, find_brief = ((review_dir / name).read_text(encoding="utf-8") for name in ("pack.md", "brief.md", "find-brief.md"))
         if reviewer.family == "gemini":
             write_agy_pass(review_dir, AGY_FIND_PACK, find_brief)
-        if not run_pass(job, outcome, timeout_s) or not outcome.findings:
+        if not run_pass(job, outcome, timeout_s):
+            return outcome
+        if not outcome.findings:
+            outcome.output_state = "approve"
             return outcome
         candidates, outcome.findings, outcome.summary = outcome.findings, [], None
         outcome.candidates = len(candidates)
