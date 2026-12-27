@@ -93,7 +93,7 @@ from nn_gdocs.google_docs_client import (
     what_reply_lacks,
 )
 from nn_gdocs.nn_gdocs_errors import ApiNotFoundError, RevisionConflictError, WriteUnconfirmedError
-from nn_gdocs.notified_agents import add_calling_agent, asks_something
+from nn_gdocs.notified_agents import asks_something, note_calling_agent
 
 INLINE_CONTENT = ("textRun", "inlineObjectElement", *CHIP_WORDS)
 WAITS_FOR_USER = "waits_for_user"  # in a doc's result only until apply_doc_change_list has seen it
@@ -1057,11 +1057,8 @@ def _outcome(results: list[dict[str, Any]], *, written: bool) -> tuple[str, list
     return state, reasons
 
 
-def _settle_waiting(client: GoogleDocsClient, results: list[dict[str, Any]], *, is_pinned: bool = False) -> None:
-    """Take the marks out that the calling agent now waits for the user, and add it to the header entry of each doc where it does.
-
-    This comes after all writes, because the entry shifts the matches that a later change to the same doc may count.
-    """
+def _settle_waiting(client: GoogleDocsClient, results: list[dict[str, Any]]) -> None:
+    """Take the marks out that the calling agent now waits for the user, and note it once in each doc where it does, after all writes."""
     last: dict[str, int] = {}
     waits: set[str] = set()
     for n, result in enumerate(results):
@@ -1070,7 +1067,7 @@ def _settle_waiting(client: GoogleDocsClient, results: list[dict[str, Any]], *, 
             if result.pop(WAITS_FOR_USER):
                 waits.add(result["document_id"])
     for doc_id in waits:
-        results[last[doc_id]] = add_calling_agent(client, results[last[doc_id]], is_pinned=is_pinned)
+        results[last[doc_id]] = note_calling_agent(client, results[last[doc_id]])
 
 
 def _needs_comments(changes: list[dict[str, Any]]) -> bool:
@@ -1423,7 +1420,7 @@ def apply_doc_change_list(
     if len(groups) == 1:
         ((doc, _),) = groups.values()
         docs = [apply_doc_changes(client, doc, changes, mode=mode, tab_id=tab_id, dry_run=dry_run, expected_revision_id=expected_revision_id)]
-        _settle_waiting(client, docs, is_pinned=expected_revision_id is not None)
+        _settle_waiting(client, docs)
         return docs[0]
 
     docs = []

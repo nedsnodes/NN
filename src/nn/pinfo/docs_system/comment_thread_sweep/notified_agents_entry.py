@@ -1,6 +1,7 @@
-"""Remove the header entry "Notified of user edits" from docs where no agent waits for the user any more.
+"""Empty a doc's list of notified agents, which nn-gdocs keeps in Drive, where no agent waits for the user any more.
 
-nn-gdocs adds an agent to the entry when it makes a suggestion or asks something in a doc that it doesn't own. The entry goes as soon as
+nn-gdocs adds an agent to the list when it makes a suggestion or asks something in a doc that it doesn't own. Older docs also have names in their header,
+after "Notified of user edits". "The entry" below means both places. It goes as soon as
 everyone has been told what the user did there and nothing by an agent is open. If the user does nothing, for example because an agent withdrew
 its suggestion, it goes after IDLE_BEFORE_REMOVAL. Each removal is tied to a fresh read of the doc, so that an agent that has just made
 a new suggestion keeps its place.
@@ -111,11 +112,11 @@ def remove_finished_entries(
                 command = ["notified_agents_change", doc_id, "--remove_all", "--if_revision_id", fresh["revision_id"]]
                 run_gdocs(command)
             except SweepError as error:
-                # Exit 1 of the change: the doc has changed since the read, or its header can't be written directly. A later run tries again.
+                # Exit 1 of the change: the doc has changed since the read, or a name in its header can't be removed directly. A later run tries again.
                 if command[0] != "read" and error.nn_gdocs_exit_code == 1:
                     refused.append({"doc_id": doc_id, "doc_title": title, "why": str(error)})
                 else:
-                    errors.append(f"The entry Notified of user edits may still be in {title} ({doc_id}): {error}. The next run tries again.")
+                    errors.append(f"The list of notified agents may still be there for {title} ({doc_id}): {error}. The next run tries again.")
                 continue
         idle_since.pop(doc_id, None)
         removed.append({"doc_id": doc_id, "doc_title": title, "notified_agents": doc["notified_agents"]})

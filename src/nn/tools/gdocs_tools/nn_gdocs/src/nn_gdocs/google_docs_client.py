@@ -350,7 +350,7 @@ class WriteResult(BaseModel):
     mode_reason: str | None = None  # set when the mode was picked from the doc's tag (AUTO)
     warnings: list[str] = []
     how_to_change: str | None = Field(default=None, exclude=True)  # only the command prints it, so model_dump leaves it out
-    is_agent_settled: bool = Field(default=False, exclude=True)  # by the read before this write, notified_agents.py needn't add the calling agent
+    is_agent_settled: bool = Field(default=False, exclude=True)  # by the read before this write, notified_agents.py needn't note the calling agent
 
 
 def _current_UTC_minute() -> str:
@@ -2624,7 +2624,7 @@ class GoogleDocsClient:
         """Read a Google Doc and return text, inline suggestions, links, comments, and threads.
 
         With ``short_links``, a link to an NN doc by its title reads as [[TITLE]], and ``links`` leaves it out. With ``drive_values``, the
-        result also has the doc's owner, last full review and approval, which Drive is asked for while Google Docs gives the text.
+        result also has the doc's owner, last full review, approval and notified agents, which Drive is asked for while Google Docs gives the text.
         """
         doc_id, effective_tab, tab_id_only = self._resolve_doc_and_tab(doc_id_or_url, tab_id)
         values: dict[str, Any] = {}
@@ -2644,7 +2644,6 @@ class GoogleDocsClient:
         if line := cold_read_line(raw):
             out["cold_read"] = line
         out["how_to_change"] = how_to_change(raw, effective_tab, tab_id_only)
-        out["notified_agents"] = notified_agents(raw) or []
         return {**out, **values}
 
     def get_drive_values(self, doc_id: str) -> DriveValues:
@@ -2660,7 +2659,10 @@ class GoogleDocsClient:
             why = f"HTTP {resp.status_code}"
         except (httpx.HTTPError, ValueError) as exc:
             why = type(exc).__name__
-        return None, f"Drive didn't give the doc's owner, last full review and approval ({why}), so they aren't known. Read again if you need them."
+        return (
+            None,
+            f"Drive didn't give the doc's owner, last full review, approval and notified agents ({why}), so they aren't known. Read again if you need them.",
+        )
 
     def set_drive_properties(self, doc_id: str, properties: dict[str, str | None]) -> None:
         """Set some of the file's Drive properties, and take away those that are None. The others stay."""

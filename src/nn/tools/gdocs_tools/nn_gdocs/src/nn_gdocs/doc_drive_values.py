@@ -1,4 +1,4 @@
-"""What nn-gdocs knows of a doc apart from its text: its owner, its last full review and the user's approval.
+"""What nn-gdocs knows of a doc apart from its text: its owner, its last full review, the user's approval, and which agents hear about the user's edits.
 
 They are in Drive's file properties, which stay with the doc and aren't shown in it. Until every header has been shortened, a value that
 Drive doesn't have is taken from the doc's header. doc_drive_values_change.py writes them.
@@ -12,14 +12,16 @@ from __future__ import annotations
 import hashlib
 import re
 import sys
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any
 
 from nn_gdocs.cold_read_check import cold_read_text, first_tab_header_text
-from nn_gdocs.doc_header_edit import doc_owner
+from nn_gdocs.doc_header_edit import doc_owner, notified_agents
+from nn_gdocs.nn_agents_config import is_same_agent
 
 FAST_REVIEW = "fast_review"  # only in headers
 OWNER, OWNER_IS_CHOSEN, FULL_REVIEW, USER_APPROVAL = "nn_owner", "nn_owner_is_chosen", "nn_last_full_review", "nn_user_approval"
+NOTIFIED_PREFIX = "nn_notified_"  # and the agent's name: one property for each, because a property holds only 124 bytes
 
 TIME_PATTERN = r"\d{4}-\d{2}-\d{2}(?:T\d{2}:\d{2}Z)?"
 FINGERPRINT_PATTERN = r"v1:[0-9a-f]{16}"
@@ -53,6 +55,8 @@ class DriveValues:
     owner_is_chosen: bool = False
     last_full_review: DatedValue | None = None
     user_approval: DatedValue | None = None
+    # The agents, besides the owner, that hear what the user decides and writes in the doc, each with the time of its last suggestion or question.
+    notified_agent_times: dict[str, str] = field(default_factory=dict)
 
     def as_JSON(self) -> dict[str, Any]:
         return {
@@ -60,6 +64,7 @@ class DriveValues:
             "owner_is_chosen": self.owner_is_chosen,
             "last_full_review": self.last_full_review and self.last_full_review.as_JSON(),
             "user_approval": self.user_approval and self.user_approval.as_JSON(),
+            "notified_agent_times": self.notified_agent_times,
         }
 
     def as_properties(self) -> dict[str, str | None]:
@@ -69,6 +74,7 @@ class DriveValues:
             OWNER_IS_CHOSEN: "yes" if self.owner_is_chosen else None,
             FULL_REVIEW: self.last_full_review and self.last_full_review.as_property(),
             USER_APPROVAL: self.user_approval and self.user_approval.as_property(),
+            **{NOTIFIED_PREFIX + agent: time for agent, time in self.notified_agent_times.items()},
         }
 
 
@@ -81,7 +87,14 @@ def parse_drive_values(file: dict[str, Any]) -> DriveValues:
         return DatedValue(found["time"], found["fingerprint"]) if found else None
 
     owner = properties.get(OWNER) or None
-    return DriveValues(owner, owner is not None and properties.get(OWNER_IS_CHOSEN) == "yes", dated(FULL_REVIEW), dated(USER_APPROVAL))
+    times = {name.removeprefix(NOTIFIED_PREFIX): time for name, time in sorted(properties.items()) if name.startswith(NOTIFIED_PREFIX)}
+    return DriveValues(
+        owner,
+        owner is not None and properties.get(OWNER_IS_CHOSEN) == "yes",
+        dated(FULL_REVIEW),
+        dated(USER_APPROVAL),
+        {agent: time for agent, time in times.items() if re.fullmatch(TIME_PATTERN, time)},
+    )
 
 
 def _fingerprint_of(text: str) -> str:
@@ -113,10 +126,16 @@ def date_on_record(raw: dict[str, Any], drive: DatedValue | None, name: str) -> 
     return DatedValue(time) if time and is_header_later else drive
 
 
+def all_notified_agents(raw: dict[str, Any], drive: DriveValues) -> list[str]:
+    """The agents, besides the owner, that hear about the user's edits: those in the header's entry, which older versions wrote, and those in Drive."""
+    in_header = notified_agents(raw) or []
+    return [*in_header, *(agent for agent in drive.notified_agent_times if not any(is_same_agent(agent, name) for name in in_header))]
+
+
 def shown_doc_values(raw: dict[str, Any], drive: DriveValues | None, error: str | None = None) -> dict[str, Any]:
     """What a read says: each value from Drive, or from the header if Drive has none or an earlier date. Without an answer from Drive, all are None, with the error."""
     if drive is None:
-        return {"owner": None, "owner_from": None, "last_full_review": None, "user_approval": None, "drive_values_error": error}
+        return {"owner": None, "owner_from": None, "last_full_review": None, "user_approval": None, "notified_agents": None, "drive_values_error": error}
 
     def shown(in_drive: DatedValue | None, name: str) -> dict[str, Any] | None:
         value = date_on_record(raw, in_drive, name)
@@ -132,6 +151,7 @@ def shown_doc_values(raw: dict[str, Any], drive: DriveValues | None, error: str 
         "owner_from": "drive" if drive.owner else "header" if owner else None,
         "last_full_review": shown(drive.last_full_review, FULL_REVIEW),
         "user_approval": shown(drive.user_approval, USER_APPROVAL),
+        "notified_agents": all_notified_agents(raw, drive),
     }
 
 

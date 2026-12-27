@@ -35,7 +35,7 @@ from nn_gdocs.nn_gdocs_errors import (
     TargetNotFoundError,
     ThreadSettleRefusedError,
 )
-from nn_gdocs.notified_agents import add_calling_agent_after
+from nn_gdocs.notified_agents import note_calling_agent_after
 from nn_gdocs.rename_docs import rename_doc_and_links
 
 INSTRUCTIONS_FILE = "nn_gdocs_mcp__instructions.md"
@@ -282,7 +282,7 @@ def gdocs_suggest_replace(
             preserve_link=preserve_link,
             dry_run=dry_run,
         )
-        return add_calling_agent_after(client, res).model_dump()
+        return note_calling_agent_after(client, res).model_dump()
 
 
 @_tool
@@ -305,7 +305,7 @@ def gdocs_suggest_insert(
             tab_id=tab_id,
             dry_run=dry_run,
         )
-        return add_calling_agent_after(client, res).model_dump()
+        return note_calling_agent_after(client, res).model_dump()
 
 
 @_tool
@@ -388,7 +388,7 @@ def gdocs_edit_replace(
             preserve_link=preserve_link,
             dry_run=dry_run,
         )
-        return add_calling_agent_after(client, res).model_dump()
+        return note_calling_agent_after(client, res).model_dump()
 
 
 @_tool
@@ -418,7 +418,7 @@ def gdocs_edit_insert(
             tab_id=tab_id,
             dry_run=dry_run,
         )
-        return add_calling_agent_after(client, res).model_dump()
+        return note_calling_agent_after(client, res).model_dump()
 
 
 @_tool
@@ -444,7 +444,7 @@ def gdocs_edit_append(
             tab_id=tab_id,
             dry_run=dry_run,
         )
-        return add_calling_agent_after(client, res).model_dump()
+        return note_calling_agent_after(client, res).model_dump()
 
 
 @_tool
@@ -512,7 +512,7 @@ def gdocs_edit_link(
             write_mode="AUTO" if mode == "auto" else "EDIT",
             dry_run=dry_run,
         )
-        return add_calling_agent_after(client, res).model_dump()
+        return note_calling_agent_after(client, res).model_dump()
 
 
 @_tool
@@ -532,7 +532,7 @@ def gdocs_comment(
             occurrence=occurrence,
             tab_id=tab_id,
         )
-        return add_calling_agent_after(client, res, post=text).model_dump()
+        return note_calling_agent_after(client, res, post=text).model_dump()
 
 
 @_tool
@@ -559,7 +559,7 @@ def gdocs_reply(
             resolve=resolve,
             reopen=reopen,
         )
-        return add_calling_agent_after(client, res, post=text).model_dump()
+        return note_calling_agent_after(client, res, post=text).model_dump()
 
 
 @_tool

@@ -35,7 +35,7 @@ from nn_gdocs.coordination_doc_entry_post import (
 from nn_gdocs.dead_threads_delete import delete_dead_threads
 from nn_gdocs.doc_change_list_apply import apply_doc_change_list
 from nn_gdocs.doc_draft import apply_draft, save_draft
-from nn_gdocs.doc_drive_values_change import CHANGES_LOG, record_approval, record_full_review, set_doc_owner
+from nn_gdocs.doc_drive_values_change import CHANGES_LOG, change_notified_agents, record_approval, record_full_review, set_doc_owner
 from nn_gdocs.doc_read_trim import drop_closed_threads, lines_with_words, trim_doc_read
 from nn_gdocs.docs_text_find import find_text_in_docs, is_text_to_find
 from nn_gdocs.docs_text_save import save_docs_text
@@ -73,7 +73,7 @@ from nn_gdocs.nn_gdocs_errors import (
     TargetNotFoundError,
     ThreadSettleRefusedError,
 )
-from nn_gdocs.notified_agents import add_calling_agent_after, change_notified_agents
+from nn_gdocs.notified_agents import note_calling_agent_after
 from nn_gdocs.rename_docs import rename_doc_and_links, rename_docs
 
 _TOOL_NAME = "nn-gdocs"
@@ -1187,21 +1187,21 @@ def build_parser() -> argparse.ArgumentParser:
     # notified_agents_change
     na = sub.add_parser(
         "notified_agents_change",
-        help='Change the header entry "Notified of user edits", which names the agents, besides the Owner, that hear what the user decides there.',
-        description='Change the header entry "Notified of user edits: AGENT, AGENT". The agents in it, and the doc\'s Owner, get a message when the user '
-        "has decided on an agent's suggestion in the doc or written a comment there. nn-gdocs adds the calling agent by itself after it made a suggestion "
-        "or asked something, and the entry is removed when nobody waits any more, so you rarely need this. It is always a direct edit of the first "
-        "tab's header and leaves #last_edit as it is. output_state: ok (exit 0; changed is false if nothing had to change), refused (exit 1: the "
-        "entry can't be edited directly), conflict (exit 1: the doc changed), not_found (exit 1: no such doc) or error (exit 2, such as an unknown "
-        "agent). notified_agents has the names in the entry afterwards; it is missing after not_found or an error, or if they aren't known.",
+        help="Change which agents, besides the owner, hear what the user decides in a doc.",
+        description="Change the list of agents that, besides the doc's owner, get a message when the user has decided on an agent's suggestion in the doc or "
+        "written a comment there. The list is in Drive; an older doc may also have names in its header, after Notified of user edits. nn-gdocs adds the "
+        "calling agent by itself after it made a suggestion or asked something, and a program empties the list when nobody waits any more, so you rarely "
+        f"need this. Each change is a line in {CHANGES_LOG}. output_state: ok (exit 0; changed is false if nothing had to change), refused (exit 1: a name "
+        "in the header can't be removed directly), conflict (exit 1: the doc changed), not_found (exit 1: no such doc) or error (exit 2, such as an unknown "
+        "agent). After an error, part of the work may be done; the reason says how to finish it. notified_agents has the names afterwards; it is missing if they aren't known.",
     )
     na.add_argument("doc", help="Document ID or URL.")
     na_what = na.add_mutually_exclusive_group(required=True)
     na_what.add_argument("--add", type=_non_empty, metavar="AGENT", help="Add this agent, one of the agents in nn-agents.json.")
-    na_what.add_argument("--remove", type=_non_empty, metavar="AGENT", help="Remove this agent, and with the last one the whole entry.")
-    na_what.add_argument("--remove_all", action="store_true", help="Remove the whole entry.")
+    na_what.add_argument("--remove", type=_non_empty, metavar="AGENT", help="Remove this agent.")
+    na_what.add_argument("--remove_all", action="store_true", help="Remove all of them.")
     na.add_argument("--if_revision_id", metavar="ID", type=_non_empty, help="Write only if the doc still has this revision_id, from a read.")
-    na.add_argument("--dry-run", action="store_true", help="Say what the entry would be, and write nothing.")
+    na.add_argument("--dry-run", action="store_true", help="Say what the list would be, and write nothing.")
 
     # doc_owner_set
     how_values_end = (
@@ -1537,7 +1537,7 @@ def _dispatch(args: argparse.Namespace, parser: argparse.ArgumentParser) -> int:
                 preserve_link=not args.no_preserve_link,
                 dry_run=args.dry_run,
             )
-            _print_json(_with_how_to_change(add_calling_agent_after(client, res)))
+            _print_json(_with_how_to_change(note_calling_agent_after(client, res)))
         elif args.command in ("suggest-insert", "edit-insert"):
             mode = "SUGGEST" if args.command == "suggest-insert" else _edit_write_mode(args.mode)
             res = client.insert_after(
@@ -1549,7 +1549,7 @@ def _dispatch(args: argparse.Namespace, parser: argparse.ArgumentParser) -> int:
                 tab_id=args.tab,
                 dry_run=args.dry_run,
             )
-            _print_json(_with_how_to_change(add_calling_agent_after(client, res)))
+            _print_json(_with_how_to_change(note_calling_agent_after(client, res)))
         elif args.command == "edit-append":
             res = client.append_text(
                 args.doc,
@@ -1558,7 +1558,7 @@ def _dispatch(args: argparse.Namespace, parser: argparse.ArgumentParser) -> int:
                 tab_id=args.tab,
                 dry_run=args.dry_run,
             )
-            _print_json(_with_how_to_change(add_calling_agent_after(client, res)))
+            _print_json(_with_how_to_change(note_calling_agent_after(client, res)))
         elif args.command == "edit-replace-all":
             new_text = args.from_md.read_text(encoding="utf-8") if args.from_md else args.text
             res = client.replace_all(
@@ -1595,7 +1595,7 @@ def _dispatch(args: argparse.Namespace, parser: argparse.ArgumentParser) -> int:
                 write_mode=_edit_write_mode(args.mode),
                 dry_run=args.dry_run,
             )
-            _print_json(_with_how_to_change(add_calling_agent_after(client, res)))
+            _print_json(_with_how_to_change(note_calling_agent_after(client, res)))
         elif args.command == "link_doc_names":
             if args.unattended and args.tab is not None:
                 parser.error("--unattended works on the first tab, so it can't go with --tab.")
@@ -1629,7 +1629,7 @@ def _dispatch(args: argparse.Namespace, parser: argparse.ArgumentParser) -> int:
                 occurrence=args.occurrence,
                 tab_id=args.tab,
             )
-            _print_json(_with_how_to_change(add_calling_agent_after(client, res, post=args.text)))
+            _print_json(_with_how_to_change(note_calling_agent_after(client, res, post=args.text)))
         elif args.command == "reply":
             res = client.reply(
                 args.doc,
@@ -1639,7 +1639,7 @@ def _dispatch(args: argparse.Namespace, parser: argparse.ArgumentParser) -> int:
                 resolve=args.resolve,
                 reopen=args.reopen,
             )
-            _print_json(_with_output_state(add_calling_agent_after(client, res, post=args.text).model_dump()))
+            _print_json(_with_output_state(note_calling_agent_after(client, res, post=args.text).model_dump()))
         elif args.command == "notified_agents_change":
             named = change_notified_agents(
                 client,
