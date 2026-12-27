@@ -237,7 +237,7 @@ def show_finding(finding: Finding, main: Main, sightings: dict[str, Sighting]) -
         "id": finding.id,
         "program": program,
         "other_programs": [path for path in places if path != program],
-        "line": next(lines[piece] for piece in finding.pieces if piece in lines),
+        "line": min(lines[piece] for piece in finding.pieces if piece in lines),
         "message": finding.message,
         "shown_when": finding.shown_when,
         "right_step": finding.right_step,

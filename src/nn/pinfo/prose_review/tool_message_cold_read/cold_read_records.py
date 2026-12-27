@@ -31,7 +31,7 @@ class Finding:
 
     id: str
     found_at: str
-    pieces: list[str]  # their texts, in the message's order
+    pieces: list[str]  # their texts
     batch_programs: list[str]
     message: str
     shown_when: str
