@@ -299,8 +299,25 @@ def test_the_sweep_replies_and_closes_in_one_write(google, run_sweep_resolve, do
         [{"commentAction": "REOPEN"}],
         [{"author": None}],
         [{"createTime": "soon"}],
+        [{"deleted": True}],
+        [{"post_id": "post.first"}, {"deleted": True}],
+        [{}, {"deleted": True, "post_id": "post.newer"}],
     ],
-    ids=["no_reply", "user_wrote_it", "too_young", "question", "other_word", "other_id", "user_answered", "reopened_the_thread", "no_author", "no_time"],
+    ids=[
+        "no_reply",
+        "user_wrote_it",
+        "too_young",
+        "question",
+        "other_word",
+        "other_id",
+        "user_answered",
+        "reopened_the_thread",
+        "no_author",
+        "no_time",
+        "deleted",
+        "deleted_after_a_done",
+        "deleted_after_the_named_one",
+    ],
 )
 def test_the_sweep_is_refused_unless_the_thread_is_settled(google, run_sweep_resolve, doc, replies) -> None:
     _thread(doc, "comment.user")["replies"].extend(_reply(**reply) for reply in replies)
@@ -617,6 +634,29 @@ def test_read_lists_the_threads_whose_last_message_is_the_users(google, run_comm
         assert all(other not in listed for other in ("comment.user", "suggest.user", "suggest.unanswered")), listed
 
 
+def test_each_waiting_thread_has_the_fields_of_its_last_message(google, run_command, run_mcp_tool) -> None:
+    long_text = "Words that go on. " * 100
+    doc = google.add(google.text(f"{HEADER}Some words here"), google.text(" and more", inserted_by="suggest.a"), google.text(f".\n{long_text}\n"))
+    doc.comment_on("words here", "comment.a", USER)
+    for author, content, created in ((AGENT, "Question: which?", "2026-01-02T00:00:00Z"), (USER, "The second.", "2026-01-03T10:00:00Z")):
+        _thread(doc, "comment.a")["replies"].append(_reply(author, content, post_id=content, createTime=created))
+    doc.comment_on(long_text, "comment.long", USER)
+    doc.add_thread("suggestion", "suggest.a", USER, "")
+    _thread(doc, "suggest.a")["summaryText"] = "Add: “ and more”"
+    expected = {
+        "comment.a": {"kind": "comment", "on": "words here", "last_message": "The second.", "author": USER, "time": "2026-01-03T10:00:00Z"},
+        "suggest.a": {"kind": "suggestion", "last_message": "", "author": USER, "time": "2026-01-01T00:00:00Z"},
+    }
+    for out in (run_command("read", google.doc_id).out, run_mcp_tool("gdocs_read", doc_id_or_url=google.doc_id)):
+        entries = {entry["id"]: entry for entry in out["threads_awaiting_agent"]}
+        assert entries.keys() == {"comment.a", "comment.long", "suggest.a"}, entries
+        for thread_id, fields in expected.items():
+            assert entries[thread_id].items() >= fields.items(), entries[thread_id]
+        assert "and more" in entries["suggest.a"]["on"]
+        cut = entries["comment.long"]["on"]
+        assert cut.endswith("...") and long_text.startswith(cut.removesuffix("...")) and 10 < len(cut) < len(long_text), cut
+
+
 def test_read_gives_a_section_an_outline_or_the_tail(google, run_command) -> None:
     google.add(google.text(HEADER), *(google.text(f"{n} Part\n", style="HEADING_1") + google.text(f"Text of {n}.\n") for n in ("One", "Two", "Three")))
     section = run_command("read", google.doc_id, "--section", "two part").out["text"]
@@ -632,6 +672,7 @@ def test_a_section_ends_at_the_next_heading_of_its_level(google, run_command) ->
     google.add(google.text(HEADER), *(google.text(f"{name}\n", style=f"HEADING_{level}") + google.text(f"Text of {name}.\n") for name, level in parts))
     section = run_command("read", google.doc_id, "--section", "purpose").out["text"]
     assert "Text of 1. Purpose." in section and "Text of Detail." in section and "Text of Format." not in section
+    assert "# 1. Purpose\n" in section and "## Detail\n" in section and "# Format" not in section
     section = run_command("read", google.doc_id, "--section", "detail").out["text"]
     assert "Text of Detail." in section and "Text of 1. Purpose." not in section and "Text of Format." not in section
 
