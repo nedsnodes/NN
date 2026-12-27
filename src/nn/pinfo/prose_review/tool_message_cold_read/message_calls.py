@@ -14,7 +14,7 @@ from typing import Any
 
 from nn.common.prompt_file__common import read_prompt_file
 from nn.pinfo.prose_review.tool_message_cold_read.message_pieces import Batch, Program
-from nn.pinfo.prose_review.tool_message_cold_read.message_sightings import Sighting, find_rarest_sighting
+from nn.pinfo.prose_review.tool_message_cold_read.message_sightings import Sighting, can_be_counted, find_longest_part, find_rarest_sighting, normalize_text
 
 FOLDER = Path(__file__).parent
 SETUP_FILES = {
@@ -95,17 +95,24 @@ def read_batch(batch: Batch, programs: Mapping[str, Program], sightings: Mapping
         if not messages:
             return reading
         ids = [message.id for message in messages]
-        steps = check_read_answer(ask_and_note("read", messages=_show_for_reader(messages, batch, sightings)), ids)
+        pieces = {message.id: find_message_pieces(message, batch, programs) for message in messages}
+        steps = check_read_answer(ask_and_note("read", messages=_show_for_reader(messages, pieces, sightings)), ids)
         judgments = check_compare_answer(ask_and_note("compare", messages=_show_for_judge(messages, steps)), ids)
     except UnusableAnswerError as error:
         reading.problem = str(error)
         return reading
     reading.findings = [
-        MessageFinding(tuple(batch.pieces[number - 1] for number in message.pieces), message, steps[message.id], judgments[message.id])
-        for message in messages
-        if judgments[message.id].verdict != "ok"
+        MessageFinding(pieces[message.id], message, steps[message.id], judgments[message.id]) for message in messages if judgments[message.id].verdict != "ok"
     ]
     return reading
+
+
+def find_message_pieces(message: ListedMessage, batch: Batch, programs: Mapping[str, Program]) -> tuple[str, ...]:
+    """The message's pieces: those that the list call gave, and then those of the batch's programs that are read in another batch."""
+    given = [batch.pieces[number - 1] for number in message.pieces]
+    text = normalize_text(message.text)
+    others = {piece for path in batch.programs for piece in programs[path].pieces if piece not in batch.pieces}
+    return (*given, *sorted(piece for piece in others if can_be_counted(piece) and find_longest_part(piece) in text))
 
 
 # --- The briefs. Each piece and each message is a line of its own, with its text as a JSON string. ---
@@ -123,11 +130,11 @@ def _show_pieces(pieces: Sequence[str]) -> str:
     return "\n".join(_show_text(number, piece) for number, piece in enumerate(pieces, 1))
 
 
-def _show_for_reader(messages: Sequence[ListedMessage], batch: Batch, sightings: Mapping[str, Sighting]) -> str:
+def _show_for_reader(messages: Sequence[ListedMessage], pieces: Mapping[str, Sequence[str]], sightings: Mapping[str, Sighting]) -> str:
     lines = []
     for message in messages:
         lines += ["", _show_text(message.id, message.text), _show_line("Situation", message.shown_when)]
-        if rarest := find_rarest_sighting([batch.pieces[number - 1] for number in message.pieces], sightings):
+        if rarest := find_rarest_sighting(pieces[message.id], sightings):
             newest = rarest.newest_case
             lines.append(_show_line("Real case, what the agent had run", newest.command) if newest.command else "- Real case, from a hook")
             lines.append(_show_line("Real case, what it saw", newest.excerpt))

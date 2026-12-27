@@ -323,6 +323,7 @@ def send_findings(main: Main, folder: RecordsFolder, sightings: dict[str, Sighti
 def run_cold_read(outside: Outside, program_paths: list[str], dry_run: bool) -> dict[str, Any]:
     output: dict[str, Any] = {
         "output_state": "error",
+        **({"dry_run": True} if dry_run else {}),
         "changed": False,
         "reasons": [],
         "warnings": [],
@@ -382,11 +383,9 @@ def _read_and_send(outside: Outside, folder: RecordsFolder, program_paths: list[
     records = folder.change(lambda records: note_pieces_on_main(records, pieces, started)) if is_real else folder.read()
     unread = find_unread(pieces, records)
     selected = [program for path, program in main.programs.items() if path in chosen]
-    wanted = {piece for program in selected for piece in program.pieces} if is_trial else unread.new | unread.old
-    waiting = set() if is_trial else {piece for finding in records.findings if finding.sent_at is None for piece in finding.pieces}
     output["warnings"] += find_missing_transcripts(outside.home)
-    sightings = count_sightings(wanted | waiting, outside.home, started)
-    batches = build_batches(selected, wanted) if is_trial else choose_batches(main, records, unread, sightings, started)
+    sightings = count_sightings(pieces, outside.home, started)  # of those already read too: an unread message can hold them
+    batches = build_batches(selected, pieces) if is_trial else choose_batches(main, records, unread, sightings, started)
     ask = build_ask(outside, main)
     build_notice([])  # like build_ask, so that a missing or broken file stops the run before any model runs
     if dry_run:
