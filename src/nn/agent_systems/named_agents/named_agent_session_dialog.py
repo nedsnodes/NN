@@ -132,7 +132,7 @@ def read_session_dialog(transcript: Path) -> SessionDialog:
                     # next turn counts for this, so that a much later one doesn't hide a short message that was never read.
                     delivered += [queued for queued in queued_since_user_turn if f"\n{queued.text}\n" in f"\n{turn.text}\n"]
                     queued_since_user_turn = []
-                dialog.unread = [queued for queued in dialog.unread if queued not in delivered]
+                dialog.unread = [queued for queued in dialog.unread if not any(queued is read for read in delivered)]  # two may be equal
                 if origin.get("kind") == "peer" and origin.get("name"):
                     peer_names[str(origin.get("from"))] = str(origin["name"])
     return dialog
