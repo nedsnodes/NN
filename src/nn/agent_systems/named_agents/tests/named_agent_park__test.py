@@ -1267,6 +1267,7 @@ def test_a_session_that_ends_before_an_automatic_park_closes_it_counts_as_crashe
     ready.at(moment, ready.end_session)
     before = ready.record.read_bytes()
     automatic()
+    assert [name for _, name in ready.renames] == (["park"] if moment == GONE_AT["the last 20 seconds"] else [])
     assert ready.killed_at is None and ready.messages == [] and ready.record.read_bytes() == before and ready.session_list() == []
     assert start_main([CODER, ACCOUNT], ready.start_paths, run=ready.run) == 0
     assert json.loads(capsys.readouterr().out)["resumed"] is True and helpers(ready) == [CODER]  # after a crash there is no automatic park
