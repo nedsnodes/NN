@@ -16,7 +16,6 @@ import json
 import re
 import shlex
 import sys
-from collections import Counter
 from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -268,20 +267,22 @@ class _ComparedLine(str):
 def _numbers_as_marks(lines: Sequence[str], items: Collection[int], after: Sequence[str]) -> tuple[list[_ComparedLine], list[_ComparedLine]]:
     """The saved lines, of which items are real numbered items, and those of the edited draft, with _NUMBER for each number that Google counts.
 
-    A line of the draft is one of those items if it has the same words, but no more lines than there are such items. Those with the same number go first.
+    A line of the draft is one of those items if it has the same words, but no more lines than there are such items. Lines that stand where they stood
+    go first, and then those with the item's number.
     """
     saved = [_ComparedLine(_TYPED_NUMBER_RE.sub(_NUMBER, line) if n in items else line, line) for n, line in enumerate(lines)]
-    typed = {line for n, line in enumerate(lines) if n not in items}
-    left = Counter(str(saved[n]) for n in items)
     marked = [_TYPED_NUMBER_RE.sub(_NUMBER, line) for line in after]
-    exact = Counter(lines[n] for n in items)
-    found: set[int] = set()
-    for is_exact in (True, False):
-        for n, line in enumerate(after):
-            if n not in found and line not in typed and left[marked[n]] and (exact[line] or not is_exact):
+    blocks = difflib.SequenceMatcher(None, lines, after, autojunk=False).get_matching_blocks()
+    same = {a + n: b + n for a, b, size in blocks for n in range(size)}
+    found = {same[n] for n in items if n in same}
+    rest = [n for n in range(len(after)) if n not in same.values()]
+    left = [n for n in items if n not in same]
+    for texts, new_texts in ((lines, after), (saved, marked)):
+        for item in list(left):
+            if (n := next((n for n in rest if new_texts[n] == texts[item]), None)) is not None:
                 found.add(n)
-                left[marked[n]] -= 1
-                exact[line] -= is_exact
+                rest.remove(n)
+                left.remove(item)
     return saved, [_ComparedLine(marked[n] if n in found else line, line) for n, line in enumerate(after)]
 
 
