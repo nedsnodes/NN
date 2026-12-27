@@ -22,7 +22,6 @@ FOLDER = Path(__file__).parents[1]
 CHECK = "src/nn/design_to_main/git_and_github/git_hooks_install/git_hook_check.py"
 HOOKS = ("pre-commit", "pre-merge-commit", "pre-push")
 OURS = "Written by nn.design_to_main.git_and_github.git_hooks_install"
-CHANGED_FILES_CHECK = Path(__file__).parents[4] / "tools/changed_files_check"
 FOREIGN = "#!/bin/sh\nexit 0\n"
 
 
@@ -384,7 +383,7 @@ def test_the_check_judges_what_the_commit_takes_in_the_worktree_that_commits(mac
     machine.git(machine.worktree, "add", ".")
     machine.git(machine.worktree / "folder", "commit", "-qm", "x", "taken", agent=ME)
     arguments, folder, python_path, *staged = runs.read_text().splitlines()
-    assert arguments == f"-P {machine.nn / 'src/nn/tools/changed_files_check/__main__.py'} check_changes --staged"
+    assert arguments == "-P -m nn.tools.changed_files_check check_changes --staged"
     assert Path(folder) == machine.worktree.resolve() and python_path == "PYTHONPATH=" and staged == ["folder/taken"]
 
 
@@ -431,7 +430,8 @@ def test_when_the_staged_files_cannot_be_checked_one_line_says_so_and_the_commit
     before, start = machine.head(machine.worktree), time.monotonic()
     done = machine.commit(machine.worktree)
     [line] = done.stderr.splitlines()
-    assert "changed_files_check" in line and machine.head(machine.worktree) != before
+    assert all(words in line for words in ("changed_files_check failed", "commit goes on", "tools_manager"))
+    assert machine.head(machine.worktree) != before
     assert time.monotonic() - start < 15
 
 
@@ -448,7 +448,6 @@ def test_the_hook_understands_the_real_changed_files_check(machine):
 
     commit(GLOSSARY, ROSTER)
     machine.git(machine.worktree, "update-ref", "refs/remotes/origin/main", "HEAD")  # where the check reads these two pages
-    shutil.copytree(CHANGED_FILES_CHECK, machine.nn / "src/nn/tools/changed_files_check", ignore=shutil.ignore_patterns("tests", "__pycache__"))
     (machine.nn / ".venv").symlink_to(sys.prefix)  # its python imports the package nn that is being tested
     done = commit(right)
     assert (done.returncode, done.stderr) == (0, "")
