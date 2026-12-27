@@ -69,16 +69,14 @@ def test_text_below_a_nested_item_becomes_a_bullet_at_the_top_level(google, appl
 
 
 @HEADERS
-def test_a_nested_numbered_item_below_another_becomes_a_bullet_at_the_top_level(google, apply, header) -> None:
-    doc = _doc(google, google.text("one\n", bullet="number"), google.text("two\nthree\n", bullet="nested number"), header=header)
+@pytest.mark.parametrize("above", [[("number", "one"), ("nested number", "two")], [("number", "one")]], ids=["nested", "top_level"])
+def test_a_nested_numbered_item_becomes_a_bullet_at_the_top_level(google, apply, header, above) -> None:
+    items = [google.text(f"{words}\n", bullet=kind) for kind, words in [*above, ("nested number", "three")]]
+    doc = _doc(google, *items, header=header)
     assert apply(_set("three", "bullet")).state == "applied"
-    assert doc.lines()[2:-1] == [("number", "one"), ("nested number", "two"), ("bullet", "three")] and doc.wrong_indents() == [], (
-        doc.lines(),
-        doc.wrong_indents(),
-    )
+    assert doc.lines()[2:-1] == [*above, ("bullet", "three")] and doc.wrong_indents() == [], (doc.lines(), doc.wrong_indents())
     if header == SUGGEST_HEADER:
-        before = [("number", "one"), ("nested number", "two"), ("nested number", "three")]
-        assert doc.lines(accepted=False)[2:-1] == before and doc.wrong_indents(accepted=False) == []
+        assert doc.lines(accepted=False)[2:-1] == [*above, ("nested number", "three")] and doc.wrong_indents(accepted=False) == []
 
 
 @HEADERS
