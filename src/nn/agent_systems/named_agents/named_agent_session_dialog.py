@@ -1,6 +1,6 @@
 """The dialog of a named agent's previous session, for its next session to read before it starts work.
 
-At each start of a new session, named_agent_start writes the dialog to ~/.local/state/nn-agents/NAME_previous_dialog.md,
+At each start of a new session, named_agent_start writes the dialog to ~/.local/state/nn-agents/NAME/previous_dialog.md,
 and the new session's first prompt tells it to read that file (named_agent_session_handoff_note.py). A program writes the dialog, so the retiring agent doesn't choose what its successor sees.
 
 The dialog keeps, word for word: what the user typed, what the agent wrote, messages from other agents and the agent's

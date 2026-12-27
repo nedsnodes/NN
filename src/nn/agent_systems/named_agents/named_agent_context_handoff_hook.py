@@ -54,6 +54,7 @@ PARK_WAITS_FILE = Path(__file__).with_name("named_agent_context_handoff_hook_par
 QUIET_PARK_SESSION_SUFFIX = "-quiet-park"
 PARK_HELPER_SESSION_SUFFIXES = (QUIET_PARK_SESSION_SUFFIX, "-park")  # "-park" is named_agent_message_wake_hook.PARK_SESSION_SUFFIX
 TMUX_TIMEOUT_S = 2
+SESSION_RECORD_FILE_NAME = "session_record.json"
 
 Runner = Callable[..., subprocess.CompletedProcess]
 
@@ -129,6 +130,11 @@ def find_session_handoff_note(state_folder: Path, name: str, session_id: str) ->
     return state_folder / name / "session_handoff_notes" / f"{session_id}.md"
 
 
+def find_session_record(state_folder: Path, name: str) -> Path:
+    """The file that names NAME's current session (named_agent_session_record.py)."""
+    return state_folder / name / SESSION_RECORD_FILE_NAME
+
+
 def is_own_session(session_id: object, session_record: Path) -> bool:
     """Whether NAME's session record names this session."""
     try:
@@ -144,7 +150,7 @@ class ParkStatePaths:
     state_folder: Path
 
     def session_record(self, name: str) -> Path:
-        return self.state_folder / f"{name}-session.json"
+        return find_session_record(self.state_folder, name)
 
 
 def build_park_waits_reminder(
