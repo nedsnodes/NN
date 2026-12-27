@@ -29,6 +29,7 @@ from nn.operations.maintenance.failed_calls_digest.failed_calls_digest import (
     read_known,
     run_failed_calls_digest_cli,
 )
+from nn.operations.maintenance.tests import command_failure__common as command_failure
 from nn.operations.maintenance.tests.command_output__common import read_command_output
 from nn.operations.maintenance.tests.root_cause_sign__common import make_sign, read_counts, write_signs
 from nn.operations.maintenance.transcript_sweep.transcript_sweep import FailedCall
@@ -420,6 +421,37 @@ def test_an_error_line_is_a_usage_error_after_a_usage_line_or_with_the_whole_nam
     paths = _home(tmp_path, [("python -m nn.x.transcript_sweep", f"Exit code 2\n{result}")])
     _, output = _run(paths, capsys)
     assert output["failed_calls"] == 1 and (output["by_kind"].get(CLI_USAGE, 0) == 1) is is_usage
+
+
+@pytest.mark.parametrize("case", command_failure.RESULTS)
+def test_what_a_command_really_prints_is_a_usage_error_only_if_it_has_one(tmp_path, capsys, case):
+    result, is_usage = command_failure.results(capsys)[case]
+    _, output = _run(_home(tmp_path, [(command_failure.COMMAND, f"Exit code 2\n{result}")]), capsys)
+    assert output["failed_calls"] == 1 and (output["by_kind"].get(CLI_USAGE, 0) == 1) is is_usage
+
+
+@pytest.mark.parametrize(
+    ("reasons", "repeats"),
+    [
+        (("the server answered 503", "the server answered 503"), 1),
+        (("NnGdocsError: the server is busy", "KeyError: no such page"), 0),
+        (("NnGdocsError: the page could not be read, because the server is busy", "NnGdocsError: the page could not be read, because it is gone"), 0),
+    ],
+    ids=["same", "different", "same start"],
+)
+def test_two_runtime_errors_of_a_command_are_a_repeat_only_with_the_same_text(tmp_path, capsys, reasons, repeats):
+    failures = [(command_failure.COMMAND, f"Exit code 2\n{command_failure.runtime_error(capsys, reason)}") for reason in reasons]
+    _, output = _digest(_home(tmp_path, failures), capsys, model=_Model(state="error"))
+    assert (output["failed_calls"], len(output["repeats"])) == (2, repeats)
+
+
+@pytest.mark.parametrize("second", ["NnGdocsError: the page is gone", "KeyError: no such page"])
+def test_another_runtime_error_of_a_command_is_new_after_the_first_was_reported(tmp_path, capsys, second):
+    first, other = ((command_failure.COMMAND, f"Exit code 2\n{command_failure.runtime_error(capsys, r)}") for r in ("NnGdocsError: the server is busy", second))
+    paths = _home(tmp_path, [first, first])
+    assert _digest(paths, capsys)[0] == 1
+    _replace_failures(tmp_path, [other, other])
+    assert _digest(paths, capsys)[0] == 1
 
 
 # --- skipped transcript lines ---

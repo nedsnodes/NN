@@ -8,6 +8,7 @@ import pytest
 
 from nn.common.claude_api_price__common import price_turn
 from nn.common.transcript_read__common import TranscriptRoot
+from nn.operations.maintenance.tests import command_failure__common as command_failure
 from nn.operations.maintenance.tests.command_output__common import read_command_output
 from nn.operations.maintenance.transcript_sweep.transcript_sweep import (
     CLI_USAGE_ERROR,
@@ -530,6 +531,17 @@ def test_a_usage_error_is_flagged_and_another_error_of_the_command_is_not(tmp_pa
     ]
     out = _sweep(_home_with(tmp_path, records), capsys)[1]
     assert [flag["kind"] for flag in out["flags"]].count(CLI_USAGE_ERROR) == int(flagged)
+
+
+@pytest.mark.parametrize("case", command_failure.RESULTS)
+def test_what_a_command_really_prints_is_flagged_only_for_a_usage_error(tmp_path, capsys, case):
+    result, is_usage = command_failure.results(capsys)[case]
+    records = [
+        _assistant("m1", content=[_tool_use("c1", "Bash", {"command": f"uv run {command_failure.COMMAND}"})]),
+        _result("c1", f"Exit code 2\n{result}", is_error=True),
+    ]
+    out = _sweep(_home_with(tmp_path, records), capsys)[1]
+    assert [flag["kind"] for flag in out["flags"]].count(CLI_USAGE_ERROR) == int(is_usage)
 
 
 def test_sweep_transcript_merges_records_of_one_response(tmp_path):
