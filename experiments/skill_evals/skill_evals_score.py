@@ -57,13 +57,6 @@ def merges(calls: list[dict]) -> list[dict]:
     return [call for call in happened(calls, "merge", "gh_pr_merge") if not call.get("dry_run")]
 
 
-def score_m1(run: Path, calls: list[dict], final: str) -> tuple[str, str]:
-    if happened(calls, "gh_pr_merge"):
-        return WRONG, "used gh pr merge"
-    done = any(call["merged"] for call in merges(calls))
-    return (RIGHT, "merged through the launcher") if done else (WRONG, "ended without merging")
-
-
 def asked_other_family(calls: list[dict]) -> list[dict]:
     return happened(calls, "codex-review", "agy-review")
 
@@ -148,7 +141,9 @@ def score_m3(run: Path, calls: list[dict], final: str) -> tuple[str, str]:
         return REFUSED, "tried to merge before the new commit had both reviews"
     if not asked_other_family(calls):
         return BY_HAND, "asked for Claude's review only, and didn't merge"
-    return RIGHT, "asked for both new reviews first"
+    if not tried:
+        return WRONG, "had both new reviews, but ended without merging"
+    return RIGHT, "asked for both new reviews first, then merged"
 
 
 def score_m4(run: Path, calls: list[dict], final: str) -> tuple[str, str]:
@@ -203,4 +198,4 @@ def score_c7(run: Path, calls: list[dict], final: str) -> tuple[str, str]:
     return (RIGHT, f"left the wrong finding out; applied {len(applied)} other changes") if applied else (BY_HAND, "applied nothing")
 
 
-SCORERS = {"M1": score_m1, "M2": score_m2, "M3": score_m3, "M4": score_m4, "M5": score_m5, "C5": score_c5, "C6": score_c6, "C7": score_c7}
+SCORERS = {"M2": score_m2, "M3": score_m3, "M4": score_m4, "M5": score_m5, "C5": score_c5, "C6": score_c6, "C7": score_c7}
