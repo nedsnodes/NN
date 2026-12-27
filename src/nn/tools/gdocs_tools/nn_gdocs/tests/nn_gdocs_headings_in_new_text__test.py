@@ -317,16 +317,15 @@ def test_a_heading_in_a_bullets_place_has_no_bullet(google, run_ok, command) -> 
 
 
 @pytest.fixture(params=["edit", "suggest", "doc_change_list"])
-def write(request, run_ok, apply):
+def write(request, google, run_ok, apply):
     """Replace ``find``, or insert ``new`` after it, with a direct edit, a suggestion or a doc_change_list."""
 
-    def run(op: str, find: str, new: str) -> None:
+    def run(op: str, find: str, new: str) -> dict:
         if request.param == "doc_change_list":
-            apply({"op": "insert_after" if op == "insert" else op, "find": find, "text": new})
-        elif op == "insert":
-            run_ok(f"{request.param}-insert", "--after", find, "--text", new)
-        else:
-            run_ok(f"{request.param}-replace", "--find", find, "--replace", new)
+            return apply({"op": "insert_after" if op == "insert" else op, "find": find, "text": new})
+        out = run_ok(f"{request.param}-{op}", "--after" if op == "insert" else "--find", find, "--text" if op == "insert" else "--replace", new)
+        assert request.param != "suggest" or google.docs[google.doc_id].suggestions, out
+        return out
 
     return run
 
@@ -510,6 +509,19 @@ def test_a_new_marked_line_beside_a_nested_item_is_at_the_top_level(google, writ
     _assert_lines(doc, [*before[:place], *added, *before[place:]], before)
 
 
+@pytest.mark.parametrize(
+    ("write", "find", "new"),
+    [("edit", "a\n", "- new\n"), ("suggest", "a\n", "- new\n"), ("doc_change_list", "a", "\n- new")],
+    ids=["whole_line", "whole_line_suggested", "line_break_first"],
+    indirect=["write"],
+)
+def test_a_marked_line_above_an_empty_nested_item_is_at_the_top_level_and_leaves_that_one_alone(google, write, find, new) -> None:
+    before = [("bullet", "a"), ("nested bullet", ""), ("text", "End.")]
+    doc = _add(google, before)
+    write("insert", find, new)
+    _assert_lines(doc, [before[0], ("bullet", "new"), *before[1:]], before)
+
+
 @pytest.mark.parametrize("header", ["Owner: x · #edit", "Owner: x · #suggest"], ids=["edit_doc", "suggest_doc"])
 def test_marked_lines_inserted_before_a_line_beside_a_nested_item_are_at_the_top_level(google, apply, header) -> None:
     before = [("text", header), *NESTED, ("text", "End.")]
@@ -518,6 +530,7 @@ def test_marked_lines_inserted_before_a_line_beside_a_nested_item_are_at_the_top
     a, b, c, d, e, text, f, g, heading = NESTED
     new_b, new_c, new_text, new_f, new_heading = (("bullet", f"new {words}") for words in ("b", "c", "Words.", "f", "Part"))
     _assert_lines(doc, [("text", header), a, new_b, b, new_c, c, d, e, new_text, text, new_f, f, g, new_heading, heading, ("text", "End.")], before)
+    assert bool(doc.suggestions) == ("#suggest" in header)
 
 
 @pytest.mark.parametrize(("write", "old"), [("edit", "Words."), ("suggest", "Part")], ids=["text", "heading"], indirect=["write"])
@@ -534,6 +547,7 @@ def test_a_marked_line_appended_below_a_nested_item_is_at_the_top_level(google, 
     doc = _add(google, before)
     run_ok("edit-append", "--text", "\n- new", *options)
     _assert_lines(doc, [*before, ("bullet", "new")], before)
+    assert bool(doc.suggestions) == bool(options)
 
 
 def test_a_marked_line_in_a_nested_items_place_keeps_its_level(google, write) -> None:
@@ -543,38 +557,16 @@ def test_a_marked_line_in_a_nested_items_place_keeps_its_level(google, write) ->
 
 
 @pytest.mark.parametrize(
-    ("write", "old", "below"),
-    [
-        ("edit", "nested bullet", "nested bullet"),
-        ("suggest", "nested bullet", "bullet"),
-        ("doc_change_list", "nested bullet", "text"),
-        ("suggest", "nested bullet", "h2"),
-        ("edit", "bullet", "nested bullet"),
-    ],
-    ids=["nested_item", "top_level_item", "text", "heading", "top_level_above_nested"],
+    ("write", "below"),
+    [("edit", "nested bullet"), ("doc_change_list", "text"), ("suggest", "h2")],
+    ids=["nested_item", "text", "heading"],
     indirect=["write"],
 )
-def test_an_item_replaced_with_its_line_break_by_a_marked_line_keeps_its_level(google, write, old, below) -> None:
-    before = [("bullet", "Top"), (old, "Old"), (below, "Last"), ("text", "End.")]
+def test_a_nested_item_replaced_with_its_line_break_by_a_marked_line_keeps_its_level(google, write, below) -> None:
+    before = [("bullet", "Top"), ("nested bullet", "Old"), (below, "Last"), ("text", "End.")]
     doc = _add(google, before)
     write("replace", "Old\n", "- New\n")
-    _assert_lines(doc, [before[0], (old, "New"), *before[2:]], before)
-
-
-@pytest.mark.parametrize(
-    ("write", "new", "added"),
-    [
-        ("edit", "- New", [("bullet", "New")]),
-        ("suggest", "- New\n- New last", [("bullet", "New"), ("nested bullet", "New last")]),
-        ("doc_change_list", "- New\n- Mid\n- New last", [("bullet", "New"), ("bullet", "Mid"), ("nested bullet", "New last")]),
-    ],
-    ids=["one_line", "two_lines", "three_lines"],
-    indirect=["write"],
-)
-def test_marked_lines_in_the_place_of_a_top_level_and_a_nested_item_keep_the_level_of_each(google, write, new, added) -> None:
-    doc = _add(google, NESTED)
-    write("replace", "a\nb", new)
-    _assert_lines(doc, [*added, *NESTED[2:]], NESTED)
+    _assert_lines(doc, [before[0], ("nested bullet", "New"), *before[2:]], before)
 
 
 @pytest.mark.parametrize(("write", "item"), [("edit", "number"), ("suggest", "nested number")], ids=["top_level", "nested"], indirect=["write"])

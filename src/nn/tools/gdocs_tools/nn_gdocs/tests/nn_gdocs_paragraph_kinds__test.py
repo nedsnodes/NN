@@ -64,13 +64,22 @@ def test_text_below_a_nested_item_becomes_a_bullet_at_the_top_level(google, appl
     doc = _doc(google, google.text("one\n", bullet=True), google.text("two\n", bullet="nested bullet"), google.text("Plan\n"), header=header)
     assert apply(_set("Plan", "bullet")).state == "applied"
     assert doc.lines()[2:-1] == [("bullet", "one"), ("nested bullet", "two"), ("bullet", "Plan")] and doc.wrong_indents() == [], doc.lines()
+    if header == SUGGEST_HEADER:
+        assert doc.lines(accepted=False)[2:-1] == [("bullet", "one"), ("nested bullet", "two"), ("text", "Plan")] and doc.wrong_indents(accepted=False) == []
 
 
 @HEADERS
-def test_a_marked_line_above_a_nested_item_that_gets_a_new_kind_is_at_the_top_level(google, apply, header) -> None:
-    doc = _doc(google, google.text("one\n", bullet=True), google.text("two\n", bullet="nested bullet"), header=header)
-    assert apply(_set("two", "h2"), {"op": "insert_before", "find": "two", "text": "- New\n"}).state == "applied"
-    assert doc.lines()[2:-1] == [("bullet", "one"), ("bullet", "New"), ("h2", "two")] and doc.wrong_indents() == [], (doc.lines(), doc.wrong_indents())
+@pytest.mark.parametrize(
+    ("style", "old", "kind", "new"),
+    [(None, "nested bullet", "h2", "h2"), ("HEADING_2", "h2 nested bullet", "bullet", "nested bullet")],
+    ids=["item", "heading"],
+)
+def test_a_marked_line_above_a_nested_item_that_gets_a_new_kind_is_at_the_top_level(google, apply, header, style, old, kind, new) -> None:
+    doc = _doc(google, google.text("one\n", bullet=True), google.text("two\n", bullet="nested bullet", style=style), header=header)
+    assert apply(_set("two", kind), {"op": "insert_before", "find": "two", "text": "- New\n"}).state == "applied"
+    assert doc.lines()[2:-1] == [("bullet", "one"), ("bullet", "New"), (new, "two")] and doc.wrong_indents() == [], (doc.lines(), doc.wrong_indents())
+    if header == SUGGEST_HEADER:
+        assert doc.lines(accepted=False)[2:-1] == [("bullet", "one"), (old, "two")] and doc.wrong_indents(accepted=False) == []
 
 
 @HEADERS
@@ -389,11 +398,13 @@ def test_ends_list_changes_nothing_outside_a_list(google, apply) -> None:
     assert with_it.state == "applied" and not any(token.get("paragraph_changes") for token in doc.tokens), with_it
 
 
-def test_the_suggested_style_of_an_empty_item_in_the_middle_is_in_the_suggestion_ids(google, apply) -> None:
+def test_a_heading_suggested_above_an_empty_item_leaves_that_one_alone_and_names_its_suggestions(google, apply) -> None:
     doc = _doc(google, google.text("one\n\nthree\n", bullet=True), header=SUGGEST_HEADER)
+    before = doc.lines()
     result = apply({"op": "insert_after", "find": "one\n", "text": "# New\n"})
-    pending = {suggestion for token in doc.tokens for suggestion in token.get("paragraph_changes", {})}
-    assert result.state == "applied" and pending and pending <= set(result.out["changes"][0]["suggestion_ids"]), (result, pending)
+    assert doc.lines() == [*before[:3], ("h1", "New"), *before[3:]] and doc.lines(accepted=False) == before, doc.lines()
+    pending = {suggestion["suggestionId"] for suggestion in doc.suggestions}
+    assert result.state == "applied" and pending and pending == set(result.out["changes"][0]["suggestion_ids"]), (result, pending)
 
 
 @pytest.mark.parametrize(
