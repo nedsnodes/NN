@@ -130,11 +130,11 @@ def test_only_the_given_section_or_tab_is_searched(google, lines) -> None:
     ("words", "options"),
     [
         ([""], ()),
-        (["beta", ""], ()),
+        (["beta", " \t"], ()),
         (["beta"], ("--tail-chars", "5")),
         *((["beta"], (option,)) for option in ("--outline-only", "--include-closed", "--include-comments", "--include-suggestions", "--include-links")),
     ],
-    ids=["empty", "one_empty", "tail_chars", "outline_only", "include_closed", "include_comments", "include_suggestions", "include_links"],
+    ids=["empty", "one_only_whitespace", "tail_chars", "outline_only", "include_closed", "include_comments", "include_suggestions", "include_links"],
 )
 def test_wrong_usage_asks_google_nothing(google, read, capsys, words, options) -> None:
     google.add(google.text(HEADER + "Some beta.\n"))
@@ -162,9 +162,10 @@ def test_words_that_are_only_outside_the_given_section_are_not_found_there(googl
     assert (exit_code, out) == (1, "") and "First part" in err, (out, err)
 
 
-def test_an_empty_section_is_an_error(google, read) -> None:
-    google.add(_heading(google, "Part"), google.text("Some beta.\n"))
-    exit_code, out, err = read("beta", options=("--section", ""))
+@pytest.mark.parametrize("words", ["", " "], ids=["empty", "only_whitespace"])
+def test_a_section_without_words_is_an_error(google, read, words) -> None:
+    google.add(_heading(google, "First part"), google.text("Some beta.\n"))
+    exit_code, out, err = read("beta", options=("--section", words))
     assert (exit_code, out) == (2, "") and err.strip(), (out, err)
 
 
