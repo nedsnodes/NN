@@ -500,7 +500,7 @@ def test_waking_nn_leader_never_opens_it(mac):
 
 @pytest.fixture
 def mac_decide(sender):
-    sender.box.write_config(ned_box_ssh_destination="user@box")
+    sender.box.write_config(ned_box_ssh_destination="user@box", mac_agents=[NAME])  # mac_agents is ignored, so the hook asks ned-box about NAME all the same
     return lambda to, ssh: decide({"tool_input": {"to": to, "message": "hi"}, "cwd": "/w/sender_b"}, sender.paths, ssh, platform="darwin")
 
 

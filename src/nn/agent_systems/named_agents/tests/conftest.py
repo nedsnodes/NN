@@ -5,6 +5,7 @@ A command that the contract doesn't list fails the test."""
 
 import json
 import os
+import re
 import shutil
 import socket
 import subprocess
@@ -224,6 +225,7 @@ class Machine:
             return done(command, 0)
         if command[:4] == ["gh", "pr", "list", "--repo"]:
             assert command[5:10] == ["--limit", "200", "--json", "url,title,headRefName", "--jq"] and len(command) == 11, command
+            assert re.search(rf"(?<![\w-]){self.name}/", command[10]), command  # the filter keeps the pull requests of this agent's branches
             return done(command, 0, self.open_pull_requests.get(command[4], ""))
         raise AssertionError(f"the contract lists no such command: {command}")
 
