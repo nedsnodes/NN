@@ -25,6 +25,7 @@ OWNER = "code_review_system_manager"
 LEADER_CONTACT = "agent_systems_manager"  # a program can't message nn-leader, which runs on the Mac (agent_messaging__HLD, section 5)
 GATE_LOG_FOLDER = Path("/var/lib/nn-merge-gate/code-review")  # where the merge gate's account keeps the logs of the review tools
 STATE_FILE = Path.home() / ".local/state/late_agy_finding_alert/done.json"
+AGENTS_FILE = Path.home() / ".config/nn-agents/nn-agents.json"
 GIVE_UP_AFTER = timedelta(hours=24)  # agy has failed if it hasn't answered by then: a review takes at most 30 minutes
 SERIOUS = ("blocking", "important")
 
@@ -33,7 +34,7 @@ https://github.com/{repo}/pull/{number}
 
 {findings}
 
-Judge each finding by code_review__runbook, step 5.
+Judge each finding by code_review__runbook, step 5. If needed-reviews is running on this pull request, let it finish before you push.
 - If the pull request is still open, fix or decline them together with the other reviewers' findings. Skip what a newer commit has already fixed.
   If you decline all of them, and codex hasn't yet approved a commit after you declined them, put each finding and your reason in the description, push an empty commit and run needed-reviews again: codex's approval settles them only if it could read your reasons.
 - If it is merged, fix a real bug in a new pull request, and leave the rest.
@@ -47,6 +48,7 @@ class AlertPaths:
     not_awaited_log: Path = GATE_LOG_FOLDER / "agy_not_awaited.jsonl"
     review_log: Path = GATE_LOG_FOLDER / "pull_request_review.jsonl"
     state_file: Path = STATE_FILE
+    agents_file: Path = AGENTS_FILE
 
 
 def read_log(path: Path) -> list[dict]:
@@ -57,6 +59,12 @@ def read_log(path: Path) -> list[dict]:
 
 def find_commit(entry: dict) -> str:
     return f"{entry['repo']}#{entry['number']}@{entry['head_sha']}"
+
+
+def find_recipient(branch: str, agents: dict[str, dict]) -> str:
+    """The agent that the branch AGENT/TASK is named for, or OWNER if there is no such agent."""
+    author = branch.partition("/")[0]
+    return LEADER_CONTACT if author == "nn-leader" else author if "/" in branch and author in agents else OWNER
 
 
 def build_message(commit: dict, findings: list[dict]) -> str:
@@ -80,8 +88,7 @@ def alert_late_agy_findings(paths: AlertPaths, run: Runner, now: datetime, *, dr
     for key in waiting.keys() & answers.keys():
         commit, findings = waiting[key], [f for f in answers[key]["findings"] if f["severity"] in SERIOUS]
         if findings:
-            author, _, task = commit["branch"].partition("/")
-            recipient = LEADER_CONTACT if author == "nn-leader" else author if task else OWNER
+            recipient = find_recipient(commit["branch"], json.loads(paths.agents_file.read_text(encoding="utf-8"))["agents"])
             if dry_run:
                 output |= {"output_state": "planned", "changed": True, "sent": [*output["sent"], {"to": recipient, "number": commit["number"]}]}
                 continue
