@@ -1,0 +1,59 @@
+"""What changed_files_check says to an agent about its findings."""
+
+from __future__ import annotations
+
+import shlex
+import sys
+from pathlib import Path
+
+KEEP_COMMAND = "uv run --project ~/NN python -m nn.tools.changed_files_check keep_file"
+
+
+def write_line(entry: dict, worktree: Path) -> str:
+    """What is wrong with one file, what was done, and what to do.
+
+    entry: as judge makes it. The hook adds done ("moved", "set_aside" or "told"), to, untracked and taken.
+    """
+    path, right = entry["path"], entry["right_path"]
+    why = " ".join(finding["message"] for finding in entry["findings"])
+    old, new = (shlex.quote(str(worktree / name)) for name in (path, entry.get("to") or right or path))
+    if entry.get("done") == "moved":
+        return f"- Moved {path} to {right}. {why} Change whatever names the old path."
+    if entry.get("done") == "set_aside":
+        return (
+            f"- Set {path} aside: it is now {entry['to']}, where Git ignores it. {why} "
+            f"Choose its right path and put it there: mkdir -p FOLDER && mv -n {new} FOLDER/NAME"
+        )
+    if entry.get("exported"):
+        return (
+            f"- {path} breaks a rule. {why} It was not moved, because it is the export of a Google Doc: "
+            f"leave it here, and ask prose_info_manager with SendMessage to rename the doc and its export together."
+        )
+    if entry.get("taken"):
+        return f"- {path} should be {right}, but that file exists already. {why} Compare the two, keep what is needed of both, and overwrite neither unread."
+    if right:
+        move = "mv -n" if entry.get("untracked") else f"git -C {shlex.quote(str(worktree))} mv"
+        return (
+            f"- {path} should be {right}. {why} It was not moved. Once no command is still writing it, move it and change whatever names it: "
+            f"mkdir -p {shlex.quote(str((worktree / right).parent))} && {move} {old} {new}"
+        )
+    if entry["other_paths"]:
+        return f"- {path} breaks rules that want it in different places: {' or '.join(entry['other_paths'])}. {why} It was not moved. Ask the owners."
+    return f"- {path} breaks a rule. {why} Choose the right path and move it yourself, if it is yours."
+
+
+def write_ending(entries: list[dict], worktree: Path) -> str:
+    """How to disagree. It comes after the rules, because reading them is the point."""
+    owners = " and ".join(sorted({finding["owner"] for entry in entries for finding in entry["findings"]}))
+    path = shlex.quote(str(worktree / entries[0]["path"])) if len(entries) == 1 else "PATH"
+    where = "" if len(entries) == 1 else ", with the path that the file had, starting with the worktree's"
+    return (
+        f"If you know the rule and still want the file where it was, say why in one sentence, and commit the reason with the file{where}: "
+        f'{KEEP_COMMAND} {path} --reason "..."\n'
+        f"If a rule itself is wrong, tell {owners} at once with SendMessage."
+    )
+
+
+if __name__ == "__main__":
+    sys.stderr.write("changed_files_check: run the package instead: uv run python -m nn.tools.changed_files_check --help\n")
+    sys.exit(2)

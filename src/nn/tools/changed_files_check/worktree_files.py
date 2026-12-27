@@ -1,4 +1,4 @@
-"""What Git and the folder say about an agent's worktree: its new files, and the text of a file here and on main."""
+"""What Git and the folder say about an agent's worktree: its new files, what a commit changes, and the text of a file here, in Git and on main."""
 
 from __future__ import annotations
 
@@ -6,10 +6,14 @@ import os
 import subprocess
 import sys
 from collections.abc import Collection
+from functools import cached_property
 from pathlib import Path
+
+from nn.tools.changed_files_check.rule_set_types import Change
 
 GIT_TIME_LIMIT_S = 3
 MAX_FILE_BYTES = 1_000_000
+WRONG_PLACE_FOLDER = "temp/wrong_place"  # Git ignores temp/
 UNFINISHED = ("MERGE_HEAD", "CHERRY_PICK_HEAD", "REVERT_HEAD", "rebase-merge", "rebase-apply")  # what Git keeps in its folder meanwhile
 
 
@@ -50,6 +54,10 @@ class WorktreeFiles:
     def exists(self, path: str) -> bool:
         return (self.worktree / path).exists()
 
+    def is_inside(self, path: str) -> bool:
+        """Whether path really is in the worktree. A link, .. or an absolute path could lead out of it."""
+        return (self.worktree / path).parent.resolve().is_relative_to(self.worktree.resolve())
+
     def read(self, path: str) -> str | None:
         file = self.worktree / path
         return read_text(file.read_bytes()) if file.is_file() and file.stat().st_size <= MAX_FILE_BYTES else None
@@ -61,6 +69,55 @@ class WorktreeFiles:
             if "does not exist in" in str(error) or "exists on disk, but not in" in str(error):
                 return None
             raise
+
+
+def move_file(old: Path, new: Path) -> bool:
+    """False, with nothing changed, if new exists or can't be made. A hard link fails then, where a rename would overwrite."""
+    try:
+        new.parent.mkdir(parents=True, exist_ok=True)
+        os.link(old, new)
+    except OSError:
+        return False
+    old.unlink()
+    return True
+
+
+def get_branch(worktree: Path) -> str:
+    """ "" on a detached HEAD."""
+    return run_git(worktree, "branch", "--show-current").decode("utf-8", "surrogateescape").strip()
+
+
+class GitFiles(WorktreeFiles):
+    """The FileLookup of a commit, or of Git's index (commit "")."""
+
+    def __init__(self, worktree: Path, commit: str):
+        super().__init__(worktree)
+        self.commit = commit
+
+    @cached_property
+    def paths(self) -> frozenset[str]:
+        arguments = ("ls-tree", "-r", "--name-only", self.commit) if self.commit else ("ls-files",)
+        return frozenset(list_paths(self.worktree, *arguments))
+
+    def exists(self, path: str) -> bool:
+        return path in self.paths or any(name.startswith(f"{path}/") for name in self.paths)
+
+    def read(self, path: str) -> str | None:
+        return read_text(run_git(self.worktree, "show", f"{self.commit}:{path}")) if path in self.paths else None
+
+
+def list_changes(worktree: Path, base: str, commit: str) -> list[Change]:
+    """What the commit, or the index (commit ""), changes against base."""
+    between = (base, commit) if commit else ("--cached", base)
+    fields = iter(list_paths(worktree, "diff", "--name-status", "--find-renames", *between))
+    changes = []
+    for status in fields:
+        path = next(fields)
+        if status[0] == "R":
+            changes.append(Change(next(fields), "moved", path))
+        else:
+            changes.append(Change(path, {"A": "new", "D": "deleted"}.get(status[0], "changed")))
+    return changes
 
 
 def list_on_main(worktree: Path, paths: Collection[str], untracked: Collection[str]) -> set[str]:

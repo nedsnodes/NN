@@ -1,0 +1,71 @@
+"""keep_file: keep a file at a path that breaks a rule, with its maker's reason.
+
+If the hook moved the file or set it aside, this brings it back first. The reason goes into a small file of its own in
+kept_files/, which is committed with the file, so every caller and the reviewers see it. Nobody judges the reason: the
+maker had to read the rule to give one, and that is what helps.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import sys
+import time
+from pathlib import Path
+
+from nn.tools.changed_files_check.findings_log import get_finding_id, read_lines, write_lines
+from nn.tools.changed_files_check.judging import get_kept_file, judge
+from nn.tools.changed_files_check.rule_set_types import Change
+from nn.tools.changed_files_check.rule_sets import RULE_SETS, RuleSet
+from nn.tools.changed_files_check.worktree_files import WRONG_PLACE_FOLDER, WorktreeFiles, get_branch, move_file
+
+TIME_LIMIT_S = 5
+
+
+def refuse(path: str, reason: str) -> dict:
+    return {"output_state": "refused", "path": path, "changed": False, "reasons": [reason]}
+
+
+def find_moved_file(path: str, files: WorktreeFiles, branch: str, home: Path) -> str | None:
+    """Where the hook put the file that was at path, if it is still there."""
+    moves = [line for line in read_lines(home) if (line.get("worktree"), line.get("branch"), line.get("path")) == (files.worktree.name, branch, path)]
+    places = [f"{WRONG_PLACE_FOLDER}/{path}", *(line["to"] for line in reversed(moves) if line.get("to"))]
+    return next((place for place in places if files.is_inside(place) and (files.worktree / place).is_file()), None)
+
+
+def keep_file(path: str, reason: str, worktree: Path, home: Path, rule_sets: tuple[RuleSet, ...] = RULE_SETS) -> dict:
+    files = WorktreeFiles(worktree)
+    target = worktree / path
+    branch = get_branch(worktree)
+    moved_to = find_moved_file(path, files, branch, home)
+    if moved_to and files.exists(path):
+        return refuse(path, f"The file that the check took from {path} is at {moved_to}, and something else is at {path} now. Compare the two and move one.")
+    if moved_to is None and not target.is_file():
+        return refuse(path, f"No file is at {path}, and the check put none from there anywhere else on this branch. Give the path that the file had.")
+    if moved_to and not move_file(worktree / moved_to, target):
+        raise OSError(f"{moved_to} could not be moved back to {path}")
+    is_kept = False
+    try:
+        entries, failures = judge([(rule_set, [Change(path, "new")]) for rule_set in rule_sets], files, time.monotonic() + TIME_LIMIT_S, use_reasons=False)
+        if failures:
+            raise RuntimeError(f"the rules {failures[0].rule_set.name} didn't judge the file: {failures[0].cause}")
+        if not entries:
+            return refuse(path, f"No rule forbids {path}, so it needs no reason. {f'The file is at {moved_to}. Move it with mv.' if moved_to else ''}".strip())
+        rules = sorted({finding["rule"] for finding in entries[0]["findings"]})
+        kept = {"path": path, "maker": os.environ.get("NN_AGENT_NAME") or worktree.name, "rules": rules, "reason": reason}
+        kept_file = worktree / get_kept_file(path)
+        kept_file.parent.mkdir(parents=True, exist_ok=True)
+        kept_file.write_text(json.dumps(kept, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+        is_kept = True
+    finally:
+        if moved_to and not is_kept:
+            move_file(target, worktree / moved_to)
+    about = {"caller": "keep_file", "worktree": worktree.name, "branch": branch, "path": path, "action": "kept", "reason": reason}
+    write_lines(home, [about | {"id": get_finding_id(worktree.name, branch, path, rule), "rule": rule} for rule in rules])
+    next_step = f"Commit {get_kept_file(path)} together with {path}. Whoever moves or deletes the file deletes the reason too."
+    return {"output_state": "kept", "path": path, "changed": True, "kept_file": get_kept_file(path), "rules": rules, "reasons": [next_step]}
+
+
+if __name__ == "__main__":
+    sys.stderr.write("changed_files_check: run the package instead: uv run python -m nn.tools.changed_files_check keep_file --help\n")
+    sys.exit(2)

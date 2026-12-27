@@ -6,6 +6,7 @@ import io
 import json
 import os
 import re
+import shlex
 import shutil
 import signal
 import subprocess
@@ -18,7 +19,9 @@ import pytest
 
 from nn.PIA.directory_structure.path_rules.path_rules import GLOSSARY, ROSTER
 from nn.tools.changed_files_check import changed_files_check_hook
-from nn.tools.changed_files_check.changed_files_check_hook import EXPORT_MAPS, LOG_FILE, MAX_FINDINGS_IN_NOTE, STATE_FOLDER, main
+from nn.tools.changed_files_check.__main__ import main as run_command
+from nn.tools.changed_files_check.changed_files_check_hook import LOG_FILE, MAX_FINDINGS_IN_NOTE, STATE_FOLDER, main
+from nn.tools.changed_files_check.judging import EXPORT_MAPS, get_kept_file
 from nn.tools.changed_files_check.rule_sets import RULE_SETS, RuleSet
 
 needs_proc = pytest.mark.skipif(not Path("/proc").exists(), reason="a Mac has no /proc, and there the hook moves nothing")
@@ -110,7 +113,7 @@ def test_a_wrong_name_is_moved_and_the_note_says_how_to_take_it_back(session: Se
     assert new.read_text() == "content\n" and not old.exists()
     assert f"Moved {TOOLS}/sort-lines.py to {TOOLS}/sort_lines.py" in note
     assert "snake_case" in note and "tell directory_structure_manager at once" in note
-    assert f"mv -n {new} {old}" in note
+    assert f'keep_file {old} --reason "..."' in note and note.index("snake_case") < note.index("keep_file")
     assert [(finding["action"], finding["path"], finding["right_path"]) for finding in session.findings()] == [
         ("moved", f"{TOOLS}/sort-lines.py", f"{TOOLS}/sort_lines.py")
     ]
@@ -160,15 +163,102 @@ def test_the_export_maps_name_real_files_the_way_the_hook_looks_for_them() -> No
         assert any((repo / path).exists() for path in paths)
 
 
-def test_the_commands_in_the_notes_work_as_written(session: Session) -> None:
+def _keep(session: Session, path: Path, reason: str = "The tool finds it only here.") -> int:
+    return run_command(["keep_file", str(path), "--reason", reason], session.home, session.home)
+
+
+def test_keep_file_brings_a_moved_file_back_and_no_later_session_finds_it(session: Session, capsys: pytest.CaptureFixture[str]) -> None:
     old = session.write(f"{TOOLS}/sort-lines__test.py", "first\n")
-    undo = session.call().split("To take it back: ")[1].split(" (it")[0]
+    assert "Moved" in session.call()
     old.write_text("written again\n")
-    subprocess.run(["bash", "-c", undo], check=False)
-    assert old.read_text() == "written again\n"
+    assert _keep(session, old) == 1 and old.read_text() == "written again\n"
+    assert json.loads(capsys.readouterr().out)["output_state"] == "refused"
     old.unlink()
-    subprocess.run(["bash", "-c", undo], check=True)
-    assert old.read_text() == "first\n"
+    assert _keep(session, old) == 0 and old.read_text() == "first\n"
+    assert not (session.worktree / TOOLS / "tests/sort_lines__test.py").exists()
+    kept = json.loads((session.worktree / get_kept_file(f"{TOOLS}/sort-lines__test.py")).read_text())
+    assert kept["rules"] == ["path_rules.file_name", "path_rules.tests_folder"] and kept["reason"] == "The tool finds it only here."
+    assert session.call() == ""
+    session.id = "a-later-session"
+    assert session.call() == "" and old.exists()
+    assert [finding["action"] for finding in session.findings()] == ["moved", "moved", "kept", "kept"]
+
+
+def test_keep_file_refuses_and_changes_nothing_without_a_broken_rule_a_file_or_a_reason(session: Session, capsys: pytest.CaptureFixture[str]) -> None:
+    right = session.write(f"{TOOLS}/sort_lines.py")
+    before = _files(session.worktree)
+    assert _keep(session, right) == 1 and "No rule forbids" in capsys.readouterr().out
+    assert _keep(session, session.worktree / TOOLS / "gone.py") == 1 and "No file is at" in capsys.readouterr().out
+    with pytest.raises(SystemExit) as error:
+        _keep(session, right, " ")
+    assert error.value.code == 2 and _files(session.worktree) == before
+
+
+def test_a_surely_wrong_file_without_one_right_path_is_set_aside(session: Session) -> None:
+    file = session.write(f"{TOOLS}/sort_lines__HLD.md", "design\n")
+    held = session.worktree / f"temp/wrong_place/{TOOLS}/sort_lines__HLD.md"
+    note = session.call()
+    assert held.read_text() == "design\n" and not file.exists() and session.findings()[0]["action"] == "set_aside"
+    assert f"Set {TOOLS}/sort_lines__HLD.md aside" in note and f"mv -n {held} FOLDER/NAME" in note and "goes in the docs/" in note
+    file.write_text("written again\n")
+    assert session.call() == "" and file.exists()  # its maker wants it there
+    file.unlink()
+    assert _keep(session, file) == 0 and file.read_text() == "design\n" and not held.exists()
+
+
+def test_what_is_already_set_aside_is_not_overwritten(session: Session) -> None:
+    held = session.write(f"temp/wrong_place/{TOOLS}/sort_lines__HLD.md", "older\n")
+    file = session.write(f"{TOOLS}/sort_lines__HLD.md", "newer\n")
+    assert "breaks a rule" in session.call()
+    assert (held.read_text(), file.read_text()) == ("older\n", "newer\n")
+
+
+def test_a_new_session_hears_of_the_files_that_are_still_set_aside(session: Session) -> None:
+    session.write(f"{TOOLS}/sort_lines__HLD.md")
+    assert "Set " in session.call() and session.call() == ""
+    session.id = "a-later-session"
+    note = session.call()
+    assert f"temp/wrong_place/{TOOLS}/sort_lines__HLD.md" in note and "set aside earlier" in note and session.call() == ""
+
+
+def test_a_file_from_before_the_session_is_not_moved_later_either(made_home: Path, tmp_path: Path, make_rule_set, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The first look ran out of time, so the file is judged only at the second call."""
+    monkeypatch.setattr(changed_files_check_hook, "PROCESSES", tmp_path)
+    monkeypatch.setattr(changed_files_check_hook, "TIME_FOR_RULES_S", 0)
+    session = Session(_copy_home(made_home, tmp_path))
+    older = session.write(f"{TOOLS}/sort-lines.py")
+    assert "skipped" in session.call()
+    monkeypatch.setattr(changed_files_check_hook, "TIME_FOR_RULES_S", 4)
+    assert "It was not moved" in session.call() and older.exists()
+
+
+def test_a_move_that_fails_leaves_the_file_and_the_other_moves_are_told(session: Session, make_rule_set) -> None:
+    answer = "'src/nn/tools/old-name.py/x.py' if 'cut' in change.path else 'src/nn/a/b/c/sort.py'"
+    rules = make_rule_set(f"return [Finding(change.path, 'a_rule', {answer}, {{'word': 'not'}}, 'move') for change in changes]")
+    session.write(f"{TOOLS}/a.py")
+    blocked = session.write(f"{TOOLS}/cut.py")
+    note = session.call(rule_sets=(rules,))
+    assert "Moved src/nn/tools/a.py to src/nn/a/b/c/sort.py" in note and "failed" not in note and blocked.exists()
+    assert {finding["action"] for finding in session.findings()} == {"moved", "told"}
+
+
+def test_an_error_after_a_move_loses_neither_the_log_nor_the_state(session: Session, monkeypatch: pytest.MonkeyPatch) -> None:
+    session.write(f"{TOOLS}/cut-lines.py")
+    session.write(f"{TOOLS}/sort-lines.py")
+    move_file = changed_files_check_hook.move_file
+
+    def fail_later(old: Path, new: Path) -> bool:
+        if "sort" in old.name:
+            raise MemoryError
+        return move_file(old, new)
+
+    monkeypatch.setattr(changed_files_check_hook, "move_file", fail_later)
+    assert "changed_files_check failed" in session.call()
+    assert next((finding["action"], finding["to"]) for finding in session.findings()) == ("moved", f"{TOOLS}/cut_lines.py")
+    assert f"{TOOLS}/cut-lines.py" in json.loads((session.state / f"{session.id}.json").read_text())["moved_from"]
+
+
+def test_the_command_that_moves_a_staged_file_works_as_written(session: Session) -> None:
     staged = session.write("src/nn/pages/cut_lines__test.py")
     _git(session.worktree, "add", "src/nn/pages")
     command = session.call().split("change whatever names it: ")[1].split("\n")[0]
@@ -416,7 +506,7 @@ def test_a_rule_set_that_cant_be_imported_is_named(session: Session) -> None:
 
 def test_two_rule_sets_that_want_different_places_move_nothing(session: Session, make_rule_set) -> None:
     file = session.write(f"{TOOLS}/sort-lines.py")
-    other = make_rule_set("return [Finding(change.path, 'a_rule', 'src/nn/other/sort.py', {'word': 'not'}) for change in changes]")
+    other = make_rule_set("return [Finding(change.path, 'a_rule', 'src/nn/other/sort.py', {'word': 'not'}, 'move') for change in changes]")
     note = session.call(rule_sets=(*RULE_SETS, other))
     assert file.exists() and f"{TOOLS}/sort_lines.py" in note and "src/nn/other/sort.py" in note
     assert "Why not." in note and "directory_structure_manager and maker" in note
@@ -587,8 +677,12 @@ def test_a_file_with_a_strange_name_is_never_lost(session: Session, name: str) -
     new = {path: text for path, text in _files(session.worktree).items() if path not in before}
     assert list(new.values()) == [b"content\n"]
     if not old.exists():
-        subprocess.run(["bash", "-c", note.split("To take it back: ")[1].split(" (it")[0]], check=True, cwd=session.home)
+        [_, path, option, _] = shlex.split(note[note.index("keep_file ") :].partition("\nIf a rule itself")[0])
+        assert run_command(["keep_file", path, option, "A trial."], session.home, session.home) == 0
         assert old.read_text() == "content\n"
+        kept = session.worktree / get_kept_file(f"{TOOLS}/{name}")
+        assert json.loads(kept.read_text())["reason"] == "A trial."
+        kept.unlink()
     assert before.items() <= _files(session.worktree).items()
 
 
@@ -622,8 +716,9 @@ def test_a_rule_set_cannot_send_a_file_where_it_may_not_go(session: Session, mak
     right_path = right_path.replace("/{home}", str(session.home))
     before = set(_files(session.home))
     file = session.write(f"{TOOLS}/sort_lines.py", "content\n")
-    session.call(rule_sets=(make_rule_set(f"return [Finding(change.path, 'a_rule', {right_path!r}, {{'word': 'not'}}) for change in changes]"),))
-    assert file.read_text() == "content\n"
+    note = session.call(rule_sets=(make_rule_set(f"return [Finding(change.path, 'a_rule', {right_path!r}, {{'word': 'not'}}, 'move') for change in changes]"),))
+    assert file.read_text() == "content\n" and "failed" not in note
+    assert "old-name.py/" in right_path or right_path not in note
     made = {path for path in set(_files(session.home)) - before if not path.startswith(".local/")}
     assert made == {str(file.relative_to(session.home))}
 

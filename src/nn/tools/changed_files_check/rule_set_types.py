@@ -26,7 +26,9 @@ class Finding:
     path: str  # of a file that exists
     rule: str
     right_path: str | None = None  # only if this path alone can be right
-    values: Mapping[str, str] = field(default_factory=dict)
+    values: Mapping[str, str] = field(default_factory=dict)  # for the message
+    # move needs a right_path. set_aside: the file is surely wrong, although only its maker knows the right path.
+    action: Literal["move", "set_aside", "tell"] = "tell"
 
 
 class FileLookup(Protocol):
