@@ -87,6 +87,41 @@ def test_a_line_with_a_hyphen_matches_no_item_that_read_shows_without_one(google
     assert _replace(run_command, google, "- one thing", "- another").state == "not_found" and doc.snapshot() == before
 
 
+LIST_ITEM = {"listId": "kix.list"}
+HYPHENS_THAT_READ_DOES_NOT_SHOW = {
+    "heading": (lambda google: google.text("one\n", bullet=True, style="HEADING_2"), "- one"),
+    "table_cell": (lambda google: [t | {"bullet": LIST_ITEM} if t.get("unit") == "\n" else t for t in google.table(["one", "two"])], "- one"),
+    "second_line": (lambda google: google.text("one\n", bullet=True) + google.text("two\n"), "- one\n- two"),
+}
+
+
+@pytest.mark.parametrize(("make", "find"), HYPHENS_THAT_READ_DOES_NOT_SHOW.values(), ids=HYPHENS_THAT_READ_DOES_NOT_SHOW)
+def test_a_hyphen_matches_only_where_read_shows_one(google, run_command, make, find) -> None:
+    doc = google.add(google.text(HEADER), make(google), google.text("End.\n"))
+    before = doc.snapshot()
+    assert find not in run_command("read", google.doc_id).out["text"]
+    assert _replace(run_command, google, find, "- another").state == "not_found" and doc.snapshot() == before
+
+
+def test_a_direct_edit_passes_over_a_row_that_is_only_suggested(google, run_command) -> None:
+    """Only the row is marked as suggested, and not its text."""
+    table = google.table(["beta", "x"], ["beta", "y"])
+    next(token for token in table if token["kind"] == "row")["inserted_by"] = ["suggest.a"]
+    doc = google.add(google.text(HEADER), table, google.text("End.\n"))
+    doc.add_thread("suggestion", "suggest.a", "The user")
+    assert _replace(run_command, google, "beta", "NEW").state == "ok"
+    assert doc.text() == HEADER + "beta\nx\nNEW\ny\nEnd.\n"
+
+
+def test_a_match_across_a_pending_deletion_keeps_its_number(google, run_command) -> None:
+    doc = google.add(google.text(HEADER + "A"), google.text("gone", deleted_by="suggest.a"), google.text("B and AB.\n"))
+    doc.add_thread("suggestion", "suggest.a", "The user")
+    before = doc.snapshot()
+    result = _replace(run_command, google, "AB", "NEW", "--occurrence", "1")
+    assert (result.state, result.exit_code) == ("error", 2) and doc.snapshot() == before, result
+    assert _replace(run_command, google, "AB", "NEW", "--occurrence", "2").state == "ok" and doc.text() == HEADER + "AgoneB and NEW.\n"
+
+
 @pytest.mark.parametrize("in_a_new_row", [False, True], ids=["words", "table_row"])
 def test_a_direct_edit_never_changes_text_that_is_only_suggested(google, run_command, in_a_new_row) -> None:
     if in_a_new_row:
@@ -226,7 +261,7 @@ def test_links_in_new_text_become_real_and_the_rest_stays_as_typed(google, run_c
     doc = google.add(google.text(HEADER + "A beta.\n"))
     result = _replace(run_command, google, "beta", new)
     assert result.state == "ok" and doc.view() == f"{HEADER}A {expected}.\n", doc.view()
-    assert "mailto" not in new or "[mail]" in doc.text()
+    assert URL in new or new in doc.text()  # without a web address, nothing becomes a link
 
 
 @pytest.mark.parametrize("command", ["edit-insert", "edit-append"])
@@ -741,6 +776,7 @@ def test_the_result_for_two_docs_says_which_write_may_have_landed(google, run_co
     result = run_command("doc_change_list_apply", google.doc_id, "--changes", str(path))
     applied, unclear = result.out["docs"]
     assert (result.state, applied["output_state"], applied["changed"], unclear["output_state"]) == ("error", "applied", True, "error"), result
-    assert unclear["document_id"] == second.doc_id, result
+    assert (unclear["document_id"], unclear["changed"], result.out["changed"]) == (second.doc_id, None, True), result
+    assert (failure.__name__ if failure != 503 else "503") in result.reasons, result
     assert re.search(r"\b(may|might|could) have\b", json.dumps(unclear)) and re.search(r"\bread\b", json.dumps(unclear), re.IGNORECASE), result
     assert second.doc_id in result.reasons, result

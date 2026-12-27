@@ -775,6 +775,28 @@ def test_a_suggest_tag_below_many_pending_lines_counts(google, run_command) -> N
     assert _replace_beta(run_command, google).out["write_mode"] == "SUGGEST" and doc.text(accepted=False) == SUGGEST_HEADER + BODY
 
 
+def test_a_direct_edit_leaves_a_time_that_is_only_suggested(google, run_command) -> None:
+    doc = google.add(google.text("Owner: x · #edit"), google.text(f" · #last_edit: {OLD_TIME}", inserted_by="suggest.a"), google.text("\n" + BODY))
+    doc.add_thread("suggestion", "suggest.a", "The user")
+    result = _replace_beta(run_command, google)
+    assert result.out["last_edit"]["action"] == "missing" and doc.text().startswith(f"Owner: x · #edit · #last_edit: {OLD_TIME}\nSome NEW"), result
+
+
+def test_a_direct_edit_leaves_a_time_with_a_pending_deletion_in_it(google, run_command) -> None:
+    parts = [google.text("Owner: x · #edit · #last_edit: 2020-"), google.text("01-", deleted_by="suggest.a"), google.text("02\n" + BODY)]
+    doc = google.add(*parts)
+    doc.add_thread("suggestion", "suggest.a", "The user")
+    assert _replace_beta(run_command, google).state == "ok" and doc.text().startswith("Owner: x · #edit · #last_edit: 2020-01-02\nSome NEW"), doc.text()
+
+
+def test_a_pending_change_elsewhere_in_the_header_does_not_stop_the_time(google, run_command) -> None:
+    changed = [google.text("x", deleted_by="suggest.a"), google.text("y", inserted_by="suggest.a")]
+    doc = google.add(google.text("Owner: "), *changed, google.text(f" · #edit · #last_edit: {OLD_TIME}\n" + BODY))
+    doc.add_thread("suggestion", "suggest.a", "The user")
+    assert _replace_beta(run_command, google).out["last_edit"]["action"] == "stamp"
+    assert OLD_TIME not in doc.text() and doc.text().startswith("Owner: xy · #edit · #last_edit: 20"), doc.text()
+
+
 def test_a_time_that_is_already_this_minute_is_unchanged(google, run_command) -> None:
     google.add(google.text(STAMPED_HEADER), google.text(BODY))
     _replace_beta(run_command, google)

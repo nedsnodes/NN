@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import shlex
 import sys
 import time
@@ -885,7 +886,8 @@ def test_export_names_the_suggestions_that_it_applied(google, run_command, run_m
         doc.tokens[slice(*doc.find("More"))] = google.text("More", deleted_by="suggest.a")
         for token in doc.tokens[slice(*doc.find("text"))]:
             token["style_changes"] = {"suggest.link": {"link": {"url": "https://example.com/"}}}
-        for name in ("a", "b", "link"):
+        google.add_tab(doc, google.text("Another tab.\n", inserted_by="suggest.other_tab"))
+        for name in ("a", "b", "link", "other_tab"):
             doc.add_thread("suggestion", f"suggest.{name}", USER)
     ids = ["suggest.a", "suggest.b", "suggest.link"] if pending else []
     apply = ["export", google.doc_id, "--pending-suggestions", "apply"]
@@ -895,6 +897,38 @@ def test_export_names_the_suggestions_that_it_applied(google, run_command, run_m
         run_mcp_tool("gdocs_export_md", doc_id_or_url=google.doc_id, pending_suggestions="apply"),
     ):
         assert sorted(out["applied_suggestion_ids"]) == ids, out
+
+
+def test_export_keeps_lists_tables_and_commands_usable(google, run_command) -> None:
+    """The exact Markdown isn't promised."""
+    google.add(
+        google.text(HEADER),
+        google.text("one\n", bullet=True),
+        google.text("Between.\n"),
+        google.text("two\n", bullet="number"),
+        google.table(["Name", "State"], ["three", "done"]),
+        google.text("\ue907uv sync\n\ue907\nEnd.\n"),
+    )
+    markdown = run_command("export", google.doc_id).out["markdown"]
+    for line in (r"[-*] +one", r"\d+\. +two", r"\| *Name *\| *State *\|", r"\|[ :-]*---[ :-]*\|[ :-]*---[ :-]*\|", r"\| *three *\| *done *\|", r" *uv sync"):
+        assert re.search(rf"^{line} *$", markdown, re.MULTILINE), (line, markdown)
+    assert "\ue907" not in markdown
+
+
+@pytest.mark.parametrize(
+    ("has_line", "below"),
+    [(False, "Body.\n"), (True, ""), (True, "\nBody.\n"), (True, "Body.\n")],
+    ids=["no_line", "line_at_the_end", "blank_line_below", "text"],
+)
+def test_read_gives_the_text_up_to_the_first_horizontal_line(google, run_command, has_line, below) -> None:
+    google.add(google.text(HEADER + "Above.\n"), google.horizontal_line() if has_line else [], google.text(below))
+    out = run_command("read", google.doc_id).out
+    header = out["header_before_first_hr"]
+    if has_line:
+        assert out["text"].startswith(header) and "Above." in header, out
+        assert out["text"][len(header) :] == below.rstrip("\n"), out
+    else:
+        assert header == "", out
 
 
 def test_export_counts_what_markdown_can_not_hold(google, run_command) -> None:
