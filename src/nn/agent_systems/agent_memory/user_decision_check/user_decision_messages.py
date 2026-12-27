@@ -21,6 +21,7 @@ from nn.operations.maintenance.transcript_sweep.transcript_sweep import redact
 # After a shorter message, the user may still be answering the agent's last long one.
 LONG_AGENT_TEXT_CHARACTERS = 400
 LEADING_REMINDERS_PATTERN = re.compile(r"\A(?:\s*<system-reminder>.*?</system-reminder>)+", re.DOTALL)
+IMAGE_MARKER_PATTERN = re.compile(r"\[image\]|\[Image #\d+\]")  # read_session_dialog's own, and Claude Code's
 NOT_TYPED_OPENINGS = ("<agent-message", "Another Claude session sent a message:\n<agent-message", "[Request interrupted")
 
 
@@ -45,7 +46,7 @@ def read_typed_text(text: str) -> str:
     if text.startswith(NOT_TYPED_OPENINGS):
         return ""
     typed = LEADING_REMINDERS_PATTERN.sub("", text).strip()  # the desktop app puts these in front of what the user types
-    return typed if typed.replace("[image]", "").strip() else ""
+    return typed if IMAGE_MARKER_PATTERN.sub("", typed).strip() else ""
 
 
 def read_user_messages(transcript: Path) -> list[UserMessage]:
