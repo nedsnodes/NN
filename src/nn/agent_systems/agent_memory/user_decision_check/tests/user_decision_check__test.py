@@ -364,13 +364,36 @@ def test_a_message_of_only_images_does_not_count_as_typed(world):
     assert world.check()["checked"] == [{"agent": TRIAL, "messages": 1}] and "Make it look like this." in world.briefs[0]
 
 
-def test_a_secret_in_the_chat_goes_nowhere(world):
-    """The made-up tokens are put together here, so that no scanner takes them for real ones."""
-    of_github, of_anthropic = "gh" + "p_" + "a1B2c3D4e5F6" * 3, "sk-" + "ant-" + "api03-" + "Zy9Xw8Vu7" * 10 + "AA"
-    world.chat(
-        writes(f"I found {of_anthropic} in a file. " + "It was long. " * 40, OLD), types(f"Never print a token such as {of_github} again.", OLD + hours(1))
-    )
-    said = "Never print a token such as [REDACTED] again."
+def built_in_command(name, arguments, at):
+    """A command of Claude Code's own, as it records it: without an origin."""
+    parts = [f"<command-name>/{name}</command-name>", f"<command-message>{name}</command-message>", f"<command-args>{arguments}</command-args>"]
+    return {key: value for key, value in types("\n            ".join(parts), at).items() if key != "origin"}
+
+
+def test_a_slash_command_counts_as_typed_only_with_arguments(world):
+    of_a_skill = types("<command-message>merge</command-message>\n<command-name>/merge</command-name>", OLD)
+    world.chat(built_in_command("login", "", OLD), of_a_skill)
+    assert world.check()["output_state"] == "nothing_to_check"
+    world.chat(built_in_command("loop", "5m check it", OLD + hours(1)))
+    assert world.check()["checked"] == [{"agent": TRIAL, "messages": 1}] and "/loop 5m check it" in world.briefs[0]
+
+
+def made_up_key(letter):
+    """A private key as somebody pastes it. The made-up secrets are put together here, so that no scanner takes them for real ones."""
+    lines = [f"-----{edge} OPENSSH PRIVATE {'KEY'}-----" for edge in ("BEGIN", "END")]
+    return "\n".join([lines[0], *[letter * 70] * 5, letter * 20 + "==", lines[1]])
+
+
+SECRETS = {
+    "tokens": ("gh" + "p_" + "a1B2c3D4e5F6" * 3, "sk-" + "ant-" + "api03-" + "Zy9Xw8Vu7" * 10 + "AA"),
+    "private keys": (made_up_key("Q"), made_up_key("Z")),
+}
+
+
+@pytest.mark.parametrize(("of_user", "of_agent"), SECRETS.values(), ids=SECRETS)
+def test_a_secret_in_the_chat_goes_nowhere(world, of_user, of_agent):
+    world.chat(writes(f"I found {of_agent} in a file. " + "It was long. " * 40, OLD), types(f"Never print a secret such as {of_user} again.", OLD + hours(1)))
+    said = "Never print a secret such as [REDACTED] again."
     world.typed = [said]
     world.items = [item(said)]
     result = world.check()
@@ -379,7 +402,7 @@ def test_a_secret_in_the_chat_goes_nowhere(world):
     chats = str(world.paths.claude_projects_folder)
     written = [content for path, content in world.everything().items() if content and not path.startswith(chats)]
     seen = "\n".join([world.briefs[0], world.sent[0][1], json.dumps([result, world.commands]), *(content.decode() for content in written)])
-    assert of_github not in seen and of_anthropic not in seen
+    assert not any(line in seen for secret in (of_user, of_agent) for line in secret.splitlines())
 
 
 def test_a_message_in_two_transcripts_counts_once(world):
