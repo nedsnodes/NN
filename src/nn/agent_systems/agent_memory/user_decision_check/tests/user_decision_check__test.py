@@ -149,11 +149,11 @@ class World:
         command = [str(part) for part in command]
         with self.lock:
             self.commands.append(command)
-        if Path(command[0]).name == "nn-gdocs" and command[1:3] == ["--account", "claude"] and len(command) == 5:
-            verb, target = command[3:]
-            if verb == "list-folder" and target == FOLDER_ID:
+        if Path(command[0]).name == "nn-gdocs" and command[1:3] == ["--account", "claude"] and len(command) > 4:
+            verb, target, *more = command[3:]
+            if verb == "list-folder" and target == FOLDER_ID and more == ["--drive_values"]:
                 return self.breaking("list-folder", target) or done(command, json.dumps({"files": self.files}))
-            if verb == "read" and target in self.texts:
+            if verb == "read" and target in self.texts and not more:
                 with self.lock:
                     self.read.append(target)
                 return self.breaking("read", target) or done(command, json.dumps({"text": self.texts[target]}))
@@ -293,6 +293,12 @@ def test_only_a_private_item_has_the_mark(tmp_path):
         assert len(text) > len(plain) and text.endswith(plain[place:]) and start <= place <= end, (status, text)
 
 
+def says_to_correct_on_a_condition(text):
+    """One sentence holds both, in either order. "Even if" is no condition."""
+    sentences = re.split(r"(?<=[.!?])\s+|\n", text.lower())
+    return any(re.search(r"\b(correct|fix|change)\b", each) and re.search(r"(?<!\beven )\b(if|when|unless)\b", each) for each in sentences)
+
+
 def test_the_same_item_reads_differently_when_the_docs_say_a_part_the_opposite_or_nothing(tmp_path):
     texts = set()
     for status in SENT:
@@ -301,22 +307,29 @@ def test_the_same_item_reads_differently_when_the_docs_say_a_part_the_opposite_o
         world.items = [item("Always use tabs.", status, file="style__AA.md", doc_quote="Use spaces.")]
         world.check()
         texts.add(world.sent[0][1])
-        if status == "contradicted":  # the agent may find the decision on one page, and must still correct the other
-            assert re.search(r"\b(correct|fix|change)(s|ed)?\b[^.]*\beven (if|when|though)\b[^.]*\b(another|other)\b", world.sent[0][1])
+        if status == "contradicted":  # the doc may be right, and the user's words out of date
+            assert says_to_correct_on_a_condition(world.sent[0][1]), world.sent[0][1]
     assert len(texts) == 3
 
 
 @pytest.mark.parametrize(
-    ("belongs_in", "owner"), [("meta_tools__AA.md, section 2", "meta_owner"), ("tools__AA.md, table entry for meta_tools__AA", "plain_owner")]
+    ("belongs_in", "in_drive", "owner"),
+    [
+        ("meta_tools__AA.md, section 2", {}, "meta_owner"),
+        ("tools__AA.md, table entry for meta_tools__AA", {}, "plain_owner"),
+        ("meta_tools__AA", {"drive_values": {"owner": "drive_owner"}}, "drive_owner"),
+        ("meta_tools__AA", {"drive_values": None}, "meta_owner"),
+        ("meta_tools__AA", {"drive_values": {"owner": None}}, "meta_owner"),
+    ],
 )
-def test_the_owner_is_that_of_the_doc_that_belongs_in_names_first(world, belongs_in, owner):
-    """One title stands inside the other."""
+def test_the_owner_is_that_of_the_doc_that_belongs_in_names_first(world, belongs_in, in_drive, owner):
+    """One title stands inside the other. Drive's owner counts before the header's."""
     world.add_doc("PLAIN", "tools__AA", owner="plain_owner")
-    world.add_doc("META", "meta_tools__AA", owner="meta_owner")
+    world.add_doc("META", "meta_tools__AA", owner="meta_owner", **in_drive)
     world.chat(types("Always use tabs.", OLD))
     world.items = [item("Always use tabs.", belongs_in=belongs_in)]
     world.check()
-    assert set(re.findall("meta_owner|plain_owner", world.sent[0][1])) == {owner}
+    assert set(re.findall("meta_owner|plain_owner|drive_owner", world.sent[0][1])) == {owner}
 
 
 def test_an_item_that_is_null_wherever_it_can_be_is_sent(world):
@@ -577,6 +590,16 @@ def test_only_docs_that_changed_are_read_again(world, check_again):
     world.texts["MERGE"] = "A NEWER TEXT"
     _, read, seen = check_again()
     assert read == ["MERGE"] and seen == {"style__AA.md": world.texts["STYLE"], "merge_or_not__AA.md": "A NEWER TEXT"}
+
+
+def test_a_new_owner_in_drive_is_named_although_the_doc_did_not_change(world, check_again):
+    world.add_doc("PLAN", "plan__AA", owner="header_owner", drive_values={"owner": "first_owner"})
+    world.items = [item("Message 1.", belongs_in="plan__AA"), item("Message 2.", belongs_in="plan__AA")]
+    check_again()
+    world.files[-1]["drive_values"] = {"owner": "second_owner"}
+    _, read, _ = check_again()
+    assert read == []
+    assert [set(re.findall("header_owner|first_owner|second_owner", text)) for _, text in world.sent] == [{"first_owner"}, {"second_owner"}]
 
 
 def test_some_docs_are_left_out(world, check_again):

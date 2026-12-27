@@ -1950,11 +1950,27 @@ def test_the_newest_message_is_whole_however_long_it_is(read_dialog):
     assert_says_how_much_is_left_out(dialog, [long], [short.strip()])
 
 
-def test_messages_that_the_old_session_never_read_are_whole_and_so_is_the_newest_that_it_read(read_dialog):
+def assert_says_who_wrote_each(dialog, writers):
+    """The line above each text names its writer, and a line with NEVER READ stands between the second text and the third."""
+    lines = [line for line in dialog.splitlines() if line.strip()]
+    places = [next(number for number, line in enumerate(lines) if text in line) for text in writers]
+    above = [re.findall(r"\bUSER\b|\bAGENT\b|\bMESSAGE FROM \w+", lines[place - 1])[:1] for place in places]
+    assert above == [[writer] for writer in writers.values()], dialog
+    assert places == sorted(places) and any("NEVER READ" in line for line in lines[places[1] + 1 : places[2]]), dialog
+
+
+def test_messages_that_the_old_session_never_read_are_whole_and_stand_below_a_line_that_says_so(box, read_dialog):
     from_user, from_agent = "é" * 150_000, "ø" * 150_000
     dialog = read_dialog(*LONG_DIALOG, is_never_read(from_user), is_never_read(of_agent(from_agent)))
-    assert from_user in dialog and from_agent in dialog and message(299) in dialog
+    assert from_user in dialog and from_agent in dialog and message(299) in dialog  # the newest that it read is whole too
     assert message(0) not in dialog
+
+    writers = {"Start the job.": "USER", "It runs.": "AGENT", "Stop it.": "USER", "Please review.": "MESSAGE FROM agy_manager"}
+    asked, answered, from_user, from_agent = writers
+    session = types(asked), writes(answered), is_never_read(from_user), is_never_read(of_agent(from_agent))
+    assert_says_who_wrote_each(read_dialog(*session), writers)
+    box.write_note(OLD_ID, NOTE)
+    assert_says_who_wrote_each(read_dialog(*session), writers)
 
 
 BUILDING_FAILS = pytest.mark.parametrize("match", [lambda command: is_gh(command) and not is_gh_config(command), is_gdocs], ids=["gh", "nn-gdocs"])
