@@ -391,8 +391,16 @@ def test_new_text_in_place_of_code_stays_code_unless_it_makes_an_item_or_a_headi
     assert doc.fonts()[1:-1] == [{"Courier New"} if line.startswith("$ ") else {None} for line in after.splitlines()], doc.fonts()
     # Lines of ``` are the way to get a dropped code font back, so only the warning that it was dropped names them.
     dropped = not all(line.startswith("$ ") for line in after.splitlines())
-    assert ["```" in warning for warning in out["warnings"] if "font" in warning] == ([dropped] if warns else []), out["warnings"]
+    font_warnings = [warning for warning in out["warnings"] if "font" in warning]
+    assert ["```" in warning for warning in font_warnings] == ([dropped] if warns else []), out["warnings"]
     assert not how.startswith("suggest") or doc.fonts(accepted=False) == before
+    if warns and how in ("edit", "change_list") and old == "$ old":  # what the warning says to do then: a doc_change_list with places to fill in
+        [way_out] = re.findall(r"\[\{.*\}\]", font_warnings[0])
+        for name, words in {"OLD-LINES": "\n".join(doc.text().splitlines()[1:-1]), "NEW-LINES": new, "WORDS-ABOVE": "#edit"}.items():
+            way_out = way_out.replace(name, json.dumps(words)[1:-1])
+        run_mcp_tool("gdocs_doc_change_list_apply", doc_id_or_url=google.doc_id, changes=json.loads(way_out))
+        wanted = f"```\n{new}\n```" if dropped else real(new.replace("tools__contract", "<tools__contract>"))
+        assert doc.view() == f"Owner: x · #edit\n{wanted}\nEnd.\n" and set().union(*doc.fonts()) == {None}, doc.fonts()
 
 
 def test_the_docs_own_title_stays_plain(google, titles, run_ok) -> None:
