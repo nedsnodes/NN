@@ -751,6 +751,11 @@ def _font_requests(base_index: int, plain_text: str, names: NamesFound, tab_id: 
     return requests
 
 
+def _link_request(rng: dict[str, Any], link: dict[str, Any] | None) -> dict[str, Any]:
+    """Set the link on a range, or take it off with None."""
+    return {"updateTextStyle": {"range": rng, "textStyle": {"link": link} if link else {}, "fields": "link"}}
+
+
 def _build_inline_link_style_requests(
     *,
     base_index: int,
@@ -761,12 +766,19 @@ def _build_inline_link_style_requests(
     uniform_link_url: str | None = None,
     ends_in_link: bool,
     preserve_link: bool,
+    is_suggestion: bool = False,
+    link_goes_on: bool = False,
     names: NamesFound,
 ) -> list[dict[str, Any]]:
     """Build ``updateTextStyle`` link requests immediately after ``insertText`` at ``base_index``.
 
     ``inline_links`` were typed as links; ``names`` holds the names of NN docs and the glossary terms. A typed link takes the place of the old text's
     link, and names don't, unless one name is the whole text.
+
+    Google sets a link on the whole of any link that the range touches, in a suggestion as a second suggestion. So a suggestion that keeps the old link
+    leaves it alone where it goes on after the new text (``link_goes_on``), because Google gives it to text put in the middle of a link. At the link's
+    end, it first takes off the link that the new text gets when the same write has put other text right behind it. A direct edit just sets the link:
+    setting the same one on its other words changes nothing, and other changes of the same write may have taken it off the next character.
     """
     if not plain_text:
         return []
@@ -777,41 +789,17 @@ def _build_inline_link_style_requests(
     keeps_link = bool(effective_uniform_link and preserve_link and not inline_links and not is_one_name)
     # Fonts come before links, because clearing a color would also take a link's blue.
     reqs = _font_requests(base_index, plain_text, NamesFound(clears_font=names.clears_font) if keeps_link else names, tab_id)
+    whole = _api_range(base_index, base_index + inserted_len, tab_id)
     if keeps_link:
-        reqs.append(
-            {
-                "updateTextStyle": {
-                    "range": _api_range(base_index, base_index + inserted_len, tab_id),
-                    "textStyle": {"link": effective_uniform_link},
-                    "fields": "link",
-                }
-            }
-        )
-    else:
-        if boundary_has_link:
-            reqs.append(
-                {
-                    "updateTextStyle": {
-                        "range": _api_range(base_index, base_index + inserted_len, tab_id),
-                        "textStyle": {},
-                        "fields": "link",
-                    }
-                }
-            )
-        for span in [*inline_links, *names.links]:
-            reqs.append(
-                {
-                    "updateTextStyle": {
-                        "range": _api_range(
-                            base_index + span.utf16_start,
-                            base_index + span.utf16_end,
-                            tab_id,
-                        ),
-                        "textStyle": {"link": {"url": span.url}},
-                        "fields": "link",
-                    }
-                }
-            )
+        if is_suggestion and link_goes_on:
+            return reqs
+        if is_suggestion:
+            reqs.append(_link_request(whole, None))
+        return [*reqs, _link_request(whole, effective_uniform_link)]
+    if boundary_has_link:
+        reqs.append(_link_request(whole, None))
+    for span in [*inline_links, *names.links]:
+        reqs.append(_link_request(_api_range(base_index + span.utf16_start, base_index + span.utf16_end, tab_id), {"url": span.url}))
     return reqs
 
 
@@ -861,6 +849,8 @@ def build_replace_requests(
                 uniform_link_url=target.link_url,
                 ends_in_link=target.ends_in_link,
                 preserve_link=preserve_link,
+                is_suggestion=write_mode == "SUGGEST",
+                link_goes_on=target.link_goes_on,
                 names=find_names(
                     plain_replacement,
                     inline_links,
@@ -1271,22 +1261,16 @@ def build_link_requests(
     write_mode: WriteMode = "EDIT",
     required_revision_id: str | None = None,
 ) -> dict[str, Any]:
-    """Build a batchUpdate payload turning ``target`` into a clickable hyperlink."""
+    """Build a batchUpdate payload turning ``target``, and no text beside it, into a clickable hyperlink.
+
+    Google sets a link on the whole of any link that the range touches, so a link that reaches beyond ``target`` is first taken off it.
+    """
     write_control: dict[str, Any] = {"writeMode": write_mode}
     if required_revision_id:
         write_control["requiredRevisionId"] = required_revision_id
-    return {
-        "requests": [
-            {
-                "updateTextStyle": {
-                    "range": target.to_api_range(),
-                    "textStyle": {"link": {"url": url}},
-                    "fields": "link",
-                }
-            }
-        ],
-        "writeControl": write_control,
-    }
+    rng = target.to_api_range()
+    take_off = [_link_request(rng, None)] if target.link_starts_before or target.link_goes_on else []
+    return {"requests": [*take_off, _link_request(rng, {"url": url})], "writeControl": write_control}
 
 
 def build_reject_suggestion_requests(suggestion_id: str) -> dict[str, Any]:
@@ -3444,6 +3428,17 @@ class GoogleDocsClient:
         body = _tab_body(raw, effective_tab, tab_id_only)
         if requested == "AUTO" and write_mode == "SUGGEST" and may_edit_header_directly(body, [(*main_range, text)]):
             write_mode, mode_reason = "EDIT", HEADER_DIRECT_REASON
+        if target.link_addresses == {url}:
+            return WriteResult(
+                changed=False,
+                dry_run=dry_run,
+                document_id=doc_id,
+                url=doc_url(doc_id),
+                write_mode=write_mode,
+                revision_id=raw.get("revisionId"),
+                mode_reason=mode_reason,
+                how_to_change=how,
+            )
         payload = build_link_requests(target, url, write_mode=write_mode, required_revision_id=raw.get("revisionId"))
         stamp_info: LastEditStamp | None = None
         if write_mode == "EDIT":
