@@ -303,6 +303,19 @@ def test_the_same_item_reads_differently_when_the_docs_say_a_part_the_opposite_o
     assert len(texts) == 3
 
 
+@pytest.mark.parametrize(
+    ("belongs_in", "owner"), [("meta_tools__AA.md, section 2", "meta_owner"), ("tools__AA.md, table entry for meta_tools__AA", "plain_owner")]
+)
+def test_the_owner_is_that_of_the_doc_that_belongs_in_names_first(world, belongs_in, owner):
+    """One title stands inside the other."""
+    world.add_doc("PLAIN", "tools__AA", owner="plain_owner")
+    world.add_doc("META", "meta_tools__AA", owner="meta_owner")
+    world.chat(types("Always use tabs.", OLD))
+    world.items = [item("Always use tabs.", belongs_in=belongs_in)]
+    world.check()
+    assert set(re.findall("meta_owner|plain_owner", world.sent[0][1])) == {owner}
+
+
 def test_an_item_that_is_null_wherever_it_can_be_is_sent(world):
     world.chat(types("Always use tabs.", OLD))
     world.items = [item("Always use tabs.", gap=None)]
