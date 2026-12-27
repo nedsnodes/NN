@@ -308,7 +308,7 @@ def plan_docs(docs: Iterable[dict[str, Any]], job: Job, matcher: NameMatcher, pl
         else:
             plan.places += found
     for folder in sorted(folders):
-        plan.places += places_in(DOC_FOLDER, folder, folder.rsplit("/", 1)[-1], matcher, job.decisions, is_code=True)
+        plan.places += places_in(DOC_FOLDER, folder, folder.rsplit("/", 1)[-1] + "/", matcher, job.decisions, is_code=True)
 
 
 def plan_machine(home: Path, job: Job, matcher: NameMatcher, plan: Plan) -> None:
