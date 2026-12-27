@@ -256,7 +256,7 @@ def test_plan_asks_about_a_file_name_on_the_machine(trial: RenameTrial) -> None:
 
 def test_letters_in_an_id_are_no_name(trial: RenameTrial) -> None:
     trial.write_names([{"old": "car", "new": "van", "kind": "word"}])
-    trial.commit({"notes.txt": "doc 1aB3carXyZ91kLmN45 and scarf\n", MANIFEST: '{"files": {}}'})
+    trial.commit({"notes.txt": "doc 10kLy9car7rYu41ntaNc3cZk6sYUd8xdF6PYmwpCn2Y and scarf\n", MANIFEST: '{"files": {}}'})
     assert _plan(trial, "check", exit_code=0)[0]["output_state"] == "nothing_left"
 
 
