@@ -525,6 +525,59 @@ def test_a_repeated_request_by_agy_alone_stays_open_and_the_author_settles_it(ru
     assert_says(result, "decline", "push nothing", "codex has approved", "merge", "once claude has approved")
 
 
+def post_during(github: FakeGitHub, starts: str, *reviews: dict) -> Callable[[str], None]:
+    """Has GitHub get these reviews when the reviewer named by starts begins."""
+
+    def post(reviewer):
+        if reviewer == starts:
+            for review in reviews:
+                github.reviews.append(review | {"submitted_at": time_of(len(github.reviews))})
+
+    return post
+
+
+REQUEST_THAT_CODEX_COULD_NOT_SEE_ANSWERED = {
+    "comes during codex's review": ([], "codex", {"agy": STILL_GOING}),
+    "comes during the run, after codex's review": ([posted("codex", YES)], "claude", {"agy": STILL_GOING}),
+    "comes during the run, after an older request": ([posted("agy", NO, OLDER)], "codex", {"agy": STILL_GOING}),
+    "came before the run, after codex's review": ([posted("codex", YES), posted("agy", NO, OLD)], None, {"agy_works": LATE}),
+    "came before the run, after both reviews": ([posted("claude", YES), posted("codex", YES), posted("agy", NO, OLD)], None, {"agy": FAILS}),
+}
+
+
+@pytest.mark.parametrize("case", REQUEST_THAT_CODEX_COULD_NOT_SEE_ANSWERED)
+def test_codexs_approval_does_not_settle_a_request_on_an_earlier_commit_whose_answer_it_could_not_read(run, case):
+    reviews, starts, does = REQUEST_THAT_CODEX_COULD_NOT_SEE_ANSWERED[case]
+    github = FakeGitHub()
+    code, result, _ = run(*reviews, github=github, during=post_during(github, starts, posted("agy", NO, OLD)), **does)
+    assert (code, result["output_state"]) == (1, "incomplete")
+    assert_reasons_say(result, OLD[:7])
+    assert_says(result, "fix or decline", "push", "empty commit", "run this command again")
+
+
+SETTLED = {
+    "codex reviews after it": ([posted("agy", NO, OLD)], [], {"agy_works": LATE}),
+    "codex had reviewed after it": ([posted("agy", NO, OLD), posted("claude", YES), posted("codex", YES)], [], {"agy_works": LATE}),
+    "agy approves the head": ([], [posted("agy", NO, OLD)], {"agy": YES}),
+    "agy approves a later commit during the run": ([posted("agy", NO, OLDER)], [posted("agy", YES, OLD)], {"agy": STILL_GOING}),
+}
+
+
+@pytest.mark.parametrize("case", SETTLED)
+def test_a_request_by_agy_on_an_earlier_commit_can_be_settled(run, case):
+    reviews, during, does = SETTLED[case]
+    github = FakeGitHub()
+    code, result, _ = run(*reviews, github=github, during=post_during(github, "codex", *during), **does)
+    assert (code, result["output_state"]) == (0, YES)
+
+
+def test_an_open_request_on_the_head_comes_before_agys_on_an_earlier_commit(run):
+    github = FakeGitHub()
+    code, result, _ = run(github=github, during=post_during(github, "codex", posted("agy", NO, OLD)), claude=NO, agy=STILL_GOING)
+    assert (code, result["output_state"]) == (1, NO)
+    assert_says(result, "push", "run this command again")
+
+
 @pytest.mark.parametrize(("agy_works", "in_turn"), [(AFTER_CODEX, ("codex", "agy")), (AT_ONCE, ("agy", "codex"))], ids=["codex first", "agy first"])
 def test_an_approval_by_an_agy_that_had_to_review_anyway_does_not_close_codexs_request(run, agy_works, in_turn):
     earlier = [posted("claude", YES, OLD), posted("codex", NO, OLD), posted("agy", NO, OLD)]
