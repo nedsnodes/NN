@@ -736,17 +736,54 @@ def test_as_many_lines_as_before_keep_each_paragraphs_kind_level_and_list(google
         assert set().union(*pending) == made and ("changes" not in out or set(out["changes"][0]["suggestion_ids"]) == made), (pending, out)
 
 
-@pytest.mark.parametrize("write", ["edit", "suggest"], indirect=True)
-def test_a_line_that_stays_the_same_keeps_its_comment_link_and_font(google, write) -> None:
+@pytest.mark.parametrize(
+    ("write", "link", "preserve_link"),
+    [
+        ("edit", "Anna", True),
+        ("suggest", "Anna", True),
+        ("edit", f"[Anna]({URL})", True),
+        ("suggest", f"[Anna]({URL})", True),
+        ("suggest", f"[Anna]({URL})", False),
+    ],
+    ids=["direct", "suggested", "link_repeated", "link_repeated_suggested", "link_repeated_and_not_preserved"],
+    indirect=["write"],
+)
+def test_a_line_that_stays_the_same_keeps_its_comment_link_and_font(google, write, link, preserve_link) -> None:
     item = [google.text("See ", bullet=True), google.text("Anna", link=URL), google.text(" or "), google.text("x_y", font="Roboto Mono")]
     doc = google.add(paragraph(google, "h2", "Part"), *item, google.text("\n", bullet=True), paragraph(google, "text", "Last"), google.text("End.\n"))
     doc.comment_on("Anna or", "c1", "Ned")
     start, end = doc.find("See Anna or x_y\n")
     before = copy.deepcopy(doc.tokens[start:end])
-    write("replace", "Part\nSee Anna or x_y\nLast", "New\nSee Anna or x_y\nNew last")
+    write("replace", "Part\nSee Anna or x_y\nLast", f"New\nSee {link} or x_y\nNew last", preserve_link=preserve_link)
     assert doc.lines() == [("h2", "New"), ("bullet", "See Anna or x_y"), ("text", "New last"), ("text", "End.")]
     start, end = doc.find("See Anna or x_y\n")
     assert doc.tokens[start:end] == before
+
+
+@pytest.mark.parametrize(
+    ("write", "line"),
+    [("edit", f"See [Anna]({URL}new) or Ben"), ("suggest", f"See Anna or [Ben]({URL})")],
+    ids=["another_address", "on_other_words_suggested"],
+    indirect=["write"],
+)
+def test_a_line_with_the_same_words_and_another_link_gets_that_link(google, write, line) -> None:
+    doc = google.add(google.text("Part\nSee "), google.text("Anna", link=URL), google.text(" or Ben\nLast\nEnd.\n"))
+    before = doc.view()
+    write("replace", "Part\nSee Anna or Ben\nLast", f"New\n{line}\nNew last")
+    assert doc.view() == f"New\n{line}\nNew last\nEnd.\n"
+    assert not doc.suggestions or doc.view(accepted=False) == before
+
+
+@pytest.mark.parametrize(("write", "item"), [("edit", "nested bullet"), ("suggest", "nested number")], indirect=["write"])
+def test_an_empty_item_that_is_filled_keeps_its_list_and_level_and_takes_no_link_from_beside_it(google, write, item) -> None:
+    top = item.removeprefix("nested ")
+    parts = [google.text("Alpha", link=URL + "a"), google.text("\n", bullet=top), google.text("\n", bullet=item), google.text("Last", link=URL + "b")]
+    doc = google.add(*parts, google.text("\nEnd.\n"))
+    before, links_before = doc.lines(), doc.view()
+    write("replace", "Alpha\n\nLast", "New\nFilled\nNew last")
+    _assert_lines(doc, [(top, "New"), (item, "Filled"), ("text", "New last"), ("text", "End.")], before)
+    assert doc.view() == f"[New]({URL}a)\nFilled\n[New last]({URL}b)\nEnd.\n"
+    assert not doc.suggestions or doc.view(accepted=False) == links_before
 
 
 @pytest.mark.parametrize(
@@ -923,16 +960,25 @@ def test_an_unchanged_line_loses_a_link_to_a_place_in_the_doc_with_no_preserve_l
 
 
 @pytest.mark.parametrize(
-    ("write", "look", "new"),
-    [("edit", "bold", "New\nMid\nLast"), ("suggest", "italic", "New\nMid\nLast"), ("doc_change_list", "bold", "New")],
-    ids=["more", "more_suggested", "fewer"],
+    ("write", "look", "old", "new"),
+    [
+        ("edit", "bold", "Question\n*Recommendation:* yes\n", "New\nMid\nLast"),
+        ("suggest", "italic", "Question\n*Recommendation:* yes\n", "New\nMid\nLast"),
+        ("doc_change_list", "bold", "Question\n*Recommendation:* yes\n", "New"),
+        ("edit", "bold", "*Limit the length.\n*Plain.\n", "New\nMid\nLast"),
+        ("suggest", "bold", "*Limit the length.\n*Plain.\n", "New\nMid\nLast"),
+    ],
+    ids=["more", "more_suggested", "fewer", "below_a_bold_item", "below_a_bold_item_suggested"],
     indirect=["write"],
 )
-def test_new_lines_do_not_take_bold_or_italic_that_only_some_old_words_had(google, write, look, new) -> None:
-    label = [token | {"text_style": {look: True}} for token in google.text("Recommendation:")]
-    doc = google.add(google.text("Question\n"), label, google.text(" yes\nEnd.\n"))
-    write("replace", "Question\nRecommendation: yes", new)
-    shown = [token for token in doc.tokens if token["kind"] == "char" and not token["deleted_by"]]
+def test_new_lines_do_not_take_bold_or_italic_that_only_some_old_words_had(google, write, look, old, new) -> None:
+    """The words between asterisks in ``old`` have the look. If they start it, both lines are items of one list."""
+    in_a_list = old.startswith("*")
+    parts = [google.text(words, bullet=in_a_list) for words in old.split("*")]
+    parts[1] = [token | {"text_style": {look: True}} for token in parts[1]]
+    doc = google.add(*parts, google.text("End.\n"))
+    write("replace", old.replace("*", "").removesuffix("\n"), new)
+    shown = [token for token in doc.tokens if token["kind"] == "char" and token["unit"] != "\n" and not token["deleted_by"]]
     assert doc.text(accepted=True) == f"{new}\nEnd.\n"
     assert not any(next(iter(token["style_changes"].values()), token["text_style"]).get(look) for token in shown), shown
 
