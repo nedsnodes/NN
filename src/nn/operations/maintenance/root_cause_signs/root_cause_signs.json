@@ -2,7 +2,7 @@
   {
     "id": "gdocs_error_without_reason",
     "problem": "The nn-gdocs MCP tools returned only 'Error executing tool X', so agents couldn't tell why a read or write had failed.",
-    "report": "nn-gdocs PR 21",
+    "report": "nn-gdocs PR 32",
     "owner": "tools_manager",
     "fixed": "2026-12-09T02:27:53Z",
     "kinds": [
@@ -15,7 +15,7 @@
   {
     "id": "google_quota_refusal",
     "problem": "nn-gdocs and its MCP tools failed at once when Google's rate limit was reached.",
-    "report": "",
+    "report": "PR 566",
     "owner": "tools_manager",
     "fixed": "2026-12-26T13:55:09Z",
     "kinds": [
@@ -29,7 +29,7 @@
   {
     "id": "systemctl_without_user_bus",
     "problem": "Agents' systemctl --user and systemd-run calls failed because the shell had no address for the user bus.",
-    "report": "",
+    "report": "PR 583",
     "owner": "agent_systems_manager",
     "fixed": "2026-12-26T17:19:32Z",
     "kinds": [
@@ -42,7 +42,7 @@
   {
     "id": "rm_with_unguarded_variable",
     "problem": "Agents wrote rm with a bare shell variable in the path, and Claude Code's built-in check denied it, by NN's own hook text only after 2 minutes.",
-    "report": "",
+    "report": "PR 532",
     "owner": "git_and_github_manager",
     "fixed": "2026-12-26T11:52:32Z",
     "kinds": [
@@ -59,8 +59,8 @@
     "owner": "agent_systems_manager",
     "fixed": "2026-12-24T16:39:28Z",
     "kinds": [
-      "OUT",
-      "FAIL"
+      "FAIL",
+      "OUT"
     ],
     "pattern": "^\\{\"success\":false,\"message\":\"[0-9]+ agents are named",
     "but_not": "",
@@ -73,8 +73,8 @@
     "owner": "test_systems_manager",
     "fixed": "2026-12-25T10:57:25Z",
     "kinds": [
-      "OUT",
-      "FAIL"
+      "FAIL",
+      "OUT"
     ],
     "pattern": "No space left on device: '/",
     "but_not": "",
@@ -100,8 +100,8 @@
     "owner": "code_review_system_manager",
     "fixed": "2026-12-26T13:06:03Z",
     "kinds": [
-      "OUT",
-      "FAIL"
+      "FAIL",
+      "OUT"
     ],
     "pattern": "\"summary\": \"unlikely: ",
     "but_not": "",
@@ -136,7 +136,7 @@
   {
     "id": "task_finder_exit_1",
     "problem": "agent_tasks_next_unblocked_find exits 1 when an agent has no open task, so a normal empty answer comes back as a failed call.",
-    "report": "",
+    "report": "failed_calls_digest",
     "owner": "agent_systems_manager",
     "fixed": null,
     "kinds": [
@@ -144,12 +144,13 @@
     ],
     "pattern": "No open,? ?(unblocked )?task for \\S+ to take",
     "but_not": "",
-    "known_case": "2026-12-12T07:07:11"
+    "known_case": "2026-12-12T07:07:11",
+    "fix_cost": 5
   },
   {
     "id": "gh_checks_pending_exit_8",
     "problem": "gh pr checks exits 8 while checks are pending, so the whole call comes back as failed.",
-    "report": "",
+    "report": "failed_calls_digest",
     "owner": "design_to_main_manager",
     "fixed": null,
     "kinds": [
@@ -157,12 +158,13 @@
     ],
     "pattern": "^Exit code 8 .*\\bpending\\b.{0,5}\\d+.{0,3}https://github.com",
     "but_not": "",
-    "known_case": "2026-12-12T15:56:32"
+    "known_case": "2026-12-12T15:56:32",
+    "fix_cost": 5
   },
   {
     "id": "tester_reads_denied_file",
     "problem": "Tester agents tried to read source and test files that their permission settings deny.",
-    "report": "",
+    "report": "failed_calls_digest",
     "owner": "test_systems_manager",
     "fixed": null,
     "kinds": [
@@ -170,12 +172,13 @@
     ],
     "pattern": "^(<tool_use_error>)?(File is in a directory that is denied by your permission settings|sed from '[^']+' was blocked by a deny rule)",
     "but_not": "",
-    "known_case": "2026-12-25T05:32:42"
+    "known_case": "2026-12-25T05:32:42",
+    "fix_cost": 5
   },
   {
     "id": "park_before_push",
     "problem": "Agents run named_agent_park while their commits are only local, and the tool refuses.",
-    "report": "",
+    "report": "failed_calls_digest",
     "owner": "agent_systems_manager",
     "fixed": null,
     "kinds": [
@@ -183,12 +186,13 @@
     ],
     "pattern": "named_agent_park: not_ready_to_park: commits not on origin",
     "but_not": "",
-    "known_case": "2026-12-25T00:56:05"
+    "known_case": "2026-12-25T00:56:05",
+    "fix_cost": 5
   },
   {
     "id": "pkill_kills_own_shell",
     "problem": "Agents ran pkill -f with a pattern that also matched their own shell, so the command killed itself with exit 144 before the rest ran.",
-    "report": "",
+    "report": "failed_calls_digest",
     "owner": "agent_instructions_manager",
     "fixed": null,
     "kinds": [
@@ -196,12 +200,13 @@
     ],
     "pattern": "^Exit code 144\\b",
     "but_not": "",
-    "known_case": "2026-12-10T00:21:06"
+    "known_case": "2026-12-10T00:21:06",
+    "fix_cost": 5
   },
   {
     "id": "gdocs_wrong_argument_name",
     "problem": "Agents pass the doc under names such as doc, doc_id or document_id, but the gdocs MCP tools require doc_id_or_url, so the call fails.",
-    "report": "",
+    "report": "failed_calls_digest",
     "owner": "tools_manager",
     "fixed": null,
     "kinds": [
@@ -209,12 +214,13 @@
     ],
     "pattern": "^Error executing tool \\w+: \\d+ validation errors? for \\w+ \\\\n doc_id_or_url \\\\n Field required",
     "but_not": "",
-    "known_case": "2026-12-09T23:20:13"
+    "known_case": "2026-12-09T23:20:13",
+    "fix_cost": 5
   },
   {
     "id": "wc_on_a_folder",
     "problem": "Agents ran wc on a glob that also matched a folder, so wc printed its counts but failed.",
-    "report": "",
+    "report": "failed_calls_digest",
     "owner": "agent_instructions_manager",
     "fixed": null,
     "kinds": [
@@ -222,12 +228,13 @@
     ],
     "pattern": "wc: \\S+: Is a directory",
     "but_not": "",
-    "known_case": "2026-12-12T16:58:59"
+    "known_case": "2026-12-12T16:58:59",
+    "fix_cost": 5
   },
   {
     "id": "rev_parse_of_two_refs",
     "problem": "Agents' push checks with git rev-parse failed with 'Needed a single revision', so the result of the check was lost.",
-    "report": "",
+    "report": "failed_calls_digest",
     "owner": "git_and_github_manager",
     "fixed": null,
     "kinds": [
@@ -235,12 +242,13 @@
     ],
     "pattern": "fatal: Needed a single revision",
     "but_not": "",
-    "known_case": "2026-12-23T22:35:10"
+    "known_case": "2026-12-23T22:35:10",
+    "fix_cost": 5
   },
   {
     "id": "tail_rejects_dash_number",
     "problem": "Agents wrote tail -3 or tail -5, which this system's tail can reject, so the call failed after its real work had run.",
-    "report": "",
+    "report": "failed_calls_digest",
     "owner": "setup_manager",
     "fixed": null,
     "kinds": [
@@ -248,12 +256,13 @@
     ],
     "pattern": "unexpected argument '-[0-9]+' found",
     "but_not": "",
-    "known_case": "2026-12-24T06:37:46"
+    "known_case": "2026-12-24T06:37:46",
+    "fix_cost": 5
   },
   {
     "id": "nn_gdocs_guessed_arguments",
     "problem": "Agents called nn-gdocs with flags or subcommands that didn't exist, or left out required ones.",
-    "report": "",
+    "report": "failed_calls_digest",
     "owner": "tools_manager",
     "fixed": null,
     "kinds": [
@@ -261,12 +270,13 @@
     ],
     "pattern": "nn-gdocs[^\\\\]{0,40}: error: (unrecognized arguments|the following arguments are required|argument [^\\\\]{0,40}invalid choice)",
     "but_not": "",
-    "known_case": "2026-12-09T01:42:42"
+    "known_case": "2026-12-09T01:42:42",
+    "fix_cost": 5
   },
   {
     "id": "ask_docs_exit_1",
     "problem": "documentation_expert_ask exits 1 when it has passed a question on, so a successful hand-off comes back as a failed call.",
-    "report": "",
+    "report": "failed_calls_digest",
     "owner": "prose_info_manager",
     "fixed": null,
     "kinds": [
@@ -274,12 +284,13 @@
     ],
     "pattern": "\"output_state\": \"not_in_docs\", \\\\n \"passed_on\": true",
     "but_not": "",
-    "known_case": "2026-12-25T22:28:50"
+    "known_case": "2026-12-25T22:28:50",
+    "fix_cost": 5
   },
   {
     "id": "guessed_path",
     "problem": "Agents read or list file paths that they guessed and that don't exist, so the command fails.",
-    "report": "",
+    "report": "failed_calls_digest",
     "owner": "tools_manager",
     "fixed": null,
     "kinds": [
@@ -287,12 +298,13 @@
     ],
     "pattern": "(cat|sed|ls|tail|head|wc|ugrep|grep|bfs)(: |: can't read |: cannot access |: cannot open |: warning: |: error: )[^\\\\]{1,200}No such file or directory",
     "but_not": "",
-    "known_case": "2026-12-10T19:02:54"
+    "known_case": "2026-12-10T19:02:54",
+    "fix_cost": 5
   },
   {
     "id": "guessed_json_key",
     "problem": "Agents index JSON output with key names they guessed, and the script stops with a KeyError.",
-    "report": "",
+    "report": "failed_calls_digest",
     "owner": "tools_manager",
     "fixed": null,
     "kinds": [
@@ -300,12 +312,13 @@
     ],
     "pattern": "KeyError: ",
     "but_not": "",
-    "known_case": "2026-12-09T02:46:27"
+    "known_case": "2026-12-09T02:46:27",
+    "fix_cost": 5
   },
   {
     "id": "parsed_text_as_json",
     "problem": "Agents pass empty or plain-text output straight into a JSON parser, which fails and can hide the tool's real error.",
-    "report": "",
+    "report": "failed_calls_digest",
     "owner": "tools_manager",
     "fixed": null,
     "kinds": [
@@ -313,6 +326,7 @@
     ],
     "pattern": "JSONDecodeError: ",
     "but_not": "",
-    "known_case": "2026-12-10T23:07:50"
+    "known_case": "2026-12-10T23:07:50",
+    "fix_cost": 5
   }
 ]

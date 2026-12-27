@@ -14,6 +14,8 @@ most of its calls have keys not in it, so a mistake already posted stays quiet w
 and the transcripts with lines that couldn't be read, each once until its count changes or KNOWN_KEEP passes. None is
 posted on a day without either. maintenance_manager forwards each repeat to its owner. Each run appends one
 line to failed-calls-digest.jsonl in the same folder.
+
+It also runs the daily search for the signs of solved root causes (root_cause_signs), and adds to the message what that finds.
 """
 
 from __future__ import annotations
@@ -39,6 +41,7 @@ from nn.agent_systems.mini_agents.mini_agent_start.mini_agent_start import (
     run_mini_agent_job,
 )
 from nn.agent_systems.named_agents.send_named_agent_message import run_send_named_agent_message
+from nn.operations.maintenance.root_cause_signs.root_cause_signs import SignPaths, search_and_count
 from nn.operations.maintenance.transcript_sweep.transcript_sweep import (
     FailedCall,
     default_roots,
@@ -468,7 +471,12 @@ def run_failed_calls_digest(paths: DigestPaths, now: datetime, hours: int, run: 
     skipped_entry = build_skipped_lines_entry(new_skipped) if new_skipped else None
     entry = build_entry(repeats, counts, total_calls, hours, paths.runs_log, stamp) if new else None
     unsent = paths.unsent_file.read_text(encoding="utf-8") if paths.unsent_file.exists() else ""
-    text = "\n\n".join(filter(None, [entry, skipped_entry, unsent and f"From an earlier run, whose message failed:\n{unsent}"]))
+    try:
+        signs_entry, result["sign_hits"] = search_and_count(SignPaths(home=paths.home), now, hours, dry_run)
+    except Exception as error:  # noqa: BLE001 - the digest must go out without the signs
+        signs_entry = f"The search for signs of solved root causes failed (maintenance_manager: find out why): {type(error).__name__}: {error}"
+        result["warnings"].append(signs_entry)
+    text = "\n\n".join(filter(None, [entry, skipped_entry, signs_entry, unsent and f"From an earlier run, whose message failed:\n{unsent}"]))
     result.update({"output_state": "posted" if text else "nothing_new", "repeats": [asdict(r) for r in repeats]})
     if dry_run:
         result["planned"] = [f"append a run line to {paths.runs_log}"]
@@ -498,7 +506,8 @@ def run_failed_calls_digest(paths: DigestPaths, now: datetime, hours: int, run: 
     paths.runs_log.parent.mkdir(parents=True, exist_ok=True)
     with paths.runs_log.open("a", encoding="utf-8") as log:
         logged = {
-            k: result.get(k) for k in ("output_state", "window", "tool_calls", "failed_calls", "by_kind", "by_agent", "model", "repeats", "skipped_lines")
+            k: result.get(k)
+            for k in ("output_state", "window", "tool_calls", "failed_calls", "by_kind", "by_agent", "model", "repeats", "skipped_lines", "sign_hits")
         }
         log.write(json.dumps({"time": stamp, **logged}, ensure_ascii=False) + "\n")
     return result
@@ -518,9 +527,10 @@ def run_failed_calls_digest_cli(
         prog="uv run python -m nn.operations.maintenance.failed_calls_digest",
         description=(
             "Group the last day's failed tool calls in ned-box and Mac NN transcripts by agent and kind, have a cheap model name the "
-            "repeats (the same mistake 2+ times or by 2+ agents), and post new repeats, and the number of transcript lines that couldn't be read in each file, "
+            "repeats (the same mistake 2+ times or by 2+ agents), and post new repeats, the number of transcript lines that couldn't be read in each file, and "
+            "what the search for signs of solved root causes finds (root_cause_signs), "
             "to maintenance_manager and efficiency_manager. "
-            "Exit 0 if there was nothing to post, 1 if new repeats, unreadable lines, or a digest that an earlier run couldn't send, were posted "
+            "Exit 0 if there was nothing to post, 1 if new repeats, unreadable lines, signs, or a digest that an earlier run couldn't send, were posted "
             "(or, with --dry-run, would be), 2 if it could not digest or post."
         ),
         allow_abbrev=False,
