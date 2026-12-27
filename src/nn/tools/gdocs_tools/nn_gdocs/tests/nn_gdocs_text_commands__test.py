@@ -87,6 +87,16 @@ def test_a_line_with_a_hyphen_matches_no_item_that_read_shows_without_one(google
     assert _replace(run_command, google, "- one thing", "- another").state == "not_found" and doc.snapshot() == before
 
 
+@pytest.mark.parametrize("through_mcp", [False, True], ids=["command", "mcp_tool"])
+def test_two_lines_with_hyphens_match_two_real_bullets(google, run_command, run_mcp_tool, through_mcp) -> None:
+    doc = google.add(google.text(HEADER), google.text("one\ntwo\nthree\n", bullet=True), google.text("End.\n"))
+    if through_mcp:
+        result = run_mcp_tool("gdocs_edit_replace", doc_id_or_url=google.doc_id, find="- one\n- two", replace="- 1\n- 2")
+    else:
+        result = _replace(run_command, google, "- one\n- two", "- 1\n- 2").out
+    assert result.get("output_state") == "ok" and doc.text() == HEADER + "1\n2\nthree\nEnd.\n" and _bullets(doc) == ["1", "2", "three"], (result, doc.view())
+
+
 def test_a_typed_hyphen_and_a_real_bullet_both_count(google, run_command) -> None:
     doc = google.add(google.text(HEADER + "- foo\nBetween.\n"), google.text("foo\n", bullet=True), google.text("End.\n"))
     result = _replace(run_command, google, "- foo", "- NEW")
@@ -179,14 +189,25 @@ def test_a_match_across_a_pending_deletion_a_cell_edge_or_a_picture_is_an_error(
 CODE_BLOCK = "Intro\n\ue907uv sync\nls\n\ue907\nAfter.\n"  # Google puts a hidden character at each edge
 
 
-@pytest.mark.parametrize("find", ["Intro\nuv", "ls\n\nAfter"], ids=["first_edge", "last_edge"])
-@pytest.mark.parametrize("command", ["edit-replace", "suggest-replace", "comment"])
-def test_a_match_across_the_edge_of_a_code_block_is_an_error(google, run_command, run_mcp_tool, command, find) -> None:
+@pytest.mark.parametrize(
+    ("command", "tool", "find"),
+    [
+        ("edit-replace", "gdocs_edit_replace", "Intro\nuv"),
+        ("suggest-replace", "gdocs_suggest_replace", "ls\n\nAfter"),
+        ("comment", "gdocs_comment", "Intro\nuv"),
+        ("edit-replace", "gdocs_edit_replace", "ls\n\nAfter"),
+    ],
+    ids=["edit_first_edge", "suggestion_last_edge", "comment_first_edge", "edit_last_edge"],
+)
+def test_a_match_across_the_edge_of_a_code_block_is_an_error(google, run_command, run_mcp_tool, command, tool, find) -> None:
     doc = google.add(google.text(HEADER + CODE_BLOCK))
     before = doc.snapshot()
     options = ["--quote", find, "--text", "Why?"] if command == "comment" else ["--find", find, "--replace", "NEW"]
     result = run_command(command, google.doc_id, *options)
     assert (result.state, result.exit_code) == ("error", 2) and re.search(r"\bone side\b", result.reasons), result
+    arguments = {"quote": find, "text": "Why?"} if command == "comment" else {"find": find, "replace": "NEW"}
+    out = run_mcp_tool(tool, doc_id_or_url=google.doc_id, **arguments)
+    assert re.search(r"\bone side\b", out.get("raised", "")) and doc.snapshot() == before, out
     change = {"op": "comment" if command == "comment" else "replace", "find": find, "text": "NEW"}
     mode = {"mode": "suggest"} if command == "suggest-replace" else {}
     out = _apply(run_mcp_tool, google, change, {"op": "replace", "find": "sync", "text": "run"}, dry_run=True, **mode)
