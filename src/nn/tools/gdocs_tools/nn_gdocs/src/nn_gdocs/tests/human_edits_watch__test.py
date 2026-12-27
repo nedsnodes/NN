@@ -21,6 +21,8 @@ from nn_gdocs.human_edits_watch import (
     watch_human_edits,
 )
 
+DOC_ID = "WatchedDoc_0123456789_abcdefghijklm"
+
 
 def _para(text: str, *, bold: bool = False, style: str = "NORMAL_TEXT", ins_id: str | None = None, del_id: str | None = None) -> dict[str, Any]:
     run: dict[str, Any] = {"content": text + "\n"}
@@ -681,12 +683,12 @@ def test_resolve_ignored_accounts_cli_single_line_errors_print_state_and_mcp_pro
     # CLI validation rejects bad flags, missing config, and unknown accounts with exit 2,
     # ONE compact JSON line on stdout, and a nn-gdocs: error line on stderr.
     for argv in [
-        ["-a", "agy", "human-edits-watch", "DOC_1", "--interval", "0"],
-        ["-a", "agy", "human-edits-watch", "DOC_1", "--quiet-seconds", "-1"],
-        ["-a", "agy", "human-edits-watch", "DOC_1", "--settle-seconds", "-5"],
-        ["-a", "agy", "human-edits-watch", "DOC_1", "--max-errors", "0"],
-        ["-a", "agy", "human-edits-watch", "DOC_1", "--ignore-accounts-file", str(tmp_path / "missing.json")],
-        ["-a", "agy", "human-edits-watch", "DOC_1", "--ignore-accounts", "nonexistent_acct_typo"],
+        ["-a", "agy", "human-edits-watch", DOC_ID, "--interval", "0"],
+        ["-a", "agy", "human-edits-watch", DOC_ID, "--quiet-seconds", "-1"],
+        ["-a", "agy", "human-edits-watch", DOC_ID, "--settle-seconds", "-5"],
+        ["-a", "agy", "human-edits-watch", DOC_ID, "--max-errors", "0"],
+        ["-a", "agy", "human-edits-watch", DOC_ID, "--ignore-accounts-file", str(tmp_path / "missing.json")],
+        ["-a", "agy", "human-edits-watch", DOC_ID, "--ignore-accounts", "nonexistent_acct_typo"],
     ]:
         rc = cli.run_nn_gdocs_cli(argv)
         captured = capsys.readouterr()
@@ -711,18 +713,18 @@ def test_resolve_ignored_accounts_cli_single_line_errors_print_state_and_mcp_pro
         if "/comments" in url:
             assert "permissionId" in url
             return httpx.Response(200, json={"comments": []})
-        if "drive/v3/files/DOC_PROBE" in url:
+        if f"drive/v3/files/{DOC_ID}" in url:
             return httpx.Response(
                 200,
                 json={
-                    "id": "DOC_PROBE",
+                    "id": DOC_ID,
                     "name": "NN User Tasks",
                     "version": "62",
                     "modifiedTime": "2026-12-08T22:24:49Z",
                     "lastModifyingUser": {"displayName": "Human Reviewer", "emailAddress": "human@example.com"},
                 },
             )
-        if "docs.googleapis.com/v1/documents/DOC_PROBE" in url:
+        if f"docs.googleapis.com/v1/documents/{DOC_ID}" in url:
             return httpx.Response(200, json=_user_tasks_doc(ans1="Yes"))
         raise AssertionError(f"Unexpected request: {req.method} {url}")
 
@@ -732,14 +734,14 @@ def test_resolve_ignored_accounts_cli_single_line_errors_print_state_and_mcp_pro
         lambda: GoogleDocsClient(account="agy", http_client=httpx.Client(transport=httpx.MockTransport(handler))),
     )
     # Default gdocs_probe_doc omits comments (does NOT fetch every comment in full).
-    probed_meta_only = mcp_mod.gdocs_probe_doc("DOC_PROBE")
+    probed_meta_only = mcp_mod.gdocs_probe_doc(DOC_ID)
     assert probed_meta_only["output_state"] == "ok"
     assert probed_meta_only["version"] == "62"
     assert "comments" not in probed_meta_only
     assert not any("/comments" in u for u in calls)
 
     # With since_modified_time, gdocs_probe_doc fetches only modified comments.
-    probed_with_comments = mcp_mod.gdocs_probe_doc("DOC_PROBE", since_modified_time="2026-12-08T22:00:00Z")
+    probed_with_comments = mcp_mod.gdocs_probe_doc(DOC_ID, since_modified_time="2026-12-08T22:00:00Z")
     assert probed_with_comments["comments"] == []
     assert any("/comments" in u for u in calls)
 
@@ -749,7 +751,7 @@ def test_resolve_ignored_accounts_cli_single_line_errors_print_state_and_mcp_pro
         "GoogleDocsClient",
         lambda account=None: GoogleDocsClient(account="agy", http_client=httpx.Client(transport=httpx.MockTransport(handler))),
     )
-    rc_probe = cli.run_nn_gdocs_cli(["-a", "agy", "probe-doc", "DOC_PROBE"])
+    rc_probe = cli.run_nn_gdocs_cli(["-a", "agy", "probe-doc", DOC_ID])
     probe_cap = capsys.readouterr()
     assert rc_probe == 0
     probe_obj = json.loads(probe_cap.out)
@@ -757,7 +759,7 @@ def test_resolve_ignored_accounts_cli_single_line_errors_print_state_and_mcp_pro
     assert probe_obj["version"] == "62"
     assert "comments" not in probe_obj
 
-    rc_state = cli.run_nn_gdocs_cli(["-a", "agy", "human-edits-watch", "DOC_PROBE", "--print-state"])
+    rc_state = cli.run_nn_gdocs_cli(["-a", "agy", "human-edits-watch", DOC_ID, "--print-state"])
     state_cap = capsys.readouterr()
     assert rc_state == 0
     assert len(state_cap.out.splitlines()) == 1
