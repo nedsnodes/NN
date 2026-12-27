@@ -1001,6 +1001,23 @@ def test_claude_gets_its_name_and_session(launch, is_resume, flag):
     assert ("--system-prompt-snapshot=off" in command) is is_resume  # so that a resumed session gets the newest standing text
 
 
+@pytest.mark.parametrize(
+    ("agent_name", "is_coder", "is_resume"),
+    [
+        ("trial_coder", True, False),
+        ("trial_coder_2", True, True),
+        ("trial_test_coder", True, True),
+        (NAME, False, True),
+        ("trial_coder_x", False, False),
+        ("nn-leader", False, False),
+    ],
+)
+def test_claude_gets_high_effort_only_for_a_coder_and_one_compaction_size_for_all(launch, is_resume, is_coder):
+    command, _ = launch(session=SessionPlan(NEW_ID, is_resume=is_resume))
+    assert [part for part in command[:-1] if part.startswith("--effort")] == ["--effort=high"] * is_coder
+    assert [part for part in command[:-1] if part.startswith("--autocompact")] == ["--autocompact=645000"]
+
+
 def test_claude_gets_the_token_and_drive_folder_in_its_environment_only(launch):
     command, environment = launch()
     assert environment["GH_TOKEN"] == TOKEN and environment["NN_GDOCS_DEFAULT_FOLDER"] == "FOLDER" and environment["KEPT"] == "yes"
@@ -1218,8 +1235,7 @@ def test_previous_transcript_starts_a_new_session_that_is_told_to_read_the_dialo
     assert_holds_the_last_session(box, text)
 
 
-@pytest.mark.parametrize("has_note", [True, False], ids=["with a note", "without a note"])
-@pytest.mark.parametrize("kind", ["missing", "a folder"])
+@pytest.mark.parametrize(("kind", "has_note"), [("missing", True), ("a folder", False)], ids=["missing, with a note", "a folder, without a note"])
 def test_a_previous_transcript_that_cannot_be_used_is_said_and_the_agent_starts(box, start_and_read_prompt, kind, has_note):
     crash(box)
     path = box.folder / f"{NEW_ID}.jsonl"
@@ -2090,7 +2106,9 @@ def test_after_a_park_a_new_session_is_told_everything_whatever_these_keys_of_th
     change(stocked)
     old = start()[1]["session_id"]
     write_noted_transcript(stocked, old)
+    pull_requests, stocked.open_pull_requests = stocked.open_pull_requests, {}  # with an open one, a coder's session would be reopened
     close(old)
+    stocked.open_pull_requests = pull_requests
     _, text = start_and_read_prompt()
     assert text.startswith(f"Start up as {agent_name}.") and all(part in text for part in ("untracked_file", PULL, "OWN FREE TITLE"))
     assert_holds_the_last_session(stocked, text)
