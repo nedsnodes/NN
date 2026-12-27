@@ -86,6 +86,7 @@ _NO_SUCH_CHIP = (
     "A smart chip can't be made, moved or changed this way, so <chip: ...> can stand only where the doc has that chip. "
     "Put it back there, and write a new one as words. To type the mark itself, use doc_change_list_apply."
 )
+_BEFORE_CHIP = "New words can't be put in front of a smart chip that has no text before it. Put them behind the chip."
 _CELL_HOLDS_MORE = (
     "A cell of this row holds a picture or suggested words, which the draft doesn't show. Leave the cell as it was, or change only a part of its words."
 )
@@ -432,6 +433,7 @@ class _ChangeFinder:
         self.bullets = bulleted_paragraph_starts(body, doc_tab.get("lists") or {})
         self.place_at = lambda index: paragraph_at(raw, index, tab_id=tab_id, tab_id_only=tab_id_only)
         self.is_edit = is_edit
+        self.chips = {at for line in lines for part in (line, *line.cells) for at in part.chips}
         self.types_indented = _keeps_marks_as_typed(raw)  # the lines of a file's exact text
         self.edits_header = edits_header  # directly, also where the rest is suggested
         self.restyled_runs = _runs_with_style_suggestion(body)
@@ -786,7 +788,7 @@ class _ChangeFinder:
         if start < pos:
             self._change("insert_after", start, pos, line, **more)
         elif self.starts[pos] != index:  # it is inside what is pending deletion, or in front of a picture that starts a paragraph
-            self.found.refuse(line, _PENDING)
+            self.found.refuse(line, _BEFORE_CHIP if index in self.chips else _PENDING)
         else:
             self._change("insert_before", pos, self._unbroken_end(pos, pos + _ANCHOR_LENGTH) if self.text[pos] != "\n" else pos + 1, line, **more)
 
@@ -937,8 +939,7 @@ def _comments_that_cannot_be_posted(
     shown = [
         (char, at) for line in lines for part in (line.cells or (line,)) if part.at for char, at in [*zip(part.text, part.at, strict=True), ("\n", _NO_MARK)]
     ]
-    chips = {at for line in lines for part in (line, *line.cells) for at in part.chips}
-    shown = [(char, at) for char, at in shown if at not in chips and (at != _NO_MARK or char == "\n")]
+    shown = [(char, at) for char, at in shown if at not in finder.chips and (at != _NO_MARK or char == "\n")]
     draft_text = "".join(char for char, _ in shown)
     found = []
     for comment in comments:
