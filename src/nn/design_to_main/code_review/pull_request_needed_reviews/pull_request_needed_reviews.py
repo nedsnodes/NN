@@ -12,8 +12,8 @@ It waits for agy only if codex wrote the PR or can't review, and in a tie-break.
 and AGY_NOT_AWAITED_LOG_PATH gets a line, from which late_agy_review_alert tells the author if agy requests changes.
 Whoever has already reviewed the head isn't run again. Each review is the launcher's own command (review, codex-review,
 agy-review), which posts it. A review that fails is run once more. If codex or agy still can't review, the other one
-reviews in its place, unless it has already reviewed the head or wrote the PR. An approval settles the other's repeated
-request only as a tie-break, never when both reviewed in the same round.
+reviews in its place, unless it has already reviewed the head or wrote the PR. codex's approval settles agy's repeated
+request. agy's settles codex's only as a tie-break, never when both reviewed in the same round.
 
 --dry-run names the reviews it would start, and starts none. changed then says whether a real run would start any.
 
@@ -64,9 +64,14 @@ STILL_RUNNING_TEXT = "is still going"  # the launcher's words when the same revi
 # One line for each commit whose author got the answer before agy's review. late_agy_review_alert reads it.
 AGY_NOT_AWAITED_LOG_PATH = Path.home() / ".local" / "state" / "nn-agents" / "code-review" / "agy_not_awaited.jsonl"
 AGY_NOT_AWAITED_NOTE = " agy is still reviewing this commit. Don't wait for it: if it requests changes, you get a message that says what to do."
+AGY_BUSY_REASON = "agy was still busy with a review of this PR that began earlier, so it wasn't started again. Don't wait for it: the merge doesn't need it."
 VERDICTS = ("approve", "request_changes")
 EXIT_CODES = {"approve": 0, "planned": 0, "request_changes": 1, "incomplete": 1, "not_open": 1, "too_large": 1, "error": 2}
 
+UNAWAITED_AGY_HELP = (
+    " It doesn't wait for agy, unless codex wrote the PR or can't review, or agy breaks a tie. So agy's review may still run, and post, after this command"
+    " has ended. If agy then requests changes, late_agy_review_alert messages the author."
+)
 EXIT_CODE_HELP = (
     " Exit 0 if the head has the approvals it needs and no request for changes is open (with --dry-run: if it could plan), 1 if not, 2 if it could not tell."
 )
@@ -208,22 +213,27 @@ def find_missing_reviewers(state: ReviewState) -> list[str]:
     return [n for n in state.seconds if n in tie_breakers]
 
 
-def run_review(reviewer: str, repo: str, number: int, run: Runner) -> dict:
-    """Run one review through the launcher, once more if it fails, and return its JSON. output_state is still_running if
-    another run of it holds the launcher's lock."""
-    answer: dict = {}
-    for _ in range(2):
-        done = run([MERGE_GATE_LAUNCHER, REVIEW_COMMANDS[reviewer], str(number), "--repo", repo], capture_output=True, text=True, check=False)
-        try:
-            answer = json.loads(done.stdout)
-        except json.JSONDecodeError:
-            lines = (done.stderr or done.stdout).strip().splitlines()
-            answer = {"output_state": "error", "reasons": [f"exit {done.returncode}: {lines[-1][:300] if lines else 'no output'}"]}
-        if any(STILL_RUNNING_TEXT in reason for reason in answer.get("reasons") or []):
-            return {**answer, "output_state": "still_running"}
-        if answer["output_state"] != "error":
-            break
+def build_review_command(reviewer: str, repo: str, number: int) -> list[str]:
+    return [MERGE_GATE_LAUNCHER, REVIEW_COMMANDS[reviewer], str(number), "--repo", repo]
+
+
+def read_answer(done: subprocess.CompletedProcess) -> dict:
+    """The JSON that one run of a review printed. output_state is still_running if another run of it holds the launcher's lock."""
+    try:
+        answer = json.loads(done.stdout)
+    except json.JSONDecodeError:
+        lines = (done.stderr or done.stdout).strip().splitlines()
+        return {"output_state": "error", "reasons": [f"exit {done.returncode}: {lines[-1][:300] if lines else 'no output'}"]}
+    if any(STILL_RUNNING_TEXT in reason for reason in answer.get("reasons") or []):
+        return {**answer, "output_state": "still_running"}
     return answer
+
+
+def run_review(reviewer: str, repo: str, number: int, run: Runner, first_answer: dict | None = None) -> dict:
+    """Run one review through the launcher, and once more if it fails. first_answer is that of a first run that was started elsewhere."""
+    options = {"capture_output": True, "text": True, "check": False}
+    answer = first_answer or read_answer(run(build_review_command(reviewer, repo, number), **options))
+    return read_answer(run(build_review_command(reviewer, repo, number), **options)) if answer["output_state"] == "error" else answer
 
 
 class UnawaitedReview:
@@ -232,22 +242,18 @@ class UnawaitedReview:
 
     def __init__(self, repo: str, number: int, start: Starter) -> None:
         self.output = tempfile.TemporaryFile("w+", encoding="utf-8")  # noqa: SIM115 - the review writes to it after this command
-        command = [MERGE_GATE_LAUNCHER, REVIEW_COMMANDS["agy"], str(number), "--repo", repo]
+        command = build_review_command("agy", repo, number)
         # The folder that this command runs in is deleted when it ends.
         self.process = start(command, stdin=subprocess.DEVNULL, stdout=self.output, stderr=subprocess.DEVNULL, start_new_session=True, cwd=Path.home())
 
-    def finish(self, repo: str, number: int, run: Runner) -> dict:
-        """Wait for it and return its JSON, as run_review does. A second try goes through run."""
+    def has_ended(self) -> bool:
+        return self.process.poll() is not None
 
-        def run_started_first(command: list[str], **options) -> subprocess.CompletedProcess:
-            if self.output.closed:
-                return run(command, **options)
-            code = self.process.wait()
-            with self.output:
-                self.output.seek(0)
-                return subprocess.CompletedProcess(command, code, self.output.read(), "")
-
-        return run_review("agy", repo, number, run_started_first)
+    def wait_for_answer(self) -> dict:
+        code = self.process.wait()
+        with self.output:
+            self.output.seek(0)
+            return read_answer(subprocess.CompletedProcess(["agy-review"], code, self.output.read(), ""))
 
 
 def is_agy_awaited(state: ReviewState) -> bool:
@@ -255,8 +261,9 @@ def is_agy_awaited(state: ReviewState) -> bool:
     return "codex" not in state.seconds or "agy" not in state.needed
 
 
-def has_reviewed(name: str, reviews: list[dict], head: str) -> bool:
-    return any(review.head_sha == head for review in read_posted_reviews(reviews)[name])
+def has_reviewed(name: str, reviews: list[dict], head: str, base: str) -> bool:
+    """Whether name has a standing review of this head against this base."""
+    return any((review.head_sha, review.base_ref) == (head, base) for review in read_posted_reviews([r for r in reviews if is_standing(r)])[name])
 
 
 def log_agy_not_awaited(log_path: Path, repo: str, pr: dict, head: str) -> None:
@@ -350,17 +357,22 @@ def run_needed_reviews(
     answers = run_reviews(awaited, repo, number, run)
     if any(answers[n]["output_state"] == "error" for n in awaited if n in state.seconds):
         if agy:
-            answers["agy"] = agy.finish(repo, number, run)
+            answers["agy"] = run_review("agy", repo, number, run, first_answer=agy.wait_for_answer())
         else:
             answers |= run_reviews([n for n in state.seconds if n not in answers and n not in state.on_head], repo, number, run)
     for name, answer in answers.items():
         result.add_answer(name, answer)
 
+    agy_ended = agy is not None and agy.has_ended()  # asked before GitHub is, so that a review it posted is in what GitHub says
     pr, reviews = read_pull_request(gh, repo, number)
     if agy and "agy" not in answers:
-        if has_reviewed("agy", reviews, head):
-            answers["agy"] = agy.finish(repo, number, run)  # it has posted, so it is about to end
-            result.add_answer("agy", answers["agy"])
+        agy_posted = has_reviewed("agy", reviews, head, base)
+        if agy_ended or agy_posted:
+            answers["agy"] = agy.wait_for_answer()  # having posted, it is about to end
+            if answers["agy"]["output_state"] != "still_running":
+                result.add_answer("agy", answers["agy"])
+            elif not agy_posted:
+                result.reasons.append(AGY_BUSY_REASON)
         else:
             result.not_awaited.append("agy")
             log_agy_not_awaited(not_awaited_log, repo, pr, head)
@@ -406,7 +418,8 @@ def run_pull_request_needed_reviews_cli(
     not_awaited_log: Path = AGY_NOT_AWAITED_LOG_PATH,
 ) -> int:
     parser = argparse.ArgumentParser(
-        prog="uv run python -m nn.design_to_main.code_review.pull_request_needed_reviews", description=__doc__.split("\n\n")[0] + EXIT_CODE_HELP
+        prog="uv run python -m nn.design_to_main.code_review.pull_request_needed_reviews",
+        description=__doc__.split("\n\n")[0] + UNAWAITED_AGY_HELP + EXIT_CODE_HELP,
     )
     parser.add_argument("number", type=int, help="PR number")
     parser.add_argument("--repo", default="nedsnodes/NN", help="owner/repo (default nedsnodes/NN)")

@@ -22,12 +22,13 @@ from nn.agent_systems.named_agents.send_named_agent_message import run_send_name
 
 LATE_AGY_REVIEW_ALERT_TOOL_NAME = "late_agy_review_alert"
 OWNER = "code_review_system_manager"
+LEADER_CONTACT = "agent_systems_manager"  # a program can't message nn-leader, which runs on the Mac (agent_messaging__HLD, section 5)
 GATE_LOG_FOLDER = Path("/var/lib/nn-merge-gate/code-review")  # where the merge gate's account keeps the logs of the review tools
-STATE_FILE = Path.home() / ".local/state/nn-agents/late_agy_review_alert.json"
+STATE_FILE = Path.home() / ".local/state/late_agy_review_alert/done.json"
 GIVE_UP_AFTER = timedelta(hours=24)  # agy has failed if it hasn't answered by then: a review takes at most 30 minutes
 SERIOUS = ("blocking", "important")
 
-MESSAGE = """agy requests changes on your pull request {number}, commit {head}, which it finished reviewing after needed-reviews had answered.
+MESSAGE = """agy requests changes on pull request {number} (branch {branch}), commit {head}, which it finished reviewing after needed-reviews had answered.
 https://github.com/{repo}/pull/{number}
 
 {findings}
@@ -36,7 +37,7 @@ Judge each finding by code_review__runbook, step 5.
 - If the pull request is still open, fix or decline them together with the other reviewers' findings. Skip what a newer commit has already fixed.
   If you decline all of them, put each finding and your reason in the description, push an empty commit and run needed-reviews again: codex's approval settles them only if it could read your reasons.
 - If it is merged, fix a real bug in a new pull request, and leave the rest.
-Nobody waits for an answer."""
+If the branch is named for another agent, pass this on to that agent. Nobody waits for an answer."""
 
 Runner = Callable[..., subprocess.CompletedProcess]
 
@@ -49,10 +50,9 @@ class AlertPaths:
 
 
 def read_log(path: Path) -> list[dict]:
-    """The log's lines. A last line without its line break is still being written, so it is left for the next run."""
     if not path.exists():
         return []
-    return [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines(keepends=True) if line.endswith("\n")]
+    return [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines()]
 
 
 def find_commit(entry: dict) -> str:
@@ -61,7 +61,7 @@ def find_commit(entry: dict) -> str:
 
 def build_message(commit: dict, findings: list[dict]) -> str:
     lines = [f"- {f['severity']}, {f['file']}{':' + str(f['line']) if f.get('line') else ''}: {f['summary']}" for f in findings]
-    return MESSAGE.format(number=commit["number"], repo=commit["repo"], head=commit["head_sha"][:7], findings="\n".join(lines))
+    return MESSAGE.format(number=commit["number"], repo=commit["repo"], branch=commit["branch"], head=commit["head_sha"][:7], findings="\n".join(lines))
 
 
 def alert_late_agy_reviews(paths: AlertPaths, run: Runner, now: datetime, *, dry_run: bool) -> dict:
@@ -81,7 +81,7 @@ def alert_late_agy_reviews(paths: AlertPaths, run: Runner, now: datetime, *, dry
         commit, findings = waiting[key], [f for f in answers[key]["findings"] if f["severity"] in SERIOUS]
         if findings:
             author, _, task = commit["branch"].partition("/")
-            recipient = author if task else OWNER
+            recipient = LEADER_CONTACT if author == "nn-leader" else author if task else OWNER
             if dry_run:
                 output |= {"output_state": "planned", "changed": True, "sent": [*output["sent"], {"to": recipient, "number": commit["number"]}]}
                 continue
