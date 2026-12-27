@@ -157,12 +157,16 @@ def extract_section(text: str, section: str, code_blocks: Sequence[Sequence[int]
 
 
 def lines_with_words(text: str, words: Sequence[str], *, section: str | None = None, code_blocks: Sequence[Sequence[int]] = ()) -> list[str]:
-    """Return the lines of a read's text that hold one of ``words`` in any letter case, each section's below its heading and a table's below its first row."""
+    """Return the lines of a read's text that hold one of ``words`` in any letter case, each section's below its heading and a table's below its first row.
+
+    ``words`` also match when only the [[ and ]] around the names of docs keep them from it.
+    """
     # A row's cells can hold line breaks of the kind that splitlines counts; one space for each keeps code_blocks right.
     marked = _lines_with_headings(_TABLE_ROW.sub(lambda row: " ".join(row[0].splitlines()), text), code_blocks)
     if section is not None:
         marked = _section_of(marked, section)
-    wanted = [w.lower() for w in words]
+    wanted = [w.casefold() for w in words]
+    wanted_without_brackets = [short_links_as_words(w) for w in wanted]
     shown: set[int] = set()
     heading_at: int | None = None
     first_row_at: int | None = None
@@ -175,7 +179,9 @@ def lines_with_words(text: str, words: Sequence[str], *, section: str | None = N
             continue
         elif first_row_at is None:
             first_row_at = at
-        if any(w in line.lower() for w in wanted):
+        folded = line.casefold()
+        without_brackets = short_links_as_words(folded)
+        if any(w in folded for w in wanted) or any(w in without_brackets for w in wanted_without_brackets):
             shown |= {i for i in (heading_at, first_row_at, at) if i is not None}
     return [marked[at][0] for at in sorted(shown)]
 

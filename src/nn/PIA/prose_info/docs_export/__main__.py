@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import sys
+
 from nn.PIA.prose_info.docs_export.docs_export import run_docs_export_cli
 
 if __name__ == "__main__":
-    raise SystemExit(run_docs_export_cli())
+    sys.exit(run_docs_export_cli())

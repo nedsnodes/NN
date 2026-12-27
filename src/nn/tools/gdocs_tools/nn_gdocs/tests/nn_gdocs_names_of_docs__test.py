@@ -381,6 +381,11 @@ def test_create_links_names_by_the_same_rules_and_none_in_square_brackets(google
     assert doc.view() == real(f"{expected or line}\n\nThen <{CONTROL}>.\n") and out["warnings"] == []
 
 
+def test_create_links_names_in_a_heading_that_starts_with_a_code_blocks_closing_edge(google, titles, create) -> None:
+    doc, _ = create("Intro.\n\n```\ncat tools__contract\n```\n\n## About tools__contract\n\nEnd.\n")
+    assert doc.view() == real("Intro.\n\n\ue907cat tools__contract\n\ue907About <tools__contract>\n\nEnd.\n")
+
+
 def test_create_warns_of_a_title_that_two_docs_have(google, titles, create) -> None:
     doc, out = create(f"See {TWIN} and {CONTROL}.\n")
     assert doc.view() == real(f"See {TWIN} and <{CONTROL}>.\n") and TWIN in "\n".join(out["warnings"]), out
