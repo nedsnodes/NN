@@ -219,73 +219,68 @@ OLD = NOW - hours(10)
 # --- a whole run
 
 
-QUOTES = {
-    "partly": "Never merge on a Friday.",
-    "contradicted": "Use tabs in every file.",
-    "missing": "Reports go to the wiki.",
-    "on_a_page": "Blue is our color.",
+SENT = {  # for each status: the user's words, the decision, what the docs lack, the doc where it belongs, and its owner
+    "partly": ("Never merge on a Friday.", "No merges before a weekend", "Only Sunday is named", "merge__AA", "merge_manager"),
+    "contradicted": ("Use tabs in every file.", "Indent without spaces", "Four blanks are wanted", "style__AA", "tools_manager"),
+    "missing": ("Reports go to the wiki.", "Findings have one home", "Nothing names a place", "wiki__AA", "wiki_manager"),
 }
+ON_A_PAGE = ("Blue is our color.", "The brand has one shade")
 
 
-def run_whole(folder, *, private):
-    """Two sessions, and one item of each status. Those whose status is in private have to stay out of the public repo."""
+def run_whole(folder, *, private=None):
+    """Two sessions, and one item of each status. The one whose status is private has to stay out of the public repo."""
     world = World(folder)
     world.add_doc("MERGE", "merge__AA", owner="merge_manager")
-    world.chat(types(f"Listen. {QUOTES['partly']} {QUOTES['on_a_page']}", OLD), number=1)
-    world.chat(types(f"{QUOTES['contradicted']} {QUOTES['missing']}", OLD + hours(1)), number=2)
+    world.add_doc("WIKI", "wiki__AA", owner="wiki_manager")
+    world.chat(types(f"Listen. {SENT['partly'][0]} {ON_A_PAGE[0]}", OLD), number=1)
+    world.chat(types(f"{SENT['contradicted'][0]} {SENT['missing'][0]}", OLD + hours(1)), number=2)
     world.items = [
-        item(QUOTES["partly"], "partly", belongs_in="merge__AA", file="merge__AA.md", doc_quote="a doc's words"),
-        item(QUOTES["contradicted"], "contradicted", belongs_in="style__AA"),
-        item(QUOTES["missing"], "missing", belongs_in="merge__AA"),
-        item(QUOTES["on_a_page"], "on_a_page", file="style__AA.md", doc_quote="Blue."),
+        item(quote, status, decision=decision, gap=gap, belongs_in=doc, private=status == private) for status, (quote, decision, gap, doc, _) in SENT.items()
     ]
-    for found in world.items:
-        found["private"] = found["status"] in private
+    world.items[0].update(file="merge__AA.md", doc_quote="a doc's words")
+    world.items.append(item(ON_A_PAGE[0], "on_a_page", decision=ON_A_PAGE[1], gap=None, file="style__AA.md", doc_quote="Blue."))
     return world, world.check()
 
 
 def test_a_whole_run_sends_the_agent_what_no_doc_says_yet(tmp_path):
-    world, result = run_whole(tmp_path, private=["contradicted"])
+    world, result = run_whole(tmp_path, private="contradicted")
     assert result["output_state"] == "checked" and result["cost_usd"] == 0.5 and result["skipped"] == [] and result["warnings"] == []
     assert result["changed"] is True
     assert result["checked"] == [{"agent": TRIAL, "messages": 2}] and result["sent"] == [{"agent": TRIAL, "to": TRIAL, "items": 3}]
     [(recipient, text)] = world.sent
-    assert recipient == TRIAL and QUOTES["on_a_page"] not in text
-    expected = {
-        "partly": ("merge__AA", "merge_manager", OLD, session(1)),
-        "contradicted": ("style__AA", "tools_manager", OLD + hours(1), session(2)),
-        "missing": ("merge__AA", "merge_manager", OLD + hours(1), session(2)),
-    }
-    for status, (doc, owner, at, session_id) in expected.items():
-        part = part_about(text, QUOTES[status])
+    assert recipient == TRIAL and not any(said in text for said in ON_A_PAGE)
+    typed = {"partly": (OLD, session(1)), "contradicted": (OLD + hours(1), session(2)), "missing": (OLD + hours(1), session(2))}
+    for status, (at, session_id) in typed.items():
+        start, end = part_about(text, status)
         when = f"{at.astimezone(ZoneInfo('America/Los_Angeles')):%Y-%m-%d %H:%M} PST"
-        assert all(said in part for said in (f"DECIDED: {QUOTES[status]}", f"LACKS: {QUOTES[status]}", doc, owner, when, session_id)), (status, part)
+        assert all(said in text[start:end] for said in (*SENT[status], when, session_id)), (status, text[start:end])
     assert world.state() == (OLD + hours(1), 0)
     [line] = world.lines()
     expected = {"agent": TRIAL, "messages": 2, "dropped_items": 0, "cost_usd": 0.5, "seconds": 20, "problem": None}
     assert {field: line[field] for field in expected} == expected and line["time"]
-    assert all(f"DECIDED: {quote}" in json.dumps(line["items"]) for quote in QUOTES.values())
+    assert all(decision in json.dumps(line["items"]) for _, decision, *_ in (*SENT.values(), ON_A_PAGE))
 
     commands = len(world.commands)
     again = world.check()
     assert (again["output_state"], again["changed"], len(world.commands)) == ("nothing_to_check", False, commands)
 
 
-def part_about(text, quote):
-    """The part of the message about one item: from the end of the item before it to the start of the item after it."""
-    places = {other: [found.start() for found in re.finditer(re.escape(other), text)] for other in QUOTES.values() if other in text}
-    before = [max(found) for other, found in places.items() if max(found) < min(places[quote])]
-    after = [min(found) for other, found in places.items() if min(found) > max(places[quote])]
-    return text[max(before, default=0) : min(after, default=len(text))]
+def part_about(text, status):
+    """Where the part about this item starts and ends: after all that the item before it says, and before all that the next one says."""
+    spans = {name: (min(map(text.index, said)), max(text.rindex(words) + len(words) for words in said)) for name, said in SENT.items()}
+    first, last = spans.pop(status)
+    assert all(end <= first or start >= last for start, end in spans.values()), "the items are mixed up"
+    return max((end for _, end in spans.values() if end <= first), default=0), min((start for start, _ in spans.values() if start >= last), default=len(text))
 
 
 def test_only_a_private_item_has_the_mark(tmp_path):
-    """The mark's words and its place aren't promised. Each item that is private makes the message longer by the same text."""
-    cases = {"none": [], "partly": ["partly"], "contradicted": ["contradicted"], "missing": ["missing"], "all": ["partly", "contradicted", "missing"]}
-    texts = {name: run_whole(tmp_path / name, private=private)[0].sent[0][1] for name, private in cases.items()}
-    longer = {name: len(text) - len(texts["none"]) for name, text in texts.items()}
-    assert longer["contradicted"] > 0 and longer["all"] == longer["partly"] + longer["contradicted"] + longer["missing"]
-    assert len(set(texts.values())) == len(cases)  # each says which item it is
+    """The mark's words and its place in the item aren't promised. It is what the message has more when one item is private."""
+    plain = run_whole(tmp_path / "none")[0].sent[0][1]
+    for status in SENT:
+        text = run_whole(tmp_path / status, private=status)[0].sent[0][1]
+        place = len(os.path.commonprefix([plain, text]))
+        start, end = part_about(plain, status)
+        assert len(text) > len(plain) and text.endswith(plain[place:]) and start <= place <= end, (status, text)
 
 
 def test_an_item_that_is_null_wherever_it_can_be_is_sent(world):
@@ -397,7 +392,8 @@ SECRETS = {  # what stands before each secret and stays, and the secret: the use
     "passwd": (types, ("passwd=", "Passwd: "), PASSWORDS),
     "pwd": (types, ("PWD: ", "pwd="), PASSWORDS),
     "Bearer": (types, ("Authorization: Bearer ", "authorization: bearer "), PASSWORDS),
-    "in a message that the session never read": (queues, ("password: ", "password: "), PASSWORDS),
+    "with marks around the label": (types, ("**Password:** ", "`password`: "), PASSWORDS),
+    "on the line after the label, in a message that the session never read": (queues, ("password:\n", "passwd:\n"), PASSWORDS),
 }
 
 
