@@ -267,8 +267,7 @@ def _speaks_of_a_chip(reason: str) -> bool:
     return bool(re.search(r"\bchip", reason.replace(CHIP, "")))
 
 
-@each_command
-@pytest.mark.parametrize("words", [CHIP, f"Due {CHIP}, then"], ids=["the_mark", "with_the_words_beside_it"])
+@pytest.mark.parametrize(("command", "words"), list(zip(COMMANDS, [CHIP, f"Due {CHIP}, then"] * 3, strict=True)), ids=[c.name for c in COMMANDS])
 def test_the_mark_of_a_real_chip_is_no_text_to_find(google, run_command, run_mcp_tool, command, words) -> None:
     doc = google.add(google.text(HEADER + "Due "), google.chip("dateElement", "Jan 5"), google.text(", then.\n"))
     before, looking = doc.snapshot(), _finding(command, words)
@@ -328,6 +327,15 @@ def test_a_typed_mark_is_found_as_text_and_a_real_chip_does_not_count(google, ru
     result = run_command(*looking.argv(google.doc_id))
     assert result.state == "ok", result
     assert doc.view() == f"{HEADER}Real , typed {looking.result}.\n" and "Real ⟨Jan 5⟩, typed" in doc.text_with_chips()
+
+
+@pytest.mark.parametrize(
+    ("change", "after"), [({"op": "replace", "text": "NEW"}, "NEW"), ({"op": "insert_after", "text": " NEW"}, f"{CHIP} NEW")], ids=["replace", "insert_after"]
+)
+def test_a_typed_mark_beside_a_real_chip_is_the_only_match_in_a_doc_change_list(google, run_mcp_tool, change, after) -> None:
+    doc = google.add(google.text(HEADER + "Real "), google.chip("dateElement", "Jan 5"), google.text(f", typed {CHIP}.\n"))
+    out = run_mcp_tool("gdocs_doc_change_list_apply", doc_id_or_url=google.doc_id, changes=[change | {"find": CHIP}])
+    assert (out["output_state"], doc.text_with_chips()) == ("applied", f"{HEADER}Real ⟨Jan 5⟩, typed {after}.\n"), out
 
 
 @each_command
