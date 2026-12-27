@@ -204,18 +204,15 @@ def gdocs_export_md(
     doc_id_or_url: str,
     output_path: str | None = None,
     overwrite: bool = False,
-    unescape: bool = False,
     tab_id: str | None = None,
-    drive_export: bool = False,
     pending_suggestions: Literal["exclude", "apply"] = "exclude",
 ) -> dict[str, Any]:
     """Export Google Doc content to Markdown.
 
-    By default (``drive_export=False``, ``pending_suggestions="exclude"``), exports only
+    By default (``pending_suggestions="exclude"``), exports only
     already-accepted text via Docs API ``PREVIEW_WITHOUT_SUGGESTIONS``. Pass
     ``pending_suggestions="apply"`` to export via ``PREVIEW_SUGGESTIONS_ACCEPTED`` with
-    ``applied_suggestion_ids`` recorded in the result JSON. Pass ``drive_export=True`` to
-    use Drive's raw Markdown export (with optional ``unescape=True``).
+    ``applied_suggestion_ids`` recorded in the result JSON.
     Writing to ``output_path`` over MCP requires ``NN_GDOCS_EXPORT_DIR``.
     """
     allowed_dir: str | None = None
@@ -229,9 +226,7 @@ def gdocs_export_md(
             output_path=output_path,
             allowed_dir=allowed_dir,
             overwrite=overwrite,
-            unescape=unescape,
             tab_id=tab_id,
-            drive_export=drive_export,
             pending_suggestions=pending_suggestions,
         )
 
@@ -347,7 +342,7 @@ def gdocs_doc_change_list_apply(
     Skip dry_run as a rule: a real run writes only the changes it can place, so fix and resend the refused
     ones. Dry-run only when the changes must land all together or not at all.
     In text, a line starting ``- `` becomes a real bullet and one starting ``# `` to ``###### `` a real heading.
-    Table cells keep both literal, and docs titled ...__prompt or ...__instructions keep ``# `` literal.
+    Table cells and code blocks keep both literal, and docs titled ...__prompt or ...__instructions keep ``# `` literal.
     Exact titles of NN docs become links by themselves, except in code and paths.
     """
     with _client() as client:
@@ -522,7 +517,6 @@ def gdocs_comment(
     quote: str,
     text: str,
     occurrence: int | None = None,
-    assignee: str | None = None,
     tab_id: str | None = None,
 ) -> dict[str, Any]:
     """Add a native inline comment anchored to the exact highlighted ``quote`` text."""
@@ -532,7 +526,6 @@ def gdocs_comment(
             quote=quote,
             text=text,
             occurrence=occurrence,
-            assignee=assignee,
             tab_id=tab_id,
         )
         return add_calling_agent_after(client, res, post=text).model_dump()
@@ -546,7 +539,6 @@ def gdocs_reply(
     suggestion_id: str | None = None,
     resolve: bool = False,
     reopen: bool = False,
-    assignee: str | None = None,
 ) -> dict[str, Any]:
     """Reply to (and optionally resolve/reopen) an existing comment or suggestion thread.
 
@@ -562,7 +554,6 @@ def gdocs_reply(
             text=text,
             resolve=resolve,
             reopen=reopen,
-            assignee=assignee,
         )
         return add_calling_agent_after(client, res, post=text).model_dump()
 
