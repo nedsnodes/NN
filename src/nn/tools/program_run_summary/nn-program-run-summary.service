@@ -1,0 +1,11 @@
+# Install on ned-box, after src/nn/operations/maintenance/NN_job.conf: copy this file and nn-program-run-summary.timer to ~/.config/systemd/user/, then
+#   systemctl --user daemon-reload && systemctl --user enable --now nn-program-run-summary.timer
+[Unit]
+Description=NN program runs: sum up the last week, send the summary, and compress the week's log
+OnFailure=nn-job-failure-alert@%N.service
+
+[Service]
+Type=oneshot
+ExecStart=%h/.local/bin/uv run --frozen --project %h/NN python -m nn.tools.program_run_summary
+TimeoutStartSec=30min
+Nice=10
