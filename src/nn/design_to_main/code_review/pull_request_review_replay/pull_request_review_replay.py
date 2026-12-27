@@ -6,7 +6,7 @@ Usage, from a clone of the PR's repository:
         [--effort LEVEL] [--find_only | --candidates FIND.json] > RUN.json
 
 case reads GitHub and the review tool's log once, and prints what the reviewer could know when it reviewed that commit: the
-description as it was then, and the reviews that were already posted on earlier commits. It also fetches the PR's commits.
+description as it was then, and the reviews that were already posted on earlier commits. Only the title is today's. It also fetches the PR's commits.
 run needs only that file and the local commits, so many can run at once. For a made-up PR, commit it locally and write
 the file by hand: {"case": {repo, number, title, body, branch, base_ref, head_sha, earlier_reviews}}.
 
@@ -43,6 +43,7 @@ from nn.agent_systems.mini_agents.mini_agent_start.mini_agent_start import (
 )
 from nn.common.command_frame__common import ToolArgumentParser, print_tool_output
 from nn.design_to_main.code_review.pull_request_mini_agent_review.pull_request_mini_agent_review import (
+    PULL_REQUEST_MINI_AGENT_REVIEW_CHECK_ROLE_PROMPT_PATH,
     PULL_REQUEST_MINI_AGENT_REVIEW_DIFF_MAX_BYTES,
     PULL_REQUEST_MINI_AGENT_REVIEW_NN_DIR,
     PULL_REQUEST_MINI_AGENT_REVIEW_PACK_REF,
@@ -50,11 +51,13 @@ from nn.design_to_main.code_review.pull_request_mini_agent_review.pull_request_m
     PULL_REQUEST_MINI_AGENT_REVIEW_PROMPT_PATH,
     PullRequestMiniAgentReviewError,
     Runner,
+    build_check_brief,
     build_code_fence,
     build_review_job,
     parse_commit_sha,
     read_claude_version,
     read_pull_request_diff,
+    read_pull_request_mini_agent_review_prompt,
     run_check_pass,
     run_command,
     run_find_pass,
@@ -118,7 +121,12 @@ def build_case(runner: Runner, repo: str, number: int, head_sha: str, *, repo_di
     ]
     base_ref = of_head[0].base_ref if of_head else pr["base"]["ref"]  # a stacked PR is pointed at main once its parent has merged
     refs = [f"+refs/heads/{base_ref}:refs/remotes/origin/{base_ref}", f"refs/pull/{number}/head"]
-    run_command(runner, ["git", "-C", str(repo_dir), "fetch", "--quiet", "origin", *refs])
+    try:
+        run_command(runner, ["git", "-C", str(repo_dir), "fetch", "--quiet", "origin", *refs])
+    except PullRequestMiniAgentReviewError as exc:
+        raise PullRequestMiniAgentReviewError(
+            f"{exc}. If its base branch {base_ref} is gone, PR {number} was stacked on a PR that has merged since: choose a commit of another PR"
+        ) from exc
     return {
         "repo": repo,
         "number": number,
@@ -216,6 +224,9 @@ def replay_review(
         def run_pass(pack: MiniAgentContextPack, brief: str) -> dict:
             return run_mini_agent_job(setup, pack, brief, cwd=job.head_dir, pack_dir=pack_dir, runner=run_claude)
 
+        if not find_only:  # so that a fault in these prompts shows before the first pass is paid for
+            role = read_pull_request_mini_agent_review_prompt(prompts / PULL_REQUEST_MINI_AGENT_REVIEW_CHECK_ROLE_PROMPT_PATH.name)
+            build_check_brief(job.brief, [], role, prompts)
         if candidates is None:
             last = result["find"] = run_find_pass(run_pass, job.find_brief, prompts)
         if not find_only and (candidates is not None or last["output_state"] == "answered"):
