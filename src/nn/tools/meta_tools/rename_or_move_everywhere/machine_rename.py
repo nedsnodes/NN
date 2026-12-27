@@ -112,6 +112,7 @@ class Machine:
         self.journal.done(number)
 
     def move_worktree(self, old: Path, new: Path) -> None:
+        self.refuse_outside(self.home / "NN", old.parent, new.parent)
         if os.path.lexists(new):  # git worktree move would put the worktree inside a folder that is there
             raise RenameRefusedError(f"{old} can't become {new}, which exists")
         number = self.journal.start(WORKTREE, old=str(old), new=str(new))
@@ -121,7 +122,7 @@ class Machine:
     def renew_environments(self, worktree: Path, *, must_have_one: bool) -> None:
         """Make each environment in a moved worktree anew, because it holds the old path; check that nn comes from the new folder."""
         for project in self.old_environments(worktree, must_have_one=must_have_one):
-            self._make_environment(project, *(() if project == worktree else ("--frozen",)))
+            self._make_environment(project)
             if project == worktree and self._nn_folder(worktree) != str(worktree / "src" / "nn"):
                 raise RuntimeError(f"in {worktree}, nn still comes from another folder after uv sync")
 
@@ -142,10 +143,12 @@ class Machine:
                 old.append(project)
         return old
 
-    def _make_environment(self, project: Path, *options: str) -> None:
+    def _make_environment(self, project: Path) -> None:
+        self.refuse_outside(project)
         number = self.journal.start(ENVIRONMENT, project=str(project))
-        shutil.rmtree(project / ".venv", ignore_errors=True)
-        self.command("uv", "sync", "--quiet", *options, cwd=project)
+        if (project / ".venv").exists():
+            shutil.rmtree(project / ".venv")
+        self.command("uv", "sync", "--quiet", "--frozen", cwd=project)  # the lock file may hold somebody's unfinished work
         self.journal.done(number, result="made")
 
     def _is_unfinished(self, project: Path) -> bool:
@@ -216,11 +219,11 @@ def refuse_if_running(machine: Machine, agent: str) -> None:
         raise RenameRefusedError(f"{agent}-session.json is there, so {agent} crashed or never parked; start it and let it park")
 
 
-def _refuse_if_owner_runs(machine: Machine, old_worktree: str, job: Job) -> None:
-    """An agent can have a worktree for a task beside its own, such as car_manager-task."""
+def _refuse_if_owner_runs(machine: Machine, file_name: str, job: Job) -> None:
+    """A renamed agent's files, under its old or new name. It can have a worktree for a task beside its own, such as car_manager-task."""
     others = other_agents(machine.home, job)
     for rename in job.renames:
-        if rename.kind == AGENT and belongs_to(old_worktree, rename.old, others):
+        if rename.kind == AGENT and (belongs_to(file_name, rename.old, others) or belongs_to(file_name, rename.new, others)):
             refuse_if_running(machine, rename.old)
             refuse_if_running(machine, rename.new)
 
@@ -317,7 +320,12 @@ def _taken_back(now: Any, before: Any, after: Any, path: str, changed_since: lis
     if now == after:
         return before
     if isinstance(now, dict) and isinstance(before, dict) and isinstance(after, dict):
-        inner = {key: _taken_back(value, before.get(key), after.get(key), f"{path}.{key}".strip("."), changed_since) for key, value in now.items()}
+        is_added = {key for key in now if key in after and key not in before and now[key] == after[key]}  # by the rename
+        inner = {
+            key: _taken_back(value, before.get(key), after.get(key), f"{path}.{key}".strip("."), changed_since)
+            for key, value in now.items()
+            if key not in is_added
+        }
         return {**inner, **{key: value for key, value in before.items() if key not in after and key not in now}}
     if before != after:
         changed_since.append(path)
@@ -382,6 +390,7 @@ def rename_machine(machine: Machine, job: Job) -> dict[str, Any]:
             f"{name} works without its GitHub App; once the user has renamed the App, rename its files in {GITHUB_APPS}, put the new name into the JSON there, "
             "check the sign-in as github_accounts_and_tokens__HLD says, and set github_app to true"
             for name in _renamed_with_app(first_text, job)
+            if not json.loads(old_text)["agents"].get(name, {}).get("github_app")  # it is on again
         ]
         if (new_text := renamed_config(old_text, job, matcher)) != old_text:
             machine.write(config, new_text, before=old_text)
@@ -389,6 +398,7 @@ def rename_machine(machine: Machine, job: Job) -> dict[str, Any]:
             # A parked session belongs to its old worktree path. Without its record, the next start is a fresh one.
             record = machine.home / ".local/state/nn-agents" / f"{agent.old}-session.json"
             if record.exists():
+                refuse_if_running(machine, agent.old)
                 machine.move(record, record.with_name(f"{record.name}.before_rename_{time.strftime('%Y%m%d_%H%M%S')}"))
 
     plan = Plan()
@@ -403,15 +413,16 @@ def rename_machine(machine: Machine, job: Job) -> dict[str, Any]:
         old, new = machine.path(move["old"]), machine.path(move["new"])
         if by_hand := _moved_by_hand(move):
             machine.by_hand.append(by_hand)
-        elif old.parent == worktrees:
-            _refuse_if_owner_runs(machine, old.name, job)  # a message that was on its way at the start may have woken it
-            machine.move_worktree(old, new)
         else:
-            machine.move(old, new)
+            _refuse_if_owner_runs(machine, old.name, job)  # a message that was on its way at the start may have woken it
+            (machine.move_worktree if old.parent == worktrees else machine.move)(old, new)
     moved = {step["new"] for step in machine.journal.steps.values() if step["kind"] == WORKTREE and step["state"] != "undone"}
     for worktree in sorted(worktrees.iterdir()) if worktrees.is_dir() else ():
         if str(worktree) in moved or any(belongs_to(worktree.name, agent.new, others) for agent in agents):
-            machine.renew_environments(worktree, must_have_one=any(worktree.name == agent.new for agent in agents))
+            must_have_one = any(worktree.name == agent.new for agent in agents)
+            if machine.old_environments(worktree, must_have_one=must_have_one):
+                _refuse_if_owner_runs(machine, worktree.name, job)
+                machine.renew_environments(worktree, must_have_one=must_have_one)
     _record_agents(machine, [(agent.old, agent.new) for agent in agents])
     if services is not None:
         machine.refresh_services()
@@ -439,7 +450,10 @@ def _refuse_unless_all_can_change(machine: Machine, plan: Plan, job: Job, matche
         if shown != EXPORT_CONFIG:
             _changes_of_place(machine, shown, job, matcher)
     for move in plan.machine_moves:
-        if not _moved_by_hand(move) and os.path.lexists(machine.path(move["new"])):
+        if _moved_by_hand(move):
+            continue
+        machine.refuse_outside(machine.path(move["old"]).parent)
+        if os.path.lexists(machine.path(move["new"])):
             raise RenameRefusedError(f"{move['old']} can't become {move['new']}, which exists")
     if twice := [new for new, count in Counter(move["new"] for move in plan.machine_moves).items() if count > 1]:
         raise RenameRefusedError(f"more than one file would become {twice[0]}")
@@ -474,7 +488,7 @@ def _refuse_unless_agents_are_whole(machine: Machine, plan: Plan, job: Job, matc
     moves = {move["old"]: Path(move["new"]).name for move in plan.machine_moves}
     for path in machine_files(machine.home):
         shown = f"~/{path.relative_to(machine.home)}"
-        new_names = [new for old, new in agents.items() if belongs_to(path.name, old, owners)]
+        new_names = [new for old, new in agents.items() if belongs_to(path.name, old, [*owners, *(agents.keys() - {old})])]
         is_kept = any(not moves.get(shown, "").startswith(new) for new in new_names)
         is_in_worktree = path.is_relative_to(machine.home / "NN-worktrees") and any(old in path.parts for old in agents)
         if is_kept or (is_in_worktree and why_kept(shown, job)):
@@ -523,6 +537,7 @@ def _record_agents(machine: Machine, agents: list[tuple[str, str]]) -> None:
 
 def rename_export_config(machine: Machine, job: Job) -> dict[str, Any]:
     """Change docs-export.json, whose retired_files keep the old paths. No exported path may be a retired one, because the export deletes those."""
+    _refuse_other_home(machine, machine.journal.to_undo())
     path = machine.path(EXPORT_CONFIG)
     if why := why_kept(EXPORT_CONFIG, job):
         return {"changed": False, "steps": 0, "by_hand": [f"{EXPORT_CONFIG} keeps its old names: {why}"]}
@@ -584,10 +599,15 @@ def _take_back(machine: Machine, step: dict[str, Any], job: Job) -> str | None:
             if changed_since:
                 machine.warnings.append(f"{path}: someone changed {', '.join(changed_since)} after the rename; look whether an old name must go back there")
             return None
-        added = step["after"].removeprefix(step["before"] or "")
-        if now is not None and path == machine.home / AGENT_RENAMES and added in now:  # a later rename has added its own lines
-            _replace_file(path, now.replace(added, "", 1))
-            return None
+        if now not in (None, step["after"]) and path == machine.home / AGENT_RENAMES:  # another rename has added or removed its own lines
+            added = "".join(step["after"].splitlines(keepends=True)[len((step["before"] or "").splitlines()) :])
+            if added in now:
+                now = now.replace(added, "", 1)
+                if now or step["before"] is not None:
+                    _replace_file(path, now)
+                else:
+                    path.unlink()
+                return None
         if now != step["after"]:
             return f"{path} was changed after the rename, so it is left as it is; its old text is in the journal"
         if step["before"] is None:

@@ -43,6 +43,7 @@ _TITLES_OF_MASTERS = {
     "~/.claude/CLAUDE.md": "ned_box_claude__instructions",
     "~/.codex/AGENTS.md": "codex__instructions",
 }
+_TOKEN = re.compile(TOKEN_ANYWHERE.pattern.decode(), re.ASCII)
 IS_DONE = "it has its new wording"
 DECIDED_ELSEWHERE = (EXPORTED, AGENTS_MD, MACHINE_EXPORTED)  # the Google Doc's own places are decided, not their copies
 
@@ -173,7 +174,9 @@ def _line_of(text: str, at: int) -> tuple[int, str]:
 def hits_to_change(path: str, text: str, matcher: NameMatcher, *, is_code: bool) -> list[Hit]:
     hits = matcher.hits(text, is_code=is_code)
     retired = RETIRED_FILES.search(text) if path.endswith("docs-export.json") else None
-    return [hit for hit in hits if not (retired and retired.start() <= hit.start < retired.end())]
+    leave = [retired.span()] if retired else []
+    leave += [token.span() for token in _TOKEN.finditer(text)]  # a changed token doesn't work, and a hit in one would be shown
+    return [hit for hit in hits if not any(start < hit.end and hit.start < end for start, end in leave)]
 
 
 def decision_for(path: str, text: str, hit: Hit, decisions: Sequence[Decision]) -> tuple[int, Decision] | None:
@@ -245,7 +248,7 @@ def places_in(group: str, path: str, text: str, matcher: NameMatcher, decisions:
         decisions = [decision for decision in decisions if any(fnmatch(name, decision.path) for name in (path, _title_of_copy(path)))]
         escaped = [replace(decision, find=_escaped(decision.find), new=decision.new and _escaped(decision.new)) for decision in decisions]
         decisions = [replace(decision, path="*") for decision in (*decisions, *escaped)]
-    text = TOKEN_ANYWHERE.sub(lambda token: b"*" * len(token[0]), text.encode()).decode()  # none may get into the plan file
+    text = _TOKEN.sub(lambda token: "*" * len(token[0]), text)  # none may get into the plan file with the words around a hit
     found = []
     for hit in hits_to_change(path, text, matcher, is_code=is_code):
         line, context = _line_of(text, hit.start)
