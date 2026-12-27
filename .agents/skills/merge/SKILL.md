@@ -45,7 +45,7 @@ No person posts an approval on GitHub, not even the user. The user's yes to a ch
 4. If a reviewer requests changes again, and only findings you declined are left:
 - agy: if codex approves the commit on which agy repeats its request, that settles it, because codex could read your declines. Ask nobody.
 - codex: push nothing, since a new commit cancels the approvals you have. The tie-break: run the command again, and agy decides, by reviewing the same commit. If it approves, that settles it. code_review__runbook step 6 (src/nn/design_to_main/code_review/docs/code_review__runbook.md) says what to do if it doesn't.
-- nn-leader decides instead if codex and agy have each requested changes twice; if codex repeats its request, and agy wrote the PR, has already reviewed this commit, or can't run; or if agy repeats its request, and codex wrote the PR, can't run, or didn't approve this commit. If nn-leader disagrees with you, fix the finding. If nn-leader agrees with you but neither codex nor agy has approved this commit, put that decision in the PR description, push an empty commit and go back to step 3.
+- nn-leader decides instead if codex and agy have each requested changes twice; if codex repeats its request, and agy wrote the PR, has reviewed this commit or is reviewing it, or can't run; or if agy repeats its request, and codex wrote the PR, can't run, or didn't approve this commit. If nn-leader disagrees with you, fix the finding. If nn-leader agrees with you but neither codex nor agy has approved this commit, put that decision in the PR description, push an empty commit and go back to step 3.
 - nn-review1: nn-leader decides. If nn-leader disagrees with you, fix the finding. The merge tool still needs nn-review1's approval, so if nn-leader agrees with you, put that decision in the PR description, push an empty commit and go back to step 3.
 
 
@@ -57,7 +57,7 @@ The author merges, or nn-leader, and only through the launcher:
 sudo -n -u nn-merge-gate /usr/local/bin/nn-merge-gate merge NUMBER
 ```
 
-Add `--dry-run` to check without merging. Just before merging, the tool runs the combined test: it tests the PR combined with the latest main, one PR at a time, with the tests that the PR can affect. GitHub runs all tests on main after the merge. If your merge is the one that breaks main, you get a message: fix it at once in a new PR, or revert the merge. If nothing else blocks the PR, a dry run also runs the whole combined test and holds the merge lock, so it takes as long as a merge: don't run one just before the real merge.
+Add `--dry-run` to check without merging. Just before merging, the tool runs the combined test: it tests the PR combined with the latest main, and with up to 7 other PRs that are waiting to merge then. It runs the tests that they can affect. If they fail, each PR is tested alone, so a failure that you see is your own PR's. GitHub runs all tests on main after the merge. If your merge is the one that breaks main, you get a message: fix it at once in a new PR, or revert the merge. If nothing else blocks the PR, a dry run also runs the whole combined test and holds the merge lock, so it takes as long as a merge: don't run one just before the real merge.
 
 Exit 0 means merged (with `--dry-run`, that it would merge), 1 blocked, 2 error. The command prints one JSON object. Do what its reasons and warnings say:
 - "failed when combined with main" or "conflicts with main": merge origin/main into the branch, fix the failure or the conflict, and get the new head reviewed.
