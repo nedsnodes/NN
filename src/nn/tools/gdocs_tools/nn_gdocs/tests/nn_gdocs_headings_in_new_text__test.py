@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import copy
+import re
 
 import pytest
 
@@ -989,6 +990,34 @@ def test_settling_the_suggestions_of_a_change_over_several_lines_leaves_those_of
 
 
 @pytest.mark.parametrize(
+    ("old", "changes", "without_the_first"),
+    [
+        ("First\nSecond\n", [("First\n", "One\n"), ("Second", "Two")], "First\nTwo\n"),
+        ("First\nSecond rest\n", [("First\nSecond", "One\nSecond"), (" rest", " more")], "First\nSecond more\n"),
+        ("Old\nChange\n", [("Old", "New"), ("\nChange", "\nDone")], "Old\nDone\n"),
+    ],
+    ids=["line_break_stays", "last_line_stays", "first_line_break_stays"],
+)
+def test_two_suggested_changes_that_touch_each_name_only_their_own_suggestions(google, run_ok, run_mcp_tool, old, changes, without_the_first) -> None:
+    doc = google.add(google.text(old + "End.\n"))
+    asked = [{"op": "replace", "find": find, "text": new} for find, new in changes]
+    out = run_mcp_tool("gdocs_doc_change_list_apply", doc_id_or_url=google.doc_id, changes=asked, mode="suggest")
+    first, second = (set(change["suggestion_ids"]) for change in out["changes"])
+    assert first and second and not first & second and first | second == {suggestion["suggestionId"] for suggestion in doc.suggestions}, out
+    for suggestion in first:
+        run_ok("reject-suggestion", "--suggestion-id", suggestion)
+    assert doc.text(accepted=True) == without_the_first + "End.\n" and doc.text(accepted=False) == old + "End.\n"
+
+
+def test_two_suggested_changes_that_google_makes_one_suggestion_both_name_it(google, apply) -> None:
+    doc = _add(google, [("text", "Owner: x · #suggest"), *(("bullet", words) for words in "abcd")])
+    out = apply({"op": "replace", "find": "a\nb\nc\n", "text": "- x\n"}, {"op": "replace", "find": "d", "text": "y"})
+    start = doc.find("d")[0]
+    (shared,) = doc.tokens[start]["deleted_by"]
+    assert shared in doc.tokens[start - 1]["deleted_by"] and all(shared in change["suggestion_ids"] for change in out["changes"]), (out, doc.tokens)
+
+
+@pytest.mark.parametrize(
     ("write", "place"), [("edit", {"bookmark": {"id": "kix.a", "tabId": "t.0"}}), ("suggest", {"heading": {"id": "h.a", "tabId": "t.0"}})], indirect=["write"]
 )
 def test_an_unchanged_line_loses_a_link_to_a_place_in_the_doc_with_no_preserve_link(google, write, place) -> None:
@@ -1051,13 +1080,13 @@ def test_new_lines_do_not_take_bold_or_italic_from_the_words_beside_them(google,
 )
 def test_a_marked_line_for_text_that_starts_with_a_tab_is_refused_until_the_tab_is_gone(google, run_command, run_mcp_tool, tag, find, new) -> None:
     doc = google.add(google.text(f"Owner: x · {tag}\nAbove\n\tOld\nLast\nEnd.\n"))
-    before = doc.snapshot()
+    before, says_how_to_go_on = doc.snapshot(), re.compile(r"(?s)delete the tab.*\b(its|their) own\b")
     for name in ("edit-replace", "suggest-replace"):
         result = run_command(name, google.doc_id, "--find", find, "--replace", new)
-        assert (result.exit_code, result.state) == (2, "error") and "delete the tab" in result.reasons and doc.snapshot() == before, result
+        assert (result.exit_code, result.state) == (2, "error") and says_how_to_go_on.search(result.reasons) and doc.snapshot() == before, result
     changes = [{"op": "replace", "find": find, "text": new}, {"op": "replace", "find": "End.", "text": "Done."}]
     out = run_mcp_tool("gdocs_doc_change_list_apply", doc_id_or_url=google.doc_id, changes=changes)
-    assert [change["status"] for change in out["changes"]] == ["invalid", "applied"] and "delete the tab" in out["changes"][0]["reason"], out
+    assert [change["status"] for change in out["changes"]] == ["invalid", "applied"] and says_how_to_go_on.search(out["changes"][0]["reason"]), out
     assert [words for _, words in doc.lines()][1:] == ["Above", "\tOld", "Last", "Done."]
     assert run_command("edit-replace", google.doc_id, "--find", "\tOld", "--replace", "Old", "--mode", "edit").state == "ok"
     assert run_command("edit-replace", google.doc_id, "--find", find.replace("\t", ""), "--replace", new).state == "ok"
