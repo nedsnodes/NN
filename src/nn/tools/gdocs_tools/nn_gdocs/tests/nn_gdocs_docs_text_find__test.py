@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import copy
 import json
 import os
 import threading
@@ -69,7 +70,7 @@ def _changed_place(before: list[Char], after: list[Char], text: str) -> int:
 
 
 def _place_in_paragraph(chars: list[Char], place: int) -> list[tuple[str, int]]:
-    """The paragraph and the place in it. The contract doesn't say whether the paragraph's pending text counts, so these are all readings."""
+    """The paragraph and the place in it. The paragraph may leave out pending text, so these are all readings."""
     words = _words(chars)
     start, end = words.rfind("\n", 0, place) + 1, words.index("\n", place)
     readings = []
@@ -461,3 +462,58 @@ def test_nothing_found_is_said_in_one_line(run_command, add_doc) -> None:
     result = run_command("docs_text_find", "beta")
     assert (result.state, len(result.out["reasons"])) == ("not_found", 1), result
     assert result.stderr.strip().splitlines() == [f"nn-gdocs: {result.reasons}"], result
+
+
+@pytest.mark.parametrize(
+    ("first", "second", "mode", "write_modes"),
+    [
+        (HEADER, SUGGEST_HEADER, [], ["EDIT", "SUGGEST"]),
+        (HEADER, SUGGEST_HEADER, ["--mode", "edit"], ["EDIT", "EDIT"]),
+        (SUGGEST_HEADER, HEADER, [], ["SUGGEST", "SUGGEST"]),
+    ],
+    ids=["second_tab_suggest", "second_tab_suggest_mode_edit", "first_tab_suggest"],
+)
+def test_each_hit_has_the_write_mode_of_its_tab(google, find, check_hits, first, second, mode, write_modes) -> None:
+    def make_doc():
+        parts = [google.text("New: "), google.text("beta ", inserted_by="suggest.a"), google.text("is here.\nThen beta.\n")]
+        doc = google.add(google.text(first), *copy.deepcopy(parts))
+        google.add_tab(doc, google.text(second), *copy.deepcopy(parts))
+        doc.add_thread("suggestion", "suggest.a", USER)
+        doc.drive = {"parents": [google.nn_folder_id]}
+        return doc
+
+    make_doc()
+    (found,) = find("beta", *mode)["docs"]
+    assert found["write_mode"] == write_modes[0]
+    for number, (tab_id, write_mode) in enumerate(zip(["t.0", "t.second"], write_modes, strict=True)):
+        hits = [hit for hit in found["hits"] if hit["tab_id"] == tab_id]
+        assert hits and all(hit["write_mode"] == write_mode for hit in hits), found
+        settled = [hit for hit in hits if not hit["overlaps_pending_suggestion"]]
+        assert [hit["occurrence"] for hit in settled] == [2 if write_mode == "SUGGEST" else 1], found
+        assert [tab for tab, _ in check_hits(make_doc, settled, mode, write_mode)] == [number]
+
+
+@MODES
+def test_text_that_stands_in_no_reading_of_the_doc_is_no_hit(google, find, check_hits, header, mode, write_mode) -> None:
+    def make_doc():
+        doc = google.add(
+            google.text(header + "Mixed: be"),
+            google.text("t", deleted_by="suggest.a"),
+            google.text("a", inserted_by="suggest.a"),
+            google.text(".\nThen beta.\nAnd beta.\n"),
+        )
+        doc.add_thread("suggestion", "suggest.a", USER)
+        doc.drive = {"parents": [google.nn_folder_id]}
+        return doc
+
+    make_doc()
+    (found,) = find("beta", *mode)["docs"]
+    assert [hit["paragraph"] for hit in found["hits"]] == ["Then beta.", "And beta."], found
+    assert len(check_hits(make_doc, found["hits"], mode, write_mode)) == 2
+
+
+def test_a_match_that_is_only_partly_a_link_has_no_link(google, find, add_doc) -> None:
+    url = "https://example.com/"
+    add_doc("One", "See some ", google.text("beta", link=url), " here.\n")
+    (found,) = find("some beta", "beta")["docs"]
+    assert {hit["text"]: hit["link"] for hit in found["hits"]} == {"some beta": None, "beta": url}
