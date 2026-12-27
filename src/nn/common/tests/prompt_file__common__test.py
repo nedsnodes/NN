@@ -75,7 +75,7 @@ def test_each_zero_context_reader_prompt_has_a_master(path):
 def test_each_real_prompt_file_fills_with_its_tools_fields_and_has_a_master(path, fields):
     text = read_prompt_file(path, **fields)
     assert text.strip() and not text.endswith("\n")
-    assert "{" not in text or "{{" in path.read_text(encoding="utf-8")  # only a file that doubles its braces, such as one that shows JSON
+    assert "{" not in text or path.name == "user_decision_check__prompt.md"  # which shows JSON
     assert path.relative_to(REPO_ROOT).as_posix() in PLAIN_TEXT_MASTERS.values()
 
 

@@ -14,6 +14,7 @@ from zoneinfo import ZoneInfo
 import pytest
 
 from nn.agent_systems.agent_memory.user_decision_check.user_decision_check import UserDecisionCheckPaths, main, run_user_decision_check
+from nn.agent_systems.mini_agents.mini_agent_start.mini_agent_start import run_mini_agent_start_cli
 
 NOW = datetime(2026, 12, 26, 20, tzinfo=UTC)
 LONG_AGO = NOW - timedelta(days=30)
@@ -317,12 +318,22 @@ def test_other_chats_are_not_read(world, case):
     assert world.check()["output_state"] == "nothing_to_check" and world.briefs == []
 
 
+def test_a_reminder_that_a_program_put_before_the_users_words_is_taken_out(world):
+    reminder = {"type": "text", "text": "<system-reminder>\nNOT TYPED\n</system-reminder>\n\n"}
+    world.chat(types([reminder, {"type": "text", "text": "Always use tabs."}], OLD))
+    assert world.check()["checked"] == [{"agent": TRIAL, "messages": 1}]
+    assert "Always use tabs." in world.briefs[0] and "NOT TYPED" not in world.briefs[0]
+
+
 def peer_message(text):
     return f'Another Claude session sent a message:\n<cross-session-message from="uds:/tmp/1.sock" from-name="agy_manager">\n{text}\n</cross-session-message>'
 
 
+REPORT = '<agent-message from="a23f83e57847a7d42">\nNOT TYPED\n</agent-message>'
+SUBAGENT = {"kind": "peer", "from": "a23f83e57847a7d42", "senderTaskId": "a23f83e57847a7d42", "name": "Explore"}
 NOT_TYPED = {
     "a subagent's report": types("<task-notification>\nNOT TYPED\n</task-notification>", OLD, origin={"kind": "task-notification"}),
+    "a subagent's report as another agent's message": types(f"Another Claude session sent a message:\n{REPORT}", OLD, origin=SUBAGENT, isMeta=True),
     "an interruption": types([{"type": "text", "text": "[Request interrupted by user for tool use] NOT TYPED"}], OLD),
     "a program's text": types("Base directory for this skill: NOT TYPED", OLD, origin=None, isMeta=True),
     "another agent's message": types(peer_message("NOT TYPED"), OLD, origin={"kind": "peer", "from": "uds:/tmp/1.sock", "name": "agy_manager"}, isMeta=True),
@@ -363,7 +374,9 @@ def test_a_message_comes_with_the_agents_message_before_it_and_a_short_one_with_
 def test_the_agents_message_before_the_users_is_the_one_before_it_in_time(world):
     """The user wrote while the agent was working, so the transcript has the message below what the agent wrote after it."""
     minute = timedelta(minutes=1)
-    world.chat(writes("B" * 400, OLD), writes("A" * 400, OLD + 2 * minute), types("No, use tabs.", OLD + minute))
+    queued = {"type": "queued_command", "prompt": "No, use tabs.", "commandMode": "prompt", "origin": {"kind": "human"}, "timestamp": stamp(OLD + minute)}
+    delivered = {"type": "attachment", "entrypoint": "cli", "timestamp": stamp(OLD + minute), "attachment": queued}
+    world.chat(writes("B" * 400, OLD), writes("A" * 400, OLD + 2 * minute), delivered)
     world.check()
     assert "No, use tabs." in world.briefs[0] and "B" * 400 in world.briefs[0] and "A" * 400 not in world.briefs[0]
 
@@ -513,6 +526,32 @@ def test_an_item_whose_quote_the_user_did_not_type_is_dropped(world):
     assert world.check()["sent"] == [{"agent": TRIAL, "to": TRIAL, "items": 1}]
     [(_, text)] = world.sent
     assert "DECIDED: tabs" in text and "proposes" not in text and "Nobody" not in text
+
+
+def test_the_message_that_an_item_names_gives_the_time_and_the_session(world):
+    world.chat(types("Use tabs. First.", OLD), number=1)
+    world.chat(types("Use tabs. Second.", OLD + hours(1)), number=2)
+    world.items = [item("Use tabs.", **{"in": "Second."})]
+    world.check()
+    [(_, text)] = world.sent
+    assert session(2) in text and "2026-12-26 03:00 PST" in text and session(1) not in text and "2026-12-26 02:00" not in text
+
+
+def test_the_real_mini_agent_start_takes_the_command_and_its_answer_is_read(world, monkeypatch):
+    """Only claude is a fake here."""
+    world.chat(types("Always use tabs.", OLD))
+    reply = json.dumps({"output_state": "checked", "items": [{**item("Always use tabs."), "message": 1}]})
+
+    def claude(command, **options):
+        assert command[0] == "claude"
+        return done(command, json.dumps({"result": reply, "is_error": False}))
+
+    def run_for_real(command):
+        return done(command, returncode=run_mini_agent_start_cli(command[3:], runner=claude, pack_dir=world.folder / "packs"))
+
+    monkeypatch.setattr(world, "run_mini_agent", run_for_real)
+    assert world.check()["sent"] == [{"agent": TRIAL, "to": TRIAL, "items": 1}]
+    assert "DECIDED: Always use tabs." in world.sent[0][1]
 
 
 @pytest.mark.parametrize(
