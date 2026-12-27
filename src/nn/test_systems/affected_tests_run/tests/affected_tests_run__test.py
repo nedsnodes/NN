@@ -427,10 +427,12 @@ def test_an_added_or_deleted_file_without_a_test_runs_nothing(repo, plan, change
     assert (out["output_state"], out["changed_file_count"]) == ("nothing_to_run", 1)
 
 
-def test_a_file_deleted_outside_nn_without_a_test_runs_all(repo, plan):
-    _delete(repo, "zoo_deploy/zoo_deploy.sh")
+@pytest.mark.parametrize("name", ["zoo_deploy/zoo_deploy.sh", "src/nn/conftest.py"], ids=["outside src/nn/", "always runs all"])
+def test_a_deleted_file_that_still_runs_all(repo, plan, name):
+    _delete(repo, name)
     out = plan()
-    assert out["all_tests"] and "zoo_deploy.sh" in str(out["reasons"])
+    assert out["all_tests"] and out["test_files"] == sorted(TEST_FILES)
+    assert name in str(out["reasons"])
 
 
 def test_a_file_deleted_and_made_again_with_other_text_counts_as_edited(repo, plan):
@@ -467,6 +469,13 @@ def test_an_unchanged_file_that_names_an_added_or_deleted_one_leads_to_its_tests
     out = plan()
     assert (out["test_files"], out["all_tests"], out["nn_gdocs_tests"]) == (_names("index"), False, False)
     assert out["changed_file_count"] == (2 if repo.git("status", "--porcelain").startswith("R") else 1)
+
+
+def test_a_deleted_file_runs_its_own_tests_and_those_of_the_file_that_names_it(repo, plan):
+    repo.commit_on_main({TESTS + "straight__test.py": 'NAME = "zoo_alone__prompt.md"\n', FAR + "zoo_index.json": "zoo_alone__prompt.md"})
+    _delete(repo, PROMPT)
+    out = plan()
+    assert (out["test_files"], out["all_tests"]) == (_names("index", "straight"), False)
 
 
 @pytest.mark.parametrize("naming", [FAR + "zoo_orphan.json", FAR + "zoo_orphan__prompt.md", ".github/workflows/zoo.yml"])
