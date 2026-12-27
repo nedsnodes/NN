@@ -49,7 +49,7 @@ SESSION_SUFFIXES = ("", "-park", "-quiet-park")
 TEXT, MOVE, LINK, WORKTREE, ENVIRONMENT, SERVICES = "text", "move", "link", "worktree", "environment", "services"  # the kinds of steps in the journal
 
 
-WAITS_FOR_WORKTREE = "The steps before that one wait for it, so that no agent is left half renamed; run undo again once it can be taken back"
+WAITS_FOR_MOVE = "The steps before that one wait for it, so that no agent is left half renamed; run undo again once it can be taken back"
 
 
 class RenameRefusedError(RuntimeError):
@@ -203,6 +203,9 @@ def refuse_if_running(machine: Machine, agent: str) -> None:
     for session in (f"{agent}{suffix}" for suffix in SESSION_SUFFIXES):
         if machine.run(["tmux", "has-session", "-t", f"={session}"], capture_output=True, text=True, check=False).returncode == 0:
             raise RenameRefusedError(f"the tmux session {session} is running; {agent} must park first")
+    record = _text_of(machine.home / ".local/state/nn-agents" / f"{agent}-session.json")
+    if record is not None and json.loads(record).get("parked") is not True:  # a coder may park with its session kept for the next start
+        raise RenameRefusedError(f"{agent}-session.json is there, so {agent} crashed or never parked; start it and let it park")
 
 
 def refuse_unless_parked(machine: Machine, old: str, new: str) -> None:
@@ -216,9 +219,6 @@ def refuse_unless_parked(machine: Machine, old: str, new: str) -> None:
     refuse_if_running(machine, old)
     if old in config and (state / f"{new}-session.json").exists():
         raise RenameRefusedError(f"{new}-session.json is there from an earlier time under that name; look whether its session is still needed, then delete it")
-    record = _text_of(state / f"{old}-session.json")
-    if record is not None and json.loads(record).get("parked") is not True:  # a coder may park with its session kept for the next start
-        raise RenameRefusedError(f"{old}-session.json is there, so {old} crashed or never parked; start it and let it park")
     worktree = worktrees / old
     if worktree.exists():
         if machine.command("git", "-C", worktree, "status", "--porcelain").strip():
@@ -509,7 +509,7 @@ def rename_export_config(machine: Machine, job: Job) -> dict[str, Any]:
 def undo_machine_step(machine: Machine, step: dict[str, Any], job: Job) -> str | None:
     """Take one step back, or say why it was left. A step whose result was changed since then is left, and the next undo tries it again.
 
-    After a worktree that was left, the caller stops: with the older steps undone, its agent would have its old name and a worktree under the new one.
+    After a worktree or file that couldn't move back, the caller stops: with the older steps undone, an agent would have its old name and files under the new one.
     """
     if step["kind"] == SERVICES:
         _undo_services(machine, step["step"])

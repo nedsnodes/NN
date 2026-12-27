@@ -257,7 +257,7 @@ class RenameTrial:
             used += ["--home", str(self.home)]
         return self.raw_command(action, str(self.names_file), *used, home=self.real_home if home_option else self.home)
 
-    def raw_command(self, *arguments: str, home: Path) -> subprocess.CompletedProcess[str]:
+    def raw_command(self, *arguments: str, home: Path, stdin: str = "") -> subprocess.CompletedProcess[str]:
         environment = {
             "PATH": f"{self.programs}:/usr/bin:/bin",
             "HOME": str(home),
@@ -268,7 +268,7 @@ class RenameTrial:
             "PYTHONDONTWRITEBYTECODE": "1",
         }
         command = [sys.executable, "-m", TOOL, *arguments]
-        done = subprocess.run(command, check=False, cwd=self.repo, env=environment, capture_output=True, text=True, timeout=60)
+        done = subprocess.run(command, check=False, cwd=self.repo, env=environment, input=stdin, capture_output=True, text=True, timeout=60)
         assert list(self.real_home.iterdir()) == [], "the tool wrote to HOME although --home names another folder"
         return done
 

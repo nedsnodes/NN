@@ -236,7 +236,7 @@ def undo(docs: docs_rename.Docs, machine: machine_rename.Machine, job: Job) -> d
     except machine_rename.RenameRefusedError as refusal:
         return {"output_state": "refused", "changed": False, "reasons": [str(refusal)], "warnings": machine.warnings}
     left = []
-    waits_for_worktree = False
+    waits = False
     for is_text, group in groupby(steps, key=lambda step: step["kind"] == docs_rename.DOC_TEXT):
         if is_text:
             left += docs_rename.undo_doc_steps(docs, list(group))
@@ -244,13 +244,13 @@ def undo(docs: docs_rename.Docs, machine: machine_rename.Machine, job: Job) -> d
         for step in group:
             if step["kind"] == docs_rename.TITLE:
                 left += docs_rename.undo_title(docs, step)
-            elif not waits_for_worktree and (problem := machine_rename.undo_machine_step(machine, step, job)):
+            elif not waits and (problem := machine_rename.undo_machine_step(machine, step, job)):
                 left.append(problem)
-                waits_for_worktree = step["kind"] == machine_rename.WORKTREE
-    if waits_for_worktree:
-        left.append(machine_rename.WAITS_FOR_WORKTREE)
+                waits = step["kind"] in (machine_rename.WORKTREE, machine_rename.MOVE)
+    if waits:
+        left.append(machine_rename.WAITS_FOR_MOVE)
     if machine_rename.renamed_agents(machine, steps):
-        left += machine_rename.files_of_new_names(machine, job)
+        machine.warnings += machine_rename.files_of_new_names(machine, job)
     return {
         "output_state": "partly_undone" if left else "undone",
         "changed": machine.journal.entries > entries,
