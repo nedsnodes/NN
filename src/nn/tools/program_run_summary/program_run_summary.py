@@ -25,7 +25,7 @@ from typing import Any
 import nn
 from nn.agent_systems.named_agents.send_named_agent_message import run_send_named_agent_message
 from nn.common.command_frame__common import ToolArgumentParser, print_tool_output
-from nn.common.program_run_log import FOLDER
+from nn.common.program_run_log__common import FOLDER
 
 TOOL_NAME = "program_run_summary"
 SENDER = "program-run-summary"
@@ -216,8 +216,12 @@ def finish_week(monday: date, files: list[Path], paths: ProgramRunSummaryPaths, 
         if not outcome.reached:
             raise RuntimeError(f"nobody got the summary {summary_file} ({outcome.problem}); the next run sends it again")
         if outcome.problem:
-            output["warnings"].append(f"{outcome.problem}. Send {summary_file} to them by hand.")
+            missed = ", ".join(name for name in RECIPIENTS.split(",") if name not in outcome.sent)
+            output["warnings"].append(f"{missed} didn't get the summary ({outcome.problem}). Send {missed} a message that names {summary_file}.")
         replace_file(archive, gzip.compress(b"".join(file.read_bytes() for file in files)))
+    archived = gzip.decompress(archive.read_bytes())
+    if lacking := [str(file) for file in files if file.read_bytes() not in archived]:
+        raise RuntimeError(f"{archive} lacks lines of {', '.join(lacking)}, so nothing was deleted: add them to it by hand, then delete those files")
     output["changed"] = True
     for file in files:
         file.unlink()
@@ -225,7 +229,7 @@ def finish_week(monday: date, files: list[Path], paths: ProgramRunSummaryPaths, 
 
 def run_program_run_summary(paths: ProgramRunSummaryPaths, run: Runner, today: date, dry_run: bool) -> dict[str, Any]:
     if not (paths.runs / f"{today}.jsonl").exists():  # this run itself is in it, unless the log is broken
-        raise FileNotFoundError(f"{paths.runs} has no file of today, so runs aren't being logged: find out why with src/nn/common/program_run_log.py")
+        raise FileNotFoundError(f"{paths.runs} has no file of today, so runs aren't being logged: find out why with src/nn/common/program_run_log__common.py")
     weeks = find_finished_weeks(paths.runs, today)
     output: dict[str, Any] = {"output_state": "summed_up" if weeks else "nothing_due", "changed": False, "dry_run": dry_run, "summaries": [], "warnings": []}
     if dry_run:
