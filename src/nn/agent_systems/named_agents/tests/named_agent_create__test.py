@@ -76,6 +76,8 @@ class FakeWorld:
         if command[:2] == ["tmux", "new-session"]:
             self.session_running = True
             return ok()
+        if command[:3] == ["tmux", "kill-session", "-t"] and command[3].endswith(("-quiet-park", "-automatic-park")):
+            return subprocess.CompletedProcess(command, 1, "", "can't find session")  # a start ends a helper that still waits, and there is none
         raise AssertionError(f"unexpected command {command}")
 
     def writes(self):

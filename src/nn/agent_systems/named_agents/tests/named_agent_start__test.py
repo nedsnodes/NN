@@ -54,7 +54,7 @@ class RecordingRun:
     def __init__(self, has_session_returncode=1, new_session_returncode=0, error=None, gh_login="mac-claude"):
         self.commands = []
         self.environments = []
-        self.returncodes = {"has-session": has_session_returncode, "new-session": new_session_returncode}
+        self.returncodes = {"has-session": has_session_returncode, "new-session": new_session_returncode, "kill-session": 1}
         self.error = error
         self.gh_login = gh_login
 
