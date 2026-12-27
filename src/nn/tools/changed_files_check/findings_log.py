@@ -12,6 +12,8 @@ from collections.abc import Iterable
 from datetime import UTC, datetime
 from pathlib import Path
 
+from nn.tools.changed_files_check.worktree_files import get_branch
+
 LOG_FILE = ".local/state/NN_logs/tools/changed_files_check/findings.jsonl"  # below the home folder
 
 
@@ -32,11 +34,20 @@ def write_lines(home: Path, lines: Iterable[dict]) -> None:
         )  # in one write, so that parallel ones don't mix
 
 
+def add_ids(entries: Iterable[dict], worktree: Path) -> str:
+    """Gives each finding its ID, and returns the branch, which is a part of it."""
+    branch = get_branch(worktree)
+    for entry in entries:
+        for finding in entry["findings"]:
+            finding["id"] = get_finding_id(worktree.name, branch, entry["path"], finding["rule"])
+    return branch
+
+
 def list_lines(about: dict, entries: Iterable[dict]) -> list[dict]:
-    """A line for each finding. about has at least the worktree and the branch."""
+    """A line for each finding, which has an ID already."""
     return [
         about
-        | {"id": get_finding_id(about["worktree"], about["branch"], entry["path"], finding["rule"]), "path": entry["path"], "rule": finding["rule"]}
+        | {"id": finding["id"], "path": entry["path"], "rule": finding["rule"]}
         | {"owner": finding["owner"], "right_path": finding["right_path"], "action": entry.get("done", "told"), "to": entry.get("to")}
         for entry in entries
         for finding in entry["findings"]

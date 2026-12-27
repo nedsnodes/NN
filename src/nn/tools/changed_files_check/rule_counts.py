@@ -24,7 +24,8 @@ def find_files(worktree: str, branch: str, home: Path, repo: Path) -> WorktreeFi
     """The files of the branch as they are now: in its worktree, or as Git has them. Once the branch is gone, main's."""
     folder = home / "NN-worktrees" / worktree
     try:
-        if not branch or get_branch(folder) == branch:
+        checked_out = get_branch(folder)
+        if not branch or checked_out == branch:
             return WorktreeFiles(folder)
     except GitError:
         pass  # the worktree is gone
@@ -75,11 +76,14 @@ def _get_words(path: str) -> list[str]:
 def count_rules(home: Path, repo: Path, rule_sets: tuple[RuleSet, ...] = RULE_SETS) -> list[dict]:
     findings: dict[str, list[dict]] = {}
     all_lines = [line for line in read_lines(home) if "rule" in line]
-    # A file that was made before its branch has findings on "" too, a detached HEAD. They are the same mistake.
-    on_a_branch = {(line["worktree"], line["path"], line["rule"]): line for line in all_lines if line["branch"]}
-    for line in all_lines:
-        same = on_a_branch.get((line["worktree"], line["path"], line["rule"]), line) if not line["branch"] else line
-        findings.setdefault(same["id"], []).append(line | {"branch": same["branch"]})
+    # A file that was made before its branch has findings on "" too, a detached HEAD: the same mistake as the next one on a branch.
+    later: dict[tuple[str, str, str], dict] = {}
+    for line in reversed(all_lines):
+        key = (line["worktree"], line["path"], line["rule"])
+        if line["branch"]:
+            later[key] = line
+        same = later.get(key, line)
+        findings.setdefault(same["id"], []).insert(0, line | {"branch": same["branch"]})
     by_branch: dict[tuple[str, str], list[list[dict]]] = {}
     for lines in findings.values():
         by_branch.setdefault((lines[0]["worktree"], lines[0]["branch"]), []).append(lines)

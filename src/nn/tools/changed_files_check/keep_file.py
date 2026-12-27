@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import json
 import os
+import shlex
 import sys
 import time
 from pathlib import Path
@@ -27,10 +28,13 @@ def refuse(path: str, reason: str) -> dict:
 
 
 def find_moved_file(path: str, files: WorktreeFiles, branch: str, home: Path) -> str | None:
-    """Where the hook put the file that was at path, if it is still there. A move on another branch counts only if nothing is at path, because it may be long settled."""
+    """Where the hook put the file that was at path, if it is still there.
+
+    If something is at path again, only a move on this branch, or from before it was made, counts. An older one may be long settled.
+    """
     moves = [line for line in read_lines(home) if line.get("to") and (line["worktree"], line["path"]) == (files.worktree.name, path)]
     if files.exists(path):
-        moves = [line for line in moves if line["branch"] == branch]
+        moves = [line for line in moves if line["branch"] in (branch, "")]
     places = [f"{WRONG_PLACE_FOLDER}/{path}", *(line["to"] for line in reversed(moves))]
     return next((place for place in places if files.is_inside(place) and (files.worktree / place).is_file()), None)
 
@@ -51,9 +55,8 @@ def keep_file(path: str, reason: str, worktree: Path, home: Path, rule_sets: tup
     if moved_to is None and not target.is_file():
         return refuse(path, f"No file is at {path}, and no file that the check took from there is left. Give the path that the file had.")
     if moved_to and run_git(worktree, "ls-files", "--", moved_to):
-        return refuse(
-            path, f"The file is at {moved_to} now, and it is staged or committed there. Move it back with git mv {moved_to} {path}, then run this again."
-        )
+        back = f"git -C {shlex.quote(str(worktree))} mv {shlex.quote(moved_to)} {shlex.quote(path)}"
+        return refuse(path, f"The file is at {moved_to} now, and it is staged or committed there. Move it back, then run this again: {back}")
     if moved_to and not move_file(worktree / moved_to, target):
         raise OSError(f"{moved_to} could not be moved back to {path}")
     is_kept = False

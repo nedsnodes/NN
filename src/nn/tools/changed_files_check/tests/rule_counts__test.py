@@ -89,3 +89,16 @@ def test_an_owner_marks_a_false_alarm(worktree: Path, tmp_path: Path, capsys: py
 
 def test_without_a_log_every_rule_is_listed_with_nothing_found(worktree: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
     assert _count(worktree, tmp_path, capsys) == {}
+
+
+def test_a_finding_without_a_branch_is_counted_after_its_worktree_is_gone(worktree: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    _log(tmp_path, "sort-lines.py", branch="")
+    repo = worktree.rename(tmp_path / "NN")
+    assert _count(repo, tmp_path, capsys) == {"gone": 1}
+
+
+def test_a_new_mistake_isnt_hidden_by_an_older_task_at_the_same_path(worktree: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    (worktree / TOOLS / "sort-lines.py").write_text("x\n")
+    _log(tmp_path, "sort-lines.py", "kept", branch="tools_manager/older")
+    _log(tmp_path, "sort-lines.py", branch="")
+    assert _count(worktree, tmp_path, capsys) == {"kept": 1, "open": 1}

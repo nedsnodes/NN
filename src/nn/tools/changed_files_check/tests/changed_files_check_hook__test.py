@@ -18,7 +18,7 @@ from pathlib import Path
 import pytest
 
 from nn.PIA.directory_structure.path_rules.path_rules import GLOSSARY, ROSTER
-from nn.tools.changed_files_check import changed_files_check_hook
+from nn.tools.changed_files_check import changed_files_check_hook, judging
 from nn.tools.changed_files_check.__main__ import main as run_command
 from nn.tools.changed_files_check.changed_files_check_hook import LOG_FILE, MAX_FINDINGS_IN_NOTE, STATE_FOLDER, main
 from nn.tools.changed_files_check.judging import EXPORT_MAPS, get_kept_file
@@ -199,10 +199,53 @@ def test_keep_file_leaves_a_moved_file_that_is_staged_at_its_new_path(session: S
     session.call()
     _git(session.worktree, "add", ".")
     assert _keep(session, old) == 1 and not old.exists()
-    command = f"git mv {TOOLS}/sort_lines.py {TOOLS}/sort-lines.py"
-    assert command in capsys.readouterr().out
-    subprocess.run(command.split(), cwd=session.worktree, check=True)
+    [reason] = json.loads(capsys.readouterr().out)["reasons"]
+    subprocess.run(["bash", "-c", reason.split("run this again: ")[1]], cwd=session.home, check=True)
     assert _keep(session, old) == 0
+
+
+def test_keep_file_refuses_if_the_path_was_taken_again_after_a_move_from_before_the_branch(session: Session) -> None:
+    _git(session.worktree, "switch", "--quiet", "--detach")
+    old = session.write(f"{TOOLS}/sort-lines.py", "first\n")
+    session.call()
+    _git(session.worktree, "switch", "--quiet", "--create", "tools_manager/later")
+    old.write_text("second\n")
+    assert _keep(session, old) == 1 and old.read_text() == "second\n"
+    assert (session.worktree / TOOLS / "sort_lines.py").read_text() == "first\n"
+
+
+def test_a_move_is_told_even_if_it_cannot_be_logged(session: Session) -> None:
+    log = session.home / LOG_FILE
+    log.mkdir(parents=True)
+    session.write(f"{TOOLS}/sort-lines.py")
+    note = session.call()
+    assert f"Moved {TOOLS}/sort-lines.py" in note and "could not write to" in note and "keep this note" in note
+
+
+def test_each_line_has_its_own_way_back_and_the_id_that_an_owner_needs(session: Session) -> None:
+    files = [session.write(f"{TOOLS}/{name}-lines.py") for name in ("cut", "sort")]
+    note = session.call()
+    for file, finding in zip(files, session.findings(), strict=True):
+        assert f'keep_file {file} --reason "..." [finding {finding["id"]}]' in note
+        assert run_command(["mark_false_alarm", finding["id"]], session.home, session.home) == 0
+
+
+def test_a_file_that_one_rule_moved_is_judged_once_by_a_rule_that_was_skipped(session: Session, make_rule_set, monkeypatch: pytest.MonkeyPatch) -> None:
+    file = session.write(f"{TOOLS}/sort-lines.py")
+    later = make_rule_set("return [Finding(change.path, 'a_rule', None, {'word': 'later'}) for change in changes]")
+    run = judging.run_rule_set
+    skipped = [True]
+
+    def run_or_skip(rule_set: RuleSet, *arguments: object) -> list:
+        if rule_set is later and skipped.pop() if skipped else False:
+            raise judging._Skipped
+        return run(rule_set, *arguments)
+
+    monkeypatch.setattr(judging, "run_rule_set", run_or_skip)
+    rule_sets = (later, *RULE_SETS)
+    note = session.call(rule_sets=rule_sets)
+    assert "Moved" in note and "didn't judge" in note and not file.exists()
+    assert f"{TOOLS}/sort_lines.py breaks a rule. Why later." in session.call(rule_sets=rule_sets) and session.call(rule_sets=rule_sets) == ""
 
 
 def test_a_cut_off_last_line_of_the_log_takes_no_other_with_it(session: Session) -> None:
@@ -705,7 +748,7 @@ def test_a_file_with_a_strange_name_is_never_lost(session: Session, name: str) -
     new = {path: text for path, text in _files(session.worktree).items() if path not in before}
     assert list(new.values()) == [b"content\n"]
     if not old.exists():
-        [_, path, option, _] = shlex.split(note[note.index("keep_file ") :].partition("\nIf a rule itself")[0])
+        [_, path, option, _] = shlex.split(note[note.index("keep_file ") :].partition(" [finding")[0])
         assert run_command(["keep_file", path, option, "A trial."], session.home, session.home) == 0
         assert old.read_text() == "content\n"
         kept = session.worktree / get_kept_file(f"{TOOLS}/{name}")

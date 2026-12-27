@@ -7,6 +7,7 @@ import sys
 import time
 from pathlib import Path
 
+from nn.tools.changed_files_check.findings_log import add_ids
 from nn.tools.changed_files_check.judging import KEPT_FILES_FOLDER, judge
 from nn.tools.changed_files_check.notes import write_ending, write_line
 from nn.tools.changed_files_check.rule_set_types import Change
@@ -16,7 +17,7 @@ from nn.tools.changed_files_check.worktree_files import GitFiles, is_unfinished,
 TIME_LIMIT_S = 4  # the Git hook waits 5 s
 
 
-def find_left_reasons(changes: list[Change], files: GitFiles) -> list[dict]:
+def find_left_reasons(changes: list[Change], files: GitFiles, worktree: Path) -> list[dict]:
     """An entry for each file in kept_files/ whose own file this change took away, or never had."""
     changed = {change.path for change in changes if change.kind != "deleted"}
     gone = {change.old_path if change.kind == "moved" else change.path for change in changes if change.kind in ("moved", "deleted")}
@@ -26,7 +27,8 @@ def find_left_reasons(changes: list[Change], files: GitFiles) -> list[dict]:
         if path not in files.paths and (path in gone or reason_file in changed):
             message = (
                 f"It holds the reason to keep {path}, which isn't among the files of this change. If you forgot to stage {path}, stage it. "
-                f"Otherwise delete the reason: git rm -f {shlex.quote(reason_file)}. If the file has a new path that breaks a rule too, run keep_file for that path."
+                f"Otherwise take the reason out of the commit, and then delete the file: "
+                f"git -C {shlex.quote(str(worktree))} --literal-pathspecs rm --cached -- {shlex.quote(reason_file)}. If the file has a new path that breaks a rule too, run keep_file for that path."
             )
             finding = {"rule": "changed_files_check.left_reason", "owner": "tools_manager", "message": message, "right_path": None, "action": "tell"}
             entries.append({"path": reason_file, "findings": [finding], "action": "tell", "right_path": None, "other_paths": []})
@@ -50,7 +52,9 @@ def check_changes(worktree: Path, base: str, commit: str, rule_sets: tuple[RuleS
     work = [(rule_set, changes) for rule_set in rule_sets if caller in rule_set.callers]
     entries, failures = judge(work, files, time.monotonic() + TIME_LIMIT_S, before=GitFiles(worktree, base))
     entries = [check_right_path(entry, files) for entry in entries]
-    left_reasons = find_left_reasons(changes, files)
+    if entries and not commit:
+        add_ids(entries, worktree)
+    left_reasons = find_left_reasons(changes, files, worktree)
     warnings = [f"The rules {failure.rule_set.name} didn't judge this change ({failure.cause}). Tell {failure.rule_set.owner}." for failure in failures]
     if work and len(failures) == len(work) and not left_reasons:
         return {"output_state": "error", "findings": [], "warnings": warnings, "reasons": ["No rule set could judge this change."]}, []
@@ -59,7 +63,7 @@ def check_changes(worktree: Path, base: str, commit: str, rule_sets: tuple[RuleS
         for entry in [*entries, *left_reasons]
         for finding in entry["findings"]
     ]
-    reasons = [*(write_line(entry, worktree) for entry in entries), write_ending(entries, worktree)] if entries else []
+    reasons = [*(write_line(entry, worktree) for entry in entries), write_ending(entries)] if entries else []
     reasons += [f"- {entry['path']}: {finding['message']}" for entry in left_reasons for finding in entry["findings"]]
     return {"output_state": "findings" if findings else "passed", "findings": findings, "warnings": warnings, "reasons": reasons}, entries
 

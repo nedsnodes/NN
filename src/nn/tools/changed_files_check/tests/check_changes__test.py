@@ -16,7 +16,7 @@ from nn.tools.changed_files_check.check_changes import check_changes
 from nn.tools.changed_files_check.findings_log import read_lines
 from nn.tools.changed_files_check.judging import EXPORT_MAPS
 from nn.tools.changed_files_check.rule_sets import RULE_SETS, RuleSet
-from nn.tools.changed_files_check.worktree_files import GitFiles
+from nn.tools.changed_files_check.worktree_files import GitFiles, WorktreeFiles
 
 TOOLS = "src/nn/tools"
 
@@ -113,7 +113,7 @@ def test_a_committed_reason_answers_the_finding_until_the_file_goes(repo: Repo, 
     code, output = check()
     assert code == 1 and [(finding["path"], finding["rule"]) for finding in output["findings"]] == [(kept_file, "changed_files_check.left_reason")]
     text = "\n".join(output["reasons"])
-    assert f"git rm -f {kept_file}" in text and "keep_file" in text and "--reason" not in text and "move it yourself" not in text
+    assert f"rm --cached -- {kept_file}" in text and "keep_file" in text and "--reason" not in text and "move it yourself" not in text
     assert all(line["rule"] != "changed_files_check.left_reason" for line in read_lines(repo.home))
     repo.git("rm", "--quiet", kept_file)
     assert check()[0] == 0
@@ -126,7 +126,8 @@ def test_a_reason_that_is_staged_without_its_file_can_be_taken_out_as_the_messag
     repo.git("add", "src/nn/tools/changed_files_check")
     text = "\n".join(check()[1]["reasons"])
     assert f"If you forgot to stage {TOOLS}/sort-lines.py, stage it" in text
-    subprocess.run(text.split("delete the reason: ")[1].split(". If the file")[0].split(), cwd=repo.folder, check=True, capture_output=True)
+    command = text.split("then delete the file: ")[1].split(". If the file")[0]
+    subprocess.run(["bash", "-c", command], cwd=repo.home, check=True, capture_output=True)
     assert check()[0] == 0
 
 
@@ -459,3 +460,12 @@ def test_a_folder_that_is_gone_still_gets_an_answer(tmp_path: Path) -> None:
     command = f"mkdir {gone} && cd {gone} && rmdir {gone} && exec {sys.executable} -m nn.tools.changed_files_check check_path x"
     done = subprocess.run(["bash", "-c", command], capture_output=True, text=True, check=False)
     assert done.returncode == 2 and json.loads(done.stdout)["output_state"] == "error"
+
+
+def test_text_that_isnt_utf_8_or_is_larger_than_1_mb_is_not_read(repo: Repo) -> None:
+    texts = {"latin": b"caf\xe9", "largest": b"x" * 1_000_000, "too_large": b"x" * 1_000_001}
+    for name, text in texts.items():
+        (repo.folder / name).write_bytes(text)
+    repo.commit()
+    for files in (WorktreeFiles(repo.folder), GitFiles(repo.folder, ""), GitFiles(repo.folder, "HEAD")):
+        assert [files.read(name) and len(files.read(name)) for name in texts] == [None, 1_000_000, None]

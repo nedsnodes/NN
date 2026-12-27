@@ -67,6 +67,7 @@ def check_new_path(folder: str, name: str, subtypes: Collection[str], agent_name
     stem, dot, extension = name.rpartition(".") if "." in name else (name, "", "")
     is_ambiguous = bool(re.search(r"--|-_|_-|___", stem))  # which underscores were meant to mark a subtype?
     certain = certain and not is_ambiguous
+    last = re.search(r"[^-_]__([^-_]+(?:_[^-_]+)*)$", stem)
     if extension in UNIT_EXTENSIONS and not stem.startswith("nn-"):
         rules.append("job_file_name")
         certain = False
@@ -85,17 +86,21 @@ def check_new_path(folder: str, name: str, subtypes: Collection[str], agent_name
         certain = certain and bool(base) and unknown == list(range(len(unknown))) and len(unknown) < len(parts)  # a subtype before an unknown word may be meant
         kept = parts[unknown[-1] + 1 :]
         stem = "__".join(["_".join([base, *parts[: unknown[-1] + 1]]), *kept])
-    subtype = parts[-1] if parts and not is_ambiguous else ""  # then nothing says yet where the file goes
+    is_risky_cases_list = stem.endswith(RISKY_CASES_LIST) and (last is not None or not is_ambiguous)
+    if is_ambiguous:  # only a clear ending still says where the file goes
+        subtype = last[1] if last else ""
+    else:
+        subtype = parts[-1] if parts else ""
     folders = folder.split("/")
     right_folder = folder
     if extension == "py" and subtype in TEST_SUBTYPES and "tests" not in folders and (subtype, folder) != ("outside_dependency_test", OUTSIDE_TESTS_FOLDER):
         rules.append("tests_folder")
         certain = certain and not {"docs", "src"} & set(folders[1:])  # the subsystem's own folder is further up
         right_folder = f"{folder}/tests"
-    if extension == "md" and "docs" not in folders and (subtype in DOCS_SUBTYPES or stem.endswith(RISKY_CASES_LIST)):
+    if extension == "md" and "docs" not in folders and (subtype in DOCS_SUBTYPES or is_risky_cases_list):
         rules.append("docs_folder")
         certain = False
-    if extension == "md" and "docs" in folders and subtype in NOT_DOCS_SUBTYPES and not stem.endswith(RISKY_CASES_LIST):
+    if extension == "md" and "docs" in folders and subtype in NOT_DOCS_SUBTYPES and not is_risky_cases_list:
         rules.append("kept_out_of_docs")
         certain = False
     if not rules:

@@ -123,6 +123,8 @@ def test_no_path_is_named_where_more_than_one_could_be_right(path: str, rule: st
 def test_a_name_that_could_mean_two_things_says_nothing_about_its_folder() -> None:
     problem = _check("src/nn/tools/sort--test.py")
     assert (problem.rules, problem.action) == (("file_name",), "tell")
+    assert _check("src/nn/tools/sort_risky_cases--list.md").rules == ("file_name",)
+    assert "tests_folder" in _check("src/nn/tools/sort--test__test.py").rules  # the ending is clear
 
 
 def test_subtypes_and_agent_names_are_read_from_the_exported_pages() -> None:

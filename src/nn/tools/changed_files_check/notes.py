@@ -10,7 +10,14 @@ KEEP_COMMAND = "uv run --project ~/NN python -m nn.tools.changed_files_check kee
 
 
 def write_line(entry: dict, worktree: Path) -> str:
-    """What is wrong with one file, what was done, and what to do.
+    """What is wrong with one file, what was done, what to do, and how to disagree, after the rule: reading it is the point."""
+    path = shlex.quote(str(worktree / entry["path"]))
+    ids = ", ".join(finding["id"] for finding in entry["findings"] if "id" in finding)
+    return f'{_say(entry, worktree)}\n  To keep it at {entry["path"]} instead: {KEEP_COMMAND} {path} --reason "..."{f" [finding {ids}]" if ids else ""}'
+
+
+def _say(entry: dict, worktree: Path) -> str:
+    """The line without the way to disagree.
 
     entry: as judge makes it. The hook adds done ("moved", "set_aside" or "told"), to, untracked and taken.
     """
@@ -42,15 +49,11 @@ def write_line(entry: dict, worktree: Path) -> str:
     return f"- {path} breaks a rule. {why} Choose the right path and move it yourself, if it is yours."
 
 
-def write_ending(entries: list[dict], worktree: Path) -> str:
-    """How to disagree. It comes after the rules, because reading them is the point."""
+def write_ending(entries: list[dict]) -> str:
     owners = " and ".join(sorted({finding["owner"] for entry in entries for finding in entry["findings"]}))
-    path = shlex.quote(str(worktree / entries[0]["path"])) if len(entries) == 1 else "PATH"
-    where = "" if len(entries) == 1 else ", with the path that the file had, starting with the worktree's"
     return (
-        f"If you know the rule and still want the file where it was, say why in one sentence, and commit the reason with the file{where}: "
-        f'{KEEP_COMMAND} {path} --reason "..."\n'
-        f"If a rule itself is wrong, tell {owners} at once, as the call-agent skill says."
+        "Keep a file against a rule only if you know the rule and have a reason. Give it in one sentence, and commit the file that keep_file then names.\n"
+        f"If a rule itself is wrong, tell {owners} at once, as the call-agent skill says, with the finding's ID."
     )
 
 

@@ -36,12 +36,12 @@ import time
 from functools import cache
 from pathlib import Path
 
-from nn.tools.changed_files_check.findings_log import LOG_FILE, list_lines, write_lines
+from nn.tools.changed_files_check.findings_log import LOG_FILE, add_ids, list_lines, write_lines
 from nn.tools.changed_files_check.judging import Failure, judge
 from nn.tools.changed_files_check.notes import write_ending, write_line
 from nn.tools.changed_files_check.rule_set_types import Change
 from nn.tools.changed_files_check.rule_sets import RULE_SETS, RuleSet
-from nn.tools.changed_files_check.worktree_files import WRONG_PLACE_FOLDER, WorktreeFiles, get_branch, list_new_files, list_on_main, move_file
+from nn.tools.changed_files_check.worktree_files import WRONG_PLACE_FOLDER, WorktreeFiles, list_new_files, list_on_main, move_file
 
 TIME_LIMIT_S = 5
 TIME_FOR_RULES_S = 4  # the rest is for the moves and the note
@@ -103,7 +103,7 @@ def write_note(entries: list[dict], failures: list[Failure], worktree: Path, log
             break
         lines.append(write_line(entry, worktree))
     if entries:
-        lines = ["changed_files_check, on files that are new in your worktree:", *lines, write_ending(entries, worktree)]
+        lines = ["changed_files_check, on files that are new in your worktree:", *lines, write_ending(entries)]
     for failure in failures:
         lines.append(
             f"changed_files_check: the rules {failure.rule_set.name} didn't judge your new files ({failure.cause}). "
@@ -140,6 +140,7 @@ def check_call(call: dict, home: Path, project: str, rule_sets: tuple[RuleSet, .
         file.seek(0)
         session = {"worktree": worktree.name, "calls": 0, "new_files": 0, "total_ms": 0, "max_ms": 0, "elsewhere": False}
         session |= {"looked": False, "known": [], "older": [], "judged": {}, "moved_from": [], "failed": []} | json.loads(file.read() or "{}")
+        unlogged = ""
         reminder = "" if session["calls"] else write_reminder(worktree)
         command = (call.get("tool_input") or {}).get("command", "") if call.get("tool_name") == "Bash" else ""
         session["elsewhere"] = session["elsewhere"] or bool(STARTS_ELSEWHERE.search(command.replace("\\\n", " ")))
@@ -193,11 +194,13 @@ def check_call(call: dict, home: Path, project: str, rule_sets: tuple[RuleSet, .
             file.truncate()
             file.write(json.dumps(session))
             if entries or failures:
-                about = {"caller": "hook", "session": call["session_id"], "worktree": worktree.name, "branch": get_branch(worktree)}
-                write_lines(
-                    home, [*list_lines(about, entries), *(about | {"action": "failed", "rule_set": f.rule_set.name, "cause": f.cause} for f in failures)]
-                )
-    return "\n".join(filter(None, (reminder, write_note(entries, failures, worktree, home / LOG_FILE)))) or None
+                about = {"caller": "hook", "session": call["session_id"], "worktree": worktree.name, "branch": add_ids(entries, worktree)}
+                failed_lines = [about | {"action": "failed", "rule_set": f.rule_set.name, "cause": f.cause} for f in failures]
+                try:
+                    write_lines(home, [*list_lines(about, entries), *failed_lines])
+                except OSError as error:  # the agent must hear of a move all the same
+                    unlogged = f"changed_files_check could not write to {home / LOG_FILE} ({error}), so keep this note: only it says what was moved. Tell tools_manager, as the call-agent skill says."
+    return "\n".join(filter(None, (reminder, write_note(entries, failures, worktree, home / LOG_FILE), unlogged))) or None
 
 
 def note_failure(session_id: str, error: Exception, home: Path) -> str | None:
