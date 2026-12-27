@@ -359,19 +359,41 @@ def test_on_a_suggest_doc_only_a_header_suggestion_is_accepted(google, run_comma
         google.text(" and y", inserted_by="suggest.header"),
         google.text(" · #suggest"),
         google.text(" · #edit", inserted_by="suggest.tag"),
+        google.text("\nRelated: z", inserted_by="suggest.line"),
         google.text("\nBody"),
         google.text(" more", inserted_by="suggest.body"),
         google.text(".\n"),
     )
-    for name in ("header", "tag", "body"):
+    for name in ("header", "tag", "line", "body"):
         doc.add_thread("suggestion", f"suggest.{name}", AGENT)
     before = doc.snapshot()
-    for name in ("tag", "body"):
+    for name in ("tag", "line", "body"):
         result = run_command("accept-suggestion", google.doc_id, "--suggestion-id", f"suggest.{name}")
         assert (result.state, result.exit_code) == ("refused", 1), result
     assert doc.snapshot() == before
     assert run_command("accept-suggestion", google.doc_id, "--suggestion-id", "suggest.header").state == "ok"
     assert doc.view(accepted=False) == "Owner: x and y · #suggest\nBody.\n"
+
+
+@pytest.mark.parametrize("what", ["line_break", "field_name", "link_in_the_text"])
+def test_on_a_suggest_doc_a_suggestion_that_changes_the_header_lines_or_a_format_below_is_refused(google, run_command, what) -> None:
+    doc = google.add(google.text("Parent: up · Owner: x · #suggest\nRelated: a\nBody.\n"))
+    if what == "line_break":
+        doc.tokens[doc.find("\nRelated")[0]]["deleted_by"] = ["suggest.a"]
+    else:
+        words = "Related" if what == "field_name" else "Related: a"
+        start, end = doc.find(words)
+        if what == "field_name":
+            for token in doc.tokens[start:end]:
+                token["deleted_by"] = ["suggest.a"]
+        doc.tokens[end:end] = google.text("Notes" if what == "field_name" else " and b", inserted_by="suggest.a")
+    if what == "link_in_the_text":
+        for token in doc.tokens[slice(*doc.find("Body"))]:
+            token["style_changes"] = {"suggest.a": {"link": {"url": "https://example.com/"}}}
+    doc.add_thread("suggestion", "suggest.a", AGENT)
+    before = doc.snapshot()
+    result = run_command("accept-suggestion", google.doc_id, "--suggestion-id", "suggest.a")
+    assert (result.state, result.exit_code) == ("refused", 1) and doc.snapshot() == before, result
 
 
 def test_reject_takes_an_agents_suggestion_and_refuses_the_users(google, run_command, doc) -> None:

@@ -470,6 +470,12 @@ class FakeDoc:
         threads = self.comments if kind == "comment" else self.suggestions
         threads.append({f"{kind}Id": thread_id, "status": status, "headPost": post, "replies": []})
 
+    def find(self, words: str) -> tuple[int, int]:
+        """Where the first ``words`` in the first tab start and end."""
+        units, wanted = [t.get("unit", "") for t in self.tokens], _units(words)
+        start = next(i for i in range(len(units)) if units[i : i + len(wanted)] == wanted)
+        return start, start + len(wanted)
+
     def comment_on(self, words: str, thread_id: str, author: str, status: str = "OPEN") -> None:
         """Add a comment thread on the first ``words`` in the first tab."""
         units, wanted = [t.get("unit", "") for t in self.tokens], _units(words)
@@ -1180,9 +1186,9 @@ def google(_tool_modules: tuple[Path, dict[str, Any]], tmp_path: Path, monkeypat
 def run_command(google: FakeGoogle, _tool_modules: tuple[Path, dict[str, Any]], capsys: pytest.CaptureFixture[str]) -> Callable[..., CommandResult]:
     """Run nn-gdocs with the given arguments, and check that the exit code and stderr fit the state as section 1 says."""
 
-    def run(*argv: str) -> CommandResult:
+    def run(*argv: str, account: str | None = ACCOUNT) -> CommandResult:
         capsys.readouterr()
-        exit_code = _tool_modules[1]["nn_gdocs.nn_gdocs__cli"].run_nn_gdocs_cli(["--account", ACCOUNT, *argv])
+        exit_code = _tool_modules[1]["nn_gdocs.nn_gdocs__cli"].run_nn_gdocs_cli([*(["--account", account] if account else []), *argv])
         captured = capsys.readouterr()
         result = CommandResult(exit_code, json.loads(captured.out), captured.err)
         if result.state in ("not_found", "conflict", "refused", "error") and "changes" not in result.out and "docs" not in result.out:
@@ -1220,6 +1226,10 @@ def run_mcp_tool(google: FakeGoogle, _tool_modules: tuple[Path, dict[str, Any]])
         except ToolError as error:
             return {"raised": str(error)}
         words = "".join(block.text for block in result.content)
-        return {"raised": words} if result.is_error else json.loads(words)
+        if result.is_error:
+            return {"raised": words}
+        out = json.loads(words)
+        assert result.structured_content == out, "the two forms of the result differ"
+        return out
 
     return run
