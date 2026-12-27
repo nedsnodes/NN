@@ -2,7 +2,8 @@
 
 PRs that each pass alone can still break main together (merge__HLD §2.5). This makes the files that the squash merge
 would make, in a throwaway clone, and has the Unix user nn-merge-test run the repo's test commands on them
-(pull_request_combined_test_run). uv sync and the tests both run code from the PR, so neither runs as the user that
+(pull_request_combined_test_run). For NN those run only the tests that the PR can affect: GitHub runs every test on main
+after each merge, which holds nobody up. uv sync and the tests both run code from the PR, so neither runs as the user that
 holds the merge gate's keys. Only a "passed" result lets a PR merge.
 """
 

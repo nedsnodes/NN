@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import os
 import shlex
+import sys
 import time
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -177,8 +178,9 @@ def test_a_suggestions_thread_can_not_be_closed_reopened_or_assigned(google, run
     ],
     ids=["not_json", "not_an_object", "not_a_list", "a_number_in_a_list", "names_no_account"],
 )
-def test_without_a_usable_list_of_agents_nothing_is_settled_but_read_works(google, run_command, doc, content) -> None:
+def test_without_a_usable_list_of_agents_nothing_is_settled_but_read_works(google, run_command, run_sweep_resolve, doc, content) -> None:
     _watch_file().write_text(content)
+    _thread(doc, "comment.user")["replies"].append(_reply())
     before = doc.snapshot()
     refused = [
         ["reply", google.doc_id, "--comment-id", "comment.agent", "--text", "Done", "--resolve"],
@@ -188,6 +190,8 @@ def test_without_a_usable_list_of_agents_nothing_is_settled_but_read_works(googl
         result = run_command(*argv)
         assert (result.state, result.exit_code) == ("refused", 1), result
     result = run_command("accept-suggestion", google.doc_id, "--suggestion-id", "suggest.agent")
+    assert (result.state, result.exit_code) == ("error", 2) and doc.snapshot() == before, result
+    result = _sweep(google, run_sweep_resolve)
     assert (result.state, result.exit_code) == ("error", 2) and doc.snapshot() == before, result
     result = run_command("read", google.doc_id)
     assert result.state == "ok" and "warn" in json.dumps(result.out).lower(), result
@@ -212,6 +216,52 @@ def test_of_the_accounts_that_the_list_does_not_name_only_the_calling_one_is_an_
     assert result.state == ("ok" if calling else "refused") and (doc.snapshot() != before) is calling, result
 
 
+@pytest.fixture
+def no_agent_list(google, monkeypatch):
+    """No human-edits-watch.json, and token files for two accounts: the caller's and Codex's."""
+    _watch_file().unlink()
+    tokens = Path(os.environ["NN_GDOCS_CONFIG_DIR"], "tokens")
+    codex = json.loads((tokens / "claude.json").read_text()) | {"token": "made-up-codex-token"}
+    (tokens / "codex.json").write_text(json.dumps(codex))
+    google.users = {
+        "made-up-token": {"displayName": AGENT, "emailAddress": "agent@example.com", "permissionId": "1"},
+        "made-up-codex-token": {"displayName": "Codex", "emailAddress": "codex@example.com", "permissionId": "2"},
+    }
+    monkeypatch.setattr("nn_gdocs.google_docs_client.GoogleDocsClient", sys.modules["nn_gdocs.nn_gdocs__cli"].GoogleDocsClient)
+
+
+@pytest.mark.parametrize("form", ["command", "mcp"])
+def test_without_a_list_of_agents_every_account_with_a_token_file_is_one(google, run_command, run_mcp_tool, doc, no_agent_list, form) -> None:
+    doc.add_thread("comment", "comment.codex", "Codex")
+    for thread, state in (("comment.user", "refused"), ("comment.agent", "ok"), ("comment.codex", "ok")):
+        if form == "command":
+            out = run_command("reply", google.doc_id, "--comment-id", thread, "--text", "Done", "--resolve").out
+        else:
+            out = run_mcp_tool("gdocs_reply", doc_id_or_url=google.doc_id, comment_id=thread, text="Done", resolve=True)
+        assert out.get("output_state") == state, out
+        assert _thread(doc, thread)["status"] == ("RESOLVED" if state == "ok" else "OPEN")
+        assert len(_thread(doc, thread)["replies"]) == (state == "ok")
+
+
+@pytest.mark.parametrize(("command", "author"), [("reject-suggestion", AGENT), ("reject-suggestion", "Codex"), ("accept-suggestion", "Codex")])
+def test_without_a_list_of_agents_only_their_suggestions_are_settled(google, run_command, doc, no_agent_list, command, author) -> None:
+    _thread(doc, "suggest.agent")["headPost"]["author"] = {"displayName": author, "me": author == AGENT}
+    before = doc.snapshot()
+    assert run_command(command, google.doc_id, "--suggestion-id", "suggest.user").state == "refused" and doc.snapshot() == before
+    assert run_command(command, google.doc_id, "--suggestion-id", "suggest.agent").state == "ok"
+    accepted = command == "accept-suggestion"
+    assert doc.view(accepted=False) == HEADER + ("Text agent's.\n" if accepted else "Text.\n")
+    assert doc.view() == HEADER + ("Text agent's user's.\n" if accepted else "Text user's.\n")
+    assert _thread(doc, "suggest.user")["status"] == "OPEN"
+
+
+def test_when_the_agent_accounts_can_not_be_looked_up_no_thread_is_closed(google, run_command, doc, no_agent_list) -> None:
+    google.users = {"another-token": {}}
+    before = doc.snapshot()
+    result = run_command("reply", google.doc_id, "--comment-id", "comment.agent", "--text", "Done", "--resolve")
+    assert (result.state, result.exit_code) == ("refused", 1) and doc.snapshot() == before, result
+
+
 # Section 5: the sweep.
 
 SWEEP_TEXT = "Auto-resolved by comment-thread-sweep: settled."
@@ -221,9 +271,10 @@ def _sweep(google, run_sweep_resolve, text: str = SWEEP_TEXT):
     return run_sweep_resolve(google.doc_id, "--comment_id", "comment.user", "--last_reply_post_id", "post.last", "--text", text)
 
 
-def _reply(author: str = AGENT, content: str = "Done: fixed.", hours_ago: float = 49, post_id: str = "post.last", **more):
+def _reply(author: str | None = AGENT, content: str = "Done: fixed.", hours_ago: float = 49, post_id: str = "post.last", **more):
     time = (datetime.now(UTC) - timedelta(hours=hours_ago)).strftime("%Y-%m-%dT%H:%M:%SZ")
-    return {"author": {"displayName": author, "me": author == AGENT}, "content": content, "createTime": time, "postId": post_id, **more}
+    who = {"displayName": author, "me": author == AGENT} if author else {}
+    return {"author": who, "content": content, "createTime": time, "postId": post_id, **more}
 
 
 @pytest.mark.parametrize("content", ["Done: fixed.", "Suggested: suggest.a"])
@@ -246,8 +297,10 @@ def test_the_sweep_replies_and_closes_in_one_write(google, run_sweep_resolve, do
         [{"post_id": "post.other"}],
         [{}, {"author": USER, "post_id": "post.newer"}],
         [{"commentAction": "REOPEN"}],
+        [{"author": None}],
+        [{"createTime": "soon"}],
     ],
-    ids=["no_reply", "user_wrote_it", "too_young", "question", "other_word", "other_id", "user_answered", "reopened_the_thread"],
+    ids=["no_reply", "user_wrote_it", "too_young", "question", "other_word", "other_id", "user_answered", "reopened_the_thread", "no_author", "no_time"],
 )
 def test_the_sweep_is_refused_unless_the_thread_is_settled(google, run_sweep_resolve, doc, replies) -> None:
     _thread(doc, "comment.user")["replies"].extend(_reply(**reply) for reply in replies)
@@ -264,6 +317,8 @@ def test_the_sweep_needs_an_open_thread_and_its_own_opening_words(google, run_sw
     assert wrong_usage.value.code == 2 and thread["status"] == "OPEN"
     thread["status"] = "RESOLVED"
     assert _sweep(google, run_sweep_resolve).state == "refused" and len(thread["replies"]) == 1
+    doc.comments.remove(thread)
+    assert _sweep(google, run_sweep_resolve).state == "refused" and google.writes_received == 0
 
 
 # Section 6: settling suggestions.
@@ -307,6 +362,31 @@ def test_reject_takes_an_agents_suggestion_and_refuses_the_users(google, run_com
     result = run_command("reject-suggestion", google.doc_id, "--suggestion-id", "suggest.user")
     assert (result.state, result.exit_code) == ("refused", 1) and doc.snapshot() == before, result
     assert run_command("reject-suggestion", google.doc_id, "--suggestion-id", "suggest.agent").state == "ok"
+    assert doc.view() == HEADER + "Text user's.\n"
+
+
+def test_on_a_suggest_doc_a_suggestion_in_both_header_and_text_is_refused(google, run_command) -> None:
+    doc = google.add(
+        google.text("Owner: x"),
+        google.text(" and y", inserted_by="suggest.both"),
+        google.text(" · #suggest\nBody"),
+        google.text(" more", inserted_by="suggest.both"),
+        google.text(".\n"),
+    )
+    doc.add_thread("suggestion", "suggest.both", AGENT)
+    before = doc.snapshot()
+    result = run_command("accept-suggestion", google.doc_id, "--suggestion-id", "suggest.both")
+    assert (result.state, result.exit_code) == ("refused", 1) and doc.snapshot() == before, result
+
+
+def test_delete_suggestion_withdraws_only_the_accounts_own(google, run_command, run_mcp_tool, doc) -> None:
+    before = doc.snapshot()
+    for suggestion in ("suggest.user", "suggest.gone"):
+        result = run_command("delete-suggestion", google.doc_id, "--suggestion-id", suggestion)
+        assert result.state in ("not_found", "error") and doc.snapshot() == before, result
+        out = run_mcp_tool("gdocs_delete_suggestion", doc_id_or_url=google.doc_id, suggestion_id=suggestion)
+        assert ("raised" in out or out["output_state"] == "not_found") and doc.snapshot() == before, out
+    assert run_command("delete-suggestion", google.doc_id, "--suggestion-id", "suggest.agent").state == "ok"
     assert doc.view() == HEADER + "Text user's.\n"
 
 
@@ -499,6 +579,15 @@ def test_format_tables_fits_the_tables_and_then_has_nothing_to_do(google, run_co
     assert run_command("format-tables", google.doc_id).out["changed"] is False
 
 
+@pytest.mark.parametrize(("options", "limit"), [([], 648), (["--max-width", "300"], 300)], ids=["default", "max_width"])
+def test_format_tables_keeps_a_table_of_long_words_within_the_limit(google, run_command, options, limit) -> None:
+    words = ["Characteristics", "Responsibilities", "Internationally", "Administration", "Recommendations", "Representatives"]
+    doc = google.add(google.text(HEADER), google.table(words, words), google.text("End.\n"))
+    assert run_command("format-tables", google.doc_id, *options).out["changed"] is True
+    widths = [c["width"]["magnitude"] for t in doc.tokens if t["kind"] == "table" for c in t["columns"]]
+    assert len(widths) == 6 and sum(widths) <= limit, widths
+
+
 # Section 8: commands that change nothing.
 
 
@@ -517,11 +606,15 @@ def test_reading_commands_never_write(google, run_command, doc, tmp_path) -> Non
 
 def test_read_lists_the_threads_whose_last_message_is_the_users(google, run_command, doc) -> None:
     author = {"displayName": USER, "me": False}
-    _thread(doc, "comment.agent")["replies"].append({"author": author, "content": "Hm", "createTime": "2026-01-01T00:00:00Z", "postId": "p"})
+    for number, thread in enumerate(("comment.agent", "suggest.agent")):
+        _thread(doc, thread)["replies"].append({"author": author, "content": "Hm", "createTime": "2026-01-01T00:00:00Z", "postId": f"p{number}"})
     _thread(doc, "comment.user")["replies"].append(_reply())
     _thread(doc, "suggest.user")["status"] = "ACCEPTED"
-    listed = json.dumps(run_command("read", google.doc_id).out["threads_awaiting_agent"])
-    assert "comment.agent" in listed and all(other not in listed for other in ("comment.user", "suggest.user", "suggest.agent")), listed
+    doc.add_thread("suggestion", "suggest.unanswered", AGENT)
+    for options in ([], ["--tail-chars", "3"]):
+        listed = json.dumps(run_command("read", google.doc_id, *options).out["threads_awaiting_agent"])
+        assert "comment.agent" in listed and "suggest.agent" in listed, listed
+        assert all(other not in listed for other in ("comment.user", "suggest.user", "suggest.unanswered")), listed
 
 
 def test_read_gives_a_section_an_outline_or_the_tail(google, run_command) -> None:
@@ -530,8 +623,81 @@ def test_read_gives_a_section_an_outline_or_the_tail(google, run_command) -> Non
     assert "Text of Two." in section and "Text of One." not in section and "Text of Three." not in section
     assert run_command("read", google.doc_id, "--section", "Four").state == "not_found"
     assert run_command("read", google.doc_id, "--tail-chars", "6").out["text"].strip().endswith("Three.")
+    out = run_command("read", google.doc_id, "--outline-only").out
+    assert all(f"{n} Part" in json.dumps(out["outline"]) for n in ("One", "Two", "Three")) and "Text of" not in json.dumps(out), out
+
+
+def test_a_section_ends_at_the_next_heading_of_its_level(google, run_command) -> None:
+    parts = [("1. Purpose", 1), ("Detail", 2), ("Format", 1)]
+    google.add(google.text(HEADER), *(google.text(f"{name}\n", style=f"HEADING_{level}") + google.text(f"Text of {name}.\n") for name, level in parts))
+    section = run_command("read", google.doc_id, "--section", "purpose").out["text"]
+    assert "Text of 1. Purpose." in section and "Text of Detail." in section and "Text of Format." not in section
+    section = run_command("read", google.doc_id, "--section", "detail").out["text"]
+    assert "Text of Detail." in section and "Text of 1. Purpose." not in section and "Text of Format." not in section
+
+
+def test_a_line_in_a_code_block_is_not_a_heading(google, run_command, run_mcp_tool) -> None:
+    block = "```\n# install\nuv sync\n```\n"
+    google.add(
+        google.text(HEADER),
+        google.text("Commands\n", style="HEADING_1"),
+        google.text(f"Run:\n{block}Still here.\n"),
+        google.text("Next\n", style="HEADING_1"),
+        google.text("Done.\n"),
+    )
+    section = run_command("read", google.doc_id, "--section", "commands").out["text"]
+    assert "# install" in section and "Still here." in section and "Done." not in section
+    assert run_command("read", google.doc_id, "--section", "install").state == "not_found"
+    assert run_mcp_tool("gdocs_read", doc_id_or_url=google.doc_id, section="install")["output_state"] == "not_found"
     outline = json.dumps(run_command("read", google.doc_id, "--outline-only").out["outline"])
-    assert all(f"{n} Part" in outline for n in ("One", "Two", "Three")) and "Text of" not in outline
+    assert "Commands" in outline and "Next" in outline and "install" not in outline
+
+
+@pytest.mark.parametrize(
+    ("options", "arguments"),
+    [
+        (["--section", "Text", "--outline-only"], {"section": "Text", "outline_only": True}),
+        (["--outline-only", "--tail-chars", "5"], {"outline_only": True, "tail_chars": 5}),
+        (["--section", "Text", "--tail-chars", "5"], {"section": "Text", "tail_chars": 5}),
+    ],
+    ids=["section_and_outline", "outline_and_tail", "section_and_tail"],
+)
+def test_only_one_way_to_narrow_a_read_can_be_used(google, run_command, run_mcp_tool, capsys, options, arguments) -> None:
+    google.add(google.text("Text\n", style="HEADING_1"), google.text("Words.\n"))
+    for name, value in arguments.items():  # each of them alone works
+        assert run_mcp_tool("gdocs_read", doc_id_or_url=google.doc_id, **{name: value}).get("output_state") == "ok", name
+    assert "raised" in run_mcp_tool("gdocs_read", doc_id_or_url=google.doc_id, **arguments)
+    capsys.readouterr()
+    with pytest.raises(SystemExit) as wrong_usage:
+        run_command("read", google.doc_id, *options)
+    assert wrong_usage.value.code == 2 and capsys.readouterr().out == ""
+
+
+def test_a_narrowed_read_and_the_mcp_tool_count_what_they_leave_out(google, run_command, run_mcp_tool, doc) -> None:
+    doc.add_thread("comment", "comment.closed", USER, status="RESOLVED")
+    for kind, thread in (("comment", "comment.b"), ("comment", "comment.c"), ("suggestion", "suggest.b")):  # so that the three counts differ
+        doc.add_thread(kind, thread, AGENT)
+    doc.tokens[-1:-1] = google.text(" A link", link="https://example.com/")
+    google.add_tab(doc, google.text("Other tab.\n"))
+    waiting = run_command("read", google.doc_id).out["threads_awaiting_agent"]
+    narrowed = [run_command("read", google.doc_id, "--tail-chars", "3").out, run_mcp_tool("gdocs_read", doc_id_or_url=google.doc_id)]
+    for out in narrowed:
+        assert out["counts"] == {"open_comments": 4, "open_suggestion_threads": 3, "inline_suggestion_ranges": 2}, out
+        assert out["threads_awaiting_agent"] == waiting and "comment.closed" not in json.dumps(out) and len(waiting) == 2, out
+        assert not any(out.get(name) for name in ("comments", "suggestion_threads", "suggestions", "links")), out
+    asked = run_mcp_tool("gdocs_read", doc_id_or_url=google.doc_id, include_comments=True, include_suggestions=True, include_links=True)
+    assert all(asked.get(name) for name in ("comments", "suggestion_threads", "links")), asked
+    assert all(suggestion in json.dumps(asked["suggestions"]) for suggestion in ("suggest.agent", "suggest.user")), asked
+    asked = json.dumps(run_command("read", google.doc_id, "--tail-chars", "3", "--include-comments").out["comments"])
+    assert "comment.agent" in asked and "comment.user" in asked and "comment.closed" not in asked
+    everything = json.dumps(run_command("read", google.doc_id).out)
+    assert all(thread in everything for thread in ("comment.agent", "suggest.agent"))
+
+
+def test_a_tab_under_another_can_be_read(google, run_command, doc) -> None:
+    google.add_tab(doc, google.text("Below.\n"), tab_id="t.below", title="Below", parent="t.0")
+    out = run_command("read", google.doc_id, "--tab", "Below").out
+    assert "Below." in out["text"] and "t.below" in json.dumps(out["tabs"]), out
 
 
 def test_an_mcp_export_writes_only_in_the_export_folder_and_overwrites_only_when_asked(google, run_command, run_mcp_tool, doc, tmp_path, monkeypatch) -> None:

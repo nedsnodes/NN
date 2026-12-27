@@ -181,6 +181,9 @@ def test_without_a_folder_a_title_or_a_default_folder_does_not_work(google, no_f
     assert "raised" in out or out["output_state"] in ("not_found", "error"), out
     with pytest.raises(SystemExit) as wrong_usage:
         run_command("list-folder")
+    assert wrong_usage.value.code == 2
+    with pytest.raises(SystemExit) as wrong_usage:
+        run_command("check-table-widths")
     assert wrong_usage.value.code == 2 and "raised" in run_mcp_tool("gdocs_list_folder")
 
 

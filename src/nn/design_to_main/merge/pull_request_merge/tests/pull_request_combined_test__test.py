@@ -1,6 +1,7 @@
 import json
 import re
 import shlex
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -10,6 +11,7 @@ from types import SimpleNamespace
 
 import pytest
 
+import nn
 from nn.design_to_main.merge.pull_request_merge import pull_request_combined_test as node
 from nn.design_to_main.merge.pull_request_merge import pull_request_combined_test_run as run_node
 
@@ -128,13 +130,16 @@ def test_nn_is_tested_with_the_commands_ci_runs():
     only_on_a_pr, never_on_a_pr = "github.event_name == 'pull_request'", "github.event_name != 'pull_request'"
     assert {condition for condition, _ in steps} == {None, only_on_a_pr, never_on_a_pr}
     commands = [["", "uv sync"], *COMMANDS[REPO]["commands"]]
-    assert [command for condition, command in steps if condition != only_on_a_pr] == commands
-    # On a pull request, one command runs the tests that the two pytest commands run elsewhere.
-    pytests = [command for command in commands if "pytest" in command[1]]
-    assert [command for condition, command in steps if condition == never_on_a_pr] == pytests
-    first, last = commands.index(pytests[0]), commands.index(pytests[-1])
-    affected = ["", "uv run python -m nn.test_systems.affected_tests_run --base HEAD^ --then-others"]
-    assert [command for condition, command in steps if condition != never_on_a_pr] == [*commands[:first], affected, *commands[last + 1 :]]
+    affected = commands.index(["", f"{AFFECTED} --base HEAD^ >/dev/null"])
+    before, after = commands[:affected], commands[affected + 1 :]
+    on_a_pr = [command for condition, command in steps if condition != never_on_a_pr]
+    assert on_a_pr == [*before, ["", f"{AFFECTED} --base HEAD^ --then-others"], *after]
+    on_main = [command for condition, command in steps if condition != only_on_a_pr]
+    tests = on_main[len(before) : len(on_main) - len(after)]
+    assert on_main == [*before, *tests, *after]
+    # Main runs both test suites in full: the commands name no tests.
+    assert [folder for folder, _ in tests] == ["", "src/nn/tools/gdocs_tools/nn_gdocs"]
+    assert all(re.fullmatch(r"uv run (--frozen )?pytest( -n \d+)?", command) for _, command in tests)
 
 
 def test_the_jail_hides_every_home_and_the_callers_environment(tmp_path):
@@ -316,6 +321,66 @@ def test_the_commands_can_ask_git_what_the_pr_changes(origin, tmp_path):
         "files": ["from_main.txt", "from_pr.txt", "second.txt", COMMANDS_IN_REPO],
         "uncommitted": [],
     }
+
+
+# Starts affected_tests_run with --help, and then prints the file of each NN module that it loaded.
+LIST_NN_FILES_OF_AFFECTED_TESTS_RUN = """
+import importlib.util, json, runpy, sys
+name = "nn.test_systems.affected_tests_run"
+sys.argv = [name, "--help"]
+try:
+    runpy.run_module(name, run_name="__main__", alter_sys=True)
+except SystemExit:
+    pass
+files = [module.__file__ for key, module in sys.modules.items() if key.split(".")[0] == "nn" and getattr(module, "__file__", None)]
+print(json.dumps([*files, importlib.util.find_spec(name + ".__main__").origin]))
+"""
+
+
+# Fails if one of the tests that it is given, by file or folder, holds "assert False".
+FAKE_PYTEST = """
+import pathlib, sys
+paths = [pathlib.Path(argument) for argument in sys.argv[1:]]
+tests = [test for path in paths for test in ([path] if path.is_file() else path.rglob("*__test.py"))]
+failed = [test for test in tests if "assert False" in test.read_text()]
+for test in failed:
+    print(f"FAILED {test}::test_it")
+sys.exit(bool(failed))
+"""
+
+
+@needs_timeout
+@pytest.mark.parametrize(("prs_test", "expected"), [("assert False", "failed"), ("assert True", "passed")])
+def test_nns_list_runs_the_tests_of_what_the_pr_changes_and_not_of_what_only_main_has(origin, tmp_path, prs_test, expected):
+    """Runs the real affected_tests_run. Only uv and pytest are fakes."""
+    [command] = [command for command in COMMANDS[REPO]["commands"] if AFFECTED in command[1]]
+    nn_folder = Path(nn.__file__).parent
+    listed = subprocess.run([sys.executable, "-c", LIST_NN_FILES_OF_AFFECTED_TESTS_RUN], capture_output=True, text=True, check=True)
+    for file in json.loads(listed.stdout.splitlines()[-1]):
+        copy = origin.folder / "src" / "nn" / Path(file).relative_to(nn_folder)
+        copy.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy(file, copy)
+    files = {
+        ".gitignore": "__pycache__/\n",  # as in NN: affected_tests_run counts new files that Git doesn't ignore as changes
+        "src/nn/pr__test.py": f'def test_it():\n    {prs_test}, "from_pr.txt"\n',
+        "src/nn/main__test.py": 'def test_it():\n    assert False, "from_main.txt"\n',
+        COMMANDS_IN_REPO: entry([command]),
+    }
+    for path, text in files.items():
+        (origin.folder / path).parent.mkdir(parents=True, exist_ok=True)
+        (origin.folder / path).write_text(text)
+    git(origin.folder, "add", ".")
+    git(origin.folder, "commit", "--quiet", "-m", "main gets the tests")
+    machine = StandInMachine(origin, tmp_path)
+    fakes = tmp_path / "fake-uv"
+    (fakes / "pytest.py").write_text(FAKE_PYTEST)
+    # Called as uv run python ARGUMENTS.
+    (fakes / "uv").write_text(f'#!/bin/sh\nshift 2\nPYTHONPATH=src:{shlex.quote(str(fakes))} exec {shlex.quote(sys.executable)} "$@"\n')
+    result = run(origin, machine)
+    assert result.output_state == expected, result.reasons
+    if expected == "failed":
+        reason = without_command(result, command[1])
+        assert "src/nn/pr__test.py::test_it" in reason and "main__test.py" not in reason
 
 
 @needs_timeout
