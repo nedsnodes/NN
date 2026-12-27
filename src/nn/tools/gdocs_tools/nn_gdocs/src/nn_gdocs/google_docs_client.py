@@ -17,7 +17,6 @@ import uuid
 from collections.abc import Callable, Collection, Iterable, Iterator, Mapping
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime
-from itertools import zip_longest
 from pathlib import Path
 from time import sleep
 from typing import Any, Literal, Self
@@ -534,7 +533,7 @@ def parse_inline_links(text: str) -> tuple[str, list[InlineLinkSpan]]:
 
 
 _PLAIN_PLACE = ParagraphPlace()
-_ITEM_NUMBER_RE = re.compile(r"\d+\. ")
+_ITEM_NUMBERS_RE = re.compile(r"(?:\d+\. )*")
 
 
 def parse_new_text(text: str, place: ParagraphPlace, *, at_start: bool, lists: bool = True) -> tuple[str, list[InlineLinkSpan], frozenset[int], dict[int, int]]:
@@ -1227,16 +1226,27 @@ def _line_stays(find: str, typed: str, line: str, words: TextRange, place: Parag
     return plain == words.text and same_links and kind == place.kind
 
 
+def _numbers_in_front(line: str) -> list[str]:
+    """The numbers that the line starts with, such as ``2. ``. An item's own words can start with one too, behind the one that read shows."""
+    return re.findall(r"\d+\. ", _ITEM_NUMBERS_RE.match(line)[0])
+
+
 def _without_shown_numbers(find: str, text: str, found: str) -> tuple[str, str]:
     """``find`` and ``text`` without the item numbers that read shows and that aren't in the text ``found``, so that no item gets its number twice."""
-    find_lines = find.split("\n")
-    numbers = [_ITEM_NUMBER_RE.match(line) for line in find_lines]
-    shown = [mark[0] if mark and not there.startswith(mark[0]) else "" for mark, there in zip(numbers, found.split("\n"), strict=False)]
+    find_lines, found_lines = find.split("\n"), found.split("\n")
+    shown, typed = [], set()
+    for line, there in zip(find_lines, found_lines, strict=True):
+        numbers, numbers_there = _numbers_in_front(line), _numbers_in_front(there)
+        shown.append(numbers[0] if len(numbers) > len(numbers_there) else "")
+        typed.update(numbers_there[:1])
     if not any(shown):
         return find, text
-    bare = [line.removeprefix(mark) for line, mark in zip_longest(find_lines, shown, fillvalue="")]
-    new_lines = _normalize_docs_text(text).split("\n")
-    return "\n".join(bare), "\n".join(line[len(mark[0]) :] if (mark := _ITEM_NUMBER_RE.match(line)) and mark[0] in shown else line for line in new_lines)
+    lines = _normalize_docs_text(text).split("\n")
+    for n, line in enumerate(lines):
+        for number in _numbers_in_front(line)[:1]:
+            if shown[n : n + 1] == [number] or (number in shown and number not in typed):
+                lines[n] = line.removeprefix(number)
+    return "\n".join(line.removeprefix(mark) for line, mark in zip(find_lines, shown, strict=True)), "\n".join(lines)
 
 
 def plan_replacement(
