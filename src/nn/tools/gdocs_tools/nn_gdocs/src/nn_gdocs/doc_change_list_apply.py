@@ -84,9 +84,8 @@ from nn_gdocs.google_docs_client import (
     parse_inline_links,
     parse_new_text,
     place_of_kind,
-    place_of_new_text,
     plan_last_edit_stamp,
-    replace_changes_nothing,
+    plan_replacement,
     thread_settle_refusals,
     threads_of_people_refusals,
     what_reply_lacks,
@@ -139,6 +138,8 @@ class _Located:
     build_off_list: Callable[[], list[dict[str, Any]]] | None = (
         None  # for new lines that would be items of the list they go into: the requests that make them normal text instead
     )
+    deletes_behind: bool = False  # a replace that deletes the paragraphs behind the one that its new text is in
+    restyles_last_paragraph: bool = False  # a replace that makes its last line, in the last paragraph that it reaches, normal text
     leaves_list: bool = False  # a paragraph_kind_set that takes a list item off its list, also to make a numbered one a bullet
 
 
@@ -318,10 +319,8 @@ def plan_doc_changes(
     names finds the names of NN docs to link; a plan made only to see where changes land needs none.
     """
 
-    def find_names_at(start: int, end: int, *, takes_link_off: bool = False) -> NameFinder:
-        if not names:
-            return find_no_names
-        return (names.without_links_at if takes_link_off else names.at)(text_around(body, start, end))
+    def find_names_at(start: int, end: int) -> NameFinder:
+        return names.at(text_around(body, start, end)) if names else find_no_names
 
     write_mode, mode_reason = resolve_write_mode(raw, mode, tab_id, tab_id_only)
     if header_only:
@@ -469,35 +468,19 @@ def plan_doc_changes(
                             loc.sets_kind_at = place.paragraph_start
                 elif op == "replace":
                     span = (target.start_index, target.end_index)
-                    at_start = paragraph_at(raw, target.start_index, tab_id=tab_id, tab_id_only=tab_id_only).at_start
-                    place = place_of_new_text(raw, target, tab_id=tab_id, tab_id_only=tab_id_only)
-                    is_same = replace_changes_nothing(
-                        find, text, target, at_paragraph_start=at_start, preserve_link=change.get("preserve_link", True), place=place
+                    new = plan_replacement(
+                        raw, target, find=find, text=text, preserve_link=change.get("preserve_link", True), names=names, tab_id=tab_id, tab_id_only=tab_id_only
                     )
-                    takes_link_off = not change.get("preserve_link", True) and text == short_links_as_words(find)
-                    new = names.write_out_short_links(text, replaced=target.text, around=text_around(body, *span)) if names and not is_same else text
-                    build = partial(
-                        _replace_requests,
-                        target,
-                        new,
-                        write_mode=write_mode,
-                        preserve_link=change.get("preserve_link", True),
-                        at_paragraph_start=at_start,
-                        at_paragraph_end=place.at_text_end,
-                        place=place,
-                        find_names=find_no_names if is_same else find_names_at(*span, takes_link_off=takes_link_off or text == find),
-                    )
-                    reqs = build()
-                    if is_same:
-                        reqs = []  # nothing to write, but the change is still placed, so that every check below sees it
-                    plain, _, list_lines, headings = parse_new_text(new, place, at_start=at_start)
-                    new_text = full_text[pos : pos + match_len] if is_same else plain
+                    reqs = new.build_requests(write_mode)  # none if nothing changes, but the change is still placed, so that every check below sees it
+                    list_lines, headings, at_start = new.list_lines, new.headings, new.first.at_start
+                    new_text = full_text[pos : pos + match_len] if new.is_same else new.plain_text
                     loc = _Located([i], *span, reqs, text_pos=pos, old_len=match_len, new_text=new_text, starts_line=at_start)
+                    loc.deletes_behind, loc.restyles_last_paragraph = new.goes_into_first, new.restyles_last_paragraph
                     loc.next_char = full_text[pos + match_len : pos + match_len + 1]
-                    if reqs and place.bulleted and "\n" in new_text and not (list_lines or headings):
-                        loc.build_off_list = partial(build, leaves_list=True)
+                    if reqs and new.first.bulleted and "\n" in new_text and not new.is_marked:
+                        loc.build_off_list = partial(new.build_requests, write_mode, leaves_list=True)
                     if reqs and at_start and (0 in list_lines or 0 in headings):
-                        loc.sets_kind_at = paragraph_at(raw, target.start_index, tab_id=tab_id, tab_id_only=tab_id_only).paragraph_start
+                        loc.sets_kind_at = new.first.paragraph_start
                         loc.becomes = f"h{headings[0]}" if 0 in headings else "bullet"
                 elif op == "table_row_insert":
                     loc = _plan_table_row_insert(body, target.start_index, cells, i, tab=resolved_tab, char_starts=char_starts, names=names)
@@ -626,10 +609,6 @@ def _insert_requests(
         find_names=find_names,
         ends_list=ends_list,
     )["requests"]
-
-
-def _replace_requests(target: TextRange, text: str, **options: Any) -> list[dict[str, Any]]:
-    return build_replace_requests(target, text, **options)["requests"]
 
 
 def _plan_paragraph_kind_set(i: int, kind: str, target: TextRange, place: ParagraphPlace, text: str, char_starts: list[int], *, tab: str | None) -> _Located:
@@ -1135,12 +1114,13 @@ def _apply_in_one_mode(
                 runs = (
                     deleted_rows if loc.cells is not None else [run for run in suggested_runs if not any(_overlaps(run[:2], row[:2]) for row in deleted_rows)]
                 )
-                new_ids = {sid for start, end, ids in runs if start <= last and end >= first for sid in ids & grown}
+                new_ids = {sid for start, end, ids in runs if start <= last + loc.deletes_behind and end >= first for sid in ids & grown}
                 if any(kind in request for request in loc.requests for kind in PARAGRAPH_REQUESTS):
                     # The change may also style the paragraph behind the last line break of its new text.
                     behind = loc.end + utf16_len(loc.new_text)
                     ranges = [r["range"] for request in loc.requests for kind, r in request.items() if kind in PARAGRAPH_REQUESTS]
-                    reach = last + 1 if loc.new_text.endswith("\n") and any(r["startIndex"] >= behind for r in ranges) else last
+                    styles_behind = loc.restyles_last_paragraph or any(r["startIndex"] >= behind for r in ranges)
+                    reach = last + 1 if loc.new_text.endswith("\n") and styles_behind else last
                     new_ids |= {sid for start, end, ids in restyled if start < reach and end > first for sid in ids}
                 res["suggestion_ids"] = sorted(new_ids)
         else:

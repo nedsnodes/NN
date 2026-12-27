@@ -373,16 +373,33 @@ def find_text_range(
             "Use text from one side of it."
         )
 
-    last_char_idx = found_pos + needle_len - 1
+    return _text_range_at(body_content, found_pos, needle_len, full_text, starts, ends, seg_ends, protected_flags, link_objs, tab_id=resolved_tab_id)
+
+
+def _text_range_at(
+    body_content: list[dict[str, Any]],
+    found_pos: int,
+    length: int,
+    full_text: str,
+    starts: list[int],
+    ends: list[int],
+    seg_ends: list[int | None],
+    protected_flags: list[bool],
+    link_objs: list[dict[str, Any] | None],
+    *,
+    tab_id: str | None,
+) -> TextRange:
+    """The range of ``length`` characters, at least one, from ``found_pos`` in the text index that the lists make up."""
+    last_char_idx = found_pos + length - 1
     span_objs = link_objs[found_pos : last_char_idx + 1]
     first_link = span_objs[0]
     uniform_link = dict(first_link) if first_link is not None and all(obj == first_link for obj in span_objs) else None
     uniform_url = str(uniform_link["url"]) if uniform_link and uniform_link.get("url") else None
     return TextRange(
-        text=full_text[found_pos : found_pos + needle_len],
+        text=full_text[found_pos : found_pos + length],
         start_index=starts[found_pos],
         end_index=ends[last_char_idx],
-        tab_id=resolved_tab_id,
+        tab_id=tab_id,
         segment_end_index=seg_ends[last_char_idx],
         ends_on_protected_boundary=protected_flags[last_char_idx],
         link=uniform_link,
@@ -392,6 +409,29 @@ def find_text_range(
         link_starts_before=first_link is not None and _link_at(body_content, starts[found_pos] - 1) == first_link,
         link_goes_on=span_objs[-1] is not None and _link_at(body_content, ends[last_char_idx]) == span_objs[-1],
     )
+
+
+def split_at_line_breaks(
+    doc: dict[str, Any], target: TextRange, *, tab_id: str | None = None, tab_id_only: bool = False, skip_suggested_insertions: bool = False
+) -> list[TextRange]:
+    """The words of ``target`` in each paragraph that it reaches, without the line breaks; an empty range where it has none there.
+
+    ``skip_suggested_insertions`` is what ``target`` was found with.
+    """
+    doc_tab, _ = select_tab(doc, tab_id=tab_id, id_only=tab_id_only)
+    body = doc_tab.get("body", {}).get("content", [])
+    full_text, starts, ends, _, *char_facts = _build_char_index_map_with_links(body, skip_suggested_insertions=skip_suggested_insertions)
+    ranges: list[TextRange] = []
+    pos = starts.index(target.start_index)
+    for n, words in enumerate(target.text.split("\n")):
+        if words:
+            ranges.append(_text_range_at(body, pos, len(words), full_text, starts, ends, *char_facts, tab_id=target.tab_id))
+        else:
+            index = target.start_index if n == 0 else ends[pos - 1]
+            # New text at the start of a paragraph would take on a link that begins there.
+            ranges.append(TextRange(index, index, tab_id=target.tab_id, ends_in_link=n > 0 or _link_at(body, index - 1) is not None))
+        pos += len(words) + 1
+    return ranges
 
 
 LIST_MARKER = "- "
@@ -483,12 +523,12 @@ class ParagraphPlace:
     bulleted: bool = False
     numbered: bool = False  # a list item with a number or letter
     nested: bool = False  # a list item below the top level
+    list_level: tuple[str, int] | None = None  # the ID of a list item's list in the doc, and its level there
     below_nested: bool = False  # the paragraph above is such an item
     starts_list: bool = False  # a list item whose paragraph above isn't one, or is a heading
     paragraph_start: int = -1
     paragraph_end: int = -1  # just behind its line break
     named_style: str = ""  # of the paragraph, such as HEADING_2
-    replaced_from: ParagraphPlace | None = None  # where the text to replace starts, if that is in an earlier paragraph
     in_table: bool = False
     in_code_block: bool = False  # one of Google's own, not a typed fence
     takes_headings: bool = False  # a "# " line written here becomes a heading, unless a code fence is open
@@ -520,12 +560,12 @@ def paragraph_at(
     for block in body:
         for el in _iter_paragraph_elements([block]):
             bulleted = isinstance(el["paragraph"].get("bullet"), dict)
-            nested = bulleted and int(el["paragraph"]["bullet"].get("nestingLevel") or 0) > 0
+            level = int(el["paragraph"]["bullet"].get("nestingLevel") or 0) if bulleted else 0
             named_style = str((el["paragraph"].get("paragraphStyle") or {}).get("namedStyleType") or "")
             start, end = el.get("startIndex"), el.get("endIndex")
             if not (isinstance(start, int) and isinstance(end, int) and start <= index < end):
                 above_is_list_item = bulleted and named_style not in _HEADING_STYLES
-                above_is_nested = nested
+                above_is_nested = level > 0
                 continue
             in_table = "table" in block
             blocks = _code_block_ranges(body)
@@ -536,7 +576,8 @@ def paragraph_at(
                 at_text_end=index == end - 1,
                 bulleted=bulleted,
                 numbered=bulleted and _is_numbered(el["paragraph"]["bullet"], doc_tab.get("lists") or {}),
-                nested=nested,
+                nested=level > 0,
+                list_level=(str(el["paragraph"]["bullet"].get("listId") or ""), level) if bulleted else None,
                 below_nested=above_is_nested,
                 starts_list=bulleted and not above_is_list_item,
                 paragraph_start=start,
