@@ -253,6 +253,8 @@ def decide_nn_leader_send(tool_input: dict, permission_mode: str | None, run: Ru
         done = run(command, capture_output=True, text=True, timeout=OPEN_NN_LEADER_TIMEOUT_S, stdin=subprocess.DEVNULL)
         answer = json.loads(done.stdout)
         state, session_id, reasons = answer["output_state"], answer["bridge_session_id"], " ".join(answer["reasons"])
+        if not isinstance(session_id, str):
+            raise TypeError(f"bridge_session_id isn't text: {session_id!r}")
     except Exception as error:  # noqa: BLE001 - denied, because a send to nn-leader's name can reach nobody
         return build_denial(describe_failure(NN_LEADER, error))
     if state not in ("opened", "already_open"):
