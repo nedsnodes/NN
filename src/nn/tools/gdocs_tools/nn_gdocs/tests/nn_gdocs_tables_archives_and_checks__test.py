@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 import os
+import sys
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -514,6 +516,37 @@ def test_auth_status_tests_the_sign_in_with_google_only(google, run_command, mon
     # The refresh goes to Google, whatever address the token file names. The later check of when the sign-in expires is replaced here.
     assert asked and all(httpx.URL(url).host.endswith(".googleapis.com") for url in asked), asked
     assert "made-up-" not in json.dumps(result.out) + result.stderr
+
+
+def test_auth_status_tests_every_account_or_only_the_one_that_is_named(google, run_command, monkeypatch) -> None:
+    (first,) = Path(os.environ["NN_GDOCS_CONFIG_DIR"], "tokens").iterdir()
+    made_up = json.loads(first.read_text())
+    for name in ("codex", "agy"):
+        first.with_name(f"{name}.json").write_text(json.dumps(made_up | {"refresh_token": f"made-up-{name}"}))
+
+    def send(url, method="GET", body=None, headers=None, **_more):
+        is_bad = "made-up-codex" in str(body)
+        answer = {"error": "invalid_grant"} if is_bad else {"access_token": "made-up-new", "expires_in": 3600, "token_type": "Bearer"}
+        return SimpleNamespace(status=400 if is_bad else 200, headers={}, data=json.dumps(answer).encode())
+
+    monkeypatch.setattr("nn_gdocs.agent_oauth_tokens.Request", lambda: send)
+    monkeypatch.setattr("nn_gdocs.nn_gdocs__cli.refresh_token_expires_in", lambda _account: None)
+    # NN_GDOCS_ACCOUNT, which the fixtures set to a good account, doesn't count.
+    for account, state, exit_code in ((None, "unhealthy", 1), ("codex", "unhealthy", 1), ("agy", "ok", 0)):
+        result = run_command("auth", "status", account=account)
+        assert (result.state, result.exit_code) == (state, exit_code), (account, result)
+    for path in first.parent.iterdir():
+        path.unlink()
+    result = run_command("auth", "status", account=None)
+    assert (result.state, result.exit_code) == ("unhealthy", 1), result
+
+
+def test_the_mcp_server_gives_short_instructions_and_only_the_promised_tools(google) -> None:
+    server = sys.modules["nn_gdocs.nn_gdocs_mcp_server"].mcp
+    assert 0 < len(server.instructions.split()) <= 300
+    tools = {tool.name for tool in asyncio.run(server.list_tools())}
+    without_one = {"link_doc_names", "check_table_widths", "check_cold_read", "auth_status"}  # the others have tests of their own
+    assert all(name.startswith("gdocs_") for name in tools) and not tools & {f"gdocs_{name}" for name in without_one}, tools
 
 
 def test_whoami_gives_the_account_and_its_email(google, run_command, run_mcp_tool) -> None:

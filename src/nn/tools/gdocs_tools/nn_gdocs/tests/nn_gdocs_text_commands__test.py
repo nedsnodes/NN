@@ -296,14 +296,45 @@ def test_an_entry_goes_on_a_new_line_and_a_second_run_adds_a_second(google, run_
         ["--to", "a b", "Hi"],
         ["--to", "agy", "--from", "me]", "Hi"],
         ["--to", "a,b,c,d", "Hi"],
+        ["--to", " , ", "Hi"],
+        ["--to", "agy", "-"],
     ],
-    ids=["entry_header_in_the_text", "capital_letter", "space", "sender", "four_recipients"],
+    ids=["entry_header_in_the_text", "capital_letter", "space", "sender", "four_recipients", "no_recipient", "empty_stdin"],
 )
-def test_a_bad_entry_is_an_error(google, run_command, argv) -> None:
+def test_a_bad_entry_is_an_error(google, run_command, monkeypatch, argv) -> None:
+    monkeypatch.setattr(sys, "stdin", io.TextIOWrapper(io.BytesIO(b"\n")))
     doc = google.add(google.text(HEADER + "Start.\n"))
     before = doc.snapshot()
     result = run_command("entry-post", google.doc_id, *argv)
     assert (result.state, result.exit_code) == ("error", 2) and doc.snapshot() == before, result
+
+
+@pytest.mark.parametrize("dash", [["-"], []], ids=["dash", "left_out"])
+def test_an_entrys_text_can_come_from_stdin(google, run_command, monkeypatch, dash) -> None:
+    doc = google.add(google.text(HEADER + "Start.\n"))
+    monkeypatch.setattr(sys, "stdin", io.TextIOWrapper(io.BytesIO(b"One.\nTwo.")))
+    assert run_command("entry-post", google.doc_id, "--to", "agy", "--to", "codex", *dash).state == "ok"
+    assert re.search(r"\n\[[^\n]* — claude → agy, codex\] One\.\nTwo\.\n$", doc.view()), doc.view()
+
+
+@pytest.mark.parametrize(("zone", "name"), [("<PQT>+8", "PQT"), ("<-08>+8", "UTC"), ("LONGNAME+8", "UTC")], ids=["short_name", "number", "long_name"])
+def test_an_entrys_time_is_local_or_else_in_utc(google, run_command, monkeypatch, zone, name) -> None:
+    doc = google.add(google.text(HEADER + "Start.\n"))
+    hours_behind = 8 if name == "PQT" else 0
+
+    def now() -> datetime:
+        return (datetime.now(UTC) - timedelta(hours=hours_behind)).replace(second=0, microsecond=0, tzinfo=None)
+
+    with monkeypatch.context() as patch:
+        patch.setenv("TZ", zone)
+        time.tzset()
+        earliest = now()
+        result = run_command("entry-post", google.doc_id, "--to", "agy", "NEW")
+        latest = now()
+    time.tzset()
+    written = re.search(r"\[(\d{4}-\d\d-\d\d \d\d:\d\d) (\S+) — claude → agy\] NEW\n$", doc.view())
+    assert result.state == "ok" and written and written[2] == name, doc.view()
+    assert earliest <= datetime.fromisoformat(written[1]) <= latest
 
 
 def test_four_recipients_are_allowed_when_all_must_act(google, run_command) -> None:

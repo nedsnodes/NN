@@ -359,14 +359,15 @@ def test_on_a_suggest_doc_only_a_header_suggestion_is_accepted(google, run_comma
         google.text(" and y", inserted_by="suggest.header"),
         google.text(" · #suggest"),
         google.text(" · #edit", inserted_by="suggest.tag"),
+        google.text("\nRelated: z", inserted_by="suggest.line"),
         google.text("\nBody"),
         google.text(" more", inserted_by="suggest.body"),
         google.text(".\n"),
     )
-    for name in ("header", "tag", "body"):
+    for name in ("header", "tag", "line", "body"):
         doc.add_thread("suggestion", f"suggest.{name}", AGENT)
     before = doc.snapshot()
-    for name in ("tag", "body"):
+    for name in ("tag", "line", "body"):
         result = run_command("accept-suggestion", google.doc_id, "--suggestion-id", f"suggest.{name}")
         assert (result.state, result.exit_code) == ("refused", 1), result
     assert doc.snapshot() == before

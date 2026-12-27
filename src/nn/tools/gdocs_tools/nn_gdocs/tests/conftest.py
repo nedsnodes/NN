@@ -1180,9 +1180,9 @@ def google(_tool_modules: tuple[Path, dict[str, Any]], tmp_path: Path, monkeypat
 def run_command(google: FakeGoogle, _tool_modules: tuple[Path, dict[str, Any]], capsys: pytest.CaptureFixture[str]) -> Callable[..., CommandResult]:
     """Run nn-gdocs with the given arguments, and check that the exit code and stderr fit the state as section 1 says."""
 
-    def run(*argv: str) -> CommandResult:
+    def run(*argv: str, account: str | None = ACCOUNT) -> CommandResult:
         capsys.readouterr()
-        exit_code = _tool_modules[1]["nn_gdocs.nn_gdocs__cli"].run_nn_gdocs_cli(["--account", ACCOUNT, *argv])
+        exit_code = _tool_modules[1]["nn_gdocs.nn_gdocs__cli"].run_nn_gdocs_cli([*(["--account", account] if account else []), *argv])
         captured = capsys.readouterr()
         result = CommandResult(exit_code, json.loads(captured.out), captured.err)
         if result.state in ("not_found", "conflict", "refused", "error") and "changes" not in result.out and "docs" not in result.out:

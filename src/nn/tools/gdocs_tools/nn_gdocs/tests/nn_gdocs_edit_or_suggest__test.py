@@ -413,6 +413,15 @@ def test_a_pending_line_beside_a_header_line_leaves_it_editable(google, run_comm
     assert doc.view(accepted=False) == line.replace("#raw", "#live") + "\n" + BODY and "Related: a\n" in doc.view()
 
 
+def test_a_header_change_beside_a_pending_suggestion_is_a_suggestion(google, run_command) -> None:
+    doc = google.add(google.text("Owner: x"), google.text(" and y", inserted_by="suggest.a"), google.text(" · #suggest\n" + BODY))
+    doc.add_thread("suggestion", "suggest.a", "The user")
+    before = doc.view(accepted=False)
+    result = run_command("edit-insert", google.doc_id, "--after", "and y", "--text", " and z")
+    assert (result.state, result.out["write_mode"]) == ("ok", "SUGGEST"), result
+    assert doc.view(accepted=False) == before and "Owner: x and y and z ·" in doc.view()
+
+
 def test_a_header_line_that_shares_its_paragraph_with_a_horizontal_line_is_never_edited_directly(google, run_command) -> None:
     doc = google.add(google.text("Owner: x · #suggest"), google.horizontal_line(), google.text(BODY))
     before = doc.view(accepted=False)
@@ -450,6 +459,8 @@ def test_lines_like_a_header_in_the_text_are_never_edited_directly(google, run_c
         ("Related: other", "See also: other"),
         ("other", "other\n- one"),
         ("Parent: up · Owner: x", "up x"),
+        ("Owner: x", "Owner: x\vmore"),
+        ("#suggest", "#suggested"),
     ],
     ids=[
         "removes_the_tag",
@@ -460,6 +471,8 @@ def test_lines_like_a_header_in_the_text_are_never_edited_directly(google, run_c
         "drops_a_header_line",
         "adds_a_bullet",
         "drops_the_first_line",
+        "adds_a_soft_line_break",
+        "alters_the_tags_word",
     ],
 )
 def test_any_other_header_change_is_a_suggestion(google, run_command, find, new) -> None:
