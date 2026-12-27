@@ -1045,21 +1045,23 @@ def resolve_write_mode(raw: dict[str, Any], mode: ChangeMode, tab_id: str | None
     return "EDIT", "the doc's header has no #suggest tag, so #edit (the default) applies"
 
 
-def heading_hides_suggest_tag(raw: dict[str, Any], paragraph_start: int, *, tab_id: str | None = None, tab_id_only: bool = False) -> bool:
-    """Whether the doc's #suggest tag would stop counting if this paragraph became a heading, which ends a header above a horizontal rule."""
+def heading_hides_suggest_tag(raw: dict[str, Any], index: int, *, tab_id: str | None = None, tab_id_only: bool = False) -> bool:
+    """Whether a heading written at ``index`` would stop the doc's #suggest tag from counting.
+
+    That is so anywhere above the horizontal rule of a header whose tag counts only because it stands above that rule.
+    """
 
     def is_suggest(doc: dict[str, Any]) -> bool:
         return resolve_write_mode(doc, "auto", tab_id, tab_id_only)[0] == "SUGGEST"
 
-    def above_rule(doc: dict[str, Any]) -> list[dict[str, Any]]:
-        body = select_tab(doc, tab_id=tab_id, id_only=tab_id_only)[0].get("body", {}).get("content", [])
-        return body[: _first_horizontal_rule_index(body) or 0]
-
-    if not any(el.get("startIndex") == paragraph_start for el in above_rule(raw)) or not is_suggest(raw):
+    body = select_tab(raw, tab_id=tab_id, id_only=tab_id_only)[0].get("body", {}).get("content", [])
+    rule = _first_horizontal_rule_index(body)
+    if rule is None or index > body[rule].get("startIndex", 0) or not is_suggest(raw):
         return False
     changed = copy.deepcopy(raw)
-    line = next(el for el in above_rule(changed) if el.get("startIndex") == paragraph_start)
-    line["paragraph"]["paragraphStyle"] = {**line["paragraph"].get("paragraphStyle", {}), "namedStyleType": "HEADING_1"}
+    for el in select_tab(changed, tab_id=tab_id, id_only=tab_id_only)[0]["body"]["content"][:rule]:
+        if "paragraph" in el:
+            el["paragraph"]["paragraphStyle"] = {**el["paragraph"].get("paragraphStyle", {}), "namedStyleType": "HEADING_1"}
     return not is_suggest(changed)
 
 
