@@ -434,6 +434,10 @@ def test_a_line_replaced_with_its_line_break_keeps_its_style_and_leaves_the_text
         ("suggest", "number", "bullet", "Old\nLast", "New\nNew last"),
         ("edit", "nested bullet", "bullet", "Old\nLast", "New\nNew last"),
         ("doc_change_list", "number", "other number", "Old\nLast", "New\nNew last"),
+        ("edit", "nested nested bullet", "nested bullet", "Old\n", "New\n"),
+        ("suggest", "nested nested bullet", "nested bullet", "Old\nLast", "New\nNew last"),
+        ("doc_change_list", "nested bullet", "nested nested bullet", "Old\n", "New\n"),
+        ("suggest", "nested bullet", "nested nested bullet", "Old\nLast", "New\nNew last"),
     ],
     ids=lambda value: value.replace("\n", "+"),
     indirect=["write"],
@@ -617,8 +621,8 @@ def test_a_marked_line_put_into_the_middle_of_a_nested_item_is_at_the_top_level(
     _assert_lines(doc, [before[0], *added, *before[2:]], before)
 
 
-@pytest.mark.parametrize("item", ["bullet", "nested bullet"])
-def test_a_marked_line_suggested_in_an_items_place_has_all_its_suggestions_in_suggestion_ids(google, apply, item) -> None:
+@pytest.mark.parametrize("item", ["bullet", "nested bullet", "h2"])
+def test_a_marked_line_suggested_in_a_paragraphs_place_has_all_its_suggestions_in_suggestion_ids(google, apply, item) -> None:
     doc = _add(google, [("text", "Owner: x · #suggest"), ("bullet", "a"), (item, "old"), ("text", "End.")])
     out = apply({"op": "replace", "find": "old", "text": "- new"})
     assert set(out["changes"][0]["suggestion_ids"]) == {suggestion["suggestionId"] for suggestion in doc.suggestions}, (out, doc.suggestions)
@@ -838,6 +842,60 @@ def test_unmarked_lines_between_two_replaced_items_continue_the_first_ones_list(
     last = "h1" if "#" in new else old[-1]
     _assert_lines(doc, [before[0], (old[0], "New"), (between, "Mid"), (last, "Last"), before[-1]], before)
     assert doc.lists()["New"] == lists["old 0"] and doc.lists().get("Mid") == (None if between == "text" else lists["old 0"])
+
+
+@pytest.mark.parametrize(
+    ("tag", "old", "new"),
+    [
+        ("#edit", ["bullet", "nested bullet", "nested bullet", "text"], [("bullet", "x"), ("bullet", "- w")]),
+        ("#suggest", ["bullet", "nested bullet", "nested bullet", "text"], [("bullet", "x"), ("bullet", "- w")]),
+        ("#suggest", ["text", "h2"], [("text", "x"), ("bullet", "- y"), ("h1", "# z"), ("h2", "w")]),
+        ("#suggest", ["text", "text", "h2"], [("text", "x"), ("bullet", "- w")]),
+        ("#suggest", ["bullet", "bullet"], [("bullet", "x"), ("bullet", "- y"), ("text", "z")]),
+        ("#suggest", ["bullet", "bullet"], [("bullet", "x"), ("bullet", "- y"), ("text", "")]),
+    ],
+    ids=[
+        "item_for_text_below_nested",
+        "item_for_text_below_nested_suggested",
+        "text_and_heading",
+        "item_for_a_heading",
+        "text_below_items_of_one_list",
+        "empty_line_below_items",
+    ],
+)
+def test_marked_and_unmarked_lines_when_their_number_changes(google, apply, tag, old, new) -> None:
+    before = [("text", f"Owner: x · {tag}"), *((kind, f"old {i}") for i, kind in enumerate(old)), ("text", "End.")]
+    doc = _add(google, before)
+    out = apply({"op": "replace", "find": "\n".join(words for _, words in before[1:-1]), "text": "\n".join(words for _, words in new)})
+    _assert_lines(doc, [before[0], *((kind, words.lstrip("-# ")) for kind, words in new), before[-1]], before)
+    made = {suggestion["suggestionId"] for suggestion in doc.suggestions}
+    assert bool(made) == (tag == "#suggest") and set(out["changes"][0].get("suggestion_ids", ())) == made, (out, doc.suggestions)
+
+
+@pytest.mark.parametrize(
+    ("write", "place"), [("edit", {"bookmark": {"id": "kix.a", "tabId": "t.0"}}), ("suggest", {"heading": {"id": "h.a", "tabId": "t.0"}})], indirect=["write"]
+)
+def test_an_unchanged_line_loses_a_link_to_a_place_in_the_doc_with_no_preserve_link(google, write, place) -> None:
+    linked = [token | {"text_style": {"link": place}} for token in google.text("beta")]
+    doc = google.add(google.text("Alpha\n"), linked, google.text("\nLast\nEnd.\n"))
+    write("replace", "Alpha\nbeta\nLast", "New\nbeta\nNew last", preserve_link=False)
+    styles = [next(iter(token["style_changes"].values()), token["text_style"]) for token in doc.tokens if token["kind"] == "char" and not token["deleted_by"]]
+    assert doc.text(accepted=True) == "New\nbeta\nNew last\nEnd.\n" and not any("link" in style for style in styles), doc.tokens
+
+
+@pytest.mark.parametrize(("find", "new"), [("\tOld", "- New"), ("Above\n\tOld\nLast", "One\n- New\nThree")], ids=["one_line", "one_of_several"])
+def test_a_marked_line_for_text_that_starts_with_a_tab_is_refused_until_the_tab_is_gone(google, run_command, run_mcp_tool, find, new) -> None:
+    doc = google.add(google.text("Owner: x · #edit\nAbove\n\tOld\nLast\n"))
+    before = doc.snapshot()
+    for name in ("edit-replace", "suggest-replace"):
+        result = run_command(name, google.doc_id, "--find", find, "--replace", new)
+        assert (result.exit_code, result.state) == (2, "error") and "delete the tab" in result.reasons, result
+    change = {"op": "replace", "find": find, "text": new}
+    out = run_mcp_tool("gdocs_doc_change_list_apply", doc_id_or_url=google.doc_id, changes=[change])
+    assert out["changes"][0]["status"] == "invalid" and "delete the tab" in out["changes"][0]["reason"] and doc.snapshot() == before, out
+    assert run_command("edit-replace", google.doc_id, "--find", "\tOld", "--replace", "Old").state == "ok"
+    assert run_command("edit-replace", google.doc_id, "--find", find.replace("\t", ""), "--replace", new).state == "ok"
+    assert ("bullet", "New") in doc.lines(), doc.lines()
 
 
 def test_a_last_line_that_joins_old_text_keeps_that_paragraphs_style(google, run_ok) -> None:

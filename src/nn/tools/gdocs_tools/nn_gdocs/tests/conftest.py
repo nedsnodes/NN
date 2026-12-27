@@ -81,6 +81,7 @@ def _char(unit: str, *, text_style: dict[str, Any] | None = None, inserted_by: s
 LIST_ITEMS = {
     "bullet": {"listId": "kix.list"},
     "nested bullet": {"listId": "kix.list", "nestingLevel": 1},
+    "nested nested bullet": {"listId": "kix.list", "nestingLevel": 2},
     "number": {"listId": "kix.numbers"},
     "nested number": {"listId": "kix.numbers", "nestingLevel": 1},
     "other bullet": {"listId": "kix.list2"},
@@ -589,6 +590,7 @@ class FakeDoc:
             self.tabs, self.comments, self.suggestions = before
             raise
         if suggestion:
+            self._reset_deleted_words(suggestion)
             self._split_suggestion(suggestion)
             self._split_suggestion(suggestion + REST_OF_LINK)
         self.revision += 1
@@ -598,6 +600,23 @@ class FakeDoc:
             "writeControl": {} if self.hides_revision else {"requiredRevisionId": self.revision_id},
             "commentUpdateState": "ALL_SAVED" if any("omment" in name for r in body["requests"] for name in r) else "NO_UPDATES_REQUESTED",
         }
+
+    def _reset_deleted_words(self, suggestion: str) -> None:
+        """Where a write suggests normal text for a heading and deletes words of it, Google adds a suggestion of its own that resets the text style of those words."""
+        for tab in self.tabs:
+            start = 0
+            for position, token in enumerate(tab.tokens):
+                if token.get("unit") != "\n":
+                    continue
+                words = [t for t in tab.tokens[start:position] if t["kind"] == "char" and suggestion in t["deleted_by"]]
+                new = token["paragraph_changes"].get(suggestion, token)
+                was_heading = token["paragraph_style"].get("namedStyleType", "").startswith("HEADING")
+                if words and was_heading and new["paragraph_style"].get("namedStyleType") == "NORMAL_TEXT":
+                    reset = self.new_id("suggest")
+                    self.add_thread("suggestion", reset, AGENT, "")
+                    for word in words:
+                        word["style_changes"] = {**word["style_changes"], reset: {}}
+                start = position + 1
 
     def _split_suggestion(self, suggestion: str) -> None:
         """Give each separate place that a write's suggestion changed an ID and a thread of its own. Places right beside each other share one.
@@ -978,7 +997,15 @@ class FakeDoc:
             out["revisionId"] = self.revision_id
         tabs = []
         for index, tab in enumerate(self.tabs):
-            bullets = {"listProperties": {"nestingLevels": [{"glyphSymbol": "●", "glyphFormat": "%0"}, {"glyphSymbol": "○", "glyphFormat": "%1"}]}}
+            bullets = {
+                "listProperties": {
+                    "nestingLevels": [
+                        {"glyphSymbol": "●", "glyphFormat": "%0"},
+                        {"glyphSymbol": "○", "glyphFormat": "%1"},
+                        {"glyphSymbol": "■", "glyphFormat": "%2"},
+                    ]
+                }
+            }
             numbers = {"listProperties": {"nestingLevels": [{"glyphType": "DECIMAL", "glyphFormat": "%0."}, {"glyphType": "ALPHA", "glyphFormat": "%1."}]}}
             body = {
                 "body": {"content": tab.content()},
