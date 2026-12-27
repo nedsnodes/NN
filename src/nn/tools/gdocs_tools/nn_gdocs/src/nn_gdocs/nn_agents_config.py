@@ -51,6 +51,16 @@ def website_docs() -> list[str]:
     return found
 
 
+def is_known_agent(name: str) -> bool:
+    """Whether name is one of NN's named agents. Raises ValueError if the list can't be used, except for nn-leader, which isn't in it."""
+    if name == "nn-leader":
+        return True
+    agents = _setting("agents")
+    if not isinstance(agents, dict):
+        raise ValueError(f"agents in {AGENTS_CONFIG} can't be read, so nobody can tell whether {name} is an agent")  # noqa: TRY004 - a bad setting, not a bad argument
+    return name in agents
+
+
 def nn_folder() -> str | None:
     """The NN folder's ID or URL: NN_GDOCS_DEFAULT_FOLDER, or without that variable, folder_id in the agents' config file.
 

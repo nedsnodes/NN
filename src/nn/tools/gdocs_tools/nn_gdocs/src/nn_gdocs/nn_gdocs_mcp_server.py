@@ -34,6 +34,7 @@ from nn_gdocs.nn_gdocs_errors import (
     TargetNotFoundError,
     ThreadSettleRefusedError,
 )
+from nn_gdocs.notified_agents import add_calling_agent_after
 from nn_gdocs.rename_docs import rename_doc_and_links
 
 INSTRUCTIONS_FILE = "nn_gdocs_mcp__instructions.md"
@@ -272,7 +273,7 @@ def gdocs_suggest_replace(
     doc, except in code and in __prompt, __instructions and __handoff docs; [[TITLE]] links to it everywhere.
     """
     with _client() as client:
-        return client.replace_text(
+        res = client.replace_text(
             doc_id_or_url,
             find=find,
             replace=replace,
@@ -281,7 +282,8 @@ def gdocs_suggest_replace(
             tab_id=tab_id,
             preserve_link=preserve_link,
             dry_run=dry_run,
-        ).model_dump()
+        )
+        return add_calling_agent_after(client, res).model_dump()
 
 
 @_tool
@@ -295,7 +297,7 @@ def gdocs_suggest_insert(
 ) -> dict[str, Any]:
     """Submit a Suggested Insertion immediately after ``after`` (supports inline ``[Title](https://...)`` links; leaves ``#last_edit`` untouched)."""
     with _client() as client:
-        return client.insert_after(
+        res = client.insert_after(
             doc_id_or_url,
             after=after,
             text=text,
@@ -303,7 +305,8 @@ def gdocs_suggest_insert(
             occurrence=occurrence,
             tab_id=tab_id,
             dry_run=dry_run,
-        ).model_dump()
+        )
+        return add_calling_agent_after(client, res).model_dump()
 
 
 @_tool
@@ -376,7 +379,7 @@ def gdocs_edit_replace(
     doc, except in code and in __prompt, __instructions and __handoff docs; [[TITLE]] links to it everywhere.
     """
     with _client() as client:
-        return client.replace_text(
+        res = client.replace_text(
             doc_id_or_url,
             find=find,
             replace=replace,
@@ -385,7 +388,8 @@ def gdocs_edit_replace(
             tab_id=tab_id,
             preserve_link=preserve_link,
             dry_run=dry_run,
-        ).model_dump()
+        )
+        return add_calling_agent_after(client, res).model_dump()
 
 
 @_tool
@@ -406,7 +410,7 @@ def gdocs_edit_insert(
     only for PAC (NN_glossary).
     """
     with _client() as client:
-        return client.insert_after(
+        res = client.insert_after(
             doc_id_or_url,
             after=after,
             text=text,
@@ -414,7 +418,8 @@ def gdocs_edit_insert(
             occurrence=occurrence,
             tab_id=tab_id,
             dry_run=dry_run,
-        ).model_dump()
+        )
+        return add_calling_agent_after(client, res).model_dump()
 
 
 @_tool
@@ -433,13 +438,14 @@ def gdocs_edit_append(
     pass ``mode="edit"`` only for PAC (NN_glossary).
     """
     with _client() as client:
-        return client.append_text(
+        res = client.append_text(
             doc_id_or_url,
             text=text,
             write_mode="SUGGEST" if as_suggestion else ("AUTO" if mode == "auto" else "EDIT"),
             tab_id=tab_id,
             dry_run=dry_run,
-        ).model_dump()
+        )
+        return add_calling_agent_after(client, res).model_dump()
 
 
 @_tool
@@ -496,7 +502,7 @@ def gdocs_edit_link(
     one header line. On a #suggest doc, pass mode="edit" only for PAC (NN_glossary).
     """
     with _client() as client:
-        return client.link_text(
+        res = client.link_text(
             doc_id_or_url,
             text=text,
             url=url,
@@ -504,7 +510,8 @@ def gdocs_edit_link(
             tab_id=tab_id,
             write_mode="AUTO" if mode == "auto" else "EDIT",
             dry_run=dry_run,
-        ).model_dump()
+        )
+        return add_calling_agent_after(client, res).model_dump()
 
 
 @_tool
@@ -518,14 +525,15 @@ def gdocs_comment(
 ) -> dict[str, Any]:
     """Add a native inline comment anchored to the exact highlighted ``quote`` text."""
     with _client() as client:
-        return client.comment(
+        res = client.comment(
             doc_id_or_url,
             quote=quote,
             text=text,
             occurrence=occurrence,
             assignee=assignee,
             tab_id=tab_id,
-        ).model_dump()
+        )
+        return add_calling_agent_after(client, res, post=text).model_dump()
 
 
 @_tool
@@ -545,7 +553,7 @@ def gdocs_reply(
     the agent_tasks__list row or GitHub issue that tracks the work; otherwise it is refused.
     """
     with _client() as client:
-        return client.reply(
+        res = client.reply(
             doc_id_or_url,
             comment_id=comment_id,
             suggestion_id=suggestion_id,
@@ -553,7 +561,8 @@ def gdocs_reply(
             resolve=resolve,
             reopen=reopen,
             assignee=assignee,
-        ).model_dump()
+        )
+        return add_calling_agent_after(client, res, post=text).model_dump()
 
 
 @_tool

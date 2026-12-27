@@ -35,6 +35,7 @@ from typing import Any, TextIO
 import httpx
 
 from nn_gdocs.agent_oauth_tokens import list_accounts
+from nn_gdocs.doc_header_edit import without_upkeep
 from nn_gdocs.doc_text_index import render_document_markdown, select_tab
 
 DEFAULT_IGNORE_CONFIG_PATH = Path.home() / ".config" / "nedsnodes" / "human-edits-watch.json"
@@ -506,10 +507,11 @@ def parse_doc_snapshot(
         canonical_sugs.append({"id": sid, "deleted": deleted, "inserted": inserted})
 
     effective_comments = comments if comments is not None else []
+    non_answer_lines = [without_upkeep(line) for line in non_answer_lines]
     return DocSnapshot(
         document_id=str(raw_doc.get("documentId") or ""),
         revision_id=raw_doc.get("revisionId"),
-        text_sha=_sha256_canonical(all_accepted_lines),
+        text_sha=_sha256_canonical([without_upkeep(line) for line in all_accepted_lines]),
         non_answer_text_sha=_sha256_canonical(non_answer_lines),
         suggestions_sha=_sha256_canonical(canonical_sugs),
         comments_sha=compute_comments_sha(effective_comments),
@@ -1048,6 +1050,7 @@ def watch_human_edits(
         saved_lines = saved.get("non_answer_lines")
         saved_sugs = saved.get("suggestions_by_id")
         if isinstance(saved_lines, list) and isinstance(saved_sugs, dict):
+            saved_lines = [without_upkeep(str(x)) for x in saved_lines]  # a state file from before 2026-12-27 has the header as it stood
             restored_sugs = {
                 str(sid): SuggestionSnapshot(
                     suggestion_id=str(sid),
@@ -1060,8 +1063,8 @@ def watch_human_edits(
             }
             emitted_baseline = replace(
                 init_snapshot,
-                non_answer_lines=[str(x) for x in saved_lines],
-                non_answer_text_sha=_sha256_canonical([str(x) for x in saved_lines]),
+                non_answer_lines=saved_lines,
+                non_answer_text_sha=_sha256_canonical(saved_lines),
                 suggestions_by_id=restored_sugs,
                 suggestions_sha=_sha256_canonical(
                     [{"id": sid, "deleted": s.deleted_text, "inserted": s.inserted_text} for sid, s in sorted(restored_sugs.items())]
