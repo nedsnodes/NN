@@ -114,16 +114,16 @@ def test_a_batch_without_a_message_for_agents_counts_as_read_after_one_call(worl
 def test_pieces_are_set_aside_after_three_unusable_answers(fresh, age, change):
     if age == "new":
         fresh.settle()
-    fresh.add(a=7)
+    fresh.add(a=23)
     fresh.spoil(LIST, "a", change)
     for _ in range(3):
         ran = fresh.run()
-        assert ran.code == 2 and fresh.batches() == [texts("a", 7)]
+        assert ran.code == 2 and fresh.batches() == [texts("a", 23)]
     fresh.spoiled.clear()
     ran = fresh.run()
     assert ran.code == 0 and fresh.calls == [] and ran[f"{age}_pieces_left"] == 0
-    assert any(re.search(r"\b7\b", warning) for warning in ran["warnings"])
-    assert fresh.run("--program", tool_path("a"))["pieces_read"] == 7 and fresh.batches() == [texts("a", 7)]
+    assert any(re.search(r"\b23\b", warning) for warning in ran["warnings"])
+    assert fresh.run("--program", tool_path("a"))["pieces_read"] == 23 and fresh.batches() == [texts("a", 23)]
 
 
 @pytest.mark.parametrize(("kind", "with_another_batch"), [(LIST, True), (READ, False)], ids=["another batch got answers", "its own call 1 got an answer"])

@@ -1,6 +1,8 @@
 """Tests of what the command run of tool_message_cold_read reads, in what order and in which batches, and of the fields and the owner of a finding
 (prose_review__contract, section 3)."""
 
+from datetime import timedelta
+
 import pytest
 
 from nn.PIA.prose_review.tool_message_cold_read.tests.tool_message_cold_read_fakes__common import (
@@ -118,6 +120,7 @@ def test_new_programs_go_by_how_long_they_waited_and_then_by_path(world):
     world.add(m=400, z=40)
     assert world.run()["new_pieces_left"] == 40 and read_programs(world) == {tool_path("m")}
     world.add(**{f"b{number:02}": 40 for number in range(10)})
+    world.now += timedelta(days=1)
     assert world.run()["new_pieces_left"] == 40
     assert read_programs(world) == {tool_path("z"), *(tool_path(f"b{number:02}") for number in range(9))}
 

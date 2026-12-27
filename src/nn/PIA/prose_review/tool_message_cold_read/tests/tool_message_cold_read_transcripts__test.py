@@ -19,7 +19,7 @@ class Transcripts:
     """Writes transcripts in the form that transcript_read__common describes, where it looks for them under the temporary home."""
 
     def __init__(self, home):
-        self.folders = {root.machine: root.path / root.folder_glob.replace("*", "x", 1).replace("*", "-worktrees-trial") for root in default_roots(home)}
+        self.folders = {root.machine: root.path / f"{root.folder_glob[:-1]}-worktrees-trial".replace("*", "x") for root in default_roots(home)}
         self.numbers = itertools.count(1)
 
     def write(self, *records, machine="ned-box", days_ago=1.0, session=None):
@@ -221,12 +221,12 @@ def test_secrets_the_command_and_distant_text_stay_in_the_transcript(world, tran
     said = f"{FAR_AWAY}{' word' * 400} {in_result} {piece} {in_result}{' word' * 400}{FAR_AWAY}"
     for _ in range(5):
         transcripts.write(*transcripts.result(said, f"{NN_COMMAND} walrus --token {in_command}"))
-    before = set(read_tree(world.home))
+    kept_out = tuple(str(folder.relative_to(world.home)) for folder in transcripts.folders.values())
     world.add(a=1)
     world.verdicts[piece] = "guessed"
     ran = world.run()
     assert ran.code == 1 and ran["findings"][0]["times_seen"] == 5
-    written = [text.decode(errors="replace") for name, text in read_tree(world.home).items() if not name.endswith(".jsonl") or name not in before]
+    written = [text.decode(errors="replace") for name, text in read_tree(world.home).items() if not name.startswith(kept_out)]
     texts_out = [call.brief for call in world.calls] + [text for _, text in world.notices] + [json.dumps(ran)] + written
     assert [word for word in (in_command, in_result, FAR_AWAY) if any(word in text for text in texts_out)] == []
     assert not any(b"walrus" in text for text in read_tree(world.tool_folder).values())
