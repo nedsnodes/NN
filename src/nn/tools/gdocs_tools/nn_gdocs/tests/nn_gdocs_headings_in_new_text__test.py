@@ -510,6 +510,14 @@ def test_a_marked_line_in_a_nested_items_place_keeps_its_level(google, write) ->
     _assert_lines(doc, [NESTED[0], ("nested bullet", "New"), *NESTED[2:]])
 
 
+@pytest.mark.parametrize("item", ["number", "nested number"])
+def test_a_marked_line_in_a_numbered_items_place_is_a_bullet_at_the_top_level(google, write, item) -> None:
+    lines = [("number", "Top"), (item, "one"), (item, "two"), (item, "three"), ("text", "End.")]
+    doc = google.add(*(paragraph(google, *line) for line in lines))
+    write("replace", "two", "- New words")
+    _assert_lines(doc, [*lines[:2], ("bullet", "New words"), *lines[3:]])
+
+
 def test_a_last_line_that_joins_old_text_keeps_that_paragraphs_style(google, run_ok) -> None:
     doc = google.add(google.text("Old words\n", style="HEADING_2"), google.text("Text.\n"))
     run_ok("edit-insert", "--after", "Old", "--text", " title\nPlain\nnew")
