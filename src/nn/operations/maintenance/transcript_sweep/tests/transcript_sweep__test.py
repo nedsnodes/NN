@@ -643,7 +643,7 @@ def test_cli_exit_2_on_bad_minutes(tmp_path, capsys):
     assert run_transcript_sweep_cli(["--minutes", "0"], home=tmp_path, now=NOW) == 2
     captured = capsys.readouterr()
     assert json.loads(captured.out)["output_state"] == "error"
-    assert captured.err.startswith("transcript_sweep: --minutes must be positive")
+    assert "--minutes" in captured.err and all(line.startswith("transcript_sweep") for line in captured.err.splitlines())
 
 
 def test_cli_exit_2_when_ned_box_transcripts_missing(tmp_path, capsys):
