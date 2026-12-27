@@ -884,7 +884,7 @@ def build_replace_requests(
             )
         )
     # A bullet for the first new line goes on the paragraph that the old words still start. Google would delete their tabs, and so move every index.
-    if target.text.startswith("\t") and any(
+    if target.text.rpartition("\n")[2].startswith("\t") and any(
         r["createParagraphBullets"]["range"]["startIndex"] == target.end_index for r in requests if "createParagraphBullets" in r
     ):
         raise ValueError(
