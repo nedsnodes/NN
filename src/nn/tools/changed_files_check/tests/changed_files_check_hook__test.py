@@ -932,3 +932,21 @@ def test_the_hook_and_the_commit_check_count_a_mistake_once(session: Session, ca
         assert run_command(["mark_false_alarm", finding_id], session.worktree, session.home) == 0
     assert count() == {"false_alarm": 1}
     assert set(_new_files(session, before)) == {get_kept_file(f"{TOOLS}/sort-lines.py")}
+
+
+@pytest.mark.parametrize("damage", ['{"id": "ab', "[]", "3", "caf\\xe9"], ids=["cut_off", "list", "number", "no_text"])
+def test_a_line_of_the_log_that_cannot_be_read_stops_no_command(session: Session, capsys: pytest.CaptureFixture[str], damage: str) -> None:
+    for name in ("sort-lines.py", "join-lines.py"):
+        session.write(f"{TOOLS}/{name}")
+    session.call()
+    log = session.home / LOG_FILE
+    first, second = log.read_bytes().splitlines()
+    log.write_bytes(b"\n".join([first, damage.encode().replace(b"\\xe9", b"\xe9"), second]) + b"\n")
+    assert _keep(session, session.worktree / TOOLS / "sort-lines.py") == 0
+    assert run_command(["mark_false_alarm", json.loads(second)["id"]], session.worktree, session.home) == 0
+    capsys.readouterr()
+    assert run_command(["rule_counts"], session.worktree, session.home) == 0
+    output = json.loads(capsys.readouterr().out)
+    [rule] = [rule for rule in output["rules"] if rule["rule"] == "path_rules.file_name"]
+    assert output["unreadable_lines"] == 1
+    assert (rule["kept"], rule["false_alarm"]) == (1, 1)
