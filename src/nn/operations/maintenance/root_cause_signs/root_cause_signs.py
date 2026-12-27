@@ -149,6 +149,10 @@ def flatten_text(content: Any) -> str:
 
 def list_events(record: dict[str, Any]) -> Iterator[tuple[str, str]]:
     """The kind and the text of each event in one record of a transcript."""
+    waited = record.get("attachment")
+    if isinstance(waited, dict) and waited.get("type") == "queued_command":  # a message that arrived while the agent was working
+        yield "USER", flatten_text(waited.get("prompt"))
+        return
     message = record.get("message")
     if record.get("type") not in ("assistant", "user") or not isinstance(message, dict):
         return
@@ -204,7 +208,9 @@ def search_signs(roots: list[TranscriptRoot], signs: dict[str, tuple[Sign, Windo
                             if match := sign.matches(kind, text):
                                 found = hits[sign.id]
                                 found.count += 1
-                                shown = text[max(0, match.start() - 60) : match.end() + 120][:300]
+                                # What stands beside a token can be a password, which has no shape to hide it by.
+                                around = (0, 0) if "[REDACTED]" in match.group() else (60, 120)
+                                shown = text[max(0, match.start() - around[0]) : match.end() + around[1]][:300]
                                 found.examples = sorted([*found.examples, (when, f"{when:%m-%d %H:%MZ} {agent}: {shown}")])[-EXAMPLES_SHOWN:]
     return hits
 
@@ -218,7 +224,7 @@ def read_counts(path: Path) -> dict[str, dict[str, Any]]:
     return read_JSON_file(path, dict, "delete it to start the counts again") if path.exists() else {}
 
 
-def build_signs_entry(hits: dict[str, SignHits], counts: dict[str, dict[str, Any]]) -> str:
+def build_signs_entry(hits: dict[str, SignHits], counts: dict[str, dict[str, Any]], hours: int) -> str:
     """The part of the digest's message on signs, or "" if there is nothing to look at."""
     back = [h for h in hits.values() if h.sign.fixed and h.count and counts[h.sign.id].get("back_after") != h.sign.fixed.isoformat()]
     costly = [h.sign for h in hits.values() if is_worth_fixing(h.sign, counts[h.sign.id])]
@@ -230,7 +236,9 @@ def build_signs_entry(hits: dict[str, SignHits], counts: dict[str, dict[str, Any
             "it isn't real."
         )
     for h in back:
-        lines.append(f"- {h.sign.id}: {h.count} hits since its fix. {h.sign.problem} Report: {h.sign.report}. Owner: {h.sign.owner}.")
+        lines.append(
+            f"- {h.sign.id}: {h.count} hits in the last {hours} hours, all after its fix. {h.sign.problem} Report: {h.sign.report}. Owner: {h.sign.owner}."
+        )
         lines += [f"    {example}" for _, example in h.examples]
         lines.append(f"    uv run --project ~/NN python -m nn.operations.maintenance.root_cause_signs --judged {h.sign.id} right")
     if costly:
@@ -265,7 +273,7 @@ def search_and_count(paths: SignPaths, now: datetime, hours: int, dry_run: bool)
         count = counts.setdefault(sign.id, {"days": 0, "hits": 0, "right": 0, "false_alarms": 0})
         count["days"] += hours / 24
         count["hits"] += hits[sign.id].count
-    entry = build_signs_entry(hits, counts)
+    entry = build_signs_entry(hits, counts, hours)
     for sign in signs:
         if is_worth_fixing(sign, counts[sign.id]):
             counts[sign.id]["cost_reported"] = now.isoformat(timespec="seconds")

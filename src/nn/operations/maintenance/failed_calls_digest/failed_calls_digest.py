@@ -11,11 +11,9 @@ agent's instructions. Its answer is checked against the signatures it was given,
 A known-repeats file (~/.local/state/nn-agents/maintenance_manager/failed-calls-known.json) keeps a repeat from being
 posted again for KNOWN_KEEP. It holds a key coarser than the signature (build_known_key), and a repeat is new only when
 most of its calls have keys not in it, so a mistake already posted stays quiet when its wording drifts. One message lists the new repeats,
-and the transcripts with lines that couldn't be read, each once until its count changes or KNOWN_KEEP passes. None is
-posted on a day without either. maintenance_manager forwards each repeat to its owner. Each run appends one
+and the transcripts with lines that couldn't be read, each once until its count changes or KNOWN_KEEP passes. It also
+has what the daily search for the signs of solved root causes (root_cause_signs) finds. None is posted on a day without any of these. maintenance_manager forwards each repeat to its owner. Each run appends one
 line to failed-calls-digest.jsonl in the same folder.
-
-It also runs the daily search for the signs of solved root causes (root_cause_signs), and adds to the message what that finds.
 """
 
 from __future__ import annotations
