@@ -250,6 +250,11 @@ def test_a_folder_renamed_with_edits_inside_its_files_is_left_alone(session: Ses
         {"command": "tmux -L trial new-session -d server"},
         {"command": "systemd-run --user server"},
         {"command": "bash -c 'server > log &'"},
+        {"command": "bash -lc 'server &'"},
+        {"command": "python -c 'x = 1' && server & echo 'started'"},
+        {"command": "bash -c 'make build' && server > log & echo 'up'"},
+        {"command": "# Don't wait\nserver > log 2>&1 &\ncurl 'localhost'"},
+        {"command": "echo don\\'t; server & echo 'up'"},
     ],
 )
 def test_after_a_call_that_starts_a_background_command_nothing_is_moved(session: Session, call: dict) -> None:
@@ -269,6 +274,10 @@ def test_after_a_call_that_starts_a_background_command_nothing_is_moved(session:
         "rg 'nohup' src",
         "python - <<'E'\nprint(new & untracked)\nE\nls",
         'cat > notes.md <<E\nDon\'t use "nohup" & co.\nE',
+        "python -c 'x = 1' && echo 'a & b'",
+        "bash -c 'echo \"a & b\"'",
+        "ls  # a & b",
+        'git commit -m "$(cat <<\'EOF\'\nRename "Git & GitHub" rules\nEOF\n)"',
     ],
 )
 def test_an_ampersand_that_starts_nothing_doesnt_stop_a_move(session: Session, command: str) -> None:

@@ -49,8 +49,14 @@ EXPORT_MAPS = (  # the paths of the files that are exported from Google Docs
     "src/nn/PIA/prose_info/plain_text_masters_export/plain_text_masters_export.py",
 )
 STARTS_BACKGROUND = re.compile(r"(?<![&><|\\])&(?![&>\d])|\b(?:nohup|setsid|systemd-run)\b|\btmux\b.*\bnew")
-NOT_COMMANDS = re.compile(  # the text of a heredoc, and quoted text other than the argument of bash -c
-    r"<<-?\s*(['\"]?)(\w+)\1(?P<rest>[^\n]*)\n.*?^\s*\2[ \t]*$|(?<!-c )(?:\"(?:[^\"\\]|\\.)*\"|'[^']*')", re.MULTILINE | re.DOTALL
+QUOTED = r"""(?:"(?:[^"\\]|\\.)*"|'[^']*')"""
+NOT_COMMANDS = re.compile(  # read from left to right, so that each quote pairs with its own end
+    r"\\."
+    r"|(?:^|(?<=\s))#[^\n]*"
+    rf"|\b(?:ba|da|z)?sh\s(?:\s*-\S+\s)*?\s*-\w*c\s+(?P<script>{QUOTED})"
+    r"|(?P<open>\"\$\(cat )?<<-?\s*(['\"]?)(\w+)\3(?P<rest>[^\n]*)\n.*?^\s*\4[ \t]*$(?(open)\s*\)\")"
+    rf"|{QUOTED}",
+    re.MULTILINE | re.DOTALL,
 )
 IF_WRONG = "If this is wrong, tell directory_structure_manager at once with SendMessage."
 
@@ -95,13 +101,19 @@ def find_worktree(project: str, home: Path) -> Path | None:
     return next((folder for folder in (path, *path.parents) if folder.parent == home / "NN-worktrees"), None)
 
 
+def keep_commands(text: re.Match) -> str:
+    """What the shell runs of a piece that NOT_COMMANDS found: the script of bash -c, or what follows <<EOF on its line."""
+    kept = text["script"][1:-1] if text["script"] else text["rest"] or ""
+    return f" {NOT_COMMANDS.sub(keep_commands, kept)} "
+
+
 def starts_background_command(call: dict) -> bool:
     arguments = call.get("tool_input") or {}
     response = call.get("tool_response")
     if isinstance(response, dict) and response.get("backgroundTaskId"):  # also set when Claude Code itself moved a long call to the background
         return True
     return bool(arguments.get("run_in_background")) or (
-        call.get("tool_name") == "Bash" and bool(STARTS_BACKGROUND.search(NOT_COMMANDS.sub(lambda text: text["rest"] or "", arguments.get("command", ""))))
+        call.get("tool_name") == "Bash" and bool(STARTS_BACKGROUND.search(NOT_COMMANDS.sub(keep_commands, arguments.get("command", ""))))
     )
 
 
