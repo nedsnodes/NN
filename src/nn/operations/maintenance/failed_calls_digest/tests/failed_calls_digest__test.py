@@ -863,9 +863,10 @@ def _edit_refusal(path):
     [
         [_edit_refusal("/home/x/NN/a.md"), _edit_refusal(f"/home/x/NN/{'a_long_folder_name/' * 12}a.md")],
         [("rm a", f"{NN_REFUSAL}if ${name} were empty, this rm could delete from /.") for name in ("S", "TMPDIR")],
+        [("rm a", f"{HOOK_REFUSAL}Permission for this action was denied by the rules for {path}") for path in ("/home/x/a", "/srv/b/c")],
         [_unsent(agent, TOO_MANY_AGENTS) for agent in ("tools_manager", "prose_review_system_test_manager")],
     ],
-    ids=["path", "shell variable", "agent"],
+    ids=["path", "shell variable", "denial wording", "agent"],
 )
 def test_refusals_by_a_hook_that_differ_only_in_a_variable_part_are_one_repeat(tmp_path, capsys, failures):
     _, output = _digest(_home(tmp_path, failures), capsys, model=_Model(state="error"))  # no model joins them
