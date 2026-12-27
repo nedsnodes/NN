@@ -316,8 +316,8 @@ def change_notified_agents(
             except RuntimeError as exc:
                 _log({**entry, "outcome": "unconfirmed" if isinstance(exc, WriteUnconfirmedError) else "failed"}, client.account)
                 raise RuntimeError(
-                    f"{', '.join(gone)} may be gone from the list although the doc may have changed during the removal, and couldn't be put back ({exc}). "
-                    f"Add each again, which changes nothing if it is there: nn-gdocs --account {client.account} notified_agents_change {done['document_id']} --add AGENT"
+                    f"Add these agents again, if they are missing, with nn-gdocs --account {client.account} notified_agents_change {done['document_id']} "
+                    f"--add AGENT: {', '.join(gone)}. The doc may have changed during their removal, and they couldn't be put back ({exc})."
                 ) from exc
             _log({**entry, "outcome": "done"}, client.account)
             if failure:
