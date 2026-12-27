@@ -8,6 +8,8 @@ pre-commit and pre-merge-commit refuse a commit:
   - in ~/NN itself, which stays on main;
   - on a detached HEAD in a worktree under ~/NN-worktrees, where the commit would belong to no branch;
   - on a branch that isn't named AGENT/TASK.
+pre-commit then runs ~/NN's changed_files_check on the staged files, and refuses a commit that makes a new mistake about where files go.
+That check itself passes every commit while a merge, rebase, cherry-pick or revert is unfinished.
 pre-push refuses a push that:
   - updates another agent's branch. Deleting a branch goes through, because merged branches are tidied that way. A force-push isn't checked here: GitHub's
     ruleset nn-all-branches-no-force-push refuses it;
@@ -23,11 +25,13 @@ A commit made while git is rebasing isn't checked: commits not yet pushed may be
 Exit 3 refuses, and any other code lets git go on: python itself exits 1 or 2 when this file can't start, and a bug here
 must not stop work. If the check fails while it runs, it says so and exits 0. The search for secrets is the exception: if it
 fails, the push is refused, because a push can wait and a published secret can't be taken back.
-git's --no-verify skips these hooks, and git runs none of them for a clean cherry-pick or revert, or for git am. It is stdlib only and runs on the Mac's own python3 (3.9).
+git's --no-verify skips these hooks, and git runs none of them for a clean cherry-pick or revert, or for git am. It is stdlib only and runs on
+the Mac's own python3 (3.9), so it starts changed_files_check as a program of its own, with the Python in ~/NN/.venv.
 """
 
 from __future__ import annotations
 
+import json
 import os
 import re
 import subprocess
@@ -39,6 +43,9 @@ from pathlib import Path
 AGENT_NAME_VARIABLE = "NN_AGENT_NAME"  # named_agent_start sets it
 BRANCH_REF_PREFIX = "refs/heads/"
 REFUSED = 3  # as in the hooks that git_hooks_install writes
+CHANGED_FILES_CHECK = "nn.tools.changed_files_check"  # started with -m, so that the log of program runs gets its name
+CHANGED_FILES_CHECK_STATES = {0: "passed", 1: "findings"}  # the output_state that goes with each exit code
+CHANGED_FILES_CHECK_LIMIT_S = 5
 # Each is the shape of a real one, so that a short made-up token in a test doesn't match. It may follow a line break written as \n.
 TOKEN_START = rb"(?:(?<![A-Za-z0-9])|(?<=\\[nrt]))"
 TOKEN_SHAPES = (
@@ -111,6 +118,42 @@ def commit_refusal(agent_name: str | None, worktrees_folder: Path) -> str | None
             f"If you didn't, make your own from here, which keeps your changes: git switch --create {me}/TASK"
         )
     return None
+
+
+def run_changed_files_check() -> dict:
+    """The output of ~/NN's changed_files_check for the staged files. Raises if it couldn't judge them."""
+    python = git_path("--git-common-dir").parent / ".venv/bin/python"  # its nn is ~/NN's, unless PYTHONPATH names another
+    environment = {name: value for name, value in os.environ.items() if name != "PYTHONPATH"}
+    done = subprocess.run(
+        [str(python), "-P", "-m", CHANGED_FILES_CHECK, "check_changes", "--staged"],
+        stdin=subprocess.DEVNULL,
+        capture_output=True,
+        check=False,
+        env=environment,
+        timeout=CHANGED_FILES_CHECK_LIMIT_S,
+    )
+    causes = [done.stderr.decode(errors="replace").strip().rpartition("\n")[2] or "with nothing on stderr"]
+    try:
+        output = json.loads(done.stdout)
+        if output["output_state"] == CHANGED_FILES_CHECK_STATES.get(done.returncode):
+            return output
+        causes += [" ".join(warning.split()) for warning in output["warnings"]]  # if every rule set failed, only these say why
+    except (ValueError, KeyError, TypeError, AttributeError):  # python exits 1 or 2, without this JSON, when the check can't start or crashes
+        pass
+    raise RuntimeError(f"exit {done.returncode}, {' '.join(causes).removesuffix('.')}")
+
+
+def changed_files_refusal() -> str | None:
+    """Why the staged files must not be committed, or None, also when changed_files_check fails."""
+    try:
+        output = run_changed_files_check()
+        warnings, reasons = " ".join(output["warnings"]), "\n".join(output["reasons"])
+    except Exception as error:  # noqa: BLE001 - fail open: a broken check must never stop a commit
+        sys.stderr.write(f"git_hook_check: changed_files_check failed, so it judged no file and the commit goes on: {error}. Tell tools_manager.\n")
+        return None
+    if warnings:
+        sys.stderr.write(f"git_hook_check: {warnings}\n")
+    return f"changed_files_check found mistakes in the staged files:\n{reasons}" if reasons else None
 
 
 def worktree_folder(worktrees_folder: Path) -> str | None:
@@ -259,6 +302,8 @@ def main() -> int:
             refusal = refusal and without_tokens(refusal)
         else:
             refusal = commit_refusal(agent_name, worktrees_folder)
+            if refusal is None and hook == "pre-commit":
+                refusal = changed_files_refusal()
     except Exception as error:  # noqa: BLE001 - fail open: a broken check must never stop a commit or push
         sys.stderr.write(f"git_hook_check: the {hook} check failed, so nothing was checked and git goes on: {error!r}. Tell git_and_github_manager.\n")
         return 0
