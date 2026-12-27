@@ -88,6 +88,28 @@ def test_a_line_above_a_paragraph_that_becomes_a_bullet_or_loses_one_is_normal_t
     assert doc.lines()[2:-1] == [("text", "New one."), ("bullet", "one"), ("text", "Between."), ("text", "New two."), ("text", "two")]
 
 
+@HEADERS
+@pytest.mark.parametrize("old, kind", [(old, kind) for old in ("bullet", "nested bullet", "number") for kind in ("h2", "bullet", "normal_text")])
+@pytest.mark.parametrize(
+    "new_line",
+    [
+        {"op": "insert_after", "find": "Plan", "text": "\nNew."},
+        {"op": "replace", "find": "an", "text": "an\nNew."},
+        {"op": "insert_after", "find": "Plan\n", "text": "New.\n"},
+    ],
+    ids=["insert", "replace", "whole line"],
+)
+@pytest.mark.parametrize("is_first", [True, False])
+def test_a_new_line_below_an_item_that_leaves_its_list_is_normal_text(google, apply, header, old, kind, new_line, is_first) -> None:
+    doc = _doc(google, google.text("Plan\n", bullet=old), google.text("Next\n", bullet=old), header=header)
+    changes = [_set("Plan", kind), new_line]
+    result = apply(*(changes if is_first else reversed(changes)))
+    stays = kind == "bullet" and old != "number"
+    first = old if stays else {"normal_text": "text"}.get(kind, kind)
+    assert result.state == "applied", result
+    assert doc.lines()[2:-1] == [(first, "Plan"), (old if stays else "text", "New."), (old, "Next")], doc.lines()
+
+
 @pytest.mark.parametrize(
     "other",
     [
@@ -100,6 +122,7 @@ def test_a_line_above_a_paragraph_that_becomes_a_bullet_or_loses_one_is_normal_t
         {"op": "replace", "find": "Above.\n", "text": "New above.\n"},
         {"op": "replace", "find": "ve.\n", "text": ""},
         {"op": "insert_after", "find": "words", "text": "\nand"},
+        {"op": "replace", "find": "words here", "text": "words\nhere"},
         {"op": "insert_before", "find": "Some words", "text": "- New "},
     ],
     ids=[
@@ -112,6 +135,7 @@ def test_a_line_above_a_paragraph_that_becomes_a_bullet_or_loses_one_is_normal_t
         "whole line above",
         "end of the line above",
         "split",
+        "split of the text found",
         "mark in front",
     ],
 )

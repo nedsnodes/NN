@@ -110,6 +110,10 @@ class _Located:
     build_at: Callable[[ParagraphPlace], list[dict[str, Any]]] | None = (
         None  # the requests of an insertion at a paragraph's start, for another kind of paragraph
     )
+    build_off_list: Callable[[], list[dict[str, Any]]] | None = (
+        None  # for new lines that would be items of the list they go into: the requests that make them normal text instead
+    )
+    leaves_list: bool = False  # a paragraph_kind_set that takes a list item off its list, also to make a numbered one a bullet
 
 
 @dataclass
@@ -397,6 +401,8 @@ def plan_doc_changes(
                     )
                     new_text, _, list_lines, headings = parse_new_text(text, place, at_start=place.at_start)
                     loc = _Located([i], *span, build(place), text_pos=pos + match_len, new_text=new_text)
+                    if place.bulleted and "\n" in new_text and not (list_lines or headings or change.get("ends_list") is True):
+                        loc.build_off_list = partial(build, place, ends_list=True)
                     if place.at_start:
                         loc.build_at = build
                         last_line = new_text.count("\n")  # what this paragraph's own words follow
@@ -411,7 +417,8 @@ def plan_doc_changes(
                     )
                     takes_link_off = not change.get("preserve_link", True) and text == short_links_as_words(find)
                     new = names.write_out_short_links(text, replaced=target.text, around=text_around(body, *span)) if names and not is_same else text
-                    reqs = build_replace_requests(
+                    build = partial(
+                        _replace_requests,
                         target,
                         new,
                         write_mode=write_mode,
@@ -420,12 +427,15 @@ def plan_doc_changes(
                         at_paragraph_end=place.at_text_end,
                         place=place,
                         find_names=find_no_names if is_same else find_names_at(*span, takes_link_off=takes_link_off or text == find),
-                    )["requests"]
+                    )
+                    reqs = build()
                     if is_same:
                         reqs = []  # nothing to write, but the change is still placed, so that every check below sees it
                     plain, _, list_lines, headings = parse_new_text(new, place, at_start=at_start)
                     new_text = full_text[pos : pos + match_len] if is_same else plain
                     loc = _Located([i], *span, reqs, text_pos=pos, old_len=match_len, new_text=new_text, starts_line=at_start)
+                    if reqs and place.bulleted and "\n" in new_text and not (list_lines or headings):
+                        loc.build_off_list = partial(build, leaves_list=True)
                     if reqs and at_start and (0 in list_lines or 0 in headings):
                         loc.sets_kind_at = paragraph_at(raw, target.start_index, tab_id=tab_id, tab_id_only=tab_id_only).paragraph_start
                         loc.becomes = f"h{headings[0]}" if 0 in headings else "bullet"
@@ -493,6 +503,12 @@ def plan_doc_changes(
             )
         )
 
+    for kind_set in (o for o in plan.located if o.leaves_list):
+        for new_lines in (o for o in plan.located if o.build_off_list and kind_set.start < o.start < kind_set.paragraph_end):
+            new_lines.requests = new_lines.build_off_list()
+        for below in (o for o in plan.located if o.build_at and o.start == kind_set.paragraph_end):  # the next item now starts the list
+            place = paragraph_at(raw, below.start, tab_id=tab_id, tab_id_only=tab_id_only)
+            below.requests = below.build_at(replace(place, starts_list=place.bulleted))
     for kind_set in (o for o in plan.located if o.becomes and o.requests):
         for above in (o for o in plan.located if o.build_at and o.start in (kind_set.start, kind_set.sets_kind_at)):  # written after it, so into the new kind
             above.requests = above.build_at(place_of_kind(paragraph_at(raw, above.start, tab_id=tab_id, tab_id_only=tab_id_only), kind_set.becomes))
@@ -545,6 +561,10 @@ def _insert_requests(
     )["requests"]
 
 
+def _replace_requests(target: TextRange, text: str, **options: Any) -> list[dict[str, Any]]:
+    return build_replace_requests(target, text, **options)["requests"]
+
+
 def _plan_paragraph_kind_set(i: int, kind: str, target: TextRange, place: ParagraphPlace, text: str, char_starts: list[int], *, tab: str | None) -> _Located:
     if place.in_table or place.in_code_block:
         raise ValueError(f"the find text is in a {'table cell' if place.in_table else 'code block'}, whose paragraphs stay as they are")
@@ -563,6 +583,7 @@ def _plan_paragraph_kind_set(i: int, kind: str, target: TextRange, place: Paragr
         kind=kind,
         sets_kind_at=place.paragraph_start,
         becomes=kind,
+        leaves_list=place.bulleted and (place.numbered or kind != "bullet"),
         paragraph_end=place.paragraph_end,
         found_at=target.start_index,
     )
@@ -585,7 +606,8 @@ def _clash(a: _Located, b: _Located) -> bool:
     # Whole lines above may go. Text in their place, or the rest of a line that loses its break, would come into this paragraph after it has its new kind.
     removes_lines = other.end == first and other.starts_line and not other.new_text
     joins_above = other.start < first <= other.end and not removes_lines
-    splits = "\n" in other.new_text and other.start >= first and kind_set.start < other.end <= kind_set.found_at  # leaves the text found in a new paragraph
+    # A line break in front of the text found, or in its place, may leave that text in a new paragraph.
+    splits = "\n" in other.new_text and first <= other.start <= kind_set.found_at and kind_set.start < other.end
     return joins_above or splits or other.start <= line_break < other.end
 
 
