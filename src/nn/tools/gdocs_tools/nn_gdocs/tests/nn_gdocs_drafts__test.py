@@ -1978,6 +1978,24 @@ def test_a_change_to_a_chip_itself_is_not_made(google, run_command, draft, chang
     assert result.out["not_made"] and re.search(r"\bchip", re.sub("<chip: .+?>", "", result.reasons)) and doc.snapshot() == before, result
 
 
+@pytest.mark.parametrize("words", ["", "beta"], ids=["only chips", "a word too"])
+def test_a_row_is_added_below_one_with_chips_only_if_that_has_words(google, run_command, draft, words) -> None:
+    table = google.table(["Name", "Due"], ["A", "B"])
+    for unit, cell in (("A", f"{words}⟨Ann Lee⟩"), ("B", "⟨Jan 9⟩")):
+        place = next(n for n, token in enumerate(table) if token.get("unit") == unit)
+        table[place : place + 1] = _with_chips(google, cell)
+    doc = google.add(google.text(HEADER), table, google.text("End.\n"))
+    before, row = doc.snapshot(), f"| {words}<chip: Ann Lee> | <chip: Jan 9> |\n"
+    file = draft()
+    _edit(file, (row, row + "| gamma | on |\n"))
+    if words:
+        assert run_command("doc_draft_apply", str(file)).state == "applied"
+        assert doc.text_with_chips() == HEADER + "Name\nDue\nbeta⟨Ann Lee⟩\n⟨Jan 9⟩\ngamma\non\nEnd.\n"
+    else:
+        result = _apply_refused(run_command, doc, file)
+        assert result.out["not_made"] and re.search(r"\bchip", re.sub("<chip: .+?>", "", result.reasons)) and doc.snapshot() == before, result
+
+
 @pytest.mark.parametrize("theirs", ["chip renamed", "chip deleted", "same word"])
 def test_what_others_did_beside_or_to_a_chip_after_the_draft_was_saved(google, run_command, draft, theirs) -> None:
     doc = _chip_doc(google)
