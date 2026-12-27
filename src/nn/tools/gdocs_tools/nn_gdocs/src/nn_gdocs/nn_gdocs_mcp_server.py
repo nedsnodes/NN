@@ -321,7 +321,7 @@ def gdocs_doc_change_list_apply(
     Prefer this over several gdocs_edit_* / gdocs_suggest_* / gdocs_comment / gdocs_reply calls, and
     skip the read-back: each applied text change returns its edited ``paragraph``. Each change is
     {"op": "replace", "find": T, "text": NEW, "occurrence": N?} (NEW "" deletes),
-    {"op": "insert_after", "find": T, "text": NEW, "ends_list": true?} (ends_list: below a list item, new lines without "- " are normal text),
+    {"op": "insert_after", "find": T, "text": NEW, "ends_list": true?} (ends_list: below a list item, new lines without a mark or a number are normal text),
     {"op": "insert_before", "find": T, "text": NEW, "ends_list": true?} (end whole lines with a line break), {"op": "append", "text": NEW},
     {"op": "paragraph_kind_set", "find": T, "kind": "h1" to "h6", "bullet" or "normal_text"} (makes the paragraph that holds T a heading, a
     bullet or normal text and keeps its words, links and comments; use this when only the kind changes, because a replace types the words again

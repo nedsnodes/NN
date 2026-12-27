@@ -16,10 +16,10 @@ import json
 import re
 import shlex
 import sys
-from collections.abc import Collection, Iterable, Mapping, Sequence
+from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any
+from typing import Any, Self
 
 from nn_gdocs.cold_read_check import cold_read_line
 from nn_gdocs.doc_change_list_apply import ChangeMode, apply_doc_change_list
@@ -254,12 +254,72 @@ def draft_lines(raw: dict[str, Any], *, tab_id: str | None = None, tab_id_only: 
     return _paragraph_lines(body, shown_list_marks(body, doc_tab.get("lists") or {}), is_short_link)
 
 
-def _numbers_as_marks(lines: Sequence[str], items: Collection[int], after: Sequence[str]) -> tuple[list[str], list[str]]:
-    """The saved lines, of which items are real numbered items, and those of the edited draft, with _NUMBER for each number that Google counts."""
-    saved = [_TYPED_NUMBER_RE.sub(_NUMBER, line) if n in items else line for n, line in enumerate(lines)]
-    real = {line for n, line in enumerate(saved) if n in items}
-    typed = {line for n, line in enumerate(lines) if n not in items}
-    return saved, [marked if line not in typed and (marked := _TYPED_NUMBER_RE.sub(_NUMBER, line)) in real else line for line in after]
+class _ComparedLine(str):
+    """A line with _NUMBER for the number that Google counts. original has the number itself: two lines can differ only in it, and then they are equal."""
+
+    original: str
+
+    def __new__(cls, text: str, original: str) -> Self:
+        line = super().__new__(cls, text)
+        line.original = original
+        return line
+
+
+def _numbers_as_marks(lines: Sequence[str], items: Collection[int], after: Sequence[str]) -> tuple[list[_ComparedLine], list[_ComparedLine]]:
+    """The saved lines, of which items are real numbered items, and those of the edited draft, with _NUMBER for each number that Google counts.
+
+    A line of the draft is one of those items if it has the same words, but no more lines than there are such items. Those that stayed in their place
+    go first, and of the rest those with the item's number.
+    """
+    saved = [_ComparedLine(_TYPED_NUMBER_RE.sub(_NUMBER, line) if n in items else line, line) for n, line in enumerate(lines)]
+    if not items:
+        return saved, [_ComparedLine(line, line) for line in after]
+    marked = ["" if is_fenced else _TYPED_NUMBER_RE.sub(_NUMBER, line) for line, is_fenced in zip(after, _fenced_lines(after), strict=True)]
+    place_of = _unmoved_lines(saved, items, after, marked)
+    found = {place_of[n] for n in items if n in place_of}
+    rest = [n for n in range(len(after)) if n not in place_of.values()]
+    left = [n for n in sorted(items) if n not in place_of]
+    for is_exact in (True, False):
+        for item in list(left):
+            if (n := next((n for n in rest if marked[n] == saved[item] and (after[n] == lines[item] or not is_exact)), None)) is not None:
+                found.add(n)
+                rest.remove(n)
+                left.remove(item)
+    return saved, [_ComparedLine(marked[n] if n in found else line, line) for n, line in enumerate(after)]
+
+
+def _unmoved_lines(saved: Sequence[_ComparedLine], items: Collection[int], after: Sequence[str], marked: Sequence[str]) -> dict[int, int]:
+    """Where each saved line stands in the draft, for as many as can be in the order of both, and then with as many equal numbers as can be."""
+    whole = len(saved) + 1
+
+    def worth(a: int, b: int) -> int:
+        if not saved[a].strip() or (marked[b] != saved[a] if a in items else after[b] != saved[a]):
+            return 0
+        return whole + (after[b] == saved[a].original)
+
+    top, end, new_end = 0, len(saved), len(after)
+    while top < min(end, new_end) and worth(top, top) > whole:
+        top += 1
+    while top < min(end, new_end) and worth(end - 1, new_end - 1) > whole:
+        end, new_end = end - 1, new_end - 1
+    best = [[0] * (new_end - top + 1) for _ in range(end - top + 1)]  # best[i][j] is for the lines from old top + i and new top + j on
+    for i in reversed(range(end - top)):
+        row, below = best[i], best[i + 1]
+        for j in reversed(range(new_end - top)):
+            here = worth(top + i, top + j)
+            row[j] = max(below[j], row[j + 1], here and here + below[j + 1])
+    place_of = {n: n for n in range(top)} | {end + n: new_end + n for n in range(len(saved) - end)}
+    i = j = 0
+    while i < end - top and j < new_end - top:
+        here = worth(top + i, top + j)
+        if here and best[i][j] == here + best[i + 1][j + 1]:
+            place_of[top + i] = top + j
+            i, j = i + 1, j + 1
+        elif best[i][j] == best[i + 1][j]:
+            i += 1
+        else:
+            j += 1
+    return place_of
 
 
 def _changed_parts(old: Sequence[str], new: Sequence[str]) -> list[tuple[int, int, int, int]]:
@@ -325,8 +385,8 @@ def _pair_lines(old: Sequence[str], new: Sequence[str]) -> dict[int, int]:
 class LineChanges:
     """What became of each old line that isn't as it was, by its number: its new text, or None if it is gone. Added lines have the number of the line below."""
 
-    now: dict[int, str | None] = field(default_factory=dict)
-    added: dict[int, list[str]] = field(default_factory=dict)
+    now: dict[int, _ComparedLine | None] = field(default_factory=dict)
+    added: dict[int, list[_ComparedLine]] = field(default_factory=dict)
 
 
 def _pair_the_rest(old: Sequence[str], new: Sequence[str], pairs: dict[int, int]) -> dict[int, int]:
@@ -338,7 +398,7 @@ def _pair_the_rest(old: Sequence[str], new: Sequence[str], pairs: dict[int, int]
     return pairs
 
 
-def line_changes(old: Sequence[str], new: Sequence[str]) -> LineChanges:
+def line_changes(old: Sequence[str], new: Sequence[_ComparedLine]) -> LineChanges:
     found = LineChanges()
     for a1, a2, b1, b2 in _changed_parts(old, new):
         pairs = _pair_the_rest(old[a1:a2], new[b1:b2], _pair_lines(old[a1:a2], new[b1:b2]))
@@ -355,8 +415,11 @@ def line_changes(old: Sequence[str], new: Sequence[str]) -> LineChanges:
     return found
 
 
-def merge_lines(base: Sequence[str], theirs: Sequence[str], ours: Sequence[str]) -> tuple[list[str], list[tuple[str, str, str]]]:
-    """Merge two changed copies of base, line by line. The second result has the lines that both changed, in their three versions: they don't fit together.
+def merge_lines(
+    base: Sequence[_ComparedLine], theirs: Sequence[_ComparedLine], ours: Sequence[_ComparedLine]
+) -> tuple[list[_ComparedLine], LineChanges, list[tuple[str, str, str]]]:
+    """Merge two changed copies of base, line by line. The second result has what this changes in theirs. The third has the lines that both changed, in their
+    three versions: they don't fit together.
 
     They fit if theirs is only the #last_edit time, which each write sets, or the words of a smart chip, or if both made the same change to the line and all that one of
     them did alone is to remove lines. Otherwise words that both took out of the line may stand in another line of one copy.
@@ -367,16 +430,20 @@ def merge_lines(base: Sequence[str], theirs: Sequence[str], ours: Sequence[str])
         or any(line not in (None, other.now.get(n)) and not _is_same_but_for_time_and_chips(line, base[n]) for n, line in found.now.items())
         for found, other in ((their, our), (our, their))
     )
-    merged: list[str] = []
+    merged: list[_ComparedLine] = []
+    to = LineChanges()
     conflicts: list[tuple[str, str, str]] = []
+    at = 0  # the number of the line of theirs
     for n in range(len(base) + 1):
         added = their.added.get(n, [])
         merged += added
-        if our.added.get(n) != added:
-            merged += our.added.get(n, [])
+        at += len(added)
+        if n in our.added and our.added[n] != added:
+            merged += our.added[n]
+            to.added.setdefault(at, []).extend(our.added[n])
         if n == len(base):
             break
-        now: str | None = base[n]
+        now: _ComparedLine | None = base[n]
         if n in their.now and n in our.now:
             now, yours = their.now[n], our.now[n]
             if now is not None and yours is not None and _is_same_but_for_time_and_chips(now, base[n]):
@@ -386,7 +453,11 @@ def merge_lines(base: Sequence[str], theirs: Sequence[str], ours: Sequence[str])
         elif n in their.now or n in our.now:
             now = {**their.now, **our.now}[n]
         merged += [] if now is None else [now]
-    return merged, conflicts
+        if their.now.get(n, base[n]) is not None:
+            if now != theirs[at]:
+                to.now[at] = now
+            at += 1
+    return merged, to, conflicts
 
 
 def _is_same_but_for_time_and_chips(now: str, was: str) -> bool:
@@ -399,11 +470,15 @@ def _is_same_but_for_time_and_chips(now: str, was: str) -> bool:
     return is_clear and _CHIP_RE.sub("", _STAMP_RE.sub("", now, count=1)) == _CHIP_RE.sub("", _STAMP_RE.sub("", was, count=1))
 
 
-def _with_time_and_chips_of(now: str, was: str, yours: str) -> str:
+def _with_time_and_chips_of(now: str, was: str, yours: _ComparedLine) -> _ComparedLine:
     chips = dict(zip(_CHIP_RE.findall(was), _CHIP_RE.findall(now), strict=True))
-    yours = _CHIP_RE.sub(lambda chip: chips.get(chip[0], chip[0]), yours)
     stamp = _STAMP_RE.search(now)
-    return _STAMP_RE.sub(lambda _: stamp[0], yours, count=1) if stamp else yours
+
+    def updated(line: str) -> str:
+        line = _CHIP_RE.sub(lambda chip: chips.get(chip[0], chip[0]), line)
+        return _STAMP_RE.sub(lambda _: stamp[0], line, count=1) if stamp else line
+
+    return _ComparedLine(updated(yours), updated(yours.original))
 
 
 @dataclass
@@ -476,13 +551,9 @@ class _ChangeFinder:
         self.restyled: set[int] = set()  # the numbers of the lines that get another kind
         self.found = DraftChanges()
 
-    def find(self, new: Sequence[str], typed: Iterable[tuple[str, str]] = ()) -> DraftChanges:
-        """The changes that make new of the doc's lines. typed has each line of the edited draft, with _NUMBER for its number and as it was typed."""
-        as_typed: dict[str, list[str]] = {}
-        for line, original in typed:
-            as_typed.setdefault(line, []).append(original)
-        originals = [as_typed[line].pop(0) if as_typed.get(line) else line for line in new]  # two lines can differ only in their numbers
-        to = line_changes([line.text for line in self.lines], new)
+    def find(self, new: Sequence[_ComparedLine], to: LineChanges) -> DraftChanges:
+        """The changes that make new of the doc's lines. to says which lines change."""
+        originals = [line.original for line in new]
         self.added = to.added
         gone = {n for n, now in to.now.items() if now is None}
         fenced = _fenced_lines(new)
@@ -1038,7 +1109,6 @@ def apply_draft(client: GoogleDocsClient, draft: Path, *, mode: ChangeMode = "au
     after = draft.read_bytes().decode("utf-8").replace("\r\n", "\n").removesuffix("\n").split("\n")
     if not _keeps_marks_as_typed(base):  # there, an empty line is a part of the file's text
         after = _without_added_blank_lines(before, after)
-    typed = after
     items = [before[n] for n in base.get("numbered", ())]
     before, after = _numbers_as_marks(before, frozenset(base.get("numbered", ())), after)
     doc_id, tab, tab_id_only = base["document_id"], base["tab_id"], base["tab_id_only"]
@@ -1054,7 +1124,7 @@ def apply_draft(client: GoogleDocsClient, draft: Path, *, mode: ChangeMode = "au
         nothing = {"changed": False, "dry_run": dry_run, "document_id": doc_id, "url": doc_url(doc_id), "changes": [], "not_made": [], "conflicts": []}
         nothing |= {"how_to_change": how_to_change(raw, tab, tab_id_only), "cold_read": cold_read_line(raw)}
         lines = draft_lines(raw, tab_id=tab, tab_id_only=tab_id_only, is_short_link=names.is_short_link)
-        merged, clashes = merge_lines(before, [line.text for line in lines], after)
+        merged, to, clashes = merge_lines(before, [_ComparedLine(line.text, line.shown) for line in lines], after)
         if clashes:
             conflicts = [dict(zip(("was", "is_now", "yours"), (line.replace(_NUMBER, "") for line in versions), strict=True)) for versions in clashes]
             reasons = [
@@ -1069,7 +1139,7 @@ def apply_draft(client: GoogleDocsClient, draft: Path, *, mode: ChangeMode = "au
             return {**nothing, "output_state": "refused", "conflicts": conflicts, "reasons": reasons, "warnings": names.warnings}
         is_edit = resolve_write_mode(raw, mode, tab, tab_id_only)[0] == "EDIT"
         finder = _ChangeFinder(raw, lines, is_edit=is_edit, edits_header=mode == "auto", tab_id=tab, tab_id_only=tab_id_only)
-        found = finder.find(merged, zip(after, typed, strict=True))
+        found = finder.find(merged, to)
         is_changed = before != [line.text for line in lines]
         is_renumbered = items != [line.shown for line in lines if line.number]
         for line, reason in _comments_that_cannot_be_posted(comments, raw, lines, finder, is_changed=is_changed, is_renumbered=is_renumbered):

@@ -565,11 +565,11 @@ class FakeDoc:
         """Everything a reader could notice about the doc, for "nothing was written"."""
         return json.dumps([self.title, self.drive, self.comments, self.suggestions, [[t.title, t.tokens, t.document_style] for t in self.tabs]])
 
-    def someone_inserts(self, before: str, new: str) -> None:
-        """Another person types ``new`` directly in front of the first ``before`` in the first tab."""
+    def someone_inserts(self, before: str, new: str, *, bullet: bool | str = False) -> None:
+        """Another person types ``new`` directly in front of the first ``before`` in the first tab, as list items if ``bullet`` says which."""
         units, wanted = [t.get("unit", "") for t in self.tokens], _units(before)
         position = next(i for i in range(len(units)) if units[i : i + len(wanted)] == wanted)
-        self.tokens[position:position] = text(new)
+        self.tokens[position:position] = text(new, bullet=bullet)
         self.revision += 1
 
     def someone_deletes(self, words: str) -> None:
@@ -689,7 +689,7 @@ class FakeDoc:
                         self.add_thread("suggestion", new, AGENT, "")
                     elif not held_in:
                         new = None
-                    is_new_line = token.get("unit") == "\n" and "inserted_by" in held_in
+                    is_new_line = token.get("unit") == "\n" and "inserted_by" in held_in and "deleted_by" not in held_in
                     for key in held_in:
                         if isinstance(token[key], dict):
                             token[key] = {new if name == suggestion else name: value for name, value in token[key].items()}
@@ -733,7 +733,9 @@ class FakeDoc:
         if link(left) != link(right):  # only text put inside a link gets the link
             style.pop("link", None)
         paragraph_end = next(t for t in tab.tokens[index:] if t.get("unit") == "\n")
-        new = [_char(u, text_style=style, inserted_by=suggestion) for u in _units(arguments["text"])]
+        # As the real Google does it: what is suggested in the middle of text that the same write suggests to delete is itself deleted too.
+        is_lost = suggestion and suggestion in left.get("deleted_by", []) and suggestion in right.get("deleted_by", [])
+        new = [_char(u, text_style=style, inserted_by=suggestion, deleted_by=suggestion if is_lost else None) for u in _units(arguments["text"])]
         for token in new:
             if token["unit"] == "\n":
                 token["text_style"].pop("link", None)

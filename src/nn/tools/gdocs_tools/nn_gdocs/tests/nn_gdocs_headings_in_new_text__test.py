@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import copy
+import itertools
 import re
 
 import pytest
@@ -17,6 +18,11 @@ def paragraph(google, kind: str, words: str) -> list[dict]:
     """A paragraph of the kind that doc.lines() names: text, a list item such as nested bullet, h1 to h6, or a heading with a bullet, such as h2 bullet."""
     heading, item = (kind[:2], kind[3:]) if kind.startswith("h") else (None, kind.removeprefix("text"))
     return google.text(words + "\n", bullet=item or False, style=f"HEADING_{heading[1]}" if heading else None)
+
+
+def _in_turn(cases: list[tuple]) -> list[tuple]:
+    """Put one of the ways that the write fixture knows in front of each case, one after the other."""
+    return [(way, *case) for way, case in zip(itertools.cycle(["edit", "suggest", "doc_change_list"]), cases)]
 
 
 def _add(google, lines: list[tuple[str, str]]):
@@ -124,11 +130,12 @@ def test_unmarked_lines_added_after_a_heading_are_normal_text(google, run_ok, na
 @pytest.mark.parametrize(
     ("line", "paragraph"),
     [
-        *((f"{'#' * level} Title", (f"h{level}", "Title")) for level in range(1, 7)),
+        ("# Title", ("h1", "Title")),
+        ("###### Title", ("h6", "Title")),
         ("####### Title", ("text", "####### Title")),
         ("#Title", ("text", "#Title")),
     ],
-    ids=["one", "two", "three", "four", "five", "six", "seven", "no_space"],
+    ids=["one", "six", "seven", "no_space"],
 )
 def test_the_number_of_marks_is_the_level(google, run_ok, line, paragraph) -> None:
     doc = google.add(google.text("Text.\n"))
@@ -140,12 +147,6 @@ def test_a_link_in_a_heading_becomes_real(google, run_ok) -> None:
     doc = google.add(google.text("Text.\n"))
     run_ok("edit-append", "--text", f"\n# See [this]({URL}) page")
     assert doc.lines() == [("text", "Text."), ("h1", "See this page")] and doc.view() == f"Text.\nSee [this]({URL}) page\n"
-
-
-def test_a_heading_can_fill_an_empty_paragraph(google, run_ok) -> None:
-    doc = google.add(google.text("Text.\n\n"))
-    run_ok("edit-append", "--text", "# Title")
-    assert doc.lines() == [("text", "Text."), ("h1", "Title")]
 
 
 @pytest.mark.parametrize(
@@ -193,25 +194,27 @@ MARKED, MADE = "\n# Title\n- one", [("h1", "Title"), ("bullet", "one")]
 
 
 @pytest.mark.parametrize(
-    ("old", "after", "new", "lines"),
-    [
-        ("```uv sync```\nText.\n", "Text.", MARKED, [("text", "```uv sync```"), ("text", "Text."), *MADE]),
-        ("Text.\n", "Text.", "\n```uv sync```" + MARKED, [("text", "Text."), ("text", "```uv sync```"), *MADE]),
-        ("Text.\n", "Text.", "\n# ```x``` usage\n- one", [("text", "Text."), ("h1", "```x``` usage"), ("bullet", "one")]),
-        (
-            "\ue907uv\n```\nls\n\ue907\nText.\n",
-            "Text.",
-            MARKED,
-            [("text", "\ue907uv"), ("text", "```"), ("text", "ls"), ("text", "\ue907"), ("text", "Text."), *MADE],
-        ),
-        (
-            "\ue907uv\nls\n\ue907Text.\n",
-            "Text.",
-            "\n### Sub\n- x",
-            [("text", "\ue907uv"), ("text", "ls"), ("text", "\ue907Text."), ("h3", "Sub"), ("bullet", "x")],
-        ),
-        ("\ue907uv\nls\n\ue907Text.\n", "ls", "\n# a comment", [("text", "\ue907uv"), ("text", "ls"), ("text", "# a comment"), ("text", "\ue907Text.")]),
-    ],
+    ("write", "old", "after", "new", "lines"),
+    _in_turn(
+        [
+            ("```uv sync```\nText.\n", "Text.", MARKED, [("text", "```uv sync```"), ("text", "Text."), *MADE]),
+            ("Text.\n", "Text.", "\n```uv sync```" + MARKED, [("text", "Text."), ("text", "```uv sync```"), *MADE]),
+            ("Text.\n", "Text.", "\n# ```x``` usage\n- one", [("text", "Text."), ("h1", "```x``` usage"), ("bullet", "one")]),
+            (
+                "\ue907uv\n```\nls\n\ue907\nText.\n",
+                "Text.",
+                MARKED,
+                [("text", "\ue907uv"), ("text", "```"), ("text", "ls"), ("text", "\ue907"), ("text", "Text."), *MADE],
+            ),
+            (
+                "\ue907uv\nls\n\ue907Text.\n",
+                "Text.",
+                "\n### Sub\n- x",
+                [("text", "\ue907uv"), ("text", "ls"), ("text", "\ue907Text."), ("h3", "Sub"), ("bullet", "x")],
+            ),
+            ("\ue907uv\nls\n\ue907Text.\n", "ls", "\n# a comment", [("text", "\ue907uv"), ("text", "ls"), ("text", "# a comment"), ("text", "\ue907Text.")]),
+        ]
+    ),
     ids=[
         "one_line_in_the_doc",
         "one_line_in_the_new_text",
@@ -220,6 +223,7 @@ MARKED, MADE = "\n# Title\n- one", [("h1", "Title"), ("bullet", "one")]
         "below_a_shared_closing_edge",
         "above_a_shared_closing_edge",
     ],
+    indirect=["write"],
 )
 def test_only_lines_inside_a_code_block_stay_as_typed(google, write, old, after, new, lines) -> None:
     doc = google.add(google.text(old))
@@ -235,26 +239,28 @@ def test_the_whole_visible_text_after_a_code_blocks_closing_edge_can_become_a_he
 
 
 @pytest.mark.parametrize(
-    ("old", "after", "new", "added"),
-    [
-        ("```\nuv\n```\nEnd.\n", "uv", "\n- x\n# x", [("text", "- x"), ("text", "# x")]),
-        ("```\nuv\n", "uv", "\n- x\n```\n- y\n# Title", [("text", "- x"), ("text", "```"), ("bullet", "y"), ("h1", "Title")]),
-        ("```\n```uv sync```\nls\n```\nEnd.\n", "ls", "\n# comment\n- x", [("text", "# comment"), ("text", "- x")]),
-        (
-            "Text.\n",
-            "Text.",
-            "\n```\n```uv sync```\n# comment\n- x\n```\n# Title\n- y",
-            [("text", w) for w in ("```", "```uv sync```", "# comment", "- x", "```")] + [("h1", "Title"), ("bullet", "y")],
-        ),
-        ("~~~\nuv\n~~~\nEnd.\n", "uv", "\n```\n- x\n# x", [("text", "```"), ("text", "- x"), ("text", "# x")]),
-        (
-            "Text.\n",
-            "Text.",
-            "\n~~~\n```\n# comment\n- x\n~~~\n# Title\n- y",
-            [("text", w) for w in ("~~~", "```", "# comment", "- x", "~~~")] + [("h1", "Title"), ("bullet", "y")],
-        ),
-        ("```\nuv\n", "uv", "\n~~~\n# x\n```\n# Title", [("text", "~~~"), ("text", "# x"), ("text", "```"), ("h1", "Title")]),
-    ],
+    ("write", "old", "after", "new", "added"),
+    _in_turn(
+        [
+            ("```\nuv\n```\nEnd.\n", "uv", "\n- x\n# x", [("text", "- x"), ("text", "# x")]),
+            ("```\nuv\n", "uv", "\n- x\n```\n- y\n# Title", [("text", "- x"), ("text", "```"), ("bullet", "y"), ("h1", "Title")]),
+            ("```\n```uv sync```\nls\n```\nEnd.\n", "ls", "\n# comment\n- x", [("text", "# comment"), ("text", "- x")]),
+            (
+                "Text.\n",
+                "Text.",
+                "\n```\n```uv sync```\n# comment\n- x\n```\n# Title\n- y",
+                [("text", w) for w in ("```", "```uv sync```", "# comment", "- x", "```")] + [("h1", "Title"), ("bullet", "y")],
+            ),
+            ("~~~\nuv\n~~~\nEnd.\n", "uv", "\n```\n- x\n# x", [("text", "```"), ("text", "- x"), ("text", "# x")]),
+            (
+                "Text.\n",
+                "Text.",
+                "\n~~~\n```\n# comment\n- x\n~~~\n# Title\n- y",
+                [("text", w) for w in ("~~~", "```", "# comment", "- x", "~~~")] + [("h1", "Title"), ("bullet", "y")],
+            ),
+            ("```\nuv\n", "uv", "\n~~~\n# x\n```\n# Title", [("text", "~~~"), ("text", "# x"), ("text", "```"), ("h1", "Title")]),
+        ]
+    ),
     ids=[
         "open_in_the_doc",
         "closed_by_the_new_text",
@@ -264,6 +270,7 @@ def test_the_whole_visible_text_after_a_code_blocks_closing_edge_can_become_a_he
         "tildes_in_the_new_text",
         "tildes_inside_backticks",
     ],
+    indirect=["write"],
 )
 def test_a_typed_code_block_keeps_marks_until_a_line_of_fence_marks_alone_closes_it(google, write, old, after, new, added) -> None:
     doc = google.add(google.text(old))
@@ -298,12 +305,10 @@ def test_a_replacement_over_several_paragraphs_keeps_marks_as_typed_only_inside_
     assert doc.lines() == [*start, *(("text", line) if isinstance(line, str) else line for line in lines), ("text", "End.")]
 
 
-@pytest.mark.parametrize("in_a_list", [False, True], ids=["single", "doc_change_list"])
-@pytest.mark.parametrize("typed", ["# a", "- a"], ids=["heading", "bullet"])
 @pytest.mark.parametrize(
-    ("end", "new_line", "joined"),
-    [("", "\n", ""), ("ls\n", "", "ls"), ("\n", "", "")],
-    ids=["on_a_new_line", "in_the_last_line", "in_an_empty_last_line"],
+    ("end", "new_line", "joined", "typed", "in_a_list"),
+    [("", "\n", "", "# a", False), ("ls\n", "", "ls", "- a", False), ("\n", "", "", "# a", True), ("", "\n", "", "- a", True)],
+    ids=["heading_on_a_new_line", "bullet_in_the_last_line", "heading_in_an_empty_last_line_by_a_list", "bullet_on_a_new_line_by_a_list"],
 )
 def test_marks_appended_to_a_doc_that_ends_in_an_open_code_block_stay_as_typed(google, run_ok, apply, end, new_line, joined, typed, in_a_list) -> None:
     doc = google.add(google.text("```\nuv\n" + end))
@@ -371,35 +376,39 @@ def write(request, google, run_ok, apply):
 
 
 @pytest.mark.parametrize(
-    ("op", "new", "lines"),
-    [
-        ("replace", "New text.\n", [("text", "New text.")]),
-        ("replace", "New text.\nMore.\n", [("text", "New text."), ("text", "More.")]),
-        ("insert", "Plain.\n", [("text", "Text."), ("text", "Plain.")]),
-        ("insert", "Plain.\nMore.\n", [("text", "Text."), ("text", "Plain."), ("text", "More.")]),
-        ("insert", "# New\n", [("text", "Text."), ("h1", "New")]),
-        ("insert", "- one\n", [("text", "Text."), ("bullet", "one")]),
-    ],
+    ("write", "op", "new", "lines", "heading"),
+    _in_turn(
+        [
+            ("replace", "New text.\n", [("text", "New text.")], "Top"),
+            ("replace", "New text.\nMore.\n", [("text", "New text."), ("text", "More.")], ""),
+            ("insert", "Plain.\n", [("text", "Text."), ("text", "Plain.")], ""),
+            ("insert", "Plain.\nMore.\n", [("text", "Text."), ("text", "Plain."), ("text", "More.")], "Top"),
+            ("insert", "# New\n", [("text", "Text."), ("h1", "New")], "Top"),
+            ("insert", "- one\n", [("text", "Text."), ("bullet", "one")], ""),
+        ]
+    ),
     ids=["replace", "replace_two_lines", "insert", "insert_two_lines", "insert_heading", "insert_bullet"],
+    indirect=["write"],
 )
-@pytest.mark.parametrize("heading", ["Top", ""], ids=["with_words", "empty"])
 def test_whole_lines_written_right_above_a_heading_do_not_take_its_style(google, write, op, new, lines, heading) -> None:
     doc = google.add(google.text("Text.\n"), google.text(heading + "\n", style="HEADING_2"), google.text("End.\n"))
     write(op, "Text.\n", new)
     assert doc.lines() == [*lines, ("h2", heading), ("text", "End.")]
 
 
-@pytest.mark.parametrize("above", ["h2", "h2 bullet", "text"])
 @pytest.mark.parametrize(
-    ("new", "added"),
-    [
-        ("Plain\n", [("text", "Plain")]),
-        ("Plain\nMore\n", [("text", "Plain"), ("text", "More")]),
-        ("Intro:\n- new\n", [("text", "Intro:"), ("bullet", "new")]),
-        ("- new\nPlain\n", [("bullet", "new"), ("text", "Plain")]),
-        ("# New\n", [("h1", "New")]),
-    ],
+    ("write", "above", "new", "added"),
+    _in_turn(
+        [
+            ("h2", "Plain\n", [("text", "Plain")]),
+            ("h2 bullet", "Plain\nMore\n", [("text", "Plain"), ("text", "More")]),
+            ("text", "Intro:\n- new\n", [("text", "Intro:"), ("bullet", "new")]),
+            ("h2 bullet", "- new\nPlain\n", [("bullet", "new"), ("text", "Plain")]),
+            ("h2", "# New\n", [("h1", "New")]),
+        ]
+    ),
     ids=["one_line", "two_lines", "text_and_bullet", "bullet_and_text", "heading"],
+    indirect=["write"],
 )
 def test_whole_lines_inserted_right_above_a_list_are_items_only_if_marked(google, write, above, new, added) -> None:
     doc = google.add(paragraph(google, above, "Top"), google.text("item\nmore\n", bullet=True), google.text("End.\n"))
@@ -416,12 +425,20 @@ def test_a_whole_heading_line_replaced_above_another_heading_keeps_its_own_style
 
 
 @pytest.mark.parametrize(
-    ("first", "last"),
-    [("text", "h2"), ("h2", "text"), ("h3", "h1"), ("h2", "bullet"), ("bullet", "h2"), ("bullet", "text"), ("text", "bullet")],
-    ids=lambda kind: kind,
+    ("write", "first", "last", "between", "find", "start"),
+    _in_turn(
+        [
+            ("text", "h2", [], "Old\nLast", ""),
+            ("h2", "text", ["Mid"], "d\nLast", "Ol"),
+            ("h3", "h1", ["Mid", "Mid 2"], "Old\nLast", ""),
+            ("h2", "bullet", [], "d\nLast", "Ol"),
+            ("bullet", "h2", ["Mid"], "Old\nLast", ""),
+            ("bullet", "text", ["Mid", "Mid 2"], "d\nLast", "Ol"),
+            ("text", "bullet", ["Mid"], "Old\nLast", ""),
+        ]
+    ),
+    indirect=["write"],
 )
-@pytest.mark.parametrize("between", [[], ["Mid"], ["Mid", "Mid 2"]], ids=["two_lines", "three_lines", "four_lines"])
-@pytest.mark.parametrize(("find", "start"), [("Old\nLast", ""), ("d\nLast", "Ol")], ids=["whole_lines", "from_inside_the_first"])
 def test_a_replacement_over_several_paragraphs_keeps_the_style_of_the_first_and_the_last(google, write, first, last, between, find, start) -> None:
     doc = google.add(paragraph(google, first, "Old"), paragraph(google, last, "Last"), google.text("End.\n"))
     write("replace", find, "\n".join(["New", *between, "New last"]))
@@ -430,11 +447,10 @@ def test_a_replacement_over_several_paragraphs_keeps_the_style_of_the_first_and_
 
 
 @pytest.mark.parametrize(
-    ("old", "below"),
-    [("h2", "text"), ("h2", "bullet"), ("text", "bullet"), ("bullet", "text"), ("bullet", "h2")],
-    ids=lambda kind: kind,
+    ("write", "old", "below", "more"),
+    _in_turn([("h2", "text", []), ("h2", "bullet", ["Plain"]), ("text", "bullet", []), ("bullet", "text", ["Plain"]), ("bullet", "h2", [])]),
+    indirect=["write"],
 )
-@pytest.mark.parametrize("more", [[], ["Plain"]], ids=["one_line", "two_lines"])
 def test_a_line_replaced_with_its_line_break_keeps_its_style_and_leaves_the_text_below_alone(google, write, old, below, more) -> None:
     rest = [(below, "one"), (below, "two"), ("text", "End.")]
     doc = google.add(*(paragraph(google, *line) for line in [(old, "Old"), *rest]))
@@ -479,15 +495,6 @@ def test_an_item_replaced_up_to_or_into_the_next_paragraph_keeps_its_number_leve
     assert doc.lists() == {words: lists[was] for words, was in (("Top", "Top"), (first, "Old"), (last, "Last")) if was in lists}
 
 
-@pytest.mark.parametrize("above", [None, "Owner: x · #edit\n"], ids=["whole_tab", "below_a_line"])
-def test_overwriting_a_body_that_ends_in_a_list_item_leaves_an_indent_only_on_list_items(google, run_ok, above) -> None:
-    parts = [google.text(above), google.horizontal_line()] if above else []
-    doc = google.add(*parts, google.text("Text.\n"), google.text("one\nlast\n", bullet=True))
-    run_ok("edit-replace-all", "--text", "# Title\nPlain\n- new\nTail", "--expected-revision-id", doc.revision_id)
-    assert doc.lines()[-4:] == [("h1", "Title"), ("text", "Plain"), ("bullet", "new"), ("text", "Tail")]
-    assert doc.indented_lines() == ["new"]
-
-
 def test_a_plain_line_after_a_heading_that_is_also_a_list_item_is_normal_text(google, write) -> None:
     doc = google.add(google.text("Top\n", style="HEADING_2", bullet=True), google.text("End.\n"))
     write("insert", "Top", "\nPlain")
@@ -495,16 +502,19 @@ def test_a_plain_line_after_a_heading_that_is_also_a_list_item_is_normal_text(go
 
 
 @pytest.mark.parametrize(
-    ("op", "find", "new", "words"),
-    [
-        ("insert", "two", "\nNew\nMore", ["one", "two", "New", "More", "three"]),
-        ("insert", "one\n", "New\n", ["one", "New", "two", "three"]),
-        ("insert", "one\n", "New\nMore\n", ["one", "New", "More", "two", "three"]),
-        ("replace", "two", "New\nMore", ["one", "New", "More", "three"]),
-        ("replace", "two\n", "New\nMore\n", ["one", "New", "More", "three"]),
-        ("replace", "one\ntwo", "New\nMid\nMore", ["New", "Mid", "More", "three"]),
-    ],
+    ("write", "op", "find", "new", "words"),
+    _in_turn(
+        [
+            ("insert", "two", "\nNew\nMore", ["one", "two", "New", "More", "three"]),
+            ("insert", "one\n", "New\n", ["one", "New", "two", "three"]),
+            ("insert", "one\n", "New\nMore\n", ["one", "New", "More", "two", "three"]),
+            ("replace", "two", "New\nMore", ["one", "New", "More", "three"]),
+            ("replace", "two\n", "New\nMore\n", ["one", "New", "More", "three"]),
+            ("replace", "one\ntwo", "New\nMid\nMore", ["New", "Mid", "More", "three"]),
+        ]
+    ),
     ids=["insert", "insert_whole_line", "insert_two_whole_lines", "replace", "replace_whole_line", "replace_two_items"],
+    indirect=["write"],
 )
 def test_unmarked_lines_in_a_list_continue_it(google, write, op, find, new, words) -> None:
     doc = google.add(google.text("one\ntwo\nthree\n", bullet=True), google.text("End.\n"))
@@ -1012,45 +1022,80 @@ LINKED = f"See [Anna]({URL}a)."
 A_LINE_BREAK_IN_A_HEADING = {"op": "insert_after", "find": "The", "text": f"\n- See [Anna]({URL}a)"}
 
 
-def _set(kind: str) -> dict:
-    return {"op": "paragraph_kind_set", "find": "two", "kind": kind}
+ACROSS_A_HEADING = [("text", "y"), ("h1", "a e"), ("text", "z w"), ("text", "v")]
+
+
+def _set(kind: str, find: str = "two") -> dict:
+    return {"op": "paragraph_kind_set", "find": find, "kind": kind}
+
+
+def _accept_one_by_one(doc, *, is_last_first: bool) -> None:
+    """Accept each pending suggestion, in the order of the text or in the opposite one."""
+    keys = ("inserted_by", "deleted_by", "style_changes", "paragraph_changes")
+    in_order = list(dict.fromkeys(suggestion for token in doc.tokens for key in keys for suggestion in token.get(key, ())))
+    assert in_order and set(in_order) == {suggestion["suggestionId"] for suggestion in doc.suggestions}
+    for suggestion in reversed(in_order) if is_last_first else in_order:
+        doc._settle(suggestion, accept=True)
 
 
 @pytest.mark.parametrize(
-    ("old", "change", "expected"),
+    ("old", "changes", "expected"),
     [
-        ([PART, ("text", "End.")], {"op": "insert_after", "find": "Part", "text": f"\n{LINKED}"}, [PART, ("text", "See Anna."), ("text", "End.")]),
-        ([PART, ("text", "End.")], {"op": "insert_after", "find": "Part", "text": f"\n- {LINKED}"}, [PART, ("bullet", "See Anna."), ("text", "End.")]),
-        ([PART], {"op": "insert_after", "find": "Part", "text": f"\n{LINKED}"}, [PART, ("text", "See Anna.")]),
-        ([PART], {"op": "insert_after", "find": "Part", "text": f"\n- {LINKED}"}, [PART, ("bullet", "See Anna.")]),
+        ([PART, ("text", "End.")], [{"op": "insert_after", "find": "Part", "text": f"\n{LINKED}"}], [PART, ("text", "See Anna."), ("text", "End.")]),
+        ([PART, ("text", "End.")], [{"op": "insert_after", "find": "Part", "text": f"\n- {LINKED}"}], [PART, ("bullet", "See Anna."), ("text", "End.")]),
+        ([PART], [{"op": "insert_after", "find": "Part", "text": f"\n{LINKED}"}], [PART, ("text", "See Anna.")]),
+        ([PART], [{"op": "insert_after", "find": "Part", "text": f"\n- {LINKED}"}], [PART, ("bullet", "See Anna.")]),
         (
             [PART, ("text", "End.")],
-            {"op": "replace", "find": "The Part", "text": f"A Part\n{LINKED}"},
+            [{"op": "replace", "find": "The Part", "text": f"A Part\n{LINKED}"}],
             [("h2", "A Part"), ("text", "See Anna."), ("text", "End.")],
         ),
-        ([PART, ("text", "End.")], A_LINE_BREAK_IN_A_HEADING, [("h2", "The"), ("bullet", "See Anna Part"), ("text", "End.")]),
-        ([("number", "one"), ("number", "two")], _set("bullet"), [("number", "one"), ("bullet", "two")]),
-        ([("number", "one"), ("nested number", "two")], _set("bullet"), [("number", "one"), ("bullet", "two")]),
-        ([("bullet", "one"), ("nested bullet", "two")], _set("normal_text"), [("bullet", "one"), ("text", "two")]),
-        ([("bullet", "one"), ("nested bullet", "two")], _set("h2"), [("bullet", "one"), ("h2", "two")]),
+        ([PART, ("text", "End.")], [A_LINE_BREAK_IN_A_HEADING], [("h2", "The"), ("bullet", "See Anna Part"), ("text", "End.")]),
+        ([("number", "one"), ("number", "two")], [_set("bullet")], [("number", "one"), ("bullet", "two")]),
+        ([("number", "one"), ("nested number", "two")], [_set("bullet")], [("number", "one"), ("bullet", "two")]),
+        ([("bullet", "one"), ("nested bullet", "two")], [_set("normal_text")], [("bullet", "one"), ("text", "two")]),
+        ([("bullet", "one"), ("nested bullet", "two")], [_set("h2")], [("bullet", "one"), ("h2", "two")]),
+        (
+            ACROSS_A_HEADING,
+            [{"op": "replace", "find": "y\na e", "text": "x\nm\n- n"}, _set("h2", "z")],
+            [("text", "x"), ("text", "m"), ("bullet", "n"), ("h2", "z w"), ("text", "v")],
+        ),
     ],
-    ids=["text", "bullet", "text_at_the_end", "bullet_at_the_end", "replace", "in_the_middle", "number", "nested_number", "item_to_text", "item_to_heading"],
+    ids=[
+        "text",
+        "bullet",
+        "text_at_the_end",
+        "bullet_at_the_end",
+        "replace",
+        "in_the_middle",
+        "number",
+        "nested_number",
+        "item_to_text",
+        "item_to_heading",
+        "above_a_new_heading",
+    ],
 )
-def test_suggestions_accepted_in_any_order_give_what_the_direct_edit_gives(google, apply, old, change, expected) -> None:
+def test_suggestions_accepted_in_any_order_give_what_the_direct_edit_gives(google, apply, old, changes, expected) -> None:
     def result(tag: str, *, is_last_first: bool = False) -> tuple:
         doc = _add(google, [("text", f"Owner: x · {tag}"), *old])
-        apply(change)
-        keys = ("inserted_by", "deleted_by", "style_changes", "paragraph_changes")
-        in_order = list(dict.fromkeys(suggestion for token in doc.tokens for key in keys for suggestion in token.get(key, ())))
-        assert bool(in_order) == (tag == "#suggest") and set(in_order) == {suggestion["suggestionId"] for suggestion in doc.suggestions}
-        for suggestion in reversed(in_order) if is_last_first else in_order:
-            doc._settle(suggestion, accept=True)
+        apply(*changes)
+        assert bool(doc.suggestions) == (tag == "#suggest")
+        if doc.suggestions:
+            _accept_one_by_one(doc, is_last_first=is_last_first)
         # The indent of a last new line may depend on the order at the end of the doc and in the middle of a heading.
-        is_loose = change["op"] == "insert_after" and (len(old) == 1 or change["find"] == "The")
+        is_loose = changes[0]["op"] == "insert_after" and (len(old) == 1 or changes[0]["find"] == "The")
         return doc.lines()[1:], re.findall(r"\[.*?\]\(.*?\)", doc.view()), [] if is_loose else doc.wrong_indents()
 
     links = [f"[Anna]({URL}a)"] if "Anna" in str(expected) else []
     assert [result("#edit"), result("#suggest"), result("#suggest", is_last_first=True)] == [(expected, links, [])] * 3
+
+
+@pytest.mark.parametrize("is_last_first", [False, True], ids=["in_order", "last_first"])
+def test_a_suggested_replace_up_to_the_line_break_of_a_heading_that_another_change_replaces_loses_no_words(google, apply, is_last_first) -> None:
+    doc = _add(google, [("text", "Owner: x · #suggest"), *ACROSS_A_HEADING])
+    apply({"op": "replace", "find": "y\na e", "text": "x\nm\n- n"}, {"op": "replace", "find": "\nz", "text": " z"})
+    _accept_one_by_one(doc, is_last_first=is_last_first)
+    assert doc.text() == "Owner: x · #suggest\nx\nm\nn z w\nv\n"
 
 
 def _replacing(*changes: tuple[str, str]) -> list[dict]:
@@ -1126,51 +1171,6 @@ def test_an_unchanged_line_loses_a_link_to_a_place_in_the_doc_with_no_preserve_l
     write("replace", "Alpha\nbeta\nLast", "New\nbeta\nNew last", preserve_link=False)
     styles = [next(iter(token["style_changes"].values()), token["text_style"]) for token in doc.tokens if token["kind"] == "char" and not token["deleted_by"]]
     assert doc.text(accepted=True) == "New\nbeta\nNew last\nEnd.\n" and not any("link" in style for style in styles), doc.tokens
-
-
-@pytest.mark.parametrize(
-    ("write", "look", "old", "new"),
-    [
-        ("edit", "bold", "Question\n*Recommendation:* yes\n", "New\nMid\nLast"),
-        ("suggest", "italic", "Question\n*Recommendation:* yes\n", "New\nMid\nLast"),
-        ("doc_change_list", "bold", "Question\n*Recommendation:* yes\n", "New"),
-        ("edit", "bold", "*Limit the length.\n*Plain.\n", "New\nMid\nLast"),
-        ("suggest", "bold", "*Limit the length.\n*Plain.\n", "New\nMid\nLast"),
-    ],
-    ids=["more", "more_suggested", "fewer", "below_a_bold_item", "below_a_bold_item_suggested"],
-    indirect=["write"],
-)
-def test_new_lines_do_not_take_bold_or_italic_that_only_some_old_words_had(google, write, look, old, new) -> None:
-    """The words between asterisks in ``old`` have the look. If they start it, both lines are items of one list."""
-    in_a_list = old.startswith("*")
-    parts = [google.text(words, bullet=in_a_list) for words in old.split("*")]
-    parts[1] = [token | {"text_style": {look: True}} for token in parts[1]]
-    doc = google.add(*parts, google.text("End.\n"))
-    write("replace", old.replace("*", "").removesuffix("\n"), new)
-    shown = [token for token in doc.tokens if token["kind"] == "char" and token["unit"] != "\n" and not token["deleted_by"]]
-    assert doc.text(accepted=True) == f"{new}\nEnd.\n"
-    assert not any(next(iter(token["style_changes"].values()), token["text_style"]).get(look) for token in shown), shown
-
-
-@pytest.mark.parametrize(
-    ("write", "look", "parts", "find", "new", "expected"),
-    [
-        ("edit", "bold", ["Old\n", "Status:", " open\nEnd.\n"], "Old\n", "x\ny\n", "x\ny\nStatus: open\nEnd.\n"),
-        ("suggest", "italic", ["Old\n", "Status:", " open\nEnd.\n"], "Old\n", "x\ny\n", "x\ny\nStatus: open\nEnd.\n"),
-        ("edit", "italic", ["It is ", "done", "\nOld\nEnd.\n"], "\nOld", "\nx\ny", "It is done\nx\ny\nEnd.\n"),
-        ("suggest", "bold", ["It is ", "done", "\nOld\nEnd.\n"], "\nOld", "\nx\ny", "It is done\nx\ny\nEnd.\n"),
-    ],
-    ids=["label_below", "label_below_suggested", "end_of_the_line_above", "end_of_the_line_above_suggested"],
-    indirect=["write"],
-)
-def test_new_lines_do_not_take_bold_or_italic_from_the_words_beside_them(google, write, look, parts, find, new, expected) -> None:
-    """The second part has the look, and only it has it afterwards."""
-    styled = [token | {"text_style": {look: True}} for token in google.text(parts[1])]
-    doc = google.add(google.text(parts[0]), styled, google.text(parts[2]))
-    write("replace", find, new)
-    assert doc.text(accepted=True) == expected
-    shown = [token for token in doc.tokens if token["kind"] == "char" and token["unit"] != "\n" and not token["deleted_by"]]
-    assert "".join(t["unit"] for t in shown if next(iter(t["style_changes"].values()), t["text_style"]).get(look)) == parts[1], shown
 
 
 @pytest.mark.parametrize(

@@ -703,7 +703,7 @@ def build_list_paragraph_requests(
         # On a bullet, new bullets would only leave an unused list, as a suggestion that nobody sees.
         has_new_bullet = n not in numbers.lines and bulleted and (is_rebulleted or not place.bulleted)
         bullets = _bullet_requests(rng, starts_list=starts_list) if has_new_bullet else []
-        is_restyled = (n in headings or place.in_heading) and (last or style != place.named_style)
+        is_restyled = (n in headings or place.in_heading) and (n < last or style != place.named_style)
         reqs += _paragraph_requests(
             rng, named_style=style if is_restyled else None, leaves_list=leaves_list, keeps_indent=not leaves_list, is_item=bulleted, bullets=bullets
         )
@@ -791,12 +791,20 @@ def _build_text_requests(
             place=replace(place.below, starts_list=place.below.bulleted),
             tab_id=tab_id,
         )
+        # A look for all of the new text skips the heading's line break. The lines below it have none to clear.
+        looks: list[dict[str, Any]] = []
+        for request in text_styles:
+            look = request.get("updateTextStyle")
+            if not look or look["fields"] == "link" or not look["range"]["startIndex"] <= break_index < look["range"]["endIndex"]:
+                looks.append(request)
+            elif first_line:
+                looks += _text_style_requests(base_index, first_line, [(0, utf16_len(first_line), look["textStyle"])], look["fields"], tab_id)
         # The first line stays in the heading's own paragraph.
         is_same_style = base_index in named and named[base_index]["updateParagraphStyle"]["paragraphStyle"]["namedStyleType"] == place.named_style
         numbered = [r for r in styles if r.get("createParagraphBullets", {}).get("bulletPreset") == LIST_NUMBER_PRESET]  # each for all lines of a list
         at_first = [r for r in styles if r not in numbered and next(iter(r.values()))["range"]["startIndex"] == base_index]
         own_line = [r for r in at_first if not (is_same_style and r is named[base_index])]
-        return [*insert_at(base_index, first_line), *insert_at(break_index + 1, f"{lines}\n"), *plain, *text_styles, *new_lines, *own_line, *numbered]
+        return [*insert_at(base_index, first_line), *insert_at(break_index + 1, f"{lines}\n"), *plain, *looks, *new_lines, *own_line, *numbered]
 
     spare = _api_range(break_index, break_index + 1, tab_id)
     last_style = named[last_line]["updateParagraphStyle"]["paragraphStyle"]["namedStyleType"]
