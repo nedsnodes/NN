@@ -67,6 +67,9 @@ def test_a_read_takes_each_value_from_drive_first_and_else_from_the_header(add, 
     assert out["last_full_review"] == {"time": OLD, "text_changed": None, "from": "header"}
     assert out["user_approval"] == {"time": "2026-01-01", "text_changed": None, "from": "drive"}
     assert "drive_values_error" not in out
+    add()
+    out = run(["read"]).out
+    assert (out["owner"], out["owner_from"]) == (OWNER, "header")
 
 
 def test_without_a_value_anywhere_a_read_gives_null(add, run) -> None:
@@ -323,6 +326,14 @@ def test_after_a_failure_at_drive_the_same_command_finishes(google, add, run) ->
     failed = run(LIVE)
     assert failed.state == "error" and "#live" in _header(doc) and not _properties(doc)
     assert run(LIVE).state == "ok" and "nn_user_approval" in _properties(doc)
+    assert [entry["outcome"] for entry in _log()] == ["unconfirmed", "done"]
+
+
+def test_the_log_says_that_an_account_without_the_right_changed_nothing(google, add, run) -> None:
+    doc = add()
+    google.write_failure = 403
+    assert run(["doc_owner_set", "--owner", OWNER]).state == "error" and not _properties(doc)
+    assert [entry["outcome"] for entry in _log()] == ["failed"]
 
 
 def test_after_a_failure_at_drive_a_pinned_approval_finishes_with_the_version_that_the_reason_names(google, add, run) -> None:

@@ -33,7 +33,7 @@ from nn_gdocs.doc_drive_values import (
 from nn_gdocs.doc_header_edit import OWNER_RE, HeaderEdit, HeaderEntryError, check_header_edits, doc_owner, first_tab_text, plan_header_value, plan_status_tag
 from nn_gdocs.google_docs_client import GoogleDocsClient, doc_url, extract_doc_id
 from nn_gdocs.nn_agents_config import find_agent
-from nn_gdocs.nn_gdocs_errors import RevisionConflictError
+from nn_gdocs.nn_gdocs_errors import RevisionConflictError, WriteUnconfirmedError
 from nn_gdocs.notified_agents import build_header_requests
 
 CHANGES_LOG = Path.home() / ".local" / "state" / "NN_logs" / "tools" / "gdocs_tools" / "doc_drive_values.jsonl"  # kept for good: Drive has no history
@@ -109,19 +109,26 @@ def _change(
                 if tries_left:
                     continue
                 return _unchanged("conflict", "the doc kept changing under the write", {**found, "revision_id": None}, old)
-        _log({"command": command, "document_id": doc_id, "title": raw.get("title"), "old": old.as_json(), "new": new.as_json(), **why}, client.account)
+        entry = {"command": command, "document_id": doc_id, "title": raw.get("title"), "old": old.as_json(), "new": new.as_json(), **why}
         if properties:
             try:
                 client.set_drive_properties(doc_id, properties)
             except RuntimeError as exc:
+                is_unclear = isinstance(exc, WriteUnconfirmedError)
+                _log({**entry, "outcome": "unconfirmed" if is_unclear else "failed"}, client.account)
+                now = "may not have" if is_unclear else "doesn't have"
                 header_is = "The header is changed already. " if edits else ""
                 pinned = f", but with --if_revision_id {revision}, which the change of the header made" if edits and if_revision_id else ""
-                raise RuntimeError(f"Drive may not have the new value: {exc} {header_is}To finish, run the same command again{pinned}.") from exc
+                raise RuntimeError(
+                    f"Drive {now} the new value: {exc} {header_is}To finish, once the cause is gone, run the same command again{pinned}."
+                ) from exc
+        _log({**entry, "outcome": "done"}, client.account)
         return {**done, "revision_id": revision}
     raise AssertionError("the last try returns")
 
 
 def _log(entry: dict[str, Any], account: str) -> None:
+    """Add a line to the log. Its outcome says whether Drive has the new values: done, failed (it refused them) or unconfirmed (no clear answer)."""
     CHANGES_LOG.parent.mkdir(parents=True, exist_ok=True)
     who = {"time": datetime.now(UTC).isoformat(timespec="seconds"), "account": account, "agent": os.environ.get("NN_AGENT_NAME") or None}
     with CHANGES_LOG.open("a", encoding="utf-8") as log:
