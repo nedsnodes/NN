@@ -842,6 +842,19 @@ def test_a_dry_run_leaves_the_counts_alone(tmp_path, capsys):
     assert code == 1 and "back_sign" in result["entry"] and read_counts(tmp_path) == before != {}
 
 
+@pytest.mark.parametrize(
+    ("signs", "counts", "post"), [([BACK], True, True), ([COSTLY], True, False), (None, False, True)], ids=["entry", "no entry", "search fails"]
+)
+def test_a_dry_run_plans_the_counts_file_and_the_post(tmp_path, capsys, signs, counts, post):
+    paths = _with_signs(tmp_path, ONE_FAILURE, *(signs or []))
+    if signs is None:
+        paths.signs_file.write_text("{oops")
+    code, result = _run(paths, capsys, "--dry-run")
+    planned = "\n".join(result["planned"])
+    assert ("root_cause_signs_counts.json" in planned) is counts
+    assert (code, "maintenance_manager" in planned.replace("nn-agents/maintenance_manager", "")) == (int(post), post)
+
+
 def test_a_digest_that_was_not_sent_keeps_its_signs_and_counts(tmp_path, capsys):
     paths, runner = _with_signs(tmp_path, ONE_FAILURE, COSTLY), _Runner()
     assert _run(paths, capsys, "--hours", "168", runner=_Runner(returncode=1))[0] == 2

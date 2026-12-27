@@ -117,6 +117,40 @@ def test_spaces_in_a_transcripts_json_make_no_difference(tmp_path, capsys, separ
         assert _hits(tmp_path, capsys, kinds=[kind]) == 1, kind
 
 
+def test_a_text_about_the_signs_never_hits(tmp_path, capsys):
+    texts = ["boom, says root_cause_signs", 'boom {"known_case": 1}', "boom " + "x" * 3500 + " root_cause_signs " + "x" * 1500, "boom, a known_case"]
+    records = [record for n, text in enumerate(texts) for record in _call(RECENT, text, n)]
+    records += [_record(RECENT, "user", text, 100 + n) for n, text in enumerate(texts)] + [_said(RECENT, text, 200 + n) for n, text in enumerate(texts)]
+    _write(tmp_path, records)
+    for kind in ("FAIL", "USER", "SAY"):
+        assert _hits(tmp_path, capsys, kinds=[kind]) == 1, kind  # only the last: it lacks the quotes
+
+
+@pytest.mark.parametrize("failed", [True, False])
+def test_a_result_given_as_a_list_of_texts_is_seen(tmp_path, capsys, failed):
+    _write(tmp_path, _call(RECENT, [{"type": "text", "text": "quiet"}, {"type": "text", "text": "boom"}], failed=failed))
+    assert _hits(tmp_path, capsys, kinds=["FAIL" if failed else "OUT"]) == 1
+
+
+def test_mac_transcripts_are_searched_and_a_copy_there_counts_once(tmp_path, capsys):
+    _write(tmp_path, _call(RECENT, number=1))
+    (path,) = tmp_path.glob(".claude/projects/*/s.jsonl")
+    mac = tmp_path / ".local/state/nn-agents/mac-transcripts/-Users-u-NN-worktrees-macagent/s.jsonl"
+    mac.parent.mkdir()
+    path.replace(mac)
+    _write(tmp_path, _call(RECENT, number=2))
+    code, out = _run(tmp_path, capsys, [make_sign()])
+    assert (code, out["hits"]) == (1, {"boom_sign": 2}) and "macagent" in out["entry"]
+    _write(tmp_path, [*_call(RECENT, number=1), *_call(RECENT, number=2)])
+    assert _hits(tmp_path, capsys) == 2
+
+
+def test_a_missing_folder_of_mac_transcripts_stops_nothing(tmp_path, capsys):
+    _write(tmp_path, _call(RECENT))
+    (tmp_path / ".local/state/nn-agents/mac-transcripts").rmdir()
+    assert _hits(tmp_path, capsys) == 1
+
+
 def test_a_text_is_seen_on_one_line_with_tokens_hidden(tmp_path, capsys):
     _write(tmp_path, _call(RECENT, "boom\nnext ghp_" + "a" * 36))
     assert _hits(tmp_path, capsys, pattern=r"^boom \\n next") == 1
@@ -157,6 +191,13 @@ def test_hits_count_from_two_hours_after_the_fix(tmp_path, capsys, zone):
     _write(tmp_path, _call(late, number=3), agent="b")
     code, out = _run(tmp_path, capsys, signs)
     assert (code, out["output_state"], out["hits"]) == (1, "found", {"boom_sign": 1})
+
+
+def test_the_entry_gives_the_command_that_judges_each_fixed_sign(tmp_path, capsys):
+    _write(tmp_path, _call(RECENT))
+    _, out = _run(tmp_path, capsys, [make_sign(), make_sign("other_sign")])
+    for sign in ("boom_sign", "other_sign"):
+        assert f"nn.operations.maintenance.root_cause_signs --judged {sign}" in out["entry"]
 
 
 def test_the_entry_says_what_is_back_and_shows_the_last_3_hits(tmp_path, capsys):
@@ -207,6 +248,16 @@ def test_check_searches_half_an_hour_around_each_known_case(tmp_path, capsys):
     code, out = _run(tmp_path, capsys, signs, "--check", "too_late")
     assert (code, out["output_state"], out["missed"]) == (1, "sign_missed_its_case", ["too_late"])
     assert not (tmp_path / COUNTS_FILE).exists()
+
+
+def test_check_searches_nothing_from_the_fix_on(tmp_path, capsys):
+    case = datetime(2026, 11, 20, 12, 0, tzinfo=UTC)
+    fixed = case + timedelta(minutes=10)
+    seconds = {"before": -1, "at_the_fix": 0, "after": 60}
+    _write(tmp_path, [r for n, (name, s) in enumerate(seconds.items()) for r in _call(fixed + timedelta(seconds=s), f"<{name}>", n)])
+    signs = [make_sign(name, pattern=f"<{name}>", fixed=fixed.isoformat()) for name in seconds]
+    code, out = _run(tmp_path, capsys, signs, "--check", "all")
+    assert (code, sorted(out["missed"])) == (1, ["after", "at_the_fix"])
 
 
 # --- --judged ---
