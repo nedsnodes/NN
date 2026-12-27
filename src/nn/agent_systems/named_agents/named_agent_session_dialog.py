@@ -5,7 +5,7 @@ and the new session's first prompt tells it to read that file (named_agent_sessi
 
 The dialog keeps, word for word: what the user typed, what the agent wrote, messages from other agents and the agent's
 SendMessage texts. Queued messages that the old session never read come last. It leaves out tool calls and results,
-thinking, subagents, task notifications, skill texts, compaction summaries and launch prompts.
+thinking, subagents, task notifications, skill texts, compaction summaries and launch prompts. Of a long dialog, the oldest messages are left out.
 
 It is a helper of named_agent_start, not a command.
 """
@@ -25,6 +25,7 @@ from zoneinfo import ZoneInfo
 from nn.common.prompt_file__common import read_prompt_file
 
 PACIFIC = ZoneInfo("America/Los_Angeles")
+PREVIOUS_DIALOG_MAX_CHARACTERS = 200_000
 LAUNCH_PROVENANCE_PROMPT_FILE = Path(__file__).with_name("named_agent_start__provenance__prompt.md")
 PEER_MESSAGE_PATTERN = re.compile(r"<cross-session-message([^>]*)>\n?(.*?)\n?</cross-session-message>", re.DOTALL)
 SLASH_COMMAND_PATTERN = re.compile(r"<command-name>(.*?)</command-name>", re.DOTALL)
@@ -153,19 +154,26 @@ def format_turn(turn: Turn) -> str:
 
 
 def format_session_dialog(dialog: SessionDialog, transcript: Path) -> str:
-    parts = [
+    """The dialog's newest messages, up to PREVIOUS_DIALOG_MAX_CHARACTERS. The newest one, and those that were never read, stay whole in any case."""
+    turns = [format_turn(turn) for turn in dialog.turns]
+    unread = [format_turn(turn) for turn in dialog.unread]
+    if unread:
+        unread.insert(0, "=== NEVER READ: queued messages that no record shows the old session reading ===\n")
+    characters = sum(len(text) + 1 for text in turns + unread)
+    first_kept = left_out = 0
+    while characters - left_out > PREVIOUS_DIALOG_MAX_CHARACTERS and first_kept < len(turns) - 1:
+        left_out += len(turns[first_kept]) + 1
+        first_kept += 1
+    header = (
         f"The dialog of session {transcript.stem}, written by a program from {transcript}.\n"
         f"Left out: tool calls and results, thinking, task notifications, and what {dialog.subagent_calls} subagent and workflow calls were asked and reported. "
         "AGENT TO shows a message the agent tried to send; the transcript says whether it was refused. "
         "The user's answers to the question tool, and their reasons for rejecting a tool call, are only in the transcript."
         + (f" {dialog.unreadable_lines} transcript lines could not be read." if dialog.unreadable_lines else "")
+        + (f" The dialog is long, so its oldest {left_out:,} characters are left out too: they are only in the transcript." if left_out else "")
         + "\n"
-    ]
-    parts += [format_turn(turn) for turn in dialog.turns]
-    if dialog.unread:
-        parts.append("=== NEVER READ: queued messages that no record shows the old session reading ===\n")
-        parts += [format_turn(turn) for turn in dialog.unread]
-    return "\n".join(parts)
+    )
+    return "\n".join([header, *turns[first_kept:], *unread])
 
 
 def write_previous_dialog(transcript: Path, dialog_file: Path) -> tuple[SessionDialog, int]:
@@ -174,11 +182,16 @@ def write_previous_dialog(transcript: Path, dialog_file: Path) -> tuple[SessionD
     if not dialog.turns and not dialog.unread:
         raise ValueError("it holds no dialog")
     text = format_session_dialog(dialog, transcript)
-    dialog_file.parent.mkdir(parents=True, exist_ok=True)
-    with tempfile.NamedTemporaryFile("w", encoding="utf-8", dir=dialog_file.parent, prefix=f".{dialog_file.name}.", delete=False) as file:
-        file.write(text)  # the temporary file is readable only by its owner, like the transcript
-    os.replace(file.name, dialog_file)
+    replace_private_file(dialog_file, text)
     return dialog, len(text)
+
+
+def replace_private_file(path: Path, text: str) -> None:
+    """Write text to path in one step, readable only by its owner, like the transcript that it comes from."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.NamedTemporaryFile("w", encoding="utf-8", dir=path.parent, prefix=f".{path.name}.", delete=False) as file:
+        file.write(text)
+    os.replace(file.name, path)
 
 
 if __name__ == "__main__":
