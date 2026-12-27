@@ -1,6 +1,6 @@
 ---
 name: rename-or-move-everywhere
-description: Rename or move something in NN everywhere at once, in code, Google Docs, agents and ned-box, with the tool rename_or_move_everywhere, which plans first and can undo. Use before you rename or move a term, module, file, folder, Google Doc or named agent that is named in more than one place, before you search and replace a name by hand, and when you find an old name that a rename left behind.
+description: Rename something in NN, or move a file or repo folder, everywhere at once, in code, Google Docs, agents and ned-box, with the tool rename_or_move_everywhere, which plans first and can undo. Use before you rename or move a term, module, file, folder, Google Doc or named agent that is named in more than one place, before you search and replace a name by hand, and when you find an old name that a rename left behind.
 ---
 
 # Rename or Move Everywhere
@@ -12,7 +12,9 @@ The tool finds every place that holds an old name and changes them all. It chang
 - Keep all files of the rename, such as names.json below, in one folder: ~/.local/state/nn-agents/YOUR_NAME/rename_NEW_NAME/, never in a checkout. Write their whole paths in the commands, which are shortened here. The journals are what undo needs.
 - Exit 2 always means that a command couldn't finish. Do what its reason says and run it again: it goes on from there. After a rate limit, wait a minute first.
 
-If only a Google Doc's title changes, use `GDOCS rename DOC --title NEW --expect-title OLD` instead. It changes the title and the words of the links to the doc, and names in links_left the links that you must still change.
+The tool renames Google Docs and Drive folders, but doesn't move them into another Drive folder: that is a separate step in Drive.
+
+If only the title of a Google Doc changes, and the doc isn't exported to Git, use `GDOCS rename DOC --title NEW --expect-title OLD` instead. It changes the title and the words of the links to the doc, and names in links_left the links that you must still change.
 
 ## 1. Settle the names
 
@@ -59,15 +61,15 @@ Files and doc titles don't match until this is done, and the export of prompts a
 
 ## 5. Change agents, exports and ned-box, if they hold the old name
 
-Do this only if you rename a named agent, an exported file's path or something that ned-box's settings name. That is so if machine_moves in what `plan` prints isn't 0, or if plan.json has places whose path starts with ~/.
+Do this only if you rename a named agent, an exported file's path or something that ned-box's settings name. What `plan` prints tells: machine_moves isn't 0, or counts has machine or machine_name. machine_exported alone doesn't count: those are copies of Google Docs, which a daily job writes anew.
 
 1. Before the merge, agree on the time with nn-leader, who changes the Mac's settings, and with docs_manager, because no export may run meanwhile. Each agent that gets a new name must be parked by then. So you can't rename yourself: ask nn-leader for another agent.
 2. In the same minute as the merge, and before part 4, `TOOL apply_export_config names.json --journal journal_machine.jsonl`. After part 4, `TOOL apply_machine names.json --journal journal_machine.jsonl`. Do what by_hand in the result says.
 
 ## 6. Check, and tell
 
-1. Save the docs again, because docs.json still has the old text. Then `TOOL check names.json --docs_file docs.json --plan_file check.json`. Exit 0 means that no old name is left. Exit 1 is right as long as only exported files are left (group exported in check.json), or places that wait for somebody. For any other place, go back to part 2.
-2. Get the exports done. For pages, ask docs_manager. For prompts and skills, run `uv run python -m nn.pinfo.docs_system.plain_text_masters_export` on a branch, and open a pull request of your own. For AGENTS.md, ask agent_instructions_manager.
+1. Save the docs again, because docs.json still has the old text. Then `TOOL check names.json --docs_file docs.json --plan_file check.json`. Exit 0 means that no old name is left. Exit 1 is right as long as only exported files are left (exported, machine_exported and AGENTS.md in counts), or places that wait for somebody. For any other place, go back to part 2.
+2. Get the exports done. For pages, ask docs_manager. For prompts and skills, run `uv run python -m nn.pinfo.docs_system.plain_text_masters_export` on a branch, and open a pull request of your own. For AGENTS.md, ask agent_instructions_manager. For machine_exported places, run `uv run --project ~/NN python -m nn.operations.maintenance.instructions_export_drift_check --apply` on ned-box.
 3. When the exports are merged, get the newest main into your worktree and check once more. Then tell everyone you asked or told before.
 
-To undo: `TOOL undo names.json --journal JOURNAL --account ACCOUNT`, first with journal_machine.jsonl, then with journal_docs.jsonl. Leave out a journal that you don't have. Take the code back with a pull request that reverts yours, merged at the same time.
+To undo: `TOOL undo names.json --journal JOURNAL --account ACCOUNT`, first with journal_machine.jsonl, then with journal_docs.jsonl. Leave out a journal that you don't have. Take the code back with a pull request that reverts yours, merged at the same time. Then take back by hand what no journal holds (your suggestions and edits by hand), get the exports done again, because they have the new names, and plan once more to see that everything has its old name.

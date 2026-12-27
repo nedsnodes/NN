@@ -11,6 +11,7 @@ import re
 import shlex
 import sys
 import tempfile
+import threading
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -18,7 +19,7 @@ from typing import TYPE_CHECKING, Any
 import httpx
 
 from nn_gdocs.doc_text_index import _flatten_tabs
-from nn_gdocs.docs_text_find import _about, _addresses, _View
+from nn_gdocs.docs_text_find import READS_AT_ONCE, _about, _View, link_addresses
 from nn_gdocs.junk_doc_check import EXPORTS_AT_ONCE, docs_to_search
 from nn_gdocs.nn_agents_config import nn_folder
 from nn_gdocs.nn_gdocs_errors import ApiNotFoundError
@@ -35,7 +36,7 @@ def _text_and_hrefs(page_html: str) -> dict[str, Any]:
     page = _COMMENT_MARK_RE.sub("", _COMMENT_RE.sub("", page))
     text = re.sub(r"</(?:p|h\d|li|tr|td)>|<br[^>]*>", "\n", page)
     text = html.unescape(re.sub(r"<[^>]+>", "", text)).replace("\xa0", " ")
-    return {"text": text, "hrefs": list(dict.fromkeys(_addresses(page)))}
+    return {"text": text, "hrefs": list(dict.fromkeys(address for address in link_addresses(page) if not address.startswith("#")))}
 
 
 def _read_text_and_hrefs(client: GoogleDocsClient, doc_id: str) -> dict[str, Any]:
@@ -55,13 +56,16 @@ def save_docs_text(client: GoogleDocsClient, file: Path) -> dict[str, Any]:
     if not folder:
         raise ValueError("No NN folder is set, so there are no docs to save. Set NN_GDOCS_DEFAULT_FOLDER, or folder_id in ~/.config/nn-agents/nn-agents.json.")
 
+    reads = threading.Semaphore(READS_AT_ONCE)  # all Claude agents share one read quota
+
     def load(doc: dict[str, Any]) -> dict[str, Any]:
         about = {key: doc[key] for key in ("id", "name", "folder")}
         try:
             try:
                 return {**about, **_text_and_hrefs(client.export_html(doc["id"]))}
             except (RuntimeError, httpx.HTTPError):
-                return {**about, **_read_text_and_hrefs(client, doc["id"])}
+                with reads:
+                    return {**about, **_read_text_and_hrefs(client, doc["id"])}
         except (RuntimeError, httpx.HTTPError) as exc:
             return {**about, "error": " ".join(str(exc).split()) or type(exc).__name__}
 
@@ -71,9 +75,12 @@ def save_docs_text(client: GoogleDocsClient, file: Path) -> dict[str, Any]:
         raise RuntimeError(f"Nothing was saved, because the NN docs couldn't be listed: {exc}") from exc
     with ThreadPoolExecutor(EXPORTS_AT_ONCE) as pool:
         docs = list(pool.map(load, listed))
-    with tempfile.NamedTemporaryFile("w", encoding="utf-8", dir=file.parent, suffix=".tmp", delete=False) as new_file:  # only its owner may read it
-        json.dump(docs, new_file, ensure_ascii=False, indent=1)
-    Path(new_file.name).replace(file)
+    text = json.dumps(docs, ensure_ascii=False, indent=1)
+    is_same = file.is_file() and file.stat().st_mode & 0o777 == 0o600 and file.read_text(encoding="utf-8") == text
+    if not is_same:
+        with tempfile.NamedTemporaryFile("w", encoding="utf-8", dir=file.parent, suffix=".tmp", delete=False) as new_file:  # only its owner may read it
+            new_file.write(text)
+        Path(new_file.name).replace(file)
     failed = [{**_about(doc), "why": doc["error"]} for doc in docs if "error" in doc]
     reasons = [f"couldn't read {doc['title']} ({doc['document_id']}), so its text isn't in {file}: {doc['why']}" for doc in failed]
     if failed:
@@ -82,6 +89,7 @@ def save_docs_text(client: GoogleDocsClient, file: Path) -> dict[str, Any]:
         )
     return {
         "output_state": "partly_saved" if failed else "saved",
+        "changed": not is_same,
         "file": str(file),
         "docs": len(docs) - len(failed),
         "docs_failed": failed,

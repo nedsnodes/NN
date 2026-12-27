@@ -33,7 +33,8 @@ def _two_docs(google):
     first.comment_on("more", "comment.1", "The user")
     first.drive = {"parents": [google.nn_folder_id]}
     second = google.add(google.text(HEADER + "Short.\n"), doc_id="1secondDocOfTheFolder", title="second__AA")
-    second.drive = {"parents": [google.nn_folder_id]}
+    google.folders["below"] = [google.nn_folder_id]
+    second.drive = {"parents": ["below"]}
     return first
 
 
@@ -48,12 +49,18 @@ def test_the_file_holds_each_docs_text_and_addresses(google, run_command, tmp_pa
     result = run_command("docs_text_save", str(file))
     assert (result.state, result.exit_code, result.out["docs"], result.out["docs_failed"]) == ("saved", 0, 2, []), result
     docs = {doc["name"]: doc for doc in json.loads(file.read_text())}
-    assert set(docs) == {"first__AA", "second__AA"} and docs["first__AA"]["id"] == google.doc_id and "folder" in docs["first__AA"]
+    assert (
+        set(docs) == {"first__AA", "second__AA"}
+        and docs["first__AA"]["id"] == google.doc_id
+        and [docs[name]["folder"] for name in ("first__AA", "second__AA")] == ["", "below"]
+    )
     text = docs["first__AA"]["text"]
     assert all(words in text for words in ("See the page & more. Going.", "cell one", "cell two", "End.", "In the second tab.")), text
     assert "Only suggested" not in text and "Please look" not in text and "[a]" not in text, text
-    assert "https://example.com/a%20b" in docs["first__AA"]["hrefs"]
+    assert docs["first__AA"]["hrefs"] == ["https://example.com/a%20b"]
     assert stat.S_IMODE(file.stat().st_mode) == 0o600 and first.snapshot() == before and list(tmp_path.glob("*.tmp")) == []
+    again = run_command("docs_text_save", str(file))
+    assert (result.out["changed"], again.out["changed"], again.state) == (True, False, "saved")
 
 
 def test_a_doc_that_can_not_be_read_has_an_error_in_the_file(google, run_command, tmp_path) -> None:
