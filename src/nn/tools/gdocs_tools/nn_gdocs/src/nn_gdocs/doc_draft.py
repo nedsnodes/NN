@@ -204,8 +204,8 @@ def _paragraph_lines(content: list[dict[str, Any]], marks: Mapping[int, str], is
         mark = "" if in_cell else _HEADING_MARKS.get(paragraph.get("paragraphStyle", {}).get("namedStyleType", ""), "")
         number = ""
         if not mark and not in_cell and (shown := marks.get(element.get("startIndex", -1), "")):
-            mark = shown if shown == LIST_MARKER else _NUMBER if text else ""
-            number = shown if mark == _NUMBER else ""
+            mark = shown if shown == LIST_MARKER else _NUMBER
+            number = shown if mark == _NUMBER and text else ""
         hidden_mark = mark if not text or mark == LIST_MARKER and text.startswith(LIST_MARKER) else ""
         if hidden_mark:
             mark = ""
@@ -514,7 +514,7 @@ class _ChangeFinder:
             return
         if old.newline_at is None:
             return  # the row of dashes below a table's first row
-        new = re.sub(r"^\d+\.(?: |$)", _NUMBER, new) if old.number else self.typed.get(new, new)
+        new = re.sub(r"^\d+\.(?: |$)", _NUMBER, new) if _NUMBER in (old.mark, old.hidden_mark) else self.typed.get(new, new)
         if old.holds_more and not old.words:
             self.found.refuse(new, _HOLDS_MORE)
             return
@@ -523,7 +523,7 @@ class _ChangeFinder:
             return
         if not is_fenced and not self._is_code(old.newline_at):
             new = _WIDE_ITEM_RE.sub(LIST_MARKER, new)
-        if old.hidden_mark and not _MARK_RE.match(new):
+        if old.hidden_mark not in ("", _NUMBER) and not _MARK_RE.match(new):  # words for an empty numbered item need no number
             what = "a heading" if old.hidden_mark != LIST_MARKER else "a list item"
             why = f"In the doc this line is {what}, which the draft can't show. Start it with {old.hidden_mark!r}, or put the words in a new line below it."
             self.found.refuse(new, why)
@@ -680,7 +680,7 @@ class _ChangeFinder:
         ends_list = {"ends_list": True} if below and ({below.mark, below.hidden_mark} & {*_LIST_MARKS} or adds_items and below.is_item) else {}
         if newline_at is not None and self._follows_block(above) and above == len(self.lines) - 1:
             if self.lines[above].hidden_mark:  # it would make a heading or list item of the text
-                self._insert(newline_at, text + "\n", new[0], **({"ends_list": True} if self.lines[above].hidden_mark == LIST_MARKER else {}))
+                self._insert(newline_at, text + "\n", new[0], **({"ends_list": True} if self.lines[above].hidden_mark in _LIST_MARKS else {}))
                 return
             # The empty line that Google keeps at the end takes the new text, below any that was added above it.
             self._insert(newline_at, "\n" + text if newline_at in self.inserts else text, new[0])

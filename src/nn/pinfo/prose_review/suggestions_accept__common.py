@@ -12,7 +12,8 @@ from typing import NamedTuple
 
 # What a marker holds if we don't know the suggestions: anything, with brackets only in pairs. In it, a link [[NAME]] nests two deep.
 _IN_BRACKETS = r"(?:[^\[\]]|\[(?:[^\[\]]|\[[^\[\]]*\])*\])*"
-_LINE_MARKS = r"[ \t#|-]*"  # what nn-gdocs read adds to a heading, a list item or a table's row
+_LINE_MARKS = r"[ \t#|-]*"  # what nn-gdocs read adds to a heading, a bullet or a table's row
+_ITEM_NUMBER = r"(?:\d+\. )?"  # and to a numbered list item
 
 
 class DocPart(NamedTuple):
@@ -29,7 +30,7 @@ def split_at_suggestions(text: str, suggested_texts: Collection[str] | None = No
     held = _IN_BRACKETS if suggested_texts is None else _any_of_these(suggested_texts)
     deletion = rf"\[-SUGGESTED_DEL:{held}\]"
     marker_re = re.compile(rf"{deletion}|\[\+SUGGESTED_INS:(?P<insertion>{held})\]|\[[+-]SUGGESTED_LINK:(?P<link>{held})\]")
-    deleted_line_re = re.compile(rf"^{_LINE_MARKS}(?:{deletion}{_LINE_MARKS})+$", re.MULTILINE)
+    deleted_line_re = re.compile(rf"^{_ITEM_NUMBER}{_LINE_MARKS}(?:{deletion}{_LINE_MARKS})+$", re.MULTILINE)
     text = deleted_line_re.sub(lambda line: "".join(re.findall(deletion, line[0])), text)
     parts, done = [], 0
     for marker in marker_re.finditer(text):

@@ -88,6 +88,7 @@ REAL_PROMPT_FILES = {
 
 # Prompt files whose text shows an answer as JSON, which the test of REAL_PROMPT_FILES would take for a field that wasn't filled in.
 PROMPT_FILES_WITH_JSON = [
+    REPO_ROOT / "src/nn/pinfo/prose_review/changed_paragraphs_cold_read/changed_paragraphs_cold_read__prompt.md",
     REPO_ROOT / "src/nn/pinfo/prose_review/glossary_definition_check/glossary_definition_check__prompt.md",
     REPO_ROOT / "src/nn/pinfo/prose_review/tool_message_cold_read/tool_message_list__prompt.md",
     REPO_ROOT / "src/nn/pinfo/prose_review/tool_message_cold_read/tool_message_read__prompt.md",

@@ -13,8 +13,8 @@ NN's Python files:
   - a conftest.py stands in its directory or above it.
 
 All tests run when a changed file sets up every test (is_setup_of_all_tests), or when no test reaches it and it isn't known to be harmless
-(is_untested_by_design): then the links may have missed something. Other names that code puts together while it runs aren't seen, so GitHub
-still runs every test on main. Before a merge, its check of the pull request and the merge gate run only the affected ones.
+(is_untested_by_design): then the links may have missed something. Other names that code puts together while it runs aren't seen, so
+all_tests_timer_run still runs every test on main, every few hours. Before a merge, only the affected ones run.
 
 A file in src/nn that was added or deleted, and that no test reaches, is harmless too. If a test used it before, or uses it now, a link on the
 way to it is gone or new, so a file on that way changed as well, and that file selects the test. Links are read only from Python files, so a file
