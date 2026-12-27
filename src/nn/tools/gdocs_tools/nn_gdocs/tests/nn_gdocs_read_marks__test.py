@@ -13,8 +13,10 @@ PAGE_URL = f"https://docs.google.com/document/d/{PAGE}/edit"
 
 
 @pytest.fixture
-def read(google, run_command, monkeypatch):
-    """Read a doc made of these parts, in an NN folder that also holds the doc some_page. Gives the text below the header."""
+def read(google, run_command, run_mcp_tool, monkeypatch):
+    """Read a doc made of these parts, in an NN folder that also holds the doc some_page, with the command and the MCP tool.
+
+    Gives the text below the header."""
     monkeypatch.setenv("NN_GDOCS_DEFAULT_FOLDER", google.nn_folder_id)
     google.add(google.text("Text.\n"), doc_id=PAGE, title="some_page").drive = {"parents": [google.nn_folder_id]}
 
@@ -22,6 +24,7 @@ def read(google, run_command, monkeypatch):
         doc = google.add(google.text(HEADER), *(google.text(part) if isinstance(part, str) else part for part in parts))
         doc.add_thread("suggestion", "suggest.a", "The user")
         text = run_command("read", google.doc_id).out["text"]
+        assert run_mcp_tool("gdocs_read", doc_id_or_url=google.doc_id)["text"] == text
         assert text.startswith(HEADER), text
         return text.removeprefix(HEADER)
 
@@ -37,7 +40,7 @@ def _restyled(tokens: list[dict], new_style: dict) -> list[dict]:
     [
         ("this", {}, {"link": {"url": URL}}, f"[+SUGGESTED_LINK:[this]({URL})]"),
         ("some_page", {}, {"link": {"url": PAGE_URL}}, "[+SUGGESTED_LINK:[[some_page]]]"),
-        ("this", {}, {"link": {"headingId": "h.a"}}, "[+SUGGESTED_LINK:this]"),
+        ("this", {}, {"link": {"heading": {"id": "h.a", "tabId": "t.0"}}}, "[+SUGGESTED_LINK:this]"),
         ("this", {"link": {"url": URL}}, {}, "[-SUGGESTED_LINK:this]"),
         ("this", {}, {"bold": True}, "this"),
     ],

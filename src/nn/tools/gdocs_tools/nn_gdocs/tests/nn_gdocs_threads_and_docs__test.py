@@ -956,10 +956,11 @@ def test_export_leaves_a_command_as_it_is_so_that_it_can_be_run(google, run_comm
         assert words in markdown, (words, markdown)
 
 
-def test_export_keeps_typed_marks_as_text(google, run_command) -> None:
+def test_export_keeps_typed_marks_as_text(google, run_command, run_mcp_tool) -> None:
     """Words that look like Markdown or HTML stay words. How they are escaped isn't promised."""
     google.add(google.text(HEADER + "Give <name> here.\n# not a heading\n1. not an item\n"), google.table(["Name", "x"], ["a | b", "c"]), google.text("End.\n"))
     markdown = run_command("export", google.doc_id).out["markdown"]
+    assert run_mcp_tool("gdocs_export_md", doc_id_or_url=google.doc_id)["markdown"] == markdown
     assert re.search(r"(\\<|&lt;)name", markdown) and "not a heading" in markdown and "not an item" in markdown, markdown
     assert not re.search(r"^ *(# |1\. )", markdown, re.MULTILINE), markdown
     (row,) = [line for line in markdown.splitlines() if re.search(r"\ba\b.*\bb\b.*\bc\b", line)]
