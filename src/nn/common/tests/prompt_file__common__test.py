@@ -45,6 +45,7 @@ REAL_PROMPT_FILES = {
         "helper": "trial-manager-quiet-park",
         "later_turn": " A later turn does not cancel the park.",
     },
+    named_agent_park.NEXT_PROMPT_FILE.with_name("named_agent_park_next_hand_off__prompt.md"): {"name": "trial-manager"},
     **{
         REPO_ROOT / "src/nn/agent_systems/agent_memory/user_decision_check" / name: fields
         for name, fields in {
