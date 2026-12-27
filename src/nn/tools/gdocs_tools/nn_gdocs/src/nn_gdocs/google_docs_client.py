@@ -1209,7 +1209,7 @@ class Replacement:
             changed = set()
         elif old_lines == new_lines:
             words = split_at_line_breaks(self.raw, self.target, tab_id=self.tab_id, tab_id_only=self.tab_id_only)
-            changed = {words[n].start_index for n in kinds}
+            changed = {words[n].start_index if n else self.first.paragraph_start for n in kinds}
         else:
             changed = {self.first.paragraph_start} if 0 in kinds else set()  # of one paragraph, the first new line stays what it was
             changed |= {self.last.paragraph_start} if old_lines > 1 and new_lines - 1 in kinds else set()
