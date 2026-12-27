@@ -1,0 +1,161 @@
+"""tools__contract, sections 8 and 9: auth status, and how a refreshed sign-in is saved."""
+
+from __future__ import annotations
+
+import json
+import os
+import resource
+from pathlib import Path
+from types import SimpleNamespace
+
+import httpx
+import pytest
+
+HOUR = 3600
+
+
+def _tokens_folder() -> Path:
+    return Path(os.environ["NN_GDOCS_CONFIG_DIR"], "tokens")
+
+
+def _change_token_file(**fields: str) -> Path:
+    (token_file,) = _tokens_folder().iterdir()
+    token_file.write_text(json.dumps(json.loads(token_file.read_text()) | fields))
+    return token_file
+
+
+def _add_account(name: str) -> None:
+    """Give another account a token file, whose refresh token holds its name."""
+    first = _tokens_folder() / "claude.json"
+    first.with_name(f"{name}.json").write_text(json.dumps(json.loads(first.read_text()) | {"refresh_token": f"made-up-{name}"}))
+
+
+@pytest.fixture
+def sign_in_server(monkeypatch) -> SimpleNamespace:
+    """A fake of Google's sign-in server. It refuses a refresh that holds one of ``refused``, and lists what it is asked in ``asked``."""
+    server = SimpleNamespace(refused=[], asked=[], seconds_left={})
+
+    def send(url, method="GET", body=None, headers=None, **_more):
+        server.asked.append(url)
+        is_refused = any(words in str(body) for words in server.refused)
+        answer = (
+            {"error": "invalid_grant", "error_description": "made-up-secret"}
+            if is_refused
+            else {"access_token": "made-up-new", "expires_in": 3600, "token_type": "Bearer"}
+        )
+        return SimpleNamespace(status=400 if is_refused else 200, headers={}, data=json.dumps(answer).encode())
+
+    monkeypatch.setattr("nn_gdocs.agent_oauth_tokens.Request", lambda: send)
+    monkeypatch.setattr("nn_gdocs.nn_gdocs__cli.refresh_token_expires_in", server.seconds_left.get)
+    return server
+
+
+# auth status (section 8).
+
+
+@pytest.mark.parametrize(("works", "state", "exit_code"), [(True, "ok", 0), (False, "unhealthy", 1)])
+def test_auth_status_tests_the_sign_in_with_google_only(google, run_command, sign_in_server, works, state, exit_code) -> None:
+    _change_token_file(token_uri="https://example.com/token")
+    sign_in_server.refused = [] if works else ["made-up"]
+    result = run_command("auth", "status")
+    assert (result.state, result.exit_code) == (state, exit_code), result
+    # The refresh goes to Google, whatever address the token file names. The later check of when the sign-in expires is replaced here.
+    asked = sign_in_server.asked
+    assert asked and all(httpx.URL(url).host.endswith(".googleapis.com") for url in asked), asked
+    assert "made-up-" not in json.dumps(result.out) + result.stderr
+
+
+def test_auth_status_tests_every_account_or_only_the_one_that_is_named(google, run_command, sign_in_server) -> None:
+    _add_account("codex")
+    _add_account("agy")
+    sign_in_server.refused = ["made-up-codex"]
+    # NN_GDOCS_ACCOUNT, which the fixtures set to a good account, doesn't count.
+    for account, state, exit_code in ((None, "unhealthy", 1), ("codex", "unhealthy", 1), ("agy", "ok", 0)):
+        result = run_command("auth", "status", account=account)
+        assert (result.state, result.exit_code) == (state, exit_code), (account, result)
+        statuses = {"claude": "ok", "codex": "error", "agy": "ok"}
+        assert {a["account"]: a["status"] for a in result.out["accounts"]} == ({account: statuses[account]} if account else statuses), result
+    for path in _tokens_folder().iterdir():
+        path.unlink()
+    result = run_command("auth", "status", account=None)
+    assert (result.state, result.exit_code, result.out["accounts"]) == ("unhealthy", 1, []), result
+
+
+def _check_of_the_expiry(answer):
+    """The real check of when a sign-in expires, for each account, with Google's answer to it."""
+    from nn_gdocs import agent_oauth_tokens  # imported here, because the google fixture imports nn_gdocs afresh
+
+    def check(account: str) -> int | None:
+        return agent_oauth_tokens.refresh_token_expires_in(account, http_client=httpx.Client(transport=httpx.MockTransport(answer)))
+
+    return check
+
+
+@pytest.mark.parametrize(("left", "is_warned"), [({"refresh_token_expires_in": 1629}, True), ({}, False)], ids=["soon", "never"])
+def test_auth_status_takes_the_time_left_from_googles_answer(google, run_command, sign_in_server, monkeypatch, left, is_warned) -> None:
+    check = _check_of_the_expiry(lambda _request: httpx.Response(200, json={"access_token": "made-up-new", "token_type": "Bearer", **left}))
+    assert check("claude") == left.get("refresh_token_expires_in")
+    monkeypatch.setattr("nn_gdocs.nn_gdocs__cli.refresh_token_expires_in", check)
+    result = run_command("auth", "status")
+    assert result.state == "ok" and bool(result.out.get("warnings")) is is_warned, result
+
+
+def _is_down(_request) -> httpx.Response:
+    raise httpx.ConnectError("made-up-secret")
+
+
+@pytest.mark.parametrize("answer", [lambda _request: httpx.Response(500, json={"error": "made-up-secret"}), _is_down], ids=["http_500", "no_connection"])
+def test_a_sign_in_that_works_stays_ok_when_the_time_left_can_not_be_had(google, run_command, sign_in_server, monkeypatch, answer) -> None:
+    monkeypatch.setattr("nn_gdocs.nn_gdocs__cli.refresh_token_expires_in", _check_of_the_expiry(answer))
+    result = run_command("auth", "status")
+    assert (result.state, result.exit_code) == ("ok", 0) and "made-up-" not in json.dumps(result.out) + result.stderr, result
+
+
+def test_auth_status_warns_of_a_sign_in_with_less_than_48_hours_left(google, run_command, sign_in_server) -> None:
+    for name in ("codex", "agy"):
+        _add_account(name)
+    sign_in_server.seconds_left |= {"claude": 47 * HOUR, "codex": 49 * HOUR, "agy": None}
+    result = run_command("auth", "status", account=None)
+    warnings = {account["account"]: account.get("warning") for account in result.out["accounts"]}
+    assert (result.state, result.exit_code) == ("ok", 0) and warnings["claude"] and not warnings["codex"] and not warnings["agy"], result
+    assert result.out["warnings"] == [warnings["claude"]] and warnings["claude"] in result.stderr
+    for name in ("codex", "agy"):
+        result = run_command("auth", "status", account=name)
+        assert (result.state, result.exit_code) == ("ok", 0) and "warnings" not in result.out, result
+
+
+# Saving a sign-in (section 9).
+
+
+@pytest.fixture
+def expired_token_file(google) -> Path:
+    """A token file that has to be refreshed. It and its folders can be read by everyone."""
+    google.add(google.text("Text.\n"))
+    token_file = _change_token_file(expiry="2020-01-01T00:00:00Z")
+    token_file.chmod(0o644)
+    for folder in (token_file.parent, token_file.parent.parent):
+        folder.chmod(0o755)
+    return token_file
+
+
+def test_a_refreshed_sign_in_is_saved_where_only_its_owner_can_read_it(google, run_command, sign_in_server, expired_token_file) -> None:
+    assert run_command("read", google.doc_id).state == "ok"
+    assert json.loads(expired_token_file.read_text())["token"] == "made-up-new"
+    places = (expired_token_file, expired_token_file.parent, expired_token_file.parent.parent)
+    assert [oct(place.stat().st_mode & 0o777) for place in places] == ["0o600", "0o700", "0o700"]
+
+
+@pytest.mark.parametrize("failure", ["refused_refresh", "no_room_for_the_new_file"])
+def test_the_old_sign_in_stays_when_the_new_one_can_not_be_had_or_saved(google, run_command, sign_in_server, expired_token_file, failure) -> None:
+    before = expired_token_file.read_bytes()
+    soft, hard = resource.getrlimit(resource.RLIMIT_FSIZE)
+    if failure == "refused_refresh":
+        sign_in_server.refused = ["made-up"]
+    else:
+        resource.setrlimit(resource.RLIMIT_FSIZE, (10, hard))  # no file can grow past 10 bytes, as on a full disk
+    try:
+        result = run_command("read", google.doc_id)
+    finally:
+        resource.setrlimit(resource.RLIMIT_FSIZE, (soft, hard))
+    assert (result.state, result.exit_code) == ("error", 2) and sign_in_server.asked, result
+    assert expired_token_file.read_bytes() == before and "made-up-" not in json.dumps(result.out) + result.stderr
