@@ -5,8 +5,9 @@ doc's header line and horizontal rule, the doc holds the file's exact source as 
 text: Markdown import and export would turn a skill's YAML front matter into a heading and collapse code fences.
 So the file is the doc's text below the rule plus a final newline, byte for byte.
 
-Only accepted text is exported. A master with pending suggestions, or with a Docs hyperlink in its body (a read
-renders it as [text](url), which isn't in the source), is refused, so nothing unreviewed reaches a prompt.
+A master is exported as if its pending suggestions were accepted, because agents follow them (docs_system__AA, section 4).
+But someone outside NN could have made the suggestions of a master that anyone with its link can open, so such a master is
+refused while it has any. So is a master with a Docs hyperlink in its body: a read renders it as [text](url), which isn't in the source.
 
 Run it as uv run --project ~/NN python -m nn.pinfo.docs_system.plain_text_masters_export from the root of an NN worktree (or pass
 --repo-root). Modes:
@@ -129,9 +130,12 @@ def run_masters_nn_gdocs(paths: MastersPaths, docs_account: str, arguments: list
 
 
 def master_file_text(title: str, doc: dict[str, Any]) -> str:
-    """The file's text from a master's read: its accepted text below the header rule, plus a final newline."""
-    if doc.get("suggestions"):
-        raise PlainTextMastersError(f"{title} has pending suggestions; accept or reject them, then export again")
+    """The file's text from a master's read: its text below the header rule, plus a final newline."""
+    if doc.get("suggestions"):  # a read with the suggestions applied lists none
+        raise PlainTextMastersError(
+            f"{title} has pending suggestions, and anyone with its link may be able to open it, so someone outside NN could have made them. "
+            "Accept or reject them, or stop sharing the doc by link, then export again"
+        )
     header, text = doc.get("header_before_first_hr") or "", doc.get("text") or ""
     if not header or not text.startswith(header):
         raise PlainTextMastersError(f"{title} has no horizontal rule under its header line, so its body can't be found; add the rule")
@@ -173,14 +177,17 @@ def export_plain_text_masters(repo_root: Path, paths: MastersPaths, docs_account
         folder_id = read_nn_agents_config(paths.config)["folder_id"]
     except (NnAgentsConfigError, KeyError) as error:
         raise PlainTextMastersError(f"can't read folder_id from {paths.config}: {type(error).__name__}: {error}") from error
-    ids = find_master_ids(run_masters_nn_gdocs(paths, docs_account, ["list-folder", folder_id], run)["files"])
+    files = run_masters_nn_gdocs(paths, docs_account, ["list-folder", folder_id, "--open_to_anyone"], run)["files"]
+    ids = find_master_ids(files)
+    closed_ids = {file["id"] for file in files if file.get("open_to_anyone") is False}  # null: Drive doesn't say
     staged: dict[str, str] = {}
     for title, relative in sorted(PLAIN_TEXT_MASTERS.items(), key=lambda item: item[1]):
         target = repo_root / relative
         if not target.is_file():
             raise PlainTextMastersError(f"{relative} isn't in {repo_root}; run this from the repo root of an NN checkout, or pass --repo-root")
+        suggestions = ["--pending_suggestions", "apply"] if ids[title] in closed_ids else []
         try:
-            read = run_masters_nn_gdocs(paths, docs_account, ["read", ids[title], "--link_addresses"], run)
+            read = run_masters_nn_gdocs(paths, docs_account, ["read", ids[title], "--link_addresses", *suggestions], run)
         except PlainTextMastersError as error:
             raise PlainTextMastersError(f"reading the master {title} ({ids[title]}) for {relative}: {error}") from error
         expected = master_file_text(title, read)
@@ -216,7 +223,7 @@ def run_plain_text_masters_export_cli(argv: list[str] | None = None, paths: Mast
     parser = argparse.ArgumentParser(
         prog="uv run python -m nn.pinfo.docs_system.plain_text_masters_export",
         description=(
-            "Write each mini-agent prompt, skill and tool-instructions file from its plain-text Google Doc master (accepted text only). "
+            "Write each mini-agent prompt, skill and tool-instructions file from its plain-text Google Doc master, as if the master's pending suggestions were accepted. "
             "Exit 0 if every file matches or was rewritten (or would be, with --dry-run), 1 with --check if any differs, "
             "2 if it could not run."
         ),
