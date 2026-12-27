@@ -119,6 +119,11 @@ class World:
         self.files.append({"id": doc_id, "name": name, "mimeType": DOC_TYPE, "modifiedTime": "2026-12-01T10:00:00.000Z", **fields})
         self.texts[doc_id] = f"Parent: agent_systems__AA · Owner: {owner} · Status: #raw · #edit\n\n---\n\nTHE TEXT OF {doc_id}. {text}\n"
 
+    def lines(self) -> list[dict]:
+        """What checks.jsonl says about each check. A line names its agent in a field whose name isn't promised."""
+        file = self.paths.state_folder / "checks.jsonl"
+        return [json.loads(line) for line in file.read_text().splitlines()] if file.exists() else []
+
     def everything(self):
         """Every folder, and every file with its content."""
         return {str(path): path.read_bytes() if path.is_file() else None for path in self.folder.rglob("*")}
@@ -129,6 +134,8 @@ class World:
         result = run_user_decision_check(self.paths, now, dry_run=dry_run, run=self.run)
         assert self.unlisted == []
         assert result["exit_code"] == EXIT_CODES[result["output_state"]]
+        if result["output_state"] != "busy":
+            assert bool(result["reasons"]) is (result["output_state"] == "error")
         return result
 
     def run(self, command, **options):
@@ -158,7 +165,7 @@ class World:
     def run_mini_agent(self, command):
         options = dict(part[2:].split("=", 1) for part in command[4:] if part.startswith("--") and "=" in part)
         brief = Path(options["brief-file"]).read_text()
-        docs = {str(path): path.read_text() for path in Path(options["cwd"]).rglob("*") if path.is_file()}
+        docs = {str(path.relative_to(options["cwd"])): path.read_text() for path in Path(options["cwd"]).rglob("*") if path.is_file()}
         with self.lock:
             self.briefs.append(brief)
             self.setups.append(json.loads(Path(command[3]).read_text()))
@@ -234,6 +241,7 @@ def run_whole(folder, *, private):
 def test_a_whole_run_sends_the_agent_what_no_doc_says_yet(tmp_path):
     world, result = run_whole(tmp_path, private=["contradicted"])
     assert result["output_state"] == "checked" and result["cost_usd"] == 0.5 and result["skipped"] == [] and result["warnings"] == []
+    assert result["changed"] is True
     assert result["checked"] == [{"agent": TRIAL, "messages": 2}] and result["sent"] == [{"agent": TRIAL, "to": TRIAL, "items": 3}]
     [(recipient, text)] = world.sent
     assert recipient == TRIAL and QUOTES["on_a_page"] not in text
@@ -244,15 +252,16 @@ def test_a_whole_run_sends_the_agent_what_no_doc_says_yet(tmp_path):
     }
     for status, (doc, owner, at, session_id) in expected.items():
         part = part_about(text, QUOTES[status])
-        when = f"{at.astimezone(ZoneInfo('America/Los_Angeles')):%Y-%m-%d %H:%M}"
+        when = f"{at.astimezone(ZoneInfo('America/Los_Angeles')):%Y-%m-%d %H:%M} PST"
         assert all(said in part for said in (f"DECIDED: {QUOTES[status]}", f"LACKS: {QUOTES[status]}", doc, owner, when, session_id)), (status, part)
     assert world.state() == (OLD + hours(1), 0)
-    [line] = (world.paths.state_folder / "checks.jsonl").read_text().splitlines()
-    assert {TRIAL, 0.5, 20} <= {value for value in json.loads(line).values() if isinstance(value, (str, int, float))}
-    assert all(f"DECIDED: {quote}" in line for quote in QUOTES.values())
+    [line] = world.lines()
+    assert {TRIAL, 0.5, 20} <= {value for value in line.values() if isinstance(value, (str, int, float))} and line["problem"] is None
+    assert all(f"DECIDED: {quote}" in json.dumps(line) for quote in QUOTES.values())
 
+    commands = len(world.commands)
     again = world.check()
-    assert (again["output_state"], len(world.briefs), len(world.sent)) == ("nothing_to_check", 1, 1)
+    assert (again["output_state"], again["changed"], len(world.commands)) == ("nothing_to_check", False, commands)
 
 
 def part_about(text, quote):
@@ -298,7 +307,7 @@ def test_each_agent_gets_its_own_items_and_nn_leaders_go_to_pia_manager(world):
 @pytest.mark.parametrize("case", ["not in the config", "a subagent's", "a program's session"])
 def test_other_chats_are_not_read(world, case):
     if case == "not in the config":
-        world.set_state(**{TRIAL: LONG_AGO, "stranger": LONG_AGO})
+        world.set_state(**{TRIAL: LONG_AGO, LEADER: LONG_AGO, "stranger": LONG_AGO})
         world.chat(types("Not this.", OLD), agent="stranger")
     if case == "a subagent's":
         world.chat(types("Not this.", OLD), folder=world.folder_of(TRIAL) / session(1) / "subagents")
@@ -324,6 +333,12 @@ def test_only_what_the_user_typed_counts(world, record):
     world.chat(record, types("I typed this.", OLD + hours(1)))
     assert world.check()["checked"] == [{"agent": TRIAL, "messages": 1}]
     assert "I typed this." in world.briefs[0] and "NOT TYPED" not in world.briefs[0]
+
+
+def test_a_message_that_the_session_never_read_counts_as_typed(world):
+    world.chat(writes("Working.", OLD), {"type": "queue-operation", "operation": "enqueue", "timestamp": stamp(OLD + hours(1)), "content": "Always use tabs."})
+    assert world.check()["checked"] == [{"agent": TRIAL, "messages": 1}]
+    assert "Always use tabs." in world.briefs[0] and world.state() == (OLD + hours(1), 0)
 
 
 def test_a_message_in_two_transcripts_counts_once(world):
@@ -352,13 +367,17 @@ def test_a_message_is_checked_once_it_is_four_hours_old(world):
     assert [("Exactly four hours." in brief, "A second younger." in brief) for brief in world.briefs] == [(True, False), (False, True)]
 
 
-@pytest.mark.parametrize("has_state", [False, True], ids=["no state yet", "a state without the agent"])
-def test_of_an_agent_seen_for_the_first_time_only_what_comes_later_counts(world, has_state):
-    world.set_state(other_manager=LONG_AGO)
+@pytest.mark.parametrize(
+    ("has_state", "has_chats"), [(False, True), (True, True), (True, False)], ids=["no state yet", "a state without the agent", "no transcripts yet"]
+)
+def test_of_an_agent_seen_for_the_first_time_only_what_comes_later_counts(world, has_state, has_chats):
+    world.set_state(**{OTHER: LONG_AGO, LEADER: LONG_AGO})
     if not has_state:
         shutil.rmtree(world.paths.state_folder)
-    world.chat(types("Long ago.", LONG_AGO), types("An hour before.", NOW - hours(1)))
-    assert world.check()["output_state"] == "nothing_to_check" and world.briefs == []
+    if has_chats:
+        world.chat(types("Long ago.", LONG_AGO), types("An hour before.", NOW - hours(1)))
+    result = world.check()
+    assert (result["output_state"], result["changed"], world.briefs) == ("nothing_to_check", True, [])
     assert world.state() == (NOW, 0)
     world.chat(types("Afterwards.", NOW + hours(1)))
     assert world.check(NOW + hours(10))["checked"] == [{"agent": TRIAL, "messages": 1}]
@@ -386,6 +405,24 @@ def test_a_run_takes_the_oldest_messages_up_to_120000_characters_and_the_next_ru
     assert [result["checked"][0]["messages"] for result in results] == [len(numbers) for numbers in taken]
 
 
+def test_messages_well_below_the_limit_are_checked_in_one_run(world):
+    world.chat(*[types(numbered(number, 7_000), LONG_AGO + hours(number + 1)) for number in range(15)])
+    assert world.check()["checked"] == [{"agent": TRIAL, "messages": 15}]
+
+
+def test_an_agents_message_that_goes_along_twice_counts_twice(world):
+    world.chat(
+        writes("L" * 70_000, OLD),
+        writes("Shall I?", OLD),
+        types("First.", OLD + hours(1)),
+        writes("And this?", OLD + hours(1)),
+        types("Second.", OLD + hours(2)),
+    )
+    for text in ("First.", "Second."):
+        assert world.check()["checked"] == [{"agent": TRIAL, "messages": 1}]
+        assert "L" * 70_000 in world.briefs[-1] and [said for said in ("First.", "Second.") if said in world.briefs[-1]] == [text]
+
+
 def test_a_message_that_is_too_long_by_itself_is_checked_alone(world):
     world.chat(types("L" * 130_000, OLD), types("The next one.", OLD + hours(1)))
     for _ in range(2):
@@ -406,48 +443,51 @@ def check_again(world):
         world.chat(types(f"Message {len(rounds)}.", rounds[-1] - hours(5)))
         world.read.clear()
         result = world.check(rounds[-1])
-        return result, sorted(world.read), "\n".join(world.docs_seen[-1].values())
+        return result, sorted(world.read), world.docs_seen[-1]
 
     return run_round
 
 
 def test_only_docs_that_changed_are_read_again(world, check_again):
-    world.add_doc("MERGE", "merge__AA")
+    world.add_doc("MERGE", "merge/or/not__AA")
     world.add_doc("GONE", "gone__AA")
     _, read, seen = check_again()
-    assert read == ["GONE", "MERGE", "STYLE"] and all(f"THE TEXT OF {doc}." in seen for doc in read)
+    assert read == ["GONE", "MERGE", "STYLE"]
+    assert seen == {"style__AA.md": world.texts["STYLE"], "merge_or_not__AA.md": world.texts["MERGE"], "gone__AA.md": world.texts["GONE"]}
     world.files = [{**file, "modifiedTime": "2026-12-20T10:00:00.000Z"} if file["id"] == "MERGE" else file for file in world.files if file["id"] != "GONE"]
     world.texts["MERGE"] = "A NEWER TEXT"
     _, read, seen = check_again()
-    assert read == ["MERGE"] and "A NEWER TEXT" in seen and "THE TEXT OF STYLE." in seen
-    assert "THE TEXT OF MERGE." not in seen and "THE TEXT OF GONE." not in seen
+    assert read == ["MERGE"] and seen == {"style__AA.md": world.texts["STYLE"], "merge_or_not__AA.md": "A NEWER TEXT"}
 
 
 def test_some_docs_are_left_out(world, check_again):
-    world.add_doc("A", "agents_scratchpad_2026")
-    world.add_doc("B", "old_archive__AA")
+    world.add_doc("A", "agents_Scratchpad_2026")
+    world.add_doc("B", "old_ARCHIVE__AA")
     world.add_doc("C", "trial_manager__handoff")
     world.add_doc("D", "a_picture", mimeType="image/png")
     world.add_doc("E", "session__handoff_rules")
+    world.add_doc("F", "a_scratchpad")
+    world.add_doc("G", "archived_plans")
     assert check_again()[1] == ["E", "STYLE"]
 
 
 def test_a_doc_that_cannot_be_read_keeps_its_old_file_and_is_tried_again(world, check_again):
     check_again()
     world.files[0]["modifiedTime"] = "2026-12-20T10:00:00.000Z"
-    world.texts["STYLE"] = "A NEWER TEXT"
+    old, world.texts["STYLE"] = world.texts["STYLE"], "A NEWER TEXT"
     world.breaking = fails("read")
     result, read, seen = check_again()
-    assert result["warnings"] and read[0] == "STYLE" and "THE TEXT OF STYLE." in seen
+    assert result["warnings"] and read[0] == "STYLE" and seen == {"style__AA.md": old}
     world.breaking = lambda program, about: None
     result, read, seen = check_again()
-    assert result["warnings"] == [] and read == ["STYLE"] and "A NEWER TEXT" in seen
+    assert result["warnings"] == [] and read == ["STYLE"] and seen == {"style__AA.md": "A NEWER TEXT"}
 
 
 def test_nobody_is_checked_when_the_folder_cannot_be_listed(world):
     world.chat(types("Always use tabs.", OLD))
     world.breaking = fails("list-folder")
-    assert world.check()["output_state"] == "error"
+    result = world.check()
+    assert (result["output_state"], result["changed"]) == ("error", False)
     assert world.briefs == [] and world.sent == [] and world.state() == (LONG_AGO, 0)
 
 
@@ -501,15 +541,37 @@ def cannot_be_run(program, about):
         raise FileNotFoundError("python")
 
 
+def spoils_its_item(**changes):
+    """The item of Trial's answer has these values instead. None takes the field away."""
+
+    def breaking(program, about):
+        if program == "mini-agent" and "Trial" in about[0]:
+            answer = json.loads(about[1].read_text())
+            [found] = answer["answer"]["items"]
+            answer["answer"]["items"] = [{key: value for key, value in {**found, **changes}.items() if key not in changes or value is not None}]
+            about[1].write_text(json.dumps(answer))
+
+    return breaking
+
+
 FAILURES = {
     "mini_agent_start exits 2": fails("mini-agent", "Trial"),
     "another output_state": answers_something_else,
     "mini_agent_start can't be run": cannot_be_run,
+    "an item without a decision": spoils_its_item(decision=None),
+    "an item without a user_quote": spoils_its_item(user_quote=None),
+    "an item without a status": spoils_its_item(status=None),
+    "an item without private": spoils_its_item(private=None),
+    "an item with an unknown status": spoils_its_item(status="unclear"),
     "the message can't be sent": fails("send", "Trial"),
     "a transcript can't be read": None,
 }
 
 
+NOT_ROOT = pytest.mark.skipif(os.geteuid() == 0, reason="root can read every file")
+
+
+@NOT_ROOT
 @pytest.mark.parametrize("breaking", FAILURES.values(), ids=FAILURES)
 def test_a_failure_of_one_agent_leaves_the_others_alone_and_is_tried_again(world, breaking):
     world.set_agents(TRIAL, OTHER)
@@ -519,10 +581,15 @@ def test_a_failure_of_one_agent_leaves_the_others_alone_and_is_tried_again(world
     if breaking:
         world.breaking = breaking
     else:
-        if os.geteuid() == 0:
-            pytest.skip("root can read every file")
         transcript.chmod(0)
     result = world.check()
+    assert result["checked"] == [{"agent": OTHER, "messages": 1}]
+    problems = {agent: line["problem"] for line in world.lines() for agent in (TRIAL, OTHER) if agent in line.values()}
+    assert problems[OTHER] is None
+    if breaking is None:  # no check ran
+        assert TRIAL not in problems
+    elif breaking is not cannot_be_run:  # whether that check ran isn't said
+        assert problems[TRIAL]
     assert result["output_state"] == "error" and [recipient for recipient, _ in world.sent] == [OTHER]
     assert world.state() == (LONG_AGO, 1) and world.state(OTHER) == (OLD, 0) and result["skipped"] == []
     world.breaking = lambda program, about: None
@@ -530,6 +597,21 @@ def test_a_failure_of_one_agent_leaves_the_others_alone_and_is_tried_again(world
     result = world.check()
     assert (result["output_state"], result["checked"]) == ("checked", [{"agent": TRIAL, "messages": 1}])
     assert [recipient for recipient, _ in world.sent] == [OTHER, TRIAL] and world.state() == (OLD, 0)
+
+
+@NOT_ROOT
+@pytest.mark.parametrize("has_new", [False, True], ids=["nothing new", "new messages"])
+def test_a_transcript_that_cannot_be_read_is_a_failed_try_whatever_the_others_hold(world, has_new):
+    world.chat(types("One.", OLD), types("Two.", OLD + hours(1)), number=1)
+    world.chat(types("Unreadable.", OLD), number=2).chmod(0)
+    before = LONG_AGO if has_new else OLD + hours(1)
+    world.set_state(**{TRIAL: before, LEADER: LONG_AGO})
+    for tries in (1, 2):
+        result = world.check()
+        assert (result["output_state"], result["skipped"], world.state()) == ("error", [], (before, tries))
+    third = world.check()
+    assert (third["output_state"], third["skipped"]) == ("error", [{"agent": TRIAL, "messages": 2}] if has_new else [])
+    assert world.state() == (OLD + hours(1), 0) and world.briefs == []
 
 
 def test_a_line_that_is_not_json_is_passed_over(world):
@@ -602,15 +684,18 @@ def test_a_second_run_at_the_same_time_is_busy_and_changes_nothing(world):
 # --- --dry-run, and the command
 
 
-@pytest.mark.parametrize("case", ["agents to check", "an agent seen for the first time", "no state folder"])
+@pytest.mark.parametrize("case", ["agents to check", "nobody to check", "an agent seen for the first time", "no state folder"])
 def test_a_dry_run_says_what_it_would_check_and_does_nothing(world, case):
     world.set_agents(TRIAL, OTHER)
     world.chat(types("One.", OLD), types("Two.", OLD), types("Too young.", NOW))
     world.chat(types("Three.", OLD), agent=OTHER)
     expected = {TRIAL: 2, OTHER: 1}
     if case == "an agent seen for the first time":
-        world.set_state(**{TRIAL: LONG_AGO})
+        world.set_state(**{TRIAL: LONG_AGO, LEADER: LONG_AGO})
         expected = {TRIAL: 2}
+    if case == "nobody to check":
+        world.set_state(**dict.fromkeys((TRIAL, OTHER, LEADER), OLD))
+        expected = {}
     if case == "no state folder":
         shutil.rmtree(world.paths.state_folder)
         expected = {}
@@ -619,6 +704,7 @@ def test_a_dry_run_says_what_it_would_check_and_does_nothing(world, case):
     assert result["exit_code"] == 0 and not {"checked", "sent", "skipped"} & result.keys()
     assert {would["agent"]: would["messages"] for would in result["would_check"]} == expected
     assert world.read == world.briefs == world.sent == [] and world.everything() == before
+    assert result["dry_run"] is True and result["changed"] is world.check()["changed"] is (case != "nobody to check")
 
 
 @pytest.mark.parametrize(("listing_fails", "options", "code"), [(False, [], 0), (True, [], 2), (False, ["--dry-run"], 0)], ids=["checked", "error", "dry run"])
@@ -631,4 +717,4 @@ def test_the_command_prints_the_result_and_exits_with_its_code(world, capsys, li
     assert main(options, world.paths, run=world.run) == code
     output = json.loads(capsys.readouterr().out)
     lists = {"would_check"} if options else {"checked", "sent", "skipped"}
-    assert {"output_state", "warnings", "cost_usd", *lists} <= output.keys() and EXIT_CODES[output["output_state"]] == code
+    assert {"output_state", "reasons", "warnings", "changed", "cost_usd", *lists} <= output.keys() and EXIT_CODES[output["output_state"]] == code
