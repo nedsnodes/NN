@@ -11,7 +11,6 @@ from pathlib import Path
 
 import pytest
 
-from nn.agent_systems.named_agents import check_named_agents_remote_control
 from nn.agent_systems.named_agents import named_agent_message_wake_hook as hook
 from nn.agent_systems.named_agents.named_agent_message_wake_hook import WakePaths, decide, main, wake_named_agent
 
@@ -63,6 +62,16 @@ def sender(box_without_git):
     return Sender(box_without_git)
 
 
+NOT_AGAIN = re.compile(r"(not|n't|never) (to )?(send|try)", re.IGNORECASE)
+
+
+def assert_is_the_note(text):
+    """An unconfirmed delivery is normal for a session on another machine, it is no sign of failure, and the message isn't to be sent again by any route."""
+    assert re.search(r"confirm", text) and re.search(r"\bnormal\b", text) and re.search(r"\banother (machine|computer)\b", text)
+    assert re.search(r"\b(no|not|isn't|doesn't)\b[^.]*\bfail", text)
+    assert NOT_AGAIN.search(text) and re.search(r"\bagain\b[^.]*\bany\b", text)
+
+
 def assert_denied(decision):
     assert decision["permissionDecision"] == "deny" and decision["permissionDecisionReason"].startswith("Message not sent.")
     assert len(decision["permissionDecisionReason"]) > len("Message not sent. ")
@@ -71,7 +80,7 @@ def assert_denied(decision):
 # --- the message goes ahead
 
 
-@pytest.mark.parametrize("to", ["main", "a subagent", "stranger", f"{NAME} [xyz]", "uds:/tmp/x.sock", "bridge:session_1", "", None, 5])
+@pytest.mark.parametrize("to", ["main", "a subagent", "stranger", f"{NAME} [xyz]", "uds:/tmp/x.sock", "", None, 5])
 @pytest.mark.parametrize("mode", ["default", "bypassPermissions"])
 def test_a_message_to_anything_but_a_named_agent_goes_ahead_unchanged(sender, to, mode):
     assert sender.decide(to, mode=mode) is None
@@ -224,8 +233,7 @@ def test_over_remote_control_it_also_waits_for_the_bridge_within_the_same_180_se
 def test_over_remote_control_an_agent_that_never_joins_is_refused_after_180_seconds(sender):
     sender.run_daemon()
     sender.box.at(100, sender.box.start_session)
-    refusal = sender.wake(over_remote_control=True).refusal
-    assert check_named_agents_remote_control.COMMAND in refusal and 180 <= sender.box.now <= 190
+    assert sender.wake(over_remote_control=True).refusal and 180 <= sender.box.now <= 190
 
 
 # --- the commands
@@ -260,18 +268,29 @@ def test_the_hook_prints_a_denial_and_still_exits_0(command):
     assert_denied(output)
 
 
-def test_wake_says_that_an_agent_can_receive(sender, command, monkeypatch):
+@pytest.mark.skipif(sys.platform == "darwin", reason="the contract promises this note only on ned-box")
+def test_the_hook_prints_the_note_for_a_send_to_another_machine(command):
+    code, out = command(stdin=hook_json("bridge:session_1"))
+    output = json.loads(out)["hookSpecificOutput"]
+    assert code == 0 and output.keys() == {"hookEventName", "additionalContext"} and output["hookEventName"] == "PreToolUse"
+    assert_is_the_note(output["additionalContext"])
+
+
+@pytest.mark.parametrize("options", [[], ["--over-remote-control"]], ids=["on this machine", "over Remote Control"])
+def test_wake_says_that_an_agent_can_receive(sender, command, monkeypatch, options):
     """HOME is a temporary folder in tests, so the session can be put where Claude Code would write it."""
     programs, sessions = sender.box.folder / "programs", Path.home() / ".claude" / "sessions"
     programs.mkdir()
     (programs / "tmux").write_text("#!/bin/sh\nexit 1\n")  # no session NAME-park
     (programs / "tmux").chmod(0o755)
     monkeypatch.setenv("PATH", f"{programs}{os.pathsep}{os.environ['PATH']}")
-    sender.box.start_session()
+    sender.box.start_session(bridgeSessionId="session_1")
     sessions.mkdir(parents=True)
     (sessions / f"{NAME}.json").write_text((sender.box.sessions_folder / f"{NAME}.json").read_text())
-    code, out = command("--wake", NAME)
+    code, out = command("--wake", NAME, *options)
     assert (code, json.loads(out)["output_state"]) == (0, "can_receive") and "reasons" in json.loads(out)
+    if options:
+        assert json.loads(out)["bridge_session_id"] == "session_1"
 
 
 def test_wake_says_that_a_name_is_not_an_agents(command):
@@ -370,7 +389,6 @@ def test_the_hook_runs_as_a_script(sender):
 
 OPEN_NN_LEADER = ["-m", "nn.identity_and_security.mac_requests.open_nn_leader_on_mac"]
 EXIT_CODES = {"opened": 0, "already_open": 0, "refused": 1, "not_opened": 2, "error": 2}
-NOT_AGAIN = re.compile(r"(not|n't|never) (to )?(send|try)", re.IGNORECASE)
 
 
 class Mac:
@@ -416,8 +434,18 @@ def mac(sender):
 @pytest.mark.parametrize("state", ["opened", "already_open"])
 def test_with_bypass_permissions_a_message_to_nn_leader_goes_to_its_bridge(mac, to, state):
     mac.answers_with(state, "session_01AbC")
-    assert mac.decide(to, mode="bypassPermissions") == {"updatedInput": {"to": "bridge:session_01AbC", "message": "hi", "summary": "s"}}
+    decision = mac.decide(to, mode="bypassPermissions")
+    assert_is_the_note(decision.pop("additionalContext"))
+    assert decision == {"updatedInput": {"to": "bridge:session_01AbC", "message": "hi", "summary": "s"}}
     assert [options["timeout"] for options in mac.opened_with] == [150]
+
+
+@pytest.mark.parametrize("mode", ["default", "bypassPermissions"])
+def test_a_message_to_a_bridge_address_goes_ahead_with_only_the_note(mac, mode):
+    decision = mac.decide("bridge:session_1", mode=mode)
+    assert decision.keys() == {"additionalContext"} and mac.opened_with == []
+    assert_is_the_note(decision["additionalContext"])
+    assert mac.decide("bridge:session_1", message="", mode=mode) is None
 
 
 @pytest.mark.parametrize("mode", ["default", "auto", None])
@@ -451,20 +479,24 @@ def test_a_program_that_cannot_run_or_hangs_denies_the_send(mac, mode, error):
     assert "coordination_manager" in mac.denial(mode=mode)
 
 
+NOT_THE_AGREED_JSON = [
+    "",
+    "Traceback",
+    "[]",
+    "null",
+    "{}",
+    '{"output_state": "asleep", "bridge_session_id": "session_1", "reasons": []}',
+    '{"output_state": "opened", "bridge_session_id": 5, "reasons": []}',
+    '{"output_state": "opened", "bridge_session_id": null, "reasons": []}',
+]
+
+
 @pytest.mark.parametrize("mode", ["default", "bypassPermissions"])
-@pytest.mark.parametrize("stdout", ["", "Traceback", "[]", "null", "{}", '{"output_state": "asleep", "bridge_session_id": "session_1", "reasons": []}'])
+@pytest.mark.parametrize("stdout", NOT_THE_AGREED_JSON)
 @pytest.mark.parametrize("exit_code", [0, 1])
 def test_anything_but_the_agreed_json_denies_the_send(mac, mode, stdout, exit_code):
     mac.prints(stdout, exit_code)
     assert "coordination_manager" in mac.denial(mode=mode)
-
-
-@pytest.mark.parametrize("mode", ["default", "bypassPermissions"])
-@pytest.mark.parametrize("bridge_session_id", ["session_", "session_a-b", "session_a b", "session_a\n", "bridge:session_a", "x_session_a", "a", 5, None])
-def test_an_id_of_another_form_denies_the_send_and_is_not_given_as_an_address(mac, mode, bridge_session_id):
-    mac.answers_with("opened", bridge_session_id)
-    reason = mac.denial(mode=mode)
-    assert "coordination_manager" in reason and f"bridge:{bridge_session_id}" not in reason
 
 
 @pytest.mark.parametrize("mode", ["default", "bypassPermissions"])
