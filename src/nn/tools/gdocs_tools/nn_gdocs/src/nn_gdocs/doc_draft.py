@@ -544,24 +544,26 @@ class _NewLine:
 
 @dataclass
 class _ChangedRun:
-    """Lines of the doc that change or go, and what comes in their place, with no other line between them."""
+    """Lines of the doc whose words change or go, and what comes in their place, with no other line between them but ones that only get another mark."""
 
     numbers: list[int] = field(default_factory=list)
     old: list[DraftLine] = field(default_factory=list)
     new: list[_NewLine] = field(default_factory=list)
-    replaces_code: bool = False
+    changes_code: bool = False
+    replaces_code: bool = False  # a whole line of it
 
     @property
     def verdict(self) -> CodeFontVerdict | None:
         old, new = [line for line in self.old if line.text.strip()], [line for line in self.new if line.text.strip()]
-        if not self.replaces_code or not new:
+        if not self.changes_code or not new:
             return None
         text = "\n".join(_words(line.text) for line in new)
         headings, items = (any(line.mark.startswith("#") is is_heading for line in new if line.mark) for is_heading in (True, False))
         had_heading = any((line.mark or line.hidden_mark).startswith("#") for line in old)
         if headings and not had_heading or items and not any(line.is_item for line in old):
             return CodeFontVerdict("dropped", text)
-        return CodeFontVerdict("kept", text) if len(new) != len(old) and not all(line.is_fenced for line in new) else None
+        is_in_doubt = self.replaces_code and len(new) != len(old) and not all(line.is_fenced for line in new)
+        return CodeFontVerdict("kept", text) if is_in_doubt else None
 
 
 class _ChangeFinder:
@@ -644,12 +646,12 @@ class _ChangeFinder:
             now = None if line is None or (n in to.now and to.now[n] is None) else new[at]
             if line is None or n not in to.now or line.cells or line.newline_at is None:
                 runs.append(_ChangedRun())
-            else:
+            elif now is None or _words(line.text) != _words(now):
                 runs[-1].numbers.append(n)
                 runs[-1].old.append(line)
-                is_replaced = now is None or _is_rewritten(_words(line.text), _words(now))
-                is_in_block = self.fences[n] is not None or self._is_code(line.newline_at)
-                runs[-1].replaces_code |= is_replaced and not is_in_block and self._has_code_font(line)
+                if self.fences[n] is None and not self._is_code(line.newline_at) and self._has_code_font(line):
+                    runs[-1].changes_code = True
+                    runs[-1].replaces_code |= now is None or _is_rewritten(_words(line.text), _words(now))
                 if now is not None:
                     runs[-1].new.append(_NewLine(now, is_fenced=fenced[at]))
             at += now is not None
@@ -770,7 +772,7 @@ class _ChangeFinder:
         verdict = self._verdict.get("code_font_verdict")
         leaves_code = bool(verdict and verdict.code_font == "dropped") and self._has_code_font(old)  # words that stay would keep the font of code
         is_rewritten = not old.chips and (leaves_code or _is_rewritten(old.text, new))
-        if is_rewritten and any(a1 < a2 for a1, a2, _, _ in found):  # all of it at once, but for a mark that is typed in both
+        if is_rewritten and (leaves_code and found or any(a1 < a2 for a1, a2, _, _ in found)):  # all of it at once, but for a mark that is typed in both
             typed = 2 if (mark := _MARK_RE.match(old.text)) and new.startswith(mark[0]) and tokens[:2] == new_tokens[:2] else 0
             found = [(typed, len(tokens), typed, len(new_tokens))]
         for part in found:
