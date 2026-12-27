@@ -491,6 +491,18 @@ def test_a_record_without_a_link_gets_its_agent_wherever_the_name_stands(session
     assert sessions.state("No tool", AGENT) == "found"
 
 
+def test_a_record_without_a_link_gets_its_agent_from_the_first_name_in_it(sessions: Sessions) -> None:
+    sessions.add(ONE, named(), user("No tool."), named("other_manager"))
+    assert sessions.state("No tool", AGENT) == "found"
+    assert sessions.state("No tool", "other_manager") == "error"
+
+
+@pytest.mark.parametrize("title", ["Fix the teapot", "other_manager: tea"])
+def test_a_value_that_is_no_agents_name_is_passed_over(sessions: Sessions, title: str) -> None:
+    sessions.add(ONE, named(title), user("No tool."), named())
+    assert sessions.state("No tool", AGENT) == "found"
+
+
 def test_a_link_gives_a_record_its_agent(sessions: Sessions) -> None:
     sessions.link(sessions.add(ONE, user("No tool.")), "2026-12-20_1200")
     sessions.link(sessions.add(TWO, user("No tool.")), "2026-12-20_1300", "teapot_manager_two")
