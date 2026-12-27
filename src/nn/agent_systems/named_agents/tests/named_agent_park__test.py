@@ -198,23 +198,25 @@ def pushes(reason, branch):
 
 
 UNPUSHED = {
-    "on a branch that isn't checked out": (lambda box: commit_on_a_branch(box, "trial/holds-it"), True),
-    "on the branch that is checked out": (lambda box: (box.git("switch", "-q", "-c", "trial/holds-it"), box.commit("work")), True),
-    "on no branch": (lambda box: box.commit("work"), False),
+    "on a branch that isn't checked out": (lambda box: commit_on_a_branch(box, "trial/holds-it"), "trial/holds-it"),
+    "on the branch that is checked out": (lambda box: (box.git("switch", "-q", "-c", "trial/holds-it"), box.commit("work")), "trial/holds-it"),
+    "on a checked-out branch that isn't named for NAME": (lambda box: (box.git("switch", "-q", "-c", "fix-x"), box.commit("work")), "fix-x"),
+    "on no branch": (lambda box: box.commit("work"), None),
 }
 
 
-@pytest.mark.parametrize(("change", "on_a_branch"), UNPUSHED.values(), ids=UNPUSHED)
-def test_the_reason_names_only_the_branch_that_holds_the_commit(ready, park, change, on_a_branch):
+@pytest.mark.parametrize(("change", "holder"), UNPUSHED.values(), ids=UNPUSHED)
+def test_the_reason_names_only_the_branch_that_holds_the_commit_and_says_how_to_push_it(ready, park, change, holder):
     commit_on_a_branch(ready, "trial/pushed", file="pushed")
     push(ready, "trial/pushed")
     change(ready)
     [reason] = park()[1]["reasons"]
-    assert ("trial/holds-it" in reason) is on_a_branch and "trial/pushed" not in reason
-    if on_a_branch:
-        assert pushes(reason, "trial/holds-it")
-    else:
-        assert re.search(r"\b(no|any) branch\b", reason) and re.search(r"\b(make|create|switch -c)\b.*\bpush\b", reason, re.DOTALL)
+    assert "trial/pushed" not in reason and [name for name in ("trial/holds-it", "fix-x") if name in reason] == ([holder] if holder else [])
+    if holder == "trial/holds-it":
+        assert pushes(reason, holder)
+    else:  # Git hooks refuse to push another branch than NAME's
+        assert re.search(r"\b(make|create|switch -c)\b.*\bpush\b", reason, re.DOTALL) and not pushes(reason, "fix-x")
+        assert holder or re.search(r"\b(no|any) branch\b", reason)
 
 
 def test_each_branch_with_an_unpushed_commit_gets_a_reason_of_its_own(ready, park):
