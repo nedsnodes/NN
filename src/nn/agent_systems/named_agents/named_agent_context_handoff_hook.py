@@ -46,7 +46,7 @@ HANDOFF_THRESHOLD = 0.33
 CODER_HANDOFF_THRESHOLD = 0.30
 EXPERT_HANDOFF_THRESHOLD = 0.50
 TRANSCRIPT_TAIL_BYTES = 2_000_000
-# The reminder's text, with {percent}, {threshold} and {name}; its master is in NN Agent Instructions.
+# The reminder's text, with {percent}, {threshold}, {name} and {note}, the session's own note file; its master is in NN Agent Instructions.
 # Read the same way as nn.common.prompt_file__common.read_prompt_file, without importing it (see above).
 REMINDER_FILE = Path(__file__).with_name("named_agent_context_handoff_hook__prompt.md")
 PARK_WAITS_FILE = Path(__file__).with_name("named_agent_context_handoff_hook__park_waits__prompt.md")  # with {helper} and {note}
@@ -113,10 +113,11 @@ def reminder_or_none(hook_input: dict, project_dir: Path, worktrees_folder: Path
     if tokens is None or tokens / CONTEXT_WINDOW_TOKENS < threshold:
         return None
     # Read before the marker is written, so a broken prompt file doesn't use up the session's one reminder.
+    note = find_session_handoff_note(state_folder.parent, name, session_id)
     reminder = (
         REMINDER_FILE.read_text(encoding="utf-8")
         .removesuffix("\n")
-        .format(percent=round(100 * tokens / CONTEXT_WINDOW_TOKENS), threshold=round(100 * threshold), name=name)
+        .format(percent=round(100 * tokens / CONTEXT_WINDOW_TOKENS), threshold=round(100 * threshold), name=name, note=note)
     )
     state_folder.mkdir(parents=True, exist_ok=True)
     marker.write_text(f"{name} {tokens}\n")
