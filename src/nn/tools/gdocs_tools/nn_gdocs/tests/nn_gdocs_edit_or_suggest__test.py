@@ -392,6 +392,18 @@ def test_without_the_words_read_to_use_and_their_colon_the_header_ends(google, r
     _assert_only_suggested(doc, text)
 
 
+def test_edit_link_is_direct_only_for_the_link_in_the_header(google, run_command) -> None:
+    link = "https://example.com/"
+    parts = [google.text("Parent: up · #suggest\nRead to use: "), google.text("page", link=link), google.text("\nSee "), google.text("page", link=link)]
+    doc = google.add(*parts, google.text(" now.\n"))
+    for occurrence, written in ((1, "EDIT"), (2, "SUGGEST")):
+        result = run_command("edit-link", google.doc_id, "--text", "page", "--url", link + "new", "--occurrence", str(occurrence))
+        assert (result.state, result.out["write_mode"]) == ("ok", written), result
+        text = f"Parent: up · #suggest\nRead to use: [page]({link}new)\nSee [page]({link}) now.\n"
+        assert doc.view(accepted=False) == text
+    assert doc.view() == text.replace(f"({link})", f"({link}new)")
+
+
 def test_a_header_change_below_the_docs_fifth_line_is_direct(google, run_command) -> None:
     header = "Title\nParent: x · #tag\nIndex: a\nOwner: b\nExports To: c\nStatus: #raw · #suggest\n"
     doc = google.add(google.text(header), google.text(BODY))
@@ -577,6 +589,49 @@ def test_a_mixed_doc_change_list_edits_the_header_and_suggests_the_rest(google, 
     assert doc.view(accepted=False).replace("{end: Why?}", "") == HEADER.replace("Owner: x", "Owner: y") + BODY
     assert "NEW" in doc.text(accepted=True) and "LAST" in doc.text(accepted=True)
     assert "Why?" in [c["headPost"]["content"] for c in doc.comments] and doc.comments[0]["replies"][0]["content"] == "Done"
+
+
+TWO_PAGES = "Owner: x · #suggest\nRelated: alpha page\nExports To: alpha page\n"
+FIRST_PAGE = {"find": "alpha page", "occurrence": 1}
+
+
+@pytest.mark.parametrize("header_change_first", [False, True])
+def test_a_header_change_and_a_suggestion_for_the_same_words_overlap(google, run_mcp_tool, header_change_first) -> None:
+    doc = google.add(google.text(TWO_PAGES), google.text(BODY))
+    suggestion = {"op": "replace", "find": "Related: alpha page", "text": "Some prose now"}
+    header_change = {"op": "replace", **FIRST_PAGE, "text": "beta page"}
+    out = _apply(run_mcp_tool, google, *([header_change, suggestion] if header_change_first else [suggestion, header_change]))
+    assert (out["output_state"], [c["status"] for c in out["changes"]]) == ("partly_applied", ["applied", "overlaps_other_change"]), out
+    first_line = "Related: beta page" if header_change_first else "Some prose now"
+    assert doc.view() == TWO_PAGES.replace("Related: alpha page", first_line) + BODY
+    if not header_change_first:
+        assert out["write_mode"] == "SUGGEST", out
+        _assert_only_suggested(doc, TWO_PAGES + BODY)
+
+
+@pytest.mark.parametrize(
+    ("insert", "expected", "insert_first"),
+    [
+        ({"op": "insert_before", "text": "see "}, "see new page\nsecond line", False),
+        ({"op": "insert_after", "text": " too"}, "new page\nsecond line too", True),
+    ],
+    ids=["before", "after"],
+)
+def test_an_insert_in_the_header_lands_beside_a_suggested_replacement(google, run_mcp_tool, insert, expected, insert_first) -> None:
+    doc = google.add(google.text(TWO_PAGES), google.text(BODY))
+    changes = [{"op": "replace", **FIRST_PAGE, "text": "new page\nsecond line"}, FIRST_PAGE | insert]
+    out = _apply(run_mcp_tool, google, *(reversed(changes) if insert_first else changes))
+    assert (out["output_state"], [c["status"] for c in out["changes"]]) == ("applied", ["applied"] * 2), out
+    assert doc.view() == TWO_PAGES.replace("Related: alpha page", f"Related: {expected}") + BODY
+    assert "\nExports To: alpha page\n" in doc.view(accepted=False)
+
+
+def test_a_header_change_beside_a_suggestion_elsewhere_lands_at_its_occurrence(google, run_mcp_tool) -> None:
+    doc = google.add(google.text(TWO_PAGES), google.text(BODY))
+    out = _apply(run_mcp_tool, google, TEXT_CHANGE, {"op": "replace", **FIRST_PAGE, "text": "beta page"})
+    assert out["output_state"] == "applied" and [c["write_mode"] for c in out["changes"]] == ["SUGGEST", "EDIT"], out
+    header = TWO_PAGES.replace("Related: alpha", "Related: beta")
+    assert doc.view(accepted=False) == header + BODY and doc.view() == header + BODY.replace("beta", "NEW")
 
 
 def test_a_comment_on_header_words_goes_beside_a_header_change_and_not_on_it(google, run_mcp_tool) -> None:
