@@ -163,6 +163,10 @@ def read_job(text: str) -> Job:
     return Job(renames, data.get("keep") or {}, tuple(decisions), tuple(data.get("drive_folders") or ()))
 
 
+class DecisionsClashError(ValueError):
+    """The names file has decisions that can't be carried out. Every action finds this before its first write."""
+
+
 def _line_of(text: str, at: int) -> tuple[int, str]:
     start = text.rfind("\n", 0, at) + 1
     end = text.find("\n", at)
@@ -229,11 +233,11 @@ def changes_in(path: str, text: str, matcher: NameMatcher, decisions: Sequence[D
             kept.append(hit)
     alone = [name for name in names if not any(sentence.start <= name.start and name.end <= sentence.end for sentence in sentences)]
     if lost := next((hit for hit in kept for sentence in sentences if hit.start < sentence.end and sentence.start < hit.end), None):
-        raise ValueError(f"{path}: one decision keeps {lost.text!r} and another one changes the words around it, in {_line_of(text, lost.start)[1]!r}")
+        raise DecisionsClashError(f"{path}: one decision keeps {lost.text!r} and another one changes the words around it, in {_line_of(text, lost.start)[1]!r}")
     changes = sorted([*alone, *sentences], key=lambda change: change.start)
     for before, after in pairwise(changes):
         if after.start < before.end:
-            raise ValueError(f"{path}: a decision overlaps another one, or cuts a name, at {text[before.start : after.end]!r}")
+            raise DecisionsClashError(f"{path}: a decision overlaps another one, or cuts a name, at {text[before.start : after.end]!r}")
     return changes, open_hits
 
 
