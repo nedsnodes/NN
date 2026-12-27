@@ -483,12 +483,24 @@ def test_an_agents_sessions_are_those_in_the_folders_of_nn(sessions: Sessions, f
     assert sessions.state("No tool", ONE) == "found"
 
 
-@pytest.mark.parametrize("line, counts", [(1, True), (60, True), (61, False)])
-def test_a_record_without_a_link_gets_its_agent_from_its_first_60_lines(sessions: Sessions, line: int, counts: bool) -> None:
-    lines = [user("Hello.") for _ in range(70)]
+@pytest.mark.parametrize("line", [1, 205])
+def test_a_record_without_a_link_gets_its_agent_wherever_the_name_stands(sessions: Sessions, line: int) -> None:
+    lines = [user("Hello.") for _ in range(210)]
     lines[line - 1] = named()
     sessions.add(ONE, *lines, user("No tool."))
-    assert sessions.state("No tool", AGENT) == ("found" if counts else "error")
+    assert sessions.state("No tool", AGENT) == "found"
+
+
+def test_a_record_without_a_link_gets_its_agent_from_the_first_name_in_it(sessions: Sessions) -> None:
+    sessions.add(ONE, named(), user("No tool."), named("other_manager"))
+    assert sessions.state("No tool", AGENT) == "found"
+    assert sessions.state("No tool", "other_manager") == "error"
+
+
+@pytest.mark.parametrize("title", ["Fix the teapot", "other_manager: tea"])
+def test_a_value_that_is_no_agents_name_is_passed_over(sessions: Sessions, title: str) -> None:
+    sessions.add(ONE, named(title), user("No tool."), named())
+    assert sessions.state("No tool", AGENT) == "found"
 
 
 def test_a_link_gives_a_record_its_agent(sessions: Sessions) -> None:
