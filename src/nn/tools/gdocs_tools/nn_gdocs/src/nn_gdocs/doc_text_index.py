@@ -1265,6 +1265,9 @@ _DATED_TAG = r"#last[-_][a-z_]+:[ \t]*(?:pending|\d{4}-\d{2}-\d{2}(?:T\d{2}:\d{2
 _TAG_IN_LINE = rf"(?:(?:{'|'.join(_DOC_TAGS).replace('_', '[-_]')})(?![\w-])|{_DATED_TAG}(?![\w:-]))"
 _TAG_LINE_RE = re.compile(rf"^{_TAG_IN_LINE}(?:[\s·|,]+{_TAG_IN_LINE})*[\s·|,]*$")
 
+_TAG_OF_ANY_NAME = rf"(?:{_DATED_TAG}|#[a-z][\w-]*)(?![\w:-])"
+_LINE_OF_TAGS_OF_ANY_NAME_RE = re.compile(rf"^{_TAG_OF_ANY_NAME}(?:[\s·|,]+{_TAG_OF_ANY_NAME})*[\s·|,]*$")
+
 
 def is_tag_line(text: str) -> bool:
     """Whether every word of a line is one of a doc's tags, as in "#live · #suggest": the header of a doc without a parent."""
@@ -1378,6 +1381,7 @@ def _header_lines_text(body: list[dict[str, Any]]) -> str:
 def _tagged_start_lines(body: list[dict[str, Any]]) -> str:
     """Return the first "Parent:", "Index:" or "Owner:" line that itself has a #tag, and the lines of only tags above it, all among the first few lines.
 
+    Here a tag may have any name, so that a new or misspelled one beside #suggest can't make agents edit the doc directly.
     They count for the tag even below a line that ``find_header_lines`` doesn't know, such as "Builds:" or a title. A rule or a
     table below an earlier "Parent:", "Index:" or "Owner:" line ends the search.
     """
@@ -1392,7 +1396,7 @@ def _tagged_start_lines(body: list[dict[str, Any]]) -> str:
         non_empty += 1
         if non_empty > _MAX_HEADER_PARAGRAPHS:
             break
-        if is_tagged_start_line(text):
+        if is_tagged_start_line(text) or _LINE_OF_TAGS_OF_ANY_NAME_RE.match(text):
             found.append(text)
         if _HEADER_LINE_START_RE.match(text):
             started = True
