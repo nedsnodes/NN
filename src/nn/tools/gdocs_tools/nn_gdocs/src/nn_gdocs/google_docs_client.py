@@ -1236,15 +1236,21 @@ def _without_shown_numbers(find: str, text: str, found: str) -> tuple[str, str]:
     find_lines, found_lines = find.split("\n"), found.split("\n")
     shown, typed = [], set()
     for line, there in zip(find_lines, found_lines, strict=True):
-        numbers, numbers_there = _numbers_in_front(line), _numbers_in_front(there)
-        shown.append(numbers[0] if len(numbers) > len(numbers_there) else "")
-        typed.update(numbers_there[:1])
+        in_find, in_doc = _numbers_in_front(line), _numbers_in_front(there)
+        shown.append(in_find[0] if len(in_find) > len(in_doc) else "")
+        typed.update(in_doc[:1])
     if not any(shown):
         return find, text
     lines = _normalize_docs_text(text).split("\n")
+    if len(lines) == len(shown):
+        in_items = [bool(number) for number in shown]
+    else:  # the first and the last line go into the first and the last paragraph, and the others between them
+        in_items = [bool(shown[0] and shown[-1])] * len(lines)
+        in_items[0], in_items[-1] = bool(shown[0]), bool(shown[-1])
+    numbers = set(shown) if len(lines) == len(shown) else set(shown) - typed
     for n, line in enumerate(lines):
         for number in _numbers_in_front(line)[:1]:
-            if shown[n : n + 1] == [number] or (number in shown and number not in typed):
+            if in_items[n] and number in numbers:
                 lines[n] = line.removeprefix(number)
     return "\n".join(line.removeprefix(mark) for line, mark in zip(find_lines, shown, strict=True)), "\n".join(lines)
 
