@@ -212,11 +212,28 @@ def test_a_run_that_stopped_before_it_deleted_the_daily_files_is_finished(week: 
     assert len(week.sent) == 1
 
 
+@pytest.mark.parametrize("difference", ["one_line_more", "a_day_more"])
+def test_daily_files_with_lines_that_the_compressed_file_lacks_stay(week: SummaryTrial, difference: str) -> None:
+    before = week.daily
+    week.run()
+    compressed = week.compressed()
+    if difference == "one_line_more":
+        name = f"{MONDAY}.jsonl"
+        (week.log / name).write_text(before[name] + '{"at": "2027-03-01T23:59:59Z", "run": "late"}\n')
+    else:
+        week.add_run(MONDAY + timedelta(days=4))
+    kept = _all_lines(week, week.daily)
+    result = week.run()
+    assert (result["output_state"], bool(result["reasons"])) == ("error", True)
+    assert _all_lines(week, week.daily) == kept
+    assert week.compressed() == compressed
+
+
 def test_one_agent_without_the_message_is_a_warning(week: SummaryTrial) -> None:
     week.returncode, week.answer = 1, json.dumps({"output_state": "partly_sent", "sent": AGENTS[:1]})
     result = week.run()
     assert result["output_state"] == "summed_up"
-    assert result["warnings"]
+    assert AGENTS[1] in str(result["warnings"])
     assert week.compressed()
 
 
