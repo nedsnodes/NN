@@ -1,4 +1,4 @@
-Parent: [test\_systems\_\_AA](../test_systems__AA.md) · Exports To: src/nn/test\_systems/docs/fast\_test\_runs\_\_HLD.md · Owner: test\_systems\_manager · Status: `#raw` · `#edit` · #last\_edit: 2026-12-27T10:59Z · #last\_fast\_review: 2026-12-27T10:52Z · `#last_full_review`: 2026-12-25T23:15Z
+Parent: [test\_systems\_\_AA](../test_systems__AA.md) · Exports To: src/nn/test\_systems/docs/fast\_test\_runs\_\_HLD.md · Owner: test\_systems\_manager · Status: `#raw` · `#edit` · #last\_edit: 2026-12-27T11:15Z · #last\_fast\_review: 2026-12-27T10:52Z · `#last_full_review`: 2026-12-25T23:15Z
 
 Read to use: [test\_systems\_\_AA](../test_systems__AA.md)
 
@@ -13,7 +13,7 @@ For whoever changes how the unit tests run. If you only run them, [test\_systems
 ## 1. What Runs Where
 
 - An agent in its own worktree: affected\_tests\_run, only the tests that its change can affect, with those of nn\_gdocs if a file there changed. The agent has to remember this one. The others start by themselves.
-- GitHub, on a pull request: affected\_tests\_run --base HEAD^ --then-others. The affected tests run first, and the others only if those pass, so an author hears of most failures sooner. GitHub tests against main as it was when the run began, and the merge waits for it to pass. Replayed on 400 runs, 45 of the 68 failed ones would have stopped early (2026-12-26).
+- GitHub, on a pull request: affected\_tests\_run --base HEAD^ --then-others. The affected tests run first, and the others only if those pass, so an author hears of most failures sooner. GitHub tests the pull request merged into its base as it was when the run began. The base is main, except for a stacked pull request or a test\_coder's draft. The merge waits for the run to pass. Replayed on 400 runs, 45 of the 68 failed ones would have stopped early (2026-12-26).
 - The merge gate, on the change combined with the newest main: affected\_tests\_run --base HEAD^.
 - GitHub, on main after each merge: all tests, NN's and those of nn\_gdocs. When they begin to fail, main\_test\_failure\_alert tells the merge's author.
 
@@ -34,7 +34,7 @@ The commands stand in .github/workflows/ci.yml, and in pull\_request\_combined\_
 
 test\_systems\_\_contract (Drive only), section 7, lists the links by which it finds tests. It can miss a test that lists a folder's files or puts a file name together while it runs. In 60 failed GitHub runs, it left out no failure that the change had caused (2026-12-25 and 26). It is right for the merge gate because GitHub runs all tests as well: before the merge, though perhaps on an older main, and again on main after it.
 
-Replayed on 150 merges, the affected tests held 27% of the test time in the median (2026-12-26). When it can't connect a changed file to any test, it runs all of them. That happened in 21 of 1,349 replayed commits (2026-12-27).
+Replayed on 150 merges, the affected tests held 27% of the test time in the median (2026-12-26). When it can't connect a changed file to any test, it runs all of them, except for files that need no test, such as a new page: then it may run none. That happened in 21 of 1,349 replayed commits (2026-12-27).
 
 ## 4. Decisions
 
@@ -50,5 +50,5 @@ Replayed on 150 merges, the affected tests held 27% of the test time in the medi
 - For where temporary files go: time full runs before and after, alone and with two others beside them. Keep the change only if they aren't slower.
 - For how affected\_tests\_run chooses tests: replay it on failed GitHub runs and recent merges. It must still choose every test that failed because of the change. The scripts and notes of the last replay are in \~/.local/state/nn-agents/test\_systems\_manager\_work/unchanged\_tests/ on ned-box.
 - For the merge gate's command: run a merge with --dry-run, as the merge skill says, on the pull request that makes the change, and, once that is merged, on another approved one.
-- Tests check that the merge gate and GitHub run the commands of section 1, and that every test process is cut off from the real home folder, tmux, GitHub and the network. The merge gate refuses a change that leaves its commands file with neither uv run pytest nor affected\_tests\_run.
+- Tests check that the merge gate and GitHub run the commands of section 1, and that every test process is cut off from the real home folder, tmux, GitHub and the network. The cut-off catches mistakes and isn't a sandbox: a full path still reaches the real file or program, and a program that a test starts can still connect to the network. The merge gate refuses a change that leaves its commands file with neither uv run pytest nor affected\_tests\_run.
 - How we notice that runs become slow: affected\_tests\_run warns after 2 minutes, and the merge gate's message says so when its tests run out of time. Both ask the agent to tell test\_systems\_manager.

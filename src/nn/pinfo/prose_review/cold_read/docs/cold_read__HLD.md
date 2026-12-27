@@ -1,4 +1,4 @@
-Parent: [prose\_review\_\_AA](../../prose_review__AA.md) · Exports To: src/nn/pinfo/prose\_review/cold\_read/docs/cold\_read\_\_HLD.md · Owner: prose\_review\_system\_manager · Status: #raw · #edit · #last\_edit: 2026-12-27T10:38Z · #last\_fast\_review: 2026-12-27T01:23Z · #last\_full\_review: 2026-12-26T22:35Z
+Parent: [prose\_review\_\_AA](../../prose_review__AA.md) · Exports To: src/nn/pinfo/prose\_review/cold\_read/docs/cold\_read\_\_HLD.md · Owner: prose\_review\_system\_manager · Status: #raw · #edit · #last\_edit: 2026-12-27T11:18Z · #last\_fast\_review: 2026-12-27T01:23Z · #last\_full\_review: 2026-12-26T22:35Z
 
 Related: [mini\_agents\_\_HLD](../../../../agent_systems/mini_agents/docs/mini_agents__HLD.md) · [coordination\_\_AA](../../../../agent_systems/coordination/coordination__AA.md)
 
@@ -36,7 +36,7 @@ Use docs with planted defects: defects that you put in on purpose, so that you k
 
 The code, the list of planted defects and the scorer are in Git at commit c3f6ccbc, in experiments/cold\_read\_prompt\_ab. They are no longer on main, so get them from that commit. That code compares prompts. To compare packs or models, change what its arms vary. Four docs with the defects already planted are on ned-box, in \~/.local/state/nn-agents/cold-read-ab1-2026-12-08/targets.
 
-When you change a reader prompt, make the same change in its zero-context version, which is a whole prompt of its own. After a change to the fast-clarify prompt, also run its cases, cold\_read\_\_fast\_clarify\_\_agent\_eval.json, with agent\_eval\_run (about $1); all of them should pass. When you test whether readers catch something, first check that the context pack doesn't already name the planted defect.
+When you change a reader prompt, make the same change in its zero-context version, which is a whole prompt of its own. After a change to the fast-clarify prompt, also run its cases, cold\_read\_fast\_clarify\_\_agent\_eval.json, with agent\_eval\_run (about $1); all of them should pass. When you test whether readers catch something, first check that the context pack doesn't already name the planted defect.
 
 ## 4. Reusing a Fixed Opening Text Between Runs
 
