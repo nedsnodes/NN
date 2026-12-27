@@ -9,7 +9,7 @@ from __future__ import annotations
 import itertools
 import re
 import sys
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -32,7 +32,8 @@ _ITEM = "\ue9f2"  # already in the place of an item's words, or becomes one by t
 _JOINS_BELOW = "\ue9f3"  # as _ITEM, but the item that it is put in at is the one below
 _NEW_LIST = "\ue9f4"
 _OFF_LIST = "\ue9f5"  # stays as typed, as normal text also where the lines beside it are items
-NUMBER_MARKS = f"{_ITEM}{_JOINS_BELOW}{_NEW_LIST}{_OFF_LIST}"
+_REST = "\ue9f6"  # somewhere in a text whose other lines are put in at an item, so that its lines without a mark aren't taken for more items
+NUMBER_MARKS = f"{_ITEM}{_JOINS_BELOW}{_NEW_LIST}{_OFF_LIST}{_REST}"
 _WITHOUT_MARKS = dict.fromkeys(map(ord, NUMBER_MARKS))
 _SHOWN_CHARS = 60
 
@@ -44,6 +45,7 @@ class NumberMarks:
     items: frozenset[int] = frozenset()  # of a list that is there
     new_lists: frozenset[int] = frozenset()  # each group of lines that follow each other is one list
     off_list: frozenset[int] = frozenset()
+    is_rest: bool = False  # the text is what is left of one whose other lines are put in at an item
 
     @property
     def lines(self) -> frozenset[int]:
@@ -55,7 +57,7 @@ class NumberMarks:
 
     def below_first(self) -> NumberMarks:
         """The marks of the text without its first line."""
-        return NumberMarks(*(frozenset(n - 1 for n in lines if n) for lines in (self.items, self.new_lists, self.off_list)))
+        return NumberMarks(*(frozenset(n - 1 for n in lines if n) for lines in (self.items, self.new_lists, self.off_list)), self.is_rest)
 
 
 NO_NUMBER_MARKS = NumberMarks()
@@ -82,6 +84,18 @@ class _Slot:
     old_words: str = ""  # that the line takes the place of
 
 
+@dataclass(frozen=True)
+class _CountedLine:
+    """A new line that becomes a numbered item."""
+
+    line: int  # its 0-based number in the text
+    text: str  # as typed
+    list_id: str  # empty for a new list
+    is_new: bool  # and not the new words of an item
+    base: int  # its number, if the same write neither adds nor takes away an item above it
+    place: tuple[float, int]  # sorts it among the old paragraphs, by their start, and among the other new lines
+
+
 @dataclass
 class SettledText:
     """New text with its marks, and which of its lines have to be put in elsewhere to become items."""
@@ -92,22 +106,40 @@ class SettledText:
     below: ListItem | None = None  # the item at whose start the last lines go in
     tail: int = 0
     reasons: list[str] = field(default_factory=list)  # why lines stay as typed
-    counted: list[tuple[str, int, bool]] = field(default_factory=list)  # each line that is an item, as typed, the number that it gets, and whether it is new
-    item_below: ListItem | None = None  # whose list lines above it join, which works only while it stays an item
-    list_id: str = ""  # of those items
-    added: int = 0  # how many of them are new
-    merged: int = 0  # how many items above the one that stays go into it, when one line takes the place of several
+    counted: list[_CountedLine] = field(default_factory=list)
+    items_beside: list[tuple[ListItem, bool]] = field(
+        default_factory=list
+    )  # whose list new lines join, which works only while they stay items, and whether each is above
 
-    def warnings(self, shift: int = 0, *, is_edit: bool = False) -> list[str]:
-        """With shift, that many items more stand above these, because of other changes in the same write. As a suggestion, merged items still count."""
-        merged = self.merged if is_edit else 0
-        numbers = [(line, number + shift if is_new else number - merged) for line, number, is_new in self.counted]
-        others = [(line, number) for line, number in numbers if int(line.partition(".")[0]) != number]
-        if not others:
+    def warnings(self, others: Iterable[SettledText] = (), gone: Iterable[ListItem] = (), shown: Mapping[int, int] | None = None) -> list[str]:
+        """Which lines stay as typed or get another number. others are the other new texts of the same write, and gone the items that it takes away.
+
+        shown has the numbers that the doc shows after the write, by the line, where they are known.
+        """
+        new = [line for settled in (self, *others) for line in settled.counted if line.is_new]
+        gone = list(gone)
+
+        def number_of(line: _CountedLine) -> int:
+            if shown and line.line in shown:
+                return shown[line.line]
+            added = sum(other.list_id == line.list_id and other.place < line.place for other in new)
+            return line.base + added - sum(item.list_id == line.list_id and item.number is not None and item.start < line.place[0] for item in gone)
+
+        others_than_typed = [(line.text, number) for line in self.counted if (number := number_of(line)) != int(line.text.partition(".")[0])]
+        if not others_than_typed:
             return self.reasons
-        line, number = others[0]
-        rest = f", and {len(others) - 1} more numbered lines below it get other numbers too" if len(others) > 1 else ""
-        return [*self.reasons, f"{_shown([line])} is item {number} of its list now{rest}: Google counts the items itself, whatever number is typed."]
+        text, number = others_than_typed[0]
+        rest = f", and {len(others_than_typed) - 1} more numbered lines below it get other numbers too" if len(others_than_typed) > 1 else ""
+        return [*self.reasons, f"{_shown([text])} is item {number} of its list now{rest}: Google counts the items itself, whatever number is typed."]
+
+    def adds_only_items_of(self, list_id: str) -> bool:
+        """Whether every line break in the text comes with a new item of the list."""
+        return self.text.count("\n") == sum(line.is_new and line.list_id == list_id for line in self.counted)
+
+    def rest_of(self, lines: Sequence[str]) -> str:
+        """These lines of the text without those that are put in at the items above and below."""
+        rest = "\n".join(lines[self.head : len(lines) - self.tail])
+        return rest + _REST if "\n" in rest and (self.head or self.tail) else rest
 
     def pieces(self, index: int) -> list[tuple[int, str]]:
         """What to insert, and where, for text that goes in at index. The highest index comes first, so that the others stay right."""
@@ -115,7 +147,7 @@ class SettledText:
         end = len(lines) - self.tail
         found = [
             (self.below.start if self.below else -1, "".join(f"{line}\n" for line in lines[end:])),
-            (index, "\n".join(lines[self.head : end])),
+            (index, self.rest_of(lines)),
             (self.above.end - 1 if self.above else -1, "".join(f"\n{line}" for line in lines[: self.head])),
         ]
         return [(at, text) for at, text in found if text]
@@ -130,7 +162,7 @@ def split_number_marks(text: str) -> tuple[str, NumberMarks]:
     def with_mark(marks: str) -> frozenset[int]:
         return frozenset(n for n, line in enumerate(lines) if line and line[0] in marks)
 
-    return text.translate(_WITHOUT_MARKS), NumberMarks(with_mark(_ITEM + _JOINS_BELOW), with_mark(_NEW_LIST), with_mark(_OFF_LIST))
+    return text.translate(_WITHOUT_MARKS), NumberMarks(with_mark(_ITEM + _JOINS_BELOW), with_mark(_NEW_LIST), with_mark(_OFF_LIST), _REST in text)
 
 
 def count_lines_joining_above(lines: Sequence[str]) -> int:
@@ -139,10 +171,10 @@ def count_lines_joining_above(lines: Sequence[str]) -> int:
 
 
 def settle_insertion(
-    raw: dict[str, Any], index: int, text: str, *, tab_id: str | None = None, tab_id_only: bool = False, without_item_at: int | None = None
+    raw: dict[str, Any], index: int, text: str, *, tab_id: str | None = None, tab_id_only: bool = False, without_items: Collection[int] = ()
 ) -> SettledText:
-    """Settle the numbered lines of text that goes in at index. The list item that starts at ``without_item_at`` counts as none, because another change takes it away."""
-    text = text.translate(_WITHOUT_MARKS)
+    """Settle the numbered lines of text that goes in at index. The list items that start at ``without_items`` count as none, because other changes take them away."""
+    text = _with_plain_line_breaks(text)
     if not _has_numbered_line(text):
         return SettledText(text)
     place = paragraph_at(raw, index, tab_id=tab_id, tab_id_only=tab_id_only)
@@ -154,14 +186,14 @@ def settle_insertion(
         slots[0] = _Slot(index, starts=False, is_whole=False)
     if count == 1 and place.at_start or count > 1 and not (place.at_text_end and not place.at_start):
         slots[-1] = _Slot(index, is_whole=place.at_text_end)
-    return _Settler(raw, tab_id, tab_id_only, without_item_at).settle(text, slots, index, index, fence=place.fence)
+    return _Settler(raw, tab_id, tab_id_only, without_items).settle(text, slots, index, index, fence=place.fence)
 
 
 def settle_replacement(
-    raw: dict[str, Any], target: TextRange, text: str, *, tab_id: str | None = None, tab_id_only: bool = False, without_item_at: int | None = None
+    raw: dict[str, Any], target: TextRange, text: str, *, tab_id: str | None = None, tab_id_only: bool = False, without_items: Collection[int] = ()
 ) -> SettledText:
-    """Settle the numbered lines of text that takes the place of target. ``without_item_at``: see ``settle_insertion``."""
-    text = text.translate(_WITHOUT_MARKS)
+    """Settle the numbered lines of text that takes the place of target. ``without_items``: see ``settle_insertion``."""
+    text = _with_plain_line_breaks(text)
     if not _has_numbered_line(text):
         return SettledText(text)
     words = split_at_line_breaks(raw, target, tab_id=tab_id, tab_id_only=tab_id_only)
@@ -186,12 +218,7 @@ def settle_replacement(
         slots = [slot(0), *(_Slot() for _ in range(count - 2)), slot(old - 1) if old > 1 else _Slot()]
         if old == 1 and not last.at_text_end:
             slots[-1] = _Slot(target.end_index, is_whole=False)
-    settler = _Settler(raw, tab_id, tab_id_only, without_item_at)
-    settled = settler.settle(text, slots, target.start_index, target.end_index, fence=first.fence)
-    if count == 1:
-        gone = [item for item in settler.items.values() if target.start_index < item.end <= words[-1].start_index]
-        settled.merged = sum(item.list_id == settled.list_id and item.number is not None for item in gone)
-    return settled
+    return _Settler(raw, tab_id, tab_id_only, without_items).settle(text, slots, target.start_index, target.end_index, fence=first.fence)
 
 
 def list_items(raw: dict[str, Any], *, tab_id: str | None = None, tab_id_only: bool = False) -> list[ListItem]:
@@ -201,7 +228,7 @@ def list_items(raw: dict[str, Any], *, tab_id: str | None = None, tab_id_only: b
 
 def settle_whole_text(text: str) -> SettledText:
     """Settle the numbered lines of text that is all there is, as in edit-replace-all."""
-    text = text.translate(_WITHOUT_MARKS)
+    text = _with_plain_line_breaks(text)
     return (
         _Settler(None, None, False).settle(text, [_Slot() for _ in range(text.count("\n") + 1)], 0, 0, fence=None)
         if _has_numbered_line(text)
@@ -209,8 +236,20 @@ def settle_whole_text(text: str) -> SettledText:
     )
 
 
+def items_taken(items: Iterable[ListItem], start: int, end: int, *, old_lines: int, new_lines: int) -> list[ListItem]:
+    """The items whose paragraphs a direct edit takes away when it puts new lines in the place of the text from start to end."""
+    if old_lines == new_lines:
+        return []
+    # Of several new lines, the first stays in the first paragraph. The last paragraph always stays.
+    return [item for item in items if start < item.end <= end and (new_lines == 1 or item.start > start)]
+
+
+def _with_plain_line_breaks(text: str) -> str:
+    return text.translate(_WITHOUT_MARKS).replace("\r\n", "\n").replace("\r", "\n")
+
+
 def _has_numbered_line(text: str) -> bool:
-    return any(map(NUMBERED_LINE_RE.match, re.split(r"\r\n?|\n", text)))
+    return any(map(NUMBERED_LINE_RE.match, text.split("\n")))
 
 
 def _runs(numbers: Iterable[int]) -> list[tuple[int, int]]:
@@ -230,7 +269,7 @@ def _shown(lines: Sequence[str]) -> str:
 class _Settler:
     """Settles the numbered lines of one new text."""
 
-    def __init__(self, raw: dict[str, Any] | None, tab_id: str | None, tab_id_only: bool, without_item_at: int | None = None) -> None:
+    def __init__(self, raw: dict[str, Any] | None, tab_id: str | None, tab_id_only: bool, without_items: Collection[int] = ()) -> None:
         self.raw, self.tab_id, self.tab_id_only = raw, tab_id, tab_id_only
         self.items: dict[int, ListItem] = {}  # by the start of the paragraph
         self.paragraphs: list[tuple[int, int]] = []  # the start and the end of each block in the body that is one
@@ -239,12 +278,12 @@ class _Settler:
             doc_tab, _ = select_tab(raw, tab_id=tab_id, id_only=tab_id_only)
             content = doc_tab.get("body", {}).get("content", [])
             self.items = _items_of(content, doc_tab.get("lists") or {})
-            self.items.pop(-1 if without_item_at is None else without_item_at, None)
+            self.items = {start: item for start, item in self.items.items() if start not in without_items}
             self.paragraphs = [(int(el.get("startIndex", 0)), int(el["endIndex"])) for el in content if "paragraph" in el]
             self.pending = {int(el.get("startIndex", 0)) for el in content if "paragraph" in el and _ends_pending(el)}
 
     def settle(self, text: str, slots: Sequence[_Slot], start: int, end: int, *, fence: str | None) -> SettledText:
-        lines = re.split(r"\r\n?|\n", text)
+        lines = text.split("\n")
         settled = SettledText(text)
         numbers: dict[int, int] = {}  # what each numbered line has typed in front of it
         for n, line in enumerate(lines):
@@ -252,9 +291,12 @@ class _Settler:
             if was_open is None and fence is None and (match := NUMBERED_LINE_RE.match(line)):
                 numbers[n] = int(match[1])
         runs = _runs(numbers)
-        # An item goes on with the count of the one above it in the same text.
-        counted: dict[int, int] = {}
         marks: dict[int, str] = {}
+
+        def place_of(n: int) -> tuple[float, int]:
+            """Behind the old paragraph that the closest line above it went into, or in front of the one at start."""
+            above = next((slots[m].index for m in range(n, -1, -1) if slots[m].index is not None), None)
+            return (start - 0.25 if above is None else above + 0.25), n
 
         for run_number, (first, last) in enumerate(runs):
             run = range(first, last + 1)
@@ -271,31 +313,31 @@ class _Settler:
                 if mark in (_ITEM, _JOINS_BELOW):
                     donor = above if mark == _ITEM else below
                     assert donor is not None and donor.number is not None
-                    counted[a] = donor.number + (mark == _ITEM)
-                    settled.list_id, settled.added = donor.list_id, settled.added + b - a + 1
+                    settled.items_beside.append((donor, mark == _ITEM))
                     # The item is beyond the paragraph that the text goes into, so these lines are put in there.
                     if mark == _ITEM and a == 0:
                         settled.above, settled.head = donor, b - a + 1
-                    if mark == _JOINS_BELOW:
-                        settled.item_below = donor
-                        if b == len(lines) - 1:
-                            settled.below, settled.tail = donor, b - a + 1
+                    if mark == _JOINS_BELOW and b == len(lines) - 1:
+                        settled.below, settled.tail = donor, b - a + 1
+                    is_put_above, is_put_below = mark == _ITEM and a == 0, mark == _JOINS_BELOW and b == len(lines) - 1
+                    for n in range(a, b + 1):
+                        place = (donor.end - 0.5, n) if is_put_above else (donor.start - 0.5, n) if is_put_below else place_of(n)
+                        settled.counted.append(_CountedLine(n, lines[n], donor.list_id, True, donor.number + (mark == _ITEM), place))
                 elif not reason:
                     typed = [numbers[n] for n in range(a, b + 1)]
                     later = [runs[k][0] for k in range(run_number + 1, len(runs)) if numbers[runs[k][0]] == typed[-1] + 1]
                     mark, reason = self._start_list(typed, lines[later[0]] if later else "", slots[a : b + 1])
                 if reason:
                     settled.reasons.append(f"{_shown(part)} {'stays' if len(part) == 1 else 'stay'} as typed text, not a numbered list: {reason}")
+                if mark == _NEW_LIST:  # beside other changes, Google can still put it into a list
+                    settled.counted += [_CountedLine(n, lines[n], "", False, numbers[n], place_of(n)) for n in range(a, b + 1)]
                 marks |= {n: mark for n in range(a, b + 1) if mark}
             for n, item in keeps.items():
                 marks[n] = _ITEM
-                settled.list_id = item.list_id
-                counted.setdefault(n, item.number or 0)
-        count = None
+                is_new = not self._place_at(slots[n].index or 0).at_start  # it breaks the item in two, and the rest of the old words follow it
+                settled.counted.append(_CountedLine(n, lines[n], item.list_id, is_new, (item.number or 0) + is_new, place_of(n) if is_new else (item.start, 0)))
+        settled.counted.sort(key=lambda line: line.place)
         for n in sorted(marks):
-            if marks[n] in (_ITEM, _JOINS_BELOW):
-                count = count + 1 if count is not None and marks.get(n - 1) in (_ITEM, _JOINS_BELOW) else counted[n]
-                settled.counted.append((lines[n], count, slots[n].index is None))
             if marks[n] != _OFF_LIST:
                 lines[n] = NUMBERED_LINE_RE.sub("", lines[n], count=1)
             lines[n] = marks[n] + lines[n]

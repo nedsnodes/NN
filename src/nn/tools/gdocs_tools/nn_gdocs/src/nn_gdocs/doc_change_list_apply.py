@@ -27,7 +27,7 @@ from __future__ import annotations
 import bisect
 import sys
 from collections import Counter
-from collections.abc import Callable, Collection
+from collections.abc import Callable, Collection, Mapping
 from dataclasses import dataclass, field, replace
 from functools import partial
 from typing import Any, Self
@@ -146,7 +146,11 @@ class _Located:
         None  # for new lines that would be items of the list they go into: the requests that make them normal text instead
     )
     settled: SettledText | None = None  # its numbered lines
-    settle_again: Callable[[int], _Located] | None = None  # the same change, with numbered lines that don't join a list at the item that starts there
+    settle_again: Callable[[frozenset[int]], _Located] | None = (
+        None  # the same change, with numbered lines that don't join a list at the items that start there
+    )
+    items_gone: Callable[[Collection[ListItem]], list[ListItem]] = lambda items: []  # those that it takes off their list in a direct edit
+    is_append: bool = False
     leaves_list: bool = False  # a paragraph_kind_set that takes a list item off its list, also to make a numbered one a bullet
     heading_end: ParagraphPlace | None = None  # for new lines that a suggestion puts below a heading: where the heading ends
     build_below_heading: Callable[[ParagraphPlace], list[dict[str, Any]]] | None = None  # their requests, for another paragraph below them, or for none
@@ -162,7 +166,17 @@ class ChangesPlan:
     located: list[_Located] = field(default_factory=list)
     last_edit: LastEditStamp | None = None
     requests: list[dict[str, Any]] = field(default_factory=list)
-    number_warnings: list[str] = field(default_factory=list)
+    items_gone: list[ListItem] = field(default_factory=list)  # that the write takes off their lists
+
+    def number_warnings(self, shown: Mapping[int, dict[int, int]]) -> list[str]:
+        """shown has the numbers that the doc shows after the write, by the index of the change and the line of its new text, where they are known."""
+        located = sorted((o for o in self.located if o.settled), key=lambda o: (o.start, o.end))
+        return [
+            warning
+            for loc in located
+            if loc.settled
+            for warning in loc.settled.warnings([o.settled for o in located if o is not loc and o.settled], self.items_gone, shown.get(loc.indices[0]))
+        ]
 
 
 def _visible_text(raw: dict[str, Any], tab_id: str | None, tab_id_only: bool, *, skip_insertions: bool) -> str:
@@ -613,45 +627,12 @@ def plan_doc_changes(
         plan.results.append({"index": i, "op": op, "status": "would_apply", **({} if loc.cells is None else {"cells": loc.cells})})
 
     if appends:  # one append, so several appends keep their order whichever request form the builder picks
-        joined = "".join(t for _, t in appends)
-        insert_idx, _ = body_end_index(raw, tab_id=tab_id, tab_id_only=tab_id_only)
-        ends_in_link = body_ends_in_link(raw, tab_id=tab_id, tab_id_only=tab_id_only)
-        place = paragraph_at(raw, insert_idx, tab_id=tab_id, tab_id_only=tab_id_only)
-        at_start, ends_in_list_item = place.at_start, place.bulleted
-        settled = settle_insertion(raw, insert_idx, joined, tab_id=tab_id, tab_id_only=tab_id_only)
-        find_names = find_names_at(insert_idx, insert_idx)
-        at_item_above, rest = split_append(raw, settled, write_mode=write_mode, find_names=find_names, tab_id=tab_id, tab_id_only=tab_id_only)
-        reqs = build_append_requests(
-            rest,
-            write_mode=write_mode,
-            tab_id=resolved_tab,
-            insert_index=insert_idx,
-            ends_in_link=ends_in_link,
-            at_paragraph_start=at_start,
-            ends_in_list_item=ends_in_list_item,
-            place=place,
-            find_names=find_names,
-            at_item_above=at_item_above,
-        )["requests"]
         text_pos = max(0, len(full_text) - 1) if full_text.endswith("\n") else len(full_text)
-        plan.located.append(
-            _Located(
-                [i for i, _ in appends],
-                insert_idx,
-                insert_idx,
-                reqs,
-                text_pos=text_pos,
-                new_text=parse_new_text(settled.text, place, at_start=at_start).plain,
-                settled=settled,
-            )
-        )
+        plan.located.append(_locate_append(raw, appends, text_pos, write_mode=write_mode, find_names_at=find_names_at, tab_id=tab_id, tab_id_only=tab_id_only))
 
     has_numbered_lines = any(o.settled and (o.settled.counted or o.settled.reasons) for o in plan.located)
     items = list_items(raw, tab_id=tab_id, tab_id_only=tab_id_only) if has_numbered_lines else []
-    for n, loc in enumerate(plan.located):
-        item = loc.settled.item_below if loc.settled else None
-        if item and loc.settle_again and not _keeps_item_there(item, [o for o in plan.located if o is not loc], items):
-            plan.located[n] = loc.settle_again(item.start)
+    _settle_beside_other_changes(plan.located, items, full_text)
     for kind_set in (o for o in plan.located if o.leaves_list):
         for new_lines in (o for o in plan.located if o.build_off_list and kind_set.start < o.start < kind_set.paragraph_end):
             new_lines.requests = new_lines.build_off_list()
@@ -675,9 +656,8 @@ def plan_doc_changes(
             below = None if is_taken else place_of_kind(heading_end.below, next_kind)
             new_lines.requests = new_lines.build_below_heading(replace(heading_end, below=below))
 
-    for loc in sorted((o for o in plan.located if o.settled), key=lambda o: (o.start, o.end)):
-        plan.number_warnings += loc.settled.warnings(_items_more_above(loc, plan.located, items, is_edit=is_edit), is_edit=is_edit) if loc.settled else []
-
+    if is_edit and items:
+        plan.items_gone = [item for o in plan.located for item in o.items_gone(items)]
     text_changes = [o for o in plan.located if o.text_pos is not None]
     if header_only and text_changes and not _may_edit_directly(body, text_changes):
         reason = "together, the header changes in this list would alter the doc's #suggest tag or its header lines, which only the user does"
@@ -723,12 +703,12 @@ def _locate_insertion(
     ends_list: bool,
     tab_id: str | None,
     tab_id_only: bool,
-    without_item_at: int | None = None,
+    without_items: Collection[int] = (),
 ) -> _Located:
-    """Place text, with its short links written out, right behind target. ``without_item_at``: see ``settle_insertion``."""
+    """Place text, with its short links written out, right behind target. ``without_items``: see ``settle_insertion``."""
     at = target.end_index
     place = paragraph_at(raw, at, tab_id=tab_id, tab_id_only=tab_id_only)
-    settled = settle_insertion(raw, at, text, tab_id=tab_id, tab_id_only=tab_id_only, without_item_at=without_item_at)
+    settled = settle_insertion(raw, at, text, tab_id=tab_id, tab_id_only=tab_id_only, without_items=without_items)
     build = partial(
         _insert_requests,
         raw,
@@ -743,8 +723,8 @@ def _locate_insertion(
     new = parse_new_text(settled.text, place, at_start=place.at_start)
     loc = _Located(indices, at, at, build(place), text_pos=text_pos, new_text=new.plain, starts_line=place.at_start, settled=settled)
     loc.makes_heading = bool(new.headings)
-    if settled.item_below:
-        loc.settle_again = lambda start: _locate_insertion(
+    if settled.items_beside:
+        loc.settle_again = lambda starts: _locate_insertion(
             raw,
             target,
             text,
@@ -755,7 +735,7 @@ def _locate_insertion(
             ends_list=ends_list,
             tab_id=tab_id,
             tab_id_only=tab_id_only,
-            without_item_at=start,
+            without_items=starts,
         )
     if place.bulleted and "\n" in new.plain and not (new.marked_lines or ends_list):
         loc.build_off_list = partial(build, place, ends_list=True)
@@ -769,6 +749,50 @@ def _locate_insertion(
     return loc
 
 
+def _locate_append(
+    raw: dict[str, Any],
+    appends: list[tuple[int, str]],
+    text_pos: int,
+    *,
+    write_mode: WriteMode,
+    find_names_at: Callable[[int, int], NameFinder],
+    tab_id: str | None,
+    tab_id_only: bool,
+    without_items: Collection[int] = (),
+) -> _Located:
+    index, resolved_tab = body_end_index(raw, tab_id=tab_id, tab_id_only=tab_id_only)
+    place = paragraph_at(raw, index, tab_id=tab_id, tab_id_only=tab_id_only)
+    settled = settle_insertion(raw, index, "".join(text for _, text in appends), tab_id=tab_id, tab_id_only=tab_id_only, without_items=without_items)
+    find_names = find_names_at(index, index)
+    at_item_above, rest = split_append(raw, settled, write_mode=write_mode, find_names=find_names, tab_id=tab_id, tab_id_only=tab_id_only)
+    requests = build_append_requests(
+        rest,
+        write_mode=write_mode,
+        tab_id=resolved_tab,
+        insert_index=index,
+        ends_in_link=body_ends_in_link(raw, tab_id=tab_id, tab_id_only=tab_id_only),
+        at_paragraph_start=place.at_start,
+        ends_in_list_item=place.bulleted,
+        place=place,
+        find_names=find_names,
+        at_item_above=at_item_above,
+    )["requests"]
+    new_text = parse_new_text(settled.text, place, at_start=place.at_start).plain
+    loc = _Located([i for i, _ in appends], index, index, requests, text_pos=text_pos, new_text=new_text, settled=settled, is_append=True)
+    if settled.items_beside:
+        loc.settle_again = lambda starts: _locate_append(
+            raw,
+            appends,
+            text_pos,
+            write_mode=write_mode,
+            find_names_at=find_names_at,
+            tab_id=tab_id,
+            tab_id_only=tab_id_only,
+            without_items=starts,
+        )
+    return loc
+
+
 def _locate_replacement(
     plan_it: Callable[..., Replacement],
     indices: list[int],
@@ -776,17 +800,18 @@ def _locate_replacement(
     old_len: int,
     next_char: str,
     write_mode: WriteMode,
-    without_item_at: int | None = None,
+    without_items: Collection[int] = (),
 ) -> _Located:
-    planned = plan_it(without_item_at=without_item_at)
+    planned = plan_it(without_items=without_items)
     target, first, last, headings = planned.target, planned.first, planned.last, planned.headings
     reqs = planned.build_requests(write_mode)  # none if nothing changes, but the change is still placed, so that every check sees it
     new_text = planned.text_in_doc(write_mode)
     loc = _Located(indices, target.start_index, target.end_index, reqs, text_pos=text_pos, old_len=old_len, new_text=new_text)
     loc.starts_line, loc.settled, loc.next_char = first.at_start, planned.settled, next_char
     loc.makes_heading = bool(headings)
-    if planned.settled.item_below:
-        loc.settle_again = lambda start: _locate_replacement(plan_it, indices, text_pos, old_len, next_char, write_mode, start)
+    loc.items_gone = planned.items_gone
+    if planned.settled.items_beside:
+        loc.settle_again = lambda starts: _locate_replacement(plan_it, indices, text_pos, old_len, next_char, write_mode, starts)
     if reqs and first.bulleted and "\n" in new_text and not planned.is_marked:
         loc.build_off_list = partial(planned.build_requests, write_mode, leaves_list=True)
     if reqs and last.below and "\n" in new_text and "\n" not in target.text:
@@ -796,7 +821,7 @@ def _locate_replacement(
     becomes_item = planned.list_lines | planned.numbers.new_lists
     if reqs and first.at_start and (0 in becomes_item or 0 in headings):
         loc.sets_kind_at = first.paragraph_start
-        loc.becomes = f"h{headings[0]}" if 0 in headings else "bullet"
+        loc.becomes = f"h{headings[0]}" if 0 in headings else "bullet" if 0 in planned.list_lines else "number"
     last_line = planned.plain_text.count("\n")
     if reqs and "\n" in target.text and (last_line in becomes_item or last_line in headings):
         loc.sets_last_kind_at = last.paragraph_start
@@ -826,45 +851,48 @@ def _plan_paragraph_kind_set(i: int, kind: str, target: TextRange, place: Paragr
         sets_kind_at=place.paragraph_start,
         becomes=kind,
         leaves_list=place.bulleted and (place.numbered or kind != "bullet"),
+        items_gone=lambda items: [item for item in items if item.start == place.paragraph_start and kind != place.kind],
         paragraph_end=place.paragraph_end,
         found_end=min(target.end_index, place.paragraph_end - 1),
     )
 
 
-def _items_more_above(loc: _Located, located: list[_Located], items: Collection[ListItem], *, is_edit: bool) -> int:
-    """How many more items than now the list that loc's numbered lines join has above them, once the other changes are made. Google counts deleted ones until the deletion is accepted."""
-    more = 0
-    list_id = loc.settled.list_id if loc.settled else ""
-    for other in located:
-        if other is loc or other.start >= loc.start:
-            continue
-        if other.settled and other.settled.list_id == list_id:
-            more += other.settled.added
-        if is_edit:
-            gone = [
-                (r["deleteContentRange"]["range"]["startIndex"], r["deleteContentRange"]["range"]["endIndex"])
-                for r in other.requests
-                if "deleteContentRange" in r
-            ]
-            leaves = {other.sets_kind_at} if other.leaves_list else set()
-            more -= sum(
-                item.number is not None and item.list_id == list_id and (item.start in leaves or any(a < item.end <= b for a, b in gone)) for item in items
-            )
-    return more
+def _settle_beside_other_changes(located: list[_Located], items: Collection[ListItem], full_text: str) -> None:
+    """Settle new lines again that would join a list at an item which the other changes take off it, or part from them."""
+    without: dict[int, frozenset[int]] = {}
+    is_settled = False
+    while not is_settled:
+        is_settled = True
+        for n, loc in enumerate(located):
+            others = [o for o in located if o is not loc]
+            beside = loc.settled.items_beside if loc.settled and loc.settle_again else []
+            if lost := {item.start for item, is_above in beside if not _stays_beside(item, loc, others, items, full_text, is_above=is_above)}:
+                without[n] = without.get(n, frozenset()) | lost
+                located[n], is_settled = loc.settle_again(without[n]) if loc.settle_again else loc, False
 
 
-def _keeps_item_there(item: ListItem, others: list[_Located], items: Collection[ListItem]) -> bool:
-    """Whether a top-level item of the same list stands where item starts, once the other changes are made. Then lines right above it can join the list there."""
-    at = item.start
-    # What stands below deleted lines moves up.
-    while gone := next((o for o in others if o.start == at < o.end and o.text_pos is not None and not o.new_text), None):
-        at = gone.end
-    found = next((o for o in items if o.start == at), None)
-    return (
-        found is not None
-        and (found.level, found.list_id) == (0, item.list_id)
-        and not any(o.sets_kind_at == at or o.start < found.end <= o.end for o in others)
-    )
+def _stays_beside(item: ListItem, loc: _Located, others: list[_Located], items: Collection[ListItem], full_text: str, *, is_above: bool) -> bool:
+    """Whether an item of the same list still stands where the new lines of loc join it, right above or below them, once the other changes are made."""
+    edge = item.end if is_above else item.start
+    # What stands on the other side of deleted lines moves there.
+    deletions = [o for o in others if o.text_pos is not None and o.start < o.end and not o.new_text and o.starts_line]
+    while gone := next((o for o in deletions if edge == (o.end if is_above else o.start)), None):
+        edge = gone.start if is_above else gone.end
+    found = next((o for o in items if edge == (o.end if is_above else o.start)), None)
+    if found is None or found.list_id != item.list_id or (found.level > 0 and not is_above):
+        return False
+    for o in others:
+        old_breaks = full_text[o.text_pos : o.text_pos + o.old_len].count("\n") if o.text_pos is not None else 0
+        new_breaks = o.new_text.count("\n")
+        if found.start in (o.sets_kind_at, o.sets_last_kind_at) or (
+            old_breaks != new_breaks and (o.start < found.end <= o.end or (not is_above and o.start < found.start < o.end))
+        ):
+            return False
+        is_behind = not loc.is_append and o.start == o.end == loc.start  # an append at the same place
+        is_between = found.start < o.end < found.end and not is_behind if is_above else loc.end <= o.start == o.end <= found.start
+        if is_between and new_breaks > old_breaks and not (o.settled and o.settled.adds_only_items_of(item.list_id)):
+            return False
+    return True
 
 
 def _clash(a: _Located, b: _Located) -> bool:
@@ -1301,6 +1329,8 @@ def _apply_in_one_mode(
     if written and not reread_failed:
         new_body = select_tab(latest, tab_id=tab_id, id_only=tab_id_only)[0].get("body", {}).get("content", [])
         _, char_starts, char_ends, *_ = _build_char_index_map_with_links(new_body, skip_suggested_insertions=plan.write_mode == "EDIT")
+    items_now: list[ListItem] | None = None
+    numbers_now: dict[int, dict[int, int]] = {}
     edits_by_index = {i: o for o in plan.located for i in o.indices}
     is_suggested = plan.write_mode == "SUGGEST" and any(o.requests for o in plan.located if o.text_pos is not None)
     has_asked = any(
@@ -1331,6 +1361,12 @@ def _apply_in_one_mode(
                 paragraph_end = paragraph_at(latest, at, tab_id=tab_id, tab_id_only=tab_id_only).paragraph_end
                 ids = ids or {sid for start, end, new in suggestions.runs if start < paragraph_end <= end for sid in new}
                 res["suggestion_ids"] = sorted(ids)
+        if found is not None and written and loc.settled and loc.settled.counted:
+            if items_now is None:
+                items_now = list_items(latest, tab_id=tab_id, tab_id_only=tab_id_only)
+            line_starts = [found, *(found + n + 1 for n, char in enumerate(loc.new_text) if char == "\n")]
+            at_lines = {line.line: char_starts[at] for line in loc.settled.counted if (at := line_starts[line.line]) < len(char_starts)}
+            numbers_now[loc.indices[0]] = {n: item.number for n, at in at_lines.items() for item in items_now if item.start <= at < item.end and item.number}
         if found is not None:
             if loc.cells is None:  # where a row was deleted, the next row's text would be taken for it
                 res["paragraph"] = _paragraph_at(after_text, found + len(loc.new_text) - len(loc.new_text.lstrip("\n")))
@@ -1345,7 +1381,7 @@ def _apply_in_one_mode(
     if written and not whole_doc_matches and is_as_planned and not reread_failed:
         warnings.append("The re-read differs from the planned text outside these changes; another writer may have edited the doc at the same time.")
 
-    warnings += plan.number_warnings
+    warnings += plan.number_warnings(numbers_now)
     state, reasons = _outcome(plan.results, written=written)
     line = cold_read_line(latest)
     return {
