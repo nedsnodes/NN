@@ -18,7 +18,7 @@ from pathlib import Path
 from typing import Any
 
 from nn_gdocs.doc_header_edit import header_lines
-from nn_gdocs.doc_text_index import _build_char_index_map_with_links, _first_horizontal_rule_index, _flatten_tabs, _has_rule_near_top
+from nn_gdocs.doc_text_index import _build_char_index_map_with_links, _extract_header_elements, _first_horizontal_rule_index, _flatten_tabs
 from nn_gdocs.nn_agents_config import scratchpad_id
 
 RECORDS_FOLDER = Path.home() / ".local" / "state" / "nn-agents" / "cold_reads"
@@ -39,13 +39,14 @@ def _split_header(body: list[dict[str, Any]]) -> tuple[list[dict[str, Any]], lis
     """Return the header, with any title above it, and the text below.
 
     The header runs down to the horizontal rule that closes it, so it may hold metadata lines that agents can't edit
-    directly on a #suggest doc, such as "Builds:". Without a rule near the top it ends at the last line header_lines finds.
+    directly on a #suggest doc, such as "Builds:". Without such a rule near the top, or with a heading or a table above it,
+    the header ends at the last line header_lines finds.
     """
     lines = header_lines(body)
     if not lines:
         return [], body
     end = next(i for i, el in enumerate(body) if el is lines[-1]) + 1
-    if _has_rule_near_top(body):
+    if _extract_header_elements(body):
         end = max(end, (_first_horizontal_rule_index(body) or 0) + 1)
     return body[:end], body[end:]
 
