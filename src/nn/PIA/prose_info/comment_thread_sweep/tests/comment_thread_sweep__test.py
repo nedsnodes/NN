@@ -1820,6 +1820,56 @@ def test_a_decision_comes_with_what_the_user_wrote_on_that_suggestion(command: C
         assert c == b + 1  # nothing stands under a decision without words
 
 
+def decided_with_posts(now: datetime, decided: float, *posts: tuple[str, float]) -> dict[str, Any]:
+    """A suggestion that the user accepted so many hours ago, and posts with words on it, each with its author and how many hours ago it was written."""
+    replies = [post(HUMAN, "", decided, "decision", now, suggestionAction="ACCEPT")]
+    replies += [post(user, f"Words of {hours}.", hours, f"post_{hours}", now) for user, hours in posts]
+    return suggested("suggest.a", now=now, status="ACCEPTED", replies=sorted(replies, key=lambda reply: reply["createTime"]))
+
+
+@pytest.mark.parametrize(
+    "decided, posts, time, words",
+    [
+        (3, [(HUMAN, 5)], 3, ["Words of 5."]),
+        (3, [(HUMAN, 5), (HUMAN, 1)], 1, ["Words of 5.", "Words of 1."]),
+        (3, [(HUMAN, 2), (HUMAN, 1)], 1, ["Words of 2.", "Words of 1."]),
+        (3, [(HUMAN, 2), (CLAUDE, 1)], 3, []),
+        (60, [(HUMAN, 47.9)], 47.9, ["Words of 47.9."]),
+        (60, [(HUMAN, 48)], None, []),
+        (60, [(HUMAN, 2), (CLAUDE, 1)], None, []),
+    ],
+)
+def test_the_users_last_words_after_a_decision_give_its_time(
+    command: Command, decided: float, posts: list[tuple[str, float]], time: float | None, words: list[str]
+) -> None:
+    set_doc(command, decided_with_posts(command.now, decided, *posts))
+    code, output = command.tell_decisions()
+    found = [(datetime.fromisoformat(entry["time"]), entry["messages"]) for doc in output["decided_suggestions"] for entry in doc["decisions"]]
+    assert (code, found) == (0, [] if time is None else [(command.now - timedelta(hours=time), words)])
+    assert told_to(output) == ({} if time is None else {"tools_manager": ["suggest.a"], "efficiency_manager": ["suggest.a"]})
+
+
+def test_words_after_a_decision_that_was_told_are_told_once(command: Command) -> None:
+    both = {"tools_manager": ["suggest.a"], "efficiency_manager": ["suggest.a"]}
+    start = command.now
+
+    def run(after: timedelta, *posts: tuple[str, float]) -> dict[str, list[str]]:
+        """Who is told when the suggestion, accepted an hour before the start, has these posts. An open suggestion keeps the entry in the header."""
+        set_doc(command, decided_with_posts(start, 1, *posts), suggested("suggest.open"))
+        code, output = command.tell_decisions(after=after)
+        assert code == 0
+        return told_to(output)
+
+    assert run(timedelta(0)) == both
+    assert run(AN_HOUR, (HUMAN, -0.5)) == both
+    assert ["Words of -0.5." in message for message in command.messages] == [True, True]
+    assert run(A_MINUTE, (HUMAN, -0.5)) == {}
+    assert run(AN_HOUR, (HUMAN, -0.5), (CLAUDE, -1.5)) == {}
+    assert run(AN_HOUR, (HUMAN, -0.5), (CLAUDE, -1.5), (HUMAN, -2.5)) == both
+    assert ["Words of -2.5." in message and "Words of -0.5." not in message for message in command.messages] == [True, True]
+    assert run(AN_HOUR, (HUMAN, -0.5), (CLAUDE, -1.5), (HUMAN, -2.5)) == {}
+
+
 @pytest.mark.parametrize("hours, reopened_by, told", [(2, HUMAN, True), (47.9, HUMAN, True), (48, HUMAN, False), (2, STRANGER, False)])
 def test_reopening_a_thread_without_words_does_not_hide_the_users_words(command: Command, hours: float, reopened_by: str, told: bool) -> None:
     """The age that counts is that of the words."""
