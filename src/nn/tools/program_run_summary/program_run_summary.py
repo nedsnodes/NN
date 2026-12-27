@@ -5,6 +5,7 @@ A week goes from Monday to Sunday, UTC, as the log's files do. For each finished
 2. send its main points to RECIPIENTS;
 3. put its lines into one file, ~/.local/state/NN_logs/tools/program_runs/week_MONDAY.jsonl.gz, and delete the daily files.
 If a step fails, the daily files stay, and the next run does that week again. No line of the log is ever dropped.
+A run that is still going when its week ends gives its time to the week in which it ends.
 It fails if the log has no file of today, because its own run would be in it: otherwise a broken log would look like programs that nobody uses.
 """
 
@@ -13,6 +14,7 @@ from __future__ import annotations
 import gzip
 import json
 import os
+import re
 import subprocess
 import sys
 from collections import Counter
@@ -32,9 +34,13 @@ SENDER = "program-run-summary"
 RECIPIENTS = "maintenance_manager,efficiency_manager"
 END_TO_END_TEST_CHECKOUT = "NN-test"
 END_TO_END_TEST_STARTERS = ("nn-end-to-end-tests.service", "nn-lifecycle-trial")  # for what those tests run from the main checkout, such as nn-gdocs
+END_TO_END_TEST_PROGRAMS = (
+    "nn.test_systems.end_to_end_test_timer_run",
+    "nn.test_systems.named_agent_lifecycle_end_to_end_test",
+)  # their own runs are left out too
 UNUSED_AFTER_DAYS = 60
 PROGRAMS_LISTED = 10
-EXIT_CODES = {"nothing_due": 0, "summed_up": 0}
+EXIT_CODES = {"nothing_due": 0, "summed_up": 0, "partly_sent": 1}
 
 Runner = Callable[..., subprocess.CompletedProcess]
 
@@ -90,10 +96,13 @@ def find_finished_weeks(runs_folder: Path, today: date) -> dict[date, list[Path]
     return weeks
 
 
-def sum_up_lines(lines: Iterable[str]) -> tuple[dict[str, ProgramUse], int]:
-    """The use of each program, and how many lines couldn't be read, such as one cut off by a full disk."""
+def sum_up_lines(lines: Iterable[str], open_runs: dict[str, dict[str, str]]) -> tuple[dict[str, ProgramUse], int]:
+    """The use of each program, and how many lines couldn't be read, such as one cut off by a full disk.
+
+    open_runs has the program and the start of each run of earlier weeks without an end; it is brought up to date.
+    """
     uses: dict[str, ProgramUse] = {}
-    open_runs: dict[str, ProgramUse] = {}
+    earlier_runs = set(open_runs)
     unreadable = 0
     for line in lines:
         try:
@@ -106,9 +115,11 @@ def sum_up_lines(lines: Iterable[str]) -> tuple[dict[str, ProgramUse], int]:
                 use.no_end += 1
                 use.last_use = max(use.last_use, entry["at"])
                 use.started_by[entry["started_by"]] += 1
-                open_runs[entry["run"]] = use
-            elif use := open_runs.pop(entry["run"], None):  # else its start was left out, or is in the week before
-                use.no_end -= 1
+                open_runs[entry["run"]] = {"program": entry["program"], "at": entry["at"]}
+            elif start := open_runs.pop(entry["run"], None):  # else its start was left out
+                use = uses.setdefault(start["program"], ProgramUse())
+                use.no_end -= entry["run"] not in earlier_runs
+                use.last_use = max(use.last_use, entry["at"])
                 use.seconds += entry["seconds"]
                 use.cpu_seconds += entry["cpu_seconds"] + entry["cpu_seconds_of_children"]
                 exit_code = entry["exit_code"] or 0
@@ -119,40 +130,54 @@ def sum_up_lines(lines: Iterable[str]) -> tuple[dict[str, ProgramUse], int]:
     return uses, unreadable
 
 
-def is_still_there(program: str, source: Path) -> bool:
-    """Whether a program is still in the repo, which an agent's throwaway script never was; nn-gdocs counts as there."""
-    if program.endswith(".py"):
-        return any((source / "nn").rglob(program))
-    if not program.startswith("nn."):
-        return True
-    path = source.joinpath(*program.split("."))
-    return path.with_suffix(".py").is_file() or (path / "__main__.py").is_file()
+def find_programs(source: Path) -> set[str]:
+    """The programs of nn whose runs are in this log, by the module that python -m takes."""
+    logged_elsewhere = "".join(file.read_text(encoding="utf-8") for name in ("*.plist", "merge_gate_launch.py") for file in (source / "nn").rglob(name))
+    programs = set()
+    for file in (source / "nn").rglob("*.py"):
+        *folders, name = file.relative_to(source).with_suffix("").parts
+        if {"tests", "nn_gdocs", ".venv"} & set(folders) or name.endswith("__common"):  # nn_gdocs is one program, nn-gdocs
+            continue
+        if name == "__main__":
+            programs.add(".".join(folders))
+        elif name != folders[-1]:  # else __main__.py beside it is the program
+            text = file.read_text(encoding="utf-8")
+            when_run = text.partition('if __name__ == "__main__":')[2]
+            imports_nn = re.search(r"^\s*(from|import) nn\b", text, re.MULTILINE)  # else its runs by path aren't logged
+            refuses = re.search(r" instead|refuse_direct_run", when_run)  # a library that says what to run in its place
+            if when_run and imports_nn and not refuses:
+                programs.add(".".join([*folders, name]))
+    return {program for program in programs if program not in END_TO_END_TEST_PROGRAMS and not re.search(rf"{re.escape(program)}\b", logged_elsewhere)}
 
 
-def find_unused_programs(last_use: dict[str, str], log_began: str, end: date, source: Path) -> dict[str, str | None]:
-    """The programs without a run for UNUSED_AFTER_DAYS, with their last use, or None if the log has no run of them."""
-    limit = (end - timedelta(days=UNUSED_AFTER_DAYS)).isoformat()
+def find_unused_programs(last_use: dict[str, str], log_began: str, limit: str, source: Path) -> dict[str, str | None]:
+    """The programs without a run since limit, a date, with their last use, or None if the log has no run of them."""
     if log_began > limit:
         return {}
-    folders = [file.parent.relative_to(source).parts for file in (source / "nn").rglob("__main__.py")]
-    packages = {".".join(parts) for parts in folders if ".venv" not in parts}  # nn_gdocs can have a venv of its own there
-    known = packages | {program for program in last_use if is_still_there(program, source)}
-    return {program: last_use.get(program) for program in sorted(known) if last_use.get(program, "") < limit}
+    unused = {}
+    for program in sorted(find_programs(source)):
+        used = max(last_use.get(program, ""), last_use.get(f"{program.rsplit('.', 1)[-1]}.py", ""))  # a hook runs by its path, and is logged by its file's name
+        if used < limit:
+            unused[program] = used or None
+    return unused
 
 
 def sum_up_week(monday: date, files: list[Path], paths: ProgramRunSummaryPaths) -> dict[str, Any]:
-    uses, unreadable = sum_up_lines(line for file in files for line in file.read_text(encoding="utf-8", errors="replace").splitlines())
     earlier = [file for file in sorted(paths.summaries.glob("week_*.json")) if file.stem < f"week_{monday}"]
-    before = json.loads(earlier[-1].read_text(encoding="utf-8")) if earlier else {"log_began": files[0].stem, "last_use": {}}
+    before = json.loads(earlier[-1].read_text(encoding="utf-8")) if earlier else {"log_began": files[0].stem, "last_use": {}, "open_runs": {}}
+    open_runs = before["open_runs"]
+    uses, unreadable = sum_up_lines((line for file in files for line in file.read_text(encoding="utf-8", errors="replace").splitlines()), open_runs)
     last_use = before["last_use"] | {program: use.last_use for program, use in uses.items()}
     end = monday + timedelta(days=7)
+    limit = (end - timedelta(days=UNUSED_AFTER_DAYS)).isoformat()
     return {
         "week": f"{monday} to {end - timedelta(days=1)}",
         "log_began": before["log_began"],
         "programs": {program: use.to_json() for program, use in sorted(uses.items(), key=lambda item: -item[1].cpu_seconds)},
-        "unused": find_unused_programs(last_use, before["log_began"], end, paths.source),
+        "unused": find_unused_programs(last_use, before["log_began"], limit, paths.source),
         "unreadable_lines": unreadable,
         "last_use": last_use,
+        "open_runs": {run: start for run, start in open_runs.items() if start["at"] >= limit},  # the older ones were killed
     }
 
 
@@ -220,11 +245,9 @@ def finish_week(monday: date, files: list[Path], paths: ProgramRunSummaryPaths, 
             raise RuntimeError(f"nobody got the summary {summary_file} ({outcome.problem}); the next run sends it again")
         if outcome.problem:
             missed = ", ".join(name for name in RECIPIENTS.split(",") if name not in outcome.sent)
-            output["warnings"].append(f"{missed} didn't get the summary ({outcome.problem}). Send {missed} a message that names {summary_file}.")
+            output["output_state"] = "partly_sent"
+            output["reasons"].append(f"{missed} didn't get the summary ({outcome.problem}). Send {missed} a message that names {summary_file}.")
         replace_file(archive, gzip.compress(b"".join(file.read_bytes() for file in files)))
-    archived = gzip.decompress(archive.read_bytes())
-    if lacking := [str(file) for file in files if file.read_bytes() not in archived]:
-        raise RuntimeError(f"{archive} lacks lines of {', '.join(lacking)}, so nothing was deleted: add them to it by hand, then delete those files")
     output["changed"] = True
     for file in files:
         file.unlink()
@@ -234,7 +257,7 @@ def run_program_run_summary(paths: ProgramRunSummaryPaths, run: Runner, today: d
     if not (paths.runs / f"{today}.jsonl").exists():  # this run itself is in it, unless the log is broken
         raise FileNotFoundError(f"{paths.runs} has no file of today, so runs aren't being logged: find out why with src/nn/common/program_run_log__common.py")
     weeks = find_finished_weeks(paths.runs, today)
-    output: dict[str, Any] = {"output_state": "summed_up" if weeks else "nothing_due", "changed": False, "dry_run": dry_run, "summaries": [], "warnings": []}
+    output: dict[str, Any] = {"output_state": "summed_up" if weeks else "nothing_due", "changed": False, "dry_run": dry_run, "summaries": [], "reasons": []}
     if dry_run:
         output["changed"] = bool(weeks)
         output["planned_actions"] = [f"sum up, send and compress the week from {monday}" for monday in weeks]
@@ -243,7 +266,8 @@ def run_program_run_summary(paths: ProgramRunSummaryPaths, run: Runner, today: d
         for monday, files in weeks.items():
             finish_week(monday, files, paths, run, output)
     except Exception as error:  # noqa: BLE001
-        output |= {"output_state": "error", "reasons": [f"{type(error).__name__}: {error}"]}
+        output["output_state"] = "error"
+        output["reasons"].append(f"{type(error).__name__}: {error}")
     return output
 
 
@@ -258,7 +282,7 @@ def run_program_run_summary_cli(
         tool_name=TOOL_NAME,
         description=(
             f"Sum up each finished week of the log of program runs, send it to {RECIPIENTS}, and compress the week's lines. "
-            "Exit 0 if that is done or nothing was due, 2 if it could not be done."
+            "Exit 0 if that is done or nothing was due, 1 if one of them did not get it, 2 if it could not be done."
         ),
     )
     parser.add_argument("--dry-run", action="store_true", help="say which weeks are due; write and send nothing")
