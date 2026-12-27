@@ -1,4 +1,4 @@
-"""Claude Code UserPromptSubmit hook: tell a named agent to hand off once its context is large.
+"""Claude Code UserPromptSubmit hook: tell a named agent to hand off once its context is large, and that its park waits.
 
 Usage (from .claude/settings.json; stdin is the hook's JSON input):
     ~/NN/.venv/bin/python "$CLAUDE_PROJECT_DIR/src/nn/agent_systems/named_agents/named_agent_context_handoff_hook.py" 2>/dev/null || true
@@ -8,9 +8,11 @@ On each prompt (a user message or a background-task notification) it:
      roster name (so mini-agent reviews, agent_session_fork forks and test folders stay silent);
   2. reads the context in use from the last main-thread assistant entry of the transcript
      (input + cache read + cache creation tokens) over a 1M-token window;
-  3. once that passes 33% (50% for a coder or test_coder, 90% for an expert), prints a reminder as additionalContext,
+  3. once that passes 33% (30% for a coder or test_coder, 50% for an expert), prints a reminder as additionalContext,
      once per session, and records the session under
-     ~/.local/state/nn-agents/context-handoff-hook/ so it isn't repeated.
+     ~/.local/state/nn-agents/context-handoff-hook/ so it isn't repeated;
+  4. while a park or hand-off of NAME waits, says so at every prompt, in NAME's own session only: a claude that NAME runs,
+     such as a mini-agent, inherits NN_AGENT_NAME but isn't in NAME's session record.
 
 The reminder never forces anything: the agent hands off at its next stopping point. The hook
 fires only when a prompt starts a turn, so a long turn can pass the threshold before the reminder.
@@ -24,8 +26,11 @@ uv start-up is paid on every prompt.
 import json
 import os
 import re
+import subprocess
 import sys
 import traceback
+from collections.abc import Callable, Mapping
+from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
 
@@ -38,12 +43,19 @@ NAMED_AGENT_EXPERT_PATTERN = re.compile(r".*[-_]expert(?:[-_]\d+)?")
 NAMED_AGENT_CODER_PATTERN = re.compile(r".*_coder(?:_\d+)?")  # a test_coder too
 CONTEXT_WINDOW_TOKENS = 1_000_000
 HANDOFF_THRESHOLD = 0.33
-CODER_HANDOFF_THRESHOLD = 0.50
-EXPERT_HANDOFF_THRESHOLD = 0.90
+CODER_HANDOFF_THRESHOLD = 0.30
+EXPERT_HANDOFF_THRESHOLD = 0.50
 TRANSCRIPT_TAIL_BYTES = 2_000_000
 # The reminder's text, with {percent}, {threshold} and {name}; its master is in NN Agent Instructions.
 # Read the same way as nn.common.prompt_file__common.read_prompt_file, without importing it (see above).
 REMINDER_FILE = Path(__file__).with_name("named_agent_context_handoff_hook__prompt.md")
+PARK_WAITS_FILE = Path(__file__).with_name("named_agent_context_handoff_hook__park_waits__prompt.md")  # with {helper} and {note}
+# The park helper's tmux session is NAME and one of these: while it waits for quiet, and while it ends NAME's session.
+QUIET_PARK_SESSION_SUFFIX = "-quiet-park"
+PARK_HELPER_SESSION_SUFFIXES = (QUIET_PARK_SESSION_SUFFIX, "-park")  # "-park" is named_agent_message_wake_hook.PARK_SESSION_SUFFIX
+TMUX_TIMEOUT_S = 2
+
+Runner = Callable[..., subprocess.CompletedProcess]
 
 
 def named_agent_name_or_none(project_dir: Path, worktrees_folder: Path) -> str | None:
@@ -111,15 +123,63 @@ def reminder_or_none(hook_input: dict, project_dir: Path, worktrees_folder: Path
     return reminder
 
 
-def main(stdin=sys.stdin, stdout=sys.stdout, environ=os.environ, home: Path | None = None) -> int:
+def find_session_handoff_note(state_folder: Path, name: str, session_id: str) -> Path:
+    """The file for the session handoff note of NAME's session; state_folder is ~/.local/state/nn-agents."""
+    return state_folder / name / "session_handoff_notes" / f"{session_id}.md"
+
+
+def is_own_session(session_id: object, session_record: Path) -> bool:
+    """Whether NAME's session record names this session."""
+    try:
+        return bool(session_id) and json.loads(session_record.read_text(encoding="utf-8"))["session_id"] == session_id
+    except (OSError, ValueError, KeyError, TypeError):
+        return False
+
+
+@dataclass(frozen=True)
+class ParkStatePaths:
+    """What build_park_waits_reminder uses of named_agent_start's NamedAgentStartPaths, which this file can't import."""
+
+    state_folder: Path
+
+    def session_record(self, name: str) -> Path:
+        return self.state_folder / f"{name}-session.json"
+
+
+def build_park_waits_reminder(
+    hook_input: Mapping[str, object], environment: Mapping[str, str], paths: ParkStatePaths, run: Runner = subprocess.run
+) -> str | None:
+    """What NAME must know at this prompt if its park or hand-off waits, or None."""
+    name, session_id = environment.get("NN_AGENT_NAME"), hook_input.get("session_id")
+    if not name or not is_own_session(session_id, paths.session_record(name)):
+        return None
+    for suffix in PARK_HELPER_SESSION_SUFFIXES:
+        helper = f"{name}{suffix}"
+        try:
+            is_waiting = run(["tmux", "has-session", "-t", f"={helper}"], capture_output=True, text=True, timeout=TMUX_TIMEOUT_S).returncode == 0
+        except (OSError, subprocess.TimeoutExpired):
+            return None
+        if is_waiting:
+            note = find_session_handoff_note(paths.state_folder, name, str(session_id))
+            return PARK_WAITS_FILE.read_text(encoding="utf-8").removesuffix("\n").format(helper=helper, note=note)
+    return None
+
+
+def main(stdin=sys.stdin, stdout=sys.stdout, environ=os.environ, home: Path | None = None, run: Runner = subprocess.run) -> int:
     home = home or Path.home()
-    state_folder = home / ".local" / "state" / "nn-agents" / "context-handoff-hook"
+    nn_agents_state_folder = home / ".local" / "state" / "nn-agents"
+    state_folder = nn_agents_state_folder / "context-handoff-hook"
     try:
         hook_input = json.load(stdin)
         project_dir = Path(environ.get("CLAUDE_PROJECT_DIR") or hook_input.get("cwd") or "")
-        reminder = reminder_or_none(hook_input, project_dir, home / "NN-worktrees", state_folder)
-        if reminder:
-            stdout.write(json.dumps({"hookSpecificOutput": {"hookEventName": "UserPromptSubmit", "additionalContext": reminder}}))
+        # The reminder comes last, because it is given only once: a failure before it doesn't use it up.
+        texts = [
+            build_park_waits_reminder(hook_input, environ, ParkStatePaths(nn_agents_state_folder), run),
+            reminder_or_none(hook_input, project_dir, home / "NN-worktrees", state_folder),
+        ]
+        if any(texts):
+            context = "\n\n".join(filter(None, texts))
+            stdout.write(json.dumps({"hookSpecificOutput": {"hookEventName": "UserPromptSubmit", "additionalContext": context}}))
     except Exception:  # noqa: BLE001 - fail open: a broken hook must never block a prompt
         try:
             state_folder.mkdir(parents=True, exist_ok=True)

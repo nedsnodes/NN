@@ -13,9 +13,9 @@ It does each step that isn't done yet (a rerun with everything in place changes 
   5. Writes /etc/sudoers.d/nn-merge-gate (0440, checked with visudo -cf first; a rejected rule installs nothing):
      the caller may run only that launcher as nn-merge-gate, with no password, and nn-merge-gate may run commands as
      nn-merge-test, which gives it nothing: that user holds no key, login or sudo rule.
-  6. Makes MERGE_GATE_REVIEW_LOG_FOLDER for the gate's review cost logs, which everyone can read and only the gate can
-     write (NN GitHub Accounts and Tokens__hld), and links to it from the path in the gate's home where the review tools
-     write.
+  6. Makes a folder in MERGE_GATE_SHARED_FOLDER for each of MERGE_GATE_SHARED_LOGS, the gate's logs, which everyone can
+     read and only the gate can write (NN GitHub Accounts and Tokens__hld), and links to it from the path in the gate's
+     home where the tools write.
   7. Creates nn-merge-test (own group, home 700, locked password, no sudo), with its own copy of uv. The combined test
      runs a PR's code as this user, who can't read the gate's keys (merge__HLD §2.5).
 It doesn't handle the gate Apps' keys (nn-merge and nn-review1, each a .pem and a .json, mode 600). The gate's copies are
@@ -53,7 +53,12 @@ MERGE_GATE_USER = "nn-merge-gate"
 MERGE_TEST_USER = "nn-merge-test"
 MERGE_GATE_LAUNCHER_PATH = Path("/usr/local/bin/nn-merge-gate")
 MERGE_GATE_SUDOERS_PATH = Path("/etc/sudoers.d/nn-merge-gate")
-MERGE_GATE_REVIEW_LOG_FOLDER = Path("/var/lib/nn-merge-gate/code-review")
+MERGE_GATE_SHARED_FOLDER = Path("/var/lib/nn-merge-gate")
+# Folder in MERGE_GATE_SHARED_FOLDER: the path in the gate's home where the tools, run as the gate, write these logs.
+MERGE_GATE_SHARED_LOGS = {
+    "code-review": Path(".local/state/nn-agents/code-review"),
+    "merge": Path(".local/state/NN_logs/design_to_main/merge"),
+}
 MERGE_GATE_REPO_URL = "https://github.com/nedsnodes/NN.git"
 MERGE_GATE_BINARIES = ("uv", "claude", "agy")
 MERGE_GATE_INSTALL_STEP_TIMEOUT_S = 600
@@ -72,11 +77,6 @@ def build_merge_gate_sudoers_text(caller: str, launcher: Path = MERGE_GATE_LAUNC
         f"# The combined test runs a pull request's code as {MERGE_TEST_USER}, which holds nothing.\n"
         f"{MERGE_GATE_USER} ALL=({MERGE_TEST_USER}) NOPASSWD: ALL\n"
     )
-
-
-def find_merge_gate_review_log_link(gate_home: Path) -> Path:
-    """Where the review tools, run as the gate, write their cost logs."""
-    return gate_home / ".local" / "state" / "nn-agents" / "code-review"
 
 
 def hash_merge_gate_file(path: Path) -> str:
@@ -108,7 +108,7 @@ class MergeGateInstaller:
         gate_home: Path = Path("/home") / MERGE_GATE_USER,
         launcher_path: Path = MERGE_GATE_LAUNCHER_PATH,
         sudoers_path: Path = MERGE_GATE_SUDOERS_PATH,
-        review_log_folder: Path = MERGE_GATE_REVIEW_LOG_FOLDER,
+        shared_folder: Path = MERGE_GATE_SHARED_FOLDER,
         test_home: Path = Path("/home") / MERGE_TEST_USER,
         is_user_present: Callable[[str], bool] = is_unix_user_present,
     ) -> None:
@@ -117,7 +117,7 @@ class MergeGateInstaller:
         self.gate_home = gate_home
         self.launcher_path = launcher_path
         self.sudoers_path = sudoers_path
-        self.review_log_folder = review_log_folder
+        self.shared_folder = shared_folder
         self.test_home = test_home
         self.is_user_present = is_user_present
         self.dry_run = dry_run
@@ -152,7 +152,8 @@ class MergeGateInstaller:
             self.run(["git", "clone", "--quiet", MERGE_GATE_REPO_URL, str(clone)], f"clone {MERGE_GATE_REPO_URL} into {clone}", as_user=MERGE_GATE_USER)
         self.copy_file(self.launcher_source, self.launcher_path, "root", "755")
         self.install_sudoers()
-        self.share_review_logs()
+        for name, path_in_home in MERGE_GATE_SHARED_LOGS.items():
+            self.share_logs(self.shared_folder / name, self.gate_home / path_in_home)
 
     def install_user(self, user: str, home: Path, binaries: tuple[str, ...]) -> None:
         if not self.is_user_present(user):
@@ -168,12 +169,13 @@ class MergeGateInstaller:
                 raise MergeGateInstallError(f"{self.caller} has no {name} in ~/.local/bin to copy; install it for {user} by hand")
             self.copy_file(Path(source).resolve(), home / ".local" / "bin" / name, user, "755")
 
-    def share_review_logs(self) -> None:
-        folder, link = self.review_log_folder, find_merge_gate_review_log_link(self.gate_home)
+    def share_logs(self, folder: Path, link: Path) -> None:
         if not folder.is_dir():
             self.run(["install", "-d", "-o", MERGE_GATE_USER, "-g", MERGE_GATE_USER, "-m", "755", str(folder)], f"make {folder} (755)")
         if link.is_symlink():
             return
+        if link.exists():
+            raise MergeGateInstallError(f"{link} is in the way of the link to {folder}: move what it holds into {folder}, delete it, and run this again")
         self.run(["mkdir", "-p", str(link.parent)], f"make {link.parent}", as_user=MERGE_GATE_USER)
         self.run(["ln", "-s", str(folder), str(link)], f"link {link} to {folder}", as_user=MERGE_GATE_USER)
 

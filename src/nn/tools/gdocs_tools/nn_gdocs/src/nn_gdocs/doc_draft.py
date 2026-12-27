@@ -19,7 +19,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from nn_gdocs.doc_change_list_apply import ChangeMode, apply_doc_changes
+from nn_gdocs.doc_change_list_apply import ChangeMode, apply_doc_change_list
 from nn_gdocs.doc_header_edit import is_header_only
 from nn_gdocs.doc_text_index import (
     CODE_BLOCK_EDGE,
@@ -789,7 +789,7 @@ def apply_draft(client: GoogleDocsClient, draft: Path, *, mode: ChangeMode = "au
         found = find_draft_changes(raw, lines, merged, is_edit=is_edit, tab_id=tab, tab_id_only=tab_id_only)
         changes = [*found.changes, *comments]
         if changes:
-            planned = apply_doc_changes(client, doc_id, changes, mode=mode, tab_id=tab, dry_run=True, read=raw)
+            planned = apply_doc_change_list(client, changes, default_doc=doc_id, mode=mode, tab_id=tab, dry_run=True, read=raw)
             for change in planned["changes"]:
                 if "reason" in change:
                     sent = changes[change["index"]]
@@ -805,7 +805,7 @@ def apply_draft(client: GoogleDocsClient, draft: Path, *, mode: ChangeMode = "au
         if dry_run:
             return {**planned, "not_made": [], "conflicts": [], "warnings": list(dict.fromkeys([*planned["warnings"], *names.warnings]))}
         try:
-            result = apply_doc_changes(client, doc_id, changes, mode=mode, tab_id=tab, read=raw)
+            result = apply_doc_change_list(client, changes, default_doc=doc_id, mode=mode, tab_id=tab, read=raw)
             break
         except RevisionConflictError:
             if attempt == _ATTEMPTS:

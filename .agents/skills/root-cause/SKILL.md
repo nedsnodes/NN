@@ -7,7 +7,7 @@ description: Find why a problem could happen, in code or prose, and fix that ins
 
 A problem is anything that really went wrong, or that you can predict will: a bug, a failing test, a doc that misled someone, or an agent doing something unwanted. Leave a problem that you can only imagine alone.
 
-**Ask first: would this fix have prevented the others like it?** If yes, make the fix, correct any copies of the fault, check it (step 5), and stop. A plain slip, such as a typo, needs only the correction, there and in any copies.
+**Ask first: would this fix have prevented the others like it?** If yes, make the fix, correct any copies of the fault, check it (step 5), add a sign if there is one (step 6), and stop. A plain slip, such as a typo, needs only the correction, there and in any copies.
 
 If no, or if you can't tell:
 
@@ -16,5 +16,6 @@ If no, or if you can't tell:
 3. **Try to prove yourself wrong.** Name the likeliest other cause, and what rules it out.
 4. **Fix the cause in the one place that covers all the cases**, then correct any copies of the fault. Prefer a better default or a check in code to a line of prose. In prose, cut or reword before you add. If you fix only this case, say so and name the cause you left (root_cause, src/nn/common/docs/root_cause.md, sections 1 and 2).
 5. **Check it.** Code: a test that fails before the fix and passes after. Prose: reread it as the person it misled.
+6. **Add a sign, if the problem already leaves one.** A daily search looks through our transcripts for known signs of solved problems and tells the owner if one comes back. A sign is a text that the problem itself put into a call's result, a shell command or a message, and that normal work doesn't. Add it as an entry to the list that root_cause, section 3, names; write no code for it. If there is no such text, or a test covers the whole problem, add none.
 
 After three fixes that didn't work, your diagnosis is probably wrong. Go back to step 1 with another kind of evidence, or give a fresh agent the evidence without your theory.

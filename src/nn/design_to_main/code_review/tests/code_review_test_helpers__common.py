@@ -116,6 +116,7 @@ class FakeGitHub:
     branch: str = "some_agent/a-task"
     opened_by: str = "nn-claude"
     state: str = "open"
+    merged: bool = False  # a merged PR has state closed too
     draft: bool = False
     title: str = "Set x to 1"
     body: str | None = "Sets x to 1."
@@ -151,6 +152,7 @@ class FakeGitHub:
         if any("application/vnd.github.diff" in arg for arg in args):
             return self.diff
         pr = {"number": NUMBER, "state": self.state, "draft": self.draft, "title": self.title, "body": self.body}
+        pr |= {"merged": self.merged, "merged_at": "2026-12-20T11:00:00Z" if self.merged else None}
         pr["user"] = {"login": self.opened_by, "type": "User"}
         pr |= {"changed_files": len(self.files), "additions": 1, "deletions": 1}
         return json.dumps(pr | {"head": {"sha": self.head, "ref": self.branch}, "base": {"ref": self.base}}).encode()

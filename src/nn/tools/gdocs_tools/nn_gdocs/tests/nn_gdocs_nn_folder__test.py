@@ -184,6 +184,12 @@ def test_without_a_folder_a_title_or_a_default_folder_does_not_work(google, no_f
     assert wrong_usage.value.code == 2 and "raised" in run_mcp_tool("gdocs_list_folder")
 
 
+def test_without_a_folder_check_table_widths_needs_one(no_folder, run_command) -> None:
+    with pytest.raises(SystemExit) as wrong_usage:
+        run_command("check-table-widths")
+    assert wrong_usage.value.code == 2
+
+
 def test_without_a_folder_trash_is_refused(google, no_folder, docs, run_command) -> None:
     docs.title = "NN Test — x"
     before = docs.snapshot()

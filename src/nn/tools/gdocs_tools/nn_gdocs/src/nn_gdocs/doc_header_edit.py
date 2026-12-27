@@ -9,6 +9,7 @@ Anything this module can't place is treated as text, never as header.
 
 from __future__ import annotations
 
+import os
 import re
 import sys
 from bisect import bisect_left
@@ -16,17 +17,26 @@ from typing import Any
 
 from nn_gdocs.doc_text_index import (
     _FIELD_LINE_RE,
+    _HEADER_LAST_EDIT_RE,
     _HEADER_LINE_START_RE,
     _HEADER_TAG_RE,
     _build_char_index_map_with_links,
     find_header_lines,
     resolve_write_mode,
+    select_tab,
 )
+from nn_gdocs.nn_agents_config import is_same_agent
 
 HEADER_DIRECT_REASON = "the doc's header carries #suggest, but the change is wholly inside the header, which agents edit directly"
 
 _EDIT_MODE_TAG_RE = re.compile(r"(?<![\w-])#(?:edit|suggest)(?![\w-])")
 _LINE_BREAK_RE = re.compile(r"[\n\r\v\f\u2028\u2029]")
+
+NOTIFIED_LABEL = "Notified of user edits:"
+# An entry ends at the next "·", "|" or #tag, or with its line, also at a Shift+Enter.
+_TO_ENTRY_END = r"[ \t]*(?P<names>[^·|#\n\v\u2028\u2029]*?)(?=[ \t\xa0]*(?:[·|#\n\v\u2028\u2029]|$))"
+_NOTIFIED_RE = re.compile(NOTIFIED_LABEL + _TO_ENTRY_END)
+_OWNER_RE = re.compile(r"\bOwner:" + _TO_ENTRY_END)
 
 HeaderEdit = tuple[int, int, str]  # start index, end index (the same for an insert), new text
 
@@ -89,12 +99,16 @@ def _touches_pending(element: dict[str, Any], start: int, end: int) -> bool:
     return False
 
 
-def _keeps_header(body: list[dict[str, Any]], lines: list[dict[str, Any]], new_texts: dict[int, str]) -> bool:
-    """Return whether the tab's own edit mode stays as it was, with the same header lines and edit-mode tags, once lines get new_texts."""
+def _keeps_header(body: list[dict[str, Any]], lines: list[dict[str, Any]], new_texts: dict[int, str], *, may_have_breaks: bool = False) -> bool:
+    """Return whether the tab's own edit mode stays as it was, with the same header lines and edit-mode tags, once lines get new_texts.
+
+    A line with a soft line break (Shift+Enter) fails, because ordinary text may stand behind it, unless may_have_breaks.
+    """
     replaced = {id(lines[i]): text for i, text in new_texts.items()}
     for i, text in new_texts.items():
         before = _accepted_chars(lines[i])[0]
-        if _LINE_BREAK_RE.search(text) or _EDIT_MODE_TAG_RE.findall(text) != _EDIT_MODE_TAG_RE.findall(before):
+        breaks = _LINE_BREAK_RE.findall(before.removesuffix("\n")) if may_have_breaks else []
+        if _LINE_BREAK_RE.findall(text) != breaks or _EDIT_MODE_TAG_RE.findall(text) != _EDIT_MODE_TAG_RE.findall(before):
             return False
     after = [
         {**el, "paragraph": {**el["paragraph"], "elements": [{"startIndex": el["startIndex"], "textRun": {"content": replaced[id(el)] + "\n"}}]}}
@@ -108,7 +122,7 @@ def _keeps_header(body: list[dict[str, Any]], lines: list[dict[str, Any]], new_t
     return resolve_write_mode({"body": {"content": after}}, "auto", None, False) == resolve_write_mode({"body": {"content": body}}, "auto", None, False)
 
 
-def may_edit_header_directly(body: list[dict[str, Any]], edits: list[HeaderEdit]) -> bool:
+def may_edit_header_directly(body: list[dict[str, Any]], edits: list[HeaderEdit], *, may_have_breaks: bool = False) -> bool:
     """Return whether these edits, which don't overlap, may all be made directly on a #suggest doc.
 
     They are judged together, since two harmless edits of one line can join up and break its #suggest tag.
@@ -129,7 +143,7 @@ def may_edit_header_directly(body: list[dict[str, Any]], edits: list[HeaderEdit]
             parts += [text[at:first], new_text]
             at = after
         new_texts[i] = "".join(parts) + text[at:].rstrip("\n")
-    return bool(new_texts) and _keeps_header(body, lines, new_texts)
+    return bool(new_texts) and _keeps_header(body, lines, new_texts, may_have_breaks=may_have_breaks)
 
 
 def _mentions(node: Any, suggestion_id: str) -> bool:
@@ -180,6 +194,129 @@ def may_accept_in_header(body: list[dict[str, Any]], suggestion_ids: list[str]) 
                 kept.append(str(run.get("content", "")))
         new_texts[i] = "".join(kept).rstrip("\n")
     return bool(new_texts) and _keeps_header(body, lines, new_texts)
+
+
+class HeaderEntryError(ValueError):
+    """The header entry Notified of user edits can't be changed directly."""
+
+
+def _first_tab_body(raw: dict[str, Any]) -> list[dict[str, Any]]:
+    body: list[dict[str, Any]] = select_tab(raw)[0].get("body", {}).get("content", [])
+    return body
+
+
+def _split_names(names: str) -> list[str]:
+    return [name.strip() for name in names.split(",") if name.strip()]
+
+
+def notified_agents(raw: dict[str, Any]) -> list[str] | None:
+    """The agents that the entry Notified of user edits names, as the first tab's header reads with all suggestions rejected; None without the entry."""
+    entries = [m["names"] for text, _ in find_header_lines(_first_tab_body(raw)) for m in _NOTIFIED_RE.finditer(text)]
+    return list(dict.fromkeys(name for names in entries for name in _split_names(names))) if entries else None
+
+
+def doc_owner(raw: dict[str, Any]) -> str | None:
+    """The first name after Owner: in the first tab's header, or None."""
+    for text, _ in find_header_lines(_first_tab_body(raw)):
+        if (owner := _OWNER_RE.search(text)) and (names := re.split(r"[,\s]+", owner["names"])) and names[0]:
+            return names[0]
+    return None
+
+
+def is_calling_agent_settled(raw: dict[str, Any]) -> bool:
+    """Whether the agent that NN_AGENT_NAME names needn't be added to the entry: there is none, it hears of decisions already, or raw is a test doc."""
+    name = os.environ.get("NN_AGENT_NAME", "").strip()
+    told = [*(notified_agents(raw) or []), doc_owner(raw) or ""]
+    return not name or str(raw.get("title") or "").startswith("NN Test") or any(is_same_agent(name, other) for other in told)
+
+
+def _entry_span(text: str, entry: re.Match[str]) -> tuple[int, int]:
+    """Where the whole entry stands in its line, with the · in front of it, or else the one after it."""
+    if before := re.search(r"[ \t\xa0]*·[ \t\xa0]*$", text[: entry.start()]):
+        return before.start(), entry.end()
+    after = re.match(r"[ \t\xa0]*·[ \t\xa0]*", text[entry.end() :])
+    return entry.start(), entry.end() + (after.end() if after else 0)
+
+
+def plan_notified_agents(raw: dict[str, Any], *, add: str = "", remove: str = "", remove_all: bool = False) -> tuple[list[HeaderEdit], list[str]]:
+    """Return the edits of the first tab that add or remove an agent, or remove the whole entry, and the names in it afterwards.
+
+    There are no edits when nothing has to change, as for the doc's Owner, who gets the messages anyway. Raises HeaderEntryError when
+    the entry can't be changed directly.
+    """
+    names = notified_agents(raw)
+    now = names or []
+    is_there = any(is_same_agent(name, add or remove) for name in now)
+    if (add and (is_there or is_same_agent(doc_owner(raw) or "", add))) or (remove and not is_there) or (remove_all and names is None):
+        return [], now
+    body = _first_tab_body(raw)
+    if sum(len(_NOTIFIED_RE.findall(text)) for text, _ in find_header_lines(body)) > 1:
+        raise HeaderEntryError("the header has the entry twice; make one of the two first")
+    if not raw.get("revisionId"):
+        raise HeaderEntryError("Google gave no revision ID, as for an account that may not edit the doc")
+    pattern = _OWNER_RE if names is None else _NOTIFIED_RE
+    found = next(((line, m) for line in header_lines(body) if (m := pattern.search(_accepted_chars(line)[0])) and (names is not None or m["names"])), None)
+    if found is None:
+        raise HeaderEntryError("the doc has no header line with an Owner and a #tag that can be edited directly, or a pending suggestion splits that line")
+    line, entry = found
+    text, starts, ends = _accepted_chars(line)
+
+    def at(first: int, last: int, new_text: str = "") -> HeaderEdit:
+        if ends[first : last - 1] != starts[first + 1 : last]:
+            raise HeaderEntryError("a smart chip or a picture stands in the part to remove; move it out of the entry first")
+        return (starts[first], ends[last - 1], new_text)
+
+    end = ends[entry.end() - 1]
+    # A suggested insertion directly behind the entry, or the Owner's, may be a part of it.
+    if _inserted_at(line, end) or (names is not None and _touches_pending(line, starts[entry.start()], end)):
+        raise HeaderEntryError("a pending suggestion touches the entry, or adds text directly behind the Owner; settle it first")
+    if names is None:
+        edits, after = [(end, end, f" · {NOTIFIED_LABEL} {add}")], [add]
+    elif add:
+        edits, after = [(end, end, f", {add}" if names else f" {add}")], [*names, add]
+    elif after := [name for name in names if remove and not is_same_agent(name, remove)]:
+        spans = [m.span() for m in re.finditer(r"[^,\s](?:[^,]*[^,\s])?", entry["names"])]
+        offset = entry.start("names")
+        keeps = [not is_same_agent(entry["names"][s:e], remove) for s, e in spans]
+        first = keeps.index(True)
+        edits = [at(offset + spans[0][0], offset + spans[first][0])] if first else []
+        edits += [at(offset + spans[k - 1][1], offset + spans[k][1]) for k in range(first + 1, len(spans)) if not keeps[k]]
+    else:
+        edits = [at(*_entry_span(text, entry))]
+    if not may_edit_header_directly(body, edits, may_have_breaks=True):
+        raise HeaderEntryError("the change isn't wholly inside a header line, or a pending suggestion touches the place")
+    return edits, after
+
+
+def _inserted_at(line: dict[str, Any], index: int) -> bool:
+    return any(pe.get("startIndex") == index and (pe.get("textRun") or {}).get("suggestedInsertionIds") for pe in line["paragraph"].get("elements", []))
+
+
+def drop_notified_entry(raw: dict[str, Any]) -> None:
+    """Take the entry Notified of user edits out of the first tab's header in raw."""
+    body = _first_tab_body(raw)
+    if not any(NOTIFIED_LABEL in "".join(str(run.get("content") or "") for run in _header_runs(el)) for el in body if "paragraph" in el):
+        return
+    for _, lines in find_header_lines(body):
+        for line in lines:
+            text, starts, _ends = _accepted_chars(line)
+            cut = {starts[i] for m in _NOTIFIED_RE.finditer(text) for i in range(*_entry_span(text, m))}
+            for pe in line["paragraph"].get("elements", []) if cut else ():
+                if run := pe.get("textRun"):
+                    kept, index = [], pe.get("startIndex", 0)
+                    for char in run.get("content", ""):
+                        kept += [] if index in cut else [char]
+                        index += 2 if ord(char) > 0xFFFF else 1
+                    run["content"] = "".join(kept)
+
+
+def without_upkeep(line: str) -> str:
+    """The text of a header line without what nn-gdocs keeps up to date there: the entry Notified of user edits, and the time in #last_edit."""
+    if entry := _NOTIFIED_RE.search(line):
+        start, end = _entry_span(line, entry)
+        line = line[:start] + line[end:]
+    stamp = _HEADER_LAST_EDIT_RE.search(line)
+    return line[: stamp.start("value")] + line[stamp.end("value") :] if stamp else line
 
 
 if __name__ == "__main__":

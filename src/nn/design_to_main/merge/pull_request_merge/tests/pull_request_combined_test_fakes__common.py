@@ -1,0 +1,87 @@
+"""A stand-in for GitHub's repository and for the machine, for the tests of the combined test."""
+
+import json
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+
+REPO = "nedsnodes/NN"
+PYTEST = "uv run pytest"
+COMMANDS_IN_REPO = "src/nn/design_to_main/merge/pull_request_merge/pull_request_combined_test__commands.json"
+
+
+def git(folder, *args):
+    identity = ["-c", "user.name=t", "-c", "user.email=t@example.invalid"]
+    return subprocess.run(["git", "-C", str(folder), *identity, *args], check=True, capture_output=True, text=True).stdout.strip()
+
+
+class FakeMachine:
+    """Runs git for real, against the local origin, and answers for nn-merge-test with a prepared report."""
+
+    def __init__(self, origin, report=None, returncode=0, repo=REPO):
+        self.url = f"https://github.com/{repo}.git"
+        self.origin, self.report, self.returncode = origin, report, returncode
+        self.spec, self.envs = None, []
+
+    def __call__(self, cmd, **options):
+        self.envs.append(options["env"])
+        if cmd[0] != "sudo":
+            del options["check"]
+            return subprocess.run([str(self.origin.folder) if part == self.url else part for part in cmd], check=False, **options)
+        assert cmd[:5] == ["sudo", "-n", "-H", "-u", "nn-merge-test"]
+        self.spec = json.loads(cmd[-1])
+        report = self.report or {"state": "ran", "results": [passed(command) for _, command in self.spec["commands"]]}
+        return subprocess.CompletedProcess(cmd, self.returncode, json.dumps(report).encode(), b"sudo: a password is required")
+
+
+def passed(command):
+    return {"command": command, "returncode": 0, "failed_tests": [], "output_tail": ""}
+
+
+BWRAP_STAND_IN = """#!{python}
+import os, sys
+args = sys.argv[1:]
+os.chdir(args[args.index("--chdir") + 1])
+env = {{args[i + 1]: args[i + 2] for i, arg in enumerate(args) if arg == "--setenv"}}
+command = args[-3:]
+os.execvpe(command[0], command, env | {{"PATH": {fake_uv!r} + ":" + env.get("PATH", os.defpath)}})
+"""
+
+
+# Fails if it isn't started at the top of the combined files. For --fake-exit=N it says so on stderr and exits with N.
+FAKE_UV = """#!/bin/sh
+test -f from_pr.txt && test -f from_main.txt || exit 9
+case "$*" in *--fake-exit=*) echo the-end-of-uv >&2; exit "${*##*--fake-exit=}";; esac
+"""
+
+
+class StandInMachine:
+    """Runs everything for real but the user and the jail, as section 7.2 of the contract describes."""
+
+    def __init__(self, origin, tmp_path):
+        self.origin, self.home, self.bin = origin, tmp_path / "test-home", tmp_path / "bin"
+        self.home.mkdir()
+        self.bin.mkdir()
+        bwrap = self.bin / "bwrap"
+        bwrap.write_text(BWRAP_STAND_IN.format(python=sys.executable, fake_uv=str(tmp_path / "fake-uv")))
+        bwrap.chmod(0o755)
+        (tmp_path / "fake-uv").mkdir()
+        (tmp_path / "fake-uv" / "uv").write_text(FAKE_UV)
+        (tmp_path / "fake-uv" / "uv").chmod(0o755)
+
+    def __call__(self, cmd, **options):
+        env, check = dict(options.pop("env", None) or {}), options.pop("check", False)
+        if cmd[0] == "sudo":
+            cmd = cmd[cmd.index("nn-merge-test") + 1 :]
+            env |= {"HOME": str(self.home), "PATH": f"{self.bin}:{env.get('PATH', '/usr/bin:/bin')}"}
+        url = f"https://github.com/{REPO}.git"
+        return subprocess.run([str(self.origin.folder) if part == url else part for part in cmd], check=check, env=env, **options)
+
+
+needs_timeout = pytest.mark.skipif(not Path("/usr/bin/timeout").exists(), reason="the combined test needs /usr/bin/timeout, which a Mac lacks")
+
+
+def entry(commands, sync=(("", "true"),)):
+    return json.dumps({REPO: {"sync": sync, "commands": commands}})

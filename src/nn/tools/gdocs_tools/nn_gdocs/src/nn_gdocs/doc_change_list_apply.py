@@ -9,6 +9,7 @@ Each change is one of:
   {"op": "comment", "find": TEXT, "text": COMMENT, "occurrence": N?}
   {"op": "reply", "comment_id" | "suggestion_id": ID, "text": REPLY, "resolve": bool?}   (resolve only a thread an agent started)
   {"op": "table_row_insert", "find": TEXT_IN_A_ROW, "cells": [CELL_TEXT, ...], "occurrence": N?}  (new row below that row)
+  {"op": "table_row_delete", "row_key": FIRST_CELL}   (not a table's first row, or a row with a person's open comment or suggestion; the result has its cells)
   {"op": "table_cell_set", "row_key": FIRST_CELL, "column": HEADER, "text": NEW, "expect": OLD?}  (compare-and-swap with expect)
 and may name its doc with "doc" (ID or URL); changes are grouped into one write per doc, or
 two when a #suggest doc gets both suggestions and header edits (see apply_doc_changes).
@@ -32,12 +33,13 @@ from functools import partial
 from typing import Any
 
 from nn_gdocs.cold_read_check import cold_read_line
-from nn_gdocs.doc_header_edit import HEADER_DIRECT_REASON, is_header_only, may_edit_header_directly
+from nn_gdocs.doc_header_edit import HEADER_DIRECT_REASON, is_calling_agent_settled, is_header_only, may_edit_header_directly
 from nn_gdocs.doc_name_links import DocNameLinker, NameFinder, find_no_names
 from nn_gdocs.doc_text_index import (
     _HEADER_LAST_EDIT_RE,
     _HEADING_STYLES,
     CHECK_FOR_PAC,
+    CHIP_WORDS,
     ChangeMode,
     ParagraphPlace,
     TextAround,
@@ -48,10 +50,13 @@ from nn_gdocs.doc_text_index import (
     body_ends_in_link,
     build_char_index_map,
     bulleted_paragraph_starts,
+    chips_as_text,
     find_needle_positions,
     find_text_range,
     heading_hides_suggest_tag,
+    not_in_rendered_cell,
     paragraph_at,
+    render_table_cell,
     resolve_write_mode,
     select_tab,
     short_links_as_words,
@@ -83,12 +88,27 @@ from nn_gdocs.google_docs_client import (
     plan_last_edit_stamp,
     replace_changes_nothing,
     thread_settle_refusals,
+    threads_of_people_refusals,
     what_reply_lacks,
 )
 from nn_gdocs.nn_gdocs_errors import ApiNotFoundError, RevisionConflictError, WriteUnconfirmedError
+from nn_gdocs.notified_agents import add_calling_agent, asks_something
 
+INLINE_CONTENT = ("textRun", "inlineObjectElement", *CHIP_WORDS)
+WAITS_FOR_USER = "waits_for_user"  # in a doc's result only until apply_doc_change_list has seen it
 PARAGRAPH_REQUESTS = ("updateParagraphStyle", "createParagraphBullets", "deleteParagraphBullets")
-CHANGE_OPS = ("replace", "insert_after", "insert_before", "paragraph_kind_set", "append", "comment", "reply", "table_row_insert", "table_cell_set")
+CHANGE_OPS = (
+    "replace",
+    "insert_after",
+    "insert_before",
+    "paragraph_kind_set",
+    "append",
+    "comment",
+    "reply",
+    "table_row_insert",
+    "table_row_delete",
+    "table_cell_set",
+)
 _PARAGRAPH_CLIP = 240
 
 
@@ -104,6 +124,8 @@ class _Located:
     old_len: int = 0
     new_text: str = ""
     row_insert: bool = False  # a table_row_insert; several below the same row may share a point
+    row_start: int | None = None  # of the row that a table_row_insert goes below or a table_row_delete deletes
+    cells: list[str] | None = None  # the texts of the row that a table_row_delete deletes
     kind: str = ""  # what a paragraph_kind_set makes of its paragraph, whose first character is at start
     starts_line: bool = False  # a replace of text from the start of a paragraph on, or an insertion there
     next_char: str = ""  # what follows the text that a replace replaces
@@ -149,7 +171,7 @@ def _suggestion_spans(doc_tab: dict[str, Any]) -> list[tuple[int, int]]:
     def walk(node: Any) -> None:
         nonlocal last_ids
         if isinstance(node, dict):
-            run = node.get("textRun")
+            run = next((node[kind] for kind in INLINE_CONTENT if kind in node), None)
             ids = {*(run.get("suggestedInsertionIds") or []), *(run.get("suggestedDeletionIds") or [])} if isinstance(run, dict) else set()
             if ids:
                 start, end = int(node.get("startIndex", 0)), int(node.get("endIndex", 0))
@@ -181,6 +203,12 @@ def _suggestion_ids_by_span(doc_tab: dict[str, Any]) -> list[tuple[int, int, set
 
     walk(doc_tab.get("body", {}).get("content", []))
     return runs
+
+
+def _deleted_rows(doc_tab: dict[str, Any]) -> list[tuple[int, int, set[str]]]:
+    """Return the start index, end index and suggestion IDs of each table row that a pending suggestion deletes."""
+    rows = [row for el in doc_tab.get("body", {}).get("content", []) for row in (el.get("table") or {}).get("tableRows") or []]
+    return [(row["startIndex"], row["endIndex"], set(ids)) for row in rows if (ids := row.get("suggestedDeletionIds"))]
 
 
 def _style_suggestions(doc_tab: dict[str, Any]) -> list[tuple[int, int, set[str]]]:
@@ -251,6 +279,18 @@ def _find_landed(expected: str, after: str, pos: int, new_text: str) -> int | No
     return min((max(copy + pos - start, 0) for copy in copies), key=lambda found: abs(found - pos))
 
 
+def _lines_are_back(old_text: str, new_text: str, expected: str, after: str) -> bool:
+    """Whether a change only deleted whole lines, such as a table row, and after still has them.
+
+    The place itself doesn't show it, because the line below the deleted ones is there either way.
+    after must hold more copies than expected does: the same list may add the lines again elsewhere, to move them.
+    """
+    if new_text or not old_text.strip() or not old_text.endswith("\n"):
+        return False
+    lines = f"\n{old_text}"
+    return len(_all_positions(f"\n{after}", lines)) > len(_all_positions(f"\n{expected}", lines))
+
+
 def _refuse(index: int, op: str, status: str, reason: str, **extra: Any) -> dict[str, Any]:
     return {"index": index, "op": op, "status": status, "reason": reason, **extra}
 
@@ -311,6 +351,10 @@ def plan_doc_changes(
             if not isinstance(cells, list) or not cells or not all(isinstance(c, str) for c in cells):
                 plan.results.append(_refuse(i, op, "invalid", "cells must be a non-empty list of strings, one per column"))
                 continue
+        elif op == "table_row_delete":
+            if not isinstance(change.get("row_key"), str) or not change["row_key"].strip():
+                plan.results.append(_refuse(i, op, "invalid", "row_key must be a non-empty string"))
+                continue
         elif op == "paragraph_kind_set":
             if change.get("kind") not in PARAGRAPH_KINDS:
                 plan.results.append(_refuse(i, op, "invalid", f"kind must be one of {', '.join(PARAGRAPH_KINDS)}, not {change.get('kind')!r}"))
@@ -365,6 +409,13 @@ def plan_doc_changes(
                     char_starts=char_starts,
                     find_names_at=find_names_at,
                 )
+                if isinstance(found, dict):
+                    plan.results.append(found)
+                    continue
+                loc, span = found, (found.start, found.end)
+            elif op == "table_row_delete":
+                find = change["row_key"]
+                found = _plan_table_row_delete(raw, doc_tab, find, i, is_edit=is_edit, tab=resolved_tab, char_starts=char_starts, names=names)
                 if isinstance(found, dict):
                     plan.results.append(found)
                     continue
@@ -469,7 +520,8 @@ def plan_doc_changes(
             any(_overlaps(line_break, p) for p in pending for line_break in ((first - 1, first), (end - 1, end)))  # settling it joins two paragraphs
             or any(_overlaps((first, end), p) for p in pending_kinds)
         )
-        if touches_kind or any(_overlaps(span, p) for p in pending):
+        is_unchanged_cell = op == "table_cell_set" and not loc.requests
+        if touches_kind or (any(_overlaps(span, p) for p in pending) and not is_unchanged_cell):
             plan.results.append(
                 _refuse(i, op, "overlaps_pending_suggestion", f"find text {find!r} touches a pending suggestion; resolve that suggestion first")
             )
@@ -484,7 +536,7 @@ def plan_doc_changes(
             plan.results.append(_refuse(i, op, "overlaps_other_change", f"overlaps change {other} in this batch; merge the two into one change"))
             continue
         plan.located.append(loc)
-        plan.results.append({"index": i, "op": op, "status": "would_apply"})
+        plan.results.append({"index": i, "op": op, "status": "would_apply", **({} if loc.cells is None else {"cells": loc.cells})})
 
     if appends:  # one append, so several appends keep their order whichever request form the builder picks
         joined = "".join(t for _, t in appends)
@@ -612,6 +664,8 @@ def _clash(a: _Located, b: _Located) -> bool:
     """
     if a.sets_kind_at is not None and a.sets_kind_at == b.sets_kind_at:
         return True
+    if a.row_start is not None and a.row_start == b.row_start:
+        return True
     if not a.kind and not b.kind:
         return _overlaps((a.start, a.end), (b.start, b.end))
     kind_set, other = (a, b) if a.kind else (b, a)
@@ -651,6 +705,117 @@ def _find_names_in_cell(find_names: NameFinder, cell: dict[str, Any]) -> NameFin
     return lambda text, links, _in_headings: find_names(text, links, range(text.count("\n") + 1) if is_heading else ())
 
 
+def _reads_as(typed: str, read: str) -> bool:
+    return read.strip() in (typed.strip(), short_links_as_words(typed).strip())
+
+
+def _which_read_as(typed: str, texts: list[str]) -> list[int]:
+    """The numbers of the texts that read as typed; only if there are none, of those that [[WORDS]] in it means as WORDS."""
+    as_typed = [n for n, text in enumerate(texts) if text.strip() == typed.strip()]
+    return as_typed or [n for n, text in enumerate(texts) if _reads_as(typed, text)]
+
+
+def _rows_with_key(body: list[dict[str, Any]], key: str, *, is_edit: bool, with_all_pending: bool = False) -> list[tuple[dict[str, Any], int]]:
+    """Each table row whose first cell, with the words of its smart chips, reads key: its table's element and its number there; 0 is a table's first row.
+
+    with_all_pending also reads the text that a pending suggestion inserts or deletes.
+    """
+
+    def text(cell: dict[str, Any]) -> str:
+        return _build_char_index_map_with_links(
+            chips_as_text(cell.get("content") or []), skip_suggested_insertions=is_edit and not with_all_pending, skip_suggested_deletions=not with_all_pending
+        )[0]
+
+    rows = [(el, r, row) for el in body for r, row in enumerate((el.get("table") or {}).get("tableRows") or []) if row.get("tableCells")]
+    return [rows[n][:2] for n in _which_read_as(key, [text(row["tableCells"][0]) for *_, row in rows])]
+
+
+def _no_such_row(i: int, op: str, body: list[dict[str, Any]], key: str, *, is_edit: bool) -> dict[str, Any]:
+    """Refuse a key that no row has, and name the rows that have it but for a smart chip, which read doesn't show."""
+    first_cells = [row["tableCells"][0] for el in body for row in (el.get("table") or {}).get("tableRows") or [] if row.get("tableCells")]
+    with_chip = [
+        shown
+        for cell in first_cells
+        if _reads_as(key, _cell_text(cell, is_edit=is_edit)[0]) and not _reads_as(key, shown := _text_with_chips(cell, is_edit=is_edit))
+    ]
+    hint = f"; with the words of its smart chip, which read doesn't show, a first cell is {' or '.join(map(repr, with_chip))}" if with_chip else ""
+    return _refuse(i, op, "not_found", f"no table row has first cell {key!r}{hint}")
+
+
+def _text_with_chips(cell: dict[str, Any], *, is_edit: bool) -> str:
+    return _cell_text({"content": chips_as_text(cell.get("content") or [])}, is_edit=is_edit)[0].strip()
+
+
+def _all_suggestion_ids(node: Any) -> set[str]:
+    """The IDs of all pending suggestions in this part of a doc, those of a link or a format included."""
+    if isinstance(node, list):
+        return {sid for item in node for sid in _all_suggestion_ids(item)}
+    if not isinstance(node, dict):
+        return set()
+    return {sid for key, value in node.items() for sid in (value or () if key.startswith("suggested") else _all_suggestion_ids(value))}
+
+
+def _threads_in_row(raw: dict[str, Any], doc_tab: dict[str, Any], row: dict[str, Any]) -> dict[str, dict[str, Any] | None]:
+    """The threads of the open comments on any part of the row and of the suggestions in it, by ID; None for one that isn't in the read."""
+    anchors = doc_tab.get("commentAnchors") or {}
+    row_span = (row["startIndex"], row["endIndex"])
+    threads: dict[str, dict[str, Any] | None] = {}
+    for comment in raw.get("comments") or []:
+        ranges = (anchors.get(comment.get("anchorId")) or {}).get("ranges") or []
+        # A range with a segment ID is in a header, footer or footnote; an empty one is left when the comment's words are gone.
+        spans = [(r.get("startIndex", 0), r.get("endIndex", 0)) for r in ranges if not r.get("segmentId")]
+        if comment.get("status") == "OPEN" and any(start < end and _overlaps(row_span, (start, end)) for start, end in spans):
+            threads[comment["commentId"]] = comment
+    suggestions = {s.get("suggestionId"): s for s in raw.get("suggestions") or []}
+    return threads | {sid: suggestions.get(sid) for sid in sorted(_all_suggestion_ids(row))}
+
+
+def _plan_table_row_delete(
+    raw: dict[str, Any], doc_tab: dict[str, Any], key: str, i: int, *, is_edit: bool, tab: str | None, char_starts: list[int], names: DocNameLinker | None
+) -> _Located | dict[str, Any]:
+    """Plan deleting the one table row whose first cell is key. raw must be read with comments."""
+    op = "table_row_delete"
+    body = doc_tab.get("body", {}).get("content", [])
+    # A row that is itself pending may read as empty: it is found too, and then refused for its suggestion.
+    found = _rows_with_key(body, key, is_edit=is_edit) or _rows_with_key(body, key, is_edit=is_edit, with_all_pending=True)
+    hits = [(el, r) for el, r in found if r > 0]
+    if len(hits) > 1:
+        return _refuse(i, op, "ambiguous", f"{len(hits)} table rows have first cell {key!r}; row keys must be unique")
+    if not hits:
+        if found:
+            return _refuse(i, op, "refused", f"the row with first cell {key!r} is the first row of its table, which holds the column headings")
+        return _no_such_row(i, op, body, key, is_edit=is_edit)
+    [(el, r)] = hits
+    row = el["table"]["tableRows"][r]
+    # Google marks a merge only on its topmost cell.
+    spans = [
+        (top, (cell.get("tableCellStyle") or {}).get("rowSpan", 1))
+        for top, above in enumerate(el["table"]["tableRows"][: r + 1])
+        for cell in above["tableCells"]
+    ]
+    if any(span > 1 and top + span > r for top, span in spans):
+        return _refuse(i, op, "refused", "a cell of the row is merged with a cell of another row, which Google may delete too")
+    if lost := next((what for cell in row["tableCells"] if (what := not_in_rendered_cell(cell))), None):
+        return _refuse(i, op, "refused", f"the row holds {lost}, which the result's cells couldn't give back")
+    if not raw.get("revisionId"):
+        return _refuse(i, op, "refused", "Google gave no revision ID, as for an account that may not edit the doc, so the deletion can't be tied to this read")
+    if of_people := threads_of_people_refusals(_threads_in_row(raw, doc_tab, row)):
+        why = "; ".join(f"{thread}: {reason}" for thread, reason in of_people.items())
+        return _refuse(i, op, "refused", f"the row holds an open comment or suggestion that may be a person's ({why}); leave the row until that is settled")
+    table_loc = {"index": el["startIndex"], **({"tabId": tab} if tab else {})}
+    text_pos = bisect.bisect_left(char_starts, row["startIndex"])
+    return _Located(
+        [i],
+        row["startIndex"],
+        row["endIndex"],
+        [{"deleteTableRow": {"tableCellLocation": {"tableStartLocation": table_loc, "rowIndex": r, "columnIndex": 0}}}],
+        text_pos=text_pos,
+        old_len=bisect.bisect_left(char_starts, row["endIndex"]) - text_pos,
+        row_start=row["startIndex"],
+        cells=[render_table_cell(cell, **({"is_short_link": names.is_short_link} if names else {})) for cell in row["tableCells"]],
+    )
+
+
 def _plan_table_cell_set(
     body: list[dict[str, Any]],
     change: dict[str, Any],
@@ -666,48 +831,42 @@ def _plan_table_cell_set(
     op, key, column = "table_cell_set", change.get("row_key"), change.get("column")
     if not isinstance(key, str) or not key.strip() or not isinstance(column, str) or not column.strip():
         return _refuse(i, op, "invalid", "row_key and column must be non-empty strings")
-    same = lambda typed, read: read.strip() in (typed.strip(), short_links_as_words(typed).strip())
-    hits = []
-    for el in body:
-        rows = (el.get("table") or {}).get("tableRows") or []
-        if not rows:
-            continue
-        headers = [_cell_text(c, is_edit=is_edit)[0].strip() for c in rows[0].get("tableCells") or []]
-        for row in rows[1:]:
-            cells = row.get("tableCells") or []
-            if cells and same(key, _cell_text(cells[0], is_edit=is_edit)[0]):
-                hits.append((headers, cells))
+    hits = [(el["table"]["tableRows"], r) for el, r in _rows_with_key(body, key, is_edit=is_edit) if r > 0]
     if not hits:
-        return _refuse(i, op, "not_found", f"no table row has first cell {key!r}")
+        return _no_such_row(i, op, body, key, is_edit=is_edit)
     if len(hits) > 1:
         return _refuse(i, op, "ambiguous", f"{len(hits)} table rows have first cell {key!r}; row keys must be unique")
-    headers, cells = hits[0]
-    cols = [k for k, h in enumerate(headers) if same(column.lower(), h.lower())]
+    rows, r = hits[0]
+    headers = [_cell_text(c, is_edit=is_edit)[0].strip() for c in rows[0].get("tableCells") or []]
+    cells = rows[r]["tableCells"]
+    cols = _which_read_as(column.lower(), [h.lower() for h in headers])
     if len(cols) != 1 or cols[0] >= len(cells):
         return _refuse(i, op, "not_found", f"column {column!r} is not one header of that table (headers: {headers})")
     cell = cells[cols[0]]
     old, starts, ends, old_links = _cell_text(cell, is_edit=is_edit)
     old_body = old.rstrip("\n")
+    if (shown := _text_with_chips(cell, is_edit=is_edit)) != old.strip():
+        return _refuse(i, op, "refused", f"the cell reads {shown!r} with the words of its smart chip, which this change would leave beside the new text")
     expect = change.get("expect")
-    if expect is not None and (not isinstance(expect, str) or not same(expect, old_body)):
+    if expect is not None and (not isinstance(expect, str) or not _reads_as(expect, old_body)):
         return _refuse(i, op, "expect_mismatch", f"cell ({key!r}, {column!r}) reads {old_body!r}, not {expect!r}; someone changed it first", current=old_body)
     new_plain, links = parse_inline_links(change["text"])
-    nothing_to_write = {"index": i, "op": op, "status": "would_apply"}
     has_link = any(old_links)
+    start = starts[0] if old_body else int(cell["content"][0]["startIndex"])
+    end = ends[len(old_body) - 1] if old_body else start
+    unchanged = _Located([i], start, end, [])  # nothing to write, but still placed, so that a deletion of its row overlaps it
     if new_plain == old_body and not links and not has_link:
-        return nothing_to_write
+        return unchanged
     if old_body:
-        target = TextRange(start_index=starts[0], end_index=ends[len(old_body) - 1], tab_id=tab, ends_in_link=has_link)
-        find_names = _find_names_in_cell(find_names_at(target.start_index, target.end_index), cell)
+        target = TextRange(start_index=start, end_index=end, tab_id=tab, ends_in_link=has_link)
+        find_names = _find_names_in_cell(find_names_at(start, end), cell)
         if new_plain == old_body:
             new_links = [*links, *find_names(new_plain, links, ()).links]
-            new_urls = [next((n.url for n in new_links if n.utf16_start <= at - starts[0] < n.utf16_end), None) for at in starts[: len(old_body)]]
+            new_urls = [next((n.url for n in new_links if n.utf16_start <= at - start < n.utf16_end), None) for at in starts[: len(old_body)]]
             if new_urls == [(link or {}).get("url") for link in old_links[: len(old_body)]]:
-                return nothing_to_write
+                return unchanged
         reqs = build_replace_requests(target, change["text"], write_mode=write_mode, preserve_link=False, lists=False, find_names=find_names)["requests"]
-        start, end = target.start_index, target.end_index
     else:
-        start = end = int(cell["content"][0]["startIndex"])
         reqs = []
         if new_plain:
             reqs.append({"insertText": {"location": {"index": start, **({"tabId": tab} if tab else {})}, "text": new_plain}})
@@ -767,7 +926,9 @@ def _plan_table_row_insert(
                     )
                 )
             new_text = "".join(parse_inline_links(c)[0] + "\n" for c in cells)
-            return _Located([i], new_row, new_row, reqs, text_pos=bisect.bisect_left(char_starts, new_row), new_text=new_text, row_insert=True)
+            return _Located(
+                [i], new_row, new_row, reqs, text_pos=bisect.bisect_left(char_starts, new_row), new_text=new_text, row_insert=True, row_start=row["startIndex"]
+            )
     raise ValueError("the find text is not inside a table row; table_row_insert needs text from the row to insert below")
 
 
@@ -798,6 +959,26 @@ def _outcome(results: list[dict[str, Any]], *, written: bool) -> tuple[str, list
     return state, reasons
 
 
+def _settle_waiting(client: GoogleDocsClient, results: list[dict[str, Any]]) -> None:
+    """Take the marks out that the calling agent now waits for the user, and add it to the header entry of each doc where it does.
+
+    This comes after all writes, because the entry shifts the matches that a later change to the same doc may count.
+    """
+    last: dict[str, int] = {}
+    waits: set[str] = set()
+    for n, result in enumerate(results):
+        if WAITS_FOR_USER in result:
+            last[result["document_id"]] = n
+            if result.pop(WAITS_FOR_USER):
+                waits.add(result["document_id"])
+    for doc_id in waits:
+        results[last[doc_id]] = add_calling_agent(client, results[last[doc_id]])
+
+
+def _needs_comments(changes: list[dict[str, Any]]) -> bool:
+    return any(change.get("op") == "table_row_delete" for change in changes)
+
+
 def _apply_in_one_mode(
     client: GoogleDocsClient,
     doc_id: str,
@@ -822,7 +1003,7 @@ def _apply_in_one_mode(
     """
     for attempt in (1, 2):
         if raw is None or attempt == 2:
-            raw = client.get_raw_doc(doc_id, include_comments=False)
+            raw = client.get_raw_doc(doc_id, include_comments=_needs_comments(changes))
         plan = plan_doc_changes(
             raw,
             changes,
@@ -885,9 +1066,11 @@ def _apply_in_one_mode(
     whole_doc_matches = after_text == expected
     suggested_runs: list[tuple[int, int, set[str]]] = []
     restyled: list[tuple[int, int, set[str]]] = []
+    deleted_rows: list[tuple[int, int, set[str]]] = []
     if written and not reread_failed and plan.write_mode == "SUGGEST":
         old_tab, new_tab = (select_tab(doc, tab_id=tab_id, id_only=tab_id_only)[0] for doc in (raw, latest))
         suggested_runs = _suggestion_ids_by_span(new_tab)
+        deleted_rows = _deleted_rows(new_tab)
         # A change right beside an older suggestion can become part of it, so an ID counts when its suggestion is new or has grown.
         old_size, new_size = (_size_by_suggestion_id(runs) for runs in (_suggestion_ids_by_span(old_tab), suggested_runs))
         grown = {sid for sid, size in new_size.items() if size > old_size[sid]}
@@ -897,6 +1080,10 @@ def _apply_in_one_mode(
         new_body = select_tab(latest, tab_id=tab_id, id_only=tab_id_only)[0].get("body", {}).get("content", [])
         _, char_starts, char_ends, *_ = _build_char_index_map_with_links(new_body, skip_suggested_insertions=plan.write_mode == "EDIT")
     edits_by_index = {i: o for o in plan.located for i in o.indices}
+    is_suggested = plan.write_mode == "SUGGEST" and any(o.requests for o in plan.located if o.text_pos is not None)
+    has_asked = any(
+        r["status"] == "would_apply" and r["op"] in ("comment", "reply") and asks_something(str(changes[r["index"]].get("text") or "")) for r in plan.results
+    )
     for res in plan.results:
         local = res["index"]
         res["index"] = index_map[local]
@@ -911,6 +1098,8 @@ def _apply_in_one_mode(
             continue
         pos = where[local]
         found = pos if whole_doc_matches else _find_landed(expected, after_text, pos, loc.new_text)
+        if not whole_doc_matches and _lines_are_back(plan.visible_text[loc.text_pos : loc.text_pos + loc.old_len], loc.new_text, expected, after_text):
+            found = None
         if found is not None and loc.kind and loc.requests and written:
             at = char_starts[found] if found < len(char_starts) else -1
             ids = {sid for start, end, new in restyled if start <= at < end for sid in new}
@@ -921,13 +1110,18 @@ def _apply_in_one_mode(
                 ids = ids or {sid for start, end, new in suggested_runs if start < paragraph_end <= end for sid in new & grown}
                 res["suggestion_ids"] = sorted(ids)
         if found is not None:
-            res["paragraph"] = _paragraph_at(after_text, found + len(loc.new_text) - len(loc.new_text.lstrip("\n")))
+            if loc.cells is None:  # where a row was deleted, the next row's text would be taken for it
+                res["paragraph"] = _paragraph_at(after_text, found + len(loc.new_text) - len(loc.new_text.lstrip("\n")))
             if (suggested_runs or restyled) and loc.requests and found < len(char_starts) and not loc.kind:
                 # Words that the change removes stand right beside the place of its new text, or where that would be.
                 # A chip or a picture has no character here, so a deletion is looked for from the end of the character before it.
                 last = char_ends[found + len(loc.new_text) - 1] if loc.new_text else char_starts[found]
                 first = char_starts[found] if loc.new_text or not found else char_ends[found - 1]
-                new_ids = {sid for start, end, ids in suggested_runs if start <= last and end >= first for sid in ids & grown}
+                # What is deleted with a row beside this change is that deletion's, and what is changed beside a deleted row isn't.
+                runs = (
+                    deleted_rows if loc.cells is not None else [run for run in suggested_runs if not any(_overlaps(run[:2], row[:2]) for row in deleted_rows)]
+                )
+                new_ids = {sid for start, end, ids in runs if start <= last and end >= first for sid in ids & grown}
                 if any(kind in request for request in loc.requests for kind in PARAGRAPH_REQUESTS):
                     # The change may also style the paragraph behind the last line break of its new text.
                     behind = loc.end + utf16_len(loc.new_text)
@@ -962,6 +1156,7 @@ def _apply_in_one_mode(
         "reasons": reasons,
         "warnings": warnings,
         **({"cold_read": line} if line else {}),
+        WAITS_FOR_USER: written and (is_suggested or has_asked) and not is_calling_agent_settled(latest),
     }
 
 
@@ -1010,7 +1205,7 @@ def apply_doc_changes(
     index_map = index_map or list(range(len(changes)))
     to_resolve = [str(c["comment_id"]) for c in changes if c.get("op") == "reply" and c.get("resolve") and c.get("comment_id")]
     lacking = {str(c.get("comment_id") or c.get("suggestion_id")) for c in changes if c.get("op") == "reply" and what_reply_lacks(str(c.get("text") or ""))}
-    raw = read or client.get_raw_doc(doc_id, include_comments=bool(to_resolve or lacking))
+    raw = read or client.get_raw_doc(doc_id, include_comments=bool(to_resolve or lacking) or _needs_comments(changes))
     resolve_refusals = thread_settle_refusals(raw, comment_ids=to_resolve)
     reply_warnings: list[str] = []
     threads_of_people = {thread for thread in sorted(lacking) if is_thread_of_a_person(raw, thread, reply_warnings)}
@@ -1095,6 +1290,7 @@ def apply_doc_changes(
         "changes": results,
         "reasons": reasons,
         "warnings": [*suggested["warnings"], *edited["warnings"]],
+        WAITS_FOR_USER: suggested[WAITS_FOR_USER] or edited.get(WAITS_FOR_USER, False),
     }
     return with_name_warnings(mixed)
 
@@ -1107,12 +1303,13 @@ def apply_doc_change_list(
     mode: ChangeMode = "auto",
     tab_id: str | None = None,
     dry_run: bool = False,
+    read: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Apply a doc_change_list that may span several docs: group by each change's "doc" (else default_doc), one batch per doc.
 
     One doc returns that doc's result unchanged. Several docs return {"output_state", "docs": [...]}, where each change's
     "index" is its position in the caller's list. A doc that fails is reported and the other docs still run. "changed" is None
-    where a write may or may not have landed.
+    where a write may or may not have landed. read is for one doc: see apply_doc_changes.
     """
     if not isinstance(changes, list) or not changes or not all(isinstance(c, dict) for c in changes):
         raise ValueError("changes must be a non-empty list of change objects.")
@@ -1124,9 +1321,11 @@ def apply_doc_change_list(
         groups.setdefault(extract_doc_and_tab(str(doc)), (str(doc), []))[1].append(i)
     if len(groups) == 1:
         ((doc, _),) = groups.values()
-        return apply_doc_changes(client, doc, changes, mode=mode, tab_id=tab_id, dry_run=dry_run)
+        docs = [apply_doc_changes(client, doc, changes, mode=mode, tab_id=tab_id, dry_run=dry_run, read=read)]
+        _settle_waiting(client, docs)
+        return docs[0]
 
-    docs: list[dict[str, Any]] = []
+    docs = []
     for (doc_id, _tab), (doc, indices) in groups.items():
         try:
             out = apply_doc_changes(client, doc, [changes[i] for i in indices], mode=mode, tab_id=tab_id, dry_run=dry_run, index_map=indices)
@@ -1145,6 +1344,7 @@ def apply_doc_change_list(
                 "warnings": [],
             }
         docs.append(out)
+    _settle_waiting(client, docs)
     states = {d["output_state"] for d in docs}
     if "error" in states:
         state = "error"

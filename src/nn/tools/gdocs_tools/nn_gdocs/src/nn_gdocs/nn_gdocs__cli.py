@@ -36,6 +36,7 @@ from nn_gdocs.dead_threads_delete import delete_dead_threads
 from nn_gdocs.doc_change_list_apply import apply_doc_change_list
 from nn_gdocs.doc_draft import apply_draft, save_draft
 from nn_gdocs.doc_read_trim import drop_closed_threads, trim_doc_read
+from nn_gdocs.docs_text_find import find_text_in_docs, is_text_to_find
 from nn_gdocs.drive_changes import list_drive_changes
 from nn_gdocs.google_docs_client import (
     DEFAULT_MAX_TABLE_WIDTH_PT,
@@ -69,6 +70,7 @@ from nn_gdocs.nn_gdocs_errors import (
     TargetNotFoundError,
     ThreadSettleRefusedError,
 )
+from nn_gdocs.notified_agents import add_calling_agent_after, change_notified_agents
 from nn_gdocs.rename_docs import rename_doc_and_links, rename_docs
 
 _TOOL_NAME = "nn-gdocs"
@@ -402,6 +404,12 @@ def _time_with_zone(value: str) -> dt.datetime:
     if time is None or time.tzinfo is None:
         raise argparse.ArgumentTypeError(f"{value!r} isn't an ISO 8601 time with a time zone, such as 2026-12-24T15:36:00Z")
     return time
+
+
+def _non_empty(value: str) -> str:
+    if not value.strip():
+        raise argparse.ArgumentTypeError("must not be empty")
+    return value.strip()
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -955,6 +963,7 @@ def build_parser() -> argparse.ArgumentParser:
             "normal text and keeps its words, links and comments; use this when only the kind changes, because a replace types the words again and detaches their comments), "
             '{"op": "comment", "find": T, "text": COMMENT}, {"op": "reply", "comment_id" or "suggestion_id": ID, "text": REPLY, "resolve": true?}, '
             '{"op": "table_row_insert", "find": TEXT_IN_A_ROW, "cells": [CELL, ...]}, '
+            '{"op": "table_row_delete", "row_key": FIRST_CELL} (refused for a table\'s first row and for a row with a person\'s open comment or suggestion; the result has its cells), '
             '{"op": "table_cell_set", "row_key": FIRST_CELL, "column": HEADER, "text": NEW, "expect": OLD} (refused unless the cell reads OLD). '
             "Each change made as a suggestion returns its suggestion_ids. In a person's thread, a reply that starts with Suggested must name them, "
             "so send it in the next call, after its suggestion; one that starts with Deferred must link where the work is tracked."
@@ -1096,6 +1105,43 @@ def build_parser() -> argparse.ArgumentParser:
     ry.add_argument("--resolve", action="store_true", help="Resolve the thread with this reply. Refused unless an agent account started the thread.")
     ry.add_argument("--reopen", action="store_true", help="Reopen the thread with this reply.")
     ry.add_argument("--assignee", help="Optional email address to reassign the thread to.")
+
+    # docs_text_find
+    tf = sub.add_parser(
+        "docs_text_find",
+        help="Find texts in all NN docs, with what doc_change_list_apply needs to change them.",
+        description=(
+            "Find texts in every tab of the docs in the NN folder, in any letter case. Writes nothing. Leaves out the scratchpad, docs in a folder named archived, comments, "
+            "footnotes, page headers, page footers, tab titles, smart chips and tables of contents. docs has one object for each doc with a match. In its hits, occurrence is the number to give "
+            "doc_change_list_apply for that text with the same --mode, or null for text that no change can reach: it is pending deletion, only suggested (in a direct edit), or has a picture in its middle; one with overlaps_pending_suggestion true can be changed only once that suggestion is settled, even if it has a number; start_in_paragraph "
+            "tells a whole name from a part of a longer one. link_hits has the links whose address holds a TEXT; change those with edit-link, whose --occurrence is their occurrence, or null for a link it can't reach, because it is pending deletion or only suggested. write_mode says how a hit's tab is changed; in a #suggest doc, doc_change_list_apply still edits the header directly. A doc whose only "
+            "match is in text that is only suggested isn't found, because Drive's exports, which this searches first, leave such text out. "
+            "This takes about half a minute. Exit 0 if found, 1 if not found, 2 on error, also when a doc couldn't be read (docs_failed names it)."
+        ),
+    )
+    tf.add_argument("text", nargs="+", metavar="TEXT", help="A text to find; give several to search for all of them at once.")
+    tf.add_argument(
+        "--mode", choices=("auto", "edit"), default="auto", help="As in doc_change_list_apply: edit counts occurrence for direct edits, also in #suggest docs."
+    )
+
+    # notified_agents_change
+    na = sub.add_parser(
+        "notified_agents_change",
+        help='Change the header entry "Notified of user edits", which names the agents, besides the Owner, that hear what the user decides there.',
+        description='Change the header entry "Notified of user edits: AGENT, AGENT". The agents in it, and the doc\'s Owner, get a message when the user '
+        "has decided on an agent's suggestion in the doc or written a comment there. nn-gdocs adds the calling agent by itself after it made a suggestion "
+        "or asked something, and the entry is removed when nobody waits any more, so you rarely need this. It is always a direct edit of the first "
+        "tab's header and leaves #last_edit as it is. output_state: ok (exit 0; changed is false if nothing had to change), refused (exit 1: the "
+        "entry can't be edited directly), conflict (exit 1: the doc changed), not_found (exit 1: no such doc) or error (exit 2, such as an unknown "
+        "agent). notified_agents has the names in the entry afterwards; it is missing after not_found or an error, or if they aren't known.",
+    )
+    na.add_argument("doc", help="Document ID or URL.")
+    na_what = na.add_mutually_exclusive_group(required=True)
+    na_what.add_argument("--add", type=_non_empty, metavar="AGENT", help="Add this agent, one of the agents in nn-agents.json.")
+    na_what.add_argument("--remove", type=_non_empty, metavar="AGENT", help="Remove this agent, and with the last one the whole entry.")
+    na_what.add_argument("--remove_all", action="store_true", help="Remove the whole entry.")
+    na.add_argument("--if_revision_id", metavar="ID", type=_non_empty, help="Write only if the doc still has this revision_id, from a read.")
+    na.add_argument("--dry-run", action="store_true", help="Say what the entry would be, and write nothing.")
 
     # rename
     rn = sub.add_parser(
@@ -1258,6 +1304,9 @@ def _dispatch(args: argparse.Namespace, parser: argparse.ArgumentParser) -> int:
     if args.command == "entry-post":
         return _run_entry_post(args)
 
+    if args.command == "docs_text_find" and not all(map(is_text_to_find, args.text)):
+        parser.error("a TEXT must hold more than spaces, and no line break.")
+
     with GoogleDocsClient(account=args.account) as client:
         if args.command == "list-folder":
             folder = _default_folder(args.folder)
@@ -1348,7 +1397,7 @@ def _dispatch(args: argparse.Namespace, parser: argparse.ArgumentParser) -> int:
                 preserve_link=not args.no_preserve_link,
                 dry_run=args.dry_run,
             )
-            _print_json(_with_how_to_change(res))
+            _print_json(_with_how_to_change(add_calling_agent_after(client, res)))
         elif args.command in ("suggest-insert", "edit-insert"):
             mode = "SUGGEST" if args.command == "suggest-insert" else _edit_write_mode(args.mode)
             res = client.insert_after(
@@ -1360,7 +1409,7 @@ def _dispatch(args: argparse.Namespace, parser: argparse.ArgumentParser) -> int:
                 tab_id=args.tab,
                 dry_run=args.dry_run,
             )
-            _print_json(_with_how_to_change(res))
+            _print_json(_with_how_to_change(add_calling_agent_after(client, res)))
         elif args.command == "edit-append":
             res = client.append_text(
                 args.doc,
@@ -1369,7 +1418,7 @@ def _dispatch(args: argparse.Namespace, parser: argparse.ArgumentParser) -> int:
                 tab_id=args.tab,
                 dry_run=args.dry_run,
             )
-            _print_json(_with_how_to_change(res))
+            _print_json(_with_how_to_change(add_calling_agent_after(client, res)))
         elif args.command == "edit-replace-all":
             new_text = args.from_md.read_text(encoding="utf-8") if args.from_md else args.text
             res = client.replace_all(
@@ -1404,7 +1453,7 @@ def _dispatch(args: argparse.Namespace, parser: argparse.ArgumentParser) -> int:
                 write_mode=_edit_write_mode(args.mode),
                 dry_run=args.dry_run,
             )
-            _print_json(_with_how_to_change(res))
+            _print_json(_with_how_to_change(add_calling_agent_after(client, res)))
         elif args.command == "link_doc_names":
             if args.unattended and args.tab is not None:
                 parser.error("--unattended works on the first tab, so it can't go with --tab.")
@@ -1439,7 +1488,7 @@ def _dispatch(args: argparse.Namespace, parser: argparse.ArgumentParser) -> int:
                 assignee=args.assignee,
                 tab_id=args.tab,
             )
-            _print_json(_with_how_to_change(res))
+            _print_json(_with_how_to_change(add_calling_agent_after(client, res, post=args.text)))
         elif args.command == "reply":
             res = client.reply(
                 args.doc,
@@ -1450,7 +1499,27 @@ def _dispatch(args: argparse.Namespace, parser: argparse.ArgumentParser) -> int:
                 reopen=args.reopen,
                 assignee=args.assignee,
             )
-            _print_json(_with_output_state(res.model_dump()))
+            _print_json(_with_output_state(add_calling_agent_after(client, res, post=args.text).model_dump()))
+        elif args.command == "notified_agents_change":
+            named = change_notified_agents(
+                client,
+                args.doc,
+                add=args.add or "",
+                remove=args.remove or "",
+                remove_all=args.remove_all,
+                if_revision_id=args.if_revision_id,
+                dry_run=args.dry_run,
+            )
+            _print_json(named)
+            if named["output_state"] != "ok":
+                print(f"{_TOOL_NAME}: {_one_line('; '.join(named['reasons']))}", file=sys.stderr)
+                return 1
+        elif args.command == "docs_text_find":
+            report = find_text_in_docs(client, args.text, mode=args.mode)
+            _print_json(report)
+            if report["reasons"]:
+                print(f"{_TOOL_NAME}: {'; '.join(report['reasons'])}", file=sys.stderr)
+            return {"found": 0, "not_found": 1}.get(report["output_state"], 2)
         elif args.command == "rename":
             if args.changes is not None:
                 if args.doc or args.title is not None or args.expect_title is not None:

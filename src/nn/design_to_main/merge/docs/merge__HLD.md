@@ -1,4 +1,4 @@
-Parent: [design\_to\_main\_\_AA](../../design_to_main__AA.md) · [git\_and\_github\_\_AA](../../git_and_github/git_and_github__AA.md) · Exports To: src/nn/design\_to\_main/merge/docs/merge\_\_HLD.md · Owner: design\_to\_main\_manager · Status: #raw · #edit · #last\_edit: 2026-12-27T01:57Z · #last\_fast\_review: 2026-12-27T01:47Z · #last\_full\_review: 2026-12-25T23:51Z
+Parent: [design\_to\_main\_\_AA](../../design_to_main__AA.md) · [git\_and\_github\_\_AA](../../git_and_github/git_and_github__AA.md) · Exports To: src/nn/design\_to\_main/merge/docs/merge\_\_HLD.md · Owner: design\_to\_main\_manager · Status: #raw · #edit · #last\_edit: 2026-12-27T04:15Z · #last\_fast\_review: 2026-12-27T01:47Z · #last\_full\_review: 2026-12-25T23:51Z
 
 Builds: NN's merge subsystem: the local gate script, the merge tool (pull\_request\_merge) and the rulesets on main.
 
@@ -28,7 +28,7 @@ Goal: every change that reaches main is formatted, linted, tested, approved by t
 
 ### 2.1 The merge rule (#live)
 
-A PR merges only through pull\_request\_merge, as the nn-merge App, once the review tool's App nn-review1 has approved its head commit and CI is green. Claude (as nn-review1), codex and agy all review every PR when they can, at the same time on the same commit ([code\_review\_\_runbook](../../code_review/docs/code_review__runbook.md)). Besides nn-review1's approval, the head needs one from codex or agy. pull\_request\_merge checks both, whichever files the PR changes, and there is no exception: if neither codex nor agy can review, the PR stays open and its author tells nn-leader. If both are down for long, the way out is the user's emergency merge (§5). The agent that merges checks that every request for changes by codex or agy is settled, because they post it as a comment, which pull\_request\_merge doesn't stop. The merge skill (.agents/skills/merge/SKILL.md) says what settles one, and what to do when nobody can give the second approval. A relayed instruction is not an approval. No PR waits for the user's yes, except a change to AGENTS.md (§2.3).
+A PR merges only through pull\_request\_merge, as the nn-merge App, once the review tool's App nn-review1 has approved its head commit and CI is green. Claude (as nn-review1), codex and agy all review every PR when they can, at the same time on the same commit ([code\_review\_\_runbook](../../code_review/docs/code_review__runbook.md)). The author waits for Claude and codex, but not for agy, which is the slowest and seldom finds something that the other two don't. The exceptions: codex wrote the PR or can't review, or agy has to break a tie. Besides nn-review1's approval, the head needs one from codex or agy. pull\_request\_merge checks both, whichever files the PR changes, and there is no exception: if neither codex nor agy can review, the PR stays open and its author tells nn-leader. If both are down for long, the way out is the user's emergency merge (§5). The agent that merges checks that every request for changes by codex or agy is settled, because they post it as a comment, which pull\_request\_merge doesn't stop. The merge skill (.agents/skills/merge/SKILL.md) says what settles one, and what to do when nobody can give the second approval. A relayed instruction is not an approval. No PR waits for the user's yes, except a change to AGENTS.md (§2.3).
 
 ### 2.2 Who merges (#live)
 
@@ -55,9 +55,9 @@ The launcher runs pull\_request\_merge as nn-merge-gate (§4), from a fresh chec
 
 A stacked PR waits until its base has merged, even if it passed its own review. A rejected base is normally fixed, not dropped; if it is dropped, the PRs stacked on it are reworked or closed.
 
-Nothing reaches main until the exact combination being merged has passed the tests that the PR can affect, because PRs that each pass alone can still break main together. The combined test (§2.5) enforces it. CI alone doesn't: it tests each PR, but GitHub doesn't require the branch to be up to date with main.
+Nothing reaches main until the exact combination being merged has passed the tests that the PR can affect, because PRs that each pass alone can still break main together. The combined test (§2.5) enforces it. In a group of PRs, that holds for the last commit; the ones before it reach main seconds earlier, tested only together with the rest. CI alone doesn't: it tests each PR, but GitHub doesn't require the branch to be up to date with main.
 
-What runs the combined test: pull\_request\_merge itself, one PR at a time (§2.5). Ask the user before you run it another way: GitHub's merge queue, changing the rulesets or .github/ for it, or testing several PRs as a group.
+What runs the combined test: pull\_request\_merge itself, on one PR or on several that wait to merge at that moment (§2.5). Ask the user before you run it another way: GitHub's merge queue, or changing the rulesets or .github/ for it.
 
 Recovery: there is only main, with no release-candidate or last-known-good branch. Changes are tested before they reach main, and a change that still fails in use is reverted there. Squash merging makes each PR one commit on main, so the PR is the unit of revert. A red main blocks no merge by itself, so the fix or the revert merges like any other PR (§2.5).
 
@@ -69,7 +69,7 @@ Just before it merges a PR, pull\_request\_merge runs tests on the PR combined w
 
 Steps, after every check in §2.3 has passed:
 
-1\. Take the repo's merge lock, so that only one PR is tested and merged at a time. A run that finds the lock taken waits for it. If it is still taken when the wait runs out, the PR is blocked, and the message says to run it again.
+1\. Take the repo's merge lock, so that only one run at a time tests and merges. A run that finds the lock taken waits for it. If it is still taken when the wait runs out, the PR is blocked, and the message says to run it again.
 
 2\. Read main's commit and combine it with the PR's head in a throwaway clone, giving the same files that the squash merge will give.
 
@@ -82,8 +82,17 @@ Steps, after every check in §2.3 has passed:
 Which tests: affected\_tests\_run --base HEAD^ picks the tests that the PR's changes can reach, and all of them when it can't tell. A merge doesn't wait for the others, because they hardly ever find anything that the picked ones miss, and a merge that breaks main can be taken back.
 
 - Before the merge, GitHub's check of the PR still runs every test, the picked ones first. It ends before the reviews do, so nobody waits for it. But it doesn't test the PR with the newest main.
-- After the merge, GitHub runs every test on main, for each merge by itself, in about 2 minutes. If a run fails after a green one, that merge broke something. Its author gets a message, and fixes it or takes the merge back. Until main is green again, later merges get no message, because their runs fail for the same reason. Others go on merging meanwhile, unless main is so broken that nobody can work.
-- PRs that wait at the same time aren't tested together as a group: with only the picked tests, that would save about 2 minutes of waiting a day, for about 300 more lines in the merge tool.
+- After the merge, GitHub runs every test on main, for each merge by itself, in about 2 minutes. If a run fails after a green one, that merge has probably broken something. Its author gets a message, and fixes it or takes the merge back. The cause can also be a failed download or a test that fails at random, so the author looks first. Until main is green again, later merges get no message, because their runs fail for the same reason. Others go on merging meanwhile, unless main is so broken that nobody can work.
+
+Groups: when a run gets the lock, other PRs may be waiting for it. The run takes up to 7 of them that are ready, those that have waited longest, puts them on the newest main one after another, its own first, and tests the result once, with the tests that they can affect together. It never waits for more to come. With today's number of merges this saves little. But in a replay with 10 times as many, one at a time left half of the PRs waiting for over an hour, and groups kept 9 of 10 under 5 minutes.
+
+- If the test passes, the run checks every PR of the group again, and that main hasn't moved, and then merges them all, each as its own commit with its own head pinned. It checks each of the others once more right before its merge.
+- If the test fails, two PRs conflict, or one of the PRs that waited is no longer ready, nothing is merged as a group. Each is then tested and merged alone, in steps 2 to 5. There is no search for the PR at fault in smaller groups, because testing each PR alone shows which one fails. That is why a group has at most 8 PRs: one that fails costs all of them a test of their own.
+- The authors run the same command as before. Each gets the result for their own PR from their own run, which also deletes that PR's branch, unless somebody has pushed to it since. The runs find each other by notes in a folder beside the lock file, and the run that merged a PR writes that in the PR's note, where the waiting run sees it within a second or so.
+- If the run's own PR is no longer ready, that PR is blocked and nothing is merged. The others wait on, and the next run may take them as a group.
+- One gap is accepted: the PRs of a group reach main one after another, within seconds, and only the last of these commits was tested. If GitHub refuses a merge in the middle, or a PR is no longer ready then, the run stops merging the group. The PRs already merged were then tested only together with the rest, and the rest are tested again on the new main.
+- GitHub can refuse a merge that comes seconds after another one ("Base branch was modified"), so the run tries that up to 5 times, 2 seconds apart, and checks the PR again before each new try.
+- merge\_runs.jsonl, in /var/lib/nn-merge-gate/merge/ on ned-box, which every agent can read, has a line for each real run whose PR passed the first checks, with the group, whether its test passed, the wait and the test time. A group that didn't pass is only in the line of the run that tested it, which names all its PRs. It shows what groups save.
 
 What the author sees when the PR doesn't merge:
 
@@ -92,7 +101,7 @@ What the author sees when the PR doesn't merge:
 
 Where the tests run: a PR's code can run during uv sync as well as during the tests, so both run as nn-merge-test. That user can't read nn-merge-gate's home, where the App keys are, and can't write to anything the gate runs. It has no keys, no logins and no sudo. Its environment is cleared, and its uv cache is its own. A sudoers rule lets nn-merge-gate, and no agent, run commands as nn-merge-test. merge\_gate\_install creates the user and the rule. merge\_gate\_install also copies the programs uv, claude and agy to nn-merge-gate's home. The gate runs those copies, so an update of ned-box's own programs reaches the gate only when merge\_gate\_install runs again. Each run gets its own process list (bwrap --unshare-pid --die-with-parent), so when time runs out nothing is left running, and its folder is deleted afterwards.
 
-Time: the wait for the lock has a limit of 1,800 seconds. The tests have their own limit of 480 seconds, which starts after the wait, so a long queue never shortens a test. The launcher stops a merge after 2,700 seconds, which leaves time for the checks before and after. The tests run in at most 6 processes at once, which leaves 10 of ned-box's 16 CPUs to the agents. A whole combined test takes about 15 to 30 seconds for a PR with few affected tests, and 60 to 90 for one that affects most or all.
+Time: the wait for the lock has a limit of 1,800 seconds. The tests have their own limit of 480 seconds, which starts after the wait, so a long queue never shortens a test. A group's test has a limit of its own, 240 seconds. If the group isn't merged, each run then tests its own PR alone, with the full 480. The launcher stops a merge after 2,700 seconds, which leaves time for the checks before and after. The tests run in at most 6 processes at once, which leaves 10 of ned-box's 16 CPUs to the agents. A whole combined test takes about 15 to 30 seconds for a PR with few affected tests, and 60 to 90 for one that affects most or all.
 
 Changing the combined test, in this order, because a gate that wrongly blocks everything would also block its own fix:
 
@@ -162,7 +171,7 @@ Agents keep passwordless sudo, so even the separate user guards against accident
 
 \| Rulesets on main \| Two: nn-main-merge-restriction (nn-merge is its bypass actor) and nn-main-review-required, both active \| nn-main-merge-restriction only (shape in §3), after the cutover below \| The user \|
 
-\| pull\_request\_merge \| One PR per run, as nn-merge; needs nn-review1's approval and codex's or agy's; reports merged, blocked or error; pins the head \| Runs every check in §2.3 \| design\_to\_main\_manager \|
+\| pull\_request\_merge \| Its author's PR and up to 7 that wait with it, as nn-merge; needs nn-review1's approval and codex's or agy's; reports merged, blocked or error; pins the head \| Runs every check in §2.3 \| design\_to\_main\_manager \|
 
 \| Approval bridge \| The review tool (pull\_request\_mini\_agent\_review, whose code\_review setup sets its model and effort) posts APPROVE or REQUEST\_CHANGES as nn-review1 and logs its effort and claude version \| The same \| design\_to\_main\_manager \|
 

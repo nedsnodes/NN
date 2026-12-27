@@ -1,4 +1,4 @@
-Parent: [PIA\_prose\_information\_architecture\_\_AA](../PIA_prose_information_architecture__AA.md) · Exports To: src/nn/PIA/prose\_info/documentation\_\_AA.md · Owner: prose\_info\_manager · Status: #raw · #edit · #last\_edit: 2026-12-27T00:00Z · #last\_fast\_review: 2026-12-27T00:00Z · #last\_full\_review: 2026-12-26T06:44Z
+Parent: [PIA\_prose\_information\_architecture\_\_AA](../PIA_prose_information_architecture__AA.md) · Exports To: src/nn/PIA/prose\_info/documentation\_\_AA.md · Owner: prose\_info\_manager · Status: #raw · #edit · #last\_edit: 2026-12-27T04:16Z · #last\_fast\_review: 2026-12-27T00:00Z · #last\_full\_review: 2026-12-26T06:44Z
 
 Related: [gdocs\_tools\_\_runbook](../../tools/gdocs_tools/docs/gdocs_tools__runbook.md) · [glossaries\_\_AA](../glossaries/glossaries__AA.md) · [prose\_review\_\_AA](../prose_review/prose_review__AA.md) · [prose\_code\_data\_\_HLD](./docs/prose_code_data__HLD.md) · [NN\_glossary](../glossaries/docs/NN_glossary.md) · [citations\_\_best\_practices](./docs/citations__best_practices.md) [directory\_structure\_\_AA](../directory_structure/directory_structure__AA.md)
 
@@ -22,7 +22,7 @@ When the right document exists, agents place new or changed information in the c
 
 When an agent processes a comment, it can reply either with a comment on the comment, or by adding suggestions to the line most relevant to the comment. It never resolves the user's comments, and never accepts or rejects the user's suggestions. It resolves another agent's comment only if the comment asks for that, and rejects another agent's suggestion only if that agent agrees. If that agent no longer exists, the page's owner decides in its place. An agent may resolve its own comments and withdraw its own suggestions. On a `#suggest` page, only the user accepts a suggestion.
 
-Delete obsolete text from a page instead of leaving it there marked as old. A whole doc that is no longer used is marked `#archived` and moved to archived/, or trashed as [gdocs\_tools\_\_runbook](../../tools/gdocs_tools/docs/gdocs_tools__runbook.md) says (section on trashing), which often needs the user's yes. Either way, fix the links to it, and tell prose\_info\_manager if the doc is exported, so that its copy leaves Git at the next export.
+Delete obsolete text from a page instead of leaving it there marked as old. A whole doc that is no longer used goes in the Drive trash. First move anything still useful in it to its proper page and fix the links to it. Then trash it as [gdocs\_tools\_\_runbook](../../tools/gdocs_tools/docs/gdocs_tools__runbook.md) says (section on trashing), which sometimes needs the user's yes. If the doc is exported, tell prose\_info\_manager, so that its copy leaves Git at the next export.
 
 Plans are welcome, but say that they are plans. Tag a plan `#aspirational` only once the user has approved it. Until then it is `#raw`, like all text that the user hasn't approved.
 

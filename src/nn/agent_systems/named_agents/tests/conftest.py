@@ -14,8 +14,6 @@ from pathlib import Path
 
 import pytest
 
-# Import nothing from nn at the top: pytest reads this file before src/nn/conftest.py replaces HOME, and the tools build their default paths on import.
-
 NAME = "trial"
 ACCOUNT = "test-account"
 TOKEN = "github_pat_test_secret"
@@ -24,6 +22,12 @@ FOLDER_ID = "FOLDER"
 INSTRUCTIONS_ID = "INSTRUCTIONS"
 TASKS_ID = "TASKS"
 MODULES = "nn.agent_systems.named_agents."
+SHARED_TEXTS = {  # the made-up shared texts that go into a standing text: the one for all named agents, and one for each kind
+    "named_agent": "FOR ALL AGENTS: you are {name}.\n\n- It has a list.",
+    "test_manager": "FOR THE PLANNERS OF TESTS, such as {name}.",
+    "coder": "FOR THE WRITERS OF CODE, such as {name}.",
+    "test_coder": "FOR THE WRITERS OF TESTS, such as {name}.",
+}
 NO_TASKS = """| ID | Title | Owner | $task_progress | #blocked_by | NN_savings | NN_cost | Next step |
 | --- | --- | --- | --- | --- | --- | --- | --- |
 """
@@ -43,13 +47,17 @@ class Machine:
             "state_folder": folder / "state",
             "claude_projects_folder": folder / "projects",
             "nn_gdocs_bin_folder": folder / "gdocs-bin",
+            "shared_texts": folder / "shared-texts",
         }
         self.config = folder / "instructions" / "nn-agents.json"
         self.sessions_folder = folder / "sessions"
         self.start_paths = NamedAgentStartPaths(**shared, transcript_links_folder=folder / "transcript-links")
         self.park_paths = NamedAgentParkPaths(**shared, config=self.config, sessions_folder=self.sessions_folder)
-        for path in ("worktrees", "instructions", "tokens", "sessions", "state", "projects"):
+        for path in ("worktrees", "instructions", "tokens", "sessions", "state", "projects", "shared-texts"):
             (folder / path).mkdir()
+        for kind, text in SHARED_TEXTS.items():
+            self.shared_text(kind).write_text(text + "\n")
+        self.standing_text = folder / "state" / f"{name}_standing_text.md"
         self.worktree = folder / "worktrees" / name
         self.instructions = folder / "instructions" / f"{name}__instructions.md"
         self.instructions.write_text("You are trial.")
@@ -70,6 +78,7 @@ class Machine:
         self.unlisted: list[list[str]] = []  # commands that the contract doesn't list, because a tool may survive the exception that they raise
         self.tmux_environments: list[dict | None] = []
         self.alerts: list[tuple[str, str]] = []  # (sender, text)
+        self.messages: list[tuple[str, set[str]]] = []  # what a park helper told the agent, and the tmux sessions at that moment
         self.answers = []  # functions that may answer a command, or raise, before the machine does
         self.now = 0.0
         self.events: list[tuple[float, object]] = []
@@ -82,6 +91,24 @@ class Machine:
         agents = {self.name: {"github_account": ACCOUNT}, "other": {"github_account": ACCOUNT}}
         config = {"folder_id": FOLDER_ID, "agent_tasks_id": TASKS_ID, "agents": agents, **changes}
         self.config.write_text(json.dumps({key: value for key, value in config.items() if value is not None}))
+
+    def note_file(self, session_id: str, name: str | None = None) -> Path:
+        """Where an agent writes the session handoff note of this session."""
+        return self.folder / "state" / (name or self.name) / "session_handoff_notes" / f"{session_id}.md"
+
+    def write_note(self, session_id: str, text: str, name: str | None = None) -> Path:
+        file = self.note_file(session_id, name)
+        file.parent.mkdir(parents=True, exist_ok=True)
+        file.write_text(text)
+        return file
+
+    def shared_text(self, kind: str) -> Path:
+        return self.start_paths.shared_texts / f"{kind}_standing_text__prompt.md"
+
+    def instruct(self, text: str) -> None:
+        """The instructions doc says this now, and so does the file from the last export."""
+        self.docs[INSTRUCTIONS_ID] = text
+        self.instructions.write_text(text)
 
     def write_ignored_keys(self, session_note) -> None:
         """Keys that no tool uses any more, with values of the wrong type."""
@@ -220,6 +247,9 @@ class Machine:
             return done(command, *self._nn_gdocs(command[3:]))
         if command[1:3] == ["-m", MODULES + "send_named_agent_alert"]:
             self.alerts.append((command[command.index("--from") + 1], command[command.index("--") + 1]))
+            return done(command, 0)
+        if command[1:] == ["-m", MODULES + "send_named_agent_message", "--from", "named_agent_park", "--to", self.name]:
+            self.messages.append((options["input"], set(self.tmux)))
             return done(command, 0)
         if program == "osascript":  # on a Mac, a park that failed also shows a notification
             return done(command, 0)

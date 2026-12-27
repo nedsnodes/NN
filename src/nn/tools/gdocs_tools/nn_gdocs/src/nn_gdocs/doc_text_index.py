@@ -922,6 +922,73 @@ def _render_structural_content(
     return lines
 
 
+# Each kind of smart chip whose words Google gives: its key in a paragraph's element, the key of its properties, and those that hold words, best first.
+CHIP_WORDS = {
+    "richLink": ("richLinkProperties", ("title", "uri")),
+    "person": ("personProperties", ("name", "email")),
+    "dateElement": ("dateElementProperties", ("displayText",)),
+    "dropdown": ("dropdownProperties", ("displayValue",)),
+}
+
+
+def _chip(element: dict[str, Any]) -> tuple[dict[str, Any], str]:
+    """The smart chip in this element of a paragraph, and the words that it shows; both empty if there is none."""
+    for kind, (properties, names) in CHIP_WORDS.items():
+        if chip := element.get(kind):
+            shown = chip.get(properties) or {}
+            return chip, next((str(shown[name]) for name in names if shown.get(name)), "")
+    return {}, ""
+
+
+def chips_as_text(node: Any) -> Any:
+    """This part of a doc with each smart chip replaced by a run of its words, linked if it is a link chip."""
+    if isinstance(node, list):
+        return [chips_as_text(item) for item in node]
+    if not isinstance(node, dict):
+        return node
+    chip, words = _chip(node)
+    if not words:
+        return {key: chips_as_text(value) for key, value in node.items()}
+    uri = (chip.get("richLinkProperties") or {}).get("uri")
+    run = {"content": words, "textStyle": {"link": {"url": uri}} if uri else {}}
+    run |= {key: chip[key] for key in ("suggestedInsertionIds", "suggestedDeletionIds") if key in chip}
+    return {"startIndex": node.get("startIndex", 0), "endIndex": node.get("endIndex", 0), "textRun": run}
+
+
+def render_table_cell(cell: dict[str, Any], *, is_short_link: IsShortLink = _no_short_link) -> str:
+    """The cell's text, with a chip's words and with the marks that read shows, such as links, so that it can be typed into a new cell.
+
+    Pending suggestions of a link or a format are left out, as if they were rejected.
+    """
+
+    def without_suggestions(node: Any) -> Any:
+        if isinstance(node, list):
+            return [without_suggestions(item) for item in node]
+        return {k: without_suggestions(v) for k, v in node.items() if not k.startswith("suggested")} if isinstance(node, dict) else node
+
+    content = without_suggestions(chips_as_text(cell.get("content") or []))
+    # One by one, because rendered together the empty lines are left out.
+    return "\n".join("\n".join(_render_structural_content([part], [], [], inline=True, is_short_link=is_short_link)) for part in content)
+
+
+def not_in_rendered_cell(cell: dict[str, Any]) -> str | None:
+    """What the cell holds that render_table_cell can't show, such as a picture; None if it shows everything."""
+    for part in cell.get("content") or []:
+        if "paragraph" not in part:
+            return "a table" if "table" in part else "something that isn't text"
+        if part["paragraph"].get("positionedObjectIds"):
+            return "a picture"
+        for element in part["paragraph"].get("elements") or []:
+            if "inlineObjectElement" in element:
+                return "a picture"
+            if "textRun" not in element and not _chip(element)[1]:
+                return "something that isn't text"
+            link = ((element.get("textRun") or {}).get("textStyle") or {}).get("link")
+            if link and not link.get("url"):
+                return "a link to a heading, a bookmark or a tab"
+    return None
+
+
 def _first_horizontal_rule_index(body_content: list[dict[str, Any]]) -> int | None:
     """Return index of the first top-level paragraph containing a ``horizontalRule`` element."""
     for idx, structural in enumerate(body_content):

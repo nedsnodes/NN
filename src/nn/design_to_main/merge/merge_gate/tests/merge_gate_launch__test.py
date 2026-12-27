@@ -66,7 +66,7 @@ def find_tool_call(runner: FakeRunner) -> tuple[list[str], dict]:
     return next(call for call in runner.calls if "-m" in call[0])
 
 
-def test_review_runs_main_review_tool_in_fresh_worktree_without_scratchpad_entry(tmp_path):
+def test_review_runs_main_review_tool_in_fresh_worktree(tmp_path):
     runner = FakeRunner()
     assert run(tmp_path, ["review", "12"], runner) == 0
     cmd, kwargs = find_tool_call(runner)
@@ -79,7 +79,6 @@ def test_review_runs_main_review_tool_in_fresh_worktree_without_scratchpad_entry
         "nedsnodes/NN",
         "--repo-dir",
         str(worktree),
-        "--no-scratchpad-entry",
     ]
     assert cmd[:6] == ["uv", "run", "--frozen", "--project", str(worktree), "python"] and "-P" in cmd
     git_steps = [c for c, _ in runner.calls if c[0] == "git"]
@@ -92,8 +91,7 @@ def test_review_replay_passes_the_commit_and_effort_to_the_review_tool(tmp_path)
     runner = FakeRunner()
     assert run(tmp_path, ["review-replay", "118", "--head", "a" * 40, "--effort", "high"], runner) == 0
     cmd, _ = find_tool_call(runner)
-    assert cmd[cmd.index("--no-scratchpad-entry") :] == [
-        "--no-scratchpad-entry",
+    assert cmd[cmd.index("--repo-dir") + 2 :] == [
         f"--replay-head={'a' * 40}",
         "--effort=high",
     ]
@@ -516,6 +514,15 @@ def test_nothing_of_the_callers_environment_reaches_any_command(tmp_path, monkey
     allowed = {"HOME", "USER", "LOGNAME", "PATH", "LANG", "GIT_TERMINAL_PROMPT"}
     for _, kwargs in runner.calls:
         assert set(kwargs["env"]) <= allowed and not any("of-the-caller" in value for value in kwargs["env"].values())
+
+
+def test_the_help_of_needed_reviews_says_that_agys_review_may_outlive_the_command(tmp_path, capsys):
+    runner = FakeRunner()
+    with pytest.raises(SystemExit) as exit_info:
+        run(tmp_path, ["needed-reviews", "--help"], runner)
+    assert exit_info.value.code == 0 and runner.calls == []
+    sentences = re.split(r"[.;]\s", " ".join(capsys.readouterr().out.split()))
+    assert any(re.search(r"\bagy\b.*\bstill\b", sentence) for sentence in sentences), sentences
 
 
 @pytest.mark.parametrize("subcommand", ["merge", "needed-reviews", "validate-app-keys", "store-agy-token"])

@@ -1,4 +1,4 @@
-Parent: [NN\_\_AA](../../../NN__AA.md) · Exports To: src/nn/agent\_systems/agent\_systems\_\_AA.md · Owner: agent\_systems\_manager · Status: #raw · #edit · #last\_edit: 2026-12-27T01:57Z · #last\_fast\_review: 2026-12-26T04:36Z · #last\_full\_review: 2026-12-26T04:36Z
+Parent: [NN\_\_AA](../../../NN__AA.md) · Exports To: src/nn/agent\_systems/agent\_systems\_\_AA.md · Owner: agent\_systems\_manager · Status: #raw · #edit · #last\_edit: 2026-12-27T02:07Z · #last\_fast\_review: 2026-12-26T04:36Z · #last\_full\_review: 2026-12-26T04:36Z
 
 ---
 
@@ -14,6 +14,7 @@ How we create, instruct, run and coordinate AI agents. NN has two kinds of agent
 | [agent\_memory\_to\_docs\_\_HLD](./agent_memory/docs/agent_memory_to_docs__HLD.md) | Why agents keep no private memory, where their rules go instead, and what is left to move |
 | [agent\_session\_continuity\_\_HLD](./agent_memory/docs/agent_session_continuity__HLD.md) | The design behind handing off and resuming: what an agent saves so that its next session can carry on |
 | [agent\_tasks\_\_HLD](./agent_tasks/docs/agent_tasks__HLD.md) | The design of the shared task list. The list itself, where agents pick work, is agent\_tasks\_\_list (Drive only) (Drive only) |
+| agent\_waits\_\_HLD (Drive only) | A proposal, not decided: how an agent says what it waits for, and is woken when it happens |
 | [coordination\_\_AA](./coordination/coordination__AA.md) | How agents work together and call each other |
 | [agent\_messaging\_\_HLD](./coordination/agent_messaging/docs/agent_messaging__HLD.md) | How agents send messages and learn that one has arrived |
 | [peer\_agents\_\_HLD](./coordination/peer_agents/docs/peer_agents__HLD.md) | When an agent should work as a peer of the agent that needs the work, instead of as its subagent. Codex is the first case |

@@ -1,6 +1,6 @@
 Parent: [PIA\_prose\_information\_architecture\_\_AA](../PIA_prose_information_architecture__AA.md) · #suggest #stable
 
-Owner: directory\_structure\_manager · Status: #live · #last\_edit: 2026-12-26T19:43Z · #last\_fast\_review: 2026-12-26T23:07Z · #last\_full\_review: 2026-12-05T01:05Z · #last\_user\_approval: 2026-12-25T20:00Z
+Owner: directory\_structure\_manager · Status: #live · #last\_edit: 2026-12-27T04:13Z · #last\_fast\_review: 2026-12-26T23:07Z · #last\_full\_review: 2026-12-05T01:05Z · #last\_user\_approval: 2026-12-25T20:00Z
 
 Related: [naming\_\_AA](../naming__AA.md) · [documentation\_\_AA](../prose_info/documentation__AA.md) · [named\_agent\_lifecycle\_\_HLD](../../agent_systems/named_agents/docs/named_agent_lifecycle__HLD.md) · [agents\_roster](../../agent_systems/named_agents/agents_roster.md) · [setup\_\_AA](../../operations/setup/setup__AA.md) · [python\_tooling\_\_HLD](../../tools/python_tooling/docs/python_tooling__HLD.md)
 
@@ -104,6 +104,6 @@ Some files belong to one machine and must not be in Git, such as secrets, logs a
 
 - Put scratch files in your session's own temporary folder. In Claude Code, that is the scratchpad directory named in your session's instructions. For a named agent on ned-box, it is inside \~/.local/state/nn-agents/claude\_tmp/NAME, where NAME is the agent's name. That folder is on disk and backed up every hour. Don't put them in /tmp yourself: on ned-box, /tmp isn't backed up, and files older than 10 days are deleted from it.
 - The tool or agent that makes a temporary file deletes it as soon as it is no longer needed, even after a failure. An example is a copy of the repo made to compare two versions. After a named agent's session closes, a cleanup job deletes what is left in its temporary folder (maintenance\_\_contract (Drive only), section 12).
-- If only agents will read a text, and only while a task lasts, write it as a Markdown file, not as a Google Doc. The next point says where to put it.
+- If only agents will read a text, and only while a task lasts, write it as a Markdown file, not as a Google Doc. Keep it in your session's temporary folder, or, if it will be needed after the session, where the next point says.
 - Don't keep anything in your session's temporary folder that you will need after the session. If it belongs in the repo, commit it in your worktree. If it is only about the work in one worktree, put it in temp/ at the top of that worktree, which Git ignores. That temp/ has the same folders as the rest of the tree too, such as temp/PIA/prose\_info/. If it must outlive the worktree, put it in \~/.local/state/nn-agents/NAME instead.
 - Some tools write files inside the repo that shouldn't be committed, such as .venv/ and \_\_pycache\_\_/. List those in .gitignore. Apart from those files and temp/, put nothing in the repo that shouldn't be committed.

@@ -1,4 +1,4 @@
-Parent: [glossaries\_\_AA](../glossaries__AA.md) · Exports To: src/nn/PIA/glossaries/docs/NN\_glossary.md · Owner: pia\_manager · Status: #live · #suggest · #last\_edit: 2026-12-26T23:12Z · #last\_fast\_review: 2026-12-27T01:47Z · #last\_full\_review: 2026-12-24T19:29Z · #last\_user\_approval: 2026-12-24T23:42Z
+Parent: [glossaries\_\_AA](../glossaries__AA.md) · Exports To: src/nn/PIA/glossaries/docs/NN\_glossary.md · Owner: pia\_manager · Status: #live · #suggest · #last\_edit: 2026-12-27T02:01Z · #last\_fast\_review: 2026-12-27T01:47Z · #last\_full\_review: 2026-12-24T19:29Z · #last\_user\_approval: 2026-12-24T23:42Z
 
 Related: [naming\_\_AA](../../naming__AA.md) · [glossaries\_\_AA](../glossaries__AA.md) · [tools\_\_list](../../../tools/tools__list.md) · [skills\_\_list](../../../tools/skills__list.md)
 
@@ -77,7 +77,7 @@ Each term has one row, listing every way it is written. The rows are in alphabet
 | `__path_scoped_rules` | Rules Claude Code loads when an agent opens or edits certain files. |
 | `reusable_prompt`, `__prompt` | A prompt kept in a file or in code and used many times. |
 | `session_dialog` | The conversation of one session, word for word: what the user, other agents and the agent itself said, without tool calls and their results. When a new session follows an old one, code writes the old one's dialog to a file for the new session to read. |
-| `session_handoff_note` | The last message a `named_agent` writes in a session, at most about ten lines, for its next session: what it is in the middle of and the next step, who is waiting for whom, and what it is deliberately not doing yet. Code gives it to the next session word for word, along with the old session's dialog. The agent's other open jobs go in agent\_tasks\_\_list (Drive only), and code gives the next session those rows too. nn-leader keeps a handoff doc instead. |
+| `session_handoff_note` | A file of at most about ten lines that a `named_agent` writes when it parks or hands off, for its next session: what it is in the middle of and the next step, who is waiting for whom, and what it is deliberately not doing yet. Code gives it to the next session word for word, along with the old session's dialog. The agent's other open jobs go in agent\_tasks\_\_list (Drive only), and code gives the next session those rows too. nn-leader keeps a handoff doc instead. |
 | `__skills` | The master copy of a subsystem's skills. |
 | `task_brief` | The part of an agent's instructions that describes this one job. It comes last. |
 | `warm_start` | Start an agent from a copy of a saved session that has already read everything the job needs. When any file it read changes, rebuild the saved session. |
@@ -99,7 +99,7 @@ Each term has one row, listing every way it is written. The rows are in alphabet
 | `#kiss` | Acronym of Keep It Simple Stupid. Kept simple on purpose, with its gaps and limits listed, so reviewers don't report them. For which problems to guard against, see [NN\_principles](../../../common/docs/NN_principles.md), section 2. |
 | `NN_finding` | A specific defect in code, prose or data that someone else can confirm. |
 | `#not_worth_checking` | Turns down a suggested check, retry or fallback that isn't worth its cost. |
-| [root\_cause](../../../common/docs/root_cause.md) | The underlying reason something went wrong. A pull request that removes one says in plain words what it was and where. |
+| `root_cause` | The underlying reason something went wrong. A pull request that removes one says in plain words what it was and where. See [root\_cause](../../../common/docs/root_cause.md). |
 | `subagent_worktree` | A temporary working folder for a subagent that edits files while its parent works. Named agents use one lasting worktree, with a new branch for each task. |
 | `topic_branch` | A branch made from main for one task. |
 
@@ -118,7 +118,7 @@ Each term has one row, listing every way it is written. The rows are in alphabet
 | `#last_edit` | The date and time of the last edit. |
 | `#last_user_approval` | The date and time the user last approved it, or "pending". Set only when the user says "approved". Edits that are `PAC` don't count as changes since then. |
 | `__list` | A list that agents or tools use exactly as written. |
-| `NN_PIA, PIA` | Prose Information Architecture, or `PIA` for short: NN's method for organizing, writing, testing, reviewing and maintaining its prose information, which is the docs, prompts, instructions and handoffs NN writes. `PIA` also means that prose information itself, as in "put it in the `PIA`". |
+| `NN_PIA, PIA` | Prose Information Architecture, or `PIA` for short: NN's method for organizing, writing, testing, reviewing and maintaining its prose information, which is the docs, prompts, instructions and handoffs NN writes. |
 | `__notes` | Notes kept for reference. |
 | `#one_shot` | Used once, then thrown away. `one_of` `doc_stability`. |
 | `#revisit_after` | Look at this again after the date or event given. |

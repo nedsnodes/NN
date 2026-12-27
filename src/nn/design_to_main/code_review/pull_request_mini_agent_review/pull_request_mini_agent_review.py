@@ -2,7 +2,7 @@
 
 Usage:
     uv run --project ~/NN python -P -m nn.design_to_main.code_review.pull_request_mini_agent_review NUMBER
-        [--repo OWNER/REPO] [--repo-dir DIR] [--dry-run] [--replay-head SHA [--effort LEVEL]]
+        [--repo OWNER/REPO] [--repo-dir DIR] [--dry-run] [--review_past_commit SHA [--effort LEVEL]]
 
 Its verdict gates merging: pull_request_merge needs this tool's approval, posted as the
 GitHub App nn-review1, besides codex's or agy's (the user, 2026-12-10; NN GitHub Accounts and Tokens__hld). Steps, all code
@@ -29,7 +29,7 @@ except the review itself:
   6. Append one line per mini-agent run to PULL_REQUEST_MINI_AGENT_REVIEW_LOG_PATH: PR, commit, verdict, cost,
      time and tokens.
 
---replay-head SHA instead reviews that commit of the PR, open or merged, to measure the reviewer: same steps 2 to 4, with
+--review_past_commit SHA instead reviews that commit of the PR, open or merged, to measure the reviewer: same steps 2 to 4, with
 --effort in place of the setup's (default: claude's own default), but its GitHub token can only read, nothing is posted
 or logged, and the answer, turns, tokens and refused tool calls go to stdout (output_state replayed, exit 0; error, exit 2,
 if there is no usable answer).
@@ -62,11 +62,13 @@ from nn.agent_systems.mini_agents.mini_agent_start.mini_agent_start import (
     MINI_AGENT_EFFORTS,
     MINI_AGENT_PACK_DIR,
     MiniAgentContextPack,
+    MiniAgentSetup,
     MiniAgentStartError,
     build_mini_agent_context_pack,
     read_mini_agent_setup,
     run_mini_agent_job,
 )
+from nn.common.command_frame__common import ToolArgumentParser, print_tool_output
 from nn.common.prompt_file__common import PromptFileError, read_prompt_file
 from nn.identity_and_security.github_token_mint.github_token_mint import (
     GitHubToken,
@@ -88,7 +90,8 @@ PULL_REQUEST_MINI_AGENT_REVIEW_EVENTS = {"approve": "APPROVE", "request_changes"
 PULL_REQUEST_MINI_AGENT_REVIEW_DIFF_MAX_BYTES = 200_000
 PULL_REQUEST_MINI_AGENT_REVIEW_LOG_PATH = Path.home() / ".local" / "state" / "nn-agents" / "code-review" / "pull_request_mini_agent_review.jsonl"
 PULL_REQUEST_MINI_AGENT_REVIEW_SETUP_PATH = "src/nn/design_to_main/code_review/code_review__mini_agent_setup.json"
-PULL_REQUEST_MINI_AGENT_REVIEW_PROMPT_PATH = Path(__file__).with_name("pull_request_mini_agent_review__prompt.md")
+PULL_REQUEST_MINI_AGENT_REVIEW_PROMPT_FOLDER = Path(__file__).parent
+PULL_REQUEST_MINI_AGENT_REVIEW_PROMPT_PATH = PULL_REQUEST_MINI_AGENT_REVIEW_PROMPT_FOLDER / "pull_request_mini_agent_review__prompt.md"
 # The first pass's standing context, and what it and the second pass are told to do. codex's review uses these three too.
 PULL_REQUEST_MINI_AGENT_REVIEW_OPENING_PROMPT_PATH = Path(__file__).with_name("pull_request_mini_agent_review__opening__prompt.md")
 PULL_REQUEST_MINI_AGENT_REVIEW_FIND_PROMPT_PATH = Path(__file__).with_name("pull_request_mini_agent_review__find__prompt.md")
@@ -100,7 +103,7 @@ BRIEF_RULES_START = "What to look for, per your standing context"
 BRIEF_RULES_END = "Answer with exactly one JSON object"
 # The NN checkout this file is in: src/nn/design_to_main/code_review/pull_request_mini_agent_review/ is five folders below it.
 PULL_REQUEST_MINI_AGENT_REVIEW_NN_DIR = Path(__file__).resolve().parents[5]
-PULL_REQUEST_MINI_AGENT_REVIEW_PACK_REF = "origin/main"
+PULL_REQUEST_MINI_AGENT_REVIEW_RULES_COMMIT = "origin/main"
 # This tool's verdict gates merging, so it runs only when the NN code it runs from (this file, its brief and everything
 # it imports, all under src/nn) is main's: a PR can't review itself with an edited reviewer. The setup's
 # standing docs always come from origin/main too, so a PR can't change the rules of its own review, and a PR that changes them is reviewed under the old ones.
@@ -330,45 +333,129 @@ def read_pull_request_mini_agent_review_prompt(path: Path, **fields: object) -> 
         raise PullRequestMiniAgentReviewError(str(exc)) from exc
 
 
-def build_find_brief_template(template: str) -> str:
-    """The brief's template for the first pass: the find prompt in place of the reporting rules."""
+def build_find_brief_template(template: str, prompts: Path = PULL_REQUEST_MINI_AGENT_REVIEW_PROMPT_FOLDER) -> str:
+    """The brief's template for the first pass: the find prompt in place of the reporting rules. prompts is the folder to read it from."""
     start = template.find(BRIEF_RULES_START)
     end = template.find(BRIEF_RULES_END, start)
     if start < 0 or end < 0:
         raise PullRequestMiniAgentReviewError(
-            f"{PULL_REQUEST_MINI_AGENT_REVIEW_PROMPT_PATH} no longer has {BRIEF_RULES_START!r} followed by {BRIEF_RULES_END!r}, "
-            f"so the first pass can't replace the rules between them; update BRIEF_RULES_START and BRIEF_RULES_END in {Path(__file__).name}"
+            f"{prompts / PULL_REQUEST_MINI_AGENT_REVIEW_PROMPT_PATH.name} doesn't have {BRIEF_RULES_START!r} followed by {BRIEF_RULES_END!r}, "
+            "so the first pass can't replace the rules between them. Put both phrases back into that file. To change them for good, change "
+            f"BRIEF_RULES_START and BRIEF_RULES_END in {Path(__file__).name} in the same pull request"
         )
-    find = read_pull_request_mini_agent_review_prompt(PULL_REQUEST_MINI_AGENT_REVIEW_FIND_PROMPT_PATH).replace("{", "{{").replace("}", "}}")
+    find = read_pull_request_mini_agent_review_prompt(prompts / PULL_REQUEST_MINI_AGENT_REVIEW_FIND_PROMPT_PATH.name).replace("{", "{{").replace("}", "}}")
     return f"{template[:start]}{find}\n\n{template[end:]}"
 
 
-def build_check_brief(brief: str, findings: list[dict], role: str) -> str:
+def build_check_brief(brief: str, findings: list[dict], role: str, prompts: Path = PULL_REQUEST_MINI_AGENT_REVIEW_PROMPT_FOLDER) -> str:
     """The second pass's brief: the whole brief, then the first pass's findings to check, and role, what this reviewer does beyond that."""
     candidates = json.dumps([{key: finding.get(key) for key in ("file", "line", "summary")} for finding in findings], indent=1)
-    check = read_pull_request_mini_agent_review_prompt(PULL_REQUEST_MINI_AGENT_REVIEW_CHECK_PROMPT_PATH, candidates=candidates, role=role)
+    check = read_pull_request_mini_agent_review_prompt(prompts / PULL_REQUEST_MINI_AGENT_REVIEW_CHECK_PROMPT_PATH.name, candidates=candidates, role=role)
     return f"{brief}\n\n{check}"
 
 
-def run_two_pass_review(run_job: Callable[[MiniAgentContextPack, str], dict], pack: MiniAgentContextPack, find_brief: str, brief: str) -> dict:
-    """Run the find pass, then the check pass on what it found; return the record of the last pass, with both passes' costs.
+@dataclass(frozen=True)
+class ReviewJob:
+    """All that the two passes need: the setup, the rules, both briefs, and the folder with the PR's files."""
 
-    A pass that fails ends the review with its record, so unchecked findings are never returned as an answer."""
-    opening = read_pull_request_mini_agent_review_prompt(PULL_REQUEST_MINI_AGENT_REVIEW_OPENING_PROMPT_PATH)
+    setup: MiniAgentSetup
+    pack: MiniAgentContextPack
+    find_brief: str
+    brief: str
+    head_dir: Path
+
+
+def read_pull_request_diff(runner: Runner, repo_dir: Path, base: str, head_sha: str) -> tuple[str, str]:
+    """The diff and its --stat, from repo_dir's own commits."""
+    # Read as bytes, since a file in the PR may not be UTF-8.
+    diff = run_command(runner, ["git", "-C", str(repo_dir), "diff", f"{base}...{head_sha}"], binary=True).stdout.decode("utf-8", "replace")
+    return diff, run_command(runner, ["git", "-C", str(repo_dir), "diff", "--stat=150", f"{base}...{head_sha}"]).stdout
+
+
+def build_review_job(
+    runner: Runner,
+    repo: str,
+    pr: dict,
+    head_sha: str,
+    diff: str,
+    diff_stat: str,
+    *,
+    folder: Path,
+    repo_dir: Path,
+    nn_dir: Path,
+    rules_commit: str = PULL_REQUEST_MINI_AGENT_REVIEW_RULES_COMMIT,
+    prompts: Path = PULL_REQUEST_MINI_AGENT_REVIEW_PROMPT_FOLDER,
+) -> ReviewJob:
+    """Write the PR's files into folder, and build the rules and the briefs. Only a replay passes the last two parameters."""
+    head_dir, base_dir = folder / "head", folder / "base"
+    head_dir.mkdir()
+    base_dir.mkdir()
+    extract_git_tree(runner, repo_dir, head_sha, head_dir)
+    extract_git_tree(runner, nn_dir, rules_commit, base_dir, [PULL_REQUEST_MINI_AGENT_REVIEW_SETUP_PATH])
+    try:
+        setup = read_mini_agent_setup(base_dir / PULL_REQUEST_MINI_AGENT_REVIEW_SETUP_PATH)
+        extract_git_tree(runner, nn_dir, rules_commit, base_dir, list(setup.files))
+        pack = build_mini_agent_context_pack(setup, base_dir)
+    except MiniAgentStartError as exc:
+        raise PullRequestMiniAgentReviewError(f"the code_review setup on {rules_commit} in {nn_dir} is unusable: {exc}") from exc
+    description = (pr.get("body") or "").strip() or "(none)"
+    prompt_path = prompts / PULL_REQUEST_MINI_AGENT_REVIEW_PROMPT_PATH.name
+    template = prompt_path.read_text(encoding="utf-8")
+    brief_fields = {
+        "number": pr["number"],
+        "repo": repo,
+        "title": pr["title"],
+        "description": description,
+        "description_fence": build_code_fence(description),
+        "branch": pr["head"]["ref"],
+        "head_sha": head_sha,
+        "base_ref": f"origin/{pr['base']['ref']}",
+        "files_changed": pr.get("changed_files"),
+        "additions": pr.get("additions"),
+        "deletions": pr.get("deletions"),
+        "diff_stat": diff_stat.rstrip(),
+        "diff": diff.rstrip(),
+        "diff_fence": build_code_fence(diff),
+    }
+    brief = read_pull_request_mini_agent_review_prompt(prompt_path, **brief_fields)  # first, because its error names the file and the fault
+    return ReviewJob(setup, pack, build_find_brief_template(template, prompts).format(**brief_fields), brief, head_dir)
+
+
+def run_find_pass(run_job: Callable[[MiniAgentContextPack, str], dict], find_brief: str, prompts: Path = PULL_REQUEST_MINI_AGENT_REVIEW_PROMPT_FOLDER) -> dict:
+    """Run the first pass and return its record, as an error if its answer has the wrong shape."""
+    opening = read_pull_request_mini_agent_review_prompt(prompts / PULL_REQUEST_MINI_AGENT_REVIEW_OPENING_PROMPT_PATH.name)
     first = run_job(MiniAgentContextPack(text=opening, sha256=hashlib.sha256(opening.encode("utf-8")).hexdigest()), find_brief)
-    if first["output_state"] != "answered":
-        return first
-    problems = validate_pull_request_mini_agent_review_answer(first["answer"])
-    if problems:
+    if first["output_state"] == "answered" and (problems := validate_pull_request_mini_agent_review_answer(first["answer"])):
         return {
             **{k: v for k, v in first.items() if k != "answer"},
             "output_state": "error",
             "state": "no_answer",
             "reasons": [f"first pass: {p}" for p in problems],
         }
+    return first
+
+
+def run_check_pass(
+    run_job: Callable[[MiniAgentContextPack, str], dict],
+    pack: MiniAgentContextPack,
+    brief: str,
+    candidates: list[dict],
+    prompts: Path = PULL_REQUEST_MINI_AGENT_REVIEW_PROMPT_FOLDER,
+) -> dict:
+    """Run the second pass on the first one's findings and return its record."""
+    role = read_pull_request_mini_agent_review_prompt(prompts / PULL_REQUEST_MINI_AGENT_REVIEW_CHECK_ROLE_PROMPT_PATH.name)
+    return run_job(pack, build_check_brief(brief, candidates, role, prompts))
+
+
+def run_two_pass_review(run_job: Callable[[MiniAgentContextPack, str], dict], pack: MiniAgentContextPack, find_brief: str, brief: str) -> dict:
+    """Run the find pass, then the check pass on what it found; return the record of the last pass, with both passes' costs.
+
+    A pass that fails ends the review with its record, so unchecked findings are never returned as an answer."""
+    first = run_find_pass(run_job, find_brief)
+    if first["output_state"] != "answered":
+        return first
     candidates = first["answer"]["findings"]
-    role = read_pull_request_mini_agent_review_prompt(PULL_REQUEST_MINI_AGENT_REVIEW_CHECK_ROLE_PROMPT_PATH)
-    second = run_job(pack, build_check_brief(brief, candidates, role))
+    second = run_check_pass(run_job, pack, brief, candidates)
     totals = {k: (first.get(k) or 0) + (second.get(k) or 0) for k in PASS_TOTAL_KEYS if first.get(k) is not None or second.get(k) is not None}
     return {**second, **totals, "candidates": len(candidates)}
 
@@ -386,25 +473,25 @@ def review_pull_request_with_mini_agent(
     now: Callable[[], datetime] = lambda: datetime.now(UTC),
     result: PullRequestMiniAgentReviewResult | None = None,
     github_env: dict[str, str] | None = None,
-    replay_head: str | None = None,
+    past_commit: str | None = None,
     replay_effort: str | None = None,
 ) -> PullRequestMiniAgentReviewResult:
     """Review the PR, filling result as it goes, so a caller that catches an error still reports what was done.
 
-    With replay_head, review that commit instead and return before anything is posted or logged."""
+    With past_commit, review that commit instead and return before anything is posted or logged."""
     result = result or PullRequestMiniAgentReviewResult(repo=repo, number=number, dry_run=dry_run)
     pr = json.loads(run_command(runner, ["gh", "api", f"repos/{repo}/pulls/{number}"], env=github_env).stdout)
-    head_sha, branch, base_ref = pr["head"]["sha"], pr["head"]["ref"], pr["base"]["ref"]
-    if replay_head:
-        head_sha = replay_head
+    head_sha, base_ref = pr["head"]["sha"], pr["base"]["ref"]
+    if past_commit:
+        head_sha = past_commit
     result.head_sha = head_sha
-    if pr["state"] != "open" and not replay_head:
+    if pr["state"] != "open" and not past_commit:
         result.output_state = "not_open"
         result.reasons.append(f"PR {number} in {repo} is {pr['state']}, so it was not reviewed; nothing to do")
         return result
     pages = json.loads(run_command(runner, ["gh", "api", "--paginate", "--slurp", f"repos/{repo}/pulls/{number}/reviews"], env=github_env).stdout)
     prior = find_pull_request_mini_agent_review_verdict([r for page in pages for r in page], head_sha, base_ref)
-    if prior and not replay_head:
+    if prior and not past_commit:
         result.output_state = prior
         result.reasons.append(f"head {head_sha[:7]} on {base_ref} already has this tool's review ({prior}); push a new commit to review again")
         return result
@@ -417,9 +504,7 @@ def review_pull_request_with_mini_agent(
         raise PullRequestMiniAgentReviewError(
             f"PR {number}'s head {head_sha[:7]} is not in {repo_dir} after fetching; it was force-pushed while this ran, so run this again"
         ) from exc
-    # Read as bytes, since a file in the PR may not be UTF-8.
-    diff = run_command(runner, ["git", "-C", str(repo_dir), "diff", f"{base}...{head_sha}"], binary=True).stdout.decode("utf-8", "replace")
-    diff_stat = run_command(runner, ["git", "-C", str(repo_dir), "diff", "--stat=150", f"{base}...{head_sha}"]).stdout
+    diff, diff_stat = read_pull_request_diff(runner, repo_dir, base, head_sha)
     if len(diff.encode("utf-8")) > PULL_REQUEST_MINI_AGENT_REVIEW_DIFF_MAX_BYTES:
         result.output_state = "too_large"
         result.reasons.append(
@@ -428,53 +513,25 @@ def review_pull_request_with_mini_agent(
         )
         return result
 
+    try:
+        run_command(runner, ["git", "-C", str(nn_dir), "fetch", "--quiet", "origin", "+refs/heads/main:refs/remotes/origin/main"])
+    except PullRequestMiniAgentReviewError as exc:
+        raise PullRequestMiniAgentReviewError(
+            f"could not fetch NN's main into {nn_dir}, where the reviewer's rules come from ({exc}); nothing was run or posted. "
+            "Check the network and that git -C NN-CHECKOUT remote get-url origin works, then run this again"
+        ) from exc
+    check_pull_request_mini_agent_review_source_is_main(runner, nn_dir, PULL_REQUEST_MINI_AGENT_REVIEW_RULES_COMMIT)
+
     with tempfile.TemporaryDirectory(prefix="nn-pr-review-") as tmp:
-        head_dir, base_dir = Path(tmp) / "head", Path(tmp) / "base"
-        head_dir.mkdir()
-        base_dir.mkdir()
-        extract_git_tree(runner, repo_dir, head_sha, head_dir)
-        pack_ref = PULL_REQUEST_MINI_AGENT_REVIEW_PACK_REF
-        try:
-            run_command(runner, ["git", "-C", str(nn_dir), "fetch", "--quiet", "origin", "+refs/heads/main:refs/remotes/origin/main"])
-        except PullRequestMiniAgentReviewError as exc:
-            raise PullRequestMiniAgentReviewError(
-                f"could not fetch NN's main into {nn_dir}, where the reviewer's rules come from ({exc}); nothing was run or posted. "
-                "Check the network and that git -C NN-CHECKOUT remote get-url origin works, then run this again"
-            ) from exc
-        check_pull_request_mini_agent_review_source_is_main(runner, nn_dir, pack_ref)
-        extract_git_tree(runner, nn_dir, pack_ref, base_dir, [PULL_REQUEST_MINI_AGENT_REVIEW_SETUP_PATH])
-        try:
-            setup = read_mini_agent_setup(base_dir / PULL_REQUEST_MINI_AGENT_REVIEW_SETUP_PATH)
-            extract_git_tree(runner, nn_dir, pack_ref, base_dir, list(setup.files))
-            pack = build_mini_agent_context_pack(setup, base_dir)
-        except MiniAgentStartError as exc:
-            raise PullRequestMiniAgentReviewError(f"the code_review setup on {pack_ref} in {nn_dir} is unusable: {exc}") from exc
-        description = (pr.get("body") or "").strip() or "(none)"
-        template = PULL_REQUEST_MINI_AGENT_REVIEW_PROMPT_PATH.read_text(encoding="utf-8")
-        brief_fields = {
-            "number": number,
-            "repo": repo,
-            "title": pr["title"],
-            "description": description,
-            "description_fence": build_code_fence(description),
-            "branch": branch,
-            "head_sha": head_sha,
-            "base_ref": base,
-            "files_changed": pr.get("changed_files"),
-            "additions": pr.get("additions"),
-            "deletions": pr.get("deletions"),
-            "diff_stat": diff_stat.rstrip(),
-            "diff": diff.rstrip(),
-            "diff_fence": build_code_fence(diff),
-        }
-        find_brief, brief = build_find_brief_template(template).format(**brief_fields), template.format(**brief_fields)
-        if replay_head:
+        job = build_review_job(runner, repo, pr, head_sha, diff, diff_stat, folder=Path(tmp), repo_dir=repo_dir, nn_dir=nn_dir)
+        setup, pack, find_brief, brief, head_dir = job.setup, job.pack, job.find_brief, job.brief, job.head_dir
+        if past_commit:
             setup = replace(setup, effort=replay_effort)
 
         def run_pass(pass_pack: MiniAgentContextPack, pass_brief: str) -> dict:
             return run_mini_agent_job(setup, pass_pack, pass_brief, cwd=head_dir, pack_dir=pack_dir, runner=runner)
 
-        if replay_head:
+        if past_commit:
             record = run_two_pass_review(run_pass, pack, find_brief, brief)
             result.replay = {**record, "effort": setup.effort, "claude_version": read_claude_version(runner)}
             answered = record["output_state"] == "answered"
@@ -568,14 +625,6 @@ def review_pull_request_with_mini_agent(
     return result
 
 
-class PullRequestMiniAgentReviewArgumentParser(argparse.ArgumentParser):
-    """argparse, with its error line starting with the tool's name."""
-
-    def error(self, message: str) -> NoReturn:
-        self.print_usage(sys.stderr)
-        self.exit(2, f"{PULL_REQUEST_MINI_AGENT_REVIEW_TOOL_NAME}: error: {message}\n")
-
-
 def print_pull_request_mini_agent_review_stderr(message: str) -> None:
     print(f"{PULL_REQUEST_MINI_AGENT_REVIEW_TOOL_NAME}: {' '.join(message.split())}", file=sys.stderr)
 
@@ -599,39 +648,38 @@ def run_pull_request_mini_agent_review_cli(
     mint_token: Callable[..., GitHubToken] = mint_github_token,
     **kwargs,
 ) -> int:
-    parser = PullRequestMiniAgentReviewArgumentParser(
+    parser = ToolArgumentParser(
+        tool_name=PULL_REQUEST_MINI_AGENT_REVIEW_TOOL_NAME,
         prog=PULL_REQUEST_MINI_AGENT_REVIEW_COMMAND,
         description=(
             "Exit 0 if the mini-agent approves the head commit (with --dry-run: if it would run), 1 if it requests changes or the PR was not reviewed (closed or too large), 2 on error. "
             f"Runs the code_review mini-agent on a PR and posts its verdict as the GitHub App {PULL_REQUEST_MINI_AGENT_REVIEW_GITHUB_APP}: "
             "an approval, which every merge needs besides codex's or agy's, or a change request."
         ),
-        allow_abbrev=False,
     )
     parser.add_argument("number", type=int, help="PR number")
     parser.add_argument("--repo", default=PULL_REQUEST_MINI_AGENT_REVIEW_DEFAULT_REPO, help="owner/repo (default nedsnodes/NN)")
     parser.add_argument(
         "--repo-dir", type=Path, default=Path.cwd(), help="a clone of the repo to fetch into (default: current folder); its checkout is not changed"
     )
-    # The installed merge gate launcher still passes this option. Remove it here once the launcher no longer does.
-    parser.add_argument("--no-scratchpad-entry", action="store_true", help=argparse.SUPPRESS)
     parser.add_argument("--dry-run", action="store_true", help="read the PR and build the brief; run no mini-agent and post nothing")
     parser.add_argument(
-        "--replay-head",
+        "--review_past_commit",
+        "--replay-head",  # the old name, which the merge gate's launcher still passes: remove it once the launcher passes the new one
         type=parse_commit_sha,
         metavar="SHA",
         help="review this commit of the PR, post and log nothing, and print the run; exit 0 if it gave a usable answer, 1 if the diff is too large, 2 on error",
     )
-    parser.add_argument("--effort", choices=MINI_AGENT_EFFORTS, help="with --replay-head: claude's effort (default: claude's own default)")
+    parser.add_argument("--effort", choices=MINI_AGENT_EFFORTS, help="with --review_past_commit: claude's effort (default: claude's own default)")
     args = parser.parse_args(argv)
-    if args.effort and not args.replay_head:
-        parser.error("--effort needs --replay-head: a real review uses the setup's effort")
-    if args.replay_head and args.dry_run:
-        parser.error("--replay-head posts nothing, so it takes no --dry-run")
+    if args.effort and not args.review_past_commit:
+        parser.error("--effort needs --review_past_commit: a real review uses the setup's effort")
+    if args.review_past_commit and args.dry_run:
+        parser.error("--review_past_commit posts nothing, so it takes no --dry-run")
     result = PullRequestMiniAgentReviewResult(repo=args.repo, number=args.number, dry_run=args.dry_run)
     try:
         permissions = PULL_REQUEST_MINI_AGENT_REVIEW_TOKEN_PERMISSIONS
-        if args.replay_head:
+        if args.review_past_commit:
             permissions = dict.fromkeys(permissions, "read")
         token = mint_token(PULL_REQUEST_MINI_AGENT_REVIEW_GITHUB_APP, [args.repo.rpartition("/")[2]], permissions)
         review_pull_request_with_mini_agent(
@@ -642,7 +690,7 @@ def run_pull_request_mini_agent_review_cli(
             runner=runner,
             result=result,
             github_env=build_github_token_environment(token, dict(os.environ)),
-            replay_head=args.replay_head,
+            past_commit=args.review_past_commit,
             replay_effort=args.effort,
             **kwargs,
         )
@@ -656,13 +704,9 @@ def run_pull_request_mini_agent_review_cli(
             f"unexpected {type(exc).__name__}: {exc}. A review may already be posted; check before running this again: "
             f"gh pr view {args.number} --repo {args.repo} --comments"
         )
-    if result.output_state == "error":
-        print_pull_request_mini_agent_review_stderr(f"error: {result.reasons[0] if result.reasons else 'unknown'}")
     for warning in result.warnings:
         print_pull_request_mini_agent_review_stderr(f"warning: {warning}")
-    json.dump(result.to_json(), sys.stdout, indent=2)
-    sys.stdout.write("\n")
-    return PULL_REQUEST_MINI_AGENT_REVIEW_EXIT_CODES[result.output_state]
+    return print_tool_output(PULL_REQUEST_MINI_AGENT_REVIEW_TOOL_NAME, result.to_json(), PULL_REQUEST_MINI_AGENT_REVIEW_EXIT_CODES)
 
 
 if __name__ == "__main__":
