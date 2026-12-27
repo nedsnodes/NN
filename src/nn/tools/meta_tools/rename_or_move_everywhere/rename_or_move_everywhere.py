@@ -608,6 +608,7 @@ def change_repo(repo: Path, job: Job, plan: Plan, matcher: NameMatcher, *, group
         path, text = later.manifest
         if text != _read_text(repo / path):
             (repo / path).write_bytes(text.encode())
+            changed.append(path)
     return changed
 
 
