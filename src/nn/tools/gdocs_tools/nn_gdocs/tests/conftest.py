@@ -470,12 +470,17 @@ class FakeDoc:
         threads = self.comments if kind == "comment" else self.suggestions
         threads.append({f"{kind}Id": thread_id, "status": status, "headPost": post, "replies": []})
 
-    def comment_on(self, words: str, thread_id: str, author: str, status: str = "OPEN") -> None:
-        """Add a comment thread on the first ``words`` in the first tab."""
+    def find(self, words: str) -> tuple[int, int]:
+        """Where the first ``words`` in the first tab start and end."""
         units, wanted = [t.get("unit", "") for t in self.tokens], _units(words)
         start = next(i for i in range(len(units)) if units[i : i + len(wanted)] == wanted)
+        return start, start + len(wanted)
+
+    def comment_on(self, words: str, thread_id: str, author: str, status: str = "OPEN", *, up_to: str | None = None) -> None:
+        """Add a comment thread on the first ``words`` in the first tab, or on all from there to the end of the first ``up_to``."""
+        start, end = self.find(words)
         self.add_thread("comment", thread_id, author, status=status)
-        self._anchor_last_comment(self.tabs[0], start, start + len(wanted))
+        self._anchor_last_comment(self.tabs[0], start, self.find(up_to)[1] if up_to else end)
 
     def _anchor_last_comment(self, tab: FakeTab, start: int, end: int) -> None:
         thread = self.comments[-1]
