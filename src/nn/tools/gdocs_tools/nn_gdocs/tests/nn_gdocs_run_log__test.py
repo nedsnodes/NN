@@ -25,8 +25,8 @@ def test_a_run_of_nn_gdocs_is_logged(tmp_path: Path) -> None:
 def test_a_broken_program_run_log_does_not_stop_nn_gdocs(tmp_path: Path) -> None:
     copy = tmp_path / "copy/nn_gdocs"
     shutil.copytree(Path(str(nn_gdocs.__file__)).parent, copy, ignore=shutil.ignore_patterns("__pycache__"))
-    (copy / "program_run_log.py").unlink()
-    (copy / "program_run_log.py").write_text("def (")
+    (copy / "program_run_log__common.py").unlink()
+    (copy / "program_run_log__common.py").write_text("def (")
     script = tmp_path / "trial_script.py"
     script.write_text("import nn_gdocs, sys\nprint(nn_gdocs.__file__)\nsys.exit(3)\n")
     environment = {"PATH": "/usr/bin:/bin", "HOME": str(tmp_path), "PYTHONPATH": str(copy.parent)}

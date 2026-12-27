@@ -1,4 +1,4 @@
-"""program_run_log: which runs are logged, what a line holds and never holds, and that a program behaves the same as without the log."""
+"""program_run_log__common: which runs are logged, what a line holds and never holds, and that a program behaves the same as without the log."""
 
 from __future__ import annotations
 
@@ -266,7 +266,7 @@ def test_a_broken_program_run_log_stops_no_program(trial: LogTrial, broken: str)
     for name in ("__init__.py", "common/__init__.py"):
         if (package / name).exists():
             shutil.copy(package / name, copy / name)
-    (copy / "common/program_run_log.py").write_text(BROKEN[broken])
+    (copy / "common/program_run_log__common.py").write_text(BROKEN[broken])
     code, output, errors = trial.run("print(nn.__file__)\nsys.exit(3)", PYTHONPATH=str(copy.parent))
     assert (code, output, errors) == (3, f"{copy / '__init__.py'}\n", "")
 

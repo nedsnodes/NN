@@ -103,15 +103,15 @@ def log_this_run() -> None:
         def log_end() -> None:
             if os.getpid() != process:  # a fork of the program
                 return
-            if getattr(sys, "last_exc", None) is not None:
-                exit_code = "1"
-            elif not codes:  # Python doesn't say which code a raise SystemExit had
-                exit_code = "null"
-            else:
-                code = codes[-1]
-                exit_code = "0" if code is None else str(code % 256) if isinstance(code, int) else "1"  # % 256 as the shell sees it
-            cpu = os.times()
             try:
+                if getattr(sys, "last_exc", None) is not None:
+                    exit_code = "1"
+                elif not codes:  # Python doesn't say which code a raise SystemExit had
+                    exit_code = "null"
+                else:
+                    code = codes[-1]
+                    exit_code = "0" if code is None else str(code % 256) if isinstance(code, int) else "1"  # % 256 as the shell sees it
+                cpu = os.times()
                 write_line(
                     f'"run": "{run}", "seconds": {time.time() - began:.2f}, "cpu_seconds": {cpu.user + cpu.system:.2f}, '
                     f'"cpu_seconds_of_children": {cpu.children_user + cpu.children_system:.2f}, "exit_code": {exit_code}'
@@ -126,5 +126,5 @@ def log_this_run() -> None:
 
 
 if __name__ == "__main__":
-    sys.stderr.write("program_run_log isn't a command: every NN program starts it by itself\n")
+    sys.stderr.write("program_run_log__common isn't a command: every NN program starts it by itself\n")
     sys.exit(2)
