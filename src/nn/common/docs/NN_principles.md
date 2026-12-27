@@ -1,8 +1,21 @@
-Parent: [NN\_\_AA](../../../../NN__AA.md) · Exports To: src/nn/common/docs/NN\_principles.md · Owner: pinfo\_manager · Status: #live · #suggest · #last\_edit: 2026-12-27T10:02Z · #last\_fast\_review: 2026-12-26T23:00Z · #last\_full\_review: pending · #last\_user\_approval: 2026-12-23T00:33Z
+Parent: [NN\_\_AA](../../../../NN__AA.md) · Exports To: src/nn/common/docs/NN\_principles.md · Owner: pinfo\_manager · Status: #live · #suggest · #last\_edit: 2026-12-27T21:17Z · #last\_fast\_review: 2026-12-26T23:00Z · #last\_full\_review: pending · #last\_user\_approval: 2026-12-23T00:33Z
 
 Related: [NN\_glossary](../../pinfo/glossaries/docs/NN_glossary.md), which defines the terms used here · [naming\_\_AA](../../pinfo/naming__AA.md)
 
 ---
+
+## What NN is for
+
+`NN`'s goal is to be the first harness for both code and prose, with an emphasis on improving itself.
+
+Most harnesses only turn design into code, and then the design is as good as thrown away. `NN` is to go both ways:
+
+- Design to code (`design_to_main`): build the program from its design.
+- Code to design (`code_to_design`): write an up-to-date design from the code.
+
+This keeps the two from drifting apart. And the design doesn't end with the first version: while it matches the code, we can keep improving it with all our tools for prose, and carry the improvements into the code. So treat prose as part of the product, and when you change code or its design, check whether the other must change too.
+
+`NN` is itself code and prose, so it can improve itself in the same way. That should pay off over the next 1000 days and about 100,000 pull requests.
 
 ## 1. Be impossible to misunderstand
 
