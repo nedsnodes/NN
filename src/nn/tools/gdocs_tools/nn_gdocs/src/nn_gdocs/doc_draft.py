@@ -510,7 +510,7 @@ class _ChangeFinder:
             return
         if old.newline_at is None:
             return  # the row of dashes below a table's first row
-        new = _TYPED_NUMBER_RE.sub(_NUMBER, new) if old.number else self.typed.get(new, new)
+        new = re.sub(r"^\d+\.(?: |$)", _NUMBER, new) if old.number else self.typed.get(new, new)
         if old.holds_more and not old.words:
             self.found.refuse(new, _HOLDS_MORE)
             return
