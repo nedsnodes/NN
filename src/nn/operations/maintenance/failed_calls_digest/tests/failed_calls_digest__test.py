@@ -29,6 +29,7 @@ from nn.operations.maintenance.failed_calls_digest.failed_calls_digest import (
     read_known,
     run_failed_calls_digest_cli,
 )
+from nn.operations.maintenance.tests.root_cause_sign__common import make_sign, read_counts, write_signs
 from nn.operations.maintenance.transcript_sweep.transcript_sweep import FailedCall
 
 NOW = datetime(2026, 12, 9, 20, 0, tzinfo=UTC)
@@ -178,22 +179,27 @@ def _records(errors):
         tool_use = {"type": "tool_use", "id": f"t{i}", "name": "Bash", "input": {"command": command}}
         usage = {"input_tokens": 10, "output_tokens": 10}
         records.append(
-            {"type": "assistant", "timestamp": IN_WINDOW, "message": {"id": f"m{i}", "model": "claude-opus-5-5", "usage": usage, "content": [tool_use]}}
+            {
+                "type": "assistant",
+                "uuid": f"c{i}",
+                "timestamp": IN_WINDOW,
+                "message": {"id": f"m{i}", "model": "claude-opus-5-5", "usage": usage, "content": [tool_use]},
+            }
         )
         result = {"type": "tool_result", "tool_use_id": f"t{i}", "content": error, "is_error": True}
-        records.append({"type": "user", "timestamp": IN_WINDOW, "message": {"content": [result]}})
+        records.append({"type": "user", "uuid": f"r{i}", "timestamp": IN_WINDOW, "message": {"content": [result]}})
     return records
 
 
 def _home(tmp_path: Path, errors) -> DigestPaths:
     folder = tmp_path / ".claude" / "projects" / f"-{str(tmp_path).strip('/').replace('/', '-')}-NN-worktrees-a"
     folder.mkdir(parents=True)
-    (folder / "s.jsonl").write_text("\n".join(json.dumps(r) for r in _records(errors)) + "\n")
+    (folder / "s.jsonl").write_text("".join(json.dumps(r, separators=(",", ":")) + "\n" for r in _records(errors)))
     config = tmp_path / ".config" / "nn-agents" / "nn-agents.json"
     config.parent.mkdir(parents=True)
     config.write_text(json.dumps({"scratchpad_id": "PAD"}))
     (tmp_path / ".local/state/nn-agents/mac-transcripts").mkdir(parents=True)  # a missing one is a warning of its own
-    return DigestPaths(home=tmp_path)
+    return DigestPaths(home=tmp_path, signs_file=write_signs(tmp_path / "signs.json"))  # no signs, unless a test writes some
 
 
 REPEATED = [
@@ -777,3 +783,93 @@ def test_a_send_tool_that_is_missing_or_hangs_means_that_nobody_got_the_digest(t
     runner = _Runner()
     code, result = _digest(paths, capsys, runner=runner, now=NOW + timedelta(days=2))  # the failures have left the window
     assert (code, result["failed_calls"], len(runner.calls)) == (1, 0, 1) and "guessed paths" in runner.calls[0][-1]
+
+
+# --- the search for signs of root causes ---
+
+BACK = make_sign("back_sign", pattern="Exit code 1")  # hit once by ONE_FAILURE
+COSTLY = make_sign("costly_sign", pattern="Exit code 1", fixed=None, fix_cost=1)
+
+
+def _with_signs(tmp_path, failures, *signs):
+    paths = _home(tmp_path, failures)
+    write_signs(paths.signs_file, *signs)
+    return paths
+
+
+def test_a_fixed_problem_that_is_back_is_sent_even_with_no_repeat(tmp_path, capsys):
+    paths, runner = _with_signs(tmp_path, ONE_FAILURE, BACK, make_sign("quiet_sign")), _Runner()
+    code, result = _run(paths, capsys, runner=runner)
+    assert (code, result["output_state"], result["repeats"], result["sign_hits"]) == (1, "posted", [], {"back_sign": 1})
+    (message,) = runner.calls
+    for part in ("back_sign", "the boiler bursts", "PR 98765", "boiler_manager"):
+        assert part in message[-1], part
+    assert "quiet_sign" not in message[-1]
+    assert json.loads(paths.runs_log.read_text())["sign_hits"] == {"back_sign": 1}
+
+
+def test_hits_that_need_no_look_are_counted_but_not_sent(tmp_path, capsys):
+    paths, runner = _with_signs(tmp_path, ONE_FAILURE, COSTLY), _Runner()
+    code, result = _run(paths, capsys, runner=runner)
+    assert (code, result["output_state"], result["sign_hits"], runner.calls) == (0, "nothing_new", {"costly_sign": 1}, [])
+    assert _run(paths, capsys, "--hours", "48")[0] == 0
+    counts = read_counts(tmp_path)["costly_sign"]
+    assert (counts["hits"], counts["days"]) == (2, 3)  # the hours overlap, so the same event counts twice
+
+
+def test_early_hits_of_a_fix_are_not_counted(tmp_path, capsys):
+    paths = _with_signs(tmp_path, ONE_FAILURE, make_sign("back_sign", pattern="Exit code 1", fixed="2026-12-09T10:00:01Z"))
+    code, result = _run(paths, capsys)
+    assert (code, result["sign_hits"], read_counts(tmp_path)["back_sign"]["hits"]) == (0, {}, 0)
+
+
+def test_the_cost_of_an_unfixed_problem_is_sent_once(tmp_path, capsys):
+    paths, runner = _with_signs(tmp_path, ONE_FAILURE, COSTLY), _Runner()
+    code, result = _run(paths, capsys, "--hours", "168", "--dry-run", runner=runner)
+    assert code == 1 and "costly_sign" in result["entry"] and read_counts(tmp_path) == {}
+    assert _run(paths, capsys, "--hours", "144", runner=runner)[0] == 0
+    assert _run(paths, capsys, runner=runner)[0] == 1  # the saved 6 days and this one make 7
+    (message,) = runner.calls
+    assert "costly_sign" in message[-1]
+    assert _run(paths, capsys, runner=runner)[0] == 0 and len(runner.calls) == 1
+
+
+def test_a_dry_run_leaves_the_counts_alone(tmp_path, capsys):
+    paths = _with_signs(tmp_path, ONE_FAILURE, BACK)
+    _run(paths, capsys)
+    before = read_counts(tmp_path)
+    code, result = _run(paths, capsys, "--dry-run")
+    assert code == 1 and "back_sign" in result["entry"] and read_counts(tmp_path) == before != {}
+
+
+def test_a_digest_that_was_not_sent_keeps_its_signs_and_counts(tmp_path, capsys):
+    paths, runner = _with_signs(tmp_path, ONE_FAILURE, COSTLY), _Runner()
+    assert _run(paths, capsys, "--hours", "168", runner=_Runner(returncode=1))[0] == 2
+    counts = read_counts(tmp_path)["costly_sign"]
+    assert (counts["hits"], counts["days"]) == (1, 7)
+    assert _run(paths, capsys, runner=runner)[0] == 1
+    assert runner.calls[0][-1].count("costly_sign") == 1  # in the kept text, and not again
+
+
+@pytest.mark.parametrize("broken", ["signs", "counts"])
+def test_a_search_that_fails_does_not_stop_the_digest(tmp_path, capsys, broken):
+    paths, runner = _with_signs(tmp_path, REPEATED, BACK), _Runner()
+    counts = tmp_path / ".local/state/nn-agents/maintenance_manager/root-cause-signs-counts.json"
+    counts.parent.mkdir(parents=True, exist_ok=True)
+    counts.write_text("[]" if broken == "counts" else "{}")
+    if broken == "signs":
+        paths.signs_file.write_text("{oops")
+    before = counts.read_text()
+    code, result = _run(paths, capsys, runner=runner)
+    name = "signs.json" if broken == "signs" else counts.name
+    assert (code, result["output_state"]) == (1, "posted") and "sign_hits" not in result
+    assert any(name in warning for warning in result["warnings"])
+    assert "guessed paths" in runner.calls[0][-1] and name in runner.calls[0][-1]
+    assert counts.read_text() == before
+
+
+def test_a_digest_that_stops_before_the_search_leaves_the_counts_alone(tmp_path, capsys):
+    paths = _with_signs(tmp_path, ONE_FAILURE, BACK)
+    paths.known_file.parent.mkdir(parents=True, exist_ok=True)
+    paths.known_file.write_text("[]")
+    assert _run(paths, capsys)[0] == 2 and read_counts(tmp_path) == {}
