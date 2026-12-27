@@ -10,6 +10,7 @@ from types import SimpleNamespace
 
 import httpx
 import pytest
+from google.auth.exceptions import TransportError
 
 HOUR = 3600
 
@@ -32,11 +33,16 @@ def _add_account(name: str) -> None:
 
 @pytest.fixture
 def sign_in_server(monkeypatch) -> SimpleNamespace:
-    """A fake of Google's sign-in server. It refuses a refresh that holds one of ``refused``, and lists what it is asked in ``asked``."""
-    server = SimpleNamespace(refused=[], asked=[], seconds_left={})
+    """A fake of Google's sign-in server. It refuses a refresh that holds one of ``refused``, and lists what it is asked in ``asked``.
 
-    def send(url, method="GET", body=None, headers=None, **_more):
+    The first ``unanswered`` requests get no answer. ``timeouts`` has the limit of each request, in seconds."""
+    server = SimpleNamespace(refused=[], asked=[], seconds_left={}, unanswered=0, timeouts=[])
+
+    def send(url, method="GET", body=None, headers=None, timeout=None, **_more):
         server.asked.append(url)
+        server.timeouts.append(timeout)
+        if len(server.asked) <= server.unanswered:
+            raise TransportError("no answer")
         is_refused = any(words in str(body) for words in server.refused)
         answer = (
             {"error": "invalid_grant", "error_description": "made-up-secret"}
@@ -104,11 +110,39 @@ def _is_down(_request) -> httpx.Response:
     raise httpx.ConnectError("made-up-secret")
 
 
-@pytest.mark.parametrize("answer", [lambda _request: httpx.Response(500, json={"error": "made-up-secret"}), _is_down], ids=["http_500", "no_connection"])
-def test_a_sign_in_that_works_stays_ok_when_the_time_left_can_not_be_had(google, run_command, sign_in_server, monkeypatch, answer) -> None:
+@pytest.mark.parametrize(
+    ("answer", "waits"),
+    [(lambda _request: httpx.Response(500, json={"error": "made-up-secret"}), []), (_is_down, [1, 3])],
+    ids=["http_500", "no_connection"],
+)
+def test_a_sign_in_that_works_stays_ok_when_the_time_left_can_not_be_had(google, run_command, sign_in_server, monkeypatch, answer, waits) -> None:
     monkeypatch.setattr("nn_gdocs.nn_gdocs__cli.refresh_token_expires_in", _check_of_the_expiry(answer))
     result = run_command("auth", "status")
     assert (result.state, result.exit_code) == ("ok", 0) and "made-up-" not in json.dumps(result.out) + result.stderr, result
+    assert google.waits == waits
+
+
+@pytest.mark.parametrize("failures", [[httpx.ReadTimeout], [httpx.ConnectError, httpx.ReadTimeout]], ids=["once", "twice"])
+def test_the_check_of_the_time_left_is_tried_again_without_an_answer(google, run_command, sign_in_server, monkeypatch, failures) -> None:
+    """The limits are set in the HTTP client that the tool makes itself, so here only that client's way to the network is replaced."""
+    from nn_gdocs.agent_oauth_tokens import refresh_token_expires_in  # imported here, because the google fixture imports nn_gdocs afresh
+
+    sign_in_server.seconds_left["claude"] = HOUR
+    expected = run_command("auth", "status").out
+    assert expected["warnings"], expected
+    left_to_fail, timeouts = [*failures], []
+
+    def answer(_transport, request: httpx.Request) -> httpx.Response:
+        timeouts.append(request.extensions["timeout"])
+        if left_to_fail:
+            raise left_to_fail.pop(0)("no answer", request=request)
+        return httpx.Response(200, json={"access_token": "made-up-new", "token_type": "Bearer", "refresh_token_expires_in": HOUR})
+
+    monkeypatch.setattr(httpx.HTTPTransport, "handle_request", answer)
+    monkeypatch.setattr("nn_gdocs.nn_gdocs__cli.refresh_token_expires_in", refresh_token_expires_in)
+    result = run_command("auth", "status")
+    assert result.out == expected and google.waits == [1, 3][: len(failures)], (result, google.waits)
+    assert {(timeout["connect"], timeout["read"]) for timeout in timeouts} == {(10, 10)}, timeouts
 
 
 def test_auth_status_warns_of_a_sign_in_with_less_than_48_hours_left(google, run_command, sign_in_server) -> None:
@@ -145,19 +179,30 @@ def test_a_refreshed_sign_in_is_saved_where_only_its_owner_can_read_it(google, r
     assert [oct(place.stat().st_mode & 0o777) for place in places] == ["0o600", "0o700", "0o700"]
 
 
-@pytest.mark.parametrize("failure", ["refused_refresh", "no_room_for_the_new_file"])
+@pytest.mark.parametrize("times", [1, 2])
+def test_a_refresh_without_an_answer_is_tried_again(google, run_command, sign_in_server, expired_token_file, times) -> None:
+    sign_in_server.unanswered = times
+    assert run_command("read", google.doc_id).state == "ok"
+    assert google.waits == [1, 3][:times] and json.loads(expired_token_file.read_text())["token"] == "made-up-new"
+    assert all(timeout in (10, (10, 10)) for timeout in sign_in_server.timeouts), sign_in_server.timeouts
+
+
+@pytest.mark.parametrize("failure", ["refused_refresh", "no_answer", "no_room_for_the_new_file"])
 def test_the_old_sign_in_stays_when_the_new_one_can_not_be_had_or_saved(google, run_command, sign_in_server, expired_token_file, failure) -> None:
     before = expired_token_file.read_bytes()
     soft, hard = resource.getrlimit(resource.RLIMIT_FSIZE)
     if failure == "refused_refresh":
         sign_in_server.refused = ["made-up"]
+    elif failure == "no_answer":
+        sign_in_server.unanswered = 3
     else:
         resource.setrlimit(resource.RLIMIT_FSIZE, (10, hard))  # no file can grow past 10 bytes, as on a full disk
     try:
         result = run_command("read", google.doc_id)
     finally:
         resource.setrlimit(resource.RLIMIT_FSIZE, (soft, hard))
-    assert (result.state, result.exit_code) == ("error", 2) and sign_in_server.asked, result
+    assert (result.state, result.exit_code) == ("error", 2), result
+    assert (len(sign_in_server.asked), google.waits) == ((3, [1, 3]) if failure == "no_answer" else (1, [])), sign_in_server.asked
     assert expired_token_file.read_bytes() == before and "made-up-" not in json.dumps(result.out) + result.stderr
 
 
