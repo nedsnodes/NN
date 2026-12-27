@@ -432,6 +432,24 @@ def test_a_run_beside_a_list_joins_it(make, change, header, op, find, first, pla
     assert set(doc.lists().values()) == {"kix.numbers"}, doc.lists()
 
 
+@pytest.mark.parametrize("how", ["edit", "suggest"])
+def test_a_run_below_an_unchanged_line_of_a_replacement_joins_the_list_below(make, change, how) -> None:
+    before = [("text", "Intro."), *THREE]
+    doc = make(*before)
+    assert change("replace", "Intro.", "Intro.\n1. zero", how) == ""
+    _assert_lines(doc, [before[0], ("number", "zero"), *THREE], before)
+    assert set(doc.lists().values()) == {"kix.numbers"}
+
+
+@pytest.mark.parametrize("how", ["edit", "suggest"])
+def test_a_run_in_place_of_fewer_paragraphs_is_one_list(make, change, how) -> None:
+    before = [("text", "Alpha"), ("text", "Beta"), ("text", "Below.")]
+    doc = make(*before)
+    assert change("replace", "Alpha\nBeta", RUN, how) == ""
+    _assert_lines(doc, [*ONE_TWO, ("number", "three"), before[-1]], before)
+    assert len(set(doc.lists().values())) == 1
+
+
 def test_a_run_with_other_numbers_joins_too_and_a_warning_says_so(google, make, change, run_command) -> None:
     doc = make(("number from 5", "a"), ("text", "Below."))
     warnings = change("insert_after", "a", "\n2. x\n3. y")
