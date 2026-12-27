@@ -53,7 +53,7 @@ _BRACKETS_IN_LINK_RE = re.compile(_BRACKETS_IN_LINK)
 _LINK_TOKEN_RE = re.compile(r"\[\[.+\]\]|\[.+\]\(.+\)")
 _NUMBER = "\ue9f1. "  # stands for the number of a real list item while lines are compared: only Google counts, so another number is no change
 _MARK_RE = re.compile(rf"^(?:#{{1,6}} |- |{_NUMBER})")
-_TYPED_NUMBER_RE = re.compile(r"^\d+\. (?=\S)")
+_TYPED_NUMBER_RE = re.compile(r"^\d+\. ")
 _LIST_MARKS = (LIST_MARKER, _NUMBER)
 _INDENTED_ITEM_RE = re.compile(r"\s+- ")
 _WIDE_ITEM_RE = re.compile(r"^- +(?=\S)")  # nn-gdocs makes a list item only with one space
@@ -512,7 +512,7 @@ class _ChangeFinder:
             return
         if old.newline_at is None:
             return  # the row of dashes below a table's first row
-        new = re.sub(r"^\d+\.(?: |$)", _NUMBER, new) if _NUMBER in (old.mark, old.hidden_mark) else self.typed.get(new, new)
+        new = re.sub(r"^\d+\.(?: |$)", _NUMBER, new) if old.number else self.typed.get(new, new)
         if old.holds_more and not old.words:
             self.found.refuse(new, _HOLDS_MORE)
             return
@@ -521,7 +521,7 @@ class _ChangeFinder:
             return
         if not is_fenced and not self._is_code(old.newline_at):
             new = _WIDE_ITEM_RE.sub(LIST_MARKER, new)
-        if old.hidden_mark not in ("", _NUMBER) and not _MARK_RE.match(new):  # words for an empty numbered item need no number
+        if old.hidden_mark and not _MARK_RE.match(new):
             what = "a heading" if old.hidden_mark != LIST_MARKER else "a list item"
             why = f"In the doc this line is {what}, which the draft can't show. Start it with {old.hidden_mark!r}, or put the words in a new line below it."
             self.found.refuse(new, why)
