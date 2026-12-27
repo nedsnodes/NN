@@ -125,6 +125,20 @@ def test_a_run_with_any_other_path_is_protected(tmp_path, arguments, ran) -> Non
         assert not Path(report["home"]).exists(), "the temporary home must be removed afterwards"
 
 
+@pytest.mark.parametrize("arguments", [[], ["part"], [f"part/{NORMAL}"], ["-n", "1", "part"]], ids=["no path", "its folder", "a file in it", "-n 1"])
+def test_a_module_that_a_deeper_conftest_imports_gets_the_temporary_home(tmp_path, arguments) -> None:
+    folder, home = _nn_folder(tmp_path), tmp_path / "real_home"
+    part = folder / "part"
+    part.mkdir()
+    home.mkdir()
+    (part / "conftest.py").write_text("from pathlib import Path\nimport pytest\nAT_IMPORT = Path.home()\n@pytest.fixture\ndef at_import(): return AT_IMPORT\n")
+    (part / NORMAL).write_text("from pathlib import Path\ndef test_home(at_import): assert at_import == Path.home()\n")
+    environment = {**{name: value for name, value in os.environ.items() if not name.startswith("PYTEST_")}, "HOME": str(home)}
+    command = [sys.executable, "-m", "pytest", "-q", "--import-mode=importlib", *arguments]
+    done = subprocess.run(command, cwd=folder, env=environment, check=False, capture_output=True, text=True, timeout=60)
+    assert done.returncode == 0 and "1 passed" in done.stdout, done.stdout[-500:]
+
+
 SLOW = """
 import time
 from pathlib import Path
