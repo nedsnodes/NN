@@ -85,8 +85,10 @@ def build_message(tasks: list[AgentTask]) -> str:
             "",
             "For each row of yours, do what fits:",
             f'- The question is on {USER_TASKS_TITLE}, or its heading changed: begin Next step with Question: "HEADING" on {USER_TASKS_TITLE}.',
-            f"- Nobody has asked the user yet: add the question to {USER_TASKS_TITLE} yourself, as section 5 of user_tasks_list_updating__runbook says, "
-            "and then name its heading in the same way.",
+            (
+                f"- Nobody has asked the user yet: add the question to {USER_TASKS_TITLE} yourself, as section 5 of user_tasks_list_updating__runbook says, "
+                "and then name its heading in the same way."
+            ),
             "- The user has answered: take user out of #blocked_by, and go on with the task.",
             "- The question isn't ready to be asked: put event in #blocked_by, and say in Next step what it waits for.",
             "If a row isn't yours, send this to its owner, or to nn-leader if it is unclaimed.",
