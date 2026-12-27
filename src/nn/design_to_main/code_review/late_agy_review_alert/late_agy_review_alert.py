@@ -9,7 +9,6 @@ where a systemd timer starts it every 2 minutes.
 
 from __future__ import annotations
 
-import argparse
 import json
 import subprocess
 import sys
@@ -19,6 +18,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 from nn.agent_systems.named_agents.send_named_agent_message import run_send_named_agent_message
+from nn.common.command_frame__common import ToolArgumentParser, print_tool_output
 
 LATE_AGY_REVIEW_ALERT_TOOL_NAME = "late_agy_review_alert"
 OWNER = "code_review_system_manager"
@@ -35,7 +35,7 @@ https://github.com/{repo}/pull/{number}
 
 Judge each finding by code_review__runbook, step 5.
 - If the pull request is still open, fix or decline them together with the other reviewers' findings. Skip what a newer commit has already fixed.
-  If you decline all of them, put each finding and your reason in the description, push an empty commit and run needed-reviews again: codex's approval settles them only if it could read your reasons.
+  If you decline all of them, and codex hasn't yet approved a commit after you declined them, put each finding and your reason in the description, push an empty commit and run needed-reviews again: codex's approval settles them only if it could read your reasons.
 - If it is merged, fix a real bug in a new pull request, and leave the rest.
 If the branch is named for another agent, pass this on to that agent. Nobody waits for an answer."""
 
@@ -90,10 +90,10 @@ def alert_late_agy_reviews(paths: AlertPaths, run: Runner, now: datetime, *, dry
                 output["reasons"].append(f"agy's late findings on PR {commit['number']} didn't reach {recipient}: {outcome.problem}")
                 continue  # the next run tries again
             output["sent"].append({"to": recipient, "number": commit["number"]})
+            output["changed"] = True
         if not dry_run:
             done[key] = commit["at"]
             save_state(paths.state_file, done, now)
-            output["changed"] = True
     if output["reasons"]:
         output["output_state"] = "error"
     elif output["sent"] and not dry_run:
@@ -114,10 +114,10 @@ def main(
     run: Runner = subprocess.run,
     clock: Callable[[], datetime] = lambda: datetime.now(UTC),
 ) -> int:
-    parser = argparse.ArgumentParser(
+    parser = ToolArgumentParser(
+        tool_name=LATE_AGY_REVIEW_ALERT_TOOL_NAME,
         prog=f"uv run --project ~/NN python -m nn.design_to_main.code_review.{LATE_AGY_REVIEW_ALERT_TOOL_NAME}",
         description="Exit 0 if every late request for changes by agy has reached its author, or there is none. Exit 2 if one couldn't be sent.",
-        allow_abbrev=False,
     )
     parser.add_argument("--dry-run", action="store_true", help="say who would get a message; send and save nothing")
     options = parser.parse_args(arguments)
@@ -125,10 +125,7 @@ def main(
         output = alert_late_agy_reviews(paths, run, clock(), dry_run=options.dry_run)
     except Exception as error:  # noqa: BLE001 - the required top-level catch
         output = {"output_state": "error", "dry_run": options.dry_run, "changed": None, "reasons": [f"unexpected {type(error).__name__}: {error}"]}
-    if output["output_state"] == "error":
-        print(f"{LATE_AGY_REVIEW_ALERT_TOOL_NAME}: {' '.join('; '.join(output['reasons']).split())}", file=sys.stderr)
-    print(json.dumps(output, indent=2))
-    return 2 if output["output_state"] == "error" else 0
+    return print_tool_output(LATE_AGY_REVIEW_ALERT_TOOL_NAME, output, {"nothing_new": 0, "planned": 0, "sent": 0})
 
 
 if __name__ == "__main__":
