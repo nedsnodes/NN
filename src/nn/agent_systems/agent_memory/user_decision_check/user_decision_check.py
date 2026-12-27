@@ -105,6 +105,15 @@ class DecisionItem:
 
 
 @dataclass(frozen=True)
+class DocsCopy:
+    """The local copy of NN's Google Docs, after its update."""
+
+    folder: Path
+    drive_owners: dict[str, str]  # each file's owner as Drive holds it; a doc without one isn't here
+    warnings: list[str]
+
+
+@dataclass(frozen=True)
 class CheckAnswer:
     items: list[dict[str, Any]] = field(default_factory=list)
     cost_usd: float = 0.0
@@ -148,19 +157,19 @@ def is_left_out(title: str, folder: str) -> bool:
     )
 
 
-def update_docs_folder(paths: UserDecisionCheckPaths, folder_id: str, run: Runner) -> list[str]:
-    """Bring the copy of NN's Google Docs up to date, reading only those that changed; return a warning for each that can't be read.
+def update_docs_folder(paths: UserDecisionCheckPaths, folder_id: str, run: Runner) -> DocsCopy:
+    """Bring the copy of NN's Google Docs up to date, reading only those that changed, with a warning for each that can't be read.
 
     Raise NnGdocsError if the folder can't be listed."""
 
     def nn_gdocs(*arguments: str) -> dict[str, Any]:
         return run_nn_gdocs(arguments, account="claude", nn_gdocs=NN_GDOCS_DEFAULT_BIN, run=run)
 
-    files = nn_gdocs("list-folder", folder_id)["files"]
+    files = nn_gdocs("list-folder", folder_id, "--drive_values")["files"]
     paths.docs_folder.mkdir(mode=0o700, exist_ok=True)
     index_file = paths.state_folder / "docs_index.json"  # beside the docs folder, so that the mini-agent doesn't search it
     old_index = json.loads(index_file.read_text(encoding="utf-8")) if index_file.exists() else {}
-    index, warnings = {}, []
+    index, drive_owners, warnings = {}, {}, []
     for file in files:
         title, doc_id = file["name"], file["id"]
         if file["mimeType"] != GOOGLE_DOC_MIME_TYPE or is_left_out(title, file.get("folder") or ""):
@@ -174,12 +183,14 @@ def update_docs_folder(paths: UserDecisionCheckPaths, folder_id: str, run: Runne
                 entry = old_index.get(doc_id)
         if entry:
             index[doc_id] = entry
+            if owner := (file.get("drive_values") or {}).get("owner"):
+                drive_owners[entry["file"]] = owner
     current = {entry["file"] for entry in index.values()}
     for doc in paths.docs_folder.iterdir():
         if doc.name not in current:
             doc.unlink()
     replace_private_file(index_file, json.dumps(index, indent=1) + "\n")
-    return warnings
+    return DocsCopy(paths.docs_folder, drive_owners, warnings)
 
 
 def build_brief(instructions: str, tried: AgentTry) -> str:
@@ -234,32 +245,32 @@ def find_quoted_message(item: DecisionItem, messages: list[UserMessage]) -> User
     return next((message for message in [*named, *messages] if find_quote(quote, message.text, is_prose=True)), None)
 
 
-def find_doc_owner(docs_folder: Path, belongs_in: str) -> str:
-    """The owner that the header of the first doc named in belongs_in gives, or "" if there is none. A section's name may follow, with another doc in it."""
-    named = [doc for doc in docs_folder.glob("*.md") if doc.stem in belongs_in]
+def find_doc_owner(docs: DocsCopy, belongs_in: str) -> str:
+    """The owner of the first doc named in belongs_in: Drive's, or else its header's, or "". A section's name may follow, with another doc in it."""
+    named = [doc for doc in docs.folder.glob("*.md") if doc.stem in belongs_in]
     if not named:
         return ""
     first = min(named, key=lambda doc: (belongs_in.index(doc.stem), -len(doc.stem)))  # meta_tools__AA, not the tools__AA in it
-    return parse_doc_header(remove_suggestion_markers(first.read_text(encoding="utf-8"))).owner
+    return docs.drive_owners.get(first.name) or parse_doc_header(remove_suggestion_markers(first.read_text(encoding="utf-8"))).owner
 
 
-def format_decision(number: int, item: DecisionItem, message: UserMessage, docs_folder: Path) -> str:
+def format_decision(number: int, item: DecisionItem, message: UserMessage, docs: DocsCopy) -> str:
     sent = message.sent.astimezone(PACIFIC).strftime("%Y-%m-%d %H:%M %Z")
     lines = [f"{number}. {item.decision}", f'The user, {sent}, session {message.session_id}: "{item.user_quote}"']
     lines.append(f"What the docs lack: {WHAT_DOCS_SAY[item.status]}" + (f". {item.gap}" if item.gap else ""))
     if item.file and item.doc_quote:
         lines.append(f'{item.file} says: "{item.doc_quote}"')
     if item.belongs_in:
-        owner = find_doc_owner(docs_folder, item.belongs_in)
+        owner = find_doc_owner(docs, item.belongs_in)
         lines.append(f"It belongs in: {item.belongs_in}" + (f" (owner: {owner})" if owner else ""))
     if item.private:
         lines.append("Private: it must stay out of the public repo, so write it only where no export to Git takes it.")
     return "\n   - ".join(lines)
 
 
-def build_message(agent: str, found: list[tuple[DecisionItem, UserMessage]], docs_folder: Path) -> str:
+def build_message(agent: str, found: list[tuple[DecisionItem, UserMessage]], docs: DocsCopy) -> str:
     chat = f"{LEADER}'s chat" if agent == LEADER else "your chat"
-    decisions = [format_decision(number, item, message, docs_folder) for number, (item, message) in enumerate(found, 1)]
+    decisions = [format_decision(number, item, message, docs) for number, (item, message) in enumerate(found, 1)]
     return "\n\n".join([read_prompt_file(MESSAGE_PROMPT_FILE, chat=chat), *decisions])
 
 
@@ -297,10 +308,11 @@ class DailyCheck:
         to_check = [tried for tried in tries if not tried.problem]
         if to_check:
             try:
-                self.output["warnings"] += update_docs_folder(self.paths, folder_id, self.run)
+                docs = update_docs_folder(self.paths, folder_id, self.run)
             except NnGdocsError as error:
                 self.output["reasons"].append(f"NN's folder can't be listed, so no agent was checked: {error}")
                 return
+            self.output["warnings"] += docs.warnings
         for tried in tries:
             if tried.problem:
                 self.record_failure(tried, tried.problem)
@@ -309,9 +321,9 @@ class DailyCheck:
         with ThreadPoolExecutor(MAX_CHECKS_AT_ONCE) as pool:
             answers = {pool.submit(ask_mini_agent, self.paths, build_brief(instructions, tried), timeout_s, self.run): tried for tried in to_check}
             for answer in as_completed(answers):
-                self.finish_check(answers[answer], answer.result())
+                self.finish_check(answers[answer], answer.result(), docs)
 
-    def finish_check(self, tried: AgentTry, answer: CheckAnswer) -> None:
+    def finish_check(self, tried: AgentTry, answer: CheckAnswer, docs: DocsCopy) -> None:
         """Send the agent its list, and record the check."""
         self.output["cost_usd"] = round(self.output["cost_usd"] + answer.cost_usd, 4)
         quoted = [(item, find_quoted_message(item, tried.messages)) for item in map(read_decision_item, answer.items)]
@@ -319,7 +331,7 @@ class DailyCheck:
         problem = answer.problem
         if found and not problem:
             recipient = LEADER_RECIPIENT if tried.agent == LEADER else tried.agent
-            problem = run_send_named_agent_message(TOOL_NAME, recipient, build_message(tried.agent, found, self.paths.docs_folder), self.run).problem
+            problem = run_send_named_agent_message(TOOL_NAME, recipient, build_message(tried.agent, found, docs), self.run).problem
             if not problem:
                 self.output["sent"].append({"agent": tried.agent, "to": recipient, "items": len(found)})
         if problem:
