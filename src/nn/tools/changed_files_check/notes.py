@@ -27,7 +27,7 @@ def write_line(entry: dict, worktree: Path) -> str:
     if entry.get("exported"):
         return (
             f"- {path} breaks a rule. {why} It was not moved, because it is the export of a Google Doc: "
-            f"leave it here, and ask prose_info_manager with SendMessage to rename the doc and its export together."
+            f"leave it here, and ask prose_info_manager, as the call-agent skill says, to rename the doc and its export together."
         )
     if entry.get("taken"):
         return f"- {path} should be {right}, but that file exists already. {why} Compare the two, keep what is needed of both, and overwrite neither unread."
@@ -50,7 +50,7 @@ def write_ending(entries: list[dict], worktree: Path) -> str:
     return (
         f"If you know the rule and still want the file where it was, say why in one sentence, and commit the reason with the file{where}: "
         f'{KEEP_COMMAND} {path} --reason "..."\n'
-        f"If a rule itself is wrong, tell {owners} at once with SendMessage."
+        f"If a rule itself is wrong, tell {owners} at once, as the call-agent skill says."
     )
 
 

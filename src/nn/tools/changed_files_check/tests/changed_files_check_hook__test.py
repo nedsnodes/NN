@@ -153,7 +153,7 @@ def test_an_export_of_a_google_doc_stays_where_the_next_export_looks_for_it(sess
     page = session.write(f"{TOOLS}/sort__judge__prompt.md")
     session.write(export_map, json.dumps({f"{TOOLS}/sort__judge__prompt.md": "doc"}))
     note = session.call()
-    assert "ask prose_info_manager with SendMessage to rename the doc and its export together" in note and page.exists()
+    assert "ask prose_info_manager, as the call-agent skill says, to rename the doc and its export together" in note and page.exists()
 
 
 def test_the_export_maps_name_real_files_the_way_the_hook_looks_for_them() -> None:
