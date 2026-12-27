@@ -38,11 +38,12 @@ from pathlib import Path
 
 from nn.tools.changed_files_check.rule_set_types import Change
 from nn.tools.changed_files_check.rule_sets import RULE_SETS, RuleSet, RuleSetError, run_rule_set
-from nn.tools.changed_files_check.worktree_files import WorktreeFiles, list_new_files, list_same_on_main
+from nn.tools.changed_files_check.worktree_files import WorktreeFiles, list_new_files, list_on_main
 
 TIME_LIMIT_S = 5
 TIME_FOR_RULES_S = 4  # the rest is for the moves and the note
 MAX_FINDINGS_IN_NOTE = 20
+MAX_FINDINGS_CHARACTERS = 7_000  # Claude Code cuts a note of more than 10,000, and the last lines matter
 STATE_FOLDER = ".local/state/changed_files_check"
 LOG_FILE = ".local/state/NN_logs/tools/changed_files_check/findings.jsonl"
 EXPORT_MAPS = (  # the paths of the files that are exported from Google Docs
@@ -51,7 +52,7 @@ EXPORT_MAPS = (  # the paths of the files that are exported from Google Docs
 )
 PROCESSES = Path("/proc")
 # What these start doesn't inherit the session's ID, so is_command_running can't see it.
-STARTS_ELSEWHERE = re.compile(r"\bsystemd-run\b|\btmux\b[^|;&\n]*\s(?:new|split|respawn|run|send|if)[\w-]*")
+STARTS_ELSEWHERE = re.compile(r"\bsystemd-run\b|\btmux\b(?:\\;|';'|\";\"|[^|;&\n])*\s(?:new|split|respawn|run|send|if)[\w-]*")
 OWN_SCRIPTS = {Path(__file__).name, "new_file_check_hook.py"}  # the second is the old name, which some worktrees' settings still run
 OWN_LAUNCHER = "could not start. Your call is not affected"  # in the command in .claude/settings.json
 
@@ -133,7 +134,7 @@ def settle(entries: list[dict], files: WorktreeFiles, untracked: set[str], sessi
         proposed = set(entry.pop("right_paths"))
         right = proposed.pop() if len(proposed) == 1 else None
         entry["right_path"] = right
-        entry["other_paths"] = sorted(other for other in proposed if other)  # the rules want different places
+        entry["other_paths"] = sorted(proposed - {None}) if len(proposed - {None}) > 1 else []  # the rules want different places
         entry["untracked"] = path in untracked
         entry["exported"] = next((name for name in maps if f'"{path}"' in (files.worktree / name).read_text(encoding="utf-8")), None)
         movable = right and not entry["exported"] and entry["untracked"] and old.is_file() and not old.is_symlink()
@@ -150,7 +151,10 @@ def settle(entries: list[dict], files: WorktreeFiles, untracked: set[str], sessi
 
 def write_note(entries: list[dict], failures: list[tuple[RuleSet, str]], worktree: Path, log_file: Path) -> str:
     lines = []
-    for entry in entries[:MAX_FINDINGS_IN_NOTE]:
+    for number, entry in enumerate(entries):
+        if number == MAX_FINDINGS_IN_NOTE or sum(map(len, lines)) > MAX_FINDINGS_CHARACTERS:
+            lines.append(f"- {len(entries) - number} more files, some of them perhaps moved: see the last lines of {log_file}.")
+            break
         path, right, why = entry["path"], entry["right_path"], " ".join(entry["messages"])
         old, new = (shlex.quote(str(worktree / name)) for name in (path, right or path))
         if entry["action"] == "moved":
@@ -179,8 +183,6 @@ def write_note(entries: list[dict], failures: list[tuple[RuleSet, str]], worktre
             )
         else:
             lines.append(f"- {path} breaks a rule. {why} Choose the right path and move it yourself, if it is yours.")
-    if len(entries) > MAX_FINDINGS_IN_NOTE:
-        lines.append(f"- {len(entries) - MAX_FINDINGS_IN_NOTE} more files, some of them perhaps moved: see the last lines of {log_file}.")
     if entries:
         owners = " and ".join(sorted({owner for entry in entries for owner in entry["owners"]}))
         lines = ["changed_files_check, on files that are new in your worktree:", *lines, f"If any of this is wrong, tell {owners} at once with SendMessage."]
@@ -204,21 +206,24 @@ def check_call(call: dict, home: Path, project: str, rule_sets: tuple[RuleSet, .
         fcntl.flock(file, fcntl.LOCK_EX)  # subagents and parallel calls share a session
         file.seek(0)
         session = {"worktree": worktree.name, "calls": 0, "new_files": 0, "total_ms": 0, "max_ms": 0, "elsewhere": False}
-        session |= {"known": [], "judged": {}, "moved_from": [], "failed": []} | json.loads(file.read() or "{}")
-        first_call = not session["calls"]  # an older session may have made the files it finds
+        session |= {"looked": False, "known": [], "judged": {}, "moved_from": [], "failed": []} | json.loads(file.read() or "{}")
+        first_look = not session["looked"]  # an older session may have made the files it finds
         command = (call.get("tool_input") or {}).get("command", "") if call.get("tool_name") == "Bash" else ""
         session["elsewhere"] = session["elsewhere"] or bool(STARTS_ELSEWHERE.search(command.replace("\\\n", " ")))
         is_running = cache(lambda: is_command_running(call["session_id"]))  # it takes about 15 ms, so only when a file would move
 
         def may_move() -> bool:
-            return not first_call and not session["elsewhere"] and PROCESSES.exists() and not is_running()
+            return not first_look and not session["elsewhere"] and PROCESSES.exists() and not is_running()
 
         files = WorktreeFiles(worktree)
         known = set(session["known"])
-        # What the hook itself moved isn't gone: a later file of the same name elsewhere is new.
-        untracked, new = list_new_files(worktree, known - set(session["moved_from"]))
+        # What the hook itself moved isn't gone: a later file of the same name elsewhere is new. If the agent took the move back, it is as before.
+        session["moved_from"] = [path for path in session["moved_from"] if not files.exists(path)]
+        listed = list_new_files(worktree, known - set(session["moved_from"]))
+        session["looked"] = session["looked"] or listed is not None
+        untracked, new = listed or (set(), set())
         session["known"] = sorted(known | new)
-        for path in list_same_on_main(worktree, new - known):
+        for path in list_on_main(worktree, new - known, untracked):
             for rule_set in rule_sets:
                 session["judged"].setdefault(rule_set.name, []).append(path)
         entries, failures = judge(new, files, session, now + TIME_FOR_RULES_S, rule_sets)

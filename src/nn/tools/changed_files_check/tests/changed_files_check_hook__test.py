@@ -33,7 +33,7 @@ def _git(folder: Path, *arguments: str) -> None:
 @pytest.fixture(scope="module")
 def made_home(tmp_path_factory: pytest.TempPathFactory) -> Path:
     home = tmp_path_factory.mktemp("made") / "home"
-    worktree = home / "NN-worktrees" / "tools_manager"
+    repo = home / "repo"
     files = {
         GLOSSARY: "| `__prompt` | A prompt. |\n| `__test` | A test. |\n",
         ROSTER: "| `tools_manager` | Tools. |\n",
@@ -41,12 +41,19 @@ def made_home(tmp_path_factory: pytest.TempPathFactory) -> Path:
         ".gitignore": "ignored-files/\n",
     }
     for name, text in files.items():
-        (worktree / name).parent.mkdir(parents=True, exist_ok=True)
-        (worktree / name).write_text(text)
-    _git(worktree, "init", "--quiet", "--template=")
-    _git(worktree, "add", ".")
-    _git(worktree, "commit", "--quiet", "--message", "x")
-    _git(worktree, "update-ref", "refs/remotes/origin/main", "HEAD")
+        (repo / name).parent.mkdir(parents=True, exist_ok=True)
+        (repo / name).write_text(text)
+    _git(repo, "init", "--quiet", "--template=")
+    _git(repo, "add", ".")
+    _git(repo, "commit", "--quiet", "--message", "x")
+    _git(repo, "update-ref", "refs/remotes/origin/main", "HEAD")
+    _git(repo, "worktree", "add", "--quiet", "-b", "tools_manager/task", str(home / "NN-worktrees" / "tools_manager"))  # as an agent's: .git is a file
+    return home
+
+
+def _copy_home(made_home: Path, tmp_path: Path) -> Path:
+    home = Path(shutil.copytree(made_home, tmp_path / "home"))
+    _git(home / "repo", "worktree", "repair", str(home / "NN-worktrees" / "tools_manager"))
     return home
 
 
@@ -91,7 +98,7 @@ def session(made_home: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) ->
     """A session that has made one call already, on a computer where no process runs."""
     (tmp_path / "proc").mkdir()
     monkeypatch.setattr(changed_files_check_hook, "PROCESSES", tmp_path / "proc")
-    session = Session(Path(shutil.copytree(made_home, tmp_path / "home")))
+    session = Session(_copy_home(made_home, tmp_path))
     assert session.call() == ""
     return session
 
@@ -177,7 +184,7 @@ def test_a_problem_without_one_right_path_is_only_told(session: Session) -> None
 
 
 def test_a_new_session_only_tells_about_the_files_it_finds(made_home: Path, tmp_path: Path) -> None:
-    session = Session(Path(shutil.copytree(made_home, tmp_path / "home")))
+    session = Session(_copy_home(made_home, tmp_path))
     file = session.write(f"{TOOLS}/sort-lines.py")
     assert "It was not moved" in session.call() and file.exists()
 
@@ -312,6 +319,8 @@ def test_a_real_command_that_outlives_its_shell_is_seen(session: Session, monkey
         "tmux -L trial new-session -d server",
         "cd /x\ntmux neww server",
         "tmux run-shell -b server",
+        "tmux set-option -g history-limit 50000 \\; new-session -d server",
+        "tmux list-sessions ';' new-window -d server",
         "cd /x\nsystemd-run --user server",
         "tmux -L trial \\\n  new-session -d server",
     ],
@@ -420,7 +429,72 @@ def test_a_later_file_with_the_name_of_a_moved_one_is_judged(session: Session) -
     assert "Moved" in session.call() and not second.exists()
 
 
-def test_a_long_note_is_cut_and_names_the_log(session: Session) -> None:
+def test_a_file_that_was_taken_back_and_then_moved_on_is_left_alone(session: Session) -> None:
+    old = session.write(f"{TOOLS}/sort-lines.py")
+    assert "Moved" in session.call()
+    (session.worktree / TOOLS / "sort_lines.py").rename(old)
+    assert session.call() == ""
+    (session.worktree / "src/nn/pages").mkdir()
+    old.rename(session.worktree / "src/nn/pages/sort-lines.py")
+    assert session.call() == "" and (session.worktree / "src/nn/pages/sort-lines.py").exists()
+
+
+def test_a_session_that_starts_in_an_unfinished_merge_only_tells_about_older_files(made_home: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(changed_files_check_hook, "PROCESSES", tmp_path)
+    session = Session(_copy_home(made_home, tmp_path))
+    older = session.write(f"{TOOLS}/sort-lines.py")
+    merge_head = session.home / "repo/.git/worktrees/tools_manager/MERGE_HEAD"
+    merge_head.write_text("0" * 40)
+    assert session.call() == ""
+    merge_head.unlink()
+    assert "It was not moved" in session.call() and older.exists()
+
+
+def test_nothing_is_judged_in_a_conflicted_squash_merge(session: Session) -> None:
+    _git(session.worktree, "switch", "--quiet", "--create", "theirs")
+    session.write(f"{TOOLS}/old-name.py", "theirs\n")
+    _git(session.worktree, "commit", "--quiet", "--all", "--message", "x")
+    _git(session.worktree, "switch", "--quiet", "tools_manager/task")
+    session.write(f"{TOOLS}/old-name.py", "ours\n")
+    _git(session.worktree, "commit", "--quiet", "--all", "--message", "x")
+    with pytest.raises(subprocess.CalledProcessError):
+        _git(session.worktree, "merge", "--squash", "theirs")
+    file = session.write(f"{TOOLS}/sort-lines.py")
+    assert session.call() == "" and file.exists()
+
+
+def test_a_branchs_files_arent_new_after_its_squash_merge(session: Session) -> None:
+    session.write(f"{TOOLS}/sort-lines.py")
+    _git(session.worktree, "add", ".")
+    _git(session.worktree, "commit", "--quiet", "--message", "x")
+    _git(session.worktree, "update-ref", "refs/remotes/origin/main", _squash(session.worktree))
+    assert session.call() == ""
+
+
+def _squash(worktree: Path) -> str:
+    """A commit on main with the branch's files, as GitHub's squash merge makes it."""
+    names = ["-c", "user.name=x", "-c", "user.email=x@example.com"]
+    arguments = ["commit-tree", "HEAD^{tree}", "-p", "origin/main", "-m", "squash"]
+    return subprocess.run(["git", "-C", str(worktree), *names, *arguments], check=True, capture_output=True, text=True).stdout.strip()
+
+
+def test_one_place_and_one_finding_without_a_place_only_tell(session: Session, make_rule_set) -> None:
+    file = session.write(f"{TOOLS}/sort-lines.py")
+    vague = make_rule_set("return [Finding(change.path, 'a_rule', None, {'word': 'so'}) for change in changes]")
+    note = session.call(rule_sets=(*RULE_SETS, vague))
+    assert file.exists() and "Choose the right path" in note and "different places" not in note
+
+
+def test_a_note_of_long_paths_stays_below_claude_codes_limit(session: Session) -> None:
+    folder = "/".join(["a_folder_with_quite_a_long_name"] * 6)
+    for number in range(MAX_FINDINGS_IN_NOTE):
+        session.write(f"src/nn/{folder}/sort-lines-{number:02}__test.py")
+    note = session.call()
+    assert len(note) < 10_000 and "more files" in note and str(session.home / LOG_FILE) in note and "tell directory_structure_manager" in note
+
+
+def test_a_long_note_is_cut_and_names_the_log(session: Session, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(changed_files_check_hook, "MAX_FINDINGS_CHARACTERS", 100_000)
     for number in range(MAX_FINDINGS_IN_NOTE + 3):
         session.write(f"{TOOLS}/sort-lines-{number:02}.py")
     note = session.call()

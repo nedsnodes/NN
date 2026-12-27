@@ -10,7 +10,7 @@ Directory names are snake_case, without hyphens, spaces or double underscores, b
 
 ## unit_name
 
-The name of a service, timer or plist starts with nn-, so that NN's jobs are easy to tell from the computer's own and get the settings in NN_job.conf.
+The name of a service, timer or plist starts with nn-, so that NN's jobs are easy to tell from the computer's own. A systemd user service also gets the settings in NN_job.conf only with such a name.
 
 ## snake_case
 

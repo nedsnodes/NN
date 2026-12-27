@@ -8,6 +8,7 @@ Exit 0 if no rule is broken, 1 if one is, 2 if it could not tell. It writes noth
 
 from __future__ import annotations
 
+import os
 import sys
 from pathlib import Path
 
@@ -22,8 +23,9 @@ TIME_LIMIT_S = 5
 
 def check_path(path: str, folder: Path) -> dict:
     top = Path(run_git(folder, "rev-parse", "--show-toplevel").decode().strip())
-    if Path(path).is_absolute():
-        path = str(Path(path).relative_to(top))
+    path = os.path.relpath(top / path, top)  # also without ./ and the like
+    if path.startswith(".."):
+        raise ValueError(f"{path} is outside {top}; run this in the worktree that the file is for")
     findings = []
     for rule_set in RULE_SETS:
         if "check_path" in rule_set.callers:

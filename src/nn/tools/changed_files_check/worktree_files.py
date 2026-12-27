@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import os
 import subprocess
+import sys
 from collections.abc import Collection
 from pathlib import Path
 
@@ -16,7 +18,13 @@ class GitError(RuntimeError):
 
 
 def run_git(worktree: Path, *arguments: str) -> bytes:
-    done = subprocess.run(["git", "--no-optional-locks", "-C", str(worktree), *arguments], capture_output=True, timeout=GIT_TIME_LIMIT_S, check=False)
+    done = subprocess.run(
+        ["git", "--no-optional-locks", "-C", str(worktree), *arguments],
+        capture_output=True,
+        timeout=GIT_TIME_LIMIT_S,
+        check=False,
+        env=os.environ | {"LC_ALL": "C"},
+    )
     if done.returncode:
         raise GitError(f"git {arguments[0]}: {done.stderr.decode('utf-8', 'replace').strip()[:200]}")
     return done.stdout
@@ -49,14 +57,23 @@ class WorktreeFiles:
     def read_on_main(self, path: str) -> str | None:
         try:
             return read_text(run_git(self.worktree, "show", f"origin/main:{path}"))
-        except GitError:
-            return None
+        except GitError as error:
+            if "does not exist in" in str(error) or "exists on disk, but not in" in str(error):
+                return None
+            raise
 
 
-def list_same_on_main(worktree: Path, paths: Collection[str]) -> set[str]:
-    """Those of the paths where main has a file with the same content, such as one copied from there."""
+def list_on_main(worktree: Path, paths: Collection[str], untracked: Collection[str]) -> set[str]:
+    """Those of the paths that aren't new, because main has the file: an untracked one only if its content is the same, such as a copy.
+
+    After a squash merge, a branch's files still look added until it takes in main.
+    """
     on_main = set(list_paths(worktree, "ls-tree", "-r", "--name-only", "origin/main")).intersection(paths) if paths else set()
-    return {path for path in on_main if (worktree / path).is_file() and (worktree / path).read_bytes() == run_git(worktree, "show", f"origin/main:{path}")}
+
+    def is_same(path: str) -> bool:
+        return (worktree / path).is_file() and (worktree / path).read_bytes() == run_git(worktree, "show", f"origin/main:{path}")
+
+    return {path for path in on_main if path not in untracked or is_same(path)}
 
 
 def is_unfinished(worktree: Path) -> bool:
@@ -66,17 +83,20 @@ def is_unfinished(worktree: Path) -> bool:
     return any((folder / name).exists() for name in UNFINISHED)
 
 
-def list_new_files(worktree: Path, known: Collection[str]) -> tuple[set[str], set[str]]:
+def list_new_files(worktree: Path, known: Collection[str]) -> tuple[set[str], set[str]] | None:
     """The new untracked files, and all new files: those and the files that the branch adds. Moved files are in neither.
 
     known: the paths where this session has seen a file. A file counts as moved if one of the same name is gone from there,
-    from the last commit or from main.
+    from the last commit or from main. None while a merge or the like is unfinished.
     """
     if is_unfinished(worktree):
-        return set(), set()
+        return None
+    fields = list_paths(worktree, "diff-files", "--name-status", "--diff-filter=DU")
+    if "U" in fields[::2]:  # a conflict, also of git merge --squash, which leaves no other sign
+        return None
+    gone_names = {path.rpartition("/")[2] for path in fields[1::2]}
     untracked = set(list_paths(worktree, "ls-files", "--others", "--exclude-standard"))
     added = set()
-    gone_names = {path.rpartition("/")[2] for path in list_paths(worktree, "ls-files", "--deleted")}
     gone_names |= {path.rpartition("/")[2] for path in known if not (worktree / path).exists()}
     fields = iter(list_paths(worktree, "diff", "--name-status", "--find-renames", "--diff-filter=ADR", "--merge-base", "origin/main"))
     for status in fields:
@@ -89,3 +109,8 @@ def list_new_files(worktree: Path, known: Collection[str]) -> tuple[set[str], se
             next(fields)  # a rename's new path
     new = {path for path in untracked | added if path.rpartition("/")[2] not in gone_names}
     return new & untracked, new
+
+
+if __name__ == "__main__":
+    sys.stderr.write("changed_files_check: run the package instead: uv run python -m nn.tools.changed_files_check --help\n")
+    sys.exit(2)

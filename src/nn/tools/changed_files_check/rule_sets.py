@@ -71,3 +71,8 @@ def read_messages(module_file: Path) -> dict[str, str]:
     text = module_file.with_name(f"{module_file.stem}__prompt.md").read_text(encoding="utf-8")
     sections = (section.partition("\n") for section in f"\n{text}".split("\n## ")[1:])
     return {rule.strip(): " ".join(message.split()) for rule, _, message in sections}
+
+
+if __name__ == "__main__":
+    sys.stderr.write("changed_files_check: run the package instead: uv run python -m nn.tools.changed_files_check --help\n")
+    sys.exit(2)

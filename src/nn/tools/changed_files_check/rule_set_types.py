@@ -8,6 +8,7 @@ library and files of its own folder, and never touches a file. changed_files_che
 
 from __future__ import annotations
 
+import sys
 from collections.abc import Collection, Mapping
 from dataclasses import dataclass, field
 from typing import Literal, Protocol
@@ -40,3 +41,8 @@ class FileLookup(Protocol):
 
 class Judge(Protocol):
     def __call__(self, changes: Collection[Change], file_lookup: FileLookup) -> list[Finding]: ...
+
+
+if __name__ == "__main__":
+    sys.stderr.write("changed_files_check: run the package instead: uv run python -m nn.tools.changed_files_check --help\n")
+    sys.exit(2)

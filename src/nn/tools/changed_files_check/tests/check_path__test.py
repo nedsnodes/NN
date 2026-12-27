@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -23,10 +24,10 @@ def repo(tmp_path: Path) -> Path:
     return tmp_path
 
 
-@pytest.mark.parametrize("absolute", [False, True])
-def test_a_wrong_path_gets_its_rules_and_the_right_path(repo: Path, capsys: pytest.CaptureFixture, absolute: bool) -> None:
+@pytest.mark.parametrize("before", ["", "./", "src/../", "{repo}/"])
+def test_a_wrong_path_gets_its_rules_and_the_right_path(repo: Path, capsys: pytest.CaptureFixture, before: str) -> None:
     path = "src/nn/tools/sort-lines__test.py"
-    assert main(["check_path", str(repo / path) if absolute else path], repo / "src/nn") == 1
+    assert main(["check_path", before.format(repo=repo) + path], repo / "src/nn") == 1
     output = json.loads(capsys.readouterr().out)
     assert (output["output_state"], output["path"], output["right_path"]) == ("findings", path, "src/nn/tools/tests/sort_lines__test.py")
     assert [(finding["rule"], finding["owner"]) for finding in output["findings"]] == [
@@ -57,4 +58,16 @@ def test_it_says_when_it_cant_tell(repo: Path, tmp_path_factory: pytest.TempPath
     else:
         subprocess.run(["git", "-C", str(repo), "update-ref", "-d", "refs/remotes/origin/main"], check=True)
     assert main(["check_path", "src/nn/tools/sort_lines.py"], repo) == 2
-    assert json.loads(capsys.readouterr().out)["output_state"] == "error"
+    output = json.loads(capsys.readouterr().out)
+    assert output["output_state"] == "error" and ("not a git repository" if folder else "origin/main") in output["reasons"][0]
+
+
+def test_a_path_outside_the_worktree_is_an_error(repo: Path, capsys: pytest.CaptureFixture) -> None:
+    assert main(["check_path", "../elsewhere/sort_lines.py"], repo) == 2
+    assert "outside" in json.loads(capsys.readouterr().out)["reasons"][0]
+
+
+@pytest.mark.parametrize("module", ["rule_sets", "rule_set_types", "worktree_files"])
+def test_the_other_modules_name_the_right_command(module: str) -> None:
+    done = subprocess.run([sys.executable, "-m", f"nn.tools.changed_files_check.{module}"], capture_output=True, text=True, check=False)
+    assert (done.returncode, done.stdout) == (2, "") and "uv run python -m nn.tools.changed_files_check" in done.stderr
