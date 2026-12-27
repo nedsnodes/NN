@@ -568,7 +568,7 @@ def _run(args: argparse.Namespace, *, runner: Runner, job_runner: JobRunner, nn_
             "If the file is exported from a Google Doc, change that doc instead."
         )
     result["next"] = (
-        "Triage the doc_change_list and the unplaced findings, as step 2 of the cold-read skill says: drop wrong, minor and duplicate "
+        "First triage the doc_change_list and the unplaced findings, as step 2 of the cold-read skill says: drop wrong, minor and duplicate "
         f"ones, and turn clear fixes into replace changes. {apply} {finish}"
     )
     return {**result, "output_state": "findings_listed"}
