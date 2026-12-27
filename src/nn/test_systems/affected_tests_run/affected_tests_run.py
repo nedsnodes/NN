@@ -1,7 +1,7 @@
 """Run only the tests that this worktree's changes can affect.
 
 Usage, from the top directory of the worktree whose changes you want to test (not with --project, which would run another checkout's code):
-    uv run python -m nn.test_systems.affected_tests_run [--base REF] [--dry-run] [-- PYTEST_OPTIONS]
+    uv run python -m nn.test_systems.affected_tests_run [--base REF] [--dry-run] [--then-others] [-- PYTEST_OPTIONS]
 
 The changes are everything that differs from the commit where the branch left --base (origin/main): commits, uncommitted edits and new files.
 
@@ -15,6 +15,8 @@ NN's Python files:
 All tests run when a changed file sets up every test (is_setup_of_all_tests), or when no test reaches it and it isn't known to be harmless
 (is_untested_by_design): then the links may have missed something. Other names that code puts together while it runs aren't seen, so the merge
 gate still runs every test. nn_gdocs is a uv project of its own, so a change there runs its own tests.
+
+GitHub's check of a pull request uses --then-others: it runs every test once, but the affected ones first, so that a failure there shows early.
 
 Why not record which code each test runs, as pytest-testmon does: such a record misses the programs that a test starts and the files it
 reads that aren't Python, and would then silently select nothing.
@@ -165,7 +167,7 @@ def run_pytest(command: list[str], folder: Path, run: Runner) -> str:
     return "failed" if code else "passed"
 
 
-def run_affected_tests(root: Path, base: str, pytest_options: Sequence[str], run: Runner, *, dry_run: bool) -> dict:
+def run_affected_tests(root: Path, base: str, pytest_options: Sequence[str], run: Runner, *, dry_run: bool, then_others: bool = False) -> dict:
     start = git(root, run, "merge-base", base, "HEAD")[0]
     changed = git(root, run, "diff", "--name-only", "--no-renames", "-z", start)
     changed += git(root, run, "ls-files", "--others", "--exclude-standard", "-z")
@@ -184,24 +186,35 @@ def run_affected_tests(root: Path, base: str, pytest_options: Sequence[str], run
         "nn_gdocs_tests": nn_gdocs,
         "reasons": everything,
     }
-    if not tests and not nn_gdocs:
+    others = then_others and len(tests) < output["nn_test_file_count"]  # without this, pytest would fail for want of a test
+    if not tests and not nn_gdocs and not then_others:
         return output
     if dry_run:
         return output | {"output_state": "planned"}
-    processes = str(min(AFFECTED_TESTS_MAX_PROCESSES, len(tests)))
+    # A few files start faster in fewer processes, but where all tests run anyway, one slow file would hold up the rest.
+    processes = str(AFFECTED_TESTS_MAX_PROCESSES if then_others else min(AFFECTED_TESTS_MAX_PROCESSES, len(tests)))
     # The tests are always named, so a path among the options only adds to them, and named first, so an option without its value can't take one:
     # pytest would empty the folder that --basetemp names.
     paths = ["src"] if everything else tests
-    commands = {
-        "nn": (bool(tests), [sys.executable, "-m", "pytest", "-q", "-n", processes, *paths, *pytest_options], root),
-        "nn_gdocs": (nn_gdocs, ["uv", "run", "--frozen", "pytest", "-q", "src", "tests", *pytest_options], root / NN_GDOCS_PROJECT),
-    }
-    results = {name: "not_run" for name, (needed, _, _) in commands.items() if needed}
+    nn_pytest = [sys.executable, "-m", "pytest", "-q", "-n", processes]
+    nn_gdocs_run = (["uv", "run", "--frozen", "pytest", "-q", "src", "tests", *pytest_options], root / NN_GDOCS_PROJECT)
+    commands = {}
+    if tests:
+        commands["nn"] = ([*nn_pytest, *paths, *pytest_options], root)
+    if nn_gdocs:
+        commands["nn_gdocs"] = nn_gdocs_run
+    affected = set(commands)
+    if others:
+        commands["nn_others"] = ([*nn_pytest, "src", *(f"--ignore={test}" for test in tests), *pytest_options], root)
+    if then_others and not nn_gdocs:
+        commands["nn_gdocs"] = nn_gdocs_run
+    results = dict.fromkeys(commands, "not_run")
     output["results"] = results
     output["warnings"] = []
     started = time.monotonic()
-    for name in results:
-        _, command, directory = commands[name]
+    for name, (command, directory) in commands.items():
+        if name not in affected and "failed" in results.values():
+            break
         try:
             results[name] = run_pytest(command, directory, run)
         except AffectedTestsError as error:
@@ -220,15 +233,17 @@ def run_affected_tests(root: Path, base: str, pytest_options: Sequence[str], run
 def build_affected_tests_run_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog=f"uv run python -m nn.test_systems.{AFFECTED_TESTS_TOOL_NAME}",
-        usage="%(prog)s [-h] [--base REF] [--dry-run] [-- PYTEST_OPTIONS]",
+        usage="%(prog)s [-h] [--base REF] [--dry-run] [--then-others] [-- PYTEST_OPTIONS]",
         allow_abbrev=False,
         description=(
             "Exit 0 if the tests that this worktree's changes can affect passed, or there are none; 1 if one failed; 2 if it couldn't tell. "
+            "With --then-others, exit 0 only if all the other tests passed too. "
             "Run it from the worktree's top directory. It chooses the tests itself, so it takes no paths; options for pytest go after --. It runs all tests when it can't tell which ones a change affects."
         ),
     )
     parser.add_argument("--base", metavar="REF", default="origin/main", help="count the changes since the branch left this commit (default: %(default)s)")
     parser.add_argument("--dry-run", action="store_true", help="say which test files would run, and run none")
+    parser.add_argument("--then-others", action="store_true", help="if the affected tests pass, run all the other tests too, those of nn_gdocs included")
     return parser
 
 
@@ -245,7 +260,7 @@ def main(arguments: Sequence[str], folder: Path | None = None, code: Path | None
                 f"this code isn't the one in {root}, so its tests would check another checkout. Run this instead: "
                 f"cd {root} && uv run python -m nn.test_systems.{AFFECTED_TESTS_TOOL_NAME}"
             )
-        output = run_affected_tests(root, options.base, pytest_options, run, dry_run=options.dry_run)
+        output = run_affected_tests(root, options.base, pytest_options, run, dry_run=options.dry_run, then_others=options.then_others)
     except Exception as error:  # noqa: BLE001 - an uncaught exception would exit 1, which means that a test failed
         output = {"output_state": "error", "reasons": [str(error) or type(error).__name__]}
     code_to_exit = AFFECTED_TESTS_EXIT_CODES.get(output["output_state"], 2)
