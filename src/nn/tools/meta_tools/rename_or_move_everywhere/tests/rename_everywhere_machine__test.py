@@ -483,11 +483,15 @@ def test_the_real_home_restarts_the_resume_daemon_and_names_timers(machine: Rena
     assert "systemctl" not in machine.calls.read_text()
 
 
-def test_systemd_reads_a_unit_again_that_a_later_undo_puts_back(machine: RenameTrial) -> None:
-    unit = put(machine.home / ".config/systemd/user/car.service", f"[Service]\nExecStart=/bin/echo {OLD}\n")
+@pytest.mark.parametrize("agents", [True, False], ids=["with_agents", "only_a_name"])
+def test_systemd_reads_a_unit_again_that_a_later_undo_puts_back(machine: RenameTrial, *, agents: bool) -> None:
+    if not agents:
+        machine.write_names([{"old": "old_shed", "new": "new_shed", "kind": "name"}])
+    unit = put(machine.home / ".config/systemd/user/car.service", f"[Service]\nExecStart=/bin/echo {OLD if agents else 'old_shed'}\n")
     before = unit.read_text()
     machine.run("apply_machine", home_option=False)
     renamed = unit.read_text()
+    assert renamed != before
     unit.write_text("[Service]\nExecStart=/bin/true\n")
     assert machine.run("undo", exit_code=1, home_option=False)["output_state"] == "partly_undone"
     unit.write_text(renamed)
@@ -495,6 +499,7 @@ def test_systemd_reads_a_unit_again_that_a_later_undo_puts_back(machine: RenameT
     assert machine.run("undo", home_option=False)["output_state"] == "undone"
     assert unit.read_text() == before
     assert "daemon-reload" in machine.calls.read_text()
+    assert machine.calls.read_text().count(RESTART) == 1
 
 
 def test_export_paths_change_and_retired_files_stay(trial: RenameTrial) -> None:
