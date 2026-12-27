@@ -847,6 +847,16 @@ def test_a_line_that_becomes_empty_keeps_its_item(google, write, old, new) -> No
     _assert_lines(doc, [*new, before[-1]], before)
 
 
+@pytest.mark.parametrize("write", ["edit", "suggest"], indirect=True)
+def test_the_links_of_two_items_do_not_go_over_to_three_new_lines(google, write) -> None:
+    items = [part for words, name in (("Alpha", "a"), ("Beta", "b")) for part in (google.text(words, link=URL + name), google.text("\n", bullet=True))]
+    doc = google.add(*items, google.text("End.\n"))
+    before = doc.view()
+    write("replace", "Alpha\nBeta", f"New\nsee [Own]({URL}own)\nLast")
+    assert doc.view() == f"New\nsee [Own]({URL}own)\nLast\nEnd.\n"
+    assert not doc.suggestions or doc.view(accepted=False) == before
+
+
 @pytest.mark.parametrize(
     ("write", "start", "preserve_link", "expected"),
     [

@@ -317,6 +317,30 @@ def test_the_ids_of_a_heading_that_becomes_text_and_loses_words_leave_nothing_pe
     assert doc.suggestions == [] and doc.lines()[1:] == doc.lines(accepted=False)[1:] == [("text", "Above."), line, ("text", "Below.")], doc.tokens
 
 
+@pytest.mark.parametrize(
+    ("style", "kind", "find", "new"),
+    [
+        (None, "h2", "bb", "[xx](https://example.com/new)"),
+        ("HEADING_2", "normal_text", "bb", "xx"),
+        ("HEADING_2", "bullet", "bb", "[xx](https://example.com/new)"),
+        ("HEADING_2", "normal_text", "Aa ", ""),
+    ],
+    ids=["heading_and_new_link", "text_and_no_link", "bullet_and_new_link", "text_and_deleted_words"],
+)
+def test_rejecting_the_ids_of_a_new_kind_leaves_the_change_of_the_words_pending(google, apply, run_command, style, kind, find, new) -> None:
+    parts = [google.text(words, style=style, link=link) for words, link in (("Aa ", None), ("bb", "https://example.com/a"), (" cc\n", None))]
+    doc = _doc(google, *parts)
+    old_kind, before = doc.lines()[2][0], doc.view(accepted=False)
+    result = apply(_set("cc", kind), {"op": "replace", "find": find, "text": new, "preserve_link": False}, mode="suggest")
+    assert result.state == "applied", result
+    of_kind, of_words = (set(change["suggestion_ids"]) for change in result.out["changes"])
+    wanted = doc.view()
+    for suggestion in of_kind:
+        assert run_command("reject-suggestion", google.doc_id, "--suggestion-id", suggestion).state == "ok"
+    assert {thread["suggestionId"] for thread in doc.suggestions} == of_words and of_words, (result, doc.suggestions)
+    assert (doc.view(), doc.view(accepted=False), doc.lines()[2][0]) == (wanted, before, old_kind)
+
+
 def test_insert_before_goes_below_a_table_and_directly_into_a_header_line(google, apply) -> None:
     doc = google.add(google.text(SUGGEST_HEADER), google.table(["a", "b"], ["1", "2"]), google.text("End.\n"))
     result = apply({"op": "insert_before", "find": "End.", "text": "New.\n"}, {"op": "insert_before", "find": "x ·", "text": "y and "})
@@ -391,9 +415,18 @@ def test_a_numbered_match_in_the_header_is_edited_directly_beside_a_new_kind(goo
 
 
 @pytest.mark.parametrize("is_first", [True, False])
-def test_two_marks_for_one_paragraph_overlap(google, apply, is_first) -> None:
+@pytest.mark.parametrize(
+    "other",
+    [
+        {"op": "insert_before", "find": "Plan", "text": "- Intro "},
+        {"op": "replace", "find": "Above.\n", "text": "Top.\n- Intro "},
+        {"op": "replace", "find": "Above.\n", "text": "- Top "},
+    ],
+    ids=["in_front", "last_line_of_a_replace", "only_line_of_a_replace"],
+)
+def test_two_marks_for_one_paragraph_overlap(google, apply, other, is_first) -> None:
     _doc(google, google.text("Plan\n"))
-    changes = [{"op": "replace", "find": "Plan", "text": "## Plan"}, {"op": "insert_before", "find": "Plan", "text": "- Intro "}]
+    changes = [{"op": "replace", "find": "Plan", "text": "## Plan"}, other]
     result = apply(*(changes if is_first else reversed(changes)))
     assert _statuses(result) == ["applied", "overlaps_other_change"], result
 
