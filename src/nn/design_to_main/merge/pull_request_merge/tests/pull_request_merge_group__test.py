@@ -328,6 +328,22 @@ def test_after_a_failed_group_the_note_of_a_run_that_is_gone_is_left_as_it_is(mo
     assert read_note(state, 9)["state"] == "alone"
 
 
+def test_after_a_failed_group_the_note_of_a_new_run_with_the_same_head_is_marked_alone(monkeypatch, state, wait):
+    """That head was in the group that failed."""
+    gh = GroupGh(7, 8)
+    run_of_8 = wait(8)
+
+    def replace_run_of_8(*_args, **_options):
+        note_of(state, 8).unlink()
+        run_of_8.close()
+        wait(8)
+        return CombinedTestResult("failed", MAIN, ["they fail together"])
+
+    monkeypatch.setattr(node, "run_pull_request_group_combined_test", replace_run_of_8)
+    assert merge(gh).group_state == "failed" and gh.merged == [7]
+    assert read_note(state, 8)["state"] == "alone"
+
+
 @pytest.fixture
 def get_lock_after(monkeypatch, state):
     """get_lock_after(change) has another run hold the repo's lock. As the tool waits for it, change() is called and the lock is free."""
