@@ -808,7 +808,7 @@ def test_a_dash_reads_the_names_or_the_docs_from_stdin(checkout: RenameTrial, op
     names_file, docs_file = ("-", str(docs)) if option == "names" else (str(checkout.names_file), "-")
     stdin = (checkout.names_file if option == "names" else docs).read_text()
     options = ["--docs_file", docs_file, "--plan_file", str(checkout.plan_file), "--home", str(checkout.home), "--repo", str(checkout.repo)]
-    done = checkout.raw_command("plan", names_file, *options, home=checkout.real_home, stdin=stdin)
+    done = checkout.raw_command("plan", names_file, *options, home=checkout.real_home, stdin=stdin, new_python=True)  # stdin is then a pipe
     assert done.returncode == 0
     groups = {place["group"] for place in json.loads(checkout.plan_file.read_text())["places"]}
     assert {"repo", "doc", "doc_title"} <= groups
@@ -922,7 +922,7 @@ def test_apply_repo_keeps_what_is_no_name(trial: RenameTrial) -> None:
 
 
 def test_the_current_folder_is_the_checkout_without_repo(checkout: RenameTrial) -> None:
-    done = checkout.raw_command("apply_repo", str(checkout.names_file), "--home", str(checkout.home), home=checkout.real_home)
+    done = checkout.raw_command("apply_repo", str(checkout.names_file), "--home", str(checkout.home), home=checkout.real_home, new_python=True)
     assert json.loads(done.stdout)["output_state"] == "applied"
     assert _files(checkout)["src/other.py"] == "import blue_van\n"
 

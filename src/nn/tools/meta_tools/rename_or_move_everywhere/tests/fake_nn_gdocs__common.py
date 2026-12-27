@@ -1,6 +1,7 @@
 """A fake nn-gdocs for the tests of rename_or_move_everywhere. It keeps its docs in a JSON file and answers as tools__contract, sections 1 to 8, says.
 
-Run as a program: fake_nn_gdocs__common.py STATE_FILE JOURNAL_FILE, then what nn-gdocs would get.
+It answers from the process of the tests, because a new Python for each of the thousands of calls would take most of their time.
+NnGdocsAnswers.write_program makes the program that the tool runs in its place: a bash script that sends its arguments and its stdin here, and prints the answer.
 A tab is a list of runs, [TEXT, STATE, ADDRESS]: STATE is plain, deleted (pending deletion) or inserted (only suggested), and ADDRESS is a link's, or null.
 Of the rules on links it has those that decide where a changed name leads: a new text that is the exact title of another doc leads to that doc,
 and any other keeps the link of the words that it replaces, unless preserve_link is false.
@@ -13,7 +14,9 @@ import fcntl
 import hashlib
 import json
 import re
-import sys
+import shlex
+import socketserver
+import threading
 from itertools import groupby
 from pathlib import Path
 from typing import Any
@@ -79,8 +82,8 @@ class Tab:
 
 
 class FakeNnGdocs:
-    def __init__(self, state_file: Path, journal: Path) -> None:
-        self.state_file, self.journal = state_file, journal
+    def __init__(self, state_file: Path, journal: Path, stdin: str) -> None:
+        self.state_file, self.journal, self.stdin = state_file, journal, stdin
         self.state: Json = json.loads(state_file.read_text())
 
     def save(self) -> None:
@@ -206,7 +209,7 @@ class FakeNnGdocs:
         good = "would_apply" if dry_run else "applied"
         results: list[Json] = []
         planned: list[tuple[int, int, Json, Json]] = []
-        for index, change in enumerate(json.load(sys.stdin)):
+        for index, change in enumerate(json.loads(self.stdin)):
             at, number = tab.changeable(change["find"]), change.get("occurrence")
             result: Json = {"index": index, "op": change["op"], "status": good}
             results.append(result)
@@ -249,32 +252,70 @@ class FakeNnGdocs:
         if command == "docs_text_find":
             return self.docs_text_find(arguments)
         if command != "doc_change_list_apply":
-            raise SystemExit(f"the fake nn-gdocs has no command {command}")
+            raise AssertionError(f"the fake nn-gdocs has no command {command}")
         if arguments[0] not in self.state["docs"]:
             return {"output_state": "not_found", "reasons": ["no such doc"]}
         return self.doc_change_list_apply(arguments[0], arguments[1:])
 
 
-def main() -> None:
-    state_file, journal, *arguments = sys.argv[1:]
-    if arguments[0] != "--account":
-        raise SystemExit("each call starts with --account NAME")
-    lock = Path(state_file).with_suffix(".lock").open("w")
-    fcntl.flock(lock, fcntl.LOCK_EX)  # the tool makes some calls at the same time; the lock ends with this process
-    try:
-        fake = FakeNnGdocs(Path(state_file), Path(journal))
-        if arguments[1] not in fake.state["accounts"]:
-            fake.state["accounts"].append(arguments[1])
-            fake.save()
-        result = {"output_state": "ok"} | fake.run(arguments[2], arguments[3:])
-    except NnGdocsError as failure:
-        state = str(failure)
-        result = {"output_state": state, "changed": None if state == "error" else False, "reasons": [f"the planned failure: {state}"]}
-    print(json.dumps(result))
-    if result["output_state"] == "error":
-        raise SystemExit(2)
-    raise SystemExit(1 if result["output_state"] in ("not_found", "refused", "conflict", "partly_applied") else 0)
+PROGRAM = """#!/bin/bash
+exec 3<>/dev/tcp/127.0.0.1/{port} || exit 2
+input=
+if [[ " $* " == *" --changes - "* ]]; then IFS= read -r -d '' input; fi
+printf '%s\\0' $(($# + 3)) {state_file} {journal} "$@" "$input" >&3
+IFS= read -r code <&3 || exit 2
+IFS= read -r -d '' answer <&3
+printf '%s' "$answer"
+exit "$code"
+"""
 
 
-if __name__ == "__main__":
-    main()
+def answer(state_file: Path, journal: Path, arguments: list[str], stdin: str) -> tuple[int, Json]:
+    """The exit code and the JSON of one call."""
+    assert arguments[0] == "--account", "each call starts with --account NAME"
+    with state_file.with_suffix(".lock").open("w") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)  # the tool makes some calls at the same time
+        try:
+            fake = FakeNnGdocs(state_file, journal, stdin)
+            if arguments[1] not in fake.state["accounts"]:
+                fake.state["accounts"].append(arguments[1])
+                fake.save()
+            result = {"output_state": "ok"} | fake.run(arguments[2], arguments[3:])
+        except NnGdocsError as failure:
+            state = str(failure)
+            result = {"output_state": state, "changed": None if state == "error" else False, "reasons": [f"the planned failure: {state}"]}
+    codes = {"error": 2, "not_found": 1, "refused": 1, "conflict": 1, "partly_applied": 1}
+    return codes.get(result["output_state"], 0), result
+
+
+class _Call(socketserver.StreamRequestHandler):
+    def _word(self) -> str:
+        word = bytearray()
+        while (letter := self.rfile.read(1)) != b"\0":
+            assert letter, "the call ended too early"
+            word += letter
+        return word.decode()
+
+    def handle(self) -> None:
+        state_file, journal, *arguments, stdin = [self._word() for _ in range(int(self._word()))]
+        code, result = answer(Path(state_file), Path(journal), arguments, stdin)
+        self.wfile.write(f"{code}\n{json.dumps(result)}\n".encode())
+
+
+class NnGdocsAnswers(socketserver.ThreadingTCPServer):
+    """Answers the calls of all trials, from threads of this process, until it is closed."""
+
+    def __init__(self) -> None:
+        super().__init__(("127.0.0.1", 0), _Call)
+        self.thread = threading.Thread(target=self.serve_forever, kwargs={"poll_interval": 0.05})
+        self.thread.start()
+
+    def close(self) -> None:
+        self.shutdown()
+        self.server_close()
+        self.thread.join()
+
+    def write_program(self, path: Path, state_file: Path, journal: Path) -> None:
+        port = self.server_address[1]
+        path.write_text(PROGRAM.format(port=port, state_file=shlex.quote(str(state_file)), journal=shlex.quote(str(journal))))
+        path.chmod(0o755)
