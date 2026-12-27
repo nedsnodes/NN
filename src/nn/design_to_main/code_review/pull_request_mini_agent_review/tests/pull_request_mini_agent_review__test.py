@@ -234,35 +234,42 @@ def test_an_answer_may_be_the_whole_text_or_in_a_block(world, place):
 
 
 @pytest.mark.parametrize(
-    ("quote", "file"),
+    ("kind", "quote", "file", "place"),
     [
-        ("x = 1", "x.py"),
-        ("every name says what it holds", RULES_PATH),  # the rules are on NN's main, and not in this PR's repo
-        ("Sets x to 1.", "description"),
-        ("two words over two lines", "docs/b.md"),
-        ("a_name with **marks**", "docs/b.md"),
+        ("failure", "x = 1", "x.py", "x.py"),
+        ("broken_rule", "every name says what it holds", RULES_PATH, RULES_PATH),  # the rules are on NN's main, and not in this PR's repo
+        ("failure", "Sets x to 1.", "description", "the description"),
+        ("broken_rule", "Sets x to 1.", "x.py", "the description"),
+        ("failure", "two words over two lines", "docs/b.md", "docs/b.md"),
+        ("broken_rule", "a_name with **marks**", "docs/b.md", "docs/b.md"),
     ],
-    ids=["file", "rules", "description", "line break", "marks"],
+    ids=["file", "rules", "description", "description, but a file is named", "line break", "marks"],
 )
-@pytest.mark.parametrize("kind", ["failure", "broken_rule"])
-def test_a_finding_whose_quote_is_found_is_kept_and_posted_with_it(world, kind, quote, file):
+def test_a_finding_whose_quote_is_found_is_kept_and_posted_with_it_and_its_place(world, kind, quote, file, place):
     world.push_to_pr({"docs/b.md": "It has two words over\ntwo   lines, and `a\\_name` with marks.\n"})
     given = failure(quote, file, kind=kind)
     world.claude = answer("request_changes", given)
     code, result = world.run()
     assert (code, result["output_state"]) == (1, "request_changes")
     (kept,) = result["findings"]
-    assert_kept_with_its_evidence(kept, given)
+    assert_kept_with_its_evidence(kept, given, place)
     assert_posted_review_holds(world.github.posts[0]["body"], "request_changes", "Sets x to 1.", [kept])
     assert world.logged()[0]["dropped"] == []
 
 
 @pytest.mark.parametrize(
-    ("quote", "file"),
-    [(None, "x.py"), (" \n", "x.py"), ("**", "x.py"), ("x = 2", "x.py"), ("X = 1", "x.py"), ("A.", "x.py"), ("x = 1", None)],
+    ("kind", "quote", "file"),
+    [
+        ("failure", None, "x.py"),
+        ("broken_rule", " \n", "x.py"),
+        ("failure", "**", "x.py"),
+        ("broken_rule", "x = 2", "x.py"),
+        ("failure", "X = 1", "x.py"),
+        ("broken_rule", "A.", "x.py"),
+        ("failure", "x = 1", None),
+    ],
     ids=["null", "blank", "only marks", "nowhere", "other letter case", "in another file", "no file named"],
 )
-@pytest.mark.parametrize("kind", ["failure", "broken_rule"])
 def test_a_finding_whose_quote_is_not_found_is_only_in_the_log_and_does_not_count(world, kind, quote, file):
     dropped = failure(quote, file, "blocking", "Only a guess.", kind)
     world.claude = answer("request_changes", dropped, finding("minor", summary="A real nit."))

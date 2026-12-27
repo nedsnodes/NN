@@ -83,12 +83,13 @@ def failure(quote: str | None, file: str | None = "x.py", severity: str = "impor
     return finding(severity, summary=summary, kind=kind, evidence_file=file, evidence_quote=quote)
 
 
-def assert_kept_with_its_evidence(kept: dict, given: dict) -> None:
-    """The finding is as given, except that its summary now ends with the quote and evidence_file."""
+def assert_kept_with_its_evidence(kept: dict, given: dict, place: str) -> None:
+    """The finding is as given, except that its summary now ends with the quote and the place where it was found."""
     assert (kept["severity"], kept["file"], kept["line"], kept["kind"]) == (given["severity"], given["file"], given["line"], given["kind"])
     assert kept["summary"].startswith(given["summary"])
     ending = kept["summary"].removeprefix(given["summary"])
-    assert given["evidence_quote"] in ending and given["evidence_file"] in ending
+    assert given["evidence_quote"] in ending and place in ending, ending
+    assert given["evidence_file"] in place or given["evidence_file"] not in ending
 
 
 def answer(state: str = "approve", *findings: dict, summary: str = "Sets x to 1.") -> dict:

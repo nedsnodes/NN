@@ -124,16 +124,23 @@ def test_the_verdict_depends_only_on_whether_a_finding_is_serious(setting, said,
 
 
 def test_a_finding_without_evidence_is_only_in_the_log_and_one_with_it_is_posted_with_its_quote(setting):
-    given, guess = failure("x = 1"), failure("x = 2", severity="blocking", summary="Only a guess.")
-    github = setting.github()
-    code, result = setting.run(github, setting.reviewers(answer("request_changes", given, guess)))
-    (kept,) = result["findings"]
-    assert_kept_with_its_evidence(kept, given)
+    given = {
+        "x.py": failure("x = 1", "x.py", summary="A: in a file."),
+        "the description": failure("Changes one number.", "description", summary="B: in the description."),
+        "NN's rules": failure("every name says what it holds", "x.py", summary="C: in the rules.", kind="broken_rule"),
+    }
+    guess = failure("x = 2", severity="blocking", summary="Only a guess.")
+    github = setting.github(body="Changes one number.")
+    code, result = setting.run(github, setting.reviewers(answer("request_changes", *given.values(), guess)))
+    kept = sorted(result["findings"], key=lambda found: found["summary"])
     body = github.posts[0]["body"]
+    for found, (place, finding_given) in zip(kept, given.items(), strict=True):
+        assert_kept_with_its_evidence(found, finding_given, place)
+        assert finding_given["evidence_quote"] in body
     assert (code, result["output_state"]) == (1, "request_changes")
-    assert "x = 1" in body and "Only a guess." not in body + json.dumps(result)
+    assert "Only a guess." not in body + json.dumps(result)
     line = json.loads(setting.log.read_text())
-    assert line["findings"] == [kept] and [found["summary"] for found in line["dropped"]] == ["Only a guess."]
+    assert line["findings"] == result["findings"] and [found["summary"] for found in line["dropped"]] == ["Only a guess."]
 
 
 def test_the_verdict_is_approve_when_the_only_serious_finding_has_no_evidence(setting):
