@@ -13,6 +13,7 @@ import pytest
 
 from nn.design_to_main.git_and_github.git_hooks_install.git_hooks_install import install_git_hooks, run_git_hooks_install_cli
 from nn.design_to_main.git_and_github.tests.scratch_repo_copy__common import copy_scratch_repos
+from nn.PIA.directory_structure.path_rules.path_rules import GLOSSARY, ROSTER
 
 ME, OTHER = "tools_manager", "pia_manager"
 SESSION_NAME = "NN_AGENT_NAME"
@@ -21,6 +22,7 @@ FOLDER = Path(__file__).parents[1]
 CHECK = "src/nn/design_to_main/git_and_github/git_hooks_install/git_hook_check.py"
 HOOKS = ("pre-commit", "pre-merge-commit", "pre-push")
 OURS = "Written by nn.design_to_main.git_and_github.git_hooks_install"
+CHANGED_FILES_CHECK = Path(__file__).parents[4] / "tools/changed_files_check"
 FOREIGN = "#!/bin/sh\nexit 0\n"
 
 
@@ -411,6 +413,8 @@ def test_the_check_does_not_run_for_a_commit_refused_anyway_or_for_gits_own_merg
         (PASSED, 1, None),
         (FINDINGS, 0, None),
         (PASSED | {"output_state": "error"}, 2, None),
+        ({"output_state": "findings", "reasons": FINDINGS["reasons"]}, 1, None),
+        ({"output_state": "passed", "warnings": []}, 0, None),
         (FINDINGS, 1, "missing"),
         (FINDINGS, 1, "not executable"),
         (FINDINGS, 1, "too slow"),
@@ -429,6 +433,28 @@ def test_when_the_staged_files_cannot_be_checked_one_line_says_so_and_the_commit
     [line] = done.stderr.splitlines()
     assert "changed_files_check" in line and machine.head(machine.worktree) != before
     assert time.monotonic() - start < 15
+
+
+def test_the_hook_understands_the_real_changed_files_check(machine):
+    """If the two disagreed about the exit code or the JSON, every commit would go through with one line on stderr."""
+    right, wrong = "src/nn/tools/sort_lines.py", "src/nn/tools/sort-lines.py"
+
+    def commit(*paths: str) -> subprocess.CompletedProcess:
+        for path in paths:
+            (machine.worktree / path).parent.mkdir(parents=True, exist_ok=True)
+            (machine.worktree / path).write_text(f"| `{ME}` | {path} |\n")
+        machine.git(machine.worktree, "add", ".")
+        return machine.git(machine.worktree, "commit", "-qm", "x", agent=ME, check=False)
+
+    commit(GLOSSARY, ROSTER)
+    machine.git(machine.worktree, "update-ref", "refs/remotes/origin/main", "HEAD")  # where the check reads these two pages
+    shutil.copytree(CHANGED_FILES_CHECK, machine.nn / "src/nn/tools/changed_files_check", ignore=shutil.ignore_patterns("tests", "__pycache__"))
+    (machine.nn / ".venv").symlink_to(sys.prefix)  # its python imports the package nn that is being tested
+    done = commit(right)
+    assert (done.returncode, done.stderr) == (0, "")
+    before = machine.head(machine.worktree)
+    done = commit(wrong)
+    assert refused(done, "pre-commit") and wrong in done.stderr and machine.head(machine.worktree) == before
 
 
 # What a refused commit says to do
