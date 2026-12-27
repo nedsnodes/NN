@@ -428,7 +428,7 @@ def test_a_secret_inside_a_line_is_hidden_to_its_end(transcripts: Transcripts, c
 
 def test_the_value_of_a_secret_field_is_hidden(transcripts: Transcripts) -> None:
     transcripts.write(
-        _call("mcp__db__run", {"env": {"DB_PASSWORD": "hunter2"}, "query": "boom"}),
+        _call("mcp__db__run", {"env": {"DB_PASSWORD": "hunter2 and more"}, "query": "boom"}),
         _result('{"DB_PASSWORD": "hunter2 and more", "answer": "boom"}'),
     )
     call, result = transcripts.search("boom")["hits"]
