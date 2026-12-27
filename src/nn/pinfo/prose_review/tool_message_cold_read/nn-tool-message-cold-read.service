@@ -1,0 +1,18 @@
+# Don't enable the timer before prose_review_system_manager has judged the trial runs (tool_message_cold_read__HLD, section 7).
+# Install on ned-box, after src/nn/operations/maintenance/NN_job.conf: copy this file, nn-tool-message-cold-read.timer and src/nn/operations/maintenance/job_failure_alert/nn-job-failure-alert@.service to ~/.config/systemd/user/, then
+#   systemctl --user daemon-reload && systemctl --user enable --now nn-tool-message-cold-read.timer
+[Unit]
+Description=NN tool messages: have AI readers read new and old messages that programs give agents, and send the programs' owners those that mislead
+OnFailure=nn-job-failure-alert@%N.service
+
+[Service]
+Type=oneshot
+# Python exits 1 when it can't import the command, and here exit 1 counts as a normal run. So load it first.
+ExecStartPre=/bin/sh -c '%h/.local/bin/uv run --project %h/NN python -m nn.pinfo.prose_review.tool_message_cold_read --help >/dev/null || exit 2'
+ExecStart=%h/.local/bin/uv run --project %h/NN python -m nn.pinfo.prose_review.tool_message_cold_read run
+# Exit 1 means that findings were sent: a normal result, not a failed run.
+SuccessExitStatus=1
+# At worst 13 batches, 4 at a time, with three calls of 15 minutes each, and then the notices.
+TimeoutStartSec=4h
+Nice=10
+IOSchedulingClass=idle
