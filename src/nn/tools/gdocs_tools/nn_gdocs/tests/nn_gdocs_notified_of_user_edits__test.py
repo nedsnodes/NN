@@ -636,17 +636,23 @@ def test_a_change_during_the_command_leaves_every_name(google, run, add_page) ->
     _assert_noted(doc, _header(ONE), TWO)
 
 
-@pytest.mark.parametrize("trouble", ["someone_writes", "failed_read"])
-def test_names_come_back_when_the_doc_may_have_changed_during_their_removal(google, run, add_page, trouble) -> None:
+@pytest.mark.parametrize(
+    ("read_failure", "ends_in"), [(None, ("conflict", 1)), (503, ("error", 2)), (httpx.ReadTimeout, ("error", 2))], ids=["doc_changed", "503", "no_answer"]
+)
+def test_names_come_back_when_the_doc_may_have_changed_during_their_removal(google, run, add_page, read_failure, ends_in) -> None:
     """An agent that suggests something in that second still counts on its name."""
     doc = _note(add_page(_header(ONE)), TWO)
     revision = run(["read"]).out["revision_id"]
-    if trouble == "failed_read":
-        google.read_failure_after_write = 503
-    else:
-        google.after_write = lambda: doc.someone_inserts("The end", "More. ") if google.writes_received == 2 else None
+
+    def after_write() -> None:
+        if google.writes_received == 2:
+            google.read_failure = read_failure
+            if not read_failure:
+                doc.someone_inserts("The end", "More. ")
+
+    google.after_write = after_write
     result = run([CHANGE, "--remove_all", "--if_revision_id", revision])
-    assert (result.state, result.exit_code) == ("conflict", 1) and _names_now(result.out, ONE, TWO), result
+    assert (result.state, result.exit_code) == ends_in and "in Drive again" in result.reasons, result
     _assert_noted(doc, _header(), ONE, TWO)
     assert _noted(doc)[TWO] == OLD_TIME
 

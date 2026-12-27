@@ -18,6 +18,8 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
+import httpx
+
 from nn_gdocs.doc_drive_values import (
     FAST_REVIEW,
     FINGERPRINT_PATTERN,
@@ -256,14 +258,6 @@ def record_approval(
     return _change(client, doc, plan, command="doc_approval_record", why=why, if_revision_id=if_revision_id, dry_run=dry_run)
 
 
-def _has_changed_since(client: GoogleDocsClient, done: dict[str, Any]) -> bool:
-    """Whether the doc may have changed since the version in a command's result."""
-    try:
-        return bool(client.get_raw_doc(done["document_id"], include_comments=False).get("revisionId") != done["revision_id"])
-    except RuntimeError:
-        return True
-
-
 def change_notified_agents(
     client: GoogleDocsClient,
     doc: str,
@@ -300,14 +294,21 @@ def change_notified_agents(
     done = _change(client, doc, plan, command="notified_agents_change", why={}, if_revision_id=if_revision_id, may_have_breaks=True, dry_run=dry_run)
     if names is None:
         return done
-    if if_revision_id and not agent and done["changed"] and not dry_run and _has_changed_since(client, done):
-        # The agent that changed it may have relied on its name, which was there until now.
-        gone = {name: times.get(name) or _now() for name in names if is_gone(name)}
-        client.set_drive_properties(done["document_id"], {NOTIFIED_PREFIX + name: time for name, time in gone.items()})
-        reason = "the doc changed during the removal, so the names are in Drive again"
-        restored = {**times, **gone}
-        _log({"command": "notified_agents_change", "document_id": done["document_id"], "restored": gone, "outcome": "done"}, client.account)
-        return {**done, "output_state": "conflict", "notified_agents": names, "notified_agent_times": restored, "revision_id": None, "reasons": [reason]}
+    if if_revision_id and not agent and done["changed"] and not dry_run:
+        failure: Exception | None = None
+        try:
+            has_changed = client.get_raw_doc(done["document_id"], include_comments=False).get("revisionId") != done["revision_id"]
+        except (RuntimeError, httpx.HTTPError) as exc:
+            has_changed, failure = True, exc
+        if has_changed:  # an agent that suggested something meanwhile may have relied on its name, which was there until now
+            gone = {name: times.get(name) or _now() for name in names if is_gone(name)}
+            client.set_drive_properties(done["document_id"], {NOTIFIED_PREFIX + name: time for name, time in gone.items()})
+            _log({"command": "notified_agents_change", "document_id": done["document_id"], "restored": gone, "outcome": "done"}, client.account)
+            if failure:
+                why = f"{type(failure).__name__}: {' '.join(str(failure).split())}"
+                raise RuntimeError(f"The names are in Drive again, because the doc couldn't be read after their removal ({why}). Try again later.") from failure
+            restored = {"notified_agents": names, "notified_agent_times": {**times, **gone}, "revision_id": None}
+            return {**done, **restored, "output_state": "conflict", "reasons": ["the doc changed during the removal, so the names are in Drive again"]}
     if done["output_state"] == "ok":
         names = [*(name for name in names if not is_gone(name)), *([agent] if agent and done["changed"] else [])]
     return {**done, "notified_agents": names}

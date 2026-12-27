@@ -1077,7 +1077,7 @@ def test_each_owner_gets_one_message_about_all_their_threads(command: Command) -
         assert all(part in message for part in (link, f"text of {thread_id}", f"Words in {thread_id}."))
         assert all((other in message) == (expected[other] == agent) for other in expected)
         assert (owners[int(docs[thread_id][-1]) - 1] or "none") in message.partition(f"--to {agent}")[2]
-        assert all(words in message for words in ("Done", "Suggested", "Question", "Deferred", "leave the thread open", "docs_manager"))
+        assert all(words in message for words in ("Done", "Suggested", "Question", "Deferred", "Answered", "leave the thread open", "docs_manager"))
     assert sorted(entry["id"] for entry in command.alerts()) == sorted(expected)
     assert all(entry["told_at"] for entry in command.alerts())
 
