@@ -1,10 +1,13 @@
 """Tests of the command run of tool_message_cold_read (prose_review__contract, section 3): when a piece counts as read, what is sent and when, what a
 failure leaves behind, trials and dry runs, and two commands at once."""
 
+import json
 import re
 import shlex
+import shutil
 import subprocess
 import sys
+from pathlib import Path
 
 import pytest
 
@@ -25,6 +28,7 @@ from nn.PIA.prose_review.tool_message_cold_read.tests.tool_message_cold_read_fak
     tool_path,
 )
 
+REPO = next(parent for parent in Path(__file__).resolve().parents if (parent / "pyproject.toml").exists())
 COMMAND = "nn.PIA.prose_review.tool_message_cold_read record_decision"
 SENT_FIELDS = ("id", "program", "line", "message", "shown_when", "right_step", "reader_step", "reason", "better_wording")
 
@@ -302,6 +306,41 @@ def test_the_run_after_a_killed_one_starts_normally_and_reads_its_pieces(world, 
     assert killed.returncode == -9, killed.stderr[-300:]
     ran = world.run()
     assert ran.code == 0 and ran["pieces_read"] == 2 and world.batches() == [texts("a", 2)]
+
+
+@pytest.mark.parametrize("name", ["AGENTS.md", "src/nn/PIA/glossaries/docs/NN_glossary.md", "src/nn/PIA/naming__AA.md"])
+def test_without_a_context_file_on_main_no_model_is_called(world, name):
+    world.add(a=1)
+    world.commit({name: None})
+    ran = world.run()
+    assert ran.code == 2 and world.calls == [] and Path(name).name in " ".join(ran["reasons"])
+
+
+@pytest.fixture(scope="module")
+def source_copy(tmp_path_factory):
+    """A copy of the repo's src folder, from which a test may take a file away."""
+    return shutil.copytree(REPO / "src", tmp_path_factory.mktemp("copy") / "src", ignore=shutil.ignore_patterns("__pycache__", ".venv", "marketing"))
+
+
+@pytest.mark.parametrize("name", [f"tool_message_{call}__{kind}" for call in ("list", "read", "compare") for kind in ("mini_agent_setup.json", "prompt.md")])
+def test_without_a_setup_or_prompt_file_no_model_is_called(source_copy, world, tmp_path, monkeypatch, name):
+    world.add(a=1)
+    child = (
+        "import pathlib, sys; from nn.PIA.prose_review.tool_message_cold_read.tests.tool_message_cold_read_fakes__common import World; "
+        "world = World(pathlib.Path(sys.argv[1])); code = world.call_main('run'); print(); print(code, len(world.calls))"
+    )
+    monkeypatch.setenv("PYTHONPATH", str(source_copy))
+    monkeypatch.setenv("PYTHONDONTWRITEBYTECODE", "1")
+    [target] = source_copy.rglob(name)
+    away = target.rename(target.with_name("away"))
+    try:
+        done = subprocess.run([sys.executable, "-c", child, str(tmp_path)], check=False, capture_output=True, text=True, timeout=60)
+    finally:
+        away.rename(target)
+    assert "Traceback" not in done.stderr, done.stderr[-300:]
+    shown, _, last = done.stdout.strip().rpartition("\n")
+    answer = json.loads(shown)
+    assert last == "2 0" and answer["output_state"] == "error" and name in " ".join(answer["reasons"])
 
 
 # Trials and dry runs
