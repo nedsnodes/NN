@@ -81,12 +81,12 @@ def search_transcript(transcript: tuple[Path, str], pattern: re.Pattern[str], ki
 
 def search_transcripts(home: Path, pattern: re.Pattern[str], kinds: frozenset[str], agent: str, start: datetime, end: datetime, limit: int) -> dict[str, Any]:
     transcripts = [(path, label) for path, label in list_transcripts(default_roots(home), start) if agent.casefold() in label.casefold()]
-    if not transcripts:
+    if agent and not transcripts:
         raise ValueError(
             f"no transcript of an agent whose name holds {agent!r} was changed in that time; names look like ned-box:tools_manager or mac:nn-leader"
         )
     search = partial(search_transcript, pattern=pattern, kinds=kinds, start=start, end=end)
-    with ProcessPoolExecutor(min(WORKERS, len(transcripts))) as pool:
+    with ProcessPoolExecutor(min(WORKERS, len(transcripts) or 1)) as pool:
         found = sorted(hit for hits in pool.map(search, transcripts, chunksize=4) for hit in hits)
     # A resumed or forked session repeats the records of the old one.
     hits = list({(hit.uuid or (hit.path, hit.line), hit.number): hit for hit in reversed(found)}.values())[::-1]
