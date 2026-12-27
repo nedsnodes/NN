@@ -39,7 +39,8 @@ TEST_FILES = {
     TESTS + "backslash__test.py": "from nn.zoo import \\\n    zoo_backslash\n",
     TESTS + "relative__test.py": "from nn.zoo import zoo_relative\n",
     TESTS + "started__test.py": 'COMMAND = "python -m nn.zoo_program.zoo_started --now"\n',
-    TESTS + "named__test.py": 'NAMES = "zoo_table.json zoo_script.py zoo_notes.md zoo_gdocs.py __init__.py __main__.py conftest.py"\n',
+    TESTS
+    + "named__test.py": 'NAMES = "zoo_table.json zoo_script.py zoo_notes.md zoo_gdocs.py zoo_linked.service zoo_linked.timer __init__.py __main__.py conftest.py"\n',
     TESTS + "accent__test.py": 'NAME = "zoo_café.json"\n',
     TESTS + "space__test.py": 'NAME = "zoo list.json"\n',
     TESTS + "prompt__test.py": "from nn.zoo import zoo_reader\n",
@@ -93,6 +94,10 @@ OTHER_FILES = {
     FAR + "zoo_alone__prompt.md": "",
     FAR + "zoo_alone.md": "",
     FAR + "zoo_alone__outside_dependency_test.py": "",
+    FAR + "zoo_linked.service": "",
+    FAR + "zoo_linked.timer": "",
+    FAR + "zoo_alone.service": "",
+    "zoo_deploy/zoo_alone.timer": "",
     "experiments/zoo_trial.py": "",
     BOTH: "",
     GDOCS + "pyproject.toml": "",
@@ -317,6 +322,8 @@ def test_only_the_branchs_own_changes_count(repo, plan):
         (FAR + "zoo_table.json", _names("named")),
         (FAR + "zoo_script.py", _names("named")),
         (FAR + "zoo_notes.md", _names("named")),
+        (FAR + "zoo_linked.service", _names("named")),
+        (FAR + "zoo_linked.timer", _names("named")),
         (FAR + "zoo_café.json", _names("accent")),
         (FAR + "zoo list.json", _names("space")),
         (FAR + "zoo_rules__prompt.md", _names("prompt")),
@@ -371,7 +378,16 @@ def test_all_tests_run_and_reasons_name_each_cause(repo, plan, changed):
     assert "zoo_whole" not in str(out["reasons"])
 
 
-@pytest.mark.parametrize("changed", [FAR + "zoo_alone.md", FAR + "zoo_alone__outside_dependency_test.py", "experiments/zoo_trial.py"])
+@pytest.mark.parametrize(
+    "changed",
+    [
+        FAR + "zoo_alone.md",
+        FAR + "zoo_alone__outside_dependency_test.py",
+        "experiments/zoo_trial.py",
+        FAR + "zoo_alone.service",
+        "zoo_deploy/zoo_alone.timer",
+    ],
+)
 def test_a_file_that_needs_no_test_runs_nothing(repo, plan, changed):
     repo.write(changed)
     out = plan()

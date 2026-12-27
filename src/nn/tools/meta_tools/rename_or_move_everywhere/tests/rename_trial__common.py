@@ -84,6 +84,7 @@ class RenameTrial:
         self.calls, self.sessions = folder / "calls.txt", folder / "sessions.txt"
         self.on_uv, self.pull_requests = folder / "on_uv.sh", folder / "pull_requests.json"
         self.on_systemctl = folder / "on_systemctl.sh"
+        self.variables: dict[str, str] = {}  # more of the environment
         self.docs_state, self.programs = folder / "google_docs.json", folder / "programs"
         for path in (self.home, self.repo, self.real_home):
             path.mkdir()
@@ -105,7 +106,20 @@ class RenameTrial:
         for name, text in texts.items():
             put(self.programs / name, text).chmod(0o755)
         self.write_names([NAME])
-        self.save_docs({"docs": {}, "folders": {}, "writes": [], "fail_at": 0, "fail_after_the_change": False, "fail_as": "error", "joins": "", "last_id": 0})
+        self.save_docs(
+            {
+                "docs": {},
+                "folders": {},
+                "writes": [],
+                "fail_at": 0,
+                "fail_after_the_change": False,
+                "fail_as": "error",
+                "changed_before_a_write": {},
+                "not_found_by_search": [],
+                "refused_changes": {},
+                "accounts": [],
+            }
+        )
         self.write_export_config({AGENTS_DOC: "AGENTS.md"})
 
     # What the tool reads
@@ -139,25 +153,34 @@ class RenameTrial:
         state: Json = json.loads(self.docs_state.read_text())
         return state
 
-    def add_doc(self, doc_id: str, title: str, *tabs: Any, suggest: bool = False, links: list[tuple[str, str]] | None = None) -> None:
-        """A doc whose tabs are texts, or lists of pieces as fake_nn_gdocs__common describes them. The links are in the first tab."""
+    def add_doc(self, doc_id: str, title: str, *tabs: Any, suggest: bool = False, folder: str = "NN", links: list[tuple[str, str]] | None = None) -> None:
+        """A doc whose tabs are texts, or lists of runs as fake_nn_gdocs__common describes them. links gives words of the first tab's text an address."""
         state = self.docs
-        pieces = {f"t.{number}": [tab] if isinstance(tab, str) else tab for number, tab in enumerate(tabs)}
-        made = [{"tab": "t.0", "words": words, "address": address} for words, address in links or []]
-        state["docs"][doc_id] = {"title": title, "folder": "NN", "mime_type": GOOGLE_DOC, "suggest": suggest, "tabs": pieces, "links": made}
+        runs = {f"t.{number}": [[tab, "plain", None]] if isinstance(tab, str) else tab for number, tab in enumerate(tabs)}
+        for words, address in links or []:
+            at, text = next((n, run[0]) for n, run in enumerate(runs["t.0"]) if run[2] is None and words in run[0])
+            before, after = text.split(words, 1)
+            parts = [[before, "plain", None], [words, "plain", address], [after, "plain", None]]
+            runs["t.0"][at : at + 1] = [run for run in parts if run[0]]
+        state["docs"][doc_id] = {"title": title, "folder": folder, "mime_type": GOOGLE_DOC, "suggest": suggest, "tabs": runs}
         self.save_docs(state)
 
     def change_docs(self, **fields: Any) -> None:
         self.save_docs(self.docs | fields)
 
     def text(self, doc_id: str, tab: str = "t.0") -> str:
-        """The tab's text, with each pending suggestion as {old>new}."""
-        pieces = self.docs["docs"][doc_id]["tabs"][tab]
-        return "".join(p if isinstance(p, str) else f"{{{p['old']}>{p['new']}}}" for p in pieces)
+        """The tab's text, with what is pending deletion as {-WORDS} and what is only suggested as {+WORDS}."""
+        shown = {"plain": "%s", "deleted": "{-%s}", "inserted": "{+%s}"}
+        return "".join(shown[state] % text for text, state, _ in self.docs["docs"][doc_id]["tabs"][tab])
 
-    def set_text(self, doc_id: str, text: str) -> None:
+    def links(self, doc_id: str) -> list[tuple[str, str]]:
+        """The words and the address of each link in the first tab."""
+        return [(text, address) for text, _, address in self.docs["docs"][doc_id]["tabs"]["t.0"] if address]
+
+    def set_text(self, doc_id: str, *runs: Any) -> None:
+        """Give the first tab this text, or these runs."""
         state = self.docs
-        state["docs"][doc_id]["tabs"]["t.0"] = [text]
+        state["docs"][doc_id]["tabs"]["t.0"] = [[run, "plain", None] if isinstance(run, str) else run for run in runs]
         self.save_docs(state)
 
     def title(self, doc_id: str) -> str:
@@ -168,7 +191,7 @@ class RenameTrial:
     def contents(self) -> Json:
         """What a reader finds in Drive: the titles, texts and links."""
         state = self.docs
-        docs = {i: [d["title"], [self.text(i, tab) for tab in d["tabs"]], d["links"]] for i, d in state["docs"].items()}
+        docs = {doc_id: [doc["title"], doc["tabs"]] for doc_id, doc in state["docs"].items()}
         return {"docs": docs, "folders": state["folders"]}
 
     @property
@@ -246,11 +269,14 @@ class RenameTrial:
             "GIT_CONFIG_GLOBAL": "/dev/null",
             "GIT_CONFIG_NOSYSTEM": "1",
             "PYTHONDONTWRITEBYTECODE": "1",
+            "NN_GDOCS_ACCOUNT": "claude",
+            **self.variables,
             "PYTEST_VERSION": "trial",  # program_run_log__common then writes nothing into HOME
         }
         command = [sys.executable, "-m", TOOL, *arguments]
+        before = snapshot(self.real_home)
         done = subprocess.run(command, check=False, cwd=self.repo, env=environment, input=stdin, capture_output=True, text=True, timeout=60)
-        assert list(self.real_home.iterdir()) == [], "the tool wrote to HOME although --home names another folder"
+        assert snapshot(self.real_home) == before, "the tool wrote to HOME although --home names another folder"
         return done
 
     def run(self, action: str, *options: str, exit_code: int | None = 0, home_option: bool = True) -> Json:

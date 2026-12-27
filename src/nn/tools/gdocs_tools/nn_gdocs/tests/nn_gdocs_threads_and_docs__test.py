@@ -415,14 +415,18 @@ def test_on_a_suggest_doc_only_a_header_suggestion_is_accepted(google, run_comma
         google.text("Owner: x"),
         google.text(" old", deleted_by="suggest.header"),
         google.text(" and y", inserted_by="suggest.header", link="https://example.com/"),
-        google.text(" · #suggest"),
+        google.text(" · #suggest · #last_edit: 2020-01-01"),
         google.text(" · #edit", inserted_by="suggest.tag"),
+        google.text("\nRead to use: a"),
+        google.text(" and b", inserted_by="suggest.use"),
+        google.text("\nRead to change: c"),
+        google.text(" and d", inserted_by="suggest.change"),
         google.text("\nRelated: z", inserted_by="suggest.line"),
         google.text("\nBody"),
         google.text(" more", inserted_by="suggest.body"),
         google.text(".\n"),
     )
-    for name in ("header", "tag", "line", "body"):
+    for name in ("header", "tag", "use", "change", "line", "body"):
         doc.add_thread("suggestion", f"suggest.{name}", AGENT)
 
     def accept(suggestion: str) -> str:
@@ -432,8 +436,9 @@ def test_on_a_suggest_doc_only_a_header_suggestion_is_accepted(google, run_comma
 
     before = doc.snapshot()
     assert [accept(f"suggest.{name}") for name in ("tag", "line", "body")] == ["refused"] * 3 and doc.snapshot() == before
-    assert accept("suggest.header") == "ok"
-    assert doc.view(accepted=False) == "Owner: x[ and y](https://example.com/) · #suggest\nBody.\n"
+    assert [accept(f"suggest.{name}") for name in ("header", "use", "change")] == ["ok"] * 3
+    header = "Owner: x[ and y](https://example.com/) · #suggest · #last_edit: 2020-01-01\nRead to use: a and b\nRead to change: c and d\n"
+    assert doc.view(accepted=False) == header + "Body.\n"
 
 
 @pytest.mark.parametrize("what", ["line_break", "field_name", "link_in_the_text"])

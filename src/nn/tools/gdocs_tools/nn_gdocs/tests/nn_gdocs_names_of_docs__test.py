@@ -391,6 +391,52 @@ def test_create_warns_of_a_title_that_two_docs_have(google, titles, create) -> N
     assert doc.view() == real(f"See {TWIN} and <{CONTROL}>.\n") and TWIN in "\n".join(out["warnings"]), out
 
 
+# Section 7: the writing guide for a new doc's subtype.
+
+GUIDE_ID = "IdGuide_0123456789-abcdefghijklmnopqrstuvwxy"
+GUIDE = "HLD_writing__runbook"
+
+
+def _assert_names_guide(out: dict) -> None:
+    guide = out["writing_guide"]
+    assert address(GUIDE_ID) in guide and guide.count("https://") == 1 and "compare" in guide.lower(), out
+
+
+def test_create_gives_the_writing_guide_for_the_last_part_of_the_title(google, titles, create) -> None:
+    others = {"IdOther_0123456789-abcdefghijklmnopqrstuvwxy": "other_writing__runbook", "IdBoth_0123456789-abcdefghijklmnopqrstuvwxyz": f"other__{GUIDE}"}
+    keep_titles(google, {**TITLES, **others, GUIDE_ID: GUIDE})
+    _, out = create("Text.\n", title="some__other__HLD")
+    _assert_names_guide(out)
+
+
+def test_create_finds_the_writing_guide_when_no_list_of_titles_is_kept(google, folder, run_command) -> None:
+    _add_file(google, GUIDE_ID, "contract_writing__runbook", "folder__below")
+    _assert_names_guide(run_command("create", "--title", "some_page__contract").out)
+
+
+@pytest.mark.parametrize(
+    ("title", "guide"),
+    [
+        ("some_page__AA", GUIDE),
+        ("some_HLD", GUIDE),
+        ("some__HLD_notes", GUIDE),
+        ("some_page__HLD", "hld_writing__runbook"),
+        ("some_page__HLD", f"NN_{GUIDE}"),
+    ],
+    ids=["another_subtype", "no_subtype", "not_at_the_end", "guide_in_other_letter_case", "guide_with_words_in_front"],
+)
+def test_create_names_no_writing_guide_that_does_not_fit(google, titles, run_command, title, guide) -> None:
+    keep_titles(google, {**TITLES, GUIDE_ID: guide})
+    result = run_command("create", "--title", title)
+    assert result.state == "ok" and "writing_guide" not in result.out, result
+
+
+def test_create_works_without_the_writing_guide_when_the_titles_can_not_be_read(google, folder, run_command) -> None:
+    google.list_failure = 503
+    result = run_command("create", "--title", "some_page__HLD")
+    assert (result.state, result.exit_code) == ("ok", 0) and "writing_guide" not in result.out, result
+
+
 # Section 4: the link of the replaced text, and a replacement with the same text.
 
 

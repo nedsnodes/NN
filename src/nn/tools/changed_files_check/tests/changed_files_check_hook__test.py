@@ -17,7 +17,7 @@ from pathlib import Path
 
 import pytest
 
-from nn.PIA.directory_structure.path_rules.path_rules import GLOSSARY, ROSTER
+from nn.pinfo.directory_structure.path_rules.path_rules import GLOSSARY, ROSTER
 from nn.tools.changed_files_check import changed_files_check_hook, judging
 from nn.tools.changed_files_check.__main__ import main as run_command
 from nn.tools.changed_files_check.changed_files_check_hook import LOG_FILE, MAX_FINDINGS_IN_NOTE, STATE_FOLDER, main
@@ -688,8 +688,7 @@ def test_the_hook_loads_only_the_standard_library_the_shared_part_and_the_rule_s
     shared = "nn.tools.changed_files_check"
     folders = {shared, *(rule_set.module.rpartition(".")[0] for rule_set in RULE_SETS)}
     above = {".".join(folder.split(".")[:depth]) for folder in folders for depth in range(1, folder.count(".") + 2)}
-    # src/nn/__init__.py loads these. program_run_log__common is the new name of program_run_log.
-    allowed = above | {"nn.common", "nn.common.program_run_log", "nn.common.program_run_log__common"}
+    allowed = above | {"nn.common", "nn.common.program_run_log__common"}  # src/nn/__init__.py loads these
     assert {name for name in loaded if name not in allowed and name.rpartition(".")[0] not in folders} == set()
 
 
@@ -1018,6 +1017,24 @@ def test_a_file_that_may_not_move_is_not_set_aside(session: Session, tmp_path: P
     assert "some_file.py" in session.call(rule_sets=(make_rule_set(SET_ASIDE),))
     assert os.path.lexists(file)
     assert (_files(session.worktree), _files(outside)) == (before, {})
+
+
+@pytest.mark.parametrize("other", ["None, {'word': 'not'}, 'tell'", "'src/nn/other/sort.py', {'word': 'not'}, 'move'"])
+def test_a_file_that_another_rule_wants_something_else_for_is_not_set_aside(session: Session, make_rule_set, other: str) -> None:
+    session.write(f"{TOOLS}/some_file.py", "content\n")
+    before = _files(session.worktree)
+    judge_otherwise = f"return [Finding(change.path, 'a_rule', {other}) for change in changes]"
+    note = session.call(rule_sets=(make_rule_set(SET_ASIDE), make_rule_set(judge_otherwise)))
+    assert "Why so." in note and "Why not." in note
+    assert _files(session.worktree) == before
+
+
+def test_a_file_that_two_rules_want_set_aside_is_set_aside(session: Session, make_rule_set) -> None:
+    file = session.write(f"{TOOLS}/some_file.py", "content\n")
+    note = session.call(rule_sets=(make_rule_set(SET_ASIDE), make_rule_set(SET_ASIDE.replace("'so'", "'not'"))))
+    held = session.worktree / "temp/wrong_place" / TOOLS / "some_file.py"
+    assert (held.read_text(), file.exists()) == ("content\n", False)
+    assert "Why so." in note and "Why not." in note
 
 
 @pytest.mark.parametrize("name", ["sort lines's.py", "sort-$(touch x) `y`.py", "s\u00f6rt.py", "-sort.py", "sort\nlines.py"])

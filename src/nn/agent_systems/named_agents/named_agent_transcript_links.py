@@ -27,7 +27,7 @@ from nn.agent_systems.named_agents.named_agent_session_dialog import PACIFIC
 NN_PROJECT_PATTERN = re.compile(r"-(home|Users)-[^-]+-NN(-worktrees(-.*)?)?")
 AGENT_NAME_PATTERN = re.compile(r'"agentName":"([A-Za-z0-9_-]+)"')
 TIMESTAMP_PATTERN = re.compile(r'"timestamp":"([^"]+)"')
-# The name and the first time come in a transcript's first lines.
+# A transcript with no timestamp in its first lines has no entry yet. The agent's name can come much later.
 TRANSCRIPT_HEAD_LINES = 60
 UNNAMED = "unnamed"
 
@@ -61,9 +61,10 @@ def needs_new_link(transcript: Path, link: Path) -> bool:
 def build_transcript_link_name(transcript: Path) -> str | None:
     with transcript.open(encoding="utf-8", errors="replace") as lines:
         head = "".join(islice(lines, TRANSCRIPT_HEAD_LINES))
-    started, agent = TIMESTAMP_PATTERN.search(head), AGENT_NAME_PATTERN.search(head)
-    if not started:
-        return None
+        started = TIMESTAMP_PATTERN.search(head)
+        if not started:
+            return None
+        agent = AGENT_NAME_PATTERN.search(head) or next(filter(None, map(AGENT_NAME_PATTERN.search, lines)), None)
     time = datetime.fromisoformat(started.group(1)).astimezone(PACIFIC).strftime("%Y-%m-%d_%H%M")
     return f"{time}__{agent.group(1) if agent else UNNAMED}__{transcript.stem}.jsonl"
 
