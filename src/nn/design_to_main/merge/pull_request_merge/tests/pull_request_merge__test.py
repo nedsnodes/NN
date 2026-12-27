@@ -18,65 +18,25 @@ from nn.design_to_main.merge.pull_request_merge.pull_request_merge import (
     GhTimeoutError,
     merge_pull_request,
 )
+from nn.design_to_main.merge.pull_request_merge.tests.pull_request_merge_fakes__common import (
+    APPROVALS,
+    BOT,
+    HEAD,
+    MAIN,
+    PULLS,
+    REPO,
+    SECOND_APPROVAL,
+    FakeGh,
+    agy_marker,
+    check,
+    find_path,
+    marker,
+    move_base,
+    pr,
+    review,
+)
 
-REPO = "nedsnodes/NN"
-HEAD = "a" * 40
-MAIN = "b" * 40
-PULLS = f"repos/{REPO}/pulls"
-REPO_NODE_ID = "R_nn"
-
-
-@pytest.fixture(autouse=True)
-def combined_tests(monkeypatch, tmp_path):
-    """Every test's combined test passes at once, under its own home; a test can queue other results. Holds each call."""
-    calls = []
-    calls_and_results = {"calls": calls, "results": []}
-
-    def run(repo, number, head, base, limit_s):
-        calls.append((repo, number, head, base))
-        return calls_and_results["results"].pop(0) if calls_and_results["results"] else CombinedTestResult("passed", MAIN)
-
-    monkeypatch.setattr(node, "run_pull_request_combined_test", run)
-    monkeypatch.setenv("HOME", str(tmp_path))
-    return calls_and_results
-
-
-def pr(state="open", draft=False, author="mac-claude", head_repo=REPO):
-    return {
-        "number": 7,
-        "state": state,
-        "draft": draft,
-        "base": {"ref": "main", "sha": "b" * 40, "repo": {"full_name": REPO, "node_id": REPO_NODE_ID}},
-        "user": {"login": author},
-        "head": {"sha": HEAD, "ref": "claude/topic", "repo": None if head_repo is None else {"full_name": head_repo}},
-    }
-
-
-BOT = "nn-review1[bot]"
-
-
-def marker(sha=HEAD, base="main", verdict="approve"):
-    return f"<!-- pull_request_mini_agent_review sha={sha} base={base} verdict={verdict} -->"
-
-
-def agy_marker(sha=HEAD, base="main", verdict="approve", model="gemini-4-neon-high"):
-    return f"**Agy review.**\n<!-- pull_request_agy_review sha={sha} base={base} verdict={verdict} model={model} -->"
-
-
-def review(login, state, commit=HEAD, at="2026-12-08T10:00:00Z", association="COLLABORATOR", body=None):
-    user = {"login": login, "type": "Bot" if login.endswith("[bot]") else "User"}
-    if login.endswith("[bot]"):
-        association = "NONE"  # GitHub gives an App's review no repo association
-        body = f"**Mini-agent first review.**\n\n{marker(commit)}" if body is None else body
-    return {"user": user, "state": state, "commit_id": commit, "submitted_at": at, "author_association": association, "body": body or ""}
-
-
-SECOND_APPROVAL = review("nn-codex", "APPROVED")
-APPROVALS = [review(BOT, "APPROVED"), SECOND_APPROVAL]  # what every PR needs
-
-
-def check(name="lint-and-test", status="completed", conclusion="success"):
-    return {"name": name, "status": status, "conclusion": conclusion}
+pytestmark = pytest.mark.usefixtures("combined_tests")
 
 
 def find_reasons(the_pr, reviews, checks):
@@ -130,62 +90,6 @@ def test_the_review_apps_approval_must_name_the_head_and_current_base(body, expe
 def test_each_reason_to_wait_is_reported(the_pr, reviews, checks, expected):
     blockers = find_reasons(the_pr, reviews, checks)
     assert any(expected in b for b in blockers), blockers
-
-
-def find_path(args):
-    """What gh api is asked for: a path in the repo, or graphql."""
-    return next(a for a in args if a.startswith("repos/") or a == "graphql")
-
-
-class FakeGh:
-    """newest_commits maps each branch to its newest commit. open_prs maps the number of each other open PR to its base branch. pulls_error is raised when asked which open
-    PRs have a given base."""
-
-    def __init__(self, the_pr, reviews, checks, fail_on=None, error=None, open_prs=None, pulls_error=None):
-        self.open_prs = open_prs or {}
-        self.pulls_error = pulls_error
-        self.responses = {
-            f"repos/{REPO}/pulls/7": the_pr,
-            f"repos/{REPO}/pulls/7/reviews": [reviews],
-            f"repos/{REPO}/commits/{HEAD}/check-runs": {"check_runs": checks},
-            f"repos/{REPO}/pulls/7/merge": {"sha": "c" * 40, "merged": True},
-            f"repos/{REPO}/git/ref/heads/main": {"object": {"sha": MAIN}},
-        }
-        self.newest_commits = {"claude/topic": HEAD}
-        self.calls = []
-        self.envs = []
-        self.fail_on = fail_on
-        self.error = error or GhError("(HTTP 405)")
-
-    def __call__(self, args, env):
-        self.envs.append(env)
-        path = find_path(args)
-        self.calls.append((args, env.get("GH_TOKEN")))
-        if self.fail_on and self.fail_on in path:
-            raise type(self.error)(f"gh api {path} failed: {self.error}")
-        if path == PULLS:
-            return self.list_open_prs(args)
-        if path == "graphql":
-            return self.delete_branch(args)
-        return json.dumps(self.responses[path])
-
-    def delete_branch(self, args):
-        """As GitHub does, refuse if the branch isn't at the commit that the call names."""
-        fields = dict(value.split("=", 1) for flag, value in itertools.pairwise(args) if flag == "-f")
-        assert "updateRefs" in fields["query"] and fields["repo"] == REPO_NODE_ID and fields["none"] == "0" * 40, args
-        branch = fields["ref"].removeprefix("refs/heads/")
-        assert branch != fields["ref"], args
-        if self.newest_commits.get(branch) != fields["head"]:
-            raise GhError("gh: the branch is not at the commit that was given")
-        del self.newest_commits[branch]
-        return json.dumps({"data": {"updateRefs": {"clientMutationId": None}}})
-
-    def list_open_prs(self, args):
-        assert "GET" in args and "state=open" in args, args  # without GET, gh would post the fields and open a PR
-        if self.pulls_error:
-            raise self.pulls_error
-        base = next(a.removeprefix("base=") for a in args if a.startswith("base="))
-        return json.dumps([{"number": number} for number, its_base in self.open_prs.items() if its_base == base])
 
 
 def test_ready_pr_is_squash_merged_with_the_head_pinned_and_its_branch_deleted():
@@ -517,10 +421,11 @@ def test_a_merge_call_without_a_clear_answer_says_that_the_pr_may_have_merged(ca
 
 @pytest.mark.parametrize("status", [403, 405, 409])
 def test_a_merge_call_that_github_refused_changed_nothing(capsys, status):
-    gh = FailingMergeGh(GhError(f"gh: Base branch was modified, 502 (HTTP {status})"))
+    gh = FailingMergeGh(GhError(f"gh: Pull Request is not mergeable, 502 (HTTP {status})"))
     code, output, _ = run_cli(capsys, [REPO, "7", "--app", "nn-merge"], gh=gh)
     assert code == 2 and output["output_state"] == "error" and output["changed"] is False
     assert f"HTTP {status}" in output["reasons"][0]
+    assert sum("PUT" in args for args, _ in gh.calls) == 1
     assert not is_delete_called(gh)
 
 
@@ -983,10 +888,6 @@ def start_to_conflict(gh):
     gh.responses[f"repos/{REPO}/pulls/7"] = pr() | {"mergeable": False}
 
 
-def move_base(gh):
-    gh.responses[f"repos/{REPO}/git/ref/heads/main"] = {"object": {"sha": "e" * 40}}
-
-
 @pytest.mark.parametrize("dry_run", [False, True])
 @pytest.mark.parametrize(
     "change", [move_head, make_draft, close, dismiss_approval, dismiss_second_approval, fail_check, request_changes, start_to_conflict, move_base]
@@ -1066,27 +967,27 @@ def test_a_run_that_waited_for_the_lock_goes_on_with_all_of_its_test_time(monkey
 def test_the_wait_for_the_lock_is_counted_from_its_own_start(monkeypatch):
     """Slow answers from GitHub before the wait must not shorten it."""
     set_wait_limit(monkeypatch)
-    second = {}
+    second = {"answers": []}
 
     class SlowGh(FakeGh):
         def __call__(self, args, env):
             if not self.calls:
                 time.sleep(0.3)
             answer = super().__call__(args, env)
-            second["last answer"] = time.monotonic()
+            second["answers"].append(time.monotonic())
             return answer
 
     def start_second(*_args, **_options):
         with monkeypatch.context() as short_wait:
             set_wait_limit(short_wait, wait=0.2)
             second["result"] = merge_pull_request(REPO, 7, "merge-token", gh=SlowGh(pr(), APPROVALS, [check()]))
-            second["gave up"] = time.monotonic()
         return CombinedTestResult("passed", MAIN)
 
     monkeypatch.setattr(node, "run_pull_request_combined_test", start_second)
     assert merge_pull_request(REPO, 7, "merge-token", gh=ready_gh()).output_state == "merged"
     assert second["result"].output_state == "blocked" and second["result"].changed is False
-    assert second["gave up"] - second["last answer"] >= 0.2
+    # After the wait, it asks GitHub about the PR once more.
+    assert max(later - earlier for earlier, later in itertools.pairwise(second["answers"])) >= 0.2
 
 
 def test_the_time_limits_are_those_of_the_contract():
@@ -1094,6 +995,7 @@ def test_the_time_limits_are_those_of_the_contract():
 
 
 FIELDS = {"output_state", "repo", "number", "reasons", "warnings", "dry_run", "changed", "planned_actions", "merged_sha", "branch_deleted"}
+FIELDS |= {"group", "group_state", "wait_s", "test_s"}
 
 
 @pytest.mark.parametrize("dry_run", [False, True])
