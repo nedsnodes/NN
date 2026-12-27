@@ -18,13 +18,17 @@ from typing import Any
 
 from nn.agent_systems.named_agents.named_agent_session_dialog import PACIFIC
 from nn.common.command_frame__common import ToolArgumentParser, print_tool_output
-from nn.common.transcript_read__common import EventKind, default_roots, list_record_events, list_transcripts, read_records, redact
+from nn.common.transcript_read__common import EventKind, default_roots, list_record_events, list_transcripts, read_records, redact, shorten_session_id
 
 TOOL_NAME = "transcript_search"
 DEFAULT_DAYS = 3.0
 DEFAULT_LIMIT = 30
 SHOWN_BESIDE_MATCH = 100  # characters on each side
 SHOWN_OF_MATCH = 300
+MAX_DAYS = 36_500
+OWN_COMMAND = re.compile(rf"-m\s+nn\.operations\.maintenance\.{TOOL_NAME}\b")
+# A variable that holds a credential, as env prints it. A password has no shape of its own, so redact can't know it.
+CREDENTIAL = re.compile(r"\b([A-Z0-9_]*(?:PASSWORD|PASSWD|SECRET|TOKEN|API_KEY)=[\"']?)[^\s\"'$<({]+")
 WORKERS = 8  # half of ned-box's processors
 EXIT_CODES = {"found": 0, "not_found": 1}
 
@@ -43,8 +47,7 @@ class Hit:
 
     @property
     def session(self) -> str:
-        """The start of the session's ID, or of a subagent's own, whose file is agent-ID.jsonl or, for a compaction, agent-acompact-ID.jsonl."""
-        return (self.path.stem.rpartition("-")[2] if self.path.stem.startswith("agent-") else self.path.stem)[:8]
+        return shorten_session_id(self.path)
 
     def to_line(self) -> str:
         who = f"{self.kind} ({self.speaker})" if self.speaker else self.kind
@@ -69,11 +72,11 @@ def search_transcript(transcript: tuple[Path, str], pattern: re.Pattern[str], ki
     own_calls: set[str] = set()  # a search's own command and answer hold the text that it searched for
     for line, when, record in read_records(path, start, end):
         for number, event in enumerate(list_record_events(record)):
-            if event.tool == "Bash" and TOOL_NAME in event.text:
+            if event.tool == "Bash" and OWN_COMMAND.search(event.text):
                 own_calls.add(event.call_id)
             if event.kind not in kinds or (event.call_id and event.call_id in own_calls):
                 continue
-            text = redact(event.text)
+            text = CREDENTIAL.sub(r"\1[REDACTED]", redact(event.text))
             if match := pattern.search(text):
                 shown = show_match(text, match)
                 hits.append(Hit(when, path, line, number, agent, event.kind, event.speaker or event.tool, shown, str(record.get("uuid") or "")))
@@ -81,17 +84,24 @@ def search_transcript(transcript: tuple[Path, str], pattern: re.Pattern[str], ki
 
 
 def search_transcripts(home: Path, pattern: re.Pattern[str], kinds: frozenset[str], agent: str, start: datetime, end: datetime, limit: int) -> dict[str, Any]:
-    transcripts = [(path, label) for path, label in list_transcripts(default_roots(home), start) if agent.casefold() in label.casefold()]
+    roots = default_roots(home)
+    transcripts = [(path, label) for path, label in list_transcripts(roots, start) if agent.casefold() in label.casefold()]
     if agent and not transcripts:
         raise ValueError(
             f"no transcript of an agent whose name holds {agent!r} was changed in that time; names look like ned-box:tools_manager or mac:nn-leader"
         )
     search = partial(search_transcript, pattern=pattern, kinds=kinds, start=start, end=end)
     with ProcessPoolExecutor(min(WORKERS, len(transcripts) or 1)) as pool:
-        found = sorted(hit for hits in pool.map(search, transcripts, chunksize=4) for hit in hits)
-    # A resumed or forked session repeats the records of the old one.
-    hits = list({(hit.uuid or (hit.path, hit.line), hit.number): hit for hit in reversed(found)}.values())[::-1]
+        found = [hit for hits in pool.map(search, transcripts, chunksize=4) for hit in hits]
+    # A resumed or forked session, or a subagent's, repeats records of the session it came from. The agent's own copy goes first.
+    unique: dict[Any, Hit] = {}
+    for hit in sorted(found, key=lambda hit: ("subagents" in hit.path.parts, hit)):
+        unique.setdefault((hit.uuid or (hit.path, hit.line), hit.number), hit)
+    hits = sorted(unique.values())
     shown = hits[-limit:]
+    warnings = [f"{root.path} is missing, so no session of {root.machine} was searched" for root in roots if not root.path.is_dir()]
+    if len(hits) > limit:
+        warnings.append(f"only the newest {limit} of {len(hits)} hits are shown; narrow the search with --kinds or --agent, or raise --limit")
     return {
         "output_state": "found" if hits else "not_found",
         "count": len(hits),
@@ -99,9 +109,7 @@ def search_transcripts(home: Path, pattern: re.Pattern[str], kinds: frozenset[st
         "hits": [hit.to_line() for hit in shown],
         "transcripts": {hit.session: str(hit.path) for hit in shown},
         "reasons": [] if hits else [f"nothing found in {len(transcripts)} transcripts since {start.astimezone(PACIFIC):%Y-%m-%d %H:%M %Z}"],
-        "warnings": [f"only the newest {limit} of {len(hits)} hits are shown; narrow the search with --kinds or --agent, or raise --limit"]
-        if len(hits) > limit
-        else [],
+        "warnings": warnings,
     }
 
 
@@ -110,7 +118,7 @@ def run_transcript_search_cli(argv: list[str] | None = None, home: Path | None =
         tool_name=TOOL_NAME,
         prog=f"uv run --project ~/NN python -m nn.operations.maintenance.{TOOL_NAME}",
         description=(
-            "Search the transcripts of NN's Claude sessions on ned-box, and its copies of the Mac's, which can be a minute or more behind. Codex and "
+            "Run this on ned-box. It searches the transcripts of NN's Claude sessions there, and its copies of the Mac's, which can be a minute or more behind. Codex and "
             "Gemini sessions aren't searched. Each hit is one line: Pacific time, agent, kind, the text around the match, and [SESSION:LINE]; "
             "transcripts gives each SESSION's file. A Bash call that names this command is left out, with its result. Exit 0 if something was found, 1 if nothing was, 2 if it could not search."
         ),
@@ -118,7 +126,7 @@ def run_transcript_search_cli(argv: list[str] | None = None, home: Path | None =
             "Kinds: user (what the user typed), peer (a message from another agent), program (the launch text, reminders, skills and task "
             "notifications), agent (what the agent wrote), call (a tool call, also a message that it sent), result (a call's result), failed (the "
             "result of a call that failed or was refused) and hook (what a hook told the agent). To prove that the user said something, use "
-            "citation_check."
+            "citation_check. Not searched: a slash command's name, and the reminders that the app puts before the user's words."
         ),
     )
     parser.add_argument("text", metavar="TEXT", help="the words to find, in this order; case and line breaks don't count")
@@ -133,11 +141,11 @@ def run_transcript_search_cli(argv: list[str] | None = None, home: Path | None =
         parser.error(f"--kinds must be some of {', '.join(EventKind)}, got {', '.join(sorted(unknown))}")
     if not args.text.strip():
         parser.error("TEXT is empty")
-    if args.days <= 0 or args.limit <= 0:
-        parser.error("--days and --limit must be above 0")
+    if not 0 < args.days <= MAX_DAYS or args.limit <= 0:
+        parser.error(f"--days must be above 0 and at most {MAX_DAYS}, and --limit above 0")
     try:
         pattern = build_pattern(args.text, args.regex)
-    except (re.error, OverflowError, RecursionError) as error:
+    except (re.error, ValueError, OverflowError, RecursionError) as error:
         parser.error(f"TEXT isn't a regular expression that Python can read: {error}")
     end = now or datetime.now(UTC)
     try:

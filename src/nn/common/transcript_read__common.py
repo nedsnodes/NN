@@ -28,6 +28,7 @@ _APP_REMINDER = re.compile(r"\s*<system-reminder>.*?</system-reminder>\s*", re.D
 _PEER_MESSAGE = re.compile(r"<cross-session-message\b.*</cross-session-message>", re.DOTALL)
 _SENDER = re.compile(r'<cross-session-message [^>]*?from-name="([^"]*)"')
 _COMMAND = re.compile(r"\s*<command-(?:name|message)>.*<command-args>(.*?)</command-args>", re.DOTALL)
+_NN_FOLDER = re.compile(r"-.*?-NN(-worktrees(-.*)?)?")  # of ~/NN and ~/NN-worktrees, and not of another project such as ~/NN-notes
 # The hook's shapes, but any of them from 20 characters on: a false alarm costs nothing here, a leak does. The widest sk- comes first.
 _SECRET_SHAPES = [rb"sk-[\w-]{20,}", *(re.sub(rb"\{\d+,\}", b"{20,}", shape) for _, shape in TOKEN_SHAPES)]
 _SECRET = re.compile(TOKEN_START + rb"(?:" + b"|".join(_SECRET_SHAPES) + rb")")
@@ -74,7 +75,7 @@ def list_transcripts(roots: list[TranscriptRoot], since: datetime) -> Iterator[t
     for root in roots:
         if root.required and not root.path.is_dir():
             raise FileNotFoundError(f"transcript folder not found: {root.path}; check the home path, then rerun")
-        for folder in sorted(root.path.glob(root.folder_glob)):
+        for folder in sorted(folder for folder in root.path.glob(root.folder_glob) if _NN_FOLDER.fullmatch(folder.name)):
             for path in sorted(folder.rglob("*.jsonl")):
                 if path.stat().st_mtime >= since.timestamp():
                     yield path, label_transcript(root.machine, root.path, path)
@@ -88,8 +89,13 @@ def label_transcript(machine: str, root: Path, path: Path) -> str:
         agent = agent.replace("-", "_")  # Claude Code writes the worktree tools_manager as tools-manager in the folder's name
     label = f"{machine}:{agent}"
     if "subagents" in path.parts:
-        label += f" subagent {path.stem.removeprefix('agent-')[:8]}"
+        label += f" subagent {shorten_session_id(path)}"
     return label
+
+
+def shorten_session_id(path: Path) -> str:
+    """The first 8 characters of a session's ID, or of a subagent's, whose file is agent-ID.jsonl or, for a compaction, agent-acompact-ID.jsonl."""
+    return (path.stem.rpartition("-")[2] if path.stem.startswith("agent-") else path.stem)[:8]
 
 
 def read_records(path: Path, start: datetime, end: datetime) -> Iterator[tuple[int, datetime, dict[str, Any]]]:
@@ -192,16 +198,16 @@ def _read_call(block: dict[str, Any]) -> TranscriptEvent:
     if tool == "Bash" and isinstance(given, dict):
         text = str(given.get("command") or "")
     elif tool == "SendMessage" and isinstance(given, dict):
-        text = f"to {given.get('to')}: {given.get('message')}"
+        text = f"to {given.get('to')}: {given.get('message') or ''}"
     else:
         text = "\n".join(_list_fields(given))
     return TranscriptEvent(EventKind.CALL, text, tool=tool, call_id=str(block.get("id") or ""))
 
 
 def _list_fields(value: Any, name: str = "") -> Iterator[str]:
-    """Not as JSON, in which a quote or a line break in a text would look different."""
+    """Not as JSON, in which a quote or a line break in a text would look different. A nested field is named OUTER.INNER."""
     if isinstance(value, dict | list):
-        for key, part in value.items() if isinstance(value, dict) else ((name, part) for part in value):
-            yield from _list_fields(part, key)
+        for key, part in value.items() if isinstance(value, dict) else (("", part) for part in value):
+            yield from _list_fields(part, ".".join(filter(None, (name, key))))
     else:
         yield f"{name}: {value}"
