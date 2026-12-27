@@ -40,16 +40,22 @@ def lines(read):
     return run
 
 
+@pytest.fixture
+def some_page(google, monkeypatch) -> list[dict]:
+    """A link that read shows as [[some_page]]."""
+    monkeypatch.setenv("NN_GDOCS_DEFAULT_FOLDER", google.nn_folder_id)
+    google.add(google.text("Text.\n"), doc_id=PAGE, title="some_page").drive = {"parents": [google.nn_folder_id]}
+    return google.text("some_page", link=PAGE_URL)
+
+
 def _heading(google, words: str, level: int = 1) -> list[dict]:
     return google.text(f"{words}\n", style=f"HEADING_{level}")
 
 
-def test_the_lines_stand_as_a_plain_read_shows_them(google, run_command, lines, monkeypatch) -> None:
-    monkeypatch.setenv("NN_GDOCS_DEFAULT_FOLDER", google.nn_folder_id)
-    google.add(google.text("Text.\n"), doc_id=PAGE, title="some_page").drive = {"parents": [google.nn_folder_id]}
+def test_the_lines_stand_as_a_plain_read_shows_them(google, run_command, lines, some_page) -> None:
     doc = google.add(
         google.text(HEADER + "Beta and "),
-        google.text("some_page", link=PAGE_URL),
+        some_page,
         google.text(" or "),
         google.text("this", link=URL),
         google.text(".\nNothing here.\n"),
@@ -69,6 +75,44 @@ def test_the_lines_stand_as_a_plain_read_shows_them(google, run_command, lines, 
     assert lines("beta") == lines("bEtA") == expected
     assert set(expected) <= set(run_command("read", google.doc_id).out["text"].split("\n"))
     assert lines("beta", options=("--link_addresses",)) == [expected[0].replace("[[some_page]]", f"[some_page]({PAGE_URL})"), *expected[1:]]
+
+
+@pytest.mark.parametrize(
+    ("words", "found"),
+    [
+        (["see some_page now"], "One"),
+        (["PAGE now"], "One"),
+        (["See SOME"], "One"),
+        (["see [[some_page]] now"], "One"),
+        (["see", "see some_page"], "One"),
+        (["both some_page and some_page here"], "Two"),
+        (["about some_page today"], "Heading"),
+        (["row some_page x"], "Table"),
+    ],
+    ids=["around_the_name", "from_inside_it", "up_to_inside_it", "typed_with_brackets", "found_by_two_words", "over_two_names", "heading", "table_row"],
+)
+def test_words_match_without_the_double_brackets_around_a_docs_name(google, lines, some_page, words, found) -> None:
+    table = google.table(["Name", "State"], ["LINK", "beta"])
+    doc = google.add(
+        *(google.text(HEADER), _heading(google, "Part"), google.text("See "), some_page, google.text(" now.\n")),
+        *(google.text("Both "), some_page, google.text(" and "), some_page, google.text(" here.\n"), table),
+        *(google.text("About "), some_page, _heading(google, " today"), google.text("Other.\n")),
+    )
+    doc.tokens[slice(*doc.find("LINK"))] = [*google.text("Row "), *some_page, *google.text(" x")]
+    shown = {
+        "One": ["# Part", "See [[some_page]] now."],
+        "Two": ["# Part", "Both [[some_page]] and [[some_page]] here."],
+        "Heading": ["# About [[some_page]] today"],
+        "Table": ["# Part", "| Name | State |", "| Row [[some_page]] x | beta |"],
+    }
+    assert lines(*words) == shown[found]
+
+
+def test_words_of_an_address_are_found_only_when_the_lines_show_it(google, read, lines, some_page) -> None:
+    google.add(google.text(HEADER + "See "), some_page, google.text(" now.\n"))
+    assert lines(PAGE, options=("--link_addresses",)) == [f"See [some_page]({PAGE_URL}) now."]
+    exit_code, out, _ = read(PAGE)
+    assert (exit_code, out) == (1, "")
 
 
 def test_each_hit_stands_below_its_nearest_heading_which_comes_once(google, lines) -> None:

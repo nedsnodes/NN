@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 from pathlib import Path
 
 import pytest
@@ -97,7 +98,9 @@ def test_without_a_version_from_google_nothing_is_written(google, run_command, d
     (found,) = run_command("docs_text_find", "beta").out["docs"]
     assert found["revision_id"] is None, found
     before = doc.snapshot()
-    _assert_conflict(apply(revision_id, REPLACE))
+    result = apply(revision_id, REPLACE)
+    _assert_conflict(result)
+    assert re.search(r"account.*\bmay not edit\b|account.*\b(can't|cannot|can not) edit\b", result.reasons, re.IGNORECASE), result
     assert google.writes_received == 0 and doc.snapshot() == before
 
 
@@ -119,6 +122,8 @@ def test_the_second_write_is_made_only_if_the_doc_is_as_the_first_left_it(google
     assert [change["status"] for change in result.out["changes"]] == ["applied", second], result
     assert "Some NEW text." in doc.view() and doc.view(accepted=False).startswith(f"Owner: {owner} ·"), doc.view()
     assert in_between != "no_version_in_the_answer" or google.writes_received == 1
+    if in_between != "nothing":
+        assert re.search(r"\b(read|search)\b.*\bagain\b", result.reasons, re.IGNORECASE) and "occurrence" in result.reasons, result
 
 
 @pytest.mark.parametrize("someone_writes", [False, True], ids=["alone", "someone_writes_in_between"])
