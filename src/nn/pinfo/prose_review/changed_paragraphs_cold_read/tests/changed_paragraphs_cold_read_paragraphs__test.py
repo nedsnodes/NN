@@ -42,6 +42,8 @@ Files end in `__init__` or *.py here.
 ```
 
 The last zebra leaves here.
+
+*Edit it directly (zebra\\_edit\\_\\*). Or suggest a change.*
 """
 
 
@@ -117,6 +119,7 @@ HIDES = "Its stripes are **very** dark. They hide it from my_big_lion here."
         pytest.param(edit("2. Close", "3\\. Close"), id="another number, as an exported page has it"),
         pytest.param(edit("**very**", "very"), id="bold taken away"),
         pytest.param(edit("says hello", "**says** hello"), id="bold added"),
+        pytest.param(edit("*Edit it", "Edit it").replace("a change.*", "a change."), id="italics around escaped marks taken away"),
         pytest.param(edit("says hello", "says *hello*"), id="italics added"),
         pytest.param(edit("says hello", "says _hello_"), id="italics with _ added"),
         pytest.param(edit("Take the red box", "**Take the red box**"), id="a bold list item"),
