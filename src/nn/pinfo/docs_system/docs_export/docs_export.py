@@ -5,7 +5,8 @@ Plain code, no model. Reads which Google Doc goes to which file from a local JSO
 paths live in Git.
 
 Modes:
-  - ``--export``: export every configured doc via ``nn-gdocs export --pending-suggestions apply``,
+  - ``--export``: export every configured doc via ``nn-gdocs export``, with its pending suggestions applied, except in the start docs
+    of named agents (START_DOCS_LIST_REL_PATH), which agents load as instructions,
     rewrite links to exported docs as relative ``.md`` paths, turn links to Drive-only docs into plain text, write
     the manifest (``docs_export_manifest.json``, beside this file), diff it against the previous committed manifest (reporting added and
     removed suggestion IDs so any rejected suggestion is explicitly caught and reverted), and run the gate.
@@ -33,6 +34,8 @@ from nn.common.nn_gdocs_run__common import NnGdocsError, find_nn_gdocs, run_nn_g
 
 DEFAULT_CONFIG_PATH = Path.home() / ".config" / "nedsnodes" / "docs-export.json"
 MANIFEST_REL_PATH = Path("src/nn/pinfo/docs_system/docs_export/docs_export_manifest.json")
+# Which docs named agents get at their start: {"kinds": {KIND: [{"file": PATH, ...}, ...]}}. The export leaves their pending suggestions out.
+START_DOCS_LIST_REL_PATH = Path("src/nn/agent_systems/agent_instructions/agent_start_files.json")
 # The gate looks here, and in the repo's root, for exports missing from the manifest.
 EXPORT_SEARCH_DIRS = ("docs", "src/nn")
 # Markdown under src/nn that isn't a docs export: plain_text_masters_export writes it.
@@ -221,6 +224,16 @@ def rewrite_links(
     return md.rstrip() + "\n"
 
 
+def load_start_docs(repo_root: Path) -> frozenset[str]:
+    """The repo-relative path of every start doc, whichever kind of agent gets it."""
+    path = repo_root / START_DOCS_LIST_REL_PATH
+    try:
+        kinds = json.loads(path.read_text(encoding="utf-8"))["kinds"]
+        return frozenset(entry["file"] for entries in kinds.values() for entry in entries)
+    except (OSError, ValueError, KeyError, TypeError, AttributeError) as exc:
+        raise DocsExportError(f"Can't use the list of start docs {path}: {type(exc).__name__}: {exc}") from exc
+
+
 def load_manifest(path: Path) -> dict[str, list[str]]:
     """Read the manifest into ``{repo_rel_path: sorted_suggestion_ids}``."""
     if not path.exists():
@@ -279,6 +292,7 @@ def export_docs(
     """Export every configured doc via ``nn-gdocs`` and write the manifest."""
     manifest_path = repo_root / MANIFEST_REL_PATH
     previous_manifest = load_manifest(manifest_path)
+    start_docs = load_start_docs(repo_root)
 
     # Fetch and validate every Drive export before modifying disk (so a mid-run Drive error
     # never deletes retired files or leaves a half-written tree).
@@ -288,7 +302,7 @@ def export_docs(
     for doc_id, repo_rel in sorted(config.doc_export_map.items(), key=lambda x: x[1]):
         if repo_rel in config.never_overwrite_files or repo_rel in config.accepted_only_files:
             continue
-        res = runner(["export", doc_id, "--pending-suggestions", "apply"])
+        res = runner(["export", doc_id, "--pending-suggestions", "exclude" if repo_rel in start_docs else "apply"])
         markdown = res["markdown"]
         sids = sorted(str(s) for s in (res.get("applied_suggestion_ids") or []))
         applied_by_file[repo_rel] = sids
@@ -319,7 +333,7 @@ def export_docs(
             removed_retired.append(old_rel)
 
     manifest_diff = diff_manifests(previous_manifest, applied_by_file)
-    manifest_payload = build_manifest_payload(applied_by_file, accepted_only_files=config.accepted_only_files)
+    manifest_payload = build_manifest_payload(applied_by_file, accepted_only_files=config.accepted_only_files | start_docs)
     manifest_path.parent.mkdir(parents=True, exist_ok=True)
     manifest_path.write_text(json.dumps(manifest_payload, indent=2, sort_keys=True) + "\n", encoding="utf-8")
 
