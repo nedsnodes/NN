@@ -343,6 +343,18 @@ IN_PLACE_OF_CODE = {
     "draft_only_a_mark_above": ("draft", "$ old\n$ low", "old\nlow", "- old\nlow NN Glossary", "$ old\n$ low NN Glossary", False),
     "draft_item_added": ("draft", "$ old", "old", "old\n- new", "$ old\n$ new", False),
     "draft_number_added": ("draft", "$ old", "old", "1. old", "$ 1. old", False),
+    "draft_typed_mark": ("draft", "$ # old", "# old", "# new tools__contract", "$ # new tools__contract", False),
+    "suggested_draft_item_above_a_typed_number": (
+        "suggested_draft",
+        "$ old\n$ low",
+        "old\nlow",
+        "- new\n1. tools__contract",
+        "new\n1. <tools__contract>",
+        True,
+    ),
+    "same_line_above_an_item_in_place_of_text": ("change_list", "$ same\nold", "same\nold", "same\n- tools__contract", "$ same\n<tools__contract>", False),
+    "same_item_above_an_item": ("change_list", "- same\n$ old", "same\nold", "same\n- tools__contract", "same\n<tools__contract>", True),
+    "item_that_joins_a_list_of_code": ("change_list", "$ old\n1. $ low", "old", "new\n1. tools__contract", "new\n<tools__contract>\n$ low", True),
 }
 
 
@@ -350,14 +362,17 @@ IN_PLACE_OF_CODE = {
 def test_new_text_in_place_of_code_stays_code_unless_it_makes_an_item_or_a_heading(
     google, titles, run_command, run_mcp_tool, tmp_path, how, old, find, new, after, warns
 ) -> None:
-    lines = [re.fullmatch(r"(- )?(# )?(\$ )?(.*)", line).groups() for line in old.splitlines()]
+    lines = [re.fullmatch(r"(- |1\. )?(# )?(\$ )?(.*)", line).groups() for line in old.splitlines()]
     code = [
-        google.text(f"{words}\n", bullet=bool(item), style="HEADING_1" if heading else None, font="Courier New" if font else None)
+        google.text(
+            f"{words}\n", bullet={None: False, "- ": True, "1. ": "number"}[item], style="HEADING_1" if heading else None, font="Courier New" if font else None
+        )
         for item, heading, font, words in lines
     ]
-    doc = google.add(google.text("Owner: x · #edit\n"), *code, google.text("End.\n"), title=OWN_TITLE)
+    tag = "#suggest" if how == "suggested_draft" else "#edit"
+    doc = google.add(google.text(f"Owner: x · {tag}\n"), *code, google.text("End.\n"), title=OWN_TITLE)
     before = doc.fonts()
-    if how == "draft":
+    if how in ("draft", "suggested_draft"):
         file = Path(run_command("doc_draft_save", google.doc_id, "--dir", str(tmp_path)).out["draft"])
         assert file.read_text().count(find) == 1, file.read_text()
         file.write_text(file.read_text().replace(find, new))
@@ -372,7 +387,7 @@ def test_new_text_in_place_of_code_stays_code_unless_it_makes_an_item_or_a_headi
     # Lines of ``` are the way to get a dropped code font back, so only the warning that it was dropped names them.
     dropped = not all(line.startswith("$ ") for line in after.splitlines())
     assert ["```" in warning for warning in out["warnings"] if "font" in warning] == ([dropped] if warns else []), out["warnings"]
-    assert how != "suggest" or doc.fonts(accepted=False) == before
+    assert not how.startswith("suggest") or doc.fonts(accepted=False) == before
 
 
 def test_the_docs_own_title_stays_plain(google, titles, run_ok) -> None:
