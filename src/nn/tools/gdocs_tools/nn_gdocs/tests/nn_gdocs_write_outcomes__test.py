@@ -130,6 +130,17 @@ def test_a_write_that_google_clearly_refuses_does_not_say_that_it_may_have_lande
     assert doc.snapshot() == before
 
 
+@pytest.mark.parametrize("name", ["comment", "suggest-replace", "doc_change_list_apply"])
+def test_a_comment_or_suggestion_that_google_did_not_save_is_an_error(google, run_command, doc, tmp_path, name) -> None:
+    """Google answers with HTTP 200, and only commentUpdateState says it."""
+    google.write_failure = "NOT_SAVED"
+    path = tmp_path / "changes.json"
+    path.write_text(json.dumps(CHANGES))
+    argv = {command.name: command.argv for command in FINDING_COMMANDS}.get(name) or ["--changes", str(path), "--mode", "suggest"]
+    result = run_command(name, google.doc_id, *argv)
+    assert (result.state, result.exit_code) == ("error", 2) and "commentUpdateState" in result.reasons, result
+
+
 @pytest.mark.parametrize("failure", NO_CLEAR_ANSWER, ids=_name)
 def test_a_doc_change_list_with_no_clear_answer_says_that_it_may_have_landed(google, run_mcp_tool, doc, failure) -> None:
     google.write_failure = failure
