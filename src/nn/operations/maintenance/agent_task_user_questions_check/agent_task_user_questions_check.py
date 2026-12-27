@@ -61,8 +61,8 @@ def find_tasks_without_question(tasks: list[AgentTask], user_tasks_text: str) ->
         and task.task_id not in TASKS_WITHOUT_A_QUESTION
     ]
     headings = find_question_headings(user_tasks_text)
-    if waiting and not headings:
-        raise ValueError(f"{USER_TASKS_TITLE} has no level 3 heading, so it can't be compared; if its form changed, change find_question_headings")
+    if waiting and not headings and "\n## " not in user_tasks_text:  # an empty list still has its two parts, each a level 2 heading
+        raise ValueError(f"{USER_TASKS_TITLE} has no level 2 or 3 heading, so it can't be compared; if its form changed, change find_question_headings")
     return [task for task in waiting if not any(f'"{heading}"' in normalize_text(task.next_step) for heading in headings)]
 
 
@@ -89,7 +89,7 @@ def build_message(tasks: list[AgentTask]) -> str:
                 f"- Nobody has asked the user yet: add the question to {USER_TASKS_TITLE} yourself, as section 5 of user_tasks_list_updating__runbook says, "
                 "and then name its heading in the same way."
             ),
-            "- The user has answered: take user out of #blocked_by, and go on with the task.",
+            "- The user has answered: take user out of #blocked_by, and do as they decided, once nothing else blocks the task.",
             "- The question isn't ready to be asked: put event in #blocked_by, and say in Next step what it waits for.",
             "If a row isn't yours, send this to its owner, or to nn-leader if it is unclaimed.",
         ]
