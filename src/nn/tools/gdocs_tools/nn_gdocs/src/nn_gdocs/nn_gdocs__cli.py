@@ -541,7 +541,7 @@ def build_parser() -> argparse.ArgumentParser:
         "--lines_with",
         metavar="WORDS",
         action="append",
-        help="Print only the lines that hold WORDS (any case), as plain text: each below its heading, a table's row also below the table's first row. "
+        help="Print only the lines that hold WORDS (any case, with or without the [[ and ]] around a doc's name), as plain text: each below its heading, a table's row also below the table's first row. "
         "Give it again for other WORDS: a line needs only one of them. With --section, only that section is searched.",
     )
     trim = rd.add_argument_group(
@@ -750,32 +750,22 @@ def build_parser() -> argparse.ArgumentParser:
         help="Export accepted Google Doc content to Markdown (.md).",
         description=(
             "Export accepted Google Doc content to Markdown via Docs API PREVIEW_WITHOUT_SUGGESTIONS "
-            "(omitting pending Suggested Edits and comments by default; pass --drive-export for raw Drive Markdown export). "
+            "(omitting pending Suggested Edits and comments by default). "
             "Exit 0 if exported, 1 if doc/tab not found or target exists without overwrite, 2 on error."
         ),
     )
     ex.add_argument("doc", help="Document ID or URL.")
     ex.add_argument("-o", "--output", type=Path, help="Optional destination .md file path.")
-    ex.add_argument("--tab", help="Optional tab ID or title (used in default Docs API export).")
+    ex.add_argument("--tab", help="Optional tab ID or title.")
     ex.add_argument(
         "--pending-suggestions",
         choices=["exclude", "apply"],
         default="exclude",
         help=(
-            "How to handle pending Suggested Edits in Docs API export: "
+            "How to handle pending Suggested Edits: "
             "'exclude' (default, PREVIEW_WITHOUT_SUGGESTIONS) exports already-accepted text only; "
             "'apply' (PREVIEW_SUGGESTIONS_ACCEPTED) applies pending suggestions and lists applied_suggestion_ids."
         ),
-    )
-    ex.add_argument(
-        "--drive-export",
-        action="store_true",
-        help="Use legacy Drive API text/markdown export instead of Docs API export. It merges pending suggestions into the text (incompatible with --tab or --pending-suggestions apply).",
-    )
-    ex.add_argument(
-        "--unescape",
-        action="store_true",
-        help="With --drive-export, strip Google Markdown export backslash escapes (\\--, \\~/, \\_, \\#, etc.) in prose.",
     )
 
     # create
@@ -1068,7 +1058,6 @@ def build_parser() -> argparse.ArgumentParser:
     cm.add_argument("--quote", required=True, help="Exact text in doc to highlight and anchor to.")
     cm.add_argument("--text", required=True, help="Comment body.")
     cm.add_argument("--occurrence", type=int, help=OCCURRENCE_HELP)
-    cm.add_argument("--assignee", help="Optional email address to assign the comment to.")
     cm.add_argument("--tab", help="Optional tab ID or title.")
 
     # reply
@@ -1086,7 +1075,6 @@ def build_parser() -> argparse.ArgumentParser:
     ry.add_argument("--text", required=True, help="Reply body.")
     ry.add_argument("--resolve", action="store_true", help="Resolve the thread with this reply. Refused unless an agent account started the thread.")
     ry.add_argument("--reopen", action="store_true", help="Reopen the thread with this reply.")
-    ry.add_argument("--assignee", help="Optional email address to reassign the thread to.")
 
     # docs_text_find
     tf = sub.add_parser(
@@ -1363,9 +1351,7 @@ def _dispatch(args: argparse.Namespace, parser: argparse.ArgumentParser) -> int:
                     client.export_markdown(
                         args.doc,
                         output_path=args.output,
-                        unescape=args.unescape,
                         tab_id=args.tab,
-                        drive_export=args.drive_export,
                         pending_suggestions=args.pending_suggestions,
                     )
                 )
@@ -1477,7 +1463,6 @@ def _dispatch(args: argparse.Namespace, parser: argparse.ArgumentParser) -> int:
                 quote=args.quote,
                 text=args.text,
                 occurrence=args.occurrence,
-                assignee=args.assignee,
                 tab_id=args.tab,
             )
             _print_json(_with_how_to_change(add_calling_agent_after(client, res, post=args.text)))
@@ -1489,7 +1474,6 @@ def _dispatch(args: argparse.Namespace, parser: argparse.ArgumentParser) -> int:
                 text=args.text,
                 resolve=args.resolve,
                 reopen=args.reopen,
-                assignee=args.assignee,
             )
             _print_json(_with_output_state(add_calling_agent_after(client, res, post=args.text).model_dump()))
         elif args.command == "notified_agents_change":

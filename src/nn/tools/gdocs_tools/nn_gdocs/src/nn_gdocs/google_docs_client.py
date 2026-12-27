@@ -1211,7 +1211,6 @@ def build_insert_comment_requests(
     anchor: TextRange,
     content: str,
     *,
-    assignee_email: str | None = None,
     required_revision_id: str | None = None,
 ) -> dict[str, Any]:
     """Build a native Google Docs API v1 InsertCommentRequest payload."""
@@ -1221,8 +1220,6 @@ def build_insert_comment_requests(
         "content": content,
         "range": anchor.to_api_range(),
     }
-    if assignee_email:
-        req["assigneeEmailAddress"] = assignee_email
     payload: dict[str, Any] = {"requests": [{"insertComment": req}]}
     if required_revision_id:
         payload["writeControl"] = {"requiredRevisionId": required_revision_id}
@@ -1235,23 +1232,18 @@ def build_reply_comment_requests(
     *,
     suggestion_id: str | None = None,
     action: Literal["RESOLVE", "REOPEN"] | None = None,
-    assignee_email: str | None = None,
 ) -> dict[str, Any]:
     """Build a native Google Docs API v1 AddCommentReplyRequest payload."""
     if bool(comment_id) == bool(suggestion_id):
         raise ValueError("Provide exactly one of comment_id or suggestion_id.")
-    if suggestion_id and (action or assignee_email):
-        raise ValueError("Google Docs API does not allow resolve/reopen or assignee on suggestion-thread replies.")
-    if assignee_email and action:
-        raise ValueError("Google Docs API does not allow combining assignee with resolve/reopen.")
+    if suggestion_id and action:
+        raise ValueError("Google Docs API does not allow resolve/reopen on suggestion-thread replies.")
 
     if not content.strip():
         raise ValueError("The reply is empty; give its text.")
     post: dict[str, Any] = {"content": content}
     if action:
         post["commentAction"] = action
-    if assignee_email:
-        post["assigneeEmail"] = assignee_email
 
     reply_req: dict[str, Any] = {"post": post}
     if comment_id:
@@ -1541,152 +1533,6 @@ def _supports_safe_dir_fd() -> bool:
         and os.unlink in os.supports_dir_fd
         and os.mkdir in os.supports_dir_fd
     )
-
-
-_FENCE_OPEN_RE = re.compile(r"^ {0,3}(`{3,}|~{3,})")
-# Rendering-safe CommonMark punctuation escapes emitted by Google Docs Markdown export.
-# Excludes `<`, `>` (would create hidden HTML), `*` (would create emphasis/bullets),
-# and `|` on table rows (would break table columns). Line-start block markers (`\#`, `\- `,
-# `\+ `, `1\. `) are also preserved so unescaping never turns prose into headings or lists.
-_SAFE_UNESCAPE_CHARS = frozenset(r"\#-.[]_~+!={}()")
-_SAFE_UNESCAPE_CHARS_NON_TABLE = _SAFE_UNESCAPE_CHARS | frozenset("|")
-_LINE_START_ORDERED_LIST_RE = re.compile(r"^ {0,3}\d+$")
-
-
-def _unescape_prose_segment(
-    segment: str,
-    *,
-    at_line_start: bool,
-    allowed_chars: frozenset[str],
-    prefix_so_far: str,
-) -> str:
-    out: list[str] = []
-    i = 0
-    n = len(segment)
-    while i < n:
-        ch = segment[i]
-        if ch == "\\" and i + 1 < n and segment[i + 1] in allowed_chars:
-            nxt = segment[i + 1]
-            before = prefix_so_far + "".join(out)
-            is_line_lead = at_line_start and not before.strip()
-            # Keep line-start block syntax escaped so prose never renders as headings or lists.
-            if is_line_lead and nxt == "#":
-                out.append("\\#")
-                i += 2
-                continue
-            if is_line_lead and nxt in ("-", "+") and (i + 2 == n or segment[i + 2].isspace()):
-                out.append(f"\\{nxt}")
-                i += 2
-                continue
-            if at_line_start and nxt == "." and _LINE_START_ORDERED_LIST_RE.match(before) and (i + 2 == n or segment[i + 2].isspace()):
-                out.append("\\.")
-                i += 2
-                continue
-            out.append(nxt)
-            i += 2
-            continue
-        out.append(ch)
-        i += 1
-    return "".join(out)
-
-
-def _unescape_markdown_line(line: str, *, is_table_row: bool) -> str:
-    """Unescape prose on one line while skipping inline backtick code spans and escaped backticks."""
-    allowed = _SAFE_UNESCAPE_CHARS if is_table_row else _SAFE_UNESCAPE_CHARS_NON_TABLE
-    out: list[str] = []
-    prose_start = 0
-    i = 0
-    n = len(line)
-    while i < n:
-        # Skip escaped backticks (`\` + `` ` ``) so they never open an inline code span.
-        if line[i] == "\\" and i + 1 < n and line[i + 1] == "`":
-            i += 2
-            continue
-        if line[i] == "`":
-            tick_end = i
-            while tick_end < n and line[tick_end] == "`":
-                tick_end += 1
-            delim = line[i:tick_end]
-            # Find matching closing run of the exact same length.
-            search = tick_end
-            close_start = -1
-            while search < n:
-                pos = line.find(delim, search)
-                if pos == -1:
-                    break
-                after = pos + len(delim)
-                before_is_tick = pos > tick_end and line[pos - 1] == "`"
-                after_is_tick = after < n and line[after] == "`"
-                if not before_is_tick and not after_is_tick:
-                    close_start = pos
-                    break
-                search = pos + 1
-            if close_start != -1:
-                if i > prose_start:
-                    out.append(
-                        _unescape_prose_segment(
-                            line[prose_start:i],
-                            at_line_start=(prose_start == 0),
-                            allowed_chars=allowed,
-                            prefix_so_far="".join(out),
-                        )
-                    )
-                code_end = close_start + len(delim)
-                out.append(line[i:code_end])
-                i = code_end
-                prose_start = code_end
-                continue
-            i = tick_end
-            continue
-        i += 1
-
-    if prose_start < n:
-        out.append(
-            _unescape_prose_segment(
-                line[prose_start:n],
-                at_line_start=(prose_start == 0),
-                allowed_chars=allowed,
-                prefix_so_far="".join(out),
-            )
-        )
-    return "".join(out)
-
-
-def unescape_google_markdown(markdown: str) -> str:
-    """Strip rendering-safe Google Docs Markdown export backslash escapes from prose.
-
-    Unescapes mid-line command/ID/tag punctuation (``\\--``, ``\\~/``, ``\\#``, ``\\_``,
-    ``\\.``, ``\\[``, ``\\]``, etc.) while preserving Markdown rendering: fenced code blocks
-    (respecting fence character and length), inline code spans (ignoring escaped ``\\```),
-    ``\\<``/``\\>`` (no hidden HTML), ``\\*`` (no accidental emphasis), line-start ``\\#`` /
-    ``\\- `` / ``1\\. `` (no accidental headings or lists), non-punctuation escapes like
-    ``\\n``, and escaped table pipes (``\\|``) on Markdown table rows.
-    """
-    out_lines: list[str] = []
-    fence_char: str | None = None
-    fence_len = 0
-    for raw_line in markdown.splitlines(keepends=True):
-        if fence_char is None:
-            m_open = _FENCE_OPEN_RE.match(raw_line)
-            if m_open:
-                marker = m_open.group(1)
-                fence_char = marker[0]
-                fence_len = len(marker)
-                out_lines.append(raw_line)
-                continue
-        else:
-            stripped = raw_line.strip()
-            if len(stripped) >= fence_len and set(stripped) == {fence_char} and len(raw_line) - len(raw_line.lstrip(" ")) <= 3:
-                fence_char = None
-                fence_len = 0
-            out_lines.append(raw_line)
-            continue
-
-        line_stripped = raw_line.strip()
-        is_table_row = len(line_stripped) >= 3 and line_stripped.startswith("|") and line_stripped.endswith("|") and line_stripped.count("|") >= 2
-        out_lines.append(_unescape_markdown_line(raw_line, is_table_row=is_table_row))
-
-    return "".join(out_lines)
 
 
 def _validate_contained_relative_parts(output_path: str | Path, allowed_dir: str | Path) -> tuple[Path, tuple[str, ...]]:
@@ -2026,37 +1872,18 @@ class GoogleDocsClient:
         output_path: str | Path | None = None,
         allowed_dir: str | Path | None = None,
         overwrite: bool = True,
-        unescape: bool = False,
         tab_id: str | None = None,
-        drive_export: bool = False,
         pending_suggestions: Literal["exclude", "apply"] = "exclude",
     ) -> dict[str, Any]:
         """Export a Google Doc to Markdown.
 
-        By default (``drive_export=False``, ``pending_suggestions="exclude"``), fetches the
-        document through Docs API v1 with ``suggestionsViewMode=PREVIEW_WITHOUT_SUGGESTIONS``
-        so only already-accepted text is exported. Pass ``pending_suggestions="apply"`` to
+        By default (``pending_suggestions="exclude"``), fetches the document through
+        Docs API v1 with ``suggestionsViewMode=PREVIEW_WITHOUT_SUGGESTIONS`` so only already-accepted text is exported. Pass ``pending_suggestions="apply"`` to
         export via ``PREVIEW_SUGGESTIONS_ACCEPTED`` with every pending suggestion cleanly
         applied (recording ``applied_suggestion_ids`` from the selected tab in the result JSON).
-        Pass ``drive_export=True`` for legacy Drive API v3 raw ``text/markdown`` export.
-
-        Raises ``ValueError`` if incompatible flags are combined:
-        - ``pending_suggestions`` is not ``"exclude"`` or ``"apply"``;
-        - ``drive_export=True`` with ``tab_id``, a ``?tab=`` URL, or ``pending_suggestions="apply"``;
-        - ``unescape=True`` without ``drive_export=True``.
         """
         if pending_suggestions not in ("exclude", "apply"):
             raise ValueError(f"Invalid pending_suggestions {pending_suggestions!r}; expected 'exclude' or 'apply'.")
-        _, url_tab = extract_doc_and_tab(doc_id_or_url)
-        if drive_export and (tab_id is not None or url_tab is not None):
-            raise ValueError("Cannot combine drive_export (--drive-export) with tab_id (--tab) or a ?tab= URL; Drive export always exports the whole document.")
-        if drive_export and pending_suggestions != "exclude":
-            raise ValueError(
-                "Cannot combine drive_export (--drive-export) with pending_suggestions='apply' (--pending-suggestions apply); "
-                "Drive export does not support Docs API suggestionsViewMode."
-            )
-        if unescape and not drive_export:
-            raise ValueError("Cannot use unescape (--unescape) without drive_export (--drive-export); Docs API export does not emit Drive backslash escapes.")
 
         doc_id, effective_tab, tab_id_only = self._resolve_doc_and_tab(doc_id_or_url, tab_id)
         validated_root_and_parts: tuple[Path, tuple[str, ...]] | None = None
@@ -2064,81 +1891,70 @@ class GoogleDocsClient:
             validated_root_and_parts = _validate_contained_relative_parts(output_path, allowed_dir)
 
         extra_fields: dict[str, Any] = {}
-        if drive_export:
-            markdown = self._request_text(
-                "GET",
-                f"{DRIVE_API}/{doc_id}/export",
-                operation="drive.files.export",
-                params={"mimeType": "text/markdown"},
-            )
-            if unescape:
-                markdown = unescape_google_markdown(markdown)
-            export_mode = "drive_markdown"
-        else:
-            view_mode = "PREVIEW_SUGGESTIONS_ACCEPTED" if pending_suggestions == "apply" else "PREVIEW_WITHOUT_SUGGESTIONS"
-            raw = self.get_raw_doc(
+        view_mode = "PREVIEW_SUGGESTIONS_ACCEPTED" if pending_suggestions == "apply" else "PREVIEW_WITHOUT_SUGGESTIONS"
+        raw = self.get_raw_doc(
+            doc_id,
+            include_comments=False,
+            suggestions_view_mode=view_mode,
+        )
+        applied_suggestion_ids: list[str] | None = None
+        revision_unverified = False
+        if pending_suggestions == "apply":
+            raw_inline = self.get_raw_doc(
                 doc_id,
                 include_comments=False,
-                suggestions_view_mode=view_mode,
+                suggestions_view_mode="SUGGESTIONS_INLINE",
             )
-            applied_suggestion_ids: list[str] | None = None
-            revision_unverified = False
-            if pending_suggestions == "apply":
+            if raw.get("revisionId") != raw_inline.get("revisionId"):
+                # Retry once on concurrent edit between the applied preview and inline reads.
+                raw = self.get_raw_doc(
+                    doc_id,
+                    include_comments=False,
+                    suggestions_view_mode=view_mode,
+                )
                 raw_inline = self.get_raw_doc(
                     doc_id,
                     include_comments=False,
                     suggestions_view_mode="SUGGESTIONS_INLINE",
                 )
                 if raw.get("revisionId") != raw_inline.get("revisionId"):
-                    # Retry once on concurrent edit between the applied preview and inline reads.
-                    raw = self.get_raw_doc(
-                        doc_id,
-                        include_comments=False,
-                        suggestions_view_mode=view_mode,
+                    raise RevisionConflictError(
+                        f"Document revision changed between PREVIEW_SUGGESTIONS_ACCEPTED ({raw.get('revisionId')!r}) "
+                        f"and SUGGESTIONS_INLINE ({raw_inline.get('revisionId')!r}) reads; retry export."
                     )
-                    raw_inline = self.get_raw_doc(
-                        doc_id,
-                        include_comments=False,
-                        suggestions_view_mode="SUGGESTIONS_INLINE",
-                    )
-                    if raw.get("revisionId") != raw_inline.get("revisionId"):
-                        raise RevisionConflictError(
-                            f"Document revision changed between PREVIEW_SUGGESTIONS_ACCEPTED ({raw.get('revisionId')!r}) "
-                            f"and SUGGESTIONS_INLINE ({raw_inline.get('revisionId')!r}) reads; retry export."
-                        )
-                revision_unverified = raw.get("revisionId") is None or raw_inline.get("revisionId") is None
-                applied_suggestion_ids = collect_tab_suggestion_ids(
-                    raw_inline,
-                    tab_id=effective_tab,
-                    tab_id_only=tab_id_only,
-                )
-            drop_notified_entry(raw)
-            rendered = render_accepted_markdown(raw, tab_id=effective_tab, tab_id_only=tab_id_only)
-            markdown = rendered.markdown
-            export_mode = "docs_suggestions_applied" if pending_suggestions == "apply" else "docs_accepted"
-            extra_fields["pending_suggestions"] = pending_suggestions
-            extra_fields["tab_id"] = rendered.tab_id
-            extra_fields["tab_count"] = rendered.tab_count
-            extra_fields["dropped_elements"] = rendered.dropped_elements
-            if applied_suggestion_ids is not None:
-                extra_fields["applied_suggestion_ids"] = applied_suggestion_ids
-            warnings: list[str] = []
-            if revision_unverified:
-                warnings.append(
-                    "Revision not verified between PREVIEW_SUGGESTIONS_ACCEPTED and SUGGESTIONS_INLINE reads "
-                    "(Docs API omitted revisionId, e.g. commenter-only access)."
-                )
-            if rendered.skipped_tabs:
-                extra_fields["skipped_tabs"] = rendered.skipped_tabs
-                warnings.append(
-                    f"Exported tab {rendered.tab_id!r} (1 of {rendered.tab_count} tabs); "
-                    f"skipped {len(rendered.skipped_tabs)} other tab(s). Pass --tab to export another tab."
-                )
-            if rendered.dropped_elements:
-                parts = [f"{k}={v}" for k, v in sorted(rendered.dropped_elements.items())]
-                warnings.append(f"Dropped non-Markdown element(s): {', '.join(parts)}.")
-            if warnings:
-                extra_fields["warnings"] = warnings
+            revision_unverified = raw.get("revisionId") is None or raw_inline.get("revisionId") is None
+            applied_suggestion_ids = collect_tab_suggestion_ids(
+                raw_inline,
+                tab_id=effective_tab,
+                tab_id_only=tab_id_only,
+            )
+        drop_notified_entry(raw)
+        rendered = render_accepted_markdown(raw, tab_id=effective_tab, tab_id_only=tab_id_only)
+        markdown = rendered.markdown
+        export_mode = "docs_suggestions_applied" if pending_suggestions == "apply" else "docs_accepted"
+        extra_fields["pending_suggestions"] = pending_suggestions
+        extra_fields["tab_id"] = rendered.tab_id
+        extra_fields["tab_count"] = rendered.tab_count
+        extra_fields["dropped_elements"] = rendered.dropped_elements
+        if applied_suggestion_ids is not None:
+            extra_fields["applied_suggestion_ids"] = applied_suggestion_ids
+        warnings: list[str] = []
+        if revision_unverified:
+            warnings.append(
+                "Revision not verified between PREVIEW_SUGGESTIONS_ACCEPTED and SUGGESTIONS_INLINE reads "
+                "(Docs API omitted revisionId, e.g. commenter-only access)."
+            )
+        if rendered.skipped_tabs:
+            extra_fields["skipped_tabs"] = rendered.skipped_tabs
+            warnings.append(
+                f"Exported tab {rendered.tab_id!r} (1 of {rendered.tab_count} tabs); "
+                f"skipped {len(rendered.skipped_tabs)} other tab(s). Pass --tab to export another tab."
+            )
+        if rendered.dropped_elements:
+            parts = [f"{k}={v}" for k, v in sorted(rendered.dropped_elements.items())]
+            warnings.append(f"Dropped non-Markdown element(s): {', '.join(parts)}.")
+        if warnings:
+            extra_fields["warnings"] = warnings
 
         result: dict[str, Any] = {
             "output_state": "ok",
@@ -3493,7 +3309,6 @@ class GoogleDocsClient:
         quote: str,
         text: str,
         occurrence: int | None = None,
-        assignee: str | None = None,
         tab_id: str | None = None,
     ) -> WriteResult:
         """Create a native text-anchored inline comment on ``quote``."""
@@ -3504,7 +3319,6 @@ class GoogleDocsClient:
         payload = build_insert_comment_requests(
             anchor,
             text,
-            assignee_email=assignee,
             required_revision_id=raw.get("revisionId"),
         )
         return self.batch_update(doc_id, payload).model_copy(update={"how_to_change": how, "is_agent_settled": is_calling_agent_settled(raw)})
@@ -3518,7 +3332,6 @@ class GoogleDocsClient:
         text: str,
         resolve: bool = False,
         reopen: bool = False,
-        assignee: str | None = None,
     ) -> WriteResult:
         """Reply to (and optionally resolve/reopen) an existing comment or suggestion thread.
 
@@ -3537,7 +3350,6 @@ class GoogleDocsClient:
             content=text,
             suggestion_id=suggestion_id,
             action=action,
-            assignee_email=assignee,
         )
         if resolve and comment_id:
             raw = self.get_raw_doc(doc_id_or_url, include_comments=True)
