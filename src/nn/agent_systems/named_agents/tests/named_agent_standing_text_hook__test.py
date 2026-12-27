@@ -16,6 +16,7 @@ REPOSITORY = next(folder for folder in Path(__file__).resolve().parents if (fold
 NAME, ACCOUNT, INSTRUCTIONS_ID = "trial", "test-account", "INSTRUCTIONS"
 INSTRUCTIONS = "THE INTRODUCTION.\n\n## At the Start\n\nTHE FIRST READS.\n\n## Durable\n\nTHE LASTING PART.\n"
 CHANGED = INSTRUCTIONS.replace("LASTING", "CHANGED")
+SHARED_KINDS = ("named_agent", "test_manager", "coder", "test_coder")
 COMPACTED = {"hook_event_name": "SessionStart", "source": "compact"}
 COMPACTS_SOON = {"hook_event_name": "PreCompact", "trigger": "auto"}
 
@@ -161,7 +162,8 @@ def test_without_a_shared_text_it_says_so_and_sends_the_agent_to_the_instruction
     assert_sends_to_the_file(printed, session)
 
 
-def test_an_output_of_more_than_10000_characters_only_sends_the_agent_to_the_instructions_file(session, hook):
+@pytest.mark.parametrize("agent_name", ["trial_coder"])
+def test_an_output_of_more_than_10000_characters_only_sends_the_agent_to_the_files_that_hold_its_instructions(session, hook):
     def print_with(letters):
         session.docs[INSTRUCTIONS_ID] = CHANGED.replace("THE CHANGED PART.", "é" * letters)
         return hook(COMPACTED)
@@ -172,6 +174,8 @@ def test_an_output_of_more_than_10000_characters_only_sends_the_agent_to_the_ins
     too_long = print_with(fitting + 1)
     assert "é" not in too_long
     assert_sends_to_the_file(too_long, session)
+    named = {kind for kind in SHARED_KINDS if re.search(rf"(?<!\w){session.shared_text(kind).name}", too_long)}
+    assert named == {"named_agent", "coder"}
 
 
 def merge(box):
