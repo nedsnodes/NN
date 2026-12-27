@@ -190,7 +190,8 @@ class DocTree:
         roles = ("test_manager", "manager") if doc.subtype == "test_plan" else ("manager",)
         folder = doc.system_folder
         while folder:
-            system = folder.rpartition("/")[2].lower()
+            # The agent's name may have _system where the folder's has none, or the other way round: docs_manager owns docs_system.
+            system = folder.rpartition("/")[2].lower().removesuffix("_system")
             page = self.main_pages.get(folder)
             manager = self.page_managers.get(page.name, "") if page else ""
             by_folder = [f"{system}{middle}_{role}" for role in roles for middle in ("", "_system")]

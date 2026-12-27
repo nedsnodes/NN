@@ -636,6 +636,17 @@ def test_a_test_plan_is_the_managers_when_no_test_manager_is_live(sweep: Sweep) 
     assert sweep.run("--field", "owner")[0] == 0
 
 
+def test_an_agent_owns_the_folder_whose_name_has_system_where_its_own_has_none(sweep: Sweep) -> None:
+    """docs_manager and docs_test_manager own pinfo/docs_system, and not pinfo_manager, whose folder is above it."""
+    add_pinfo(sweep.drive)
+    sweep.drive.texts["agents_roster"] += "| docs_manager | Its area | yes |\n| docs_test_manager | Its area | yes |\n"
+    sweep.drive.add("b__HLD", page("docs_manager"), "pinfo/docs_system/docs")
+    sweep.drive.add("b__test_plan", page("docs_test_manager"), "pinfo/docs_system/docs")
+    assert sweep.run("--field", "owner")[1]["differences"] == []
+    sweep.drive.add("c__HLD", page("pinfo_manager"), "pinfo/docs_system")
+    assert difference(sweep.run("--field", "owner")[1], "c__HLD", "owner")["best_guess"] == "pinfo_manager"
+
+
 def test_an_agent_named_after_the_system_owns_its_folder_and_not_the_agent_of_the_folder_above(sweep: Sweep) -> None:
     add_code_review(sweep.drive, "code_review_system_manager", "code_review_system_test_manager")
     docs = {"b__HLD": "code_review_system_manager", "b__test_plan": "code_review_system_test_manager"}
