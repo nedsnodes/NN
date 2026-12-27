@@ -431,7 +431,7 @@ def test_a_token_with_a_line_break_is_an_error_that_does_not_show_it(google, run
     token_file.write_text(json.dumps(json.loads(token_file.read_text()) | {"token": "firsthalf\nsecondhalf"}))
     commands = [
         ["read", google.doc_id],
-        ["export", google.doc_id, "--drive-export"],
+        ["export", google.doc_id],
         ["edit-append", google.doc_id, "--text", "NEW"],
         ["create", "--title", "Fresh"],
     ]
@@ -442,7 +442,7 @@ def test_a_token_with_a_line_break_is_an_error_that_does_not_show_it(google, run
         assert "firsthalf" not in shown and "secondhalf" not in shown, shown
     for tool, arguments in (
         ("gdocs_read", {"doc_id_or_url": google.doc_id}),
-        ("gdocs_export_md", {"doc_id_or_url": google.doc_id, "drive_export": True}),
+        ("gdocs_export_md", {"doc_id_or_url": google.doc_id}),
         ("gdocs_edit_append", {"doc_id_or_url": google.doc_id, "text": "NEW"}),
         ("gdocs_create", {"title": "Fresh"}),
     ):
