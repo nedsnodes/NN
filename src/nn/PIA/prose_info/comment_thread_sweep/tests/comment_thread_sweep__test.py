@@ -2119,6 +2119,14 @@ def test_a_damaged_notified_state_ends_the_run_after_the_messages(command: Comma
     assert command.tell_decisions("--doc", "DOC", mode=mode)[0] == 0  # such a run doesn't read the file
 
 
+@pytest.mark.parametrize("content", ["{", "[]"])
+def test_a_damaged_notified_state_ends_the_run_though_no_doc_has_the_entry(command: Command, content: str) -> None:
+    command.notified_state.write_text(content)
+    set_doc(command, notified=())
+    code, output = command.tell_decisions()
+    assert (code, output["output_state"], bool(output["reasons"]), command.notified_state.read_text()) == (2, "error", True, content)
+
+
 def test_a_doc_that_could_not_be_read_keeps_its_time(command: Command) -> None:
     set_doc(command)
     command.tell_decisions()
