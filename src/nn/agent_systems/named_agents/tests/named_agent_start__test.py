@@ -1652,6 +1652,8 @@ def test_the_previous_dialog_goes_by_what_the_park_really_prints(box, read_dialo
 USER_WROTE = {"type": "user", "message": {"role": "user", "content": "MESSAGE FROM THE USER"}, "origin": {"kind": "human"}}
 USER_WROTE_MEANWHILE = {"type": "attachment", "attachment": {"type": "queued_command", "prompt": "MESSAGE FROM THE USER", "origin": {"kind": "human"}}}
 A_PARK = parks(1, "BEFORE", park_output())
+A_REFUSED_PARK = parks(3, "BEFORE", *NOT_PARKED["refused"])
+A_DRY_RUN = parks(4, "BEFORE", *NOT_PARKED["a dry run"])
 A_SKILL_LOADS = [  # Claude Code records a skill's text as a user's, although nobody wrote it
     says([{"type": "tool_use", "id": "toolu_8", "name": "Skill", "input": {"skill": "merge"}}]),
     {"type": "user", "message": {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "toolu_8", "content": "Launching skill: merge"}]}},
@@ -1677,6 +1679,7 @@ MAYBE_NO_NOTE = {  # a turn in which NAME parked, and what follows up to a messa
     "the user wrote meanwhile": [hears("MESSAGE"), USER_WROTE_MEANWHILE, *A_PARK, writes("THE TEXT"), hears("MESSAGE")],
     "the user's message follows": [hears("MESSAGE"), *A_PARK, writes("THE TEXT"), USER_WROTE, writes("AN ANSWER"), hears("MESSAGE")],
     "it comes only before the park": [hears("MESSAGE"), *parks(1, "THE TEXT", park_output()), hears("MESSAGE")],
+    "a second park was refused": [hears("MESSAGE"), *A_PARK, *A_REFUSED_PARK, writes("THE TEXT"), hears("MESSAGE")],
     "a tool call follows": [hears("MESSAGE"), *A_PARK, writes("THE TEXT"), ONLY_A_TOOL_CALL, hears("MESSAGE")],
 }
 
@@ -1685,6 +1688,12 @@ MAYBE_NO_NOTE = {  # a turn in which NAME parked, and what follows up to a messa
 def test_a_text_that_may_be_no_note_stays_in_the_previous_dialog(read_dialog, records):
     dialog, _ = read_dialog(*records, *parks(2, "BEFORE", park_output()), writes(NOTE))
     assert "THE TEXT" in dialog and NOTE in dialog and says_left_out(dialog) == []
+
+
+@pytest.mark.parametrize("commands", [[*A_PARK, *A_DRY_RUN], [*A_REFUSED_PARK, *A_PARK]], ids=["a dry run after it", "a refused one before it"])
+def test_of_several_parks_in_a_turn_the_last_real_one_counts(read_dialog, commands):
+    dialog, _ = read_dialog(hears("MESSAGE"), *commands, writes("AN EARLIER NOTE"), hears("MESSAGE"), *parks(2, "BEFORE", park_output()), writes(NOTE))
+    assert "AN EARLIER NOTE" not in dialog and NOTE in dialog and len(says_left_out(dialog)) == 1
 
 
 @pytest.mark.parametrize("match", [lambda command: is_gh(command) and not is_gh_config(command), is_gdocs], ids=["gh", "nn-gdocs"])
