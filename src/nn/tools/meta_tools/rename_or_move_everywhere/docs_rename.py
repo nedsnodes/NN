@@ -324,7 +324,9 @@ def rename_text(docs: Docs, job: Job, scope: DocsScope, *, dry_run: bool) -> dic
 def _apply_changes(docs: Docs, doc: dict[str, Any], tab_id: str, changes: list[dict[str, Any]], *, dry_run: bool = False) -> dict[str, Any]:
     """Write into the doc as it was found: an occurrence counts only there. Then doc has its new revision, for the next write."""
     command = ["doc_change_list_apply", doc["document_id"], "--changes", "-", "--tab", tab_id, "--mode", "edit", *(["--dry-run"] if dry_run else [])]
-    result = docs.call(*command, "--expect_revision", doc["revision_id"], stdin=changes)
+    if not doc["revision_id"]:
+        return {"changed": False, "changes": [], "reasons": ["Google gives no revision ID of it, as for a doc that this account may not edit"]}
+    result = docs.call(*command, "--expected-revision-id", doc["revision_id"], stdin=changes)
     doc["revision_id"] = result.get("revision_id") or doc["revision_id"]
     if result["output_state"] == "conflict":
         return {"changed": False, "changes": [], "reasons": ["somebody changed the doc since the search, so nothing was written; run the same command again"]}

@@ -58,6 +58,7 @@ class Machine:
     journal: Journal
     run: Callable[..., subprocess.CompletedProcess] = subprocess.run
     is_real: bool = True  # False for a trial folder: then no service of this machine is touched
+    has_undone: bool = False  # whether this undo has taken back a step
     by_hand: list[str] = field(default_factory=list)
     warnings: list[str] = field(default_factory=list)
 
@@ -150,11 +151,10 @@ class Machine:
         done = self.run([str(python), "-c", "import nn; print(list(nn.__path__)[0])"], capture_output=True, text=True, check=False) if python.exists() else None
         return done.stdout.strip() if done else ""
 
-    def refresh_services(self, step: int) -> None:
+    def refresh_services(self) -> None:
         """Let systemd read its units again, and the resume daemon nn-agents.json, which it reads only when it starts."""
         self.services("daemon-reload")
         self.services("restart", RESUME_DAEMON)
-        self.journal.done(step)
 
 
 def _text_of(path: Path) -> str | None:
@@ -225,6 +225,11 @@ def _renamed_with_app(text: str, job: Job) -> list[str]:
     return [rename.new for rename in job.renames if rename.kind == AGENT and agents.get(rename.old, {}).get("github_app")]
 
 
+def renamed_agents(machine: Machine, steps: list[dict[str, Any]]) -> bool:
+    """Whether these steps renamed an agent, whose settings always change."""
+    return any(step.get("path") == str(machine.path(AGENTS_CONFIG)) for step in steps)
+
+
 def refuse_wrong_undo(machine: Machine, job: Job) -> None:
     """The journal must be of this home folder and this names file, and an agent that already runs under its new name must park before its files go back."""
     steps = [step for step in machine.journal.to_undo() if step["kind"] in (TEXT, MOVE, LINK, WORKTREE, ENVIRONMENT)]
@@ -240,7 +245,7 @@ def refuse_wrong_undo(machine: Machine, job: Job) -> None:
             raise RenameRefusedError(
                 f"the journal renamed the agent {min(gone)}, which the names file doesn't name; give undo the names file that the rename had"
             )
-    now = json.loads(config.read_text(encoding="utf-8"))["agents"] if agents and steps else {}
+    now = json.loads(config.read_text(encoding="utf-8"))["agents"] if agents and renamed_agents(machine, steps) else {}
     for old, new in agents.items():
         if new in now:
             refuse_unless_parked(machine, new, old)
@@ -352,7 +357,8 @@ def rename_machine(machine: Machine, job: Job) -> dict[str, Any]:
             machine.renew_environments(worktree, must_have_one=any(worktree.name == agent.new for agent in agents))
     _record_agents(machine, [(agent.old, agent.new) for agent in agents])
     if services is not None:
-        machine.refresh_services(services)
+        machine.refresh_services()
+        machine.journal.done(services)
     return {"changed": len(machine.journal.steps) > first_step, "steps": len(machine.journal.steps) - first_step, "by_hand": machine.by_hand}
 
 
@@ -461,18 +467,28 @@ def rename_export_config(machine: Machine, job: Job) -> dict[str, Any]:
 
 def undo_machine_step(machine: Machine, step: dict[str, Any], job: Job) -> str | None:
     """Take one step back, or say why it was left. A step whose result was changed since then is left, and the next undo tries it again."""
+    if step["kind"] == SERVICES:
+        _undo_services(machine, step["step"])
+        return None
     problem = _take_back(machine, step, job)
     if problem is None:
         machine.journal.undone(step["step"])
+        machine.has_undone = True
     return problem
+
+
+def _undo_services(machine: Machine, number: int) -> None:
+    """This step was started before the settings changed, so it comes last. It stays in the journal while a setting is left, for the undo that takes that back."""
+    is_last = all(step["step"] == number or step["kind"] not in (TEXT, MOVE, LINK, WORKTREE, ENVIRONMENT) for step in machine.journal.to_undo())
+    if machine.has_undone or is_last:
+        machine.refresh_services()
+    if is_last:
+        machine.journal.undone(number)
 
 
 def _take_back(machine: Machine, step: dict[str, Any], job: Job) -> str | None:
     if step["kind"] == ENVIRONMENT:
         return None  # the worktree's own step makes it anew
-    if step["kind"] == SERVICES:  # it was started before the settings changed, so it is the last to be taken back
-        machine.refresh_services(step["step"])
-        return None
     if step["kind"] == TEXT:
         path = Path(step["path"])
         now = _text_of(path)
