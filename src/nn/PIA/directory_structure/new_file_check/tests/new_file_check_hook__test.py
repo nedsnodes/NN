@@ -4,18 +4,32 @@ from __future__ import annotations
 
 import io
 import json
+import os
 import re
 import shutil
+import signal
 import subprocess
 import sys
+import time
+import uuid
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import pytest
 
 from nn.PIA.directory_structure.new_file_check import new_file_check_hook
-from nn.PIA.directory_structure.new_file_check.new_file_check_hook import EXPORT_MAPS, GLOSSARY, LOG_FILE, ROSTER, STATE_FOLDER, main
+from nn.PIA.directory_structure.new_file_check.new_file_check_hook import (
+    CLOCK_STEP_S,
+    EXPORT_MAPS,
+    GLOSSARY,
+    LOG_FILE,
+    ROSTER,
+    STATE_FOLDER,
+    list_running,
+    main,
+)
 
+pytestmark = pytest.mark.skipif(not Path("/proc").exists(), reason="without /proc the hook moves nothing")
 SETTINGS = Path(__file__).parents[6] / ".claude" / "settings.json"
 TOOLS = "src/nn/tools"
 
@@ -49,6 +63,7 @@ class Session:
         self.home = home
         self.worktree = home / "NN-worktrees" / "tools_manager"
         self.state = home / STATE_FOLDER
+        self.id = uuid.uuid4().hex  # the hook looks for running processes with this ID, and tests run in parallel
 
     def write(self, path: str, text: str = "new\n") -> Path:
         file = self.worktree / path
@@ -59,7 +74,7 @@ class Session:
     def call(self, command: str = "x", nn_folder: Path | None = None, event: str = "PostToolUse", response: dict | None = None, **arguments: object) -> str:
         """The note that the agent reads after this call, or ""."""
         stdout = io.StringIO()
-        data = {"session_id": "s1", "cwd": "/", "hook_event_name": event, "tool_name": "Bash", "tool_input": {"command": command, **arguments}}
+        data = {"session_id": self.id, "cwd": "/", "hook_event_name": event, "tool_name": "Bash", "tool_input": {"command": command, **arguments}}
         if response is not None:
             data["tool_response"] = response
         assert main(io.StringIO(json.dumps(data)), stdout, self.home, str(self.worktree), nn_folder or self.worktree) == 0
@@ -211,7 +226,7 @@ def test_calls_at_the_same_moment_move_a_file_once_and_lose_no_count(session: Se
     with ThreadPoolExecutor(8) as pool:
         notes = list(pool.map(lambda _: session.call(), range(8)))
     assert sum("Moved" in note for note in notes) == 1 and len(session.findings()) == 1
-    counts = json.loads((session.state / "s1.json").read_text())
+    counts = json.loads((session.state / f"{session.id}.json").read_text())
     assert (counts["calls"], counts["new_files"]) == (9, 1)
 
 
@@ -235,54 +250,46 @@ def test_a_folder_renamed_with_edits_inside_its_files_is_left_alone(session: Ses
     assert "Moved src/nn/implements/new-name.py" in session.call()
 
 
-@pytest.mark.parametrize(
-    "call",
-    [
-        {"run_in_background": True},
-        {"response": {"backgroundTaskId": "b1"}},
-        {"command": "server &"},
-        {"command": "(server &)"},
-        {"command": "server > log 2>&1 & echo $!"},
-        {"command": "server & sleep 2; curl localhost", "event": "PostToolUseFailure"},
-        {"command": "nohup server > log"},
-        {"command": "server &pid=$!"},
-        {"command": "server <<'E' > log &\na\nE\nsleep 1"},
-        {"command": "tmux -L trial new-session -d server"},
-        {"command": "systemd-run --user server"},
-        {"command": "bash -c 'server > log &'"},
-        {"command": "bash -lc 'server &'"},
-        {"command": "python -c 'x = 1' && server & echo 'started'"},
-        {"command": "bash -c 'make build' && server > log & echo 'up'"},
-        {"command": "# Don't wait\nserver > log 2>&1 &\ncurl 'localhost'"},
-        {"command": "echo don\\'t; server & echo 'up'"},
-    ],
-)
-def test_after_a_call_that_starts_a_background_command_nothing_is_moved(session: Session, call: dict) -> None:
+@pytest.mark.parametrize("start", ["{sleep} &", "nohup {sleep} >/dev/null 2>&1 &", "setsid bash -o pipefail -c 'echo '\"$HOME\"'; {sleep} & wait'"])
+def test_a_file_isnt_moved_while_a_command_that_the_call_started_is_running(session: Session, start: str) -> None:
+    command = subprocess.Popen(
+        ["bash", "-c", start.format(sleep="sleep 60") + " echo started; wait"],
+        env={**os.environ, "CLAUDE_CODE_SESSION_ID": session.id},
+        stdout=subprocess.PIPE,
+        start_new_session=True,
+    )
+    try:
+        command.stdout.readline()
+        file = session.write(f"{TOOLS}/sort-lines.py")
+        assert "It was not moved" in session.call() and file.exists()
+        time.sleep(CLOCK_STEP_S + 0.1)
+        assert session.call() == ""
+        later = session.write(f"{TOOLS}/join-lines.py")
+        assert "It was not moved" in session.call() and later.exists()
+        named = session.write(f"{TOOLS}/cut-lines.py")
+        assert "Moved" in session.call(command=f"touch {TOOLS}/cut-lines.py") and not named.exists()
+    finally:
+        for process in list_running(session.id):
+            os.kill(process, signal.SIGKILL)
+        command.wait()
+    after = session.write(f"{TOOLS}/wrap-lines.py")
+    assert "Moved" in session.call() and not after.exists()
+
+
+@pytest.mark.parametrize("command", ["tmux -L trial new-session -d server", "systemd-run --user server"])
+def test_after_a_command_whose_processes_cant_be_seen_only_named_files_are_moved(session: Session, command: str) -> None:
     file = session.write(f"{TOOLS}/sort-lines.py")
-    assert "It was not moved" in session.call(**call) and file.exists()
+    assert "It was not moved" in session.call(command=command) and file.exists()
     later = session.write(f"{TOOLS}/join-lines.py")
     assert "It was not moved" in session.call() and later.exists()
     named = session.write(f"{TOOLS}/cut-lines.py")
     assert "Moved" in session.call(command=f"touch {TOOLS}/cut-lines.py") and not named.exists()
 
 
-@pytest.mark.parametrize(
-    "command",
-    [
-        "make a && make b > log 2>&1 &> all\ncurl 'x?a=1&b=2'",
-        'git commit -m "Update the Git & GitHub rules"',
-        "rg 'nohup' src",
-        "python - <<'E'\nprint(new & untracked)\nE\nls",
-        'cat > notes.md <<E\nDon\'t use "nohup" & co.\nE',
-        "python -c 'x = 1' && echo 'a & b'",
-        "bash -c 'echo \"a & b\"'",
-        "ls  # a & b",
-        'git commit -m "$(cat <<\'EOF\'\nRename "Git & GitHub" rules\nEOF\n)"',
-    ],
-)
-def test_an_ampersand_that_starts_nothing_doesnt_stop_a_move(session: Session, command: str) -> None:
+def test_where_running_commands_cant_be_listed_it_only_tells(session: Session, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(new_file_check_hook, "PROCESSES", tmp_path / "missing")
     file = session.write(f"{TOOLS}/sort-lines.py")
-    assert "Moved" in session.call(command=command) and not file.exists()
+    assert "It was not moved" in session.call() and file.exists()
 
 
 def test_a_failure_is_said_once_and_the_work_goes_on(session: Session, tmp_path: Path) -> None:
@@ -303,7 +310,7 @@ def test_outside_an_agents_worktree_nothing_happens(session: Session) -> None:
 def test_the_calls_and_new_files_are_counted(session: Session) -> None:
     session.write(f"{TOOLS}/sort-lines.py")
     session.call()
-    counts = json.loads((session.state / "s1.json").read_text())
+    counts = json.loads((session.state / f"{session.id}.json").read_text())
     assert (counts["calls"], counts["new_files"], counts["worktree"]) == (2, 1, "tools_manager") and counts["max_ms"] > 0
 
 
@@ -322,7 +329,7 @@ def test_the_command_in_the_settings_moves_a_file_and_does_nothing_without_the_s
     hooks = [hook["command"] for entry in json.loads(SETTINGS.read_text())["hooks"][event] for hook in entry["hooks"]]
     [command] = [command for command in hooks if "new_file_check" in command]
     environment = {"HOME": str(session.home), "CLAUDE_PROJECT_DIR": str(session.worktree), "PATH": "/usr/bin:/bin"}
-    call = json.dumps({"session_id": "s1", "cwd": "/", "hook_event_name": event, "tool_name": tool, "tool_input": {"file_path": "x"}})
+    call = json.dumps({"session_id": session.id, "cwd": "/", "hook_event_name": event, "tool_name": tool, "tool_input": {"file_path": "x"}})
     file = session.write(f"{TOOLS}/sort-lines.py")
 
     def run() -> str:
