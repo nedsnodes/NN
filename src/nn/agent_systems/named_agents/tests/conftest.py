@@ -75,6 +75,7 @@ class Machine:
         self.pull_requests: dict[str, list[dict]] = {}  # the pull requests that GitHub lists for a commit
         self.open_pull_requests: dict[str, str] = {}  # for each repository, the text that gh pr list prints
         self.commands: list[list[str]] = []
+        self.environments: list[dict] = []  # the environment that each of these commands got
         self.unlisted: list[list[str]] = []  # commands that the contract doesn't list, because a tool may survive the exception that they raise
         self.tmux_environments: list[dict | None] = []
         self.alerts: list[tuple[str, str]] = []  # (sender, text)
@@ -164,6 +165,11 @@ class Machine:
             os.utime(transcript, (written_at, written_at))
         return transcript
 
+    def project_folder(self, worktree: str | None = None) -> Path:
+        """Where Claude Code keeps the transcripts of the sessions in this worktree."""
+        path = self.start_paths.worktrees_folder / (worktree or self.name)
+        return self.folder / "projects" / re.sub(r"[^A-Za-z0-9]", "-", str(path))
+
     def start_session(self, name: str | None = None, status: str = "idle", **fields) -> str:
         """Claude Code runs as name, in a tmux session. Returns its socket's path."""
         name = name or self.name
@@ -216,6 +222,7 @@ class Machine:
     def run(self, command, **options):
         command = [str(part) for part in command]
         self.commands.append(command)
+        self.environments.append(dict(os.environ if options.get("env") is None else options["env"]))
         for answer in list(self.answers):
             result = answer(command)
             if result is not None:
