@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import html
 import json
 import os
 import re
@@ -900,9 +901,10 @@ def test_export_names_the_suggestions_that_it_applied(google, run_command, run_m
         assert ("New [text](https://example.com/)." if pending else "Old text.") in markdown and ("More" in markdown) is not pending, markdown
 
 
-def test_read_marks_pending_text_in_the_form_that_other_programs_parse(google, run_command) -> None:
+def test_read_marks_pending_text_in_the_form_that_other_programs_parse(google, run_command, run_mcp_tool) -> None:
     google.add(google.text(HEADER + "Old"), google.text(" gone", deleted_by="suggest.a"), google.text(" new", inserted_by="suggest.a"), google.text(".\n"))
-    assert "Old[-SUGGESTED_DEL: gone][+SUGGESTED_INS: new]." in run_command("read", google.doc_id).out["text"]
+    for out in (run_command("read", google.doc_id).out, run_mcp_tool("gdocs_read", doc_id_or_url=google.doc_id)):
+        assert "Old[-SUGGESTED_DEL: gone][+SUGGESTED_INS: new]." in out["text"], out
 
 
 def test_export_keeps_lists_tables_and_commands_usable(google, run_command) -> None:
@@ -929,6 +931,8 @@ def test_export_keeps_typed_marks_as_text(google, run_command) -> None:
     assert not re.search(r"^ *(# |1\. )", markdown, re.MULTILINE), markdown
     (row,) = [line for line in markdown.splitlines() if re.search(r"\ba\b.*\bb\b.*\bc\b", line)]
     assert len(re.findall(r"(?<!\\)\|", row)) == 3, row
+    as_words = html.unescape(re.sub(r"\\([^\w\s])", r"\1", markdown))
+    assert all(words in as_words for words in ("Give <name> here.", "# not a heading", "1. not an item", "a | b")), markdown
 
 
 @pytest.mark.parametrize(
