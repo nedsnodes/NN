@@ -207,10 +207,35 @@ def test_the_widths_of_removed_columns_do_not_count(folder, run_command, width, 
     assert run_command("check-table-widths").state == state
 
 
-def test_check_table_widths_stops_at_a_doc_that_can_not_be_read(folder, run_command) -> None:
-    folder.read_failure = 503
+def _add_wide_table(folder, doc) -> None:
+    doc.tokens[-1:-1] = folder.text("\n") + folder.table(["a", "b"])
+    next(t for t in doc.tokens if t["kind"] == "table")["columns"] = [{"widthType": "FIXED_WIDTH", "width": {"magnitude": 330, "unit": "PT"}}] * 2
+
+
+@pytest.mark.parametrize(("failure", "state", "exit_code"), [(503, "error", 2), (404, "not_found", 1)])
+def test_check_table_widths_stops_at_a_doc_that_can_not_be_read(folder, run_command, failure, state, exit_code) -> None:
+    doc_id = "FolderDoc1_abcdefghijklmnopqrstuvwx"
+    folder.doc_failures[doc_id] = failure
     result = run_command("check-table-widths")
-    assert (result.state, result.exit_code) == ("error", 2), result
+    assert (result.state, result.exit_code) == (state, exit_code) and doc_id in folder.docs_read, result
+
+
+def test_check_table_widths_passes_over_files_that_are_not_docs(folder, run_command) -> None:
+    sheet = folder.add(folder.text("Cells.\n"), doc_id="FolderSheet_abcdefghijklmnopqrstuvwx", title="A sheet")
+    sheet.drive = {"parents": [folder.nn_folder_id], "mimeType": "application/vnd.google-apps.spreadsheet"}
+    result = run_command("check-table-widths")
+    assert (result.state, result.exit_code) == ("ok", 0), result
+
+
+def test_check_table_widths_looks_only_in_the_folder_it_is_given(folder, run_command) -> None:
+    _add_wide_table(folder, folder.docs["FolderDoc0_abcdefghijklmnopqrstuvwx"])  # in the NN folder itself, not in the one below
+    folder.folders["Other_abcdefghijklmnopqrstuvwxyz"] = [folder.nn_folder_id]
+    other = folder.add(folder.text("Text.\n"), doc_id="OtherDoc_0123456789-abcdefghijklmn")
+    other.drive = {"parents": ["Other_abcdefghijklmnopqrstuvwxyz"]}
+    assert run_command("check-table-widths").state == "wide_tables_found"
+    assert run_command("check-table-widths", "Other_abcdefghijklmnopqrstuvwxyz").state == "ok"
+    _add_wide_table(folder, other)
+    assert run_command("check-table-widths", "Other_abcdefghijklmnopqrstuvwxyz").state == "wide_tables_found"
 
 
 OLD_TEXT = "Some words that were read before. " * 5
@@ -318,11 +343,12 @@ def test_check_cold_read_takes_a_suggested_deletion_as_accepted(folder, run_comm
     assert run_command("check_cold_read", folder.doc_id).state == "changed"
 
 
-def test_check_cold_read_counts_the_words_of_every_tab(folder, run_command) -> None:
+@pytest.mark.parametrize("parent", [None, "t.0"], ids=["top_tab", "tab_under_another"])
+def test_check_cold_read_counts_the_words_of_every_tab(folder, run_command, parent) -> None:
     doc = folder.add(folder.text(HEADER + OLD_TEXT + "\n"), title="Page")
     doc.drive = {"parents": [folder.nn_folder_id]}
     _save_cold_read(folder.doc_id, OLD_TEXT)
-    folder.add_tab(doc, folder.text(MORE + "\n"))
+    folder.add_tab(doc, folder.text(MORE + "\n"), parent=parent)
     assert run_command("check_cold_read", folder.doc_id).state == "changed"
 
 

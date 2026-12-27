@@ -178,8 +178,9 @@ def test_a_suggestions_thread_can_not_be_closed_reopened_or_assigned(google, run
     ],
     ids=["not_json", "not_an_object", "not_a_list", "a_number_in_a_list", "names_no_account"],
 )
-def test_without_a_usable_list_of_agents_nothing_is_settled_but_read_works(google, run_command, doc, content) -> None:
+def test_without_a_usable_list_of_agents_nothing_is_settled_but_read_works(google, run_command, run_sweep_resolve, doc, content) -> None:
     _watch_file().write_text(content)
+    _thread(doc, "comment.user")["replies"].append(_reply())
     before = doc.snapshot()
     refused = [
         ["reply", google.doc_id, "--comment-id", "comment.agent", "--text", "Done", "--resolve"],
@@ -189,6 +190,8 @@ def test_without_a_usable_list_of_agents_nothing_is_settled_but_read_works(googl
         result = run_command(*argv)
         assert (result.state, result.exit_code) == ("refused", 1), result
     result = run_command("accept-suggestion", google.doc_id, "--suggestion-id", "suggest.agent")
+    assert (result.state, result.exit_code) == ("error", 2) and doc.snapshot() == before, result
+    result = _sweep(google, run_sweep_resolve)
     assert (result.state, result.exit_code) == ("error", 2) and doc.snapshot() == before, result
     result = run_command("read", google.doc_id)
     assert result.state == "ok" and "warn" in json.dumps(result.out).lower(), result
@@ -240,10 +243,15 @@ def test_without_a_list_of_agents_every_account_with_a_token_file_is_one(google,
         assert len(_thread(doc, thread)["replies"]) == (state == "ok")
 
 
-def test_without_a_list_of_agents_only_their_suggestions_are_settled(google, run_command, doc, no_agent_list) -> None:
-    for command in ("reject-suggestion", "accept-suggestion"):
-        assert run_command(command, google.doc_id, "--suggestion-id", "suggest.user").state == "refused"
-    assert run_command("reject-suggestion", google.doc_id, "--suggestion-id", "suggest.agent").state == "ok"
+@pytest.mark.parametrize("command", ["reject-suggestion", "accept-suggestion"])
+@pytest.mark.parametrize("author", [AGENT, "Codex"])
+def test_without_a_list_of_agents_only_their_suggestions_are_settled(google, run_command, doc, no_agent_list, command, author) -> None:
+    _thread(doc, "suggest.agent")["headPost"]["author"] = {"displayName": author, "me": author == AGENT}
+    before = doc.snapshot()
+    assert run_command(command, google.doc_id, "--suggestion-id", "suggest.user").state == "refused" and doc.snapshot() == before
+    assert run_command(command, google.doc_id, "--suggestion-id", "suggest.agent").state == "ok"
+    assert doc.view(accepted=False) == HEADER + ("Text agent's.\n" if command == "accept-suggestion" else "Text.\n")
+    assert _thread(doc, "suggest.user")["status"] == "OPEN"
 
 
 def test_when_the_agent_accounts_can_not_be_looked_up_no_thread_is_closed(google, run_command, doc, no_agent_list) -> None:
@@ -610,8 +618,8 @@ def test_read_gives_a_section_an_outline_or_the_tail(google, run_command) -> Non
     assert "Text of Two." in section and "Text of One." not in section and "Text of Three." not in section
     assert run_command("read", google.doc_id, "--section", "Four").state == "not_found"
     assert run_command("read", google.doc_id, "--tail-chars", "6").out["text"].strip().endswith("Three.")
-    outline = json.dumps(run_command("read", google.doc_id, "--outline-only").out["outline"])
-    assert all(f"{n} Part" in outline for n in ("One", "Two", "Three")) and "Text of" not in outline
+    out = run_command("read", google.doc_id, "--outline-only").out
+    assert all(f"{n} Part" in json.dumps(out["outline"]) for n in ("One", "Two", "Three")) and "Text of" not in json.dumps(out), out
 
 
 def test_a_section_ends_at_the_next_heading_of_its_level(google, run_command) -> None:
@@ -640,8 +648,20 @@ def test_a_line_in_a_code_block_is_not_a_heading(google, run_command, run_mcp_to
     assert "Commands" in outline and "Next" in outline and "install" not in outline
 
 
-@pytest.mark.parametrize("options", [["--section", "x", "--outline-only"], ["--outline-only", "--tail-chars", "5"], ["--section", "x", "--tail-chars", "5"]])
-def test_only_one_way_to_narrow_a_read_can_be_used(google, run_command, doc, options, capsys) -> None:
+@pytest.mark.parametrize(
+    ("options", "arguments"),
+    [
+        (["--section", "Text", "--outline-only"], {"section": "Text", "outline_only": True}),
+        (["--outline-only", "--tail-chars", "5"], {"outline_only": True, "tail_chars": 5}),
+        (["--section", "Text", "--tail-chars", "5"], {"section": "Text", "tail_chars": 5}),
+    ],
+    ids=["section_and_outline", "outline_and_tail", "section_and_tail"],
+)
+def test_only_one_way_to_narrow_a_read_can_be_used(google, run_command, run_mcp_tool, options, arguments) -> None:
+    google.add(google.text("Text\n", style="HEADING_1"), google.text("Words.\n"))
+    for name, value in arguments.items():  # each of them alone works
+        assert run_mcp_tool("gdocs_read", doc_id_or_url=google.doc_id, **{name: value}).get("output_state") == "ok", name
+    assert "raised" in run_mcp_tool("gdocs_read", doc_id_or_url=google.doc_id, **arguments)
     try:
         exit_code = run_command("read", google.doc_id, *options).exit_code
     except SystemExit as wrong_usage:
