@@ -179,7 +179,7 @@ def test_it_runs_only_in_the_agents_own_worktree(started, command):
             assert_open_blocked(started, cwd=cwd, agent=agent)
 
     check(started.nn)
-    check(started.worktree, agent="pia_manager")
+    check(started.worktree, agent="pinfo_manager")
     check(started.worktree, agent=f"{ME}_2")
     check(started.add_worktree(started.home / "NN-worktrees" / f"{ME}_2"))
     check(started.add_worktree(started.home / "scratch"))
@@ -406,7 +406,7 @@ def test_a_dry_run_of_open_changes_nothing(started):
     assert started.state() == before and not started.called(CREATE)
 
 
-@pytest.mark.parametrize("branch", [None, "main-copy", "pia_manager/x", f"{ME}_2/x"])
+@pytest.mark.parametrize("branch", [None, "main-copy", "pinfo_manager/x", f"{ME}_2/x"])
 def test_open_is_blocked_off_the_agents_own_branches(started, branch):
     started.git(started.worktree, "switch", "-q", *(["-c", branch] if branch else ["--detach"]))
     assert_open_blocked(started)
@@ -548,7 +548,7 @@ def test_the_next_step_for_loose_commits_keeps_them_on_a_branch(started):
     assert started.git(started.worktree, "rev-parse", f"{ME}/next") == commit and started.tool("start", "next")[0] == 0
 
 
-@pytest.mark.parametrize("branch", [None, "fix", "pia_manager/x"])
+@pytest.mark.parametrize("branch", [None, "fix", "pinfo_manager/x"])
 def test_the_next_step_off_the_agents_branches_makes_one_with_the_commits(started, branch):
     started.git(started.worktree, "switch", "-q", *(["-c", branch] if branch else ["--detach"]))
     commit = started.commit(started.worktree, "more", "more")

@@ -1,8 +1,8 @@
-"""Tell agents about their new Google Docs that aren't properly in the PIA, and pia_manager about those still not fixed a day later. It changes no doc.
+"""Tell agents about their new Google Docs that aren't properly in Pinfo, and pinfo_manager about those still not fixed a day later. It changes no doc.
 
 A new doc has one of five problems: it isn't in the Drive folder that matches the src/nn/ path in its header, its header has no Parent, the
 Parent isn't the page that compare_parent accepts, it is a handoff outside HANDOFFS_FOLDER, or the parent page doesn't link to the doc.
-The folder comes first, because the Parent is judged by it. Handoffs, instructions and prompts need no link back (PIA__runbook, "What Is on a Subsystem's Page").
+The folder comes first, because the Parent is judged by it. Handoffs, instructions and prompts need no link back (pinfo__runbook, "What Is on a Subsystem's Page").
 Docs in TEMP_FOLDER are only work in progress, so they aren't looked at, except handoffs. One that leaves the folder is new from then on.
 Both pages are read as an export with the pending suggestions accepted, because only an export shows a link made as a smart chip.
 
@@ -26,7 +26,7 @@ from itertools import chain
 from pathlib import Path
 from typing import Any
 
-from nn.agent_systems.named_agents.named_agent_github_app import write_file_atomically
+from nn.common.atomic_file_write__common import write_file_atomically
 from nn.pinfo.docs_system.doc_header_sweep.doc_header_sweep import (
     SPECIAL_SUBTYPES,
     Doc,
@@ -49,7 +49,7 @@ DONE = "done"
 TEMP_FOLDER = "temp"
 HANDOFFS_FOLDER = f"{TEMP_FOLDER}/handoffs"
 LIFECYCLE_TEST_FOLDER = "test_systems/named_agent_lifecycle_live_test"  # the test's own agent has its handoff there
-LAST_RECIPIENT = "pia_manager"
+LAST_RECIPIENT = "pinfo_manager"
 _MASTER_OF_RE = re.compile(r"master of:?[ \t\[]*([\w./-]*\w)", re.IGNORECASE)
 _TOLD_RE = re.compile(r"told (?P<author>\S+) (?P<time>\S+)")
 
@@ -95,7 +95,7 @@ def load_new_doc_records(state_path: Path) -> dict[str, str] | None:
         ) from error
     except (ValueError, TypeError, AttributeError) as error:
         raise DocHeaderSweepError(
-            f"can't use the state file {state_path}: {error}. No new doc was checked. prose_info_manager: repair it; or delete it, and the next run "
+            f"can't use the state file {state_path}: {error}. No new doc was checked. docs_manager: repair it; or delete it, and the next run "
             "counts every doc as old."
         ) from error
     return records
@@ -135,7 +135,7 @@ def find_parent_difference(doc: Doc, header: DocHeader, tree: DocTree) -> dict[s
 
 
 def find_new_doc_problem(doc: Doc, tree: DocTree, export_tab: Callable[..., dict[str, Any]]) -> dict[str, str] | None:
-    """What keeps the doc from being in the PIA, and the parent page it should have; or None."""
+    """What keeps the doc from being in Pinfo, and the parent page it should have; or None."""
     markdown = unwrap_links(export_tab(doc.doc_id)["markdown"])
     header = parse_doc_header(markdown)
     right_folder = find_folder_of_git_path(header, extract_header_text(markdown))
@@ -170,10 +170,10 @@ def find_new_doc_problem(doc: Doc, tree: DocTree, export_tab: Callable[..., dict
 def build_new_docs_message(problems: list[dict[str, str]], recipient: str, told: dict[str, str]) -> str:
     """told: by doc ID, the author who was told a day ago."""
     if recipient == LAST_RECIPIENT:
-        opening = "These new Google Docs aren't properly in the PIA. Please get each one fixed; each is reported to you only once."
+        opening = "These new Google Docs aren't properly in Pinfo. Please get each one fixed; each is reported to you only once."
     else:
         opening = (
-            "You created these Google Docs, and they aren't properly in the PIA. Please fix each one, or ask its Owner to. "
+            "You created these Google Docs, and they aren't properly in Pinfo. Please fix each one, or ask its Owner to. "
             f"If a problem is still there a day from now, {LAST_RECIPIENT} is told."
         )
     lines = [
@@ -188,7 +188,7 @@ def build_new_docs_message(problems: list[dict[str, str]], recipient: str, told:
             "",
             *lines,
             "",
-            "The rules are in PIA__runbook, \"What Is on a Subsystem's Page\", and for a doc's folder in directory_structure__AA. If a doc is listed by mistake, tell prose_info_manager.",
+            "The rules are in pinfo__runbook, \"What Is on a Subsystem's Page\", and for a doc's folder in directory_structure__AA. If a doc is listed by mistake, tell docs_manager.",
         ]
     )
 

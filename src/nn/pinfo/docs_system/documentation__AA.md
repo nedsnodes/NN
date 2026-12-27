@@ -1,4 +1,4 @@
-Parent: [PIA\_prose\_information\_architecture\_\_AA](../PIA_prose_information_architecture__AA.md) · Exports To: src/nn/PIA/prose\_info/documentation\_\_AA.md · Owner: prose\_info\_manager · Status: #raw · #edit · #last\_edit: 2026-12-27T04:16Z · #last\_fast\_review: 2026-12-27T00:00Z · #last\_full\_review: 2026-12-26T06:44Z
+Parent: [PIA\_prose\_information\_architecture\_\_AA](../PIA_prose_information_architecture__AA.md) · Exports To: src/nn/PIA/prose\_info/documentation\_\_AA.md · Owner: prose\_info\_manager · Status: #raw · #edit · #last\_edit: 2026-12-27T07:47Z · #last\_fast\_review: 2026-12-27T06:22Z · #last\_full\_review: 2026-12-26T06:44Z
 
 Related: [gdocs\_tools\_\_runbook](../../tools/gdocs_tools/docs/gdocs_tools__runbook.md) · [glossaries\_\_AA](../glossaries/glossaries__AA.md) · [prose\_review\_\_AA](../prose_review/prose_review__AA.md) · [prose\_code\_data\_\_HLD](./docs/prose_code_data__HLD.md) · [NN\_glossary](../glossaries/docs/NN_glossary.md) · [citations\_\_best\_practices](./docs/citations__best_practices.md) [directory\_structure\_\_AA](../directory_structure/directory_structure__AA.md)
 
@@ -22,7 +22,7 @@ When the right document exists, agents place new or changed information in the c
 
 When an agent processes a comment, it can reply either with a comment on the comment, or by adding suggestions to the line most relevant to the comment. It never resolves the user's comments, and never accepts or rejects the user's suggestions. It resolves another agent's comment only if the comment asks for that, and rejects another agent's suggestion only if that agent agrees. If that agent no longer exists, the page's owner decides in its place. An agent may resolve its own comments and withdraw its own suggestions. On a `#suggest` page, only the user accepts a suggestion.
 
-Delete obsolete text from a page instead of leaving it there marked as old. A whole doc that is no longer used goes in the Drive trash. First move anything still useful in it to its proper page and fix the links to it. Then trash it as [gdocs\_tools\_\_runbook](../../tools/gdocs_tools/docs/gdocs_tools__runbook.md) says (section on trashing), which sometimes needs the user's yes. If the doc is exported, tell prose\_info\_manager, so that its copy leaves Git at the next export.
+Delete obsolete text from a page instead of leaving it there marked as old. A whole doc that is no longer used goes in the Drive trash. First move anything still useful in it to its proper page and fix the links to it. Then trash it as [gdocs\_tools\_\_runbook](../../tools/gdocs_tools/docs/gdocs_tools__runbook.md) says (section on trashing), which sometimes needs the user's yes. If the doc is exported, tell prose\_info\_manager, so that its copy leaves Git at the next export. A design that is still being worked on, or that nobody has built yet, is a plan and not an unused doc, so it stays.
 
 Plans are welcome, but say that they are plans. Tag a plan `#aspirational` only once the user has approved it. Until then it is `#raw`, like all text that the user hasn't approved.
 
@@ -40,7 +40,7 @@ Plans are welcome, but say that they are plans. Tag a plan `#aspirational` only 
 
 - The aim, from the old home page, where the user marked it important: The documentation system is intended to be a complete information architecture, designed to be agent friendly, and primarily agent maintained, more code like than a traditional IA. For instance the system should be somewhat recursive, in that overviews may contain sections, which may link to their own overviews, or if narrowly focused, a specific document subtype (other than overviews).
 - Every publishable doc fits into one graph that ultimately connects to [NN\_\_AA](../../../../NN__AA.md).
-- Every page except [NN\_\_AA](../../../../NN__AA.md) has exactly one parent page, linked in its header (Parent:). Top-level docs have [NN\_\_AA](../../../../NN__AA.md) as their parent; any other doc's parent is its subsystem's page, and that page's parent is the page of the subsystem around it. A runbook for one task may instead have the HLD of the system it uses as its parent.
+- Every page except [NN\_\_AA](../../../../NN__AA.md) has exactly one parent page, linked in its header (Parent:). Top-level docs have [NN\_\_AA](../../../../NN__AA.md) as their parent; any other doc's parent is its subsystem's page, and that page's parent is the page of the subsystem around it.
 - [NN\_\_AA](../../../../NN__AA.md) lists the top-level subsystems, each with its agent, and the foundational documents. Other docs are linked from their subsystem's page. On every page, links to docs higher in the graph come first: the parent before siblings, and siblings before lower-level docs.
 - Lower-level docs link to their parent and cross-link to related docs (Related:). Keep tight sibling pairs linked both ways.
 - A page that defines a kind of page (for example a runbook that says how to write one) links to the pages of that kind, and they link back.
@@ -50,7 +50,7 @@ Plans are welcome, but say that they are plans. Tag a plan `#aspirational` only 
 - Do not repeat the Drive file name at the top of the page. The first line below the header block is a title in normal words (section 5).
 - Keep the file name current: when a page's scope changes, rename the file and update the link text that points to it.
 - To find a doc's ID or address from its name, run nn-gdocs list-folder, which lists every doc in the NN folder with both. The copies in Git don't have the IDs, so documentation-expert doesn't know them.
-- The Git export file name is listed only in the page's own header, not on [NN\_\_AA](../../../../NN__AA.md).
+- A page's path in Git is in its own header (Exports To), not on [NN\_\_AA](../../../../NN__AA.md).
 - Export naming rule: the Drive file name plus .md. It follows the same rule as any file name: snake\_case, no spaces or hyphens ([naming\_\_AA](../naming__AA.md)). (For example, [root\_cause](../../common/docs/root_cause.md) exports to root\_cause.md).
 - File names start with the thing they are about, such as [gdocs\_tools\_\_runbook](../../tools/gdocs_tools/docs/gdocs_tools__runbook.md), so that a subsystem's pages sort together.
 - What is exported: any page, at any time and at any status. It doesn't have to be finished or approved first. Only handoffs, scratchpads, the named agents' own instructions docs (AGENT\_\_instructions), user\_tasks\_\_list (Drive only), archived docs, docs in a temp/ folder and pages with private content, such as models\_\_AA (Drive only) (private benchmark results), stay in Drive on purpose. The repo is public, but the export gate recognizes only local paths, email addresses, Drive addresses and a short list of forbidden texts. So before a page is added to the export, prose\_info\_manager reads it for anything else private. After that, everyone who edits or suggests text in an exported page keeps private content out of it, because both reach the public repo. prose\_info\_manager reads the changes in each export for private content before it opens the PR. It also runs the export; to have a page added, ask it. There is no fixed schedule: it exports when enough docs have changed, or when someone needs a change on main. A doc's owner doesn't open an export PR of its own, even for one doc, because every export updates the same manifest and rewrites the links between docs, so separate PRs would conflict. If main needs your doc soon, message prose\_info\_manager with the doc's name and the reason; it can export just that doc.
@@ -69,7 +69,7 @@ Other metadata lines (for example a Predecessor reference or Builds: line) also 
 
 The first line of the page's content, below the header block, is a title in normal words that also says what kind of page it is. Agents tend to ignore a doc's file name, and the text of an exported page doesn't show it. Give the subject, then say in plain words what the page's subtype (the ending of its name, such as `__AA`) means. Take the meaning from [NN\_glossary](../glossaries/docs/NN_glossary.md). Don't write the bare ending, or a sentence such as "This is X, the page that…". For example:
 
-- An `__AA` page: "Prose Information Architecture (`PIA`): what it is, what it's for and why"
+- An `__AA` page: "Prose Information Architecture (`PIA`): what it is for, how to use it, and its limits"
 - A `__runbook` page: "How to park a named agent: the steps"
 
 If the page needs a one-line summary before its Summary section, put it under the title. Give every new page a title line, and add one to an existing page the next time you edit that page. Keep the title line off the header line, where tools read `#edit` or `#suggest`. The masters of agent instructions, prompts and skills don't need a title line, because everything below their horizontal line becomes part of the file an agent loads. A `__handoff` doc has no title line, Related line or other metadata line. The tools that start and park agents read the first line of text below its header line, so that line must be the status line: Last updated: DATE · Status: active or parked · Wake on: WHAT · Last scratchpad entry handled: ENTRY HEADER. The last field is the cursor: at the next start, the agent gets the scratchpad entries after that one.
@@ -104,6 +104,8 @@ Only the user's approval moves a page from `#raw` to `#aspirational` or `#live`.
 | What the prose\_info tools promise (docs export, header and comment sweeps, documentation-expert) | prose\_info\_\_contract (Drive only) |
 | How documentation-expert works, and why | [documentation\_expert\_\_HLD](./documentation_expert/docs/documentation_expert__HLD.md) |
 | Writing a runbook | [runbook\_writing\_\_runbook](./docs/runbook_writing__runbook.md) |
+| Writing a design (`__HLD`) | [HLD\_writing\_\_runbook](./docs/HLD_writing__runbook.md) |
+| Writing an `__AA` page, or splitting one | [AA\_writing\_\_runbook](./docs/AA_writing__runbook.md) |
 | Editing a page (who may edit what, links, suggestions, privacy) | [gdocs\_tools\_\_runbook](../../tools/gdocs_tools/docs/gdocs_tools__runbook.md) |
 | Glossaries | [glossaries\_\_AA](../glossaries/glossaries__AA.md) |
 | Prose vs code tracks | [prose\_code\_data\_\_HLD](./docs/prose_code_data__HLD.md) |
@@ -132,7 +134,7 @@ Replace Google Docs links with links to the exported .md files, and never link a
 
 Check the result against the file's size budget (AGENTS.md and CLAUDE.md are loaded on every turn; agy also caps AGENTS.md and GEMINI.md at 24 KB each; see [agent\_instructions\_\_AA](../../agent_systems/agent_instructions/agent_instructions__AA.md) › Keep AGENTS.md Lean). Then run a fast cold read with the file loaded as instructions.
 
-The scrubbed file lands through a PR and is reviewed like code. To make it, export the doc by itself with nn-gdocs export DOC --pending-suggestions exclude -o FILE, which leaves out pending suggestions, then scrub FILE and copy it over AGENTS.md. Then run docs\_export (uv run python -m nn.PIA.prose\_info.docs\_export) with --verify-gate. It doesn't look for pending suggestions, so read the Google Doc's pending suggestions and check that none of them is in AGENTS.md. An agent does the rest of the scrub by hand, and the PR description says so.
+The scrubbed file lands through a PR and is reviewed like code. To make it, export the doc by itself with nn-gdocs export DOC --pending-suggestions exclude -o FILE, which leaves out pending suggestions, then scrub FILE and copy it over AGENTS.md. Then run docs\_export (uv run python -m nn.PIA.prose\_info.docs\_export) with --verify-gate. That check doesn't look for pending suggestions, so read the Google Doc's pending suggestions and check that none of them is in AGENTS.md. The PR description says that the scrub was done by hand.
 
 ## Gotchas
 
@@ -140,7 +142,7 @@ The scrubbed file lands through a PR and is reviewed like code. To make it, expo
 - docs\_export --export takes about a minute and reads every doc once or twice, so start no other bulk Google Docs reads beside it.
 - An export over 200,000 bytes is too large for the review tool. Commit it all on one branch, one commit per part, then cherry-pick each part onto its own branch from main. New files go in the same PR as the manifest, and before the docs that link to them. A renamed page goes in the same PR as every link to it. A page that is deleted goes in the same PR as the manifest, and its incoming links go in that PR or an earlier one. Without new, renamed or deleted files, the PRs are independent.
 - NN\_\_AA.md is at the repo's root, so git add src misses it.
-- To rename an exported page, change its path in doc\_export\_map and add the old path to retired\_files, both in docs-export.json.
+- To rename an exported page, change its path in doc\_export\_map and add the old path to retired\_files, both in \~/.config/nedsnodes/docs-export.json on ned-box.
 - Anyone who has the link can open the Google Doc What is NedsNodes (NN), so keep its ID out of Git.
-- Don't rely on the old revisions that Drive keeps of a Google Doc: they mix in pending suggestions and merge edits made close together.
+- Don't rely on the old revisions that Drive keeps of a Google Doc to see what it said before: they mix in pending suggestions and merge edits made close together.
 - On ned-box, two git fetches into \~/NN at the same time can fail. So when you add a systemd timer whose job fetches there, set it some minutes apart from the others.

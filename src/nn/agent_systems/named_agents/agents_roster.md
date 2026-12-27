@@ -2,7 +2,7 @@
 
 Parent: [NN\_\_AA](../../../../NN__AA.md) · #suggest
 
-Owner: agent\_systems\_manager · Status: #raw · Parent Doc: [directory\_structure\_\_AA](../../PIA/directory_structure/directory_structure__AA.md) · Lifecycle: [named\_agent\_lifecycle\_\_HLD](./docs/named_agent_lifecycle__HLD.md) · GitHub Identities: [github\_accounts\_and\_tokens\_\_HLD](../../identity_and_security/docs/github_accounts_and_tokens__HLD.md)
+Owner: agent\_systems\_manager · Status: #raw · Parent Doc: [directory\_structure\_\_AA](../../pinfo/directory_structure/directory_structure__AA.md) · Lifecycle: [named\_agent\_lifecycle\_\_HLD](./docs/named_agent_lifecycle__HLD.md) · GitHub Identities: [github\_accounts\_and\_tokens\_\_HLD](../../identity_and_security/docs/github_accounts_and_tokens__HLD.md)
 
 **Reference (Obsolete):** [nedsnodes-agent-seat-model.md](https://github.com/nedsnodes/nedsnodes/blob/main/docs/nedsnodes-wiki/nedsnodes-agent-seat-model.md)
 
@@ -15,7 +15,7 @@ We use many named agents, so that problems can be solved by agents with focused 
 - Where possible, agents use their name as their display and messaging name. Claude agents use their name as their **remote control name**.
 - Currently we have these types of named agents, indicated by a suffix: one -leader, \<name\>\_manager, \<name\>\_expert, \<name\>\_coder, \<name\>\_test\_manager and \<name\>\_test\_coder. managers interact with users, and are responsible for the code, prose and data in their areas of responsibility, writing the design and the contract, and also the code where there is no coder yet, and designing and maintaining their companion -experts. experts are reporters, tasked with knowing everything in their subsystem, to answer other agents’ questions about them. Coders write a subsystem’s code, test managers decide what to test, and test coders write the tests (coders\_and\_test\_managers\_\_HLD (Drive only)). Every named agent on ned-box closes when its work is done and starts again when it is needed, because an open agent takes about a gigabyte of memory. nn-leader stays open.
 - Each named agent has its own Worktree. It’s Folder Name = Agent Name as in \~/NN-worktrees/\<agent-name\>. As worktrees are tied to their computers, agents are normally also tied to their computers, at least for now.
-- Each named agent on ned-box ends its session with a session handoff note, which its next session gets at the start ([agent\_session\_continuity\_\_HLD](../agent_memory/docs/agent_session_continuity__HLD.md)). Only nn-leader still keeps a handoff doc instead.
+- Each named agent ends its session with a session handoff note, which its next session gets at the start ([agent\_session\_continuity\_\_HLD](../agent_memory/docs/agent_session_continuity__HLD.md)).
 - When multiple agents are needed to load balance, in a single area of responsibility, the additional agents will be given a \_N suffix. (e.g., code\_review\_system\_manager\_2).
 - As NN expands we will add more subsystems each with their own named agents.
 - The obsolete NedsNodes used a database and code to manage agents. NN will need this too. Agents will need to able create named agents, exit them when they are not needed (to free up memory), resume them when they are needed again.
@@ -73,3 +73,5 @@ We use many named agents, so that problems can be solved by agents with focused 
 | `agent_systems_test_coder` | Writes all the tests of agent\_systems, from its contract and test plan. Reads the design too, but never the code. Works for agent\_systems\_test\_manager. | yes |
 | `gdocs_tools_coder` | Writes all the code of gdocs\_tools except the tests, from its design and contract, and brings it to main. Never reads the tests. Works for tools\_manager. | yes |
 | `gdocs_tools_test_coder` | Writes all the tests of gdocs\_tools, from tools\_\_contract (Drive only) and tools\_\_test\_plan (Drive only). Reads the design too, but never the code. Works for tools\_test\_manager. | yes |
+| `prose_review_system_test_coder` | Writes all the tests of prose\_review, from its contract and test plan. Reads the design too, but never the code. Works for prose\_review\_system\_test\_manager. | yes |
+| `prose_review_system_coder` | Writes all the code of prose\_review except the tests, from its design and contract, and brings it to main. Never reads the tests. Works for prose\_review\_system\_manager. | yes |

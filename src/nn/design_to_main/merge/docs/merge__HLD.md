@@ -1,10 +1,10 @@
-Parent: [design\_to\_main\_\_AA](../../design_to_main__AA.md) · [git\_and\_github\_\_AA](../../git_and_github/git_and_github__AA.md) · Exports To: src/nn/design\_to\_main/merge/docs/merge\_\_HLD.md · Owner: design\_to\_main\_manager · Status: #raw · #edit · #last\_edit: 2026-12-27T08:30Z · #last\_fast\_review: 2026-12-27T01:47Z · #last\_full\_review: 2026-12-25T23:51Z
+Parent: [design\_to\_main\_\_AA](../../design_to_main__AA.md) · [git\_and\_github\_\_AA](../../git_and_github/git_and_github__AA.md) · Exports To: src/nn/design\_to\_main/merge/docs/merge\_\_HLD.md · Owner: design\_to\_main\_manager · Status: #raw · #edit · #last\_edit: 2026-12-27T09:33Z · #last\_fast\_review: 2026-12-27T01:47Z · #last\_full\_review: 2026-12-25T23:51Z
 
 Builds: NN's merge subsystem: the local gate script, the merge tool (pull\_request\_merge) and the rulesets on main.
 
 Runbooks: none yet.
 
-Related: [git\_and\_github\_rules](../../git_and_github/git_and_github_rules.md) · [github\_accounts\_and\_tokens\_\_HLD](../../../identity_and_security/docs/github_accounts_and_tokens__HLD.md) · [code\_review\_\_AA](../../code_review/code_review__AA.md) · [documentation\_\_AA](../../../PIA/prose_info/documentation__AA.md)
+Related: [git\_and\_github\_rules](../../git_and_github/git_and_github_rules.md) · [github\_accounts\_and\_tokens\_\_HLD](../../../identity_and_security/docs/github_accounts_and_tokens__HLD.md) · [code\_review\_\_AA](../../code_review/code_review__AA.md) · [documentation\_\_AA](../../../pinfo/docs_system/documentation__AA.md)
 
 ---
 
@@ -79,7 +79,7 @@ Steps, after every check in §2.3 has passed:
 
 5\. Read the PR, its reviews and its CI results again, and repeat every `#live` check in §2.3 and the draft check, because the wait and the tests take minutes. If one no longer holds, the PR is blocked. Then merge, with the PR's head pinned. If the merge call fails with anything but a refusal by GitHub (HTTP 4xx), the PR may have merged: changed is null, and the reason says how to check before running it again.
 
-Which tests: affected\_tests\_run --base HEAD^ picks the tests that the PR's changes can reach, and all of them when it can't tell. A merge doesn't wait for the others, because they hardly ever find anything that the picked ones miss, and a merge that breaks main can be taken back.
+Which tests: affected\_tests\_run --base HEAD^ picks the tests that the PR's changes can reach, and all of them when it can't tell. Some changed files that no test reaches count as harmless and add no tests, such as pages, .service and .timer files, and files added to or deleted from src/nn. test\_systems\_\_contract (Drive only), section 7, has the exact rules. A merge doesn't wait for the others, because they hardly ever find anything that the picked ones miss, and a merge that breaks main can be taken back.
 
 - Before the merge, GitHub's check of the PR still runs every test, the picked ones first. It ends before the reviews do, so nobody waits for it. But it doesn't test the PR with the newest main.
 - After the merge, GitHub runs every test on main, for each merge by itself, in about 2 minutes. If a run fails after a green one, that merge has probably broken something. Its author gets a message, and fixes it or takes the merge back. The cause can also be a failed download or a test that fails at random, so the author looks first. Until main is green again, later merges get no message, because their runs fail for the same reason. Others go on merging meanwhile, unless main is so broken that nobody can work.

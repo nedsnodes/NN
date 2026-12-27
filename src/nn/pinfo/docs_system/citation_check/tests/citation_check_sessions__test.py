@@ -1,4 +1,4 @@
-"""Tests of citation_check on Claude Code sessions, against sections 8 and 12 of prose_info__contract.
+"""Tests of citation_check on Claude Code sessions, against sections 8 and 12 of docs_system__contract.
 
 The records are made up, in the form that section 8 gives. Every search gets all four folders, so none reads this machine's real sessions.
 """

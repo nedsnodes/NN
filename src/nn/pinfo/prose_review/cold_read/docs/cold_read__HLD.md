@@ -1,4 +1,4 @@
-Parent: [prose\_review\_\_AA](../../prose_review__AA.md) · Exports To: src/nn/PIA/prose\_review/cold\_read/docs/cold\_read\_\_HLD.md · Owner: prose\_review\_system\_manager · Status: #raw · #edit · #last\_edit: 2026-12-27T01:59Z · #last\_fast\_review: 2026-12-27T01:23Z · #last\_full\_review: 2026-12-26T22:35Z
+Parent: [prose\_review\_\_AA](../../prose_review__AA.md) · Exports To: src/nn/PIA/prose\_review/cold\_read/docs/cold\_read\_\_HLD.md · Owner: prose\_review\_system\_manager · Status: #raw · #edit · #last\_edit: 2026-12-27T07:52Z · #last\_fast\_review: 2026-12-27T01:23Z · #last\_full\_review: 2026-12-26T22:35Z
 
 Related: [mini\_agents\_\_HLD](../../../../agent_systems/mini_agents/docs/mini_agents__HLD.md) · [coordination\_\_AA](../../../../agent_systems/coordination/coordination__AA.md)
 
@@ -28,6 +28,7 @@ When the doc is a Google Doc, every reader has given a usable answer and the com
 - Put the pack first, as the system prompt, and keep it byte-identical, so that the provider's cache can reuse it from one read to the next (section 4).
 - Run the readers on Sonnet 5.6. It found more known defects than Opus 5.6, GPT-6.3 Astra and Gemini 4 Neon (checked 2026-12-24; results on ned-box in \~/.local/state/nn-agents/prose\_review\_system\_manager/model\_comparison\_2026-12-24/RESULTS.md).
 - Keep the reader prompts long. A three-line prompt finds fewer of the defects (checked 2026-12-08 with Sonnet 5.6).
+- Not built yet: for a page whose kind has a writing guide, such as [HLD\_writing\_\_runbook](../../../docs_system/docs/HLD_writing__runbook.md), add one reader, writing-guide, that checks the page against it. It reports at most five findings: text that belongs to another reader, and what the guide asks for and the page lacks. The other readers don't get the guide, so that they still read as newcomers. In a trial on four pages, 2026-12-26, their owners called 8 of its 10 findings right, and the usual readers had raised none of them. It costs about $0.06 a page. It gets no context pack, because the trial did well without one.
 
 ## 3. Testing a Change to the Pack, a Prompt or the Model
 

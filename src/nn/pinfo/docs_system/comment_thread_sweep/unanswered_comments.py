@@ -21,8 +21,8 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
-from nn.agent_systems.named_agents.named_agent_github_app import write_file_atomically
 from nn.agent_systems.named_agents.send_named_agent_message import run_send_named_agent_message
+from nn.common.atomic_file_write__common import write_file_atomically
 from nn.pinfo.docs_system.doc_header_sweep.doc_header_sweep import LEADER, normalize_agent_name, parse_doc_header
 from nn.tools.gdocs_tools.remove_suggestion_markers import remove_suggestion_markers
 
@@ -30,7 +30,7 @@ WAIT = timedelta(hours=2)
 # The job runs daily, but not at exactly the same second: a full day here would skip every other run.
 REPEAT_AFTER = timedelta(hours=20)
 FORGET_AFTER = timedelta(days=30)
-NO_OWNER_RECIPIENT = "pia_manager"
+NO_OWNER_RECIPIENT = "pinfo_manager"
 LEADER_CONTACT = "agent_systems_manager"  # a program can't message nn-leader, which runs on the Mac (agent_messaging__HLD, section 5)
 SENDER = "comment_thread_sweep"
 QUESTION_ON_GONE_TEXT = "question_on_gone_text"
@@ -132,7 +132,7 @@ def build_unanswered_message(threads: list[dict[str, str]]) -> str:
             *lines,
             "",
             "Start each answer with Done, Suggested, Question or Deferred, and leave the thread open. A thread is listed again each day until it is answered.",
-            f"You get this because you own the doc, or because it has no live owner. If the owner is {LEADER}, please pass the thread on to it. If a thread is listed by mistake, tell prose_info_manager.",
+            f"You get this because you own the doc, or because it has no live owner. If the owner is {LEADER}, please pass the thread on to it. If a thread is listed by mistake, tell docs_manager.",
         ]
     )
 

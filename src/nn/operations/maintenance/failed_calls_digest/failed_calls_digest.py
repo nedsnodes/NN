@@ -18,7 +18,6 @@ line to failed-calls-digest.jsonl in the same folder.
 
 from __future__ import annotations
 
-import argparse
 import json
 import re
 import subprocess
@@ -39,6 +38,7 @@ from nn.agent_systems.mini_agents.mini_agent_start.mini_agent_start import (
     run_mini_agent_job,
 )
 from nn.agent_systems.named_agents.send_named_agent_message import run_send_named_agent_message
+from nn.common.command_frame__common import ToolArgumentParser, print_tool_output
 from nn.operations.maintenance.root_cause_signs.root_cause_signs import SIGNS_FILE, SignPaths, search_and_count
 from nn.operations.maintenance.transcript_sweep.transcript_sweep import (
     FailedCall,
@@ -78,10 +78,15 @@ _NEWLINE = " ⏎ "
 _LINT = re.compile(r"(^|⏎ )\s*[A-Z]{1,4}\d{3,4} \[?|Found \d+ errors?\b|would reformat|ruff\b.*\berror")
 _TEST = re.compile(r"\b\d+ failed\b|\bFAILED [\w/.-]+::|short test summary info|=+ (ERRORS|FAILURES) =+")
 _CLI_USAGE = re.compile(r"(?:^|⏎ )\s*(?:usage: \S+.*?)?([\w./ -]{0,160}): error: ([^⏎]{0,160})")
+# The same with the usage's own lines, of which argparse indents all but the first.
+_USAGE_AND_ERROR = re.compile(r"\busage: [^⏎]*(?:⏎ {2}[^⏎]*)*⏎ ([\w./ -]{0,160}: error: [^⏎]{0,160})")
 _TOOL_INPUT = re.compile(r"InputValidationError|<tool_use_error>(?!File has been modified)|No such tool available|Unknown tool")
 _STALE_EDIT = re.compile(r"File has been modified since read|String to replace not found|Found \d+ matches of the string to replace|File has not been read yet")
 _TRACEBACK_LAST = re.compile(r"(?:^|⏎ )\s*([A-Za-z_][\w.]*(?:Error|Exception|Exit|Interrupt|Warning)\b)(?::\s*([^⏎]{0,160}))?")
-_TIMEOUT = re.compile(r"timed out|TimeoutExpired|Command timed out")
+# The second part is how NN's own tools say it.
+_TIMEOUT = re.compile(
+    r"timed out|TimeoutExpired|(?:ran past|took longer than|didn't finish within|did not return within) (?:--timeout )?[\d.]+ ?s(?:econds)?\b"
+)
 _BLOCKED = re.compile(r"^Blocked:|is blocked\b|not allowed in this|Foreground `?sleep`? is blocked", re.IGNORECASE)
 # Claude Code's wording for a command that its own shutdown killed.
 _SHUTDOWN = re.compile(r"This command was cut off: it was killed while Claude Code was shutting down")
@@ -167,14 +172,21 @@ def classify(tool: str, error: str) -> tuple[str, str]:
         return LINT, ""
     if _TEST.search(error):
         return TEST, ""
-    if match := _CLI_USAGE.search(error):
-        return CLI_USAGE, normalize(f"{match.group(1).strip()}: error: {match.group(2)}")
+    if match := _USAGE_AND_ERROR.search(error):
+        return CLI_USAGE, normalize(match.group(1))
+    # Without a usage line, only a whole name marks a usage error: print_tool_output starts the line of any other error with "TOOL: error: ".
+    tool_error = _CLI_USAGE.search(error)
+    stable = normalize(f"{tool_error.group(1).strip()}: error: {tool_error.group(2)}") if tool_error else ""
+    if tool_error and not re.fullmatch(r"\w+", tool_error.group(1).strip()):
+        return CLI_USAGE, stable
     lasts = list(_TRACEBACK_LAST.finditer(error)) if "Traceback" in error or "Error:" in error else []
     if lasts:
         last = lasts[-1]
         return TRACEBACK, normalize(f"{last.group(1)}: {last.group(2) or ''}")
     if _TIMEOUT.search(error):
         return TIMEOUT, "timed out"
+    if tool_error:
+        return OTHER, stable
     if code := _EXIT_CODE.match(error):
         body = error[code.end() :].strip(" ⏎")
         lines = [line for line in body.split("⏎") if line.strip()]
@@ -188,6 +200,8 @@ def build_known_key(command: str, kind: str, stable: str) -> str:
         return f"{kind} | {stable.split(':', 1)[0]}"
     if kind == EXIT_STATUS:
         return f"{command} | {stable.split(':', 1)[0]}"
+    if kind == OTHER:  # "TOOL: error: " would take most of the start, so that different errors of a tool look alike
+        stable = stable.split(": error: ", 1)[-1]
     return f"{command} | {kind} | {stable[:40]}".rstrip(" |")
 
 
@@ -516,7 +530,7 @@ def run_failed_calls_digest(paths: DigestPaths, now: datetime, hours: int, run: 
     return result
 
 
-_EXIT_CODES = {"nothing_new": 0, "posted": 1, "error": 2}
+_EXIT_CODES = {"nothing_new": 0, "posted": 1}
 
 
 def run_failed_calls_digest_cli(
@@ -526,7 +540,8 @@ def run_failed_calls_digest_cli(
     run: Runner = subprocess.run,
     job_runner: JobRunner = run_mini_agent_job,
 ) -> int:
-    parser = argparse.ArgumentParser(
+    parser = ToolArgumentParser(
+        tool_name=_TOOL_NAME,
         prog="uv run python -m nn.operations.maintenance.failed_calls_digest",
         description=(
             "Group the last day's failed tool calls in ned-box and Mac NN transcripts by agent and kind, have a cheap model name the "
@@ -536,7 +551,6 @@ def run_failed_calls_digest_cli(
             "Exit 0 if there was nothing to post, 1 if new repeats, unreadable lines, signs, or a digest that an earlier run couldn't send, were posted "
             "(or, with --dry-run, would be), 2 if it could not digest or post."
         ),
-        allow_abbrev=False,
     )
     parser.add_argument("--hours", type=int, default=24, help="how far back to look (default 24)")
     parser.add_argument("--dry-run", action="store_true", help="digest and show the entry, but write no files and post nothing (the model still runs)")
@@ -546,13 +560,8 @@ def run_failed_calls_digest_cli(
             raise ValueError(f"--hours must be positive, got {args.hours}")
         result = run_failed_calls_digest(paths or DigestPaths(), now or datetime.now(UTC), args.hours, run, job_runner, args.dry_run)
     except Exception as exc:  # noqa: BLE001
-        sys.stderr.write(f"{_TOOL_NAME}: {type(exc).__name__}: {exc}\n")
-        print(json.dumps({"output_state": "error", "reasons": [f"{type(exc).__name__}: {exc}"]}))
-        return 2
-    if result["output_state"] == "error":
-        sys.stderr.write(f"{_TOOL_NAME}: {'; '.join(result['reasons'])}\n")
-    print(json.dumps(result, indent=2, ensure_ascii=False))
-    return _EXIT_CODES[result["output_state"]]
+        result = {"output_state": "error", "reasons": [f"{type(exc).__name__}: {exc}"]}
+    return print_tool_output(_TOOL_NAME, result, _EXIT_CODES)
 
 
 if __name__ == "__main__":

@@ -1,6 +1,6 @@
 Parent: [operations\_\_AA](../operations__AA.md) · Exports To: src/nn/operations/efficiency/efficiency\_\_AA.md · Owner: efficiency\_manager · Status: #raw · #edit · #last\_edit: 2026-12-27T00:06Z · #last\_fast\_review: 2026-12-26T16:08Z · #last\_full\_review: 2026-12-26T04:39Z
 
-Related: [efficiency\_\_contract](./docs/efficiency__contract.md) (what the tools promise) · efficiency\_\_test\_plan (Drive only) (how those promises are tested) · [cold\_read\_\_HLD](../../PIA/prose_review/cold_read/docs/cold_read__HLD.md) · [agent\_instructions\_\_AA](../../agent_systems/agent_instructions/agent_instructions__AA.md) · [NN\_principles](../../common/docs/NN_principles.md) · [tools\_\_list](../../tools/tools__list.md)
+Related: [efficiency\_\_contract](./docs/efficiency__contract.md) (what the tools promise) · efficiency\_\_test\_plan (Drive only) (how those promises are tested) · [cold\_read\_\_HLD](../../pinfo/prose_review/cold_read/docs/cold_read__HLD.md) · [agent\_instructions\_\_AA](../../agent_systems/agent_instructions/agent_instructions__AA.md) · [NN\_principles](../../common/docs/NN_principles.md) · [tools\_\_list](../../tools/tools__list.md)
 
 ---
 
@@ -53,7 +53,7 @@ Rules that keep calls cheap: batch work into one call; return compact results (c
 
 ## 4. The A/B Harness
 
-1. Fix the task set: real NN tasks with a quality measure (for example the seeded-defect docs from [cold\_read\_\_HLD](../../PIA/prose_review/cold_read/docs/cold_read__HLD.md)).
+1. Fix the task set: real NN tasks with a quality measure (for example the seeded-defect docs from [cold\_read\_\_HLD](../../pinfo/prose_review/cold_read/docs/cold_read__HLD.md)).
 2. Run each variant on each task in a fresh session, several times per model family, with the same model and effort.
 3. Read every run's numbers from the harness logs (section 3), never from the agent's own report.
 4. Subagents and mini-agents: count everything a variant causes. Their tokens and dollars belong to the variant's tokens spent and cost, or moving work out of the parent would look free. Their context doesn't count in the parent's context filled; only the answer they return does. The Claude log reader counts the session's subagents. No reader counts mini-agents, which have logs of their own: add those by hand. The A/B runner gives Claude no subagent tool.
@@ -86,7 +86,7 @@ These findings hold for the models and dates given. Each comes from 2 runs per t
 
 ### 8.1 Put the Glossary and Naming Rules in the Starting Context
 
-An agent whose work uses NN terms or names should start with the text of [NN\_glossary](../../PIA/glossaries/docs/NN_glossary.md) and [naming\_\_AA](../../PIA/naming__AA.md), not fetch it when needed. In the six-task test (section 8.2), adding the two docs to AGENTS.md raised mean quality from 0.449 to 1.000 on claude-sonnet-5-5 and from 0.503 to 1.000 on gemini-4-neon-high, and quality on the task that isn't about NN stayed at 1.000. The two docs added about 11,800 tokens to the context, and $0.0010 a call on claude-sonnet-5-5 (checked 2026-12-08). This doesn't show that other docs belong in the starting context: test each one.
+An agent whose work uses NN terms or names should start with the text of [NN\_glossary](../../pinfo/glossaries/docs/NN_glossary.md) and [naming\_\_AA](../../pinfo/naming__AA.md), not fetch it when needed. In the six-task test (section 8.2), adding the two docs to AGENTS.md raised mean quality from 0.449 to 1.000 on claude-sonnet-5-5 and from 0.503 to 1.000 on gemini-4-neon-high, and quality on the task that isn't about NN stayed at 1.000. The two docs added about 11,800 tokens to the context, and $0.0010 a call on claude-sonnet-5-5 (checked 2026-12-08). This doesn't show that other docs belong in the starting context: test each one.
 
 MCP tools fill context even when no one calls them. The tool schemas of the MCP servers registered on ned-box took about 7,900 tokens of each Claude session in the test (checked 2026-12-08, claude-sonnet-5-5). Register only the servers that an agent uses.
 

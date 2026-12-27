@@ -1,6 +1,6 @@
 Parent: [tools\_\_AA](../tools__AA.md) · Exports To: src/nn/tools/meta\_tools/meta\_tools\_\_AA.md · Owner: meta\_tools\_manager · Status: #raw · #edit · #last\_edit: 2026-12-26T20:54Z · #last\_fast\_review: 2026-12-26T12:05Z · #last\_full\_review: 2026-12-26T04:39Z
 
-Related: [meta\_tool\_adoption\_\_HLD](./docs/meta_tool_adoption__HLD.md) · [mini\_agents\_\_HLD](../../agent_systems/mini_agents/docs/mini_agents__HLD.md) · [NN\_glossary](../../PIA/glossaries/docs/NN_glossary.md) · [technique\_choice\_\_runbook](../docs/technique_choice__runbook.md)
+Related: [meta\_tool\_adoption\_\_HLD](./docs/meta_tool_adoption__HLD.md) · [mini\_agents\_\_HLD](../../agent_systems/mini_agents/docs/mini_agents__HLD.md) · [NN\_glossary](../../pinfo/glossaries/docs/NN_glossary.md) · [technique\_choice\_\_runbook](../docs/technique_choice__runbook.md)
 
 ---
 
@@ -8,7 +8,7 @@ Scope: what a `meta_tool`, a `smart_meta_tool` and a `CPC` are and why NN builds
 
 ### 1. What a Meta-Tool Is
 
-The short definitions are in [NN\_glossary](../../PIA/glossaries/docs/NN_glossary.md). These four forms differ in what they replace and in whether they need a model:
+The short definitions are in [NN\_glossary](../../pinfo/glossaries/docs/NN_glossary.md). These four forms differ in what they replace and in whether they need a model:
 
 - A plain tool has no AI step, and does a job that an agent would do in one call, or that no agent does by hand, such as a cleanup run by a timer.
 - A `meta_tool` is one command that replaces several tool calls an agent would otherwise make itself. It doesn't need an AI step. Example: pull\_request\_merge checks a pull request's CI, approval and tests, then merges it.

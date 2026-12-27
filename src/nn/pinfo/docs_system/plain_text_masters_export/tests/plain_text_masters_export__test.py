@@ -1,4 +1,4 @@
-"""Tests of plain_text_masters_export against section 2 of prose_info__contract. nn-gdocs is a fake, passed in the ways the contract names."""
+"""Tests of plain_text_masters_export against section 2 of docs_system__contract. nn-gdocs is a fake, passed in the ways the contract names."""
 
 from __future__ import annotations
 

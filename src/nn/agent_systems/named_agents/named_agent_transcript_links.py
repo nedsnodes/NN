@@ -2,7 +2,7 @@
 
 Claude Code calls a transcript SESSION-ID.jsonl and deletes it after some weeks. So each start of a named agent gives every
 transcript of an NN session that has no link yet a hard link in transcript_links_folder, such as
-2026-12-26_0759__pia_manager__SESSION-ID.jsonl: the Pacific time of its first entry, the agent's name on that day and its
+2026-12-26_0759__pinfo_manager__SESSION-ID.jsonl: the Pacific time of its first entry, the agent's name on that day and its
 session ID. A link takes no space, follows the transcript while the session writes it, and outlives it.
 
 It covers this machine's sessions and, on ned-box, the copies of the Mac's. A session can have two files: a changed copy of

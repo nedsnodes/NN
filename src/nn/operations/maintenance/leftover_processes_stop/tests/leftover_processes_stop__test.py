@@ -14,6 +14,7 @@ import pytest
 
 from nn.operations.maintenance.leftover_processes_stop.leftover_processes_stop import LeftoverPaths, run_leftover_processes_stop_cli
 from nn.operations.maintenance.leftover_processes_stop.ned_box_processes import Process
+from nn.operations.maintenance.tests.command_output__common import read_command_output
 
 NOW = datetime(2026, 12, 20, 12, 0, tzinfo=UTC)
 ME, ROOT = 1000, 0
@@ -187,11 +188,10 @@ class FakeProcesses:
         )
         printed = self.capsys.readouterr()
         self.stderr = printed.err
-        output = json.loads(printed.out)
+        output = read_command_output("leftover_processes_stop", code, *printed)
         assert (code == 2) is (output["output_state"] == "error")
         if code == 2:
             assert output["reasons"] and all(isinstance(reason, str) for reason in output["reasons"])
-            assert self.stderr and all(line.startswith("leftover_processes_stop") for line in self.stderr.splitlines())
         else:
             assert set(output) >= OUTPUT_FIELDS and output["dry_run"] is ("--apply" not in arguments)
             self._check_changes(output, files.get(str(self.reported)))

@@ -1,4 +1,4 @@
-"""tools__contract, section 10, and prose_info__contract, sections 4 and 8: doc_change_watcher runs the real comment_thread_sweep, and understands its answer.
+"""tools__contract, section 10, and docs_system__contract, sections 4 and 8: doc_change_watcher runs the real comment_thread_sweep, and understands its answer.
 
 The sweep runs as a process, with a settings file in a home folder of its own, a fake nn-gdocs, and fakes of the programs that close a thread and send a message.
 """

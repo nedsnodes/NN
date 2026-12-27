@@ -1,4 +1,4 @@
-"""Tests of comment_thread_sweep against section 4 of prose_info__contract.
+"""Tests of comment_thread_sweep against section 4 of docs_system__contract.
 
 run_gdocs is a fake. The tests of the command use fake nn-gdocs and python programs, and one runs it as a real process.
 """
@@ -652,7 +652,7 @@ print(answer)
 """
 
 
-AGENTS = ("agent_systems_manager", "pia_manager", "tools_manager", "efficiency_manager")
+AGENTS = ("agent_systems_manager", "pinfo_manager", "tools_manager", "efficiency_manager")
 
 
 class Command:
@@ -1003,7 +1003,7 @@ def test_each_owner_gets_one_message_about_all_their_threads(command: Command) -
     code, output = command.tell()
     assert (code, output["output_state"], output["closed"], output["changed"]) == (0, "swept", [], True)
     expected = {"AAAA": "tools_manager", "BBBB": "tools_manager", "CCCC": "tools_manager"}
-    expected |= {"DDDD": "efficiency_manager", "EEEE": "pia_manager", "FFFF": "pia_manager", "GGGG": "agent_systems_manager"}
+    expected |= {"DDDD": "efficiency_manager", "EEEE": "pinfo_manager", "FFFF": "pinfo_manager", "GGGG": "agent_systems_manager"}
     assert {entry["id"]: entry["to"] for entry in output["told"]} == expected
     assert len(command.messages) == 4
     docs = {"AAAA": "DOC_1", "BBBB": "DOC_1", "CCCC": "DOC_2", "DDDD": "DOC_3", "EEEE": "DOC_4", "FFFF": "DOC_5", "GGGG": "DOC_6"}
@@ -1013,7 +1013,7 @@ def test_each_owner_gets_one_message_about_all_their_threads(command: Command) -
         assert all(part in message for part in (link, f"text of {thread_id}", f"Words in {thread_id}."))
         assert all((other in message) == (expected[other] == agent) for other in expected)
         assert (owners[int(docs[thread_id][-1]) - 1] or "none") in message.partition(f"--to {agent}")[2]
-        assert all(words in message for words in ("Done", "Suggested", "Question", "Deferred", "leave the thread open", "prose_info_manager"))
+        assert all(words in message for words in ("Done", "Suggested", "Question", "Deferred", "leave the thread open", "docs_manager"))
     assert sorted(entry["id"] for entry in command.alerts()) == sorted(expected)
     assert all(entry["told_at"] for entry in command.alerts())
 
@@ -1068,10 +1068,10 @@ def test_a_failed_message_is_tried_again_and_the_other_owner_is_told_once(comman
 
 
 def test_the_owners_who_have_waited_longest_are_told_first(command: Command) -> None:
-    for number, owner in enumerate(("tools_manager", "pia_manager", "efficiency_manager", "nn-leader"), start=1):
+    for number, owner in enumerate(("tools_manager", "pinfo_manager", "efficiency_manager", "nn-leader"), start=1):
         add_waiting(command.drive, f"DOC_{number}", owner, waiting(f"for_{owner}", now=command.now))
     command.arriving = 2
-    first, second = ["agent_systems_manager", "efficiency_manager"], ["pia_manager", "tools_manager"]
+    first, second = ["agent_systems_manager", "efficiency_manager"], ["pinfo_manager", "tools_manager"]
     for expected in (first, second, first, second):
         code, output = command.tell(after=timedelta(days=1))
         assert (code, command.order()[:2], [entry["to"] for entry in output["told"]]) == (2, expected, expected)
@@ -1162,7 +1162,7 @@ def test_reports_of_a_thread_as_unanswered_and_as_a_question_do_not_delay_each_o
         assert [words in message for message in command.messages] == ([True] if told else []), f"run {number}"
 
 
-@pytest.mark.parametrize("owner, to", [("", "pia_manager"), ("retired_manager", "pia_manager"), ("nn-leader", "agent_systems_manager")])
+@pytest.mark.parametrize("owner, to", [("", "pinfo_manager"), ("retired_manager", "pinfo_manager"), ("nn-leader", "agent_systems_manager")])
 def test_a_question_on_gone_text_goes_to_the_same_agent_as_an_unanswered_thread(command: Command, owner: str, to: str) -> None:
     add_waiting(command.drive, "DOC_1", owner, finished=(asked(command),))
     assert [entry["to"] for entry in command.tell()[1]["told"]] == command.order() == [to]
@@ -1223,13 +1223,13 @@ def test_without_apply_a_thread_reported_less_than_20_hours_ago_is_left_out(comm
 
 @pytest.mark.parametrize("reported", [False, True])
 def test_of_owners_who_have_waited_equally_long_the_one_with_the_oldest_thread_is_first(command: Command, reported: bool) -> None:
-    hours = {"efficiency_manager": 5, "pia_manager": 90, "tools_manager": 50, "nn-leader": 5}
+    hours = {"efficiency_manager": 5, "pinfo_manager": 90, "tools_manager": 50, "nn-leader": 5}
     for number, (owner, age) in enumerate(hours.items(), start=1):
         add_waiting(command.drive, f"DOC_{number}", owner, waiting(f"for_{owner}", age, now=command.now))
     if reported:
         command.tell()
     command.tell(after=timedelta(days=1))
-    assert command.order() == ["pia_manager", "tools_manager", "agent_systems_manager", "efficiency_manager"]
+    assert command.order() == ["pinfo_manager", "tools_manager", "agent_systems_manager", "efficiency_manager"]
 
 
 def test_an_owner_with_a_thread_that_was_never_reported_comes_first(command: Command) -> None:
@@ -1417,8 +1417,8 @@ def under(heading: str, message: str) -> str:
 
 
 def test_each_doc_gets_one_message_about_its_decisions(command: Command) -> None:
-    owners = {"tools_manager": "tools_manager", "tools-manager": "tools_manager", "": "pia_manager"}
-    owners |= {"retired_manager": "pia_manager", "nn-leader": "agent_systems_manager"}
+    owners = {"tools_manager": "tools_manager", "tools-manager": "tools_manager", "": "pinfo_manager"}
+    owners |= {"retired_manager": "pinfo_manager", "nn-leader": "agent_systems_manager"}
     open_ones = [f"suggest.open_{number}" for number in range(137)]
     for number, owner in enumerate(owners, start=1):
         yes, no = (
@@ -1740,12 +1740,12 @@ REMOVED = [{"doc_id": "DOC", "doc_title": "Page DOC", "notified_agents": ["effic
 @pytest.mark.parametrize(
     "owner, notified, recipients",
     [
-        ("tools_manager", ("efficiency_manager", "pia_manager"), {"tools_manager", "efficiency_manager", "pia_manager"}),
+        ("tools_manager", ("efficiency_manager", "pinfo_manager"), {"tools_manager", "efficiency_manager", "pinfo_manager"}),
         ("tools_manager", ("tools_manager", "efficiency_manager"), {"tools_manager", "efficiency_manager"}),
-        ("", ("pia_manager",), {"pia_manager"}),
+        ("", ("pinfo_manager",), {"pinfo_manager"}),
         ("nn-leader", ("agent_systems_manager",), {"agent_systems_manager"}),
         ("agent_systems_manager", ("nn-leader",), {"agent_systems_manager"}),
-        ("agent_systems_manager", ("pia_manager",), {"agent_systems_manager", "pia_manager"}),
+        ("agent_systems_manager", ("pinfo_manager",), {"agent_systems_manager", "pinfo_manager"}),
         ("tools_manager", ("agent_systems_manager",), {"tools_manager", "agent_systems_manager"}),
         ("tools_manager", ("nn-leader", "agent_systems_manager"), {"tools_manager", "agent_systems_manager"}),
         ("tools_manager", ("retired_manager",), {"tools_manager"}),
@@ -1758,7 +1758,7 @@ def test_the_owner_and_each_agent_in_the_entry_get_one_message(command: Command,
     assert (code, output["changed"], output["errors"]) == (0, True, [])
     assert told_to(output) == {name: ["AAAA", "suggest.a"] for name in recipients}
     assert sorted(command.order()) == sorted(recipients)
-    owners = {"nn-leader": "agent_systems_manager", "": "pia_manager"}
+    owners = {"nn-leader": "agent_systems_manager", "": "pinfo_manager"}
     for to, message in zip(command.order(), command.messages, strict=True):
         owns = to == owners.get(owner, owner)
         assert ("you own the doc" in message, "names you" in message, "go on with whatever waited" in message) == (owns, not owns, True)
@@ -1780,9 +1780,9 @@ def test_a_message_has_the_decisions_and_the_comments_and_names_the_others(comma
         waiting("AAAA", 0.1, now=command.now, words="Why cut this?"),
         waiting("suggest.b", 3, now=command.now, kind="suggestion", words="Say it shorter.", by=(CLAUDE, HUMAN)),
     )
-    set_doc(command, accepted(command), notified=("efficiency_manager", "pia_manager"), waits=waits)
+    set_doc(command, accepted(command), notified=("efficiency_manager", "pinfo_manager"), waits=waits)
     code, output = command.tell_decisions()
-    names = {"tools_manager", "efficiency_manager", "pia_manager"}
+    names = {"tools_manager", "efficiency_manager", "pinfo_manager"}
     assert (code, len(command.messages), set(told_to(output))) == (0, 3, names)
     for message in command.messages:
         text = message.partition("--to ")[2].partition(" ")[2]
