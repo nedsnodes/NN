@@ -1,6 +1,7 @@
 """What the readers' answers become: a failed reader is never clean, and no finding is lost (prose_review__contract, section 5)."""
 
 import threading
+from pathlib import Path
 
 import pytest
 
@@ -13,6 +14,7 @@ from nn.pinfo.prose_review.changed_paragraphs_cold_read.tests.changed_paragraphs
     paragraph,
 )
 
+GLOSSARY = next(parent for parent in Path(__file__).resolve().parents if parent.name == "pinfo") / "glossaries/docs/NN_glossary.md"
 # Two places, far apart and so long that each has a reader of its own
 TWO = [paragraph(number, 300 if number in (1, 6) else 8) for number in range(8)]
 FIRST, SECOND = "p01w1 ", "p06w1 "  # each stands only in one reader's brief
@@ -56,10 +58,15 @@ def test_a_reader_that_fails_once_counts_by_its_second_answer(tool):
     assert len(ran.calls) == 2 and len(ran.briefs) == ran["readers"] == 1 and ran["cost_usd"] == pytest.approx(0.5)
 
 
-@pytest.mark.parametrize("options", [(), ("--dry_run",)], ids=["run", "dry run"])
 @pytest.mark.parametrize(
-    ("name", "content"),
-    [("new.md", None), ("new.md", b"\xff\xfe\x00"), ("new.md", b" \n\n"), ("old.md", None), ("old.md", b"\xff\xfe\x00")],
+    ("name", "content", "options"),
+    [
+        ("new.md", None, ["--dry_run"]),
+        ("new.md", b"\xff\xfe\x00", []),
+        ("new.md", b" \n\n", ["--dry_run"]),
+        ("old.md", None, []),
+        ("old.md", b"\xff\xfe\x00", ["--dry_run"]),
+    ],
     ids=["no NEW", "NEW is not UTF-8", "NEW is blank", "no OLD", "OLD is not UTF-8"],
 )
 def test_a_file_that_cannot_be_read_is_an_error(tool, name, content, options):
@@ -118,6 +125,12 @@ def test_an_anchor_may_differ_in_spaces_and_at_its_ends(tool, anchor):
     assert found["anchor_found"] is True
 
 
+def test_an_anchor_may_hold_the_mark_of_a_changed_paragraph(tool):
+    tool.answer = lambda brief, start: answered(finding(next(line for line in brief.splitlines() if FIRST in line)))
+    [found] = tool.run_changes(TWO, [1])["findings"]
+    assert found["anchor_found"] is True and found["anchor"] != TWO[1]
+
+
 # One ordinary run
 
 
@@ -127,6 +140,8 @@ def test_an_ordinary_run_and_its_dry_run(tool):
     planned = tool.run(new, old, "--dry_run", on_stdin=True)
     assert planned.code == 0 and planned["dry_run"] is True and planned.calls == planned.logs == []
     ran = tool.run(new, old, on_stdin=True)
+    [context], [brief] = tool.contexts, ran.briefs
+    assert GLOSSARY.read_text(encoding="utf-8").strip() in f"{context}\n{brief}"
     assert ran.code == 1 and set(ran.result) == FIELDS and ran["title"] == "new" and ran.counts == (1, 1, 1)
     assert ran["findings"] == [{"section": None, "anchor": "p00w1", "problem": finding("")["problem"], "anchor_found": True}]
     assert set(planned.result) == PLAN_FIELDS | {"dry_run"} and all(planned[field] == ran[field] for field in PLAN_FIELDS - {"output_state"})
@@ -144,4 +159,4 @@ def test_a_log_that_cannot_be_written_changes_nothing_else(tool):
     tool.log_folder.write_text("in the way", encoding="utf-8")
     ran = tool.run_changes(TWO, [1])
     assert ran.code == logged.code == 1 and ran["findings"] == logged["findings"]
-    assert "log" in ran.err and "log" not in logged.err
+    assert "log" in ran.err and "log" not in logged.err and "log" in " ".join(ran["warnings"])

@@ -43,6 +43,13 @@ def find_paragraphs(text, paragraphs):
     return sorted((number for number, one in enumerate(paragraphs) if one in text), key=lambda number: text.index(paragraphs[number]))
 
 
+def find_marked(text, lines):
+    """Those of NEW's lines that a place shows with something added in front or behind, which is the mark of a changed paragraph."""
+    worded = [line for line in lines if any(letter.isalnum() for letter in line)]
+    added = [shown for shown in text.splitlines() if shown.strip() and shown not in lines]
+    return [max(found, key=len) for shown in added if (found := [line for line in worded if line in shown])]
+
+
 @dataclass
 class Ran:
     code: int
@@ -68,6 +75,10 @@ class Ran:
         [log] = self.logs
         return log["place_texts"]
 
+    def marked(self, lines):
+        """Those of NEW's lines that are marked as changed, in the order of the text. A line that two readers see marked is there twice."""
+        return [line for text in self.place_texts for line in find_marked(text, lines)]
+
 
 class Tool:
     """answer(brief, start) is what the fake reader gives. start is 1 at the first start with a brief, and 2 at the second."""
@@ -79,12 +90,14 @@ class Tool:
         self.log_folder = self.home / ".local/state/NN_logs/pinfo/prose_review/changed_paragraphs_cold_read"
         self.answer: Callable[[str, int], dict] = lambda brief, start: answered()
         self.calls: list[str] = []
+        self.contexts: list[str] = []
         self.running = self.most_running = 0
         self.lock = threading.Lock()
 
     def job_runner(self, setup, pack, brief, *, cwd, pack_dir):
         with self.lock:
             self.calls.append(brief)
+            self.contexts.append(pack.text)
             start = self.calls.count(brief)
             self.running += 1
             self.most_running = max(self.most_running, self.running)
@@ -105,12 +118,13 @@ class Tool:
         return self.start(*argv, *options, stdin=old if on_stdin else "")
 
     def start(self, *argv, stdin=""):
-        self.calls, self.most_running = [], 0
+        self.calls, self.contexts, self.most_running = [], [], 0
         before = self.log_files()
         code = main([str(arg) for arg in argv], stdin=io.StringIO(stdin), home=self.home, job_runner=self.job_runner)
         shown = self.capsys.readouterr()
         assert "Traceback" not in shown.err
         result = json.loads(shown.out)
+        assert ("warnings" in result) == self.log_folder.is_file(), result
         assert result["output_state"] == STATES[code] and ("reasons" in result) == (code == 2), result
         if code == 2:
             assert result["reasons"] and all(isinstance(reason, str) and reason.strip() for reason in result["reasons"])

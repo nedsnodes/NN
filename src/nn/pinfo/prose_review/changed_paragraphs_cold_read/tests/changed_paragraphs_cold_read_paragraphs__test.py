@@ -50,11 +50,11 @@ def edit(old, new):
     return OLD.replace(old, new)
 
 
-def check_one_place(ran, *lines):
-    """These lines, and no others, changed. They stand together, so that one reader gets them in one place."""
-    assert ran.counts == (len(lines), 1, 1)
+def check_one_place(ran, new, *changed):
+    """These lines of NEW, and no others, changed. They stand together, so that one reader gets them in one place, marked."""
+    assert ran.counts == (len(changed), 1, 1)
     [brief], [place] = ran.briefs, ran.place_texts
-    assert place in brief and [line for line in lines if line not in place] == []
+    assert place in brief and ran.marked(new.splitlines()) == list(changed)
 
 
 @pytest.mark.parametrize(
@@ -91,7 +91,7 @@ def test_a_changed_paragraph_is_read(tool, old, new, lines):
     more = Counter(text.splitlines()) - Counter(OLD.splitlines())
     changed = [line for line in text.splitlines() if line.strip() and line in more]
     assert len(changed) == lines
-    check_one_place(tool.run(text, OLD), *changed)
+    check_one_place(tool.run(text, OLD), text, *changed)
 
 
 def move(text, line, after):
@@ -114,6 +114,7 @@ HIDES = "Its stripes are **very** dark. They hide it from my_big_lion here."
         pytest.param(edit("## Second", "#### Second"), id="another heading level"),
         pytest.param(edit("* Take the red", "- Take the red"), id="another list mark"),
         pytest.param(edit("2. Close", "3. Close"), id="another number of a list item"),
+        pytest.param(edit("2. Close", "3\\. Close"), id="another number, as an exported page has it"),
         pytest.param(edit("**very**", "very"), id="bold taken away"),
         pytest.param(edit("says hello", "**says** hello"), id="bold added"),
         pytest.param(edit("says hello", "says *hello*"), id="italics added"),
@@ -134,7 +135,7 @@ def test_without_a_changed_paragraph_no_reader_runs(tool, new):
 def test_without_an_old_text_every_paragraph_is_changed(tool, old):
     ran = tool.run(OLD, old)
     lines = [line for line in OLD.splitlines() if any(letter.isalnum() for letter in line)]
-    check_one_place(ran, *lines)
+    check_one_place(ran, OLD, *lines)
 
 
 @pytest.mark.parametrize(
@@ -173,7 +174,7 @@ def test_the_header_is_never_read(tool, header):
     ran = tool.run(changed_header + join(BODY), header + join(BODY))
     assert (ran.code, ran.counts, ran.calls) == (0, (0, 0, 0), [])
     ran = tool.run(changed_header + join(BODY), header + join(["It was different.", *BODY[1:]]))
-    check_one_place(ran, BODY[0])
+    check_one_place(ran, join(BODY), BODY[0])
     assert find_paragraphs(ran.place_texts[0], BODY) == [0, 1]
     assert [text for text in (*ran.place_texts, *ran.briefs) if "walrus" in text] == []
     ran = tool.run(header)
@@ -192,13 +193,13 @@ def test_the_header_is_never_read(tool, header):
 )
 def test_a_start_that_is_no_header_is_read(tool, start):
     ran = tool.run(start + join(BODY))
-    check_one_place(ran, start.splitlines()[0], *BODY)
+    check_one_place(ran, start + join(BODY), start.splitlines()[0], *BODY)
 
 
 def test_words_that_stood_only_in_the_old_header_are_new(tool):
     line = "Read to use: walrus_glossary"
     ran = tool.run(join([*BODY, line]), ABOVE_A_RULE + join(BODY))
-    check_one_place(ran, line)
+    check_one_place(ran, join([*BODY, line]), line)
 
 
 # No changed paragraph is left out
@@ -207,8 +208,10 @@ TEN = [paragraph(number) for number in range(10)]
 
 
 def check_places(ran, paragraphs, changed, places):
-    """places has the numbers of the paragraphs that each place holds. Nothing else of the text is in the log or in a brief."""
+    """places has the numbers of the paragraphs that each place holds. Nothing else of the text is in the log or in a brief. Only the changed ones,
+    given by number, are marked."""
     assert ran.counts[:2] == (len(changed), len(places))
+    assert ran.marked(paragraphs) == [paragraphs[number] for number in changed]
     assert [find_paragraphs(text, paragraphs) for text in ran.place_texts] == places
     assert [text for text in ran.place_texts if sum(text in brief for brief in ran.briefs) != 1] == []
     in_briefs = {number for brief in ran.briefs for number in find_paragraphs(brief, paragraphs)}
@@ -241,7 +244,7 @@ def test_a_line_without_words_is_shown_but_is_no_neighbour(tool):
     text = join(TEN[:3]) + "\n" + "\n".join(lines) + "\n" + join(TEN[3:])
     ran = tool.run(text, text.replace(row, "| Tiny lamp | 2 |").replace(TEN[3], "It was different."))
     worded = [*TEN[:3], lines[0], row, code, *TEN[3:]]
-    check_places(ran, worded, [row, TEN[3]], [[3, 4, 5, 6, 7]])
+    check_places(ran, worded, [4, 6], [[3, 4, 5, 6, 7]])
     assert "\n| --- | --- |\n" in ran.place_texts[0] and "\n---\n" in ran.place_texts[0]
 
 
@@ -279,12 +282,14 @@ def own_paragraphs(brief, paragraphs):
 
 
 def check_sharing(ran, paragraphs, changed):
-    """Each changed paragraph is the own one of exactly one reader, in the text's order, and no reader has more than 400 words of its own."""
+    """Each changed paragraph is the own one of exactly one reader, and marked only there, in the text's order. No reader has more than 400 words of its
+    own."""
     shares = sorted(own_paragraphs(brief, paragraphs) for brief in ran.briefs)
     assert [number for share in shares for number in share] == changed
     for share in shares:
         assert len(share) == 1 or sum(len(paragraphs[number].split()) for number in share) <= 400
     assert ran["changed_paragraphs"] == len(changed) and ran["readers"] == len(ran.briefs) == len(ran.calls)
+    assert ran.marked(paragraphs) == [paragraphs[number] for number in changed]
     in_log = [find_paragraphs(text, paragraphs) for text in ran.place_texts]
     assert in_log == sorted(in_log) and set(changed) <= {number for place in in_log for number in place}
     assert [text for text in ran.place_texts if sum(text in brief for brief in ran.briefs) != 1] == []
