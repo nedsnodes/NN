@@ -9,6 +9,7 @@ Anything this module can't place is treated as text, never as header.
 
 from __future__ import annotations
 
+import os
 import re
 import sys
 from bisect import bisect_left
@@ -220,6 +221,13 @@ def doc_owner(raw: dict[str, Any]) -> str | None:
         if (owner := _OWNER_RE.search(text)) and (names := re.split(r"[,\s]+", owner["names"])) and names[0]:
             return names[0]
     return None
+
+
+def is_calling_agent_settled(raw: dict[str, Any]) -> bool:
+    """Whether the agent that NN_AGENT_NAME names needn't be added to the entry: there is none, it hears of decisions already, or raw is a test doc."""
+    name = os.environ.get("NN_AGENT_NAME", "").strip()
+    told = [*(notified_agents(raw) or []), doc_owner(raw) or ""]
+    return not name or str(raw.get("title") or "").startswith("NN Test") or any(is_same_agent(name, other) for other in told)
 
 
 def _entry_span(text: str, entry: re.Match[str]) -> tuple[int, int]:

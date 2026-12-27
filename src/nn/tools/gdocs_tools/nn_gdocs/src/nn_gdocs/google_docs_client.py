@@ -31,6 +31,7 @@ from nn_gdocs.comment_text_gone import comments_with_text_gone
 from nn_gdocs.doc_header_edit import (
     HEADER_DIRECT_REASON,
     drop_notified_entry,
+    is_calling_agent_settled,
     is_header_only,
     may_accept_in_header,
     may_edit_header_directly,
@@ -314,6 +315,7 @@ class WriteResult(BaseModel):
     mode_reason: str | None = None  # set when the mode was picked from the doc's tag (AUTO)
     warnings: list[str] = []
     how_to_change: str | None = Field(default=None, exclude=True)  # only the command prints it, so model_dump leaves it out
+    is_agent_settled: bool = Field(default=False, exclude=True)  # by the read before this write, notified_agents.py needn't add the calling agent
 
 
 def _current_UTC_minute() -> str:
@@ -2700,7 +2702,14 @@ class GoogleDocsClient:
             )
         result = self.batch_update(doc_id, payload)
         return result.model_copy(
-            update={"how_to_change": how, "last_edit": stamp_info, "mode_reason": mode_reason, "cold_read": cold_read_line(raw), "warnings": names.warnings}
+            update={
+                "how_to_change": how,
+                "is_agent_settled": is_calling_agent_settled(raw),
+                "last_edit": stamp_info,
+                "mode_reason": mode_reason,
+                "cold_read": cold_read_line(raw),
+                "warnings": names.warnings,
+            }
         )
 
     def insert_after(
@@ -2782,7 +2791,14 @@ class GoogleDocsClient:
             )
         result = self.batch_update(doc_id, payload)
         return result.model_copy(
-            update={"how_to_change": how, "last_edit": stamp_info, "mode_reason": mode_reason, "cold_read": cold_read_line(raw), "warnings": names.warnings}
+            update={
+                "how_to_change": how,
+                "is_agent_settled": is_calling_agent_settled(raw),
+                "last_edit": stamp_info,
+                "mode_reason": mode_reason,
+                "cold_read": cold_read_line(raw),
+                "warnings": names.warnings,
+            }
         )
 
     def _build_append_payload(
@@ -2918,6 +2934,7 @@ class GoogleDocsClient:
         return result.model_copy(
             update={
                 "how_to_change": how_to_change(raw, effective_tab, tab_id_only),
+                "is_agent_settled": is_calling_agent_settled(raw),
                 "last_edit": stamp_info,
                 "mode_reason": mode_reason,
                 "cold_read": cold_read_line(raw),
@@ -3447,7 +3464,15 @@ class GoogleDocsClient:
                 how_to_change=how,
             )
         result = self.batch_update(doc_id, payload)
-        return result.model_copy(update={"how_to_change": how, "last_edit": stamp_info, "mode_reason": mode_reason, "cold_read": cold_read_line(raw)})
+        return result.model_copy(
+            update={
+                "how_to_change": how,
+                "is_agent_settled": is_calling_agent_settled(raw),
+                "last_edit": stamp_info,
+                "mode_reason": mode_reason,
+                "cold_read": cold_read_line(raw),
+            }
+        )
 
     def comment(
         self,
@@ -3470,7 +3495,7 @@ class GoogleDocsClient:
             assignee_email=assignee,
             required_revision_id=raw.get("revisionId"),
         )
-        return self.batch_update(doc_id, payload).model_copy(update={"how_to_change": how})
+        return self.batch_update(doc_id, payload).model_copy(update={"how_to_change": how, "is_agent_settled": is_calling_agent_settled(raw)})
 
     def reply(
         self,

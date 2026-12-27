@@ -12,7 +12,7 @@ import re
 import sys
 from typing import Any
 
-from nn_gdocs.doc_header_edit import HeaderEntryError, doc_owner, is_same_agent, notified_agents, plan_notified_agents
+from nn_gdocs.doc_header_edit import HeaderEntryError, is_calling_agent_settled, notified_agents, plan_notified_agents
 from nn_gdocs.doc_text_index import TextRange, select_tab
 from nn_gdocs.google_docs_client import NOTIFIED_HOW, GoogleDocsClient, WriteResult, build_insert_after_requests, doc_url, extract_doc_id
 from nn_gdocs.nn_agents_config import is_known_agent
@@ -95,8 +95,7 @@ def _add_calling_agent(client: GoogleDocsClient, doc_id: str) -> tuple[str | Non
         return None, None
     try:
         raw = client.get_raw_doc(doc_id, include_comments=False)
-        known = [*(notified_agents(raw) or []), doc_owner(raw) or ""]
-        if str(raw.get("title") or "").startswith("NN Test") or any(is_same_agent(name, other) for other in known):
+        if is_calling_agent_settled(raw):
             return None, None
         if not is_known_agent(name):
             return None, f"{name} wasn't added to the doc's header entry Notified of user edits, because it isn't one of the agents in nn-agents.json."
@@ -125,7 +124,7 @@ def add_calling_agent(client: GoogleDocsClient, result: dict[str, Any]) -> dict[
 
 def add_calling_agent_after(client: GoogleDocsClient, result: WriteResult, *, post: str = "") -> WriteResult:
     """As add_calling_agent, after a write that may have made a suggestion or posted post."""
-    if result.dry_run or not result.changed or not (result.write_mode == "SUGGEST" or asks_something(post)):
+    if result.dry_run or not result.changed or result.is_agent_settled or not (result.write_mode == "SUGGEST" or asks_something(post)):
         return result
     kept = {"document_id": result.document_id, "revision_id": result.revision_id, "warnings": result.warnings, "how_to_change": result.how_to_change}
     return result.model_copy(update=add_calling_agent(client, kept))
