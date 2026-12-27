@@ -186,6 +186,24 @@ def test_an_item_whose_words_start_with_a_space_or_a_tab_is_found_as_read_shows_
     assert doc.view() == f"{HEADER}one\n{{{words}: Why?}}{words}\nEnd.\n"
 
 
+@pytest.mark.parametrize(("kind", "mark", "through_mcp"), [("number", "2.", False), ("bullet", "-", True)], ids=["number", "bullet_gdocs_comment"])
+def test_an_item_whose_words_a_suggestion_replaces_is_found_by_its_new_words(google, find, read, run_command, kind, mark, through_mcp) -> None:
+    def make():
+        parts = [google.text("two", deleted_by="suggest.a"), google.text("better two", inserted_by="suggest.a"), google.text("\n", bullet=kind)]
+        doc = google.add(google.text(HEADER), google.text("one\n", bullet=kind), *parts, google.text("three\n", bullet=kind), google.text("End.\n"))
+        doc.add_thread("suggestion", "suggest.a", "The user")
+        return doc
+
+    doc = make()
+    assert read()[1] == f"{mark} [-SUGGESTED_DEL:two][+SUGGESTED_INS:better two]"
+    assert kind == "bullet" or find("comment", "3. better two") == "not_found"
+    assert find("comment", f"{mark} better two", through_mcp=through_mcp) == "ok"
+    assert doc.view() == f"{HEADER}one\n{{better two: Why?}}better two\nthree\nEnd.\n"
+    doc = make()
+    result = run_command("suggest-replace", google.doc_id, "--find", f"{mark} better two", "--replace", f"{mark} better two more")
+    assert result.state == "ok" and doc.lines()[1:] == [(kind, "one"), (kind, "better two more"), (kind, "three"), ("text", "End.")], (result, doc.lines())
+
+
 def test_lines_with_their_numbers_find_several_items(add, find) -> None:
     doc = add(("one", "number"), ("two", "number"), ("three", "number"), "End.")
     assert find("comment", "1. one\n3. two") == "not_found"
