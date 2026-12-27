@@ -1,6 +1,6 @@
 Parent: [pinfo\_\_AA](../pinfo__AA.md) · #suggest #stable
 
-Owner: directory\_structure\_manager · Status: #live · #last\_edit: 2026-12-27T19:37Z · #last\_fast\_review: 2026-12-26T23:07Z · #last\_full\_review: 2026-12-05T01:05Z · #last\_user\_approval: 2026-12-25T20:00Z
+Owner: directory\_structure\_manager · Status: #live · #last\_edit: 2026-12-27T20:06Z · #last\_fast\_review: 2026-12-27T05:21Z · #last\_full\_review: 2026-12-27T05:24Z · #last\_user\_approval: 2026-12-25T20:00Z
 
 Related: [naming\_\_AA](../naming__AA.md) · [docs\_system\_\_AA](../docs_system/docs_system__AA.md) · [named\_agent\_lifecycle\_\_HLD](../../agent_systems/named_agents/docs/named_agent_lifecycle__HLD.md) · [agents\_roster](../../agent_systems/named_agents/agents_roster.md) · [setup\_\_AA](../../operations/setup/setup__AA.md) · [python\_tooling\_\_HLD](../../tools/python_tooling/docs/python_tooling__HLD.md) · [path\_rules\_\_HLD](./docs/path_rules__HLD.md)
 
@@ -8,102 +8,39 @@ Related: [naming\_\_AA](../naming__AA.md) · [docs\_system\_\_AA](../docs_system
 
 NN's directory structure: where files and docs go, and who owns them
 
-The main checkout is at \~/NN.
+Google Drive and the repo use one tree, with the same directories and names. Drive holds the source Google Docs. The repo holds code, tests, data and a Markdown export of many of the docs, which is never edited there. The `NN` folder in Drive matches src/nn/ in the repo: pinfo/docs\_system/ in Drive is src/nn/pinfo/docs\_system/ in the repo. Two docs are at the very top of both: [NN\_\_AA](../../../../NN__AA.md) and AGENTS. [docs\_system\_\_AA](../docs_system/docs_system__AA.md) says which texts are written in Drive and which in the repo.
 
-## Inside the repo
+## Where does a file go?
 
-We use the standard Python src layout, changed to make room for the Markdown (MD) exports of our Google Docs. See [Python Packaging: src layout vs flat layout](https://packaging.python.org/en/latest/discussions/src-layout-vs-flat-layout/).
+Ask what the file is part of, not who uses it. If we deleted a subsystem and the file would go with it, the file is part of that subsystem. If it would stay because it also belongs to another, it is part of both. Then put it in the lowest directory that covers everything it is part of.
 
-Google Drive and the repo use one tree, with the same directories and the same names. Drive holds the source Google Docs, which don’t go into git. The repo, on main, holds the code, tests, data and a Markdown (MD) export of many of the Google Docs ([docs\_system\_\_AA](../docs_system/docs_system__AA.md), section 4, says which stay only in Drive), at the same place in the tree and never edited there. A subsystem’s folder in Drive, such as NN/pinfo/docs\_system/, is src/nn/pinfo/docs\_system/ in the repo; NN\_\_AA and AGENTS are at the top of both. A Google Doc needed only for one task goes in temp/ at the top of the NN folder in Drive, not beside the lasting docs. temp/ has the same folders as the rest of the tree, so a doc for a task about docs\_system goes in temp/pinfo/docs\_system/. Make a folder there only when you have something to put in it. When the task ends, the owner named in the doc's header puts the doc in the Drive trash. What will still be needed after the task goes on its proper page from the start, not in temp/. Two kinds of doc in temp/ are not for one task, so they stay when a task ends and don't go in a subsystem's folder: named agents' handoffs, together in temp/handoffs/, and the shared scratchpad and its archives, at the top of temp/. Nothing in temp/ is exported to the repo or deleted automatically. The repo has its own temp/, which Git ignores (see Temporary files). A retired doc goes in the Drive trash, once anything still useful in it is on its proper page, and its export is deleted from the repo. nn-gdocs trash first saves a copy of its text in \~/.local/state/NN\_logs/tools/gdocs\_tools/trashed\_docs/ on ned-box.
+- Part of one subsystem: in that subsystem's directory. A subsystem inside another one is a subdirectory of it.
+- Part of several subsystems inside a larger one: in the larger one's directory.
+- Part of several top-level subsystems: in src/nn/common/. A test that spans several top-level subsystems goes in src/nn/common/tests/.
+- Part of no subsystem, such as pyproject.toml: at the top of the repo, or of the `NN` folder in Drive. misc\_manager says whether it belongs there.
 
-An example. Lines marked (gdoc) are Google Docs in Drive and .md exports in the repo; the other files are only in the repo. Directories are in both, and some files are left out. In the repo, common/ and the subsystem directories sit under src/nn/.
+In that directory, code, data and four kinds of prose (prompts, skills, instructions and lists) sit at the top, beside the subsystem's \_\_AA page. All other prose, such as designs, contracts and runbooks, goes in docs/. Tests go in tests/, and a module's tests are MODULE\_\_test.py, or MODULE\_\_outside\_dependency\_test.py if they run a real outside program. A tool with several files gets a directory of its own, named after the tool, with its own tests/. It is still part of its subsystem. Python code that is part of several subsystems has the \_\_common subtype.
 
-`NN/`
+## Who owns a file?
 
-`├── README.md`
-
-`├── NN__AA (gdoc)`
-
-`├── AGENTS (gdoc)`
-
-`├── pyproject.toml`
-
-`├── common/  (what is part of several top-level subsystems)`
-
-`│    ├── docs/`
-
-`│    │    ├── NN_principles (gdoc)`
-
-`│    │    └── root_cause (gdoc)`
-
-`│    ├── tests/`
-
-`│    │    └── prompt_file__common__test.py`
-
-`│    ├── claude_api_price__common.py`
-
-`│    └── prompt_file__common.py`
-
-`└── pinfo/`
-
-`├── pinfo__AA (gdoc)`
-
-`├── naming__AA (gdoc)`
-
-`└── docs_system/`
-
-`├── docs_system__AA (gdoc)`
-
-`├── docs/`
-
-`│    └── runbook_writing__runbook (gdoc)`
-
-`└── documentation_expert/`
-
-`├── docs/`
-
-`│    └── documentation_expert__HLD (gdoc)`
-
-`├── tests/`
-
-`│    └── documentation_expert__test.py`
-
-`├── documentation_expert_system__prompt (gdoc)`
-
-`└── documentation_expert_ask.py`
-
-Everything a subsystem is made of lives together under src/nn/\<subsystem\>/, except common components, which are part of several top-level subsystems and live in src/nn/common/. The parts that do the work sit in the subsystem's own directory: code, schemas, data, and the prose that agents load or use exactly as written (prompts, skills, agent instructions, lists). The subsystem's `__AA` page sits there too, so it is the first thing you see. Two subdirectories hold the rest: docs/ for the other prose, such as designs, contracts and runbooks, and tests/ for its tests. Each subsystem's contract is \<subsystem\>`__contract`, a Google Doc in its docs/, beside the design. A small subsystem gets a section in its parent's contract; one with its own tester (the named agent that owns a subsystem’s tests; see the roster) gets its own file. A subsystem inside another one is a subdirectory of it, laid out the same way. Every file in the repo has one owner: the manager of the lowest subsystem whose directory it is in, or, for a tests/ directory, that subsystem’s tester if it has one. The manager is named after the subsystem ([naming\_\_AA](../naming__AA.md), section 2), so maintenance\_manager owns src/nn/operations/maintenance/. Every subsystem has a manager. nn-leader owns src/nn/common/, including its tests/, and misc\_manager owns everything else outside a subsystem's directory.
-
-The manager that owns each subsystem is listed in the roster:  [agents\_roster](../../agent_systems/named_agents/agents_roster.md). An agent's worktree has the agent's full name, such as \~/NN-worktrees/tools\_manager.
-
-Directory names follow [naming\_\_AA](../naming__AA.md)
-
-## How subsystems use our directory structure:
-
-A top-level subsystem has its own directory under src/nn/. Any other subsystem goes inside the directory of the subsystem it is part of. A file goes in the lowest directory that covers every subsystem it is part of. What counts is what a file is part of, not who uses it: every subsystem follows the naming rules, but the naming rules are part of the Pinfo system. A quick test: if we deleted this subsystem, would this file go with it?
-
-- Part of one subsystem: the file sits in that subsystem's directory, such as src/nn/pinfo/docs\_system/, or in its docs/ or tests/. An agent loads one directory to see everything about the subsystem, and its owner sees everything in one place.
-- Part of several subsystems inside one larger subsystem: the file sits in the larger one’s directory, or in its docs/ or tests/. Shared Python code uses the `__common` subtype.
-- Part of several top-level subsystems: the file sits in src/nn/common/, or in its docs/ or tests/ (for example src/nn/common/prompt\_file\_\_common.py). nn-leader owns common/.
-- Tests follow the code: a module's tests are \<module\>\_\_test.py in the tests/ of its subsystem. A test that spans several subsystems inside a larger one goes in the larger one's tests/, and one that spans several top-level subsystems goes in src/nn/common/tests/. pytest runs with --import-mode=importlib, so co-located tests with the same base name in different directories don't collide, and nothing is added to sys.path.
+The manager of the lowest subsystem whose directory it is in, or for tests/ that subsystem's test\_manager, if the roster lists one. nn-leader owns src/nn/common/ with its tests, and misc\_manager owns what is outside every subsystem. [agents\_roster](../../agent_systems/named_agents/agents_roster.md) lists them all.
 
 ## Outside the repo
 
-Some files belong to one machine and must not be in Git, such as secrets, logs and installed programs. They go outside the repo, in these folders on ned-box. [setup\_\_AA](../../operations/setup/setup__AA.md), section 2, gives the permissions of the folders that hold secrets.
+What belongs to one machine isn't in Git. On ned-box it goes in these folders:
 
 - \~/.config/: settings and secrets. Secrets never go in the repo or in Drive.
-- \~/.local/state/NN\_logs/: logs, raw test results, session records and copies of trashed Google Docs, kept for good. It has the same folders as the rest of the tree, so the logs of prose\_review go in \~/.local/state/NN\_logs/pinfo/prose\_review/. Make a folder only when you have something to put in it. Some tools still write their logs elsewhere in \~/.local/state/, and older logs stay where they are.
-- \~/.local/state/nn-agents/NAME: an agent's own working files, where NAME is the agent's name.
+- \~/.local/state/NN\_logs/: logs and records to keep for good, in the same folders as src/nn/, such as NN\_logs/tools/gdocs\_tools/.
 - \~/.local/state/TOOL/: what a tool must remember between runs.
-- \~/.local/share/: installed environments, such as nn-gdocs-venv.
+- \~/.local/state/nn-agents/NAME: an agent's own files that must outlive its worktree.
+- \~/.local/share/: installed environments.
 - \~/.cache/: only what can be made again, because it isn't backed up.
-- /usr/local/bin/nn-merge-gate and /var/lib/nn-merge-gate: the merge gate, which runs as its own Unix user.
-- \~/NN, \~/NN-worktrees and \~/NN-test: only checkouts of the repo (the main one, the agents' worktrees, and the one that the end-to-end tests run from), so don't put these files there.
+
+\~/NN, \~/NN-worktrees and \~/NN-test hold only checkouts of the repo.
 
 ## Temporary files
 
-- Put scratch files in your session's own temporary folder. In Claude Code, that is the scratchpad directory named in your session's instructions. For a named agent on ned-box, it is inside \~/.local/state/nn-agents/claude\_tmp/NAME, where NAME is the agent's name. That folder is on disk and backed up every hour. Don't put them in /tmp yourself: on ned-box, /tmp isn't backed up, and files older than 10 days are deleted from it.
-- The tool or agent that makes a temporary file deletes it as soon as it is no longer needed, even after a failure. An example is a copy of the repo made to compare two versions. After a named agent's session closes, a cleanup job deletes what is left in its temporary folder (maintenance\_\_contract (Drive only), section 12).
-- If only agents will read a text, and only while a task lasts, write it as a Markdown file, not as a Google Doc. Keep it in your session's temporary folder, or, if it will be needed after the session, where the next point says.
-- Don't keep anything in your session's temporary folder that you will need after the session. If it belongs in the repo, commit it in your worktree. If it is only about the work in one worktree, put it in temp/ at the top of that worktree, which Git ignores. That temp/ has the same folders as the rest of the tree too, such as temp/pinfo/docs\_system/. If it must outlive the worktree, put it in \~/.local/state/nn-agents/NAME instead.
-- Some tools write files inside the repo that shouldn't be committed, such as .venv/ and \_\_pycache\_\_/. List those in .gitignore. Apart from those files and temp/, put nothing in the repo that shouldn't be committed.
+- Scratch files go in the temporary folder that your session's instructions name, not in /tmp. Delete each one as soon as it isn't needed, even after a failure. The folder is emptied after your session closes.
+- Working files that you need after the session go in your worktree. Commit what belongs in the repo, and put the rest in the worktree's temp/, which Git ignores. What must outlive the worktree goes in \~/.local/state/nn-agents/NAME.
+- A text that only agents read, and only while a task lasts, is a Markdown file, not a Google Doc. Don't commit it: keep it in your session's temporary folder, your worktree's temp/ or \~/.local/state/nn-agents/NAME, by the same rules.
+- A Google Doc for one task goes in Drive's temp/, in the same folders as the tree, such as temp/pinfo/docs\_system/. When the task ends, the owner named in the doc's header puts it in the Drive trash. Drive's temp/ also holds the shared scratchpad with its archives, which stays.
