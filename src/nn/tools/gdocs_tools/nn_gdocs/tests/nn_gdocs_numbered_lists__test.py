@@ -825,6 +825,14 @@ BESIDE_EACH_OTHER = {
         [{"one", "two"}],
         [],
     ),
+    "whose_last_line_goes_on_with_old_words": (
+        "edit",
+        [ABOVE, ("text", "foo bar")],
+        [_change("replace", "foo", "1. one\n2. two")],
+        [ABOVE, ("text", "1. one"), ("text", "2. two bar")],
+        [],
+        ["1. one"],
+    ),
     "below_a_new_bullet": (
         "edit",
         [ABOVE, ("text", "Alpha")],
