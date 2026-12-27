@@ -16,7 +16,7 @@ from typing import Any
 
 class Journal:
     def __init__(self, path: Path) -> None:
-        self._path = path
+        self.path = path
         self._lock = threading.Lock()
         self.steps: dict[int, dict[str, Any]] = {}
         self.entries = 0  # it grows with whatever is written
@@ -33,8 +33,8 @@ class Journal:
             self.steps[entry["undone"]]["state"] = "undone"
 
     def _write(self, entry: dict[str, Any]) -> None:
-        self._path.parent.mkdir(parents=True, exist_ok=True)
-        with os.fdopen(os.open(self._path, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600), "a", encoding="utf-8") as file:
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        with os.fdopen(os.open(self.path, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600), "a", encoding="utf-8") as file:
             os.fchmod(file.fileno(), 0o600)  # the file may be there already, and it holds whole docs and settings
             file.write(json.dumps(entry, ensure_ascii=False) + "\n")
             file.flush()

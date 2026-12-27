@@ -62,6 +62,8 @@ class NameMatcher:
         self._by_words: dict[tuple[str, ...], list[Rename]] = {}
         for rename in renames:
             self._by_words.setdefault(_words(rename.old), []).append(rename)
+        self._exact = {rename.old: [other for other in renames if other.old == rename.old] for rename in renames}
+        self.agents = {rename.old: rename.new for rename in renames if rename.kind == AGENT}
         keys = sorted(self._by_words, key=lambda words: -len("_".join(words)))
         # "__" before a subtype is two joints, so each joint may come twice.
         patterns = [self._pattern_of(key) for key in keys]
@@ -94,13 +96,16 @@ class NameMatcher:
         before, after = (part.replace("\\", "") for part in (_name_part_before(text, start, is_code), _name_part_after(text, end)))
         names = [rename for rename in renames if rename.kind != WORD]
         words = [rename for rename in renames if rename.kind == WORD]
-        if "-" in plain:  # nn-red is a part of nn-red-car
+        renames = self._exact.get(plain, renames)  # RedCar may be listed beside red_car, whose pattern finds it too
+        if "-" in plain or len(_words(plain)) == 1:  # nn-red is a part of nn-red-car, and merge of nn-merge-gate
             before = before or _hyphen_part(text[max(0, start - 2) : start])
             after = after or _hyphen_part(text[end : end + 2])
         longer = f"{before}{plain}{after}"
         inside = (before and not before.endswith("__")) or (after and not after.startswith("__"))
         exact = [rename for rename in renames if rename.old == plain]
         if any(stands_in_new(text, start, end, spell(rename.old), spell(rename.new)) for rename in exact for spell in (str, _escaped)):
+            return None
+        if not exact and any(rename.new == plain for rename in renames):  # only its joints or capitals changed, as from red-car to red_car
             return None
         if inside and _is_part_of_a_word(plain, before, after, bool(exact)):
             return None

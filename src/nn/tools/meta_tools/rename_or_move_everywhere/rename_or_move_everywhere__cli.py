@@ -85,7 +85,7 @@ def _parser() -> argparse.ArgumentParser:
         "--exports_later",
         action="store_true",
         help="apply_repo: the first of several pull requests. Files that an export writes move with their folders but keep their names and text, "
-        "and a link stands at each old folder, so that old paths still work. Remove the links once the exports are in; pytest must ignore them",
+        "and a link stands at each old folder, so that old paths still work. Remove the links once the exports are in. Until then pytest must ignore them, and retired_files in docs-export.json must not get the old paths, because the export would delete the new files through the links",
     )
     parser.add_argument(
         "--journal",
@@ -234,8 +234,9 @@ def undo(docs: docs_rename.Docs, machine: machine_rename.Machine, job: Job) -> d
     try:
         machine_rename.refuse_wrong_undo(machine, job)
     except machine_rename.RenameRefusedError as refusal:
-        return {"output_state": "refused", "changed": False, "reasons": [str(refusal)]}
+        return {"output_state": "refused", "changed": False, "reasons": [str(refusal)], "warnings": machine.warnings}
     left = []
+    waits_for_worktree = False
     for is_text, group in groupby(steps, key=lambda step: step["kind"] == docs_rename.DOC_TEXT):
         if is_text:
             left += docs_rename.undo_doc_steps(docs, list(group))
@@ -243,8 +244,11 @@ def undo(docs: docs_rename.Docs, machine: machine_rename.Machine, job: Job) -> d
         for step in group:
             if step["kind"] == docs_rename.TITLE:
                 left += docs_rename.undo_title(docs, step)
-            elif problem := machine_rename.undo_machine_step(machine, step, job):
+            elif not waits_for_worktree and (problem := machine_rename.undo_machine_step(machine, step, job)):
                 left.append(problem)
+                waits_for_worktree = step["kind"] == machine_rename.WORKTREE
+    if waits_for_worktree:
+        left.append(machine_rename.WAITS_FOR_WORKTREE)
     if machine_rename.renamed_agents(machine, steps):
         left += machine_rename.files_of_new_names(machine, job)
     return {
@@ -279,6 +283,8 @@ def _run(args: argparse.Namespace, job: Job) -> dict[str, Any]:
         return _plan_or_check(args, job)
     if args.action == REPO_FILES:
         return _apply_repo(args, job)
+    if args.action == UNDO and not args.journal.exists():
+        raise FileNotFoundError(f"there is no journal {args.journal}, so there is nothing to undo from it")
     journal = Journal(args.journal)
     machine = machine_rename.Machine(_home(args), journal, is_real=args.home is None)
     if args.action == UNDO:
