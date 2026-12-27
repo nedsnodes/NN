@@ -76,6 +76,7 @@ from nn.common.atomic_file_write__common import write_file_atomically
 from nn.common.command_frame__common import ToolArgumentParser, print_tool_output
 from nn.common.nn_gdocs_run__common import NnGdocsError, run_nn_gdocs
 from nn.operations.maintenance.instructions_export_drift_check.worktree_instructions import find_behind_worktrees
+from nn.operations.maintenance.reported_items__common import read_reported_items
 from nn.pinfo.docs_system.plain_text_masters_export.plain_text_masters_export import (
     PLAIN_TEXT_MASTERS,
     MastersPaths,
@@ -459,23 +460,10 @@ def finding_key(finding: dict[str, Any]) -> str:
     return "|".join((finding["kind"], finding.get("file") or finding.get("title") or finding.get("agent", ""), detail))
 
 
-def read_seen(path: Path, now: datetime) -> dict[str, str]:
-    """Posted finding keys and when each was posted, dropping those older than SEEN_KEEP."""
-    if not path.exists():
-        return {}
-    try:
-        seen = json.loads(path.read_text(encoding="utf-8"))
-    except ValueError as error:
-        raise DriftCheckError(f"{path} is not valid JSON ({error}); delete it to start fresh (open findings are then posted once more)") from error
-    if not isinstance(seen, dict):
-        raise DriftCheckError(f"{path} is not a JSON object; delete it to start fresh (open findings are then posted once more)")
-    return {key: when for key, when in seen.items() if now - datetime.fromisoformat(when) < SEEN_KEEP}
-
-
 def post_new_findings(result: dict[str, Any], paths: DriftPaths, run: Runner, now: datetime) -> list[str]:
     """Post findings not seen within SEEN_KEEP (and not fixed by --apply), and the check's own errors, to
     maintenance_manager; return their keys."""
-    seen = read_seen(paths.seen_file, now)
+    seen = read_reported_items(paths.seen_file, now, SEEN_KEEP)
     findings = result["findings"]
     keyed = [(finding_key(finding), reason) for finding, reason in zip(findings, result["reasons"], strict=False) if finding.get("file") not in result["fixed"]]
     keyed += [(f"error|{reason}", f"Check error: {reason}") for reason in result["reasons"][len(findings) :]]
