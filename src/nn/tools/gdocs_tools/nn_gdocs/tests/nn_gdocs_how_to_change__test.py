@@ -67,7 +67,7 @@ RUNS = [(name, kind, False) for name in WRITES for kind in ("#edit", "#suggest")
 
 @pytest.mark.parametrize(("name", "kind", "dry_run"), RUNS, ids=[f"{name}-{kind[1:]}_doc{'-dry_run' * dry_run}" for name, kind, dry_run in RUNS])
 def test_a_write_says_how_to_change_the_doc_as_read_does(google, run_command, tmp_path, name, kind, dry_run) -> None:
-    google.add(google.text(f"Owner: x · {kind}\n"), google.table(["a", "b"], ["c", "d"]), google.text(BODY))
+    google.add(google.text(f"Owner: x · {kind}\n"), google.horizontal_line(), google.table(["a", "b"], ["c", "d"]), google.text(BODY))
     expected = _how_to_change(run_command, google.doc_id, kind)
     more = (WRITES[name][1] if kind == "#suggest" else []) + (["--dry-run"] if dry_run else [])
     result = _write(run_command, google, tmp_path, name, *more)
@@ -132,7 +132,7 @@ def test_a_change_list_for_two_docs_says_it_for_each_doc_but_not_from_mcp(google
 
 @pytest.mark.parametrize("tool", MCP_WRITES)
 def test_the_mcp_tools_leave_it_out(google, run_mcp_tool, tool) -> None:
-    google.add(google.text(EDIT_HEADER), google.table(["a", "b"], ["c", "d"]), google.text(BODY))
+    google.add(google.text(EDIT_HEADER), google.horizontal_line(), google.table(["a", "b"], ["c", "d"]), google.text(BODY))
     out = run_mcp_tool(tool, doc_id_or_url=google.doc_id, **MCP_WRITES[tool])
     assert out.get("output_state") in ("ok", "applied") and out["changed"] is True, out
     assert "how_to_change" not in out, out

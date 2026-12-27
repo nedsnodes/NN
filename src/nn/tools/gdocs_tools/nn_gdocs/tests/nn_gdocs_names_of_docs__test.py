@@ -435,6 +435,7 @@ def test_create_works_without_the_writing_guide_when_the_titles_can_not_be_read(
     google.list_failure = 503
     result = run_command("create", "--title", "some_page__HLD")
     assert (result.state, result.exit_code) == ("ok", 0) and "writing_guide" not in result.out, result
+    assert google.docs[result.out["document_id"]].title == "some_page__HLD"
 
 
 # Section 4: the link of the replaced text, and a replacement with the same text.
