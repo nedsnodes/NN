@@ -15,12 +15,15 @@ agy-review), which posts it. A review that it waits for is run once more if it f
 reviews in its place, unless it has already reviewed the head or wrote the PR. codex's approval settles agy's repeated
 request. agy's settles codex's only as a tie-break, never when both reviewed in the same round.
 
+If GitHub says that the PR conflicts with its base branch, it starts no review: the merge that settles the conflict is a
+new commit, which needs a whole new round. While GitHub doesn't know yet, the reviews go on.
+
 --dry-run names the reviews it would start, and starts none. changed then says whether a real run would start any.
 
 Output is one JSON object on stdout: reviews (each reviewer's verdict on the head), findings (of the reviews it ran, each
 with its reviewer), couldnt_review, still_running, not_awaited, reasons and next_step. output_state approve (exit 0: the head has the
 approvals it needs, and no request for changes is open), planned (exit 0, --dry-run), request_changes, incomplete (a
-review is missing or still running), not_open or too_large (exit 1), or error (exit 2).
+review is missing or still running, or the PR conflicts), not_open or too_large (exit 1), or error (exit 2).
 """
 
 from __future__ import annotations
@@ -299,7 +302,7 @@ def build_next_step(result: NeededReviewsResult, state: ReviewState, unread: Pos
     if result.output_state == "approve":
         return (
             f"{note}Decline any minor finding in the PR description, and merge with the merge skill once CI is green. "
-            "If you fix one instead, push, then run this command again."
+            "Every new commit costs a whole new round of reviews, so fix a minor finding only if it is a plain bug that is worth one: then push, and run this command again."
         )
     if result.output_state == "too_large":
         return "Split the PR."
@@ -359,6 +362,14 @@ def run_needed_reviews(
     if pr.get("state") != "open":
         result.output_state = "not_open"
         result.reasons.append(f"PR {number} is {pr.get('state')}, so nothing was reviewed")
+        return
+    if pr.get("mergeable") is False:  # null while GitHub works it out
+        result.output_state = "incomplete"
+        result.reasons.append(f"PR {number} conflicts with {base}, so no review was started")
+        result.next_step = (
+            f"Merge origin/{base} into the branch and resolve the conflict. Fix or decline any finding that is still open before you push. "
+            "Then push, and run this command again."
+        )
         return
     state, known = build_review_state(pr, reviews), len(reviews)
     needed = find_missing_reviewers(state)

@@ -670,6 +670,14 @@ def test_a_closed_pr_gets_no_review(run):
     assert (code, result["output_state"], result["changed"], launcher.ran) == (1, "not_open", False, [])
 
 
+def test_a_pr_gets_no_review_only_if_github_says_that_it_conflicts(run):
+    code, result, launcher = run(github=FakeGitHub(mergeable=False, base="stable"))
+    assert (code, result["output_state"], result["changed"], launcher.ran) == (1, "incomplete", False, [])
+    assert_says(result, "merge origin/stable", "run this command again")
+    code, result, _ = run(github=FakeGitHub(mergeable=None))
+    assert (code, result["output_state"]) == (0, "approve")
+
+
 def test_a_diff_that_is_too_large_for_the_reviewers_is_too_large(run):
     code, result, _ = run(claude="too_large", codex="too_large", agy="too_large")
     assert (code, result["output_state"], result["changed"]) == (1, "too_large", False)
