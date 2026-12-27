@@ -98,7 +98,7 @@ class ReplayWorld(World):
         return code, result
 
     def build_case(self) -> tuple[int, dict]:
-        return self.replay("case", str(NUMBER), "--head", self.head, "--repo-dir", str(self.clone))
+        return self.replay("case", str(NUMBER), "--head", self.head, "--repo_dir", str(self.clone))
 
     def save(self, result: dict, name: str = "case.json") -> str:
         path = self.folder / name
@@ -107,7 +107,7 @@ class ReplayWorld(World):
 
     def replay_case(self, case: dict, *argv: str) -> tuple[int, dict]:
         """run with this case. It asks GitHub nothing and fetches nothing."""
-        code, result = self.replay("run", self.save(case), "--repo-dir", str(self.clone), *argv)
+        code, result = self.replay("run", self.save(case), "--repo_dir", str(self.clone), *argv)
         assert not [cmd for cmd, _ in self.calls if Path(cmd[0]).name == "gh" or {"fetch", "pull", "clone"} & set(cmd)]
         assert result["changed"] is False
         return code, result
@@ -273,7 +273,7 @@ def test_the_find_pass_of_one_run_can_be_checked_by_another(world, monkeypatch):
     world.replay_case(case)
     find, check = map(seen, world.reviews)
 
-    code, found = world.replay_case(case, "--find-only")
+    code, found = world.replay_case(case, "--find_only")
     assert (code, found["output_state"], found["find"]["answer"]) == (0, "replayed", FOUND) and not found.get("check")
     assert [seen(call) for call in world.reviews] == [find]
 
@@ -288,12 +288,12 @@ def test_the_find_pass_of_one_run_can_be_checked_by_another(world, monkeypatch):
 
 def test_the_case_may_come_on_stdin(world, monkeypatch):
     monkeypatch.setattr(sys, "stdin", io.TextIOWrapper(io.BytesIO(json.dumps(case_of(world, title="From stdin")).encode())))
-    assert world.replay("run", "-", "--repo-dir", str(world.clone))[0] == 0 and "From stdin" in world.reviews[0].request
+    assert world.replay("run", "-", "--repo_dir", str(world.clone))[0] == 0 and "From stdin" in world.reviews[0].request
 
 
 def test_a_first_pass_that_failed_has_nothing_to_check(world):
     world.claude = Raw("words")
-    _, failed = world.replay_case(case_of(world), "--find-only")
+    _, failed = world.replay_case(case_of(world), "--find_only")
     code, _ = world.replay_case(case_of(world), "--candidates", world.save(failed, "run.json"))
     assert code == 2 and world.reviews == []
 
@@ -311,11 +311,11 @@ def test_the_rules_come_from_the_pack_ref_and_never_from_disk(world):
     git(world.nn_dir, "commit", "--quiet", "--all", "--message=Other rules")
     ref = git(world.nn_dir, "rev-parse", "HEAD")
     rules.write_text("Rules on disk.\n")
-    for argv, wanted in (([], RULES), (["--pack-ref", ref], "Rules of another commit.\n")):
+    for argv, wanted in (([], RULES), (["--pack_ref", ref], "Rules of another commit.\n")):
         code, result = world.replay_case(case_of(world), *argv)
         assert (code, result["pack_ref"]) == (0, argv[-1] if argv else "origin/main")
         assert wanted.strip() in world.reviews[1].rules and "Rules on disk." not in world.reviews[1].rules
-    assert world.replay_case(case_of(world), "--pack-ref", "no-such-ref")[0] == 2 and world.reviews == []
+    assert world.replay_case(case_of(world), "--pack_ref", "no-such-ref")[0] == 2 and world.reviews == []
 
 
 # run: other prompts
@@ -399,7 +399,7 @@ def test_without_earlier_reviews_the_three_texts_are_none(world):
 
 @pytest.mark.parametrize(
     "argv",
-    [[], ["case", "7"], ["case", "seven", "--head", HEAD], ["run"], ["run", "-", "--effort", "huge"], ["run", "-", "--find-only", "--candidates", "run.json"]],
+    [[], ["case", "7"], ["case", "seven", "--head", HEAD], ["run"], ["run", "-", "--effort", "huge"], ["run", "-", "--find_only", "--candidates", "run.json"]],
     ids=" ".join,
 )
 def test_bad_arguments(world, argv):

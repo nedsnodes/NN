@@ -338,8 +338,9 @@ def build_find_brief_template(template: str, prompts: Path = PULL_REQUEST_MINI_A
     end = template.find(BRIEF_RULES_END, start)
     if start < 0 or end < 0:
         raise PullRequestMiniAgentReviewError(
-            f"{PULL_REQUEST_MINI_AGENT_REVIEW_PROMPT_PATH} no longer has {BRIEF_RULES_START!r} followed by {BRIEF_RULES_END!r}, "
-            f"so the first pass can't replace the rules between them; update BRIEF_RULES_START and BRIEF_RULES_END in {Path(__file__).name}"
+            f"{prompts / PULL_REQUEST_MINI_AGENT_REVIEW_PROMPT_PATH.name} doesn't have {BRIEF_RULES_START!r} followed by {BRIEF_RULES_END!r}, "
+            "so the first pass can't replace the rules between them. Put both phrases back into that file. To change them for good, change "
+            f"BRIEF_RULES_START and BRIEF_RULES_END in {Path(__file__).name} in the same pull request"
         )
     find = read_pull_request_mini_agent_review_prompt(prompts / PULL_REQUEST_MINI_AGENT_REVIEW_FIND_PROMPT_PATH.name).replace("{", "{{").replace("}", "}}")
     return f"{template[:start]}{find}\n\n{template[end:]}"

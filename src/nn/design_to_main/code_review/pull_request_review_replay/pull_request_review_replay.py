@@ -2,8 +2,8 @@
 
 Usage, from a clone of the PR's repository:
     uv run python -m nn.design_to_main.code_review.pull_request_review_replay case NUMBER --head SHA [--repo OWNER/REPO] > CASE.json
-    uv run python -m nn.design_to_main.code_review.pull_request_review_replay run CASE.json [--prompts FOLDER] [--pack-ref REF]
-        [--effort LEVEL] [--find-only | --candidates RUN.json] > RUN.json
+    uv run python -m nn.design_to_main.code_review.pull_request_review_replay run CASE.json [--prompts FOLDER] [--pack_ref REF]
+        [--effort LEVEL] [--find_only | --candidates FIND.json] > RUN.json
 
 case reads GitHub and the review tool's log once, and prints what the reviewer could know when it reviewed that commit: the
 description as it was then, and the reviews that were already posted on earlier commits. It also fetches the PR's commits.
@@ -15,11 +15,11 @@ instead tests main's code with the gate's own sign-in.
   --prompts FOLDER    holds all five pull_request_mini_agent_review__*prompt.md files. The review prompt may also use the fields
                       {earlier_reviews}, {earlier_reviews_fence}, {previous_head_sha}, {diff_since_previous_head} and
                       {diff_since_previous_head_fence}, to test a later round that knows what the earlier ones said.
-  --pack-ref REF      the commit whose rules the second pass gets, instead of origin/main.
-  --find-only         only the first pass.
-  --candidates RUN    only the second pass, on the findings of the first pass in that run's output.
+  --pack_ref REF      the commit whose rules the second pass gets, instead of origin/main.
+  --find_only         only the first pass.
+  --candidates FIND.json    only the second pass, on the findings of the first pass in that earlier run's output.
 
-Stdout is one JSON object. For run, find and check hold each pass's answer, cost, time and tokens. CASE.json and RUN.json may be "-", for stdin.
+Stdout is one JSON object. For run, find and check hold each pass's answer, cost, time and tokens. CASE.json and FIND.json may be "-", for stdin.
 """
 
 from __future__ import annotations
@@ -41,6 +41,7 @@ from nn.agent_systems.mini_agents.mini_agent_start.mini_agent_start import (
     MiniAgentContextPack,
     run_mini_agent_job,
 )
+from nn.common.command_frame__common import ToolArgumentParser, print_tool_output
 from nn.design_to_main.code_review.pull_request_mini_agent_review.pull_request_mini_agent_review import (
     PULL_REQUEST_MINI_AGENT_REVIEW_DIFF_MAX_BYTES,
     PULL_REQUEST_MINI_AGENT_REVIEW_NN_DIR,
@@ -62,7 +63,7 @@ from nn.design_to_main.code_review.pull_request_needed_reviews.pull_request_need
 
 TOOL_NAME = "pull_request_review_replay"
 COMMAND = f"uv run python -m nn.design_to_main.code_review.{TOOL_NAME}"
-EXIT_CODES = {"built": 0, "replayed": 0, "too_large": 1, "error": 2}
+EXIT_CODES = {"built": 0, "replayed": 0, "too_large": 1}
 # The merge gate's own log of nn-review1's reviews.
 REVIEW_LOG_PATH = Path("/var/lib/nn-merge-gate/code-review/pull_request_mini_agent_review.jsonl")
 # claude gets only these, so that the settings of a caller that is itself a Claude session don't change the review.
@@ -101,6 +102,7 @@ def build_case(runner: Runner, repo: str, number: int, head_sha: str, *, repo_di
     pages = json.loads(run_command(runner, ["gh", "api", "--paginate", "--slurp", f"repos/{repo}/pulls/{number}/reviews"]).stdout)
     before = [review for page in pages for review in page if review.get("submitted_at") and datetime.fromisoformat(review["submitted_at"]) < start]
     texts = {review["html_url"]: review for review in before}
+    of_head = [review for review in read_posted_reviews([r for page in pages for r in page])["claude"] if review.head_sha == head_sha]
     earlier = [
         {
             "reviewer": reviewer,
@@ -113,7 +115,7 @@ def build_case(runner: Runner, repo: str, number: int, head_sha: str, *, repo_di
         for posted in reviews
         if posted.head_sha != head_sha
     ]
-    base_ref = pr["base"]["ref"]
+    base_ref = of_head[0].base_ref if of_head else pr["base"]["ref"]  # a stacked PR is pointed at main once its parent has merged
     refs = [f"+refs/heads/{base_ref}:refs/remotes/origin/{base_ref}", f"refs/pull/{number}/head"]
     run_command(runner, ["git", "-C", str(repo_dir), "fetch", "--quiet", "origin", *refs])
     return {
@@ -133,10 +135,14 @@ def build_earlier_round_fields(runner: Runner, case: dict, base: str, repo_dir: 
     reviews, previous, since = case.get("earlier_reviews") or [], "(none)", "(none)"
     if reviews:
         previous, head = reviews[-1]["head_sha"], case["head_sha"]
-        changed = run_command(runner, ["git", "-C", str(repo_dir), "diff", "--name-only", "-z", f"{base}...{head}"]).stdout.split("\0")
-        # Only the PR's own files: a merge of main into the branch brings in others.
-        diff = run_command(runner, ["git", "-C", str(repo_dir), "diff", previous, head, "--", *filter(None, changed)], binary=True).stdout
-        since = diff.decode("utf-8", "replace").rstrip()
+        # Only the files that the PR changes, or changed then: a merge of main into the branch brings in others.
+        names = [
+            run_command(runner, ["git", "-C", str(repo_dir), "diff", "--name-only", "--no-renames", "-z", f"{base}...{commit}"]).stdout
+            for commit in (previous, head)
+        ]
+        if files := sorted({name for listed in names for name in listed.split("\0") if name}):
+            diff = run_command(runner, ["git", "-C", str(repo_dir), "diff", previous, head, "--", *files], binary=True).stdout
+            since = diff.decode("utf-8", "replace").rstrip() or "(none)"
     text = "\n\n".join(f"{r['reviewer']} on {r['head_sha'][:7]}: {r['verdict']}\n{r['body']}" for r in reviews) or "(none)"
     return {
         "earlier_reviews": text,
@@ -200,7 +206,7 @@ def replay_review(
             more_fields=build_earlier_round_fields(runner, case, base, repo_dir),
         )
         setup = replace(job.setup, effort=effort or job.setup.effort)
-        result |= {"model": setup.model, "effort": setup.effort, "claude_version": read_claude_version(runner)}
+        result |= {"model": setup.model, "effort": setup.effort, "claude_version": read_claude_version(run_claude)}
 
         def run_pass(pack: MiniAgentContextPack, brief: str) -> dict:
             return run_mini_agent_job(setup, pack, brief, cwd=job.head_dir, pack_dir=pack_dir, runner=run_claude)
@@ -215,33 +221,41 @@ def replay_review(
     result["output_state"] = "error" if result["reasons"] else "replayed"
 
 
-def read_json_argument(path: str) -> dict:
+def read_JSON_argument(path: str) -> dict:
     return json.loads(sys.stdin.read() if path == "-" else Path(path).read_text(encoding="utf-8"))
 
 
+def read_candidates(path: str) -> list[dict]:
+    find = read_JSON_argument(path).get("find") or {}
+    if "answer" not in find:
+        why = "; ".join(find.get("reasons") or ["it has no first pass"])
+        raise PullRequestMiniAgentReviewError(f"{path} has no findings to check: {why}. Give the output of a run whose first pass worked")
+    return find["answer"]["findings"]
+
+
 def build_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(
+    parser = ToolArgumentParser(
+        tool_name=TOOL_NAME,
         prog=COMMAND,
         description="Exit 0 if case built the case, or if the replayed review gave a usable answer. Exit 1 if the diff is too large to review. Exit 2 on error.\n\n"
         + __doc__,
         formatter_class=argparse.RawDescriptionHelpFormatter,
-        allow_abbrev=False,
     )
     commands = parser.add_subparsers(dest="command", required=True)
-    case = commands.add_parser("case", help="print what the reviewer could know when it reviewed a commit", allow_abbrev=False)
+    case = commands.add_parser("case", help="print what the reviewer could know when it reviewed a commit")
     case.add_argument("number", type=int, help="PR number")
     case.add_argument("--head", type=parse_commit_sha, required=True, metavar="SHA", help="a commit that nn-review1 reviewed")
     case.add_argument("--repo", default="nedsnodes/NN", help="owner/repo (default nedsnodes/NN)")
-    run = commands.add_parser("run", help="review a case", allow_abbrev=False)
+    run = commands.add_parser("run", help="review a case")
     run.add_argument("case", metavar="CASE.json", help="the output of case, or - for stdin")
     run.add_argument("--prompts", type=Path, default=PULL_REQUEST_MINI_AGENT_REVIEW_PROMPT_FOLDER, metavar="FOLDER", help="default: this checkout's prompts")
-    run.add_argument("--pack-ref", default=PULL_REQUEST_MINI_AGENT_REVIEW_PACK_REF, metavar="REF", help="where the rules come from (default origin/main)")
+    run.add_argument("--pack_ref", default=PULL_REQUEST_MINI_AGENT_REVIEW_PACK_REF, metavar="REF", help="where the rules come from (default origin/main)")
     run.add_argument("--effort", choices=MINI_AGENT_EFFORTS, help="default: a real review's")
     passes = run.add_mutually_exclusive_group()
-    passes.add_argument("--find-only", action="store_true", help="only the first pass")
-    passes.add_argument("--candidates", metavar="RUN.json", help="only the second pass, on the findings of that run's first pass, or - for stdin")
+    passes.add_argument("--find_only", action="store_true", help="only the first pass")
+    passes.add_argument("--candidates", metavar="FIND.json", help="only the second pass, on the findings of that run's first pass, or - for stdin")
     for command in (case, run):
-        command.add_argument("--repo-dir", type=Path, default=Path.cwd(), help="a clone of the PR's repository (default: current folder)")
+        command.add_argument("--repo_dir", type=Path, default=Path.cwd(), help="a clone of the PR's repository (default: current folder)")
     return parser
 
 
@@ -260,9 +274,9 @@ def run_pull_request_review_replay_cli(
             result["case"] = build_case(runner, args.repo, args.number, args.head, repo_dir=args.repo_dir, log_path=log_path)
             result["output_state"] = "built"
         else:
-            case = read_json_argument(args.case)["case"]
+            case = read_JSON_argument(args.case)["case"]
             result |= {key: case[key] for key in ("repo", "number", "head_sha")} | {"prompts": str(args.prompts), "pack_ref": args.pack_ref}
-            candidates = read_json_argument(args.candidates)["find"]["answer"]["findings"] if args.candidates else None
+            candidates = read_candidates(args.candidates) if args.candidates else None
             replay_review(
                 runner,
                 case,
@@ -281,10 +295,7 @@ def run_pull_request_review_replay_cli(
     except Exception as exc:  # noqa: BLE001 - the required top-level catch: JSON error and exit 2
         result["output_state"] = "error"
         result["reasons"].append(f"unexpected {type(exc).__name__}: {exc}")
-    if result["output_state"] == "error":
-        print(f"{TOOL_NAME}: {' '.join('; '.join(result['reasons']).split())}", file=sys.stderr)
-    print(json.dumps(result, indent=1))
-    return EXIT_CODES[result["output_state"]]
+    return print_tool_output(TOOL_NAME, result, EXIT_CODES)
 
 
 if __name__ == "__main__":
