@@ -19,12 +19,14 @@ from pathlib import Path
 from typing import Any
 
 from nn.PIA.prose_info.plain_text_masters_export.plain_text_masters_export import PLAIN_TEXT_MASTERS
-from nn.tools.meta_tools.rename_or_move_everywhere.name_matching import AGENT, GITHUB_APP, KINDS, Hit, NameMatcher, Rename, with_new_names
+from nn.tools.meta_tools.rename_or_move_everywhere.name_matching import AGENT, GITHUB_APP, KINDS, WORD, Hit, NameMatcher, Rename, with_new_names
 
 TOOL_NAME = "rename_or_move_everywhere"
 MANIFEST = "docs_export_manifest.json"
 
 REPO = "repo"  # edited in Git
+REPO_NAME = "repo_name"  # the path of a file in the checkout; one that is changed is also under moves
+REPO_LINK = "repo_link"  # where a link in the checkout leads
 EXPORTED = "exported"  # written by an export: its Google Doc is changed, then exported
 AGENTS_MD = "AGENTS.md"  # like exported, but the user must say yes
 DOC = "doc"  # the text of a Google Doc
@@ -123,6 +125,11 @@ def read_job(text: str) -> Job:
     for rename in renames:
         if rename.kind not in KINDS or not rename.old or not rename.new:
             raise ValueError(f"{rename}: old and new can't be empty, and kind is one of {', '.join(KINDS)}")
+    kinds = {}
+    for rename in renames:
+        if rename.old in kinds and (rename.kind == WORD) == (kinds[rename.old] == WORD):
+            raise ValueError(f"{rename.old} is listed twice; the same old name can stand once as {WORD} and once as another kind")
+        kinds[rename.old] = rename.kind
     return Job(renames, data.get("keep") or {}, tuple(Decision(**item) for item in data.get("decisions") or []), tuple(data.get("drive_folders") or ()))
 
 
@@ -204,8 +211,9 @@ def places_in(group: str, path: str, text: str, matcher: NameMatcher, decisions:
     return found
 
 
-def _new_path(path: str, matcher: NameMatcher) -> str:
-    return with_new_names(path, [hit for hit in matcher.hits(path, is_code=True) if not hit.unsure])
+def _new_name(name: str, matcher: NameMatcher, decisions: Sequence[Decision]) -> str:
+    """The new path or title. What still needs a decision keeps its old name."""
+    return with_changes(name, changes_in(name, name, matcher, decisions, is_code=True)[0])
 
 
 def _new_machine_name(name: str, matcher: NameMatcher, decisions: Sequence[Decision]) -> str:
@@ -247,14 +255,23 @@ def plan_repo(repo: Path, job: Job, matcher: NameMatcher, plan: Plan) -> None:
     exported, manifest = exported_files(repo, files)
     names = set(files)
     for path in files:
-        new_path = _new_path(path, matcher)
+        new_path = _new_name(path, matcher, job.decisions)
         why_kept = next((why for pattern, why in job.keep.items() if fnmatch(path, pattern)), None)
+        if not why_kept:
+            plan.places += [place for place in places_in(REPO_NAME, path, path, matcher, job.decisions, is_code=True) if place.unsure]
         if new_path != path and not why_kept:
             plan.moves.append({"old": path, "new": new_path})
             if new_path in names:
                 plan.collisions.append(f"{path} would become {new_path}, which exists")
         full = repo / path
-        text = None if full.is_symlink() else _read_text(full)
+        if full.is_symlink():
+            found = places_in(REPO_LINK, path, str(full.readlink()), matcher, job.decisions, is_code=True)
+            if why_kept:
+                plan.kept[why_kept] += len(found)
+            else:
+                plan.places += found
+            continue
+        text = _read_text(full)
         if text is None:
             continue
         found = places_in(repo_group(path, exported), path, text, matcher, job.decisions, is_code=not path.endswith(".md"))
@@ -274,11 +291,15 @@ def plan_docs(docs: Iterable[dict[str, Any]], job: Job, matcher: NameMatcher, pl
     for doc in docs:
         title, folder = doc["name"], doc["folder"]
         folders |= {"/".join(folder.split("/")[: n + 1]) for n in range(folder.count("/") + 1)}
-        plan.places += places_in(DOC_TITLE, title, title, matcher, job.decisions, is_code=True)
+        why_kept = next((why for pattern, why in job.keep.items() if fnmatch(f"doc:{title}", pattern)), None)
+        in_title = places_in(DOC_TITLE, title, title, matcher, job.decisions, is_code=True)
+        if why_kept:
+            plan.kept[why_kept] += len(in_title)
+        else:
+            plan.places += in_title
         if "error" in doc:
             plan.not_searched.append(f"the text of the doc {title}: {doc['error']}")
             continue
-        why_kept = next((why for pattern, why in job.keep.items() if fnmatch(f"doc:{title}", pattern)), None)
         found = places_in(DOC, title, doc["text"], matcher, job.decisions)
         for address in doc["hrefs"]:
             found += places_in(DOC_LINK, title, address, matcher, job.decisions, is_code=True)
@@ -287,8 +308,7 @@ def plan_docs(docs: Iterable[dict[str, Any]], job: Job, matcher: NameMatcher, pl
         else:
             plan.places += found
     for folder in sorted(folders):
-        if _new_path(folder.rsplit("/", 1)[-1], matcher) != folder.rsplit("/", 1)[-1]:
-            plan.places.append(Place(DOC_FOLDER, folder, 1, folder, _new_path(folder, matcher), None, folder, ""))
+        plan.places += places_in(DOC_FOLDER, folder, folder.rsplit("/", 1)[-1], matcher, job.decisions, is_code=True)
 
 
 def plan_machine(home: Path, job: Job, matcher: NameMatcher, plan: Plan) -> None:
@@ -361,6 +381,12 @@ def change_repo(repo: Path, job: Job, plan: Plan, matcher: NameMatcher, *, group
         text = full.read_text(encoding="utf-8")
         changes, _ = changes_in(path, text, matcher, job.decisions, is_code=not path.endswith(".md"))
         full.write_text(with_changes(text, changes), encoding="utf-8")
+    for path in sorted({place.path for place in plan.places if place.group == REPO_LINK}):
+        link = repo / path
+        target = str(link.readlink())
+        if (new_target := _new_name(target, matcher, job.decisions)) != target:
+            link.unlink()
+            link.symlink_to(new_target)
     for move in plan.moves:
         (repo / move["new"]).parent.mkdir(parents=True, exist_ok=True)
         _git(repo, "mv", move["old"], move["new"])
@@ -429,7 +455,7 @@ def plan_fields(job: Job, plan: Plan) -> dict[str, Any]:
 def plan_counts(plan: Plan) -> dict[str, dict[str, int]]:
     return {
         group: {"places": len(places), "in": len({place.path for place in places}), "undecided": sum(1 for place in undecided(plan) if place.group == group)}
-        for group in (REPO, EXPORTED, AGENTS_MD, DOC, DOC_LINK, DOC_TITLE, DOC_FOLDER, MACHINE, MACHINE_EXPORTED)
+        for group in (REPO, REPO_NAME, REPO_LINK, EXPORTED, AGENTS_MD, DOC, DOC_LINK, DOC_TITLE, DOC_FOLDER, MACHINE, MACHINE_EXPORTED)
         if (places := [place for place in plan.places if place.group == group])
     }
 

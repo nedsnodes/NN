@@ -105,16 +105,19 @@ def _parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--home",
         type=Path,
-        default=Path.home(),
-        help="all actions but apply_repo: a trial folder in place of the home folder; no service is restarted then",
+        help="all actions but apply_repo: a trial folder in place of the home folder; then no service is touched, whichever folder it is",
     )
     parser.add_argument("--dry-run", action="store_true", help="apply_titles and apply_text: list the changes and write nothing")
     return parser
 
 
+def _home(args: argparse.Namespace) -> Path:
+    return (args.home or Path.home()).resolve()
+
+
 def _plan_or_check(args: argparse.Namespace, job: Job) -> dict[str, Any]:
     docs = json.loads(args.docs_file.read_text(encoding="utf-8")) if args.docs_file else None
-    plan = plan_everything(args.repo.resolve(), args.home.resolve(), job, docs, open_pull_requests)
+    plan = plan_everything(args.repo.resolve(), _home(args), job, docs, open_pull_requests)
     args.plan_file.write_text(json.dumps(plan_fields(job, plan), indent=1, ensure_ascii=False), encoding="utf-8")
     left = undecided(plan)
     if args.action == PLAN:
@@ -154,7 +157,7 @@ def _docs_only_if_named(home: Path) -> frozenset[str]:
 def _apply_docs(args: argparse.Namespace, job: Job, journal: Journal) -> dict[str, Any]:
     only = None if args.docs == "all" else frozenset(args.docs.split(","))
     scope = docs_rename.DocsScope(
-        args.folder or "", only, "edit" if args.suggest_docs == "edit" else "auto", args.what, _docs_only_if_named(args.home) if only is None else frozenset()
+        args.folder or "", only, "edit" if args.suggest_docs == "edit" else "auto", args.what, _docs_only_if_named(_home(args)) if only is None else frozenset()
     )
     docs = docs_rename.Docs(args.account, journal)
     before = len(journal.steps)
@@ -257,7 +260,7 @@ def _run(args: argparse.Namespace) -> dict[str, Any]:
     if args.action == REPO_FILES:
         return _apply_repo(args, job)
     journal = Journal(args.journal)
-    machine = machine_rename.Machine(args.home.resolve(), journal, is_real=args.home.resolve() == Path.home().resolve())
+    machine = machine_rename.Machine(_home(args), journal, is_real=args.home is None)
     if args.action == UNDO:
         return undo(journal, docs_rename.Docs(args.account, journal), machine, job)
     return _apply_docs(args, job, journal) if args.action in (TITLES, TEXT) else _apply_machine(args, job, machine)
