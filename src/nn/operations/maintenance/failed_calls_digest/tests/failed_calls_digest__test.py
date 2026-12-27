@@ -445,7 +445,7 @@ def test_two_runtime_errors_of_a_command_are_a_repeat_only_with_the_same_text(tm
     assert (output["failed_calls"], len(output["repeats"])) == (2, repeats)
 
 
-@pytest.mark.parametrize("second", ["KeyError: no such page"])
+@pytest.mark.parametrize("second", ["NnGdocsError: the page is gone", "KeyError: no such page"])
 def test_another_runtime_error_of_a_command_is_new_after_the_first_was_reported(tmp_path, capsys, second):
     first, other = ((command_failure.COMMAND, f"Exit code 2\n{command_failure.runtime_error(capsys, r)}") for r in ("NnGdocsError: the server is busy", second))
     paths = _home(tmp_path, [first, first])
