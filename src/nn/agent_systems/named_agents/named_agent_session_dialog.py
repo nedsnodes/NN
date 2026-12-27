@@ -158,7 +158,9 @@ def read_session_dialog(transcript: Path) -> SessionDialog:
                 continue
             origin = origin if isinstance(origin, dict) else {}
             text = join_text(content)
-            if stopped and text:  # also a program's text, such as a task notification, or what the agent then writes would pass for its answer to the user
+            if text.startswith(INTERRUPTION_OPENING):  # the user stopped the agent, and may next answer what it last wrote
+                stopped = True
+            elif stopped and text:  # also a program's text, such as a task notification, or what the agent then writes would pass for its answer to the user
                 agent_turn, stopped = agent_turn + 1, False
             if record.get("isMeta") and origin.get("kind") != "peer":  # a skill's text or a reminder
                 continue
