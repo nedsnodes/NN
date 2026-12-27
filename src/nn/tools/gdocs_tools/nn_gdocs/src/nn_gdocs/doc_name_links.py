@@ -73,6 +73,7 @@ class NamesFound:
     links: list[InlineLinkSpan] = field(default_factory=list)
     green: list[tuple[int, int]] = field(default_factory=list)  # UTF-16 ranges
     clears_font: bool = False  # the text would take the font of a green term or of code, and must not
+    keeps_font: list[tuple[int, int]] = field(default_factory=list)  # the UTF-16 ranges of its lines in or on a code fence, which stay code all the same
 
     def __bool__(self) -> bool:
         return bool(self.links or self.green or self.clears_font)
@@ -84,18 +85,20 @@ class CodeFontVerdict:
 
     code_font: Literal["kept", "dropped"]
     new_text: str
+    fence: str | None = None  # the code fence of the new text that is open where a change puts its part of it
 
-    @property
-    def warning(self) -> str:
+    def warning(self, account: str, doc_id: str, tab_id: str | None) -> str:
         start = next((line for line in self.new_text.split("\n") if line.strip()), "")
         start = f"{start[:40]}..." if len(start) > 40 else start
-        take_back = "take back each of its suggestions, whose IDs read shows: nn-gdocs --account ACCOUNT reject-suggestion DOC --suggestion-id SUGGESTION-ID"
+        command, tab = f"nn-gdocs --account {account}", f" --tab {tab_id}" if tab_id else ""
+        take_back = f"take back each of its suggestions, whose IDs read shows: {command} reject-suggestion {doc_id} --suggestion-id SUGGESTION-ID"
         lines = "\\nNEW-LINES" if self.code_font == "kept" else "\\n```\\nNEW-LINES\\n```"
         write_anew = (
-            "run nn-gdocs --account ACCOUNT doc_change_list_apply DOC --changes - with this list as its input: "
+            f"run {command} doc_change_list_apply {doc_id}{tab} --changes - with this list as its input: "
             f'[{{"op": "replace", "find": "OLD-LINES\\n", "text": ""}}, {{"op": "insert_after", "find": "WORDS-ABOVE", "text": "{lines}"}}]. '
-            "OLD-LINES are these lines as the doc has them now, and WORDS-ABOVE the last words above them in the ordinary font. "
-            'If OLD-LINES end the doc, find "\\nOLD-LINES".'
+            "OLD-LINES are these lines as the doc has them now, and WORDS-ABOVE the last words above them in the ordinary font, enough of them to stand only "
+            'there in the doc. If OLD-LINES end the doc, find "\\nOLD-LINES". Run it with --dry-run first, and without it only if both changes are would_apply: '
+            "one of them alone would delete the lines or leave them there twice."
         )
         if self.code_font == "kept":
             return (
@@ -105,10 +108,11 @@ class CodeFontVerdict:
                 f"- If it isn't code, give it the ordinary font: {write_anew}"
             )
         return (
-            f"The new text that starts with {start!r} doesn't have the code font of the lines that it replaced, because a line of it is now a list item or "
-            "a heading.\n"
+            f"The new text that starts with {start!r} doesn't have the code font of the lines that it replaced, except between lines of ```, because "
+            "a line of it is now a list item or a heading.\n"
             "- If it is no code, do nothing.\n"
-            f"- If it is code and was only suggested, {take_back}. Then send the change again with a line of ``` above and below the new text: it keeps the font.\n"
+            f"- If it is code and was only suggested, {take_back}. Then replace the old lines by the new text with a line of ``` above and below it, with "
+            "doc_change_list_apply and not in a draft: it keeps the font.\n"
             "- If it is code and was written directly, the font is gone, and nn-gdocs can't set one. To have at least its - and # stay as typed and no name in it "
             f"become a link, {write_anew}\n"
             "- From now on, send code between lines of ```: it keeps the font of the lines that it replaces."
@@ -210,6 +214,19 @@ def _code_spans(text: str, around: TextAround) -> list[tuple[int, int]]:
                     spans.append((start, end))
         offset += len(line) + 1
     return spans
+
+
+def _fenced_ranges(text: str, fence: str | None) -> list[tuple[int, int]]:
+    """The UTF-16 ranges of the lines in or on a code fence."""
+    ranges: list[tuple[int, int]] = []
+    offset = 0
+    for line in text.split("\n"):
+        was_open, fence = fence, fence_after(line, fence)
+        end = offset + utf16_len(line)
+        if was_open is not None or fence is not None:
+            ranges.append((offset, end))
+        offset = end + 1
+    return ranges
 
 
 def _paragraphs_with_lone_backtick(markdown: str, code: list[tuple[int, int]]) -> Iterator[tuple[int, int]]:
@@ -433,9 +450,9 @@ class DocNameLinker:
         """Whether text there would take the font of code, or stands in one of Google's code blocks."""
         return around.is_code and not self.takes_green(around)
 
-    def without_code_font(self, around: TextAround) -> TextAround:
-        """The same place, for text that counts as ordinary text and must not take the font of code there."""
-        return replace(around, is_code=False, drops_font=True) if self.takes_code_font(around) else around
+    def without_code_font(self, around: TextAround, fence: str | None = None) -> TextAround:
+        """The same place, for text that counts as ordinary text and must not take the font of code there, but for its lines in a code fence."""
+        return replace(around, is_code=False, drops_font=True, fence=around.fence or fence) if self.takes_code_font(around) else around
 
     def only_font_at(self, around: TextAround) -> NameFinder:
         """The NameFinder for text whose names and terms stay plain, but that mustn't take the font of a green term before it."""
@@ -469,7 +486,9 @@ class DocNameLinker:
             return NamesFound()
         plain += self._lines_without_color(text, around, in_headings)
         terms = matches(self._term_pattern(text, plain), plain, [*typed, *((link.utf16_start, link.utf16_end) for link in links)])
-        return NamesFound(links, [(start, end) for start, end, _ in terms], clears_font=takes_green or around.drops_font)
+        return NamesFound(
+            links, [(start, end) for start, end, _ in terms], takes_green or around.drops_font, _fenced_ranges(text, around.fence) if around.drops_font else []
+        )
 
     @staticmethod
     def _lines_without_color(text: str, around: TextAround, in_headings: Collection[int]) -> Iterator[tuple[int, int]]:

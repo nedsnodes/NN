@@ -17,7 +17,7 @@ import re
 import shlex
 import sys
 from collections.abc import Collection, Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any, Self
 
@@ -360,9 +360,10 @@ def _likeness(old: str, new: str) -> float:
     return ratio
 
 
-def _is_rewritten(old: str, new: str) -> bool:
+def _is_rewritten(old: str, new: str, *, counts_spaces: bool = True) -> bool:
     """Whether all the words of a line are replaced at once, because too few stay."""
-    ratio = difflib.SequenceMatcher(None, _TOKEN_RE.findall(old), _TOKEN_RE.findall(new), autojunk=False).ratio
+    tokens = [[token for token in _TOKEN_RE.findall(line) if counts_spaces or token.strip()] for line in (old, new)]
+    ratio = difflib.SequenceMatcher(None, *tokens, autojunk=False).ratio
     return bool(old.strip() and new.strip()) and ratio() < _LEAST_LIKENESS
 
 
@@ -602,10 +603,13 @@ class _ChangeFinder:
         self.added = to.added
         gone = {n for n, now in to.now.items() if now is None}
         fenced = _fenced_lines(new)
+        fences: list[str | None] = [None]  # the code fence that is open above each new line
+        for line in new:
+            fences.append(fence_after(line, fences[-1]))
         verdicts = self._code_font_verdicts(originals, fenced, to)
         at = 0  # the number of the new line
         for n in range(len(self.lines) + 1):
-            self._verdict = {"code_font_verdict": verdicts[n]} if n in verdicts else {}
+            self._verdict = {"code_font_verdict": replace(verdicts[n], fence=fences[at])} if n in verdicts else {}
             is_kept = n < len(self.lines) and n not in gone  # added lines can take the place of one that goes, which isn't in gone then
             if added := originals[at : at + len(to.added.get(n, []))]:
                 self._add_lines(n, added, fenced[at : at + len(added)], gone)
@@ -649,7 +653,7 @@ class _ChangeFinder:
                 runs[-1].old.append(line)
                 if self.fences[n] is None and not self._is_code(line.newline_at) and self._has_code_font(line):
                     runs[-1].changes_code = True
-                    runs[-1].replaces_code |= now is None or _is_rewritten(_words(line.text), _words(now))
+                    runs[-1].replaces_code |= now is None or _is_rewritten(_words(line.text), _words(now), counts_spaces=False)
                 if now is not None:
                     runs[-1].new.append(_NewLine(now, self._mark_of(now, line, is_fenced=fenced[at]), fenced[at]))
             at += now is not None
@@ -662,6 +666,8 @@ class _ChangeFinder:
 
     def _change_line(self, n: int, new: str, *, is_fenced: bool) -> None:
         old = self.lines[n]
+        if is_fenced or fence_after(new, None) is not None:
+            self._verdict = {}  # it stays code
         if old.cells:
             self._change_row(old, new)
             return
@@ -988,7 +994,8 @@ class _ChangeFinder:
 
     def _insert(self, index: int, text: str, line: str, **more: Any) -> None:
         insert = self.inserts.setdefault(index, {"text": "", "line": line})
-        insert |= {"text": insert["text"] + text, **more}
+        first = {key: insert[key] for key in ("code_font_verdict",) if key in insert}  # its code fence is the one above all of the text
+        insert |= {"text": insert["text"] + text, **more, **first}
 
     def _make_insert(self, index: int, insert: dict[str, Any]) -> None:
         line, more = insert["line"], {k: v for k, v in insert.items() if k != "line"}

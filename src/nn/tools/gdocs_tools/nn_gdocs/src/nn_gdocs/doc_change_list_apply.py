@@ -145,7 +145,7 @@ class _Located:
     build_off_list: Callable[[], list[dict[str, Any]]] | None = (
         None  # for new lines that would be items of the list they go into: the requests that make them normal text instead
     )
-    font_warning: str = ""  # what became of the code font of the lines that a replace replaces
+    font: CodeFontVerdict | None = None  # what became of the code font of the lines that a replace replaces
     settled: SettledText | None = None  # its numbered lines
     settle_again: Callable[[frozenset[int]], _Located] | None = (
         None  # the same change, with numbered lines that don't join a list at the items that start there
@@ -437,8 +437,8 @@ def plan_doc_changes(
     def find_names_at(start: int, end: int) -> NameFinder:
         return names.at(text_around(body, start, end)) if names else find_no_names
 
-    def find_names_off_code_at(start: int, end: int) -> NameFinder:
-        return names.at(names.without_code_font(text_around(body, start, end))) if names else find_no_names
+    def find_names_off_code_at(fence: str | None, start: int, end: int) -> NameFinder:
+        return names.at(names.without_code_font(text_around(body, start, end), fence)) if names else find_no_names
 
     write_mode, mode_reason = resolve_write_mode(raw, mode, tab_id, tab_id_only)
     if header_only:
@@ -575,10 +575,10 @@ def plan_doc_changes(
                     place = paragraph_at(raw, target.end_index, tab_id=tab_id, tab_id_only=tab_id_only)
                     if place.at_start:  # text put at the start of a paragraph would take on a link that begins there
                         target = replace(target, ends_in_link=True)
-                    around, drops_font = text_around(body, *span), bool(verdict and verdict.code_font == "dropped")
+                    around, drops_font = text_around(body, *span), verdict is not None and verdict.code_font == "dropped"
                     tells_font = verdict and names and names.takes_code_font(around)
                     if names:
-                        text = names.write_out_short_links(text, around=names.without_code_font(around) if drops_font else around)
+                        text = names.write_out_short_links(text, around=names.without_code_font(around, verdict.fence) if verdict and drops_font else around)
                     loc = _locate_insertion(
                         raw,
                         target,
@@ -586,11 +586,11 @@ def plan_doc_changes(
                         [i],
                         pos + match_len,
                         write_mode=write_mode,
-                        find_names_at=find_names_off_code_at if drops_font else find_names_at,
+                        find_names_at=partial(find_names_off_code_at, verdict.fence) if verdict and drops_font else find_names_at,
                         ends_list=change.get("ends_list") is True,
                         tab_id=tab_id,
                         tab_id_only=tab_id_only,
-                        font_warning=verdict.warning if verdict and tells_font else "",
+                        font=verdict if tells_font else None,
                     )
                 elif op == "replace":
                     span = (target.start_index, target.end_index)
@@ -718,7 +718,7 @@ def _locate_insertion(
     ends_list: bool,
     tab_id: str | None,
     tab_id_only: bool,
-    font_warning: str,
+    font: CodeFontVerdict | None,
     without_items: Collection[int] = (),
 ) -> _Located:
     """Place text, with its short links written out, right behind target. ``without_items``: see ``settle_insertion``."""
@@ -738,7 +738,7 @@ def _locate_insertion(
         tab_id_only=tab_id_only,
     )
     new = parse_new_text(settled.text, place, at_start=place.at_start)
-    loc = _Located(indices, at, at, build(place), text_pos=text_pos, new_text=new.plain, starts_line=place.at_start, settled=settled, font_warning=font_warning)
+    loc = _Located(indices, at, at, build(place), text_pos=text_pos, new_text=new.plain, starts_line=place.at_start, settled=settled, font=font)
     loc.makes_heading = bool(new.headings)
     if settled.items_beside or settled.items_filled:
         loc.settle_again = lambda starts: _locate_insertion(
@@ -752,7 +752,7 @@ def _locate_insertion(
             ends_list=ends_list,
             tab_id=tab_id,
             tab_id_only=tab_id_only,
-            font_warning=font_warning,
+            font=font,
             without_items=starts,
         )
     if place.bulleted and "\n" in new.plain and not (new.marked_lines or ends_list):
@@ -833,7 +833,7 @@ def _locate_replacement(
     loc.starts_line, loc.settled, loc.next_char = first.at_start, planned.settled, next_char
     loc.makes_heading = bool(headings)
     loc.items_gone = planned.items_gone
-    loc.font_warning = planned.font_warning if reqs else ""
+    loc.font = planned.font_to_tell if reqs else None
     if planned.settled.items_beside or planned.settled.items_filled:
         loc.settle_again = lambda starts: _locate_replacement(plan_it, indices, text_pos, old_len, next_char, write_mode, starts)
     if reqs and first.bulleted and "\n" in new_text and not planned.is_marked:
@@ -1417,7 +1417,7 @@ def _apply_in_one_mode(
     if written and not whole_doc_matches and is_as_planned and not reread_failed:
         warnings.append("The re-read differs from the planned text outside these changes; another writer may have edited the doc at the same time.")
 
-    warnings += [*plan.number_warnings(numbers_now), *dict.fromkeys(loc.font_warning for loc in plan.located if loc.font_warning)]
+    warnings += [*plan.number_warnings(numbers_now), *dict.fromkeys(loc.font.warning(client.account, doc_id, tab_id) for loc in plan.located if loc.font)]
     state, reasons = _outcome(plan.results, written=written)
     line = cold_read_line(latest)
     return {

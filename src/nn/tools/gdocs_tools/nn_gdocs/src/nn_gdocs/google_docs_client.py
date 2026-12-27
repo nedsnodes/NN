@@ -912,8 +912,14 @@ def _api_range(start_index: int, end_index: int, tab_id: str | None) -> dict[str
 
 def _font_requests(base_index: int, plain_text: str, names: NamesFound, tab_id: str | None) -> list[dict[str, Any]]:
     """Clear the font and color of new text at ``base_index`` if ``names`` says so, then make its glossary terms green."""
-    whole = [(0, utf16_len(plain_text), {})] if names.clears_font else []
-    styles = [*whole, *((start, end, GREEN_TERM_STYLE) for start, end in names.green)]
+    cleared: list[tuple[int, int, dict[str, Any]]] = []
+    at = 0
+    if names.clears_font:
+        for start, end in [*names.keeps_font, (utf16_len(plain_text) + 1, 0)]:
+            if start - 1 > at:
+                cleared.append((at, start - 1, {}))  # without the line break in front of the lines that keep it
+            at = end + 1
+    styles = [*cleared, *((start, end, GREEN_TERM_STYLE) for start, end in names.green)]
     return _text_style_requests(base_index, plain_text, styles, "foregroundColor,weightedFontFamily", tab_id)
 
 
@@ -976,7 +982,7 @@ def _build_inline_link_style_requests(
     is_one_name = [(link.utf16_start, link.utf16_end) for link in names.links] == [(0, inserted_len)]
     keeps_link = bool(effective_uniform_link and preserve_link and not inline_links and not is_one_name)
     # Fonts come before links, because clearing a color would also take a link's blue.
-    reqs = _font_requests(base_index, plain_text, NamesFound(clears_font=names.clears_font) if keeps_link else names, tab_id)
+    reqs = _font_requests(base_index, plain_text, replace(names, links=[], green=[]) if keeps_link else names, tab_id)
     whole = _api_range(base_index, base_index + inserted_len, tab_id)
     if keeps_link:
         if is_suggestion and link_goes_on:
@@ -1164,11 +1170,11 @@ class Replacement:
         return has_code_font(body, words) and not is_term
 
     @property
-    def font_warning(self) -> str:
+    def font_to_tell(self) -> CodeFontVerdict | None:
         """What to tell the caller about the font. With a verdict, only if the text lands in code."""
         if not self.code_font or self.verdict and not self._lands_in_code(self.target.start_index, self.target.end_index):
-            return ""
-        return (self.verdict or CodeFontVerdict(self.code_font, self.plain_text)).warning
+            return None
+        return self.verdict or CodeFontVerdict(self.code_font, self.plain_text)
 
     @property
     def restyles_last_paragraph(self) -> bool:
@@ -1406,7 +1412,7 @@ class Replacement:
     def _around(self, start: int, end: int, fence: str | None) -> TextAround:
         """What new text for that range lands in. Text that drops the font of code there counts as ordinary text."""
         around = replace(text_around(_tab_body(self.raw, self.tab_id, self.tab_id_only), start, end), fence=fence)
-        return self.names.without_code_font(around) if self.names and self.code_font == "dropped" else around
+        return self.names.without_code_font(around, self.verdict and self.verdict.fence) if self.names and self.code_font == "dropped" else around
 
     def _lands_in_code(self, start: int, end: int) -> bool:
         return self.names is not None and self.names.takes_code_font(text_around(_tab_body(self.raw, self.tab_id, self.tab_id_only), start, end))
@@ -3203,7 +3209,8 @@ class GoogleDocsClient:
         ):
             write_mode, mode_reason = "EDIT", HEADER_DIRECT_REASON
         requests = replacement.build_requests(write_mode)
-        warnings = [*names.warnings, *replacement.number_warnings(write_mode), *filter(None, [replacement.font_warning])]
+        warnings = [*names.warnings, *replacement.number_warnings(write_mode)]
+        warnings += [font.warning(self.account, doc_id, effective_tab if tab_id else None)] if (font := replacement.font_to_tell) else []
         if not requests:
             return WriteResult(
                 changed=False,
