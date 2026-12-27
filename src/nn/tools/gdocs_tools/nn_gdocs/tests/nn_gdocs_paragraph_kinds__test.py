@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from pathlib import Path
 
 import pytest
 
@@ -296,6 +297,24 @@ def test_the_suggested_style_of_an_empty_line_is_in_the_suggestion_ids(google, a
     result = apply(change)
     pending = {suggestion for token in doc.tokens for suggestion in token.get("paragraph_changes", {})}
     assert result.state == "applied" and pending and pending <= set(result.out["changes"][0]["suggestion_ids"]), (result, pending)
+
+
+@pytest.mark.parametrize("command", ["accept-suggestion", "reject-suggestion"])
+@pytest.mark.parametrize("as_draft", [False, True], ids=["change_list", "draft"])
+def test_the_ids_of_a_heading_that_becomes_text_and_loses_words_leave_nothing_pending(google, apply, run_command, tmp_path, as_draft, command) -> None:
+    """The fake adds a suggestion of its own here, which resets the text style of the deleted words. The real Google does that in some such changes only."""
+    doc = _doc(google, google.text("Old words here\n", style="HEADING_2"))
+    if as_draft:
+        file = Path(run_command("doc_draft_save", google.doc_id, "--dir", str(tmp_path / "draft")).out["draft"])
+        file.write_text(file.read_text().replace("## Old words here", "words here"))
+        result = run_command("doc_draft_apply", str(file), "--mode", "suggest")
+    else:
+        result = apply(_set("words", "normal_text"), {"op": "replace", "find": "Old ", "text": ""}, mode="suggest")
+    assert result.state == "applied" and len(doc.suggestions) > 2, (result, doc.suggestions)
+    for suggestion in {suggestion for change in result.out["changes"] for suggestion in change["suggestion_ids"]}:
+        assert run_command(command, google.doc_id, "--suggestion-id", suggestion).state == "ok"
+    line = ("text", "words here") if command == "accept-suggestion" else ("h2", "Old words here")
+    assert doc.suggestions == [] and doc.lines()[1:] == doc.lines(accepted=False)[1:] == [("text", "Above."), line, ("text", "Below.")], doc.tokens
 
 
 def test_insert_before_goes_below_a_table_and_directly_into_a_header_line(google, apply) -> None:
