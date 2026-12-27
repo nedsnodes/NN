@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import shlex
 import subprocess
 import sys
 from pathlib import Path
@@ -19,6 +20,7 @@ from nn.tools.changed_files_check.rule_sets import RULE_SETS, RuleSet
 from nn.tools.changed_files_check.worktree_files import GitFiles, WorktreeFiles
 
 TOOLS = "src/nn/tools"
+GATE_COMMANDS = Path(__file__).parents[3] / "design_to_main/merge/pull_request_merge/pull_request_combined_test__commands.json"
 
 
 class Repo:
@@ -474,18 +476,38 @@ def test_text_that_isnt_utf_8_or_is_larger_than_1_mb_is_not_read(repo: Repo) -> 
         assert [files.read(name) and len(files.read(name)) for name in texts] == [None, 1_000_000, None]
 
 
-@pytest.mark.parametrize("depth", ["2", "3"])
-def test_base_needs_no_origin_main(repo: Repo, check, tmp_path: Path, depth: str) -> None:
-    """GitHub's checkout and the combined test's clone have the last commits of one branch, and no origin/main."""
+def _clone_as_the_gate(repo: Repo) -> None:
+    """GitHub's checkout and the combined test's clone have the last two commits of one branch, and no origin/main."""
+    clone = repo.home / "clone"
+    repo.git("branch", "combined-test")
+    subprocess.run(["git", "clone", "--quiet", "--depth", "2", "--branch", "combined-test", repo.folder.as_uri(), str(clone)], check=True)
+    repo.folder = clone
+
+
+def test_base_needs_no_origin_main(repo: Repo, check) -> None:
     repo.write(f"{TOOLS}/sort-lines.py")
     repo.write(f"{TOOLS}/docs/sort_lines__HLD.md")
+    (repo.folder / TOOLS / "tests").mkdir()
+    repo.git("mv", f"{TOOLS}/old-name.py", f"{TOOLS}/tests/old-name.py")  # it had its mistake before
     repo.commit()
-    repo.git("branch", "combined-test")
-    clone = tmp_path / "clone"
-    subprocess.run(["git", "clone", "--quiet", "--depth", depth, "--branch", "combined-test", repo.folder.as_uri(), str(clone)], check=True)
-    repo.folder = clone
-    code, output = check("--base", "HEAD^", "--warn_if_broken")
+    _clone_as_the_gate(repo)
+    code, output = check("--base", "HEAD^")
     assert (code, output["warnings"]) == (1, []) and _found(output) == {(f"{TOOLS}/sort-lines.py", "file_name")}
+
+
+@pytest.mark.parametrize(("change", "code"), [("right", 0), ("wrong", 1), ("broken", 0)])
+def test_the_command_of_the_merge_gate_stops_a_mistake_but_not_for_a_broken_check(repo: Repo, change: str, code: int) -> None:
+    if change == "broken":
+        repo.git("rm", "--quiet", GLOSSARY)
+        repo.commit()
+    repo.write(f"{TOOLS}/sort-lines.py" if change == "wrong" else f"{TOOLS}/sort_lines.py")
+    repo.commit()
+    _clone_as_the_gate(repo)
+    [command] = [command for _, command in json.loads(GATE_COMMANDS.read_text())["nedsnodes/NN"]["commands"] if "changed_files_check" in command]
+    command = command.replace("uv run python", shlex.quote(sys.executable))
+    done = subprocess.run(["bash", "-ec", command], cwd=repo.folder, capture_output=True, text=True, check=False)
+    assert done.returncode == code, done.stderr
+    assert ("sort_lines.py" in done.stdout) == (change == "wrong") and ("NN_glossary" in done.stdout) == (change == "broken")
 
 
 def test_base_takes_the_subtypes_from_the_base_not_from_the_change(repo: Repo, check) -> None:
@@ -505,14 +527,39 @@ def test_base_gives_commands_that_work_in_the_makers_worktree(repo: Repo, check)
     assert (repo.folder / TOOLS / "sort_lines.py").exists()
 
 
-def test_a_broken_check_stops_no_merge_if_told_so_but_a_finding_does(repo: Repo, check) -> None:
-    repo.write(f"{TOOLS}/sort-lines.py")
-    repo.commit()
-    assert check("--base", "HEAD^", "--warn_if_broken")[0] == 1
+def _run_on_github(repo: Repo, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch) -> tuple[int, str, list[str]]:
+    """The exit code, the output_state, and the lines that GitHub shows as warnings."""
+    monkeypatch.setenv("GITHUB_ACTIONS", "true")
+    code = main(["check_changes", "--base", "HEAD^"], repo.folder, repo.home)
+    out, err = capsys.readouterr()
+    return code, json.loads(out)["output_state"], [line for line in err.splitlines() if line.startswith("::")]
+
+
+def test_github_shows_why_no_rule_could_judge(repo: Repo, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch) -> None:
     repo.git("rm", "--quiet", GLOSSARY)
     repo.commit()
-    repo.write(f"{TOOLS}/cut-lines.py")
+    repo.write(f"{TOOLS}/sort_lines.py")
     repo.commit()
-    code, output = check("--base", "HEAD^", "--warn_if_broken")
-    assert (code, output["output_state"]) == (0, "error") and "NN_glossary" in output["warnings"][0]
-    assert check("--base", "HEAD^")[0] == 2
+    code, state, [line] = _run_on_github(repo, capsys, monkeypatch)
+    assert (code, state) == (2, "error")
+    assert line.startswith("::warning::") and "NN_glossary" in line and "Tell directory_structure_manager" in line
+
+
+def test_github_shows_which_rule_set_failed_beside_others(repo: Repo, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch) -> None:
+    broken = RuleSet("gone", "nn.no_such_module", "maker", frozenset({"merge"}))
+    monkeypatch.setattr("nn.tools.changed_files_check.__main__.check_changes", lambda *given: check_changes(*given, (broken, *RULE_SETS)))
+    repo.write(f"{TOOLS}/sort_lines.py")
+    repo.commit()
+    code, state, [line] = _run_on_github(repo, capsys, monkeypatch)
+    assert (code, state) == (0, "passed") and "Tell maker" in line
+
+
+def test_github_shows_an_error_outside_the_rules_on_one_line(repo: Repo, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch) -> None:
+    def fail(*given: object) -> None:
+        raise OSError("100% full\nsecond line")
+
+    monkeypatch.setattr("nn.tools.changed_files_check.__main__.check_changes", fail)
+    repo.write(f"{TOOLS}/sort_lines.py")
+    repo.commit()
+    code, state, [line] = _run_on_github(repo, capsys, monkeypatch)
+    assert (code, state) == (2, "error") and line.endswith("100%25 full%0Asecond line")

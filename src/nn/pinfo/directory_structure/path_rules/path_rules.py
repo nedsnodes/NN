@@ -115,7 +115,7 @@ def judge(changes: Collection[Change], file_lookup: FileLookup) -> list[Finding]
     pages = {page: file_lookup.read_on_main(page) for page in (GLOSSARY, ROSTER)}
     for page, text in pages.items():
         if text is None:
-            raise FileNotFoundError(f"{page} isn't on origin/main")
+            raise FileNotFoundError(f"{page} isn't on main")
     subtypes, agent_names = read_subtypes(pages[GLOSSARY]), read_agent_names(pages[ROSTER])
     findings = []
     for path in new:
