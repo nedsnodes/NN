@@ -36,6 +36,7 @@ NN_FOLDER_ID = "FolderForTests_abcdefghijklmnopqrstuvw"
 DOC_MIME_TYPE = "application/vnd.google-apps.document"
 MODULES_WITH_A_CLIENT = ("nn_gdocs__cli", "nn_gdocs_mcp_server", "comment_thread_sweep_resolve")
 PICTURE_ID = "kix.picture"
+STYLE_APART = ".style_apart"  # ends the ID of a suggested named style that is a suggestion of its own, until it gets one
 REST_OF_LINK = ".rest_of_link"  # ends the ID of a suggested link that widened to a whole old link, until it gets an ID of its own
 NO_CONNECTION = (httpx.ConnectError, httpx.ConnectTimeout)  # nothing reaches Google
 Token = dict[str, Any]
@@ -265,6 +266,12 @@ def table(*rows: list[str], inserted_by: str | None = None) -> list[Token]:
     return [*tokens, {"kind": "table_end", **by}]
 
 
+def _whole_change(token: Token) -> dict[str, Any]:
+    """The pending change of a paragraph's style and bullet: the one that isn't only a named style apart, if there is one."""
+    changes = list(token["paragraph_changes"].values())
+    return next((change for change in changes if not change.get("is_apart")), changes[0])
+
+
 def _fields(arguments: dict[str, Any]) -> set[str]:
     """The names in a request's field mask, without their subfields. Google refuses a request whose mask is empty."""
     if not arguments.get("fields"):
@@ -385,11 +392,14 @@ class FakeTab:
         paragraph: dict[str, Any] = {"elements": elements, "paragraphStyle": copy.deepcopy(token["paragraph_style"])}
         if token["bullet"]:
             paragraph["bullet"] = dict(token["bullet"])
+        has_style_apart = any(change.get("is_apart") for change in token["paragraph_changes"].values())
         for suggestion, change in token["paragraph_changes"].items():
-            if change["paragraph_style"] != token["paragraph_style"]:
-                old, new = token["paragraph_style"], change["paragraph_style"]
+            old, new = token["paragraph_style"], change["paragraph_style"]
+            if has_style_apart and not change.get("is_apart"):
+                new = new | {"namedStyleType": old["namedStyleType"]}
+            if new != old or change.get("is_apart"):
                 state = {f"{name}Suggested": True for name in sorted({*old, *new}) if old.get(name) != new.get(name)}
-                pending = {"paragraphStyle": copy.deepcopy(change["paragraph_style"]), "paragraphStyleSuggestionState": state}
+                pending = {"paragraphStyle": copy.deepcopy(new), "paragraphStyleSuggestionState": state}
                 paragraph.setdefault("suggestedParagraphStyleChanges", {})[suggestion] = pending
             if change["bullet"] != token["bullet"]:
                 pending = {"bullet": dict(change["bullet"] or {}), "bulletSuggestionState": {"listIdSuggested": True}}
@@ -600,6 +610,7 @@ class FakeDoc:
             self._reset_deleted_words(suggestion)
             self._split_suggestion(suggestion)
             self._split_suggestion(suggestion + REST_OF_LINK)
+            self._split_suggestion(suggestion + STYLE_APART)
         self.revision += 1
         return {
             "documentId": self.doc_id,
@@ -717,7 +728,7 @@ class FakeDoc:
         starts_inside = start > 0 and tab.tokens[start - 1]["kind"] in ("char", "line", "picture", "chip") and tab.tokens[start - 1].get("unit") != "\n"
         if first and starts_inside and tab.tokens[end]["kind"] != "table":
             joined = next(t for t in tab.tokens[end:] if t.get("unit") == "\n")
-            kept = next(iter(first["paragraph_changes"].values()), first)
+            kept = _whole_change(first) if first["paragraph_changes"] else first
             joined |= {"bullet": kept["bullet"], "paragraph_style": dict(kept["paragraph_style"])}
 
     def _remove(self, tab: FakeTab, is_removed: Callable[[Token], bool], *, accept: bool) -> None:
@@ -789,12 +800,8 @@ class FakeDoc:
             elif pending is not None:
                 token["style_changes"] = {**others, change_id: restyled(pending)}
 
-    def _change_paragraphs(self, place: dict[str, Any], suggestion: str | None, change: Callable[[dict[str, Any]], dict[str, Any]]) -> None:
-        """Change the paragraphs that a range touches. A suggestion changes its own new paragraphs at once, and is pending on the others."""
-        for token in self._paragraph_ends(place):
-            self._change_paragraph(token, suggestion, change)
-
     def _change_paragraph(self, token: Token, suggestion: str | None, change: Callable[[dict[str, Any]], dict[str, Any]]) -> None:
+        """Change a paragraph's style or bullet. A suggestion changes its own new paragraphs at once, and is pending on the others."""
         is_pending = suggestion and suggestion not in token["inserted_by"]
         now = token["paragraph_changes"].get(suggestion, token) if is_pending else token
         old = {"paragraph_style": now["paragraph_style"], "bullet": now["bullet"]}
@@ -802,7 +809,31 @@ class FakeDoc:
         if not is_pending:
             token.update(new)
         elif new != old:
-            token["paragraph_changes"] = {**token["paragraph_changes"], suggestion: new}
+            marks = {name: value for name, value in now.items() if name == "is_lost_after_break"}
+            token["paragraph_changes"] = {**token["paragraph_changes"], suggestion: marks | new}
+
+    def _suggest_named_style(self, tab: FakeTab, token: Token, suggestion: str, change: Callable[[dict[str, Any]], dict[str, Any]]) -> None:
+        """As the real Google does it. A named style is a suggestion of its own, with the indents of the same request, when the same write has changed the
+        paragraph's bullet before, or when the paragraph has that style already. A style for a heading's old line break, set after a line break was put
+        into the heading, is lost when that one is accepted first."""
+        bullet = token["paragraph_changes"].get(suggestion, token)["bullet"]
+        self._change_paragraph(token, suggestion, change)
+        new = token["paragraph_changes"].get(suggestion, token)["paragraph_style"]
+        old_name = token["paragraph_style"]["namedStyleType"]
+        if bullet != token["bullet"] or (token["bullet"] and new["namedStyleType"] == old_name):
+            apart = {"paragraph_style": dict(new), "bullet": token["bullet"], "is_apart": True}
+            token["paragraph_changes"] = {**token["paragraph_changes"], suggestion + STYLE_APART: apart}
+        elif new["namedStyleType"] != old_name and old_name.startswith("HEADING") and self._break_inside_above(tab, token, suggestion):
+            token["paragraph_changes"][suggestion]["is_lost_after_break"] = True
+
+    def _break_inside_above(self, tab: FakeTab, paragraph_end: Token, suggestion: str) -> bool:
+        """Whether this suggestion put a line break into the old paragraph that ends here, behind some of its old words."""
+        above = tab.tokens[: next(i for i, token in enumerate(tab.tokens) if token is paragraph_end)]
+        while above and not (above[-1].get("unit") == "\n" and suggestion in above[-1]["inserted_by"]):
+            if above.pop().get("unit") == "\n":
+                return False
+        old_words = itertools.takewhile(lambda token: token.get("unit") != "\n" or suggestion in token["inserted_by"], reversed(above))
+        return any(suggestion not in token.get("inserted_by", []) for token in old_words if token["kind"] in ("char", "chip", "picture"))
 
     def _do_updateParagraphStyle(self, arguments: dict[str, Any], suggestion: str | None) -> None:
         """As the real Google does it. A direct edit that makes a paragraph normal text also clears its indents, unless the paragraph is a list item."""
@@ -816,7 +847,11 @@ class FakeDoc:
             kept = {name: value for name, value in old["paragraph_style"].items() if name not in cleared and "*" not in fields}
             return {"paragraph_style": {"namedStyleType": "NORMAL_TEXT"} | kept | {n: v for n, v in new.items() if n in fields or "*" in fields}}
 
-        self._change_paragraphs(arguments["range"], suggestion, change)
+        for token in self._paragraph_ends(arguments["range"]):
+            if suggestion and suggestion not in token["inserted_by"] and fields & {"namedStyleType", "*"}:
+                self._suggest_named_style(self._tab(arguments["range"]), token, suggestion, change)
+            else:
+                self._change_paragraph(token, suggestion, change)
 
     def _item_above(self, tab: FakeTab, paragraph_end: Token, suggestion: str | None) -> dict[str, Any] | None:
         """The bullet of the paragraph right above this one, or None."""
@@ -950,6 +985,12 @@ class FakeDoc:
         removed, cleared = ("deleted_by", "inserted_by") if accept else ("inserted_by", "deleted_by")
         for tab in self.tabs:
             self._remove(tab, lambda token: suggestion_id in token.get(removed, []), accept=accept)
+            above = None
+            for token in [token for token in tab.tokens if accept and token.get("unit") == "\n"]:
+                for change in token["paragraph_changes"].values():
+                    if change.get("is_lost_after_break") and above and suggestion_id in above["inserted_by"]:
+                        change["paragraph_style"]["namedStyleType"] = token["paragraph_style"]["namedStyleType"]
+                above = token
             for token in tab.tokens:
                 if cleared in token:
                     token[cleared] = [s for s in token[cleared] if s != suggestion_id]
@@ -959,7 +1000,25 @@ class FakeDoc:
                         token["text_style"] = style
                     paragraph = token["paragraph_changes"].pop(suggestion_id, None)
                     if accept and paragraph is not None:
-                        token.update(paragraph)
+                        self._accept_paragraph_change(token, paragraph)
+
+    def _accept_paragraph_change(self, token: Token, change: dict[str, Any]) -> None:
+        """As the real Google does it when a named style is a suggestion apart from the bullet's. If the bullet's is accepted first, a new bullet in place of
+        an old one is lost. If the style's is, the paragraph then has the indent of its old level less one."""
+        others = list(token["paragraph_changes"].values())
+        if change.get("is_apart"):
+            token["paragraph_style"] = change["paragraph_style"]
+            for other in others:
+                other["is_after_style"] = True
+        elif any(other.get("is_apart") for other in others):
+            style = change["paragraph_style"] | {"namedStyleType": token["paragraph_style"]["namedStyleType"]}
+            token |= {"bullet": None if token["bullet"] else change["bullet"], "paragraph_style": style}
+        elif change.get("is_after_style") and token["bullet"]:
+            start = {"magnitude": 36 * token["bullet"].get("nestingLevel", 0), "unit": "PT"}
+            kept = {name: value for name, value in token["paragraph_style"].items() if not name.startswith("indent")}
+            token |= {"bullet": change["bullet"], "paragraph_style": kept | ({"indentStart": start} if start["magnitude"] else {})}
+        else:
+            token |= {"bullet": change["bullet"], "paragraph_style": change["paragraph_style"]}
 
     def _settle_all(self, removed: str, cleared: str, *, accept: bool) -> None:
         for tab in self.tabs:
@@ -971,7 +1030,8 @@ class FakeDoc:
                     if accept and token["style_changes"]:
                         token["text_style"] = next(iter(token["style_changes"].values()))
                     if accept and token["paragraph_changes"]:
-                        token.update(next(iter(token["paragraph_changes"].values())))
+                        change = _whole_change(token)
+                        token |= {"bullet": change["bullet"], "paragraph_style": change["paragraph_style"]}
                     token["style_changes"], token["paragraph_changes"] = {}, {}
 
     def _do_acceptSuggestion(self, arguments: dict[str, Any], _suggestion: str | None) -> None:
