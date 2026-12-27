@@ -591,47 +591,54 @@ def test_a_mixed_doc_change_list_edits_the_header_and_suggests_the_rest(google, 
     assert "Why?" in [c["headPost"]["content"] for c in doc.comments] and doc.comments[0]["replies"][0]["content"] == "Done"
 
 
-TWO_PAGES = "Owner: x · #suggest\nRelated: alpha page\nExports To: alpha page\n"
+TWO_PAGES = "Owner: x · #suggest\nRelated: alpha page · #raw\nExports To: alpha page\n"
 FIRST_PAGE = {"find": "alpha page", "occurrence": 1}
-
-
-@pytest.mark.parametrize("header_change_first", [False, True])
-def test_a_header_change_and_a_suggestion_for_the_same_words_overlap(google, run_mcp_tool, header_change_first) -> None:
-    doc = google.add(google.text(TWO_PAGES), google.text(BODY))
-    suggestion = {"op": "replace", "find": "Related: alpha page", "text": "Some prose now"}
-    header_change = {"op": "replace", **FIRST_PAGE, "text": "beta page"}
-    out = _apply(run_mcp_tool, google, *([header_change, suggestion] if header_change_first else [suggestion, header_change]))
-    assert (out["output_state"], [c["status"] for c in out["changes"]]) == ("partly_applied", ["applied", "overlaps_other_change"]), out
-    first_line = "Related: beta page" if header_change_first else "Some prose now"
-    assert doc.view() == TWO_PAGES.replace("Related: alpha page", first_line) + BODY
-    if not header_change_first:
-        assert out["write_mode"] == "SUGGEST", out
-        _assert_only_suggested(doc, TWO_PAGES + BODY)
+TO_BETA = {"op": "replace", **FIRST_PAGE, "text": "beta page"}
+TO_PROSE = {"op": "replace", "find": "Related: alpha page", "text": "Some prose now"}  # a suggestion, because it takes a header line away
+TO_NEW_TAG = {"op": "replace", **FIRST_PAGE, "text": "new · #edit"}  # a suggestion, because it adds a tag
 
 
 @pytest.mark.parametrize(
-    ("insert", "expected", "insert_first"),
+    ("changes", "second_status", "expected", "is_direct"),
     [
-        ({"op": "insert_before", "text": "see "}, "see new page\nsecond line", False),
-        ({"op": "insert_after", "text": " too"}, "new page\nsecond line too", True),
+        ([TO_PROSE, TO_BETA], "overlaps_other_change", "Some prose now", False),
+        ([TO_BETA, TO_PROSE], "overlaps_other_change", "Related: beta page", False),
+        ([TO_NEW_TAG, FIRST_PAGE | {"op": "insert_before", "text": "see "}], "applied", "Related: see new · #edit", False),
+        ([FIRST_PAGE | {"op": "insert_after", "text": " too"}, TO_NEW_TAG], "applied", "Related: new · #edit too", False),
+        ([TO_NEW_TAG, {"op": "insert_before", "find": " · #raw", "text": " too"}], "applied", "Related: new · #edit too", False),
+        ([TO_NEW_TAG, {"op": "insert_after", "find": "Related: ", "text": "see "}], "applied", "Related: see new · #edit", True),
     ],
-    ids=["before", "after"],
+    ids=["overlap", "overlap_header_change_first", "insert_before_its_words", "insert_after_its_words", "insert_where_it_ends", "insert_where_it_starts"],
 )
-def test_an_insert_in_the_header_lands_beside_a_suggested_replacement(google, run_mcp_tool, insert, expected, insert_first) -> None:
+def test_a_header_change_that_touches_a_suggestion_of_its_list_is_one_too(google, run_mcp_tool, changes, second_status, expected, is_direct) -> None:
     doc = google.add(google.text(TWO_PAGES), google.text(BODY))
-    changes = [{"op": "replace", **FIRST_PAGE, "text": "new page\nsecond line"}, FIRST_PAGE | insert]
-    out = _apply(run_mcp_tool, google, *(reversed(changes) if insert_first else changes))
-    assert (out["output_state"], [c["status"] for c in out["changes"]]) == ("applied", ["applied"] * 2), out
-    assert doc.view() == TWO_PAGES.replace("Related: alpha page", f"Related: {expected}") + BODY
-    assert "\nExports To: alpha page\n" in doc.view(accepted=False)
+    out = _apply(run_mcp_tool, google, *changes)
+    assert [c["status"] for c in out["changes"]] == ["applied", second_status], out
+    assert out["output_state"] == ("applied" if second_status == "applied" else "partly_applied"), out
+    assert out["write_mode"] == ("MIXED" if is_direct else "SUGGEST"), out
+    assert doc.view() == TWO_PAGES.replace("Related: alpha page", expected) + BODY
+    assert doc.view(accepted=False) == (TWO_PAGES.replace("Related: ", "Related: see ") if is_direct else TWO_PAGES) + BODY
 
 
 def test_a_header_change_beside_a_suggestion_elsewhere_lands_at_its_occurrence(google, run_mcp_tool) -> None:
     doc = google.add(google.text(TWO_PAGES), google.text(BODY))
-    out = _apply(run_mcp_tool, google, TEXT_CHANGE, {"op": "replace", **FIRST_PAGE, "text": "beta page"})
+    out = _apply(run_mcp_tool, google, TEXT_CHANGE, TO_BETA)
     assert out["output_state"] == "applied" and [c["write_mode"] for c in out["changes"]] == ["SUGGEST", "EDIT"], out
     header = TWO_PAGES.replace("Related: alpha", "Related: beta")
     assert doc.view(accepted=False) == header + BODY and doc.view() == header + BODY.replace("beta", "NEW")
+
+
+def test_header_changes_behind_a_line_break_that_the_same_list_suggests_are_not_written(google, run_command, tmp_path) -> None:
+    header = "Owner: x · #suggest\nRelated: alpha page · #raw\nExports To: gamma page\n"
+    doc = google.add(google.text(header), google.text(BODY))
+    pairs = [("alpha page", "new page\nsecond line"), ("Owner: x", "Owner: y"), ("#raw", "#live"), ("gamma", "delta")]
+    changes = tmp_path / "changes.json"
+    changes.write_text(json.dumps([{"op": "replace", "find": find, "text": text} for find, text in pairs]))
+    result = run_command("doc_change_list_apply", google.doc_id, "--changes", str(changes))
+    assert (result.state, result.exit_code) == ("partly_applied", 1), result
+    assert [c["status"] for c in result.out["changes"]] == ["applied", "applied", "not_in_header", "not_in_header"], result
+    written = header.replace("Owner: x", "Owner: y") + BODY
+    assert doc.view(accepted=False) == written and doc.view() == written.replace("alpha page", "new page\nsecond line")
 
 
 def test_a_comment_on_header_words_goes_beside_a_header_change_and_not_on_it(google, run_mcp_tool) -> None:
