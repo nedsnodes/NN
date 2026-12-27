@@ -4,6 +4,7 @@ Git is real. The fake model reads each batch's pieces and messages from the brie
 calls every message ok. A test changes only the answers that it is about."""
 
 import copy
+import errno
 import json
 import os
 import re
@@ -56,6 +57,10 @@ def give_one_twice(answer: Answer) -> None:
     answer["messages"].append(answer["messages"][0])
 
 
+def fail_without_a_folder(answer: Answer) -> None:
+    raise OSError(errno.ENOSPC, "No space left on device")
+
+
 def in_batches(pieces: list[str]) -> list[list[str]]:
     return [pieces[start : start + 40] for start in range(0, len(pieces), 40)]
 
@@ -103,7 +108,7 @@ class World:
     def __init__(self, folder: Path, capsys=None) -> None:
         self.capsys = capsys
         self.home, self.origin, self.author, self.repo = (folder / name for name in ("home", "origin.git", "author", "repo"))
-        self.tool_folder = self.home / ".local/state/NN_logs/PIA/prose_review/tool_message_cold_read"
+        self.tool_folder = self.home / ".local/state/NN_logs/pinfo/prose_review/tool_message_cold_read"
         self.now = NOW
         self.messages: list[tuple[str, ...]] = []  # messages made of these pieces; every other piece is a message of its own
         self.not_for_agents: set[str] = set()

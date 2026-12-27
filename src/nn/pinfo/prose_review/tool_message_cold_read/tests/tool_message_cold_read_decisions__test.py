@@ -8,6 +8,7 @@ from nn.pinfo.prose_review.tool_message_cold_read.tests.tool_message_cold_read_f
     CALL_COST,
     COMPARE,
     NOW,
+    fail_without_a_folder,
     give_one_twice,
     read_tree,
     texts,
@@ -56,15 +57,15 @@ def test_the_report_counts_the_findings_and_costs_of_its_days(world, ids, days_l
     assert report["undecided"] == counted and report["cost_usd"] == pytest.approx(3 * CALL_COST if counted else 0)
 
 
-def test_the_cost_includes_failed_batches_and_trials(world, ids):
-    calls = len(world.calls)
+@pytest.mark.parametrize(("change", "paid"), [(give_one_twice, 3), (fail_without_a_folder, 2)], ids=["unusable answer", "no temporary folder"])
+def test_the_cost_includes_failed_batches_and_trials(world, ids, change, paid):
+    """The run before this one and the trial paid for 3 calls each."""
     world.add(b=1)
-    world.spoil(COMPARE, "b", give_one_twice)
-    assert world.run().code == 2
-    calls += len(world.calls)
+    world.spoil(COMPARE, "b", change)
+    ran = world.run()
+    assert ran.code == 2 and ran["cost_usd"] == pytest.approx(paid * CALL_COST)
     world.run("--program", tool_path("a"))
-    calls += len(world.calls)
-    assert calls == 9 and world.command("decisions_report")["cost_usd"] == pytest.approx(calls * CALL_COST)
+    assert world.command("decisions_report")["cost_usd"] == pytest.approx((3 + paid + 3) * CALL_COST)
 
 
 def test_saved_findings_that_cannot_be_read_are_an_error(world, ids):

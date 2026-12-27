@@ -18,6 +18,7 @@ from nn.pinfo.prose_review.tool_message_cold_read.tests.tool_message_cold_read_f
     NO_ANSWER,
     READ,
     UNPARSED_ANSWER,
+    fail_without_a_folder,
     give_one_twice,
     in_batches,
     is_one_more_line,
@@ -29,7 +30,7 @@ from nn.pinfo.prose_review.tool_message_cold_read.tests.tool_message_cold_read_f
 )
 
 REPO = next(parent for parent in Path(__file__).resolve().parents if (parent / "pyproject.toml").exists())
-COMMAND = "nn.pinfo.prose_review.tool_message_cold_read record_decision"
+MODULE_COMMAND = "uv run --project ~/NN python -m nn.pinfo.prose_review.tool_message_cold_read "
 SENT_FIELDS = ("id", "program", "line", "message", "shown_when", "right_step", "reader_step", "reason", "better_wording")
 
 
@@ -68,6 +69,7 @@ def test_pieces_with_three_usable_answers_are_not_read_again(world):
         pytest.param(LIST, NO_ANSWER, id="call 1 fails"),
         pytest.param(READ, NO_ANSWER, id="call 2 fails"),
         pytest.param(COMPARE, NO_ANSWER, id="call 3 fails"),
+        pytest.param(READ, fail_without_a_folder, id="call 2 gets no temporary folder"),
         pytest.param(LIST, leave_one_out, id="a piece in no list"),
         pytest.param(LIST, lambda answer: answer["not_for_agents"].append(1), id="a piece in both lists"),
         pytest.param(LIST, lambda answer: answer["not_for_agents"].append(99), id="a number that isn't in the batch"),
@@ -118,16 +120,18 @@ def test_a_batch_without_a_message_for_agents_counts_as_read_after_one_call(worl
 def test_pieces_are_set_aside_after_three_unusable_answers(fresh, age, change):
     if age == "new":
         fresh.settle()
-    fresh.add(a=23)
+    fresh.add(a=20, b=3)
     fresh.spoil(LIST, "a", change)
+    both = [texts("a", 20) + texts("b", 3)]
     for _ in range(3):
         ran = fresh.run()
-        assert ran.code == 2 and fresh.batches() == [texts("a", 23)]
+        assert ran.code == 2 and fresh.batches() == both
     fresh.spoiled.clear()
     ran = fresh.run()
     assert ran.code == 0 and fresh.calls == [] and ran[f"{age}_pieces_left"] == 0
-    assert any(re.search(r"\b23\b", warning) for warning in ran["warnings"])
-    assert fresh.run("--program", tool_path("a"))["pieces_read"] == 23 and fresh.batches() == [texts("a", 23)]
+    [warning] = [warning for warning in ran["warnings"] if re.search(r"\b23\b", warning)]
+    command, *words = shlex.split(warning.partition(MODULE_COMMAND)[2])  # the trial that the warning gives, as it stands
+    assert command == "run" and fresh.run(*words)["pieces_read"] == 23 and fresh.batches() == both
 
 
 @pytest.mark.parametrize(("kind", "with_another_batch"), [(LIST, True), (READ, False)], ids=["another batch got answers", "its own call 1 got an answer"])
@@ -152,6 +156,15 @@ def test_an_outage_counts_against_no_piece(world):
     world.spoiled.clear()
     ran = world.run()
     assert ran.code == 0 and ran["pieces_read"] == 42
+
+
+def test_reasons_say_what_to_do_after_a_failed_batch(world):
+    """The next runs try it again by themselves, but a trial has to be run again."""
+    world.add(a=1)
+    world.spoil(LIST, "a", leave_one_out)
+    [of_trial], [of_run] = (world.run(*options)["reasons"] for options in (("--program", tool_path("a")), ()))
+    assert "next run" in of_run.lower() and "trial" not in of_run.lower()
+    assert "run the trial again" in of_trial.lower() and "next run" not in of_trial.lower()
 
 
 def test_failed_trials_count_against_no_piece(world):
@@ -198,6 +211,8 @@ def test_an_unsent_finding_is_dropped_when_one_of_its_pieces_is_gone_from_main(w
     assert world.run().code == 2 and len(world.notices) == 1
     world.send_failures.clear()
     world.commit({tool_path("a"): source([first])})
+    planned = world.run("--dry_run")
+    assert planned["findings_to_send"] == [] and planned["changed"] is False
     ran = world.run()
     assert ran.code == 0 and ran["findings"] == [] and world.notices == []
 
@@ -234,13 +249,13 @@ def test_the_record_decision_command_in_the_notice_works(world):
     world.verdicts = dict.fromkeys(texts("a", 2), "misled")
     world.run()
     [(_, notice)] = world.notices
-    [command] = [line for line in notice.splitlines() if COMMAND in line]
-    start, _, options = command.partition(COMMAND)
-    assert start == "uv run --project ~/NN python -m "
-    words = shlex.split(options)
+    [command] = [line for line in notice.splitlines() if MODULE_COMMAND in line]
+    start, _, rest = command.partition(MODULE_COMMAND)
+    words = shlex.split(rest)
+    assert start == "" and words[0] == "record_decision"
     for option, value in {"--decision": "accepted", "--reason": "It is clearer now"}.items():
         words[words.index(option) + 1] = value
-    assert world.command("record_decision", *words).code == 0
+    assert world.command(*words).code == 0
     report = world.command("decisions_report")
     assert (report["accepted"], report["undecided"]) == (2, 0)
 
@@ -403,6 +418,25 @@ def test_a_dry_run_plans_what_the_next_run_reads_and_writes_nothing(world):
     assert planned.code == 0 and world.calls == [] and world.notices == [] and read_tree(world.home) == before
     world.run()
     assert sorted((sorted(batch["programs"]), batch["pieces"]) for batch in planned["batches"]) == world.programs_and_sizes()
+
+
+def test_a_dry_run_says_whether_a_run_has_anything_to_do(world):
+    [piece] = texts("a", 1)
+    nothing = world.run("--dry_run")
+    assert (nothing["batches"], nothing["findings_to_send"], nothing["changed"]) == ([], [], False)
+    world.add(a=1)
+    unread = world.run("--dry_run")
+    assert len(unread["batches"]) == 1 and unread["findings_to_send"] == [] and unread["changed"] is True
+    world.verdicts[piece] = "misled"
+    world.send_failures["tools_manager"] = "no such session"
+    assert world.run().code == 2
+    world.send_failures.clear()
+    waiting = world.run("--dry_run")
+    trial = world.run("--dry_run", "--program", tool_path("a"))
+    [sent] = world.run()["findings"]
+    assert waiting["batches"] == [] and waiting["findings_to_send"] == [sent["id"]] and waiting["changed"] is True
+    assert trial["findings_to_send"] == [] and trial["changed"] is True
+    assert world.run("--dry_run")["changed"] is False
 
 
 def test_a_dry_run_of_a_trial_plans_all_its_batches(world):

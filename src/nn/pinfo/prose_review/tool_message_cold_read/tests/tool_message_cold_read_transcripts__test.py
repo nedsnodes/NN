@@ -33,10 +33,10 @@ class Transcripts:
                 file.write(json.dumps({"timestamp": when.isoformat().replace("+00:00", "Z"), "uuid": f"uuid{next(self.numbers)}"} | record) + "\n")
         os.utime(path, (when.timestamp(), when.timestamp()))
 
-    def result(self, text, command=NN_COMMAND, failed=False):
-        """The records of a command and its result."""
+    def result(self, text, command=NN_COMMAND, failed=False, tool=None):
+        """The records of a command and its result, or of a call of another tool than Bash."""
         call = f"call{next(self.numbers)}"
-        asked = {"type": "tool_use", "id": call, "name": "Bash", "input": {"command": command}}
+        asked = {"type": "tool_use", "id": call, "name": tool or "Bash", "input": {"doc": "DOC"} if tool else {"command": command}}
         got = {"type": "tool_result", "tool_use_id": call, "content": text, "is_error": failed}
         return [
             {"type": "assistant", "message": {"role": "assistant", "content": [asked]}},
@@ -77,6 +77,11 @@ def test_in_which_commands_a_piece_counts(world, transcripts):
         "uv run python -m nn.tools.a go | head -20": 1,
         "python -m nn.tools.a go <<'EOF'\npytest runs first\ncat the file\nEOF": 1,
         "nn-gdocs comment DOC --text 'see git log -p, or cat a.md'": 1,
+        "ask_docs 'May I trash a doc that I made?'": 1,
+        "sudo -n -u nn-merge-gate /usr/local/bin/nn-merge-gate merge 12": 1,
+        "sudo -n -u nn-merge-gate id": 0,
+        "uv run --project ~/NN python -m nn.pinfo.prose_review.tool_message_cold_read run --program src/nn/tools/a.py": 0,
+        "uv run --project ~/NN python -m nn.pinfo.prose_review.tool_message_cold_read record_decision 12ab --decision accepted": 0,
         "echo hello": 0,
         "python -m json.tool a.json": 0,
         "uv run python -m nn.tools.a --help": 0,
@@ -89,6 +94,13 @@ def test_in_which_commands_a_piece_counts(world, transcripts):
     for piece, command in zip(pieces, commands, strict=True):
         transcripts.write(*transcripts.result(f"error: {piece}.", command))
     assert dict(zip(commands, count(world, pieces), strict=True)) == commands
+
+
+def test_the_results_of_the_nn_gdocs_mcp_tools_count(world, transcripts):
+    from_nn, from_another = pieces = texts("a", 2)
+    transcripts.write(*transcripts.result(from_nn, tool="mcp__nn-gdocs__gdocs_read"))
+    transcripts.write(*transcripts.result(from_another, tool="mcp__another__read"))
+    assert count(world, pieces) == [1, 0]
 
 
 def test_what_a_failed_command_or_a_hook_said_counts(world, transcripts):
@@ -197,9 +209,13 @@ def test_a_guessed_finding_waits_until_its_message_was_seen_5_times(world, trans
     transcripts.see(piece, 4)
     ran = world.run()
     assert ran.code == 0 and ran["findings"] == [] and world.notices == []
+    planned = world.run("--dry_run")
+    assert planned["findings_to_send"] == [] and planned["changed"] is False
     transcripts.see(piece, 1)
+    planned = world.run("--dry_run")
     ran = world.run()
     assert ran.code == 1 and [(found["message"], found["times_seen"]) for found in ran["findings"]] == [(piece, 5)]
+    assert planned["findings_to_send"] == [ran["findings"][0]["id"]] and planned["changed"] is True
     assert world.calls == [] and len(world.notices) == 1
     assert world.run().code == 0 and world.notices == []
 

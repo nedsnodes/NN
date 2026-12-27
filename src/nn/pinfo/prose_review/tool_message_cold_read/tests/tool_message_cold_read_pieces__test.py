@@ -34,6 +34,9 @@ CODE = [
     ('parser.add_subparsers(help="What it should do now").add_parser("go", help="Go there right away now")', []),
     ('parser.add_argument_group("The options for the list")', []),
     ("print(HELP_AND_MESSAGE)", []),
+    ('for helped in ["What the first one does", "What the second one does"]: parser.add_argument("--more", help=helped)', []),
+    ('for option, about in [("--first", "What this option is about")]: parser.add_argument(option, help=about)', []),
+    ('for said in ["What help and messages say"]: print(said, parser.add_argument("--next", help=said))', ["What help and messages say"]),
     ('re.search("there was (no|a) task", name)', []),
     (r'pattern = r"there were \d tasks in it"', []),
 ]
