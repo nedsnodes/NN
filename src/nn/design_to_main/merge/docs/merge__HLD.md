@@ -1,4 +1,4 @@
-Parent: [design\_to\_main\_\_AA](../../design_to_main__AA.md) · [git\_and\_github\_\_AA](../../git_and_github/git_and_github__AA.md) · Exports To: src/nn/design\_to\_main/merge/docs/merge\_\_HLD.md · Owner: design\_to\_main\_manager · Status: #raw · #edit · #last\_edit: 2026-12-27T02:34Z · #last\_fast\_review: 2026-12-27T01:47Z · #last\_full\_review: 2026-12-25T23:51Z
+Parent: [design\_to\_main\_\_AA](../../design_to_main__AA.md) · [git\_and\_github\_\_AA](../../git_and_github/git_and_github__AA.md) · Exports To: src/nn/design\_to\_main/merge/docs/merge\_\_HLD.md · Owner: design\_to\_main\_manager · Status: #raw · #edit · #last\_edit: 2026-12-27T03:00Z · #last\_fast\_review: 2026-12-27T01:47Z · #last\_full\_review: 2026-12-25T23:51Z
 
 Builds: NN's merge subsystem: the local gate script, the merge tool (pull\_request\_merge) and the rulesets on main.
 
@@ -55,7 +55,7 @@ The launcher runs pull\_request\_merge as nn-merge-gate (§4), from a fresh chec
 
 A stacked PR waits until its base has merged, even if it passed its own review. A rejected base is normally fixed, not dropped; if it is dropped, the PRs stacked on it are reworked or closed.
 
-Nothing reaches main until the exact combination being merged has passed the tests that the PR can affect, because PRs that each pass alone can still break main together. The combined test (§2.5) enforces it. CI alone doesn't: it tests each PR, but GitHub doesn't require the branch to be up to date with main.
+Nothing reaches main until the exact combination being merged has passed the tests that the PR can affect, because PRs that each pass alone can still break main together. The combined test (§2.5) enforces it. In a group of PRs, that holds for the last commit; the ones before it reach main seconds earlier, tested only together with the rest. CI alone doesn't: it tests each PR, but GitHub doesn't require the branch to be up to date with main.
 
 What runs the combined test: pull\_request\_merge itself, on one PR or on several that wait to merge at that moment (§2.5). Ask the user before you run it another way: GitHub's merge queue, or changing the rulesets or .github/ for it.
 

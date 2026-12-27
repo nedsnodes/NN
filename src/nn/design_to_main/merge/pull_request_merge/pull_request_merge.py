@@ -342,7 +342,7 @@ def merge_group(result: PullRequestMergeResult, own: WaitingNote, others: list[W
         return not blockers and pr["head"]["sha"] == note.head and pr["base"]["ref"] == note.base and is_waiting_note_held(folder, note.number)
 
     others = list(islice(filter(is_ready, others), PULL_REQUEST_MERGE_GROUP_LIMIT - 1))  # checks no more of them than it needs
-    if not others:
+    if not others or not is_ready(own):
         return False
     group = [own, *others]
     started = time.monotonic()
@@ -354,8 +354,10 @@ def merge_group(result: PullRequestMergeResult, own: WaitingNote, others: list[W
         result.group_state = "member_not_ready"
     if result.group_state != "passed":
         for note in others:
-            note.state = "alone"
-            note.write(folder)
+            # A run that has ended meanwhile gets no new note, and one that has replaced it keeps its own.
+            if is_waiting_note_held(folder, note.number) and read_waiting_note(folder, note.number) == note:
+                note.state = "alone"
+                note.write(folder)
         return False
     merge_ready_pull_request(result, own.head, own.base, tested.base_sha, env, gh)
     if result.output_state != "merged":
@@ -400,7 +402,8 @@ def read_pull_request_blockers(repo: str, number: int, env: dict[str, str], gh: 
     reviews = [r for page in reviews for r in page]
     checks = read_check_runs(repo, head, env, gh)
     current_pr = json.loads(gh(["api", pr_path], env))
-    if current_pr["head"]["sha"] != head or current_pr["base"]["sha"] != pr["base"]["sha"] or current_pr["base"]["ref"] != pr["base"]["ref"]:
+    # Not base.sha: GitHub changes it in its own time after each merge into the base, and read_branch_commit checks for that.
+    if current_pr["head"]["sha"] != head or current_pr["base"]["ref"] != pr["base"]["ref"]:
         raise GhError(f"PR {number} head or base changed while its state was being read. Run the merge check again.")
     # The second reading: GitHub may have found a conflict in the meantime.
     return current_pr, find_merge_blockers(current_pr, reviews, checks, checks_required=checks_required)
