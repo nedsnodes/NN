@@ -65,7 +65,7 @@ class Tool:
         self.read = {"text": TEXT, "title": "a__nonsuch", "document_id": "DOC9", "revision_id": "REV", "header_before_first_hr": None}
         self.check = {"output_state": "never", "doc_id": "DOC9", "revision_id": "REV", "text": TEXT}
         self.check_exit = 1
-        self.glossary = live_glossary()
+        self.glossary_failure = None  # or how the read of the live glossary fails
         self.err = ""
         self.commands, self.timeouts, self.cwds, self.started, self.briefs = [], [], [], [], {}
         self.while_reading = lambda: None
@@ -75,7 +75,7 @@ class Tool:
         self.timeouts.append(kwargs["timeout"])
         assert kwargs["capture_output"] and kwargs["text"] and not kwargs["check"]
         if cmd[3:] == GLOSSARY_CALL:
-            return nn_gdocs_result(cmd, self.glossary)
+            return nn_gdocs_result(cmd, self.glossary_failure or live_glossary())
         if "check_cold_read" in cmd:
             return nn_gdocs_result(cmd, self.check, self.check_exit)
         return nn_gdocs_result(cmd, self.read)
@@ -107,6 +107,7 @@ class Tool:
         self.err = shown.err
         result = json.loads(shown.out)
         assert result["output_state"] in {0: ["clean"], 1: ["findings_listed"], 2: ["error"]}[code]
+        assert ("warnings" in result) == bool(self.glossary_failure)
         if code == 2:
             assert result["reasons"] and all(isinstance(reason, str) and reason for reason in result["reasons"])
             assert len(shown.err.splitlines()) == 1
@@ -213,7 +214,7 @@ def test_the_calls_to_nn_gdocs(tool, argv, account):
 
 def test_without_a_snapshots_directory_the_doc_is_only_read(tool):
     assert tool.doc()[0] == 0
-    assert [command[3:5] for command in tool.commands] == [GLOSSARY_CALL, ["read", "DOC9"]]
+    assert [command[3:5] for command in tool.commands] == [GLOSSARY_CALL[:2], ["read", "DOC9"]]
 
 
 # Results
@@ -484,32 +485,35 @@ def test_the_live_glossary_is_in_the_brief_file_unless_zero_context_and_no_other
 
 
 @pytest.mark.parametrize(
-    "failure",
+    ("failure", "options"),
     [
-        None,
-        FileNotFoundError(2, "No such file or directory", "nn-gdocs"),
-        subprocess.TimeoutExpired("nn-gdocs", 5),
-        subprocess.CompletedProcess([], 2, json.dumps(live_glossary()), "Token expired\n"),
-        subprocess.CompletedProcess([], 0, "Please sign in.\n", ""),
-        {"title": "NN_glossary"},
-        {"text": "The words moved.\n| Term | Meaning |\n| --- | --- |\n"},
+        (None, []),
+        (FileNotFoundError(2, "No such file or directory", "nn-gdocs"), []),
+        (subprocess.TimeoutExpired("nn-gdocs", 5), ["--dry-run"]),
+        (subprocess.CompletedProcess([], 2, json.dumps(live_glossary()), "Token expired\n"), []),
+        (subprocess.CompletedProcess([], 0, "Please sign in.\n", ""), []),
+        ({"title": "NN_glossary"}, []),
+        ({"text": "The words moved.\n| Term | Meaning |\n| --- | --- |\n"}, []),
     ],
-    ids=["it works", "cannot start", "too slow", "exits with an error", "not JSON", "no text", "no term's row"],
+    ids=["it works", "cannot start", "too slow, in a dry run", "exits with an error", "not JSON", "no text", "no term's row"],
 )
-def test_the_glossary_is_the_live_one_or_else_the_checkouts(tool, failure):
+def test_the_glossary_is_the_live_one_or_else_the_checkouts(tool, failure, options):
     """The live one defines #live_only, and only it does. The two give __contract different meanings."""
-    tool.glossary = failure or tool.glossary
+    tool.glossary_failure = failure
     text = f"Owner: x · Status: #raw · #live_only\n\n---\n{TEXT}"
-    code, result = tool.file(text=text, name="a__contract.md", records={"fast-clarify": answered(finding("Alpha beta"))})
+    code, result = tool.file(*options, text=text, name="a__contract.md", records={"fast-clarify": answered(finding("Alpha beta"))})
+    assert code == (0 if options else 1) and tool.timeouts == [5]
+    assert result["undefined"] == (["#live_only"] if failure else [])
+    told = [tool.err, " ".join(result.get("warnings", []))]
+    assert ["glossary" in text.lower() for text in told] == [bool(failure)] * 2
+    if options:
+        return
     brief = tool.beside("fast-clarify", "brief").read_text(encoding="utf-8")
-    assert code == 1 and tool.timeouts == [5]
     if failure:
         assert all(meaning in brief for meaning in checkout_meanings()) and "Live: " not in brief
-        assert result["undefined"] == ["#live_only"] and "glossary" in tool.err.lower()
     else:
         assert all(meaning in brief for meaning in LIVE_MEANINGS.values()) and checkout_texts_in(brief) == []
-        assert not [part for part in (*PENDING_ROW, "SUGGESTED") if part in brief]
-        assert result["undefined"] == [] and "glossary" not in tool.err.lower()
+        assert not [part for part in (*PENDING_ROW, "SUGGESTED", "example.com", "|  |") if part in brief]
 
 
 @pytest.mark.parametrize("reader", ["fast-clarify", "defect-hunt"])
@@ -1089,8 +1093,8 @@ def run_copy(root, home, *argv):
 
 @pytest.mark.parametrize("argv", [[], ["--zero-context"]])
 def test_a_dry_run_as_a_real_process(repo_copy, tmp_path, argv):
-    code, _, err = run_copy(repo_copy, tmp_path, *BOTH, *argv)
-    assert code == 0 and "glossary" in err.lower()
+    code, result, err = run_copy(repo_copy, tmp_path, *BOTH, *argv)
+    assert code == 0 and "glossary" in err.lower() and "glossary" in " ".join(result["warnings"]).lower()
 
 
 @pytest.mark.parametrize("name", ["NN_glossary.md", "cold_read__mini_agent_setup.json", "cold_read_fast_clarify__prompt.md"])
@@ -1102,4 +1106,6 @@ def test_a_missing_setup_glossary_or_prompt_file_is_an_error_that_names_it(repo_
         code, result, _ = run_copy(repo_copy, tmp_path)
     finally:
         target.write_bytes(content)
-    assert code == 2 and set(result) == {"output_state", "reasons"} and name in " ".join(result["reasons"])
+    assert code == 2 and set(result) - {"warnings"} == {"output_state", "reasons"} and name in " ".join(result["reasons"])
+    if name == "NN_glossary.md":
+        assert "glossary" in " ".join(result["warnings"]).lower()

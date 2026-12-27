@@ -90,7 +90,7 @@ class Tool:
         self.home.mkdir()
         self.log_folder = self.home / ".local/state/NN_logs/pinfo/prose_review/changed_paragraphs_cold_read"
         self.answer: Callable[[str, int], dict] = lambda brief, start: answered()
-        self.glossary = live_glossary()  # or how the read of it fails
+        self.glossary_failure: Exception | None = None  # how the read of the live glossary fails
         self.calls: list[str] = []
         self.contexts: list[str] = []
         self.running = self.most_running = 0
@@ -98,7 +98,7 @@ class Tool:
 
     def nn_gdocs(self, cmd, **kwargs):
         assert cmd[1:] == ["--account", "claude", *GLOSSARY_CALL] and kwargs["timeout"] == 5
-        return nn_gdocs_result(cmd, self.glossary)
+        return nn_gdocs_result(cmd, self.glossary_failure or live_glossary())
 
     def job_runner(self, setup, pack, brief, *, cwd, pack_dir):
         with self.lock:
@@ -130,7 +130,7 @@ class Tool:
         shown = self.capsys.readouterr()
         assert "Traceback" not in shown.err
         result = json.loads(shown.out)
-        assert ("warnings" in result) == self.log_folder.is_file(), result
+        assert ("warnings" in result) == (self.log_folder.is_file() or self.glossary_failure is not None), result
         assert result["output_state"] == STATES[code] and ("reasons" in result) == (code == 2), result
         if code == 2:
             assert result["reasons"] and all(isinstance(reason, str) and reason.strip() for reason in result["reasons"])

@@ -175,11 +175,11 @@ def test_an_ordinary_run_and_its_dry_run(tool):
     [log] = ran.logs
     assert {field: log[field] for field in FIELDS} == ran.result and set(log) == FIELDS | {"time_utc", "place_texts"}
     assert (tool.folder / "new.md").read_text(encoding="utf-8") == new
-    tool.glossary = OSError(2, "No such file or directory")
+    tool.glossary_failure = OSError(2, "No such file or directory")
     without_live = tool.run(new, old, on_stdin=True)
     [given] = [context + brief for context, brief in zip(tool.contexts, without_live.calls, strict=True)]
     assert without_live.code == 1 and all(meaning in given for meaning in checkout_meanings()) and "Live: " not in given
-    assert "glossary" in without_live.err.lower()
+    assert "glossary" in without_live.err.lower() and "glossary" in " ".join(without_live["warnings"]).lower()
 
 
 def test_a_log_that_cannot_be_written_changes_nothing_else(tool):
