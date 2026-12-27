@@ -384,6 +384,14 @@ def test_only_what_the_user_typed_counts(world, record):
     assert "I typed this." in world.briefs[0] and "NOT TYPED" not in world.briefs[0]
 
 
+@pytest.mark.parametrize("line_above", ["Another Claude session sent a message:\n", ""], ids=["with the line above it", "without it"])
+def test_a_subagents_report_that_the_user_pasted_counts_as_typed(world, line_above):
+    pasted = f"{line_above}{REPORT.replace('NOT TYPED', 'All links work.')}\nAlways check the links like this."
+    world.chat(NOT_TYPED["a subagent's report as another agent's message"], types(pasted, OLD + hours(1)))
+    assert world.check()["checked"] == [{"agent": TRIAL, "messages": 1}]
+    assert pasted in world.briefs[0] and "NOT TYPED" not in world.briefs[0]
+
+
 def test_a_message_that_the_session_never_read_counts_as_typed(world):
     world.chat(writes("Working.", OLD), queues("Always use tabs.", OLD + hours(1)))
     assert world.check()["checked"] == [{"agent": TRIAL, "messages": 1}]

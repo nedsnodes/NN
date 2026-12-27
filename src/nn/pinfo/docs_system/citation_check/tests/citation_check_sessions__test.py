@@ -250,6 +250,8 @@ def test_the_sender_is_named_by_the_messages_own_tag_only(sessions: Sessions, na
 
 # What is searched (12.4)
 
+REPORT = '<agent-message from="helper">\nNo tool.\n</agent-message>'
+REPORT_NOTICE = 'That "other Claude session" is an agent working inside this same session. No tool.'
 LEFT_OUT = {
     "thinking": agent({"type": "thinking", "thinking": "No tool."}, "Yes."),
     "a tool call": agent({"type": "tool_use", "id": "t1", "name": "Bash", "input": {"command": "No tool."}}),
@@ -264,9 +266,13 @@ LEFT_OUT = {
     "a line of another type": {"type": "system", "timestamp": NOON, "content": "No tool."},
     "Claude Code's own text": {**agent(), "message": {"role": "assistant", "model": "<synthetic>", "content": [text("No tool.")]}},
     "a message that the session never read": {"type": "queue-operation", "operation": "enqueue", "timestamp": NOON, "content": "No tool."},
-    "a subagent's report": user('<agent-message from="helper">\nNo tool.\n</agent-message>', "peer"),
-    "a subagent's report, in blocks": user([text('<agent-message from="helper">\nNo tool.\n</agent-message>')], "peer"),
-    "a subagent's report, during a turn": queued('<agent-message from="helper">\nNo tool.\n</agent-message>', "peer"),
+    "a subagent's report": user(REPORT, "peer"),
+    "a subagent's report, in blocks": user([text(REPORT)], "peer"),
+    "a subagent's report, during a turn": queued(REPORT, "peer"),
+    "a subagent's report, between notices": user(f"Another Claude session sent a message:\n{REPORT}\n\n{REPORT_NOTICE}", "peer", isMeta=True),
+    "a subagent's report, between notices, from work under way": user(
+        f"Another Claude session sent a message while you were working:\n{REPORT}\n\n{REPORT_NOTICE}", "peer", isMeta=True
+    ),
     "a subagent's message": agent("No tool.", isSidechain=True),
     "a subagent's prompt": user("No tool.", isSidechain=True),
 }
@@ -317,6 +323,11 @@ def test_the_notices_around_another_agents_message_are_not_searched(sessions: Se
         spot = sessions.spot("No tool uses it", source)
         assert (spot["speaker"], spot["line"]) == ("agy", 2)
         assert spot["before"].strip().startswith("<cross-session-message") and spot["after"].strip().endswith("</cross-session-message>")
+
+
+def test_another_agents_message_that_quotes_a_subagents_report_is_searched(sessions: Sessions) -> None:
+    sessions.add(ONE, user(f"{NOTICE_BEFORE}\n{peer(REPORT)}\n\n{NOTICE_AFTER}", "peer", isMeta=True))
+    assert sessions.spot("No tool")["speaker"] == "agy"
 
 
 def test_the_words_of_a_notice_are_searched_where_someone_wrote_them(sessions: Sessions) -> None:

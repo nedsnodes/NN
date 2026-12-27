@@ -24,7 +24,7 @@ LEADING_REMINDERS_PATTERN = re.compile(r"\A(?:\s*<system-reminder>.*?</system-re
 IMAGE_MARKER_PATTERN = re.compile(r"\[image\]|\[Image #\d+\]")  # read_session_dialog's own, and Claude Code's
 SLASH_COMMAND_PATTERN = re.compile(r"/[\w:-]+")
 PRIVATE_KEY_PATTERN = re.compile(r"-----BEGIN (?:[A-Z0-9]+ )*PRIVATE KEY(?: BLOCK)?-----.*?(?:-----END [^\n]*?-----|\Z)", re.DOTALL)
-NOT_TYPED_OPENINGS = ("<agent-message", "Another Claude session sent a message:\n<agent-message", "[Request interrupted")
+INTERRUPTION_OPENING = "[Request interrupted"
 
 
 @dataclass(frozen=True)
@@ -44,8 +44,8 @@ class UserMessage:
 
 
 def read_typed_text(text: str) -> str:
-    """What the user typed of a USER turn's text: "" for only images or a slash command without arguments, and for a subagent's report or an interruption, which Claude Code also records as the user's."""
-    if text.startswith(NOT_TYPED_OPENINGS):
+    """What the user typed of a USER turn's text: "" for only images or a slash command without arguments, and for an interruption, which Claude Code also records as the user's."""
+    if text.startswith(INTERRUPTION_OPENING):
         return ""
     typed = LEADING_REMINDERS_PATTERN.sub("", text).strip()  # the desktop app puts these in front of what the user types
     return "" if not IMAGE_MARKER_PATTERN.sub("", typed).strip() or SLASH_COMMAND_PATTERN.fullmatch(typed) else typed

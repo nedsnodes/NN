@@ -1385,11 +1385,12 @@ def test_a_transcript_without_a_timestamp_waits_for_a_later_start(box, start_aga
     assert start_again()[0] == [LINK_NAME]
 
 
-def test_a_link_called_unnamed_gets_the_name_that_stands_far_down(box, start_again):
+@pytest.mark.parametrize("line_of_the_name", [2, 205])
+def test_a_link_called_unnamed_gets_the_name_that_its_transcript_gets_later(box, start_again, line_of_the_name):
     file = write_nn_transcript(box, STAMPED)
     assert start_again()[0] == [LINK_NAME.replace("some_agent", "unnamed")]
     with file.open("a") as stream:
-        stream.write(transcript_lines([UNSTAMPED] * 203 + [NAMED]))  # the name is in line 205
+        stream.write(transcript_lines([UNSTAMPED] * (line_of_the_name - 2) + [NAMED]))
     names, output = start_again()
     assert names == [LINK_NAME] and output["warnings"] == []
     assert (box.start_paths.transcript_links_folder / LINK_NAME).samefile(file)
@@ -1482,15 +1483,6 @@ def test_of_two_files_of_a_session_the_one_changed_last_has_the_link(box, start_
     with files[1 - newer].open("a") as stream:
         stream.write("WRITTEN LATER\n")
     check_link(1 - newer)
-
-
-def test_an_unnamed_link_gets_the_name_that_its_transcript_gets_later(box, start_again):
-    file = write_nn_transcript(box, STAMPED)
-    assert start_again()[0] == [LINK_NAME.replace("some_agent", "unnamed")]
-    with file.open("a") as stream:
-        stream.write(json.dumps(NAMED, separators=(",", ":")) + "\n")
-    assert start_again()[0] == [LINK_NAME]
-    assert (box.start_paths.transcript_links_folder / LINK_NAME).samefile(file)
 
 
 def test_an_agent_starts_with_a_warning_when_its_transcripts_cannot_be_linked(box, start_again):
