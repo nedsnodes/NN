@@ -1,4 +1,4 @@
-**Parent:** [PIA\_prose\_information\_architecture\_\_AA](../PIA_prose_information_architecture__AA.md) · Exports To: src/nn/PIA/prose\_review/prose\_review\_\_AA.md · Owner: prose\_review\_system\_manager · Status: #raw · #edit · #last\_edit: 2026-12-26T23:11Z · #last\_fast\_review: 2026-12-25T22:50Z · #last\_full\_review: 2026-12-25T09:07Z Related: [gdocs\_tools\_\_runbook](../../tools/gdocs_tools/docs/gdocs_tools__runbook.md) · [coordination\_\_AA](../../agent_systems/coordination/coordination__AA.md) · [prose\_code\_data\_\_HLD](../docs_system/docs/prose_code_data__HLD.md) · [NN\_glossary](../glossaries/docs/NN_glossary.md) *· Children:* *prose\_review\_\_contract* (Drive only) *·* *prose\_review\_risky\_cases\_\_list* (Drive only) *·* *prose\_review\_\_test\_plan* (Drive only) *·* [*cold\_read\_\_HLD*](./cold_read/docs/cold_read__HLD.md) *·* *full\_cold\_read\_\_HLD* (Drive only) *·* [*tool\_message\_cold\_read\_\_HLD*](./tool_message_cold_read/docs/tool_message_cold_read__HLD.md) *·* *bad\_names\_\_list* (Drive only) *(Pure prose playbook for now; convert to a meta-tool once settled.)*
+**Parent:** [pinfo\_\_AA](../pinfo__AA.md) · Exports To: src/nn/pinfo/prose\_review/prose\_review\_\_AA.md · Owner: prose\_review\_system\_manager · Status: #raw · #edit · #last\_edit: 2026-12-27T09:42Z · #last\_fast\_review: 2026-12-25T22:50Z · #last\_full\_review: 2026-12-25T09:07Z Related: [gdocs\_tools\_\_runbook](../../tools/gdocs_tools/docs/gdocs_tools__runbook.md) · [coordination\_\_AA](../../agent_systems/coordination/coordination__AA.md) · [prose\_code\_data\_\_HLD](../docs_system/docs/prose_code_data__HLD.md) · [NN\_glossary](../glossaries/docs/NN_glossary.md) *· Children:* *prose\_review\_\_contract* (Drive only) *·* *prose\_review\_risky\_cases\_\_list* (Drive only) *·* *prose\_review\_\_test\_plan* (Drive only) *·* [*cold\_read\_\_HLD*](./cold_read/docs/cold_read__HLD.md) *·* *full\_cold\_read\_\_HLD* (Drive only) *·* [*tool\_message\_cold\_read\_\_HLD*](./tool_message_cold_read/docs/tool_message_cold_read__HLD.md) *·* *bad\_names\_\_list* (Drive only) *(Pure prose playbook for now; convert to a meta-tool once settled.)*
 
 ---
 
@@ -29,7 +29,7 @@ To call Gemini or Codex for the cross-family pass, use the commands and gotchas 
 
 ## Reader Prompts
 
-The reader prompts are in src/nn/PIA/prose\_review/cold\_read/ in nedsnodes/NN. cold\_read\_\_fast\_clarify\_\_prompt.md is the default reader, and cold\_read\_\_defect\_hunt\_\_prompt.md is the second reader. Every reader ends with cold\_read\_\_answer\_format\_\_prompt.md, the JSON answer.
+The reader prompts are in src/nn/pinfo/prose\_review/cold\_read/ in nedsnodes/NN. cold\_read\_\_fast\_clarify\_\_prompt.md is the default reader, and cold\_read\_\_defect\_hunt\_\_prompt.md is the second reader. Every reader ends with cold\_read\_\_answer\_format\_\_prompt.md, the JSON answer.
 
 Notes: Words to Avoid
 

@@ -1,4 +1,4 @@
-Parent: [PIA\_prose\_information\_architecture\_\_AA](../PIA_prose_information_architecture__AA.md) · Exports To: src/nn/PIA/docs/PIA\_\_HLD.md · Owner: pia\_manager · Status: `#raw` · `#edit` · `#last_edit`: 2026-12-27T07:04Z · `#last_fast_review`: 2026-12-26T04:43Z · `#last_full_review`: 2026-12-26T04:39Z · `#last_user_approval`: pending
+Parent: [pinfo\_\_AA](../pinfo__AA.md) · Exports To: src/nn/pinfo/docs/pinfo\_\_HLD.md · Owner: pinfo\_manager · Status: `#raw` · `#edit` · `#last_edit`: 2026-12-27T10:01Z · `#last_fast_review`: 2026-12-26T04:43Z · `#last_full_review`: 2026-12-26T04:39Z · `#last_user_approval`: pending
 
 Related: [code\_to\_design\_\_AA](../../code_to_design/code_to_design__AA.md) · [design\_to\_main\_\_AA](../../design_to_main/design_to_main__AA.md) · [benchmark\_systems\_\_AA](../../benchmark_systems/benchmark_systems__AA.md) · [NN\_glossary](../glossaries/docs/NN_glossary.md)
 
@@ -43,7 +43,7 @@ A judge looks for one kind of problem. Code has many, such as compilers, tests a
 | Names | Does the name explain itself? Does it mean only one thing? | Cold reads, which flag names that break the rules in [naming\_\_AA](../naming__AA.md) | A way to catch the names they miss: misleading ones that a reader guesses almost right |
 | Sentences | Can a reader without the writer's context misread this? | The cold read | Pointed questions instead of the open "what is unclear?", and something that runs it whenever a doc changes in meaning |
 | Whole doc | Can someone do the job from this doc alone? | Nothing: the cold read asks what is unclear, but nobody tries the job | A trial in which a fresh agent does the job |
-| Place | Is this where people will look for it? Is it written in full anywhere else? | Guidance in [PIA\_prose\_information\_architecture\_\_AA](../PIA_prose_information_architecture__AA.md). Agents follow it when someone tells them to, but nothing reminds them automatically | A step that makes an agent ask "where does this go?" before it writes, and both judges |
+| Place | Is this where people will look for it? Is it written in full anywhere else? | Guidance in [pinfo\_\_AA](../pinfo__AA.md). Agents follow it when someone tells them to, but nothing reminds them automatically | A step that makes an agent ask "where does this go?" before it writes, and both judges |
 | Between docs | Do two docs disagree? Which one wins? | documentation\_expert records the conflicts it meets while answering questions | A judge that goes looking for them |
 | Truth | Does the doc match the code and the world today? | Code review asks whether the docs were updated | A judge that checks what a doc says against the code and its other sources |
 | Authority | Is this a decision, a suggestion or a passing remark? Who approved it, and which version? | The `#edit` and `#suggest` tags, and `#last_user_approval` | A record of who said it and how binding it is, and a check that an approval is real |
@@ -78,7 +78,7 @@ Tags choose the path. A `#stable` doc goes through every stage. An `#unstable` o
 | **Piece** | **Why it is needed** | **What NN has** |
 | --- | --- | --- |
 | Fixed words | Two docs can't be compared reliably until their words have fixed meanings | [NN\_glossary](../glossaries/docs/NN_glossary.md), which doesn't yet list the other words people use for each term |
-| One `canonical_location` for each fact | A copy that isn't linked to its `canonical_location` drifts away from it | Guidance in [PIA\_prose\_information\_architecture\_\_AA](../PIA_prose_information_architecture__AA.md). The hard part is making the right place obvious to the agent that is about to write |
+| One `canonical_location` for each fact | A copy that isn't linked to its `canonical_location` drifts away from it | Guidance in [pinfo\_\_AA](../pinfo__AA.md). The hard part is making the right place obvious to the agent that is about to write |
 | Delivery | A fact in its `canonical_location` is useless to an agent that never opens it. In our own sessions, agents opened only about 1 in 10 of the docs they were shown links to | Start-up prompts, skills and tool messages, each written by hand. Missing: text that is built from the `canonical_location` and put in front of the agent before it acts, for example by a `PBR` guard |
 | A list of what depends on what | Before changing a term or a doc, an agent needs to see what uses it | Nothing |
 | Reviews and approvals tied to a version | A review of an older text doesn't cover what has changed since | Dates only |

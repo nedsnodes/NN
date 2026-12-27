@@ -1,4 +1,4 @@
-Parent: [NN\_\_AA](../../../../NN__AA.md) · Exports To: src/nn/common/docs/root\_cause.md · Owner: code\_review\_system\_manager · Status: #raw · #edit · #last\_edit: 2026-12-27T07:29Z · #last\_fast\_review: 2026-12-27T07:29Z · #last\_full\_review: 2026-12-25T22:55Z
+Parent: [NN\_\_AA](../../../../NN__AA.md) · Exports To: src/nn/common/docs/root\_cause.md · Owner: code\_review\_system\_manager · Status: #raw · #edit · #last\_edit: 2026-12-27T10:02Z · #last\_fast\_review: 2026-12-27T07:29Z · #last\_full\_review: 2026-12-25T22:55Z
 
 Related: [NN\_glossary](../../pinfo/glossaries/docs/NN_glossary.md) · [code\_review\_\_runbook](../../design_to_main/code_review/docs/code_review__runbook.md)
 
@@ -59,7 +59,7 @@ When a bug, or a question about what the code should do, needs the user's decisi
 
 5\. The recommendation, in one sentence the user can answer with yes or no.
 
-When you compare the options, weigh the user's attention first (the most expensive resource), then agent tokens and time, then the risk of a costly outcome, such as lost data or a leaked secret. Add each request to user\_tasks\_\_list (Drive only), as [user\_tasks\_list\_updating\_\_runbook](../../user_experience/docs/user_tasks_list_updating__runbook.md) says. When the user answers, change the text or code that the answer affects, so that it says how things work now and why ([PIA\_\_runbook](../../pinfo/docs/PIA__runbook.md), Put Something in Its Place). If the answer changes nothing, record it only where the question is likely to come up again.
+When you compare the options, weigh the user's attention first (the most expensive resource), then agent tokens and time, then the risk of a costly outcome, such as lost data or a leaked secret. Add each request to user\_tasks\_\_list (Drive only), as [user\_tasks\_list\_updating\_\_runbook](../../user_experience/docs/user_tasks_list_updating__runbook.md) says. When the user answers, change the text or code that the answer affects, so that it says how things work now and why ([pinfo\_\_runbook](../../pinfo/docs/pinfo__runbook.md), Put Something in Its Place). If the answer changes nothing, record it only where the question is likely to come up again.
 
 ## Gotchas
 

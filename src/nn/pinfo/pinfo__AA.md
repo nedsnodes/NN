@@ -1,6 +1,6 @@
-Parent: [NN\_\_AA](../../../NN__AA.md) · Exports To: src/nn/PIA/PIA\_prose\_information\_architecture\_\_AA.md · Owner: pia\_manager · Status: `#aspirational` · `#suggest` · `#last_edit`: 2026-12-25T23:40Z · `#last_fast_review`: 2026-12-25T05:31Z · `#last_full_review`: 2026-12-24T18:46Z · `#last_user_approval`: 2026-12-24T07:09Z
+Parent: [NN\_\_AA](../../../NN__AA.md) · Exports To: src/nn/pinfo/pinfo\_\_AA.md · Owner: pinfo\_manager · Status: `#aspirational` · `#suggest` · `#last_edit`: 2026-12-27T10:01Z · `#last_fast_review`: 2026-12-25T05:31Z · `#last_full_review`: 2026-12-24T18:46Z · `#last_user_approval`: 2026-12-24T07:09Z
 
-Prose Information Architecture (`PIA`): what it is, what it’s for and why
+The Pinfo system: what it is, what it’s for and why
 
 Terms are defined in [NN\_glossary](./glossaries/docs/NN_glossary.md).
 
@@ -16,13 +16,13 @@ Now tell an AI agent: **"Check the backup before you delete the old files."** Ch
 
 **In prose, which document, section, paragraph, line, or phrase it’s written in matters.** A correctly written code module doesn’t care which module comes before it or after it. But no sentence is independent of the context around it. It takes its meaning from the paragraphs around it. Put it in a new place, and it might mean something unexpected. The closest analog to a code module is a whole document. Documents are read as standalone ‘modules’.
 
-**P**rose **I**nformation **A**rchitecture (`NN_PIA`) is NedsNodes’ (NN’s) method for organizing, writing, testing, reviewing and maintaining prose information: the docs, prompts, instructions and handoffs we write. The SDLC term, information architecture (IA), often blurs the information with the method. We use `PIA` only for the method.
+The Pinfo system (pinfo\_system) is NedsNodes’ (NN’s) method for organizing, writing, testing, reviewing and maintaining Pinfo (NN\_pinfo), short for prose information: the docs, prompts, instructions and handoffs we write. The SDLC term, information architecture (IA), often blurs the information with the method. We use Pinfo for the information and Pinfo system for the method.
 
-Our prose info covers what code and data can’t: how to design, write, review, test, benchmark and maintain code, databases, prose, internal tools and the project as a whole. We also document how to work with external systems, such as Claude, codex, antigravity, git and GitHub, and with our development environment and team. We don’t document what our code does, because agents can read the code. We do document designs so we can test if the design criteria were met, and to ensure the high level design meets the needs and goals of the project.
+Our Pinfo covers what code and data can’t: how to design, write, review, test, benchmark and maintain code, databases, prose, internal tools and the project as a whole. We also document how to work with external systems, such as Claude, codex, antigravity, git and GitHub, and with our development environment and team. We don’t document what our code does, because agents can read the code. We do document designs so we can test if the design criteria were met, and to ensure the high level design meets the needs and goals of the project.
 
-Each prose statement is checked to match the project’s canonical term glossary. Each statement also has one canonical document, and any copy of it elsewhere cites that document. The doc has parent and children docs, like well organized code and directories. The main points come first and get the most room. Agents who have never seen a doc test whether it can be misread and independent reviewers judge whether it follows our `PIA` methods. Whenever things change, new discussions, new facts emerge from research or testing, new problems arise, or old problems are solved, or if designs change, we check if the doc needs to match that change.
+Each prose statement is checked to match the project’s canonical term glossary. Each statement also has one canonical document, and any copy of it elsewhere cites that document. The doc has parent and children docs, like well organized code and directories. The main points come first and get the most room. Agents who have never seen a doc test whether it can be misread and independent reviewers judge whether it follows the methods of our Pinfo system. Whenever things change, new discussions, new facts emerge from research or testing, new problems arise, or old problems are solved, or if designs change, we check if the doc needs to match that change.
 
-**Actionable prose can be tested.** Do the agents who read our prose do what they are supposed to do? But since this is a neglected area of AI development our first step is to build benchmarks that can test how effective our `PIA` is, and compare us to other solutions we can find.
+**Actionable prose can be tested.** Do the agents who read our prose do what they are supposed to do? But since this is a neglected area of AI development our first step is to build benchmarks that can test how effective our Pinfo system is, and compare us to other solutions we can find.
 
 ## Principles for Good Prose
 
@@ -34,7 +34,7 @@ Good prose is unambiguous and crisp; clear, specific, and direct. When a stateme
 
 **The basic unit of prose is the doc.** The doc (or web page) is to prose what a function is to code. Sentences, paragraphs and sections lean on their neighbors and overlap, so they can't be separated cleanly. Docs stand alone, or can link to other docs they depend on.
 
-**How long should a doc be?** Agents can read long docs, and a longer doc gives each sentence in that doc more context, but also dilutes the context of the agent. Shorter is usually better to save tokens, but length tells the reader what matters. Length = Weight. A doc that covers important and less important stuff with the same number of  words is a bad document. Less important (but still useful prose info) should be referred to briefly and demoted to a child document. We limit documents intended for agents to 4,000 words. That number is high on purpose, because the hard part is writing good documents. They can be condensed later, when it’s time to optimize.
+**How long should a doc be?** Agents can read long docs, and a longer doc gives each sentence in that doc more context, but also dilutes the context of the agent. Shorter is usually better to save tokens, but length tells the reader what matters. Length = Weight. A doc that covers important and less important stuff with the same number of  words is a bad document. Less important (but still useful Pinfo) should be referred to briefly and demoted to a child document. We limit documents intended for agents to 4,000 words. That number is high on purpose, because the hard part is writing good documents. They can be condensed later, when it’s time to optimize.
 
 1. **Our documents are never documentation of code.** They say what code and data can’t, and don’t duplicate or summarize either. If agents want to know what’s in the code, they read it. Code describes code better than any document. However, we do document designs. They explain why and how we built the code, and let us test whether it does what we meant. Exception: our internal tools have man pages, --help text, and errors and warnings written to tell agents how to use them.
 2. **Minimize the number of words (and documents) that must be read (or found) to build the necessary context for the job at hand.** Keep documents clear and focused, and push off details to child documents. This enables work to be done with just the needed context, which is important because an agent with less to read, that is a smaller context, stays more focused, and does its job better and faster.
@@ -66,10 +66,10 @@ Suppose a program deletes customers' files after 365 days, and someone suggests 
 
 | **Page** | **What it covers** |
 | --- | --- |
-| [PIA\_\_runbook](./docs/PIA__runbook.md) | Which sections a subsystem's page has, how to find something, and where to put it |
-| [documentation\_\_AA](./docs_system/documentation__AA.md) | How docs are written, given a header and a status, and exported to Git. It links to [citations\_\_best\_practices](./docs_system/docs/citations__best_practices.md) |
+| [pinfo\_\_runbook](./docs/pinfo__runbook.md) | Which sections a subsystem's page has, how to find something, and where to put it |
+| [docs\_system\_\_AA](./docs_system/docs_system__AA.md) | How docs are written, given a header and a status, and exported to Git. It links to [citations\_\_best\_practices](./docs_system/docs/citations__best_practices.md) |
 | [naming\_\_AA](./naming__AA.md) | How to name anything, including tags |
 | [glossaries\_\_AA](./glossaries/glossaries__AA.md) | How terms are defined and kept consistent |
 | [directory\_structure\_\_AA](./directory_structure/directory_structure__AA.md) | The directory tree that Google Drive and the repo share |
 | [prose\_review\_\_AA](./prose_review/prose_review__AA.md) | Cold reads and other reviews of prose |
-| [PIA\_\_HLD](./docs/PIA__HLD.md) | The plan for finding and fixing problems in prose automatically. Not built or approved yet |
+| [pinfo\_\_HLD](./docs/pinfo__HLD.md) | The plan for finding and fixing problems in prose automatically. Not built or approved yet |
