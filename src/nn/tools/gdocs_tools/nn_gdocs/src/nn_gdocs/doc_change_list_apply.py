@@ -590,8 +590,8 @@ def plan_doc_changes(
                         ends_list=change.get("ends_list") is True,
                         tab_id=tab_id,
                         tab_id_only=tab_id_only,
+                        font_warning=verdict.warning if verdict and tells_font else "",
                     )
-                    loc.font_warning = verdict.warning if verdict and tells_font else ""
                 elif op == "replace":
                     span = (target.start_index, target.end_index)
                     plan_it = partial(plan_replacement, raw, target, find=find, text=text, preserve_link=change.get("preserve_link", True), names=names)
@@ -718,6 +718,7 @@ def _locate_insertion(
     ends_list: bool,
     tab_id: str | None,
     tab_id_only: bool,
+    font_warning: str,
     without_items: Collection[int] = (),
 ) -> _Located:
     """Place text, with its short links written out, right behind target. ``without_items``: see ``settle_insertion``."""
@@ -737,7 +738,7 @@ def _locate_insertion(
         tab_id_only=tab_id_only,
     )
     new = parse_new_text(settled.text, place, at_start=place.at_start)
-    loc = _Located(indices, at, at, build(place), text_pos=text_pos, new_text=new.plain, starts_line=place.at_start, settled=settled)
+    loc = _Located(indices, at, at, build(place), text_pos=text_pos, new_text=new.plain, starts_line=place.at_start, settled=settled, font_warning=font_warning)
     loc.makes_heading = bool(new.headings)
     if settled.items_beside or settled.items_filled:
         loc.settle_again = lambda starts: _locate_insertion(
@@ -751,6 +752,7 @@ def _locate_insertion(
             ends_list=ends_list,
             tab_id=tab_id,
             tab_id_only=tab_id_only,
+            font_warning=font_warning,
             without_items=starts,
         )
     if place.bulleted and "\n" in new.plain and not (new.marked_lines or ends_list):
@@ -896,7 +898,6 @@ def _settle_beside_other_changes(located: list[_Located], items: Collection[List
             if lost:
                 without[n] = without.get(n, frozenset()) | lost
                 settled_again = loc.settle_again(without[n]) if loc.settle_again else loc
-                settled_again.font_warning = loc.font_warning
                 if any(o.kind and _clash(settled_again, o) for o in others):  # then it stays typed
                     settled_again = replace(loc, settle_again=None)
                 located[n], is_settled = settled_again, False

@@ -1134,16 +1134,23 @@ class Replacement:
         if self.is_same or not self.plain_text.strip() or first.fence or first.in_code_block or last.in_code_block:
             return None
         words = split_at_line_breaks(self.raw, self.target, tab_id=self.tab_id, tab_id_only=self.tab_id_only)
-        is_whole_start = first.at_start or (first.at_text_end and not words[0].text)
-        is_whole_end = last.at_text_end or (last.at_start and not words[-1].text)
         lines = self.plain_text.split("\n")
+        changed: Collection[int] = range(len(words))  # the numbers of the old paragraphs that the new text replaces
+        if 1 < len(lines) == len(words):
+            marked = _normalize_docs_text(self.text, keeps_number_marks=True).split("\n")
+            changed = self._lines_that_change(words, marked, self._fences(marked)).keys()
+        replaced = [words[n] for n in changed]
+        is_whole_start = 0 not in changed or first.at_start or (first.at_text_end and not words[0].text)
+        is_whole_end = len(words) - 1 not in changed or last.at_text_end or (last.at_start and not words[-1].text)
         # The paragraphs whose font new lines take: see build_requests.
-        landings = words if len(lines) == len(words) else words[-1:] if len(lines) == 1 else [words[0], words[-1]]
+        landings = replaced if len(lines) == len(words) else words[-1:] if len(lines) == 1 else [words[0], words[-1]]
         if not (is_whole_start and is_whole_end and any(self._is_code(w) for w in landings)):
             return None
-        places = [self._place_at(w.start_index) for w in words if w.text]
-        items = self.list_lines | self.numbers.items | self.numbers.new_lists
-        if (items and not any(p.bulleted for p in places)) or (self.headings and not any(p.in_heading for p in places)):
+        places = [self._place_at(w.start_index) for w in replaced if w.text]
+        items, headings = self.list_lines | self.numbers.items | self.numbers.new_lists, set(self.headings)
+        if len(lines) == len(words):
+            items, headings = items & set(changed), headings & set(changed)
+        if (items and not any(p.bulleted for p in places)) or (headings and not any(p.in_heading for p in places)):
             return "dropped"
         fence, is_all_fenced = None, True
         for line in lines:
@@ -1285,13 +1292,12 @@ class Replacement:
         below = self.settled.below
         if not self.settled.tail or not below:
             return []
-        body = _tab_body(self.raw, self.tab_id, self.tab_id_only)
         return build_insertion(
             self.raw,
             SettledText("\n".join(new_lines[-self.settled.tail :]), below=below, tail=self.settled.tail),
             TextRange(self.target.end_index, self.target.end_index, tab_id=self.target.tab_id),
             write_mode=write_mode,
-            find_names_at=lambda index: self.names.at(text_around(body, index, index)) if self.names else find_no_names,
+            find_names_at=lambda index: self._find_names_at(index, index, None),
             tab_id=self.tab_id,
             tab_id_only=self.tab_id_only,
         )
@@ -1333,10 +1339,13 @@ class Replacement:
     def _words_and_fences(self, lines: list[str], write_mode: WriteMode) -> tuple[list[TextRange], list[str | None]]:
         """The old words in each paragraph, and the code fence that is open at each new line and behind the last one."""
         words = split_at_line_breaks(self.raw, self.target, tab_id=self.tab_id, tab_id_only=self.tab_id_only, skip_suggested_insertions=write_mode == "EDIT")
+        return words, self._fences(lines)
+
+    def _fences(self, lines: list[str]) -> list[str | None]:
         fences = [self.first.fence]
         for line in lines:
             fences.append(fence_after(line, fences[-1]))
-        return words, fences
+        return fences
 
     def _lines_that_change(self, words: list[TextRange], lines: list[str], fences: list[str | None]) -> dict[int, ParagraphPlace]:
         """With as many new lines as paragraphs: the number and the place of each line that isn't the same as before."""
