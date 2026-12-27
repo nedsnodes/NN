@@ -11,6 +11,7 @@ the value below, and whether a pending suggestion already corrects it (suggestio
     for a __test_plan, first the same with _test_manager, if live.
     A handoff belongs to its agent, and an agent's instructions to nn-leader, as does common/. In a folder of no system, any live agent.
     A doc named in doc_header_sweep_settled_owners.json has the owner given there, whatever its folder says.
+    The owner in Drive's file properties counts before the header's. A live one that was set on purpose is right, whatever the folder or that file says.
   - Exports To: the doc's path in docs_export's doc_export_map.
   - tag spelling: snake_case (#last_full_review, not #last-full-review), for the #last tags.
   - Status, #edit or #suggest, and the approval date a #live or #aspirational doc needs: only reported when missing.
@@ -96,7 +97,8 @@ class Doc:
     # What Drive's file properties hold (tools__contract, section 17). They count before the header.
     drive_owner: str = ""
     owner_is_chosen: bool = False  # drive_owner was set on purpose, so the folder has no say
-    has_drive_approval: bool = False
+    drive_approval_time: str = ""  # like the next one, a UTC time or only a day
+    drive_full_review_time: str = ""
 
     @property
     def subtype(self) -> str:
@@ -355,7 +357,7 @@ def compare_doc_header(doc: Doc, header: DocHeader, tree: DocTree) -> dict[str, 
         differences["status"] = {"kind": "missing", "now": ""}
     if not header.edit_mode:
         differences["edit_mode"] = {"kind": "missing", "now": ""}
-    if header.status in ("live", "aspirational") and not (header.has_user_approval or doc.has_drive_approval):
+    if header.status in ("live", "aspirational") and not (header.has_user_approval or doc.drive_approval_time):
         differences["last_user_approval"] = {"kind": "missing", "now": "", "why": f"only the user's approval makes a doc #{header.status}"}
     return {name: found for name, found in differences.items() if found}
 
@@ -423,7 +425,8 @@ def build_doc(file: dict[str, Any]) -> Doc:
         file.get("modifiedTime") or "",
         drive_owner=values.get("owner") or "",
         owner_is_chosen=bool(values.get("owner_is_chosen")),
-        has_drive_approval=bool(values.get("user_approval")),
+        drive_approval_time=(values.get("user_approval") or {}).get("time") or "",
+        drive_full_review_time=(values.get("last_full_review") or {}).get("time") or "",
     )
 
 

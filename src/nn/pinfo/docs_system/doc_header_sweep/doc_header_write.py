@@ -1,6 +1,7 @@
 """Write the header fields whose right value is certain: Owner, and the #last-edit time.
 
-  - owner: every difference that doc_header_sweep calls a "fix", where the header has an Owner to replace.
+  - owner: every difference that doc_header_sweep calls a "fix", where the header has an Owner to replace and Drive has none. If Drive has one,
+    nn-gdocs doc_owner_set corrects both places; a change of the header alone would make them contradict each other.
   - last_edit: when the text below the header differs from the last run's, the tag moves forward to the time Drive says the doc
     was last modified, in UTC to the minute (2026-12-24T15:36Z). It catches what nn-gdocs can't see: the user's own edits, and
     suggestions the user accepts. Header edits, comments, pending suggestions and links to Google Docs don't count. The time never moves back, a plain
@@ -108,13 +109,13 @@ def parse_utc_minute(value: str) -> datetime:
     return datetime.strptime(value, _UTC_MINUTE_FORMAT).replace(tzinfo=UTC)
 
 
-def find_edit_time(modified: datetime, last_known: str, header_text: str) -> datetime:
-    """The latest time the text can have changed, given Drive's modified time now and at the last run ("" if unknown)."""
+def find_edit_time(modified: datetime, last_known: str, review_times: list[str]) -> datetime:
+    """The latest time the text can have changed, given Drive's modified time now and at the last run ("" if unknown), and when it was reviewed or approved."""
     if not last_known:
         return modified
     edited = modified
-    for value in _REVIEW_TIME_RE.findall(header_text):
-        with suppress(ValueError):  # an impossible time says nothing
+    for value in review_times:
+        with suppress(ValueError):  # an impossible time says nothing, nor does a day or ""
             if parse_utc_minute(value) > datetime.fromisoformat(last_known):
                 edited = min(edited, parse_utc_minute(value))
     return edited
@@ -183,14 +184,15 @@ def plan_doc(run: GdocsRunner, doc: Doc, tree: DocTree, old: dict[str, str] | No
         }
         last_edit = _LAST_EDIT_RE.search(header_text)
         if "last_edit" in fields and last_edit and old and old["text_sha256"] != (new_hash if has_new_hash else hash_text(text)):
-            edited = find_edit_time(datetime.fromisoformat(time_after), old["modified_time"], header_text)
+            review_times = [*_REVIEW_TIME_RE.findall(header_text), doc.drive_approval_time, doc.drive_full_review_time]
+            edited = find_edit_time(datetime.fromisoformat(time_after), old["modified_time"], review_times)
             time, waiting = compare_last_edit(last_edit["value"], edited)
             if time:
                 changes.append(HeaderChange("last_edit", last_edit[0], last_edit["tag"] + time))
     owner = OWNER_RE.search(record["owner_text"])
-    if "owner" in fields and owner:
+    if "owner" in fields and owner and not doc.drive_owner:
         found = compare_owner(doc, DocHeader(owner=owner[1]), tree)
-        if found and found["kind"] == "fix" and found["should_be"] != owner[1]:  # the header may be right where Drive isn't
+        if found and found["kind"] == "fix":
             changes.append(HeaderChange("owner", owner[0], owner[0].removesuffix(owner[1]) + found["should_be"]))
     return DocPlan(doc, record, changes, waiting)
 
