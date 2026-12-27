@@ -582,6 +582,9 @@ def review_pull_request_with_mini_agent(
             answered = record["output_state"] == "answered"
             problems = validate_pull_request_mini_agent_review_answer(record["answer"]) if answered else record.get("reasons", [])
             result.output_state = "replayed" if answered and not problems else "error"
+            if result.output_state == "replayed":
+                dropped = drop_findings_without_evidence(record["answer"], head_dir=head_dir, pack_text=pack.text, description=pr.get("body") or "")
+                result.replay["dropped"] = dropped
             result.reasons += problems
             return result
         if dry_run:
