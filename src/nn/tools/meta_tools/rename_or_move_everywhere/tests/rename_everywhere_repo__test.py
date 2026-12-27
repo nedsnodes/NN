@@ -87,17 +87,30 @@ def test_an_escaped_name_in_markdown_is_changed_once(trial: RenameTrial) -> None
     assert _plan(trial, "check", exit_code=0)[0]["output_state"] == "nothing_left"
 
 
-@pytest.mark.parametrize("action", ["plan", "check", "apply_repo"])
-@pytest.mark.parametrize("wrong", ["old_and_new", "keep_without_a_reason"])
-def test_a_names_file_that_cannot_be_used_changes_nothing(checkout: RenameTrial, action: str, wrong: str) -> None:
-    if wrong == "old_and_new":
-        checkout.write_names([NAME, {"old": "blue_van", "new": "red_car", "kind": "name"}])
-    else:
-        checkout.write_names([NAME], keep={"old/*": ""})
+GREEN_BUS = {"old": "green_bus", "new": "yellow_tram", "kind": "name"}
+
+# Names files that can't be used, each with a word that the reason must have, and the action that is tried.
+WRONG_NAMES: dict[str, tuple[str, Json, str]] = {
+    "swap": ("plan", {"names": [NAME, {"old": "blue_van", "new": "red_car", "kind": "name"}]}, "blue_van"),
+    "keep_without_a_reason": ("check", {"names": [NAME], "keep": {"old/*": ""}}, "old/*"),
+    "new_name_holds_another_old_one": ("apply_repo", {"names": [NAME, GREEN_BUS | {"new": "red_car__bus"}]}, "red_car__bus"),
+    "unknown_field": ("plan", {"names": [NAME | {"color": "red"}]}, "color"),
+    "unknown_kind": ("check", {"names": [NAME | {"kind": "vehicle"}]}, "vehicle"),
+    "empty_new": ("apply_repo", {"names": [NAME | {"new": ""}]}, "new"),
+    "no_names": ("plan", {"names": []}, "names"),
+    "same_old_twice": ("check", {"names": [NAME, NAME | {"new": "yellow_tram"}]}, "red_car"),
+    "two_agents_get_one_name": ("apply_repo", {"names": [NAME | {"kind": "agent"}, GREEN_BUS | {"kind": "agent", "new": "blue_van"}]}, "blue_van"),
+}
+
+
+@pytest.mark.parametrize("wrong", WRONG_NAMES)
+def test_a_names_file_that_cannot_be_used_changes_nothing(checkout: RenameTrial, wrong: str) -> None:
+    action, names, named = WRONG_NAMES[wrong]
+    put(checkout.names_file, names)
     before = snapshot(checkout.folder)
     result = checkout.run(action, exit_code=2)
     assert (result["output_state"], result["changed"]) == ("error", False)
-    assert ("blue_van" if wrong == "old_and_new" else "old/*") in " ".join(result["reasons"])
+    assert named in " ".join(result["reasons"])
     assert snapshot(checkout.folder) == before
 
 
@@ -148,6 +161,45 @@ def test_a_name_joined_to_others_with_hyphens_needs_a_decision(trial: RenameTria
 def test_a_spelling_that_is_a_name_of_its_own_needs_no_decision(trial: RenameTrial) -> None:
     trial.write_names([NAME, {"old": "RedCar", "new": "GreenBus", "kind": "name"}])
     assert _changed_text(trial, "red_car and RedCar") == "blue_van and GreenBus"
+
+
+@pytest.mark.parametrize("longer_first", [False, True])
+def test_a_name_that_starts_like_another_gets_its_own_new_name(trial: RenameTrial, *, longer_first: bool) -> None:
+    names = [NAME, {"old": "redcars", "new": "green_buses", "kind": "name"}]
+    trial.write_names(names[::-1] if longer_first else names)
+    assert _changed_text(trial, "red_car and redcars") == "blue_van and green_buses"
+
+
+def test_a_wording_that_mentions_the_old_name_is_done(trial: RenameTrial) -> None:
+    decisions = [
+        {"find": "A red_car", "new": "A blue_van, once red_car", "why": "says what it was", "path": "notes.txt"},
+        {"find": "The Red_Car", "new": "The van (Red_Car)", "why": "says what it was", "path": "notes.txt"},
+    ]
+    trial.write_names([NAME], decisions=decisions)
+    expected = "A blue_van, once red_car. The van (Red_Car)."
+    assert _changed_text(trial, "A red_car. The Red_Car.") == expected
+    assert trial.run("apply_repo")["changed"] is False
+    assert _files(trial)["notes.txt"] == expected
+    assert _plan(trial, "check", exit_code=0)[0]["output_state"] == "nothing_left"
+
+
+def test_left_gives_the_path_after_the_move(trial: RenameTrial) -> None:
+    trial.commit({"src/red_car/notes.txt": "The Red_Car.\n", MANIFEST: '{"files": {}}'})
+    left = str(trial.run("apply_repo", exit_code=1)["left"])
+    assert "src/blue_van/notes.txt" in left
+    assert "src/red_car/notes.txt" not in left
+
+
+@pytest.mark.parametrize(("title", "path"), [("some_page__AA", "docs/some_page__AA.md"), ("merge_skill__instructions", PLAIN_TEXT_MASTER)])
+@pytest.mark.parametrize("by", ["decision", "keep"])
+def test_what_is_kept_in_a_doc_is_kept_in_its_copy(trial: RenameTrial, title: str, path: str, by: str) -> None:
+    trial.commit({path: "The Red_Car and the Red\\_Car.\n", MANIFEST: json.dumps({"files": {"docs/some_page__AA.md": {}}})})
+    assert _plan(trial, "check", exit_code=1)[0]["output_state"] == "names_left"
+    if by == "keep":
+        trial.write_names([NAME], keep={f"doc:{title}": "a record"})
+    else:
+        trial.write_names([NAME], decisions=[{"find": "Red_Car", "new": None, "why": "a title", "path": title}])
+    assert _plan(trial, "check", exit_code=0)[0]["output_state"] == "nothing_left"
 
 
 def test_decisions_for_a_file_hold_after_it_was_renamed_by_one(trial: RenameTrial) -> None:
@@ -326,6 +378,17 @@ def test_a_later_run_keeps_the_links_at_the_old_folders(checkout: RenameTrial, *
     checked, plan = _plan(checkout, "check", exit_code=1)
     assert checked["output_state"] == "names_left"
     assert ("repo_name", "src/red_car") in {(place["group"], place["path"]) for place in plan["places"]}
+
+
+def test_exports_later_leaves_the_path_of_a_doc_that_is_kept(trial: RenameTrial) -> None:
+    exported = "docs/red_car__HLD.md"
+    trial.write_names([NAME], keep={"doc:red_car__HLD": "a record"})
+    manifest = {"files": {exported: {}}}
+    trial.commit({exported: "Exported from red_car.\n", "docs/red_car/part.txt": "nothing\n", MANIFEST: json.dumps(manifest)})
+    assert trial.run("apply_repo", "--exports_later")["output_state"] == "applied"
+    assert _files(trial)["docs/blue_van/part.txt"] == "nothing\n"
+    assert _files(trial)[exported] == "Exported from red_car.\n"
+    assert json.loads(_files(trial)[MANIFEST]) == manifest
 
 
 @pytest.mark.parametrize("rest", ["ignored", "kept"])
