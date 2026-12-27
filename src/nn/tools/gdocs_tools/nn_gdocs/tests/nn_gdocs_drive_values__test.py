@@ -432,7 +432,7 @@ def test_a_machine_without_a_list_of_agents_takes_the_live_ones_of_the_roster(ad
     assert _properties(doc).get("nn_owner") == (OTHER if state == "ok" else None)
 
 
-def test_the_roster_in_git_names_live_agents() -> None:
-    from nn_gdocs.nn_agents_config import _LIVE_AGENT_ROW_RE, AGENTS_ROSTER
-
-    assert {"tools_manager", "pinfo_manager"} <= set(_LIVE_AGENT_ROW_RE.findall(AGENTS_ROSTER.read_text()))
+def test_the_roster_in_git_can_be_read(add, run) -> None:
+    (Path(os.environ["HOME"]) / ".config/nn-agents/nn-agents.json").write_text(json.dumps({"folder_id": "Folder"}))
+    add()
+    assert run(["doc_owner_set", "--owner", "tools_manager"]).state == "ok"

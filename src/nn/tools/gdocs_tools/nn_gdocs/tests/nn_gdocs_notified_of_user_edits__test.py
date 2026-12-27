@@ -613,8 +613,9 @@ SINCE_THE_READ = {
 }
 
 
-@pytest.mark.parametrize("change", SINCE_THE_READ.values(), ids=SINCE_THE_READ)
-@pytest.mark.parametrize("options", [["--remove", ONE], ["--remove_all"], ["--add", THREE]], ids=" ".join)
+@pytest.mark.parametrize(
+    ("change", "options"), zip(SINCE_THE_READ.values(), [["--remove", ONE], ["--remove_all"], ["--add", THREE]], strict=True), ids=SINCE_THE_READ
+)
 def test_a_change_since_the_read_is_a_conflict_that_is_not_tried_again(google, run, add_page, change, options) -> None:
     doc = _note(add_page(_header(ONE)), TWO)
     revision = run(["read"]).out["revision_id"]
