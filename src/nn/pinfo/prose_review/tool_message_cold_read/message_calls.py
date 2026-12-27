@@ -14,7 +14,15 @@ from typing import Any
 
 from nn.common.prompt_file__common import read_prompt_file
 from nn.pinfo.prose_review.tool_message_cold_read.message_pieces import Batch, Program
-from nn.pinfo.prose_review.tool_message_cold_read.message_sightings import Sighting, can_be_counted, find_longest_part, find_rarest_sighting, normalize_text
+from nn.pinfo.prose_review.tool_message_cold_read.message_sightings import (
+    MIN_PART_CHARS,
+    Sighting,
+    can_be_counted,
+    find_longest_part,
+    find_rarest_sighting,
+    list_fixed_parts,
+    normalize_text,
+)
 
 FOLDER = Path(__file__).parent
 SETUP_FILES = {
@@ -108,11 +116,18 @@ def read_batch(batch: Batch, programs: Mapping[str, Program], sightings: Mapping
 
 
 def find_message_pieces(message: ListedMessage, batch: Batch, programs: Mapping[str, Program]) -> tuple[str, ...]:
-    """The message's pieces: those that the list call gave, and then those of the batch's programs that are read in another batch."""
-    given = [batch.pieces[number - 1] for number in message.pieces]
-    text = normalize_text(message.text)
-    others = {piece for path in batch.programs for piece in programs[path].pieces if piece not in batch.pieces}
-    return (*given, *sorted(piece for piece in others if can_be_counted(piece) and find_longest_part(piece) in text))
+    """The message's pieces: those that the list call gave, and then those of the batch's programs that are read in another batch. A text that
+    stands only inside a longer piece of the message is no piece of it."""
+    pieces = [batch.pieces[number - 1] for number in message.pieces]
+    rest = normalize_text(message.text)
+    for part in sorted((part for piece in pieces for part in list_fixed_parts(piece) if len(part) >= MIN_PART_CHARS), key=len, reverse=True):
+        rest = rest.replace(part, "\n")
+    others = {piece for path in batch.programs for piece in programs[path].pieces if piece not in batch.pieces and can_be_counted(piece)}
+    for piece in sorted(others, key=lambda piece: (-len(find_longest_part(piece)), piece)):
+        if (part := find_longest_part(piece)) in rest:
+            pieces.append(piece)
+            rest = rest.replace(part, "\n")
+    return tuple(pieces)
 
 
 # --- The briefs. Each piece and each message is a line of its own, with its text as a JSON string. ---

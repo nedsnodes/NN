@@ -20,7 +20,8 @@ from nn.common.atomic_file_write__common import write_file_atomically
 from nn.pinfo.docs_system.documentation_expert.documentation_expert_shared import append_json_line
 
 FAILURES_BEFORE_SET_ASIDE = 3
-RECORDS_FOLDER = Path(".local/state/NN_logs/pinfo/prose_review/tool_message_cold_read")  # in the home folder
+RECORDS_FOLDER = Path(".local/state/tool_message_cold_read")  # in the home folder, like the next one
+LOG_FOLDER = Path(".local/state/NN_logs/pinfo/prose_review/tool_message_cold_read")
 
 Changed = TypeVar("Changed")
 
@@ -64,14 +65,15 @@ class RecordsFolder:
     def __init__(self, home: Path) -> None:
         self.folder = home / RECORDS_FOLDER
         self.records_file = self.folder / "records.json"
-        self.runs_file = self.folder / "runs.jsonl"
+        self.runs_file = home / LOG_FOLDER / "runs.jsonl"
         self.run_lock_file = self.folder / "run.lock"
         self.was_changed = False  # whether change has saved anything new
 
     def check_writable(self) -> None:
-        self.folder.mkdir(parents=True, exist_ok=True)
-        with tempfile.TemporaryFile(dir=self.folder):
-            pass
+        for folder in (self.folder, self.runs_file.parent):
+            folder.mkdir(parents=True, exist_ok=True)
+            with tempfile.TemporaryFile(dir=folder):
+                pass
 
     def read(self) -> Records:
         if not self.records_file.exists():

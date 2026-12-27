@@ -49,6 +49,8 @@ from nn.pinfo.prose_review.tool_message_cold_read.message_sightings import (
     count_sightings,
     find_missing_transcripts,
     find_rarest_sighting,
+    list_fixed_parts,
+    normalize_text,
 )
 
 TOOL_NAME = "tool_message_cold_read"
@@ -253,11 +255,22 @@ def show_finding(finding: Finding, main: Main, sightings: dict[str, Sighting]) -
 # --- Notices ---
 
 
+def is_same_message(one: Finding, other: Finding) -> bool:
+    """Whether all fixed parts of each finding's pieces stand in the other's message. The lists of pieces can differ if two batches gave the message."""
+
+    def holds(finding: Finding, pieces: list[str]) -> bool:
+        text = normalize_text(finding.message)
+        return all(part in text for piece in pieces for part in list_fixed_parts(piece))
+
+    return holds(one, other.pieces) and holds(other, one.pieces)
+
+
 def choose_findings_to_send(records: Records, pieces: set[str], sightings: dict[str, Sighting]) -> list[Finding]:
     """The waiting findings that are due. Of those that share a piece only one is due, and the others are taken out of the records, like those
-    with a piece that is gone from main."""
+    with a piece that is gone from main and those on a message that was sent before."""
+    sent = [finding for finding in records.findings if finding.sent_at is not None]
     waiting = [finding for finding in records.findings if finding.sent_at is None]
-    here = [finding for finding in waiting if pieces.issuperset(finding.pieces)]
+    here = [f for f in waiting if pieces.issuperset(f.pieces) and not any(is_same_message(f, earlier) for earlier in sent)]
     due = [f for f in here if f.verdict == MISLED or f.notice_failed or count_times_seen(f, sightings) >= MIN_TIMES_SEEN]
     chosen: list[Finding] = []
     taken: set[str] = set()
@@ -352,7 +365,7 @@ def run_cold_read(outside: Outside, program_paths: list[str], dry_run: bool) -> 
             return {
                 "output_state": "findings_listed" if output["findings_to_send"] else "planned",
                 "dry_run": True,
-                "changed": bool(batches or output["findings_to_send"]),
+                "changed": output["changed"],
                 "warnings": output["warnings"],
                 "batches": [{"programs": list(batch.programs), "pieces": len(batch.pieces)} for batch in batches],
                 "findings_to_send": output["findings_to_send"],
@@ -390,7 +403,9 @@ def _read_and_send(outside: Outside, folder: RecordsFolder, program_paths: list[
     build_notice([])  # like build_ask, so that a missing or broken file stops the run before any model runs
     if dry_run:
         # Of those that wait since an earlier run. What the batches will bring isn't known yet.
+        findings_before = len(records.findings)
         output["findings_to_send"] = [] if is_trial else [finding.id for finding in choose_findings_to_send(records, pieces, sightings)]
+        output["changed"] = not is_trial and bool(batches or output["findings_to_send"] or len(records.findings) < findings_before)
         return batches
 
     readings = []

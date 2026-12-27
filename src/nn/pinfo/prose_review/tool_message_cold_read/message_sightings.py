@@ -78,8 +78,13 @@ def normalize_text(text: str) -> str:
     return " ".join(_JSON_ESCAPE.sub(read_escape, text).split())
 
 
+def list_fixed_parts(piece: str) -> list[str]:
+    """The piece without its filled-in values."""
+    return [normalize_text(part) for part in piece.split(FILLED_IN)]
+
+
 def find_longest_part(piece: str) -> str:
-    return max((normalize_text(part) for part in piece.split(FILLED_IN)), key=len)
+    return max(list_fixed_parts(piece), key=len)
 
 
 def can_be_counted(piece: str) -> bool:
