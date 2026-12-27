@@ -201,7 +201,11 @@ def check_named_agent_park(name: str, account: str, *, hand_off: bool, paths: Na
     if run_named_agent_park_command(["tmux", "has-session", "-t", f"={name}"], run).returncode != 0:
         reasons.append(f"tmux session {name} isn't running, so there is nothing to park")
     if run_named_agent_park_command(["tmux", "has-session", "-t", f"={name}{PARK_SESSION_SUFFIX}"], run).returncode == 0:
-        reasons.append(f"a park helper for {name} is already running (tmux session {name}-park); wait for it, or read {paths.log(name)}")
+        reasons.append(
+            f"a park or hand-off of {name} already runs (tmux session {name}{PARK_SESSION_SUFFIX}, log {paths.log(name)}). It goes on by itself once this turn "
+            f"has ended, so don't start another one: bring your note up to date and end your turn. If you have more work, cancel it first "
+            f"(tmux kill-session -t ={name}{PARK_SESSION_SUFFIX}), and run the command again when the work is done"
+        )
     worktree = paths.worktree(name)
     if not worktree.is_dir():
         raise NamedAgentParkError(f"no worktree {worktree}")
@@ -654,7 +658,10 @@ def find_running_session_note(name: str, paths: NamedAgentParkPaths) -> Path | N
 def build_next_step_after_failure(name: str) -> str:
     """What the agent must do when its park or hand-off hasn't started."""
     who = "the user" if name == NN_LEADER else NN_LEADER
-    return f"Fix what reasons names, and run the command again. If you can't fix it, tell {who}, and don't end your turn as if you had parked or handed off."
+    return (
+        "If a reason says that a park or hand-off already runs, do what that reason says. Otherwise, fix what reasons names, and run the command again. "
+        f"If you can't fix it, or it fails the same way again, tell {who}, and don't end your turn as if you had parked or handed off."
+    )
 
 
 def build_named_agent_park_next_step(name: str, note: Path | None, *, hand_off: bool, quiet_wait_s: int) -> str:

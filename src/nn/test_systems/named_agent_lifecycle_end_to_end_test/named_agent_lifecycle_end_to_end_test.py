@@ -333,7 +333,7 @@ def run_end_to_end_test_preflight(live: EndToEndTestRun, *, dry_run: bool) -> li
     check_end_to_end_test_config(settings.config, settings.name)
     worktree = paths.worktree(settings.name)
     if not worktree.is_dir():
-        raise EndToEndTestInputError(f"no trial worktree {worktree}; create it as named_agent_lifecycle__HLD says")
+        raise EndToEndTestInputError(f'no trial worktree {worktree}; create it as agent_systems__runbook, "Create an Agent", says')
     model_settings = worktree / ".claude" / "settings.local.json"
     try:
         model = json.loads(model_settings.read_text(encoding="utf-8")).get("model")
