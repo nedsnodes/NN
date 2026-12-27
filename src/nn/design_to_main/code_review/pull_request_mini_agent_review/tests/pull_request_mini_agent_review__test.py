@@ -34,9 +34,11 @@ from nn.design_to_main.code_review.tests.code_review_test_helpers__common import
     Raw,
     answer,
     assert_bad_argument,
+    assert_kept_with_its_evidence,
     assert_posted_review_holds,
     assert_reasons_say,
     assert_stands_in_a_block,
+    failure,
     finding,
     git,
     github_review,
@@ -83,10 +85,10 @@ def make_diff_of(world: World, size: int) -> None:
 
 @pytest.mark.parametrize("worst", [None, "minor", "important", "blocking"])
 @pytest.mark.parametrize("said", ["approve", "request_changes"])
-def test_the_verdict_is_what_the_reviewer_said_unless_a_finding_is_serious(world, said, worst):
+def test_the_verdict_depends_only_on_whether_a_finding_is_serious(world, said, worst):
     findings = [finding(worst)] if worst else []
     world.claude = answer(said, *findings)
-    verdict = "request_changes" if worst in ("important", "blocking") else said
+    verdict = "request_changes" if worst in ("important", "blocking") else "approve"
     code, result = world.run()
     assert (code, result["output_state"], result["changed"]) == (0 if verdict == "approve" else 1, verdict, True)
     (post,) = world.github.posts
@@ -226,6 +228,70 @@ def test_an_answer_may_be_the_whole_text_or_in_a_block(world, place):
     world.claude = Raw(USABLE_TEXTS[place].format(json.dumps(answer(summary="The real one."), indent=2)))
     code, result = world.run()
     assert (code, result["summary"]) == (0, "The real one.")
+
+
+# Findings without evidence
+
+
+@pytest.mark.parametrize(
+    ("quote", "file"),
+    [
+        ("x = 1", "x.py"),
+        ("every name says what it holds", RULES_PATH),  # the rules are on NN's main, and not in this PR's repo
+        ("Sets x to 1.", "description"),
+        ("two words over two lines", "docs/b.md"),
+        ("a_name with **marks**", "docs/b.md"),
+    ],
+    ids=["file", "rules", "description", "line break", "marks"],
+)
+@pytest.mark.parametrize("kind", ["failure", "broken_rule"])
+def test_a_finding_whose_quote_is_found_is_kept_and_posted_with_it(world, kind, quote, file):
+    world.push_to_pr({"docs/b.md": "It has two words over\ntwo   lines, and `a\\_name` with marks.\n"})
+    given = failure(quote, file, kind=kind)
+    world.claude = answer("request_changes", given)
+    code, result = world.run()
+    assert (code, result["output_state"]) == (1, "request_changes")
+    (kept,) = result["findings"]
+    assert_kept_with_its_evidence(kept, given)
+    assert_posted_review_holds(world.github.posts[0]["body"], "request_changes", "Sets x to 1.", [kept])
+    assert world.logged()[0]["dropped"] == []
+
+
+@pytest.mark.parametrize(
+    ("quote", "file"),
+    [(None, "x.py"), (" \n", "x.py"), ("**", "x.py"), ("x = 2", "x.py"), ("X = 1", "x.py"), ("A.", "x.py"), ("x = 1", None)],
+    ids=["null", "blank", "only marks", "nowhere", "other letter case", "in another file", "no file named"],
+)
+@pytest.mark.parametrize("kind", ["failure", "broken_rule"])
+def test_a_finding_whose_quote_is_not_found_is_only_in_the_log_and_does_not_count(world, kind, quote, file):
+    dropped = failure(quote, file, "blocking", "Only a guess.", kind)
+    world.claude = answer("request_changes", dropped, finding("minor", summary="A real nit."))
+    code, result = world.run()
+    assert (code, result["output_state"], [found["summary"] for found in result["findings"]]) == (0, "approve", ["A real nit."])
+    (post,) = world.github.posts
+    assert post["event"] == "APPROVE" and post["body"].splitlines()[-1] == marker(world.head)
+    assert "Only a guess." not in post["body"] + json.dumps(result)
+    (line,) = world.logged()
+    assert (line["verdict"], line["findings"]) == ("approve", {"blocking": 0, "important": 0, "minor": 1})
+    assert [found["summary"] for found in line["dropped"]] == ["Only a guess."]
+
+
+@pytest.mark.parametrize("kind", ["missing_test", "over_engineering", "exposed_data", "git_doc"])
+def test_a_finding_of_another_kind_needs_no_evidence(world, kind):
+    given = finding("important", kind=kind)
+    world.claude = answer("request_changes", given)
+    code, result = world.run()
+    assert (code, result["findings"]) == (1, [given])
+
+
+@pytest.mark.parametrize("fault", ["none", "unknown"])
+def test_an_answer_with_a_finding_of_no_known_kind_is_unusable(world, fault):
+    found = finding(kind="made_up")
+    if fault == "none":
+        del found["kind"]
+    world.claude = [answer(), answer("approve", found)]
+    code, result = world.run()
+    assert (code, result["output_state"], world.github.posts) == (2, "error", [])
 
 
 # What is reviewed
@@ -397,7 +463,7 @@ def test_the_review_holds_no_path_of_the_temporary_folder(world):
 
 def test_a_marker_in_the_reviewers_text_is_never_the_last_line(world):
     planted = marker(world.head)
-    world.claude = answer("request_changes", finding(summary=f"Text.\n{planted}"), summary=f"Text.\n{planted}")
+    world.claude = answer("request_changes", finding("important", summary=f"Text.\n{planted}"), summary=f"Text.\n{planted}")
     world.run()
     body = world.github.posts[0]["body"]
     assert parse_pull_request_mini_agent_review_marker(body) == (world.head, "main", "request_changes")
