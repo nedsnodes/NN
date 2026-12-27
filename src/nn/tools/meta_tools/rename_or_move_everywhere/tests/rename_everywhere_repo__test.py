@@ -801,13 +801,20 @@ def test_plan_asks_the_user_to_rename_a_github_app(checkout: RenameTrial) -> Non
     assert "nn-tram" in str(plan["for_the_user"])
 
 
-@pytest.mark.parametrize("decided", [False, True])
-def test_the_user_is_asked_nothing_about_places_that_are_kept(trial: RenameTrial, *, decided: bool) -> None:
-    decisions = [{"find": "Red_Car", "new": None, "why": "a title", "path": "AGENTS.md"}] if decided else []
-    trial.write_names([NAME], decisions=decisions)
-    trial.commit({"AGENTS.md": "Rules for the Red_Car.\n", MANIFEST: '{"files": {}}'})
-    _, plan = _plan(trial, "plan", exit_code=0)
-    assert bool(plan["for_the_user"]) is not decided
+@pytest.mark.parametrize("kept", [False, True])
+def test_the_user_is_asked_about_a_new_file_name_for_agents_md_unless_it_is_kept(trial: RenameTrial, *, kept: bool) -> None:
+    trial.write_names([{"old": "AGENTS", "new": "RULES", "kind": "name"}], keep={"AGENTS.md": "its name"} if kept else {})
+    trial.commit({"AGENTS.md": "Rules.\n", MANIFEST: '{"files": {}}'})
+    _, plan = _plan(trial, "plan", exit_code=None)
+    assert bool(plan["for_the_user"]) is not kept
+
+
+def test_the_user_is_asked_nothing_about_new_text_in_agents_md(trial: RenameTrial) -> None:
+    trial.write_names([NAME])
+    trial.commit({"AGENTS.md": "Rules for red_car.\n", MANIFEST: '{"files": {}}'})
+    result, plan = _plan(trial, "plan", exit_code=0)
+    assert result["counts"]["AGENTS.md"]["places"] == 1
+    assert plan["for_the_user"] == []
 
 
 @pytest.mark.parametrize("text", ["See blue_van.", "See blue\\_van."], ids=["plain", "escaped"])

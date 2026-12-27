@@ -31,7 +31,7 @@ REPO = "repo"  # edited in Git
 REPO_NAME = "repo_name"  # the path of a file in the checkout that needs a decision or that no move changes; the others are under moves
 REPO_LINK = "repo_link"  # where a link in the checkout leads
 EXPORTED = "exported"  # written by an export: its Google Doc is changed, then exported
-AGENTS_MD = "AGENTS.md"  # like exported, but the user must say yes
+AGENTS_MD = "AGENTS.md"  # like exported, but agents only suggest changes in its doc
 DOC = "doc"  # the text of a Google Doc
 DOC_LINK = "doc_link"  # a link's address in a Google Doc
 DOC_TITLE = "doc_title"
@@ -360,7 +360,7 @@ def top_of_checkout(folder: Path) -> Path:
 
 
 def _is_never_moved(path: str) -> bool:
-    """No agent can push a live workflow, a staged one waits to replace it, and AGENTS.md needs the user's yes."""
+    """No agent can push a live workflow, a staged one waits to replace it, and a new file name for AGENTS.md needs the user's yes."""
     return path == AGENTS_MD or path.startswith((WORKFLOWS, WORKFLOWS_STAGED))
 
 
@@ -521,9 +521,6 @@ def _is_kept(place: Place) -> bool:
 
 def for_the_user(job: Job, plan: Plan) -> list[str]:
     asks = [f"Rename the GitHub App {rename.old} to {rename.new} on GitHub" for rename in job.renames if rename.kind == GITHUB_APP]
-    lines = sorted({place.line for place in plan.places if place.group == AGENTS_MD and not _is_kept(place)})
-    if lines:
-        asks.append(f"Say yes to the new text of AGENTS.md, line {', '.join(map(str, lines))}")
     if any(place.path == AGENTS_MD for place in plan.places if place.group == REPO_NAME and not _is_kept(place)):
         asks.append("Say yes to a new file name for AGENTS.md, which the tool never moves")
     return asks
