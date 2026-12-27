@@ -64,7 +64,7 @@ def _parser() -> argparse.ArgumentParser:
         description="Rename names everywhere: in code, docs, agents and this machine. "
         "plan and check change nothing: plan exits 0 if every place is decided and 1 if some need a decision, check exits 0 if no old name is left, 1 if some are, and 2 if it found none but couldn't read every doc or file. "
         "The other actions each change one part. apply_titles renames docs and Drive folders; apply_text changes the text of docs, with the words of links; "
-        "apply_repo changes and moves the files of the checkout that no export writes, and puts a changed GitHub workflow in .github/workflows-staged/ (undo it with git); apply_export_config changes docs-export.json; "
+        "apply_repo changes and moves the files of the checkout; those that an export writes move too but keep their text, so CI passes only after the next export, or with --exports_later. It puts a changed GitHub workflow in .github/workflows-staged/ (undo it with git); apply_export_config changes docs-export.json; "
         "apply_machine changes this machine's settings and links, and each parked agent's files and worktree, and lists under by_hand what a person must still do, which doesn't change its exit code. "
         "undo takes back what the journal holds, the last step first. "
         "They exit 0 if all was done, and 1 if something was refused or left, which is then under left. Every action exits 2 if it could not finish; running it again goes on from there.",

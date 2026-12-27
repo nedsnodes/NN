@@ -568,7 +568,7 @@ def rename_export_config(machine: Machine, job: Job) -> dict[str, Any]:
     paths = zip(json.loads(text)["doc_export_map"].values(), config["doc_export_map"].values(), strict=True)
     names = [(old.rsplit("/", 1)[-1], *new_path.rsplit("/", 1)) for old, new_path in paths if old != new_path and "/" in new_path]
     old_files = [
-        f"The next export writes {folder}/{name} and leaves {folder}/{old_name} there; delete that one in the same pull request"
+        f"The next export writes {folder}/{name}; if {folder}/{old_name} is still there then, delete it in the same pull request"
         for old_name, folder, name in names
         if old_name != name
     ]
