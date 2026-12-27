@@ -384,9 +384,8 @@ def build_review_job(
     nn_dir: Path,
     pack_ref: str = PULL_REQUEST_MINI_AGENT_REVIEW_PACK_REF,
     prompts: Path = PULL_REQUEST_MINI_AGENT_REVIEW_PROMPT_FOLDER,
-    more_fields: dict[str, str] | None = None,
 ) -> ReviewJob:
-    """Write the PR's files into folder, and build the rules and the briefs. Only a replay passes the last three parameters."""
+    """Write the PR's files into folder, and build the rules and the briefs. Only a replay passes the last two parameters."""
     head_dir, base_dir = folder / "head", folder / "base"
     head_dir.mkdir()
     base_dir.mkdir()
@@ -415,7 +414,6 @@ def build_review_job(
         "diff_stat": diff_stat.rstrip(),
         "diff": diff.rstrip(),
         "diff_fence": build_code_fence(diff),
-        **(more_fields or {}),
     }
     return ReviewJob(setup, pack, build_find_brief_template(template, prompts).format(**brief_fields), template.format(**brief_fields), head_dir)
 

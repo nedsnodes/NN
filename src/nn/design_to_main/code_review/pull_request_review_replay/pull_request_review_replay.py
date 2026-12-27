@@ -5,16 +5,14 @@ Usage, from a clone of the PR's repository:
     uv run python -m nn.design_to_main.code_review.pull_request_review_replay run CASE.json [--prompts FOLDER] [--pack_ref REF]
         [--effort LEVEL] [--find_only | --candidates FIND.json] > RUN.json
 
-case reads GitHub and the review tool's log once, and prints what the reviewer could know when it reviewed that commit: the
-description as it was then, and the reviews that were already posted on earlier commits. Only the title is today's. It also fetches the PR's commits.
+case reads GitHub and the review tool's log once, and prints what the reviewer knew when it reviewed that commit, with the
+description as it was then. Only the title is today's. It also fetches the PR's commits.
 run needs only that file and the local commits, so many can run at once. For a made-up PR, commit it locally and write
-the file by hand: {"case": {repo, number, title, body, branch, base_ref, head_sha, earlier_reviews}}.
+the file by hand: {"case": {repo, number, title, body, branch, base_ref, head_sha}}.
 
 run has the code of the checkout that it runs from, and claude as its caller is signed in. The merge gate's review-replay
 instead tests main's code with the gate's own sign-in.
-  --prompts FOLDER    holds all five pull_request_mini_agent_review__*prompt.md files. The review prompt may also use the fields
-                      {earlier_reviews}, {earlier_reviews_fence}, {previous_head_sha}, {diff_since_previous_head} and
-                      {diff_since_previous_head_fence}, to test a later round that knows what the earlier ones said.
+  --prompts FOLDER    holds all five pull_request_mini_agent_review__*prompt.md files.
   --pack_ref REF      the commit whose rules the second pass gets, instead of origin/main.
   --find_only         only the first pass.
   --candidates FIND.json    only the second pass, on the findings of the first pass in that earlier run's output.
@@ -48,11 +46,9 @@ from nn.design_to_main.code_review.pull_request_mini_agent_review.pull_request_m
     PULL_REQUEST_MINI_AGENT_REVIEW_NN_DIR,
     PULL_REQUEST_MINI_AGENT_REVIEW_PACK_REF,
     PULL_REQUEST_MINI_AGENT_REVIEW_PROMPT_FOLDER,
-    PULL_REQUEST_MINI_AGENT_REVIEW_PROMPT_PATH,
     PullRequestMiniAgentReviewError,
     Runner,
     build_check_brief,
-    build_code_fence,
     build_review_job,
     parse_commit_sha,
     read_claude_version,
@@ -100,25 +96,11 @@ def read_description_at(runner: Runner, repo: str, number: int, at: datetime) ->
 
 
 def build_case(runner: Runner, repo: str, number: int, head_sha: str, *, repo_dir: Path, log_path: Path) -> dict:
-    """What nn-review1 could know when it reviewed head_sha."""
+    """What nn-review1 knew when it reviewed head_sha."""
     start = read_review_start(log_path, repo, number, head_sha)
     pr = json.loads(run_command(runner, ["gh", "api", f"repos/{repo}/pulls/{number}"]).stdout)
     pages = json.loads(run_command(runner, ["gh", "api", "--paginate", "--slurp", f"repos/{repo}/pulls/{number}/reviews"]).stdout)
-    before = [review for page in pages for review in page if review.get("submitted_at") and datetime.fromisoformat(review["submitted_at"]) < start]
-    texts = {review["html_url"]: review for review in before}
     of_head = [review for review in read_posted_reviews([r for page in pages for r in page])["claude"] if review.head_sha == head_sha]
-    earlier = [
-        {
-            "reviewer": reviewer,
-            "head_sha": posted.head_sha,
-            "verdict": posted.verdict,
-            "at": texts[posted.url]["submitted_at"],
-            "body": texts[posted.url]["body"],
-        }
-        for reviewer, reviews in read_posted_reviews(before).items()
-        for posted in reviews
-        if posted.head_sha != head_sha
-    ]
     base_ref = of_head[0].base_ref if of_head else pr["base"]["ref"]  # a stacked PR is pointed at main once its parent has merged
     refs = [f"+refs/heads/{base_ref}:refs/remotes/origin/{base_ref}", f"refs/pull/{number}/head"]
     try:
@@ -135,33 +117,6 @@ def build_case(runner: Runner, repo: str, number: int, head_sha: str, *, repo_di
         "branch": pr["head"]["ref"],
         "base_ref": base_ref,
         "head_sha": head_sha,
-        "earlier_reviews": sorted(earlier, key=lambda review: review["at"]),
-    }
-
-
-def build_earlier_round_fields(runner: Runner, case: dict, base: str, repo_dir: Path, prompt: str) -> dict[str, str]:
-    """The fields that only a prompt under test uses: the reviews of earlier commits, and what changed since the last of them.
-
-    The diff is made only if prompt uses it, since repo_dir may lack a commit that a force-push took out of the PR."""
-    reviews, previous, since = case.get("earlier_reviews") or [], "(none)", "(none)"
-    if reviews:
-        previous, head = reviews[-1]["head_sha"], case["head_sha"]
-    if reviews and "{diff_since_previous_head}" in prompt:
-        # Only the files that the PR changes, or changed then: a merge of main into the branch brings in others.
-        names = [
-            run_command(runner, ["git", "-C", str(repo_dir), "diff", "--name-only", "--no-renames", "-z", f"{base}...{commit}"]).stdout
-            for commit in (previous, head)
-        ]
-        if files := sorted({name for listed in names for name in listed.split("\0") if name}):
-            diff = run_command(runner, ["git", "-C", str(repo_dir), "diff", previous, head, "--", *files], binary=True).stdout
-            since = diff.decode("utf-8", "replace").rstrip() or "(none)"
-    text = "\n\n".join(f"{r['reviewer']} on {r['head_sha'][:7]}: {r['verdict']}\n{r['body']}" for r in reviews) or "(none)"
-    return {
-        "earlier_reviews": text,
-        "earlier_reviews_fence": build_code_fence(text),
-        "previous_head_sha": previous,
-        "diff_since_previous_head": since,
-        "diff_since_previous_head_fence": build_code_fence(since),
     }
 
 
@@ -202,7 +157,6 @@ def replay_review(
     def run_claude(command: list[str], **options) -> subprocess.CompletedProcess:
         return runner(command, **{**options, "env": {name: os.environ[name] for name in CLAUDE_ENVIRONMENT if name in os.environ}})
 
-    prompt = (prompts / PULL_REQUEST_MINI_AGENT_REVIEW_PROMPT_PATH.name).read_text(encoding="utf-8")
     with tempfile.TemporaryDirectory(prefix="nn-review-replay-") as folder:
         job = build_review_job(
             runner,
@@ -216,7 +170,6 @@ def replay_review(
             nn_dir=nn_dir,
             pack_ref=pack_ref,
             prompts=prompts,
-            more_fields=build_earlier_round_fields(runner, case, base, repo_dir, prompt),
         )
         setup = replace(job.setup, effort=effort or job.setup.effort)
         result |= {"model": setup.model, "effort": setup.effort, "claude_version": read_claude_version(run_claude)}
@@ -258,7 +211,7 @@ def build_parser() -> argparse.ArgumentParser:
         formatter_class=argparse.RawDescriptionHelpFormatter,
     )
     commands = parser.add_subparsers(dest="command", required=True)
-    case = commands.add_parser("case", help="print what the reviewer could know when it reviewed a commit")
+    case = commands.add_parser("case", help="print what the reviewer knew when it reviewed a commit")
     case.add_argument("number", type=int, help="PR number")
     case.add_argument("--head", type=parse_commit_sha, required=True, metavar="SHA", help="a commit that nn-review1 reviewed")
     case.add_argument("--repo", default="nedsnodes/NN", help="owner/repo (default nedsnodes/NN)")
