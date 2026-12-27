@@ -1237,7 +1237,7 @@ def test_a_line_that_both_deleted_is_no_conflict(google, run_command, draft) -> 
     assert run_command("doc_draft_apply", str(file)).state == "applied" and doc.lines()[1:] == [("text", "A third paragraph."), ("text", "End.")], doc.lines()
 
 
-@pytest.mark.parametrize("new", ["- x: 1", "# x"])
+@pytest.mark.parametrize("new", ["- x: 1", "# x", "---", "| a | b |", "-   x"])
 def test_a_line_added_to_a_code_block_of_google_stays_as_typed(google, run_command, draft, new) -> None:
     doc = google.add(google.text(HEADER + "\ue907a: b\nc: d\n\ue907\nEnd.\n"))
     file = draft()
@@ -1455,7 +1455,7 @@ def test_words_whose_format_a_pending_suggestion_changes_are_left(google, run_co
     monkeypatch.setattr(doc, "as_json", with_suggestion)
     file = draft()
     _edit(file, ("Anna", "Anne"))
-    _apply_refused(run_command, doc, file, "changes the format or link")
+    _apply_refused(run_command, doc, file, "changes the format, link or kind")
 
 
 def test_a_word_of_the_header_is_not_taken_for_a_list_item_that_reads_the_same(google, run_command, draft) -> None:
@@ -1489,7 +1489,7 @@ def test_square_brackets_in_code_are_no_link(google, run_command, draft) -> None
     "comment, reason",
     [
         ({"op": "comment", "find": "One two three", "text": "Why?"}, "The draft changes these words too"),
-        ({"op": "reply", "comment_id": "no-such-thread", "text": "Done"}, "no comment or suggestion no-such-thread"),
+        ({"op": "reply", "comment_id": "no-such-thread", "text": "Done"}, "The doc has no comment no-such-thread"),
     ],
     ids=["on words that the draft changes", "to a thread that isn't there"],
 )
@@ -1575,7 +1575,7 @@ def test_a_comment_on_a_numbered_match_is_refused_when_a_suggestion_changes_the_
     if header == HEADER and "inserted_by" in pending:  # a direct edit leaves the suggested insertion out of the count too
         assert run_command("doc_draft_apply", str(file)).state == "applied" and doc.comments[-1]["plainTextQuote"] == "word"
     else:
-        _apply_refused(run_command, doc, file, "A pending suggestion holds these words too")
+        _apply_refused(run_command, doc, file, "changes how often these words count")
 
 
 @pytest.mark.parametrize("change", [("- top\n", "- top\n  - sub item\n"), ("- second", "  - second")], ids=["added", "changed"])
@@ -1594,3 +1594,154 @@ def test_text_can_be_added_at_the_empty_line_between_two_tables(google, run_comm
     result = run_command("doc_draft_apply", str(file))
     assert result.state == "applied" and "\n" + new.replace("## ", "") in doc.text(), (result, doc.text())
     assert ("h2", "Middle") in doc.lines() or "##" not in new
+
+
+def _spy_on_json(monkeypatch, doc, change) -> None:
+    """Change what Google returns for each block of the doc's body, for what the fake can't hold."""
+    as_json = doc.as_json
+
+    def changed(parameters):
+        out = as_json(parameters)
+        for tab in out.get("tabs") or []:
+            for element in tab["documentTab"]["body"]["content"]:
+                change(element)
+        return out
+
+    monkeypatch.setattr(doc, "as_json", changed)
+
+
+@pytest.mark.parametrize("new", ["---", "<!-- something that the draft can't show -->"])
+def test_a_horizontal_line_in_place_of_a_line_is_refused(google, run_command, draft, new) -> None:
+    doc = _doc(google)
+    file = draft()
+    _edit(file, ("Before the table.", new))
+    _apply_refused(run_command, doc, file, "can't be added or moved this way")
+
+
+def test_more_spaces_after_the_dash_still_make_a_list_item(google, run_command, draft) -> None:
+    doc = _doc(google)
+    file = draft()
+    _edit(file, ("- an item\n", "-  an item, longer\n-   another\n"))
+    assert run_command("doc_draft_apply", str(file)).state == "applied"
+    assert [line for line in doc.lines() if line[0] == "bullet"] == [("bullet", "an item, longer"), ("bullet", "another")], doc.lines()
+
+
+def test_a_whole_code_block_of_google_can_not_be_removed(google, run_command, draft) -> None:
+    doc = google.add(google.text(HEADER + "Above.\n\ue907uv sync\nls\n\ue907\nEnd.\n"))
+    file = draft()
+    _edit(file, ("uv sync\nls\n\n", ""))
+    _apply_refused(run_command, doc, file, "whose frame would stay behind")
+
+
+def test_lines_below_a_code_block_stay_out_of_it_when_its_empty_line_goes(google, run_command, draft) -> None:
+    doc = google.add(google.text(HEADER + "\ue907uv sync\nls\n\ue907\nEnd.\n"))
+    file = draft()
+    _edit(file, ("ls\n\nEnd.", "ls\nThen wait.\nEnd."))
+    assert run_command("doc_draft_apply", str(file)).state == "applied"
+    assert doc.text().index("ls\n\ue907") < doc.text().index("Then wait."), doc.text()
+
+
+def test_words_added_to_a_short_line_leave_its_comment(google, run_command, draft) -> None:
+    doc = google.add(google.text(HEADER + "Costs\nEnd.\n"))
+    doc.comment_on("Costs", "comment.user", "The user")
+    file = draft()
+    _edit(file, ("Costs", "Costs of the whole plan for the next two years, in dollars"))
+    result = run_command("doc_draft_apply", str(file))
+    assert result.state == "applied" and not any("open comment" in w for w in result.out["warnings"]), result
+    assert "".join(t["unit"] for t in doc.tokens if t.get("anchors")) == "Costs"
+
+
+@pytest.mark.parametrize("header, is_warned", [(HEADER, True), (SUGGEST_HEADER, False)], ids=["edit", "suggest"])
+def test_a_warning_names_each_comment_that_loses_all_its_words(google, run_command, draft, header, is_warned) -> None:
+    doc = google.add(google.text(header + "The plan costs forty dollars.\nEnd.\n"))
+    doc.comment_on("forty", "comment.user", "The user")
+    file = draft()
+    _edit(file, ("forty", "fifty"))
+    for more in (["--dry-run"], []):
+        result = run_command("doc_draft_apply", str(file), *more)
+        assert any("open comment on 'forty'" in w for w in result.out["warnings"]) == is_warned, result
+
+
+@pytest.mark.parametrize("kind", ["suggestedParagraphStyleChanges", "suggestedBulletChanges"])
+def test_a_line_whose_kind_a_pending_suggestion_changes_can_not_be_removed(google, run_command, draft, monkeypatch, kind) -> None:
+    doc = google.add(google.text(HEADER + "Above.\nThe plan.\nEnd.\n"))
+
+    def suggest(element) -> None:
+        paragraph = element.get("paragraph") or {}
+        if any(part.get("textRun", {}).get("content") == "The plan.\n" for part in paragraph.get("elements", [])):
+            paragraph[kind] = {"suggest.old": {}}
+
+    _spy_on_json(monkeypatch, doc, suggest)
+    file = draft()
+    _edit(file, ("The plan.\n", ""))
+    _apply_refused(run_command, doc, file, "changes the format, link or kind")
+
+
+@pytest.mark.parametrize("why", ["reaches over several rows", "pinned header"])
+def test_no_row_is_added_below_a_merged_cell_or_a_pinned_header(google, run_command, draft, monkeypatch, why) -> None:
+    doc = _doc(google)
+
+    def mark(element) -> None:
+        for row in (element.get("table") or {}).get("tableRows", [])[:1]:
+            if why == "pinned header":
+                row["tableRowStyle"] = {"tableHeader": True}
+            else:
+                row["tableCells"][0]["tableCellStyle"] = {"rowSpan": 2, "columnSpan": 1}
+
+    _spy_on_json(monkeypatch, doc, mark)
+    file = draft()
+    _edit(file, ("| alpha | on |\n", "| new | off |\n| alpha | on |\n"))
+    _apply_refused(run_command, doc, file, why)
+
+
+def test_a_reply_needs_the_id_of_its_own_kind_of_thread(google, run_command, draft) -> None:
+    doc = google.add(google.text(HEADER + "The plan."), google.text(" More.", inserted_by="suggest.1"), google.text("\nEnd.\n"))
+    doc.add_thread("suggestion", "suggest.1", "Other")
+    file = draft()
+    file.with_suffix(".comments.json").write_text(json.dumps([{"op": "reply", "comment_id": "suggest.1", "text": "Done"}]))
+    _apply_refused(run_command, doc, file, "The doc has no comment suggest.1")
+
+
+def test_a_numbered_match_is_compared_by_its_place_and_not_by_the_count(google, run_command, draft) -> None:
+    doc = google.add(
+        google.text(SUGGEST_HEADER + "One plan. "),
+        google.text("A plan goes. ", deleted_by="suggest.1"),
+        google.text("A plan comes. ", inserted_by="suggest.2"),
+        google.text("The last plan.\nEnd.\n"),
+    )
+    doc.add_thread("suggestion", "suggest.1", "Other")
+    doc.add_thread("suggestion", "suggest.2", "Other")
+    file = draft()
+    file.with_suffix(".comments.json").write_text(json.dumps([{"op": "comment", "find": "plan", "occurrence": 2, "text": "Why?"}]))
+    _apply_refused(run_command, doc, file, "changes how often these words count")
+
+
+def test_a_rewritten_line_keeps_the_mark_that_was_typed_in_it(google, run_command, draft) -> None:
+    doc = google.add(google.text(HEADER + "Above.\n- alpha\nEnd.\n"))
+    file = draft()
+    before = doc.lines()[2]
+    text = file.read_text()
+    file.write_text(text.replace("alpha", "quite other words stand here now, and more of them come below"))
+    assert run_command("doc_draft_apply", str(file)).state == "applied"
+    assert doc.lines()[2] == (before[0], "- quite other words stand here now, and more of them come below"), doc.lines()
+
+
+def test_the_need_for_a_cold_read_is_said_when_nothing_is_written_too(google, run_command, draft, monkeypatch) -> None:
+    from nn_gdocs import doc_draft
+
+    monkeypatch.setattr(doc_draft, "cold_read_line", lambda raw: "Needs a cold read.")
+    doc = _doc(google)
+    file = draft()
+    assert run_command("doc_draft_save", google.doc_id, "--dir", str(file.parent / "two")).out["cold_read"] == "Needs a cold read."
+    _edit(file, ("Before the table.", "---"))
+    assert _apply_refused(run_command, doc, file, "can't be added").out["cold_read"] == "Needs a cold read."
+
+
+def test_a_suggestion_forced_on_an_edit_doc_holds_the_header_and_the_body(google, run_command, draft) -> None:
+    doc = _doc(google)
+    file = draft()
+    _edit(file, ("Owner: x", "Owner: y"), ("two", "2"))
+    result = run_command("doc_draft_apply", str(file), "--mode", "suggest")
+    assert (result.state, result.out["write_mode"]) == ("applied", "SUGGEST"), result
+    assert "Owner: x" in doc.text(accepted=False) and "One two" in doc.text(accepted=False)
+    assert "Owner: y" in doc.text(accepted=True) and "One 2" in doc.text(accepted=True)

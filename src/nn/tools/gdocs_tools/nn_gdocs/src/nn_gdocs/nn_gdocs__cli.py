@@ -932,12 +932,14 @@ def build_parser() -> argparse.ArgumentParser:
         description=(
             "Compare an edited draft with the doc and make only the changes you made, as edits or suggestions by the doc's tag: all of them, or nothing if any can't be made. "
             "Then not_made lists each one with the reason; correct the draft and run the same command again. What others have changed in the doc since the draft was saved stays. "
-            "If they changed the same words as you, conflicts gives the versions and nothing is written; save a new draft and make your changes again in it. "
+            "If they changed the same line as you, conflicts gives the versions and nothing is written; save a new draft and make your changes again in it. "
             "A line that starts with - becomes a bullet, one with # to ###### a heading, a new | row | in a table a row, and [words](address) or [[TITLE]] a link. "
             "A list item under another one shows without a mark, and so does a numbered one: a line without a mark below it goes on with that list, unless a heading or - line is added with it. "
             "The draft shows a horizontal line as --- and a picture or chip that stands alone as <!-- something that the draft can't show -->; leave those lines where they are. "
             "Tables, horizontal lines and list items under another one can't be added, and table rows can't be deleted. "
-            "Splitting or joining paragraphs types a part of their words again, which takes the comments off that part. "
+            "Splitting or joining paragraphs types a part of their words again, which takes the comments off that part. Moving a paragraph types all of it again, "
+            "so its comments and its number in a list go. In a direct edit, warnings names each open comment that loses all its words. "
+            "Empty lines that you add outside a typed ``` code block are left out. "
             "If TITLE.comments.json is beside the draft, its comments and replies are posted too. Exit 0 if everything was done, 1 if nothing was or the doc kept changing, 2 on error. "
             "On a #suggest doc, changes to the header are written after the suggestions; if only those fail, the state is partly_applied (exit 1) or error (exit 2), and reasons says what to do."
         ),
