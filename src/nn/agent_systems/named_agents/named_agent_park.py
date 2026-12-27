@@ -666,7 +666,7 @@ def build_next_step_after_failure(name: str, *, already_runs: bool = False) -> s
     if already_runs:
         return (
             "Before your turn ends, fix anything else that reasons names. "
-            "Then do what it says about the park or hand-off that already runs, and don't run the command again."
+            "Then do what it says about the park or hand-off that already runs, and don't run the command again unless you have cancelled that one."
         )
     who = "the user" if name == NN_LEADER else NN_LEADER
     return (
