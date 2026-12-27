@@ -4,7 +4,7 @@ A compaction keeps the system prompt that the session started with. So this hook
 - before a compaction, moves the worktree to origin/main if no branch is checked out and nothing would be lost, so that Claude Code
   loads main's AGENTS.md and skills afterwards;
 - after it, exports the agent's instructions doc, builds the standing text from it, and prints it if it differs from the one in the
-  system prompt. It never changes NAME_standing_text.md: a second compaction drops what the hook printed after the first, so the
+  system prompt. It never changes NAME/standing_text.md: a second compaction drops what the hook printed after the first, so the
   comparison must stay with the system prompt.
 
 .claude/settings.json runs ~/NN's copy, because ~/NN's named_agent_start wrote the text that it compares with. It isn't a command for agents.
