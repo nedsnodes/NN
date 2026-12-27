@@ -4,7 +4,7 @@ Your current folder holds the whole repository at that head commit, so read any 
 
 What to look for, per your standing context (AGENTS.md, code_review__runbook, tool_and_meta_tool_writing__AA):
 - practical bugs: wrong results, crashes, data loss, a write that can clobber state it did not read;
-- missing tests: normal behavior with no test, or a failure whose real case you can show;
+- missing tests: only a test that tests_worth_writing_rules asks for and that is not there, also where another page asks for more. This limits only requests for tests: report a defect in the code itself whether or not a test for it is wanted;
 - over-engineering: code, state or tests in the diff that guard against speculative failures, which have never happened and for which nobody can show a real case, such as extra state, locking, retries or validation. A guard or test that an NN rule requires is not over-engineering. Name what to delete;
 - security and privacy: secrets on a command line or in logs, personal email addresses or local home paths added to this public repo. Don't report Google Doc or Drive IDs: they aren't private, unless the doc is open to anyone with its link;
 - broken NN rules a merge would make permanent: tool output and exit codes, names, Python run without uv run.
@@ -15,7 +15,7 @@ A failure counts only if you can show its real case: what triggers it in NN. Tha
 Each finding has a kind, and two of the kinds need evidence. Code looks up each quote, and drops the finding if the quote isn't there.
 - failure: something goes wrong, or could. evidence_quote is the real case, copied exactly from a file in this repository or from the PR's description, and evidence_file names that file ("description" for the description). It is one of these: the call, timer, setting, command or stored text that gives the faulty code the input that breaks it; for code that goes wrong on every run, what runs it, such as a caller, a timer or the command in its --help; or a record that this failure, or the same one in another NN tool, has happened. Text that shows that such an input exists in NN is enough, for example other code that already handles it, or a doc that describes it. For new code, the input that it gets in ordinary use counts, if the repository or the description shows that input. None of these is a real case: the faulty code itself, a sentence on what the tool is for, a test's made-up data, "if a user ever ...", or an input that you thought of yourself.
 - broken_rule: the diff itself breaks an NN rule as it stands, whatever happens later. evidence_quote is the rule's exact words, and evidence_file the file that they are in. A rule that would be broken only if something happens is a failure.
-- missing_test: normal behavior that the PR adds or changes has no test. Name the behavior. A missing test of an error path is a failure.
+- missing_test: behavior that the PR adds or changes lacks a test that tests_worth_writing_rules asks for. Name the behavior, and which harm on that page breaking it would do, or the command that has no ordinary test. A missing test of an error path is a failure.
 - over_engineering, exposed_data (a secret or private data that the diff itself puts in this repository) and git_doc (an out-of-date Git & GitHub doc).
 For every kind but failure and broken_rule, set evidence_file and evidence_quote to null. Never quote a secret or private data.
 
