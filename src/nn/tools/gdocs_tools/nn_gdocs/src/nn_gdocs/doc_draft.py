@@ -43,6 +43,7 @@ from nn_gdocs.doc_text_index import (
 )
 from nn_gdocs.google_docs_client import GoogleDocsClient, doc_name_linker, doc_url, how_to_change
 from nn_gdocs.nn_gdocs_errors import ExportTargetExistsError, RevisionConflictError, WriteUnconfirmedError
+from nn_gdocs.numbered_lines import NUMBERED_LINE_RE
 
 _HEADING_MARKS = {"TITLE": "# ", **{f"HEADING_{n}": "#" * n + " " for n in range(1, 7)}}
 _ADDRESS = r"\(https?://(?:[^()\s]|\([^()\s]*\))+\)"
@@ -409,6 +410,7 @@ def _with_time_and_chips_of(now: str, was: str, yours: str) -> str:
 class DraftChanges:
     changes: list[dict[str, Any]] = field(default_factory=list)
     not_made: list[dict[str, str]] = field(default_factory=list)
+    typed_numbers: list[str] = field(default_factory=list)  # the old lines that get a number which stays typed text
 
     def refuse(self, line: str, reason: str) -> None:
         line = line.replace(_NUMBER, "")
@@ -550,7 +552,15 @@ class _ChangeFinder:
             self.restyled.add(n)
             kind = {"": "normal_text", LIST_MARKER: "bullet"}.get(mark, f"h{len(mark) - 1}")
             self._set_kind(old, kind, new)
-        self._change_words(DraftLine(old.text[cut:], old.at[cut:], old.newline_at), new[len(mark) :], new)
+        number = NUMBERED_LINE_RE.match(new) if not old.number and not NUMBERED_LINE_RE.match(old.words) else None
+        if number and not is_fenced and not self._is_code(old.newline_at):
+            # Each line is a change of its own, so of several that follow each other only some would become items. As a change apart, the number stays typed.
+            self._insert(old.start, number[0], new)
+            self.found.typed_numbers.append(new)
+            cut_new = number.end()
+        else:
+            cut_new = len(mark)
+        self._change_words(DraftLine(old.text[cut:], old.at[cut:], old.newline_at), new[cut_new:], new)
 
     def _set_kind(self, paragraph: DraftLine, kind: str, line: str) -> None:
         pos = next((self.position_of[at] for at in paragraph.at if at in self.position_of), None)
@@ -1045,6 +1055,11 @@ def apply_draft(client: GoogleDocsClient, draft: Path, *, mode: ChangeMode = "au
             found.refuse(line, reason)
         warnings = [
             *names.warnings,
+            *(
+                f"{line if len(line) <= 200 else line[:200] + '…'!r} gets its number as typed text, not as a numbered list: a draft can't make a line that the doc already has a numbered item. "
+                "For a real one, delete the line in a draft and add it as a new one, which takes the comments off it."
+                for line in found.typed_numbers
+            ),
             *(
                 f"The open comment on {quote!r} isn't attached to any words after this, because the draft changes them all."
                 for quote in finder.comments_without_words()

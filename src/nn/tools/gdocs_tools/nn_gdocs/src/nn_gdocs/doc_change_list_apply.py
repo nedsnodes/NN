@@ -70,6 +70,8 @@ from nn_gdocs.google_docs_client import (
     PARAGRAPH_KINDS,
     GoogleDocsClient,
     LastEditStamp,
+    Replacement,
+    WriteMode,
     _build_inline_link_style_requests,
     build_append_requests,
     build_insert_comment_requests,
@@ -132,6 +134,7 @@ class _Located:
     next_char: str = ""  # what follows the text that a replace replaces
     sets_kind_at: int | None = None  # the start of the paragraph in the doc that this change makes a heading, a bullet or normal text
     becomes: str = ""  # the kind that it gives that paragraph
+    makes_heading: bool = False
     sets_last_kind_at: int | None = None  # for a replacement over line breaks: the same for the last paragraph that it reaches
     paragraph_end: int = -1  # of a paragraph_kind_set's paragraph, just behind its line break
     found_end: int = -1  # just behind the words that a paragraph_kind_set finds, without the line break
@@ -142,6 +145,7 @@ class _Located:
         None  # for new lines that would be items of the list they go into: the requests that make them normal text instead
     )
     settled: SettledText | None = None  # its numbered lines
+    settle_again: Callable[[int], _Located] | None = None  # the same change, with numbered lines that don't join a list at the item that starts there
     leaves_list: bool = False  # a paragraph_kind_set that takes a list item off its list, also to make a numbered one a bullet
 
 
@@ -538,7 +542,6 @@ def plan_doc_changes(
                 if not 1 <= nth <= len(hits):
                     plan.results.append(_refuse(i, op, "not_found", f"find text {find!r} occurs {len(hits)} times, so occurrence {nth} does not exist"))
                     continue
-                headings = {}  # the lines that the change makes headings
                 target = find_text_range(raw, find, occurrence=nth, tab_id=tab_id, tab_id_only=tab_id_only, skip_suggested_insertions=is_edit)
                 pos, match_len = hits[nth - 1]
                 if op in ("insert_after", "insert_before"):
@@ -549,50 +552,24 @@ def plan_doc_changes(
                     place = paragraph_at(raw, target.end_index, tab_id=tab_id, tab_id_only=tab_id_only)
                     if place.at_start:  # text put at the start of a paragraph would take on a link that begins there
                         target = replace(target, ends_in_link=True)
-                    settled = settle_insertion(raw, target.end_index, text, tab_id=tab_id, tab_id_only=tab_id_only)
-                    settled.text = names.write_out_short_links(settled.text, around=text_around(body, *span)) if names else settled.text
-                    build = partial(
-                        _insert_requests,
+                    text = names.write_out_short_links(text, around=text_around(body, *span)) if names else text
+                    loc = _locate_insertion(
                         raw,
-                        settled,
                         target,
+                        text,
+                        [i],
+                        pos + match_len,
                         write_mode=write_mode,
-                        find_names_at=lambda index: find_names_at(index, index),
+                        find_names_at=find_names_at,
                         ends_list=change.get("ends_list") is True,
                         tab_id=tab_id,
                         tab_id_only=tab_id_only,
                     )
-                    new = parse_new_text(settled.text, place, at_start=place.at_start)
-                    new_text, list_lines, headings = new.plain, new.list_lines, new.headings
-                    loc = _Located([i], *span, build(place), text_pos=pos + match_len, new_text=new_text, starts_line=place.at_start, settled=settled)
-                    if place.bulleted and "\n" in new_text and not (new.marked_lines or change.get("ends_list") is True):
-                        loc.build_off_list = partial(build, place, ends_list=True)
-                    if place.at_start:
-                        loc.build_at = build
-                        last_line = new_text.count("\n")  # what this paragraph's own words follow
-                        if not new_text.endswith("\n") and (last_line in list_lines or last_line in headings):
-                            loc.sets_kind_at = place.paragraph_start
                 elif op == "replace":
                     span = (target.start_index, target.end_index)
-                    planned = plan_replacement(
-                        raw, target, find=find, text=text, preserve_link=change.get("preserve_link", True), names=names, tab_id=tab_id, tab_id_only=tab_id_only
-                    )
-                    reqs = planned.build_requests(write_mode)  # none if nothing changes, but the change is still placed, so that every check below sees it
-                    list_lines, headings, at_start = planned.list_lines, planned.headings, planned.first.at_start
-                    new_text = planned.text_in_doc(write_mode)
-                    loc = _Located([i], *span, reqs, text_pos=pos, old_len=match_len, new_text=new_text, starts_line=at_start, settled=planned.settled)
-                    loc.next_char = full_text[pos + match_len : pos + match_len + 1]
-                    if reqs and planned.first.bulleted and "\n" in new_text and not planned.is_marked:
-                        loc.build_off_list = partial(planned.build_requests, write_mode, leaves_list=True)
-                    if reqs and "\n" in target.text and planned.last.at_start:
-                        loc.build_at = partial(planned.build_requests, write_mode)
-                    becomes_item = list_lines | planned.numbers.new_lists
-                    if reqs and at_start and (0 in becomes_item or 0 in headings):
-                        loc.sets_kind_at = planned.first.paragraph_start
-                        loc.becomes = f"h{headings[0]}" if 0 in headings else "bullet"
-                    last_line = planned.plain_text.count("\n")
-                    if reqs and "\n" in target.text and (last_line in becomes_item or last_line in headings):
-                        loc.sets_last_kind_at = planned.last.paragraph_start
+                    plan_it = partial(plan_replacement, raw, target, find=find, text=text, preserve_link=change.get("preserve_link", True), names=names)
+                    plan_it = partial(plan_it, tab_id=tab_id, tab_id_only=tab_id_only)
+                    loc = _locate_replacement(plan_it, [i], pos, match_len, full_text[pos + match_len : pos + match_len + 1], write_mode)
                 elif op == "table_row_insert":
                     loc = _plan_table_row_insert(body, target.start_index, cells, i, tab=resolved_tab, char_starts=char_starts, names=names)
                     span = (loc.start, loc.end)
@@ -600,11 +577,11 @@ def plan_doc_changes(
                     span = (target.start_index, target.end_index)
                     place = paragraph_at(raw, target.start_index, tab_id=tab_id, tab_id_only=tab_id_only)
                     loc = _plan_paragraph_kind_set(i, change["kind"], target, place, full_text, char_starts, tab=resolved_tab)
-                    headings = {0: 1} if change["kind"][0] == "h" else {}
+                    loc.makes_heading = change["kind"][0] == "h"
                 else:  # comment
                     span = (target.start_index, target.end_index)
                     loc = _Located([i], *span, build_insert_comment_requests(target, text)["requests"])
-                if headings and heading_hides_suggest_tag(raw, loc.start, tab_id=tab_id, tab_id_only=tab_id_only):
+                if loc.makes_heading and heading_hides_suggest_tag(raw, loc.start, tab_id=tab_id, tab_id_only=tab_id_only):
                     raise ValueError("a heading there would end the doc's header, and its #suggest tag would stop working")
         except ValueError as exc:  # includes TargetNotFoundError and the request builders' refusals
             plan.results.append(_refuse(i, op, "invalid", " ".join(str(exc).split())))
@@ -627,12 +604,7 @@ def plan_doc_changes(
         clash = next((o for o in plan.located if _clash(loc, o) and not (stacked_rows and o.row_insert)), None)
         if clash is not None:
             other = index_map[clash.indices[0]] if index_map else clash.indices[0]
-            reason = (
-                f"numbered lines of one of them join a list at an item that the other, change {other} or this one, changes or deletes; send one of the two by itself, after the other"
-                if _takes_away_item_of(loc, clash) or _takes_away_item_of(clash, loc)
-                else f"overlaps change {other} in this batch; merge the two into one change"
-            )
-            plan.results.append(_refuse(i, op, "overlaps_other_change", reason))
+            plan.results.append(_refuse(i, op, "overlaps_other_change", f"overlaps change {other} in this batch; merge the two into one change"))
             continue
         plan.located.append(loc)
         plan.results.append({"index": i, "op": op, "status": "would_apply", **({} if loc.cells is None else {"cells": loc.cells})})
@@ -668,6 +640,10 @@ def plan_doc_changes(
             )
         )
 
+    for n, loc in enumerate(plan.located):
+        item = loc.settled.item_below if loc.settled else None
+        if item and loc.settle_again and any(o is not loc and _takes_away(item, o) for o in plan.located):
+            plan.located[n] = loc.settle_again(item.start)
     for kind_set in (o for o in plan.located if o.leaves_list):
         for new_lines in (o for o in plan.located if o.build_off_list and kind_set.start < o.start < kind_set.paragraph_end):
             new_lines.requests = new_lines.build_off_list()
@@ -717,6 +693,94 @@ def plan_doc_changes(
         plan.requests.extend(loc.requests)
     plan.requests.extend(replies)
     return plan
+
+
+def _locate_insertion(
+    raw: dict[str, Any],
+    target: TextRange,
+    text: str,
+    indices: list[int],
+    text_pos: int,
+    *,
+    write_mode: WriteMode,
+    find_names_at: Callable[[int, int], NameFinder],
+    ends_list: bool,
+    tab_id: str | None,
+    tab_id_only: bool,
+    without_item_at: int | None = None,
+) -> _Located:
+    """Place text, with its short links written out, right behind target. ``without_item_at``: see ``settle_insertion``."""
+    at = target.end_index
+    place = paragraph_at(raw, at, tab_id=tab_id, tab_id_only=tab_id_only)
+    settled = settle_insertion(raw, at, text, tab_id=tab_id, tab_id_only=tab_id_only, without_item_at=without_item_at)
+    build = partial(
+        _insert_requests,
+        raw,
+        settled,
+        target,
+        write_mode=write_mode,
+        find_names_at=lambda index: find_names_at(index, index),
+        ends_list=ends_list,
+        tab_id=tab_id,
+        tab_id_only=tab_id_only,
+    )
+    new = parse_new_text(settled.text, place, at_start=place.at_start)
+    loc = _Located(indices, at, at, build(place), text_pos=text_pos, new_text=new.plain, starts_line=place.at_start, settled=settled)
+    loc.makes_heading = bool(new.headings)
+    if settled.item_below:
+        loc.settle_again = lambda start: _locate_insertion(
+            raw,
+            target,
+            text,
+            indices,
+            text_pos,
+            write_mode=write_mode,
+            find_names_at=find_names_at,
+            ends_list=ends_list,
+            tab_id=tab_id,
+            tab_id_only=tab_id_only,
+            without_item_at=start,
+        )
+    if place.bulleted and "\n" in new.plain and not (new.marked_lines or ends_list):
+        loc.build_off_list = partial(build, place, ends_list=True)
+    if place.at_start:
+        loc.build_at = build
+        last_line = new.plain.count("\n")  # what this paragraph's own words follow
+        if not new.plain.endswith("\n") and (last_line in new.list_lines or last_line in new.headings):
+            loc.sets_kind_at = place.paragraph_start
+    return loc
+
+
+def _locate_replacement(
+    plan_it: Callable[..., Replacement],
+    indices: list[int],
+    text_pos: int,
+    old_len: int,
+    next_char: str,
+    write_mode: WriteMode,
+    without_item_at: int | None = None,
+) -> _Located:
+    planned = plan_it(without_item_at=without_item_at)
+    target, first, last, headings = planned.target, planned.first, planned.last, planned.headings
+    reqs = planned.build_requests(write_mode)  # none if nothing changes, but the change is still placed, so that every check sees it
+    new_text = planned.text_in_doc(write_mode)
+    loc = _Located(indices, target.start_index, target.end_index, reqs, text_pos=text_pos, old_len=old_len, new_text=new_text)
+    loc.starts_line, loc.settled, loc.next_char = first.at_start, planned.settled, next_char
+    loc.makes_heading = bool(headings)
+    if planned.settled.item_below:
+        loc.settle_again = lambda start: _locate_replacement(plan_it, indices, text_pos, old_len, next_char, write_mode, start)
+    if reqs and first.bulleted and "\n" in new_text and not planned.is_marked:
+        loc.build_off_list = partial(planned.build_requests, write_mode, leaves_list=True)
+    if reqs and "\n" in target.text and last.at_start:
+        loc.build_at = partial(planned.build_requests, write_mode)
+    becomes_item = planned.list_lines | planned.numbers.new_lists
+    if reqs and first.at_start and (0 in becomes_item or 0 in headings):
+        loc.sets_kind_at = first.paragraph_start
+        loc.becomes = f"h{headings[0]}" if 0 in headings else "bullet"
+    last_line = planned.plain_text.count("\n")
+    if reqs and "\n" in target.text and (last_line in becomes_item or last_line in headings):
+        loc.sets_last_kind_at = last.paragraph_start
+    return loc
 
 
 def _insert_requests(raw: dict[str, Any], settled: SettledText, target: TextRange, place: ParagraphPlace, **options: Any) -> list[dict[str, Any]]:
@@ -769,10 +833,9 @@ def _items_more_above(loc: _Located, located: list[_Located], items: Collection[
     return more
 
 
-def _takes_away_item_of(loc: _Located, other: _Located) -> bool:
-    """Whether other changes or deletes the item that numbered lines of loc need below them to join its list."""
-    item = loc.settled.item_below if loc.settled else None
-    return item is not None and (other.sets_kind_at == item.start or other.start < item.end <= other.end)
+def _takes_away(item: ListItem, other: _Located) -> bool:
+    """Whether a change gives the item another kind, or deletes its line break. Then lines right above it can't join its list there."""
+    return other.sets_kind_at == item.start or other.start < item.end <= other.end
 
 
 def _clash(a: _Located, b: _Located) -> bool:
@@ -781,8 +844,6 @@ def _clash(a: _Located, b: _Located) -> bool:
     A paragraph_kind_set clashes only with what sets its paragraph's kind too, takes away its line break, writes over the one above, splits it,
     or may leave a tab at the start of a new bullet.
     """
-    if _takes_away_item_of(a, b) or _takes_away_item_of(b, a):
-        return True
     if {a.sets_kind_at, a.sets_last_kind_at} & {b.sets_kind_at, b.sets_last_kind_at} - {None}:
         return True
     if a.row_start is not None and a.row_start == b.row_start:

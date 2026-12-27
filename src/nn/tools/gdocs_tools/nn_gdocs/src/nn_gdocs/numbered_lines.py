@@ -65,7 +65,6 @@ class ListItem:
     number: int | None  # that the doc shows at the top level
     start: int
     end: int  # just behind its line break
-    is_pending: bool = False  # its line break is only suggested, or pending deletion
 
 
 @dataclass(frozen=True)
@@ -132,8 +131,10 @@ def count_lines_joining_above(lines: Sequence[str]) -> int:
     return sum(1 for _ in itertools.takewhile(lambda line: line.startswith(_ITEM), lines))
 
 
-def settle_insertion(raw: dict[str, Any], index: int, text: str, *, tab_id: str | None = None, tab_id_only: bool = False) -> SettledText:
-    """Settle the numbered lines of text that goes in at index."""
+def settle_insertion(
+    raw: dict[str, Any], index: int, text: str, *, tab_id: str | None = None, tab_id_only: bool = False, without_item_at: int | None = None
+) -> SettledText:
+    """Settle the numbered lines of text that goes in at index. The list item that starts at ``without_item_at`` counts as none, because another change takes it away."""
     text = text.translate(_WITHOUT_MARKS)
     if not _has_numbered_line(text):
         return SettledText(text)
@@ -146,11 +147,13 @@ def settle_insertion(raw: dict[str, Any], index: int, text: str, *, tab_id: str 
         slots[0] = _Slot(index, starts=False, is_whole=False)
     if count == 1 and place.at_start or count > 1 and not (place.at_text_end and not place.at_start):
         slots[-1] = _Slot(index, is_whole=place.at_text_end)
-    return _Settler(raw, tab_id, tab_id_only).settle(text, slots, index, index, fence=place.fence)
+    return _Settler(raw, tab_id, tab_id_only, without_item_at).settle(text, slots, index, index, fence=place.fence)
 
 
-def settle_replacement(raw: dict[str, Any], target: TextRange, text: str, *, tab_id: str | None = None, tab_id_only: bool = False) -> SettledText:
-    """Settle the numbered lines of text that takes the place of target."""
+def settle_replacement(
+    raw: dict[str, Any], target: TextRange, text: str, *, tab_id: str | None = None, tab_id_only: bool = False, without_item_at: int | None = None
+) -> SettledText:
+    """Settle the numbered lines of text that takes the place of target. ``without_item_at``: see ``settle_insertion``."""
     text = text.translate(_WITHOUT_MARKS)
     if not _has_numbered_line(text):
         return SettledText(text)
@@ -176,7 +179,7 @@ def settle_replacement(raw: dict[str, Any], target: TextRange, text: str, *, tab
         slots = [slot(0), *(_Slot() for _ in range(count - 2)), slot(old - 1) if old > 1 else _Slot()]
         if old == 1 and not last.at_text_end:
             slots[-1] = _Slot(target.end_index, is_whole=False)
-    return _Settler(raw, tab_id, tab_id_only).settle(text, slots, target.start_index, target.end_index, fence=first.fence)
+    return _Settler(raw, tab_id, tab_id_only, without_item_at).settle(text, slots, target.start_index, target.end_index, fence=first.fence)
 
 
 def list_items(raw: dict[str, Any], *, tab_id: str | None = None, tab_id_only: bool = False) -> list[ListItem]:
@@ -215,15 +218,18 @@ def _shown(lines: Sequence[str]) -> str:
 class _Settler:
     """Settles the numbered lines of one new text."""
 
-    def __init__(self, raw: dict[str, Any] | None, tab_id: str | None, tab_id_only: bool) -> None:
+    def __init__(self, raw: dict[str, Any] | None, tab_id: str | None, tab_id_only: bool, without_item_at: int | None = None) -> None:
         self.raw, self.tab_id, self.tab_id_only = raw, tab_id, tab_id_only
         self.items: dict[int, ListItem] = {}  # by the start of the paragraph
         self.paragraphs: list[tuple[int, int]] = []  # the start and the end of each block in the body that is one
+        self.pending: set[int] = set()  # the starts of those whose line break is pending
         if raw is not None:
             doc_tab, _ = select_tab(raw, tab_id=tab_id, id_only=tab_id_only)
             content = doc_tab.get("body", {}).get("content", [])
             self.items = _items_of(content, doc_tab.get("lists") or {})
+            self.items.pop(-1 if without_item_at is None else without_item_at, None)
             self.paragraphs = [(int(el.get("startIndex", 0)), int(el["endIndex"])) for el in content if "paragraph" in el]
+            self.pending = {int(el.get("startIndex", 0)) for el in content if "paragraph" in el and _ends_pending(el)}
 
     def settle(self, text: str, slots: Sequence[_Slot], start: int, end: int, *, fence: str | None) -> SettledText:
         lines = re.split(r"\r\n?|\n", text)
@@ -315,8 +321,9 @@ class _Settler:
             return None
         first, second = sorted((at, beyond))
         item = self.items.get(self.paragraphs[beyond][0])
-        # Text put in at an item whose line break is pending would become part of that suggestion.
-        return item if item and not item.is_pending and self.paragraphs[first][1] == self.paragraphs[second][0] else None
+        # Text put in beside a pending line break could go with that suggestion.
+        is_pending = not self.pending.isdisjoint({self.paragraphs[first][0], self.paragraphs[second][0]})
+        return item if not is_pending and self.paragraphs[first][1] == self.paragraphs[second][0] else None
 
     def _join(self, slots: Sequence[_Slot], above: ListItem | None, below: ListItem | None) -> tuple[str, str]:
         """The mark of lines beside these items, or why they stay typed. Neither if there is no list to join."""
@@ -343,8 +350,8 @@ class _Settler:
                 else "before the item below, in a text that ends with a line break"
             )
             return "", (
-                f"it is in the place of a paragraph that isn't an item of the list beside it, and Google can't make it one. The typed text is in the doc now. "
-                f"To add it to the list, delete it there and insert it {how}."
+                f"it is in the place of a paragraph that isn't an item of the list beside it, and Google can't make it one. "
+                f"To add it to the list, delete the typed text from the doc once it is there, and insert it {how}."
             )
         return mark, ""
 
@@ -373,7 +380,11 @@ def _items_of(content: list[dict[str, Any]], lists_map: Mapping[str, Any]) -> di
         if not isinstance(bullet, dict) or "startIndex" not in el or not has_plain_numbers(bullet, lists_map):
             continue
         start, end = int(el["startIndex"]), int(el["endIndex"])
-        line_break = el["paragraph"]["elements"][-1].get("textRun") or {}
-        is_pending = _has_insertion_marker(line_break) or _has_deletion_marker(line_break)
-        found[start] = ListItem(str(bullet["listId"]), int(bullet.get("nestingLevel") or 0), numbers.get(start), start, end, is_pending)
+        found[start] = ListItem(str(bullet["listId"]), int(bullet.get("nestingLevel") or 0), numbers.get(start), start, end)
     return found
+
+
+def _ends_pending(element: dict[str, Any]) -> bool:
+    """Whether a paragraph's line break is only suggested, or pending deletion."""
+    line_break = (element["paragraph"].get("elements") or [{}])[-1].get("textRun") or {}
+    return _has_insertion_marker(line_break) or _has_deletion_marker(line_break)

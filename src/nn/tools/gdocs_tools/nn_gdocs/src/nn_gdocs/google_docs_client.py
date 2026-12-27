@@ -1268,12 +1268,13 @@ def plan_replacement(
     names: DocNameLinker | None = None,
     tab_id: str | None = None,
     tab_id_only: bool = False,
+    without_item_at: int | None = None,
 ) -> Replacement:
-    """Plan to replace ``find``, matched at ``target``, with ``text``. ``names`` finds the names of NN docs to link."""
+    """Plan to replace ``find``, matched at ``target``, with ``text``. ``names`` finds the names of NN docs to link. ``without_item_at``: see ``settle_insertion``."""
     first, last = (paragraph_at(raw, index, tab_id=tab_id, tab_id_only=tab_id_only) for index in (target.start_index, target.end_index))
     place = replace(last, fence=first.fence)
     find = settle_replacement(raw, target, find, tab_id=tab_id, tab_id_only=tab_id_only).text
-    settled = settle_replacement(raw, target, text, tab_id=tab_id, tab_id_only=tab_id_only)
+    settled = settle_replacement(raw, target, text, tab_id=tab_id, tab_id_only=tab_id_only, without_item_at=without_item_at)
     text = settled.text
     is_same = replace_changes_nothing(find, text, target, at_paragraph_start=first.at_start, preserve_link=preserve_link, place=place)
     written = text
