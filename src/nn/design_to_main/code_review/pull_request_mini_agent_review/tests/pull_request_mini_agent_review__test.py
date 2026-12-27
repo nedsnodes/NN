@@ -652,6 +652,14 @@ def test_a_replay_reviews_the_named_commit_of_a_closed_pr_and_posts_and_logs_not
     assert replay["effort"] is None and replay["wall_s"] >= 0
 
 
+def test_a_replay_lists_a_finding_without_evidence_in_dropped_and_not_in_the_answer(world):
+    kept = SERIOUS["findings"][0]
+    world.claude = answer("request_changes", kept, failure("x = 2", summary="Only a guess."))
+    _, result = world.run("--review_past_commit", world.head)
+    replay = result["replay"]
+    assert replay["answer"]["findings"] == [kept] and [found["summary"] for found in replay["dropped"]] == ["Only a guess."]
+
+
 def test_the_options_old_name_which_the_merge_gates_launcher_passes_still_works(world):
     code, result = world.run(f"--replay-head={world.head}")
     assert (code, result["output_state"], result["head_sha"], world.github.posts) == (0, "replayed", world.head, [])
