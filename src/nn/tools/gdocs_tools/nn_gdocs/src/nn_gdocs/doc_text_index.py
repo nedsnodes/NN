@@ -482,6 +482,8 @@ class ParagraphPlace:
     at_text_end: bool = False
     bulleted: bool = False
     numbered: bool = False  # a list item with a number or letter
+    nested: bool = False  # a list item below the top level
+    below_nested: bool = False  # the paragraph above is such an item
     starts_list: bool = False  # a list item whose paragraph above isn't one, or is a heading
     paragraph_start: int = -1
     paragraph_end: int = -1  # just behind its line break
@@ -514,14 +516,16 @@ def paragraph_at(
     """Say where ``index`` sits in its paragraph, and what kind of paragraph and doc that is."""
     doc_tab, _ = select_tab(doc, tab_id=tab_id, id_only=tab_id_only)
     body = doc_tab.get("body", {}).get("content", [])
-    above_is_list_item = False
+    above_is_list_item = above_is_nested = False
     for block in body:
         for el in _iter_paragraph_elements([block]):
             bulleted = isinstance(el["paragraph"].get("bullet"), dict)
+            nested = bulleted and int(el["paragraph"]["bullet"].get("nestingLevel") or 0) > 0
             named_style = str((el["paragraph"].get("paragraphStyle") or {}).get("namedStyleType") or "")
             start, end = el.get("startIndex"), el.get("endIndex")
             if not (isinstance(start, int) and isinstance(end, int) and start <= index < end):
                 above_is_list_item = bulleted and named_style not in _HEADING_STYLES
+                above_is_nested = nested
                 continue
             in_table = "table" in block
             blocks = _code_block_ranges(body)
@@ -532,6 +536,8 @@ def paragraph_at(
                 at_text_end=index == end - 1,
                 bulleted=bulleted,
                 numbered=bulleted and _is_numbered(el["paragraph"]["bullet"], doc_tab.get("lists") or {}),
+                nested=nested,
+                below_nested=above_is_nested,
                 starts_list=bulleted and not above_is_list_item,
                 paragraph_start=start,
                 paragraph_end=end,
