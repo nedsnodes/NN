@@ -161,6 +161,9 @@ def _add_doc_with_changes(google, *, pending: bool) -> None:
 def test_a_read_with_the_suggestions_applied_gives_the_text_as_accepted_and_all_else_as_it_is(google, run_command, options) -> None:
     _add_doc_with_changes(google, pending=True)
     applied = run_command("read", google.doc_id, *options, *APPLY).out
+    google.docs[google.doc_id].hides_revision = True
+    unsure = run_command("read", google.doc_id, *options, *APPLY).out
+    google.docs[google.doc_id].hides_revision = False
     unchanged = run_command("read", google.doc_id, *(("--section", "Part") if "--section" in options else options)).out
     _add_doc_with_changes(google, pending=False)
     accepted = run_command("read", google.doc_id, *options).out
@@ -174,8 +177,12 @@ def test_a_read_with_the_suggestions_applied_gives_the_text_as_accepted_and_all_
         expected["counts"] = unchanged["counts"] | {"inline_suggestion_ranges": 0}
     if "section" in unchanged:
         expected["section"] = accepted["section"]
+    assert not applied.pop("warnings", []) and not without_any.pop("warnings", [])
     assert applied | {"applied_suggestion_ids": sorted(applied["applied_suggestion_ids"])} == expected
     assert without_any == accepted | {"applied_suggestion_ids": []}
+    # Without a revision ID, nobody can tell whether all parts are from one version. Only then a warning says so.
+    assert unsure["output_state"] == "ok" and unsure["warnings"] and all(isinstance(warning, str) for warning in unsure["warnings"]), unsure
+    assert {name: unsure.get(name) for name in AS_ACCEPTED} == {name: applied.get(name) for name in AS_ACCEPTED}
     assert options or applied["text"].endswith("# Part two 😀\nFirst, then.\nRun uv run now\n\nSee the [site](https://example.com/).\n## New heading\nEnd.")
 
 
