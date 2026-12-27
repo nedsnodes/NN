@@ -379,7 +379,7 @@ def plan_docs(docs: Iterable[dict[str, Any]], job: Job, matcher: NameMatcher, pl
         else:
             plan.places += in_title
         if "error" in doc:
-            plan.unread.append(f"the text of the doc {title}: {doc['error']}")
+            (plan.not_searched if why else plan.unread).append(f"the text of the doc {title}: {doc['error']}")
             continue
         found = places_in(DOC, title, doc["text"], matcher, job.decisions)
         for address in doc["hrefs"]:
