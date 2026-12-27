@@ -257,10 +257,12 @@ def _safe_api_error_message(operation: str, resp: httpx.Response) -> str:
 
 
 def _not_found_message(operation: str, resp: httpx.Response, url: str) -> str:
-    """The message for HTTP 404. It names the address that was asked for, because that holds the ID that Google didn't find."""
+    """The message for HTTP 404, with the address that was asked for. A batchUpdate can also hold the ID of a missing thread, which its address lacks."""
+    path = urlparse(url).path
+    thread = "A comment or suggestion that the command names isn't there, or " if path.endswith(":batchUpdate") else ""
     return (
-        f"{_safe_api_error_message(operation, resp)} Google found nothing at {urlparse(url).path}, or the signed-in account has no access to it. "
-        "Check the ID you gave (a title is not an ID), then the account (-a / --account)."
+        f"{_safe_api_error_message(operation, resp)} {thread}Google found nothing at {path}, or the signed-in account has no access to it. "
+        "Check each ID you gave (a title is not an ID), then the account (the command auth whoami, or the MCP tool gdocs_whoami, shows it)."
     )
 
 
@@ -1558,7 +1560,8 @@ def build_pageless_and_table_width_requests(
 
 
 _NO_NN_FOLDER = (
-    "NN_GDOCS_DEFAULT_FOLDER is not set, and neither is folder_id in ~/.config/nn-agents/nn-agents.json, so it cannot tell whether the doc is in the NN folder."
+    "no NN folder is configured, so it cannot tell whether the doc is in it. NN_GDOCS_DEFAULT_FOLDER names the folder, "
+    "or folder_id in ~/.config/nn-agents/nn-agents.json if that variable is not set at all (set but empty, it means no folder)."
 )
 
 

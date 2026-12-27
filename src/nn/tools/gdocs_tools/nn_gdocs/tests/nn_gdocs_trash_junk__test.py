@@ -270,7 +270,7 @@ def test_an_empty_reason_is_an_error(stops) -> None:
 
 
 def test_a_doc_that_is_not_there_is_not_found(stops) -> None:
-    stops("not_found", "IdMissing_0123456789-abcdefghijklmnopqrstuv", "--account", doc="IdMissing_0123456789-abcdefghijklmnopqrstuv")
+    stops("not_found", "IdMissing_0123456789-abcdefghijklmnopqrstuv", "auth whoami", "gdocs_whoami", doc="IdMissing_0123456789-abcdefghijklmnopqrstuv")
 
 
 # The rules that are checked first.
@@ -294,7 +294,13 @@ def test_the_title_must_be_exact(stops) -> None:
 )
 def test_the_doc_must_be_the_accounts_own_and_in_the_nn_folder(junk, stops, drive) -> None:
     junk.drive |= drive
-    stops("refused", *(["without --junk"] if "parents" in drive else []))
+    stops("refused", *(["without --junk and --expect-title", "only this account has edited"] if "parents" in drive else []))
+
+
+@pytest.mark.parametrize("folder", [None, ""], ids=["not_set", "empty"])
+def test_without_an_nn_folder_it_is_refused(stops, monkeypatch, folder) -> None:
+    monkeypatch.delenv("NN_GDOCS_DEFAULT_FOLDER") if folder is None else monkeypatch.setenv("NN_GDOCS_DEFAULT_FOLDER", folder)
+    stops("refused", "no NN folder is configured", "NN_GDOCS_DEFAULT_FOLDER", "folder_id")
 
 
 def test_a_doc_on_a_website_is_refused(google, stops) -> None:

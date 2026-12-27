@@ -68,7 +68,8 @@ def test_a_dry_run_writes_nothing_and_foretells_the_real_run(google, run_command
 def test_text_is_matched_with_its_letter_case_and_without_markdown(google, run_command) -> None:
     doc = google.add(google.text(HEADER), google.text("Heading\n", style="HEADING_1"), google.text("beta\n"))
     assert _replace(run_command, google, "Beta", "NEW").state == "not_found"
-    assert _replace(run_command, google, "# Heading", "NEW").state == "not_found"
+    result = _replace(run_command, google, "# Heading", "NEW")
+    assert result.state == "not_found" and "without the marks that read adds" in result.reasons, result
     assert _replace(run_command, google, "Heading", "Title").state == "ok"
     assert doc.view() == HEADER + "Title\nbeta\n"
 

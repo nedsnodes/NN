@@ -58,6 +58,7 @@ def test_a_reply_to_a_thread_that_is_not_there_is_not_found(google, run_command,
     before = doc.snapshot()
     result = run_command("reply", google.doc_id, "--comment-id", "comment.gone", "--text", "Done")
     assert (result.state, result.exit_code) == ("not_found", 1) and doc.snapshot() == before, result
+    assert "A comment or suggestion that the command names isn't there" in result.reasons, result
 
 
 @pytest.mark.parametrize("thread", ["comment.user", "suggest.user"])
