@@ -150,6 +150,23 @@ def test_a_change_beside_an_older_suggestion_gives_the_ids_of_all_that_hold_it(g
     assert set(out["changes"][0]["suggestion_ids"]) == new_ids | ({"suggest.old"} if joins else set()), out
 
 
+@pytest.mark.parametrize("joins", [True, False], ids=["joined_to_an_older_one", "right_before_a_chip"])
+def test_a_deletion_gives_the_id_of_the_suggestion_that_holds_it(google, run_mcp_tool, joins) -> None:
+    beside = google.text(" and", inserted_by="suggest.old") if joins else []
+    doc = google.add(google.text("Owner: x · #suggest\nAsk"), beside, google.text(" two"), google.chip("person", "Ann Lee"), google.text(" today.\n"))
+    if joins:
+        doc.add_thread("suggestion", "suggest.old", USER)
+
+        def google_joins_them() -> None:
+            for token in doc.tokens[slice(*doc.find(" two"))]:
+                token["deleted_by"] = ["suggest.old"]
+
+        google.after_write = google_joins_them
+    out = run_mcp_tool("gdocs_doc_change_list_apply", doc_id_or_url=google.doc_id, changes=[{"op": "replace", "find": " two", "text": ""}])
+    ids = doc.tokens[doc.find(" two")[0]]["deleted_by"]
+    assert out["output_state"] == "applied" and ids and out["changes"][0]["suggestion_ids"] == ids, out
+
+
 def test_only_a_thread_that_an_agent_started_can_be_closed(google, run_command, run_mcp_tool, doc) -> None:
     before = doc.snapshot()
     for thread in ("comment.user", "comment.gone"):
@@ -385,7 +402,8 @@ def test_only_an_agents_suggestions_are_accepted_all_or_none(google, run_command
     assert doc.view(accepted=False) == HEADER + "Text agent's.\n"
 
 
-def test_on_a_suggest_doc_only_a_header_suggestion_is_accepted(google, run_command, run_mcp_tool) -> None:
+@pytest.mark.parametrize("through_mcp", [False, True], ids=["command", "mcp_tool"])
+def test_on_a_suggest_doc_only_a_header_suggestion_is_accepted(google, run_command, run_mcp_tool, through_mcp) -> None:
     doc = google.add(
         google.text("Owner: x"),
         google.text(" old", deleted_by="suggest.header"),
@@ -399,13 +417,15 @@ def test_on_a_suggest_doc_only_a_header_suggestion_is_accepted(google, run_comma
     )
     for name in ("header", "tag", "line", "body"):
         doc.add_thread("suggestion", f"suggest.{name}", AGENT)
+
+    def accept(suggestion: str) -> str:
+        if through_mcp:
+            return run_mcp_tool("gdocs_accept_suggestion", doc_id_or_url=google.doc_id, suggestion_ids=[suggestion])["output_state"]
+        return run_command("accept-suggestion", google.doc_id, "--suggestion-id", suggestion).state
+
     before = doc.snapshot()
-    for name in ("tag", "line", "body"):
-        result = run_command("accept-suggestion", google.doc_id, "--suggestion-id", f"suggest.{name}")
-        assert (result.state, result.exit_code) == ("refused", 1), result
-        assert run_mcp_tool("gdocs_accept_suggestion", doc_id_or_url=google.doc_id, suggestion_ids=[f"suggest.{name}"])["output_state"] == "refused"
-    assert doc.snapshot() == before
-    assert run_mcp_tool("gdocs_accept_suggestion", doc_id_or_url=google.doc_id, suggestion_ids=["suggest.header"])["output_state"] == "ok"
+    assert [accept(f"suggest.{name}") for name in ("tag", "line", "body")] == ["refused"] * 3 and doc.snapshot() == before
+    assert accept("suggest.header") == "ok"
     assert doc.view(accepted=False) == "Owner: x[ and y](https://example.com/) · #suggest\nBody.\n"
 
 
@@ -582,6 +602,16 @@ def test_an_approved_trash_is_logged_and_skips_the_title_and_editor_rules(google
     assert again["changed"] is False and "copy" not in again and len(_log().read_text().splitlines()) == 1
 
 
+def test_the_mcp_tool_trashes_a_doc_that_the_user_approved(google, run_mcp_tool, own_doc) -> None:
+    own_doc.drive = {"parents": ["deep"]}
+    trash = {"doc_id_or_url": google.doc_id, "approved_by_user": "Yes, trash it"}
+    assert run_mcp_tool("gdocs_trash", **trash, expect_title="Another")["output_state"] == "refused" and not own_doc.drive.get("trashed")
+    out = run_mcp_tool("gdocs_trash", **trash, expect_title="Test doc")
+    line = json.loads(_log().read_text())
+    assert out["output_state"] == "trashed" and own_doc.drive["trashed"] is True
+    assert line["approved_by_user"] == "Yes, trash it" and line["copy"] == out["copy"] and Path(out["copy"]).read_text(), line
+
+
 def test_a_doc_that_is_restored_and_trashed_again_gets_a_second_copy(google, run_command, own_doc) -> None:
     own_doc.tokens[-1:-1] = google.text("Old words.")
     first = Path(run_command("trash", google.doc_id, *APPROVED).out["copy"])
@@ -673,7 +703,8 @@ def test_format_tables_splits_no_word_when_the_words_fit_side_by_side(google, ru
     assert run_command("format-tables", google.doc_id, *options).out["changed"] is True
     *widths, last = [c["width"]["magnitude"] for t in doc.tokens if t["kind"] == "table" for c in t["columns"]]
     assert limits[0] < sum(widths) + last <= limits[1], (widths, last)
-    assert min(widths) >= len(words[0]) * 0.556 * 11, widths  # an n in Arial 11 is 0.556 times 11 points wide
+    # An n in Arial 11 is 0.556 times 11 points wide, and Google leaves 5 points free on each side of a cell. Notes has no longer word than itself.
+    assert min(widths) >= len(words[0]) * 0.556 * 11 + 10 and last >= 2.6 * 11 + 10, (widths, last)
 
 
 # Section 8: commands that change nothing.

@@ -87,6 +87,14 @@ def test_a_cell_of_a_first_row_with_the_same_key_stays(google, run_mcp_tool) -> 
     assert out["output_state"] == "applied" and _rows(doc) == [["one", "State"], ["one", "new"]], out
 
 
+@pytest.mark.parametrize(("new", "shown"), [("old", "old"), ("[old](https://example.org/)", "[old](https://example.org/)")], ids=["removed", "replaced"])
+def test_a_cell_with_the_same_words_and_another_link_is_written(google, run_mcp_tool, new, shown) -> None:
+    doc = google.add(google.text(HEADER), google.table(["Name", "State"], ["one", "CELL"]), google.text("End.\n"))
+    doc.tokens[slice(*doc.find("CELL"))] = google.text("old", link="https://example.com/")
+    out = _apply(run_mcp_tool, google, {"op": "table_cell_set", "row_key": "one", "column": "State", "text": new})
+    assert (out["output_state"], out["changed"]) == ("applied", True) and f"one\n{shown}\nEnd." in doc.view(), (out, doc.view())
+
+
 def test_several_rows_below_the_same_row_stand_in_the_lists_order(google, run_mcp_tool, table_doc) -> None:
     out = _apply(run_mcp_tool, google, *({"op": "table_row_insert", "find": "one", "cells": [name, "new"]} for name in ("a", "b", "c")))
     assert out["output_state"] == "applied" and [row[0] for row in _rows(table_doc)] == ["Name", "one", "a", "b", "c", "two", "same", "same"], out
@@ -470,6 +478,14 @@ def test_a_read_says_when_a_cold_read_is_due(google, cold_read_line, header, sav
     _save_cold_read(google.doc_id if saved else "Another", saved or "")
     line = cold_read_line()
     assert isinstance(line, str) and line if due else line is None, line
+
+
+def test_a_change_list_that_makes_a_cold_read_due_says_so(google, run_mcp_tool) -> None:
+    google.add(google.text(HEADER + "Some beta.\n"))
+    _save_cold_read(google.doc_id, "Some beta.\n")
+    for text, due in ((" one", False), (" word" * 31, True)):
+        out = _apply(run_mcp_tool, google, {"op": "insert_after", "find": "beta", "text": text})
+        assert out["output_state"] == "applied" and bool(out.get("cold_read")) is due, out
 
 
 BUILDS = "Builds: some_tool\n"

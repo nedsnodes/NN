@@ -9,6 +9,7 @@ import sys
 import time
 from datetime import UTC, datetime, timedelta
 
+import httpx
 import pytest
 
 HEADER = "Owner: x · #edit\n"
@@ -444,6 +445,17 @@ def test_overwriting_needs_the_live_version_and_no_other_editor(google, overwrit
     assert out.get("output_state") == "refused" and doc.snapshot() == before, out
 
 
+def test_overwriting_needs_the_version_that_was_read(google, run_command, run_mcp_tool) -> None:
+    doc = google.add(google.text(HEADER + "Old text.\n"))
+    before = doc.snapshot()
+    with pytest.raises(SystemExit) as wrong_usage:
+        run_command("edit-replace-all", google.doc_id, "--text", "NEW")
+    assert wrong_usage.value.code == 2
+    for version in ({}, {"expected_revision_id": " "}):
+        assert "raised" in run_mcp_tool("gdocs_overwrite_body_below_rule", doc_id_or_url=google.doc_id, text="NEW", **version), version
+    assert doc.snapshot() == before and google.writes_received == 0
+
+
 def test_overwriting_takes_a_tab_a_mode_and_a_dry_run(google, overwrite) -> None:
     doc = google.add(google.text(SUGGEST_HEADER + "First.\n"))
     google.add_tab(doc, google.text("Old text.\n"))
@@ -595,9 +607,44 @@ def test_one_docs_failure_does_not_stop_the_others(google, run_mcp_tool) -> None
     assert "NEW NEW." in first.view() and "B NEW." in second.view(), out
     assert len(out["docs"]) == 3 and [d["output_state"] for d in out["docs"]].count("applied") == 2, out
     assert sorted(d["output_state"] for d in out["docs"]) == ["applied", "applied", "not_found"], out
+    assert {d["document_id"]: [c["index"] for c in d["changes"]] for d in out["docs"] if d["output_state"] == "applied"} == {
+        google.doc_id: [0, 3],
+        second.doc_id: [2],
+    }, out
     assert out["output_state"] == "partly_applied", out
     out = _apply(run_mcp_tool, google, {**change, "find": "absent"}, missing)
     assert out["output_state"] == "refused", out
+
+
+@pytest.mark.parametrize(
+    ("what", "states", "changed", "whole", "whole_changed"),
+    [
+        ("no_answer", ["error", "refused"], [None, False], "error", None),
+        ("nothing_to_write", ["applied", "refused"], [False, False], "partly_applied", False),
+        ("conflict", ["conflict", "applied"], [False, True], "partly_applied", True),
+    ],
+)
+def test_the_whole_result_for_two_docs(google, run_mcp_tool, what, states, changed, whole, whole_changed) -> None:
+    first = google.add(google.text(HEADER), google.table(["Key", "Value"], ["one", "beta"]), google.text("End.\n"))
+    second = google.add(google.text(HEADER + "B gamma.\n"), doc_id="SecondDoc_abcdefghijklmnopqrstuvwxyz")
+    text = "beta" if what == "nothing_to_write" else "NEW"
+    changes = [{"op": "table_cell_set", "row_key": "one", "column": "Value", "text": text}]
+    changes.append({"op": "replace", "doc": second.doc_id, "find": "gamma" if what == "conflict" else "absent", "text": "NEW"})
+    if what == "no_answer":
+        google.write_failure = httpx.ReadTimeout
+    if what == "conflict":
+        google.before_write = lambda: setattr(first, "revision", first.revision + 1)
+    out = _apply(run_mcp_tool, google, *changes)
+    assert [d["output_state"] for d in out["docs"]] == states, out
+    assert [d.get("changed", False) for d in out["docs"]] == changed and (out["output_state"], out["changed"]) == (whole, whole_changed), out
+
+
+@pytest.mark.parametrize(("occurrence", "status"), [(0, "invalid"), (3, "not_found")])
+def test_an_occurrence_that_is_not_there_refuses_only_its_change(google, run_mcp_tool, occurrence, status) -> None:
+    doc = google.add(google.text(HEADER + "beta beta gamma\n"))
+    changes = [{"op": "replace", "find": "beta", "text": "NEW", "occurrence": occurrence}, {"op": "replace", "find": "gamma", "text": "G"}]
+    out = _apply(run_mcp_tool, google, *changes)
+    assert [c["status"] for c in out["changes"]] == [status, "applied"] and doc.view() == HEADER + "beta beta G\n", out
 
 
 def test_an_error_of_one_doc_makes_the_whole_result_an_error(google, run_command, tmp_path) -> None:

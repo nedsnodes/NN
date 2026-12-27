@@ -696,12 +696,13 @@ def test_no_change_is_missed_while_google_is_out_of_reach(world, outage) -> None
 def test_a_doc_that_is_due_waits_unprobed_until_google_answers_again(world, outage) -> None:
     world.edit(A)
     world.run_ok(MINUTE)  # A is due now, but its change is too young for the checks
+    world.now += 2 * MINUTE  # and now it is old enough
+    probed = probes(world, A)
     world.list_changes = OUTAGES[outage]
-    start = world.now
-    world.run(30 * MINUTE)
-    assert world.checks() == [] and not [at for at in probes(world, A) if at > start]
+    world.run(MINUTE, "--once")
+    assert world.checks() == [] and probes(world, A) == probed
     world.list_changes = World.list_changes
-    (report,) = world.run_ok(MINUTE)  # sooner than the 10 minutes that a failure would cost
+    (report,) = world.run_ok(MINUTE, "--once")  # the next round, sooner than the 10 minutes that a failure would cost
     assert len(report["results"]) == len(CHECKS) and all(result["failed"] == [] for result in report["results"])
     assert world.linked() == world.commented() == [A]
 

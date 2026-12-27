@@ -38,7 +38,11 @@ def sign_in_server(monkeypatch) -> SimpleNamespace:
     def send(url, method="GET", body=None, headers=None, **_more):
         server.asked.append(url)
         is_refused = any(words in str(body) for words in server.refused)
-        answer = {"error": "invalid_grant"} if is_refused else {"access_token": "made-up-new", "expires_in": 3600, "token_type": "Bearer"}
+        answer = (
+            {"error": "invalid_grant", "error_description": "made-up-secret"}
+            if is_refused
+            else {"access_token": "made-up-new", "expires_in": 3600, "token_type": "Bearer"}
+        )
         return SimpleNamespace(status=400 if is_refused else 200, headers={}, data=json.dumps(answer).encode())
 
     monkeypatch.setattr("nn_gdocs.agent_oauth_tokens.Request", lambda: send)
@@ -69,10 +73,42 @@ def test_auth_status_tests_every_account_or_only_the_one_that_is_named(google, r
     for account, state, exit_code in ((None, "unhealthy", 1), ("codex", "unhealthy", 1), ("agy", "ok", 0)):
         result = run_command("auth", "status", account=account)
         assert (result.state, result.exit_code) == (state, exit_code), (account, result)
+        statuses = {"claude": "ok", "codex": "error", "agy": "ok"}
+        assert {a["account"]: a["status"] for a in result.out["accounts"]} == ({account: statuses[account]} if account else statuses), result
     for path in _tokens_folder().iterdir():
         path.unlink()
     result = run_command("auth", "status", account=None)
-    assert (result.state, result.exit_code) == ("unhealthy", 1), result
+    assert (result.state, result.exit_code, result.out["accounts"]) == ("unhealthy", 1, []), result
+
+
+def _check_of_the_expiry(answer):
+    """The real check of when a sign-in expires, for each account, with Google's answer to it."""
+    from nn_gdocs import agent_oauth_tokens  # imported here, because the google fixture imports nn_gdocs afresh
+
+    def check(account: str) -> int | None:
+        return agent_oauth_tokens.refresh_token_expires_in(account, http_client=httpx.Client(transport=httpx.MockTransport(answer)))
+
+    return check
+
+
+@pytest.mark.parametrize(("left", "is_warned"), [({"refresh_token_expires_in": 1629}, True), ({}, False)], ids=["soon", "never"])
+def test_auth_status_takes_the_time_left_from_googles_answer(google, run_command, sign_in_server, monkeypatch, left, is_warned) -> None:
+    check = _check_of_the_expiry(lambda _request: httpx.Response(200, json={"access_token": "made-up-new", "token_type": "Bearer", **left}))
+    assert check("claude") == left.get("refresh_token_expires_in")
+    monkeypatch.setattr("nn_gdocs.nn_gdocs__cli.refresh_token_expires_in", check)
+    result = run_command("auth", "status")
+    assert result.state == "ok" and bool(result.out.get("warnings")) is is_warned, result
+
+
+def _is_down(_request) -> httpx.Response:
+    raise httpx.ConnectError("made-up-secret")
+
+
+@pytest.mark.parametrize("answer", [lambda _request: httpx.Response(500, json={"error": "made-up-secret"}), _is_down], ids=["http_500", "no_connection"])
+def test_a_sign_in_that_works_stays_ok_when_the_time_left_can_not_be_had(google, run_command, sign_in_server, monkeypatch, answer) -> None:
+    monkeypatch.setattr("nn_gdocs.nn_gdocs__cli.refresh_token_expires_in", _check_of_the_expiry(answer))
+    result = run_command("auth", "status")
+    assert (result.state, result.exit_code) == ("ok", 0) and "made-up-" not in json.dumps(result.out) + result.stderr, result
 
 
 def test_auth_status_warns_of_a_sign_in_with_less_than_48_hours_left(google, run_command, sign_in_server) -> None:
