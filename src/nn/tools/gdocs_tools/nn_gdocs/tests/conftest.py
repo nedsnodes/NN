@@ -479,20 +479,21 @@ class FakeDoc:
             units = []
         return found
 
-    def indented_lines(self) -> list[str]:
-        """The words of the first tab's paragraphs that have an indent, with suggestions accepted."""
+    def _indents(self, *, accepted: bool) -> list[tuple[str, dict[str, Any], dict[str, Any] | None]]:
+        """The words of each paragraph of the first tab, its indents and its bullet, with suggestions accepted or rejected."""
         shown = copy.deepcopy(self)
-        shown._settle_all("deleted_by", "inserted_by", accept=True)
+        shown._settle_all(*(("deleted_by", "inserted_by") if accepted else ("inserted_by", "deleted_by")), accept=accepted)
         ends = [t for t in shown.tokens if t.get("unit") == "\n"]
-        return [words for end, (_, words) in zip(ends, shown.lines(), strict=True) if end["paragraph_style"].get("indentStart")]
+        indents = [{name: value for name, value in end["paragraph_style"].items() if name.startswith("indent") and value} for end in ends]
+        return [(words, indent, end["bullet"]) for (_, words), indent, end in zip(shown.lines(), indents, ends, strict=True)]
 
-    def wrong_indents(self) -> list[tuple[str, dict[str, Any]]]:
-        """The words and style of the first tab's paragraphs whose indent isn't that of their list level, or none outside a list, with suggestions accepted."""
-        shown = copy.deepcopy(self)
-        shown._settle_all("deleted_by", "inserted_by", accept=True)
-        ends = [t for t in shown.tokens if t.get("unit") == "\n"]
-        found = [(words, end["paragraph_style"], _list_indent(end["bullet"])) for end, (_, words) in zip(ends, shown.lines(), strict=True)]
-        return [(words, style) for words, style, right in found if {n: v for n, v in style.items() if n.startswith("indent")} != right]
+    def indented_lines(self) -> list[str]:
+        """The words of the first tab's paragraphs that have an indent, of the first line or of all, with suggestions accepted."""
+        return [words for words, indent, _ in self._indents(accepted=True) if indent]
+
+    def wrong_indents(self, *, accepted: bool = True) -> list[tuple[str, dict[str, Any]]]:
+        """The words and indents of the first tab's paragraphs whose indents aren't those of their list level, or none outside a list."""
+        return [(words, indent) for words, indent, bullet in self._indents(accepted=accepted) if indent != _list_indent(bullet)]
 
     def snapshot(self) -> str:
         """Everything a reader could notice about the doc, for "nothing was written"."""

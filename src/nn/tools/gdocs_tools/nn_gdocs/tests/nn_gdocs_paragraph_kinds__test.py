@@ -67,6 +67,13 @@ def test_text_below_a_nested_item_becomes_a_bullet_at_the_top_level(google, appl
 
 
 @HEADERS
+def test_a_marked_line_above_a_nested_item_that_gets_a_new_kind_is_at_the_top_level(google, apply, header) -> None:
+    doc = _doc(google, google.text("one\n", bullet=True), google.text("two\n", bullet="nested bullet"), header=header)
+    assert apply(_set("two", "h2"), {"op": "insert_before", "find": "two", "text": "- New\n"}).state == "applied"
+    assert doc.lines()[2:-1] == [("bullet", "one"), ("bullet", "New"), ("h2", "two")] and doc.wrong_indents() == [], (doc.lines(), doc.wrong_indents())
+
+
+@HEADERS
 def test_a_new_kind_goes_with_changes_around_it_and_in_its_words(google, apply, header) -> None:
     doc = _doc(google, google.text("Ask Anna today.\n"), header=header)
     result = apply(
