@@ -1818,3 +1818,27 @@ def test_a_sent_draft_of_a_tab_says_how_to_read_that_tab(google, run_command, tm
     _edit(file, ("two", "2"))
     assert run_command("doc_draft_apply", str(file)).state == "applied"
     assert f"read {google.doc_id} --tab t.second shows them" in run_command("doc_draft_apply", str(file)).reasons
+
+
+@pytest.mark.parametrize("title, is_kept", [("some__prompt", True), ("some__instructions", True), ("some__HLD", False)])
+def test_added_empty_lines_stay_in_a_doc_that_holds_a_files_text(google, run_command, draft, title, is_kept) -> None:
+    doc = google.add(google.text(HEADER + "One.\nTwo.\nThree.\nFour.\n"), title=title)
+    file = draft()
+    _edit(file, ("Two.\n", "Two.\n\nNew.\n\n"))
+    assert run_command("doc_draft_apply", str(file)).state == "applied"
+    words = ["One.", "Two.", "", "New.", "", "Three.", "Four."]
+    assert doc.text().split("\n")[1:-1] == [word for word in words if word or is_kept]
+
+
+def test_a_draft_whose_write_can_not_be_read_back_is_not_sent_again(google, run_command, draft) -> None:
+    doc = _doc(google)
+    file = draft()
+    _edit(file, ("two", "2"))
+    google.read_failure_after_write = 503
+    result = run_command("doc_draft_apply", str(file))
+    assert (result.state, result.exit_code, result.out["changed"]) == ("partly_applied", 1, True), result
+    assert [change["status"] for change in result.out["changes"]] == ["unverified"]
+    assert any("read the doc before sending any of these changes again" in warning for warning in result.out["warnings"]), result
+    google.read_failure_after_write = None
+    again = run_command("doc_draft_apply", str(file))
+    assert again.exit_code == 2 and "was sent already" in again.reasons and doc.text().count("One 2 three") == 1
