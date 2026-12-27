@@ -1,7 +1,7 @@
 """The session handoff note: a file that a named agent writes when it parks or hands off, for its next new session.
 
 named_agent_park tells the agent the file's path, which holds the session's ID. If the session wrote none, as after a crash,
-its last message stands in for the note. The first prompt of the agent's next new session holds the note, the path of the old session's dialog, and what this module looks up: the worktree's state,
+its last message stands in for the note. The first prompt of the agent's next new session holds the note, the path of the old session's talk with the user, and what this module looks up: the worktree's state,
 NAME's open pull requests and NAME's open rows in agent_tasks__list.
 
 NAME/session_list.jsonl lists the sessions of every agent. named_agent_start adds a
@@ -27,7 +27,7 @@ from nn.agent_systems.agent_tasks.agent_tasks_next_unblocked_find.agent_tasks_ne
 )
 from nn.agent_systems.named_agents.named_agent_context_handoff_hook import AUTOMATIC_PARK_SESSION_SUFFIX
 from nn.agent_systems.named_agents.named_agent_park_helper_start import NamedAgentParkError, read_automatic_park_quiet_wait_s
-from nn.agent_systems.named_agents.named_agent_session_dialog import PACIFIC, write_previous_dialog
+from nn.agent_systems.named_agents.named_agent_session_dialog import PACIFIC, format_previous_dialog, read_session_dialog, write_previous_dialog
 from nn.agent_systems.named_agents.named_agent_session_record import SessionPlan, find_session_transcript
 from nn.agent_systems.named_agents.named_agent_start_context import (
     Runner,
@@ -48,6 +48,12 @@ FIRST_PROMPT_MAX_BYTES = 47_999
 SESSION_HANDOFF_NOTE_SECTION_MAX_BYTES = 10_000
 NEXT_STEP_CUT_MARK = " (Cut here: read the rest in agent_tasks__list.)"
 SESSION_HANDOFF_NOTE_REPOSITORY = "nedsnodes/NN"
+READ_DIALOG_STEP = (
+    "Before you start work, read {dialog} ({characters} characters) in full, in parts if it is long. Its first lines say what it holds. "
+    "Where the session handoff note differs from what was said there, go by the dialog. "
+    "Handle the messages at its end marked NEVER READ, if there are any: they came too late for the old session."
+)
+NO_DIALOG_STEP = "The user typed nothing in that session, and it left no unread message, so there is no dialog to read."
 
 
 def add_session_list_line(session_list: Path, event: str, **fields: object) -> None:
@@ -105,7 +111,8 @@ def build_session_handoff_note_first_prompt(
         except Exception as error:  # noqa: BLE001 - a failed lookup must never stop an agent from starting
             return f"Not read ({type(error).__name__}: {error}). Look it up yourself."
 
-    last_message, dialog_prompt = write_dialog_and_read_last_message(session.previous_transcript, dialog_file)
+    note, note_remark = read_session_handoff_note(note_file)
+    last_message, dialog_prompt = write_dialog_and_read_last_message(session.previous_transcript, dialog_file, has_note=bool(note))
     crashed = session.crashed_transcript
     parts = [
         opening,
@@ -114,7 +121,7 @@ def build_session_handoff_note_first_prompt(
         read_prompt_file(SESSION_HANDOFF_NOTE_PROMPT_FILE, name=name, snapshot=snapshot),
         dialog_prompt,
         "## Identities\n" + "\n".join(describe_named_agent_start_identities(account, nn_gdocs, run, open_session_environment or environment, token_file)),
-        build_session_handoff_note_section(note_file, last_message),
+        build_session_handoff_note_section(note, note_remark, last_message),
         "## Your worktree (git status)\n"
         + look_up(lambda: run_named_agent_start_context_command(["git", "-C", str(worktree), "status", "--short", "--branch"], run, environment)),
         "## Your open pull requests\n" + look_up(lambda: find_open_pull_requests(name, run, environment)),
@@ -191,34 +198,47 @@ def cut_section(text: str) -> str:
     return f"{text}\n(Cut at {SESSION_HANDOFF_NOTE_SECTION_MAX_BYTES} bytes.)" if was_cut else text
 
 
-def build_session_handoff_note_section(note_file: Path | None, last_message: str) -> str:
-    """The previous session's note with its time, or its last message if it wrote none."""
-    heading, missing = "## Your session handoff note", ""
-    if note_file:
-        try:
-            note = note_file.read_text(encoding="utf-8", errors="replace").strip()
-            written = datetime.fromtimestamp(note_file.stat().st_mtime, PACIFIC).strftime("%Y-%m-%d %H:%M %Z")
-            if note:
-                return f"{heading}, written {written}\n{cut_section(note)}"
-            missing = f"Your previous session's note file, {note_file}, is empty."
-        except FileNotFoundError:
-            missing = "Your previous session wrote no note."
-        except OSError as error:
-            missing = f"Your previous session's note file could not be read ({type(error).__name__}: {error})."
-        missing += " Its last message stands in for the note:\n"
+def read_session_handoff_note(note_file: Path | None) -> tuple[str, str]:
+    """(the previous session's note, when it was written), or ("", why there is none); note_file is None if there was no such session."""
+    if note_file is None:
+        return "", ""
+    try:
+        note = note_file.read_text(encoding="utf-8", errors="replace").strip()
+        written = datetime.fromtimestamp(note_file.stat().st_mtime, PACIFIC).strftime("%Y-%m-%d %H:%M %Z")
+    except FileNotFoundError:
+        return "", "Your previous session wrote no note."
+    except OSError as error:
+        return "", f"Your previous session's note file could not be read ({type(error).__name__}: {error})."
+    return (note, f"written {written}") if note else ("", f"Your previous session's note file, {note_file}, is empty.")
+
+
+def build_session_handoff_note_section(note: str, remark: str, last_message: str) -> str:
+    """The previous session's note with its time, or its last message if it wrote none. note and remark are what read_session_handoff_note returns."""
+    heading = "## Your session handoff note"
+    if note:
+        return f"{heading}, {remark}\n{cut_section(note)}"
+    missing = f"{remark} Its last message stands in for the note:\n" if remark else ""
     return f"{heading}\n{missing}{cut_section(last_message)}"
 
 
-def write_dialog_and_read_last_message(transcript: Path | None, dialog_file: Path) -> tuple[str, str]:
-    """(the session's last message, the prompt text that tells the new session to read the dialog, or why it can't)."""
+def would_write_previous_dialog(transcript: Path, note_file: Path) -> bool:
+    """Whether a start that isn't a dry run writes the previous dialog's file."""
+    has_note = bool(read_session_handoff_note(note_file)[0])
+    try:
+        return bool(format_previous_dialog(read_session_dialog(transcript), transcript, has_note=has_note))
+    except OSError:
+        return False
+
+
+def write_dialog_and_read_last_message(transcript: Path | None, dialog_file: Path, *, has_note: bool) -> tuple[str, str]:
+    """(the session's last message, the prompt text that tells the new session to read the dialog, that there is none, or why it can't)."""
     if transcript is None:
         return "None: no earlier session is recorded.", ""
     try:
-        dialog, characters = write_previous_dialog(transcript, dialog_file)
+        dialog, characters = write_previous_dialog(transcript, dialog_file, has_note=has_note)
+        dialog_step = READ_DIALOG_STEP.format(dialog=dialog_file, characters=f"{characters:,}") if characters else NO_DIALOG_STEP
         last_message = next((turn.text for turn in reversed(dialog.turns) if turn.speaker == "AGENT"), "None: that session wrote no message.")
-        return last_message, read_prompt_file(
-            SESSION_HANDOFF_NOTE_PREVIOUS_DIALOG_PROMPT_FILE, dialog=dialog_file, characters=f"{characters:,}", transcript=transcript
-        )
+        return last_message, read_prompt_file(SESSION_HANDOFF_NOTE_PREVIOUS_DIALOG_PROMPT_FILE, dialog_step=dialog_step, transcript=transcript)
     except Exception as error:  # noqa: BLE001 - the new session must start all the same
         failure = (
             f"Your previous session's dialog could not be written ({type(error).__name__}: {error}). Search its transcript for its last messages: {transcript}"
