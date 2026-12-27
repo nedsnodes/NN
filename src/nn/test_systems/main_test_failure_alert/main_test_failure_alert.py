@@ -27,13 +27,15 @@ MAIN_RUNS_PATH = "/actions/workflows/ci.yml/runs?branch=main&event=push&per_page
 FAILED_CONCLUSIONS = ("failure", "timed_out", "startup_failure")
 UNREACHABLE_LIMIT = 6  # half an hour of failed reads in a row, then exit 2, which alerts maintenance_manager
 
-MESSAGE = """GitHub's tests on main fail since your merge, and the merge just before it passed: {title}
+MESSAGE = """GitHub's tests on main fail since the merge of {branch}, and the run before it passed: {title}
 Run: {url}
-1. See what failed: gh run view {run_id} --repo {repo} --log-failed
-2. If your change caused it, fix it at once in a new pull request, or take the change back with one: git revert {sha}
-3. If the failed test has nothing to do with your change, it probably fails only now and then: tell {owner} which test it is.
-Others go on merging meanwhile, and nobody else gets this message, apart from {owner}. Answer {owner} in one line with what you do."""
-NO_AUTHOR = "No named agent was found for this merge (branch: {branch}), so you are the only one who gets this message: please find who can fix it.\n\n"
+{who}
+1. See which tests failed: gh run view {run_id} --repo {repo} --log-failed | grep -oE '(FAILED|ERROR) .*' (if it prints nothing, something other than a test failed: leave out the grep)
+2. If the merge caused it, fix it at once in a new pull request, or take the merge back with one: git revert {sha}
+3. If the failed test has nothing to do with the merge, it probably fails only now and then: {owner} has the test's owner fix it.
+Others go on merging meanwhile."""
+AUTHOR_ACTS = "{author} merged this, so {author} does the steps below and tells {owner} in one line what was done or which test fails by chance. Nobody else gets this message."
+OWNER_ACTS = "Only {owner} has this message, because {why}. {owner}: find who can fix it, and see that the steps below are done."
 
 Fetch = Callable[[str], object]
 Runner = Callable[..., subprocess.CompletedProcess]
@@ -65,8 +67,14 @@ def find_merge_branch(sha: str, fetch: Fetch) -> str:
 
 def alert_main_test_failure(state_file: Path, fetch: Fetch, run: Runner, *, dry_run: bool) -> dict:
     state = json.loads(state_file.read_text(encoding="utf-8")) if state_file.exists() else None
-    before = json.dumps(state)
-    output: dict = {"output_state": "nothing_new", "dry_run": dry_run, "changed": False, "reasons": [], "warnings": []}
+    output: dict = {"output_state": "nothing_new", "dry_run": dry_run, "changed": False, "planned_actions": [], "reasons": [], "warnings": []}
+
+    def save() -> None:
+        output["changed"] = True
+        if not dry_run:
+            state_file.parent.mkdir(parents=True, exist_ok=True)
+            state_file.write_text(json.dumps(state) + "\n", encoding="utf-8")
+
     try:
         runs = fetch(MAIN_RUNS_PATH)["workflow_runs"]
         is_first_start = state is None  # it only notes how main stands: nothing that is already over is reported
@@ -75,51 +83,60 @@ def alert_main_test_failure(state_file: Path, fetch: Fetch, run: Runner, *, dry_
             failed = entry["conclusion"] in FAILED_CONCLUSIONS
             if failed and state["red_since"] is None and not is_first_start:
                 branch = find_merge_branch(entry["head_sha"], fetch)
-                output |= {"output_state": "main_broken", "run_url": entry["html_url"], "branch": branch}
                 if dry_run:
-                    return output
-                if not send_main_test_failure(entry, branch, run, output):
+                    output["planned_actions"].append(f"report that {entry['html_url']} failed after the merge of {branch or 'an unknown branch'}")
+                elif not send_main_test_failure(entry, branch, run, output):
                     return output | {"output_state": "error"}  # last_run stays before this run, so the next start tries again
+                output |= {"output_state": "main_broken", "run_url": entry["html_url"], "branch": branch}
             if failed:
                 state["red_since"] = state["red_since"] or entry["run_number"]
             elif entry["conclusion"] == "success":
                 state["red_since"] = None
             state["last_run"] = entry["run_number"]
-            save_main_test_state(state_file, state, dry_run=dry_run)
-        state["unreachable"] = 0
+            save()
+        if is_first_start or state.get("unreachable"):
+            state["unreachable"] = 0
+            save()
     except OSError as error:  # urllib's errors are OSErrors
-        state = state or {"last_run": 0, "red_since": None}
-        state["unreachable"] = state.get("unreachable", 0) + 1
-        output["output_state"] = "error" if state["unreachable"] >= UNREACHABLE_LIMIT else "unreachable"
-        output["reasons"].append(f"GitHub didn't answer, {state['unreachable']} times in a row: {error}")
-        if state_file.exists():  # without a state, the next start is still the first one
-            save_main_test_state(state_file, state, dry_run=dry_run)
-        return output
-    output["changed"] = json.dumps(state) != before and not dry_run
-    if output["changed"]:
-        save_main_test_state(state_file, state, dry_run=dry_run)
+        unreachable = (state or {}).get("unreachable", 0) + 1
+        output["output_state"] = "error" if unreachable >= UNREACHABLE_LIMIT else "unreachable"
+        output["reasons"].append(f"GitHub didn't answer, {unreachable} times in a row: {error}")
+        if state:  # without a state, the next start is still the first one
+            state["unreachable"] = unreachable
+            save()
     return output
 
 
 def send_main_test_failure(entry: dict, branch: str, run: Runner, output: dict) -> bool:
-    """Whether at least one recipient has the message. One who doesn't is named in the output's warnings."""
-    title = (entry.get("head_commit") or {}).get("message", entry["head_sha"]).splitlines()[0]
-    text = MESSAGE.format(title=title, url=entry["html_url"], run_id=entry["id"], repo=GITHUB_REPO, sha=entry["head_sha"], owner=MAIN_TEST_FAILURE_ALERT_OWNER)
+    """Tell the author, then the owner, who also hears whether the author has the message. Whether at least one of them has it."""
     author = branch.partition("/")[0] if "/" in branch else ""
-    recipients = list(dict.fromkeys(filter(None, [author, MAIN_TEST_FAILURE_ALERT_OWNER])))
-    if not author:
-        text = NO_AUTHOR.format(branch=branch or "unknown") + text
-    outcome = run_send_named_agent_message(MAIN_TEST_FAILURE_ALERT_TOOL_NAME, ",".join(recipients), text, run)
-    output["sent_to"] = list(outcome.sent)
-    if outcome.problem:
-        output["warnings" if outcome.reached else "reasons"].append(outcome.problem)
-    return outcome.reached
+    values = {
+        "branch": branch or "an unknown branch",
+        "title": (entry.get("head_commit") or {}).get("message", entry["head_sha"]).splitlines()[0],
+        "url": entry["html_url"],
+        "run_id": entry["id"],
+        "repo": GITHUB_REPO,
+        "sha": entry["head_sha"],
+        "owner": MAIN_TEST_FAILURE_ALERT_OWNER,
+        "author": author,
+    }
+    sent, problems = [], []
 
+    def send(recipient: str, who: str) -> None:
+        text = MESSAGE.format(who=who.format(**values), **values)
+        outcome = run_send_named_agent_message(MAIN_TEST_FAILURE_ALERT_TOOL_NAME, recipient, text, run)
+        sent.extend(outcome.sent)
+        problems.extend([f"{recipient}: {outcome.problem}"] if outcome.problem else [])
 
-def save_main_test_state(state_file: Path, state: dict, *, dry_run: bool) -> None:
-    if not dry_run:
-        state_file.parent.mkdir(parents=True, exist_ok=True)
-        state_file.write_text(json.dumps(state) + "\n", encoding="utf-8")
+    if author:
+        send(author, AUTHOR_ACTS)
+    values["why"] = f"it couldn't be sent to {author}, who merged this" if author else "the merge's branch names no agent"
+    if author != MAIN_TEST_FAILURE_ALERT_OWNER:
+        send(MAIN_TEST_FAILURE_ALERT_OWNER, AUTHOR_ACTS if sent else OWNER_ACTS)
+    if sent:
+        output["sent_to"], output["changed"] = sent, True
+    output["warnings" if sent else "reasons"].extend(problems)
+    return bool(sent)
 
 
 def main(
