@@ -51,16 +51,16 @@ def run_nn_gdocs(
 
     account: None leaves the choice to nn-gdocs, which then needs NN_GDOCS_ACCOUNT.
     nn_gdocs: the program's path; None finds it with find_nn_gdocs.
-    timeout_s: when Google's read quota runs out, nn-gdocs waits 5, 15 and 25 seconds, each up to 2 longer, before it
-    gives up. With a limit under 60 seconds, the error can therefore be this limit instead of the quota.
+    timeout_s: when Google's quota runs out, nn-gdocs waits 5, 15 and 25 seconds, each up to 2 longer, for each request
+    before it gives up. So with a limit under 60 seconds, the error can be this limit instead of the quota.
     """
     command = [str(nn_gdocs or find_nn_gdocs()), *(["--account", account] if account else []), *arguments]
     shown = " ".join(arguments)[:NN_GDOCS_SHOWN_ARGUMENTS_MAX_CHARS]
     try:
-        done = run(command, capture_output=True, text=True, timeout=timeout_s)
+        done = run(command, capture_output=True, text=True, timeout=timeout_s, check=False)
     except subprocess.TimeoutExpired as error:
         raise NnGdocsError(
-            f"nn-gdocs ran past {timeout_s:g} seconds for {shown}, and was stopped. Google's read quota may have run out: nn-gdocs then waits up to 51 seconds"
+            f"nn-gdocs {shown} ran past {timeout_s:g} seconds and was stopped. Google's quota may have run out: nn-gdocs then waits up to 51 seconds for each request"
         ) from error
     except OSError as error:
         raise NnGdocsError(f"can't run {command[0]}: {type(error).__name__}: {error}") from error
@@ -76,5 +76,5 @@ def run_nn_gdocs(
         cause = reasons or (done.stderr or done.stdout or "").strip()[-NN_GDOCS_CAUSE_MAX_CHARS:] or "it gave no reason"
         raise NnGdocsError(f"nn-gdocs exited {done.returncode} for {shown}: {cause}", exit_code=done.returncode, output=output)
     if output is None:
-        raise NnGdocsError(f"nn-gdocs printed no JSON object for {shown}: {done.stdout.strip()[:NN_GDOCS_CAUSE_MAX_CHARS]!r}", exit_code=0)
+        raise NnGdocsError(f"nn-gdocs {shown} printed no JSON object: {done.stdout.strip()[:NN_GDOCS_CAUSE_MAX_CHARS]!r}", exit_code=0)
     return output
