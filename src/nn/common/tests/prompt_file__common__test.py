@@ -47,7 +47,7 @@ REAL_PROMPT_FILES = {
     },
     **{
         REPO_ROOT / f"src/nn/agent_systems/agent_memory/user_decision_check/{name}__prompt.md": fields
-        for name, fields in {"user_decision_check": {}, "user_decision_check__role": {}, "user_decision_check__message": {"chat": "nn-leader"}}.items()
+        for name, fields in {"user_decision_check": {}, "user_decision_check_role": {}, "user_decision_check_message": {"chat": "nn-leader"}}.items()
     },
     expert.DOCUMENTATION_EXPERT_SYSTEM_PROMPT_FILE: {},
     expert.DOCUMENTATION_EXPERT_WARM_PROMPT_FILE: {"corpus": "every doc", "commit": "0123456789ab"},

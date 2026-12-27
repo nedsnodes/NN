@@ -373,12 +373,12 @@ def test_each_of_the_five_prompts_reaches_its_pass(world):
     assert (code, result["prompts"]) == (0, folder)
     given = [f"{call.request}\n{call.rules}\n{' '.join(call.argv)}" for call in world.reviews]
     marks = [{file.name for file in Path(folder).iterdir() if f"MARK OF {file.name}" in text} for text in given]
-    name = "pull_request_mini_agent_review__{}__prompt.md".format
+    name = "pull_request_mini_agent_review_{}__prompt.md".format
     first, second = {name("opening"), name("find")}, {name("check"), name("check_role"), MAIN_PROMPT}
     assert first <= marks[0] <= first | {MAIN_PROMPT} and marks[1] == second
 
 
-PROMPT_FILES = [MAIN_PROMPT, *(f"pull_request_mini_agent_review__{name}__prompt.md" for name in ("opening", "find", "check", "check_role"))]
+PROMPT_FILES = [MAIN_PROMPT, *(f"pull_request_mini_agent_review_{name}__prompt.md" for name in ("opening", "find", "check", "check_role"))]
 _, _, FIND, _, CHECK_ROLE = PROMPT_FILES
 
 
