@@ -500,6 +500,8 @@ def test_names_in_both_places_count_once_and_go_together(google, run, add_page) 
     result = run([CHANGE, "--remove", ONE])
     assert (result.out["notified_agents"], google.writes_received) == ([TWO, THREE], 2), result
     _assert_noted(doc, _header(TWO), THREE)
+    log = Path(os.environ["HOME"]) / ".local/state/NN_logs/tools/gdocs_tools/doc_drive_values.jsonl"
+    assert ONE in json.dumps(json.loads(log.read_text())["header_changes"])
     assert run([CHANGE, "--remove_all"]).out["notified_agents"] == []
     _assert_noted(doc, _header())
 

@@ -665,7 +665,8 @@ answer="$here/answer $before $last"
 [ "$reads" -ge 2 ] && [ -f "$here/answer second read" ] && answer="$here/answer second read"
 [ -f "$answer" ] || fail 1
 /bin/cat "$answer"
-[ "$command" ] && printf ', "revision_id": "revision_%s"' "$calls"  # each read has one of its own: the number of the call
+# Each read has a revision ID of its own, the number of the call, unless the test gives one.
+[ "$command" ] && ! /bin/grep -q '"revision_id"' "$answer" && printf ', "revision_id": "revision_%s"' "$calls"
 echo '}'
 """.replace("@", END_ARGUMENT).replace("~", END_CALL[0])
 
@@ -2266,6 +2267,14 @@ def test_a_second_read_without_notified_agents_is_an_error_and_the_removal_is_tr
     command.second_read = None
     code, output = command.tell_decisions(after=A_MINUTE)
     assert (code, told_to(output), output["entries_removed"], removals(command)) == (0, {}, REMOVED, 1)
+
+
+def test_a_doc_without_a_revision_id_keeps_its_agents_and_stops_no_other_work(command: Command) -> None:
+    set_doc(command, accepted(command))
+    command.second_read = without_notified_agents(command, {"notified_agents": ["efficiency_manager"], "revision_id": None})
+    code, output = command.tell_decisions()
+    assert (code, output["entries_removed"], output["errors"], removals(command)) == (0, [], [], 0)
+    assert [entry["doc_id"] for entry in output["entries_not_removed"]] == ["DOC"]
 
 
 def test_a_run_that_stops_after_a_removal_still_lists_it(command: Command) -> None:

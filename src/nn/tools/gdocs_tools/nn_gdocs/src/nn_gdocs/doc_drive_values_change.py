@@ -162,7 +162,15 @@ def _change(
         }
         if dry_run or not done["changed"]:
             return done
-        entry = {"command": command, "document_id": doc_id, "title": raw.get("title"), "old": old.as_JSON(), "new": new.as_JSON(), **why}
+        entry = {
+            "command": command,
+            "document_id": doc_id,
+            "title": raw.get("title"),
+            "old": old.as_JSON(),
+            "new": new.as_JSON(),
+            "header_changes": header_changes,
+            **why,
+        }
         is_header_done = False
         try:
             if edits:
