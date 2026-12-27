@@ -2434,8 +2434,11 @@ class GoogleDocsClient:
                     requests = [{"updateDocumentStyle": doc_style_req}, *plan["requests"], *requests]
                 elif pageless:
                     requests = build_pageless_and_table_width_requests(None)["requests"]
+                payload: dict[str, Any] = {"requests": requests}
+                if raw_doc is not None:  # the positions in the requests fit only the version that was read
+                    payload["writeControl"] = {"requiredRevisionId": raw_doc["revisionId"]}
                 if requests:
-                    self.batch_update(doc_id, {"requests": requests})
+                    self.batch_update(doc_id, payload)
             except (RuntimeError, ValueError, httpx.HTTPError) as exc:
                 raise RuntimeError(
                     f"Created Google Doc {doc_id} ({created_url}), but failed to apply "
@@ -3184,7 +3187,6 @@ class GoogleDocsClient:
         doc_id, effective_tab, tab_id_only = self._resolve_doc_and_tab(doc_id_or_url, tab_id)
         self._verify_sole_editor(doc_id)
         raw = self.get_raw_doc(doc_id, include_comments=False)
-        how = how_to_change(raw, effective_tab, tab_id_only)
         current_rev = raw.get("revisionId")
         if current_rev is None:
             raise PermissionError(
@@ -3195,6 +3197,7 @@ class GoogleDocsClient:
             raise RevisionConflictError(
                 f"Revision mismatch on {doc_id}: expected {expected_rev!r}, current is {current_rev!r}. Nothing was written. Re-read the document before overwriting."
             )
+        how = how_to_change(raw, effective_tab, tab_id_only)
         _refuse_direct_on_suggest(raw, write_mode, f"replace the body of {doc_id}", tab_id=effective_tab, tab_id_only=tab_id_only)
         start_idx = _body_start_after_first_hr(raw, tab_id=effective_tab, tab_id_only=tab_id_only)
         end_idx, resolved_tab = body_end_index(raw, tab_id=effective_tab, tab_id_only=tab_id_only)
