@@ -336,6 +336,26 @@ def test_a_parked_session_is_set_aside(machine: RenameTrial) -> None:
     assert record.read_text() == text
 
 
+def test_undo_keeps_both_records_of_an_agent_that_ran_since(machine: RenameTrial) -> None:
+    older = put(machine.state_folder / OLD / "session_record.json", {"session": 1, "parked": True}).read_text()
+    before = snapshot(machine.home)
+    machine.run("apply_machine")
+    newer = put(machine.state_folder / NEW / "session_record.json", {"session": 2, "parked": True}).read_text()
+    put(machine.state_folder / NEW / "park.log", "made later\n")
+    result = machine.run("undo")
+    assert (result["output_state"], result["left"]) == ("undone", [])
+    folder = machine.state_folder / OLD
+    [aside] = folder.glob("session_record.json.before_rename_*")
+    assert ((folder / "session_record.json").read_text(), aside.read_text()) == (newer, older)
+    assert (folder / "park.log").read_text() == "made later\n"
+    assert aside.name in str(result["warnings"]) and "park.log" not in str(result["warnings"])
+    after = snapshot(machine.home)
+    assert {path for path in after if path not in before and after[path] != "folder"} == {str(aside), str(folder / "park.log")}
+    assert {path for path in before if before[path] != after.get(path)} == {str(folder / "session_record.json")}
+    assert machine.run("undo")["changed"] is False
+    assert snapshot(machine.home) == after
+
+
 @pytest.mark.parametrize("kind", ["file", "link"])
 def test_what_is_beside_the_tokens_keeps_its_name(machine: RenameTrial, kind: str) -> None:
     path = machine.home / f".config/nedsnodes/{OLD}_token.json"
