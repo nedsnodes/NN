@@ -46,7 +46,7 @@ def is_running_claude(pid: str, run: Runner) -> bool:
 
 
 def find_open_session(home: Path, run: Runner) -> dict[str, Any] | None:
-    """Claude Code's record of a running nn-leader; one that is on Remote Control before one that isn't.
+    """Claude Code's record of a running nn-leader: one that is on Remote Control before one that isn't, and then the one started last.
 
     A folder or record that can't be read raises, so nothing is started."""
     worktree = (home / "NN-worktrees" / AGENT).resolve()
@@ -65,7 +65,8 @@ def find_open_session(home: Path, run: Runner) -> dict[str, Any] | None:
             continue
         if in_worktree or record.get("name") == AGENT:
             found.append(record)
-    return max(found, key=lambda record: bool(record.get("bridgeSessionId")), default=None)
+    # At a hand-off, the old session can still be open when the new one starts.
+    return max(found, key=lambda record: (bool(record.get("bridgeSessionId")), record.get("startedAt") or 0), default=None)
 
 
 def find_open_tmux_session(run: Runner) -> str | None:
