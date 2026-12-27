@@ -460,6 +460,13 @@ def test_the_review_that_an_earlier_runs_agy_posts_during_a_rerun_counts(run, no
     assert not result["not_awaited"] and not result["still_running"] and not result["couldnt_review"] and not not_awaited_log.exists()
 
 
+def test_the_help_says_that_agys_review_may_still_run_afterwards(capsys):
+    with pytest.raises(SystemExit) as exited:
+        run_pull_request_needed_reviews_cli(["--help"])
+    said = " ".join(capsys.readouterr().out.split())
+    assert exited.value.code == 0 and "agy" in said and "after this command has ended" in said
+
+
 AWAITED = {
     "codex wrote it": ([], "codex/a-task"),
     "tie-break": ([posted("codex", NO, OLD), posted("claude", YES), posted("codex", NO)], "some_agent/a-task"),

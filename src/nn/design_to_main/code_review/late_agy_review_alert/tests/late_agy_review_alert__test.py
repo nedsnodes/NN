@@ -32,6 +32,8 @@ IMPORTANT = finding("important", "docs/a.md", 41, "The wrong day.")
 BLOCKING = finding("blocking", "src/b.py", 52, "It deletes the log.")
 MINOR = finding("minor", "src/c.py", 63, "A long name.")
 
+WHAT_TO_DO = ["still open", "fix or decline", "newer commit", "skip", "push an empty commit", "needed-reviews", "is merged", "new pull request"]
+
 
 class Setting:
     """The two logs, the state file and the agents that get messages."""
@@ -101,7 +103,8 @@ def test_the_author_gets_one_message_with_the_serious_findings(setting, said):
     setting.assert_sends("some_agent")
     ((_, text),) = setting.sent
     assert f"https://github.com/{REPO}/pull/{NUMBER}" in text and HEAD[:7] in text and "some_agent/a-task" in text
-    assert "push an empty commit" in text.lower() and "needed-reviews" in text.lower()
+    said = " ".join(text.lower().split())
+    assert all(words in said for words in WHAT_TO_DO), text
     for found in (IMPORTANT, BLOCKING):
         assert all(str(value) in text for value in found.values())
     assert MINOR["summary"] not in text and MINOR["file"] not in text
