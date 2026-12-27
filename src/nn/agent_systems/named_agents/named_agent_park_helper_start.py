@@ -9,7 +9,6 @@ It is a helper of named_agent_start and named_agent_park, not a command.
 
 from __future__ import annotations
 
-import json
 import subprocess
 import sys
 from collections.abc import Callable
@@ -22,6 +21,7 @@ from nn.agent_systems.named_agents.named_agent_context_handoff_hook import (
     is_coder,
 )
 from nn.agent_systems.named_agents.named_agent_session_record import SessionPlan
+from nn.common.nn_agents_config__common import NnAgentsConfigError, read_nn_agents_config
 
 NAMED_AGENT_PARK_MODULE = "nn.agent_systems.named_agents.named_agent_park"
 NAMED_AGENT_PARK_HELPER_FLAG = "--inside-helper"
@@ -39,12 +39,9 @@ class NamedAgentParkError(Exception):
 
 def read_named_agent_park_config(config_file: Path) -> dict[str, object]:
     try:
-        config = json.loads(config_file.read_text(encoding="utf-8"))
-    except (OSError, ValueError) as error:
-        raise NamedAgentParkError(f"can't read {config_file}: {error}") from error
-    if not isinstance(config, dict):
-        raise NamedAgentParkError(f"{config_file} holds a JSON {type(config).__name__}, not an object")
-    return config
+        return read_nn_agents_config(config_file)
+    except NnAgentsConfigError as error:
+        raise NamedAgentParkError(str(error)) from error
 
 
 def read_named_agent_park_quiet_wait_s(config_file: Path) -> int:
