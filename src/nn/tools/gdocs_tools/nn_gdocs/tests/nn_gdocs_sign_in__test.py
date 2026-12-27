@@ -184,8 +184,9 @@ finally:
 """
 
 
-def test_a_command_with_a_valid_sign_in_does_not_load_the_libraries_for_signing_in(google, run_command, monkeypatch, tmp_path) -> None:
+def test_a_command_with_a_valid_sign_in_does_not_load_the_libraries_for_signing_in(google, run_command, sign_in_server, monkeypatch, tmp_path) -> None:
     google.add(google.text("Some text.\n"))
+    _change_token_file(expiry="2020-01-01T00:00:00Z")  # so the first read refreshes it, and the fresh run gets a file as nn-gdocs saves it
     answers, answer = {}, google.answer
 
     def record(request: httpx.Request) -> httpx.Response:
@@ -194,7 +195,7 @@ def test_a_command_with_a_valid_sign_in_does_not_load_the_libraries_for_signing_
         return response
 
     monkeypatch.setattr(google, "answer", record)
-    assert run_command("read", google.doc_id).state == "ok"
+    assert run_command("read", google.doc_id).state == "ok" and len(sign_in_server.asked) == 1
     script, saved = tmp_path / "fresh_run.py", tmp_path / "answers.json"
     script.write_text(FRESH_RUN)
     saved.write_text(json.dumps(answers))
