@@ -2,6 +2,7 @@ import json
 import os
 import subprocess
 from datetime import UTC, datetime, timedelta
+from itertools import pairwise
 from pathlib import Path
 
 import pytest
@@ -50,6 +51,7 @@ class _NnGdocs:
         if command == "read":
             return subprocess.CompletedProcess(argv, 0, stdout=json.dumps({"text": self.page_text}), stderr="")
         if command == "export":
+            assert ("--pending-suggestions", "apply") in pairwise(argv), "a copy is compared with the text that a start writes"
             doc_id, out = argv[4], Path(argv[argv.index("-o") + 1])
             if doc_id == self.fail_export:
                 return subprocess.CompletedProcess(argv, 2, stdout="", stderr="API error 503")

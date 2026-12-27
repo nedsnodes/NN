@@ -14,17 +14,13 @@ from itertools import accumulate
 from operator import itemgetter
 from pathlib import Path
 
-from nn.agent_systems.named_agents.named_agent_session_dialog import read_session_dialog
+from nn.agent_systems.named_agents.named_agent_session_dialog import read_session_dialog, read_typed_text
 from nn.agent_systems.named_agents.named_agent_session_record import was_started_by_program
 from nn.operations.maintenance.transcript_sweep.transcript_sweep import redact
 
 # After a shorter message, the user may still be answering the agent's last long one.
 LONG_AGENT_TEXT_CHARACTERS = 400
-LEADING_REMINDERS_PATTERN = re.compile(r"\A(?:\s*<system-reminder>.*?</system-reminder>)+", re.DOTALL)
-IMAGE_MARKER_PATTERN = re.compile(r"\[image\]|\[Image #\d+\]")  # read_session_dialog's own, and Claude Code's
-SLASH_COMMAND_PATTERN = re.compile(r"/[\w:-]+")
 PRIVATE_KEY_PATTERN = re.compile(r"-----BEGIN (?:[A-Z0-9]+ )*PRIVATE KEY(?: BLOCK)?-----.*?(?:-----END [^\n]*?-----|\Z)", re.DOTALL)
-INTERRUPTION_OPENING = "[Request interrupted"
 
 
 @dataclass(frozen=True)
@@ -41,14 +37,6 @@ class UserMessage:
     @property
     def characters(self) -> int:
         return len(self.text) + sum(map(len, self.agent_texts))
-
-
-def read_typed_text(text: str) -> str:
-    """What the user typed of a USER turn's text: "" for only images or a slash command without arguments, and for an interruption, which Claude Code also records as the user's."""
-    if text.startswith(INTERRUPTION_OPENING):
-        return ""
-    typed = LEADING_REMINDERS_PATTERN.sub("", text).strip()  # the desktop app puts these in front of what the user types
-    return "" if not IMAGE_MARKER_PATTERN.sub("", typed).strip() or SLASH_COMMAND_PATTERN.fullmatch(typed) else typed
 
 
 def blank_secrets(text: str) -> str:

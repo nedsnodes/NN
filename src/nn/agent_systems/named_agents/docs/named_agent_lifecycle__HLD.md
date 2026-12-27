@@ -1,4 +1,4 @@
-**Parent:** [**agent\_systems\_\_AA**](../../agent_systems__AA.md) *· `Exports To: src/nn/agent_systems/named_agents/docs/named_agent_lifecycle__HLD.md`* **·** `Owner: agent_systems_manager` · Status: #raw · #edit · #last\_edit: 2026-12-27T16:08Z · #last\_fast\_review: 2026-12-27T11:41Z · #last\_full\_review: 2026-12-25T23:52Z
+**Parent:** [**agent\_systems\_\_AA**](../../agent_systems__AA.md) *· `Exports To: src/nn/agent_systems/named_agents/docs/named_agent_lifecycle__HLD.md`* **·** `Owner: agent_systems_manager` · Status: #raw · #edit · #last\_edit: 2026-12-27T21:34Z · #last\_fast\_review: 2026-12-27T21:09Z · #last\_full\_review: 2026-12-25T23:52Z
 
 Read to use: [agent\_systems\_\_AA](../../agent_systems__AA.md) · [agent\_systems\_\_runbook](../../docs/agent_systems__runbook.md)
 
@@ -28,8 +28,8 @@ This table is the one place that explains the limits. Other pages link here and 
 
 | **Kind of agent** | **Limit** | **What it does then** | **Why** |
 | --- | --- | --- | --- |
-| Manager, test\_manager and every other agent not named below | 33% | Finishes the task in hand, then hands off | The user set it (2026-12-08). A session rereads its whole context at each step, so a small one is cheaper |
-| Coder, test\_coder | 30% | Finishes its job, and starts the next one in a fresh session. If no job waits, it parks, and the next message starts the fresh session. If it parks below the limit, or in the middle of a job (with a pull request of its own open), it gets its old session back | The user set it, because agents seem to get worse as their context grows, and a coder needs little from one job to the next |
+| Manager, test\_manager and every other agent not named below | 33% | Finishes the task in hand, then hands off | A session rereads its whole context at each step, so a small one is cheaper |
+| Coder, test\_coder | 30% | Finishes its job, and starts the next one in a fresh session. If no job waits, it parks, and the next message starts the fresh session. If it parks below the limit, or in the middle of a job (with a pull request of its own open), it gets its old session back | Agents seem to get worse as their context grows, and a coder needs little from one job to the next |
 | Expert (NAME\_expert, which knows a body of docs or code) | 50% | Finishes the task in hand, then hands off. The new session first reads the whole body again | Each restart costs it that reading, so it restarts less often |
 | nn-leader | 33% | Finishes the task in hand, then hands off, also when it has no work left, because it never parks. In the Claude desktop app it can't run the park command, so it writes its note and starts the next session itself. If the app refuses, it goes on with its work and tries again later | As for a manager |
 
@@ -61,7 +61,7 @@ named\_agent\_start launches a session in the agent's worktree with its instruct
 
 ### Hand off
 
-The agent runs named\_agent\_park --hand-off, writes its `note` and ends its turn. A helper in its own tmux session, NAME-park, then ends the old session and starts a fresh one, which gets the note and reads the old session's dialog.
+The agent runs named\_agent\_park --hand-off, writes its `note` and ends its turn. A helper in its own tmux session, NAME-park, then ends the old session and starts a fresh one, which gets the note and reads the old session's talk with the user, if there was any.
 
 - Why not let Claude Code compact instead: its summary is private to one `agent_binary` and outside NN's control. Section 6 compares the two.
 - Before anything ends, named\_agent\_park checks that nothing is uncommitted or unpushed, and that the session can be started again. If a check fails, the session goes on, and the command says what to fix.
@@ -116,12 +116,14 @@ A rule or fact that stays true never goes in the note, because it would be copie
 
 ### The Old Session's Dialog
 
-An agent writes its note from memory, so it can leave out or change what the user said. So named\_agent\_start also writes the old session's dialog ([NN\_glossary](../../../pinfo/glossaries/docs/NN_glossary.md), `session_dialog`) to \~/.local/state/nn-agents/NAME/previous\_dialog.md, on the machine where NAME starts, and the first prompt tells the new session to read it. Where the note misstates what was said, the dialog wins. The new session isn't asked to compare the two, because that would fill its context with the mechanics of the hand-off.
+An agent writes its note from memory, so it can leave out or change what the user said. So named\_agent\_start also writes the old session's talk with the user, from its dialog ([NN\_glossary](../../../pinfo/glossaries/docs/NN_glossary.md), `session_dialog`) to \~/.local/state/nn-agents/NAME/previous\_dialog.md, on the machine where NAME starts, and the first prompt tells the new session to read it. Where the note misstates what was said, the dialog wins. The new session isn't asked to compare the two, because that would fill its context with the mechanics of the hand-off.
 
-- It holds, word for word, what the user typed, what the agent wrote, and the messages between agents. Queued messages that the old session never read come last. It leaves out tool calls and results, thinking, subagents and text that programs wrote. So the user's answers to the question tool, and their reasons for refusing a tool call, are only in the transcript.
+- It holds, word for word, what the user typed, the agent's answer to it, and the agent's last report before it, because a "yes" means nothing without the question. If that report asks nothing, the newest one that does is there too: reports that other agents' messages set off often come between the question and the user's answer. Queued messages that the old session never read come last, because they are open work.
+- It leaves out the messages between agents and what the agent wrote while it worked, because they distract the new session from what the user wants. In nn-leader's session of that day they were about three quarters of 558,000 characters. What is still open with other agents must stand in the note: in five hand-offs of 2026-12-27 in which the user had typed nothing, all that was still open stood in the note. If the user typed nothing and the old session left a note, there is no file to read, unless a message was never read.
+- If the old session left no note, the file holds the messages between agents and all that the agent wrote, too.
+- The rest is only in the transcript, whose path the new session gets: tool calls, thinking, the user's answers to the question tool, and their reasons for refusing a tool call.
 - A program writes it, so the ending agent doesn't choose what its successor sees. It isn't summarized.
-- It holds at most the newest 200,000 characters, and says how many were left out. The newest message, and those that the old session never read, always stay whole, even if the file then gets longer. The longest of 107 sessions' dialogs was about 32,000 tokens, but nn-leader's session, open for four days, had about 2.6 million characters.
-- Reading it costs about 8,000 to 18,000 tokens for most long sessions, once per new session, and it stays in that session's context.
+- It holds at most the newest 200,000 characters, and says how many were left out. The newest message, and those that the old session never read, always stay whole, even if the file then gets longer.
 - If it can't be written, the first prompt names the transcript to search instead, and the hand-off goes on.
 - Only the last session's dialog is given. What an older session said is in its transcript.
 
@@ -224,6 +226,6 @@ A mini-agent ([mini\_agents\_\_HLD](../../mini_agents/docs/mini_agents__HLD.md))
 ## 12. What Has Been Tested
 
 - In the first restore test, a fresh session that read 4,509 bytes about the work in flight answered questions on it as well as the original of 530,000 tokens. That covered only recall and pointers, in one turn, with the handoff docs of that time, and not compacting.
-- With session handoff notes, copies of 8 sessions scored 96.3 of 100 on their open work (section 6). The switch from handoff docs was decided on 2026-12-26, after 8 starts of two agents in which nothing was lost.
+- With session handoff notes, copies of 8 sessions scored 96.3 of 100 on their open work (section 6). In 8 starts of two agents with them, nothing was lost.
 - Not tested yet: a restored agent that goes on with its own half-done work of several steps.
 - To test a change to what one session leaves to the next: in the A/B benchmark program (ab\_benchmark\_run), a new session with the note and the dialog answers questions about the work in flight, scored against the original agent's answers, and the report compares its context cost with going on in the original session.

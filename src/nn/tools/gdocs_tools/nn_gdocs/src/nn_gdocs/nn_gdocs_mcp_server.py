@@ -162,10 +162,10 @@ def gdocs_read(
     with section (a heading's words), outline_only (headings only) or tail_chars (the end); outline_only
     with include_comments fetches the threads without re-reading the text. doc_id_or_url may also be a
     doc's exact title in the NN folder; the result then names it in resolved_from_title.
-    A real list item reads as ``- item`` or with its number, ``3. item``, and a heading as ``# ``; every write tool turns ``- `` and ``# ``
-    back into a real bullet or heading, and a number that you write stays typed text. [[TITLE]] is a link to the NN doc
-    with that title, in text you read and in text you write; include_links shows its address instead. Exception: in a doc titled ...__prompt
-    or ...__instructions only gdocs_overwrite_body_below_rule makes headings. ``<chip: WORDS>`` is a smart chip (a date, person,
+    A real list item reads as ``- item`` or with its number, ``3. item``, and a heading as ``# ``; every write tool turns those line starts
+    back into a real list item or heading, but numbered lines only if they count up from 1 right below each other, or stand beside an item
+    that they join; else they stay typed text, and warnings says so. [[TITLE]] is a link to the NN doc with that title, in text you read and in text you write; include_links shows its address instead. Exception: in a doc titled ...__prompt
+    or ...__instructions only gdocs_overwrite_body_below_rule makes headings and new numbered lists. ``<chip: WORDS>`` is a smart chip (a date, person,
     file or dropdown), which can't be found or changed as text. code_blocks, given only
     when there are any, holds the [start, end] in text of each of Google's own code blocks.
     """
@@ -345,8 +345,10 @@ def gdocs_doc_change_list_apply(
     written: then follow reasons, and never resend the whole list (dry_run reports what a real run would).
     Skip dry_run as a rule: a real run writes only the changes it can place, so fix and resend the refused
     ones. Dry-run only when the changes must land all together or not at all.
-    In text, a line starting ``- `` becomes a real bullet and one starting ``# `` to ``###### `` a real heading.
-    Table cells and code blocks keep both literal, and docs titled ...__prompt or ...__instructions keep ``# `` literal.
+    In text, a line starting ``- `` becomes a real bullet and one starting ``# `` to ``###### `` a real heading. Lines
+    starting ``1. ``, ``2. `` and so on, right below each other, become a real numbered list, or items of the one right
+    above or below them; warnings names those that stay as typed, and why.
+    Table cells and code blocks keep all of these literal, and docs titled ...__prompt or ...__instructions keep ``# `` and new numbered lists literal.
     Exact titles of NN docs become links by themselves, except in code and paths.
     """
     with _client() as client:
@@ -456,7 +458,7 @@ def gdocs_overwrite_body_below_rule(
     mode: Literal["auto", "edit"] = "auto",
     dry_run: bool = False,
 ) -> dict[str, Any]:
-    """Refused on a #suggest doc unless mode="edit", which is only for an overwrite that is all PAC (NN_glossary). Not find-and-replace: overwrite the whole body below the first horizontal rule with `text` in one live edit (Markdown headings, `- ` bullets and inline links; nested or numbered list lines, tables and code fences go in as plain text, old anchored comments orphan; stamps header `#last_edit` when present). Without a real horizontal rule (a typed --- is not one) it overwrites the whole tab. It is refused if that tab has header lines (Parent:, Index: or Owner:, or only tags such as #live, and those below), unless `text` starts with such lines too, with a #tag if the old ones have one, and with #suggest if they have that. Requires `expected_revision_id` from a recent read and pins `batchUpdate` with `requiredRevisionId`; also runs Drive `revisions.list` as an extra sole-editor check (note: Drive merges Google Docs revisions, so `revisions.list` can miss recent edits by others)."""
+    """Refused on a #suggest doc unless mode="edit", which is only for an overwrite that is all PAC (NN_glossary). Not find-and-replace: overwrite the whole body below the first horizontal rule with `text` in one live edit (Markdown headings, `- ` bullets, numbered lists from 1. up and inline links; nested list lines, tables and code fences go in as plain text, old anchored comments orphan; stamps header `#last_edit` when present). Without a real horizontal rule (a typed --- is not one) it overwrites the whole tab. It is refused if that tab has header lines (Parent:, Index: or Owner:, or only tags such as #live, and those below), unless `text` starts with such lines too, with a #tag if the old ones have one, and with #suggest if they have that. Requires `expected_revision_id` from a recent read and pins `batchUpdate` with `requiredRevisionId`; also runs Drive `revisions.list` as an extra sole-editor check (note: Drive merges Google Docs revisions, so `revisions.list` can miss recent edits by others)."""
     with _client() as client:
         return client.replace_all(
             doc_id_or_url,

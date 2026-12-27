@@ -1,4 +1,4 @@
-Parent: [design\_to\_main\_\_AA](../../design_to_main__AA.md) · [git\_and\_github\_\_AA](../../git_and_github/git_and_github__AA.md) · Exports To: src/nn/design\_to\_main/merge/docs/merge\_\_HLD.md · Owner: design\_to\_main\_manager · Status: #raw · #edit · #last\_edit: 2026-12-27T20:18Z · #last\_fast\_review: 2026-12-27T19:55Z · #last\_full\_review: 2026-12-25T23:51Z
+Parent: [design\_to\_main\_\_AA](../../design_to_main__AA.md) · [git\_and\_github\_\_AA](../../git_and_github/git_and_github__AA.md) · Exports To: src/nn/design\_to\_main/merge/docs/merge\_\_HLD.md · Owner: design\_to\_main\_manager · Status: #raw · #edit · #last\_edit: 2026-12-27T21:42Z · #last\_fast\_review: 2026-12-27T21:42Z · #last\_full\_review: 2026-12-25T23:51Z
 
 Builds: NN's merge subsystem: the local gate script, the merge tool (pull\_request\_merge) and the rulesets on main.
 
@@ -16,7 +16,7 @@ For whoever changes, reviews or tests the way an NN change gets from an agent's 
 
 Goal: every change that reaches main is formatted, linted, tested, approved by the Claude reviewer and by codex or agy, and is exactly the commit that was reviewed, at the lowest total NN-cost.
 
-What makes it happen: only the App nn-merge can update main, and only pull\_request\_merge, which the merge gate's launcher runs, merges with its token. No code checks some of the rules, such as the user's yes to a change to AGENTS.md, and that every request for changes by codex or agy is settled (§2.3). The merge skill lists them all for the agent that merges.
+What makes it happen: only the App nn-merge can update main, and only pull\_request\_merge, which the merge gate's launcher runs, merges with its token. No code checks some of the rules, such as that a change to AGENTS.md only exports its Google Doc, and that every request for changes by codex or agy is settled (§2.3). The merge skill lists them all for the agent that merges.
 
 1\. Our system owns the process. The rules for approval, green CI and codex's or agy's review live in our code, where we can read, test and change them.
 
@@ -36,7 +36,7 @@ A PR merges only through pull\_request\_merge, as the App nn-merge, once nn-revi
 
 [code\_review\_\_HLD](../../code_review/docs/code_review__HLD.md), section 2, says who reviews a PR, and whom its author waits for.
 
-codex and agy post a request for changes as a comment, which pull\_request\_merge doesn't stop. So the agent that merges checks that each one is settled. The merge skill says what settles one, and [code\_review\_\_HLD](../../code_review/docs/code_review__HLD.md), section 5, why. A relayed instruction is not an approval. No finished PR waits for the user's yes, except a change to AGENTS.md (§2.3). Some other changes need the user's yes before they are made (§2.3, "Changes made without a PR", and §2.4).
+codex and agy post a request for changes as a comment, which pull\_request\_merge doesn't stop. So the agent that merges checks that each one is settled. The merge skill says what settles one, and [code\_review\_\_HLD](../../code_review/docs/code_review__HLD.md), section 5, why. A relayed instruction is not an approval. No finished PR waits for the user's yes. Some other changes need the user's yes before they are made (§2.3, "Changes made without a PR", and §2.4).
 
 ### 2.2 Who merges (#live)
 
@@ -53,7 +53,7 @@ pull\_request\_merge checks the rules in this table itself, unless the row says 
 | codex's or agy's approval | Besides nn-review1's, every PR needs an approval of the head from another company's model than Claude: today nn-agy or nn-codex (OTHER\_FAMILY\_APPROVERS in pull\_request\_merge). They review through the merge gate, with pull\_request\_agy\_review and pull\_request\_codex\_review. nn-agy's counts only when that tool posted it. No account's approval of its own PR counts | One rule for every PR is simpler than a list of the files that could weaken the gate, and gives the same protection |
 | Green | The head has at least one check run, and the latest run of each check has completed with success or neutral. No check is required by name: today GitHub's ruleset requires lint-and-test. Not built yet: before the cutover (§5), pull\_request\_merge must require it by name | A skipped check tested nothing, so it blocks. After the cutover GitHub no longer requires lint-and-test, and any other check that passed would be enough |
 | No conflict | A PR that GitHub reports as conflicting is blocked. If GitHub doesn't know yet but there are checks, the combined test (§2.5) finds the conflict | GitHub starts no checks for a PR that conflicts, so its author would be told only that there are none |
-| The user's yes | No code checks this; the agent that merges does. No person approves by hand, but a change to AGENTS.md also needs the user's yes. A PR that only exports text the user has already accepted in the Google Doc AGENTS.md is exported from has that yes; any other change to AGENTS.md needs it separately | AGENTS.md has the rules that every agent works by |
+| Changes to AGENTS.md | A PR may change AGENTS.md only by exporting its Google Doc, as [docs\_system\_\_AA](../../../pinfo/docs_system/docs_system__AA.md), section 10, says. Such a PR doesn't need the user's yes, even if suggestions that are still pending are part of the exported text. No code checks this; the agent that merges does | AGENTS.md has the rules that every agent works by |
 | Pusher (#aspirational) | The codex or agy account that approved must not have pushed the head commit. Who pushed it comes from GitHub's repository activity API (GET /repos/nedsnodes/\<repo\>/activity?ref=refs/heads/\<branch\>): the actor of the push whose after SHA equals the head SHA. The commit's author or committer never stands in for it. If no such push is found, the tool stops with an error | It replaces GitHub's rule on approval of the most recent push (§3) |
 | codex's and agy's requests for changes (#aspirational) | Today no code checks this: the agent that merges checks that they are settled (§2.1) | They are posted as comments |
 

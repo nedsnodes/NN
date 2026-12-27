@@ -1,4 +1,4 @@
-**Parent:** [docs\_system\_\_AA](../docs_system__AA.md) · Exports To: src/nn/pinfo/docs\_system/docs/prose\_code\_data\_\_HLD.md · Owner: docs\_manager · Status: #raw · #edit · #last\_edit: 2026-12-27T10:02Z · #last\_fast\_review: 2026-12-26T06:44Z · #last\_full\_review: 2026-12-26T06:44Z Related: [gdocs\_tools\_\_runbook](../../../tools/gdocs_tools/docs/gdocs_tools__runbook.md) · [code\_review\_\_runbook](../../../design_to_main/code_review/docs/code_review__runbook.md) · [prose\_review\_\_AA](../../prose_review/prose_review__AA.md) · [directory\_structure\_\_AA](../../directory_structure/directory_structure__AA.md) · [NN\_glossary](../../glossaries/docs/NN_glossary.md)
+**Parent:** [docs\_system\_\_AA](../docs_system__AA.md) · Exports To: src/nn/pinfo/docs\_system/docs/prose\_code\_data\_\_HLD.md · Owner: docs\_manager · Status: #raw · #edit · #last\_edit: 2026-12-27T20:46Z · #last\_fast\_review: 2026-12-26T06:44Z · #last\_full\_review: 2026-12-26T06:44Z Related: [gdocs\_tools\_\_runbook](../../../tools/gdocs_tools/docs/gdocs_tools__runbook.md) · [code\_review\_\_runbook](../../../design_to_main/code_review/docs/code_review__runbook.md) · [prose\_review\_\_AA](../../prose_review/prose_review__AA.md) · [directory\_structure\_\_AA](../../directory_structure/directory_structure__AA.md) · [NN\_glossary](../../glossaries/docs/NN_glossary.md)
 
 ---
 
@@ -23,6 +23,15 @@ NN divides its text into three kinds: prose, which people and agents read to und
 - Data split (versioned vs. runtime): Versioned data consumed by code or tests (configs, JSON/YAML schemas, state-machine definitions, sample data for tests with nothing private in it, and files that hold a test's expected output) lives in Git and follows the Code track. CI runs the same checks on every PR, so a PR with only data needs no extra ones beyond tests of its schemas and sample data. Runtime data (logs, session transcripts, caches, OAuth tokens) stays on its machine (\~/.local/state/nn-agents/, \~/.config/nedsnodes/, git-ignored), and never goes into public Git or a Google Doc. A tool that can't read it stops and says so. It gets a separate check for damage only as the guard\_worth\_adding\_rule in [tool\_and\_meta\_tool\_writing\_\_AA](../../../tools/tool_and_meta_tool_writing__AA.md), section 6, allows.
 - Code that isn't Python, generated files and binaries: a website's or script's source (HTML, CSS, JavaScript, Apps Script) is code, and follows the Code track in any language. Images and other binaries have no kind of their own: they go with the source that uses them. Commit them, except any that NN may not redistribute, because the repo is public: list those with their checksums in a manifest beside the source, and say in the README who has them. Don't commit what a build makes from the source, such as generated pages and zip bundles: commit the build script instead, and keep a released bundle outside Git.
 - Mixed text: a subsystem's `__contract` is prose, although tests check what it promises. A quoted span keeps its own kind (a command quoted in prose is code; an English message inside code is prose), but a file follows one track, by what the file is for. A PR that holds more than one kind gets each kind's checks.
+
+## Why Our Docs Are Google Docs, Not Markdown Files in Drive
+
+Since October 2026, Google Docs can also open and edit a .md file that lies in Drive. We keep our docs as Google Docs, for two reasons:
+
+- Agents can't work with the user in such a file. Google's Docs API refuses every change to it, so an agent can't make a suggestion or change one sentence; it can only upload the whole file again. In our test on 2026-12-13, an upload from an old copy silently erased another writer's line. A comment made through Drive's API isn't tied to its words the way a comment in a Google Doc is.
+- Google Docs has formatting that Markdown lacks, such as colors, spacing and well laid out tables, which the user wants for docs.
+
+Such a file could suit plain text that one program writes and people only read. Only the API was tested, not what the Docs screen offers or saves.
 
 ## Open Questions (To Settle Later)
 

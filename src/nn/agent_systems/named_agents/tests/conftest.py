@@ -335,8 +335,8 @@ class Machine:
         if arguments == ["read", TASKS_ID, "--link_addresses"]:
             return 0, json.dumps({"text": self.docs[TASKS_ID]})
         if verb == "export":
-            assert arguments[2] == "-o" and len(arguments) == 4, arguments
-            Path(arguments[3]).write_text(self.docs[arguments[1]])
+            assert arguments[2:5] == ["--pending-suggestions", "apply", "-o"] and len(arguments) == 6, arguments
+            Path(arguments[5]).write_text(self.docs[arguments[1]])
             return 0, "{}"
         raise AssertionError(f"the contract lists no such nn-gdocs command: {arguments}")
 

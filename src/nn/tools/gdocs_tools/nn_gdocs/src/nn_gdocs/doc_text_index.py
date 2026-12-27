@@ -449,24 +449,34 @@ def _text_range_at(
 def styles_not_to_take(body: list[dict[str, Any]], old: TextRange, index: int) -> list[str]:
     """Which of bold and italic new text for ``old`` would take over at ``index``, although not all words of ``old`` have it.
 
-    New text takes the style of the character before it, or at the start of a paragraph of the one after it.
+    See ``styles_taken_at``.
     """
     words: list[dict[str, Any]] = []
-    taken: dict[str, Any] = {}
+    taken = styles_taken_at(body, index)
     for paragraph in _iter_paragraph_elements(body):
-        beside = index - 1 if index > paragraph.get("startIndex", 0) else index
         for element in paragraph["paragraph"].get("elements") or []:
-            run, start, end = element.get("textRun"), element.get("startIndex", 0), element.get("endIndex", 0)
+            run, start = element.get("textRun"), element.get("startIndex", 0)
             if not run:
                 continue
             style = run.get("textStyle") or {}
-            if start <= beside < end:
-                taken = style
             units = str(run.get("content") or "").encode("utf-16-le")
             inside = units[2 * max(old.start_index - start, 0) : 2 * max(old.end_index - start, 0)].decode("utf-16-le", "replace")
             if inside.strip() and not run.get("suggestedDeletionIds"):
                 words.append(style)
-    return [name for name in ("bold", "italic") if taken.get(name) and not all(style.get(name) for style in words)]
+    return [name for name in taken if not all(style.get(name) for style in words)]
+
+
+def styles_taken_at(body: list[dict[str, Any]], index: int) -> list[str]:
+    """Which of bold and italic new text at ``index`` takes on: those of the character before it, or at the start of a paragraph of the one after it."""
+    for paragraph in _iter_paragraph_elements(body):
+        first = paragraph.get("startIndex", 0)
+        if not first <= index < paragraph.get("endIndex", 0):
+            continue
+        beside = index - 1 if index > first else index
+        for element in paragraph["paragraph"].get("elements") or []:
+            if element.get("textRun") and element.get("startIndex", 0) <= beside < element.get("endIndex", 0):
+                return [name for name in ("bold", "italic") if (element["textRun"].get("textStyle") or {}).get(name)]
+    return []
 
 
 def split_at_line_breaks(

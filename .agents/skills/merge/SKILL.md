@@ -1,11 +1,11 @@
 ---
 name: merge
-description: Merge an NN pull request (nedsnodes/NN). Use whenever a PR is approved, someone says merge, or you wonder whether to ask the user before merging. Never ask the user for merge approval, except for a change to AGENTS.md.
+description: Merge an NN pull request (nedsnodes/NN). Use whenever a PR is approved, someone says merge, or you wonder whether to ask the user before merging. Never ask the user for merge approval.
 ---
 
 # Merge an NN Pull Request
 
-The user approves at the design-doc level, not per PR. Never ask the user "may I merge?", except for a change to AGENTS.md (below).
+The user approves at the design-doc level, not per PR. Never ask the user "may I merge?".
 
 Review and merge from ned-box: the merge gate's launcher, /usr/local/bin/nn-merge-gate, exists only there. Reviews and merges take minutes, so run each in the background.
 
@@ -19,8 +19,8 @@ All of these hold. "Tool" marks what the merge tool checks itself; check the res
 - Every review finding is fixed, or declined in one line of the PR description, such as "speculative: <why>" or "costs less than the fix: <why>".
 - No agent objects to the merge, on the PR or in a message to you. A finding you declined is not an objection, unless the tie-break or nn-leader decided against you (step 4 below). Tool: nn-review1's latest review doesn't request changes. The tool can't see a request by codex or agy.
 - Tool: CI is green on the head.
-- If the PR changes AGENTS.md, the user has said yes. An export of text the user has already accepted in the Google Doc NN AGENTS.md has that yes; for any other change, ask through nn-leader before merging.
-- The PR's base is main. A stacked PR waits until the PR it is based on has merged and it has been pointed at main, because the tool would merge it into the other PR's branch.
+- If the PR changes AGENTS.md, it only exports the Google Doc AGENTS, as docs_system__AA (src/nn/pinfo/docs_system/docs_system__AA.md), section 10, says. The user has already approved every such export, even if suggestions that are still pending are part of the exported text, so don't ask. Don't merge any other change to AGENTS.md: suggest it in the Google Doc instead.
+- The PR's base is main. A stacked PR waits until the PR it is based on has merged and it has been pointed at main, because the tool would merge it into the other PR's branch. Then merge origin/main into it, push, and get the new head reviewed (git_and_github_rules, "Stacked PRs").
 - If the PR would make the tests on GitHub, the AI reviews or the merge program check less, nn-leader has agreed. Send nn-leader the PR's name and what it stops checking. Any other change to them needs only the usual approvals.
 - If the PR changes one of the rules that prose_review__AA (src/nn/pinfo/prose_review/prose_review__AA.md) lists for the merge skill and for the cold-read skill, you have tested that skill again with real agents, with the command in test_systems__AA (in Google Drive), and read the result.
 
@@ -38,7 +38,7 @@ It works out which reviews the head still needs, starts them at the same time, a
 
 Never approve by hand as nn-agy or nn-codex: the merge tool can't always tell, and an approval by hand can hide the command's.
 
-No person posts an approval on GitHub, not even the user. The user's yes to a change to AGENTS.md isn't a GitHub approval either.
+No person posts an approval on GitHub, not even the user.
 
 2. Wait until the command ends, then settle every finding in one commit. Fix every plain bug in ordinary use, unless the reviewer rated it Minor: then you may decline it. Fix a finding that asks for a guard, a check or a test against a failure only if an NN rule requires it, or if both hold: (1) that failure, or a similar one, has happened, or the finding shows the case that triggers it (NN_principles, section 2); and (2) it would cost more than the fix. Make the smallest change. Decline the rest in the PR description. If you aren't the author, send the author the findings and leave the fixing and declining to them. If another agent wrote the PR's tests (a test_coder or tester), send it the findings on the tests, and merge its fixes with yours before the next reviews.
 

@@ -43,6 +43,7 @@ from nn_gdocs.doc_text_index import (
 )
 from nn_gdocs.google_docs_client import GoogleDocsClient, doc_name_linker, doc_url, how_to_change
 from nn_gdocs.nn_gdocs_errors import ExportTargetExistsError, RevisionConflictError, WriteUnconfirmedError
+from nn_gdocs.numbered_lines import ITEM_LINE_RE, NUMBERED_LINE_RE
 
 _HEADING_MARKS = {"TITLE": "# ", **{f"HEADING_{n}": "#" * n + " " for n in range(1, 7)}}
 _ADDRESS = r"\(https?://(?:[^()\s]|\([^()\s]*\))+\)"
@@ -409,6 +410,7 @@ def _with_time_and_chips_of(now: str, was: str, yours: str) -> str:
 class DraftChanges:
     changes: list[dict[str, Any]] = field(default_factory=list)
     not_made: list[dict[str, str]] = field(default_factory=list)
+    typed_numbers: list[str] = field(default_factory=list)  # the old lines that get a number which stays typed text
 
     def refuse(self, line: str, reason: str) -> None:
         line = line.replace(_NUMBER, "")
@@ -533,7 +535,7 @@ class _ChangeFinder:
         if is_indented and not is_fenced and not self._is_code(old.newline_at):
             self.found.refuse(new, _INDENTED)
             return
-        typed_mark = _MARK_RE.match(new)
+        typed_mark = _MARK_RE.match(new) or (None if NUMBERED_LINE_RE.match(old.text) else NUMBERED_LINE_RE.match(new))
         if typed_mark and not old.text.startswith(typed_mark[0]) and is_fenced != (self.fences[n] is not None) and not self._is_code(old.newline_at):
             self.found.refuse(new, _OTHER_FENCE)
             return
@@ -553,7 +555,25 @@ class _ChangeFinder:
             self.restyled.add(n)
             kind = {"": "normal_text", LIST_MARKER: "bullet"}.get(mark, f"h{len(mark) - 1}")
             self._set_kind(old, kind, new)
-        self._change_words(DraftLine(old.text[cut:], old.at[cut:], old.newline_at), new[len(mark) :], new)
+        # A plain line whose words get a number would become an item, and only some of several such lines, because each line is a change of its own. An
+        # item's or a bullet's words would lose the number. So the number is a change apart, which stays typed.
+        cut_new, words = len(mark), old.text[cut:]
+        number = (ITEM_LINE_RE if mark == _NUMBER else NUMBERED_LINE_RE).match(new[cut_new:])
+        lines_above = len(self.inserts.get(old.start, {"text": ""})["text"])  # new lines that go in at the same place
+        if number and not is_fenced and not self._is_code(old.newline_at):
+            if words.startswith(number[0]):
+                cut, cut_new = cut + number.end(), cut_new + number.end()
+            elif not NUMBERED_LINE_RE.match(words):
+                self._insert(old.start, number[0], new)
+                cut_new += number.end()
+                if not mark:
+                    self.found.typed_numbers.append(new)
+        self._change_words(DraftLine(old.text[cut:], old.at[cut:], old.newline_at), new[cut_new:], new)
+        insert = self.inserts.get(old.start)
+        if mark == _NUMBER and insert and ITEM_LINE_RE.match(insert["text"][lines_above:]):
+            insert["text"] = (
+                insert["text"][:lines_above] + old.number + insert["text"][lines_above:]
+            )  # the planner takes one number off text in front of an item's words
 
     def _set_kind(self, paragraph: DraftLine, kind: str, line: str) -> None:
         pos = next((self.position_of[at] for at in paragraph.at if at in self.position_of), None)
@@ -661,7 +681,7 @@ class _ChangeFinder:
             if (mark := _MARK_RE.match(line)) and _MARK_RE.match(line[mark.end() :]) and not is_fenced and not is_code:
                 self.found.refuse(line, _SECOND_MARK)
                 return
-            if is_fenced != is_written_fenced and _MARK_RE.match(line) and not is_code:
+            if is_fenced != is_written_fenced and (_MARK_RE.match(line) or NUMBERED_LINE_RE.match(line)) and not is_code:
                 self.found.refuse(line, _OTHER_FENCE)
                 return
         if newline_at is not None and newline_at not in self.position_of:
@@ -1056,6 +1076,16 @@ def apply_draft(client: GoogleDocsClient, draft: Path, *, mode: ChangeMode = "au
             found.refuse(line, reason)
         warnings = [
             *names.warnings,
+            *(
+                f"{line if len(line) <= 200 else line[:200] + '…'!r} gets its number as typed text, not as a numbered list: a draft can't make a line that the doc already has a numbered item."
+                + (
+                    ""
+                    if _keeps_marks_as_typed(base)
+                    else " For a real one it takes two drafts: delete the line in the first and, once the doc no longer has it (a suggested deletion must be accepted first), "
+                    "add it in a new draft, as 1. or right above or below an item of a numbered list. Its comments go with the old line."
+                )
+                for line in found.typed_numbers
+            ),
             *(
                 f"The open comment on {quote!r} isn't attached to any words after this, because the draft changes them all."
                 for quote in finder.comments_without_words()
