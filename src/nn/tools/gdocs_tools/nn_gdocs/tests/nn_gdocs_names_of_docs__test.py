@@ -369,7 +369,9 @@ def test_new_text_in_place_of_code_stays_code_unless_it_makes_an_item_or_a_headi
     assert out["output_state"] in {"ok", "applied"}, out
     assert doc.view().splitlines()[1:-1] == real(after.replace("$ ", "")).splitlines()
     assert doc.fonts()[1:-1] == [{"Courier New"} if line.startswith("$ ") else {None} for line in after.splitlines()], doc.fonts()
-    assert any("font" in warning for warning in out["warnings"]) == warns, out["warnings"]
+    # Lines of ``` are the way to get a dropped code font back, so only the warning that it was dropped names them.
+    dropped = not all(line.startswith("$ ") for line in after.splitlines())
+    assert ["```" in warning for warning in out["warnings"] if "font" in warning] == ([dropped] if warns else []), out["warnings"]
     assert how != "suggest" or doc.fonts(accepted=False) == before
 
 
