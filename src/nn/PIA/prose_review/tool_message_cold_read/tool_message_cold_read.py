@@ -31,6 +31,7 @@ from typing import Any
 from nn.agent_systems.mini_agents.mini_agent_start.mini_agent_start import build_mini_agent_context_pack, read_mini_agent_setup, run_mini_agent_job
 from nn.agent_systems.named_agents.send_named_agent_message import run_send_named_agent_message
 from nn.common.command_frame__common import ToolArgumentParser, print_tool_output
+from nn.common.prompt_file__common import read_prompt_file
 from nn.PIA.prose_info.documentation_expert.documentation_expert_shared import hold_lock
 from nn.PIA.prose_review.tool_message_cold_read.cold_read_records import (
     FAILURES_BEFORE_SET_ASIDE,
@@ -165,10 +166,10 @@ def choose_batches(main: Main, records: Records, unread: Unread, sightings: dict
 
 
 def build_ask(outside: Outside, main: Main) -> AskModel:
-    """Checks everything that the calls need, so that a missing file stops the run before any model does."""
+    """Reads every file that the calls need, so that a missing or broken one stops the run before any model runs."""
     setups = {call: read_mini_agent_setup(setup_file(call)) for call in CALLS}
-    if missing := [path.name for path in map(prompt_file, CALLS) if not path.is_file()]:
-        raise ColdReadError(f"missing beside this tool's code: {', '.join(missing)}. Restore it from origin/main.")
+    for call in CALLS:
+        read_prompt_file(prompt_file(call), programs="", pieces="", messages="")
     with tempfile.TemporaryDirectory(prefix="nn_tool_message_cold_read_") as folder:
         for name in {name for setup in setups.values() for name in setup.files}:
             file = Path(folder) / name
