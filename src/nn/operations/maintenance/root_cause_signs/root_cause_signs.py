@@ -9,7 +9,7 @@ root_cause_signs.json holds the signs. Each has:
   kinds         the kinds of event to look in: FAIL and OUT (the result of a failed and of any other call), RUN (a shell
                 command), SAY (what the agent wrote) and USER (what was written to the agent)
   pattern       a regular expression for the event's text, in which a line break is written as a backslash and an n with a
-                space on each side, and long texts are cut in the middle
+                space on each side
   but_not       a second one, for hits to leave out, or ""
   known_case    when the problem showed before the fix (UTC), to the second
 
@@ -38,7 +38,6 @@ SIGNS_FILE = Path(__file__).with_name("root_cause_signs.json")
 KINDS = frozenset({"FAIL", "OUT", "RUN", "SAY", "USER"})
 CHECK_MARGIN = timedelta(seconds=1)
 OLD_COPY_TIME = timedelta(hours=2)  # after a merge, agents still run the old code for a while
-HEAD_CHARS, TAIL_CHARS = 3000, 900
 EXAMPLES_SHOWN = 3
 OWN_MARKS = (TOOL_NAME, '"known_case"')
 ONE_CALL_COST = 0.016  # the NN_cost of recovering once: one more call of an agent, about 160,000 tokens, most of them cached
@@ -142,8 +141,6 @@ def flatten_text(content: Any) -> str:
     if any(mark in str(content) for mark in OWN_MARKS):
         return ""
     text = redact(str(content or ""))
-    if len(text) > HEAD_CHARS + TAIL_CHARS:
-        text = f"{text[:HEAD_CHARS]} [...] {text[-TAIL_CHARS:]}"
     return re.sub(r"\s*\n\s*", r" \\n ", text)
 
 
@@ -209,7 +206,7 @@ def search_signs(roots: list[TranscriptRoot], signs: dict[str, tuple[Sign, Windo
                                 found = hits[sign.id]
                                 found.count += 1
                                 # What stands beside a token can be a password, which has no shape to hide it by.
-                                around = (0, 0) if "[REDACTED]" in match.group() else (60, 120)
+                                around = (0, 0) if "[REDACTED]" in text else (60, 120)
                                 shown = text[max(0, match.start() - around[0]) : match.end() + around[1]][:300]
                                 found.examples = sorted([*found.examples, (when, f"{when:%m-%d %H:%MZ} {agent}: {shown}")])[-EXAMPLES_SHOWN:]
     return hits

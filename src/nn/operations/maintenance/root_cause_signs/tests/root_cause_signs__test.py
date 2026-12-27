@@ -158,14 +158,9 @@ def test_a_text_is_seen_on_one_line_with_tokens_hidden(tmp_path, capsys):
     assert _hits(tmp_path, capsys, pattern=r"next \[REDACTED\]$") == 1
 
 
-@pytest.mark.parametrize(
-    ("length", "position", "seen"),
-    [(3900, 3000, True), (3901, 2996, True), (3901, 2997, False), (5000, 3500, False), (5000, 4099, False), (5000, 4100, True), (5000, 4996, True)],
-)
-def test_the_middle_of_a_long_text_is_not_seen(tmp_path, capsys, length, position, seen):
-    text = "x" * position + "boom" + "x" * (length - position - 4)
-    _write(tmp_path, _call(RECENT, text))
-    assert _hits(tmp_path, capsys) == int(seen)
+def test_the_middle_of_a_long_text_is_seen(tmp_path, capsys):
+    _write(tmp_path, _call(RECENT, "x" * 50_000 + "boom" + "x" * 50_000))
+    assert _hits(tmp_path, capsys) == 1
 
 
 def test_only_the_last_hours_are_searched_and_an_unusable_line_hides_nothing(tmp_path, capsys):
@@ -244,6 +239,12 @@ def test_a_message_that_waited_for_a_working_agent_hits(tmp_path, capsys, prompt
     record = {"type": "attachment", "uuid": "u1", "timestamp": RECENT.isoformat().replace("+00:00", "Z")}
     _write(tmp_path, [record | {"attachment": {"type": "queued_command", "prompt": prompt}}])
     assert _hits(tmp_path, capsys, kinds=["USER"]) == 1
+
+
+def test_a_token_hides_what_stands_beside_every_match_in_its_text(tmp_path, capsys):
+    _write(tmp_path, _call(RECENT, "GH_TOKEN=ghp_" + "a1" * 18 + "\nDB_PASSWORD=hunter2\nboom"))
+    code, out = _run(tmp_path, capsys, [make_sign()])
+    assert code == 1 and "boom" in out["entry"] and "hunter2" not in out["entry"]
 
 
 # --- --check ---
