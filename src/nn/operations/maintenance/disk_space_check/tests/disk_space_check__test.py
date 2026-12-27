@@ -55,11 +55,13 @@ class NedBox:
         self.other_disks: list[str] = []  # that were asked about, besides /
         self.hung_without_a_time_limit = False  # subprocess.run would never have returned
         self.stderr = ""
+        self.disk_reads = 0  # of the last run
 
     def set(self, percent: float) -> None:
         self.disk = _usage(percent)
 
     def _read_usage(self, disk: str) -> SimpleNamespace:
+        self.disk_reads += 1
         if disk != "/":
             self.other_disks.append(disk)
         if isinstance(self.disk, OSError):
@@ -79,7 +81,8 @@ class NedBox:
                 self._fail(self.send_failure, options)
             answer = {"sent": [], "refused": {"maintenance_manager": "no"}, "unknown": {}} if self.send_failure else {"sent": ["maintenance_manager"]}
             return subprocess.CompletedProcess(command, self.send_failure, json.dumps(answer), "")
-        if Path(command[0]).name != "du" or command[-1] != "/":
+        stays_on_disk = any(re.fullmatch(r"--one-file-system|-[a-zA-Z]*x.*", option) for option in command[1:-1])
+        if Path(command[0]).name != "du" or command[-1] != "/" or not stays_on_disk:
             self.other_commands.append(command)
         if isinstance(self.du_answer, Exception):
             self._fail(self.du_answer, options)
@@ -92,9 +95,11 @@ class NedBox:
     def check(self, *arguments: str) -> tuple[int, dict[str, Any]]:
         """Run the command, and return its exit code and its JSON."""
         paths = DiskSpacePaths(home=self.home)
+        self.disk_reads = 0
         code = run_disk_space_check_cli(list(arguments), paths=paths, run=self._run, read_usage=self._read_usage)
         printed = self.capsys.readouterr()
         self.stderr = printed.err
+        assert self.disk_reads <= 1
         return code, json.loads(printed.out)
 
     def warned(self) -> int | None:
@@ -394,6 +399,17 @@ def test_failed_message_is_sent_again_by_the_next_run(box: NedBox, failure: int 
     assert box.warned() == 90
     assert box.warned() is None
     assert len(box.messages) == 4
+
+
+@pytest.mark.parametrize(("percent", "warned"), [(79, None), (80, 80)])
+def test_failed_warning_is_sent_again_only_if_the_disk_is_still_nearly_full(box: NedBox, percent: float, warned: int | None) -> None:
+    box.set(95)
+    box.send_failure = 1
+    box.check()
+    box.send_failure = 0
+    box.set(percent)
+    assert box.warned() == warned
+    assert len(box.messages) == (2 if warned else 1)
 
 
 @pytest.mark.parametrize("arguments", [[], ["--dry-run"]], ids=["real", "dry-run"])
