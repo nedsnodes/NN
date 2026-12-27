@@ -450,7 +450,7 @@ def test_the_helper_gets_what_the_park_was_given(ready, park, monkeypatch, optio
 # --- parking again
 
 
-@pytest.mark.parametrize(("options", "helper", "earlier"), [([], QUIET, AUTOMATIC), (["--hand-off"], PARK, QUIET)])
+@pytest.mark.parametrize(("options", "helper", "earlier"), [([], QUIET, QUIET), ([], QUIET, AUTOMATIC), (["--hand-off"], PARK, QUIET)])
 def test_parking_again_replaces_a_helper_that_still_waits(ready, park, options, helper, earlier):
     ready.tmux.add(earlier)
     assert park(*options)[0] == 0
