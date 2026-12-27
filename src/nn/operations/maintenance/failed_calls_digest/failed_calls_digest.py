@@ -79,7 +79,7 @@ _LINT = re.compile(r"(^|⏎ )\s*[A-Z]{1,4}\d{3,4} \[?|Found \d+ errors?\b|would 
 _TEST = re.compile(r"\b\d+ failed\b|\bFAILED [\w/.-]+::|short test summary info|=+ (ERRORS|FAILURES) =+")
 _CLI_USAGE = re.compile(r"(?:^|⏎ )\s*(?:usage: \S+.*?)?([\w./ -]{0,160}): error: ([^⏎]{0,160})")
 # The same with the usage's own lines, of which argparse indents all but the first.
-_USAGE_AND_ERROR = re.compile(r"\busage: [^⏎]*(?:⏎ {2,}[^⏎]*)*⏎ ([\w./ -]{0,160}: error: [^⏎]{0,160})")
+_USAGE_AND_ERROR = re.compile(r"\busage: [^⏎]*(?:⏎ {2}[^⏎]*)*⏎ ([\w./ -]{0,160}: error: [^⏎]{0,160})")
 _TOOL_INPUT = re.compile(r"InputValidationError|<tool_use_error>(?!File has been modified)|No such tool available|Unknown tool")
 _STALE_EDIT = re.compile(r"File has been modified since read|String to replace not found|Found \d+ matches of the string to replace|File has not been read yet")
 _TRACEBACK_LAST = re.compile(r"(?:^|⏎ )\s*([A-Za-z_][\w.]*(?:Error|Exception|Exit|Interrupt|Warning)\b)(?::\s*([^⏎]{0,160}))?")
@@ -171,16 +171,19 @@ def classify(tool: str, error: str) -> tuple[str, str]:
         return TEST, ""
     if match := _USAGE_AND_ERROR.search(error):
         return CLI_USAGE, normalize(match.group(1))
-    if match := _CLI_USAGE.search(error):
-        # Without a usage line, only a whole name marks a usage error: print_tool_output starts the line of any other error with "TOOL: error: ".
-        kind = OTHER if re.fullmatch(r"\w+", match.group(1).strip()) else CLI_USAGE
-        return kind, normalize(f"{match.group(1).strip()}: error: {match.group(2)}")
+    # Without a usage line, only a whole name marks a usage error: print_tool_output starts the line of any other error with "TOOL: error: ".
+    tool_error = _CLI_USAGE.search(error)
+    stable = normalize(f"{tool_error.group(1).strip()}: error: {tool_error.group(2)}") if tool_error else ""
+    if tool_error and not re.fullmatch(r"\w+", tool_error.group(1).strip()):
+        return CLI_USAGE, stable
     lasts = list(_TRACEBACK_LAST.finditer(error)) if "Traceback" in error or "Error:" in error else []
     if lasts:
         last = lasts[-1]
         return TRACEBACK, normalize(f"{last.group(1)}: {last.group(2) or ''}")
     if _TIMEOUT.search(error):
         return TIMEOUT, "timed out"
+    if tool_error:
+        return OTHER, stable
     if code := _EXIT_CODE.match(error):
         body = error[code.end() :].strip(" ⏎")
         lines = [line for line in body.split("⏎") if line.strip()]
