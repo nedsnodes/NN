@@ -19,6 +19,7 @@ import sys
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field
 from email import message_from_bytes
+from html.entities import codepoint2name
 from pathlib import Path
 from typing import Any
 
@@ -864,7 +865,8 @@ class FakeDoc:
     def as_html(self) -> str:
         """Drive's HTML export: the words of all tabs and then of the open comments, but nothing that is only suggested.
 
-        A link's address is in an href, in Google's wrapping. An address in a comment is only words.
+        A link's address is in an href, in Google's wrapping. An address in a comment is only words. Each stretch of text with a look of its own
+        has a tag, also in the middle of a word, and a letter outside ASCII and the second of two spaces are entities.
         """
         parts: list[str] = []
 
@@ -873,8 +875,10 @@ class FakeDoc:
                 for part in node:
                     show(part)
             elif isinstance(node, dict) and "textRun" in node:
-                words, link = html.escape(node["textRun"]["content"]), node["textRun"]["textStyle"].get("link", {}).get("url")
+                words, link = _html_words(node["textRun"]["content"]), node["textRun"]["textStyle"].get("link", {}).get("url")
                 parts.append(_html_link(link, words) if link else f"<span>{words}</span>")
+            elif isinstance(node, dict) and "inlineObjectElement" in node:
+                parts.append('<span><img alt="" src="images/image1.png"></span>')
             elif isinstance(node, dict) and "richLink" in node:
                 chip_properties = node["richLink"]["richLinkProperties"]
                 parts.append(_html_link(chip_properties["uri"], html.escape(chip_properties["title"])))
@@ -886,6 +890,11 @@ class FakeDoc:
         posts = [post for thread in self.comments if thread["status"] == "OPEN" for post in (thread["headPost"], *thread["replies"])]
         parts += [f'<div><p><a href="#cmnt_ref{i}">[{i}]</a><span>{html.escape(post["content"])}</span></p></div>' for i, post in enumerate(posts, 1)]
         return f"<html><body>{''.join(parts)}</body></html>"
+
+
+def _html_words(words: str) -> str:
+    named = "".join(f"&{codepoint2name[ord(c)]};" if ord(c) > 127 and ord(c) in codepoint2name else c for c in html.escape(words))
+    return named.replace("  ", " &nbsp;")
 
 
 def _html_link(url: str, words: str) -> str:
