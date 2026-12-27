@@ -210,8 +210,9 @@ def test_of_two_misled_findings_that_share_a_piece_only_the_first_is_sent(world)
 
 
 def test_each_owner_gets_one_notice_with_all_that_it_needs(world):
-    world.add(a=2, b=1)
-    world.commit({"src/nn/elsewhere/c.py": source(texts("c", 1))})
+    far_down = "\n" * 7000  # so that no line number stands in the notice by chance
+    world.add(b=1)
+    world.commit({tool_path("a"): far_down + source(texts("a", 2)), "src/nn/elsewhere/c.py": far_down + source(texts("c", 1))})
     world.verdicts = dict.fromkeys(texts("a", 2) + texts("b", 1) + texts("c", 1), "misled")
     ran = world.run()
     assert ran.code == 1 and len(ran["findings"]) == 4
