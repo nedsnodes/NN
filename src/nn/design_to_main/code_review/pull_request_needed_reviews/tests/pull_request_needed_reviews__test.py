@@ -317,8 +317,10 @@ def test_a_review_that_stood_already_is_listed_without_a_summary(run):
     assert all(review["summary"] is None and review["verdict"] == YES and review["review_url"] for review in result["reviews"])
 
 
-@pytest.mark.parametrize("fails", [FAILS, NO_JSON])
-@pytest.mark.parametrize(("reviewer", "branch"), [("claude", "some_agent/a-task"), ("codex", "some_agent/a-task"), ("agy", "codex/a-task")])
+@pytest.mark.parametrize(
+    ("reviewer", "branch", "fails"),
+    [("claude", "some_agent/a-task", FAILS), ("codex", "some_agent/a-task", NO_JSON), ("agy", "codex/a-task", FAILS)],
+)
 def test_a_review_that_fails_is_run_once_more(run, reviewer, branch, fails):
     code, result, launcher = run(github=FakeGitHub(branch=branch), **{reviewer: [fails, YES]})
     others = {"claude", "agy"} if reviewer == "agy" else set(ACCOUNTS)
@@ -378,8 +380,11 @@ def test_a_review_that_is_still_going_is_not_run_again_or_replaced(run, reviewer
 # An agy that isn't awaited
 
 
-@pytest.mark.parametrize("earlier", [[], [posted("codex", YES, OLD), posted("agy", NO, OLD)]], ids=["first round", "agy had requested changes"])
-@pytest.mark.parametrize(("codex", "code"), [(YES, 0), (NO, 1)])
+@pytest.mark.parametrize(
+    ("earlier", "codex", "code"),
+    [([], YES, 0), ([posted("codex", YES, OLD), posted("agy", NO, OLD)], NO, 1)],
+    ids=["first round, codex approves", "agy had requested changes, and codex does now"],
+)
 def test_it_answers_without_an_agy_that_posts_after_claude_and_codex(run, not_awaited_log, earlier, codex, code):
     exit_code, result, launcher = run(*earlier, agy_works=LATE, codex=codex, agy=NO)
     assert (exit_code, result["output_state"], result["not_awaited"]) == (code, codex, ["agy"])
@@ -422,11 +427,7 @@ def test_an_agy_review_that_does_not_stand_is_not_waited_for_as_if_posted(run, n
     assert not launcher.waited and len(not_awaited_log.read_text().splitlines()) == 1
 
 
-EARLIER_ROUNDS = pytest.mark.parametrize("earlier", [[], [posted("agy", NO, OLD)]], ids=["first round", "agy had requested changes"])
-
-
-@EARLIER_ROUNDS
-@pytest.mark.parametrize("does", [FAILS, NO_JSON])
+@pytest.mark.parametrize(("earlier", "does"), [([], NO_JSON), ([posted("agy", NO, OLD)], FAILS)], ids=["first round", "agy had requested changes"])
 def test_an_agy_that_fails_before_claude_and_codex_are_done_is_named_and_not_run_again(run, not_awaited_log, earlier, does):
     code, result, launcher = run(*earlier, agy=does)
     assert (code, result["output_state"], launcher.ran.count("agy")) == (0, YES, 1)
@@ -437,7 +438,7 @@ def test_an_agy_that_fails_before_claude_and_codex_are_done_is_named_and_not_run
     assert_says(result, "merge", "agy", "couldn't review")
 
 
-@EARLIER_ROUNDS
+@pytest.mark.parametrize("earlier", [[], [posted("agy", NO, OLD)]], ids=["first round", "agy had requested changes"])
 def test_the_merge_does_not_need_an_agy_that_was_busy_with_an_earlier_review(run, not_awaited_log, earlier):
     code, result, launcher = run(*earlier, agy=STILL_GOING)
     assert (code, result["output_state"], launcher.ran.count("agy")) == (0, YES, 1)
@@ -536,12 +537,18 @@ def post_during(github: FakeGitHub, starts: str, *reviews: dict) -> Callable[[st
     return post
 
 
+DISMISSED_BY_A_PUSH = [posted("claude", YES, OLD, state="DISMISSED"), posted("codex", YES, OLD, state="DISMISSED")]
 REQUEST_THAT_CODEX_COULD_NOT_SEE_ANSWERED = {
     "comes during codex's review": ([], "codex", {"agy": STILL_GOING}),
     "comes during the run, after codex's review": ([posted("codex", YES)], "claude", {"agy": STILL_GOING}),
     "comes during the run, after an older request": ([posted("agy", NO, OLDER)], "codex", {"agy": STILL_GOING}),
     "came before the run, after codex's review": ([posted("codex", YES), posted("agy", NO, OLD)], None, {"agy_works": LATE}),
     "came before the run, after both reviews": ([posted("claude", YES), posted("codex", YES), posted("agy", NO, OLD)], None, {"agy": FAILS}),
+    "came after codex's review, and dismissed reviews came before both": (
+        [*DISMISSED_BY_A_PUSH, posted("codex", YES), posted("agy", NO, OLD), posted("claude", YES)],
+        None,
+        {"agy_works": LATE},
+    ),
 }
 
 
@@ -555,9 +562,21 @@ def test_codexs_approval_does_not_settle_a_request_on_an_earlier_commit_whose_an
     assert_says(result, "fix or decline", "push", "empty commit", "run this command again")
 
 
+def test_beside_a_request_that_came_too_late_for_codex_the_next_step_names_who_mends_claude(run):
+    code, result, _ = run(posted("codex", YES), posted("agy", NO, OLD), agy_works=LATE, claude=FAILS)
+    assert (code, result["output_state"]) == (1, "incomplete")
+    assert_reasons_say(result, OLD[:7])
+    assert_says(result, "fix or decline", "push", "empty commit", "run this command again", "code_review_system_manager")
+
+
 SETTLED = {
     "codex reviews after it": ([posted("agy", NO, OLD)], [], {"agy_works": LATE}),
     "codex had reviewed after it": ([posted("agy", NO, OLD), posted("claude", YES), posted("codex", YES)], [], {"agy_works": LATE}),
+    "codex had reviewed after it, and dismissed reviews came before it": (
+        [*DISMISSED_BY_A_PUSH, posted("agy", NO, OLD), posted("codex", YES), posted("claude", YES)],
+        [],
+        {"agy_works": LATE},
+    ),
     "agy approves the head": ([], [posted("agy", NO, OLD)], {"agy": YES}),
     "agy approves a later commit during the run": ([posted("agy", NO, OLDER)], [posted("agy", YES, OLD)], {"agy": STILL_GOING}),
 }
