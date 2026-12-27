@@ -354,10 +354,14 @@ USER_WORDS_HELP = r"""to check that the user said something:
       (nn-gdocs --account ACCOUNT read DOC_ID --include-closed | jq '.suggestion_threads[]'
        cat ~/.local/state/nn-agents/deleted_threads/DOC_ID/*.json 2>/dev/null | jq '.threads[].thread') | jq -c '
         select(.suggestionId == "SUGGESTION_ID")
-        | {status, summaryText, decided_by: (.replies | map(select(.suggestionAction | IN("ACCEPT", "REJECT"))) | max_by(.createTime) | .author.displayName)}'
+        | (.replies // []) as $replies
+        | {status, summaryText,
+           decided_by: ($replies | map(select(.suggestionAction | IN("ACCEPT", "REJECT"))) | max_by(.createTime) | .author.displayName),
+           replies: [$replies[] | select((.content // "") != "") | {author: .author.displayName, createTime, content}]}'
     The second line reads the copies of suggestions that NN has deleted from the doc since. It counts as the user's yes only
-    if status is ACCEPTED and decided_by is the user's own account, and only to the text of that suggestion. summaryText
-    can be cut short, so read the whole text in the doc.
+    if status is ACCEPTED and decided_by is the user's own account, and only to the text of that suggestion. The user's own
+    words in replies can limit the yes or take it back. If summaryText is cut short, read the whole text in the doc. If
+    it isn't there, or was edited after the user accepted it, ask nn-leader what the user saw.
   nn-leader's chat record is about a minute behind, so if the words or the report aren't there yet, look again for up to
   5 minutes. The words must clearly cover what you are about to do. If you can't find them, or they don't, you have no
   approval: ask nn-leader."""
