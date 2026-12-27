@@ -72,6 +72,7 @@ from nn_gdocs.google_docs_client import (
     doc_name_linker,
     doc_url,
     extract_doc_and_tab,
+    how_to_change,
     is_thread_of_a_person,
     parse_inline_links,
     parse_new_text,
@@ -896,6 +897,7 @@ def _apply_in_one_mode(
     line = cold_read_line(latest)
     return {
         "output_state": state,
+        "how_to_change": how_to_change(latest, tab_id, tab_id_only),
         "changed": written or (dry_run and bool(plan.requests)),
         "dry_run": dry_run,
         "document_id": doc_id,

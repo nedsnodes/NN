@@ -54,7 +54,7 @@ class Machine:
         self.config = folder / "instructions" / "nn-agents.json"
         self.sessions_folder = folder / "sessions"
         self.start_paths = NamedAgentStartPaths(**shared, transcript_links_folder=folder / "transcript-links")
-        self.park_paths = NamedAgentParkPaths(**shared, config=self.config, sessions_folder=self.sessions_folder, nn_gdocs=folder / "gdocs-bin" / "nn-gdocs")
+        self.park_paths = NamedAgentParkPaths(**shared, config=self.config, sessions_folder=self.sessions_folder)
         for path in ("worktrees", "instructions", "tokens", "sessions", "state", "projects"):
             (folder / path).mkdir()
         self.worktree = folder / "worktrees" / name
@@ -90,12 +90,17 @@ class Machine:
     # --- setting things up
 
     def write_config(self, **changes) -> None:
-        agents = {self.name: {"github_account": ACCOUNT}, "other": {"github_account": ACCOUNT}}
+        agents = {self.name: {"github_account": ACCOUNT, "session_note": False}, "other": {"github_account": ACCOUNT}}
         config = {"folder_id": FOLDER_ID, "scratchpad_id": SCRATCHPAD_ID, "agents": agents, **changes}
         self.config.write_text(json.dumps({key: value for key, value in config.items() if value is not None}))
 
     def use_session_notes(self, value=True, **changes) -> None:
         self.write_config(agents={self.name: {"github_account": ACCOUNT, "session_note": value}}, **{"agent_tasks_id": TASKS_ID, **changes})
+
+    def write_ignored_keys(self, session_note) -> None:
+        """Keys that the park and create don't use any more, with values of the wrong type."""
+        agents = {self.name: {"github_account": ACCOUNT, "session_note": session_note}}
+        self.write_config(agents=agents, scratchpad_id=5, handoffs_folder_id=[], mac_agents="agy")
 
     def session_list(self) -> list[dict]:
         file = self.folder / "state" / f"{self.name}_sessions.jsonl"
@@ -279,6 +284,9 @@ class Machine:
         raise AssertionError(f"the contract lists no such nn-gdocs command: {arguments}")
 
     # --- looking back
+
+    def gdocs_commands(self) -> list[list[str]]:
+        return [command for command in self.commands if Path(command[0]).name == "nn-gdocs"]
 
     def started(self) -> list[list[str]]:
         return [command for command in self.commands if command[:2] == ["tmux", "new-session"]]
