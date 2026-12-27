@@ -419,47 +419,62 @@ def test_the_temporary_folders_are_in_memory_when_it_has_space(repo, start, tmp_
         assert not folder.exists()
 
 
-SLOW_PYTEST = """
-import os, sys, time
+SLOW_TEST = """
+import os, time
 from pathlib import Path
-folder = Path(os.environ["PYTEST_DEBUG_TEMPROOT"])
-(folder / "left_behind").write_text("x")
-part = Path(__file__).with_name("part")
-part.write_text(str(folder))
-part.rename(part.with_name("started"))
-time.sleep(60)
+def test_slow(tmp_path):
+    part = Path(__file__).with_name("part")
+    part.write_text("\\n".join([os.environ["PYTEST_DEBUG_TEMPROOT"], str(Path.home()), str(tmp_path)]))
+    part.rename(part.with_name("started"))
+    time.sleep(60)
+"""
+# Python runs a sitecustomize.py on PYTHONPATH at its start. With no space in memory, every folder is made in the usual one.
+FULL_DISK = """
+import os
+from types import SimpleNamespace
+os.statvfs = lambda path: SimpleNamespace(f_frsize=1, f_bsize=1, f_blocks=10**12, f_bfree=0, f_bavail=0, f_flag=0)
 """
 
 
+def _copy_own_code(repo: Repo) -> None:
+    """Copy this command, the NN modules that are imported in this run, which include all that it needs, and both conftest.py files."""
+    source = Path(nn.__file__).parents[1]
+    imported = [Path(module.__file__) for name, module in list(sys.modules.items()) if name.split(".")[0] == "nn" and getattr(module, "__file__", None)]
+    own = [source / "conftest.py", source / "nn" / "conftest.py", (source.parent / CODE).with_name("__main__.py")]
+    for path in {*imported, *own}:
+        if path.is_relative_to(source) and "tests" not in path.parts[len(source.parts) :]:
+            repo.write(f"src/{path.relative_to(source)}", path.read_text(encoding="utf-8"))
+
+
 @pytest.mark.parametrize("whole_group", [True, False], ids=["every process", "the command alone"])
-def test_sigterm_deletes_the_temporary_folder_and_exits_2_without_a_result(tmp_path, whole_group):
-    """The real command, in a repository that holds a copy of its code, with a program in pytest's place."""
-    repo, fakes, usual = Repo(tmp_path / "repo"), tmp_path / "fakes", tmp_path / "usual"
-    code = Path(nn.__file__).parent
-    shutil.copytree(
-        code, repo.top / "src" / "nn", ignore=lambda folder, names: [n for n in names if n == "tests" or not (n.endswith(".py") or Path(folder, n).is_dir())]
-    )
+def test_sigterm_leaves_no_temporary_folder_and_exits_2_without_a_result(tmp_path, whole_group):
+    """The real command and the real pytest, in a repository that holds a copy of the command's code."""
+    repo, start, usual = Repo(tmp_path / "repo"), tmp_path / "start", tmp_path / "usual"
+    _copy_own_code(repo)
     repo.git("init", "--quiet", "--initial-branch=zoo_branch")
     repo.commit()
     repo.git("update-ref", "refs/remotes/origin/main", "HEAD")
-    repo.write(TESTS + "whole__test.py")
-    fakes.mkdir()
+    repo.write(TESTS + "whole__test.py", SLOW_TEST)
+    start.mkdir()
     usual.mkdir()
-    (fakes / "pytest.py").write_text(SLOW_PYTEST, encoding="utf-8")
-    environment = {**os.environ, "TMPDIR": str(usual), "PYTHONPATH": f"{fakes}:{repo.top / 'src'}"}
+    (start / "sitecustomize.py").write_text(FULL_DISK, encoding="utf-8")
+    kept = {name: value for name, value in os.environ.items() if not name.startswith("PYTEST_")}
+    environment = {**kept, "TMPDIR": str(usual), "PYTHONPATH": f"{start}:{repo.top / 'src'}"}
     command = [sys.executable, "-m", "nn.test_systems.affected_tests_run"]
     with (tmp_path / "out").open("w") as out, (tmp_path / "err").open("w") as err:
         run = subprocess.Popen(command, cwd=repo.top, env=environment, stdout=out, stderr=err, start_new_session=True)
+    started = repo.top / TESTS / "started"
     try:
         deadline = time.monotonic() + 30
-        while not (fakes / "started").exists():
+        while not started.exists():
             assert run.poll() is None and time.monotonic() < deadline, (tmp_path / "err").read_text()[-300:]
             time.sleep(0.05)
-        folder = Path((fakes / "started").read_text())
-        assert folder.is_dir()
+        folder, home, test_folder = map(Path, started.read_text().splitlines())
+        assert folder.is_dir() and folder.is_relative_to(usual)
+        assert home.is_relative_to(folder) and test_folder.is_relative_to(folder)
         os.killpg(run.pid, signal.SIGTERM) if whole_group else run.terminate()
         assert run.wait(timeout=10) == 2
-        assert not folder.exists() and list(usual.iterdir()) == []
+        assert list(usual.iterdir()) == []
         assert (tmp_path / "out").read_text() == ""
     finally:
         with contextlib.suppress(ProcessLookupError):

@@ -96,12 +96,12 @@ def test_a_normal_run_keeps_everything_in_memory(tmp_path, arguments, worker) ->
 
 @needs_memory
 @pytest.mark.parametrize("options", [[], ["-n", "2"]], ids=["one process", "-n 2"])
-def test_pytest_debug_temproot_still_says_where_tmp_path_is(tmp_path, options) -> None:
+def test_pytest_debug_temproot_says_where_tmp_path_and_the_home_are(tmp_path, options) -> None:
     root = tmp_path / "root"
     root.mkdir()
     seen, _ = _pytest_run(tmp_path, *options, "src", PYTEST_DEBUG_TEMPROOT=str(root))
-    assert Path(seen["tmp_path"]).is_relative_to(root)
-    assert _not_moved(seen, tmp_path, ("variable", "at_import", "tempfile", "child", "home")) == {}
+    assert _outside(seen, root, ("tmp_path", "home")) == {}
+    assert _not_moved(seen, tmp_path, ("variable", "at_import", "tempfile", "child")) == {}
 
 
 @pytest.mark.parametrize(("free", "flag"), [(10, 0), (9 * GB, os.ST_NOEXEC)], ids=["too little space", "no programs"])
