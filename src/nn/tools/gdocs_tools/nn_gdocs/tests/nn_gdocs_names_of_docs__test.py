@@ -315,6 +315,62 @@ def test_a_name_that_replaces_monospaced_text_stays_plain(google, titles, run_ok
     assert doc.view() == real(f"uv sync tools__contract now\nEnd. <{CONTROL}>\n")
 
 
+# New text in place of code. "$ " marks a line in a monospaced font, in the old and in the wanted text. Each has: how the change is made, the old lines, the
+# text to find in them, the new text, the lines after it, and whether a warning speaks of the font.
+IN_PLACE_OF_CODE = {
+    "item": ("edit", "$ old", "old", "- tools__contract", "<tools__contract>", True),
+    "heading": ("suggest", "$ old", "old", "# tools__contract", "<tools__contract>", True),
+    "numbered_item": ("change_list", "$ old", "old", "1. tools__contract", "<tools__contract>", True),
+    "plain_line_above_an_item": ("change_list", "$ old\n$ low", "old\nlow", "NN Glossary\n- tools__contract", "<NN Glossary>\n<tools__contract>", True),
+    "same_line_above_an_item": ("suggest", "$ same\n$ old", "same\nold", "same\n- tools__contract", "$ same\n<tools__contract>", True),
+    "plain_line": ("edit", "$ old", "old", "cat tools__contract", "$ cat tools__contract", False),
+    "item_in_place_of_an_item": ("suggest", "- $ old", "old", "- tools__contract", "$ tools__contract", False),
+    "heading_in_place_of_a_heading": ("change_list", "# $ old", "old", "## tools__contract", "$ tools__contract", False),
+    "between_old_fences": ("edit", "$ ```\n$ old\n$ ```", "old", "- tools__contract", "$ ```\n$ - tools__contract\n$ ```", False),
+    "between_new_fences": ("suggest", "$ old", "old", "```\n- tools__contract\n```", "$ ```\n$ - tools__contract\n$ ```", False),
+    "more_plain_lines": ("change_list", "$ old", "old", "cat tools__contract\nls", "$ cat tools__contract\n$ ls", True),
+    "draft_item_with_the_old_words": ("draft", "$ old", "old", "- old tools__contract", "old <tools__contract>", True),
+    "draft_neighbors": ("draft", "$ old\n$ low", "old\nlow", "- tools__contract\nlow NN Glossary", "<tools__contract>\nlow <NN Glossary>", True),
+    "draft_same_line_between": (
+        "draft",
+        "$ old\n$ same\n$ low",
+        "old\nsame\nlow",
+        "- tools__contract\nsame\nlow NN Glossary",
+        "<tools__contract>\n$ same\n$ low NN Glossary",
+        True,
+    ),
+    "draft_item_added": ("draft", "$ old", "old", "old\n- new", "$ old\n$ new", False),
+    "draft_number_added": ("draft", "$ old", "old", "1. old", "$ 1. old", False),
+}
+
+
+@pytest.mark.parametrize(("how", "old", "find", "new", "after", "warns"), IN_PLACE_OF_CODE.values(), ids=IN_PLACE_OF_CODE)
+def test_new_text_in_place_of_code_stays_code_unless_it_makes_an_item_or_a_heading(
+    google, titles, run_command, run_mcp_tool, tmp_path, how, old, find, new, after, warns
+) -> None:
+    lines = [re.fullmatch(r"(- )?(# )?(\$ )?(.*)", line).groups() for line in old.splitlines()]
+    code = [
+        google.text(f"{words}\n", bullet=bool(item), style="HEADING_1" if heading else None, font="Courier New" if font else None)
+        for item, heading, font, words in lines
+    ]
+    doc = google.add(google.text("Owner: x · #edit\n"), *code, google.text("End.\n"), title=OWN_TITLE)
+    before = doc.fonts()
+    if how == "draft":
+        file = Path(run_command("doc_draft_save", google.doc_id, "--dir", str(tmp_path)).out["draft"])
+        assert file.read_text().count(find) == 1, file.read_text()
+        file.write_text(file.read_text().replace(find, new))
+        out = run_command("doc_draft_apply", str(file)).out
+    elif how == "change_list":
+        out = run_mcp_tool("gdocs_doc_change_list_apply", doc_id_or_url=google.doc_id, changes=[{"op": "replace", "find": find, "text": new}])
+    else:
+        out = run_command(f"{how}-replace", google.doc_id, "--find", find, "--replace", new).out
+    assert out["output_state"] in {"ok", "applied"}, out
+    assert doc.view().splitlines()[1:-1] == real(after.replace("$ ", "")).splitlines()
+    assert doc.fonts()[1:-1] == [{"Courier New"} if line.startswith("$ ") else {None} for line in after.splitlines()], doc.fonts()
+    assert any("font" in warning for warning in out["warnings"]) == warns, out["warnings"]
+    assert how != "suggest" or doc.fonts(accepted=False) == before
+
+
 def test_the_docs_own_title_stays_plain(google, titles, run_ok) -> None:
     doc = google.add(google.text("Text.\n"), title=OWN_TITLE)
     out = run_ok("edit-append", "--text", f" {OWN_TITLE} and {CONTROL}.")
