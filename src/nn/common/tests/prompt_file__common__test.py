@@ -3,7 +3,7 @@ from pathlib import Path
 import pytest
 
 from nn.agent_systems.mini_agents.mini_agent_start import mini_agent_start
-from nn.agent_systems.named_agents import named_agent_context_handoff_hook, named_agent_session_handoff_note, named_agent_start
+from nn.agent_systems.named_agents import named_agent_context_handoff_hook, named_agent_session_handoff_note, named_agent_standing_text, named_agent_start
 from nn.common.prompt_file__common import PromptFileError, read_prompt_file
 from nn.design_to_main.code_review.pull_request_mini_agent_review import pull_request_mini_agent_review
 from nn.design_to_main.code_review.pull_request_review import pull_request_review
@@ -27,6 +27,11 @@ REAL_PROMPT_FILES = {
     },
     named_agent_session_handoff_note.RESUMED_PROMPT_FILE: {"snapshot": "2026-12-10 15:54 PST", "name": "trial-manager"},
     named_agent_session_handoff_note.CRASHED_AGAIN_PROMPT_FILE: {"transcript": "/t/old.jsonl"},
+    **{
+        REPO_ROOT / f"src/nn/agent_systems/agent_instructions/{kind}_standing_text__prompt.md": {"name": "trial-manager"}
+        for kind in ("named_agent", "test_manager", "coder", "test_coder")
+    },
+    named_agent_standing_text.AFTER_COMPACTION_PROMPT_FILE: {"instructions": "/x/trial-manager__instructions.md"},
     named_agent_context_handoff_hook.REMINDER_FILE: {"percent": 40, "threshold": 33, "name": "trial-manager"},
     expert.DOCUMENTATION_EXPERT_SYSTEM_PROMPT_FILE: {},
     expert.DOCUMENTATION_EXPERT_WARM_PROMPT_FILE: {"corpus": "every doc", "commit": "0123456789ab"},
