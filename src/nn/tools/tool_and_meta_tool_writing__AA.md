@@ -1,4 +1,4 @@
-Parent: [tools\_\_AA](./tools__AA.md) · Exports To: src/nn/tools/tool\_and\_meta\_tool\_writing\_\_AA.md · Owner: tools\_manager · Status: #raw · #edit · #last\_edit: 2026-12-26T22:55Z · #last\_fast\_review: 2026-12-26T22:55Z · #last\_full\_review: 2026-12-25T23:51Z
+Parent: [tools\_\_AA](./tools__AA.md) · Exports To: src/nn/tools/tool\_and\_meta\_tool\_writing\_\_AA.md · Owner: tools\_manager · Status: #raw · #edit · #last\_edit: 2026-12-26T23:39Z · #last\_fast\_review: 2026-12-26T22:55Z · #last\_full\_review: 2026-12-25T23:51Z
 
 Related: [tools\_\_list](./tools__list.md) · [NN\_glossary](../PIA/glossaries/docs/NN_glossary.md) · [python\_tooling\_\_HLD](./python_tooling/docs/python_tooling__HLD.md) · [naming\_\_AA](../PIA/naming__AA.md) · [code\_review\_\_runbook](../design_to_main/code_review/docs/code_review__runbook.md)
 
@@ -72,7 +72,7 @@ Never put a secret on a command line, in an argument list another process can se
 
 ## 7. Tests
 
-- Test each output\_state. Test an error path that this page doesn't require only if its failure, or a similar one, has happened or can be predicted; if neither is so, leave out the path too (section 6).
+- Test each output\_state, and each error path whose failure, or a similar one, has happened or can be predicted, even if two such paths give the same output\_state. If neither is so and this page doesn't require the path, leave out both the path and its test (section 6).
 - Inject the tool's paths, process runner, clock and API client, so that no test touches real state: never the real \~/.claude.json, a live Google Doc, GitHub, tmux or a model. Two things are not tests in this sense and do use the real ones: the trial run below, and an agent eval, which runs a prompt on its real model.
 - When two tools speak to each other (one writes what the other parses), add a round-trip test through both.
 - Assert the lines an agent must act on in each message, so rewording them away fails a test.

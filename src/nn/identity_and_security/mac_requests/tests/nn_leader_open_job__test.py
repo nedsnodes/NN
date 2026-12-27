@@ -210,14 +210,32 @@ def test_an_unreadable_record_of_a_running_claude_starts_nothing(leader_mac: Lea
     assert_starts_nothing(leader_mac)
 
 
+@pytest.mark.parametrize("kind", ["not JSON", "no cwd"])
+@pytest.mark.parametrize("sign", ["its own name", "another record", "a tmux session"])
+def test_an_unreadable_record_comes_before_every_sign_that_the_leader_is_open(leader_mac: LeaderMac, kind: str, sign: str) -> None:
+    if sign == "another record":
+        leader_mac.add_session(100, bridgeSessionId=SESSION)
+        leader_mac.add_session(102, bridgeSessionId=SESSION)
+    elif sign == "a tmux session":
+        leader_mac.tmux_sessions.add("nn-leader")
+    record = {"name": "nn-leader", "bridgeSessionId": SESSION} if sign == "its own name" else {}
+    if kind == "not JSON":
+        leader_mac.add_session(101, text=json.dumps({"cwd": str(leader_mac.worktree), **record})[:-1])
+    else:
+        leader_mac.add_session(101, cwd=None, **record)
+    assert_starts_nothing(leader_mac)
+
+
 @pytest.mark.parametrize("kind", UNREADABLE)
 def test_an_unreadable_record_of_an_ended_process_is_ignored(leader_mac: LeaderMac, kind: str) -> None:
     add_unreadable(leader_mac, kind, command=None)
     assert_opened(leader_mac)
 
 
-def test_an_unreadable_folder_of_records_starts_nothing(leader_mac: LeaderMac) -> None:
+@pytest.mark.parametrize("tmux_sessions", [set(), {"nn-leader"}], ids=["alone", "with a tmux session"])
+def test_an_unreadable_folder_of_records_starts_nothing(leader_mac: LeaderMac, tmux_sessions: set[str]) -> None:
     leader_mac.add_session(101, bridgeSessionId=SESSION)
+    leader_mac.tmux_sessions |= tmux_sessions
     leader_mac.on_start = lambda: None
     leader_mac.sessions.chmod(0o000)
     try:
