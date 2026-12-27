@@ -362,6 +362,7 @@ IN_PLACE_OF_CODE = {
     ),
     "same_line_above_an_item_in_place_of_text": ("change_list", "$ same\nold", "same\nold", "same\n- tools__contract", "$ same\n<tools__contract>", False),
     "same_item_above_an_item": ("change_list", "- same\n$ old", "same\nold", "same\n- tools__contract", "same\n<tools__contract>", True),
+    "item_that_joins_a_list_of_code": ("change_list", "$ old\n1. $ low", "old", "new\n1. tools__contract", "new\n<tools__contract>\n$ low", True),
 }
 
 
@@ -369,9 +370,10 @@ IN_PLACE_OF_CODE = {
 def test_new_text_in_place_of_code_stays_code_unless_it_makes_an_item_or_a_heading(
     google, titles, run_command, run_mcp_tool, tmp_path, how, old, find, new, after, warns
 ) -> None:
-    lines = [re.fullmatch(r"(- )?(# )?(\$ )?(.*)", line).groups() for line in old.splitlines()]
+    lines = [re.fullmatch(r"(- |1\. )?(# )?(\$ )?(.*)", line).groups() for line in old.splitlines()]
+    kinds = {None: False, "- ": True, "1. ": "number"}
     code = [
-        google.text(f"{words}\n", bullet=bool(item), style="HEADING_1" if heading else None, font="Courier New" if font else None)
+        google.text(f"{words}\n", bullet=kinds[item], style="HEADING_1" if heading else None, font="Courier New" if font else None)
         for item, heading, font, words in lines
     ]
     tag = "#suggest" if how == "suggested_draft" else "#edit"
@@ -388,6 +390,7 @@ def test_new_text_in_place_of_code_stays_code_unless_it_makes_an_item_or_a_headi
         out = run_command(f"{how}-replace", google.doc_id, "--find", find, "--replace", new).out
     assert out["output_state"] in {"ok", "applied"}, out
     assert doc.view().splitlines()[1:-1] == real(after.replace("$ ", "")).splitlines()
+    assert len(set(doc.lists().values())) <= 1, doc.lists()  # a new item beside an old one is in its list
     assert doc.fonts()[1:-1] == [{"Courier New"} if line.startswith("$ ") else {None} for line in after.splitlines()], doc.fonts()
     # Lines of ``` are the way to get a dropped code font back, so only the warning that it was dropped names them.
     dropped = not all(line.startswith("$ ") for line in after.splitlines())
