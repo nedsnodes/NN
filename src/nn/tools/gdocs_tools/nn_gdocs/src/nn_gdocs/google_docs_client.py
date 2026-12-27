@@ -77,6 +77,7 @@ from nn_gdocs.doc_text_index import (
     split_list_markers,
     starts_with_header_lines,
     styles_not_to_take,
+    styles_taken_at,
     text_around,
     utf16_len,
 )
@@ -673,6 +674,7 @@ def build_list_paragraph_requests(
     if not (list_lines or headings or numbers.lines or numbers.is_rest or clear_inherited_bullets or ends_list or place.in_heading or goes_above):
         return []
     keeps_last_line = goes_above or not last_line_ends_paragraph
+    is_above_words = bool(last and place.at_start and not last_line_ends_paragraph)  # so the first line is a paragraph of its own
     reqs: list[dict[str, Any]] = []
     offset = first_start = base_index
     for n, line in enumerate(lines):
@@ -685,7 +687,7 @@ def build_list_paragraph_requests(
             bulleted = True
         elif n in numbers.lines:
             bulleted = n in numbers.new_lists
-        elif (n == 0 and not goes_above) or (n == last and keeps_last_line):
+        elif (n == 0 and not goes_above and not is_above_words) or (n == last and keeps_last_line):
             continue
         if n in numbers.items and not place.in_heading:
             continue
@@ -1245,7 +1247,7 @@ class Replacement:
         """
         if not self.numbers.new_lists:
             return []
-        first_at = requests[0]["insertText"]["location"]["index"] if together else 0
+        first_at = requests[0]["insertText"]["location"]["index"] if together and "insertText" in requests[0] else 0
         # Of the requests that put those lines in, only the deletion of old words in front of them moves them.
         deletions = [r for r in requests[:together] if r.get("deleteContentRange", {"range": {"startIndex": first_at}})["range"]["startIndex"] < first_at]
         later = [*deletions, *requests[together:]]
@@ -1564,6 +1566,11 @@ def build_insertion(
             find_names=find_names_at(index),
             ends_list=ends_list,
         )["requests"]
+        if is_moved and (taken := styles_taken_at(_tab_body(raw, tab_id, tab_id_only), index)):
+            # The words of that item say nothing about the new one. The line break that now ends the item above keeps its style, which its number has too.
+            plain = parse_new_text(text, here, at_start=here.at_start).plain
+            span = (int(plain.startswith("\n")), utf16_len(plain), {})
+            requests += _text_style_requests(index, plain, [span], ",".join(taken), anchor.tab_id)
     if not requests:
         raise ValueError("Inserted text must not be empty.")
     return requests

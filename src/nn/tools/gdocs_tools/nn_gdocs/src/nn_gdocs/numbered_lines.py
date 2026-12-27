@@ -333,6 +333,9 @@ class _Settler:
                     later = [runs[k][0] for k in range(run_number + 1, len(runs)) if numbers[runs[k][0]] == typed[-1] + 1]
                     mark, reason = self._start_list(typed, lines[later[0]] if later else "", slots[a : b + 1])
                 if reason:
+                    settled.items_beside += [
+                        (item, item is above) for item in (above, below) if item and item.level == 0
+                    ]  # an indented one is still there when a list is made
                     settled.reasons.append(f"{_shown(part)} {'stays' if len(part) == 1 else 'stay'} as typed text, not a numbered list: {reason}")
                 if mark == _NEW_LIST:  # beside other changes, Google can still put it into a list
                     settled.counted += [_CountedLine(n, lines[n], "", False, numbers[n], place_of(n)) for n in range(a, b + 1)]

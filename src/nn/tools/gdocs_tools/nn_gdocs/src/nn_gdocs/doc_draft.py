@@ -1060,7 +1060,8 @@ def apply_draft(client: GoogleDocsClient, draft: Path, *, mode: ChangeMode = "au
                 + (
                     ""
                     if _keeps_marks_as_typed(base)
-                    else " For a real one it takes two drafts: delete the line in the first, and add it as a new line in one saved after that. Its comments go with the old line."
+                    else " For a real one it takes two drafts: delete the line in the first and, once the doc no longer has it (a suggested deletion must be accepted first), "
+                    "add it in a new draft, as 1. or right above or below an item of a numbered list. Its comments go with the old line."
                 )
                 for line in found.typed_numbers
             ),
