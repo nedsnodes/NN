@@ -20,7 +20,7 @@ from collections.abc import Callable, Mapping
 from pathlib import Path
 
 from nn.agent_systems.named_agents.named_agent_instructions_export import InstructionsExportError, export_named_agent_instructions
-from nn.agent_systems.named_agents.named_agent_standing_text import build_standing_text
+from nn.agent_systems.named_agents.named_agent_standing_text import build_standing_text, find_shared_texts
 from nn.agent_systems.named_agents.named_agent_start import NamedAgentStartPaths
 from nn.agent_systems.named_agents.named_agent_worktree_refresh import GIT_WORKTREE_REFRESH_COMMAND_TIMEOUT_S, refresh_named_agent_worktree
 
@@ -81,9 +81,11 @@ def describe_current_standing_text(name: str, paths: NamedAgentStartPaths, run: 
     output = f"{warning}Your instructions have changed. The text below replaces the instructions in your system prompt; where they differ, follow this one.\n\n{text}"
     if len(output) <= HOOK_OUTPUT_MAX_CHARACTERS:
         return output
+    shared = " and ".join(str(file) for file in find_shared_texts(name, paths.shared_texts))
     return cut_to_hook_limit(
         f"Your instructions have changed, and are too long to print here. Read {instructions_file} before you go on. "
-        f"It replaces the instructions in your system prompt; where they differ, follow the file.\n\n{warning}"
+        f'If it has the heading "Durable", only that part counts now, and with it {shared}: read those too. '
+        f"All this replaces the instructions in your system prompt; where they differ, follow the files.\n\n{warning}"
     )
 
 

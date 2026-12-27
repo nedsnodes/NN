@@ -59,17 +59,21 @@ def read_at_the_start_part(instructions_file: Path) -> str:
     return find_instructions_part(instructions, AT_THE_START_HEADING) or ""
 
 
+def find_shared_texts(name: str, shared_texts: Path) -> list[Path]:
+    """The files that NAME's standing text takes in after its own part "Durable"."""
+    kind_text = next((file for pattern, file in SHARED_TEXTS_FOR_KINDS if pattern.fullmatch(name)), None)
+    return [shared_texts / file for file in (kind_text, SHARED_TEXT_FOR_ALL) if file]
+
+
 def build_standing_text(name: str, instructions_file: Path, shared_texts: Path) -> str:
     """Raises PromptFileError if a shared text is missing or unusable, and OSError or UnicodeDecodeError if the instructions file is."""
     instructions = instructions_file.read_text(encoding="utf-8")
     durable = find_instructions_part(instructions, DURABLE_HEADING)
     if durable is None:
         return instructions
-    kind_text = next((file for pattern, file in SHARED_TEXTS_FOR_KINDS if pattern.fullmatch(name)), None)
     pieces = [
         durable,
-        read_prompt_file(shared_texts / kind_text, name=name) if kind_text else "",
-        read_prompt_file(shared_texts / SHARED_TEXT_FOR_ALL, name=name),
+        *(read_prompt_file(file, name=name) for file in find_shared_texts(name, shared_texts)),
         read_prompt_file(AFTER_COMPACTION_PROMPT_FILE, instructions=instructions_file),
     ]
     return "\n\n".join(filter(None, (piece.strip() for piece in pieces))) + "\n"

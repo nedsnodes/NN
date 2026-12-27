@@ -43,7 +43,7 @@ SESSION_HANDOFF_NOTE_PROMPT_FILE = Path(__file__).with_name("named_agent_session
 SESSION_HANDOFF_NOTE_NN_LEADER_PROMPT_FILE = Path(__file__).with_name("named_agent_session_handoff_note__nn_leader__prompt.md")
 SESSION_HANDOFF_NOTE_PREVIOUS_DIALOG_PROMPT_FILE = Path(__file__).with_name("named_agent_session_handoff_note__previous_dialog__prompt.md")
 SESSION_HANDOFF_NOTE_REOPENED_PROMPT_FILE = Path(__file__).with_name("named_agent_session_handoff_note__reopened__prompt.md")
-FIRST_PROMPT_MAX_BYTES = 47_000  # less than the 48,000 that a first prompt may have, for the line that says what was cut
+FIRST_PROMPT_MAX_BYTES = 47_999
 # Four such sections fit in it.
 SESSION_HANDOFF_NOTE_SECTION_MAX_BYTES = 10_000
 SESSION_HANDOFF_NOTE_REPOSITORIES = ("nedsnodes/NN", "nedsnodes/nn-gdocs")
@@ -115,13 +115,19 @@ def build_session_handoff_note_first_prompt(
 
 
 def join_first_prompt(parts: list[str], at_the_start: str, instructions: Path) -> str:
-    """Join the parts, with at_the_start after the first one; it gets the room that they leave."""
-    if at_the_start:
-        room = FIRST_PROMPT_MAX_BYTES - len("\n\n".join(parts).encode("utf-8"))
-        text, was_cut = cut_to_utf8_bytes(at_the_start, max(0, room))
-        cut_notice = f"\n(Cut here: read the rest in {instructions}.)" if was_cut else ""
-        parts = [parts[0], f"## At the start, from your instructions\n{text}{cut_notice}", *parts[1:]]
-    return "\n\n".join(filter(None, parts))
+    """Join the parts, with at_the_start after the first one, cut if the prompt would be too long."""
+
+    def join(section: str) -> str:
+        return "\n\n".join(filter(None, [parts[0], section, *parts[1:]]))
+
+    if not at_the_start:
+        return join("")
+    heading, cut_notice = "## At the start, from your instructions\n", f"\n(Cut here: read the rest in {instructions}.)"
+    prompt = join(heading + at_the_start)
+    if len(prompt.encode("utf-8")) <= FIRST_PROMPT_MAX_BYTES:
+        return prompt
+    room = FIRST_PROMPT_MAX_BYTES - len(join(heading + cut_notice).encode("utf-8"))
+    return join(heading + cut_to_utf8_bytes(at_the_start, max(0, room))[0] + cut_notice)
 
 
 def build_session_handoff_note_fallback_prompt(name: str, session: SessionPlan, opening: str, at_the_start: str, instructions: Path, provenance: str) -> str:
