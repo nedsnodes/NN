@@ -1626,10 +1626,10 @@ def test_the_last_note_stays_in_the_previous_dialog_whatever_follows_it(read_dia
     assert NOTE in dialog and NOTE in text and "LATER" in dialog and says_left_out(dialog) == []
 
 
-MAYBE_NO_NOTE = {  # the records of a turn in which NAME parked, up to the next message
+MAYBE_NO_NOTE = {  # a turn in which NAME parked, and what follows up to a message of another agent, so that the next turn's note is a later one
     "the user wrote at its start": [USER_WROTE, *A_PARK, writes("THE TEXT"), hears("MESSAGE")],
     "the user wrote meanwhile": [hears("MESSAGE"), USER_WROTE_MEANWHILE, *A_PARK, writes("THE TEXT"), hears("MESSAGE")],
-    "the user's message follows": [hears("MESSAGE"), *A_PARK, writes("THE TEXT"), USER_WROTE],
+    "the user's message follows": [hears("MESSAGE"), *A_PARK, writes("THE TEXT"), USER_WROTE, writes("AN ANSWER"), hears("MESSAGE")],
     "it comes only before the park": [hears("MESSAGE"), *parks(1, "THE TEXT", park_output()), hears("MESSAGE")],
     "a tool call follows": [hears("MESSAGE"), *A_PARK, writes("THE TEXT"), ONLY_A_TOOL_CALL, hears("MESSAGE")],
 }
