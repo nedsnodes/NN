@@ -270,6 +270,9 @@ LEFT_OUT = {
     "a subagent's report, in blocks": user([text(REPORT)], "peer"),
     "a subagent's report, during a turn": queued(REPORT, "peer"),
     "a subagent's report, between notices": user(f"Another Claude session sent a message:\n{REPORT}\n\n{REPORT_NOTICE}", "peer", isMeta=True),
+    "a subagent's report, between notices, from work under way": user(
+        f"Another Claude session sent a message while you were working:\n{REPORT}\n\n{REPORT_NOTICE}", "peer", isMeta=True
+    ),
     "a subagent's message": agent("No tool.", isSidechain=True),
     "a subagent's prompt": user("No tool.", isSidechain=True),
 }
