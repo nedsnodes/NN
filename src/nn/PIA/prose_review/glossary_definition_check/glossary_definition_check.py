@@ -7,10 +7,11 @@ CASES is a JSON file, or - for stdin: a list with one object for each term. This
     [{"term": "#live", "definition": "The user approved it, and all of it is running. one_of doc_readiness.",
       "examples": [{"example": "The user approved a doc, and all that it describes runs. Is #live right?", "covered": true},
                    {"example": "Nobody has asked the user about a new doc yet. Is #live right?", "covered": false}]}]
-Without definition, the wording in NN_glossary is tested. A term that isn't in NN_glossary yet also needs names, a list of
-all the ways it is written. The output lists each example that a reader got wrong or called unclear. The cause can be an
-unclear definition, a mistaken right answer or a slip of the reader: if two or three readers got it wrong, look first at the
-definition and the right answer. prose_review__contract, section 4, says the rest.
+Without definition, the wording in NN_glossary is tested, as if every pending suggestion there were accepted. To test a
+row's current wording while a suggestion waits, give that wording as definition. A term that isn't in NN_glossary yet also
+needs names, a list of all the ways it is written. The output lists each example that a reader got wrong or called unclear.
+The cause can be an unclear definition, a mistaken right answer or a slip of the reader: if two or three readers got it
+wrong, look first at the definition and the right answer. prose_review__contract, section 4, says the rest.
 """
 
 from __future__ import annotations
@@ -29,7 +30,7 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any, TextIO
 
-from nn.agent_systems.mini_agents.mini_agent_start.mini_agent_start import MiniAgentContextPack, read_mini_agent_setup, run_mini_agent_job
+from nn.agent_systems.mini_agents.mini_agent_start.mini_agent_start import MiniAgentContextPack, MiniAgentSetup, read_mini_agent_setup, run_mini_agent_job
 from nn.common.command_frame__common import ToolArgumentParser, print_tool_output
 from nn.common.external_tool_wrapper__common import ExternalToolTypeError, read_external_tool_input
 from nn.common.nn_gdocs_run__common import run_nn_gdocs
@@ -171,8 +172,13 @@ def put_cases_in_rows(cases: Sequence[TermCase], rows: Sequence[GlossaryRow]) ->
         elif place is None:
             places.append(len(table))
             table.append(GlossaryRow(case.names, _show_in_one_line(case.definition)))
-        elif case.names is not None:
+        elif case.names is not None and case.term in table[place].names:
             problems.append(f"{case.term} has names, but NN_glossary already has the row {', '.join(table[place].names)}. Leave names out.")
+        elif case.names is not None:
+            known = next(name for name in names if name in table[place].names)
+            problems.append(
+                f"{case.term} is new, but one of its names, {known}, already has the row {', '.join(table[place].names)} in NN_glossary. Correct {known} in names."
+            )
         else:
             places.append(place)
             if case.definition is not None:
@@ -213,12 +219,15 @@ def _shuffle(case: TermCase) -> list[Example]:
 # --- The readers ---
 
 
-def ask_readers(batches: Sequence[Batch], home: Path, job_runner: JobRunner) -> list[list[dict[str, Any]]]:
-    """For each batch, the records of its readers."""
+def read_reader_setup() -> tuple[MiniAgentSetup, MiniAgentContextPack]:
+    """The readers' setup, and their whole system prompt: one sentence, because a reader must know nothing of NN but the definitions."""
     setup = read_mini_agent_setup(SETUP_FILE)
-    # The whole system prompt is this one sentence: a reader must know nothing of NN but the definitions.
     text = read_prompt_file(FOLDER / setup.files[0]) + "\n"
-    pack = MiniAgentContextPack(text=text, sha256=hashlib.sha256(text.encode("utf-8")).hexdigest())
+    return setup, MiniAgentContextPack(text=text, sha256=hashlib.sha256(text.encode("utf-8")).hexdigest())
+
+
+def ask_readers(batches: Sequence[Batch], setup: MiniAgentSetup, pack: MiniAgentContextPack, home: Path, job_runner: JobRunner) -> list[list[dict[str, Any]]]:
+    """For each batch, the records of its readers."""
 
     def ask(brief: str) -> dict[str, Any]:
         with tempfile.TemporaryDirectory(prefix="nn_glossary_definition_check_") as empty:
@@ -268,12 +277,13 @@ def check_definitions(
     source: str, dry_run: bool, *, stdin: TextIO, home: Path, runner: Callable[..., subprocess.CompletedProcess], job_runner: JobRunner
 ) -> dict[str, Any]:
     cases = read_cases(source, stdin)
+    setup, pack = read_reader_setup()
     batches = build_batches(cases, read_glossary(home, runner))
     counts = {"terms": len(cases), "examples": sum(len(batch.examples) for batch in batches)}
     if dry_run:
         return {"output_state": "planned", "dry_run": True, **counts, "briefs": [batch.brief for batch in batches]}
     findings, reasons, cost_usd = [], [], 0.0
-    for number, (batch, records) in enumerate(zip(batches, ask_readers(batches, home, job_runner), strict=True), 1):
+    for number, (batch, records) in enumerate(zip(batches, ask_readers(batches, setup, pack, home, job_runner), strict=True), 1):
         readings = []
         for record in records:
             cost_usd += record.get("cost_usd") or 0.0
