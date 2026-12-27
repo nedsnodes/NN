@@ -94,13 +94,16 @@ class FakeNnGdocs:
             ]
         }
 
-    def rename_one(self, doc_id: str, title: str, expected: str | None) -> Json:
+    def rename_one(self, doc_id: str, title: str, expected: str | None, *, dry_run: bool = False) -> Json:
         doc = self.state["docs"].get(doc_id) or self.state["folders"].get(doc_id)
         if doc is None:
             return {"output_state": "not_found", "changed": False, "document_id": doc_id, "reasons": ["not there"]}
         old = doc["title"]
         if old not in (title, expected or old):
             return {"output_state": "refused", "changed": False, "document_id": doc_id, "title": old, "reasons": [f"the title is {old}, not {expected}"]}
+        if dry_run:
+            would = {"output_state": "would_rename", "changed": old != title, "dry_run": True}
+            return would | {"document_id": doc_id, "title": title, "reasons": [], "warnings": []}
         link_words = expected if old == title else old
 
         def change() -> None:
@@ -122,13 +125,15 @@ class FakeNnGdocs:
         return {"output_state": "renamed", "changed": old != title, "document_id": doc_id, "title": title, "reasons": [], "warnings": []}
 
     def rename(self, arguments: list[str]) -> Json:
-        extra: Json = {"dry_run": False, "reasons": [], "warnings": [], "links": [], "links_left": [], "docs_failed": []}
+        dry_run = "--dry-run" in arguments
+        extra: Json = {"dry_run": dry_run, "reasons": [], "warnings": [], "links": [], "links_left": [], "docs_failed": []}
         if arguments[0] != "--changes":
             expected = arguments[arguments.index("--expect-title") + 1] if "--expect-title" in arguments else None
-            return extra | self.rename_one(arguments[0], arguments[arguments.index("--title") + 1], expected)
-        renames = [self.rename_one(c["doc"], c["title"], c.get("expect_title")) for c in json.load(sys.stdin)]
-        done = [r for r in renames if r["output_state"] == "renamed"]
-        state = "renamed" if len(done) == len(renames) else "unfinished" if done else "refused"
+            return extra | self.rename_one(arguments[0], arguments[arguments.index("--title") + 1], expected, dry_run=dry_run)
+        renames = [self.rename_one(c["doc"], c["title"], c.get("expect_title"), dry_run=dry_run) for c in json.load(sys.stdin)]
+        good = "would_rename" if dry_run else "renamed"
+        done = [r for r in renames if r["output_state"] == good]
+        state = good if len(done) == len(renames) else "unfinished" if done else "refused"
         reasons = [reason for r in renames for reason in r["reasons"]]
         return extra | {"output_state": state, "changed": any(r["changed"] for r in renames), "renames": renames, "reasons": reasons}
 
