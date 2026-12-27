@@ -31,7 +31,7 @@ OWN_COMMAND = re.compile(rf"-m\s+nn\.operations\.maintenance\.{TOOL_NAME}\b")
 # around spaces; elsewhere, the value is quoted or ends at a space.
 _CREDENTIAL_NAME = r"[A-Z0-9_]*(?:PASSWORD|PASSWD|SECRET|TOKEN|API_KEY)="
 CREDENTIAL = re.compile(
-    rf"""^({_CREDENTIAL_NAME})(?!["'$<({{]).+$|\b({_CREDENTIAL_NAME})(?:"[^"$\n]+"|'[^'$\n]+'|[^\s"'$<({{]+)""",
+    rf"""^({_CREDENTIAL_NAME})(?!["'$<({{]).+$|\b({_CREDENTIAL_NAME})(?:"(?!\$)(?:[^"\\\n]|\\.)+"|'(?!\$)[^'\n]+'|(?!["'$<({{])[^\s"']+)""",
     re.MULTILINE,
 )
 WORKERS = 8  # half of ned-box's processors
