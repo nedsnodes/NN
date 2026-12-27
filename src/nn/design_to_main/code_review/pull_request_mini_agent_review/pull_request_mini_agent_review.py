@@ -115,6 +115,9 @@ PULL_REQUEST_MINI_AGENT_REVIEW_MARKER_PATTERN = re.compile(
 # nn-review1's token is narrowed to the PR's repository and what reviewing needs: read the PR, post the review.
 PULL_REQUEST_MINI_AGENT_REVIEW_TOKEN_PERMISSIONS = {"contents": "read", "pull_requests": "write"}
 PULL_REQUEST_MINI_AGENT_REVIEW_SEVERITIES = ("blocking", "important", "minor")
+REVIEW_FINDING_KINDS = ("failure", "broken_rule", "missing_test", "over_engineering", "exposed_data", "git_doc")
+REVIEW_KINDS_WITH_EVIDENCE = ("failure", "broken_rule")
+REVIEW_FINDING_KEYS = ("severity", "kind", "file", "line", "summary", "evidence_file", "evidence_quote")
 # What claude says when its sign-in is missing, expired or revoked. No field of its JSON output marks all of these.
 CLAUDE_SIGN_IN_FAILURE_PATTERN = re.compile(r"Please run /login|Failed to authenticate")
 
@@ -246,7 +249,47 @@ def validate_pull_request_mini_agent_review_answer(answer: dict) -> list[str]:
             problems.append(f"findings[{i}].line must be a positive integer or null")
         if not isinstance(finding.get("summary"), str) or not finding["summary"].strip():
             problems.append(f"findings[{i}].summary must be a non-empty string")
+        if finding.get("kind") not in REVIEW_FINDING_KINDS:
+            problems.append(f"findings[{i}].kind must be one of {list(REVIEW_FINDING_KINDS)}")
+        for key in ("evidence_file", "evidence_quote"):
+            if not isinstance(finding.get(key), str | None):
+                problems.append(f"findings[{i}].{key} must be a string or null")
     return problems
+
+
+def simplify_quoted_text(text: str) -> str:
+    """text without what a copied quote may lack: line breaks, indents, and Markdown's backslashes, stars and backticks."""
+    return " ".join(re.sub(r"[\\*`]", "", text).split())
+
+
+def find_quoted_text(quote: str, file: str, *, head_dir: Path, pack_text: str, description: str | None) -> str | None:
+    """Where the quote stands: in the file of the head that is named, in the PR's description or in the reviewer's rules. None: in none of them."""
+    path, wanted = head_dir / file, simplify_quoted_text(quote)
+    in_head = file and ".." not in Path(file).parts and path.resolve().is_relative_to(head_dir.resolve()) and path.is_file()
+    rules = file if not in_head and f"= FILE: {file} =" in pack_text else "NN's rules"  # a page of the rules, when the PR is in another repo
+    places = [(file, path.read_text(encoding="utf-8", errors="replace") if in_head else ""), ("the description", description or ""), (rules, pack_text)]
+    return next((place for place, text in places if wanted and wanted in simplify_quoted_text(text)), None)
+
+
+def drop_findings_without_evidence(answer: dict, *, head_dir: Path, pack_text: str, description: str | None) -> list[dict]:
+    """Keep in answer only the findings whose evidence is there, set its verdict from those, and return the dropped ones.
+
+    A failure must quote the real case that triggers it, and a broken rule the rule's words (REVIEW_KINDS_WITH_EVIDENCE). The
+    summary of a kept finding then also gives the quote, so every place that shows the finding shows its case."""
+    kept, dropped = [], []
+    for finding in answer["findings"]:
+        if finding["kind"] in REVIEW_KINDS_WITH_EVIDENCE:
+            quote = (finding.get("evidence_quote") or "").strip()
+            place = find_quoted_text(quote, finding.get("evidence_file") or "", head_dir=head_dir, pack_text=pack_text, description=description)
+            if place is None:
+                dropped.append(finding)
+                continue
+            label, ticks = "Real case" if finding["kind"] == "failure" else "Rule", build_code_fence(quote)
+            finding = {**finding, "summary": f"{finding['summary'].rstrip()} {label} ({place}): {ticks} {quote} {ticks}"}
+        kept.append(finding)
+    answer["findings"] = kept
+    answer["output_state"] = "request_changes" if any(f["severity"] in ("blocking", "important") for f in kept) else "approve"
+    return dropped
 
 
 EMAIL_PATTERN = re.compile(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}")
@@ -349,7 +392,7 @@ def build_find_brief_template(template: str, prompts: Path = PULL_REQUEST_MINI_A
 
 def build_check_brief(brief: str, findings: list[dict], role: str, prompts: Path = PULL_REQUEST_MINI_AGENT_REVIEW_PROMPT_FOLDER) -> str:
     """The second pass's brief: the whole brief, then the first pass's findings to check, and role, what this reviewer does beyond that."""
-    candidates = json.dumps([{key: finding.get(key) for key in ("file", "line", "summary")} for finding in findings], indent=1)
+    candidates = json.dumps([{key: finding.get(key) for key in REVIEW_FINDING_KEYS if key != "severity"} for finding in findings], indent=1)
     check = read_pull_request_mini_agent_review_prompt(prompts / PULL_REQUEST_MINI_AGENT_REVIEW_CHECK_PROMPT_PATH.name, candidates=candidates, role=role)
     return f"{brief}\n\n{check}"
 
@@ -544,6 +587,9 @@ def review_pull_request_with_mini_agent(
             answered = record["output_state"] == "answered"
             problems = validate_pull_request_mini_agent_review_answer(record["answer"]) if answered else record.get("reasons", [])
             result.output_state = "replayed" if answered and not problems else "error"
+            if result.output_state == "replayed":
+                dropped = drop_findings_without_evidence(record["answer"], head_dir=head_dir, pack_text=pack.text, description=pr.get("body"))
+                result.replay["dropped"] = dropped
             result.reasons += problems
             return result
         if dry_run:
@@ -588,8 +634,7 @@ def review_pull_request_with_mini_agent(
                 f"the mini-agent's answer ({record['output_state']}) can't be used, so nothing was posted: {what_failed}. "
                 "Run this again once; if it fails the same way, tell code_review_system_manager"
             )
-        if any(f["severity"] in ("blocking", "important") for f in answer["findings"]):
-            answer["output_state"] = "request_changes"  # the prompt's rule; the findings, not the label, decide
+        log_entry["dropped"] = drop_findings_without_evidence(answer, head_dir=head_dir, pack_text=pack.text, description=pr.get("body"))
         log_entry["verdict"] = answer["output_state"]
         log_entry["findings"] = {s: sum(f["severity"] == s for f in answer["findings"]) for s in PULL_REQUEST_MINI_AGENT_REVIEW_SEVERITIES}
         warning = append_pull_request_mini_agent_review_log(log_path, log_entry)
