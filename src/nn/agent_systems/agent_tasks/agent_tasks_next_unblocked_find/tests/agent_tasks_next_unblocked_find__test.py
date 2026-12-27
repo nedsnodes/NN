@@ -146,6 +146,14 @@ def test_any_other_header_is_no_task_table_and_the_reason_names_every_column(fin
     assert answer.code == 2 and all(column.lower() in answer.reason.lower() for column in COLUMNS)
 
 
+@pytest.mark.parametrize("line_break", ["\v", "\u2028"], ids=["vertical tab", "U+2028"])
+def test_a_soft_line_break_in_a_cell_does_not_end_the_row(find, line_break):
+    broken = line(["b", "Title of b", "agy", "$agent_task_priced", "none", "2", "1", f"Ask agy.{line_break}Then rest."])
+    answer = find(header() + row("a") + broken + row("c"))
+    assert answer.ids == ["a", "b", "c"]
+    assert all(words in answer.output["tasks"][1]["next_step"] for words in ("Ask agy.", "Then rest."))
+
+
 def test_pending_suggestions_are_ignored(find):
     inserted = line([f"[+SUGGESTED_INS:{cell}]" for cell in ("c", "C", "agy", "$agent_task_priced", "none", "9", "1", "y")])
     answer = find(

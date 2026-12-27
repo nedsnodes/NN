@@ -81,9 +81,12 @@ def test_the_reminder_says_what_nn_leader_does_in_the_desktop_app_where_the_comm
     text = reminder.replace(note, "THE-NOTE")
     text = text[text.index("desktop app") :]  # what comes after that is about it
     assert re.search(r"\b[Ww]rites?\b[^.]*\bTHE-NOTE\b", text)
-    assert re.search(r"\basks?\b[^.]*\bonce\b", text) and re.search(r"\bnew chat\b", text)
-    goes_on = re.compile(r"\b(go(es)? on|carr(y|ies) on|continues?|keeps? working)\b")
-    assert any(goes_on.search(sentence) and re.search(r"\buntil\b", sentence) for sentence in text.split(". "))
+    assert re.search(r"\bstarts?\b[^.]*\b(next|new|fresh) (session|chat)\b", text)
+    refused = text[re.search(r"\b(refus|den(y|ie))", text).start() :]  # what comes after that is about it
+    assert re.search(r"\b(go(es)? on|carr(y|ies) on|continues?|keeps? working)\b", refused) and re.search(r"\bup to date\b", refused)
+    assert re.search(r"\bagain\b", refused) and re.search(r"\bonce\b[^.]*\bturn\b", refused)
+    asking = [sentence for sentence in text.split(". ") if re.search(r"\bask(s|ing)?\b", sentence)]
+    assert all(re.search(r"\b(nothing|not|never|without)\b|n't\b", sentence) for sentence in asking), asking
 
 
 def test_past_threshold_reminds_once_per_session(home):
