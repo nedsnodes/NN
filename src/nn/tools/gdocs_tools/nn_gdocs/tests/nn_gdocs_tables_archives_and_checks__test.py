@@ -493,7 +493,9 @@ def _hide_the_revision(doc) -> None:
     doc.hides_revision = True
 
 
-@pytest.mark.parametrize("what", ["merged_first_cell", "merged_other_cell", "merged_from_the_row_above", "picture", "table_in_a_cell", "no_revision_id"])
+@pytest.mark.parametrize(
+    "what", ["merged_first_cell", "merged_other_cell", "merged_from_the_row_above", "picture", "table_in_a_cell", "footnote", "equation", "no_revision_id"]
+)
 def test_a_row_that_can_not_be_put_back_or_safely_deleted_stays(google, run_mcp_tool, what) -> None:
     rows = [
         ["Key", "Value"],
@@ -508,11 +510,63 @@ def test_a_row_that_can_not_be_put_back_or_safely_deleted_stays(google, run_mcp_
         "merged_from_the_row_above": _merge_down("a\n"),
         "picture": _put_in_the_second_cell(google.picture()),
         "table_in_a_cell": _put_in_the_second_cell(google.table(["inner", "x"], ["more", "y"])),
+        "footnote": _put_in_the_second_cell(
+            [{"kind": "chip", "element": {"footnoteReference": {"footnoteId": "kix.a", "footnoteNumber": "1", "textStyle": {}}}}]
+        ),
+        "equation": _put_in_the_second_cell([{"kind": "chip", "element": {"equation": {}}}]),
         "no_revision_id": _hide_the_revision,
     }[what](doc)
     before = doc.snapshot()
     out = _apply(run_mcp_tool, google, _delete("four"))
     assert (out["output_state"], out["changes"][0]["status"]) == ("refused", "refused") and doc.snapshot() == before, out
+
+
+# Each chip's kind, the words that the doc shows for it, and what cells has for it.
+CHIPS = {
+    "date": ("dateElement", "Jan 5", "Jan 5"),
+    "person": ("person", "Ann Lee", "Ann Lee"),
+    "person_without_a_name": ("email", "ann@example.com", "ann@example.com"),
+    "file": ("richLink", "The plan", "[The plan](https://example.com/file)"),
+}
+
+
+def _chip_doc(google, chip: str, *other_rows: list[str]):
+    """A doc with a chip after a row's key and after its value, that row's key with the chip's words, and its cells."""
+    doc = google.add(google.text(HEADER), google.table(["Key", "Value"], ["four ", "due "], ["five", "e"], *other_rows), google.text("End.\n"))
+    kind, shown, in_cells = CHIPS[chip]
+    for words in ("four ", "due "):
+        end = doc.find(words)[1]
+        doc.tokens[end:end] = google.chip(kind, shown)
+    return doc, f"four {shown}", [f"four {in_cells}", f"due {in_cells}"]
+
+
+@pytest.mark.parametrize("chip", CHIPS)
+def test_a_row_with_a_chip_is_found_by_all_the_words_of_its_first_cell(google, run_mcp_tool, chip) -> None:
+    doc, key, cells = _chip_doc(google, chip)
+    before = doc.snapshot()
+    out = _apply(run_mcp_tool, google, _delete("four"))
+    assert (out["output_state"], out["changes"][0]["status"]) == ("refused", "not_found") and doc.snapshot() == before, out
+    assert key in str(out["changes"][0]), out  # the reason names the first cell with the chip's words
+    out = _apply(run_mcp_tool, google, _delete(key))
+    assert out["output_state"] == "applied" and out["changes"][0]["cells"] == cells and _rows(doc) == [["Key", "Value"], ["five", "e"]], out
+
+
+def test_a_chip_in_a_first_cell_keeps_its_row_apart_from_one_with_the_same_other_words(google, run_mcp_tool) -> None:
+    doc, _, _ = _chip_doc(google, "date", ["four", "f"])
+    out = _apply(run_mcp_tool, google, _delete("four"))
+    assert out["output_state"] == "applied" and out["changes"][0]["cells"] == ["four", "f"], out
+    assert _rows(doc) == [["Key", "Value"], ["four ", "due "], ["five", "e"]]
+
+
+def test_a_cell_is_set_in_a_row_with_a_chip_by_all_the_words_of_its_first_cell(google, run_mcp_tool) -> None:
+    doc, key, _ = _chip_doc(google, "date")
+    before = doc.snapshot()
+    change = {"op": "table_cell_set", "column": "Value", "text": "new"}
+    out = _apply(run_mcp_tool, google, change | {"row_key": "four"})
+    assert (out["output_state"], out["changes"][0]["status"]) == ("refused", "not_found") and doc.snapshot() == before, out
+    assert key in str(out["changes"][0]), out
+    out = _apply(run_mcp_tool, google, change | {"row_key": key})
+    assert out["output_state"] == "applied" and _rows(doc) == [["Key", "Value"], ["four ", "new"], ["five", "e"]], out
 
 
 @pytest.mark.parametrize("header", [HEADER, SUGGEST_HEADER], ids=["edit_doc", "suggest_doc"])
