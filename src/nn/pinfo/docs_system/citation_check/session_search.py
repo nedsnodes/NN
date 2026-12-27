@@ -2,14 +2,8 @@
 
 Not a tool: run citation_check instead.
 
-Claude Code writes the records and can change their form. What this module reads was checked on 2026-12-26 on all 1,402 records of NN
-sessions, from versions 2.1.337 to 2.1.358:
-- A message that starts a turn is a line of type "user". One that arrived during a turn is an "attachment" of type "queued_command".
-- origin.kind says who wrote it: "human", "peer" (another agent) or "task-notification". A line without an origin, such as a tool's
-  result or a reminder, is nobody's message, except a slash command: the user typed what stands in its <command-args>.
-- "queue-operation" lines repeat messages without an origin. A message that the session never read stands only there, and isn't searched.
-- An "assistant" line from the model "<synthetic>" is Claude Code's own text, such as an API error.
-- named_agent_start's launch text has the origin "human", like the user's own words.
+nn.common.transcript_read__common says what the records hold and who wrote each message. A message that the session never read stands only
+in a "queue-operation" line, and isn't searched.
 """
 
 from __future__ import annotations
@@ -25,17 +19,13 @@ from typing import Any, NamedTuple
 
 from nn.agent_systems.named_agents.named_agent_session_dialog import PACIFIC
 from nn.agent_systems.named_agents.named_agent_transcript_links import NN_PROJECT_PATTERN, UNNAMED, build_transcript_link_name
+from nn.common.transcript_read__common import EventKind, list_record_events
 from nn.pinfo.docs_system.citation_check.citation_check__common import MAX_SPOTS, CitationCheckError, Findings, Spot, describe_spot, refuse_empty_quote
 from nn.pinfo.docs_system.citation_check.quote_match import find_quote
 
 SESSION_ID_RE = re.compile(r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}")
 AGENT_NAME_RE = re.compile(r"[A-Za-z0-9_-]+")
-_LAUNCH_TEXT_RE = re.compile(r"Start up as [\w-]+\.|.*the user did not type it\.?\s*$", re.DOTALL)
-_APP_REMINDER_RE = re.compile(r"\s*<system-reminder>.*?</system-reminder>\s*", re.DOTALL)
 _PASTED_RE = re.compile(r"<pasted_content(?P<id>[^>]*)>.*?</pasted_content(?P=id)>", re.DOTALL)  # a paste can hold another
-_PEER_MESSAGE_RE = re.compile(r"<cross-session-message\b.*</cross-session-message>", re.DOTALL)
-_SENDER_RE = re.compile(r'<cross-session-message [^>]*?from-name="([^"]*)"')
-_COMMAND_RE = re.compile(r"\s*<command-(?:name|message)>.*<command-args>(.*?)</command-args>", re.DOTALL)
 _MESSAGE_MARKS = (b'"type":"user"', b'"type":"assistant"', b'"queued_command"')
 
 
@@ -104,43 +94,15 @@ def list_records(source: str, folders: SessionFolders, findings: Findings) -> li
 # --- What was said ---
 
 
-def join_text(content: Any) -> str:
-    if isinstance(content, str):
-        return content
-    return "\n".join(str(block.get("text", "")) for block in content or [] if isinstance(block, dict) and block.get("type") == "text")
-
-
 def read_message(entry: dict[str, Any], line: int, agent: str) -> _Message | None:
     """The message in one line of a record, or None if the line has none."""
-    attachment = entry.get("attachment") or {}
-    if entry.get("isSidechain") or (entry.get("message") or {}).get("model") == "<synthetic>":
+    if entry.get("isSidechain"):
         return None
-    if entry.get("type") == "assistant":
-        text, origin = join_text((entry.get("message") or {}).get("content")), agent
-    elif entry.get("type") == "user":
-        text, origin = join_text((entry.get("message") or {}).get("content")), (entry.get("origin") or {}).get("kind")
-    elif entry.get("type") == "attachment" and attachment.get("type") == "queued_command":
-        text, origin = join_text(attachment.get("prompt")), (attachment.get("origin") or {}).get("kind")
-    else:
-        return None
-    if origin is None and entry.get("type") == "user" and (command := _COMMAND_RE.match(text)):
-        text, origin = command[1], "human"
-    if origin == "human":
-        while reminder := _APP_REMINDER_RE.match(text):  # the app puts these before the user's words
-            text = text[reminder.end() :]
-        speaker = "named_agent_start" if _LAUNCH_TEXT_RE.match(text) else "user"
-    elif origin == "peer":
-        if text.startswith("<agent-message"):  # a subagent's report
-            return None
-        if element := _PEER_MESSAGE_RE.search(text):  # Claude Code puts its own notices before and after it
-            text = element[0]
-        sender = _SENDER_RE.match(text)
-        speaker = sender[1] if sender else "another agent"
-    elif entry.get("type") == "assistant":
-        speaker = agent
-    else:
-        return None
-    return _Message(line, entry.get("uuid"), speaker, str(entry.get("timestamp") or ""), text)
+    for event in list_record_events(entry):
+        speaker = {EventKind.USER: "user", EventKind.AGENT: agent, EventKind.PEER: event.speaker, EventKind.PROGRAM: event.speaker}.get(event.kind)
+        if speaker:
+            return _Message(line, entry.get("uuid"), speaker, str(entry.get("timestamp") or ""), event.text)
+    return None
 
 
 def read_messages(record: Path, agent: str, findings: Findings) -> Iterator[_Message]:
