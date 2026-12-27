@@ -115,6 +115,8 @@ def test_in_which_commands_a_piece_counts(world, transcripts):
         "uv run python -m nn.test_systems.durations_report show": 0,
         "cat src/nn/tools/a.py": 0,
         "git log -p src/nn/tools/a.py": 0,
+        f"{NN_COMMAND}; cat src/nn/tools/a.py": 0,
+        f"git log -p src/nn/tools/a.py && {NN_COMMAND}": 0,
     }
     pieces = texts("a", len(commands))
     for piece, command in zip(pieces, commands, strict=True):
