@@ -29,6 +29,7 @@ from collections.abc import Callable
 from pathlib import Path
 
 from nn.common.command_frame__common import ToolArgumentParser, print_tool_output
+from nn.design_to_main.git_and_github.task_to_pull_request.code_writer_rules_trial import draw_and_log
 
 TOOL_NAME = "task_to_pull_request"
 GITHUB_APP_VARIABLE = "NN_GITHUB_APP"  # named_agent_github_app sets it
@@ -200,7 +201,12 @@ class Task:
 
 
 def run_task_to_pull_request_cli(
-    argv: list[str] | None = None, cwd: Path | None = None, home: Path | None = None, environ=os.environ, run: Runner = subprocess.run
+    argv: list[str] | None = None,
+    cwd: Path | None = None,
+    home: Path | None = None,
+    environ=os.environ,
+    run: Runner = subprocess.run,
+    platform: str = sys.platform,
 ) -> int:
     parser = ToolArgumentParser(
         prog=TOOL_NAME,
@@ -220,9 +226,13 @@ def run_task_to_pull_request_cli(
     args = parser.parse_args(argv)
     if args.command == "open" and not args.body_file.is_file():
         parser.error(f"--body-file {args.body_file} is not a file")
+    home = home or Path.home()
     try:
-        task = Task(cwd or Path.cwd(), home or Path.home(), environ, run)
+        task = Task(cwd or Path.cwd(), home, environ, run)
         result = task.start(args.task, args.dry_run) if args.command == "start" else task.open(args.title, args.body_file, args.base, args.draft, args.dry_run)
+        if not args.dry_run:
+            added = draw_and_log(args.command, task.agent, result["branch"], home, environ, platform)
+            result = {**result, **added, "warnings": result["warnings"] + added.get("warnings", [])}
     except Blocked as error:
         result = {"output_state": "blocked", "changed": False, "reasons": [str(error)]}
     except Exception as error:  # noqa: BLE001 - the tool's one catch-all (tool_writing__runbook §3)
