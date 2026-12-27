@@ -17,9 +17,8 @@ import time
 from _json import encode_basestring_ascii as to_json  # json itself takes 9 ms to load
 
 FOLDER = ".local/state/NN_logs/tools/program_runs"
-# Shorter than every token shape in git_hook_check, so that no whole token can be in the log. Longer values are mostly texts and IDs.
+# For option names too. Shorter than every token shape in git_hook_check, so that no whole token can be in the log. Longer values are mostly texts and IDs.
 LONGEST_VALUE = 30
-INTERPRETER_OPTIONS_WITH_VALUE = ("-X", "-W", "--check-hash-based-pycs")
 
 
 def split_command_line(command_line: list[str]) -> tuple[str, list[str]] | None:
@@ -27,22 +26,38 @@ def split_command_line(command_line: list[str]) -> tuple[str, list[str]] | None:
     rest = command_line[1:]
     while rest and rest[0].startswith("-"):
         option = rest.pop(0)
-        if option == "-m" and rest:
-            return rest[0].removesuffix(".__main__"), rest[1:]
-        if option in ("-", "-c", "-m"):
+        if option == "--":
+            break
+        if option == "-":
             return None
-        if option in INTERPRETER_OPTIONS_WITH_VALUE:
-            rest = rest[1:]
+        if option.startswith("--"):
+            rest = rest[1:] if option == "--check-hash-based-pycs" else rest
+            continue
+        # Short options can stand together, as in -Bm, and the first that takes a value has all that follows it, or else the next argument.
+        letters = option[1:]
+        at = next((place for place, letter in enumerate(letters) if letter in "cmWX"), None)
+        if at is None:
+            continue
+        value = letters[at + 1 :] or (rest.pop(0) if rest else "")
+        if letters[at] == "c" or (letters[at] == "m" and not value):
+            return None
+        if letters[at] == "m":
+            return value.removesuffix(".__main__"), rest
     return (os.path.basename(rest[0]), rest[1:]) if rest else None
+
+
+def is_short(text: str) -> bool:
+    return len(text) <= LONGEST_VALUE and not any(character.isspace() for character in text)
 
 
 def shown_argument(argument: str) -> str:
     """The argument if it is a name, a number or something else short; else only its option and length, because it may be a text or a secret."""
+    if is_short(argument):
+        return argument
     option, equals, value = argument.partition("=") if argument.startswith("--") else ("", "", argument)
-    is_short = len(value) <= LONGEST_VALUE and not any(character.isspace() for character in value)
-    if len(option) > 2 * LONGEST_VALUE or any(character.isspace() for character in option):
+    if not equals or not is_short(option):
         return f"<{len(argument)} characters>"
-    return argument if is_short else f"{option}{equals}<{len(value)} characters>"
+    return argument if is_short(value) else f"{option}=<{len(value)} characters>"
 
 
 def who_started_it() -> str:
@@ -104,9 +119,9 @@ def log_this_run() -> None:
             if os.getpid() != process:  # a fork of the program
                 return
             try:
-                if getattr(sys, "last_exc", None) is not None:
-                    exit_code = "1"
-                elif not codes:  # Python doesn't say which code a raise SystemExit had
+                if uncaught := getattr(sys, "last_value", None):
+                    exit_code = "130" if isinstance(uncaught, KeyboardInterrupt) else "1"
+                elif not codes:  # Python doesn't say which code a raise SystemExit had, so programs end with sys.exit
                     exit_code = "null"
                 else:
                     code = codes[-1]
