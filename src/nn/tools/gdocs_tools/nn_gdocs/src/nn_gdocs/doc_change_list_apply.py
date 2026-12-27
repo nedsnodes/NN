@@ -92,8 +92,10 @@ from nn_gdocs.google_docs_client import (
     what_reply_lacks,
 )
 from nn_gdocs.nn_gdocs_errors import ApiNotFoundError, RevisionConflictError, WriteUnconfirmedError
+from nn_gdocs.notified_agents import add_calling_agent, asks_something
 
 INLINE_CONTENT = ("textRun", "inlineObjectElement", *CHIP_WORDS)
+WAITS_FOR_USER = "waits_for_user"  # in a doc's result only until apply_doc_change_list has seen it
 PARAGRAPH_REQUESTS = ("updateParagraphStyle", "createParagraphBullets", "deleteParagraphBullets")
 CHANGE_OPS = (
     "replace",
@@ -957,6 +959,11 @@ def _outcome(results: list[dict[str, Any]], *, written: bool) -> tuple[str, list
     return state, reasons
 
 
+def _settle_waiting(client: GoogleDocsClient, result: dict[str, Any]) -> dict[str, Any]:
+    """Take out the mark that the doc now waits for the user, and add the calling agent to its header entry if it does."""
+    return add_calling_agent(client, result) if result.pop(WAITS_FOR_USER) else result
+
+
 def _needs_comments(changes: list[dict[str, Any]]) -> bool:
     return any(change.get("op") == "table_row_delete" for change in changes)
 
@@ -1054,6 +1061,10 @@ def _apply_in_one_mode(
         new_body = select_tab(latest, tab_id=tab_id, id_only=tab_id_only)[0].get("body", {}).get("content", [])
         _, char_starts, char_ends, *_ = _build_char_index_map_with_links(new_body, skip_suggested_insertions=plan.write_mode == "EDIT")
     edits_by_index = {i: o for o in plan.located for i in o.indices}
+    is_suggested = plan.write_mode == "SUGGEST" and any(o.requests for o in plan.located if o.text_pos is not None)
+    has_asked = any(
+        r["status"] == "would_apply" and r["op"] in ("comment", "reply") and asks_something(str(changes[r["index"]].get("text") or "")) for r in plan.results
+    )
     for res in plan.results:
         local = res["index"]
         res["index"] = index_map[local]
@@ -1125,6 +1136,7 @@ def _apply_in_one_mode(
         "reasons": reasons,
         "warnings": warnings,
         **({"cold_read": line} if line else {}),
+        WAITS_FOR_USER: written and (is_suggested or has_asked),
     }
 
 
@@ -1247,6 +1259,7 @@ def apply_doc_changes(
         "changes": results,
         "reasons": reasons,
         "warnings": [*suggested["warnings"], *edited["warnings"]],
+        WAITS_FOR_USER: suggested[WAITS_FOR_USER] or edited.get(WAITS_FOR_USER, False),
     }
     return with_name_warnings(mixed)
 
@@ -1276,12 +1289,13 @@ def apply_doc_change_list(
         groups.setdefault(extract_doc_and_tab(str(doc)), (str(doc), []))[1].append(i)
     if len(groups) == 1:
         ((doc, _),) = groups.values()
-        return apply_doc_changes(client, doc, changes, mode=mode, tab_id=tab_id, dry_run=dry_run)
+        return _settle_waiting(client, apply_doc_changes(client, doc, changes, mode=mode, tab_id=tab_id, dry_run=dry_run))
 
     docs: list[dict[str, Any]] = []
     for (doc_id, _tab), (doc, indices) in groups.items():
         try:
-            out = apply_doc_changes(client, doc, [changes[i] for i in indices], mode=mode, tab_id=tab_id, dry_run=dry_run, index_map=indices)
+            picked = [changes[i] for i in indices]
+            out = _settle_waiting(client, apply_doc_changes(client, doc, picked, mode=mode, tab_id=tab_id, dry_run=dry_run, index_map=indices))
         except ApiNotFoundError as exc:
             out = {"output_state": "not_found", "changed": False, "document_id": doc_id, "reasons": [" ".join(str(exc).split())], "warnings": []}
         except RevisionConflictError as exc:
