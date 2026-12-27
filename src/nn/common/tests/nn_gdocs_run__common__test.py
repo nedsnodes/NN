@@ -79,6 +79,13 @@ def test_the_answer_is_the_json_object_that_the_program_printed() -> None:
     assert run.commands == [["/x/nn-gdocs", "read", "DOC"], ["/x/nn-gdocs", "--account", "claude", "read", "DOC"]]
 
 
+def test_an_empty_account_is_passed_on_so_that_nn_gdocs_can_refuse_it() -> None:
+    """Left out, it would run as the account in NN_GDOCS_ACCOUNT, which the caller didn't choose."""
+    run = FakeRun(json.dumps(ANSWER))
+    run_nn_gdocs(["read", "DOC"], account="", nn_gdocs="/x/nn-gdocs", run=run)
+    assert run.commands == [["/x/nn-gdocs", "--account", "", "read", "DOC"]]
+
+
 def test_a_real_program_gets_the_arguments_unchanged(home, tmp_path, monkeypatch) -> None:
     monkeypatch.setenv("NN_GDOCS_BIN", _program(tmp_path / "from variable", """printf '{"count": %s, "last": "%s"}' "$#" "${@: -1}" """))
     assert run_nn_gdocs(["edit", "two words; $HOME *"], account="claude") == {"count": 4, "last": "two words; $HOME *"}
