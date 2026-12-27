@@ -13,8 +13,8 @@ NN's Python files:
   - a conftest.py stands in its directory or above it.
 
 All tests run when a changed file sets up every test (is_setup_of_all_tests), or when no test reaches it and it isn't known to be harmless
-(is_untested_by_design): then the links may have missed something. Other names that code puts together while it runs aren't seen, so the merge
-gate still runs every test. nn_gdocs is a uv project of its own, so a change there runs its own tests.
+(is_untested_by_design): then the links may have missed something. Other names that code puts together while it runs aren't seen, so GitHub
+still runs every test, on each pull request and on main after each merge. The merge gate runs only the affected ones. nn_gdocs is a uv project of its own, so a change there runs its own tests.
 
 GitHub's check of a pull request uses --then-others: it runs every test once, but the affected ones first, so that a failure there shows early.
 
