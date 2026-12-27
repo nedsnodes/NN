@@ -516,6 +516,15 @@ def test_nothing_of_the_callers_environment_reaches_any_command(tmp_path, monkey
         assert set(kwargs["env"]) <= allowed and not any("of-the-caller" in value for value in kwargs["env"].values())
 
 
+def test_the_help_of_needed_reviews_says_that_agys_review_may_outlive_the_command(tmp_path, capsys):
+    runner = FakeRunner()
+    with pytest.raises(SystemExit) as exit_info:
+        run(tmp_path, ["needed-reviews", "--help"], runner)
+    assert exit_info.value.code == 0 and runner.calls == []
+    sentences = re.split(r"[.;]\s", " ".join(capsys.readouterr().out.split()))
+    assert any(re.search(r"\bagy\b.*\bstill\b", sentence) for sentence in sentences), sentences
+
+
 @pytest.mark.parametrize("subcommand", ["merge", "needed-reviews", "validate-app-keys", "store-agy-token"])
 def test_a_job_that_needs_no_login_runs_without_any(tmp_path, subcommand):
     assert run(tmp_path, ARGV[subcommand], FakeRunner(), claude_login=False) == 0

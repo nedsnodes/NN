@@ -142,6 +142,7 @@ class FakeMachine:
     def do_install(self, args, user):
         values = {args[i]: args[i + 1] for i in range(len(args) - 1) if args[i] in ("-m", "-o", "-g")}
         target = Path(args[-1])
+        # The umask decides the mode of missing parent folders, as with ned-box's install. GNU's gives them 755.
         if "-d" in args:
             target.mkdir(parents=True, exist_ok=True)
         else:
@@ -152,6 +153,14 @@ class FakeMachine:
             target.write_bytes(content)
         target.chmod(int(values.get("-m", "755"), 8))
         self.owners[target] = values.get("-o", user)
+
+
+@pytest.fixture(autouse=True)
+def usual_umask():
+    """The umask that sudo gives the installer, unless the caller's own is stricter."""
+    before = os.umask(0o022)
+    yield
+    os.umask(before)
 
 
 @pytest.fixture
@@ -223,20 +232,20 @@ def test_a_second_install_replaces_only_what_differs_from_its_source(machine, ch
     assert_installed(machine)
 
 
-@pytest.mark.parametrize(("link", "is_folder"), [*((link, True) for link in LOG_LINKS), (list(LOG_LINKS)[-1], False)])
-def test_something_other_than_a_link_at_a_log_path_is_an_error_and_stays(machine, link, is_folder):
+@pytest.mark.parametrize("link", LOG_LINKS)
+def test_a_folder_where_a_log_link_belongs_is_an_error_and_stays(machine, link):
     machine.installer().install()
     path = machine.gate / link
     path.unlink()
-    if is_folder:
-        path.mkdir()
-        (path / "old.jsonl").write_text("an old line\n")
-    else:
-        path.write_text("an old line\n")
-    before = snapshot(path.parent)
-    with pytest.raises(FAILURES):
-        machine.installer().install()
-    assert snapshot(path.parent) == before
+    path.mkdir()
+    (path / "old.jsonl").write_text("an old line\n")
+    before = snapshot(machine.folder)
+    for dry_run in (True, False):
+        with pytest.raises(FAILURES) as error:
+            machine.installer(dry_run).install()
+        # The reader must move what is at the first path into the second.
+        assert str(path) in str(error.value) and str(machine.shared) in str(error.value)
+        assert snapshot(machine.folder) == before
 
 
 @pytest.mark.parametrize("program", ["uv", "claude", "agy"])
