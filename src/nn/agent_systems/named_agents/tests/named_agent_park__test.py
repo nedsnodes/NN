@@ -41,7 +41,8 @@ def park(ready, capsys):
 
     def run_main(*options, name=ready.name):
         code = main([name, ACCOUNT, *options], paths=ready.park_paths, run=ready.run, python="PY")
-        output = json.loads(capsys.readouterr().out)
+        printed = capsys.readouterr()
+        output, ready.stderr = json.loads(printed.out), printed.err
         assert {"output_state", "name", "hand_off", "dry_run", "changed", "reasons", "warnings"} <= output.keys()
         assert (output["name"], output["hand_off"], output["dry_run"]) == (name, "--hand-off" in options, "--dry-run" in options)
         assert ready.gdocs_commands() == []
@@ -231,11 +232,15 @@ def test_each_branch_with_an_unpushed_commit_gets_a_reason_of_its_own(ready, par
 
 
 def test_every_failed_check_is_listed_together(ready, park):
+    """All of them stand in one line on stderr too, which operations' daily search of the transcripts finds by this pattern."""
+    commit_on_a_branch(ready, "trial/task")
     ready.token.unlink()
     ready.tmux.add(PARK)
     (ready.worktree / "new").write_text("new")
     code, output = park()
-    assert code == 1 and len(output["reasons"]) == 3
+    assert code == 1 and len(output["reasons"]) == 4
+    [line] = [line for line in ready.stderr.splitlines() if re.search(r"named_agent_park: not_ready_to_park: .*commits not on origin", line)]
+    assert all(" ".join(reason.split()) in " ".join(line.split()) for reason in output["reasons"]), line
 
 
 READY = {
