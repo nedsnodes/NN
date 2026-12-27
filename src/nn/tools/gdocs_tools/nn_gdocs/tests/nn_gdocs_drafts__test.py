@@ -2167,6 +2167,15 @@ def test_the_draft_shows_the_numbers_that_read_shows_beside_a_suggested_item(goo
     assert draft().read_text() == HEADER + "1. one\n3. three\nEnd.\n"
 
 
+def test_a_new_line_keeps_its_number_when_an_old_item_has_the_same_words(google, run_command, draft) -> None:
+    doc = google.add(google.text(HEADER + "Mid.\nPlain.\n"), google.text("x\nrun tests\n", bullet="number"))
+    file, old = draft(), doc.lines()
+    _edit(file, ("Mid.\n", "Mid.\n1. run tests\n2. merge\n"))
+    assert run_command("doc_draft_apply", str(file)).state == "applied"
+    assert draft("draft again").read_text() == HEADER + "Mid.\n1. run tests\n2. merge\nPlain.\n1. x\n2. run tests\n"
+    assert doc.lines()[-3:] == old[-3:]
+
+
 @pytest.mark.parametrize("changes", [[], [("2. two", "7. two")], [("2. two", "1. two"), ("3. three", "1. three")]], ids=len)
 def test_items_that_differ_only_in_their_numbers_are_unchanged(google, run_command, draft, changes) -> None:
     doc = _numbered_doc(google)
