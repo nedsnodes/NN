@@ -43,6 +43,8 @@ TEST_FILES = {
     + "named__test.py": 'NAMES = "zoo_table.json zoo_script.py zoo_notes.md zoo_gdocs.py zoo_linked.service zoo_linked.timer __init__.py __main__.py conftest.py"\n',
     TESTS + "accent__test.py": 'NAME = "zoo_café.json"\n',
     TESTS + "space__test.py": 'NAME = "zoo list.json"\n',
+    TESTS + "index__test.py": 'NAMES = "zoo_index.json zoo_list.json"\n',
+    TESTS + "catalog__test.py": 'NAME = "zoo_catalog.toml"\n',
     TESTS + "prompt__test.py": "from nn.zoo import zoo_reader\n",
     TESTS + "circle__test.py": "from nn.zoo import zoo_left\n",
     TESTS + "brace__test.py": 'def test_x():\n    name = f"nn.zoo_start.zoo_pre_{1}"\n',
@@ -98,6 +100,7 @@ OTHER_FILES = {
     FAR + "zoo_linked.timer": "",
     FAR + "zoo_alone.service": "",
     "zoo_deploy/zoo_alone.timer": "",
+    "zoo_deploy/zoo_deploy.sh": "",
     "experiments/zoo_trial.py": "",
     BOTH: "",
     GDOCS + "pyproject.toml": "",
@@ -126,6 +129,11 @@ class Repo:
         self.git("add", "--all")
         self.git("commit", "--quiet", "--message", "zoo")
         return self.git("rev-parse", "HEAD")
+
+    def commit_on_main(self, files: dict[str, str]) -> None:
+        for name, text in files.items():
+            self.write(name, text)
+        self.git("update-ref", "refs/remotes/origin/main", self.commit())
 
     def contents(self) -> dict[str, bytes]:
         files = (path for path in self.top.rglob("*") if path.is_file())
@@ -274,19 +282,11 @@ def test_new_files_count_from_any_folder_unless_ignored(repo, plan):
     assert (out["test_files"], out["changed_file_count"]) == (["src/nn/zoo_new/new__test.py"], 1)
 
 
-def test_a_renamed_file_counts_under_its_old_name(repo, plan):
-    repo.git("mv", FAR + "zoo_table.json", "experiments/zoo_other.json")
+def test_a_renamed_file_counts_under_both_names(repo, plan):
+    repo.git("mv", FAR + "zoo_table.json", ZOO + "zoo list.json")
     repo.commit()
     out = plan()
-    assert (out["test_files"], out["all_tests"], out["changed_file_count"]) == (_names("named"), False, 2)
-
-
-def test_a_renamed_file_counts_under_its_new_name(repo, plan):
-    repo.git("mv", FAR + "zoo_table.json", FAR + "zoo_other.json")
-    repo.commit()
-    out = plan()
-    assert out["all_tests"]
-    assert "zoo_other.json" in str(out["reasons"]) and "zoo_table.json" not in str(out["reasons"])
+    assert (out["test_files"], out["all_tests"], out["changed_file_count"]) == (_names("named", "space"), False, 2)
 
 
 def test_only_the_branchs_own_changes_count(repo, plan):
@@ -365,7 +365,8 @@ def test_a_deleted_test_file_is_not_run(repo, plan):
         ["src/nn/conftest.py"],
         [".github/workflows/zoo.yml"],
         [FAR + "zoo_alone__prompt.md"],
-        [ZOO + "zoo_unlinked.py", "src/nn/zoo_new/zoo_newer.py"],
+        [ZOO + "zoo_unlinked.py", "zoo_deploy/zoo_deploy.sh"],
+        ["src/zoo_new.py", "src/nn_zoo/zoo_new.py"],  # New files outside src/nn/.
     ],
 )
 def test_all_tests_run_and_reasons_name_each_cause(repo, plan, changed):
@@ -392,6 +393,112 @@ def test_a_file_that_needs_no_test_runs_nothing(repo, plan, changed):
     repo.write(changed)
     out = plan()
     assert (out["output_state"], out["changed_file_count"]) == ("nothing_to_run", 1)
+
+
+# Added and deleted files.
+
+PROMPT = FAR + "zoo_alone__prompt.md"
+ADDED = FAR + "zoo_né.json"
+
+
+def _delete(repo: Repo, name: str) -> None:
+    (repo.top / name).unlink()
+
+
+def _add_and_edit_later(repo: Repo) -> None:
+    repo.write(ADDED)
+    repo.commit()
+    repo.write(ADDED, "# changed again\n")
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        lambda repo: _delete(repo, PROMPT),
+        lambda repo: _delete(repo, ZOO + "zoo_unlinked.py"),
+        lambda repo: repo.write("src/nn/zoo_new/zoo_newer.py"),
+        _add_and_edit_later,
+    ],
+    ids=["prompt deleted", "module deleted", "module added", "added, and edited in a later commit"],
+)
+def test_an_added_or_deleted_file_without_a_test_runs_nothing(repo, plan, change):
+    change(repo)
+    out = plan()
+    assert (out["output_state"], out["changed_file_count"]) == ("nothing_to_run", 1)
+
+
+def test_a_file_deleted_outside_nn_without_a_test_runs_all(repo, plan):
+    _delete(repo, "zoo_deploy/zoo_deploy.sh")
+    out = plan()
+    assert out["all_tests"] and "zoo_deploy.sh" in str(out["reasons"])
+
+
+def test_a_file_deleted_and_made_again_with_other_text_counts_as_edited(repo, plan):
+    repo.commit_on_main({PROMPT: "old\n", FAR + "zoo_index.json": "zoo_alone__prompt.md"})
+    _delete(repo, PROMPT)
+    repo.commit()
+    repo.write(PROMPT, "new\n")
+    out = plan()
+    assert out["all_tests"] and "zoo_alone__prompt.md" in str(out["reasons"]) and "zoo_index" not in str(out["reasons"])
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        lambda repo: _delete(repo, PROMPT),
+        lambda repo: repo.git("mv", PROMPT, FAR + "zoo_other__prompt.md"),
+        lambda repo: repo.write(ADDED),
+        lambda repo: repo.git("mv", PROMPT, ADDED),
+        _add_and_edit_later,
+    ],
+    ids=["deleted", "renamed from the name", "added", "renamed to the name", "added, and edited in a later commit"],
+)
+def test_an_unchanged_file_that_names_an_added_or_deleted_one_leads_to_its_tests(repo, plan, change):
+    (repo.top / FAR / "zoo_picture.png").write_bytes(b"\x89PNG\xff\xfe\x00")  # Not text, so it can't be read as text.
+    repo.commit_on_main(
+        {
+            PROMPT: "a prompt that is long enough for git to see a rename\n",
+            FAR + "zoo_index.json": '["zoo_alone__prompt.md", "zoo_né.json"]',
+            # It names a file that only counts as changed, and the others without their endings.
+            FAR + "zoo_catalog.toml": 'names = "zoo_index.json zoo_alone__prompt zoo_né"\n',
+        }
+    )
+    change(repo)
+    out = plan()
+    assert (out["test_files"], out["all_tests"], out["nn_gdocs_tests"]) == (_names("index"), False, False)
+    assert out["changed_file_count"] == (2 if repo.git("status", "--porcelain").startswith("R") else 1)
+
+
+@pytest.mark.parametrize("naming", [FAR + "zoo_orphan.json", FAR + "zoo_orphan__prompt.md", ".github/workflows/zoo.yml"])
+def test_a_naming_file_never_makes_all_tests_run_and_is_not_counted(repo, plan, naming):
+    repo.commit_on_main({naming: "zoo_alone__prompt.md\n"})
+    _delete(repo, PROMPT)
+    out = plan()
+    assert (out["output_state"], out["changed_file_count"]) == ("nothing_to_run", 1)
+
+
+@pytest.mark.parametrize(
+    "naming",
+    [FAR + "zoo_notes.md", FAR + "zoo_linked.service", FAR + "zoo_linked.timer", "experiments/zoo_list.json", GDOCS + "zoo_list.json"],
+)
+def test_a_naming_file_of_a_kind_that_needs_no_test_does_not_count(repo, plan, naming):
+    repo.commit_on_main({naming: "zoo_alone__prompt.md\n"})  # A test leads to each of these files.
+    _delete(repo, PROMPT)
+    out = plan()
+    assert (out["output_state"], out["nn_gdocs_tests"]) == ("nothing_to_run", False)
+
+
+def test_names_that_many_packages_have_lead_to_no_naming_file(repo, plan):
+    repo.commit_on_main({FAR + "zoo_index.json": "__init__.py __main__.py conftest.py"})
+    for name in ("__init__.py", "__main__.py", "conftest.py"):
+        repo.write(f"src/nn/zoo_new/{name}")
+    assert plan()["output_state"] == "nothing_to_run"
+
+
+def test_a_file_that_names_an_edited_one_does_not_count(repo, plan):
+    repo.commit_on_main({FAR + "zoo_index.json": "zoo_whole.py"})
+    repo.write(ZOO + "zoo_whole.py")
+    assert plan()["test_files"] == _names("whole")
 
 
 # Running the tests.
