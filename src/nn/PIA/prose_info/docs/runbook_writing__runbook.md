@@ -1,4 +1,4 @@
-Parent: [documentation\_\_AA](../documentation__AA.md) · Exports To: src/nn/PIA/prose\_info/docs/runbook\_writing\_\_runbook.md · Owner: prose\_info\_manager · Status: #raw · #edit · #last\_edit: 2026-12-26T16:00Z · #last\_fast\_review: 2026-12-26T16:01Z · #last\_full\_review: 2026-12-25T22:51Z
+Parent: [documentation\_\_AA](../documentation__AA.md) · Exports To: src/nn/PIA/prose\_info/docs/runbook\_writing\_\_runbook.md · Owner: prose\_info\_manager · Status: #raw · #edit · #last\_edit: 2026-12-27T00:31Z · #last\_fast\_review: 2026-12-27T00:31Z · #last\_full\_review: 2026-12-25T22:51Z
 
 Related: [tool\_and\_meta\_tool\_writing\_\_AA](../../../tools/tool_and_meta_tool_writing__AA.md) · [naming\_\_AA](../../naming__AA.md)
 
@@ -18,7 +18,7 @@ A runbook is the numbered steps for one repeated task, or one list of steps for 
 4. Give a step's reason, in a few words, only where the reader would do the step wrongly without it. The subsystem itself (what it is, its parts) belongs in its HLD: the HLD is the what; the runbook is the how and when of the work. Leave history out of both. Delete a reason that fails this test instead of moving it to the HLD.
 5. End with a Gotchas section: one line per mistake someone actually made on this task, with its fix. In a new runbook, list only mistakes you have seen; if there are none, write "None recorded yet."
 6. Test it cold: for each job the runbook covers, give a mini-agent (the call-agent skill says how to start one) only the runbook and a short description of a real situation, and ask what it would do at each step. If some steps apply only under a condition, test enough situations to reach each of them. Where it would do something the runbook didn't intend, reword the runbook and test again, with a new mini-agent each round. (A mini-agent has only the context its job needs, and none of yours; see [mini\_agents\_\_HLD](../../../agent_systems/mini_agents/docs/mini_agents__HLD.md).) It passes when the mini-agent would take the intended action at every step.
-7. Link it both ways: link to it from its parent page, and name that page as Parent in its header. When most agents do the task at least weekly, ask agent\_instructions\_manager to propose a row for it in the "Before You Do X, Read Y" table of AGENTS.md. Don't add the row yourself, because a change to AGENTS.md needs the user's yes.
+7. Link it both ways: link to it from its parent page, and name that page as Parent in its header. If agents could start the task without knowing that the runbook exists, also have something name it at that moment: a skill if most agents do the task at least weekly, otherwise a hook or a tool's output. Don't ask for a line about it in AGENTS.md.
 
 ## Keeping It Tuned
 

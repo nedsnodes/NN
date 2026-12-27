@@ -3,8 +3,8 @@
 An agent working in ~/NN-worktrees/NAME loads that worktree's AGENTS.md and skills, not main's, so a worktree cut
 before a rule changed keeps running the old rule. A file is behind when main changed it after the worktree's
 merge-base and the file on disk still differs from main's text, so a branch that edits such a file is flagged only
-when main changed it too. A worktree isn't flagged if named_agent_start will move it to main before anyone works there
-(named_agent_worktree_refresh.py): its agent is parked, and it is clean with all its commits merged. On a branch, a
+when main changed it too. A worktree isn't flagged if its agent's next start will move it to main
+(named_agent_worktree_refresh.py), because it is clean with all its commits merged. On a branch, a
 file is flagged only once main's first such change is BEHIND_GRACE old: syncing a branch voids its PR's approval, so a
 fresh merge to main waits a day before every open branch is asked to take it. A detached worktree has no PR, so it is
 flagged at once. Each worktree is compared with its own repo's origin/main (NN or nn-gdocs), fetched once per repo.
@@ -23,9 +23,6 @@ from nn.agent_systems.named_agents.named_agent_worktree_refresh import did_workt
 
 INSTRUCTION_PATHS = ("AGENTS.md", "CLAUDE.md", "GEMINI.md", ".agents/skills", ".claude/skills")
 GIT_TIMEOUT_S = 60
-TMUX_TIMEOUT_S = 15
-# The last one is what tmux says when no server has run since the last boot, so its socket doesn't exist.
-TMUX_NO_SESSION_ERRORS = ("can't find session", "no server running", "(No such file or directory)")
 BEHIND_GRACE = timedelta(hours=24)
 
 Runner = Callable[..., subprocess.CompletedProcess]
@@ -50,20 +47,11 @@ def worktree_owner(worktree: Path, branch: str) -> str:
     return branch.split("/")[0] if "/" in branch else worktree.name
 
 
-def _is_agent_parked(name: str, run: Runner) -> bool:
-    """Whether tmux says NAME has no session; False when tmux can't tell, so the worktree is still reported."""
-    try:
-        done = run(["tmux", "has-session", "-t", f"={name}"], capture_output=True, text=True, timeout=TMUX_TIMEOUT_S)
-    except (OSError, subprocess.TimeoutExpired):
-        return False
-    return done.returncode == 1 and any(error in done.stderr for error in TMUX_NO_SESSION_ERRORS)
-
-
 def _will_refresh_at_start(worktree: Path, run: Runner) -> bool:
     """Whether refresh_named_agent_worktree will move this worktree, which is behind main."""
     if _git(run, worktree, "--no-optional-locks", "status", "--porcelain").strip():
         return False
-    return _is_agent_parked(worktree.name, run) and did_worktree_commits_reach_main(worktree, run)
+    return did_worktree_commits_reach_main(worktree, run)
 
 
 def find_behind_worktrees(

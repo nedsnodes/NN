@@ -22,14 +22,14 @@ import argparse
 import json
 import os
 import re
-import shutil
-import subprocess
 import sys
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 from urllib.parse import parse_qs, unquote, urlparse
+
+from nn.common.nn_gdocs_run__common import NnGdocsError, find_nn_gdocs, run_nn_gdocs
 
 DEFAULT_CONFIG_PATH = Path.home() / ".config" / "nedsnodes" / "docs-export.json"
 MANIFEST_REL_PATH = Path("src/nn/PIA/prose_info/docs_export/docs_export_manifest.json")
@@ -38,7 +38,6 @@ EXPORT_SEARCH_DIRS = ("docs", "src/nn")
 # Markdown under src/nn that isn't a docs export: plain_text_masters_export writes it.
 NON_EXPORT_SUFFIXES = ("__prompt.md", "__instructions.md")
 _TOOL_NAME = "docs_export"
-_SUBPROCESS_TIMEOUT_S = 120.0
 
 # A browser signed in to several accounts adds /u/N/ to a doc's address; a Workspace domain adds /a/DOMAIN/.
 DOC_URL_RE = re.compile(r"https?://docs\.google\.com/(?:a/[^/\s]+/)?document/(?:u/\d+/)?d/([A-Za-z0-9_-]+)(?:/[^\s\)\]>]*)?")
@@ -95,12 +94,11 @@ class ExportConfig:
 
 
 def resolve_nn_gdocs_bin(explicit: str | None = None) -> str:
-    """Resolve the nn-gdocs CLI binary without hardcoding machine-specific paths."""
-    default_venv_bin = Path.home() / ".local" / "share" / "nn-gdocs-venv" / "bin" / "nn-gdocs"
-    chosen = explicit or os.environ.get("NN_GDOCS_BIN") or (str(default_venv_bin) if default_venv_bin.is_file() else None) or shutil.which("nn-gdocs")
-    if not chosen:
-        raise DocsExportError("Could not find nn-gdocs executable; pass --nn-gdocs-bin PATH or set NN_GDOCS_BIN.")
-    return chosen
+    """find_nn_gdocs, with this module's error."""
+    try:
+        return find_nn_gdocs(explicit)
+    except NnGdocsError as error:
+        raise DocsExportError(str(error)) from error
 
 
 def load_export_config(path: Path) -> ExportConfig:
@@ -126,33 +124,14 @@ def load_export_config(path: Path) -> ExportConfig:
     )
 
 
-def _read_refusal_reasons(stdout: str) -> str:
-    """nn-gdocs says why it refused only in its JSON's reasons, near the end, where a cut-off copy of the JSON would lose them."""
-    try:
-        return "; ".join(json.loads(stdout)["reasons"])
-    except (json.JSONDecodeError, KeyError, TypeError):
-        return ""
-
-
 def make_subprocess_runner(nn_gdocs_bin: str, account: str) -> GdocsRunner:
-    """Create a ``GdocsRunner`` that invokes ``nn-gdocs -a <account> ...`` and parses JSON stdout."""
+    """run_nn_gdocs for this program and account, with this module's error."""
 
     def _run(args: list[str]) -> dict[str, Any]:
-        cmd = [nn_gdocs_bin, "-a", account, *args]
         try:
-            proc = subprocess.run(cmd, capture_output=True, text=True, timeout=_SUBPROCESS_TIMEOUT_S, check=False)
-        except (OSError, subprocess.TimeoutExpired) as exc:
-            raise DocsExportError(f"Failed to run {' '.join(cmd)}: {exc}") from exc
-        if proc.returncode != 0:
-            err = (proc.stderr or _read_refusal_reasons(proc.stdout) or proc.stdout or "").strip()
-            raise DocsExportError(f"nn-gdocs exited {proc.returncode} for {' '.join(args)}: {err[:400]}")
-        try:
-            data = json.loads(proc.stdout)
-        except json.JSONDecodeError as exc:
-            raise DocsExportError(f"nn-gdocs returned invalid JSON for {' '.join(args)}: {exc}") from exc
-        if not isinstance(data, dict):
-            raise DocsExportError(f"nn-gdocs returned non-object JSON for {' '.join(args)}.")
-        return data
+            return run_nn_gdocs(args, account=account, nn_gdocs=nn_gdocs_bin)
+        except NnGdocsError as error:
+            raise DocsExportError(str(error)) from error
 
     return _run
 
