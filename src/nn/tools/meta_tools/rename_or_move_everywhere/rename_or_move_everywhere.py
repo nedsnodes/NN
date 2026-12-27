@@ -38,7 +38,12 @@ DOC_FOLDER = "doc_folder"
 MACHINE = "machine"
 MACHINE_NAME = "machine_name"  # a file's or folder's name on this machine that needs or has a decision
 MACHINE_EXPORTED = "machine_exported"  # instructions, written from their Google Doc
-_TITLES_OF_MASTERS = {path: title for title, path in PLAIN_TEXT_MASTERS.items()}
+_TITLES_OF_MASTERS = {
+    **{path: title for title, path in PLAIN_TEXT_MASTERS.items()},
+    "~/.claude/CLAUDE.md": "ned_box_claude__instructions",
+    "~/.codex/AGENTS.md": "codex__instructions",
+}
+IS_DONE = "it has its new wording"
 DECIDED_ELSEWHERE = (EXPORTED, AGENTS_MD, MACHINE_EXPORTED)  # the Google Doc's own places are decided, not their copies
 
 # Where a name can stand on ned-box outside Git and the docs. A folder is searched without the folders below it.
@@ -139,11 +144,9 @@ def read_job(text: str) -> Job:
         raise ValueError(f"{both[0]} is both an old name and a new one, so a second run would rename it again; use two names files, one after the other")
     if without_reason := [pattern for pattern, why in (data.get("keep") or {}).items() if not why]:
         raise ValueError(f"keep needs a reason for {without_reason[0]}")
-    kinds = {}
-    for rename in renames:
-        if rename.old in kinds and (rename.kind == WORD) == (kinds[rename.old] == WORD):
-            raise ValueError(f"{rename.old} is listed twice; the same old name can stand once as {WORD} and once as another kind")
-        kinds[rename.old] = rename.kind
+    times = Counter((rename.old, rename.kind == WORD) for rename in renames)
+    if twice := [old for (old, _), count in times.items() if count > 1]:
+        raise ValueError(f"{twice[0]} is listed twice; the same old name can stand once as {WORD} and once as another kind")
     agents = Counter(rename.new for rename in renames if rename.kind == AGENT)
     if twice := [name for name, count in agents.items() if count > 1]:
         raise ValueError(f"two agents can't both become {twice[0]}")
@@ -179,14 +182,14 @@ def decision_for(path: str, text: str, hit: Hit, decisions: Sequence[Decision]) 
         if not fnmatch(path, decision.path):
             continue
         if decision.new is not None and len(decision.new) > len(hit.text) and stands_in_new(text, hit.start, hit.end, hit.text, decision.new):
-            return hit.start, replace(decision, new=None, why="it has its new wording")
+            return hit.start, replace(decision, new=None, why=IS_DONE)
         if not hit.unsure and len(decision.find) == hit.end - hit.start:
             continue
         at = text.find(decision.find, max(0, hit.start - len(decision.find)))
         while 0 <= at <= hit.start:
             if hit.end <= at + len(decision.find):
                 is_done = decision.new is not None and stands_in_new(text, at, at + len(decision.find), decision.find, decision.new)
-                return at, replace(decision, new=None, why="it has its new wording") if is_done else decision
+                return at, replace(decision, new=None, why=IS_DONE) if is_done else decision
             at = text.find(decision.find, at + 1)
     return None
 
@@ -210,7 +213,7 @@ class Change:
 
 def changes_in(path: str, text: str, matcher: NameMatcher, decisions: Sequence[Decision], *, is_code: bool) -> tuple[list[Change], list[Hit]]:
     """What the rename changes in this text, in order and without overlaps, and the hits that still need a decision."""
-    names, sentences, open_hits = [], set(), []
+    names, sentences, kept, open_hits = [], set(), [], []
     for hit in hits_to_change(path, text, matcher, is_code=is_code):
         found = decision_for(path, text, hit, decisions)
         if not found and not hit.unsure:
@@ -219,7 +222,11 @@ def changes_in(path: str, text: str, matcher: NameMatcher, decisions: Sequence[D
             open_hits.append(hit)
         elif found[1].new is not None:
             sentences.add(Change(found[0], found[0] + len(found[1].find), found[1].new, True))
+        elif found[1].why != IS_DONE:
+            kept.append(hit)
     alone = [name for name in names if not any(sentence.start <= name.start and name.end <= sentence.end for sentence in sentences)]
+    if lost := next((hit for hit in kept for sentence in sentences if hit.start < sentence.end and sentence.start < hit.end), None):
+        raise ValueError(f"{path}: one decision keeps {lost.text!r} and another one changes the words around it, in {_line_of(text, lost.start)[1]!r}")
     changes = sorted([*alone, *sentences], key=lambda change: change.start)
     for before, after in pairwise(changes):
         if after.start < before.end:
@@ -236,13 +243,22 @@ def with_changes(text: str, changes: Sequence[Change]) -> str:
 def places_in(group: str, path: str, text: str, matcher: NameMatcher, decisions: Sequence[Decision], *, is_code: bool = False) -> list[Place]:
     if group in DECIDED_ELSEWHERE:
         decisions = [decision for decision in decisions if any(fnmatch(name, decision.path) for name in (path, _title_of_copy(path)))]
-        decisions = [replace(decision, path="*", find=find) for decision in decisions for find in (decision.find, decision.find.replace("_", r"\_"))]
+        escaped = [replace(decision, find=_escaped(decision.find), new=decision.new and _escaped(decision.new)) for decision in decisions]
+        decisions = [replace(decision, path="*") for decision in (*decisions, *escaped)]
+    text = TOKEN_ANYWHERE.sub(lambda token: b"*" * len(token[0]), text.encode()).decode()  # none may get into the plan file
     found = []
     for hit in hits_to_change(path, text, matcher, is_code=is_code):
         line, context = _line_of(text, hit.start)
         new, decided = _decide(path, text, hit, decisions)
         found.append(Place(group, path, line, hit.text, new, hit.unsure, hit.longer_name, context, decided))
+    if found and group not in DECIDED_ELSEWHERE:
+        changes_in(path, text, matcher, decisions, is_code=is_code)  # decisions that can't go together are an error before the first write
     return found
+
+
+def _escaped(text: str) -> str:
+    """The text as prose of exported Markdown writes it."""
+    return text.replace("_", r"\_")
 
 
 def _title_of_copy(path: str) -> str:
@@ -428,7 +444,8 @@ def plan_machine(home: Path, job: Job, matcher: NameMatcher, plan: Plan) -> None
     for path in files:
         shown = f"~/{path.relative_to(home)}"
         is_history = any(fnmatch(path.name, pattern) for pattern in MACHINE_HISTORY)
-        if why := why_kept(shown, job):
+        is_copy = any(fnmatch(shown, pattern) for pattern in MACHINE_INSTRUCTIONS)
+        if why := _why_file_kept(shown, {shown} if is_copy else (), job):
             plan.kept[why] += 1
             continue
         new_name, open_hits = _new_machine_name(shown, matcher, job.decisions, others)
@@ -448,8 +465,7 @@ def plan_machine(home: Path, job: Job, matcher: NameMatcher, plan: Plan) -> None
             continue
         text = _read_text(path)
         if text is not None:
-            text = TOKEN_ANYWHERE.sub(lambda token: b"*" * len(token[0]), text.encode()).decode()
-            group = MACHINE_EXPORTED if any(fnmatch(shown, pattern) for pattern in MACHINE_INSTRUCTIONS) else MACHINE
+            group = MACHINE_EXPORTED if is_copy else MACHINE
             found = places_in(group, shown, text, matcher, job.decisions, is_code=not shown.endswith(".md"))
             plan.places += [replace(place, context=place.longer_name) for place in found]  # a line of settings can hold a secret
 
@@ -464,14 +480,15 @@ def open_pull_requests(repo: Path) -> list[dict[str, Any]]:
 
 
 def plan_pull_requests(pull_requests: Iterable[dict[str, Any]], plan: Plan) -> None:
-    """The open pull requests that change a file the rename also changes or moves."""
+    """The open pull requests that change a file the rename also changes or moves, or add one to a folder that it renames."""
     touched = {path for move in plan.moves for path in (move["old"], move["new"])}
     changed = {place.path for place in plan.places if place.group in (REPO, REPO_NAME, REPO_LINK, EXPORTED, AGENTS_MD) and not _is_kept(place)}
     touched |= changed | {path.replace(WORKFLOWS, WORKFLOWS_STAGED, 1) for path in changed if path.startswith(WORKFLOWS)}
+    folders = tuple(f"{folder}/" for folder in _renamed_folders(plan.moves))
     for pull_request in pull_requests:
         if len(pull_request["files"]) >= 100:
             plan.not_searched.append(f"the files of pull request {pull_request['number']} after the first 100, which is all that gh gives")
-        shared = sorted(touched & {file["path"] for file in pull_request["files"]})
+        shared = sorted(file["path"] for file in pull_request["files"] if file["path"] in touched or file["path"].startswith(folders))
         if shared:
             plan.pull_requests.append(
                 {"number": pull_request["number"], "title": pull_request["title"], "branch": pull_request["headRefName"], "files": shared}
@@ -587,18 +604,23 @@ def change_repo(repo: Path, job: Job, plan: Plan, matcher: NameMatcher, *, group
     return changed
 
 
-def folders_not_emptied(repo: Path, plan: Plan) -> list[str]:
-    """The old folders that would still hold something after the moves, such as __pycache__, so that no link could take their place."""
-    moved = {repo / move["old"] for move in plan.moves}
-    emptied = {folder for path in moved for folder in path.parents}
+def _renamed_folders(moves: Iterable[dict[str, str]]) -> list[str]:
+    """The old path of each folder that gets a new name, the outermost of each move."""
     renamed = set()
-    for move in plan.moves:
+    for move in moves:
         old, new = move["old"].split("/")[:-1], move["new"].split("/")[:-1]
         first = next((at for at, names in enumerate(zip(old, new, strict=True)) if names[0] != names[1]), None)
         if first is not None:
             renamed.add("/".join(old[: first + 1]))
+    return sorted(renamed)
+
+
+def folders_not_emptied(repo: Path, plan: Plan) -> list[str]:
+    """The old folders that would still hold something after the moves, such as __pycache__, so that no link could take their place."""
+    moved = {repo / move["old"] for move in plan.moves}
+    emptied = {folder for path in moved for folder in path.parents}
     left = []
-    for folder in sorted(renamed):
+    for folder in _renamed_folders(plan.moves):
         staying = next((path for path in sorted((repo / folder).rglob("*")) if path not in moved and path not in emptied), None)
         if staying:
             left.append(f"{folder} would still hold {staying.relative_to(repo)}, so no link can take its place; move or delete what Git doesn't track there")
