@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 import stat
 from pathlib import Path
 
@@ -11,18 +12,19 @@ from nn.tools.meta_tools.rename_or_move_everywhere.tests.rename_trial__common im
 
 # nn-gdocs fails at this write, before or after it has made the change. Writes 1 and 2 are titles, and the later ones texts.
 STOPS = [(1, False), (2, True), (3, True), (5, False)]
+DESIGN = "https://docs.google.com/document/d/design/edit"
+DESIGN_NAME = {"old": "red_car__HLD", "new": "blue_van__HLD", "kind": "name"}
 DRIVE_FOLDER = {"id": "drive_folder", "old": "red_car", "new": "blue_van"}
 
 
 @pytest.fixture
 def docs(trial: RenameTrial) -> RenameTrial:
-    """Three #edit docs with red_car in titles, texts, links and a second tab, a #suggest doc, the AGENTS doc, and a Drive folder."""
+    """Four docs with red_car in titles, texts, links and a second tab, the AGENTS doc, and a Drive folder."""
     trial.write_names([NAME, AGENT], drive_folders=[DRIVE_FOLDER])
-    address = "https://docs.google.com/document/d/design/edit"
     trial.add_doc("design", "red_car__HLD", "The folder red_car holds it.\nred_car and red_car_manager work with red_car.", "Tab two names red_car.")
-    trial.add_doc("other", "other__AA", "See red_car__HLD for red_car.", links=[("red_car__HLD", address)])
+    trial.add_doc("other", "other__AA", "See red_car__HLD for red_car.", links=[("red_car__HLD", DESIGN)])
     trial.add_doc("third", "third__AA", "Only red_car here.")
-    trial.add_doc("rules", "rules__AA", "A rule on red_car and on\nred_car_manager.", suggest=True)
+    trial.add_doc("rules", "rules__AA", "A rule on red_car and on\nred_car_manager.")
     trial.add_doc(AGENTS_DOC, "AGENTS (red_car)", "Look in red_car.")
     trial.change_docs(folders={"drive_folder": {"title": "red_car"}})
     return trial
@@ -38,7 +40,7 @@ def test_titles_and_texts_change_in_every_tab(docs: RenameTrial) -> None:
     assert docs.text("design") == "The folder blue_van holds it.\nblue_van and blue_van_manager work with blue_van."
     assert docs.text("design", "t.1") == "Tab two names blue_van."
     assert docs.text("other") == "See blue_van__HLD for blue_van."
-    assert docs.text("rules") == "A rule on {red_car>blue_van} and on\n{red_car_manager>blue_van_manager}."
+    assert docs.text("rules") == "A rule on blue_van and on\nblue_van_manager."
 
 
 def test_a_second_run_changes_nothing(docs: RenameTrial) -> None:
@@ -101,9 +103,105 @@ def test_a_dry_run_writes_nothing(docs: RenameTrial) -> None:
     assert (docs.contents(), docs.written) == (before, set())
 
 
-def test_a_suggest_doc_is_edited_directly_only_when_asked(docs: RenameTrial) -> None:
-    docs.texts("rules", "--suggest_docs", "edit")
-    assert docs.text("rules") == "A rule on blue_van and on\nblue_van_manager."
+@pytest.mark.parametrize("names", [[], [NAME]], ids=["alone", "with_the_shorter_name"])
+def test_a_name_with_two_underscores_is_found_as_written(trial: RenameTrial, names: list[dict[str, str]]) -> None:
+    trial.write_names([{"old": "red_car__HLD", "new": "wagons__contract", "kind": "name"}, *names])
+    trial.add_doc("page", "page__AA", "See red_car__HLD, and red_car__HLD again.\nred_car__HLD\nred_car")
+    before = trial.contents()
+    trial.texts()
+    last = "blue_van" if names else "red_car"
+    assert trial.text("page") == f"See wagons__contract, and wagons__contract again.\nwagons__contract\n{last}"
+    trial.run("undo")
+    assert trial.contents() == before
+
+
+def test_a_suggest_doc_changes_only_when_asked_and_then_directly(docs: RenameTrial) -> None:
+    docs.add_doc("careful", "careful__AA", "Parent: red_car__AA, #suggest\nOn red_car and\nred_car_manager.", suggest=True)
+    before = docs.contents()["docs"]["careful"]
+    result = docs.texts(exit_code=1)
+    assert result["output_state"] == "partly_applied"
+    assert docs.contents()["docs"]["careful"] == before
+    entries = [str(entry) for entry in result["left"] if "careful__AA" in str(entry)]
+    assert len(entries) == 1
+    assert re.search(r"\b3\b", entries[0])
+    assert docs.texts("careful", "--suggest_docs", "edit")["left"] == []
+    assert docs.text("careful") == "Parent: blue_van__AA, #suggest\nOn blue_van and\nblue_van_manager."
+    docs.run("undo")
+    assert docs.contents()["docs"]["careful"] == before
+
+
+def test_a_doc_that_changes_after_the_search_waits_for_the_next_run(docs: RenameTrial) -> None:
+    text = "A new line on red_car.\nThe folder red_car holds it."
+    docs.change_docs(changed_before_a_write={"design": text})
+    result = docs.texts(exit_code=1)
+    assert result["output_state"] == "partly_applied"
+    assert "red_car__HLD" in str(result["left"])
+    assert (docs.text("design"), docs.text("design", "t.1")) == (text, "Tab two names red_car.")
+    assert docs.text("third") == "Only blue_van here."
+    assert docs.texts()["output_state"] == "applied"
+    assert (docs.text("design"), docs.text("design", "t.1")) == (text.replace("red_car", "blue_van"), "Tab two names blue_van.")
+
+
+@pytest.mark.parametrize("new", ["", "a\nvan", "[[blue_van__HLD]]", "[a van](https://example.com/van)", "- a van", "# a van"])
+def test_a_wording_that_google_would_change_is_left(docs: RenameTrial, new: str) -> None:
+    docs.titles()
+    docs.add_doc("prose", "prose__AA", "Red_Car is here.")
+    docs.write_names([NAME], decisions=[{"find": "Red_Car", "new": new, "why": "a sentence", "path": "prose__AA"}])
+    result = docs.texts("prose", exit_code=1)
+    assert "prose__AA" in str(result["left"])
+    assert docs.text("prose") == "Red_Car is here."
+
+
+@pytest.mark.parametrize("old", ["[[Red_Car]]", "[Red_Car](https://example.com/page)", "- Red_Car", "# Red_Car"])
+def test_an_old_wording_that_undo_could_not_write_is_left(docs: RenameTrial, old: str) -> None:
+    docs.add_doc("prose", "prose__AA", f"{old} is here.")
+    docs.write_names([NAME], decisions=[{"find": old, "new": "a van", "why": "a sentence", "path": "prose__AA"}])
+    result = docs.texts("prose", exit_code=1)
+    assert "prose__AA" in str(result["left"])
+    assert docs.text("prose") == f"{old} is here."
+
+
+@pytest.mark.parametrize("address", [f"{DESIGN}#heading=h.abc", f"{DESIGN}?tab=t.1", "https://example.com/page"], ids=["heading", "tab", "elsewhere"])
+def test_a_link_never_leads_elsewhere_afterwards(docs: RenameTrial, address: str) -> None:
+    docs.add_doc("linked", "linked__AA", "See red_car__HLD on it.", links=[("red_car__HLD", address)])
+    docs.titles()
+    docs.write_names([DESIGN_NAME])  # its new name is the title of a doc, so nn-gdocs would link it there
+    result = docs.texts("linked", exit_code=1)
+    assert "linked__AA" in str(result["left"])
+    assert docs.links("linked") == [("red_car__HLD", address)]
+    docs.write_names([NAME])
+    docs.texts("linked")
+    assert docs.links("linked") == [("blue_van__HLD", address)]
+
+
+def test_undo_takes_off_only_the_links_that_the_rename_made(docs: RenameTrial) -> None:
+    docs.add_doc("plain", "plain__AA", "See red_car__HLD.")
+    docs.write_names([DESIGN_NAME, NAME, AGENT])
+    before = docs.contents()
+    docs.titles()
+    docs.texts()
+    assert docs.links("other") == docs.links("plain") == [("blue_van__HLD", DESIGN)]
+    assert docs.run("undo")["output_state"] == "undone"
+    assert docs.contents() == before
+
+
+def test_a_spelling_that_the_search_does_not_give_is_left(docs: RenameTrial) -> None:
+    docs.add_doc("prose", "prose__AA", "On red_car.\nThe red-car and red_car.")
+    docs.write_names([NAME], decisions=[{"find": "red-car", "new": "blue-van", "why": "a sentence", "path": "prose__AA"}])
+    docs.change_docs(not_found_by_search=["red-car"])
+    result = docs.texts("prose", exit_code=1)
+    assert "prose__AA" in str(result["left"])
+    assert "red-car" in docs.text("prose")
+    assert docs.text("prose").startswith("On blue_van.")
+
+
+@pytest.mark.parametrize("folder", ["NN/archived", "NN/archived/old"])
+def test_an_archived_doc_stays_and_is_listed_as_kept(docs: RenameTrial, folder: str) -> None:
+    docs.add_doc("record", "red_car__runbook", "On red_car.", folder=folder)
+    before = docs.contents()["docs"]["record"]
+    assert "red_car__runbook" in str(docs.titles()["kept"])
+    docs.texts()
+    assert docs.contents()["docs"]["record"] == before
 
 
 def test_names_and_sentences_can_be_changed_apart(docs: RenameTrial) -> None:
@@ -116,15 +214,16 @@ def test_names_and_sentences_can_be_changed_apart(docs: RenameTrial) -> None:
 
 
 def test_places_that_cannot_be_changed_are_listed_and_stay(docs: RenameTrial) -> None:
-    pending = ["Pending: ", {"id": "suggest.x", "old": "red_car", "new": "a bus"}, " and red_car."]
-    docs.add_doc("pending", "pending__AA", pending)
+    docs.add_doc("deletion", "deletion__AA", [["Pending: ", "plain", None], ["red_car", "deleted", None], [" and red_car.", "plain", None]])
+    docs.add_doc("insertion", "insertion__AA", [["Pending: ", "plain", None], ["red_car", "inserted", None], [" and red_car.", "plain", None]])
     docs.add_doc("linked", "linked__AA", "A page.", links=[("page", "https://example.com/red_car")])
     docs.add_doc("unsure", "unsure__AA", "This my_red_car_2 is another name.")
-    result = docs.texts("pending,linked,unsure", exit_code=1)
+    result = docs.texts("deletion,insertion,linked,unsure", exit_code=1)
     assert result["output_state"] == "partly_applied"
-    assert docs.text("pending") == "Pending: {red_car>a bus} and blue_van."
+    assert docs.text("deletion") == "Pending: {-red_car} and blue_van."
+    assert docs.text("insertion") == "Pending: {+red_car} and blue_van."
     assert docs.text("unsure") == "This my_red_car_2 is another name."
-    assert all(title in str(result["left"]) for title in ("pending__AA", "linked__AA", "unsure__AA"))
+    assert all(title in str(result["left"]) for title in ("deletion__AA", "insertion__AA", "linked__AA", "unsure__AA"))
 
 
 def test_the_journal_has_each_write_before_it_is_made(docs: RenameTrial) -> None:
@@ -157,7 +256,7 @@ def test_the_next_run_finishes_a_stopped_one(docs: RenameTrial, tmp_path: Path, 
     assert docs.text("design", "t.1") == "Tab two names red_car_van."
     assert docs.text("other") == "See red_car_van__HLD for red_car_van."
     assert docs.text("third") == "Only red_car_van here."
-    assert docs.text("rules") == "A rule on {red_car>red_car_van} and on\n{red_car_manager>blue_van_manager}."
+    assert docs.text("rules") == "A rule on red_car_van and on\nblue_van_manager."
 
 
 @pytest.mark.parametrize(("number", "after_the_change"), STOPS)
@@ -183,7 +282,7 @@ def test_undo_takes_back_a_stopped_run_and_the_next_one(docs: RenameTrial, actio
 # Undo
 
 
-def test_undo_takes_back_titles_texts_and_suggestions(docs: RenameTrial) -> None:
+def test_undo_takes_back_titles_texts_and_links(docs: RenameTrial) -> None:
     before = docs.contents()
     docs.titles()
     docs.texts()
@@ -219,15 +318,6 @@ def test_undo_leaves_the_new_name_where_someone_else_typed_it(docs: RenameTrial)
     assert docs.text("third") == "A blue_van came first.\nOnly red_car here.\nThe blue_van is new."
 
 
-def test_undo_leaves_other_suggestions(docs: RenameTrial) -> None:
-    docs.texts("rules")
-    state = docs.docs
-    state["docs"]["rules"]["tabs"]["t.0"] += [" More.", {"id": "suggest.user", "old": "", "new": " And blue_van."}]
-    docs.save_docs(state)
-    docs.run("undo", exit_code=None)
-    assert docs.text("rules") == "A rule on red_car and on\nred_car_manager. More.{> And blue_van.}"
-
-
 @pytest.mark.parametrize(
     ("failure", "after_the_change"), [("conflict", False), ("error", False), ("error", True)], ids=["conflict", "error", "error_after_the_change"]
 )
@@ -244,43 +334,60 @@ def test_undo_tries_again_what_it_could_not_take_back(docs: RenameTrial, failure
     assert docs.contents() == before
 
 
-def test_undo_deletes_a_suggestion_whose_answer_was_lost(docs: RenameTrial) -> None:
+@pytest.mark.parametrize("landed", [True, False], ids=["landed", "lost"])
+def test_undo_looks_again_at_a_write_that_could_not_be_checked(docs: RenameTrial, *, landed: bool) -> None:
     before = docs.contents()
-    docs.change_docs(fail_at=1, fail_after_the_change=True)
-    docs.texts("rules", exit_code=None)
-    assert docs.contents() != before
-    docs.run("undo")
+    docs.texts("third")
+    docs.change_docs(fail_at=len(docs.docs["writes"]) + 1, fail_as="unverified", fail_after_the_change=landed)
+    assert docs.run("undo", exit_code=1)["output_state"] == "partly_undone"
+    result = docs.run("undo")
+    assert (result["output_state"], result["left"]) == ("undone", [])
     assert docs.contents() == before
 
 
-@pytest.mark.parametrize("now", ["blue_van", "red_car"], ids=["accepted", "rejected"])
-def test_undo_names_a_suggestion_that_somebody_settled_only_once(docs: RenameTrial, now: str) -> None:
-    docs.texts("rules")
-    docs.set_text("rules", f"A rule on {now} and on\nred_car_manager.")  # the first of the two suggestions; the other is rejected
-    settled = docs.contents()
-    result = docs.run("undo", exit_code=1)
-    assert result["output_state"] == "partly_undone"
-    assert "rules__AA" in str(result["left"])
-    again = docs.run("undo")
-    assert (again["output_state"], again["left"]) == ("undone", [])
-    assert docs.contents() == settled
+@pytest.mark.parametrize("landed", [True, False], ids=["landed", "lost"])
+def test_undo_after_a_change_that_could_not_be_checked(docs: RenameTrial, *, landed: bool) -> None:
+    before = docs.contents()
+    docs.change_docs(fail_at=1, fail_as="unverified", fail_after_the_change=landed)
+    docs.texts(exit_code=None)
+    result = docs.run("undo")
+    assert (result["output_state"], result["left"]) == ("undone", [])
+    assert docs.contents() == before
 
 
-def test_undo_leaves_a_paragraph_until_a_suggestion_in_it_is_settled(docs: RenameTrial) -> None:
-    before = docs.contents()["docs"]["third"]
-    docs.set_text("third", "The red_car is a red_car here.")
-    docs.texts("third")
-    state = docs.docs
-    state["docs"]["third"]["tabs"]["t.0"] = ["The blue_van is a ", {"id": "suggest.user", "old": "blue_van", "new": "bus"}, " here."]
-    docs.save_docs(state)
+def test_undo_leaves_a_doc_that_changes_after_the_search_for_the_next_one(docs: RenameTrial) -> None:
+    docs.texts()
+    docs.change_docs(changed_before_a_write={"third": "Only blue_van here.\nA new line."})
     result = docs.run("undo", exit_code=1)
     assert result["output_state"] == "partly_undone"
     assert "third__AA" in str(result["left"])
-    assert docs.text("third") == "The blue_van is a {blue_van>bus} here."
+    assert docs.text("third") == "Only blue_van here.\nA new line."
+    assert docs.text("other") == "See red_car__HLD for red_car."
+    assert docs.run("undo")["output_state"] == "undone"
+    assert docs.text("third") == "Only red_car here.\nA new line."
+
+
+def test_docs_can_be_undone_while_the_renamed_agent_runs(docs: RenameTrial) -> None:
+    before = docs.contents()
+    docs.titles()
+    docs.texts()
+    docs.sessions.write_text("blue_van_manager\n")
+    put(docs.state_folder / "blue_van_manager-session.json", {"session_id": "1"})
+    assert docs.run("undo")["output_state"] == "undone"
+    assert docs.contents() == before
+
+
+def test_undo_leaves_a_paragraph_until_a_suggestion_in_it_is_settled(docs: RenameTrial) -> None:
+    docs.set_text("third", "The red_car is a red_car here.")
+    docs.texts("third")
+    docs.set_text("third", "The blue_van is a ", ["blue_van", "deleted", None], ["bus", "inserted", None], " here.")
+    result = docs.run("undo", exit_code=1)
+    assert result["output_state"] == "partly_undone"
+    assert "third__AA" in str(result["left"])
+    assert docs.text("third") == "The blue_van is a {-blue_van}{+bus} here."
     docs.set_text("third", "The blue_van is a blue_van here.")  # the user rejects the suggestion
     assert docs.run("undo")["output_state"] == "undone"
     assert docs.text("third") == "The red_car is a red_car here."
-    assert docs.contents()["docs"]["third"][0] == before[0]
 
 
 def test_undo_takes_back_names_and_sentences_that_were_changed_apart(docs: RenameTrial) -> None:
@@ -291,19 +398,6 @@ def test_undo_takes_back_names_and_sentences_that_were_changed_apart(docs: Renam
     assert docs.text("prose") == "Each van uses blue_van."
     docs.run("undo")
     assert docs.text("prose") == "Each Red_Car uses red_car."
-
-
-@pytest.mark.parametrize("joined", [False, True], ids=["apart", "joined"])
-def test_undo_keeps_a_suggestion_that_was_there_before(docs: RenameTrial, *, joined: bool) -> None:
-    pending = {"id": "suggest.user", "old": "good", "new": "better"}
-    docs.add_doc("shared", "shared__AA", ["A ", pending, " word on red_car."], suggest=True)
-    docs.change_docs(joins="suggest.user" if joined else "")
-    result = docs.texts("shared", exit_code=1 if joined else 0)
-    assert ("shared__AA" in str(result["left"])) is joined
-    docs.run("undo", exit_code=None)
-    assert "{good>better}" in docs.text("shared")
-    if not joined:
-        assert docs.text("shared") == "A {good>better} word on red_car."
 
 
 def test_another_drive_file_is_left_to_a_person(docs: RenameTrial) -> None:
