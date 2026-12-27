@@ -211,6 +211,10 @@ def chip(kind: str, words: str) -> list[Token]:
     return [{"kind": "chip", "element": {"person" if kind == "email" else kind: properties | {"textStyle": {}}}}]
 
 
+def table_of_contents(*lines: list[Token]) -> list[Token]:
+    return [{"kind": "contents"}, *(token for line in lines for token in line), {"kind": "contents_end"}]
+
+
 def table(*rows: list[str], inserted_by: str | None = None) -> list[Token]:
     by = {"inserted_by": [inserted_by]} if inserted_by else {}
     tokens: list[Token] = [{"kind": "table", "columns": [{"widthType": "EVENLY_DISTRIBUTED"} for _ in rows[0]], **by}]
@@ -292,11 +296,16 @@ class FakeTab:
 
     def _content_from(self, position: int) -> tuple[list[dict[str, Any]], int]:
         elements = []
-        while position < len(self.tokens) and self.tokens[position]["kind"] in ("char", "line", "picture", "chip", "table"):
-            read = self._table_from if self.tokens[position]["kind"] == "table" else self._paragraph_from
+        while position < len(self.tokens) and self.tokens[position]["kind"] in ("char", "line", "picture", "chip", "table", "contents"):
+            read = {"table": self._table_from, "contents": self._contents_from}.get(self.tokens[position]["kind"], self._paragraph_from)
             element, position = read(position)
             elements.append(element)
         return elements, position
+
+    def _contents_from(self, start: int) -> tuple[dict[str, Any], int]:
+        content, end = self._content_from(start + 1)
+        assert self.tokens[end]["kind"] == "contents_end"
+        return {"startIndex": start, "endIndex": end + 1, "tableOfContents": {"content": content}}, end + 1
 
     def _paragraph_from(self, start: int) -> tuple[dict[str, Any], int]:
         elements: list[dict[str, Any]] = []
@@ -949,7 +958,7 @@ class FakeGoogle:
     nn_folder_id = NN_FOLDER_ID
     # What a doc is made of: google.add(google.text("Hello.\n"), google.table(["a", "b"]))
     text, table, horizontal_line = staticmethod(text), staticmethod(table), staticmethod(horizontal_line)
-    chip, picture = staticmethod(chip), staticmethod(picture)
+    chip, picture, table_of_contents = staticmethod(chip), staticmethod(picture), staticmethod(table_of_contents)
     code_style = CODE_STYLE
 
     def __init__(self) -> None:
