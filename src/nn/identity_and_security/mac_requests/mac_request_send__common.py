@@ -150,4 +150,4 @@ if __name__ == "__main__":
         "uv run --project ~/NN python -m nn.identity_and_security.mac_requests.open_nn_leader_on_mac",
         file=sys.stderr,
     )
-    raise SystemExit(2)
+    sys.exit(2)

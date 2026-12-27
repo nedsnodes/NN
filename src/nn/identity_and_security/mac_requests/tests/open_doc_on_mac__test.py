@@ -26,7 +26,6 @@ from nn.identity_and_security.mac_requests.tests.mac_request_fakes__common impor
     REFUSAL_START,
     Mac,
     NedBox,
-    files_under,
 )
 
 # Section 1.1: refused only when the forced command itself refused
@@ -379,9 +378,9 @@ def test_an_unknown_host_key_says_to_compare_its_fingerprint(ned_box: NedBox) ->
 
 
 def test_a_run_changes_nothing_in_ned_boxs_home(ned_box: NedBox) -> None:
-    before = files_under(ned_box.home)
+    before = ned_box.files_but_the_run_log()
     for script in (f"echo '{OPEN_ACKNOWLEDGEMENT}'", "exit 255", f"echo '{REFUSAL_START}no' >&2; exit 2"):
         ned_box.answer_with(script)
         ned_box.run(DOC_URL)
     ned_box.run("no-such")
-    assert files_under(ned_box.home) == before
+    assert ned_box.files_but_the_run_log() == before

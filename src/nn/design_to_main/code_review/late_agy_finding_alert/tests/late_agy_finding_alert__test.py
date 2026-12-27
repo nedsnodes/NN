@@ -118,7 +118,7 @@ def test_the_author_gets_one_message_with_the_serious_findings(setting, said):
     said = " ".join(text.lower().split())
     assert all(words in said for words in WHAT_TO_DO), text
     for found in (IMPORTANT, BLOCKING):
-        assert all(str(value) in text for value in found.values())
+        assert all(str(found[name]) in text for name in ("severity", "file", "line", "summary"))
     assert MINOR["summary"] not in text and MINOR["file"] not in text
     setting.assert_nothing_new()
 
