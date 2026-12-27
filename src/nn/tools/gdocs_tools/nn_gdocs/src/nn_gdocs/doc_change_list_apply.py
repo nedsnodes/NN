@@ -627,7 +627,12 @@ def plan_doc_changes(
         clash = next((o for o in plan.located if _clash(loc, o) and not (stacked_rows and o.row_insert)), None)
         if clash is not None:
             other = index_map[clash.indices[0]] if index_map else clash.indices[0]
-            plan.results.append(_refuse(i, op, "overlaps_other_change", f"overlaps change {other} in this batch; merge the two into one change"))
+            reason = (
+                f"numbered lines of one of them join a list at an item that the other, change {other} or this one, changes or deletes; send one of the two by itself, after the other"
+                if _takes_away_item_of(loc, clash) or _takes_away_item_of(clash, loc)
+                else f"overlaps change {other} in this batch; merge the two into one change"
+            )
+            plan.results.append(_refuse(i, op, "overlaps_other_change", reason))
             continue
         plan.located.append(loc)
         plan.results.append({"index": i, "op": op, "status": "would_apply", **({} if loc.cells is None else {"cells": loc.cells})})
