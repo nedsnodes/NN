@@ -89,20 +89,29 @@ class CodeFontVerdict:
     def warning(self) -> str:
         start = next((line for line in self.new_text.split("\n") if line.strip()), "")
         start = f"{start[:40]}..." if len(start) > 40 else start
-        redo = (
-            "with one doc_change_list_apply of two changes: a replace of these lines, with the line break below them (at the doc's end, above them), by an "
-            "empty text; and an insert_after the last words above them that have the ordinary font, whose text is a line break and"
+        take_back = "take back each of its suggestions, whose IDs read shows: nn-gdocs --account ACCOUNT reject-suggestion DOC --suggestion-id SUGGESTION-ID"
+        lines = "\\nNEW-LINES" if self.code_font == "kept" else "\\n```\\nNEW-LINES\\n```"
+        write_anew = (
+            "run nn-gdocs --account ACCOUNT doc_change_list_apply DOC --changes - with this list as its input: "
+            f'[{{"op": "replace", "find": "OLD-LINES\\n", "text": ""}}, {{"op": "insert_after", "find": "WORDS-ABOVE", "text": "{lines}"}}]. '
+            "OLD-LINES are these lines as the doc has them now, and WORDS-ABOVE the last words above them in the ordinary font. "
+            'If OLD-LINES end the doc, find "\\nOLD-LINES".'
         )
-        take_back = "If the change was only suggested, first take it back with reject-suggestion, and then"
         if self.code_font == "kept":
             return (
-                f"The new text that starts with {start!r} has the code font of the lines that it replaced. If it is code, do nothing. Otherwise give it the "
-                f"ordinary font {redo} the new lines. {take_back} let the replace find the old lines."
+                f"The new text that starts with {start!r} has the code font of the lines that it replaced.\n"
+                "- If it is code, do nothing.\n"
+                f"- If it isn't code and was only suggested, first {take_back}. Then OLD-LINES below are the lines that it was to replace.\n"
+                f"- If it isn't code, give it the ordinary font: {write_anew}"
             )
         return (
             f"The new text that starts with {start!r} doesn't have the code font of the lines that it replaced, because a line of it is now a list item or "
-            f"a heading. If it is no code, do nothing. If it is code, write it anew {redo} the new lines, with their - and #, between two lines of ```. "
-            f"{take_back} send it again with a line of ``` above and below the new text. Text that is sent that way in the first place also keeps the font."
+            "a heading.\n"
+            "- If it is no code, do nothing.\n"
+            f"- If it is code and was only suggested, {take_back}. Then send the change again with a line of ``` above and below the new text: it keeps the font.\n"
+            "- If it is code and was written directly, the font is gone, and nn-gdocs can't set one. To have at least its - and # stay as typed and no name in it "
+            f"become a link, {write_anew}\n"
+            "- From now on, send code between lines of ```: it keeps the font of the lines that it replaces."
         )
 
 
