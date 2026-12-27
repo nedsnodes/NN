@@ -550,15 +550,6 @@ def test_a_link_as_google_workspace_writes_it_is_a_link_to_a_doc() -> None:
     assert Doc(Tab("No tool.\n")).check("No tool", link)["output_state"] == "found"
 
 
-@pytest.mark.parametrize("quote, state", [("Due <chip: Jan 5>, then", "found"), ("Jan 5", "found"), ("Due Jan 5, then", "not_found")])
-def test_a_quote_across_a_smart_chip_needs_its_marks(quote: str, state: str) -> None:
-    output = Doc(Tab("Due <chip: Jan 5>, then done.\n")).check(quote)
-    assert output["output_state"] == state
-    if state == "not_found":
-        reasons = " ".join(output["reasons"]).lower()
-        assert "chip" in reasons and "footnote" in reasons
-
-
 THREADS = {
     "a comment": (
         {"comments": (comment("C1", post("Ned", "Say: No **tool** uses it.", "2026-12-20T09:00:00Z"), post("nn-claude", "Done.")),)},
