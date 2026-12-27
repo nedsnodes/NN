@@ -558,10 +558,10 @@ def _replaces_mixed(place: ParagraphPlace) -> bool:
     return first is not None and (place.in_heading or (first.named_style, first.bulleted) != (place.named_style, place.bulleted))
 
 
-def _goes_above(lines: list[str], place: ParagraphPlace, *, last_line_ends_paragraph: bool) -> bool:
-    """Whether the text is whole lines right above a heading or a list, which leave that paragraph as it is."""
+def _goes_above(lines: list[str], place: ParagraphPlace, *, last_line_ends_paragraph: bool, ends_list: bool = False) -> bool:
+    """Whether the text is whole lines right above a heading or a list, or with ends_list any list item, which leave that paragraph as it is."""
     is_whole_lines = len(lines) > 1 and (not last_line_ends_paragraph or not lines[-1])
-    return place.replaced_from is None and place.at_start and (place.in_heading or place.starts_list) and is_whole_lines
+    return place.replaced_from is None and place.at_start and (place.in_heading or place.starts_list or ends_list and place.bulleted) and is_whole_lines
 
 
 def heading_lines_after_write(
@@ -613,7 +613,7 @@ def build_list_paragraph_requests(
     lines = plain_text.split("\n")
     last = len(lines) - 1
     replaces_mixed = _replaces_mixed(place)
-    goes_above = _goes_above(lines, place, last_line_ends_paragraph=last_line_ends_paragraph)
+    goes_above = _goes_above(lines, place, last_line_ends_paragraph=last_line_ends_paragraph, ends_list=clear_inherited_bullets)
     if not (list_lines or headings or clear_inherited_bullets or place.in_heading or replaces_mixed or goes_above):
         return []
     keeps_last_line = replaces_mixed or goes_above or not last_line_ends_paragraph

@@ -104,6 +104,7 @@ class _Located:
     kind: str = ""  # what a paragraph_kind_set makes of its paragraph, whose first character is at start
     sets_kind_at: int | None = None  # the start of the paragraph in the doc that this change makes a heading, a bullet or normal text
     paragraph_end: int = -1  # of a paragraph_kind_set's paragraph, just behind its line break
+    found_at: int = -1  # where the text that a paragraph_kind_set finds starts
     build_at: Callable[[ParagraphPlace], list[dict[str, Any]]] | None = (
         None  # the requests of an insertion at a paragraph's start, for another kind of paragraph
     )
@@ -281,6 +282,7 @@ def plan_doc_changes(
     full_text, char_starts, *_ = _build_char_index_map_with_links(body, skip_suggested_insertions=is_edit)
     bullet_starts = bulleted_paragraph_starts(body, doc_tab.get("lists") or {})
     pending = _suggestion_spans(doc_tab)
+    pending_kinds = [(start, end) for start, end, _ in _style_suggestions(doc_tab)]
     plan = ChangesPlan(write_mode, mode_reason, raw.get("revisionId"), full_text, results=[])
     replies: list[dict[str, Any]] = []
     appends: list[tuple[int, str]] = []
@@ -437,7 +439,8 @@ def plan_doc_changes(
         except ValueError as exc:  # includes TargetNotFoundError and the request builders' refusals
             plan.results.append(_refuse(i, op, "invalid", " ".join(str(exc).split())))
             continue
-        if any(_overlaps(span, p) or loc.kind and _overlaps((loc.paragraph_end - 1, loc.paragraph_end), p) for p in pending):
+        line_break = (loc.paragraph_end - 1, loc.paragraph_end)
+        if any(_overlaps(span, p) for p in pending) or loc.kind and any(_overlaps(line_break, p) for p in [*pending, *pending_kinds]):
             plan.results.append(
                 _refuse(i, op, "overlaps_pending_suggestion", f"find text {find!r} touches a pending suggestion; resolve that suggestion first")
             )
@@ -484,7 +487,7 @@ def plan_doc_changes(
         )
 
     for kind_set in (o for o in plan.located if o.kind and o.requests):
-        for above in (o for o in plan.located if o.build_at and o.start == o.end == kind_set.start):  # written after it, so into the new kind
+        for above in (o for o in plan.located if o.build_at and o.start in (kind_set.start, kind_set.sets_kind_at)):  # written after it, so into the new kind
             above.requests = above.build_at(place_of_kind(paragraph_at(raw, above.start, tab_id=tab_id, tab_id_only=tab_id_only), kind_set.kind))
 
     text_changes = [o for o in plan.located if o.text_pos is not None]
@@ -551,19 +554,28 @@ def _plan_paragraph_kind_set(i: int, kind: str, target: TextRange, place: Paragr
         kind=kind,
         sets_kind_at=place.paragraph_start,
         paragraph_end=place.paragraph_end,
+        found_at=target.start_index,
     )
 
 
 def _clash(a: _Located, b: _Located) -> bool:
-    """Whether two changes can't both be made. A paragraph_kind_set clashes only with what sets its paragraph's kind too, or takes away a line break beside it."""
+    """Whether two changes can't both be made.
+
+    A paragraph_kind_set clashes only with what sets its paragraph's kind too, takes away its line break, writes over the one above, or splits it in front of
+    the text found.
+    """
     if not a.kind and not b.kind:
         return _overlaps((a.start, a.end), (b.start, b.end))
     if a.sets_kind_at is not None and a.sets_kind_at == b.sets_kind_at:
         return True
     kind_set, other = (a, b) if a.kind else (b, a)
-    is_text_change = other.text_pos is not None and not other.kind
-    line_break = kind_set.paragraph_end - 1
-    return is_text_change and (other.start < kind_set.start < other.end or other.start <= line_break < other.end)
+    if other.text_pos is None or other.kind or kind_set.sets_kind_at is None:
+        return False
+    first, line_break = kind_set.sets_kind_at, kind_set.paragraph_end - 1
+    # Whole lines above may go, but text in their place would be written into this paragraph, after it has its new kind.
+    joins_above = other.start < first and (first < other.end or first == other.end and bool(other.new_text))
+    splits = "\n" in other.new_text and other.start >= first and kind_set.start < other.end <= kind_set.found_at  # leaves the text found in a new paragraph
+    return joins_above or splits or other.start <= line_break < other.end
 
 
 def _may_edit_directly(body: list[dict[str, Any]], located: list[_Located]) -> bool:
