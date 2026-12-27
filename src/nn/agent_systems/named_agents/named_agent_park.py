@@ -659,7 +659,8 @@ def build_next_step_after_failure(name: str) -> str:
     """What the agent must do when its park or hand-off hasn't started."""
     who = "the user" if name == NN_LEADER else NN_LEADER
     return (
-        "If a reason says that a park or hand-off already runs, do what that reason says. Otherwise, fix what reasons names, and run the command again. "
+        "If a reason says that a park or hand-off already runs, first fix anything else that reasons names, and then do what that reason says instead of "
+        "running the command again. Otherwise, fix what reasons names, and run the command again. "
         f"If you can't fix it, or it fails the same way again, tell {who}, and don't end your turn as if you had parked or handed off."
     )
 
