@@ -2308,12 +2308,21 @@ def test_an_item_added_in_the_middle_of_a_list_is_all_that_is_written(google, ru
         assert doc.lines(accepted=False) == old
 
 
-def test_an_item_that_is_moved_stays_in_its_list(google, run_command, draft) -> None:
-    doc = _numbered_doc(google)
+@pytest.mark.parametrize(
+    ("first", "old", "new", "items"),
+    [
+        ({}, "1. one\n2. two\n3. three\n", "3. three\n1. one\n2. two\n", ["three", "one", "two"]),
+        (GONE, "2. two\n", "2. new\n3. two more\n", ["new", "two more", "three"]),
+    ],
+    ids=["moved", "added_between_one_pending_deletion_and_a_changed_one"],
+)
+def test_an_item_that_is_moved_or_added_is_in_the_list(google, run_command, draft, first, old, new, items) -> None:
+    numbered = [google.text("one\n", bullet="number", **first), google.text("two\nthree\n", bullet="number")]
+    doc = google.add(google.text(HEADER + "Steps:\n"), *numbered, google.text("End.\n"))
     file = draft()
-    _edit(file, ("1. one\n2. two\n3. three\n", "3. three\n1. one\n2. two\n"))
+    _edit(file, (old, new))
     assert run_command("doc_draft_apply", str(file)).state == "applied"
-    assert doc.lines()[2:] == [*(("number", words) for words in ("three", "one", "two")), ("text", "End.")], doc.lines()
+    assert doc.lines()[2:] == [*(("number", words) for words in items), ("text", "End.")], doc.lines()
     assert set(doc.lists().values()) == {"kix.numbers"} and not doc.wrong_indents()
 
 
