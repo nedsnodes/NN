@@ -175,16 +175,29 @@ class ShellCheck:
         if not words or os.path.basename(words[0] or "") != "rm":
             return None
         for node in nodes[1:]:
-            if not UNGUARDED_RM_PATH.match(self.path_shape(node["Parts"])):
+            unguarded = UNGUARDED_RM_PATH.match(self.path_shape(node["Parts"]))
+            if not unguarded:
                 continue
-            first = node["Parts"][0]
-            name = (first["Parts"][0] if first["Type"] == "DblQuoted" else first)["Param"]["Value"]
+            name, *others = self.variable_names(node["Parts"])
+            if NAMED in unguarded[0][1:]:  # $VAR/$NAME
+                rewrite = f'"${{{name}:?}}"/"${{{others[0]}:?}}" instead of ${name}/${others[0]}, with any wildcard outside the quotes'
+            else:
+                rewrite = f'"${{{name}:?}}"/ instead of ${name}/, with the wildcard outside the quotes, as in "${{{name}:?}}"/*'
             return (
                 f"if ${name} were empty, this rm could delete from /. Claude Code refuses most such commands too, but only after 2 minutes.\n"
-                f'Write "${{{name}:?}}"/ instead of ${name}/, or write the folder\'s full path. Keep a wildcard outside the quotes, as in "${{{name}:?}}"/*, '
-                f'and guard a second variable too, as in "${{{name}:?}}"/"${{NAME:?}}".'
+                f"Write {rewrite}, or write the folder's full path."
             )
         return None
+
+    def variable_names(self, parts: list) -> list[str]:
+        """The names of a word's $VARs, in order, inside double quotes too."""
+        names = []
+        for part in parts:
+            if part.get("Type") == "DblQuoted":
+                names += self.variable_names(part.get("Parts") or [])
+            elif self.is_variable(part):
+                names.append(part["Param"]["Value"])
+        return names
 
     def path_shape(self, parts: list, quoted: bool = False) -> str:
         """A word with one character for each variable, so that a pattern can tell $VAR/* from "$VAR/*" and $VAR/$NAME from $VAR/a."""
