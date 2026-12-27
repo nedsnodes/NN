@@ -909,6 +909,12 @@ def test_every_command_finds_the_short_form(google, titles, run_ok, line) -> Non
 # Section 4: the short form in a replacement with the same text, and with the link of the old text.
 
 
+def test_a_dash_in_the_middle_of_a_line_before_a_short_link_makes_no_bullet(google, titles, replace) -> None:
+    doc = add_links(google, "See - NN Glossary here.\n")
+    replace("- [[NN Glossary]]", "- other")
+    assert doc.lines() == [("text", "See - other here.")]
+
+
 def test_a_short_link_replaced_with_itself_is_not_written(google, titles, replace) -> None:
     doc = google.add(google.text("Owner: x · #edit · #last_edit: 2020-01-01\nSee "), google.text("tools__contract", link=CONTRACT_URL), google.text(" now.\n"))
     before = doc.snapshot()
