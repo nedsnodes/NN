@@ -960,7 +960,7 @@ def build_parser() -> argparse.ArgumentParser:
     lk = sub.add_parser(
         "edit-link",
         help="Turn an existing text span into a clickable hyperlink.",
-        description="Turn an existing text span into a hyperlink. Exit 0 if linked, 1 if doc/tab/text not found, the text occurs more than once, or the doc changed, 2 on error.",
+        description="Turn an existing text span into a hyperlink. Words of an old link outside it keep theirs. Exit 0 if linked (changed is false if it was already), 1 if doc/tab/text not found, the text occurs more than once, or the doc changed, 2 on error.",
     )
     lk.add_argument("doc", help="Document ID or URL.")
     lk.add_argument("--text", required=True, help="Exact text to hyperlink.")

@@ -498,6 +498,8 @@ def gdocs_edit_link(
 ) -> dict[str, Any]:
     """Make an existing text span in the doc a clickable hyperlink (stamps header ``#last_edit`` when present, unless only the header changes).
 
+    Words of an old link outside the span keep theirs. If all of the span has this link already, nothing is written.
+
     mode="auto" (default) follows the doc's header tag: on a #suggest doc the link is a Suggested Edit, unless it lies wholly inside
     one header line. On a #suggest doc, pass mode="edit" only for PAC (NN_glossary).
     """
