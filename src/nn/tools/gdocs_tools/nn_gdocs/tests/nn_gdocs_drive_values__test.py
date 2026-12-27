@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import io
 import json
 import os
 import re
@@ -185,6 +186,21 @@ def test_an_approval_is_refused_where_a_pending_suggestion_touches_the_tag(googl
     assert run(LIVE).state == "refused" and google.writes_received == 0
 
 
+def test_neither_an_approval_nor_its_withdrawal_leaves_a_tag_that_a_pending_line_break_hides(add, run) -> None:
+    doc = add("Parent: NN · #live · #suggest Related: a\n", user_approval=OLD)
+    run(["suggest-insert", "--after", "#suggest", "--text", "\n"])
+    for command in (LIVE, WITHDRAW):
+        assert run(command).state == "refused" and "#live" in _header(doc) and _properties(doc) == {"nn_user_approval": OLD}
+
+
+def test_an_approved_plan_gets_the_other_tag(monkeypatch, add, run) -> None:
+    doc = add()
+    monkeypatch.setattr("sys.stdin", io.StringIO("Build it"))
+    assert run(["doc_approval_record", "--tag", "aspirational", "--approved_by_user", "-", "--said_in", "a doc"]).state == "ok"
+    assert "Status: #aspirational · #edit" in _header(doc)
+    assert (_log()[0]["tag"], _log()[0]["approved_by_user"]) == ("aspirational", "Build it")
+
+
 def test_an_approval_of_a_version_that_has_changed_is_a_conflict(google, add, run) -> None:
     doc = add()
     revision = run(["read"]).out["revision_id"]
@@ -259,9 +275,14 @@ def test_a_shorter_header_is_no_change_of_the_text(google, add, run) -> None:
 
 
 def test_a_pending_line_break_in_the_header_hides_no_value_and_changes_no_approved_text(google, add, run) -> None:
+    approved = add(LONG)
+    run(LIVE)
+    approval = _properties(approved)
     doc = add(LONG.replace("approval: pending", f"approval: {OLD}"))
     run(["suggest-insert", "--after", "Parent: NN", "--text", "\n"])
     assert doc.suggestions and run(["read"]).out["user_approval"]["time"] == OLD
+    doc.drive["properties"] = approval
+    assert run(["read"]).out["user_approval"]["text_changed"] is False
     split = _read_fingerprint(doc, run)
     assert split == _read_fingerprint(add(LONG), run)
 

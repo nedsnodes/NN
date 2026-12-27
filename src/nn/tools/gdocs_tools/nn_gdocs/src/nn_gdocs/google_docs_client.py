@@ -3515,7 +3515,7 @@ class GoogleDocsClient:
         Refused (``SuggestTagRefusedError``) on a #suggest doc unless write_mode is EDIT, for an edit that is all PAC.
 
         Refused (``HeaderLossRefusedError``) on a tab with header lines but no horizontal rule, unless ``text`` starts with header lines,
-        with a #tag if the old ones have one.
+        with a #tag if the old ones have one, and with #suggest if they have that.
 
         Requires ``expected_revision_id`` from a recent read and pins the ``batchUpdate``
         with ``writeControl.requiredRevisionId`` so any edit since that read causes a
@@ -3563,7 +3563,7 @@ class GoogleDocsClient:
         if _first_horizontal_rule_index(body) is None and loses_header_lines(body, text):
             raise HeaderLossRefusedError(
                 f"Refusing to replace the body of {doc_id}: the tab has header lines, such as Parent: or #live · #suggest, but no horizontal line below them, so "
-                "they would be replaced too, and the new text lacks header lines, or the #tags that the old ones have. Nothing was written. To change "
+                "they would be replaced too, and the new text lacks header lines, or the #tags that the old ones have, above all #suggest. Nothing was written. To change "
                 "parts of the text, use doc_change_list_apply (MCP: gdocs_doc_change_list_apply). To replace the whole text, start the new text with the "
                 "page's header lines, with any #tags in them, as a read shows them."
             )

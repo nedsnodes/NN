@@ -281,6 +281,10 @@ def plan_status_tag(raw: dict[str, Any], tag: str | None) -> list[HeaderEdit]:
     """
     lines = _own_header_lines(raw)
     found = [(line, m) for line in lines for m in _STATUS_TAG_RE.finditer(_accepted_chars(line)[0])]
+    if sum(len(_STATUS_TAG_RE.findall(text)) for text, _ in find_header_lines(_first_tab_body(raw))) != len(found):
+        raise HeaderEntryError(
+            "the tag that says whether the doc is approved can't be changed directly, because a pending suggestion splits a header line; settle it first"
+        )
     if len(found) > 1:
         raise HeaderEntryError("the header has more than one of the tags #raw, #placeholder, #live and #aspirational; leave only the doc's own first")
     if tag is None:

@@ -1662,13 +1662,12 @@ def header_lines_in_text(lines: list[str], *, in_header: bool = False) -> range:
 
 
 def loses_header_lines(body: list[dict[str, Any]], text: str) -> bool:
-    """Whether a tab with ``body`` would lose its header lines, or all #tags in them, if it held only ``text``."""
+    """Whether a tab with ``body`` would lose its header lines, or all #tags or the #suggest in them, if it held only ``text``."""
     new_body: list[dict[str, Any]] = [{"paragraph": {"elements": [{"startIndex": 0, "textRun": {"content": f"{line}\n"}}]}} for line in text.splitlines()]
 
-    def has_tag(content: list[dict[str, Any]]) -> bool:
-        return _HEADER_TAG_RE.search(f"{_header_lines_text(content)}\n{_tagged_start_lines(content)}") is not None
-
-    return bool(find_header_lines(body) and not find_header_lines(new_body)) or (has_tag(body) and not has_tag(new_body))
+    old_lines, new_lines = (f"{_header_lines_text(content)}\n{_tagged_start_lines(content)}" for content in (body, new_body))
+    loses_tag = any(tag.search(old_lines) and not tag.search(new_lines) for tag in (_HEADER_TAG_RE, _SUGGEST_TAG_RE))
+    return loses_tag or bool(find_header_lines(body) and not find_header_lines(new_body))
 
 
 def _is_monospace_font(font_family: str | None) -> bool:

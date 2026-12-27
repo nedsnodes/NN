@@ -909,7 +909,7 @@ def build_parser() -> argparse.ArgumentParser:
         help="Replace an entire working doc/tab body in one live edit (requires --expected-revision-id).",
         description=(
             "Replace body below the first horizontal rule in one live edit. Without such a rule it replaces the whole tab. It is refused if that "
-            "tab has header lines (Parent:, Index: or Owner:, or only tags such as #live, and those below), unless the new text starts with such lines too, with a #tag if the old ones have one. "
+            "tab has header lines (Parent:, Index: or Owner:, or only tags such as #live, and those below), unless the new text starts with such lines too, with a #tag if the old ones have one, and with #suggest if they have that. "
             "Requires --expected-revision-id from a recent read and pins the batchUpdate with requiredRevisionId. "
             "Also runs Drive revisions.list as an extra sole-editor check (note: Drive merges Google Docs revisions, "
             "so that check can miss recent edits by others and is not a safety guarantee on its own). "
@@ -1255,7 +1255,7 @@ def build_parser() -> argparse.ArgumentParser:
         "--approved_by_user",
         required=True,
         metavar="WORDS",
-        help="The user's exact words, for the log; with --withdraw, those that end the approval, or why it ends.",
+        help="The user's exact words, for the log; with --withdraw, those that end the approval, or why it ends. - reads them from stdin.",
     )
     da.add_argument("--said_in", required=True, metavar="PLACE", help="Where those words stand, for the log: the session and time, or the doc and comment.")
     da.add_argument("--time", type=_non_empty, metavar="TIME", help=f"For an approval from before, which then has no fingerprint: {earlier}")
@@ -1667,7 +1667,7 @@ def _dispatch(args: argparse.Namespace, parser: argparse.ArgumentParser) -> int:
                 report = record_approval(
                     client,
                     args.doc,
-                    approved_by_user=args.approved_by_user,
+                    approved_by_user=sys.stdin.read() if args.approved_by_user == "-" else args.approved_by_user,
                     said_in=args.said_in,
                     tag=args.tag,
                     time=args.time,
