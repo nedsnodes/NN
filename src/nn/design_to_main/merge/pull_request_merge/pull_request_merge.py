@@ -38,7 +38,6 @@ reports what it would merge and delete, without calling either.
 
 from __future__ import annotations
 
-import argparse
 import fcntl
 import json
 import os
@@ -52,8 +51,8 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from itertools import islice
 from pathlib import Path
-from typing import NoReturn
 
+from nn.common.command_frame__common import ToolArgumentParser, print_tool_output
 from nn.design_to_main.code_review.pull_request_agy_review.pull_request_agy_review import PULL_REQUEST_AGY_REVIEW_TOOL
 from nn.design_to_main.code_review.pull_request_codex_review.pull_request_codex_review import PULL_REQUEST_CODEX_REVIEW_TOOL
 from nn.design_to_main.code_review.pull_request_mini_agent_review.pull_request_mini_agent_review import parse_pull_request_mini_agent_review_marker
@@ -592,21 +591,9 @@ def finish_merged_pull_request(result: PullRequestMergeResult, pr: dict, merged_
         )
 
 
-class PullRequestMergeArgumentParser(argparse.ArgumentParser):
-    """argparse, with its error line starting with the tool's name."""
-
-    def error(self, message: str) -> NoReturn:
-        self.print_usage(sys.stderr)
-        self.exit(2, f"{PULL_REQUEST_MERGE_TOOL_NAME}: error: {message}\n")
-
-
-def print_pull_request_merge_failure(message: str) -> None:
-    """Print a one-line failure summary on stderr, starting with the tool's name."""
-    print(f"{PULL_REQUEST_MERGE_TOOL_NAME}: {' '.join(message.split())}", file=sys.stderr)
-
-
 def run_pull_request_merge_cli(argv: list[str] | None = None, gh: GhRunner | None = None, mint_token: Callable[..., GitHubToken] = mint_github_token) -> int:
-    parser = PullRequestMergeArgumentParser(
+    parser = ToolArgumentParser(
+        tool_name=PULL_REQUEST_MERGE_TOOL_NAME,
         prog=PULL_REQUEST_MERGE_COMMAND,
         description=(
             "Exit 0 if merged (with --dry-run: if it would merge), 1 if blocked, 2 if it could not tell. "
@@ -619,43 +606,26 @@ def run_pull_request_merge_cli(argv: list[str] | None = None, gh: GhRunner | Non
     parser.add_argument("--dry-run", action="store_true", help="run every readiness check and report what it would do; merge and delete nothing")
     # argparse's own exits pass through: 0 with help on stdout, 2 with usage on stderr.
     args = parser.parse_args(argv)
+    # What is reported if the merge gives no result of its own. changed is None once it may have merged.
+    result = PullRequestMergeResult(output_state="error", repo=args.repo, number=args.number, dry_run=args.dry_run)
     try:
         try:
             token = mint_token(args.app, [args.repo.rpartition("/")[2]], PULL_REQUEST_MERGE_TOKEN_PERMISSIONS).token
         except GitHubTokenMintError as exc:
-            return print_pull_request_merge_error(f"can't mint a token for the GitHub App {args.app}: {exc}", args)
-        result = merge_pull_request(
-            args.repo,
-            args.number,
-            token,
-            dry_run=args.dry_run,
-            gh=gh or run_gh,
-        )
-        if result.output_state != "merged":
-            print_pull_request_merge_failure(f"{result.output_state}: {'; '.join(result.reasons)}")
-        for warning in result.warnings:
-            print_pull_request_merge_failure(f"warning: {warning}")
-        json.dump(result.to_json(), sys.stdout, indent=2)
-        sys.stdout.write("\n")
-        return PULL_REQUEST_MERGE_EXIT_CODES.get(result.output_state, 2)
+            result.reasons = [f"can't mint a token for the GitHub App {args.app}: {exc}"]
+        else:
+            result = merge_pull_request(args.repo, args.number, token, dry_run=args.dry_run, gh=gh or run_gh)
     except Exception as exc:  # noqa: BLE001 - the required top-level catch: JSON error and exit 2
-        reason = f"unexpected {type(exc).__name__}: {exc}"
-        if args.dry_run:
-            return print_pull_request_merge_error(reason, args)
-        return print_pull_request_merge_error(
-            f"{reason}. The PR may or may not have been merged; check before running this again: gh pr view {args.number} --repo {args.repo} --json state",
-            args,
-            changed=None,
-        )
-
-
-def print_pull_request_merge_error(reason: str, args: argparse.Namespace, changed: bool | None = False) -> int:
-    """Report a failure before or around the merge: one line on stderr, error JSON on stdout; return 2."""
-    print_pull_request_merge_failure(f"error: {reason}")
-    result = PullRequestMergeResult(output_state="error", repo=args.repo, number=args.number, reasons=[reason], dry_run=args.dry_run, changed=changed)
-    json.dump(result.to_json(), sys.stdout, indent=2)
-    sys.stdout.write("\n")
-    return 2
+        result.reasons = [f"unexpected {type(exc).__name__}: {exc}"]
+        if not args.dry_run:
+            result.changed = None
+            result.reasons[0] += (
+                f". The PR may or may not have been merged; check before running this again: gh pr view {args.number} --repo {args.repo} --json state"
+            )
+    exit_code = print_tool_output(PULL_REQUEST_MERGE_TOOL_NAME, result.to_json(), PULL_REQUEST_MERGE_EXIT_CODES)
+    for warning in result.warnings:
+        print(f"{PULL_REQUEST_MERGE_TOOL_NAME}: warning: {' '.join(warning.split())}", file=sys.stderr)
+    return exit_code
 
 
 if __name__ == "__main__":
