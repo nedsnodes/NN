@@ -277,8 +277,9 @@ def test_a_copy_in_a_subagents_transcript_gives_way(transcripts: Transcripts, se
 
 def test_the_folder_of_another_project_is_not_searched(transcripts: Transcripts) -> None:
     transcripts.write(_said("boom"))
-    transcripts.write(_said("boom"), folder="NN-notes")
-    transcripts.write(_said("boom"), folder="NN-notes", mac=True)
+    for folder in ("NN-notes", "NN-notes-NN"):
+        transcripts.write(_said("boom"), folder=folder)
+        transcripts.write(_said("boom"), folder=folder, mac=True)
     assert transcripts.search("boom")["count"] == 1
 
 
@@ -411,15 +412,36 @@ def test_the_value_of_a_secret_variable_is_hidden(transcripts: Transcripts, name
         ("export DB_PASSWORD='hunter2 and more' && boom", "export DB_PASSWORD=[REDACTED] && boom"),
         ('export DB_PASSWORD="hunter2 \\" and more" && boom', "export DB_PASSWORD=[REDACTED] && boom"),
         ("env DB_PASSWORD=hunter2 boom", "env DB_PASSWORD=[REDACTED] boom"),
+        ("DB_PASSWORD='$hunter2 and more' boom", "DB_PASSWORD=[REDACTED] boom"),
+        ("DB_PASSWORD=hunter2\\ and\\ more\"x y\"'and more' boom", "DB_PASSWORD=[REDACTED] boom"),
+        ("GH_TOKEN=hunter2 gh pr list boom", "GH_TOKEN=[REDACTED] gh pr list boom"),
         ('env GH_TOKEN="$(cat token_file)" boom', 'env GH_TOKEN="$(cat token_file)" boom'),
     ],
-    ids=["double quotes", "single quotes", "a quote inside", "no quotes", "worked out"],
+    ids=["double quotes", "single quotes", "a quote inside", "no quotes", "a dollar in single quotes", "parts side by side", "before a command", "worked out"],
 )
 def test_a_secret_inside_a_line_is_hidden_to_its_end(transcripts: Transcripts, command: str, shown: str) -> None:
     transcripts.write(_call("Bash", {"command": command}))
     (hit,) = transcripts.search("boom")["hits"]
     assert shown in hit
     assert transcripts.search("hunter2")["count"] == transcripts.search("and more")["count"] == 0
+
+
+def test_the_value_of_a_secret_field_is_hidden(transcripts: Transcripts) -> None:
+    transcripts.write(
+        _call("mcp__db__run", {"env": {"DB_PASSWORD": "hunter2"}, "query": "boom"}),
+        _result('{"DB_PASSWORD": "hunter2 and more", "answer": "boom"}'),
+    )
+    call, result = transcripts.search("boom")["hits"]
+    assert "env.DB_PASSWORD" in call and "[REDACTED]" in call and "query: boom" in call
+    assert '"DB_PASSWORD": [REDACTED]' in result and '"answer": "boom"' in result
+    assert transcripts.search("hunter2")["count"] == transcripts.search("and more")["count"] == 0
+
+
+def test_a_private_key_is_hidden(transcripts: Transcripts) -> None:
+    transcripts.write(_result("boom\n-----BEGIN " + "PRIVATE KEY-----\nMIIhunter2\nabcd"))
+    (hit,) = transcripts.search("boom")["hits"]
+    assert "[REDACTED]" in hit and "hunter2" not in hit and "abcd" not in hit
+    assert transcripts.search("hunter2")["count"] == 0
 
 
 def test_other_variables_are_searched(transcripts: Transcripts) -> None:
@@ -437,6 +459,7 @@ def test_a_missing_folder_of_transcripts(transcripts: Transcripts) -> None:
     output = json.loads(transcripts.capsys.readouterr().out)
     (warning,) = output["warnings"]
     assert (code, output["count"]) == (0, 1) and str(transcripts.mac) in warning
+    assert str(transcripts.mac) in transcripts.error("boom", "--agent", "mac:")
     transcripts.projects.rename(transcripts.home / "elsewhere")
     transcripts.error("boom")
 
