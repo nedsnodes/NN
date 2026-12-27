@@ -1073,7 +1073,7 @@ def build_parser() -> argparse.ArgumentParser:
         description=(
             "Find texts in every tab of the docs in the NN folder, in any letter case. Writes nothing. Leaves out the scratchpad, docs in a folder named archived, comments, "
             "footnotes, page headers and page footers. docs has one object for each doc with a match. In its hits, occurrence is the number to give "
-            "doc_change_list_apply for that text with the same --mode, or null for text that is only suggested and that a direct edit can't change; start_in_paragraph "
+            "doc_change_list_apply for that text with the same --mode, or null for text that no change can reach: it is pending deletion, only suggested (in a direct edit), or has a picture in its middle; start_in_paragraph "
             "tells a whole name from a part of a longer one. link_hits has the links whose address holds a TEXT; change those with edit-link. A doc whose only "
             "match is in text that is only suggested isn't found, because Drive's exports, which this searches first, leave such text out. "
             "This takes about half a minute. Exit 0 if found, 1 if not found, 2 on error, also when a doc couldn't be read (docs_failed names it)."
@@ -1431,8 +1431,8 @@ def _dispatch(args: argparse.Namespace, parser: argparse.ArgumentParser) -> int:
             )
             _print_json(_with_output_state(res.model_dump()))
         elif args.command == "docs_text_find":
-            if not all(text.strip() for text in args.text):
-                parser.error("a TEXT must hold more than spaces.")
+            if not all(text.strip() and "\n" not in text for text in args.text):
+                parser.error("a TEXT must hold more than spaces, and no line break.")
             report = find_text_in_docs(client, args.text, mode=args.mode)
             _print_json(report)
             if report["reasons"]:
