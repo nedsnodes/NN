@@ -440,19 +440,17 @@ def test_agy_decides_when_codex_had_repeated_its_request(run, verdict, code):
     assert (exit_code, result["output_state"], launcher.ran) == (code, verdict, ["agy"])
 
 
-AGY_ASKS_AND_CODEX_APPROVES = {
-    "first request": ([], {"agy": NO}),
-    "repeated request": ([posted("agy", NO, OLD)], {"agy": NO}),
-    "first request, already on the head": ([posted("claude", YES), posted("codex", YES), posted("agy", NO)], {}),
-    "repeated request, already on the head": ([posted("agy", NO, OLD), posted("claude", YES), posted("codex", YES), posted("agy", NO)], {}),
-    "first request, and claude fails": ([], {"agy": NO, "claude": FAILS}),
-    "repeated request, and codex approves after it": ([posted("agy", NO, OLD), posted("claude", YES), posted("agy", NO)], {}),
+AGY_REPEATS_ITS_REQUEST_AND_CODEX_APPROVES = {
+    "in this run": ([posted("agy", NO, OLD)], {"agy": NO}),
+    "already on the head": ([posted("agy", NO, OLD), posted("claude", YES), posted("codex", YES), posted("agy", NO)], {}),
+    "in this run, and claude fails": ([posted("agy", NO, OLD)], {"agy": NO, "claude": FAILS}),
+    "codex approves after it": ([posted("agy", NO, OLD), posted("claude", YES), posted("agy", NO)], {}),
 }
 
 
-@pytest.mark.parametrize("case", AGY_ASKS_AND_CODEX_APPROVES)
-def test_a_request_by_agy_alone_stays_open_and_the_author_settles_it(run, case):
-    reviews, does = AGY_ASKS_AND_CODEX_APPROVES[case]
+@pytest.mark.parametrize("case", AGY_REPEATS_ITS_REQUEST_AND_CODEX_APPROVES)
+def test_a_repeated_request_by_agy_alone_stays_open_and_the_author_settles_it(run, case):
+    reviews, does = AGY_REPEATS_ITS_REQUEST_AND_CODEX_APPROVES[case]
     code, result, _ = run(*reviews, **does)
     assert (code, result["output_state"]) == (1, NO) and not says(result, "nn-leader")
     assert_says(result, "decline", "push nothing", "codex has approved", "merge", "once claude has approved")
@@ -565,6 +563,12 @@ def test_after_an_approval_the_next_step_is_to_merge(run):
 
 FIRST_REQUESTS = {
     "first round": ([], {"codex": NO}),
+    "first round, agy": ([], {"agy": NO}),
+    "first round, agy, already on the head": ([posted("claude", YES), posted("codex", YES), posted("agy", NO)], {}),
+    "agy had approved, and requests changes now": (
+        [posted("codex", YES, OLD), posted("agy", YES, OLD), posted("claude", YES), posted("codex", YES), posted("agy", NO)],
+        {},
+    ),
     "first round, claude and agy": ([], {"claude": NO, "agy": NO}),
     "first round, codex and agy": ([], {"codex": NO, "agy": NO}),
     "claude had requested changes, and codex does now": ([posted("claude", NO, OLD), posted("codex", YES, OLD)], {"codex": NO}),
@@ -576,7 +580,7 @@ FIRST_REQUESTS = {
 def test_after_a_first_request_the_next_step_is_a_push_without_nn_leader(run, case):
     earlier, does = FIRST_REQUESTS[case]
     _, result, _ = run(*earlier, **does)
-    assert result["output_state"] == NO and not says(result, "nn-leader")
+    assert result["output_state"] == NO and not says(result, "nn-leader") and not says(result, "codex has approved")
     assert_says(result, "push", "run this command again")
 
 

@@ -101,6 +101,7 @@ def test_the_author_gets_one_message_with_the_serious_findings(setting, said):
     setting.assert_sends("some_agent")
     ((_, text),) = setting.sent
     assert f"https://github.com/{REPO}/pull/{NUMBER}" in text and HEAD[:7] in text
+    assert "push an empty commit" in text.lower() and "needed-reviews" in text.lower()
     for found in (IMPORTANT, BLOCKING):
         assert all(str(value) in text for value in found.values())
     assert MINOR["summary"] not in text and MINOR["file"] not in text
