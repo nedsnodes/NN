@@ -363,6 +363,21 @@ def test_it_goes_on_from_a_session_that_a_person_started(leader_mac: LeaderMac, 
     assert arguments == ["nn-leader", "nn-claude", "--previous_transcript", str(expected)]
 
 
+@pytest.mark.parametrize("kind", ["no entrypoint", "empty", "not JSON", "not text", "no permission"])
+def test_a_transcript_that_does_not_show_who_started_it_counts(leader_mac: LeaderMac, kind: str) -> None:
+    add_transcript(leader_mac, "a.jsonl", NOT_HEADLESS["in a terminal"], minutes=20)
+    expected = add_transcript(leader_mac, "b.jsonl", [*BEFORE_THE_FIRST_ENTRYPOINT, transcript_line()], minutes=10)
+    if kind == "no permission":
+        expected.chmod(0o000)
+    elif kind != "no entrypoint":
+        expected.write_bytes({"empty": b"", "not JSON": b'{"type": "us', "not text": b"\xff\xfe\x00"}[kind])
+        moment = (NOON - timedelta(minutes=10)).timestamp()
+        os.utime(expected, (moment, moment))
+    assert_opened(leader_mac)
+    [(arguments, _)] = leader_mac.starts
+    assert arguments == ["nn-leader", "nn-claude", "--previous_transcript", str(expected)]
+
+
 def test_with_only_transcripts_of_sessions_that_programs_started_it_starts_fresh(leader_mac: LeaderMac) -> None:
     for minutes, lines in enumerate(HEADLESS.values(), start=1):
         add_transcript(leader_mac, f"{minutes}.jsonl", lines, minutes)
