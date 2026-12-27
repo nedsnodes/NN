@@ -27,9 +27,8 @@ Each run:
   3. Fetches origin/main into its NN clone and adds a fresh detached worktree at it, so every run uses main's code
      as it is now, and runs never share a checkout; uv sync gives the worktree its own .venv.
   4. Runs the tool there with python -P, with a clean environment (HOME, PATH, LANG; no GH_TOKEN, GITHUB_TOKEN or
-     GH_HOST, whatever sudo passes): pull_request_mini_agent_review
-     (with --no-scratchpad-entry: the gate has no Google login, so its caller tells the author), pull_request_merge
-     --app nn-merge, pull_request_mini_agent_review --replay-head (review-replay: how deeply the gate's own claude and
+     GH_HOST, whatever sudo passes): pull_request_mini_agent_review,
+     pull_request_merge --app nn-merge, pull_request_mini_agent_review --replay-head (review-replay: how deeply the gate's own claude and
      login review a commit at a given effort; it posts and logs nothing), pull_request_codex_review (with the token in MERGE_GATE_CODEX_TOKEN_FILE and the gate's own
      codex login in ~/.codex), pull_request_agy_review (with the token in MERGE_GATE_AGY_TOKEN_FILE and the gate's own agy
      sign-in, which agy finds and checks itself), pull_request_needed_reviews (which decides which reviews the PR needs now and
@@ -138,9 +137,9 @@ def build_merge_gate_parser() -> MergeGateArgumentParser:
         ("merge", "merge a PR as nn-merge"),
         ("codex-review", "review a PR with codex as nn-codex"),
         ("agy-review", "review a PR with agy as nn-agy"),
-        ("needed-reviews", "run every review that a PR needs now, at the same time"),
+        ("needed-reviews", "run every review that a PR needs now, at the same time; agy's may still run after the command has ended"),
     ):
-        p = sub.add_parser(name, help=what, allow_abbrev=False)
+        p = sub.add_parser(name, help=what, description=what, allow_abbrev=False)
         p.add_argument("number", type=int, help="PR number")
         p.add_argument("--repo", default=MERGE_GATE_REPO, choices=(MERGE_GATE_REPO,), help="the only repo the gate serves")
         p.add_argument("--dry-run", action="store_true", help="say what the tool would do; post and merge nothing")
@@ -175,7 +174,6 @@ def build_merge_gate_tool_command(args: argparse.Namespace, worktree: Path, home
             args.repo,
             "--repo-dir",
             str(worktree),
-            "--no-scratchpad-entry",
             *replay,
             *dry_run,
         ]
