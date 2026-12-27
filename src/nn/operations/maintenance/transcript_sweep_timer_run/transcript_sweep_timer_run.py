@@ -23,6 +23,7 @@ from typing import Any
 from nn.agent_systems.named_agents.send_named_agent_message import run_send_named_agent_message
 from nn.common.atomic_file_write__common import write_file_atomically
 from nn.common.command_frame__common import ToolArgumentParser, print_tool_output
+from nn.operations.maintenance.reported_items__common import read_reported_items
 from nn.operations.maintenance.transcript_sweep.transcript_sweep import JUDGE_KINDS, default_roots, sweep_transcripts
 
 _TOOL_NAME = "transcript_sweep_timer_run"
@@ -63,20 +64,6 @@ class TimerPaths:
 
 def flag_key(flag: dict[str, str]) -> str:
     return "|".join((flag["kind"], flag["agent"], flag["time"], flag["what"], flag["excerpt"][:120]))
-
-
-def read_seen(path: Path, now: datetime) -> dict[str, str]:
-    """Seen flag keys and when each was first seen, dropping entries older than SEEN_KEEP."""
-    if not path.exists():
-        return {}
-    start_fresh = "delete it to start fresh (flags from the last few hours may be reported again)"
-    try:
-        seen = json.loads(path.read_text(encoding="utf-8"))
-    except ValueError as error:
-        raise ValueError(f"{path} is not valid JSON ({error}); {start_fresh}") from error
-    if not isinstance(seen, dict):
-        raise TypeError(f"{path} is not a JSON object; {start_fresh}")
-    return {key: when for key, when in seen.items() if now - datetime.fromisoformat(when) < SEEN_KEEP}
 
 
 def build_judge_entry(new_flags: list[dict[str, str]], runs_log: Path) -> str:
@@ -186,7 +173,7 @@ def send_message(body: str, recipient: str, run: Runner) -> str | None:
 
 def run_transcript_sweep_timer(paths: TimerPaths, now: datetime, run: Runner, dry_run: bool) -> dict[str, Any]:
     sweep = sweep_transcripts(default_roots(paths.home), WINDOW_MINUTES, now)
-    seen = read_seen(paths.seen_file, now)
+    seen = read_reported_items(paths.seen_file, now, SEEN_KEEP)
     new_flags = [flag for flag in sweep["flags"] if flag_key(flag) not in seen]
     to_judge = [flag for flag in new_flags if flag["kind"] in JUDGE_KINDS]
     stuck, stuck_warnings = find_stuck_reviews(run, now)
