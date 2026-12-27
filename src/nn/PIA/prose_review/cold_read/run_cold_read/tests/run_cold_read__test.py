@@ -459,20 +459,58 @@ def test_a_google_docs_text_has_no_heading_marks_and_only_the_words_of_a_link(to
         ("Alpha[-SUGGESTED_DEL: old] beta.", "Alpha beta."),
         ("Alpha [-SUGGESTED_DEL:old][+SUGGESTED_INS:new] beta.", "Alpha new beta."),
         ("[+SUGGESTED_INS:An added line.]", "An added line."),
-        ("[-SUGGESTED_DEL:A dropped line.]", None),
+        ("- kept[-SUGGESTED_DEL: old]", "- kept"),
+        ("| kept | [-SUGGESTED_DEL:old] |", "| kept |  |"),
         ("Alpha[+SUGGESTED_INS: in [the page](https://example.com/page)] beta.", "Alpha in the page beta."),
         ("Alpha [+SUGGESTED_LINK:[the page](https://example.com/page)] beta.", "Alpha the page beta."),
         ("Alpha [-SUGGESTED_LINK:the page] beta.", "Alpha the page beta."),
     ],
-    ids=["insertion", "deletion", "replacement", "added line", "dropped line", "insertion with a link", "added link", "dropped link"],
+    ids=[
+        "insertion",
+        "deletion",
+        "replacement",
+        "added line",
+        "part of a list item",
+        "part of a table row",
+        "insertion with a link",
+        "added link",
+        "dropped link",
+    ],
 )
 def test_the_readers_get_a_google_docs_text_with_its_suggestions_accepted(tool, given, accepted):
     tool.read["text"] = f"First line.\n{given}\nLast line.\n"
     tool.doc(*BOTH, "--zero-context")
     for brief in tool.briefs.values():
         shown = re.sub(r"\[s\d+\] ?", "", brief)
-        lines = [line for line in shown[shown.index("First line.") : shown.index("Last line.")].splitlines() if line.strip()]
-        assert lines == ["First line."] + [accepted] * (accepted is not None)
+        assert f"First line.\n{accepted}\nLast line." in shown
+
+
+@pytest.mark.parametrize(
+    "line",
+    ["[-SUGGESTED_DEL:A dropped line.]", "- [-SUGGESTED_DEL:A dropped item.]", "| [-SUGGESTED_DEL:one] | [-SUGGESTED_DEL:two] |"],
+    ids=["paragraph", "list item", "table row"],
+)
+def test_a_line_that_is_only_a_suggested_deletion_becomes_an_empty_line_without_an_id(tool, line):
+    tool.read["text"] = f"First line.\n{line}\nLast line.\n"
+    tool.doc(*BOTH, "--zero-context")
+    assert "[s1] First line.\n\n[s2] Last line." in tool.briefs["fast-clarify"]
+    assert "First line.\n\nLast line." in tool.briefs["defect-hunt"]
+
+
+@pytest.mark.parametrize("field", [{"suggestions": []}, {"suggestions": [{"suggestion_id": "suggest.1"}]}, {}], ids=["none", "one", "no field"])
+def test_text_that_looks_like_markers_is_the_docs_own_only_if_it_has_no_suggestions(tool, field):
+    marked = "Write [+SUGGESTED_INS:new] here."
+    tool.read |= {"text": f"{marked}\nLast line.\n", **field}
+    records = {
+        "fast-clarify": answered(finding("Write [+SUGGESTED_INS:new] here", "the marks")),
+        "defect-hunt": answered(finding("Write new here", "the word")),
+    }
+    _, result = tool.doc(*BOTH, "--zero-context", records=records)
+    own = field.get("suggestions") == []
+    for brief in tool.briefs.values():
+        assert (marked in brief, "Write new here." in brief) == (own, not own)
+    assert [change["find"] for change in tool.changes()] == ["Write [+SUGGESTED_INS:new] here"] * own
+    assert [item["problem"] for item in result["unplaced"]] == (["the word"] if own else ["the marks", "the word"])
 
 
 @pytest.mark.parametrize("anchor", ["new part", "Alpha new", "delta epsilon"], ids=["inserted text", "partly inserted text", "across a deletion"])
@@ -492,6 +530,8 @@ def test_a_quote_that_touches_a_suggestion_is_unplaced_and_one_beside_it_is_a_ch
         "|There are 2. |Then stop.",
         "|it starts small\n|- a point\n\n|# 3 more",
         *(f"|Some words, {short} The page, stand here." for short in ("e.g.", "i.e.", "etc.", "vs.", "cf.")),
+        "|It has parts (pages, lists, etc.) The page, stand here.",
+        "|It says “i.e.” The page, stand here.",
         "|Use cf. this page. |then stop.",
         "|1. Read it.\n|2. Then look.\n|12. then stop.",
         "|Run run.py and v2.1 now.",

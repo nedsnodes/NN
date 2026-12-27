@@ -60,6 +60,7 @@ REAL_PROMPT_FILES = {
     pull_request_review.CHECK_ROLE_PROMPT_FILE: {},
     browser_use_runbook_hook.REMINDER_FILE: {"chrome_device_id": "chrome-1"},
     REPO_ROOT / "src/nn/PIA/prose_review/glossary_definition_check/glossary_definition_check_reader__prompt.md": {},
+    REPO_ROOT / "src/nn/PIA/prose_review/cold_read/cold_read_writing_guide__prompt.md": {},
 }
 
 
