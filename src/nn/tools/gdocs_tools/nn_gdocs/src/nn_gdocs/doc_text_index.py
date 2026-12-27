@@ -8,6 +8,7 @@ never drift across formatting runs, tables, or Unicode characters.
 
 from __future__ import annotations
 
+import bisect
 import copy
 import itertools
 import re
@@ -601,6 +602,7 @@ def shown_list_marks(content: list[dict[str, Any]], lists_map: dict[str, Any]) -
     """The mark that ``read`` puts before each list item, by the start index of its paragraph: ``- `` or the number that the doc shows, as in ``3. ``.
 
     Only top-level items outside tables have one, and of the numbered lists only those with plain numbers. A heading in a list reads as ``# text``.
+    Every other block of the body has an empty mark.
     """
     numbers = numbered_items(content, lists_map)
     marks: dict[int, str] = {}
@@ -608,7 +610,10 @@ def shown_list_marks(content: list[dict[str, Any]], lists_map: dict[str, Any]) -
         paragraph = el.get("paragraph") or {}
         start, bullet = el.get("startIndex"), paragraph.get("bullet")
         is_heading = (paragraph.get("paragraphStyle") or {}).get("namedStyleType") in _READ_HEADING_STYLES
-        if start is None or is_heading or not isinstance(bullet, dict) or int(bullet.get("nestingLevel") or 0) > 0:
+        if start is None:
+            continue
+        marks[start] = ""
+        if is_heading or not isinstance(bullet, dict) or int(bullet.get("nestingLevel") or 0) > 0:
             continue
         if start in numbers:
             marks[start] = f"{numbers[start]}. "
@@ -860,6 +865,13 @@ def _find_typed_needle_positions(full_text: str, starts: list[int], needle: str,
     every_literal = [(pos, len(needle)) for pos in _all_positions(full_text, needle)]
     if not marked:
         return every_literal
+    blocks = sorted(marks)
+
+    def mark_in_front(pos: int) -> str:
+        """The mark of the block that starts between the character before this one and this one, whose own first words can be pending deletion."""
+        block = bisect.bisect_right(blocks, starts[pos]) - 1
+        return marks[blocks[block]] if block >= 0 and (pos == 0 or blocks[block] > starts[pos - 1]) else ""
+
     parts = [f"(?P<mark{n}>{re.escape(marked[n])})?{re.escape(line[len(marked[n]) :])}" if n in marked else re.escape(line) for n, line in enumerate(lines)]
     hits = []
     for match in re.finditer(f"(?=(?P<all>{chr(10).join(parts)}))", full_text):
@@ -867,7 +879,7 @@ def _find_typed_needle_positions(full_text: str, starts: list[int], needle: str,
         for n, line in enumerate(lines):
             is_typed = n not in marked or match[f"mark{n}"] is not None
             if n in marked:
-                is_hit &= n > 0 or start == 0 or full_text[start - 1] == "\n" if is_typed else marks.get(starts[off]) == marked[n]
+                is_hit &= n > 0 or start == 0 or full_text[start - 1] == "\n" if is_typed else mark_in_front(off) == marked[n]
             off += len(line) + 1 - (0 if is_typed else len(marked[n]))
         if is_hit:
             hits.append((start, len(match["all"])))
