@@ -35,6 +35,7 @@ NN_FOLDER_ID = "FolderForTests_abcdefghijklmnopqrstuvw"
 DOC_MIME_TYPE = "application/vnd.google-apps.document"
 MODULES_WITH_A_CLIENT = ("nn_gdocs__cli", "nn_gdocs_mcp_server", "comment_thread_sweep_resolve")
 PICTURE_ID = "kix.picture"
+REST_OF_LINK = ".rest_of_link"  # ends the ID of a suggested link that widened to a whole old link, until it gets an ID of its own
 NO_CONNECTION = (httpx.ConnectError, httpx.ConnectTimeout)  # nothing reaches Google
 Token = dict[str, Any]
 
@@ -106,6 +107,10 @@ def text(
             token["bullet"] = LIST_ITEMS["bullet" if bullet is True else bullet] if bullet else None
             token["paragraph_style"] |= {"namedStyleType": style or "NORMAL_TEXT"} | (LIST_INDENT if bullet else {})
     return tokens
+
+
+def _link(token: Token) -> dict[str, Any] | None:
+    return token.get("text_style", {}).get("link")
 
 
 # What Google gives the text between Markdown's backticks: Roboto Mono in #188038.
@@ -535,6 +540,7 @@ class FakeDoc:
             raise
         if suggestion:
             self._split_suggestion(suggestion)
+            self._split_suggestion(suggestion + REST_OF_LINK)
         self.revision += 1
         return {
             "documentId": self.doc_id,
@@ -596,8 +602,11 @@ class FakeDoc:
             raise BadRequest("The insertion index must be inside the bounds of an existing paragraph.")
         left, right = tab.tokens[index - 1], tab.tokens[index]
         neighbor = left if left["kind"] == "char" and left["unit"] != "\n" else right
+        style = dict(neighbor.get("text_style") or {})
+        if _link(left) != _link(right):  # only text put inside a link gets the link
+            style.pop("link", None)
         paragraph_end = next(t for t in tab.tokens[index:] if t.get("unit") == "\n")
-        new = [_char(u, text_style=neighbor.get("text_style"), inserted_by=suggestion) for u in _units(arguments["text"])]
+        new = [_char(u, text_style=style, inserted_by=suggestion) for u in _units(arguments["text"])]
         for token in new:
             paragraph = paragraph_end["paragraph_changes"].get(suggestion, paragraph_end)
             token["bullet"], token["paragraph_style"] = paragraph["bullet"], dict(paragraph["paragraph_style"])
@@ -618,21 +627,45 @@ class FakeDoc:
                 token["deleted_by"] = [*token["deleted_by"], suggestion]
         tab.tokens[start:end] = kept
 
+    def _links_cut_by(self, tokens: list[Token], start: int, end: int, suggestion: str | None) -> set[int]:
+        """The positions of all the words of each link that lies partly in the range and partly outside it."""
+
+        def link(position: int) -> dict[str, Any] | None:
+            token = tokens[position] if position < len(tokens) else {}
+            return _link({"text_style": token["style_changes"][suggestion]} if suggestion in token.get("style_changes", {}) else token)
+
+        found: set[int] = set()
+        for inside, outside in ((start, start - 1), (end - 1, end)):
+            if link(inside) and link(inside) == link(outside):
+                first = last = inside
+                while link(first - 1) == link(inside):
+                    first -= 1
+                while link(last + 1) == link(inside):
+                    last += 1
+                found |= set(range(first, last + 1))
+        return found
+
     def _do_updateTextStyle(self, arguments: dict[str, Any], suggestion: str | None) -> None:
         tab, start, end = self._range(arguments["range"])
         new = arguments.get("textStyle", {})
         fields = _fields(arguments)
-        styled = [(token, fields, new) for token in tab.tokens[start:end]]
+        sets_link = bool(new.get("link")) and bool(fields & {"link", "*"})
+        whole_links = self._links_cut_by(tab.tokens, start, end, suggestion) if sets_link else set()
+        styled = [(token, fields - {"link"} if i in whole_links else fields, new, suggestion) for i, token in enumerate(tab.tokens[start:end], start)]
+        # A link that is set on a part of an old link goes on all of it, in a suggestion as one of its own.
+        styled += [(tab.tokens[i], {"link"}, {"link": new["link"]}, suggestion and suggestion + REST_OF_LINK) for i in sorted(whole_links)]
         if end < len(tab.tokens) and tab.tokens[end].get("unit") == "\n":
             # A font or color that reaches a paragraph's last character also goes on its line break. A link doesn't.
             spreading = fields & {"weightedFontFamily", "foregroundColor"}
-            styled += [(tab.tokens[end], spreading, {name: new[name] for name in spreading if name in new})] if spreading else []
-        for token, changed, values in styled:
-            if token["kind"] != "char":
+            styled += [(tab.tokens[end], spreading, {name: new[name] for name in spreading if name in new}, suggestion)] if spreading else []
+        for token, changed, values, change_id in styled:
+            if token["kind"] != "char" or not changed:
                 continue
-            style = {k: v for k, v in token["text_style"].items() if k not in changed and "*" not in changed} | values
-            if suggestion and suggestion not in token["inserted_by"]:
-                token["style_changes"] = {**token["style_changes"], suggestion: style}
+            style = {k: v for k, v in token["text_style"].items() if k not in changed and "*" not in changed} | {
+                k: v for k, v in values.items() if k in changed or "*" in changed
+            }
+            if change_id and change_id not in token["inserted_by"]:
+                token["style_changes"] = {**token["style_changes"], change_id: style}
             else:
                 token["text_style"] = style
 

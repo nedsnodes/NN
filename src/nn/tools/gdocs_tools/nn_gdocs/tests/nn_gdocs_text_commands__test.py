@@ -420,6 +420,20 @@ def test_inserted_text_does_not_pick_up_the_link_before_it(google, run_command) 
     assert doc.view() == f"{HEADER}A [beta]({URL}) new b.\n"
 
 
+@pytest.mark.parametrize(
+    ("argv", "expected"),
+    [
+        (["edit-replace", "--find", "zebra_crossing", "--replace", f"[NEW]({URL}other)"], f"[NEW]({URL}other)[ page]({PAGE})"),
+        (["edit-insert", "--after", "zebra", "--text", f"[NEW]({URL}other)"], f"[zebra]({PAGE})[NEW]({URL}other)[_crossing page]({PAGE})"),
+    ],
+    ids=["edit-replace", "edit-insert"],
+)
+def test_a_new_link_put_into_a_link_leaves_its_other_words_their_address(google, run_command, argv, expected) -> None:
+    doc = google.add(google.text(HEADER + "See "), google.text("zebra_crossing page", link=PAGE), google.text(" now.\n"))
+    assert run_command(argv[0], google.doc_id, *argv[1:]).state == "ok"
+    assert doc.view() == f"{HEADER}See {expected} now.\n", doc.view()
+
+
 def test_an_empty_replacement_deletes_and_other_empty_text_is_an_error(google, run_command) -> None:
     doc = google.add(google.text(HEADER + "A beta b.\n"))
     assert _replace(run_command, google, " beta", "").state == "ok"
