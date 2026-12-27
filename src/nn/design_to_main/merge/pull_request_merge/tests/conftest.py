@@ -3,8 +3,6 @@ from types import SimpleNamespace
 
 import pytest
 
-# Import nothing from nn at the top: pytest reads this file before src/nn/conftest.py replaces HOME, and some modules build paths from it on import.
-
 
 @pytest.fixture
 def combined_tests(monkeypatch, tmp_path):

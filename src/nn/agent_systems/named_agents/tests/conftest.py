@@ -14,8 +14,6 @@ from pathlib import Path
 
 import pytest
 
-# Import nothing from nn at the top: pytest reads this file before src/nn/conftest.py replaces HOME, and the tools build their default paths on import.
-
 NAME = "trial"
 ACCOUNT = "test-account"
 TOKEN = "github_pat_test_secret"
