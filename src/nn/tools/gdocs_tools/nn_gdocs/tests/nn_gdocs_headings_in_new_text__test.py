@@ -333,10 +333,11 @@ def test_a_heading_in_a_bullets_place_has_no_bullet(google, run_ok, command) -> 
 def write(request, google, run_ok, apply):
     """Replace ``find``, or insert ``new`` after it, with a direct edit, a suggestion or a doc_change_list."""
 
-    def run(op: str, find: str, new: str) -> dict:
+    def run(op: str, find: str, new: str, *, preserve_link: bool = True) -> dict:
         if request.param == "doc_change_list":
-            return apply({"op": "insert_after" if op == "insert" else op, "find": find, "text": new})
-        out = run_ok(f"{request.param}-{op}", "--after" if op == "insert" else "--find", find, "--text" if op == "insert" else "--replace", new)
+            return apply({"op": "insert_after" if op == "insert" else op, "find": find, "text": new} | ({} if preserve_link else {"preserve_link": False}))
+        options = [] if preserve_link else ["--no-preserve-link"]
+        out = run_ok(f"{request.param}-{op}", "--after" if op == "insert" else "--find", find, "--text" if op == "insert" else "--replace", new, *options)
         assert request.param != "suggest" or google.docs[google.doc_id].suggestions, out
         return out
 
@@ -744,6 +745,47 @@ def test_a_line_that_becomes_empty_keeps_its_item(google, write, old, new) -> No
     doc = _add(google, before)
     write("replace", "\n".join(words for _, words in old), "\n".join(words for _, words in new))
     _assert_lines(doc, [*new, before[-1]], before)
+
+
+@pytest.mark.parametrize(
+    ("write", "start", "preserve_link", "expected"),
+    [
+        ("edit", "Alpha one", True, f"[New]({URL}a)\n[Own]({URL}own)\nsee this end\n[Same]({URL}d)\nNew last\n"),
+        ("suggest", "one", True, f"[Alpha New]({URL}a)\n[Own]({URL}own)\nsee this end\n[Same]({URL}d)\nNew last\n"),
+        ("doc_change_list", "Alpha one", False, f"New\n[Own]({URL}own)\nsee this end\nSame\nNew last\n"),
+    ],
+    ids=["direct", "from_inside_a_link_suggested", "links_dropped"],
+    indirect=["write"],
+)
+def test_the_rules_on_links_hold_for_each_of_as_many_lines_as_before(google, write, start, preserve_link, expected) -> None:
+    linked = [google.text(words, link=URL + name) for words, name in (("Alpha one", "a"), ("Beta", "b"), ("that", "c"), ("Same", "d"))]
+    parts = [linked[0], google.text("\n", style="HEADING_2"), linked[1], google.text("\n", bullet=True), google.text("see "), linked[2], google.text(" end\n")]
+    doc = google.add(*parts, linked[3], google.text("\nLast\n"))
+    before = doc.view()
+    write("replace", f"{start}\nBeta\nsee that end\nSame\nLast", f"New\n[Own]({URL}own)\nsee this end\nSame\nNew last", preserve_link=preserve_link)
+    assert doc.view() == expected
+    assert not doc.suggestions or doc.view(accepted=False) == before
+
+
+@pytest.mark.parametrize(
+    ("write", "old", "find", "new", "kinds", "words"),
+    [
+        ("edit", ["h2", "text", "nested number"], "0\n1\n2", "New", ["nested number"], "New"),
+        ("suggest", ["bullet", "text"], "0\n1", "New", ["text"], "New"),
+        ("doc_change_list", ["nested bullet", "h2"], "0\n", "New ", ["h2"], "New 1"),
+        ("suggest", ["number", "bullet"], "0\n1", "# New", ["h1"], "New"),
+        ("edit", ["nested bullet", "nested bullet"], "0\n1", "- New", ["nested bullet"], "New"),
+        ("suggest", ["bullet", "nested bullet"], "0\n1", "- New", ["bullet", "nested bullet"], "New"),
+    ],
+    ids=["three_lines", "suggested", "only_the_line_break_of_the_first", "heading", "item_for_items_of_one_level", "item_for_items_of_two_levels"],
+    indirect=["write"],
+)
+def test_one_line_in_place_of_several_paragraphs_has_the_style_of_the_last_unless_marked(google, write, old, find, new, kinds, words) -> None:
+    before = [("bullet", "Top"), *((kind, str(i)) for i, kind in enumerate(old)), ("text", "End.")]
+    doc = _add(google, before)
+    write("replace", find, new)
+    assert doc.lines()[1][0] in kinds, doc.lines()
+    _assert_lines(doc, [before[0], (doc.lines()[1][0], words), before[-1]], before)
 
 
 def test_marked_lines_among_as_many_as_before_are_what_their_marks_say(google, write) -> None:

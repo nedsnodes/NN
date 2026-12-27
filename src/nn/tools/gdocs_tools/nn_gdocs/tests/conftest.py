@@ -10,6 +10,7 @@ import asyncio
 import copy
 import html
 import importlib
+import itertools
 import json
 import os
 import re
@@ -688,7 +689,19 @@ class FakeDoc:
         starts_inside = start > 0 and tab.tokens[start - 1]["kind"] in ("char", "line", "picture", "chip") and tab.tokens[start - 1].get("unit") != "\n"
         if first and starts_inside and tab.tokens[end]["kind"] != "table":
             joined = next(t for t in tab.tokens[end:] if t.get("unit") == "\n")
-            joined |= {"bullet": first["bullet"], "paragraph_style": dict(first["paragraph_style"])}
+            kept = next(iter(first["paragraph_changes"].values()), first)
+            joined |= {"bullet": kept["bullet"], "paragraph_style": dict(kept["paragraph_style"])}
+
+    def _remove(self, tab: FakeTab, is_removed: Callable[[Token], bool], *, accept: bool) -> None:
+        """Remove the text that a suggestion deletes, when it is accepted, or that it adds, when it is rejected. The first joins paragraphs as a direct edit does."""
+        if accept:
+            start = 0
+            for removed, run in itertools.groupby([is_removed(token) for token in tab.tokens]):
+                end = start + len(list(run))
+                if removed and end < len(tab.tokens):
+                    self._join_paragraphs(tab, start, end)
+                start = end
+        tab.tokens[:] = _without(tab.tokens, is_removed)
 
     def _links_cut_by(self, tokens: list[Token], start: int, end: int, suggestion: str | None) -> set[int]:
         """The positions of all the words of each link that lies partly in the range and partly outside it."""
@@ -908,7 +921,7 @@ class FakeDoc:
         self.suggested_lists = {name: made_by for name, made_by in self.suggested_lists.items() if made_by != suggestion_id}
         removed, cleared = ("deleted_by", "inserted_by") if accept else ("inserted_by", "deleted_by")
         for tab in self.tabs:
-            tab.tokens[:] = _without(tab.tokens, lambda token: suggestion_id in token.get(removed, []))
+            self._remove(tab, lambda token: suggestion_id in token.get(removed, []), accept=accept)
             for token in tab.tokens:
                 if cleared in token:
                     token[cleared] = [s for s in token[cleared] if s != suggestion_id]
@@ -922,7 +935,7 @@ class FakeDoc:
 
     def _settle_all(self, removed: str, cleared: str, *, accept: bool) -> None:
         for tab in self.tabs:
-            tab.tokens[:] = _without(tab.tokens, lambda token: bool(token.get(removed)))
+            self._remove(tab, lambda token: bool(token.get(removed)), accept=accept)
             for token in tab.tokens:
                 if cleared in token:
                     token[cleared] = []
