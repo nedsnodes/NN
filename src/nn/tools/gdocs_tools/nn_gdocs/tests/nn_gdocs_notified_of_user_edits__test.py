@@ -12,7 +12,7 @@ import httpx
 import pytest
 
 OWNER = "page_manager"
-ONE, TWO, THREE = "tester_one", "tester_two", "tester_three"
+ONE, TWO, THREE, OTHER = "tester_one", "tester_two", "tester_three", "tester_four"
 OLD_TIME = "2020-01-02T03:04Z"
 BODY = "Some beta text.\nThe end.\n"
 USER = "The user"
@@ -672,6 +672,68 @@ def test_the_owner_and_the_entry_end_at_a_soft_line_break(run, add_page) -> None
 
     doc = add_page(header())
     for options, names in ((["--add", ONE], [ONE]), (["--add", TWO], [ONE, TWO]), (["--remove_all"], [])):
+        assert run([CHANGE, *options]).out["notified_agents"] == names
+        _assert_header(doc, header(*names))
+
+
+@pytest.mark.parametrize(
+    ("names", "options", "kind"),
+    [([ONE], ["--remove_all"], "chip"), ([ONE], ["--remove", ONE], "picture"), ([ONE, TWO, THREE], ["--remove", THREE], "chip")],
+    ids=["remove_all", "last_name", "one_of_several"],
+)
+def test_a_removal_that_would_take_a_chip_or_a_picture_with_it_is_refused(google, run, add_page, names, options, kind) -> None:
+    before, last_name = f"Owner: {OWNER}{_entry(*names)}".rsplit(" ", 1)
+    thing = google.chip("person", "Ann Lee") if kind == "chip" else google.picture()
+    doc = add_page([*google.text(before), *thing, *google.text(f" {last_name} · #suggest\n")])
+    unchanged = doc.snapshot()
+    result = run([CHANGE, *options])
+    assert (result.state, result.exit_code) == ("refused", 1) and _names_now(result.out, *names) and doc.snapshot() == unchanged, result
+
+
+@pytest.mark.parametrize(("options", "names"), [(["--remove", ONE], [TWO, THREE]), (["--add", OTHER], [ONE, TWO, THREE, OTHER])], ids=["remove_another", "add"])
+def test_a_chip_in_the_entry_stops_no_other_change(google, run, add_page, config, options, names) -> None:
+    config.write_text(json.dumps({"agents": {name: {} for name in (OWNER, ONE, TWO, THREE, OTHER)}}))
+    start = f"Owner: {OWNER}{_entry(ONE, TWO)},"
+    doc = add_page([*google.text(start), *google.chip("person", "Ann Lee"), *google.text(f" {THREE} · #suggest\n")])
+    result = run([CHANGE, *options])
+    assert (result.state, result.out["notified_agents"]) == ("ok", names), result
+    _assert_header(doc, f"Owner: {OWNER}{_entry(*names)} · #suggest\n")
+    assert [token["kind"] for token in doc.tokens].count("chip") == 1
+
+
+def test_a_chip_just_before_the_entry_outlives_it(google, run, add_page) -> None:
+    doc = add_page([*google.text(f"Owner: {OWNER}"), *google.chip("person", "Ann Lee"), *google.text(f"{_entry(ONE)} · #suggest\n")])
+    assert run([CHANGE, "--remove_all"]).state == "ok"
+    _assert_header(doc, f"Owner: {OWNER} · #suggest\n")
+    assert [token["kind"] for token in doc.tokens].count("chip") == 1
+
+
+@pytest.mark.parametrize("find", ["some_name", "some page"], ids=["before_the_break", "behind_it"])
+def test_a_header_line_with_a_soft_line_break_is_never_edited_directly(run, add_page, find) -> None:
+    """Section 3. Only the entry is an exception."""
+    header = f"Owner: {OWNER} · By: some_name · #suggest\vRelated: some page{_entry(ONE)}\n"
+    doc = add_page(header)
+    result = run(["edit-replace", "--find", find, "--replace", "NEW"])
+    assert result.state == "ok" and doc.suggestions and "NEW" in doc.text(accepted=True), result
+    assert doc.text(accepted=False).startswith(header), doc.text()
+
+
+def test_no_suggestion_is_accepted_when_a_header_line_has_a_soft_line_break(google, run, add_page) -> None:
+    """Section 6."""
+    doc = add_page([*google.text(f"Owner: {OWNER}"), *google.text(" and y", inserted_by="suggest.a"), *google.text(" · #suggest\vRelated: z\n")])
+    doc.suggestions.clear()
+    doc.add_thread("suggestion", "suggest.a", "Agent")
+    before = doc.snapshot()
+    result = run(["accept-suggestion", "--suggestion-id", "suggest.a"])
+    assert (result.state, result.exit_code) == ("refused", 1) and doc.snapshot() == before, result
+
+
+def test_an_entry_behind_a_soft_line_break_is_changed_directly(run, add_page) -> None:
+    def header(*names: str) -> str:
+        return f"Owner: {OWNER} · #suggest\vRelated: some page{_entry(*names)}\n"
+
+    doc = add_page(header(ONE))
+    for options, names in ((["--add", TWO], [ONE, TWO]), (["--remove", ONE], [TWO]), (["--remove_all"], [])):
         assert run([CHANGE, *options]).out["notified_agents"] == names
         _assert_header(doc, header(*names))
 
