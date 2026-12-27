@@ -556,6 +556,7 @@ class _ChangeFinder:
         # item's or a bullet's words would lose the number. So the number is a change apart, which stays typed.
         cut_new, words = len(mark), old.text[cut:]
         number = NUMBERED_LINE_RE.match(new[cut_new:])
+        lines_above = len(self.inserts.get(old.start, {"text": ""})["text"])  # new lines that go in at the same place
         if number and not is_fenced and not self._is_code(old.newline_at):
             if words.startswith(number[0]):
                 cut, cut_new = cut + number.end(), cut_new + number.end()
@@ -566,8 +567,10 @@ class _ChangeFinder:
                     self.found.typed_numbers.append(new)
         self._change_words(DraftLine(old.text[cut:], old.at[cut:], old.newline_at), new[cut_new:], new)
         insert = self.inserts.get(old.start)
-        if mark == _NUMBER and insert and NUMBERED_LINE_RE.match(insert["text"]):
-            insert["text"] = old.number + insert["text"]  # the planner takes one number off text in front of an item's words
+        if mark == _NUMBER and insert and NUMBERED_LINE_RE.match(insert["text"][lines_above:]):
+            insert["text"] = (
+                insert["text"][:lines_above] + old.number + insert["text"][lines_above:]
+            )  # the planner takes one number off text in front of an item's words
 
     def _set_kind(self, paragraph: DraftLine, kind: str, line: str) -> None:
         pos = next((self.position_of[at] for at in paragraph.at if at in self.position_of), None)
