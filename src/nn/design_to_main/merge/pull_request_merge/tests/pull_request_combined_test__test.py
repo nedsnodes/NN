@@ -126,8 +126,21 @@ def test_nn_is_tested_with_the_commands_ci_runs():
     github = Path(__file__).resolve().parents[6] / ".github"
     staged = github / "workflows-staged" / "ci.yml"
     ci = (staged if staged.exists() else github / "workflows" / "ci.yml").read_text(encoding="utf-8")
-    steps = re.findall(r"^\s+(?:- )?run: (.+)(?:\n\s+working-directory: (.+))?", ci, re.MULTILINE)
-    assert [[folder, command] for command, folder in steps] == [["", "uv sync"], *COMMANDS[REPO]["commands"]]
+    steps = []
+    for text in re.split(r"^\s+- ", ci, flags=re.MULTILINE)[1:]:
+        step = dict(re.findall(r"^\s*(if|run|working-directory): (.+)", text, re.MULTILINE))
+        if "run" in step:
+            steps.append((step.get("if"), [step.get("working-directory", ""), step["run"]]))
+    only_on_a_pr, never_on_a_pr = "github.event_name == 'pull_request'", "github.event_name != 'pull_request'"
+    assert {condition for condition, _ in steps} == {None, only_on_a_pr, never_on_a_pr}
+    commands = [["", "uv sync"], *COMMANDS[REPO]["commands"]]
+    assert [command for condition, command in steps if condition != only_on_a_pr] == commands
+    # On a pull request, one command runs the tests that the two pytest commands run elsewhere.
+    pytests = [command for command in commands if "pytest" in command[1]]
+    assert [command for condition, command in steps if condition == never_on_a_pr] == pytests
+    first, last = commands.index(pytests[0]), commands.index(pytests[-1])
+    affected = ["", "uv run python -m nn.test_systems.affected_tests_run --base HEAD^ --then-others"]
+    assert [command for condition, command in steps if condition != never_on_a_pr] == [*commands[:first], affected, *commands[last + 1 :]]
 
 
 def test_the_jail_hides_every_home_and_the_callers_environment(tmp_path):
