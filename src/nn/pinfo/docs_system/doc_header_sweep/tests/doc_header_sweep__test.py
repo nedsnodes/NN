@@ -1795,6 +1795,26 @@ def test_a_new_doc_that_its_parent_page_does_not_link_to_is_reported_once_after_
     assert alert["time"]
 
 
+@pytest.mark.parametrize(
+    "values, header, expected",
+    [
+        (in_drive("second_manager"), "writer_manager", "second_manager"),
+        (in_drive("second_manager"), "", "second_manager"),
+        (in_drive(None), "writer_manager", "writer_manager"),
+        (None, "writer_manager", "writer_manager"),
+        (in_drive(None), "", ""),
+    ],
+)
+def test_a_problem_names_the_owner_in_drive_or_else_the_one_in_the_header(sweep: Sweep, values: dict[str, Any] | None, header: str, expected: str) -> None:
+    text = page(header) if header else page().replace("Owner: tools_manager · ", "")
+    sweep.drive.drive_values["b__HLD"] = values
+    new_docs(sweep, {"b__HLD": text})
+    (problem,) = check(sweep, after=SETTLED)[1]["new_docs"]["problems"]
+    (message,) = sweep.messages
+    assert problem["owner"] == expected and expected in message and ("none" in message) is (not expected)
+    assert not any(name in message for name in {"second_manager", "writer_manager"} - {expected})
+
+
 RULE_PLACES = ("pinfo__runbook", "What Is on a Subsystem's Page", "directory_structure__AA")
 HANDOFF = "tools_manager__handoff"
 HANDOFFS = "temp/handoffs"
