@@ -1,6 +1,6 @@
 # named\_agent\_lifecycle\_\_HLD
 
-**Parent:** [**agent\_systems\_\_AA**](../../agent_systems__AA.md) *· `Exports To: src/nn/agent_systems/named_agents/docs/named_agent_lifecycle__HLD.md`* **·** `Owner: agent_systems_manager` · Status: #raw · #edit · #last\_edit: 2026-12-27T02:51Z · #last\_fast\_review: 2026-12-27T02:53Z · #last\_full\_review: 2026-12-25T23:52Z
+**Parent:** [**agent\_systems\_\_AA**](../../agent_systems__AA.md) *· `Exports To: src/nn/agent_systems/named_agents/docs/named_agent_lifecycle__HLD.md`* **·** `Owner: agent_systems_manager` · Status: #raw · #edit · #last\_edit: 2026-12-27T03:19Z · #last\_fast\_review: 2026-12-27T02:53Z · #last\_full\_review: 2026-12-25T23:52Z
 
 Related: [agents\_roster](../agents_roster.md) · [agent\_reincarnation\_\_runbook](./agent_reincarnation__runbook.md) · [agent\_session\_continuity\_\_HLD](../../agent_memory/docs/agent_session_continuity__HLD.md) · [directory\_structure\_\_AA](../../../PIA/directory_structure/directory_structure__AA.md) · [setup\_\_AA](../../../operations/setup/setup__AA.md) · [github\_accounts\_and\_tokens\_\_HLD](../../../identity_and_security/docs/github_accounts_and_tokens__HLD.md)
 
@@ -92,7 +92,7 @@ Inputs: AGENT-NAME, named for its subsystem, such as tools\_manager; and GITHUB-
 
 6\. Verify: once tmux ls no longer lists the agent, about 10 minutes after it parks, send it a message that asks for an answer. It must start and answer within about two minutes. If it doesn't, read journalctl --user -u nn-named-agent-resume-daemon.
 
-7\. Later changes to its instructions: edit the Drive doc, then run named\_agent\_create again with --no-start and without --instructions-md, which exports the doc. The agent gets the new text at its next start, or from a hook after its next compaction.
+7\. Later changes to its instructions: edit the Drive doc, then run named\_agent\_create again with --no-start and without --instructions-md, which exports the doc. The agent gets a change under "Durable" at its next start, or from a hook after its next compaction. A change under "At the Start" reaches only its next new session, not one that is compacted or resumed, so if the running session needs it, send it a message.
 
 Identity notes: named\_agent\_start gives the session its GitHub sign-in and sets the worktree's git author to match. An agent with "github\_app": true in nn-agents.json acts as its own GitHub App; the others act as GITHUB-ACCOUNT, and so does a new agent's first session if named\_agent\_create starts it at once, because the agent isn't in that file yet. All Claude agents share one Google Docs account.
 
