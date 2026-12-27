@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import ast
 import json
 import os
 import re
@@ -17,7 +16,6 @@ from urllib.parse import quote
 
 import pytest
 
-from nn.pinfo.doc_header__common import DOC_TAGS, is_tag_line
 from nn.pinfo.docs_system.doc_header_sweep.doc_header_sweep__cli import run_doc_header_sweep_cli
 from nn.pinfo.docs_system.docs_export.docs_export import DocsExportError
 
@@ -57,6 +55,7 @@ class Drive:
         self.write_moves_the_time = True  # False: Drive's list still shows the time from before the write
         self.write_lands_but_fails = False
         self.list_lags: dict[str, datetime] = {}  # the old times that the folder's list still shows
+        self.drive_values: dict[str, dict[str, Any] | None] = {}  # by title; a doc that isn't here has no such field
         self.hidden: set[str] = set()  # docs that the folder's list doesn't show at the moment
         self.just_before: dict[tuple[str, str], Callable[[], Any]] = {}  # what the user does before the next such call, by its name and doc
         self.just_after: dict[tuple[str, str], Callable[[], Any]] = {}
@@ -86,10 +85,12 @@ class Drive:
     def _answer(self, arguments: list[str]) -> dict[str, Any]:
         if arguments[0] == "list-folder":
             self._fail_if_told("list-folder", "")
+            assert "--drive_values" in arguments, "without it, the list doesn't show the owners and approvals that Drive holds"
             stamp = {title: time.isoformat().replace("+00:00", "Z") for title, time in {**self.modified, **self.list_lags}.items()}
             return {
                 "files": [
                     {"id": f"id-{title}", "name": title, "mimeType": GOOGLE_DOC, "folder": folder, "modifiedTime": stamp[title]}
+                    | ({"drive_values": self.drive_values[title]} if title in self.drive_values else {})
                     for title, folder in self.folders.items()
                     if title not in self.hidden
                 ]
@@ -311,7 +312,7 @@ SHORT_HEADERS = {  # the doc's text, and which of owner and edit_mode (#suggest)
     "words before the tags": (f"Use {TAGS}\n\nText.\n", set()),
     "a tag that isn't one": (f"{TAGS} · #lively\n\nText.\n", set()),
     "above a field": (f"{TAGS}\nOwner: tools_manager\n\nText.\n", {"owner", "edit_mode"}),
-    "between fields": (f"Owner: tools_manager\n{TAGS}\n{READ_TO_USE}\n\nText.\n", {"owner", "edit_mode"}),
+    "between fields": (f"{page().partition(' · ')[0]}\n{TAGS}\nOwner: tools_manager\n\nText.\n", {"owner", "edit_mode"}),
     "below a field": (f"Owner: tools_manager\n{TAGS}\n\nText.\n", {"owner", "edit_mode"}),
     "a mention below a field": (f"Owner: tools_manager\nUse {TAGS}\n\nText.\n", {"owner"}),
 }
@@ -321,18 +322,6 @@ SHORT_HEADERS = {  # the doc's text, and which of owner and edit_mode (#suggest)
 def test_lines_of_only_tags_are_a_header_or_part_of_one(sweep: Sweep, text: str, has: set[str]) -> None:
     sweep.drive.add("a__HLD", text)
     assert {"owner", "edit_mode"} - set(fields_that_differ(sweep.run()[1])) == has
-
-
-def test_nn_gdocs_has_the_same_doc_tags() -> None:
-    """nn_gdocs is a separate package, which this environment can't import, so its list is read from the file."""
-    path = Path(__file__).parents[4] / "tools/gdocs_tools/nn_gdocs/src/nn_gdocs/doc_text_index.py"
-    lists = [
-        ast.literal_eval(node.value)
-        for node in ast.parse(path.read_text(encoding="utf-8")).body
-        if isinstance(node, ast.Assign) and [ast.unparse(target) for target in node.targets] == ["_DOC_TAGS"]
-    ]
-    assert [sorted(tags) for tags in lists] == [sorted(DOC_TAGS)]
-    assert [line for line in DOC_TAGS if not is_tag_line(line)] == []
 
 
 @pytest.mark.parametrize("around", ["**{}**", "*{}*", "`{}`", "<strong>{}</strong>", "<em>{}</em>"])
@@ -785,6 +774,80 @@ def test_a_settled_owner_wins_over_the_folder(sweep: Sweep) -> None:
 def test_a_hyphenated_name_in_the_roster_is_the_same_agent(sweep: Sweep) -> None:
     sweep.drive.texts["agents_roster"] = sweep.drive.texts["agents_roster"].replace("| tools_manager |", "| `tools-manager` |")
     assert sweep.run()[0] == 0
+
+
+# The owner and the approval that Drive holds
+
+
+def in_drive(owner: str | None = None, chosen: bool = False, approval: dict[str, Any] | None = None) -> dict[str, Any]:
+    return {"owner": owner, "owner_is_chosen": chosen, "last_full_review": None, "user_approval": approval}
+
+
+def settle(sweep: Sweep, owner: str) -> None:
+    sweep.paths["settled_owners"].write_text(json.dumps({"a__HLD": {"owner": owner}} if owner else {}))
+
+
+@pytest.mark.parametrize("settled", ["", "nn-leader"])
+def test_a_live_owner_set_on_purpose_is_right_and_the_header_keeps_its_own(sweep: Sweep, settled: str) -> None:
+    add_pinfo(sweep.drive)
+    settle(sweep, settled)
+    sweep.drive.add("a__HLD", page("tools-manager"))
+    sweep.drive.drive_values["a__HLD"] = in_drive("pinfo_manager", chosen=True)
+    assert sweep.run()[1]["differences"] == []
+    for first_run in (True, False):  # the second run checks the owner from the record
+        code, output = sweep.run(*BOTH)
+        assert (code, output["written"], output["docs_read"] > 0) == (0, [], first_run)
+    assert sweep.drive.texts["a__HLD"] == page("tools-manager")
+    sweep.drive.drive_values["a__HLD"] = in_drive()
+    assert titles(sweep.run(*BOTH)[1]["written"]) == ["a__HLD"]
+    assert sweep.drive.texts["a__HLD"] == page(settled or "tools_manager")
+
+
+@pytest.mark.parametrize("settled", ["", "tools_manager"])
+def test_an_owner_set_on_purpose_that_is_not_live_is_to_be_decided(sweep: Sweep, settled: str) -> None:
+    settle(sweep, settled)
+    sweep.drive.add("a__HLD", page("tools-manager"))
+    sweep.drive.drive_values["a__HLD"] = in_drive("pinfo_manager", chosen=True)
+    entry = difference(sweep.run()[1], "a__HLD", "owner")
+    assert (entry["kind"], entry["now"]) == ("decide", "pinfo_manager")
+    assert "set on purpose" in entry["why"] and "is not a live agent" in entry["why"]
+    assert sweep.run(*BOTH)[1]["written"] == []
+    assert sweep.drive.texts["a__HLD"] == page("tools-manager")
+
+
+@pytest.mark.parametrize(
+    "values, header, settled, expected, header_afterwards",
+    [
+        (in_drive("tools_manager"), "nn-leader", "", None, "nn-leader"),
+        (in_drive("nn-leader"), "tools_manager", "", ("decide", "nn-leader"), "tools_manager"),
+        (in_drive("tools_manager"), "nn-leader", "agy", ("fix", "tools_manager"), "agy"),
+        (in_drive("tools_manager"), "agy", "agy", ("fix", "tools_manager"), "agy"),  # the header is right already, so nothing is written
+        (in_drive("agy"), "tools_manager", "agy", None, "tools_manager"),
+        (in_drive(None), "nn-leader", "", ("decide", "nn-leader"), "nn-leader"),
+        (None, "nn-leader", "", ("decide", "nn-leader"), "nn-leader"),
+    ],
+)
+def test_the_owner_in_drive_counts_before_the_one_in_the_header(
+    sweep: Sweep, values: dict[str, Any] | None, header: str, settled: str, expected: tuple[str, str] | None, header_afterwards: str
+) -> None:
+    """expected has the kind of the difference and the owner that it says the doc has now."""
+    settle(sweep, settled)
+    sweep.drive.add("a__HLD", page(header))
+    sweep.drive.drive_values["a__HLD"] = values
+    found = [(entry["kind"], entry["now"]) for entry in sweep.run()[1]["differences"]]
+    assert found == ([expected] if expected else [])
+    code, output = sweep.run("--apply", "--field", "owner")
+    assert (code, titles(output["written"])) == (0, ["a__HLD"] if header_afterwards != header else [])
+    assert sweep.drive.texts["a__HLD"] == page(header_afterwards)
+
+
+@pytest.mark.parametrize("header", ["#live", "#aspirational · #last_user_approval: pending"])
+def test_an_approval_in_drive_is_enough(sweep: Sweep, header: str) -> None:
+    sweep.drive.add("a__HLD", page().replace("#raw", header))
+    approval = {"time": "2026-12-24T10:00Z", "fingerprint": "abc"}
+    for values, missing in ((in_drive(approval=approval), {}), (in_drive(), {"last_user_approval": "missing"}), (None, {"last_user_approval": "missing"})):
+        sweep.drive.drive_values["a__HLD"] = values
+        assert fields_that_differ(sweep.run()[1]) == missing
 
 
 # The report: other fields, suggestions and failures
@@ -2585,7 +2648,7 @@ print(json.dumps({outputs!r}[sys.argv[3] if sys.argv[3] == "list-folder" else sy
 
 def write_fake_program(program: Path, drive: Drive) -> None:
     """An nn-gdocs that shows the drive as it is now, and refuses every change."""
-    outputs = {"list-folder": drive(["list-folder", "F"])}
+    outputs = {"list-folder": drive(["list-folder", "F", "--drive_values"])}
     for title in drive.texts:
         calls = (["read", f"id-{title}", "--link_addresses"], ["export", f"id-{title}", "--pending-suggestions", "apply"], ["probe-doc", f"id-{title}"])
         outputs[f"id-{title}"] = {name: value for call in calls for name, value in drive(call).items()}

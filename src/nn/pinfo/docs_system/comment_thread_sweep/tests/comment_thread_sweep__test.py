@@ -1010,6 +1010,30 @@ def test_a_suggestion_with_brackets_in_it_does_not_hide_the_present_owner(drive:
     assert [entry["owner"] for entry in drive.sweep()["unanswered"]] == ["tools_manager"]
 
 
+@pytest.mark.parametrize("header", ["tools_manager", ""])
+def test_the_owner_that_drive_holds_counts_before_the_header(command: Command, header: str) -> None:
+    """In all that names or tells an owner: unanswered threads, questions on gone text, decided suggestions and new comments."""
+    decided = suggested("suggest.a", (HUMAN, "ACCEPT", 1), now=command.now)
+    set_doc(command, decided, owner=header, waits=(waiting("AAAA", now=command.now),), comments=(asked(command),))
+    command.drive.docs["DOC"] |= {"owner": "nn-leader", "owner_from": "drive"}
+    output = command.tell()[1]
+    entries = [*output["unanswered"], *output["questions_on_gone_text"], *output["decided_suggestions"]]
+    assert [entry["owner"] for entry in entries] == ["nn-leader"] * 3
+    assert [entry["to"] for entry in output["told"]] == ["agent_systems_manager"] * 2 and command.order() == ["agent_systems_manager"]
+    assert "nn-leader" in command.messages[0]
+    output = command.tell_decisions()[1]
+    assert told_to(output) == {name: ["AAAA", "suggest.a"] for name in ("agent_systems_manager", "efficiency_manager")}
+    for to, message in zip(command.order(), command.messages, strict=True):
+        assert "nn-leader" in message and ("you own the doc" in message) == (to == "agent_systems_manager")
+
+
+@pytest.mark.parametrize("read", [{"owner": "agy", "owner_from": "header"}, {"owner": None, "owner_from": None}])
+def test_without_an_owner_in_drive_the_present_one_in_the_header_counts(drive: Drive, read: dict[str, Any]) -> None:
+    add_waiting(drive, "DOC", "[-SUGGESTED_DEL:tools_manager][+SUGGESTED_INS:agy]", waiting("AAAA"))
+    drive.docs["DOC"] |= read
+    assert [entry["owner"] for entry in drive.sweep()["unanswered"]] == ["tools_manager"]
+
+
 def test_only_docs_that_were_read_are_listed(drive: Drive) -> None:
     for doc_id in ("MANIFESTO", "BROKEN", "DOC"):
         add_waiting(drive, doc_id, "tools_manager", waiting(f"in_{doc_id}"))
