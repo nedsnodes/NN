@@ -45,14 +45,19 @@ def assert_says_how_to_go_on(output, name):
     assert re.search(r"(\bnot|n't|\bnever|\bwithout)\b[^.]*\bend(ing)?\b[^.]*\bturn\b", said), said
 
 
+def ends_session(text, session):
+    """Whether the text gives the tmux command that ends this session, with or without quotes for the shell."""
+    return re.search(rf"\btmux kill-session -t (['\"]?)={session}\1(?![\w-])", text)
+
+
 def assert_says_to_leave_it_to_the_running_helper(output, helper):
     """The exception: a park or hand-off is already ending the session. The agent does what its reason says, and only fixes whatever else is wrong."""
-    [reason] = [reason.lower() for reason in output["reasons"] if re.search(rf"tmux kill-session -t ['\"]?={helper}(?![\w-])", reason)]
+    [reason] = [reason.lower() for reason in output["reasons"] if ends_session(reason, helper)]
     assert re.search(r"\b(by itself|on its own)\b[^.]*\bturn\b", reason) and re.search(r"(\bnot|n't|\bnever)\b[^.]*\banother\b", reason), reason
-    said = output["next"].lower().split("otherwise")[0]  # what follows is for an agent without such a helper
-    assert re.search(r"\bdo what\b[^.]*\breason\b", said), said
+    said = output["next"].lower()
+    assert re.search(r"\bdo what\b[^.]*\b(says?|reasons?)\b", said), said
     again = [part for part in re.split(r"(?<=[.;:])\s+", said) if re.search(r"\bagain\b", part)]
-    assert again and all(re.search(r"(\bnot|n't|\bnever|\binstead of)\b[^.]*\bagain\b", part) for part in again), said
+    assert again and all(re.search(r"(\bnot|n't|\bnever)\b[^.]*\bagain\b", part) for part in again), said
     if len(output["reasons"]) > 1:
         first = r"\bfirst fix\b|\bfix\b[^.]*\b(before|then)\b|\bbefore\b[^.]*\bfix\b"  # that reason says to end the turn
         assert re.search(first, said), said
@@ -121,7 +126,7 @@ def test_a_ready_agent_gets_a_helper_and_goes_on_running(ready, park, options, s
     assert helpers(ready) == [helper] and NAME in ready.tmux
     assert state(ready) == before
     said = output["next"]
-    assert str(ready.note_file(OLD_ID)) in said and re.search(r"\bend (your|the|this) turn\b", said) and f"tmux kill-session -t ={helper}" in said
+    assert str(ready.note_file(OLD_ID)) in said and re.search(r"\bend (your|the|this) turn\b", said) and ends_session(said, helper)
     sentences = re.split(r"(?<=[.;:])\s+", said)
     assert any(re.search(r"\bchat\b", part) and re.search(r"\b(not|without|never)\b|n't\b", part) for part in sentences)  # the note isn't repeated there
     says_that_no_turn_cancels = any(re.search(r"\bturn\b.*(\bnot|n't|\bnever)\b.*\bcancel", part) for part in sentences)
