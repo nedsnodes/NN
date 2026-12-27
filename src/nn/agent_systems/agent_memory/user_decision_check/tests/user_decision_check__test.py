@@ -304,6 +304,9 @@ def test_each_agent_gets_its_own_items_and_nn_leaders_go_to_pia_manager(world):
     sent = {recipient: set(re.findall(r"DECIDED: ([\w ]+\.)", text)) for recipient, text in world.sent}
     assert sent == {TRIAL: {"Trial decides."}, OTHER: {"Other decides."}, "pia_manager": {"Leader decides.", "Leader decides more."}}
     assert len(world.sent) == 3 and {"agent": LEADER, "to": "pia_manager", "items": 2} in result["sent"]
+    named = {tuple(name for name in (TRIAL, OTHER) if name in brief) for brief in world.briefs if "Leader decides" not in brief}
+    assert named == {(TRIAL,), (OTHER,)}
+    assert all((TRIAL in brief) is ("Trial decides." in brief) for brief in world.briefs)
 
 
 @pytest.mark.parametrize("case", ["not in the config", "a subagent's", "a program's session"])
