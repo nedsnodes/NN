@@ -1,7 +1,7 @@
 """Find old names in a text and say what each becomes.
 
 All names are looked for in one pass over the original text, the longest first, so nothing that was just replaced is
-matched again, and prose_info_manager isn't taken for prose_info. A hit is sure if code alone can tell the new text.
+matched again, and red_car_manager isn't taken for red_car. A hit is sure if code alone can tell the new text.
 Everything else is unsure and waits for a decision: another spelling, the old name inside a longer one, and words in
 a sentence, whose grammar may change with them.
 """
@@ -13,8 +13,8 @@ import sys
 from collections.abc import Sequence
 from dataclasses import dataclass
 
-WORD = "word"  # words in a sentence, such as "prose info"
-NAME = "name"  # a name in one piece, such as prose_info: a folder, a doc, a module, a term, an agent
+WORD = "word"  # words in a sentence, such as "red car"
+NAME = "name"  # a name in one piece, such as red_car: a folder, a doc, a module, a term, an agent
 AGENT = "agent"  # matched like a name; a named agent, whose places on the machine change too
 GITHUB_APP = "github_app"  # matched like a name; only the user can rename it on GitHub
 KINDS = (WORD, NAME, AGENT, GITHUB_APP)
@@ -23,8 +23,8 @@ OTHER_SPELLING = "other_spelling"
 IN_LONGER_NAME = "in_longer_name"
 IN_SENTENCE = "in_sentence"
 
-_JOINT = r"(?:\\?_|-)?"  # exported Markdown writes prose\_info
-_WORDS_JOINT = r"(?:\\?_|[ -])?"  # only words may stand apart: in_pia isn't meant by "in PIA"
+_JOINT = r"(?:\\?_|-)?"  # exported Markdown writes red\_car
+_WORDS_JOINT = r"(?:\\?_|[ -])?"  # only words may stand apart: in_abc isn't meant by "in ABC"
 _NAME_CHARS = re.compile(r"[A-Za-z0-9_]")
 
 
@@ -66,7 +66,7 @@ class NameMatcher:
         return (joint * 2).join(re.escape(word) for word in words)
 
     def hits(self, text: str, *, is_code: bool = False) -> list[Hit]:
-        """is_code: a whole quoted string such as "PIA" is a name there, and words in a sentence stand only in comments."""
+        """is_code: a whole quoted string such as "ABC" is a name there, and words in a sentence stand only in comments."""
         found = []
         for match in self._pattern.finditer(text):
             assert match.lastindex is not None
@@ -98,7 +98,7 @@ class NameMatcher:
 
 
 def _is_part_of_a_word(plain: str, before: str, after: str, is_exact: bool) -> bool:
-    """Whether the letters only happen to occur in another word or an ID, as pia does in Olympia; OLD_PIA_x is a longer name."""
+    """Whether the letters only happen to occur in another word or an ID, as car does in scarf; OLD_ABC_x is a longer name."""
     if (before[-1:].isalnum() or after[:1].isalnum()) and not is_exact and len(_words(plain)) == 1 and not re.search(r"[a-z][A-Z]", plain):
         return True
     letter_before = before[-1:].isalnum() and not (plain[0].isupper() and before[-1].islower())
@@ -139,7 +139,7 @@ def _escapes_underscores(text: str, start: int, end: int) -> bool:
 
 
 def _in_style_of(old: str, renames: list[Rename], before: str, after: str) -> str:
-    """The new name, spelled like this old one: PIA_PATH gives PINFO_SYSTEM, prose-info gives a hyphen."""
+    """The new name, spelled like this old one: ABC_PATH gives NEW_NAME, red-car gives a hyphen."""
     new_words = re.split(r"[_ ]+", renames[0].new.lower())
     plain = old.replace("\\", "")
     neighbours = f"{before}{after}"

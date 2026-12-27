@@ -148,7 +148,7 @@ def _new_path(path: str, matcher: NameMatcher) -> str:
 
 
 def _new_machine_name(name: str, matcher: NameMatcher, decisions: Sequence[Decision]) -> str:
-    """The new name of a file or folder on this machine. An agent's files start with its name: pia_manager_sessions.jsonl."""
+    """The new name of a file or folder on this machine. An agent's files start with its name: car_manager_sessions.jsonl."""
     for decision in decisions:
         if decision.new is not None and fnmatch(name, decision.path):
             name = name.replace(decision.find, decision.new)
