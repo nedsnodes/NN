@@ -720,6 +720,7 @@ def _change(op: str, find: str, text: str) -> dict:
 
 ABOVE, BELOW, NEW_TOP = ("text", "Above."), ("text", "Below."), _change("insert_after", "Above.", "\n1. new")
 SECOND = _change("insert_before", "Below.", "2. new\n")
+TWO_TO_H2 = {"op": "paragraph_kind_set", "find": "two", "kind": "h2"}
 BESIDE_EACH_OTHER = {
     "text_between": (
         "edit",
@@ -804,8 +805,16 @@ BESIDE_EACH_OTHER = {
     "in_front_of_an_item_that_becomes_a_heading": (
         "suggest",
         ONE_TWO,
-        [{"op": "paragraph_kind_set", "find": "two", "kind": "h2"}, _change("insert_before", "two", "2. new ")],
+        [TWO_TO_H2, _change("insert_before", "two", "2. new ")],
         [ONE_TWO[0], ("h2", "2. new two")],
+        [{"one"}],
+        [],
+    ),
+    "in_an_item_that_becomes_a_heading": (
+        "edit",
+        ONE_TWO,
+        [TWO_TO_H2, _change("replace", "2. two", "1. Overview")],
+        [ONE_TWO[0], ("h2", "1. Overview")],
         [{"one"}],
         [],
     ),
