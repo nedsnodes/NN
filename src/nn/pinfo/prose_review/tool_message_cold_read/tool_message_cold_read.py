@@ -180,8 +180,11 @@ def build_ask(outside: Outside, main: Main) -> AskModel:
         packs = {call: build_mini_agent_context_pack(setup, Path(folder)) for call, setup in setups.items()}
 
     def ask(call: str, brief: str) -> dict[str, Any]:
-        with tempfile.TemporaryDirectory(prefix="nn_tool_message_cold_read_") as empty:
-            return outside.job_runner(setups[call], packs[call], brief, cwd=Path(empty), pack_dir=outside.home / PACK_FOLDER)
+        try:
+            with tempfile.TemporaryDirectory(prefix="nn_tool_message_cold_read_") as empty:
+                return outside.job_runner(setups[call], packs[call], brief, cwd=Path(empty), pack_dir=outside.home / PACK_FOLDER)
+        except OSError as error:  # such as a full /tmp: only this batch fails, and the cost of its earlier calls is kept
+            return {"output_state": "error", "reasons": [f"the {call} call couldn't start or clean up: {error}"]}
 
     return ask
 
@@ -348,9 +351,10 @@ def run_cold_read(outside: Outside, program_paths: list[str], dry_run: bool) -> 
             return {
                 "output_state": "planned",
                 "dry_run": True,
-                "changed": bool(batches),
+                "changed": bool(batches or output["findings_to_send"]),
                 "warnings": output["warnings"],
                 "batches": [{"programs": list(batch.programs), "pieces": len(batch.pieces)} for batch in batches],
+                "findings_to_send": output["findings_to_send"],
             }
         else:
             output["output_state"] = "findings_listed" if output["findings"] else "clean"
@@ -383,11 +387,14 @@ def _read_and_send(outside: Outside, folder: RecordsFolder, program_paths: list[
     sightings = count_sightings(wanted | waiting, outside.home, started)
     batches = build_batches(selected, wanted) if is_trial else choose_batches(main, records, unread, sightings, started)
     if dry_run:
+        # Of those that wait since an earlier run. What the batches will bring isn't known yet.
+        output["findings_to_send"] = [] if is_trial else [finding.id for finding in choose_findings_to_send(records, pieces, sightings)]
         return batches
 
     ask = build_ask(outside, main)
     readings = []
     trial_findings: list[Finding] = []
+    next_try = "Run the trial again once." if is_trial else "The next runs try it again by themselves."
     with ThreadPoolExecutor(max_workers=BATCHES_AT_ONCE) as pool:
         for future in as_completed([pool.submit(read_batch, batch, main.programs, sightings, ask) for batch in batches]):
             reading = future.result()
@@ -395,7 +402,7 @@ def _read_and_send(outside: Outside, folder: RecordsFolder, program_paths: list[
             output["cost_usd"] += reading.cost_usd
             if reading.problem:
                 programs = ", ".join(reading.batch.programs)
-                output["reasons"].append(f"a batch of {len(reading.batch.pieces)} pieces of {programs} wasn't read: {reading.problem}")
+                output["reasons"].append(f"a batch of {len(reading.batch.pieces)} pieces of {programs} wasn't read: {reading.problem}. {next_try}")
                 continue
             output["pieces_read"] += len(reading.batch.pieces)
             findings = list_findings(reading, started.isoformat())
@@ -415,8 +422,10 @@ def _read_and_send(outside: Outside, folder: RecordsFolder, program_paths: list[
     left = find_unread(pieces, records)
     output["new_pieces_left"], output["old_pieces_left"] = len(left.new), len(left.old)
     if set_aside := records.set_aside & pieces:
+        programs = " ".join(f"--program {path}" for path, program in main.programs.items() if not set_aside.isdisjoint(program.pieces))
         output["warnings"].append(
-            f"{len(set_aside)} piece(s) are set aside, because their batches failed {FAILURES_BEFORE_SET_ASIDE} times. Only a trial of their program reads them."
+            f"{len(set_aside)} piece(s) are set aside, because their batches failed {FAILURES_BEFORE_SET_ASIDE} times. "
+            f"Only a trial of their programs reads them: {COMMAND} run {programs}"
         )
     return batches
 

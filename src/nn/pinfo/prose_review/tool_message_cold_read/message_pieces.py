@@ -68,11 +68,14 @@ class _PieceFinder:
     def __init__(self, module: ast.Module) -> None:
         self.module = module
         self.help_names = _find_names_used_only_in_help(module)
+        self.help_values = {value for node in ast.walk(module) if isinstance(node, ast.For) for value in self._list_help_values(node)}
 
     def find(self) -> Iterator[tuple[int, str]]:
         waiting: list[ast.AST] = [self.module]
         while waiting:
             node = waiting.pop()
+            if node in self.help_values:
+                continue
             inner: list[ast.AST] = []
             text = _read_text(node, inner)
             if text is not None:
@@ -81,6 +84,15 @@ class _PieceFinder:
             elif not self._is_left_out(node):
                 skipped = node.args[:1] if _is_re_call(node) else []
                 waiting += [child for child in ast.iter_child_nodes(node) if child not in skipped]
+
+    def _list_help_values(self, loop: ast.For) -> Iterator[ast.expr]:
+        """What a loop over a list written in the code, such as [("read", "Read a doc.")], gives to names that only the calls that build --help read."""
+        if not isinstance(loop.iter, ast.List | ast.Tuple):
+            return
+        for item in loop.iter.elts:
+            is_unpacked = isinstance(loop.target, ast.Tuple) and isinstance(item, ast.Tuple | ast.List)
+            pairs = zip(loop.target.elts, item.elts, strict=False) if is_unpacked else [(loop.target, item)]
+            yield from (value for target, value in pairs if isinstance(target, ast.Name) and target.id in self.help_names)
 
     def _is_left_out(self, node: ast.AST) -> bool:
         if isinstance(node, ast.Expr):

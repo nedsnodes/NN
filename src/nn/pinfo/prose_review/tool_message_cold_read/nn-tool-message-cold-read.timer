@@ -2,7 +2,8 @@
 Description=Once a day, have AI readers read the messages that NN's programs give agents
 
 [Timer]
-OnCalendar=*-*-* 02:10:00 America/Los_Angeles
+# Not between 02:00 and 03:00: on the day when summer time starts, that hour doesn't exist, and the run would be left out.
+OnCalendar=*-*-* 03:30:00 America/Los_Angeles
 Persistent=true
 
 [Install]

@@ -31,10 +31,14 @@ _QUOTED = re.compile(r"'[^']*'|\"(?:\\.|[^\"\\])*\"", re.DOTALL)
 _NN_PROGRAM = re.compile(
     r"-m\s+nn\.\w"
     r"|(?<![\w-])nn-gdocs(?=[\s\"'])"
+    r"|/nn-merge-gate(?=\s+[a-z])"  # by its path: the user after sudo -u has the same name
+    r"|(?:^|[\s;&|(/])ask_docs(?=\s)"
     r"|\b(?:python[\d.]*|uv run|sh|bash)\s+(?:-\S+\s+)*[^\s;&|]*src/nn/\S+\.(?:py|sh)\b"
     r"|(?:^|[;&|(])\s*[^\s;&|]*src/nn/\S+\.(?:py|sh)\b",
     re.MULTILINE,
 )
+_MCP_TOOL_START = "mcp__nn-gdocs__"
+_OWN_RUN = re.compile(r"-m\s+nn\.(?:\w+\.)*tool_message_cold_read\b")  # its reports quote the messages of other programs
 _HELP_OR_TEST = re.compile(r"(?<!\S)--help\b|\bpytest\b|\baffected_tests_run\b|__test\.py\b")
 _GIT_HISTORY = re.compile(r"\bgit\s+(?:-\S+\s+(?:[^\s-]\S*\s+)?)*(?:show|diff|log|grep|blame)\b|\bgh\s+pr\s+diff\b")
 _COMMAND_START = re.compile(r"(?:(?:do|then|else|time|sudo|!|\{|\w+=\S*)\s+)*")
@@ -83,9 +87,9 @@ def can_be_counted(piece: str) -> bool:
 
 
 def is_counted_command(command: str) -> bool:
-    """Whether a shell command ran an NN program, and neither asked for --help, ran tests, nor printed files or Git history."""
+    """Whether a shell command ran an NN program other than this one, and neither asked for --help, ran tests, nor printed files or Git history."""
     command = _HEREDOC.sub(r"\1", command)
-    if not _NN_PROGRAM.search(command) or _HELP_OR_TEST.search(command):
+    if not _NN_PROGRAM.search(command) or _OWN_RUN.search(command) or _HELP_OR_TEST.search(command):
         return False
     bare = _QUOTED.sub("Q", command)
     if _GIT_HISTORY.search(bare):
@@ -130,7 +134,10 @@ def count_sightings(pieces: Collection[str], home: Path, now: datetime) -> dict[
 
 
 def _list_texts_that_count(home: Path, now: datetime) -> Iterator[tuple[datetime, str, str]]:
-    """The time, the command and the text of each result of an NN program, and of each text from a hook, with "" as its command."""
+    """The time, the command and the text of each result of an NN program, and of each text from a hook, with "" as its command.
+
+    The command of an nn-gdocs MCP tool is its name and its input.
+    """
     since = now - timedelta(days=DAYS_COUNTED)
     roots = [root for root in default_roots(home) if root.path.is_dir()]
     seen: set[str] = set()
@@ -145,6 +152,8 @@ def _list_texts_that_count(home: Path, now: datetime) -> Iterator[tuple[datetime
             for event in list_record_events(record):
                 if event.kind == EventKind.CALL and event.tool == "Bash" and is_counted_command(event.text):
                     commands[event.call_id] = event.text  # from a copy too: its result can be new
+                elif event.kind == EventKind.CALL and event.tool.startswith(_MCP_TOOL_START):
+                    commands[event.call_id] = f"{event.tool} {event.text}"
                 elif event.kind == EventKind.HOOK:
                     texts[""].append(event.text)
                 elif event.kind in (EventKind.RESULT, EventKind.FAILED) and event.call_id in commands:
