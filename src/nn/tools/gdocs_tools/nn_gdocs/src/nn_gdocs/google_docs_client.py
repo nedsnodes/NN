@@ -2068,11 +2068,7 @@ class GoogleDocsClient:
                 operation="drive.files.export",
                 params={"mimeType": "text/markdown"},
             )
-            lines = markdown.split("\n")
-            header_line = next((i for i, line in enumerate(lines) if "Notified of user edits:" in line), None)
-            if header_line is not None:
-                lines[header_line] = without_notified_entry(lines[header_line])
-                markdown = "\n".join(lines)
+            markdown = "\n".join(without_notified_entry(markdown.split("\n")))
             if unescape:
                 markdown = unescape_google_markdown(markdown)
             export_mode = "drive_markdown"

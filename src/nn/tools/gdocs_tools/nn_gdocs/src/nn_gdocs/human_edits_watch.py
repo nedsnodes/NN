@@ -507,11 +507,11 @@ def parse_doc_snapshot(
         canonical_sugs.append({"id": sid, "deleted": deleted, "inserted": inserted})
 
     effective_comments = comments if comments is not None else []
-    non_answer_lines = [without_upkeep(line) for line in non_answer_lines]
+    non_answer_lines = without_upkeep(non_answer_lines)
     return DocSnapshot(
         document_id=str(raw_doc.get("documentId") or ""),
         revision_id=raw_doc.get("revisionId"),
-        text_sha=_sha256_canonical([without_upkeep(line) for line in all_accepted_lines]),
+        text_sha=_sha256_canonical(without_upkeep(all_accepted_lines)),
         non_answer_text_sha=_sha256_canonical(non_answer_lines),
         suggestions_sha=_sha256_canonical(canonical_sugs),
         comments_sha=compute_comments_sha(effective_comments),
@@ -1050,7 +1050,7 @@ def watch_human_edits(
         saved_lines = saved.get("non_answer_lines")
         saved_sugs = saved.get("suggestions_by_id")
         if isinstance(saved_lines, list) and isinstance(saved_sugs, dict):
-            saved_lines = [without_upkeep(str(x)) for x in saved_lines]  # a state file from before 2026-12-27 has the header as it stood
+            saved_lines = without_upkeep([str(x) for x in saved_lines])  # a state file from before 2026-12-27 has the header as it stood
             restored_sugs = {
                 str(sid): SuggestionSnapshot(
                     suggestion_id=str(sid),

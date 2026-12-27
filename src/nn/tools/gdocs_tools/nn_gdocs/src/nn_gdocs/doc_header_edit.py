@@ -22,6 +22,7 @@ from nn_gdocs.doc_text_index import (
     _HEADER_TAG_RE,
     _build_char_index_map_with_links,
     find_header_lines,
+    header_lines_in_text,
     resolve_write_mode,
     select_tab,
 )
@@ -32,8 +33,9 @@ _EDIT_MODE_TAG_RE = re.compile(r"(?<![\w-])#(?:edit|suggest)(?![\w-])")
 _LINE_BREAK_RE = re.compile(r"[\n\r\v\f\u2028\u2029]")
 
 NOTIFIED_LABEL = "Notified of user edits:"
-# An entry ends at the next "·", "|" or #tag, or with its line. Drive's Markdown has a backslash before some characters.
-_TO_ENTRY_END = r"[ \t]*(?P<names>[^·|#\n]*?)(?=\s*(?:[·|\n]|\\?#|$))"
+# An entry ends at the next "·", "|" or #tag, or with its line, also at a Shift+Enter. Drive's Markdown has a backslash before some
+# characters, and may close code, bold or italics behind the entry.
+_TO_ENTRY_END = r"[ \t]*(?P<names>[^·|#\n\v\u2028\u2029]*?)(?=[ \t\xa0]*[`*_]*[ \t\xa0]*(?:[·|\n\v\u2028\u2029]|\\?#|$))"
 _NOTIFIED_RE = re.compile(NOTIFIED_LABEL + _TO_ENTRY_END)
 _OWNER_RE = re.compile(r"\bOwner:" + _TO_ENTRY_END)
 
@@ -232,9 +234,9 @@ def is_calling_agent_settled(raw: dict[str, Any]) -> bool:
 
 def _entry_span(text: str, entry: re.Match[str]) -> tuple[int, int]:
     """Where the whole entry stands in its line, with the · in front of it, or else the one after it."""
-    if before := re.search(r"\s*·\s*$", text[: entry.start()]):
+    if before := re.search(r"[ \t\xa0]*·[ \t\xa0]*$", text[: entry.start()]):
         return before.start(), entry.end()
-    after = re.match(r"\s*·\s*", text[entry.end() :])
+    after = re.match(r"[ \t\xa0]*·[ \t\xa0]*", text[entry.end() :])
     return entry.start(), entry.end() + (after.end() if after else 0)
 
 
@@ -265,9 +267,9 @@ def plan_notified_agents(raw: dict[str, Any], *, add: str = "", remove: str = ""
         return (starts[first], ends[last - 1], new_text)
 
     end = ends[entry.end() - 1]
-    # Also a suggested insertion directly behind the entry: it may be a name to add.
-    if names is not None and (_touches_pending(line, starts[entry.start()], end) or _inserted_at(line, end)):
-        raise HeaderEntryError("a pending suggestion touches the entry; settle it first")
+    # A suggested insertion directly behind the entry, or the Owner's, may be a part of it.
+    if _inserted_at(line, end) or (names is not None and _touches_pending(line, starts[entry.start()], end)):
+        raise HeaderEntryError("a pending suggestion touches the entry, or adds text directly behind the Owner; settle it first")
     if names is None:
         edits, after = [(end, end, f" · {NOTIFIED_LABEL} {add}")], [add]
     elif add:
@@ -308,19 +310,28 @@ def drop_notified_entry(raw: dict[str, Any]) -> None:
                     run["content"] = "".join(kept)
 
 
-def without_notified_entry(line: str) -> str:
-    """The text of a header line without the entry Notified of user edits; any other line stays as it is."""
-    if _FIELD_LINE_RE.match(line.lstrip("*_ ")) and (entry := _NOTIFIED_RE.search(line)):
+def without_notified_entry(lines: list[str]) -> list[str]:
+    """The lines of a doc's text or Markdown, with the entry Notified of user edits taken out of its header lines."""
+
+    def cut(line: str) -> str:
+        if not (entry := _NOTIFIED_RE.search(line)):
+            return line
         start, end = _entry_span(line, entry)
         return line[:start] + line[end:]
-    return line
+
+    header = header_lines_in_text([line.lstrip("`*_ ") for line in lines])
+    return [cut(line) if n in header else line for n, line in enumerate(lines)]
 
 
-def without_upkeep(line: str) -> str:
-    """The text of a line without what nn-gdocs keeps up to date in a header: that entry, and the time in #last_edit."""
-    line = without_notified_entry(line)
-    stamp = _HEADER_LAST_EDIT_RE.search(line)
-    return line[: stamp.start("value")] + line[stamp.end("value") :] if stamp else line
+def without_upkeep(lines: list[str]) -> list[str]:
+    """The lines of a doc's text without what nn-gdocs keeps up to date in its header lines: that entry, and the time in #last_edit."""
+
+    def cut(line: str) -> str:
+        stamp = _HEADER_LAST_EDIT_RE.search(line)
+        return line[: stamp.start("value")] + line[stamp.end("value") :] if stamp else line
+
+    header = header_lines_in_text(lines)
+    return [cut(line) if n in header else line for n, line in enumerate(without_notified_entry(lines))]
 
 
 if __name__ == "__main__":

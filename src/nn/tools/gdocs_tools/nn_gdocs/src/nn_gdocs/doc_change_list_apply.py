@@ -959,9 +959,20 @@ def _outcome(results: list[dict[str, Any]], *, written: bool) -> tuple[str, list
     return state, reasons
 
 
-def _settle_waiting(client: GoogleDocsClient, result: dict[str, Any]) -> dict[str, Any]:
-    """Take out the mark that the calling agent now waits for the user without being told, and add it to the doc's header entry if it does."""
-    return add_calling_agent(client, result) if result.pop(WAITS_FOR_USER) else result
+def _settle_waiting(client: GoogleDocsClient, results: list[dict[str, Any]]) -> None:
+    """Take the marks out that the calling agent now waits for the user, and add it to the header entry of each doc where it does.
+
+    This comes after all writes, because the entry shifts the matches that a later change to the same doc may count.
+    """
+    last: dict[str, int] = {}
+    waits: set[str] = set()
+    for n, result in enumerate(results):
+        if WAITS_FOR_USER in result:
+            last[result["document_id"]] = n
+            if result.pop(WAITS_FOR_USER):
+                waits.add(result["document_id"])
+    for doc_id in waits:
+        results[last[doc_id]] = add_calling_agent(client, results[last[doc_id]])
 
 
 def _needs_comments(changes: list[dict[str, Any]]) -> bool:
@@ -1289,13 +1300,14 @@ def apply_doc_change_list(
         groups.setdefault(extract_doc_and_tab(str(doc)), (str(doc), []))[1].append(i)
     if len(groups) == 1:
         ((doc, _),) = groups.values()
-        return _settle_waiting(client, apply_doc_changes(client, doc, changes, mode=mode, tab_id=tab_id, dry_run=dry_run))
+        docs = [apply_doc_changes(client, doc, changes, mode=mode, tab_id=tab_id, dry_run=dry_run)]
+        _settle_waiting(client, docs)
+        return docs[0]
 
-    docs: list[dict[str, Any]] = []
+    docs = []
     for (doc_id, _tab), (doc, indices) in groups.items():
         try:
-            picked = [changes[i] for i in indices]
-            out = _settle_waiting(client, apply_doc_changes(client, doc, picked, mode=mode, tab_id=tab_id, dry_run=dry_run, index_map=indices))
+            out = apply_doc_changes(client, doc, [changes[i] for i in indices], mode=mode, tab_id=tab_id, dry_run=dry_run, index_map=indices)
         except ApiNotFoundError as exc:
             out = {"output_state": "not_found", "changed": False, "document_id": doc_id, "reasons": [" ".join(str(exc).split())], "warnings": []}
         except RevisionConflictError as exc:
@@ -1311,6 +1323,7 @@ def apply_doc_change_list(
                 "warnings": [],
             }
         docs.append(out)
+    _settle_waiting(client, docs)
     states = {d["output_state"] for d in docs}
     if "error" in states:
         state = "error"

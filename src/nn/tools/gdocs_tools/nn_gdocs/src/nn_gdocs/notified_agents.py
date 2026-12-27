@@ -106,8 +106,8 @@ def _add_calling_agent(client: GoogleDocsClient, doc_id: str) -> tuple[str | Non
     except Exception as exc:  # noqa: BLE001 - the command's own write has landed, and its result must reach the caller
         why = f"{type(exc).__name__}: {' '.join(str(exc).split())}"
     return None, (
-        f"{name} isn't in the doc's header entry Notified of user edits, so it gets no message when the user decides or answers there ({why}). "
-        f"To add it: nn-gdocs notified_agents_change {doc_id} --add {name}"
+        f"{name} may not be in the doc's header entry Notified of user edits, and then gets no message when the user decides or answers there ({why}). "
+        f"To add it, which changes nothing if it is there already: nn-gdocs --account {client.account} notified_agents_change {doc_id} --add {name}"
     )
 
 
