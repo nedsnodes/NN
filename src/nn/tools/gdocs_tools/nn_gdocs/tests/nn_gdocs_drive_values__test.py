@@ -274,6 +274,17 @@ def test_a_pending_suggestion_changes_the_reviewed_text_but_not_the_approved_one
     assert run(["read"]).out["user_approval"]["text_changed"] is True
 
 
+def test_a_change_in_a_tab_below_another_changes_the_reviewed_and_the_approved_text(google, add, run) -> None:
+    doc = add()
+    google.add_tab(doc, google.text("Inner words.\n"), parent="t.0")
+    run(LIVE)
+    run(["doc_full_review_record"], "--fingerprint", run(["check_cold_read"]).out["fingerprint"])
+    names = ("last_full_review", "user_approval")
+    assert [run(["read"]).out[name]["text_changed"] for name in names] == [False, False]
+    run(["edit-replace", "--tab", "t.second", "--find", "Inner", "--replace", "Other"])
+    assert [run(["read"]).out[name]["text_changed"] for name in names] == [True, True]
+
+
 def test_a_shorter_header_is_no_change_of_the_text(google, add, run) -> None:
     long = _read_fingerprint(add(LONG), run)
     assert _read_fingerprint(add("Parent: NN · #live · #suggest\n"), run) == long == _read_fingerprint(add("#live\n"), run)
@@ -329,6 +340,18 @@ def test_after_a_failure_at_drive_the_same_command_finishes(google, add, run) ->
     assert failed.state == "error" and "#live" in _header(doc) and not _properties(doc)
     assert run(LIVE).state == "ok" and "nn_user_approval" in _properties(doc)
     assert [entry["outcome"] for entry in _log()] == ["unconfirmed", "done"]
+
+
+@pytest.mark.parametrize("is_pinned", [False, True], ids=["plain", "pinned"])
+def test_an_approval_whose_header_change_got_no_answer_is_logged_and_can_be_finished(google, add, run, is_pinned) -> None:
+    doc = add()
+    google.write_failure, google.write_lands = httpx.ReadTimeout, True
+    failed = run(LIVE, *(["--if_revision_id", run(["read"]).out["revision_id"]] if is_pinned else []))
+    google.write_failure = None
+    assert failed.state == "error" and "#live" in _header(doc) and not _properties(doc)
+    assert ("revision_id" in failed.reasons) == is_pinned
+    assert run(LIVE, *(["--if_revision_id", run(["read"]).out["revision_id"]] if is_pinned else [])).state == "ok"
+    assert "nn_user_approval" in _properties(doc) and [entry["outcome"] for entry in _log()] == ["unconfirmed", "done"]
 
 
 def test_the_log_says_that_an_account_without_the_right_changed_nothing(google, add, run) -> None:

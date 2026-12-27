@@ -71,6 +71,22 @@ def _unchanged(state: str, reason: str, found: dict[str, Any], values: DriveValu
     return {"output_state": state, "changed": False, **found, "header_changes": [], **values.as_json(), "reasons": [reason], "warnings": []}
 
 
+def _how_to_finish(exc: RuntimeError, is_unclear: bool, has_edits: bool, is_header_done: bool, pinned_to: str | None) -> str:
+    """The error for a write that failed: what is written, and how to finish. pinned_to is the doc's version if the caller gave --if_revision_id."""
+    what = exc.what if isinstance(exc, WriteUnconfirmedError) else str(exc)
+    if has_edits and not is_header_done:
+        if not is_unclear:
+            return f"Nothing was written: {what}"
+        again = "run the same command again"
+        if pinned_to:
+            again = "read the doc. If its text below the header is still what the user approved, run the same command again with the revision_id of that read"
+        return f"The header may be changed, and Drive isn't: {what}. To finish, {again}."
+    header_is = "The header is changed already. " if is_header_done else ""
+    pinned = f", but with --if_revision_id {pinned_to}, which the change of the header made" if is_header_done and pinned_to else ""
+    drive = "may not have" if is_unclear else "doesn't have"
+    return f"Drive {drive} the new value: {what}. {header_is}To finish, once the cause is gone, run the same command again{pinned}."
+
+
 def _change(
     client: GoogleDocsClient, doc_id_or_url: str, plan: Plan, *, command: str, why: dict[str, str], if_revision_id: str | None = None, dry_run: bool
 ) -> dict[str, Any]:
@@ -101,27 +117,23 @@ def _change(
         }
         if dry_run or not done["changed"]:
             return done
-        if edits:
-            payload = {"requests": build_header_requests(raw, edits), "writeControl": {"writeMode": "EDIT", "requiredRevisionId": revision}}
-            try:
-                revision = client.batch_update(doc_id, payload).revision_id
-            except RevisionConflictError:
-                if tries_left:
-                    continue
-                return _unchanged("conflict", "the doc kept changing under the write", {**found, "revision_id": None}, old)
         entry = {"command": command, "document_id": doc_id, "title": raw.get("title"), "old": old.as_json(), "new": new.as_json(), **why}
-        if properties:
-            try:
+        is_header_done = False
+        try:
+            if edits:
+                payload = {"requests": build_header_requests(raw, edits), "writeControl": {"writeMode": "EDIT", "requiredRevisionId": revision}}
+                revision = client.batch_update(doc_id, payload).revision_id
+                is_header_done = True
+            if properties:
                 client.set_drive_properties(doc_id, properties)
-            except RuntimeError as exc:
-                is_unclear = isinstance(exc, WriteUnconfirmedError)
-                _log({**entry, "outcome": "unconfirmed" if is_unclear else "failed"}, client.account)
-                now = "may not have" if is_unclear else "doesn't have"
-                header_is = "The header is changed already. " if edits else ""
-                pinned = f", but with --if_revision_id {revision}, which the change of the header made" if edits and if_revision_id else ""
-                raise RuntimeError(
-                    f"Drive {now} the new value: {exc} {header_is}To finish, once the cause is gone, run the same command again{pinned}."
-                ) from exc
+        except RevisionConflictError:
+            if tries_left:
+                continue
+            return _unchanged("conflict", "the doc kept changing under the write", {**found, "revision_id": None}, old)
+        except RuntimeError as exc:
+            is_unclear = isinstance(exc, WriteUnconfirmedError)
+            _log({**entry, "outcome": "unconfirmed" if is_unclear else "failed"}, client.account)
+            raise RuntimeError(_how_to_finish(exc, is_unclear, bool(edits), is_header_done, revision if if_revision_id else None)) from exc
         _log({**entry, "outcome": "done"}, client.account)
         return {**done, "revision_id": revision}
     raise AssertionError("the last try returns")
