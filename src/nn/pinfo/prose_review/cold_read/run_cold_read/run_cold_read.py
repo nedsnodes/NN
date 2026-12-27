@@ -480,7 +480,8 @@ def _run(args: argparse.Namespace, *, runner: Runner, job_runner: JobRunner, nn_
         "context": "zero" if args.zero_context else "minimal",
     }
     # writing-guide alone doesn't check whether the doc can be understood, so it doesn't count as a cold read.
-    keeps_snapshot = target.doc and snapshots_dir.is_dir() and readers != [WRITING_GUIDE_READER]
+    is_cold_read = readers != [WRITING_GUIDE_READER]
+    keeps_snapshot = target.doc and snapshots_dir.is_dir() and is_cold_read
     # Fetched before the readers run, so that the snapshot holds the text they read, not the author's later fixes.
     cold_read_text_snapshot = read_cold_read_text_snapshot(args, target, runner=runner, nn_gdocs_bin=nn_gdocs_bin) if keeps_snapshot else None
     snapshot_file = snapshots_dir / f"{cold_read_text_snapshot['doc_id']}.json" if cold_read_text_snapshot else None
@@ -554,10 +555,12 @@ def _run(args: argparse.Namespace, *, runner: Runner, job_runner: JobRunner, nn_
         result["snapshot_file"] = str(snapshot_file)
     if reasons:
         return {**result, "output_state": "error", "reasons": reasons}
-    finish = (
-        "If the undefined list names a tag or a subtype, replace it with one that NN_glossary defines, or ask pinfo_manager to define it. "
-        "Then stamp #last_fast_review in the doc's header, as step 4 of the cold-read skill says."
-    )
+    finish = "If the undefined list names a tag or a subtype, replace it with one that NN_glossary defines, or ask pinfo_manager to define it."
+    if is_cold_read:
+        finish += (
+            " When every read that step 1 of the cold-read skill asks for is done and its findings are settled, stamp #last_fast_review in the doc's header, "
+            "as step 4 says."
+        )
     if not changes and not unplaced:
         return {**result, "output_state": "clean", "next": finish}
     if target.doc:
