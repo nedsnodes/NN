@@ -911,6 +911,7 @@ def test_export_keeps_lists_tables_and_commands_usable(google, run_command) -> N
     """The exact Markdown isn't promised."""
     google.add(
         google.text(HEADER),
+        google.text("A part\n", style="HEADING_2"),
         google.text("one\n", bullet=True),
         google.text("Between.\n"),
         google.text("two\n", bullet="number"),
@@ -918,9 +919,41 @@ def test_export_keeps_lists_tables_and_commands_usable(google, run_command) -> N
         google.text("\ue907uv sync\n\ue907\nEnd.\n"),
     )
     markdown = run_command("export", google.doc_id).out["markdown"]
-    for line in (r"[-*] +one", r"\d+\. +two", r"\| *Name *\| *State *\|", r"\|[ :-]*---[ :-]*\|[ :-]*---[ :-]*\|", r"\| *three *\| *done *\|", r" *uv sync"):
+    for line in (
+        r"## +A part",
+        r"[-*] +one",
+        r"\d+\. +two",
+        r"\| *Name *\| *State *\|",
+        r"\|[ :-]*---[ :-]*\|[ :-]*---[ :-]*\|",
+        r"\| *three *\| *done *\|",
+        r" *uv sync",
+    ):
         assert re.search(rf"^{line} *$", markdown, re.MULTILINE), (line, markdown)
     assert "\ue907" not in markdown
+
+
+COMMAND = 'ls *_a_*.md <in_put_ && echo "$HOME" #1'
+
+
+def _code(google, words: str) -> list[dict]:
+    return [token | {"text_style": google.code_style} for token in google.text(words)]
+
+
+def test_export_leaves_a_command_as_it_is_so_that_it_can_be_run(google, run_command) -> None:
+    google.add(
+        google.text(HEADER + "Run "),
+        _code(google, COMMAND),
+        google.text(" now.\nOr these:\n"),
+        _code(google, f"\ue907{COMMAND} && one\ntwo {COMMAND}\n\ue907"),
+        google.text("\nEnd.\n"),
+        google.table(["Name", "x"], ["CELL", "c"]),
+        google.text("End.\n"),
+    )
+    doc = google.docs[google.doc_id]
+    doc.tokens[slice(*doc.find("CELL"))] = _code(google, f"{COMMAND} | wc")
+    markdown = run_command("export", google.doc_id).out["markdown"]
+    for words in (COMMAND, f"{COMMAND} && one", f"two {COMMAND}", f"{COMMAND} \\| wc"):
+        assert words in markdown, (words, markdown)
 
 
 def test_export_keeps_typed_marks_as_text(google, run_command) -> None:
