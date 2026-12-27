@@ -253,6 +253,7 @@ def tracked_files(repo: Path) -> list[str]:
 def plan_repo(repo: Path, job: Job, matcher: NameMatcher, plan: Plan) -> None:
     files = tracked_files(repo)
     exported, manifest = exported_files(repo, files)
+    exported |= {_new_name(path, matcher, job.decisions) for path in exported}  # after the moves, until the manifest is written anew
     names = set(files)
     for path in files:
         new_path = _new_name(path, matcher, job.decisions)

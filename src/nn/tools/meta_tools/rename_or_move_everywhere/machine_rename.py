@@ -26,6 +26,7 @@ AGENTS_CONFIG = "~/.config/nn-agents/nn-agents.json"
 EXPORT_CONFIG = "~/.config/nedsnodes/docs-export.json"  # changed together with the docs, before the export
 GITHUB_APPS = "~/.config/nedsnodes/github-apps/"  # changed when the user has renamed the App on GitHub
 UNITS = "~/.config/systemd/user/"
+LINK_MARK = " (link)"  # how plan_machine shows a link's target
 AGENT_RENAMES = ".local/state/NN_logs/agent_systems/named_agents/agent_renames.txt"
 RESUME_DAEMON = "nn-named-agent-resume-daemon.service"
 SESSION_SUFFIXES = ("", "-park", "-quiet-park")
@@ -191,6 +192,9 @@ def rename_machine(machine: Machine, job: Job) -> dict[str, Any]:
     agents = [rename for rename in job.renames if rename.kind == AGENT]
     for agent in agents:
         refuse_unless_parked(machine, agent.old, agent.new)
+    plan = Plan()
+    plan_machine(machine.home, job, matcher, plan)
+    _refuse_unless_all_can_change(machine, plan, job, matcher)
     first_step = len(machine.journal.steps)
 
     config = machine.path(AGENTS_CONFIG)
@@ -224,22 +228,37 @@ def rename_machine(machine: Machine, job: Job) -> dict[str, Any]:
     return {"changed": len(machine.journal.steps) > first_step, "steps": len(machine.journal.steps) - first_step, "by_hand": machine.by_hand}
 
 
+def _refuse_unless_all_can_change(machine: Machine, plan: Plan, job: Job, matcher: NameMatcher) -> None:
+    """Look at every place before the first change, so that a refusal leaves everything as it was."""
+    for shown in sorted({place.path for place in plan.places if place.group == MACHINE}):
+        if shown != EXPORT_CONFIG and not shown.startswith(GITHUB_APPS):
+            _changes_of_place(machine, shown, job, matcher)
+    for move in plan.machine_moves:
+        if not move["old"].startswith((GITHUB_APPS, UNITS)) and machine.path(move["new"]).exists():
+            raise RenameRefusedError(f"{move['old']} can't become {move['new']}, which exists")
+
+
+def _changes_of_place(machine: Machine, shown: str, job: Job, matcher: NameMatcher) -> tuple[Path, str, str]:
+    """The file or link, its text or target, and what that becomes."""
+    path = machine.path(shown.removesuffix(LINK_MARK))
+    text = str(path.readlink()) if shown.endswith(LINK_MARK) else path.read_text(encoding="utf-8")
+    changes, open_hits = changes_in(shown, text, matcher, job.decisions, is_code=not shown.endswith(".md"))
+    if open_hits:
+        raise RenameRefusedError(f"{shown}: {open_hits[0].longer_name!r} needs a decision in the names file")
+    return path, text, with_changes(text, changes)
+
+
 def _change_place(machine: Machine, shown: str, job: Job, matcher: NameMatcher) -> None:
     if shown == EXPORT_CONFIG:
         machine.by_hand.append(f"{shown} still has old names: run apply_export_config")
         return
     if shown.startswith(GITHUB_APPS):
         return  # its file name is reported with the moves
-    is_link = shown.endswith(" (link)")
-    path = machine.path(shown.removesuffix(" (link)"))
-    text = str(path.readlink()) if is_link else path.read_text(encoding="utf-8")
-    changes, open_hits = changes_in(shown, text, matcher, job.decisions, is_code=not shown.endswith(".md"))
-    if open_hits:
-        raise RenameRefusedError(f"{shown}: {open_hits[0].longer_name!r} needs a decision in the names file")
-    if changes and is_link:
-        machine.link(path, with_changes(text, changes))
-    elif changes:
-        machine.write(path, with_changes(text, changes))
+    path, text, new_text = _changes_of_place(machine, shown, job, matcher)
+    if new_text != text and shown.endswith(LINK_MARK):
+        machine.link(path, new_text)
+    elif new_text != text:
+        machine.write(path, new_text)
 
 
 def _record_agents(machine: Machine, agents: list[tuple[str, str]]) -> None:
