@@ -12,6 +12,7 @@ from typing import Any
 import pytest
 
 from nn.operations.maintenance.disk_space_check.disk_space_check import DiskSpacePaths, run_disk_space_check_cli
+from nn.operations.maintenance.tests.command_output__common import read_command_output
 
 SENDER_MODULE = "nn.agent_systems.named_agents.send_named_agent_message"
 BLOCK = 4096
@@ -100,7 +101,7 @@ class NedBox:
         printed = self.capsys.readouterr()
         self.stderr = printed.err
         assert self.disk_reads <= 1
-        return code, json.loads(printed.out)
+        return code, read_command_output("disk_space_check", code, *printed)
 
     def warned(self) -> int | None:
         """Run the command, and return the level of the warning that was due, or None."""

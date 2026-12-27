@@ -13,6 +13,7 @@ from typing import Any
 import pytest
 
 from nn.operations.maintenance.agent_temp_files_delete.agent_temp_files_delete import AgentTempFilesPaths, run_agent_temp_files_delete_cli
+from nn.operations.maintenance.tests.command_output__common import read_command_output
 
 SAVED = "RSYNC Snapshot saved successfully (12s)"
 NO_SESSION = [
@@ -110,7 +111,7 @@ class NedBox:
         code = run_agent_temp_files_delete_cli(list(arguments), paths=paths, run=self._run, now=lambda: self.at(minutes))
         printed = self.capsys.readouterr()
         self.stderr = printed.err
-        output = json.loads(printed.out)
+        output = read_command_output("agent_temp_files_delete", code, *printed)
         if set(output) != {"output_state", "reasons"}:
             assert set(output) >= OUTPUT_FIELDS and output["dry_run"] is ("--dry-run" in arguments)
             if not arguments:

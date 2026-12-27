@@ -7,6 +7,7 @@ import pytest
 
 from nn.operations.maintenance.root_cause_signs import root_cause_signs
 from nn.operations.maintenance.root_cause_signs.root_cause_signs import SignPaths, run_root_cause_signs_cli
+from nn.operations.maintenance.tests.command_output__common import read_command_output
 from nn.operations.maintenance.tests.root_cause_sign__common import make_sign, read_counts, write_signs
 
 NOW = datetime(2026, 12, 20, 12, 0, tzinfo=UTC)
@@ -55,7 +56,7 @@ def _run(home, capsys, signs, *argv):
 
 def _run_paths(paths, capsys, *argv):
     code = run_root_cause_signs_cli(list(argv), paths=paths, now=NOW)
-    return code, json.loads(capsys.readouterr().out)
+    return code, read_command_output("root_cause_signs", code, *capsys.readouterr())
 
 
 def _hits(home, capsys, **fields):
