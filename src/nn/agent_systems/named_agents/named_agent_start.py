@@ -24,7 +24,8 @@ and --effort=high for a coder or test_coder.
 If NAME's last session ended without named_agent_park (a crash or a kill), it resumes that session instead, with
 --resume ID and the standing text as it is now, and leaves the worktree where it is (named_agent_session_record.py). --fresh starts a new session anyway.
 It also resumes the session that a coder parked with room left in its context or in the middle of a job, and then moves the worktree as for a
-new session.
+new session. Such a session parks by itself: this tool also starts the waiting park helper, NAME-automatic-park (named_agent_park.py),
+unless the config says "park_quiet_wait_s": 0. Every start first ends a park helper of NAME that still waits.
 
 The first prompt of a new session holds the previous session's handoff note, a file that the old session wrote
 (named_agent_session_handoff_note.py), and tells the agent to read that session's dialog, from a file that this tool writes
@@ -57,6 +58,7 @@ tmux command it would run, and writes and starts nothing. Its plan names the wor
 from __future__ import annotations
 
 import argparse
+import contextlib
 import dataclasses
 import json
 import os
@@ -82,6 +84,13 @@ from nn.agent_systems.named_agents.named_agent_github_app import (
     read_named_agent_github_app_identity,
 )
 from nn.agent_systems.named_agents.named_agent_instructions_export import InstructionsExportError, export_named_agent_instructions
+from nn.agent_systems.named_agents.named_agent_park_helper_start import (
+    NamedAgentParkError,
+    build_named_agent_park_helper_command,
+    end_waiting_park_helpers,
+    read_automatic_park_quiet_wait_s,
+    start_named_agent_park_helper,
+)
 from nn.agent_systems.named_agents.named_agent_session_dialog import replace_private_file
 from nn.agent_systems.named_agents.named_agent_session_handoff_note import (
     add_session_list_line,
@@ -206,6 +215,7 @@ class NamedAgentStartResult:
     instructions_written: bool = False
     standing_text_written: bool = False
     worktree_refreshed: bool = False
+    automatic_park_wait_s: int = 0  # above 0 if a park helper waits to park the reopened session again
     github_app_role: str | None = None  # set when the agent is switched to its App: git_author_written then means its shim and bot user
     warnings: list[str] = field(default_factory=list)  # for the caller to act on; the agent started
 
@@ -350,6 +360,11 @@ def start_named_agent(
     tmux_command = build_named_agent_tmux_command(name, account, paths, python, session)
     instructions_written = standing_text_written = worktree_refreshed = False
     warnings: list[str] = []
+    automatic_park_wait_s = 0
+    try:
+        automatic_park_wait_s = read_automatic_park_quiet_wait_s(name, session, paths.instructions_folder / NN_AGENTS_CONFIG_FILE_NAME)
+    except NamedAgentParkError as error:
+        warnings.append(f"{name}'s reopened session won't park by itself, so {name} has to run named_agent_park: {error}")
     if not dry_run:
         try:
             instructions_written = export_named_agent_instructions(name, paths.instructions(name), paths.nn_gdocs_program, run)
@@ -361,6 +376,8 @@ def start_named_agent(
             warnings.append(f"could not write {paths.standing_text(name)}, so {name} starts with {paths.instructions(name)} as its whole instructions: {error}")
         if not session.is_resume or session.was_parked:  # a session that crashed is in the middle of something, so its files stay as they were
             worktree_refreshed = refresh_named_agent_worktree(paths.worktree(name), run)
+        with contextlib.suppress(NamedAgentParkError):  # if tmux can't be used, the next command says so
+            end_waiting_park_helpers(name, run)  # one that outlived its session would end the new one
         started = run(tmux_command, capture_output=True, text=True)
         if started.returncode != 0:
             raise NamedAgentStartError(
@@ -382,6 +399,8 @@ def start_named_agent(
                 f"could not record {name}'s session, so after a crash the next start won't resume it: {error}. "
                 f"Delete {paths.session_record(name)} if it exists: it names an older session"
             )
+        if automatic_park_wait_s:
+            warnings += start_automatic_park(name, account, automatic_park_wait_s, paths, run, python)
         try:
             link_transcripts([paths.claude_projects_folder, paths.state_folder / "mac-transcripts"], paths.transcript_links_folder)
         except OSError as error:  # such as a transcript that Claude Code deleted meanwhile; the next start links the rest
@@ -394,9 +413,36 @@ def start_named_agent(
         instructions_written=instructions_written,
         standing_text_written=standing_text_written,
         worktree_refreshed=worktree_refreshed,
+        automatic_park_wait_s=automatic_park_wait_s,
         github_app_role=role,
         warnings=warnings,
     )
+
+
+def start_automatic_park(
+    name: str, account: str, quiet_wait_s: int, paths: NamedAgentStartPaths, run: Callable[..., subprocess.CompletedProcess], python: str
+) -> list[str]:
+    """Start the helper that parks NAME's reopened session again. If that fails, alert a manager and return the warning: NAME runs all the same."""
+    # Imported here because it imports this module.
+    from nn.agent_systems.named_agents.send_named_agent_alert import ALERTS_LOG_NAME, start_named_agent_alert
+
+    config = paths.instructions_folder / NN_AGENTS_CONFIG_FILE_NAME
+    command = build_named_agent_park_helper_command(name, account, hand_off=False, quiet_wait_s=quiet_wait_s, config=config, python=python, automatic=True)
+    try:
+        start_named_agent_park_helper(command, run)
+    except NamedAgentParkError as error:
+        warning = f"{name}'s reopened session runs, but won't park by itself, though its first prompt says so: {error}"
+        start_named_agent_alert(
+            f"{name}-park",
+            f"{warning}. Tell {name} to run named_agent_park when it has no work left.",
+            config,
+            lambda line: print(f"{NAMED_AGENT_START_TOOL_NAME}: {line}", file=sys.stderr),
+            about=name,
+            run=run,
+            log_file=paths.state_folder / ALERTS_LOG_NAME,
+        )
+        return [warning]
+    return []
 
 
 def write_named_agent_standing_text(name: str, paths: NamedAgentStartPaths) -> bool:
@@ -739,6 +785,11 @@ def main(
                         else ""
                     )
                 ]
+                + (
+                    [f"start a park helper, which parks {args.name} again once it has been quiet for {result.automatic_park_wait_s}s"]
+                    if result.automatic_park_wait_s
+                    else []
+                )
             )
         return print_tool_output(NAMED_AGENT_START_TOOL_NAME, output, NAMED_AGENT_START_EXIT_CODES)
     except Exception as error:  # noqa: BLE001 - the required top-level catch: JSON error and exit 2

@@ -25,6 +25,8 @@ from nn.agent_systems.agent_tasks.agent_tasks_next_unblocked_find.agent_tasks_ne
     read_agent_tasks_doc_id,
     read_agent_tasks_table,
 )
+from nn.agent_systems.named_agents.named_agent_context_handoff_hook import AUTOMATIC_PARK_SESSION_SUFFIX
+from nn.agent_systems.named_agents.named_agent_park_helper_start import NamedAgentParkError, read_automatic_park_quiet_wait_s
 from nn.agent_systems.named_agents.named_agent_session_dialog import PACIFIC, write_previous_dialog
 from nn.agent_systems.named_agents.named_agent_session_record import SessionPlan, find_session_transcript
 from nn.agent_systems.named_agents.named_agent_start_context import (
@@ -89,7 +91,8 @@ def build_session_handoff_note_first_prompt(
     """open_session_environment: for a session that is already open, and so doesn't get environment. Its own sign-in is checked, and token_file is account's."""
     snapshot = datetime.now(PACIFIC).strftime("%Y-%m-%d %H:%M %Z")
     if session.was_parked:
-        return "\n\n".join([read_prompt_file(SESSION_HANDOFF_NOTE_REOPENED_PROMPT_FILE, name=name, snapshot=snapshot), provenance])
+        when_no_work = build_when_no_work_is_left(name, session, config)
+        return "\n\n".join([read_prompt_file(SESSION_HANDOFF_NOTE_REOPENED_PROMPT_FILE, name=name, snapshot=snapshot, when_no_work=when_no_work), provenance])
     if session.is_resume:
         return "\n\n".join([read_prompt_file(RESUMED_PROMPT_FILE, name=name, snapshot=snapshot), provenance])
 
@@ -115,6 +118,21 @@ def build_session_handoff_note_first_prompt(
         provenance,
     ]
     return join_first_prompt(parts, at_the_start, instructions)
+
+
+def build_when_no_work_is_left(name: str, session: SessionPlan, config: Path) -> str:
+    """What a coder whose parked session was reopened does when it has no work left."""
+    try:
+        parks_by_itself = read_automatic_park_quiet_wait_s(name, session, config) > 0
+    except NamedAgentParkError:  # start_named_agent has warned its caller
+        parks_by_itself = False
+    if not parks_by_itself:
+        return "run named_agent_park again at once: your session stays open until it has been quiet for a while, and messages still reach it until then."
+    return (
+        "just end your turn: this session parks by itself once it has been quiet for a while, so don't run named_agent_park, and write no note. "
+        "Only if you wait for a timer or a scheduled wake-up of this session, which that park can't see, "
+        f'cancel it with tmux kill-session -t "={name}{AUTOMATIC_PARK_SESSION_SUFFIX}", and run named_agent_park when you have no work left.'
+    )
 
 
 def join_first_prompt(parts: list[str], at_the_start: str, instructions: Path) -> str:
