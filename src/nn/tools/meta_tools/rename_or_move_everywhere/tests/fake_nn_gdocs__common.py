@@ -4,6 +4,7 @@ Run as a program: fake_nn_gdocs__common.py STATE_FILE JOURNAL_FILE, then what nn
 A tab is a list of runs, [TEXT, STATE, ADDRESS]: STATE is plain, deleted (pending deletion) or inserted (only suggested), and ADDRESS is a link's, or null.
 Of the rules on links it has those that decide where a changed name leads: a new text that is the exact title of another doc leads to that doc,
 and any other keeps the link of the words that it replaces, unless preserve_link is false.
+A write also sets the doc's #last_edit, if its first tab has one, to the time LAST_EDIT.
 """
 
 from __future__ import annotations
@@ -20,6 +21,7 @@ from typing import Any
 Json = dict[str, Any]
 
 GOOGLE_DOC = "application/vnd.google-apps.document"
+LAST_EDIT = "2026-12-27T07:00Z"
 
 
 class NnGdocsError(Exception):
@@ -68,7 +70,8 @@ class Tab:
 
     def link(self, start: int, end: int) -> str | None:
         addresses = {address for *_, address in self.letters[start:end]}
-        return addresses.pop() if len(addresses) == 1 else None
+        address = addresses.pop() if len(addresses) == 1 else None
+        return None if address and address.startswith("#") else address  # a place in the same doc
 
     def paragraph(self, start: int) -> tuple[int, str]:
         first = self.text.rfind("\n", 0, start) + 1
@@ -104,6 +107,12 @@ class FakeNnGdocs:
     def revision(self, doc: Json) -> str:
         """Another one whenever the doc holds something else."""
         return hashlib.sha256(json.dumps(doc["tabs"]).encode()).hexdigest()[:20]
+
+    def stamp(self, doc: Json, tab_id: str, runs: list[Any]) -> None:
+        """Put the text of a tab in place, and the time of this edit into the header."""
+        doc["tabs"][tab_id] = runs
+        first = next(iter(doc["tabs"]))
+        doc["tabs"][first] = [[re.sub(r"(?<=#last_edit: )(pending|[\d-]+(T[\d:]+Z)?)", LAST_EDIT, run[0]), *run[1:]] for run in doc["tabs"][first]]
 
     def list_folder(self) -> Json:
         return {
@@ -204,7 +213,9 @@ class FakeNnGdocs:
                 result["status"] = "not_found"
                 continue
             start, end = at[(number or 1) - 1]
-            if number is None and len(at) > 1:
+            if index in self.state["refused_changes"].get(doc_id, []):
+                result["status"] = "invalid"
+            elif number is None and len(at) > 1:
                 result["status"] = "ambiguous"
             elif tab.pending(start, end):
                 result["status"] = "overlaps_pending_suggestion"
@@ -221,7 +232,7 @@ class FakeNnGdocs:
             moved = sum(len(other["text"]) - (other_end - other_start) for other_start, other_end, other, _ in planned if other_start < start)
             result["paragraph"] = after.paragraph(start + moved)[1]
         changed = after.runs() != Tab(doc["tabs"][tab_id]).runs()
-        if changed and not dry_run and not self.write(doc_id, words, lambda: doc["tabs"].update({tab_id: after.runs()})):
+        if changed and not dry_run and not self.write(doc_id, words, lambda: self.stamp(doc, tab_id, after.runs())):
             for *_, result in planned:
                 result["status"] = "unverified"
         statuses = {result["status"] for result in results}
@@ -250,7 +261,11 @@ def main() -> None:
     lock = Path(state_file).with_suffix(".lock").open("w")
     fcntl.flock(lock, fcntl.LOCK_EX)  # the tool makes some calls at the same time; the lock ends with this process
     try:
-        result = {"output_state": "ok"} | FakeNnGdocs(Path(state_file), Path(journal)).run(arguments[2], arguments[3:])
+        fake = FakeNnGdocs(Path(state_file), Path(journal))
+        if arguments[1] not in fake.state["accounts"]:
+            fake.state["accounts"].append(arguments[1])
+            fake.save()
+        result = {"output_state": "ok"} | fake.run(arguments[2], arguments[3:])
     except NnGdocsError as failure:
         state = str(failure)
         result = {"output_state": state, "changed": None if state == "error" else False, "reasons": [f"the planned failure: {state}"]}
