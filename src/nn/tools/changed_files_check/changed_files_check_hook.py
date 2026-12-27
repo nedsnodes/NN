@@ -1,4 +1,4 @@
-"""Claude Code hook after a tool call, failed or not: ask the rule sets about the agent's new files, move what is surely misplaced, and tell the agent.
+"""Claude Code hook after a tool call, failed or not: ask the rule sets about the agent's new files, move what is surely wrong, and tell the agent.
 
 Usage (from .claude/settings.json, on Bash, Edit, Write and NotebookEdit, and on a Bash call that failed; stdin is the hook's JSON input):
     ~/NN/.venv/bin/python ~/NN/src/nn/tools/changed_files_check/changed_files_check_hook.py
@@ -8,13 +8,15 @@ After each call it looks at the files that are new in the agent's own worktree u
 changed into, because that one is usually another agent's. A renamed file isn't new, and neither is one whose name a
 file had that is gone from another folder: it was moved, even if it was edited too and Git doesn't know of the move yet.
 
-All rule sets judge first; then it moves a file if all of this holds, and otherwise only tells the agent:
-  - every finding about the file gives the same right path, and nothing is there yet. It never overwrites or deletes;
-  - the file is untracked and a regular file, and wasn't there after the session's last call;
+All rule sets judge first; then it moves a file to its right path, or, if the file is surely wrong and only its maker knows
+the right path, sets it aside in temp/wrong_place/. It does so if all of this holds, and otherwise only tells the agent:
+  - the findings about the file agree, and nothing is at the new path yet. It never overwrites or deletes;
+  - the file is untracked and a regular file, and wasn't there at the session's first call, because an older session may have made it;
   - it isn't an export of a Google Doc, which the next export would look for at the same path;
   - no command that this session started is still running, because it may be using the file. After a command that starts
     others through tmux or systemd-run, and where running commands can't be listed (a Mac has no /proc), it only tells.
-Each rule set judges a path once per session, so an agent can take a move back. Every finding is a line in LOG_FILE. Each
+Each rule set judges a path once per session. An agent that disagrees runs keep_file with a reason (notes.py), and no
+caller finds that mistake again. A session's first call names the files that are still set aside. findings_log.py keeps the log. Each
 session's own file in STATE_FOLDER holds what was judged, how many calls and new files there were, and how long the hook
 took, without Python's start.
 
@@ -29,27 +31,23 @@ import fcntl
 import json
 import os
 import re
-import shlex
 import sys
 import time
-from datetime import UTC, datetime
 from functools import cache
 from pathlib import Path
 
+from nn.tools.changed_files_check.findings_log import LOG_FILE, add_ids, list_lines, write_lines
+from nn.tools.changed_files_check.judging import Failure, judge
+from nn.tools.changed_files_check.notes import write_ending, write_line
 from nn.tools.changed_files_check.rule_set_types import Change
-from nn.tools.changed_files_check.rule_sets import RULE_SETS, RuleSet, RuleSetError, run_rule_set
-from nn.tools.changed_files_check.worktree_files import WorktreeFiles, list_new_files, list_on_main
+from nn.tools.changed_files_check.rule_sets import RULE_SETS, RuleSet
+from nn.tools.changed_files_check.worktree_files import WRONG_PLACE_FOLDER, WorktreeFiles, list_new_files, list_on_main, move_file
 
 TIME_LIMIT_S = 5
 TIME_FOR_RULES_S = 4  # the rest is for the moves and the note
 MAX_FINDINGS_IN_NOTE = 20
 MAX_FINDINGS_CHARACTERS = 7_000  # Claude Code cuts a note of more than 10,000, and the last lines matter
 STATE_FOLDER = ".local/state/changed_files_check"
-LOG_FILE = ".local/state/NN_logs/tools/changed_files_check/findings.jsonl"
-EXPORT_MAPS = (  # the paths of the files that are exported from Google Docs
-    "src/nn/pinfo/docs_system/docs_export/docs_export_manifest.json",
-    "src/nn/pinfo/docs_system/plain_text_masters_export/plain_text_masters_export.py",
-)
 PROCESSES = Path("/proc")
 # What these start doesn't inherit the session's ID, so is_command_running can't see it.
 STARTS_ELSEWHERE = re.compile(r"\bsystemd-run\b|\btmux\b(?:\\;|';'|\";\"|[^|;&\n])*\s(?:new|split|respawn|run|send|if)[\w-]*")
@@ -80,117 +78,52 @@ def is_command_running(session_id: str) -> bool:
     return False
 
 
-def is_inside(path: Path, worktree: Path) -> bool:
-    """Whether path really is in the worktree. A link, .. or an absolute path could lead out of it."""
-    return path.parent.resolve().is_relative_to(worktree.resolve())
-
-
-def move_file(old: Path, new: Path) -> bool:
-    """False, with nothing changed, if new exists. A hard link fails then, where a rename would overwrite."""
-    new.parent.mkdir(exist_ok=True)
-    try:
-        os.link(old, new)
-    except FileExistsError:
-        return False
-    old.unlink()
-    return True
-
-
-def judge(new: set[str], files: WorktreeFiles, session: dict, deadline: float, rule_sets: tuple[RuleSet, ...]) -> tuple[list[dict], list[tuple[RuleSet, str]]]:
-    """One entry for each path with a finding, and the rule sets that failed or were skipped, with the cause. Moves nothing."""
-    by_path: dict[str, dict] = {}
-    failures = []
-    for rule_set in rule_sets:
-        judged = set(session["judged"].get(rule_set.name, ()))
-        paths = sorted(new - judged)
-        if "hook" not in rule_set.callers or rule_set.name in session["failed"] or not paths:
-            continue
-        time_left = deadline - time.monotonic()
-        if time_left <= 0:
-            failures.append((rule_set, "skipped, because the time was up"))
-            continue
-        try:
-            findings = run_rule_set(rule_set, [Change(path, "new") for path in paths], files, time_left)
-        except RuleSetError as error:
-            failures.append((rule_set, str(error)))
-            session["failed"].append(rule_set.name)  # it isn't run again: one that hangs would cost every call the whole time limit
-            continue
-        session["judged"][rule_set.name] = sorted(judged | set(paths))
-        for finding, message in findings:
-            entry = by_path.setdefault(finding.path, {"path": finding.path, "rules": [], "messages": [], "owners": [], "right_paths": []})
-            entry["rules"].append(f"{rule_set.name}.{finding.rule}")
-            entry["messages"].append(message)
-            entry["owners"].append(rule_set.owner)
-            entry["right_paths"].append(finding.right_path)
-    return list(by_path.values()), failures
-
-
-def settle(entries: list[dict], files: WorktreeFiles, untracked: set[str], session: dict, may_move, deadline: float) -> None:
-    """Moves what it may, and adds to each entry what was done."""
-    maps = [name for name in EXPORT_MAPS if files.exists(name)] if entries else []
+def settle(entries: list[dict], files: WorktreeFiles, untracked: set[str], older: set[str], may_move, deadline: float) -> None:
+    """Moves or sets aside what it may, and adds to each entry what was done."""
     for entry in entries:
         path = entry["path"]
         old = files.worktree / path
-        proposed = set(entry.pop("right_paths"))
-        right = proposed.pop() if len(proposed) == 1 else None
-        entry["right_path"] = right
-        entry["other_paths"] = sorted(proposed - {None}) if len(proposed - {None}) > 1 else []  # the rules want different places
+        if entry["right_path"] and not files.is_inside(entry["right_path"]):  # through a link, .. or an absolute path
+            entry |= {"right_path": None, "action": "tell"}
+        entry["done"] = "told"
         entry["untracked"] = path in untracked
-        entry["exported"] = next((name for name in maps if f'"{path}"' in (files.worktree / name).read_text(encoding="utf-8")), None)
-        movable = right and not entry["exported"] and entry["untracked"] and old.is_file() and not old.is_symlink()
-        movable = movable and is_inside(old, files.worktree) and is_inside(files.worktree / right, files.worktree) and time.monotonic() < deadline
-        moved = bool(movable and may_move() and move_file(old, files.worktree / right))
-        entry["action"] = "moved" if moved else "told"
-        entry["taken"] = bool(right) and not moved and files.exists(right)
-        if moved:
-            session["moved_from"].append(path)
-            session["known"].append(right)
-            for judged in session["judged"].values():
-                judged.append(right)
+        new = {"move": entry["right_path"], "set_aside": f"{WRONG_PLACE_FOLDER}/{path}", "tell": None}[entry["action"]]
+        movable = new and not entry["exported"] and entry["untracked"] and path not in older and old.is_file() and not old.is_symlink()
+        movable = movable and files.is_inside(path) and files.is_inside(new) and time.monotonic() < deadline
+        if movable and may_move() and move_file(old, files.worktree / new):
+            entry |= {"done": "moved" if entry["action"] == "move" else "set_aside", "to": new}
+        entry["taken"] = bool(entry["right_path"]) and entry["done"] == "told" and files.exists(entry["right_path"])
 
 
-def write_note(entries: list[dict], failures: list[tuple[RuleSet, str]], worktree: Path, log_file: Path) -> str:
+def write_note(entries: list[dict], failures: list[Failure], worktree: Path, log_file: Path) -> str:
     lines = []
     for number, entry in enumerate(entries):
         if number == MAX_FINDINGS_IN_NOTE or sum(map(len, lines)) > MAX_FINDINGS_CHARACTERS:
             lines.append(f"- {len(entries) - number} more files, some of them perhaps moved: see the last lines of {log_file}.")
             break
-        path, right, why = entry["path"], entry["right_path"], " ".join(entry["messages"])
-        old, new = (shlex.quote(str(worktree / name)) for name in (path, right or path))
-        if entry["action"] == "moved":
-            lines.append(
-                f"- Moved {path} to {right}. {why} Change whatever names the old path. "
-                f"To take it back: mv -n {new} {old} (it won't be moved again in this session)."
-            )
-        elif entry["exported"]:
-            lines.append(
-                f"- {path} breaks a rule. {why} It was not moved, because it is the export of a Google Doc: "
-                f"leave it here, and ask prose_info_manager with SendMessage to rename the doc and its export together."
-            )
-        elif entry["taken"]:
-            lines.append(
-                f"- {path} should be {right}, but that file exists already. {why} Compare the two, keep what is needed of both, and overwrite neither unread."
-            )
-        elif right:
-            move = "mv -n" if entry["untracked"] else f"git -C {shlex.quote(str(worktree))} mv"
-            lines.append(
-                f"- {path} should be {right}. {why} It was not moved. Once no command is still writing it, move it and change whatever names it: "
-                f"mkdir -p {shlex.quote(str((worktree / right).parent))} && {move} {old} {new}"
-            )
-        elif entry["other_paths"]:
-            lines.append(
-                f"- {path} breaks rules that want it in different places: {' or '.join(entry['other_paths'])}. {why} It was not moved. Ask the owners."
-            )
-        else:
-            lines.append(f"- {path} breaks a rule. {why} Choose the right path and move it yourself, if it is yours.")
+        lines.append(write_line(entry, worktree))
     if entries:
-        owners = " and ".join(sorted({owner for entry in entries for owner in entry["owners"]}))
-        lines = ["changed_files_check, on files that are new in your worktree:", *lines, f"If any of this is wrong, tell {owners} at once with SendMessage."]
-    for rule_set, cause in failures:
+        lines = ["changed_files_check, on files that are new in your worktree:", *lines, write_ending(entries)]
+    for failure in failures:
         lines.append(
-            f"changed_files_check: the rules {rule_set.name} didn't judge your new files ({cause}). Go on with your work, and tell {rule_set.owner} with SendMessage."
+            f"changed_files_check: the rules {failure.rule_set.name} didn't judge your new files ({failure.cause}). "
+            f"Go on with your work, and tell {failure.rule_set.owner} with SendMessage."
         )
     return "\n".join(lines)
+
+
+def write_reminder(worktree: Path) -> str:
+    """Names the files that an earlier session left set aside, because temp/ goes when the worktree does."""
+    folder = worktree / WRONG_PLACE_FOLDER
+    left = sorted(str(file.relative_to(worktree)) for file in folder.rglob("*") if file.is_file()) if folder.is_dir() else []
+    if not left:
+        return ""
+    more = f" and {len(left) - MAX_FINDINGS_IN_NOTE} more" if len(left) > MAX_FINDINGS_IN_NOTE else ""
+    return (
+        f"changed_files_check: these files were set aside earlier, because each broke a rule at the path that it has below {WRONG_PLACE_FOLDER}/: "
+        f"{', '.join(left[:MAX_FINDINGS_IN_NOTE])}{more}. Git ignores them there. Move each to its right path, or delete it if nobody needs it. "
+        f"To see the rule that a path breaks: uv run --project ~/NN python -m nn.tools.changed_files_check check_path PATH"
+    )
 
 
 def check_call(call: dict, home: Path, project: str, rule_sets: tuple[RuleSet, ...]) -> str | None:
@@ -206,48 +139,68 @@ def check_call(call: dict, home: Path, project: str, rule_sets: tuple[RuleSet, .
         fcntl.flock(file, fcntl.LOCK_EX)  # subagents and parallel calls share a session
         file.seek(0)
         session = {"worktree": worktree.name, "calls": 0, "new_files": 0, "total_ms": 0, "max_ms": 0, "elsewhere": False}
-        session |= {"looked": False, "known": [], "judged": {}, "moved_from": [], "failed": []} | json.loads(file.read() or "{}")
-        first_look = not session["looked"]  # an older session may have made the files it finds
+        session |= {"looked": False, "known": [], "older": [], "judged": {}, "moved_from": [], "failed": []} | json.loads(file.read() or "{}")
+        unlogged = ""
+        reminder = "" if session["calls"] else write_reminder(worktree)
         command = (call.get("tool_input") or {}).get("command", "") if call.get("tool_name") == "Bash" else ""
         session["elsewhere"] = session["elsewhere"] or bool(STARTS_ELSEWHERE.search(command.replace("\\\n", " ")))
         is_running = cache(lambda: is_command_running(call["session_id"]))  # it takes about 15 ms, so only when a file would move
 
         def may_move() -> bool:
-            return not first_look and not session["elsewhere"] and PROCESSES.exists() and not is_running()
+            return not session["elsewhere"] and PROCESSES.exists() and not is_running()
 
         files = WorktreeFiles(worktree)
         known = set(session["known"])
         # What the hook itself moved isn't gone: a later file of the same name elsewhere is new. If the agent took the move back, it is as before.
         session["moved_from"] = [path for path in session["moved_from"] if not files.exists(path)]
         listed = list_new_files(worktree, known - set(session["moved_from"]))
-        session["looked"] = session["looked"] or listed is not None
         untracked, new = listed or (set(), set())
+        if listed is not None and not session["looked"]:
+            session |= {"looked": True, "older": sorted(untracked | new)}
         session["known"] = sorted(known | new)
-        for path in list_on_main(worktree, new - known, untracked):
+        on_main = list_on_main(worktree, new - known, untracked)
+        for path in on_main:
             for rule_set in rule_sets:
                 session["judged"].setdefault(rule_set.name, []).append(path)
-        entries, failures = judge(new, files, session, now + TIME_FOR_RULES_S, rule_sets)
-        settle(entries, files, untracked, session, may_move, now + TIME_LIMIT_S)
-        if entries or failures:
-            write_log(entries, failures, home / LOG_FILE, call["session_id"], worktree.name)
-        took_ms = round((time.perf_counter() - started) * 1000, 1)
-        session["calls"] += 1
-        session["new_files"] += len(new - known)
-        session["total_ms"] = round(session["total_ms"] + took_ms, 1)
-        session["max_ms"] = max(session["max_ms"], took_ms)
-        file.seek(0)
-        file.truncate()
-        file.write(json.dumps(session))
-    return write_note(entries, failures, worktree, home / LOG_FILE) or None
-
-
-def write_log(entries: list[dict], failures: list[tuple[RuleSet, str]], log_file: Path, session_id: str, worktree: str) -> None:
-    about = {"time": datetime.now(UTC).isoformat(timespec="seconds"), "caller": "hook", "session": session_id, "worktree": worktree}
-    lines = [about | {name: value for name, value in entry.items() if name != "messages"} for entry in entries]
-    lines += [about | {"action": "failed", "rule_set": rule_set.name, "cause": cause} for rule_set, cause in failures]
-    log_file.parent.mkdir(parents=True, exist_ok=True)
-    with log_file.open("a", encoding="utf-8") as log:
-        log.writelines(json.dumps(line) + "\n" for line in lines)
+        work = [
+            (rule_set, [Change(path, "new") for path in sorted(new - set(session["judged"].get(rule_set.name, ())))])
+            for rule_set in rule_sets
+            if "hook" in rule_set.callers and rule_set.name not in session["failed"]
+        ]
+        entries, failures = judge(work, files, now + TIME_FOR_RULES_S)
+        failed = {failure.rule_set.name for failure in failures}
+        for rule_set, changes in work:
+            if rule_set.name not in failed:
+                session["judged"].setdefault(rule_set.name, []).extend(change.path for change in changes)
+        # It isn't run again: one that hangs would cost every call the whole time limit.
+        session["failed"] += [failure.rule_set.name for failure in failures if not failure.skipped]
+        try:
+            settle(entries, files, untracked, set(session["older"]), may_move, now + TIME_LIMIT_S)
+        finally:  # what was moved before an error must be remembered and logged
+            for entry in entries:
+                if entry.get("to"):
+                    session["moved_from"].append(entry["path"])
+                if entry.get("done") == "moved":
+                    session["known"].append(entry["to"])
+                    for judged in session["judged"].values():
+                        if entry["path"] in judged:
+                            judged.append(entry["to"])
+            took_ms = round((time.perf_counter() - started) * 1000, 1)
+            session["calls"] += 1
+            session["new_files"] += len(new - known - on_main)
+            session["total_ms"] = round(session["total_ms"] + took_ms, 1)
+            session["max_ms"] = max(session["max_ms"], took_ms)
+            file.seek(0)
+            file.truncate()
+            file.write(json.dumps(session))
+            if entries or failures:
+                about = {"caller": "hook", "session": call["session_id"], "worktree": worktree.name, "branch": add_ids(entries, worktree)}
+                failed_lines = [about | {"action": "failed", "rule_set": f.rule_set.name, "cause": f.cause} for f in failures]
+                try:
+                    write_lines(home, [*list_lines(about, entries), *failed_lines])
+                except OSError as error:  # the agent must hear of a move all the same
+                    unlogged = f"changed_files_check could not write to {home / LOG_FILE} ({error}), so keep this note: only it says what was moved. Tell tools_manager, as the call-agent skill says."
+    return "\n".join(filter(None, (reminder, write_note(entries, failures, worktree, home / LOG_FILE), unlogged))) or None
 
 
 def note_failure(session_id: str, error: Exception, home: Path) -> str | None:
@@ -264,7 +217,7 @@ def note_failure(session_id: str, error: Exception, home: Path) -> str | None:
     cause = " ".join(f"{type(error).__name__}: {error}".split())[:300]
     return (
         f"changed_files_check failed ({cause}). Go on with your work, and tell tools_manager with SendMessage. "
-        "If a file that you just made is gone, the check had already moved it: git status --untracked-files=all shows its new path."
+        f"If a file that you just made is gone, the check had already moved it: look in {WRONG_PLACE_FOLDER}/, and git status --untracked-files=all shows any other new path."
     )
 
 

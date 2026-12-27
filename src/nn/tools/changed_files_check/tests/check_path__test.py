@@ -10,7 +10,10 @@ from pathlib import Path
 import pytest
 
 from nn.pinfo.directory_structure.path_rules.path_rules import GLOSSARY, ROSTER
+from nn.tools.changed_files_check import changed_files_check_hook
 from nn.tools.changed_files_check.__main__ import main
+
+MODULES = sorted(Path(changed_files_check_hook.__file__).parent.glob("*.py"))
 
 
 @pytest.fixture
@@ -68,7 +71,20 @@ def test_a_path_outside_the_worktree_is_an_error(repo: Path, capsys: pytest.Capt
     assert "outside" in json.loads(capsys.readouterr().out)["reasons"][0]
 
 
-@pytest.mark.parametrize("module", ["rule_sets", "rule_set_types", "worktree_files"])
+@pytest.mark.parametrize("module", [file.stem for file in MODULES if file.stem not in ("__init__", "__main__", "changed_files_check_hook")])
 def test_the_other_modules_name_the_right_command(module: str) -> None:
     done = subprocess.run([sys.executable, "-m", f"nn.tools.changed_files_check.{module}"], capture_output=True, text=True, check=False)
     assert (done.returncode, done.stdout) == (2, "") and "uv run python -m nn.tools.changed_files_check" in done.stderr
+
+
+def test_the_help_says_what_the_exit_codes_mean(capsys: pytest.CaptureFixture) -> None:
+    with pytest.raises(SystemExit):
+        main(["--help"])
+    assert "Exit 0 for yes or done, 1 for no, 2 if it could not tell." in " ".join(capsys.readouterr().out.split())
+
+
+def test_a_relative_path_through_a_link_is_judged_where_it_leads(repo: Path, capsys: pytest.CaptureFixture) -> None:
+    (repo / "src/nn/tools").mkdir(exist_ok=True)
+    (repo / "short").symlink_to(repo / "src/nn/tools")
+    assert main(["check_path", "short/sort-lines.py"], repo) == 1
+    assert json.loads(capsys.readouterr().out)["path"] == "src/nn/tools/sort-lines.py"

@@ -120,6 +120,13 @@ def test_no_path_is_named_where_more_than_one_could_be_right(path: str, rule: st
     assert rule in problem.rules
 
 
+def test_a_name_that_could_mean_two_things_says_nothing_about_its_folder() -> None:
+    problem = _check("src/nn/tools/sort--test.py")
+    assert (problem.rules, problem.action) == (("file_name",), "tell")
+    assert _check("src/nn/tools/sort_risky_cases--list.md").rules == ("file_name",)
+    assert "tests_folder" in _check("src/nn/tools/sort--test__test.py").rules  # the ending is clear
+
+
 def test_subtypes_and_agent_names_are_read_from_the_exported_pages() -> None:
     glossary = "| **Term** | **Meaning** |\n| `NN_handoff, __handoff` | Not `__this`. |\n| `outside_dependency_test, __outside_dependency_test` | A test. |\n"
     assert read_subtypes(glossary) == {"handoff", "outside_dependency_test"}
@@ -148,9 +155,9 @@ def test_judge_reads_the_pages_of_main_and_judges_only_new_files_of_the_repo() -
     paths = ["src/nn/tools/sort-lines.py", "src/nn/tools/docs/sort-lines__prompt.md", "src/nn/tools/sort__prompt.md", "experiments/sort-lines.py"]
     changes = [*(Change(path, "new") for path in paths), Change("src/nn/tools/old-name.py", "changed")]
     assert judge(changes, files) == [
-        Finding(paths[0], "file_name", "src/nn/tools/sort_lines.py", {"subtype": "sort-lines"}),
-        Finding(paths[1], "file_name", None, {"subtype": "prompt"}),
-        Finding(paths[1], "kept_out_of_docs", None, {"subtype": "prompt"}),
+        Finding(paths[0], "file_name", "src/nn/tools/sort_lines.py", {"subtype": "sort-lines"}, "move"),
+        Finding(paths[1], "file_name", None, {"subtype": "prompt"}, "set_aside"),
+        Finding(paths[1], "kept_out_of_docs", None, {"subtype": "prompt"}, "set_aside"),
     ]
     with pytest.raises(FileNotFoundError, match="NN_glossary"):
         judge(changes, _Files({}))

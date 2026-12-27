@@ -51,6 +51,7 @@ from nn.design_to_main.code_review.pull_request_mini_agent_review.pull_request_m
     Runner,
     build_check_brief,
     build_review_job,
+    drop_findings_without_evidence,
     parse_commit_sha,
     read_claude_version,
     read_pull_request_diff,
@@ -186,8 +187,10 @@ def replay_review(
         if not find_only and (candidates is not None or last["output_state"] == "answered"):
             found = last["answer"]["findings"] if candidates is None else candidates
             last = result["check"] = run_check_pass(run_pass, job.pack, job.brief, found, prompts)
-    answered = last["output_state"] == "answered"
-    result["reasons"] += validate_pull_request_mini_agent_review_answer(last["answer"]) if answered else last["reasons"]
+        answered = last["output_state"] == "answered"
+        result["reasons"] += validate_pull_request_mini_agent_review_answer(last["answer"]) if answered else last["reasons"]
+        if "check" in result and not result["reasons"]:
+            result["dropped"] = drop_findings_without_evidence(last["answer"], head_dir=job.head_dir, pack_text=job.pack.text, description=case["body"])
     result["output_state"] = "error" if result["reasons"] else "replayed"
 
 
