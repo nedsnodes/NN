@@ -121,14 +121,23 @@ class Repo:
 
 
 class FakeRun:
-    """Passes git on to the real one. nn and gdocs are what the two pytest runs do: an exit code, or an exception to raise."""
+    """Passes git on to the real one. nn, gdocs and others are what each pytest run does: an exit code, or an exception to raise.
 
-    def __init__(self, nn: int | Exception = 0, gdocs: int | Exception = 0):
-        self.outcomes = {"nn": nn, "gdocs": gdocs}
+    others is the run of NN's tests that leaves some out with --ignore.
+    """
+
+    def __init__(self, nn: int | Exception = 0, gdocs: int | Exception = 0, others: int | Exception = 0):
+        self.outcomes = {"nn": nn, "gdocs": gdocs, "others": others}
         self.started: list[str] = []
         self.commands: dict[str, list[str]] = {}
         self.folders: dict[str, Path] = {}
         self.temporary: dict[str, Path] = {}
+
+    @staticmethod
+    def which(command: list[str]) -> str:
+        if command[0] == "uv":
+            return "gdocs"
+        return "others" if any(part.startswith("--ignore") for part in command) else "nn"
 
     def __call__(self, command, **kwargs):
         command = [str(part) for part in command]
@@ -136,7 +145,7 @@ class FakeRun:
             assert "fetch" not in command
             return subprocess.run(command, check=False, **kwargs)
         assert "pytest" in command, command
-        which = "gdocs" if command[0] == "uv" else "nn"
+        which = self.which(command)
         self.started.append(which)
         self.commands[which] = command
         self.folders[which] = Path(kwargs["cwd"])
@@ -160,7 +169,7 @@ class SlowRun(FakeRun):
 
     def __call__(self, command, **kwargs):
         if "pytest" in command:
-            self.now += self.seconds["gdocs" if command[0] == "uv" else "nn"]
+            self.now += self.seconds[self.which(command)]
         else:
             self.now += 1000
         return super().__call__(command, **kwargs)
@@ -451,14 +460,17 @@ def test_after_an_error_reasons_name_the_error_and_then_each_cause(repo, start):
         (GDOCS + "pyproject.toml", {"gdocs": 300}, {"gdocs": 1}, "failed", True),
         (BOTH, {"nn": 300}, {"nn": 5}, "error", False),
         (BOTH, {"nn": 300, "gdocs": 1200}, {"gdocs": SLOW}, "error", False),
+        (ZOO + "zoo_whole.py", {"nn": 40, "others": 40, "gdocs": 40}, {}, "passed", False),
+        (ZOO + "zoo_whole.py", {"nn": 50, "others": 50, "gdocs": 50}, {}, "passed", True),
     ],
 )
 def test_a_warning_only_when_the_pytest_runs_together_took_over_120_seconds(repo, start, monkeypatch, changed, seconds, outcomes, state, warned):
     repo.write(changed)
+    options = ["--then-others"] if "others" in seconds else []
     fake = SlowRun(seconds, **outcomes)
     with monkeypatch.context() as patch:
         patch.setattr(time, "monotonic", lambda: fake.now)
-        _, out = start(fake=fake)
+        _, out = start(*options, fake=fake)
     assert out["output_state"] == state
     assert len(out["warnings"]) == warned, out
     if warned:
@@ -479,6 +491,117 @@ def test_pytests_own_output_goes_to_stderr(repo, capfd):
     captured = capfd.readouterr()
     assert json.loads(captured.out)["output_state"] == "passed"
     assert "ZOO-OUTPUT" in captured.err
+
+
+# With --then-others.
+
+
+def test_how_the_affected_tests_and_then_the_others_are_started(repo, start):
+    repo.write(ZOO + "zoo_whole.py")
+    repo.write(ZOO + "zoo_inside.py")
+    (repo.top / TESTS / "dot__test.py").unlink()  # It can't run, so it must not be named in a command.
+    before = repo.contents()
+    affected = _names("inside", "whole")
+    fake = FakeRun()
+    _, out = start("--then-others", "--", "--tb=line", "-x", fake=fake, folder=repo.top / TESTS)
+    assert (out["output_state"], out["test_files"], out["all_tests"]) == ("passed", affected, False)
+    assert out["nn_test_file_count"] == len(TEST_FILES) - 1
+    assert fake.started == ["nn", "others", "gdocs"]
+    pytest_start = [sys.executable, "-m", "pytest", "-q", "-n", "6"]
+    assert fake.commands["nn"] == [*pytest_start, *affected, "--tb=line", "-x"]
+    assert fake.commands["others"] == [*pytest_start, "src", *(f"--ignore={name}" for name in affected), "--tb=line", "-x"]
+    assert fake.commands["gdocs"] == ["uv", "run", "--frozen", "pytest", "-q", "src", "tests", "--tb=line", "-x"]
+    assert fake.folders == {"nn": repo.top, "others": repo.top, "gdocs": repo.top / GDOCS}
+    assert len(set(fake.temporary.values())) == 3
+    assert not any(path.exists() for path in fake.temporary.values())
+    assert repo.contents() == before
+
+
+WHOLE = ZOO + "zoo_whole.py"
+IN_GDOCS = GDOCS + "pyproject.toml"
+
+
+@pytest.mark.parametrize(
+    ("changed", "outcomes", "state", "started", "results"),
+    [
+        # Only NN's tests are affected.
+        ([WHOLE], {"nn": 1}, "failed", ["nn"], {"nn": "failed", "nn_others": "not_run", "nn_gdocs": "not_run"}),
+        ([WHOLE], {"nn": 5}, "error", ["nn"], {"nn": "error", "nn_others": "not_run", "nn_gdocs": "not_run"}),
+        ([WHOLE], {"others": 1}, "failed", ["nn", "others"], {"nn": "passed", "nn_others": "failed", "nn_gdocs": "not_run"}),
+        ([WHOLE], {"others": SLOW}, "error", ["nn", "others"], {"nn": "passed", "nn_others": "error", "nn_gdocs": "not_run"}),
+        ([WHOLE], {"gdocs": 1}, "failed", ["nn", "others", "gdocs"], {"nn": "passed", "nn_others": "passed", "nn_gdocs": "failed"}),
+        ([WHOLE], {"gdocs": 5}, "error", ["nn", "others", "gdocs"], {"nn": "passed", "nn_others": "passed", "nn_gdocs": "error"}),
+        # The tests of nn_gdocs are affected too, so they run before the others, and only once.
+        ([BOTH], {}, "passed", ["nn", "gdocs", "others"], {"nn": "passed", "nn_gdocs": "passed", "nn_others": "passed"}),
+        ([BOTH], {"nn": 1}, "failed", ["nn", "gdocs"], {"nn": "failed", "nn_gdocs": "passed", "nn_others": "not_run"}),
+        ([BOTH], {"gdocs": 1}, "failed", ["nn", "gdocs"], {"nn": "passed", "nn_gdocs": "failed", "nn_others": "not_run"}),
+        ([BOTH], {"nn": 5}, "error", ["nn"], {"nn": "error", "nn_gdocs": "not_run", "nn_others": "not_run"}),
+        ([BOTH], {"gdocs": SLOW}, "error", ["nn", "gdocs"], {"nn": "passed", "nn_gdocs": "error", "nn_others": "not_run"}),
+        ([BOTH], {"others": 2}, "failed", ["nn", "gdocs", "others"], {"nn": "passed", "nn_gdocs": "passed", "nn_others": "failed"}),
+        ([BOTH], {"others": 5}, "error", ["nn", "gdocs", "others"], {"nn": "passed", "nn_gdocs": "passed", "nn_others": "error"}),
+        # All of NN's tests are affected, so there are no others.
+        (["uv.lock"], {}, "passed", ["nn", "gdocs"], {"nn": "passed", "nn_gdocs": "passed"}),
+        (["uv.lock"], {"nn": 1}, "failed", ["nn"], {"nn": "failed", "nn_gdocs": "not_run"}),
+        (["uv.lock", IN_GDOCS], {"nn": 1}, "failed", ["nn", "gdocs"], {"nn": "failed", "nn_gdocs": "passed"}),
+    ],
+)
+def test_the_others_run_only_after_every_affected_test_passed(repo, start, changed, outcomes, state, started, results):
+    for name in changed:
+        repo.write(name)
+    fake = FakeRun(**outcomes)
+    _, out = start("--then-others", fake=fake)
+    assert (out["output_state"], fake.started, out["results"]) == (state, started, results)
+    assert out["nn_gdocs_tests"] == (BOTH in changed or IN_GDOCS in changed)  # Only whether the change affects them.
+
+
+@pytest.mark.parametrize(
+    ("changed", "outcome", "state", "started", "results"),
+    [
+        (None, 0, "passed", ["nn", "gdocs"], {"nn_others": "passed", "nn_gdocs": "passed"}),
+        (FAR + "zoo_alone.md", 1, "failed", ["nn"], {"nn_others": "failed", "nn_gdocs": "not_run"}),
+        (IN_GDOCS, 0, "passed", ["gdocs", "nn"], {"nn_gdocs": "passed", "nn_others": "passed"}),
+    ],
+)
+def test_when_no_nn_test_is_affected_all_of_them_are_others(repo, start, changed, outcome, state, started, results):
+    if changed:
+        repo.write(changed)
+    fake = FakeRun(nn=outcome)  # Nothing is left out with --ignore, so the fake calls this run nn.
+    _, out = start("--then-others", fake=fake)
+    assert (out["output_state"], fake.started, out["results"]) == (state, started, results)
+    assert (out["test_files"], out["all_tests"]) == ([], False)
+    assert fake.commands["nn"] == [sys.executable, "-m", "pytest", "-q", "-n", "6", "src"]
+
+
+def test_no_others_when_links_lead_to_every_test_file(repo, start):
+    for name, text in TEST_FILES.items():
+        repo.write(name, text + "# changed\n")
+    fake = FakeRun()
+    _, out = start("--then-others", fake=fake)
+    assert (out["output_state"], out["all_tests"], out["test_files"]) == ("passed", False, sorted(TEST_FILES))
+    assert fake.started == ["nn", "gdocs"]
+    assert fake.commands["nn"][4:] == ["-n", "6", *sorted(TEST_FILES)]
+    assert out["results"] == {"nn": "passed", "nn_gdocs": "passed"}
+
+
+@pytest.mark.parametrize(("changed", "tests"), [(None, []), (WHOLE, _names("whole"))])
+def test_a_dry_run_with_then_others_is_always_planned(repo, start, changed, tests):
+    if changed:
+        repo.write(changed)
+    fake = FakeRun()
+    _, out = start("--then-others", "--dry-run", fake=fake)
+    assert (out["output_state"], out["test_files"]) == ("planned", tests)
+    assert "results" not in out and not fake.started
+
+
+def test_then_others_counts_the_changes_from_the_base(repo, start):
+    repo.write(ZOO + "zoo_inside.py")
+    base = repo.commit()
+    repo.write(WHOLE)
+    repo.commit()
+    fake = FakeRun()
+    _, out = start("--base", "HEAD^", "--then-others", fake=fake)
+    assert (out["base_sha"], out["test_files"]) == (base, _names("whole"))
+    assert fake.commands["others"][-1] == f"--ignore={TESTS}whole__test.py"
 
 
 # Errors.
