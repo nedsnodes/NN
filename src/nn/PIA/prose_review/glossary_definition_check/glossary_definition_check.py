@@ -161,24 +161,22 @@ def put_cases_in_rows(cases: Sequence[TermCase], rows: Sequence[GlossaryRow]) ->
     """All rows with the wordings to test in place of the old ones, and new terms at the end; and each case's own row."""
     table, places, problems = list(rows), [], []
     for case in cases:
-        names = case.names or (case.term,)
-        place = next((place for place, row in enumerate(table) if not set(names).isdisjoint(row.names)), None)
+        place = next((place for place, row in enumerate(table) if case.term in row.names), None)
+        taken = next(((name, row) for row in table for name in case.names or () if name in row.names), None)
         if place is None and case.names is None:
             problems.append(
                 f"{case.term} has no row in NN_glossary. Write the term exactly as its row does, with its #, $ or __. For a new term, give names and definition."
             )
         elif place in places:
             problems.append(f"{case.term} stands in the cases twice, perhaps under another of its names. Put all its examples in one object.")
+        elif place is None and taken is not None:
+            name, row = taken
+            problems.append(f"{case.term} is new, but one of its names, {name}, already belongs to {', '.join(row.names)}. Correct {name} in names.")
         elif place is None:
             places.append(len(table))
             table.append(GlossaryRow(case.names, _show_in_one_line(case.definition)))
-        elif case.names is not None and case.term in table[place].names:
-            problems.append(f"{case.term} has names, but NN_glossary already has the row {', '.join(table[place].names)}. Leave names out.")
         elif case.names is not None:
-            known = next(name for name in names if name in table[place].names)
-            problems.append(
-                f"{case.term} is new, but one of its names, {known}, already has the row {', '.join(table[place].names)} in NN_glossary. Correct {known} in names."
-            )
+            problems.append(f"{case.term} has names, but NN_glossary already has the row {', '.join(table[place].names)}. Leave names out.")
         else:
             places.append(place)
             if case.definition is not None:
