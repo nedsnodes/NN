@@ -13,7 +13,8 @@ It moves a file only if all of this holds; otherwise it only tells the agent:
   - one path alone is right, and nothing is there yet. It never overwrites or deletes;
   - the file is untracked and a regular file, and wasn't there after the session's last call;
   - it isn't an export of a Google Doc, which the next export would look for at the same path;
-  - no background command could be using it: this call started none, and if an earlier one did, this call names the file.
+  - no command that this session started is still running, because it may be using the file. After a command that starts
+    others through tmux or systemd-run, and where running commands can't be listed (a Mac has no /proc), it only tells.
 It speaks about each path once per session, so an agent can take a move back. Every move and note is a line in
 LOG_FILE. Each session's own file in STATE_FOLDER holds the paths seen, how many calls and new files there were, and how
 long the hook took, without Python's start.
@@ -34,6 +35,7 @@ import sys
 import time
 from collections.abc import Callable
 from datetime import UTC, datetime
+from functools import cache
 from pathlib import Path
 
 from nn.PIA.directory_structure.new_file_check.new_file_check import check_new_path, read_agent_names, read_subtypes
@@ -48,10 +50,9 @@ EXPORT_MAPS = (  # the paths of the files that are exported from Google Docs
     "src/nn/PIA/prose_info/docs_export/docs_export_manifest.json",
     "src/nn/PIA/prose_info/plain_text_masters_export/plain_text_masters_export.py",
 )
-STARTS_BACKGROUND = re.compile(r"(?<![&><|\\])&(?![&>\d])|\b(?:nohup|setsid|systemd-run)\b|\btmux\b.*\bnew")
-NOT_COMMANDS = re.compile(  # the text of a heredoc, and quoted text other than the argument of bash -c
-    r"<<-?\s*(['\"]?)(\w+)\1(?P<rest>[^\n]*)\n.*?^\s*\2[ \t]*$|(?<!-c )(?:\"(?:[^\"\\]|\\.)*\"|'[^']*')", re.MULTILINE | re.DOTALL
-)
+PROCESSES = Path("/proc")
+# What these start doesn't inherit the session's ID, so is_command_running can't see it.
+STARTS_ELSEWHERE = re.compile(r"\bsystemd-run\b|\btmux\b.*\s(?:new|split|respawn|run|send|if)[\w-]*")
 IF_WRONG = "If this is wrong, tell directory_structure_manager at once with SendMessage."
 
 
@@ -95,14 +96,16 @@ def find_worktree(project: str, home: Path) -> Path | None:
     return next((folder for folder in (path, *path.parents) if folder.parent == home / "NN-worktrees"), None)
 
 
-def starts_background_command(call: dict) -> bool:
-    arguments = call.get("tool_input") or {}
-    response = call.get("tool_response")
-    if isinstance(response, dict) and response.get("backgroundTaskId"):  # also set when Claude Code itself moved a long call to the background
-        return True
-    return bool(arguments.get("run_in_background")) or (
-        call.get("tool_name") == "Bash" and bool(STARTS_BACKGROUND.search(NOT_COMMANDS.sub(lambda text: text["rest"] or "", arguments.get("command", ""))))
-    )
+def is_command_running(session_id: str) -> bool:
+    """Whether a process that this session's calls started is alive. Each has the session's ID in its environment, and so do the runs of this hook."""
+    marker = f"CLAUDE_CODE_SESSION_ID={session_id}".encode()
+    for environment in PROCESSES.glob("[0-9]*/environ"):
+        try:
+            if marker in environment.read_bytes().split(b"\0") and Path(__file__).name.encode() not in environment.with_name("cmdline").read_bytes():
+                return True
+        except OSError:  # it has ended, or belongs to another user
+            continue
+    return False
 
 
 def move_file(old: Path, new: Path) -> bool:
@@ -116,7 +119,7 @@ def move_file(old: Path, new: Path) -> bool:
     return True
 
 
-def judge_new_paths(worktree: Path, nn_folder: Path, seen: set[str], may_move: Callable[[str], bool]) -> tuple[set[str], list[dict]]:
+def judge_new_paths(worktree: Path, nn_folder: Path, seen: set[str], may_move: Callable[[], bool]) -> tuple[set[str], list[dict]]:
     """Moves what it may, and returns the paths that this session hadn't seen and what was wrong with them."""
     untracked, new = list_new_files(worktree, seen)
     new -= seen
@@ -138,7 +141,7 @@ def judge_new_paths(worktree: Path, nn_folder: Path, seen: set[str], may_move: C
         right = problem.right_path
         exported = next((name for name, text in maps.items() if f'"{path}"' in text), None)  # the next export looks for the file at this path
         moved = bool(
-            right and not exported and may_move(name) and path in untracked and old.is_file() and not old.is_symlink() and move_file(old, worktree / right)
+            right and not exported and path in untracked and old.is_file() and not old.is_symlink() and may_move() and move_file(old, worktree / right)
         )
         if moved:
             now_seen.add(right)
@@ -201,17 +204,17 @@ def check_call(call: dict, home: Path, project: str, nn_folder: Path) -> str | N
         file.seek(0)
         text = file.read()
         session = (
-            json.loads(text) if text else {"worktree": worktree.name, "background": False, "calls": 0, "new_files": 0, "total_ms": 0, "max_ms": 0, "seen": []}
+            json.loads(text) if text else {"worktree": worktree.name, "elsewhere": False, "calls": 0, "new_files": 0, "total_ms": 0, "max_ms": 0, "seen": []}
         )
-        starts_background = starts_background_command(call)
         first_call = not session["calls"]  # an older session may have made the files it finds
-        arguments = json.dumps(call.get("tool_input") or {})
+        command = (call.get("tool_input") or {}).get("command", "") if call.get("tool_name") == "Bash" else ""
+        session["elsewhere"] = session.get("elsewhere", False) or bool(STARTS_ELSEWHERE.search(command))
+        is_running = cache(lambda: is_command_running(call["session_id"]))  # it takes about 15 ms, so only when a file would move
 
-        def may_move(name: str) -> bool:
-            return not first_call and not starts_background and (not session["background"] or name in arguments)
+        def may_move() -> bool:
+            return not first_call and not session["elsewhere"] and PROCESSES.exists() and not is_running()
 
         new, findings = judge_new_paths(worktree, nn_folder, set(session["seen"]), may_move)
-        session["background"] = session["background"] or starts_background
         if findings:
             now = datetime.now(UTC).isoformat(timespec="seconds")
             log_file = home / LOG_FILE
