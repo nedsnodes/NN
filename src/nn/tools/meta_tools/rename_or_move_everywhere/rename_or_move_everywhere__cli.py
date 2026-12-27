@@ -171,10 +171,16 @@ def _apply_machine(args: argparse.Namespace, job: Job, machine: machine_rename.M
     return {"output_state": "applied", **report, "reasons": []}
 
 
-def undo(journal: Journal, docs: docs_rename.Docs, machine: machine_rename.Machine) -> dict[str, Any]:
+def undo(journal: Journal, docs: docs_rename.Docs, machine: machine_rename.Machine, job: Job) -> dict[str, Any]:
     """Take back every step, the last one first; steps of the same kind on docs go together."""
     left = []
     steps = journal.to_undo()
+    has_agents = any(step["kind"] == machine_rename.WORKTREE or step.get("path", "").endswith("nn-agents.json") for step in steps)
+    if has_agents:
+        try:
+            machine_rename.refuse_undo_unless_parked(machine, job)
+        except machine_rename.RenameRefusedError as refusal:
+            return {"output_state": "refused", "changed": False, "reasons": [str(refusal)]}
     for kind, group in groupby(steps, key=lambda step: step["kind"]):
         if kind == docs_rename.DOC_TEXT:
             left += docs_rename.undo_doc_steps(docs, list(group))
@@ -182,11 +188,13 @@ def undo(journal: Journal, docs: docs_rename.Docs, machine: machine_rename.Machi
             left += docs_rename.undo_titles(docs, list(group))
         else:
             for step in group:
-                problem = machine_rename.undo_machine_step(machine, step)
+                problem = machine_rename.undo_machine_step(machine, step, job)
                 journal.undone(step["step"])
                 left += [problem] if problem else []
     if any(step["kind"] not in (docs_rename.DOC_TEXT, docs_rename.TITLE) for step in steps):
         machine_rename.after_undo(machine)
+    if has_agents:
+        left += machine_rename.files_of_new_names(machine, job)
     return {
         "output_state": "partly_undone" if left else "undone",
         "changed": bool(steps),
@@ -218,7 +226,7 @@ def _run(args: argparse.Namespace) -> dict[str, Any]:
     journal = Journal(args.journal)
     machine = machine_rename.Machine(args.home.resolve(), journal, is_real=args.home.resolve() == Path.home().resolve())
     if args.action == UNDO:
-        return undo(journal, docs_rename.Docs(args.account, journal), machine)
+        return undo(journal, docs_rename.Docs(args.account, journal), machine, job)
     return _apply_docs(args, job, journal) if args.action in (TITLES, TEXT) else _apply_machine(args, job, machine)
 
 

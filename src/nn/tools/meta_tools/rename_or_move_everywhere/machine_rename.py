@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -143,6 +144,35 @@ def renamed_config(text: str, job: Job, matcher: NameMatcher) -> str:
     return new
 
 
+def refuse_undo_unless_parked(machine: Machine, job: Job) -> None:
+    """An agent that already runs under its new name must park before its files go back."""
+    config = json.loads(machine.path(AGENTS_CONFIG).read_text(encoding="utf-8"))["agents"]
+    for rename in job.renames:
+        if rename.kind == AGENT and rename.new in config:
+            refuse_unless_parked(machine, rename.new, rename.old)
+
+
+def _config_with_old_names(now: str, step: dict[str, Any], job: Job) -> str:
+    """nn-agents.json was changed after the rename, so put back only the entries of the renamed agents."""
+    config = json.loads(now)
+    before = json.loads(step["before"])["agents"]
+    old_names = {rename.new: rename.old for rename in job.renames if rename.kind == AGENT and rename.old in before}
+    config["agents"] = {old_names.get(name, name): before[old_names[name]] if name in old_names else entry for name, entry in config["agents"].items()}
+    return json.dumps(config, indent=2, ensure_ascii=False) + "\n"
+
+
+def files_of_new_names(machine: Machine, job: Job) -> list[str]:
+    """What an agent got under its new name only, which no step of the journal can take back."""
+    folders = (".config/nn-agents", ".local/state/nn-agents", ".local/state/nn-agents/claude_tmp", "NN-worktrees")
+    names = [rename.new for rename in job.renames if rename.kind == AGENT]
+    paths = [path for folder in folders if (machine.home / folder).is_dir() for path in sorted((machine.home / folder).iterdir())]
+    return [
+        f"{path} is there from the time under the new name; look whether anything in it is still needed"
+        for path in paths
+        if any(re.match(rf"{re.escape(name)}(?![A-Za-z0-9])(?!_[a-z]+_manager)", path.name) for name in names)
+    ]
+
+
 def _transient_units(machine: Machine, matcher: NameMatcher) -> list[str]:
     """Timers set with systemd-run can't be changed in place, so whoever set one must set it again."""
     folder = Path(os.environ.get("XDG_RUNTIME_DIR", f"/run/user/{os.getuid()}")) / "systemd" / "transient"
@@ -239,12 +269,15 @@ def rename_export_config(machine: Machine, job: Job) -> dict[str, Any]:
     return {"changed": bool(changes), "steps": int(bool(changes)), "by_hand": []}
 
 
-def undo_machine_step(machine: Machine, step: dict[str, Any]) -> str | None:
+def undo_machine_step(machine: Machine, step: dict[str, Any], job: Job) -> str | None:
     """Take one step back, or say why it was left. A step whose result was changed since then is left."""
     if step["kind"] == TEXT:
         path = Path(step["path"])
         now = path.read_text(encoding="utf-8") if path.exists() else None
         if now == step["before"]:
+            return None
+        if now != step["after"] and now is not None and path == machine.path(AGENTS_CONFIG):
+            _replace_file(path, _config_with_old_names(now, step, job))
             return None
         if now != step["after"]:
             return f"{path} was changed after the rename, so it is left as it is; its old text is in the journal"
