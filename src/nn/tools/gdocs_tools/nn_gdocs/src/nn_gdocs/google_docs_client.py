@@ -113,6 +113,9 @@ READ_BEFORE_RETRY = "Read the doc before trying again, or the change may be made
 LOOK_BEFORE_CREATING_AGAIN = "Look for the title in the folder before trying again, or there may be two docs."
 # Google counts each account's reads and its writes by the minute. Together the waits for one request stay under the 60 seconds after which NN's programs stop nn-gdocs.
 RATE_LIMIT_WAITS_S = (5, 15, 25)
+NO_CONNECTION_ERRORS = (httpx.ConnectTimeout, httpx.ConnectError)  # nothing was sent; a failed TLS handshake is one of these too
+NO_CONNECTION_WAITS_S = (1, 3)
+READ_NO_ANSWER_WAITS_S = (1,)
 # Google gives no reason when it refuses an insert into a full doc. NN's scratchpad was refused at 1.55 million
 # characters, so a precondition refusal on a doc past this size is reported as a full doc.
 FULL_DOC_MIN_CHARS = 1_000_000
@@ -1930,7 +1933,7 @@ class GoogleDocsClient:
         self.account = resolve_account(account)
         self._creds = load_credentials(self.account, force_refresh=force_refresh)
         self._owns_http = http_client is None
-        self._http = http_client or httpx.Client(timeout=30.0, verify=_shared_ssl_context())
+        self._http = http_client or httpx.Client(timeout=httpx.Timeout(30.0, connect=10.0), verify=_shared_ssl_context())
 
     def close(self) -> None:
         """Close the underlying httpx.Client if owned by this GoogleDocsClient."""
@@ -1949,22 +1952,30 @@ class GoogleDocsClient:
         return {"Authorization": f"Bearer {self._creds.token}"}
 
     def _send(self, method: str, url: str, *, operation: str, **kwargs: Any) -> httpx.Response:
-        """Send one request, and again after each of RATE_LIMIT_WAITS_S while Google refuses it for its rate limit (HTTP 429).
+        """Send one request, and again after a failure that is safe to repeat. Each kind of failure has its own waits, one for each new try.
 
-        That is safe for a write too: Google does no part of a request that it refuses with 429. After any other failure a
-        write may have been done, so only the caller may send it again.
+        Safe for a write too: Google does no part of a request that it refuses for its rate limit (HTTP 429), and without a
+        connection nothing was sent. Safe only for a read (GET): no answer, or a broken one. A write may then have been done,
+        so only the caller may send it again.
         """
         extra_headers = kwargs.pop("headers", {})
-        waits = iter(RATE_LIMIT_WAITS_S)
-        try:
-            while True:
+        rate_limit_waits = iter(RATE_LIMIT_WAITS_S)
+        no_connection_waits = iter(NO_CONNECTION_WAITS_S)
+        no_answer_waits = iter(READ_NO_ANSWER_WAITS_S if method == "GET" else ())
+        while True:
+            try:
                 resp = self._http.request(method, url, headers={**self._headers(), **extra_headers}, **kwargs)
-                if resp.status_code != 429 or (wait := next(waits, None)) is None:
+            except (httpx.LocalProtocolError, httpx.UnsupportedProtocol):
+                # Its text can quote the Authorization header, so neither show it nor chain it.
+                raise RuntimeError(f"{operation} wasn't sent: the request was malformed, for example by a line break in the access token.") from None
+            except httpx.TransportError as exc:
+                if (wait := next(no_connection_waits if isinstance(exc, NO_CONNECTION_ERRORS) else no_answer_waits, None)) is None:
+                    raise
+            else:
+                if resp.status_code != 429 or (wait := next(rate_limit_waits, None)) is None:
                     return resp
-                sleep(wait + random.uniform(0, 2))  # the random part keeps agents that share an account from trying again together
-        except httpx.LocalProtocolError:
-            # Its text can quote the Authorization header, so neither show it nor chain it.
-            raise RuntimeError(f"{operation} wasn't sent: the request was malformed, for example by a line break in the access token.") from None
+                wait += random.uniform(0, 2)  # keeps agents that share an account from trying again together
+            sleep(wait)
 
     def _request(self, method: str, url: str, *, operation: str, if_unconfirmed: str = READ_BEFORE_RETRY, **kwargs: Any) -> dict[str, Any]:
         """Send one request. A write (any method but GET) that gets no clear answer raises WriteUnconfirmedError, ending in if_unconfirmed."""
@@ -1975,7 +1986,9 @@ class GoogleDocsClient:
             if not is_write:
                 raise
             why = " ".join(f"{type(exc).__name__}: {exc}".split())
-            raise WriteUnconfirmedError(f"Google gave no clear answer to {operation} ({why}), so it may have landed", if_unconfirmed) from exc
+            if not isinstance(exc, NO_CONNECTION_ERRORS):
+                raise WriteUnconfirmedError(f"Google gave no clear answer to {operation} ({why}), so it may have landed", if_unconfirmed) from exc
+            raise RuntimeError(f"Nothing was sent, because no connection to Google came about for {operation} ({why}).") from exc
         if resp.status_code == 404:
             raise ApiNotFoundError(
                 f"{_safe_api_error_message(operation, resp)} "
@@ -2567,7 +2580,7 @@ class GoogleDocsClient:
         )
 
     def batch_update(self, doc_id_or_url: str, payload: dict[str, Any]) -> WriteResult:
-        """Send a raw documents.batchUpdate payload and fail loudly on partial comment/suggestion errors."""
+        """Send a raw documents.batchUpdate payload. If Google saved none of its comments or suggestions, raise WriteUnconfirmedError."""
         doc_id = extract_doc_id(doc_id_or_url)
         req_wc = payload.get("writeControl")
         if isinstance(req_wc, dict) and req_wc.get("writeMode"):
@@ -2586,8 +2599,11 @@ class GoogleDocsClient:
         )
         comment_state = resp.get("commentUpdateState")
         if comment_state == "ALL_FAILED_UNKNOWN_REASON":
-            extra = " Re-read the document before retrying because the text change may have already committed." if write_mode == "SUGGEST" else ""
-            raise RuntimeError(f"Google Docs batchUpdate on {doc_id} returned partial failure (commentUpdateState={comment_state}).{extra}")
+            raise WriteUnconfirmedError(
+                f"Google didn't save the comments or suggestions in a write to {doc_id} (commentUpdateState={comment_state}), "
+                "but the rest of that write may have landed",
+                READ_BEFORE_RETRY,
+            )
         resp_wc = resp.get("writeControl")
         rev_id = resp_wc.get("requiredRevisionId") if isinstance(resp_wc, dict) else None
         return WriteResult(

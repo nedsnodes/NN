@@ -212,15 +212,15 @@ def titles(entries: list[dict[str, Any]]) -> list[str]:
 
 
 def add_pia(drive: Drive) -> None:
-    """A second subsystem, with a live manager, and a live tester for tools."""
+    """A second subsystem, with a live manager, and a live test_manager for tools."""
     roster = drive.texts["agents_roster"].replace("| PIA | no |", "| PIA | yes |")
-    drive.texts["agents_roster"] = roster + "| tools_tester | Tests of tools | yes |\n"
+    drive.texts["agents_roster"] = roster + "| tools_test_manager | Tests of tools | yes |\n"
     drive.add("PIA__AA", page("pia_manager", parent="NN__AA"), "PIA")
 
 
 def add_code_review(drive: Drive, *live: str) -> None:
-    """A system inside another one whose manager and tester are live. The agents in live are live too."""
-    agents = ("design_to_main_manager", "design_to_main_tester", *live)
+    """A system inside another one whose manager and test_manager are live. The agents in live are live too."""
+    agents = ("design_to_main_manager", "design_to_main_test_manager", *live)
     drive.texts["agents_roster"] += "".join(f"| {agent} | Its area | yes |\n" for agent in agents)
     drive.add("design_to_main__AA", page("design_to_main_manager", parent="NN__AA"), "design_to_main")
     drive.add("code_review__AA", page("code_review_system_manager", parent="design_to_main__AA"), "design_to_main/code_review")
@@ -587,7 +587,7 @@ def test_a_settled_instructions_doc_has_the_settled_owner_and_may_not_name_the_r
         ("b__HLD", "common/docs", "old-manager", "decide", "nn-leader", "is not a live agent"),
         ("b__HLD", "agents", "pia-manager", "fix", "pia_manager", ""),
         ("b__HLD", "agents", "old-manager", "decide", "", "is not a live agent"),
-        ("b__test_plan", "tools/docs", "tools_manager", "decide", "tools_manager", "its folder says tools_tester"),
+        ("b__test_plan", "tools/docs", "tools_manager", "decide", "tools_manager", "its folder says tools_test_manager"),
         ("tools_manager__instructions", "agents/tools_manager", "tools_manager", "decide", "nn-leader", ""),
         ("tools_manager__handoff", "agents/tools_manager", "pia_manager", "decide", "tools_manager", ""),
         ("tools_manager__instructions", "tools/docs", "tools_manager", "decide", "nn-leader", ""),
@@ -603,7 +603,7 @@ def test_an_owner_that_differs(sweep: Sweep, title: str, folder: str, owner: str
 
 
 @pytest.mark.parametrize(
-    "title, folder, owner", [("b__test_plan", "tools/docs", "tools_tester"), ("b__HLD", "common", "nn-leader"), ("b__HLD", "agents", "pia_manager")]
+    "title, folder, owner", [("b__test_plan", "tools/docs", "tools_test_manager"), ("b__HLD", "common", "nn-leader"), ("b__HLD", "agents", "pia_manager")]
 )
 def test_an_owner_that_is_right(sweep: Sweep, title: str, folder: str, owner: str) -> None:
     add_pia(sweep.drive)
@@ -611,18 +611,18 @@ def test_an_owner_that_is_right(sweep: Sweep, title: str, folder: str, owner: st
     assert sweep.run("--field", "owner")[0] == 0
 
 
-def test_a_test_plan_is_the_managers_when_the_tester_is_not_live(sweep: Sweep) -> None:
+def test_a_test_plan_is_the_managers_when_no_test_manager_is_live(sweep: Sweep) -> None:
     sweep.drive.add("b__test_plan", page("tools_manager"))
     assert sweep.run("--field", "owner")[0] == 0
 
 
 def test_an_agent_named_after_the_system_owns_its_folder_and_not_the_agent_of_the_folder_above(sweep: Sweep) -> None:
-    add_code_review(sweep.drive, "code_review_system_manager", "code_review_system_tester")
-    docs = {"b__HLD": "code_review_system_manager", "b__test_plan": "code_review_system_tester"}
+    add_code_review(sweep.drive, "code_review_system_manager", "code_review_system_test_manager")
+    docs = {"b__HLD": "code_review_system_manager", "b__test_plan": "code_review_system_test_manager"}
     for title, owner in docs.items():
         sweep.drive.add(title, page(owner), "design_to_main/code_review/docs")
     sweep.drive.add("c__HLD", page("design_to_main_manager"), "design_to_main/docs")
-    sweep.drive.add("c__test_plan", page("design_to_main_tester"), "design_to_main/docs")
+    sweep.drive.add("c__test_plan", page("design_to_main_test_manager"), "design_to_main/docs")
     code, output = sweep.run("--field", "owner")
     assert (code, output["differences"]) == (0, [])
     for title, owner in docs.items():
@@ -635,17 +635,10 @@ def test_an_agent_named_after_the_system_owns_its_folder_and_not_the_agent_of_th
     assert difference(output, "code_review__AA", "owner")["best_guess"] == "code_review_system_manager"
 
 
-def test_a_systems_test_plan_is_its_managers_when_only_the_tester_of_the_folder_above_is_live(sweep: Sweep) -> None:
-    add_code_review(sweep.drive, "code_review_system_manager")
-    sweep.drive.add("b__test_plan", page("code_review_system_manager"), "design_to_main/code_review/docs")
-    code, output = sweep.run("--field", "owner")
-    assert (code, output["differences"]) == (0, [])
-
-
-def test_the_manager_with_the_ordinary_name_comes_first_but_after_a_tester_for_a_test_plan(sweep: Sweep) -> None:
-    add_code_review(sweep.drive, "code_review_system_manager", "code_review_manager", "code_review_system_tester")
+def test_the_manager_with_the_ordinary_name_comes_first_but_after_a_test_manager_for_a_test_plan(sweep: Sweep) -> None:
+    add_code_review(sweep.drive, "code_review_system_manager", "code_review_manager", "code_review_system_test_manager")
     sweep.drive.add("code_review__AA", page("code_review_manager", parent="design_to_main__AA"), "design_to_main/code_review")
-    sweep.drive.add("b__test_plan", page("code_review_system_tester"), "design_to_main/code_review/docs")
+    sweep.drive.add("b__test_plan", page("code_review_system_test_manager"), "design_to_main/code_review/docs")
     code, output = sweep.run("--field", "owner")
     assert (code, output["differences"]) == (0, [])
 
@@ -654,20 +647,18 @@ def test_the_manager_with_the_ordinary_name_comes_first_but_after_a_tester_for_a
     "folder, live, owner",
     [
         ("test_systems", ["test_systems_test_manager", "test_systems_tester", "test_systems_manager"], "test_systems_test_manager"),
-        ("test_systems", ["test_systems_tester", "test_systems_manager"], "test_systems_tester"),
-        ("code_review", ["code_review_system_test_manager", "code_review_system_tester", "code_review_system_manager"], "code_review_system_test_manager"),
-        ("code_review", ["code_review_system_test_manager", "code_review_tester", "code_review_manager"], "code_review_system_test_manager"),
-        ("code_review", ["code_review_test_manager", "code_review_system_tester", "code_review_manager"], "code_review_test_manager"),
-        ("code_review", ["design_to_main_test_manager", "code_review_system_tester"], "code_review_system_tester"),
-        ("code_review", ["design_to_main_test_manager", "code_review_system_manager"], "code_review_system_manager"),
-        ("code_review", ["design_to_main_test_manager"], "design_to_main_test_manager"),
+        ("test_systems", ["test_systems_tester", "test_systems_manager"], "test_systems_manager"),
+        ("code_review", ["code_review_system_test_manager", "code_review_manager"], "code_review_system_test_manager"),
+        ("code_review", ["code_review_test_manager", "code_review_system_manager"], "code_review_test_manager"),
+        ("code_review", ["code_review_system_tester", "code_review_system_manager"], "code_review_system_manager"),
+        ("code_review", ["code_review_system_tester"], "design_to_main_test_manager"),
     ],
 )
-def test_a_test_plan_belongs_to_the_test_manager_then_the_tester_then_the_manager(sweep: Sweep, folder: str, live: list[str], owner: str) -> None:
+def test_a_test_plan_belongs_to_the_test_manager_then_the_manager_and_never_first_to_a_tester(sweep: Sweep, folder: str, live: list[str], owner: str) -> None:
     add_code_review(sweep.drive, *live)
     sweep.drive.add("b__test_plan", page(owner), f"design_to_main/{folder}/docs")
     assert "b__test_plan" not in {title for title, _ in differing(sweep.run("--field", "owner")[1])}
-    for other in {*live, "design_to_main_tester", "design_to_main_manager"} - {owner}:
+    for other in {*live, "design_to_main_test_manager", "design_to_main_manager"} - {owner}:
         sweep.drive.add("b__test_plan", page(other), f"design_to_main/{folder}/docs")
         entry = difference(sweep.run("--field", "owner")[1], "b__test_plan", "owner")
         assert entry["kind"] == "decide" and f"its folder says {owner}" in entry["why"], other
@@ -694,7 +685,7 @@ def add_guides(drive: Drive, **areas: str) -> None:
         ({"docs_manager": "Guides ([guides__AA](https://docs.google.com/document/d/id-guides__AA/edit))."}, "b__HLD", "docs_manager"),
         ({"docs_manager": "guides__AA", "docs_test_manager": "Tests of guides__AA"}, "b__HLD", "docs_manager"),
         ({"docs_manager": "guides__AA", "docs_test_manager": "Tests"}, "b__test_plan", "docs_test_manager"),
-        ({"docs_manager": "guides__AA"}, "b__test_plan", "docs_manager"),
+        ({"docs_manager": "guides__AA", "docs_tester": "Tests"}, "b__test_plan", "docs_manager"),
         ({"docs_manager": "guides__AA", "guides_manager": "Guides"}, "b__HLD", "guides_manager"),
         ({"docs_manager": "guides__AA", "other_manager": "Not guides__AA"}, "b__HLD", "tools_manager"),
         ({"docs_manager": "other_guides__AA"}, "b__HLD", "tools_manager"),
@@ -1635,6 +1626,7 @@ def test_a_new_doc_that_its_parent_page_does_not_link_to_is_reported_once_after_
     assert recipient(message) == "pia_manager" and "b__prompt" not in message
     assert "[b__HLD](https://docs.google.com/document/d/id-b__HLD" in message
     assert all(words in message for words in ("tools_manager", "tools__AA", problem["missing"], *RULE_PLACES))
+    assert "Inside the repo" not in message
     for _ in range(2):
         code, output = check(sweep, after=SETTLED)
         assert (code, output["new_docs"], sweep.messages) == (0, {"checked": 0, "waiting": 0, "problems": []}, [])
@@ -1642,7 +1634,7 @@ def test_a_new_doc_that_its_parent_page_does_not_link_to_is_reported_once_after_
     assert alert["time"]
 
 
-RULE_PLACES = ("PIA__runbook", "What Is on a Subsystem's Page", "directory_structure__AA", "Inside the repo")
+RULE_PLACES = ("PIA__runbook", "What Is on a Subsystem's Page", "directory_structure__AA")
 HANDOFF = "tools_manager__handoff"
 HANDOFFS = "temp/handoffs"
 LIVE_TEST = "test_systems/named_agent_lifecycle_live_test"

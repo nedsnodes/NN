@@ -188,7 +188,7 @@ def build_new_docs_message(problems: list[dict[str, str]], recipient: str, told:
             "",
             *lines,
             "",
-            'The rules are in PIA__runbook, "What Is on a Subsystem\'s Page", and for a doc\'s folder in directory_structure__AA, "Inside the repo". If a doc is listed by mistake, tell prose_info_manager.',
+            "The rules are in PIA__runbook, \"What Is on a Subsystem's Page\", and for a doc's folder in directory_structure__AA. If a doc is listed by mistake, tell prose_info_manager.",
         ]
     )
 

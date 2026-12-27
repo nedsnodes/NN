@@ -12,9 +12,12 @@ import os
 import re
 import sys
 import uuid
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager
+from functools import partial
 from pathlib import Path
+from time import sleep
+from typing import TypeVar
 
 import httpx
 from google.auth.exceptions import RefreshError, TransportError
@@ -40,6 +43,9 @@ SCOPES: tuple[str, ...] = (
 )
 
 _GOOGLE_TOKEN_URL = "https://oauth2.googleapis.com/token"
+_REFRESH_TIMEOUT_S = 10  # for the connection, and again for the answer
+_REFRESH_WAITS_S = (1, 3)
+_Answer = TypeVar("_Answer")
 _SAFE_ACCOUNT_RE = re.compile(r"^[a-z0-9][a-z0-9._@-]*$")
 _ALLOWLISTED_OAUTH_ERRORS: tuple[str, ...] = (
     "invalid_grant",
@@ -223,6 +229,16 @@ def login(account: str, *, open_browser: bool = True) -> Path:
     return out
 
 
+def _refresh_with_retries(send: Callable[[], _Answer], no_answer: type[Exception]) -> _Answer:
+    """Send a refresh of the sign-in, and again after each wait while it gets no connection or no answer. That is safe, because it changes nothing."""
+    for wait in _REFRESH_WAITS_S:
+        try:
+            return send()
+        except no_answer:
+            sleep(wait)
+    return send()
+
+
 def load_credentials(
     account: str | None = None,
     *,
@@ -260,7 +276,9 @@ def load_credentials(
         refreshed = False
         if (not creds.valid or force_refresh) and creds.refresh_token:
             try:
-                creds.refresh(Request())
+                # Without a timeout, Google's library waits 120 seconds.
+                request = partial(Request(), timeout=(_REFRESH_TIMEOUT_S, _REFRESH_TIMEOUT_S))
+                _refresh_with_retries(partial(creds.refresh, request), TransportError)
             except RefreshError as exc:
                 if getattr(exc, "retryable", False):
                     raise RuntimeError(f"Transient error while refreshing OAuth token for account {acct!r} at {path}. Retry the command in a moment.") from exc
@@ -302,9 +320,9 @@ def refresh_token_expires_in(account: str, *, http_client: httpx.Client | None =
         raise TypeError(f"Token file for account {account!r} at {path} must be a JSON object.")
     _validate_token_fields(raw, account, path)
     form = {"grant_type": "refresh_token", **{k: str(raw.get(k) or "") for k in ("refresh_token", "client_id", "client_secret")}}
-    client = http_client or httpx.Client(timeout=20)
+    client = http_client or httpx.Client(timeout=_REFRESH_TIMEOUT_S)
     try:
-        resp = client.post(_GOOGLE_TOKEN_URL, data=form)
+        resp = _refresh_with_retries(partial(client.post, _GOOGLE_TOKEN_URL, data=form), httpx.TransportError)
     except httpx.HTTPError as exc:
         raise RuntimeError(f"Network error checking the refresh token expiry for account {account!r}: {type(exc).__name__}") from exc
     finally:

@@ -1,6 +1,7 @@
 """tools__contract, section 8: the exact form in which read marks pending text, because other programs parse it.
 
-The marks of a plain pending insertion and deletion are tested in nn_gdocs_threads_and_docs__test.py."""
+The marks of a plain pending insertion and deletion are tested in nn_gdocs_threads_and_docs__test.py, and that of a
+suggested link with a web address in nn_gdocs_names_of_docs__test.py: test_a_read_shows_a_link_that_is_only_suggested_on_text_that_was_there."""
 
 from __future__ import annotations
 
@@ -38,13 +39,12 @@ def _restyled(tokens: list[dict], new_style: dict) -> list[dict]:
 @pytest.mark.parametrize(
     ("words", "old", "new", "mark"),
     [
-        ("this", {}, {"link": {"url": URL}}, f"[+SUGGESTED_LINK:[this]({URL})]"),
         ("some_page", {}, {"link": {"url": PAGE_URL}}, "[+SUGGESTED_LINK:[[some_page]]]"),
         ("this", {}, {"link": {"heading": {"id": "h.a", "tabId": "t.0"}}}, "[+SUGGESTED_LINK:this]"),
         ("this", {"link": {"url": URL}}, {}, "[-SUGGESTED_LINK:this]"),
         ("this", {}, {"bold": True}, "this"),
     ],
-    ids=["web_address", "nn_doc", "heading", "link_taken_off", "bold"],
+    ids=["nn_doc", "heading", "link_taken_off", "bold"],
 )
 def test_a_suggested_link_is_marked_and_another_format_is_not(google, read, words, old, new, mark) -> None:
     tokens = [token | {"text_style": old} for token in google.text(words)]
