@@ -2172,6 +2172,12 @@ def _insert_numbered_item(doc, before: str) -> None:
             "Mid.\n1. run tests\n2. merge\nPlain.\n1. x\n2. run tests\n",
         ),
         (
+            "1. first\nMid.\n2. run tests\nPlain.\n",
+            "1. first\nMid.\n9. run tests\nThen:\n2. run tests\nPlain.\n",
+            lambda _: None,
+            "1. first\nMid.\n9. run tests\nThen:\n2. run tests\nPlain.\n",
+        ),
+        (
             "1. first\nMid.\nPlain.\n2. x\n3. run tests\n",
             "1. first\nMid.\n1. run tests\nPlain.\n2. x\n",
             lambda doc: _insert_numbered_item(doc, "first"),
@@ -2196,13 +2202,28 @@ def _insert_numbered_item(doc, before: str) -> None:
             "1. run tests\n2. first\n3. run tests\nMid.\n1. run tests\n",
         ),
         (
+            "1. run tests\nMid.\nrun tests\nmerge\n",
+            "1. run tests\nMid.\n1. run tests\n2. merge\n",
+            lambda doc: _insert_numbered_item(doc, "merge"),
+            "1. run tests\nMid.\n1. run tests\n2. run tests\n2. merge\n",
+        ),
+        (
             "1. run tests\n2. first\nMid.\nPlain.\n",
             "1. run tests\n2. first\nMid.\n1. merge\n2. run tests\nPlain.\n",
             lambda doc: doc.someone_deletes("run tests\n"),
             "1. first\nMid.\n1. merge\n2. run tests\nPlain.\n",
         ),
     ],
-    ids=["nothing_by_others", "one_added_and_ours_moved", "one_added", "one_added_below", "one_added_and_a_plain_line_numbered", "one_deleted"],
+    ids=[
+        "nothing_by_others",
+        "nothing_by_others_and_another_number",
+        "one_added_and_ours_moved",
+        "one_added",
+        "one_added_below",
+        "one_added_and_a_plain_line_numbered",
+        "one_added_right_below_a_numbered_plain_line",
+        "one_deleted",
+    ],
 )
 def test_a_new_number_stays_when_an_item_has_the_same_words(google, run_command, draft, saved, ours, theirs, after) -> None:
     """Also when someone else added or deleted such an item after the draft was saved."""
