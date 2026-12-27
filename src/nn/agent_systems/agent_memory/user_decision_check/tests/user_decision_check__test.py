@@ -309,6 +309,8 @@ def test_the_same_item_reads_differently_when_the_docs_say_a_part_the_opposite_o
         texts.add(world.sent[0][1])
         if status == "contradicted":  # the doc may be right, and the user's words out of date
             assert says_to_correct_on_a_condition(world.sent[0][1]), world.sent[0][1]
+            # the agent may find the decision on one page, and must still correct the other
+            assert re.search(r"\b(correct|fix|change)(s|ed)?\b[^.]*\beven (if|when|though)\b[^.]*\b(another|other)\b", world.sent[0][1])
     assert len(texts) == 3
 
 
