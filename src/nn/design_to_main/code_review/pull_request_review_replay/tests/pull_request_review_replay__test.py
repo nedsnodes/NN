@@ -371,14 +371,18 @@ def test_each_of_the_five_prompts_reaches_its_pass(world):
 
 
 PROMPT_FILES = [MAIN_PROMPT, *(f"pull_request_mini_agent_review__{name}__prompt.md" for name in ("opening", "find", "check", "check_role"))]
+_, _, FIND, _, CHECK_ROLE = PROMPT_FILES
 
 
-@pytest.mark.parametrize("file", PROMPT_FILES)
-def test_a_fault_in_a_prompt_is_an_error_before_claude_is_started(world, file):
+@pytest.mark.parametrize(
+    ("file", "fault"), [*((file, "{no_such_field}") for file in PROMPT_FILES), (MAIN_PROMPT, "{"), (MAIN_PROMPT, "}"), (FIND, "{"), (CHECK_ROLE, "}")]
+)
+def test_a_fault_in_a_prompt_is_an_error_that_names_the_file_before_claude_is_started(world, file, fault):
     prompt = Path(copy_prompts(world)) / file
-    prompt.write_text(prompt.read_text() + "{no_such_field}\n")
+    prompt.write_text(prompt.read_text() + f"{fault}\n")
     code, result = world.replay_case(case_of(world), "--prompts", str(prompt.parent))
-    assert (code, result["output_state"], world.reviews) == (2, "error", []) and result["reasons"]
+    assert (code, result["output_state"], world.reviews) == (2, "error", [])
+    assert [name for name in PROMPT_FILES if name in " ".join(result["reasons"])] == [file]
     if "check" in file:
         assert world.replay_case(case_of(world), "--prompts", str(prompt.parent), "--find_only")[0] == 0 and len(world.reviews) == 1
 
