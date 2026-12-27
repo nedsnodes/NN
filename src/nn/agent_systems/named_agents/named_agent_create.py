@@ -77,6 +77,7 @@ from nn.agent_systems.named_agents.named_agent_worktree_git_author_write import 
     NamedAgentWorktreeGitAuthorError,
     fetch_github_account_id,
 )
+from nn.common.nn_gdocs_run__common import NnGdocsError, run_nn_gdocs
 
 NAMED_AGENT_CREATE_TOOL_NAME = "named_agent_create"
 NAMED_AGENT_CREATE_MODULE = "nn.agent_systems.named_agents.named_agent_create"
@@ -90,7 +91,6 @@ AGENTS_ROSTER_CONFIG_KEY = "agents_roster_id"
 INSTRUCTIONS_FOLDER_CONFIG_KEY = "instructions_folder_id"
 GIT_COMMAND_TIMEOUT_S = 120
 UV_SYNC_TIMEOUT_S = 600
-NN_GDOCS_TIMEOUT_S = 120
 
 Runner = Callable[..., subprocess.CompletedProcess]
 
@@ -145,17 +145,10 @@ def run_named_agent_create_command(command: list[str], run: Runner, *, cwd: Path
 
 
 def nn_gdocs(paths: NamedAgentCreatePaths, docs_account: str, arguments: list[str], run: Runner) -> dict:
-    command = [str(paths.nn_gdocs), "--account", docs_account, *arguments]
     try:
-        completed = run(command, capture_output=True, text=True, timeout=NN_GDOCS_TIMEOUT_S)
-    except (OSError, subprocess.TimeoutExpired) as error:
-        raise NamedAgentCreateError(f"nn-gdocs {arguments[0]} failed to run: {error}") from error
-    if completed.returncode != 0:
-        raise NamedAgentCreateError(f"nn-gdocs {arguments[0]} exited {completed.returncode}: {completed.stderr.strip()[-300:]}")
-    try:
-        return json.loads(completed.stdout)
-    except json.JSONDecodeError as error:
-        raise NamedAgentCreateError(f"nn-gdocs {arguments[0]} printed no JSON") from error
+        return run_nn_gdocs(arguments, account=docs_account, nn_gdocs=paths.nn_gdocs, run=run)
+    except NnGdocsError as error:
+        raise NamedAgentCreateError(str(error)) from error
 
 
 def check_at_most_one_doc(ids: list[str], title: str, folder_id: str) -> str | None:

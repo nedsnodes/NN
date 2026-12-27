@@ -73,6 +73,7 @@ from typing import Any
 
 from nn.agent_systems.named_agents.named_agent_instructions_export import strip_google_markdown_escapes
 from nn.agent_systems.named_agents.send_named_agent_message import run_send_named_agent_message
+from nn.common.nn_gdocs_run__common import NnGdocsError, run_nn_gdocs
 from nn.operations.maintenance.instructions_export_drift_check.worktree_instructions import find_behind_worktrees
 from nn.PIA.prose_info.plain_text_masters_export.plain_text_masters_export import (
     PLAIN_TEXT_MASTERS,
@@ -89,7 +90,6 @@ COPY_SUFFIX = "__instructions.md"
 SENDER = "instructions-drift-check"
 RECIPIENT = "maintenance_manager"
 SEEN_KEEP = timedelta(days=7)  # a finding still open after this is posted again
-NN_GDOCS_TIMEOUT_S = 120
 MASTERS_PAGE_TITLE = "agent_instructions__AA"
 MASTERS_SECTION_HEADING = "Every Instruction Has a Google Doc Master"  # the page's section that links every master
 AGENTS_MD_TITLE = "AGENTS"  # AGENTS.md's master, which docs_export exports
@@ -191,15 +191,11 @@ def is_labeled_title(title: str) -> bool:
     return TITLE_LABEL_SEPARATOR in title or title.startswith(TRIAL_TITLE_PREFIX)
 
 
-def run_nn_gdocs(paths: DriftPaths, docs_account: str, arguments: list[str], run: Runner) -> str:
-    command = [str(paths.nn_gdocs), "--account", docs_account, *arguments]
+def run_drift_check_nn_gdocs(paths: DriftPaths, docs_account: str, arguments: list[str], run: Runner) -> dict[str, Any]:
     try:
-        done = run(command, capture_output=True, text=True, timeout=NN_GDOCS_TIMEOUT_S)
-    except (OSError, subprocess.TimeoutExpired) as error:
-        raise DriftCheckError(f"nn-gdocs {arguments[0]} failed: {type(error).__name__}: {error}") from error
-    if done.returncode != 0:
-        raise DriftCheckError(f"nn-gdocs {arguments[0]} exited {done.returncode}: {done.stderr.strip()[-300:]}")
-    return done.stdout
+        return run_nn_gdocs(arguments, account=docs_account, nn_gdocs=paths.nn_gdocs, run=run)
+    except NnGdocsError as error:
+        raise DriftCheckError(str(error)) from error
 
 
 def find_duplicate_titles(files: list[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -218,7 +214,7 @@ def find_unlinked_masters(paths: DriftPaths, docs_account: str, files: list[dict
     page_ids = [file["id"] for file in files if file["name"] == MASTERS_PAGE_TITLE]
     if len(page_ids) != 1:
         raise DriftCheckError(f"the NN folder has {len(page_ids)} docs titled {MASTERS_PAGE_TITLE}, not 1")
-    text = json.loads(run_nn_gdocs(paths, docs_account, ["read", page_ids[0], "--link_addresses"], run))["text"]
+    text = run_drift_check_nn_gdocs(paths, docs_account, ["read", page_ids[0], "--link_addresses"], run)["text"]
     section = MASTERS_SECTION_RE.search(text)
     if not section:
         raise DriftCheckError(f"it has no level-2 heading that ends in {MASTERS_SECTION_HEADING!r}; if it was renamed, update MASTERS_SECTION_HEADING")
@@ -311,7 +307,7 @@ def _check_instructions_export_drift(
         folder_id = config["folder_id"]
     except (OSError, ValueError, KeyError, TypeError) as error:
         raise DriftCheckError(f"can't read folder_id from {paths.config}: {type(error).__name__}: {error}") from error
-    files = json.loads(run_nn_gdocs(paths, docs_account, ["list-folder", folder_id], run))["files"]
+    files = run_drift_check_nn_gdocs(paths, docs_account, ["list-folder", folder_id], run)["files"]
     findings = find_duplicate_titles(files)
     duplicated_titles = {finding["title"] for finding in findings}
     duplicated = set(duplicated_titles)  # plus, below, the titles that map to one agent
@@ -344,7 +340,7 @@ def _check_instructions_export_drift(
         try:
             with tempfile.TemporaryDirectory() as folder:
                 exported = Path(folder) / "export.md"
-                run_nn_gdocs(paths, docs_account, ["export", file["id"], "-o", str(exported)], run)
+                run_drift_check_nn_gdocs(paths, docs_account, ["export", file["id"], "-o", str(exported)], run)
                 expected = strip_google_markdown_escapes(exported.read_text(encoding="utf-8"))
                 if title in MACHINE_FILE_COPIES:
                     try:
