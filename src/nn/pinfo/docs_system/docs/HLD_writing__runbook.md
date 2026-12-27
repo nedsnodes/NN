@@ -1,24 +1,24 @@
-Parent: [docs\_system\_\_AA](../docs_system__AA.md) · Exports To: src/nn/pinfo/docs\_system/docs/HLD\_writing\_\_runbook.md · Owner: pinfo\_manager · Status: #raw · #edit · #last\_fast\_review: 2026-12-27T08:38Z
+Parent: [docs\_system\_\_AA](../docs_system__AA.md) · Exports To: src/nn/pinfo/docs\_system/docs/HLD\_writing\_\_runbook.md · Owner: pinfo\_manager · Status: #raw · #edit · #last\_fast\_review: 2026-12-27T10:41Z
 
-Related: [pinfo\_\_runbook](../../docs/pinfo__runbook.md) · [AA\_writing\_\_runbook](./AA_writing__runbook.md) · [runbook\_writing\_\_runbook](./runbook_writing__runbook.md)
+Read to use: [pinfo\_\_runbook](../../docs/pinfo__runbook.md) · [AA\_writing\_\_runbook](./AA_writing__runbook.md) · [runbook\_writing\_\_runbook](./runbook_writing__runbook.md)
 
 ---
 
 How to write a design page (`__HLD`): the steps
 
-When to read this: before you write a design, or move text on how a system works inside from a page for its users into its design. To add or change one rule in a design, do only the last three steps, for that rule.
+When to read this: before you write a design, or move text on how a system works inside from a page for its users into its design. To add or change one rule in a design, do only the steps from "Write the rest" to the end, for that rule.
 
-Who does it: the manager of the system, or an agent that the manager asks.
+Who does it: the manager of the system, or an agent that the manager asks, but never the system's coder, test\_manager or test\_coder, who may only comment on the page.
 
-Done when: the page passes the test in the last step, none of your other pages still explains how the system works inside, and you have asked the managers of any other pages that do.
+Done when: the page passes the test with a mini-agent and has been cold-read, none of your other pages still explains how the system works inside, and you have asked the managers of any other pages that do.
 
 A design is read by someone who is about to change the system, or to review or test its code. It is the source: code, messages, --help and the page for users are made from it. An agent that only uses the system isn't sent to it. A system here is a subsystem of NN, or a tool with rules of its own.
 
 ## Steps
 
-1. Choose the place. Look first for a design that covers the system, and extend it. If there is none, make it a section in the `__HLD` of the system above it, up to about 500 words. If it is longer, or that system has no `__HLD`, make an `__HLD` of its own, and link to it from its parent page.
-2. Collect what is true today. Read the code, the messages and the pages about the system. Check each statement that you take over from a page against the code. Where pages and code say different things, ask the manager which is meant, because the code may have a bug, and have the other put right. Reasons and plans can't be checked in the code, so ask whoever wrote them if you doubt them.
-3. Write a title in normal words, then one or two sentences: who should read the page, what is built and what isn't yet, and which page is enough for someone who only uses the system.
+1. Choose the place. Look first for a design that covers the system, and extend it. If there is none, make it a section in the `__HLD` of the system above it, up to about 500 words. If it is longer, or that system has no `__HLD`, make an `__HLD` of its own. To make a new page, create the Google Doc as [gdocs\_tools\_\_runbook](../../../tools/gdocs_tools/docs/gdocs_tools__runbook.md) says, give it the header that [docs\_system\_\_AA](../docs_system__AA.md), section 5, describes, link to it from its parent page, and ask docs\_manager to add it to the export to Git.
+2. Collect what is true today. Read the code, the messages and the pages about the system. Check each statement that you take over from a page against the code. Where pages and code say different things, ask the manager which is meant, because the code may have a bug, and have the other put right. If it is the code, the design says what is meant, and under "Not built yet" that the code doesn't do it yet. Reasons and plans can't be checked in the code, so ask whoever wrote them if you doubt them.
+3. Write a title in normal words, then one or two sentences: who should read the page, what is built and what isn't yet, and which page is enough for someone who only uses the system. In the header, the system's `__AA` stands after "Read to use:", and its contract, its test plan and the designs it depends on stand after "Read to change:". Leave out a line that would have no links.
 4. Next on the page, before any detail, answer three questions in this order:
    - What is the job, or the rule?
    - What makes it happen without anyone remembering it? Name the hook, timer, check or message. If the answer is "an agent has to remember", the design has a gap: say so on the page, under "Not built yet", with what would close it, if you know.

@@ -3,6 +3,7 @@
 import io
 import json
 import os
+import shutil
 import signal
 import subprocess
 import threading
@@ -12,18 +13,19 @@ from pathlib import Path
 import pytest
 
 from nn.agent_systems.named_agents.named_agent_message_wake_hook import WakePaths, wake_named_agent
-from nn.agent_systems.named_agents.named_agent_resume_daemon import (
-    load_named_agent_resume_daemon_config,
-    run_named_agent_resume_daemon,
-    run_named_agent_resume_daemon_cli,
-)
 from nn.agent_systems.named_agents.named_agent_start import NamedAgentAlreadyRunningError, NamedAgentStartError
+from nn.agent_systems.named_agents.named_agent_wake_daemon import (
+    load_named_agent_wake_daemon_config,
+    run_named_agent_wake_daemon,
+    run_named_agent_wake_daemon_cli,
+)
 
 ACCOUNT = "test-account"
 AGENTS = ("a", "b")
 EPOCH = 1_800_000_000  # the daemon's clock when the test's clock says 0
 START_MODULE = "nn.agent_systems.named_agents.named_agent_start"
 ALERT_MODULE = "nn.agent_systems.named_agents.send_named_agent_alert"
+RUN_HOME = Path.home()  # a temporary folder for the whole test run, and the home that the daemon's module saw when it was imported
 
 
 class Daemon:
@@ -60,8 +62,8 @@ class Daemon:
         self.box.at(until, stop)
         out = io.StringIO()
         try:
-            run_named_agent_resume_daemon(
-                config=load_named_agent_resume_daemon_config(self.box.config), start=self.start, run=self.box.run, state_file=self.state_file,
+            run_named_agent_wake_daemon(
+                config=load_named_agent_wake_daemon_config(self.box.config), start=self.start, run=self.box.run, state_file=self.state_file,
                 out=out, err=io.StringIO(), sleep=self.box.sleep, wall_time=lambda: EPOCH + self.box.now,
             )  # fmt: skip
         except KeyboardInterrupt:
@@ -430,12 +432,12 @@ def cli(daemon):
     def interrupt(*_):
         raise KeyboardInterrupt
 
-    def run_cli():
+    def run_cli(*, by_default=False):
         out, err = io.StringIO(), io.StringIO()
-        arguments = ["--config", str(daemon.box.config), "--state-file", str(daemon.state_file)]
+        arguments = [] if by_default else ["--config", str(daemon.box.config), "--state-file", str(daemon.state_file)]
         signal.alarm(10)
         try:
-            code = run_named_agent_resume_daemon_cli(arguments, run=daemon.box.run, out=out, err=err)
+            code = run_named_agent_wake_daemon_cli(arguments, run=daemon.box.run, out=out, err=err)
         finally:
             signal.alarm(0)
         return code, [json.loads(line) for line in out.getvalue().splitlines()], err.getvalue()
@@ -478,7 +480,7 @@ def test_a_config_that_cannot_be_read_is_an_error_without_an_alert(daemon, cli, 
 
 
 def assert_one_alert(daemon):
-    assert [sender for sender, _ in daemon.box.alerts] == ["named-agent-resume-daemon"]
+    assert [sender for sender, _ in daemon.box.alerts] == ["named_agent_wake_daemon"]
 
 
 def test_a_second_daemon_on_one_state_file_is_an_error_and_the_first_goes_on(daemon, cli):
@@ -524,8 +526,18 @@ def test_an_alert_that_fails_changes_neither_the_exit_nor_the_event(daemon, cli,
     assert len(tried) == 1
 
 
-def test_the_command_starts_agents_in_new_processes_until_ctrl_c(daemon, cli):
+@pytest.mark.parametrize("by_default", [False, True], ids=["paths given", "default paths"])
+def test_the_command_starts_agents_in_new_processes_until_ctrl_c(daemon, cli, monkeypatch, request, by_default):
     """Ctrl-C comes during the second start."""
+    if by_default:  # the wake hook's tests check that it uses the same folder for requests by default
+        monkeypatch.setenv("HOME", str(RUN_HOME))
+        config, state_file = RUN_HOME / ".config/nn-agents/nn-agents.json", RUN_HOME / ".local/state/nn-agents/named_agent_wake_daemon_state.json"
+        daemon.requests = Path(f"{state_file}.wake-requests")
+        for file in (config, state_file):  # other tests use these folders too
+            file.parent.mkdir(parents=True, exist_ok=True)
+            request.addfinalizer(lambda file=file: file.unlink(missing_ok=True))
+        request.addfinalizer(lambda: shutil.rmtree(daemon.requests))
+        config.write_text(daemon.box.config.read_text())
     processes = []
 
     def respond(command):
@@ -539,7 +551,7 @@ def test_the_command_starts_agents_in_new_processes_until_ctrl_c(daemon, cli):
     daemon.box.answers.append(respond)
     for name in AGENTS:
         daemon.write_request(name, time.time() + 180, request=f"for_{name}")
-    code, events, _ = cli()
+    code, events, _ = cli(by_default=by_default)
     assert code == 130 and sorted(processes) == [["-m", START_MODULE, name, ACCOUNT] for name in AGENTS]
     assert [(event["kind"], event["agent"]) for event in events] == [("woke", processes[0][2])]
 
@@ -548,12 +560,12 @@ def test_the_command_starts_agents_in_new_processes_until_ctrl_c(daemon, cli):
 def test_a_bad_argument_exits_2_with_nothing_on_stdout(daemon, capsys, arguments):
     out = io.StringIO()
     with pytest.raises(SystemExit) as exit_info:
-        run_named_agent_resume_daemon_cli(arguments, run=daemon.box.run, out=out, err=io.StringIO())
+        run_named_agent_wake_daemon_cli(arguments, run=daemon.box.run, out=out, err=io.StringIO())
     printed = capsys.readouterr()
     assert exit_info.value.code == 2 and printed.out + out.getvalue() == "" and "usage" in printed.err
 
 
 def test_help_exits_0(daemon):
     with pytest.raises(SystemExit) as exit_info:
-        run_named_agent_resume_daemon_cli(["--help"], run=daemon.box.run)
+        run_named_agent_wake_daemon_cli(["--help"], run=daemon.box.run)
     assert exit_info.value.code == 0
