@@ -274,8 +274,9 @@ class RenameTrial:
             "PYTEST_VERSION": "trial",  # program_run_log__common then writes nothing into HOME
         }
         command = [sys.executable, "-m", TOOL, *arguments]
+        before = snapshot(self.real_home)
         done = subprocess.run(command, check=False, cwd=self.repo, env=environment, input=stdin, capture_output=True, text=True, timeout=60)
-        assert list(self.real_home.iterdir()) == [], "the tool wrote to HOME although --home names another folder"
+        assert snapshot(self.real_home) == before, "the tool wrote to HOME although --home names another folder"
         return done
 
     def run(self, action: str, *options: str, exit_code: int | None = 0, home_option: bool = True) -> Json:

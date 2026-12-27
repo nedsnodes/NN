@@ -88,6 +88,27 @@ def test_the_agents_doc_needs_its_own_id(docs: RenameTrial) -> None:
     assert docs.text(AGENTS_DOC) == "Look in blue_van."
 
 
+def test_the_agents_doc_of_the_real_home_stays_too(docs: RenameTrial) -> None:
+    docs.add_doc("real_agents_doc", "AGENTS of red_car", "Look in red_car.")
+    docs.add_doc("ordinary", "red_car__AA", "On red_car.")
+    put(docs.real_home / docs.export_config.relative_to(docs.home), {"doc_export_map": {"real_agents_doc": "AGENTS.md"}})
+    before = docs.contents()["docs"]
+    docs.titles()
+    docs.texts()
+    after = docs.contents()["docs"]
+    assert not docs.written & {AGENTS_DOC, "real_agents_doc"}
+    assert [after[doc] for doc in (AGENTS_DOC, "real_agents_doc")] == [before[doc] for doc in (AGENTS_DOC, "real_agents_doc")]
+    assert (docs.title("ordinary"), docs.text("ordinary")) == ("blue_van__AA", "On blue_van.")
+
+
+def test_a_title_that_needs_a_decision_is_left(docs: RenameTrial) -> None:
+    docs.add_doc("longer", "my_red_car_2", "Nothing here.")
+    result = docs.titles(exit_code=1)
+    assert result["output_state"] == "partly_applied"
+    assert "my_red_car_2" in str(result["left"])
+    assert (docs.title("longer"), docs.title("design")) == ("my_red_car_2", "blue_van__HLD")
+
+
 @pytest.mark.parametrize("action", ["titles", "texts"])
 def test_without_a_known_agents_doc_nothing_is_written(docs: RenameTrial, action: str) -> None:
     docs.write_export_config({"design": "src/design.md"})
