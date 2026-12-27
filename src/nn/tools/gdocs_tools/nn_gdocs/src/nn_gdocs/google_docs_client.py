@@ -888,7 +888,8 @@ def build_replace_requests(
         r["createParagraphBullets"]["range"]["startIndex"] == target.end_index for r in requests if "createParagraphBullets" in r
     ):
         raise ValueError(
-            "the text to replace starts with a tab, which Google deletes when it makes a bullet; delete the tab first, in a change of its own, and then send this change again"
+            "a - line would take the place of a paragraph's text that starts with a tab, which Google deletes when it makes a bullet; "
+            "delete the tab first, in a change of its own, and then send this change again"
         )
     if target.end_index > target.start_index:
         requests.append({"deleteContentRange": {"range": target.to_api_range()}})
