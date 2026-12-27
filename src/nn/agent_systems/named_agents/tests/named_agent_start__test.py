@@ -1682,6 +1682,15 @@ def test_nn_leader_gets_the_same_prompt_as_any_agent(stocked, prompt, fails):
     assert fails or all(part in of_leader for part in (NOTE, "untracked_file", PULL, "OWN FREE TITLE"))
 
 
+@pytest.mark.parametrize("agent_name", ["nn-leader"])
+@FAILS
+def test_a_prompt_that_tells_the_agent_to_park_says_that_nn_leader_never_does(box, prompt, fails):
+    if fails:
+        build_fails(box, is_gdocs)
+    parts = [line for line in prompt().splitlines() if re.search(r"\bpark\b", line)]  # a part of the prompt is one line
+    assert all(re.search(r"\bnn-leader never parks\b[^.]*\bends its turn\b", part) for part in parts), parts
+
+
 def test_a_row_names_only_the_blockers_that_still_block_it(parked, start_and_read_prompt):
     parked.docs[TASKS_ID] = (
         TASKS_HEADER
