@@ -374,8 +374,8 @@ USER_WORDS_HELP = r"""to check that the user said something:
     words in replies can limit the yes or take it back. If summaryText is cut short, read the whole text in the doc. If
     it isn't there, or was edited after the user accepted it, ask nn-leader what the user saw.
   nn-leader's chat record is about a minute behind, so if the words or the report aren't there yet, look again for up to
-  5 minutes. The words must clearly cover what you are about to do. If you can't find them, or they don't, you have no
-  approval: ask nn-leader."""
+  5 minutes. The words, or the accepted suggestion, must clearly cover what you are about to do. If you find neither, or
+  what you find doesn't cover it, you have no approval: ask nn-leader."""
 
 
 def build_citation_check_parser() -> argparse.ArgumentParser:
