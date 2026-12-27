@@ -515,7 +515,8 @@ def test_the_hook_loads_only_the_standard_library_the_shared_part_and_the_rule_s
     shared = "nn.tools.changed_files_check"
     folders = {shared, *(rule_set.module.rpartition(".")[0] for rule_set in RULE_SETS)}
     above = {".".join(folder.split(".")[:depth]) for folder in folders for depth in range(1, folder.count(".") + 2)}
-    allowed = above | {"nn.common", "nn.common.program_run_log"}  # src/nn/__init__.py loads these
+    # src/nn/__init__.py loads these. program_run_log__common is the new name of program_run_log.
+    allowed = above | {"nn.common", "nn.common.program_run_log", "nn.common.program_run_log__common"}
     assert {name for name in loaded if name not in allowed and name.rpartition(".")[0] not in folders} == set()
 
 
