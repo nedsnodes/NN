@@ -31,6 +31,7 @@ from nn_gdocs.doc_text_index import (
 
 NUMBERED_LINE_RE = re.compile(r"^([1-9]\d{0,2})\. (?=\S)")
 ITEM_LINE_RE = re.compile(r"^([1-9]\d{0,2})\. (?=.*\S)")  # in the place of an item's words, which can start with a space or a tab
+_NUMBER_IN_FRONT_RE = re.compile(r"^[1-9]\d{0,2}\.(?: |$)")  # in old words, of which the text to find can have only the number
 _ITEM = "\ue9f2"  # already in the place of an item's words, or becomes one by taking on the list and level of the item that it is put in at
 _JOINS_BELOW = "\ue9f3"  # as _ITEM, but the item that it is put in at is the one below
 _NEW_LIST = "\ue9f4"
@@ -229,7 +230,7 @@ def settle_replacement(
     starts = first.at_start or is_item[0]  # an item's first words can be pending deletion
 
     def has_typed_number(n: int) -> bool:
-        return bool(NUMBERED_LINE_RE.match(words[n].text)) and not is_item[n]
+        return bool(_NUMBER_IN_FRONT_RE.match(words[n].text)) and not is_item[n]
 
     def slot(n: int) -> _Slot:
         return _Slot(
