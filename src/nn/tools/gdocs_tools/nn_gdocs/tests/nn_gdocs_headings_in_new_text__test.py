@@ -955,6 +955,8 @@ def test_unmarked_lines_between_two_replaced_items_continue_the_first_ones_list(
         ("#suggest", ["bullet", "bullet"], [("bullet", "x"), ("bullet", "- y"), ("text", "z")]),
         ("#suggest", ["bullet", "bullet"], [("bullet", "x"), ("bullet", "- y"), ("text", "")]),
         ("#suggest", ["bullet", "bullet", "bullet"], [("bullet", "- x"), ("text", "")]),
+        ("#suggest", ["bullet", "nested bullet"], [("bullet", "x"), ("bullet", "- y"), ("nested bullet", "w")]),
+        ("#edit", ["bullet", "number"], [("bullet", "x"), ("bullet", "- y"), ("number", "w")]),
     ],
     ids=[
         "item_for_text_below_nested",
@@ -964,13 +966,17 @@ def test_unmarked_lines_between_two_replaced_items_continue_the_first_ones_list(
         "text_below_items_of_one_list",
         "empty_line_below_items",
         "empty_line_with_deleted_items_between",
+        "last_item_of_another_level",
+        "last_item_of_another_list",
     ],
 )
 def test_marked_and_unmarked_lines_when_their_number_changes(google, apply, tag, old, new) -> None:
     before = [("text", f"Owner: x · {tag}"), *((kind, f"old {i}") for i, kind in enumerate(old)), ("text", "End.")]
     doc = _add(google, before)
+    list_of_last = doc.lists().get(before[-2][1])
     out = apply({"op": "replace", "find": "\n".join(words for _, words in before[1:-1]), "text": "\n".join(words for _, words in new)})
     _assert_lines(doc, [before[0], *((kind, words.lstrip("-# ")) for kind, words in new), before[-1]], before)
+    assert new[-1] != (old[-1], "w") or doc.lists().get("w") == list_of_last
     made = {suggestion["suggestionId"] for suggestion in doc.suggestions}
     assert bool(made) == (tag == "#suggest") and set(out["changes"][0].get("suggestion_ids", ())) == made, (out, doc.suggestions)
 
@@ -989,32 +995,51 @@ def test_settling_the_suggestions_of_a_change_over_several_lines_leaves_those_of
     assert (doc.lines(accepted=False), doc.lines()) == ([*settled, *before[2:]], [*settled, before[2], ("text", "End.")])
 
 
+def _replacing(*changes: tuple[str, str]) -> list[dict]:
+    return [{"op": "replace", "find": find, "text": new} for find, new in changes]
+
+
 @pytest.mark.parametrize(
-    ("old", "changes", "without_the_first"),
+    ("kind", "old", "changes", "without_the_first"),
     [
-        ("First\nSecond\n", [("First\n", "One\n"), ("Second", "Two")], "First\nTwo\n"),
-        ("First\nSecond rest\n", [("First\nSecond", "One\nSecond"), (" rest", " more")], "First\nSecond more\n"),
-        ("Old\nChange\n", [("Old", "New"), ("\nChange", "\nDone")], "Old\nDone\n"),
+        ("text", "First\nSecond\n", _replacing(("First\n", "One\n"), ("Second", "Two")), "First\nTwo\n"),
+        ("text", "First\nSecond rest\n", _replacing(("First\nSecond", "One\nSecond"), (" rest", " more")), "First\nSecond more\n"),
+        ("text", "Old\nChange\n", _replacing(("Old", "New"), ("\nChange", "\nDone")), "Old\nDone\n"),
+        ("text", "Alpha\nOld\n", _replacing(("Alpha", "Beta"), ("\nOld", "\nx\ny")), "Alpha\nx\ny\n"),
+        ("number", "First\nSecond\n", _replacing(("First\n", "One\nMid\n"), ("Second", "Two")), "First\nTwo\n"),
+        ("bullet", "a\nb\nc\n", _replacing(("a\n", "- x\ny\n"), ("b", "z")), "a\nz\nc\n"),
+        ("text", "a\nb\n", [{"op": "insert_before", "find": "b", "text": "y\n"}, *_replacing(("b", "z"))], "a\nz\n"),
     ],
-    ids=["line_break_stays", "last_line_stays", "first_line_break_stays"],
+    ids=[
+        *("line_break_stays", "last_line_stays", "first_line_break_stays", "more_lines_below", "more_lines_above"),
+        *("new_line_right_above_the_changed_word", "line_inserted_right_above_the_changed_word"),
+    ],
 )
-def test_two_suggested_changes_that_touch_each_name_only_their_own_suggestions(google, run_ok, run_mcp_tool, old, changes, without_the_first) -> None:
-    doc = google.add(google.text(old + "End.\n"))
-    asked = [{"op": "replace", "find": find, "text": new} for find, new in changes]
-    out = run_mcp_tool("gdocs_doc_change_list_apply", doc_id_or_url=google.doc_id, changes=asked, mode="suggest")
+def test_two_suggested_changes_that_touch_each_name_only_their_own_suggestions(google, apply, run_ok, kind, old, changes, without_the_first) -> None:
+    head = "Owner: x · #suggest\n"
+    doc = _add(google, [("text", head[:-1]), *((kind, words) for words in old.splitlines()), ("text", "End.")])
+    out = apply(*changes)
     first, second = (set(change["suggestion_ids"]) for change in out["changes"])
     assert first and second and not first & second and first | second == {suggestion["suggestionId"] for suggestion in doc.suggestions}, out
     for suggestion in first:
         run_ok("reject-suggestion", "--suggestion-id", suggestion)
-    assert doc.text(accepted=True) == without_the_first + "End.\n" and doc.text(accepted=False) == old + "End.\n"
+    assert (doc.text(accepted=True), doc.text(accepted=False)) == (f"{head}{without_the_first}End.\n", f"{head}{old}End.\n")
 
 
-def test_two_suggested_changes_that_google_makes_one_suggestion_both_name_it(google, apply) -> None:
-    doc = _add(google, [("text", "Owner: x · #suggest"), *(("bullet", words) for words in "abcd")])
-    out = apply({"op": "replace", "find": "a\nb\nc\n", "text": "- x\n"}, {"op": "replace", "find": "d", "text": "y"})
-    start = doc.find("d")[0]
-    (shared,) = doc.tokens[start]["deleted_by"]
-    assert shared in doc.tokens[start - 1]["deleted_by"] and all(shared in change["suggestion_ids"] for change in out["changes"]), (out, doc.tokens)
+@pytest.mark.parametrize(
+    ("kind", "old", "changes", "shared_word"),
+    [
+        ("bullet", ["a", "b", "c", "d"], _replacing(("a\nb\nc\n", "- x\n"), ("d", "y")), "d"),
+        ("text", ["a", "b"], [*_replacing(("a", "x")), {"op": "insert_after", "find": "a", "text": "\ny"}], "a"),
+        ("text", ["a b c"], [*_replacing(("b", "x")), {"op": "insert_after", "find": "b", "text": " y"}], "b"),
+    ],
+    ids=["deleted_items_up_to_the_changed_one", "line_inserted_below_the_changed_word", "word_inserted_behind_the_changed_one"],
+)
+def test_two_suggested_changes_that_google_makes_one_suggestion_both_name_it(google, apply, kind, old, changes, shared_word) -> None:
+    doc = _add(google, [("text", "Owner: x · #suggest"), *((kind, words) for words in old)])
+    out = apply(*changes)
+    (shared,) = next(token["deleted_by"] for token in doc.tokens if token.get("unit") == shared_word)
+    assert all(shared in change["suggestion_ids"] for change in out["changes"]), (out, doc.tokens)
 
 
 @pytest.mark.parametrize(
