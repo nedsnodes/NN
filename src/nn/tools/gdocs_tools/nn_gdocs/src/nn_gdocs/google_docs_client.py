@@ -589,15 +589,6 @@ def _goes_above(lines: list[str], place: ParagraphPlace, *, last_line_ends_parag
     return place.replaced_from is None and place.at_start and (place.in_heading or place.starts_list or ends_list and place.bulleted) and is_whole_lines
 
 
-def _item_replaced_by(n: int, last: int, place: ParagraphPlace, *, goes_above: bool, last_line_ends_paragraph: bool) -> ParagraphPlace | None:
-    """The old paragraph whose text line ``n`` of the new text takes the place of, or None if the line is a new paragraph."""
-    if goes_above:
-        return None
-    if place.replaced_from is not None:
-        return place.replaced_from if n == 0 else place if n == last else None
-    return place if n == (0 if last_line_ends_paragraph else last) else None
-
-
 def heading_lines_after_write(
     plain_text: str, *, list_lines: Collection[int], headings: Collection[int], place: ParagraphPlace, last_line_ends_paragraph: bool
 ) -> set[int]:
@@ -633,7 +624,8 @@ def build_list_paragraph_requests(
     Every line first takes the style and bullet of the paragraph it went into. Then:
 
     - A line in ``list_lines`` becomes a list item with ``spaceBelow`` 6 pt, and one in ``headings`` a heading without a bullet. Beside a
-      nested item, a new list item is at the top level; only a line in place of a nested bullet's own text keeps that level.
+      nested item, a new list item is at the top level; only a line in place of a nested bullet's own text keeps that level. Text that
+      replaces a line break has no such care yet: its list items take the level of the paragraph it went into, or of the item above.
     - Text that replaces parts of several paragraphs, not all of them normal text or all list items: the first line gets the
       style and bullet of the first of them, and the last line keeps those of the last.
     - Whole lines inserted right above a heading, or above the first item of a list, leave that paragraph as it is.
@@ -651,6 +643,10 @@ def build_list_paragraph_requests(
     last = len(lines) - 1
     replaces_mixed = _replaces_mixed(place)
     ends_list = ends_list and place.bulleted
+    goes_over_break = first is not None  # over a line break of the old text
+    if last and not lines[last] and place.bulleted and place.at_start and not (goes_over_break or clear_inherited_bullets):
+        last_line_ends_paragraph = False  # whole lines above an empty list item, which stays as it is
+    old_line = 0 if last_line_ends_paragraph else last  # the line that ends up in the paragraph that was there
     goes_above = _goes_above(lines, place, last_line_ends_paragraph=last_line_ends_paragraph, ends_list=ends_list)
     if not (list_lines or headings or clear_inherited_bullets or ends_list or place.in_heading or replaces_mixed or goes_above):
         return []
@@ -670,17 +666,13 @@ def build_list_paragraph_requests(
         elif (n == 0 and not goes_above) or (n == last and keeps_last_line):
             continue
         rng = _api_range(start, max(start + 1, end - 1), tab_id)
-        is_rebulleted = starts_list = False
-        if n in list_lines:
-            old_item = _item_replaced_by(n, last, place, goes_above=goes_above, last_line_ends_paragraph=last_line_ends_paragraph)
-            keeps_level = old_item is not None and old_item.nested and not old_item.numbered
-            # New bullets on a list item would keep its numbers and its level.
-            is_rebulleted = place.numbered or (place.bulleted and place.nested != keeps_level)
-            # To keep its level, the item joins the one that it replaces, which still stands above it.
-            starts_list = not keeps_level and (is_rebulleted or (not place.bulleted and (place.below_nested or (first is not None and first.nested))))
+        # New bullets on a list item would keep its numbers and its level.
+        is_rebulleted = n in list_lines and (place.numbered or (place.nested and n != old_line and not goes_over_break))
+        starts_list = n in list_lines and not goes_over_break and (is_rebulleted or (place.below_nested and not place.bulleted))
         fields = ["spaceBelow"]
         if not bulleted or is_rebulleted:
             reqs.append({"deleteParagraphBullets": {"range": rng}})
+        if not bulleted or (is_rebulleted and not goes_over_break):
             fields += ["indentStart", "indentFirstLine"]  # the deleted bullet leaves its indent behind
         paragraph_style: dict[str, Any] = {"spaceBelow": {"magnitude": LIST_ITEM_SPACE_BELOW_PT, "unit": "PT"}} if bulleted else {}
         if n in headings or place.in_heading or replaces_mixed:
