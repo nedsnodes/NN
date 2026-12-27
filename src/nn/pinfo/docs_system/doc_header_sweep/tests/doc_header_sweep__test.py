@@ -1796,6 +1796,27 @@ def test_a_new_doc_in_the_folder_of_its_git_path_or_without_such_a_path_is_no_pr
     assert check(sweep, after=SETTLED)[1]["new_docs"] == {"checked": 1, "waiting": 0, "problems": []}
 
 
+def test_a_test_plan_and_a_list_of_risky_cases_need_no_link_but_docs_with_nearly_their_titles_do(sweep: Sweep) -> None:
+    need_a_link = ["b__list", "b_cases__list", "b_risky_cases__HLD", "b_risky_cases_old__list", "b_test_plan__HLD"]
+    new_docs(sweep, {title: page() for title in ("b__test_plan", "b_risky_cases__list", *need_a_link)})
+    result = check(sweep, after=SETTLED)[1]["new_docs"]
+    assert (result["checked"], titles(result["problems"])) == (7, sorted(need_a_link))
+    assert all("doesn't link to it" in problem["missing"] for problem in result["problems"])
+    (message,) = sweep.messages
+    assert "b__test_plan" not in message and "b_risky_cases__list" not in message
+
+
+@pytest.mark.parametrize("title", ["b__test_plan", "b_risky_cases__list"])
+@pytest.mark.parametrize(
+    "header, missing", [(page(more=in_git(PINFO_PATH)), GIT_FOLDER), (no_parent(), "no Parent"), (page(parent="NN__AA"), "is wrong or isn't a link")]
+)
+def test_a_doc_that_needs_no_link_still_needs_its_folder_and_parent(sweep: Sweep, title: str, header: str, missing: str) -> None:
+    add_pinfo(sweep.drive)
+    new_docs(sweep, {title: header})
+    (problem,) = check(sweep, after=SETTLED)[1]["new_docs"]["problems"]
+    assert problem["doc"] == title and missing in problem["missing"]
+
+
 def test_the_wrong_folder_is_reported_before_any_other_problem(sweep: Sweep) -> None:
     """Each doc also has another problem. The second check reports it, if the doc is in the right folder by then. Only a doc whose author was told gets one."""
     add_pinfo(sweep.drive)
