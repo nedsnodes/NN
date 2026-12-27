@@ -939,10 +939,10 @@ def _code(google, words: str) -> list[dict]:
     return [token | {"text_style": google.code_style} for token in google.text(words)]
 
 
-def test_export_leaves_a_command_as_it_is_so_that_it_can_be_run(google, run_command) -> None:
+def test_export_leaves_a_command_as_it_is_so_that_it_can_be_run(google, run_command, run_mcp_tool) -> None:
     google.add(
         google.text(HEADER + "Run "),
-        _code(google, COMMAND),
+        _code(google, f"{COMMAND} -x"),
         google.text(" now.\nOr these:\n"),
         _code(google, f"\ue907{COMMAND} && one\ntwo {COMMAND}\n\ue907"),
         google.text("\nEnd.\n"),
@@ -952,8 +952,11 @@ def test_export_leaves_a_command_as_it_is_so_that_it_can_be_run(google, run_comm
     doc = google.docs[google.doc_id]
     doc.tokens[slice(*doc.find("CELL"))] = _code(google, f"{COMMAND} | wc")
     markdown = run_command("export", google.doc_id).out["markdown"]
-    for words in (COMMAND, f"{COMMAND} && one", f"two {COMMAND}", f"{COMMAND} \\| wc"):
+    assert run_mcp_tool("gdocs_export_md", doc_id_or_url=google.doc_id)["markdown"] == markdown
+    for words in (f"{COMMAND} -x", f"{COMMAND} && one", f"two {COMMAND}", f"{COMMAND} \\| wc"):
         assert words in markdown, (words, markdown)
+    outside_code = re.sub(r"```.*?```|`[^`]*`", "", markdown, flags=re.DOTALL)
+    assert "HOME" not in outside_code and re.search(r"Run +now\.", outside_code), markdown
 
 
 def test_export_keeps_typed_marks_as_text(google, run_command, run_mcp_tool) -> None:
