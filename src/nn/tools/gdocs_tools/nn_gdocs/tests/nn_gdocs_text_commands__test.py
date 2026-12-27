@@ -369,7 +369,8 @@ def _assert_only_pending(doc, old: str, new: str) -> None:
     words = [token for token in doc.tokens if token["kind"] == "char"]
     assert "".join(token["unit"] for token in words if token["deleted_by"]) == old, doc.tokens
     assert "".join(token["unit"] for token in words if token["inserted_by"]) == new, doc.tokens
-    assert not [token for token in words if (token["style_changes"] or token["paragraph_changes"]) and not token["deleted_by"]], doc.tokens
+    others = [token for token in words if not token["deleted_by"] and not token["inserted_by"]]
+    assert not [token for token in others if token["style_changes"] or token["paragraph_changes"]], doc.tokens
 
 
 PAGE = URL + "page"
@@ -424,11 +425,16 @@ def test_inserted_text_does_not_pick_up_the_link_before_it(google, run_command) 
     assert doc.view() == f"{HEADER}A [beta]({URL}) new b.\n"
 
 
-def test_a_link_whose_last_word_is_replaced_and_followed_by_new_text_keeps_the_rest_as_it_is(google, run_mcp_tool) -> None:
+@pytest.mark.parametrize("in_one_write", [True, False], ids=["one_write", "text_pending_before"])
+def test_a_link_whose_last_word_is_replaced_before_suggested_text_keeps_the_rest_as_it_is(google, run_command, run_mcp_tool, in_one_write) -> None:
     doc = _add_linked(google, SUGGEST_HEADER)
     before = doc.view()
-    out = _apply(run_mcp_tool, google, {"op": "replace", "find": "page", "text": "NEW"}, {"op": "insert_after", "find": "page", "text": " more"})
-    assert out["output_state"] == "applied", out
+    if in_one_write:
+        out = _apply(run_mcp_tool, google, {"op": "replace", "find": "page", "text": "NEW"}, {"op": "insert_after", "find": "page", "text": " more"})
+        assert out["output_state"] == "applied", out
+    else:
+        assert run_command("suggest-insert", google.doc_id, "--after", "page", "--text", " more").state == "ok"
+        assert run_command("suggest-replace", google.doc_id, "--find", "page", "--replace", "NEW").state == "ok"
     assert doc.view() == f"{SUGGEST_HEADER}See [zebra_crossing NEW]({PAGE}) more now.\n" and doc.view(accepted=False) == before, doc.view()
     _assert_only_pending(doc, "page", "NEW more")
 
