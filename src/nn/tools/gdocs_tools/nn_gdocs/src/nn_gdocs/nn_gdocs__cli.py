@@ -992,7 +992,7 @@ def build_parser() -> argparse.ArgumentParser:
             'and listed; the rest are applied. A doc_change_list may span docs: give each change a "doc" field (one write per doc, or two when a #suggest doc gets both suggestions and header edits). Exit 0 if every change was applied (or would be, with --dry-run), '
             "1 if any change was refused, the doc kept changing under the write, or it is no longer at --expected-revision-id (output_state conflict), 2 on error. "
             'Change objects: {"op": "replace", "find": T, "text": NEW, "occurrence": N?} (NEW "" deletes), '
-            '{"op": "insert_after", "find": T, "text": NEW, "ends_list": true?} (ends_list: below a list item, new lines without "- " are normal text), '
+            '{"op": "insert_after", "find": T, "text": NEW, "ends_list": true?} (ends_list: below a list item, new lines without a mark or a number are normal text), '
             '{"op": "insert_before", "find": T, "text": NEW, "ends_list": true?} (end whole lines with a line break), {"op": "append", "text": NEW}, '
             '{"op": "paragraph_kind_set", "find": T, "kind": "h1" to "h6", "bullet" or "normal_text"} (makes the paragraph that holds T a heading, a bullet or '
             "normal text and keeps its words, links and comments; use this when only the kind changes, because a replace types the words again and detaches their comments), "
