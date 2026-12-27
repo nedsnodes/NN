@@ -4,8 +4,8 @@ src/nn/__init__.py and nn_gdocs/__init__.py start it, so every program that runs
 doing anything. A run is two lines in ~/.local/state/NN_logs/tools/program_runs/DATE.jsonl, joined by run: one at the start, one at the end.
 A run without a second line was killed, replaced itself with another program, or is still going.
 
-It uses only what Python has loaded or loads in no time, because it runs in every program, and it never stops or changes one: any error of its own
-is dropped. nn_gdocs can't import nn, so it has a link to this file.
+It uses only what Python has loaded or loads in no time, because it runs in every program, and it never stops or changes one: its callers and
+log_end drop any error. nn_gdocs can't import nn, so it has a link to this file.
 """
 
 from __future__ import annotations
@@ -31,7 +31,6 @@ def split_command_line(command_line: list[str]) -> tuple[str, list[str]] | None:
         if option == "-":
             return None
         if option.startswith("--"):
-            rest = rest[1:] if option == "--check-hash-based-pycs" else rest
             continue
         # Short options can stand together, as in -Bm, and the first that takes a value has all that follows it, or else the next argument.
         letters = option[1:]
@@ -95,49 +94,46 @@ def write_line(fields: str) -> None:
 
 
 def log_this_run() -> None:
-    """Write the first line now, and the second when Python ends."""
-    try:
-        program = None if "PYTEST_VERSION" in os.environ else split_command_line(sys.orig_argv)
-        if program is None:
+    """Write the first line now, and the second when Python ends. The callers catch every error, as they must for a broken file anyway."""
+    program = None if "PYTEST_VERSION" in os.environ else split_command_line(sys.orig_argv)
+    if program is None:
+        return
+    name, arguments = program
+    began, process = time.time(), os.getpid()
+    run = f"{int(began * 1000)}-{process}"
+    shown = ", ".join(to_json(shown_argument(argument)) for argument in arguments)
+    write_line(
+        f'"run": "{run}", "program": {to_json(name)}, "arguments": [{shown}], "started_by": {to_json(who_started_it())}, '
+        f'"checkout": {to_json(checkout_of_the_code())}'
+    )
+    plain_exit = sys.exit
+    codes: list[object] = []
+
+    def exit_and_remember(code: object = None, /) -> None:
+        codes.append(code)
+        plain_exit(code)
+
+    def log_end() -> None:
+        if os.getpid() != process:  # a fork of the program
             return
-        name, arguments = program
-        began, process = time.time(), os.getpid()
-        run = f"{int(began * 1000)}-{process}"
-        shown = ", ".join(to_json(shown_argument(argument)) for argument in arguments)
-        write_line(
-            f'"run": "{run}", "program": {to_json(name)}, "arguments": [{shown}], "started_by": {to_json(who_started_it())}, '
-            f'"checkout": {to_json(checkout_of_the_code())}'
-        )
-        plain_exit = sys.exit
-        codes: list[object] = []
+        try:
+            if uncaught := getattr(sys, "last_value", None):
+                exit_code = "130" if isinstance(uncaught, KeyboardInterrupt) else "1"
+            elif not codes:  # Python doesn't say which code a raise SystemExit had, so programs end with sys.exit
+                exit_code = "null"
+            else:
+                code = codes[-1]
+                exit_code = "0" if code is None else str(code % 256) if isinstance(code, int) else "1"  # % 256 as the shell sees it
+            cpu = os.times()
+            write_line(
+                f'"run": "{run}", "seconds": {time.time() - began:.2f}, "cpu_seconds": {cpu.user + cpu.system:.2f}, '
+                f'"cpu_seconds_of_children": {cpu.children_user + cpu.children_system:.2f}, "exit_code": {exit_code}'
+            )
+        except Exception:  # noqa: BLE001, S110 - a program must never fail because of its log
+            pass
 
-        def exit_and_remember(code: object = None, /) -> None:
-            codes.append(code)
-            plain_exit(code)
-
-        def log_end() -> None:
-            if os.getpid() != process:  # a fork of the program
-                return
-            try:
-                if uncaught := getattr(sys, "last_value", None):
-                    exit_code = "130" if isinstance(uncaught, KeyboardInterrupt) else "1"
-                elif not codes:  # Python doesn't say which code a raise SystemExit had, so programs end with sys.exit
-                    exit_code = "null"
-                else:
-                    code = codes[-1]
-                    exit_code = "0" if code is None else str(code % 256) if isinstance(code, int) else "1"  # % 256 as the shell sees it
-                cpu = os.times()
-                write_line(
-                    f'"run": "{run}", "seconds": {time.time() - began:.2f}, "cpu_seconds": {cpu.user + cpu.system:.2f}, '
-                    f'"cpu_seconds_of_children": {cpu.children_user + cpu.children_system:.2f}, "exit_code": {exit_code}'
-                )
-            except Exception:  # noqa: BLE001, S110 - a program must never fail because of its log
-                pass
-
-        sys.exit = exit_and_remember
-        atexit.register(log_end)
-    except Exception:  # noqa: BLE001, S110 - a program must never fail because of its log
-        pass
+    sys.exit = exit_and_remember
+    atexit.register(log_end)
 
 
 if __name__ == "__main__":
