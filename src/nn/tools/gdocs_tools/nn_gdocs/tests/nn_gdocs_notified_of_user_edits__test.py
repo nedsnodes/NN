@@ -740,9 +740,18 @@ def test_a_header_line_with_a_soft_line_break_is_never_edited_directly(run, add_
     assert doc.text(accepted=False).startswith(header), doc.text()
 
 
-def test_no_suggestion_is_accepted_when_a_header_line_has_a_soft_line_break(google, run, add_page) -> None:
+@pytest.mark.parametrize(
+    "parts",
+    [
+        [(f"Owner: {OWNER}", None), (" and y", "inserted_by"), (" · #suggest\vRelated: z\n", None)],
+        [(f"Owner: {OWNER} · #suggest\nRelated: z", None), ("\vWords of the user.", "deleted_by"), ("\n", None)],
+        [(f"Owner: {OWNER} · #suggest\nRead to use: z", None), ("\v", "deleted_by"), (" and y\n", None)],
+    ],
+    ids=["beside_the_break", "deletes_the_break_and_text", "deletes_only_the_break"],
+)
+def test_no_suggestion_is_accepted_when_a_header_line_has_a_soft_line_break(google, run, add_page, parts) -> None:
     """Section 6."""
-    doc = add_page([*google.text(f"Owner: {OWNER}"), *google.text(" and y", inserted_by="suggest.a"), *google.text(" · #suggest\vRelated: z\n")])
+    doc = add_page([token for words, how in parts for token in google.text(words, **({how: "suggest.a"} if how else {}))])
     doc.suggestions.clear()
     doc.add_thread("suggestion", "suggest.a", "Agent")
     before = doc.snapshot()
