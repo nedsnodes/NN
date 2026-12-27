@@ -9,6 +9,7 @@ It checks that the agent's worktree (~/NN-worktrees/NAME), its instructions
 author to GITHUB_ACCOUNT (named_agent_worktree_git_author_write.py), pre-answers
 Claude Code's start-up screens in ~/.claude.json, exports the agent's instructions doc to
 the instructions file (named_agent_instructions_export.py; if that fails, the file stays as it is and warnings says why),
+builds the agent's standing text from it (named_agent_standing_text.py),
 moves the worktree to origin/main if that loses nothing (named_agent_worktree_refresh.py), and
 starts a detached tmux session named NAME in the worktree. Inside it, this module runs again with --inside-tmux: it
 leaves GitHub to gh's saved sign-in if that is GITHUB_ACCOUNT's, and otherwise reads the token into GH_TOKEN, sets
@@ -16,10 +17,10 @@ IS_DEMO=1 and CLAUDE_CODE_TMPDIR (a folder of NAME's own on disk, because ned-bo
 itself with
 
     claude --remote-control=NAME --name=NAME --remote-control-session-name-prefix=NAME
-           --append-system-prompt-file INSTRUCTIONS --session-id ID "FIRST PROMPT"
+           --append-system-prompt-file STANDING-TEXT --session-id ID "FIRST PROMPT"
 
 If NAME's last session ended without named_agent_park (a crash or a kill), it resumes that session instead, with
---resume ID and the instructions file as it is now, and leaves the worktree where it is (named_agent_session_record.py). --fresh starts a new session anyway.
+--resume ID and the standing text as it is now, and leaves the worktree where it is (named_agent_session_record.py). --fresh starts a new session anyway.
 It also resumes the session that a coder parked with room left in its context, and then moves the worktree as for a new session.
 
 The first prompt of a new session holds the previous session's handoff note, which is its last message
@@ -37,7 +38,7 @@ Watch the agent: tmux attach -t NAME (detach: Ctrl-b d), or open NAME in
 claude.ai Remote Control.
 
 Output is one JSON object on stdout: output_state "started" (with name,
-account, worktree, the session ID and whether it was resumed, whether the git author, the presets and the instructions file were written and whether the worktree moved), "already_running"
+account, worktree, the session ID and whether it was resumed, whether the git author, the presets and the instructions file and the standing text were written and whether the worktree moved), "already_running"
 (NAME's tmux session exists; nothing changed) or "error" (with the reasons).
 Exit 0 for started, 1 for already_running, 2 for error; each failure is also
 summarized in one line on stderr. --dry-run checks the inputs and the running
@@ -79,6 +80,7 @@ from nn.agent_systems.named_agents.named_agent_session_handoff_note import (
     find_last_session_transcript,
 )
 from nn.agent_systems.named_agents.named_agent_session_record import SessionPlan, plan_session, write_session_record
+from nn.agent_systems.named_agents.named_agent_standing_text import read_at_the_start_part, write_standing_text
 from nn.agent_systems.named_agents.named_agent_transcript_links import link_transcripts
 from nn.agent_systems.named_agents.named_agent_worktree_git_author_write import (
     NamedAgentWorktreeGitAuthorError,
@@ -117,6 +119,7 @@ class NamedAgentStartPaths:
     state_folder: Path = field(default_factory=lambda: Path.home() / ".local" / "state" / "nn-agents")
     claude_projects_folder: Path = field(default_factory=lambda: Path.home() / ".claude" / "projects")  # Claude Code's transcripts
     transcript_links_folder: Path = field(default_factory=lambda: Path.home() / ".local" / "state" / "NN_logs" / "agent_systems" / "session_records")
+    shared_texts: Path = Path(__file__).parents[1] / "agent_instructions"  # what the standing texts of several agents share
     github_app_folder: Path = GITHUB_APP_FOLDER
     github_app_state_folder: Path = NAMED_AGENT_GITHUB_APP_STATE_FOLDER
 
@@ -125,6 +128,9 @@ class NamedAgentStartPaths:
 
     def instructions(self, name: str) -> Path:
         return self.instructions_folder / f"{name}__instructions.md"
+
+    def standing_text(self, name: str) -> Path:
+        return self.state_folder / f"{name}_standing_text.md"
 
     def github_token(self, account: str) -> Path:
         return self.github_token_folder / f"{account}.token"
@@ -157,10 +163,12 @@ class NamedAgentStartError(Exception):
         presets_written: bool = False,
         git_author_written: bool = False,
         instructions_written: bool = False,
+        standing_text_written: bool = False,
         worktree_refreshed: bool = False,
     ) -> None:
         super().__init__(message)
         self.instructions_written = instructions_written
+        self.standing_text_written = standing_text_written
         self.presets_written = presets_written
         self.git_author_written = git_author_written
         self.worktree_refreshed = worktree_refreshed
@@ -179,6 +187,7 @@ class NamedAgentStartResult:
     session: SessionPlan
     git_author_written: bool = False
     instructions_written: bool = False
+    standing_text_written: bool = False
     worktree_refreshed: bool = False
     github_app_role: str | None = None  # set when the agent is switched to its App: git_author_written then means its shim and bot user
     warnings: list[str] = field(default_factory=list)  # for the caller to act on; the agent started
@@ -192,14 +201,14 @@ def read_named_agent_first_prompt_lines(name: str) -> tuple[str, str]:
         raise NamedAgentStartError(str(error)) from error
 
 
-def build_named_agent_claude_command(name: str, instructions: Path, first_prompt: str, session: SessionPlan | None = None) -> list[str]:
+def build_named_agent_claude_command(name: str, system_prompt_addition: Path, first_prompt: str, session: SessionPlan | None = None) -> list[str]:
     return [
         "claude",
         f"--remote-control={name}",
         f"--name={name}",
         f"--remote-control-session-name-prefix={name}",
         "--append-system-prompt-file",
-        str(instructions),
+        str(system_prompt_addition),
         *(session.claude_arguments() if session else []),
         first_prompt,
     ]
@@ -310,13 +319,17 @@ def start_named_agent(
     if previous_transcript:
         session = dataclasses.replace(session, previous_transcript=previous_transcript)
     tmux_command = build_named_agent_tmux_command(name, account, paths, python, session)
-    instructions_written = worktree_refreshed = False
+    instructions_written = standing_text_written = worktree_refreshed = False
     warnings: list[str] = []
     if not dry_run:
         try:
             instructions_written = export_named_agent_instructions(name, paths.instructions(name), paths.nn_gdocs_program, run)
         except InstructionsExportError as error:
             warnings.append(f"could not export {name}'s instructions doc, so {name} starts with {paths.instructions(name)} as it was: {error}")
+        try:
+            standing_text_written = write_named_agent_standing_text(name, paths)
+        except (OSError, ValueError) as error:
+            warnings.append(f"could not write {paths.standing_text(name)}, so {name} starts with {paths.instructions(name)} as its whole instructions: {error}")
         if not session.is_resume or session.was_parked:  # a session that crashed is in the middle of something, so its files stay as they were
             worktree_refreshed = refresh_named_agent_worktree(paths.worktree(name), run)
         started = run(tmux_command, capture_output=True, text=True)
@@ -326,6 +339,7 @@ def start_named_agent(
                 presets_written=presets_written,
                 git_author_written=git_author_written,
                 instructions_written=instructions_written,
+                standing_text_written=standing_text_written,
                 worktree_refreshed=worktree_refreshed,
             )
         try:
@@ -349,10 +363,15 @@ def start_named_agent(
         session=session,
         git_author_written=git_author_written,
         instructions_written=instructions_written,
+        standing_text_written=standing_text_written,
         worktree_refreshed=worktree_refreshed,
         github_app_role=role,
         warnings=warnings,
     )
+
+
+def write_named_agent_standing_text(name: str, paths: NamedAgentStartPaths) -> bool:
+    return write_standing_text(name, paths.instructions(name), paths.shared_texts, paths.standing_text(name))
 
 
 def read_nn_agents_folder_id(paths: NamedAgentStartPaths) -> str | None:
@@ -425,6 +444,7 @@ def exec_named_agent_claude(
     if folder_id:  # so a bare `nn-gdocs list-folder` works; without the config, the agent passes the folder ID itself
         child_environment["NN_GDOCS_DEFAULT_FOLDER"] = folder_id
     opening, provenance = read_named_agent_first_prompt_lines(name)
+    at_the_start = read_at_the_start_part(paths.instructions(name))
     plan = session or SessionPlan("")  # without a session, claude makes a new one with an ID of its own
     try:
         first_prompt = build_session_handoff_note_first_prompt(
@@ -437,13 +457,21 @@ def exec_named_agent_claude(
             nn_gdocs=paths.nn_gdocs_program,
             environment=child_environment,
             opening=opening,
+            at_the_start=at_the_start,
+            instructions=paths.instructions(name),
             provenance=provenance,
             run=run,
         )
     except Exception as error:  # noqa: BLE001 - the agent must start all the same
         print(f"{NAMED_AGENT_START_TOOL_NAME}: first prompt not built: {type(error).__name__}: {error}", file=sys.stderr)
-        first_prompt = build_session_handoff_note_fallback_prompt(name, plan, opening, provenance)
-    command = build_named_agent_claude_command(name, paths.instructions(name), first_prompt, session)
+        first_prompt = build_session_handoff_note_fallback_prompt(name, plan, opening, at_the_start, provenance)
+    system_prompt_addition = paths.standing_text(name)
+    try:
+        write_named_agent_standing_text(name, paths)
+    except (OSError, ValueError) as error:  # start_named_agent has warned its caller
+        print(f"{NAMED_AGENT_START_TOOL_NAME}: standing text not written: {type(error).__name__}: {error}", file=sys.stderr)
+        system_prompt_addition = paths.instructions(name)
+    command = build_named_agent_claude_command(name, system_prompt_addition, first_prompt, session)
     execvpe(command[0], command, child_environment)
 
 
@@ -558,10 +586,15 @@ def main(
             return print_named_agent_start_output(output, f"already_running: {error}")
         except NamedAgentStartError as error:
             output.update(
-                changed=error.presets_written or error.git_author_written or error.instructions_written or error.worktree_refreshed,
+                changed=error.presets_written
+                or error.git_author_written
+                or error.instructions_written
+                or error.standing_text_written
+                or error.worktree_refreshed,
                 presets_written=error.presets_written,
                 git_author_written=error.git_author_written,
                 instructions_written=error.instructions_written,
+                standing_text_written=error.standing_text_written,
                 worktree_refreshed=error.worktree_refreshed,
                 reasons=[str(error)],
             )
@@ -581,6 +614,7 @@ def main(
                 presets_written=result.presets_written,
                 git_author_written=result.git_author_written,
                 instructions_written=result.instructions_written,
+                standing_text_written=result.standing_text_written,
                 worktree_refreshed=result.worktree_refreshed,
                 watch=f"tmux attach -t {args.name} (detach Ctrl-b d), or open {args.name} in claude.ai Remote Control",
             )
@@ -601,7 +635,10 @@ def main(
                     if result.git_author_written
                     else []
                 )
-                + [f"export {args.name}'s instructions doc to {paths.instructions(args.name)}"]
+                + [
+                    f"export {args.name}'s instructions doc to {paths.instructions(args.name)}",
+                    f"build {paths.standing_text(args.name)} from it",
+                ]
                 + ([f"write the folder-trust and onboarding presets into {paths.claude_json}"] if result.presets_written else [])
                 + (
                     []
