@@ -1,4 +1,4 @@
-Parent: [test\_systems\_\_AA](../test_systems__AA.md) · Exports To: src/nn/test\_systems/docs/fast\_test\_runs\_\_HLD.md · Owner: test\_systems\_manager · Status: `#raw` · `#edit` · #last\_edit: 2026-12-27T15:24Z · #last\_fast\_review: 2026-12-27T10:52Z · `#last_full_review`: 2026-12-25T23:15Z
+Parent: [test\_systems\_\_AA](../test_systems__AA.md) · Exports To: src/nn/test\_systems/docs/fast\_test\_runs\_\_HLD.md · Owner: test\_systems\_manager · Status: `#raw` · `#edit` · #last\_edit: 2026-12-27T16:13Z · #last\_fast\_review: 2026-12-27T10:52Z · `#last_full_review`: 2026-12-25T23:15Z
 
 Read to use: [test\_systems\_\_AA](../test_systems__AA.md)
 
@@ -15,14 +15,14 @@ For whoever changes how the unit tests run. If you only run them, [test\_systems
 - An agent in its own worktree: affected\_tests\_run, only the tests that its change can affect, with those of nn\_gdocs if a file there changed. The agent has to remember this one. The others start by themselves.
 - GitHub, on a pull request: affected\_tests\_run --base HEAD^. GitHub tests the pull request merged into its base as it was when the run began. The base is main, except for a stacked pull request or a test\_coder's draft. A merge into main waits for the run to pass. A coder merges a test\_coder's draft into its own branch without waiting.
 - The merge gate, on the change combined with the newest main: affected\_tests\_run --base HEAD^.
-- GitHub, on main after each merge: all tests, NN's and those of nn\_gdocs. When they begin to fail, main\_test\_failure\_alert tells the merge's author.
+- ned-box, on the newest main: all tests, `NN`'s and those of nn\_gdocs, with all\_tests\_timer\_run. It runs them when main has new merges, and at least 3 hours, or 20 times as long as the last run took, have passed. When a test fails, it tries it again, and then looks by halves for the merge that broke it and tells its author.
 
-The commands stand in .github/workflows/ci.yml, and in pull\_request\_combined\_test\_commands.json for the merge gate. nn\_gdocs is a uv project of its own, so its tests always run as a run of their own.
+The commands before a merge stand in .github/workflows/ci.yml, and in pull\_request\_combined\_test\_commands.json for the merge gate. nn\_gdocs is a uv project of its own, so its tests always run as a run of their own.
 
 ## 2. Rules and Their Reasons
 
 - Test each change together with the newest main. In the old project, two changes that each passed alone broke main together.
-- Six processes at most (pytest -n 6), and four for nn\_gdocs. ned-box has 16 CPUs, which the agents need too. All tests took 223 seconds in 1 process, 44 in 6 and 35 in 14 (2026-12-25). The number is AFFECTED\_TESTS\_MAX\_PROCESSES in affected\_tests\_run.py, and ci.yml has its own -n 6 for main: change both. nn\_gdocs sets its number in its pyproject.toml. Its tests took 32.6 seconds in 1 process, 9.8 in 4 and 8.1 in 6 (2026-12-26), so 4 save nearly as much and leave more CPUs to others.
+- Six processes at most (pytest -n 6), and four for nn\_gdocs. ned-box has 16 CPUs, which the agents need too. All tests took 223 seconds in 1 process, 44 in 6 and 35 in 14 (2026-12-25). The number is AFFECTED\_TESTS\_MAX\_PROCESSES in affected\_tests\_run.py, and all\_tests\_timer\_run uses it too. nn\_gdocs sets its number in its pyproject.toml. Its tests took 32.6 seconds in 1 process, 9.8 in 4 and 8.1 in 6 (2026-12-26), so 4 save nearly as much and leave more CPUs to others.
 - A process that has finished takes over tests from the others (--dist=worksteal). A full run took 46 and 51 seconds with it, and 59 and 60 without (2026-12-26).
 - Temporary files go into memory (/dev/shm) if at least 1 GB is free there. A full run makes about 260,000 small files, and on 2026-12-26 runs that shared the disk waited for its file system's locks: full runs took up to 429 seconds, with CPUs free. During one such spell, 216 tests were timed twice each way, by turns: 37 and 11 seconds on disk, 8 and 6 in memory. A run needs at most 50 MB. src/conftest.py makes the choice, on GitHub too.
 - Tests that run at the same time share nothing: no file, port or tmux session. src/nn/conftest.py gives each process an empty home folder and blocks tmux. No code checks for shared ports or other files.
@@ -32,7 +32,7 @@ The commands stand in .github/workflows/ci.yml, and in pull\_request\_combined\_
 
 ## 3. How Far to Trust affected\_tests\_run
 
-test\_systems\_\_contract (Drive only), section 7, lists the links by which it finds tests. It can miss a test that lists a folder's files or puts a file name together while it runs. In 60 failed GitHub runs, it left out no failure that the change had caused (2026-12-25 and 26). What it misses shows only in the run of all tests on main, after the merge. The user decided on 2026-12-27 that this is enough, because the time for all tests keeps growing.
+test\_systems\_\_contract (Drive only), section 7, lists the links by which it finds tests. It can miss a test that lists a folder's files or puts a file name together while it runs. In 60 failed GitHub runs, it left out no failure that the change had caused (2026-12-25 and 26). What it misses shows only in the run of all tests on main, after the merge. That is enough, because the time for all tests keeps growing.
 
 Replayed on 150 merges, the affected tests held 27% of the test time in the median (2026-12-26). When it can't connect a changed file to any test, it runs all of them. It did so in 21 of 1,349 replayed commits (2026-12-27). The exception is a file that needs no test, such as a new page: if only such files changed, it may run none.
 
@@ -46,7 +46,7 @@ Replayed on 150 merges, the affected tests held 27% of the test time in the medi
 
 ## 5. What to Do When You Change This
 
-- For the number of processes, or how tests are shared out: run all tests 20 times on ned-box while no merge is testing. Then watch the runs on the pull request, and the first 5 on main. Both are needed: all 20 runs on ned-box had passed when GitHub's first run showed the fault with git. If a test fails even once, fix the cause and start again.
+- For the number of processes, or how tests are shared out: run all tests 20 times on ned-box while no merge is testing. Then watch GitHub's runs on the first 5 pull requests after it. Both are needed: all 20 runs on ned-box had passed when GitHub's first run showed the fault with git. If a test fails even once, fix the cause and start again.
 - For where temporary files go: time full runs before and after, alone and with two others beside them. Keep the change only if they aren't slower.
 - For how affected\_tests\_run chooses tests: replay it on failed GitHub runs and recent merges. It must still choose every test that failed because of the change. The scripts and notes of the last replay are in \~/.local/state/nn-agents/test\_systems\_manager\_work/unchanged\_tests/ on ned-box.
 - For the merge gate's command: run a merge with --dry-run, as the merge skill says, on the pull request that makes the change, and, once that is merged, on another approved one.
