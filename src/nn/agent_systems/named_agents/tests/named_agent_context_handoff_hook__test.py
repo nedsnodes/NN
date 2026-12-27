@@ -85,6 +85,7 @@ def test_the_reminder_says_what_nn_leader_does_in_the_desktop_app_where_the_comm
     refused = text[re.search(r"\b(refus|den(y|ie))", text).start() :]  # what comes after that is about it
     assert re.search(r"\b(go(es)? on|carr(y|ies) on|continues?|keeps? working)\b", refused) and re.search(r"\bup to date\b", refused)
     assert re.search(r"\bagain\b", refused) and re.search(r"\bonce\b[^.]*\bturn\b", refused)
+    assert re.search(r"\bagain\b[^.]*\buser\b[^.]*\btype[sd]?\b", refused)  # and not at another agent's message
     asking = [sentence for sentence in text.split(". ") if re.search(r"\bask(s|ing)?\b", sentence)]
     assert all(re.search(r"\b(nothing|not|never|without)\b|n't\b", sentence) for sentence in asking), asking
 
@@ -242,7 +243,8 @@ def test_while_a_park_waits_each_prompt_says_so_and_what_to_do(box_without_git, 
     sentences = re.split(r"(?<=[.;])\s+", text)
     assert any(re.search(r"\bcancel\b", part) and re.search(r"\bafter (this|the) turn\b", part) for part in sentences)
     after_the_cancel = text.split(f"={helper}", 1)[1]
-    assert re.search(r"\b(park|named_agent_park|hand off)\b[^.]*\bagain\b", after_the_cancel)  # and not only the tmux command
+    # It names the park and not only the tmux command, and a hand-off stays one.
+    assert re.search(r"\b(park|named_agent_park|hand off)\b[^.]*\bagain\b[^.]*\b(same|--hand-off)\b", after_the_cancel)
     assert any(re.search(r"\b(correct|update|change|fix)\b.*\bnote\b|\bnote\b.*\b(correct|update|change|fix)\b", part) for part in sentences)
     assert any(re.search(r"\bno work\b", part) and re.search(r"\benough\b", part) for part in sentences)
     assert remind() == text

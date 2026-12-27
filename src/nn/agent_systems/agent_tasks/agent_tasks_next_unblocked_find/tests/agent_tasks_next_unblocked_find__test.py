@@ -58,7 +58,7 @@ class Answer:
 def find(tmp_path, capsys):
     """Runs the command on a doc with this text, or with a run of the test's own, and checks what every answer must have."""
     config = tmp_path / "nn-agents.json"
-    config.write_text(json.dumps({"agent_tasks_id": "DOC"}))
+    config.write_text(json.dumps({"agent_tasks_id": "DOC", "agents": {"agy": {"github_account": "agy-account"}}}))
 
     def run_cli(text, *options, run=None) -> Answer:
         commands = []
@@ -352,9 +352,9 @@ def test_an_agent_with_nothing_to_pick_gets_the_park_command_but_not_nn_leader(f
     answer = find(header() + rows, "--pickable-by", name)
     assert answer.code == 1
     if name == "nn-leader":  # it never parks
-        assert "named_agent_park" not in answer.reason
+        assert "named_agent_park" not in answer.reason and re.search(r"\bend\b[^.]*\bturn\b", answer.reason)
     else:
-        assert re.search(rf"\bnamed_agent_park {name}\b", answer.reason)
+        assert re.search(rf"\bnamed_agent_park {name} agy-account(?![\w-])", answer.reason)
 
 
 def test_with_pickable_by_the_agents_own_tasks_and_good_unclaimed_ones_are_listed(find):

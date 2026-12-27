@@ -192,6 +192,11 @@ def test_an_agent_that_is_not_ready_is_not_parked(ready, park, change, options):
     assert len(output["reasons"]) == 1 and "next" not in output and ready.started() == [] and state(ready) == before
 
 
+def pushes(reason, branch):
+    """Whether the reason gives the git push command for this branch."""
+    return re.search(rf"\bgit\b[^\n]*\bpush\b[^\n]*\b{re.escape(branch)}(?![\w/-])", reason)
+
+
 UNPUSHED = {
     "on a branch that isn't checked out": (lambda box: commit_on_a_branch(box, "trial/holds-it"), True),
     "on the branch that is checked out": (lambda box: (box.git("switch", "-q", "-c", "trial/holds-it"), box.commit("work")), True),
@@ -206,6 +211,21 @@ def test_the_reason_names_only_the_branch_that_holds_the_commit(ready, park, cha
     change(ready)
     [reason] = park()[1]["reasons"]
     assert ("trial/holds-it" in reason) is on_a_branch and "trial/pushed" not in reason
+    if on_a_branch:
+        assert pushes(reason, "trial/holds-it")
+    else:
+        assert re.search(r"\b(no|any) branch\b", reason) and re.search(r"\b(make|create|switch -c)\b.*\bpush\b", reason, re.DOTALL)
+
+
+def test_each_branch_with_an_unpushed_commit_gets_a_reason_of_its_own(ready, park):
+    branches = ["trial/one", "trial/two"]
+    for branch in branches:
+        commit_on_a_branch(ready, branch, file=branch.replace("/", "-"))
+    reasons = park()[1]["reasons"]
+    assert len(reasons) == 2
+    for branch, other in (branches, branches[::-1]):
+        [reason] = [reason for reason in reasons if branch in reason]
+        assert pushes(reason, branch) and other not in reason
 
 
 def test_every_failed_check_is_listed_together(ready, park):
