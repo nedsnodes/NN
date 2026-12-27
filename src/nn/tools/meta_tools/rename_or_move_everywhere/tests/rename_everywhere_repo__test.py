@@ -46,7 +46,40 @@ def test_only_the_exact_name_changes_without_a_decision(trial: RenameTrial, text
 
 def test_names_that_swap_are_replaced_once(trial: RenameTrial) -> None:
     trial.write_names([{"old": "left", "new": "right", "kind": "name"}, {"old": "right", "new": "left", "kind": "name"}])
-    assert _changed_text(trial, "src/left/a and src/right/b") == "src/right/a and src/left/b"
+    trial.commit({"notes.txt": "src/left/a and src/right/b", MANIFEST: '{"files": {}}'})
+    result = trial.run("apply_repo")
+    assert _files(trial)["notes.txt"] == "src/right/a and src/left/b"
+    assert "once" in str(result["warnings"])  # a second run would swap them back
+
+
+@pytest.mark.parametrize("by_decision", [False, True], ids=["name", "decision"])
+def test_new_text_that_holds_the_old_name_is_not_changed_again(trial: RenameTrial, *, by_decision: bool) -> None:
+    if by_decision:
+        decision = {"find": "A Red_Car", "new": "A Red_Car van", "why": "a sentence", "path": "src/red_car/notes.txt"}
+        trial.write_names([NAME], decisions=[decision])
+        text, new_file, expected = "A Red_Car.\n", "src/blue_van/notes.txt", "A Red_Car van.\n"
+    else:
+        trial.write_names([NAME | {"new": "red_car__common"}])
+        text, new_file, expected = "In src/red_car, red_car.\n", "src/red_car__common/notes.txt", "In src/red_car__common, red_car__common.\n"
+    trial.commit({"src/red_car/notes.txt": text, MANIFEST: '{"files": {}}\n'})
+    trial.run("apply_repo")
+    after = {new_file: expected, MANIFEST: '{"files": {}}\n'}
+    assert _files(trial) == after
+    assert trial.run("apply_repo")["changed"] is False
+    assert _files(trial) == after
+    git(trial.repo, "add", "--all")
+    assert _plan(trial, "check", exit_code=0)[0]["output_state"] == "nothing_left"
+
+
+def test_a_decision_for_a_folder_holds_after_the_folder_was_renamed(trial: RenameTrial) -> None:
+    trial.write_names([NAME], decisions=[{"find": "RED_CAR", "new": None, "why": "a color code", "path": "src/red_car/*"}])
+    trial.commit({"src/red_car/notes.txt": "RED_CAR\n", MANIFEST: '{"files": {}}'})
+    trial.run("apply_repo")
+    assert _files(trial)["src/blue_van/notes.txt"] == "RED_CAR\n"
+    again = trial.run("apply_repo")
+    assert (again["output_state"], again["changed"], again["left"]) == ("applied", False, [])
+    git(trial.repo, "add", "--all")
+    assert _plan(trial, "check", exit_code=0)[0]["output_state"] == "nothing_left"
 
 
 def test_decisions_change_or_keep_the_other_places(trial: RenameTrial) -> None:
@@ -117,19 +150,48 @@ def test_a_move_that_would_lose_a_file_is_refused(checkout: RenameTrial, why: st
     assert snapshot(checkout.repo) == before
 
 
-def test_a_changed_workflow_is_staged(checkout: RenameTrial) -> None:
-    checkout.commit({".github/workflows/test.yml": "run: red_car\n"})
+@pytest.mark.parametrize(
+    ("name", "text", "staged"),
+    [("test.yml", "run: red_car\n", "test.yml"), ("red_car.yml", "run: red_car\n", "blue_van.yml"), ("red_car.yml", "run: tests\n", "blue_van.yml")],
+    ids=["text", "text_and_name", "name"],
+)
+def test_a_changed_workflow_is_staged(checkout: RenameTrial, name: str, text: str, staged: str) -> None:
+    checkout.commit({f".github/workflows/{name}": text})
     result = checkout.run("apply_repo")
-    assert (checkout.repo / ".github/workflows/test.yml").read_text() == "run: red_car\n"
-    assert (checkout.repo / ".github/workflows-staged/test.yml").read_text() == "run: blue_van\n"
+    workflows = {path: text for path, text in _files(checkout).items() if path.startswith(".github/")}
+    assert workflows == {f".github/workflows/{name}": text, f".github/workflows-staged/{staged}": text.replace("red_car", "blue_van")}
     assert "workflows-staged" in str(result["warnings"])
+    before = snapshot(checkout.repo)
+    assert checkout.run("apply_repo")["changed"] is False
+    assert snapshot(checkout.repo) == before
 
 
-def test_exports_later_leaves_links_at_the_old_folders(checkout: RenameTrial) -> None:
+def test_another_staged_workflow_is_not_overwritten(checkout: RenameTrial) -> None:
+    checkout.commit({".github/workflows/red_car.yml": "run: red_car\n", ".github/workflows-staged/blue_van.yml": "run: something else\n"})
+    before = snapshot(checkout.repo)
+    result = checkout.run("apply_repo", exit_code=1)
+    assert (result["output_state"], result["changed"]) == ("refused", False)
+    assert "blue_van.yml" in " ".join(result["reasons"])
+    assert snapshot(checkout.repo) == before
+
+
+@pytest.mark.parametrize("stopped", [False, True], ids=["complete", "stopped"])
+def test_exports_later_leaves_links_at_the_old_folders(checkout: RenameTrial, *, stopped: bool) -> None:
+    link = checkout.repo / "design.md"
+    link.symlink_to("src/red_car/docs/red_car__HLD.md")
+    checkout.commit({"lib/red_car/part.txt": "red_car\n"})
+    if stopped:
+        lock = put(checkout.repo / ".git/index.lock", "")  # git mv fails while it is there
+        assert checkout.run("apply_repo", "--exports_later", exit_code=2)["output_state"] == "error"
+        lock.unlink()
     result = checkout.run("apply_repo", "--exports_later")
     assert result["output_state"] == "applied"
-    assert "src/red_car" in str(result["links"])
-    assert (checkout.repo / "src/red_car").is_symlink()
+    for folder in ("src/red_car", "lib/red_car"):
+        assert (checkout.repo / folder).is_symlink()
+        assert stopped or folder in str(result["links"])
+    assert (checkout.repo / "lib/red_car/part.txt").read_text() == "blue_van\n"
+    assert link.is_symlink()
+    assert link.read_text() == "Exported from red_car.\n"
     assert (checkout.repo / "src/red_car/main.py").read_text() == 'NAME = "blue_van"\n'
     assert (checkout.repo / "src/blue_van/docs/red_car__HLD.md").read_text() == "Exported from red_car.\n"
     manifest = json.loads((checkout.repo / MANIFEST).read_text())

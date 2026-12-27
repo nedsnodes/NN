@@ -199,13 +199,18 @@ class RenameTrial:
             put(self.agents_file.with_name(f"{name}__instructions.md"), f"You are {name}.\n")
             put(self.state_folder / name / "notes.txt", "a note\n")
             put(self.state_folder / f"{name}_sessions.jsonl", '{"session": 1}\n')
-            worktree = self.home / "NN-worktrees" / name
-            git(checkout, "worktree", "add", "--detach", str(worktree))
-            put(worktree / ".claude/settings.local.json", {"folder": str(worktree)})
-            for project in (worktree, worktree / "projects/used"):
-                subprocess.run([str(self.programs / "uv"), "sync"], cwd=project, check=True)
+            self.add_worktree(name)
         put(self.agents_file, config)
         self.calls.write_text("")
+
+    def add_worktree(self, name: str) -> Path:
+        """A worktree of home/NN, in which the checkout and one of its two projects have a .venv."""
+        worktree = self.home / "NN-worktrees" / name
+        git(self.home / "NN", "worktree", "add", "--detach", str(worktree))
+        put(worktree / ".claude/settings.local.json", {"folder": str(worktree)})
+        for project in (worktree, worktree / "projects/used"):
+            subprocess.run([str(self.programs / "uv"), "sync"], cwd=project, check=True)
+        return worktree
 
     @property
     def agents_file(self) -> Path:

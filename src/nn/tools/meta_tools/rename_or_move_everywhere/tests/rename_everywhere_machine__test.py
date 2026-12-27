@@ -8,7 +8,7 @@ from pathlib import Path
 
 import pytest
 
-from nn.tools.meta_tools.rename_or_move_everywhere.tests.rename_trial__common import AGENT, RenameTrial, git, put, snapshot
+from nn.tools.meta_tools.rename_or_move_everywhere.tests.rename_trial__common import AGENT, Json, RenameTrial, git, put, snapshot
 
 OLD, NEW = "red_car_manager", "blue_van_manager"
 CLAUDE = {"github_account": "nn-claude", "harness": "claude"}
@@ -64,6 +64,13 @@ def test_nothing_changes_unless_every_agent_is_parked(machine: RenameTrial, busy
     assert snapshot(machine.home) == before
 
 
+def _check_environments(folder: Path) -> None:
+    """The .venv of the worktree, and of the project that had one, belong to this folder."""
+    assert f"{folder}/src" in (folder / ".venv/bin/python").read_text()
+    assert f"{folder}/projects/used/.venv" in (folder / "projects/used/.venv/bin/activate").read_text()
+    assert not (folder / "projects/unused/.venv").exists()
+
+
 def _check_renamed(trial: RenameTrial) -> None:
     agents = json.loads(trial.agents_file.read_text())["agents"]
     assert agents == {
@@ -88,9 +95,7 @@ def _check_renamed(trial: RenameTrial) -> None:
         assert str(folder) in worktrees
         assert git(folder, "status", "--porcelain") == ""
         assert json.loads((folder / ".claude/settings.local.json").read_text()) == {"folder": str(folder)}
-        assert f"{folder}/src" in (folder / ".venv/bin/python").read_text()
-        assert f"{folder}/projects/used/.venv" in (folder / "projects/used/.venv/bin/activate").read_text()
-        assert not (folder / "projects/unused/.venv").exists()
+        _check_environments(folder)
     renames = [line.split() for line in trial.agent_renames.read_text().splitlines()]
     assert sorted(line[1:] for line in renames) == [["old_helper", "new_helper"], [OLD, NEW]]
 
@@ -112,6 +117,19 @@ def test_the_next_run_finishes_a_stopped_one(machine: RenameTrial, script: str) 
     machine.on_uv.unlink()
     assert machine.run("apply_machine")["output_state"] == "applied"
     _check_renamed(machine)
+
+
+def test_a_worktree_that_is_no_agents_gets_new_environments_too(machine: RenameTrial) -> None:
+    old = machine.add_worktree("old_shed")
+    machine.write_names([{"old": "old_shed", "new": "new_shed", "kind": "name"}])
+    machine.run("apply_machine")
+    new = old.with_name("new_shed")
+    assert not old.exists()
+    assert str(new) in git(machine.home / "NN", "worktree", "list")
+    _check_environments(new)
+    machine.run("undo")
+    assert not new.exists()
+    _check_environments(old)
 
 
 @pytest.mark.parametrize("stopped", [False, True], ids=["complete", "stopped"])
@@ -153,6 +171,36 @@ def test_undo_keeps_later_changes(machine: RenameTrial) -> None:
     assert "car_notes" in str(result["left"])
 
 
+def test_undo_puts_the_old_name_back_wherever_the_agents_file_has_it(machine: RenameTrial) -> None:
+    before = json.loads(machine.agents_file.read_text())
+    before["agents"]["green_manager"]["session_note"] = f"Ask {OLD} first."
+    before["mac_agents"] = [OLD, "green_manager"]
+    put(machine.agents_file, before)
+    machine.run("apply_machine")
+    config = json.loads(machine.agents_file.read_text())
+    assert config["agents"]["green_manager"]["session_note"] == f"Ask {NEW} first."
+    assert config["mac_agents"] == [NEW, "green_manager"]
+    config["agents"]["yellow_manager"] = before["agents"]["yellow_manager"] = {"harness": "codex"}  # somebody adds an agent
+    put(machine.agents_file, config)
+    machine.run("undo")
+    assert json.loads(machine.agents_file.read_text()) == before
+
+
+def test_undo_keeps_and_names_a_setting_that_somebody_changed(machine: RenameTrial) -> None:
+    config = json.loads(machine.agents_file.read_text())
+    config["agents"]["green_manager"]["session_note"] = f"Ask {OLD} first."
+    put(machine.agents_file, config)
+    machine.run("apply_machine")
+    config = json.loads(machine.agents_file.read_text())
+    config["agents"]["green_manager"]["session_note"] = "Ask nobody."
+    put(machine.agents_file, config)
+    result = machine.run("undo", exit_code=None)
+    assert "session_note" in str(result["warnings"])
+    agents = json.loads(machine.agents_file.read_text())["agents"]
+    assert agents["green_manager"]["session_note"] == "Ask nobody."
+    assert OLD in agents
+
+
 @pytest.mark.parametrize("kind", ["session", "session_file"])
 def test_undo_is_refused_while_a_renamed_agent_runs(machine: RenameTrial, kind: str) -> None:
     machine.run("apply_machine")
@@ -177,21 +225,32 @@ def test_undo_lists_and_keeps_files_made_under_the_new_name(machine: RenameTrial
         assert path.name in json.dumps(result)
 
 
-def test_a_renamed_agent_loses_its_github_app(machine: RenameTrial) -> None:
+def _run_to_the_end(trial: RenameTrial, *, stopped: bool) -> Json:
+    """The result of apply_machine, or of its second run when uv failed in the first."""
+    if stopped:
+        trial.uv_does(NO_NETWORK)
+        trial.run("apply_machine", exit_code=2)
+        trial.on_uv.unlink()
+    return trial.run("apply_machine")
+
+
+@pytest.mark.parametrize("stopped", [False, True], ids=["complete", "stopped"])
+def test_a_renamed_agent_loses_its_github_app(machine: RenameTrial, *, stopped: bool) -> None:
     config = json.loads(machine.agents_file.read_text())
     config["agents"][OLD]["github_app"] = True
     config["agents"]["green_manager"]["github_app"] = True
     put(machine.agents_file, config)
-    result = machine.run("apply_machine")
+    result = _run_to_the_end(machine, stopped=stopped)
     agents = json.loads(machine.agents_file.read_text())["agents"]
     assert (agents[NEW]["github_app"], agents["green_manager"]["github_app"]) == (False, True)
-    assert NEW in str(result["by_hand"])
+    assert [entry for entry in result["by_hand"] if NEW in entry and "app" in entry.lower()]
 
 
-def test_the_files_of_a_github_app_are_left_to_a_person(machine: RenameTrial) -> None:
+@pytest.mark.parametrize("stopped", [False, True], ids=["complete", "stopped"])
+def test_the_files_of_a_github_app_are_left_to_a_person(machine: RenameTrial, *, stopped: bool) -> None:
     machine.write_names([AGENT, {"old": "nn-red-car-manager", "new": "nn-blue-van-manager", "kind": "github_app"}])
     key = put(machine.home / ".config/nedsnodes/github-apps/nn-red-car-manager.json", {"app": "nn-red-car-manager"})
-    result = machine.run("apply_machine")
+    result = _run_to_the_end(machine, stopped=stopped)
     assert "nn-red-car-manager" in str(result["by_hand"])
     assert json.loads(key.read_text()) == {"app": "nn-red-car-manager"}
 

@@ -59,6 +59,14 @@ def test_only_the_docs_named_are_changed(docs: RenameTrial, action: str) -> None
     assert {doc for doc in before["docs"] if before["docs"][doc] != after["docs"][doc]} == {"design"}
 
 
+@pytest.mark.parametrize(("action", "field"), [("titles", "left"), ("texts", "warnings")])
+def test_docs_may_have_spaces_and_an_unknown_id_is_named(docs: RenameTrial, action: str, field: str) -> None:
+    docs.add_doc("fourth", "red_car__AA", "On red_car.")
+    result = getattr(docs, action)("design, fourth, no_such_doc", exit_code=None)
+    assert docs.written == {"design", "fourth"}
+    assert "no_such_doc" in str(result[field])
+
+
 @pytest.mark.parametrize("action", ["titles", "texts"])
 def test_a_kept_doc_is_never_changed(docs: RenameTrial, action: str) -> None:
     docs.write_names([NAME, AGENT], keep={"doc:red_car__*": "a record", "doc:third__AA": "a record"}, drive_folders=[DRIVE_FOLDER])
@@ -220,16 +228,46 @@ def test_undo_leaves_other_suggestions(docs: RenameTrial) -> None:
     assert docs.text("rules") == "A rule on red_car and on\nred_car_manager. More.{> And blue_van.}"
 
 
-def test_undo_tries_again_what_it_could_not_take_back(docs: RenameTrial) -> None:
+@pytest.mark.parametrize(
+    ("failure", "after_the_change"), [("conflict", False), ("error", False), ("error", True)], ids=["conflict", "error", "error_after_the_change"]
+)
+def test_undo_tries_again_what_it_could_not_take_back(docs: RenameTrial, failure: str, *, after_the_change: bool) -> None:
     before = docs.contents()
     docs.texts()
-    docs.change_docs(fail_at=len(docs.docs["writes"]) + 2, fail_as="conflict")
-    result = docs.run("undo", exit_code=1)
-    assert result["output_state"] == "partly_undone"
-    assert result["left"]
-    assert docs.contents() != before
+    docs.change_docs(fail_at=len(docs.docs["writes"]) + 2, fail_as=failure, fail_after_the_change=after_the_change)
+    result = docs.run("undo", exit_code=1 if failure == "conflict" else None)
+    assert result["output_state"] in (["partly_undone"] if failure == "conflict" else ["partly_undone", "error"])
+    if failure == "conflict":
+        assert result["left"]
+        assert docs.contents() != before
     assert docs.run("undo")["output_state"] == "undone"
     assert docs.contents() == before
+
+
+def test_undo_deletes_a_suggestion_whose_answer_was_lost(docs: RenameTrial) -> None:
+    before = docs.contents()
+    docs.change_docs(fail_at=1, fail_after_the_change=True)
+    docs.texts("rules", exit_code=None)
+    assert docs.contents() != before
+    docs.run("undo")
+    assert docs.contents() == before
+
+
+def test_undo_leaves_a_paragraph_until_a_suggestion_in_it_is_settled(docs: RenameTrial) -> None:
+    before = docs.contents()["docs"]["third"]
+    docs.set_text("third", "The red_car is a red_car here.")
+    docs.texts("third")
+    state = docs.docs
+    state["docs"]["third"]["tabs"]["t.0"] = ["The blue_van is a ", {"id": "suggest.user", "old": "blue_van", "new": "bus"}, " here."]
+    docs.save_docs(state)
+    result = docs.run("undo", exit_code=1)
+    assert result["output_state"] == "partly_undone"
+    assert "third__AA" in str(result["left"])
+    assert docs.text("third") == "The blue_van is a {blue_van>bus} here."
+    docs.set_text("third", "The blue_van is a blue_van here.")  # the user rejects the suggestion
+    assert docs.run("undo")["output_state"] == "undone"
+    assert docs.text("third") == "The red_car is a red_car here."
+    assert docs.contents()["docs"]["third"][0] == before[0]
 
 
 def test_undo_takes_back_names_and_sentences_that_were_changed_apart(docs: RenameTrial) -> None:
