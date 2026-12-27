@@ -35,14 +35,15 @@ class ToolArgumentParser(argparse.ArgumentParser):
 
 
 def print_tool_output(tool_name: str, output: Mapping[str, Any], exit_codes: Mapping[str, int], *, state_field: str = "output_state") -> int:
-    """Print output as JSON on stdout and, unless the exit code is 0, its state and reasons as one line on stderr; return the exit code.
+    """Print output as JSON on stdout and, unless its state's exit code is 0, that state and the reasons as one line on stderr; return the exit code.
 
     exit_codes: the exit code of each state; a state that isn't in it, such as "error", gives 2.
     state_field: the field that decides the exit code. A wrapper of an outside program passes "state".
     """
-    exit_code = exit_codes.get(output[state_field], COULD_NOT_ANSWER_EXIT_CODE)
+    state = output[state_field]
+    exit_code = exit_codes.get(state, COULD_NOT_ANSWER_EXIT_CODE)
     if exit_code != 0:
-        summary = ": ".join(part for part in (output["output_state"], "; ".join(output.get("reasons") or [])) if part)
+        summary = ": ".join(part for part in (state, "; ".join(output.get("reasons") or [])) if part)
         print(f"{tool_name}: {' '.join(summary.split())}", file=sys.stderr)
     # A lone surrogate, as in a file name that isn't UTF-8, can't be printed; backslashreplace makes it a JSON escape.
     print(json.dumps(output, indent=2, ensure_ascii=False).encode("utf-8", "backslashreplace").decode("utf-8"))
