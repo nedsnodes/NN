@@ -98,6 +98,7 @@ _VARIABLE = [
     (re.compile(r"(/[\w.@~+-]+)+/?"), "PATH"),
     (re.compile(r"\b[0-9a-f]{7,}\b|\b[\w-]{25,}\b"), "ID"),
     (re.compile(r"'[^']{0,80}'|\"[^\"]{0,80}\""), "'X'"),
+    (re.compile(r"\$\w+"), "$X"),
     (re.compile(r"\d+"), "N"),
     (re.compile(r"\s+"), " "),
 ]
@@ -105,6 +106,11 @@ _WRAPPERS = frozenset({"timeout", "env", "time", "nice", "sudo", "bash", "sh", "
 _SHELL_SYNTAX = frozenset({"cd", "echo", "true", "false", "done", "fi", "for", "while", "if", "export", "set", "sleep", "printf", "test", "["})
 _READERS = frozenset({"tail", "head", "grep", "jq", "sed", "awk", "wc", "sort", "uniq", "cat", "tr", "cut", "xargs"})
 _VALUE_FLAGS = frozenset({"--account", "--repo", "-R", "-C", "--project", "--directory"})
+# The start of a hook's refusal before its reason. It would take most of a signature, so that refusals for different reasons look alike.
+# Claude Code records a refusal by the hook on SendMessage without "PreToolUse:", and an agent's name comes before its reason.
+_HOOK_REFUSAL_START = re.compile(
+    r"^(?:PreToolUse:\S+ hook error: (?:Refused by NN's agent_tool_call_check, and nothing was run: )?|Message not sent\. [\w-]+ )"
+)
 _QUOTED = re.compile(r"\"(?:[^\"\\]|\\.)*\"|'[^']*'", re.DOTALL)
 
 
@@ -160,6 +166,8 @@ def name_command(tool: str, tool_input: str) -> str:
 
 def classify(tool: str, error: str) -> tuple[str, str]:
     """(kind, the error's stable part) for one failed call's result text."""
+    if start := _HOOK_REFUSAL_START.match(error):  # before the kinds below, whose words its reason may hold
+        return OTHER, normalize(error[start.end() :])
     if is_denial(error) or is_user_interrupt(error):
         return DENIAL, ""
     if _SHUTDOWN.search(error):

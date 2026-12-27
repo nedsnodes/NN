@@ -519,7 +519,8 @@ def _read_tool_results(record, content, clock, summary, flags, calls) -> None:
         text = excerpt(part.get("content"), limit=10**9)
         if len(text) > BIG_RESULT_CHARS:
             summary.big_results += 1
-        decision = (record.get("permissionDecision") or {}).get("decision")
+        permission = record.get("permissionDecision") or {}
+        decision = permission.get("decision")
         call = f"{name} {excerpt(tool_input.get('command') or tool_input, 120)}"
         rejected = decision and decision != "accept" and not _TOOL_UNAVAILABLE.match(text)
         if part.get("is_error") and is_user_interrupt(text):
@@ -530,7 +531,7 @@ def _read_tool_results(record, content, clock, summary, flags, calls) -> None:
             if approval_flags:  # one flag per denied attempt: the action it would have been, marked denied
                 for flag in approval_flags:
                     flag.what += " (attempted, denied)"
-            else:
+            elif permission.get("source") != "hook":  # a hook tells the agent what to do instead, and failed_calls_digest reports what repeats
                 flags.append(Flag(DENIAL, summary.agent, clock, call, text[:300]))
         if not part.get("is_error"):
             continue
