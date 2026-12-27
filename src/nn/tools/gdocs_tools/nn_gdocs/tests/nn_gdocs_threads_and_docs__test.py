@@ -928,8 +928,10 @@ def test_an_mcp_export_writes_only_in_the_export_folder_and_overwrites_only_when
     result = run_mcp_tool("gdocs_export_md", doc_id_or_url=google.doc_id, output_path=str(tmp_path / "x.md"))
     assert "raised" in result and not (tmp_path / "x.md").exists(), result
     folder = tmp_path / "exports"
-    folder.mkdir()
     monkeypatch.setenv("NN_GDOCS_EXPORT_DIR", str(folder))
+    result = run_mcp_tool("gdocs_export_md", doc_id_or_url=google.doc_id, output_path="new.md")
+    assert "Omit output_path" in str(result) and not folder.exists(), result
+    folder.mkdir()
     (folder / "old.md").write_text("old")
     assert run_mcp_tool("gdocs_export_md", doc_id_or_url=google.doc_id, output_path=str(folder / "old.md"))["output_state"] == "refused"
     run_mcp_tool("gdocs_export_md", doc_id_or_url=google.doc_id, output_path=str(tmp_path / "outside.md"))

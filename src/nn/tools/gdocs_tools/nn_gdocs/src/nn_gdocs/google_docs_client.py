@@ -256,6 +256,14 @@ def _safe_api_error_message(operation: str, resp: httpx.Response) -> str:
     return "".join(parts)
 
 
+def _not_found_message(operation: str, resp: httpx.Response, url: str) -> str:
+    """The message for HTTP 404. It names the address that was asked for, because that holds the ID that Google didn't find."""
+    return (
+        f"{_safe_api_error_message(operation, resp)} Google found nothing at {urlparse(url).path}, or the signed-in account has no access to it. "
+        "Check the ID you gave (a title is not an ID), then the account (-a / --account)."
+    )
+
+
 LastEditAction = Literal[
     "stamp",
     "would_stamp",
@@ -1549,6 +1557,11 @@ def build_pageless_and_table_width_requests(
     return {"requests": requests}
 
 
+_NO_NN_FOLDER = (
+    "NN_GDOCS_DEFAULT_FOLDER is not set, and neither is folder_id in ~/.config/nn-agents/nn-agents.json, so it cannot tell whether the doc is in the NN folder."
+)
+
+
 def _supports_safe_dir_fd() -> bool:
     # Note: CPython omits `os.replace` from `os.supports_dir_fd` on macOS even though
     # `os.replace(..., src_dir_fd=..., dst_dir_fd=...)` works via POSIX `renameat`.
@@ -1568,7 +1581,9 @@ def _validate_contained_relative_parts(output_path: str | Path, allowed_dir: str
         )
     root = Path(allowed_dir).expanduser().resolve()
     if not root.is_dir():
-        raise FileNotFoundError(f"Configured export directory does not exist: {root}")
+        raise FileNotFoundError(
+            f"Nothing was exported: the configured export directory {root} does not exist. Omit output_path to get the Markdown inline instead."
+        )
     raw = Path(output_path).expanduser()
     candidate = raw.resolve() if raw.is_absolute() else (root / raw).resolve()
     try:
@@ -1853,10 +1868,7 @@ class GoogleDocsClient:
                 raise WriteUnconfirmedError(f"Google gave no clear answer to {operation} ({why}), so it may have landed", if_unconfirmed) from exc
             raise RuntimeError(f"Nothing was sent, because no connection to Google came about for {operation} ({why}).") from exc
         if resp.status_code == 404:
-            raise ApiNotFoundError(
-                f"{_safe_api_error_message(operation, resp)} "
-                "(Note: Google also returns 404 when the signed-in account has no access, e.g. wrong -a / --account.)"
-            )
+            raise ApiNotFoundError(_not_found_message(operation, resp, url))
         if _is_revision_mismatch_response(resp):
             raise RevisionConflictError(f"The doc changed after it was read, so nothing was written ({operation}, HTTP 400). Read it again before retrying.")
         if _is_precondition_refusal(resp):
@@ -1873,10 +1885,7 @@ class GoogleDocsClient:
     def _request_text(self, method: str, url: str, *, operation: str, **kwargs: Any) -> str:
         resp = self._send(method, url, operation=operation, **kwargs)
         if resp.status_code == 404:
-            raise ApiNotFoundError(
-                f"{_safe_api_error_message(operation, resp)} "
-                "(Note: Google also returns 404 when the signed-in account has no access, e.g. wrong -a / --account.)"
-            )
+            raise ApiNotFoundError(_not_found_message(operation, resp, url))
         if resp.status_code >= 400:
             raise RuntimeError(_safe_api_error_message(operation, resp))
         return resp.text
@@ -2995,9 +3004,7 @@ class GoogleDocsClient:
             return self._trash_with_log(doc_id, meta, {"approved_by_user": str(approved_by_user).strip()}, TRASH_APPROVED_BY_USER_LOG, dry_run=dry_run)
         folder = nn_folder()
         if not folder:
-            raise SoleEditorRefusedError(
-                f"Refusing trash on {doc_id} ({name!r}): NN_GDOCS_DEFAULT_FOLDER is not set, and neither is folder_id in ~/.config/nn-agents/nn-agents.json, so it cannot tell whether the doc is in the NN folder."
-            )
+            raise SoleEditorRefusedError(f"Refusing trash on {doc_id} ({name!r}): {_NO_NN_FOLDER}")
         if self._is_in_folder(meta.get("parents") or [], extract_folder_id(folder)) and not str(name or "").startswith(NN_FOLDER_TRASHABLE_TITLE_PREFIXES):
             raise SoleEditorRefusedError(
                 f"Refusing trash on {doc_id} ({name!r}): it is in the NN folder and its title does not start with "
@@ -3043,8 +3050,13 @@ class GoogleDocsClient:
         """Refuse a doc outside the NN folder or on a website, and one that junk_refusals finds still in use."""
         refusing = f"Refusing trash on {doc_id} ({meta.get('name')!r})"
         folder = nn_folder()
-        if not folder or not self._is_in_folder(meta.get("parents") or [], extract_folder_id(folder)):
-            raise SoleEditorRefusedError(f"{refusing}: --junk is only for docs in the NN folder.")
+        if not folder:
+            raise SoleEditorRefusedError(f"{refusing}: {_NO_NN_FOLDER}")
+        if not self._is_in_folder(meta.get("parents") or [], extract_folder_id(folder)):
+            raise SoleEditorRefusedError(
+                f"{refusing}: --junk is only for docs in the NN folder, and this doc isn't in it, as far as this account can see. "
+                "Without --junk and --expect-title (MCP: junk and expect_title), trash takes a doc that only this account has edited."
+            )
         if doc_id in website_docs():
             raise SoleEditorRefusedError(f"{refusing}: it is published on a website.")
         if reasons := junk_refusals(self, doc_id, folder, agent_account_matcher()):

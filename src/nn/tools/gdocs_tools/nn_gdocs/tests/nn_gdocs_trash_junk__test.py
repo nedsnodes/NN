@@ -270,7 +270,7 @@ def test_an_empty_reason_is_an_error(stops) -> None:
 
 
 def test_a_doc_that_is_not_there_is_not_found(stops) -> None:
-    stops("not_found", doc="IdMissing_0123456789-abcdefghijklmnopqrstuv")
+    stops("not_found", "IdMissing_0123456789-abcdefghijklmnopqrstuv", "--account", doc="IdMissing_0123456789-abcdefghijklmnopqrstuv")
 
 
 # The rules that are checked first.
@@ -294,7 +294,7 @@ def test_the_title_must_be_exact(stops) -> None:
 )
 def test_the_doc_must_be_the_accounts_own_and_in_the_nn_folder(junk, stops, drive) -> None:
     junk.drive |= drive
-    stops("refused")
+    stops("refused", *(["without --junk"] if "parents" in drive else []))
 
 
 def test_a_doc_on_a_website_is_refused(google, stops) -> None:
