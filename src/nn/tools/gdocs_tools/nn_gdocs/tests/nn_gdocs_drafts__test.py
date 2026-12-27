@@ -2219,6 +2219,12 @@ def _insert_numbered_item(doc, before: str) -> None:
             lambda doc: doc.someone_deletes("first\nrun tests\n"),
             "+2. run tests\nMid.\n",
         ),
+        (
+            "1. first\n2. run tests\nMid.\n",
+            "1. run tests\nMid.\n1. build\n2. run tests\n",
+            lambda doc: doc.someone_inserts("Mid.", "New "),
+            "1. run tests\nNew Mid.\n+1. build\n+2. run tests\n",
+        ),
     ],
     ids=[
         "nothing_by_others",
@@ -2230,10 +2236,11 @@ def _insert_numbered_item(doc, before: str) -> None:
         "one_added_right_below_a_numbered_plain_line",
         "one_deleted",
         "one_deleted_and_a_plain_line_numbered_like_it",
+        "words_added_and_the_old_item_renumbered",
     ],
 )
 def test_a_new_number_stays_when_an_item_has_the_same_words(google, run_command, draft, saved, ours, theirs, after) -> None:
-    """Also when someone else added or deleted such an item after the draft was saved. In ``after``, + marks a new number: typed text or a real item."""
+    """Also when someone else changed the doc after the draft was saved. In ``after``, + marks a new number: typed text or a real item."""
 
     def kinds(line: str) -> list[tuple[str, str]]:
         mark, number, words = re.fullmatch(r"(\+?)(\d\. )?(.*)", line).groups()
