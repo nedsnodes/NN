@@ -14,6 +14,8 @@ from typing import Any
 
 Json = dict[str, Any]
 
+GOOGLE_DOC = "application/vnd.google-apps.document"
+
 
 class NnGdocsError(Exception):
     """The planned failure of a write."""
@@ -78,7 +80,7 @@ class FakeNnGdocs:
             change()
         self.save()
         if fails:
-            raise NnGdocsError
+            raise NnGdocsError(self.state["fail_as"])
 
     def mode(self, doc: Json, asked: str) -> str:
         return "edit" if asked == "edit" or not doc["suggest"] else "suggest"
@@ -88,13 +90,10 @@ class FakeNnGdocs:
 
     def list_folder(self) -> Json:
         return {
-            "files": [
-                {"id": doc_id, "name": doc["title"], "folder": doc["folder"], "mimeType": "application/vnd.google-apps.document"}
-                for doc_id, doc in self.state["docs"].items()
-            ]
+            "files": [{"id": doc_id, "name": doc["title"], "folder": doc["folder"], "mimeType": doc["mime_type"]} for doc_id, doc in self.state["docs"].items()]
         }
 
-    def rename_one(self, doc_id: str, title: str, expected: str | None, *, dry_run: bool = False) -> Json:
+    def rename_one(self, doc_id: str, title: str, expected: str | None, *, dry_run: bool, titles_only: bool) -> Json:
         doc = self.state["docs"].get(doc_id) or self.state["folders"].get(doc_id)
         if doc is None:
             return {"output_state": "not_found", "changed": False, "document_id": doc_id, "reasons": ["not there"]}
@@ -106,31 +105,37 @@ class FakeNnGdocs:
             return would | {"document_id": doc_id, "title": title, "reasons": [], "warnings": []}
         link_words = expected if old == title else old
 
-        def change() -> None:
-            doc["title"] = title
-            for other in self.state["docs"].values():
-                if other["suggest"] or not link_words:
-                    continue
-                for link in other["links"]:
-                    if doc_id in link["address"] and link["words"] == link_words:
-                        tab = other["tabs"][link["tab"]]
-                        tab[:] = [p.replace(link_words, title) if isinstance(p, str) else p for p in tab]
-                        link["words"] = title
-
         if old != title:
-            self.write(doc_id, "title", [[old, title]], change)
-        else:
-            change()
-            self.save()
+            self.write(doc_id, "title", [[old, title]], lambda: doc.update(title=title))
+        if link_words and not titles_only:
+            for other_id, other in self.state["docs"].items():
+                if not other["suggest"]:
+                    self.rename_links(other_id, other, doc_id, link_words, title)
         return {"output_state": "renamed", "changed": old != title, "document_id": doc_id, "title": title, "reasons": [], "warnings": []}
 
+    def rename_links(self, other_id: str, other: Json, doc_id: str, old: str, new: str) -> None:
+        links = [link for link in other["links"] if doc_id in link["address"] and link["words"] == old]
+
+        def change() -> None:
+            for link in links:
+                tab = other["tabs"][link["tab"]]
+                tab[:] = [piece.replace(old, new) if isinstance(piece, str) else piece for piece in tab]
+                link["words"] = new
+
+        if links:
+            self.write(other_id, "link words", [[old, new]], change)
+
     def rename(self, arguments: list[str]) -> Json:
-        dry_run = "--dry-run" in arguments
+        dry_run, titles_only = "--dry-run" in arguments, "--titles_only" in arguments
         extra: Json = {"dry_run": dry_run, "reasons": [], "warnings": [], "links": [], "links_left": [], "docs_failed": []}
         if arguments[0] != "--changes":
             expected = arguments[arguments.index("--expect-title") + 1] if "--expect-title" in arguments else None
-            return extra | self.rename_one(arguments[0], arguments[arguments.index("--title") + 1], expected, dry_run=dry_run)
-        renames = [self.rename_one(c["doc"], c["title"], c.get("expect_title"), dry_run=dry_run) for c in json.load(sys.stdin)]
+            title = arguments[arguments.index("--title") + 1]
+            return extra | self.rename_one(arguments[0], title, expected, dry_run=dry_run, titles_only=titles_only)
+        changes = json.load(sys.stdin)
+        if not changes or len({c["doc"] for c in changes}) < len(changes):
+            return extra | {"output_state": "error", "changed": False, "reasons": ["an empty list, or a doc that is named twice"]}
+        renames = [self.rename_one(c["doc"], c["title"], c.get("expect_title"), dry_run=dry_run, titles_only=titles_only) for c in changes]
         good = "would_rename" if dry_run else "renamed"
         done = [r for r in renames if r["output_state"] == good]
         state = good if len(done) == len(renames) else "unfinished" if done else "refused"
@@ -142,6 +147,8 @@ class FakeNnGdocs:
         texts = arguments[arguments.index("--") + 1 :]
         docs = []
         for doc_id, doc in self.state["docs"].items():
+            if doc["mime_type"] != GOOGLE_DOC:
+                continue
             mode = self.mode(doc, asked)
             title_matches = [t for t in texts if t.lower() in doc["title"].lower()]
             hits, link_hits = [], []
@@ -200,9 +207,11 @@ class FakeNnGdocs:
         tab = doc["tabs"][tab_id]
         text, kinds = render(tab, mode)
         plain = searchable(text, kinds)
+        dry_run = "--dry-run" in arguments
+        good = "would_apply" if dry_run else "applied"
         results, planned = [], []
         for index, change in enumerate(json.load(sys.stdin)):
-            result: Json = {"index": index, "op": change["op"], "status": "applied"}
+            result: Json = {"index": index, "op": change["op"], "status": good}
             at = places(plain, change["find"])
             number = change.get("occurrence")
             if not at or (number or 1) > len(at):
@@ -226,17 +235,17 @@ class FakeNnGdocs:
             for start, end, new, result in sorted(planned, key=lambda p: -p[0]):
                 self.replace(doc, tab_id, mode, start, end, new, result)
 
-        if words:
+        if words and not dry_run:
             self.write(doc_id, mode, words, change_doc)
-        applied = [r for r in results if r["status"] == "applied"]
+        applied = [r for r in results if r["status"] == good]
         return {
-            "output_state": "applied" if len(applied) == len(results) else "partly_applied" if applied else "refused",
+            "output_state": good if len(applied) == len(results) else "partly_applied" if applied else "refused",
             "changed": bool(words),
-            "dry_run": False,
+            "dry_run": dry_run,
             "document_id": doc_id,
             "write_mode": mode.upper(),
             "changes": results,
-            "reasons": [r["status"] for r in results if r["status"] != "applied"],
+            "reasons": [r["status"] for r in results if r["status"] != good],
             "warnings": [],
         }
 
@@ -256,8 +265,9 @@ class FakeNnGdocs:
                     tab[number : number + 1] = [before + new + after]
                 else:
                     self.state["last_id"] += 1
-                    result["suggestion_ids"] = [f"suggest.{self.state['last_id']}"]
-                    tab[number : number + 1] = [before, {"id": f"suggest.{self.state['last_id']}", "old": old, "new": new}, after]
+                    made = self.state["joins"] or f"suggest.{self.state['last_id']}"  # Google can make a change part of an older suggestion
+                    result["suggestion_ids"] = [made]
+                    tab[number : number + 1] = [before, {"id": made, "old": old, "new": new}, after]
                 return
             at += length
 
@@ -318,8 +328,9 @@ def main() -> None:
     fcntl.flock(lock, fcntl.LOCK_EX)  # the tool makes some calls at the same time; the lock ends with this process
     try:
         result = {"output_state": "ok"} | FakeNnGdocs(Path(state_file), Path(journal)).run(arguments[2], arguments[3:])
-    except NnGdocsError:
-        result = {"output_state": "error", "changed": None, "reasons": ["Google gave no clear answer"]}
+    except NnGdocsError as failure:
+        state = str(failure)
+        result = {"output_state": state, "changed": None if state == "error" else False, "reasons": [f"the planned failure: {state}"]}
     print(json.dumps(result))
     if result["output_state"] == "error":
         raise SystemExit(2)

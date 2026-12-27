@@ -11,6 +11,8 @@ import sys
 from pathlib import Path
 from typing import Any
 
+from nn.tools.meta_tools.rename_or_move_everywhere.tests.fake_nn_gdocs__common import GOOGLE_DOC
+
 Json = dict[str, Any]
 
 FOLDER_ID = "folder_of_nn"
@@ -26,6 +28,7 @@ grep -qxF -- "${{3#=}}" "{sessions}"
 """
 FAKE_SYSTEMCTL = """#!/bin/sh
 echo "systemctl $*" >> "{calls}"
+if [ -e "{on_systemctl}" ]; then . "{on_systemctl}"; fi
 """
 FAKE_GH = """#!/bin/sh
 echo "gh $*" >> "{calls}"
@@ -33,7 +36,7 @@ cat "{pull_requests}"
 """
 FAKE_UV = """#!/bin/sh
 echo "uv $* in $PWD" >> "{calls}"
-if [ -e "{uv_fails}" ]; then echo "uv: no network" >&2; exit 1; fi
+if [ -e "{on_uv}" ]; then . "{on_uv}"; fi
 mkdir -p .venv/bin
 printf '#!/bin/sh\\nPYTHONPATH="%s/src" exec "{python}" "$@"\\n' "$PWD" > .venv/bin/python
 chmod +x .venv/bin/python
@@ -79,7 +82,8 @@ class RenameTrial:
         self.names_file, self.journal = folder / "names.json", folder / "journal"
         self.plan_file, self.docs_file = folder / "plan.json", folder / "docs.json"
         self.calls, self.sessions = folder / "calls.txt", folder / "sessions.txt"
-        self.uv_fails, self.pull_requests = folder / "uv_fails", folder / "pull_requests.json"
+        self.on_uv, self.pull_requests = folder / "on_uv.sh", folder / "pull_requests.json"
+        self.on_systemctl = folder / "on_systemctl.sh"
         self.docs_state, self.programs = folder / "google_docs.json", folder / "programs"
         for path in (self.home, self.repo, self.real_home):
             path.mkdir()
@@ -90,7 +94,8 @@ class RenameTrial:
             "calls": self.calls,
             "sessions": self.sessions,
             "pull_requests": self.pull_requests,
-            "uv_fails": self.uv_fails,
+            "on_uv": self.on_uv,
+            "on_systemctl": self.on_systemctl,
             "python": sys.executable,
         }
         fake = Path(__file__).with_name("fake_nn_gdocs__common.py")
@@ -100,7 +105,7 @@ class RenameTrial:
         for name, text in texts.items():
             put(self.programs / name, text).chmod(0o755)
         self.write_names([NAME])
-        self.save_docs({"docs": {}, "folders": {}, "writes": [], "fail_at": 0, "fail_after_the_change": False, "last_id": 0})
+        self.save_docs({"docs": {}, "folders": {}, "writes": [], "fail_at": 0, "fail_after_the_change": False, "fail_as": "error", "joins": "", "last_id": 0})
         self.write_export_config({AGENTS_DOC: "AGENTS.md"})
 
     # What the tool reads
@@ -139,7 +144,7 @@ class RenameTrial:
         state = self.docs
         pieces = {f"t.{number}": [tab] if isinstance(tab, str) else tab for number, tab in enumerate(tabs)}
         made = [{"tab": "t.0", "words": words, "address": address} for words, address in links or []]
-        state["docs"][doc_id] = {"title": title, "folder": "NN", "suggest": suggest, "tabs": pieces, "links": made}
+        state["docs"][doc_id] = {"title": title, "folder": "NN", "mime_type": GOOGLE_DOC, "suggest": suggest, "tabs": pieces, "links": made}
         self.save_docs(state)
 
     def change_docs(self, **fields: Any) -> None:
@@ -173,6 +178,10 @@ class RenameTrial:
 
     # Agents
 
+    def uv_does(self, script: str) -> None:
+        """What the fake uv does first, in shell. It runs in the folder that uv runs in."""
+        self.on_uv.write_text(script + "\n")
+
     def add_agents(self, *names: str) -> None:
         """Parked agents, each with an entry, files of its own and a worktree of home/NN, which holds two uv projects, one with a .venv."""
         checkout = self.home / "NN"
@@ -186,7 +195,7 @@ class RenameTrial:
             git(checkout, "commit", "--message", "files")
         config = json.loads(self.agents_file.read_text()) if self.agents_file.exists() else {"agents": {}}
         for name in names:
-            config["agents"][name] = {"harness": "claude", "note": f"entry {len(config['agents'])}"}
+            config["agents"][name] = {"github_account": "nn-claude", "harness": "claude", "note": f"entry {len(config['agents'])}"}
             put(self.agents_file.with_name(f"{name}__instructions.md"), f"You are {name}.\n")
             put(self.state_folder / name / "notes.txt", "a note\n")
             put(self.state_folder / f"{name}_sessions.jsonl", '{"session": 1}\n')

@@ -9,6 +9,7 @@ import pytest
 from nn.tools.meta_tools.rename_or_move_everywhere.tests.rename_trial__common import AGENTS_DOC, NAME, Json, RenameTrial, git, put, snapshot
 
 MANIFEST = "src/nn/PIA/prose_info/docs_export/docs_export_manifest.json"
+PLAIN_TEXT_MASTER = ".agents/skills/merge/SKILL.md"
 MANAGER = {"old": "red_car_manager", "new": "chief", "kind": "name"}
 
 
@@ -18,9 +19,12 @@ def _files(trial: RenameTrial) -> dict[str, str]:
 
 
 def _changed_text(trial: RenameTrial, text: str) -> str:
+    """The text after apply_repo. A place that needs a decision stays, and is listed under left."""
     trial.commit({"notes.txt": text, MANIFEST: '{"files": {}}'})
-    trial.run("apply_repo")
-    return _files(trial)["notes.txt"]
+    result = trial.run("apply_repo", exit_code=None)
+    left = result["output_state"] == "partly_applied"
+    assert (left, bool(result["left"])) in ((True, True), (False, False))
+    return _files(trial)["notes.txt"] + (" (left)" if left else "")
 
 
 @pytest.mark.parametrize(
@@ -28,11 +32,12 @@ def _changed_text(trial: RenameTrial, text: str) -> str:
     [
         ("red_car and red_car_manager", "blue_van and chief"),
         ("red_car__HLD, src/red_car/x.py and `red_car`.", "blue_van__HLD, src/blue_van/x.py and `blue_van`."),
-        ("Red_Car RED_CAR red-car RedCar redcar", "Red_Car RED_CAR red-car RedCar redcar"),
-        ("my_red_car red_cars red_car_2", "my_red_car red_cars red_car_2"),
-        ("a red car, and scared_cart", "a red car, and scared_cart"),
+        ("Red_Car RED_CAR red-car RedCar redcar", "Red_Car RED_CAR red-car RedCar redcar (left)"),
+        ("my_red_car red_cars red_car_2", "my_red_car red_cars red_car_2 (left)"),
+        ("a red car", "a red car"),
+        ('TEXT = "Folders:\\nred_car"', 'TEXT = "Folders:\\nblue_van"'),
     ],
-    ids=["longest_wins", "exact_name", "other_spellings", "in_longer_names", "words"],
+    ids=["longest_wins", "exact_name", "other_spellings", "in_longer_names", "words", "after_an_escape"],
 )
 def test_only_the_exact_name_changes_without_a_decision(trial: RenameTrial, text: str, expected: str) -> None:
     trial.write_names([NAME, MANAGER])
@@ -52,7 +57,7 @@ def test_decisions_change_or_keep_the_other_places(trial: RenameTrial) -> None:
     ]
     trial.write_names([NAME], decisions=decisions)
     trial.commit({"elsewhere.txt": "RedCar", "notes.txt": "my_red_car RED_CAR RedCar", MANIFEST: '{"files": {}}'})
-    trial.run("apply_repo")
+    assert "RedCar" in str(trial.run("apply_repo", exit_code=1)["left"])
     assert _files(trial)["notes.txt"] == "my_blue_van RED_CAR RedCar"
     assert _files(trial)["elsewhere.txt"] == "BlueVan"
 
@@ -64,6 +69,7 @@ CHECKOUT = {
     "src/red_car/deep/red_car.txt": "red_car\n",
     "src/other.py": "import red_car\n",
     "old/record.txt": "red_car then\n",
+    PLAIN_TEXT_MASTER: "Exported as plain text: red_car.\n",
     MANIFEST: json.dumps({"files": {"AGENTS.md": {}, "src/red_car/docs/red_car__HLD.md": {}}}) + "\n",
 }
 
@@ -87,6 +93,7 @@ def test_files_and_folders_move_and_exports_keep_their_text(checkout: RenameTria
         "src/blue_van/deep/blue_van.txt": "blue_van\n",
         "src/other.py": "import blue_van\n",
         "old/record.txt": "red_car then\n",
+        PLAIN_TEXT_MASTER: "Exported as plain text: red_car.\n",
     }
     assert not (checkout.repo / "src/red_car").exists()
     before = snapshot(checkout.repo)
@@ -94,13 +101,28 @@ def test_files_and_folders_move_and_exports_keep_their_text(checkout: RenameTria
     assert snapshot(checkout.repo) == before
 
 
-def test_a_move_onto_another_file_is_refused(checkout: RenameTrial) -> None:
-    checkout.commit({"src/blue_van/main.py": "another file\n"})
+@pytest.mark.parametrize("why", ["tracked", "untracked", "two_get_the_same_path"])
+def test_a_move_that_would_lose_a_file_is_refused(checkout: RenameTrial, why: str) -> None:
+    if why == "tracked":
+        checkout.commit({"src/blue_van/main.py": "another file\n"})
+    elif why == "untracked":
+        put(checkout.repo / "src/blue_van/main.py", "another file\n")
+    else:
+        checkout.write_names([NAME, {"old": "green_bus", "new": "blue_van", "kind": "name"}])
+        checkout.commit({"src/green_bus/main.py": "another file\n"})
     before = snapshot(checkout.repo)
     result = checkout.run("apply_repo", exit_code=1)
     assert (result["output_state"], result["changed"]) == ("refused", False)
-    assert "src/blue_van/main.py" in " ".join(result["reasons"])
+    assert "main.py" in " ".join(result["reasons"])
     assert snapshot(checkout.repo) == before
+
+
+def test_a_changed_workflow_is_staged(checkout: RenameTrial) -> None:
+    checkout.commit({".github/workflows/test.yml": "run: red_car\n"})
+    result = checkout.run("apply_repo")
+    assert (checkout.repo / ".github/workflows/test.yml").read_text() == "run: red_car\n"
+    assert (checkout.repo / ".github/workflows-staged/test.yml").read_text() == "run: blue_van\n"
+    assert "workflows-staged" in str(result["warnings"])
 
 
 def test_exports_later_leaves_links_at_the_old_folders(checkout: RenameTrial) -> None:
@@ -152,10 +174,12 @@ def test_export_paths_change_and_retired_files_stay(trial: RenameTrial) -> None:
     assert json.loads(path.read_text()) == json.loads(before)
 
 
-@pytest.mark.parametrize("why", ["exported_and_deleted", "undecided"])
+@pytest.mark.parametrize("why", ["exported_and_deleted", "undecided", "two_docs_on_one_path"])
 def test_an_export_config_that_cannot_be_right_is_refused(trial: RenameTrial, why: str) -> None:
-    exported = "src/red_car/a.md" if why == "exported_and_deleted" else "src/my_red_car/a.md"
-    path = trial.write_export_config({AGENTS_DOC: "AGENTS.md", "a": exported}, retired_files=["src/blue_van/a.md"])
+    exported = "src/my_red_car/a.md" if why == "undecided" else "src/red_car/a.md"
+    retired = ["src/blue_van/a.md"] if why == "exported_and_deleted" else []
+    second = {"b": "src/blue_van/a.md"} if why == "two_docs_on_one_path" else {}
+    path = trial.write_export_config({AGENTS_DOC: "AGENTS.md", "a": exported} | second, retired_files=retired)
     before = path.read_text()
     result = trial.run("apply_export_config", exit_code=1)
     assert (result["output_state"], result["changed"]) == ("refused", False)
@@ -176,6 +200,7 @@ def _plan(trial: RenameTrial, action: str, *options: str, exit_code: int) -> tup
 
 def test_plan_lists_moves_and_places(checkout: RenameTrial) -> None:
     put(checkout.home / ".claude/CLAUDE.md", "See red_car.\n")
+    put(checkout.home / ".claude/settings.json", {"folder": "src/red_car"})
     put(checkout.docs_file, [{"name": "red_car__HLD", "folder": "NN/red_car", "text": "On red_car.", "hrefs": ["https://example.com/red_car"]}])
     result, plan = _plan(checkout, "plan", "--docs_file", str(checkout.docs_file), exit_code=0)
     assert result["output_state"] == "planned"
@@ -188,7 +213,8 @@ def test_plan_lists_moves_and_places(checkout: RenameTrial) -> None:
     assert ("AGENTS.md", "AGENTS.md") in places
     assert ("doc", "red_car__HLD") in places
     assert ("doc_title", "red_car__HLD") in places
-    assert ("machine", "~/.claude/CLAUDE.md") in places
+    assert ("machine_exported", "~/.claude/CLAUDE.md") in places
+    assert ("machine", "~/.claude/settings.json") in places
     assert {"doc_link", "doc_folder"} <= {group for group, _ in places}
     assert "old/record.txt" not in {path for _, path in places}
     line = next(place for place in plan["places"] if place["path"] == "src/other.py")
@@ -221,25 +247,38 @@ def test_plan_asks_about_the_target_of_a_link(trial: RenameTrial) -> None:
     assert [(place["group"], place["path"]) for place in plan["undecided"]] == [("repo_link", "link")]
 
 
+def test_plan_asks_about_a_file_name_on_the_machine(trial: RenameTrial) -> None:
+    trial.commit({MANIFEST: '{"files": {}}'})
+    put(trial.home / ".config/systemd/user/nn-red-car.service", "[Service]\n")
+    _, plan = _plan(trial, "plan", exit_code=1)
+    assert [(place["group"], place["path"]) for place in plan["undecided"]] == [("machine_name", "~/.config/systemd/user/nn-red-car.service")]
+
+
+def test_letters_in_an_id_are_no_name(trial: RenameTrial) -> None:
+    trial.write_names([{"old": "car", "new": "van", "kind": "word"}])
+    trial.commit({"notes.txt": "doc 1aB3carXyZ91kLmN45 and scarf\n", MANIFEST: '{"files": {}}'})
+    assert _plan(trial, "check", exit_code=0)[0]["output_state"] == "nothing_left"
+
+
 def test_a_word_needs_a_decision_everywhere(trial: RenameTrial) -> None:
     trial.write_names([{"old": "car", "new": "van", "kind": "word"}])
     trial.commit({"car/a.txt": "The car is here, and a scarf.\n", MANIFEST: '{"files": {}}'})
     _, plan = _plan(trial, "plan", exit_code=1)
     assert {place["path"] for place in plan["undecided"]} == {"car/a.txt"}
     assert len([p for p in plan["undecided"] if p["group"] == "repo"]) == 1
-    trial.run("apply_repo")
+    trial.run("apply_repo", exit_code=1)
     assert _files(trial)["car/a.txt"] == "The car is here, and a scarf.\n"
 
 
 def test_a_word_that_is_a_name_too_changes_where_it_stands_as_a_name(trial: RenameTrial) -> None:
     trial.write_names([{"old": "car", "new": "van", "kind": "word"}, {"old": "car", "new": "van", "kind": "name"}])
     trial.commit({"car/a.py": 'x = "car"\ny = "nn/car/b"\n# the car here\nz = "car__HLD"\n', MANIFEST: '{"files": {}}'})
-    trial.run("apply_repo")
+    trial.run("apply_repo", exit_code=1)
     assert _files(trial)["van/a.py"] == 'x = "van"\ny = "nn/van/b"\n# the car here\nz = "van__HLD"\n'
 
 
 def test_check_finds_nothing_after_a_rename(checkout: RenameTrial) -> None:
-    checkout.commit({"AGENTS.md": "Rules.\n", "src/red_car/docs/red_car__HLD.md": "Exported.\n"})
+    checkout.commit({"AGENTS.md": "Rules.\n", "src/red_car/docs/red_car__HLD.md": "Exported.\n", PLAIN_TEXT_MASTER: "Exported.\n"})
     put(checkout.docs_file, [{"name": "red_car__AA", "folder": "NN", "text": "Of old.", "hrefs": []}])
     checkout.write_names([NAME], keep={"old/*": "a record", "doc:red_car__AA": "a record"})
     assert _plan(checkout, "check", exit_code=1)[0]["output_state"] == "names_left"

@@ -32,7 +32,7 @@ def test_titles_and_texts_change_in_every_tab(docs: RenameTrial) -> None:
     assert docs.titles()["output_state"] == "applied"
     assert docs.title("design") == "blue_van__HLD"
     assert docs.title("drive_folder") == "blue_van"
-    assert docs.text("other") == "See blue_van__HLD for red_car."
+    assert docs.written == {"design", "drive_folder"}
     result = docs.texts()
     assert result["output_state"] == "applied"
     assert docs.text("design") == "The folder blue_van holds it.\nblue_van and blue_van_manager work with blue_van."
@@ -52,8 +52,11 @@ def test_a_second_run_changes_nothing(docs: RenameTrial) -> None:
 
 @pytest.mark.parametrize("action", ["titles", "texts"])
 def test_only_the_docs_named_are_changed(docs: RenameTrial, action: str) -> None:
+    before = docs.contents()
     getattr(docs, action)("design", exit_code=None)
     assert docs.written == {"design"}
+    after = docs.contents()
+    assert {doc for doc in before["docs"] if before["docs"][doc] != after["docs"][doc]} == {"design"}
 
 
 @pytest.mark.parametrize("action", ["titles", "texts"])
@@ -159,6 +162,16 @@ def test_undo_takes_back_a_stopped_run(docs: RenameTrial, number: int, *, after_
     assert docs.contents() == before
 
 
+@pytest.mark.parametrize("action", ["titles", "texts"])
+def test_undo_takes_back_a_stopped_run_and_the_next_one(docs: RenameTrial, action: str) -> None:
+    before = docs.contents()
+    docs.change_docs(fail_at=1, fail_after_the_change=True)
+    getattr(docs, action)(exit_code=None)
+    getattr(docs, action)(exit_code=None)
+    docs.run("undo", exit_code=None)
+    assert docs.contents() == before
+
+
 # Undo
 
 
@@ -205,6 +218,51 @@ def test_undo_leaves_other_suggestions(docs: RenameTrial) -> None:
     docs.save_docs(state)
     docs.run("undo", exit_code=None)
     assert docs.text("rules") == "A rule on red_car and on\nred_car_manager. More.{> And blue_van.}"
+
+
+def test_undo_tries_again_what_it_could_not_take_back(docs: RenameTrial) -> None:
+    before = docs.contents()
+    docs.texts()
+    docs.change_docs(fail_at=len(docs.docs["writes"]) + 2, fail_as="conflict")
+    result = docs.run("undo", exit_code=1)
+    assert result["output_state"] == "partly_undone"
+    assert result["left"]
+    assert docs.contents() != before
+    assert docs.run("undo")["output_state"] == "undone"
+    assert docs.contents() == before
+
+
+def test_undo_takes_back_names_and_sentences_that_were_changed_apart(docs: RenameTrial) -> None:
+    docs.add_doc("prose", "prose__AA", "Each Red_Car uses red_car.")
+    docs.write_names([NAME], decisions=[{"find": "Each Red_Car uses", "new": "Each van uses", "why": "a sentence", "path": "prose__AA"}])
+    docs.texts("prose", "--what", "sentences", exit_code=None)
+    docs.texts("prose", "--what", "names", exit_code=None)
+    assert docs.text("prose") == "Each van uses blue_van."
+    docs.run("undo")
+    assert docs.text("prose") == "Each Red_Car uses red_car."
+
+
+@pytest.mark.parametrize("joined", [False, True], ids=["apart", "joined"])
+def test_undo_keeps_a_suggestion_that_was_there_before(docs: RenameTrial, *, joined: bool) -> None:
+    pending = {"id": "suggest.user", "old": "good", "new": "better"}
+    docs.add_doc("shared", "shared__AA", ["A ", pending, " word on red_car."], suggest=True)
+    docs.change_docs(joins="suggest.user" if joined else "")
+    result = docs.texts("shared", exit_code=1 if joined else 0)
+    assert ("shared__AA" in str(result["left"])) is joined
+    docs.run("undo", exit_code=None)
+    assert "{good>better}" in docs.text("shared")
+    if not joined:
+        assert docs.text("shared") == "A {good>better} word on red_car."
+
+
+def test_another_drive_file_is_left_to_a_person(docs: RenameTrial) -> None:
+    docs.add_doc("sheet", "red_car costs", "")
+    state = docs.docs
+    state["docs"]["sheet"]["mime_type"] = "application/vnd.google-apps.spreadsheet"
+    docs.save_docs(state)
+    result = docs.titles(exit_code=1)
+    assert "red_car costs" in str(result["left"])
+    assert docs.title("sheet") == "red_car costs"
 
 
 @pytest.mark.parametrize(
