@@ -226,8 +226,9 @@ def read_decision_item(item: object) -> DecisionItem:
 
 def find_quoted_message(item: DecisionItem, messages: list[UserMessage]) -> UserMessage | None:
     """The message that holds the item's quote: the one that the item names, or else the first."""
+    quote = item.user_quote.strip(" \n.…")  # dots may stand for words that the mini-agent left out at either end
     named = [messages[item.message - 1]] if isinstance(item.message, int) and 1 <= item.message <= len(messages) else []
-    return next((message for message in [*named, *messages] if find_quote(item.user_quote, message.text, is_prose=True)), None)
+    return next((message for message in [*named, *messages] if find_quote(quote, message.text, is_prose=True)), None)
 
 
 def find_doc_owner(docs_folder: Path, belongs_in: str) -> str:

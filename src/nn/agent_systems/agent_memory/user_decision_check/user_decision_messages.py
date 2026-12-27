@@ -16,6 +16,7 @@ from pathlib import Path
 
 from nn.agent_systems.named_agents.named_agent_session_dialog import read_session_dialog
 from nn.agent_systems.named_agents.named_agent_session_record import was_started_by_program
+from nn.operations.maintenance.transcript_sweep.transcript_sweep import redact
 
 # After a shorter message, the user may still be answering the agent's last long one.
 LONG_AGENT_TEXT_CHARACTERS = 400
@@ -40,14 +41,15 @@ class UserMessage:
 
 
 def read_typed_text(text: str) -> str:
-    """What the user typed of a USER turn's text: "" for a subagent's report or an interruption, which Claude Code also records as the user's."""
+    """What the user typed of a USER turn's text: "" for only images, and for a subagent's report or an interruption, which Claude Code also records as the user's."""
     if text.startswith(NOT_TYPED_OPENINGS):
         return ""
-    return LEADING_REMINDERS_PATTERN.sub("", text).strip()  # the desktop app puts these in front of what the user types
+    typed = LEADING_REMINDERS_PATTERN.sub("", text).strip()  # the desktop app puts these in front of what the user types
+    return typed if typed.replace("[image]", "").strip() else ""
 
 
 def read_user_messages(transcript: Path) -> list[UserMessage]:
-    """The user's messages in the transcript, oldest first, also those that the session never read."""
+    """The user's messages in the transcript, oldest first, also those that the session never read. Secrets in them are blanked, because the texts go to a mini-agent, a log and maybe another agent."""
     dialog = read_session_dialog(transcript)
     messages = []
     last_text: str | None = None
@@ -63,7 +65,7 @@ def read_user_messages(transcript: Path) -> list[UserMessage]:
                 last_long_text = turn.text
         elif turn.speaker == "USER" and turn.timestamp and (typed := read_typed_text(turn.text)):
             before = dict.fromkeys(text for text in (last_long_text, last_text) if text)
-            messages.append(UserMessage(typed, turn.timestamp, transcript.stem, tuple(before)))
+            messages.append(UserMessage(redact(typed), turn.timestamp, transcript.stem, tuple(map(redact, before))))
     return messages
 
 
