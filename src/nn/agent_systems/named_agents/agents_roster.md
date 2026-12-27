@@ -2,7 +2,7 @@
 
 Parent: [NN\_\_AA](../../../../NN__AA.md) · #suggest
 
-Owner: agent\_systems\_manager · Status: #raw · Parent Doc: [NN Directory Structure](../../PIA/directory_structure/directory_structure__AA.md) · Lifecycle: [named\_agent\_lifecycle\_\_HLD](./docs/named_agent_lifecycle__HLD.md) · GitHub Identities: [github\_accounts\_and\_tokens\_\_HLD](../../identity_and_security/docs/github_accounts_and_tokens__HLD.md)
+Owner: agent\_systems\_manager · Status: #raw · Parent Doc: [directory\_structure\_\_AA](../../PIA/directory_structure/directory_structure__AA.md) · Lifecycle: [named\_agent\_lifecycle\_\_HLD](./docs/named_agent_lifecycle__HLD.md) · GitHub Identities: [github\_accounts\_and\_tokens\_\_HLD](../../identity_and_security/docs/github_accounts_and_tokens__HLD.md)
 
 **Reference (Obsolete):** [nedsnodes-agent-seat-model.md](https://github.com/nedsnodes/nedsnodes/blob/main/docs/nedsnodes-wiki/nedsnodes-agent-seat-model.md)
 
@@ -54,18 +54,22 @@ We use many named agents, so that problems can be solved by agents with focused 
 | `benchmark_systems_manager` | Measuring what works best: experiments and A/B tests of our own methods (benchmark\_systems\_\_AA). | yes |
 | `glossaries_manager` | The words NN uses and where they are defined (glossaries\_\_AA). | yes |
 | `directory_structure_manager` | Where every file and folder goes, in Git and in Drive (directory\_structure\_\_AA). | yes |
-| `coordination_manager` | How agents work together: messages, the scratchpad, waking, and calling another agent or model (coordination\_\_AA). | yes |
+| `coordination_manager` | How agents work together: messages, waking, and calling another agent or model (coordination\_\_AA). | yes |
 | `agent_instructions_manager` | Where each kind of agent instruction belongs, and what each coding agent loads and when (agent\_instructions\_\_AA). | yes |
 | `git_and_github_manager` | How we use Git and GitHub: branches, worktrees, commits and pull requests (git\_and\_github\_\_AA). | yes |
 | `meta_tools_manager` | Tools that blend code and prompts: how to design them and which to build (meta\_tools\_\_AA). | yes |
-| `efficiency_tester` | Checks that the efficiency subsystem does what efficiency\_\_contract promises. Never reads its code or design. | yes |
-| `identity_and_security_tester` | Checks that the identity\_and\_security subsystem does what identity\_and\_security\_\_contract promises. Never reads its code or design. | yes |
-| `agent_systems_tester` | Checks that the agent\_systems subsystem does what agent\_systems\_\_contract promises. Never reads its code or design. | yes |
-| `code_review_system_tester` | Checks that the code\_review subsystem does what code\_review\_\_contract promises. Never reads its code or design. | yes |
-| `git_and_github_tester` | Checks that the git\_and\_github subsystem does what git\_and\_github\_\_contract promises. Never reads its code or design. | yes |
-| `maintenance_tester` | Checks that the maintenance subsystem does what maintenance\_\_contract promises. Never reads its code or design. | yes |
+| `efficiency_test_manager` | Decides what to test in efficiency, from [efficiency\_\_contract](../../operations/efficiency/docs/efficiency__contract.md), and judges failures. Reads the design too, but never the code. | yes |
+| `identity_and_security_test_manager` | Decides what to test in identity\_and\_security, from identity\_and\_security\_\_contract (Drive only), and judges failures. Reads the design too, but never the code. | yes |
+| `agent_systems_test_manager` | Decides what to test in agent\_systems, from agent\_systems\_\_contract (Drive only), and judges failures. Reads the design too, but never the code. | yes |
+| `code_review_system_test_manager` | Decides what to test in code\_review, from code\_review\_\_contract (Drive only), and judges failures. Reads the design too, but never the code. | yes |
+| `git_and_github_test_manager` | Decides what to test in git\_and\_github, from git\_and\_github\_\_contract (Drive only), and judges failures. Reads the design too, but never the code. | yes |
+| `maintenance_test_manager` | Decides what to test in maintenance, from maintenance\_\_contract (Drive only), and judges failures. Reads the design too, but never the code. | yes |
 | `prose_info_tester` | Checks that the prose\_info subsystem does what prose\_info\_\_contract promises. Never reads its code or design. | yes |
-| `prose_review_system_tester` | Checks that the prose\_review subsystem does what prose\_review\_\_contract promises. Never reads its code or design. | yes |
-| `test_systems_tester` | Checks that the test\_systems subsystem does what test\_systems\_\_contract promises. Never reads its code or design. | yes |
-| `tools_tester` | Checks that the tools subsystem does what tools\_\_contract promises. Never reads its code or design. | yes |
-| `design_to_main_tester` | Checks that merging (design\_to\_main/merge) does what design\_to\_main\_\_contract promises. Never reads its code or design. | yes |
+| `prose_review_system_test_manager` | Decides what to test in prose\_review, from prose\_review\_\_contract (Drive only), and judges failures. Reads the design too, but never the code. | yes |
+| `test_systems_test_manager` | Decides what to test in test\_systems, from test\_systems\_\_contract (Drive only), and judges failures. Reads the design too, but never the code. | yes |
+| `tools_test_manager` | Decides what to test in tools, from tools\_\_contract (Drive only), and judges failures. Reads the design too, but never the code. | yes |
+| `design_to_main_test_manager` | Decides what to test in merging (design\_to\_main/merge), from design\_to\_main\_\_contract (Drive only), and judges failures. Reads the design too, but never the code. | yes |
+| `agent_systems_coder` | Writes all the code of agent\_systems except the tests, from its design and contract, and brings it to main. Never reads the tests. Works for agent\_systems\_manager. | yes |
+| `agent_systems_test_coder` | Writes all the tests of agent\_systems, from its contract and test plan. Reads the design too, but never the code. Works for agent\_systems\_test\_manager. | yes |
+| `gdocs_tools_coder` | Writes all the code of gdocs\_tools except the tests, from its design and contract, and brings it to main. Never reads the tests. Works for tools\_manager. | yes |
+| `gdocs_tools_test_coder` | Writes all the tests of gdocs\_tools, from tools\_\_contract (Drive only) and tools\_\_test\_plan (Drive only). Reads the design too, but never the code. Works for tools\_test\_manager. | yes |

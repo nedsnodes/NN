@@ -1,4 +1,4 @@
-"""A world for the review tool's tests: a PR on a fake GitHub, real git repositories in a temporary folder, and fakes for claude and nn-gdocs."""
+"""A world for the review tool's tests: a PR on a fake GitHub, real git repositories in a temporary folder, and a fake claude."""
 
 from __future__ import annotations
 
@@ -25,8 +25,7 @@ from nn.identity_and_security.github_token_mint.github_token_mint import GitHubT
 
 APP_TOKEN = "token-of-nn-review1"
 CLAUDE_VERSION = "2.1.400 (Claude Code)"
-FIELDS = {"output_state", "changed", "repo", "number", "head_sha", "review_url", "summary", "findings", "cost_usd", "wall_s", "reasons", "warnings"}
-FIELDS |= {"scratchpad_entry", "replay"}
+FIELDS = {"output_state", "changed", "repo", "number", "head_sha", "review_url", "summary", "findings", "cost_usd", "wall_s", "reasons", "warnings", "replay"}
 DRY_RUN_FIELDS = {"dry_run", "planned_actions"}
 USAGE = {"input_tokens": 10, "output_tokens": 50, "output_tokens_details": {"thinking_tokens": 30}}
 
@@ -71,13 +70,10 @@ class World:
             self.copy_repositories(self.template)
         else:
             self.make_repositories()
-        self.config = self.folder / "nn-agents.json"
-        self.config.write_text(json.dumps({"scratchpad_id": "SCRATCHPAD"}))
         self.log, self.pack_dir = self.folder / "logs" / "review.jsonl", self.folder / "packs"
         self.github = FakeGitHub(login="nn-review1[bot]", user_type="Bot", head=self.head)
         self.calls: list[tuple[list[str], dict]] = []
         self.reviews: list[ClaudeCall] = []
-        self.entries: list[list[str]] = []
         self.minted: list[tuple] = []
 
     def make_repositories(self) -> None:
@@ -144,9 +140,7 @@ class World:
                 return self.done(cmd, kwargs, 1, b"", str(problem).encode())
         if name == "claude":
             return self.run_claude(cmd, kwargs)
-        assert "entry-post" in cmd, cmd
-        self.entries.append(list(cmd))
-        return self.done(cmd, kwargs, 0, b"{}")
+        raise AssertionError(f"the review tool runs only git, gh and claude, not {cmd}")
 
     @staticmethod
     def done(cmd, kwargs, code: int, out: bytes, err: bytes = b"") -> subprocess.CompletedProcess:
@@ -174,23 +168,22 @@ class World:
 
     # Running the command
 
-    def argv(self, *more: str, entry: bool = True) -> list[str]:
-        account = ["--gdocs-account", "claude", "--config", str(self.config)] if entry else ["--no-scratchpad-entry"]
-        return [str(NUMBER), *account, "--repo-dir", str(self.clone), *more]
+    def argv(self, *more: str) -> list[str]:
+        return [str(NUMBER), "--repo-dir", str(self.clone), *more]
 
     def fakes(self) -> dict:
         now = datetime(2026, 12, 20, tzinfo=UTC)
         return {"runner": self, "mint_token": self.mint, "log_path": self.log, "pack_dir": self.pack_dir, "nn_dir": self.nn_dir, "now": lambda: now}
 
-    def run(self, *more: str, entry: bool = True) -> tuple[int, dict]:
+    def run(self, *more: str) -> tuple[int, dict]:
         """Run the command, and check that its output has only promised fields, and none that is null or empty except changed."""
-        code, result = run_command(run_pull_request_mini_agent_review_cli, self.argv(*more, entry=entry), self.capsys, **self.fakes())
+        code, result = run_command(run_pull_request_mini_agent_review_cli, self.argv(*more), self.capsys, **self.fakes())
         assert "changed" in result and set(result) <= FIELDS | (DRY_RUN_FIELDS if "--dry-run" in more else set())
         assert all(value is not None and value != [] for key, value in result.items() if key != "changed")
         return code, result
 
     def assert_nothing_ran_or_was_posted(self) -> None:
-        assert (self.reviews, self.github.posts, self.entries, self.logged()) == ([], [], [], [])
+        assert (self.reviews, self.github.posts, self.logged()) == ([], [], [])
 
     def logged(self) -> list[dict]:
         return [json.loads(line) for line in self.log.read_text().splitlines()] if self.log.exists() else []

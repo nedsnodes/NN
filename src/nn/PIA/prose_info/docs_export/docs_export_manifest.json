@@ -96,21 +96,7 @@
     },
     "src/nn/agent_systems/named_agents/agents_roster.md": {
       "applied_suggestion_ids": [
-        "suggest.3iq57dyxo9ea",
-        "suggest.5oa3f6w5h0sf",
-        "suggest.7vg6kljj1y46",
-        "suggest.9f4cy7rzibqq",
-        "suggest.ahagiteogh3n",
-        "suggest.chn6nwa6ovkf",
-        "suggest.cjpuq5dcet08",
-        "suggest.cpnoyxyhdjpx",
-        "suggest.d5lmqxky9sjp",
-        "suggest.l296cx5zhjkk",
-        "suggest.pprsh0g3ja14",
-        "suggest.r3vauqts6q2u",
-        "suggest.s4nou930cvlu",
-        "suggest.xpei74t0fcvn",
-        "suggest.y8kw37fviz90"
+        "suggest.r75t2mv0hxff"
       ]
     },
     "src/nn/agent_systems/named_agents/docs/agent_reincarnation__runbook.md": {
@@ -126,16 +112,7 @@
       "applied_suggestion_ids": []
     },
     "src/nn/common/docs/NN_principles.md": {
-      "applied_suggestion_ids": [
-        "suggest.1ozhfdc5zz89",
-        "suggest.b902baskjum",
-        "suggest.cccan47hin1v",
-        "suggest.db1wa8tomi8h",
-        "suggest.dc3usr2mvbd3",
-        "suggest.fnk42evpau74",
-        "suggest.ft8dvivw505j",
-        "suggest.rbx9knynxw95"
-      ]
+      "applied_suggestion_ids": []
     },
     "src/nn/common/docs/root_cause.md": {
       "applied_suggestion_ids": [

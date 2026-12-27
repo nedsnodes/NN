@@ -495,6 +495,7 @@ def is_list_folder(command):
 
 @pytest.mark.parametrize("crashed", [False, True], ids=["new", "resumed"])
 def test_a_start_brings_the_instructions_file_up_to_date_without_googles_escapes(box, start, crashed):
+    box.write_config(scratchpad_id=None)  # the export needs only folder_id
     if crashed:
         crash(box)
     box.docs[INSTRUCTIONS_ID] = DOC_WITH_ESCAPES
@@ -1632,8 +1633,6 @@ def close(noted):
             noted.name,
             ACCOUNT,
             hand_off=hand_off,
-            cursor="",
-            docs_account="claude",
             paths=noted.park_paths,
             run=noted.run,
             sleep=noted.sleep,
@@ -1877,9 +1876,18 @@ def test_a_note_of_10000_bytes_is_whole(parked, start_and_read_prompt):
     assert note in start_and_read_prompt()[1]
 
 
-@pytest.mark.parametrize("value", [False, "true", 1, None], ids=repr)
-def test_any_other_value_of_session_note_means_the_handoff_doc_and_the_scratchpad(box, start_and_read_prompt, value):
-    box.use_session_notes(value)
+@pytest.mark.parametrize("agents", [{}, None, {NAME: {"github_account": ACCOUNT}}], ids=["not in agents", "no agents", "no session_note"])
+def test_an_agent_that_the_config_does_not_describe_gets_its_note_after_a_park(noted, start, close, start_and_read_prompt, agents):
+    noted.write_config(agents=agents)
+    old = start()[1]["session_id"]
+    write_noted_transcript(noted, old)
+    close(old)
+    _, text = start_and_read_prompt()
+    assert_holds_the_last_session(noted, text)
+
+
+def test_session_note_false_means_the_handoff_doc_and_the_scratchpad(box, start_and_read_prompt):
+    box.use_session_notes(False)
     box.docs[SCRATCHPAD_ID] = SCRATCHPAD
     _, text = start_and_read_prompt()
     assert box.docs[HANDOFF_ID].strip() in text and all(entry in text for entry in NEW)

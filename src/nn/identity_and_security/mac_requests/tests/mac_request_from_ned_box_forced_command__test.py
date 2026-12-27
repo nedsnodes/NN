@@ -2,19 +2,18 @@
 
 from __future__ import annotations
 
-import os
 import re
-import resource
 import subprocess
 import sys
 
 import pytest
 
-from nn.identity_and_security.mac_requests import mac_request_from_ned_box_forced_command as forced_command
 from nn.identity_and_security.mac_requests.tests.mac_request_fakes__common import (
     DOC_ID,
     DOC_URL,
     FORCED_COMMAND_PATH,
+    OPEN_ACKNOWLEDGEMENT,
+    OPEN_REQUEST,
     REFUSAL_START,
     Mac,
     files_under,
@@ -22,7 +21,6 @@ from nn.identity_and_security.mac_requests.tests.mac_request_fakes__common impor
 )
 
 TIME = r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{6}Z"
-OPEN_REQUEST = f"open {DOC_ID}"
 
 
 def log_line(outcome: str, request: str = OPEN_REQUEST, **ago: float) -> str:
@@ -33,21 +31,14 @@ def assert_reason_on_stderr(result: subprocess.CompletedProcess[str]) -> None:
     assert any(line.startswith(REFUSAL_START) for line in result.stderr.splitlines()), result.stderr
 
 
+def assert_says_what_to_send(result: subprocess.CompletedProcess[str]) -> None:
+    (line,) = [line for line in result.stderr.splitlines() if line.startswith("Send exactly:")]
+    for text in ("wake nn-leader", "open ", "open_doc_on_mac", "open_nn_leader_on_mac"):
+        assert text in line
+
+
 def assert_says_the_log_failed(mac: Mac, result: subprocess.CompletedProcess[str]) -> None:
     assert "log" in result.stderr.replace(str(mac.folder), "")  # pytest names the folder after the test, so its path may hold "log"
-
-
-def test_the_names_that_may_be_woken() -> None:
-    assert forced_command.WAKE_AGENT_NAMES == ("agy",)
-
-
-def test_a_wake_replaces_agys_file_with_the_time_and_acknowledges_it(mac: Mac) -> None:
-    result = mac.run("wake agy")
-    assert (result.returncode, result.stdout.splitlines()[-1]) == (0, "nn-wake-ack agy"), result.stderr
-    assert list(mac.wake_files()) == ["agy"]
-    assert re.fullmatch(TIME + "\n", mac.wake_files()["agy"])
-    assert mac.outcomes() == ["accepted", "woken"]
-    assert (mac.open_calls(), mac.launchctl_calls()) == ([], [])
 
 
 @pytest.mark.parametrize("doc_id", [DOC_ID, "a" * 20, "Z" * 100, "-a" * 10, "0123456789" * 2, "_" * 20])
@@ -56,19 +47,14 @@ def test_an_open_runs_open_once_with_exactly_the_promised_arguments(mac: Mac, do
     assert (result.returncode, result.stdout.splitlines()[-1]) == (0, f"nn-open-ack {doc_id}"), result.stderr
     assert mac.open_calls() == [["-a", "Brave Browser", f"https://docs.google.com/document/d/{doc_id}/edit"]]
     assert mac.outcomes() == ["accepted", "opened"]
-    assert mac.wake_files() == {}
 
 
 BAD_REQUESTS = [
     None,
     "",
     "wake",
-    "wake agy ",
-    " wake agy",
-    "wake  agy",
-    "wake agy\n",
-    "wake agy nn-leader",
-    "wake AGY",
+    "wake agy",
+    " wake nn-leader",
     "wake nn-leader ",
     "wake nn-leader\n",
     "wake  nn-leader",
@@ -76,8 +62,8 @@ BAD_REQUESTS = [
     "wake nn-leader agy",
     "open nn-leader",
     "wake codex",
-    "wake ../agy",
-    "wake agy;touch x",
+    "wake ../nn-leader",
+    "wake nn-leader;touch x",
     "open",
     f"OPEN {DOC_ID}",
     f"open  {DOC_ID}",
@@ -102,7 +88,8 @@ def test_anything_else_is_refused_logged_on_one_line_and_does_nothing(mac: Mac, 
     result = mac.run(request_text)
     assert (result.returncode, result.stdout) == (2, "")
     assert_reason_on_stderr(result)
-    assert (mac.open_calls(), mac.launchctl_calls(), mac.wake_files()) == ([], [], {})
+    assert_says_what_to_send(result)
+    assert (mac.open_calls(), mac.launchctl_calls()) == ([], [])
     (line,) = mac.log_lines()
     time, outcome, request = line.split(" ", 2)
     assert re.fullmatch(TIME, time) and (outcome, request) == ("refused", repr(request_text))
@@ -123,48 +110,6 @@ def test_an_open_that_fails_exits_7(mac: Mac, failure: str) -> None:
     assert mac.outcomes() == ["accepted", "open-failed"]
 
 
-# The wake file
-
-
-def test_two_wakes_in_a_row_leave_different_text(mac: Mac) -> None:
-    mac.run("wake agy")
-    first = mac.wake_files()["agy"]
-    mac.run("wake agy")
-    assert mac.wake_files()["agy"] != first
-
-
-def test_the_wake_file_is_replaced_whole_not_written_in_place(mac: Mac) -> None:
-    mac.wake_folder.mkdir(parents=True)
-    wake_file = mac.wake_folder / "agy"
-    wake_file.write_text("the old line\n")
-    opened_before = mac.folder / "what a reader that opened the old file sees"
-    os.link(wake_file, opened_before)
-    assert mac.run("wake agy").returncode == 0
-    assert opened_before.read_text() == "the old line\n"
-    assert re.fullmatch(TIME + "\n", mac.wake_files()["agy"])
-
-
-def test_a_wake_that_fails_exits_6_and_keeps_the_old_file_alone(mac: Mac) -> None:
-    mac.wake_folder.mkdir(parents=True)
-    (mac.wake_folder / "agy").write_text("the old line\n")
-    mac.wake_folder.chmod(0o500)
-    try:
-        result = mac.run("wake agy")
-    finally:
-        mac.wake_folder.chmod(0o700)
-    assert (result.returncode, result.stdout) == (6, "")
-    assert_reason_on_stderr(result)
-    assert mac.wake_files() == {"agy": "the old line\n"}
-    assert mac.outcomes() == ["accepted", "wake-failed"]
-
-
-def test_a_wake_folder_that_cannot_be_created_exits_6(mac: Mac) -> None:
-    mac.wake_folder.parent.mkdir(parents=True)
-    mac.wake_folder.write_text("a file where the folder belongs")
-    result = mac.run("wake agy")
-    assert (result.returncode, result.stdout, mac.outcomes()) == (6, "", ["accepted", "wake-failed"])
-
-
 def test_there_is_no_limit_on_how_many_docs_may_be_opened(mac: Mac) -> None:
     mac.write_log(log_line("accepted") * 1000)
     assert [mac.run(OPEN_REQUEST).returncode for _ in range(12)] == [0] * 12
@@ -177,10 +122,10 @@ def test_there_is_no_limit_on_how_many_docs_may_be_opened(mac: Mac) -> None:
 def test_existing_log_lines_are_never_changed(mac: Mac) -> None:
     old = b"an old line\n\xff not text\n" + log_line("accepted", minutes=600).encode()
     mac.write_log(old)
-    for request in ("wake agy", "wake codex", OPEN_REQUEST):
+    for request in ("wake agy", OPEN_REQUEST):
         mac.run(request)
     assert mac.log.read_bytes().startswith(old)
-    assert len(mac.log.read_bytes().splitlines()) == 3 + 2 + 1 + 2
+    assert len(mac.log.read_bytes().splitlines()) == 3 + 1 + 2
 
 
 def test_the_accepted_line_is_written_before_open_runs(mac: Mac) -> None:
@@ -193,7 +138,7 @@ def test_the_accepted_line_is_written_before_open_runs(mac: Mac) -> None:
 
 @pytest.mark.parametrize(
     ("request_text", "exit_code", "outcomes"),
-    [("wake agy", 0, ["accepted", "woken"]), (OPEN_REQUEST, 0, ["accepted", "opened"]), ("wake codex", 2, ["refused"])],
+    [(OPEN_REQUEST, 0, ["accepted", "opened"]), ("wake agy", 2, ["refused"])],
 )
 def test_a_log_that_can_be_added_to_but_not_read_is_enough(mac: Mac, request_text: str, exit_code: int, outcomes: list[str]) -> None:
     mac.write_log("")
@@ -209,10 +154,7 @@ READ_ONLY, FOLDER_AT_LOG, FILE_AT_FOLDER = "a read-only log", "a folder at the l
 
 @pytest.mark.parametrize(
     ("in_the_way", "request_text", "exit_code"),
-    [
-        *((in_the_way, OPEN_REQUEST, 3) for in_the_way in (READ_ONLY, FOLDER_AT_LOG, FILE_AT_FOLDER)),
-        *((in_the_way, *case) for in_the_way in (READ_ONLY, FOLDER_AT_LOG, FILE_AT_FOLDER) for case in (("wake agy", 3), ("wake codex", 2))),
-    ],
+    [(in_the_way, *case) for in_the_way in (READ_ONLY, FOLDER_AT_LOG, FILE_AT_FOLDER) for case in ((OPEN_REQUEST, 3), ("wake nn-leader", 3), ("wake agy", 2))],
 )
 def test_a_request_that_cannot_be_logged_does_nothing(mac: Mac, in_the_way: str, request_text: str, exit_code: int) -> None:
     if in_the_way == READ_ONLY:
@@ -225,7 +167,7 @@ def test_a_request_that_cannot_be_logged_does_nothing(mac: Mac, in_the_way: str,
     result = mac.run(request_text)
     assert (result.returncode, result.stdout) == (exit_code, "")
     assert_reason_on_stderr(result)
-    assert (mac.open_calls(), mac.wake_files()) == ([], {})
+    assert (mac.open_calls(), mac.launchctl_calls()) == ([], [])
 
 
 @pytest.mark.parametrize(("open_exit", "exit_code"), [(0, 0), (1, 7)])
@@ -236,37 +178,31 @@ def test_an_open_whose_second_log_line_fails_keeps_its_exit_and_says_so(mac: Mac
     assert_says_the_log_failed(mac, result)
 
 
-def test_a_wake_whose_second_log_line_fails_still_exits_0_and_says_so(mac: Mac) -> None:
-    accepted_line = log_line("accepted", "wake agy")
-    old = "x" * 200 + "\n"
-    mac.write_log(old)
-    room = len(old) + len(accepted_line)  # the log may grow by the accepted line and no more
-    result = mac.run("wake agy", before_start=lambda: resource.setrlimit(resource.RLIMIT_FSIZE, (room, room)))
-    assert (result.returncode, result.stdout.splitlines()[-1]) == (0, "nn-wake-ack agy")
-    assert re.fullmatch(TIME + "\n", mac.wake_files()["agy"])
-    assert_says_the_log_failed(mac, result)
-
-
 # What a run changes, and the Mac's own Python
 
 
-def test_a_run_changes_only_the_wake_file_and_the_log(mac: Mac) -> None:
-    for request in ("wake agy", OPEN_REQUEST, "wake codex"):
+def test_a_run_changes_only_the_log(mac: Mac) -> None:
+    """A wake file that the old forced command left stays as it is, too."""
+    old_wake_file = mac.home / ".local" / "state" / "nn-agents" / "wake" / "agy"
+    old_wake_file.parent.mkdir(parents=True)
+    old_wake_file.write_text("the old line\n")
+    before = files_under(mac.home)
+    for request in ("wake agy", OPEN_REQUEST):
         mac.run(request)
-    files = {path for path, content in files_under(mac.home).items() if content is not None}
-    assert files == {".claude/mac-window-opened-for-ned-box.log", ".local/state/nn-agents/wake/agy"}
+    after = files_under(mac.home)
+    assert after.pop(".claude/mac-window-opened-for-ned-box.log")
+    assert after == {**before, ".claude": None}
 
 
-def test_it_runs_as_a_file_under_python_3_9(mac: Mac) -> None:
-    python39 = subprocess.run(["uv", "python", "find", "--no-project", "3.9"], check=False, capture_output=True, text=True).stdout.strip()
-    if not python39:
-        pytest.skip("no Python 3.9 installed (uv python install 3.9)")
-    result = mac.run("wake agy", program=[python39, "-I", str(FORCED_COMMAND_PATH)])
-    assert (result.returncode, list(mac.wake_files())) == (0, ["agy"]), result.stderr
-    result = mac.run(OPEN_REQUEST, program=mac.program(python39))
-    assert (result.returncode, len(mac.open_calls())) == (0, 1), result.stderr
-
-
-def test_it_runs_as_a_file_under_this_python(mac: Mac) -> None:
-    result = mac.run("wake agy", program=[sys.executable, "-I", str(FORCED_COMMAND_PATH)])
-    assert (result.returncode, result.stdout.splitlines()[-1]) == (0, "nn-wake-ack agy")
+@pytest.mark.parametrize("version", ["3.9", "this one"])
+def test_it_runs_as_a_file(mac: Mac, version: str) -> None:
+    python = sys.executable
+    if version == "3.9":
+        python = subprocess.run(["uv", "python", "find", "--no-project", "3.9"], check=False, capture_output=True, text=True).stdout.strip()
+        if not python:
+            pytest.skip("no Python 3.9 installed (uv python install 3.9)")
+    result = mac.run("wake agy", program=[python, "-I", str(FORCED_COMMAND_PATH)])
+    assert (result.returncode, result.stdout, mac.outcomes()) == (2, "", ["refused"]), result.stderr
+    assert_reason_on_stderr(result)
+    result = mac.run(OPEN_REQUEST, program=mac.program(python))
+    assert (result.returncode, result.stdout.splitlines()[-1:], len(mac.open_calls())) == (0, [OPEN_ACKNOWLEDGEMENT], 1), result.stderr

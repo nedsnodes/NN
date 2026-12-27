@@ -36,6 +36,7 @@ class TextRange:
     link: dict[str, Any] | None = None
     link_url: str | None = None
     ends_in_link: bool = False
+    text: str = ""  # the doc's own characters there; a [[TITLE]] in the text to find may have matched TITLE
 
     def to_api_range(self) -> dict[str, Any]:
         payload: dict[str, Any] = {
@@ -365,6 +366,7 @@ def find_text_range(
     uniform_link = dict(first_link) if first_link is not None and all(obj == first_link for obj in span_objs) else None
     uniform_url = str(uniform_link["url"]) if uniform_link and uniform_link.get("url") else None
     return TextRange(
+        text=full_text[found_pos : found_pos + needle_len],
         start_index=starts[found_pos],
         end_index=ends[last_char_idx],
         tab_id=resolved_tab_id,
@@ -1005,6 +1007,13 @@ def _header_line_without_rule(body_content: list[dict[str, Any]]) -> list[dict[s
 
 ChangeMode = Literal["auto", "edit", "suggest"]
 _SUGGEST_TAG_RE = re.compile(r"(?<![\w-])#suggest(?![\w-])")
+# Ends the mode_reason when the doc's tag chose suggestions, also when none was made, as in a dry run. Google can join a new
+# suggestion, or a part of it, to the one beside it, which may be another agent's.
+CHECK_FOR_PAC = (
+    "If a change in this call is PAC (NN_glossary), such as a new name or a link, and the doc isn't AGENTS, make it with --mode edit instead. If this "
+    "call has suggested it, first withdraw all the suggestions it made for it with delete-suggestion, but if any of them also holds other changes, "
+    "leave them all as they are."
+)
 
 
 def resolve_write_mode(raw: dict[str, Any], mode: ChangeMode, tab_id: str | None, tab_id_only: bool) -> tuple[str, str]:
@@ -1018,7 +1027,7 @@ def resolve_write_mode(raw: dict[str, Any], mode: ChangeMode, tab_id: str | None
     if tab_id is not None and not _SUGGEST_TAG_RE.search(text):
         text = _tab_header_text(select_tab(raw)[0])  # the first tab's tag covers the whole doc
     if _SUGGEST_TAG_RE.search(text):
-        return "SUGGEST", "the doc's header carries #suggest"
+        return "SUGGEST", f"the doc's header carries #suggest. {CHECK_FOR_PAC}"
     return "EDIT", "the doc's header has no #suggest tag, so #edit (the default) applies"
 
 

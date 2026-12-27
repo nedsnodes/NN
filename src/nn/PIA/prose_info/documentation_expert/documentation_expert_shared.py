@@ -26,7 +26,7 @@ from nn.PIA.prose_info.docs_export.docs_export import MANIFEST_REL_PATH
 
 Runner = Callable[..., subprocess.CompletedProcess]
 
-DOCUMENTATION_EXPERT_ASK_COMMAND = "uv run --project ~/NN python -m nn.PIA.prose_info.documentation_expert.documentation_expert_ask"
+DOCUMENTATION_EXPERT_ASK_COMMAND = "ask_docs"
 DOCUMENTATION_EXPERT_REFRESH_COMMAND = "uv run --project ~/NN python -m nn.PIA.prose_info.documentation_expert.documentation_expert_refresh"
 # Opus 5.5 answered 27 of 27 graded test questions correctly (Sonnet 5.5: 25 of 27) for about $0.065 a question.
 # Its successor Opus 5.6, at the same price, replaced it untested (the user, 2026-12-21: "any place where we say to use
@@ -111,7 +111,7 @@ DOCUMENTATION_EXPERT_CONFIG = SystemExpertConfig(
     name="documentation-expert",
     manager="prose_info_manager",
     source="the docs",
-    search_yourself="Search the docs yourself instead (grep -ril --include='*.md' WORD ~/NN/*.md ~/NN/src/nn) and carry on; a failed ask never blocks your work.",
+    search_yourself="Search the docs yourself instead (grep -ril --include='*.md' WORD ~/NN/*.md ~/NN/src/nn ~/NN/.agents/skills/merge) and carry on; a failed ask never blocks your work.",
     corpus_description="the whole NN documentation corpus: AGENTS.md, README.md, the merge skill and every doc exported from Google Docs to origin/main",
     corpus_files=("AGENTS.md", "README.md", ".agents/skills/merge/SKILL.md"),
     system_prompt_file=DOCUMENTATION_EXPERT_SYSTEM_PROMPT_FILE,

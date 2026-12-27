@@ -328,16 +328,48 @@ class _CitationCheckArgumentParser(argparse.ArgumentParser):
         self.exit(2, f"{CITATION_CHECK_TOOL_NAME}: error: {message}\n")
 
 
+USER_WORDS_HELP = r"""to check that the user said something:
+  In a chat: SOURCE is the agent whose chat it was, usually nn-leader. Add --only_user and --since DATE. A spot marked
+    pasted doesn't count, because the user copied those words from somewhere else.
+  In a comment on a Google Doc: SOURCE is the doc's link, without --only_user and --since. The spot must have a
+    comment_id, and its author must be the user's own account.
+  In a Google Doc's text, such as after "Answer:": this tool can't tell who typed it. On ned-box, list the reports of
+    what the user typed there. They are in nn-leader's chat record, as output of nn-gdocs human-edits-watch, and this
+    command leaves out reports that somebody only quoted in a message. Put the doc's ID in place of DOC_ID:
+      grep -hF '\"kind\": \"answer\"' ~/.local/state/nn-agents/mac-transcripts/*nn-leader*/*.jsonl | jq -cR '
+        fromjson?
+        | (select(.type == "user") | .message.content[]? | select(.type == "tool_result") | .content | (.[]?.text, strings)),
+          (select(.origin.kind? == "task-notification") | .message.content),
+          (.attachment | select(.type? == "queued_command" and .origin.kind? == "task-notification") | .prompt)
+        | strings | split("\n")[] | capture("(?<report>[{]\"kind\": \"answer\".*[}])").report | fromjson?
+        | select(.document_id == "DOC_ID")'
+    The words count only if a report has them as its answer, without the tag coalesced_with_agent_edit, which means that
+    an agent may have typed them. If the user changed the answer later, only the newest report counts. No report comes
+    when the user deletes an answer, so if the words are no longer in the doc, ask nn-leader. If item_title is null, or
+    that item of the doc has more than one question, the report doesn't say which question was answered: compare its time
+    with the doc, or ask nn-leader.
+  nn-leader's chat record is about a minute behind, so if the words or the report aren't there yet, look again for up to
+  5 minutes. The words must clearly cover what you are about to do. If you can't find them, or they don't, you have no
+  approval: ask nn-leader."""
+
+
 def build_citation_check_parser() -> argparse.ArgumentParser:
     parser = _CitationCheckArgumentParser(
         prog=CITATION_CHECK_COMMAND,
         allow_abbrev=False,
         description="Exit 0 if the source contains the quote, 1 if it doesn't, 2 if the tool could not tell. Prints where, as JSON.",
+        epilog=USER_WORDS_HELP,
+        formatter_class=argparse.RawDescriptionHelpFormatter,
     )
     parser.add_argument(
         "source", metavar="SOURCE", help="a file's path, a link to a Google Doc or to GitHub, a session ID, or a named agent's name for all its sessions"
     )
-    parser.add_argument("--quote", required=True, metavar="TEXT", help='the exact words to look for; "-" reads them from stdin')
+    parser.add_argument(
+        "--quote",
+        required=True,
+        metavar="TEXT",
+        help='the exact words to look for; "-" reads them from stdin, as in --quote - < FILE, so that the shell can\'t change a $ or a backtick',
+    )
     parser.add_argument("--commit", metavar="HASH", help="read the file as it was at this commit, not as it is on disk")
     parser.add_argument("--since", metavar="DATE", type=date.fromisoformat, help="leave out messages from before this day, such as 2026-12-20 (Pacific time)")
     parser.add_argument("--only_user", action="store_true", help="in a session, search only what the user wrote")

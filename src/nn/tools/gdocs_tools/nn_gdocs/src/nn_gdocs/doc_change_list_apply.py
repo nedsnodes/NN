@@ -34,6 +34,7 @@ from nn_gdocs.doc_name_links import DocNameLinker, NameFinder, find_no_names
 from nn_gdocs.doc_text_index import (
     _HEADER_LAST_EDIT_RE,
     _HEADING_STYLES,
+    CHECK_FOR_PAC,
     ChangeMode,
     TextAround,
     TextRange,
@@ -267,9 +268,13 @@ def plan_doc_changes(
         elif not isinstance(text, str) or (op not in ("replace", "table_cell_set") and not text):
             plan.results.append(_refuse(i, op, "invalid", 'text must be a string, non-empty except for replace and table_cell_set, where "" deletes'))
             continue
-        if names and op not in ("comment", "reply", "replace"):  # a replace first has to know whether it changes anything
+        if names and op not in ("comment", "reply", "replace", "insert_after"):  # these two first need their place in the doc
             try:
-                text = names.write_out_short_links(text) if isinstance(text, str) else text
+                if op == "append":
+                    end = body_end_index(raw, tab_id=tab_id, tab_id_only=tab_id_only)[0]
+                    text = names.write_out_short_links(text, around=text_around(body, end, end))
+                elif isinstance(text, str):
+                    text = names.write_out_short_links(text)
                 cells = [names.write_out_short_links(c) for c in cells] if op == "table_row_insert" else cells
             except ValueError as exc:
                 plan.results.append(_refuse(i, op, "invalid", str(exc)))
@@ -342,6 +347,7 @@ def plan_doc_changes(
                 if op == "insert_after":
                     span = (target.end_index, target.end_index)
                     place = paragraph_at(raw, target.end_index, tab_id=tab_id, tab_id_only=tab_id_only)
+                    text = names.write_out_short_links(text, around=text_around(body, *span)) if names else text
                     reqs = build_insert_after_requests(
                         target,
                         text,
@@ -361,7 +367,7 @@ def plan_doc_changes(
                         find, text, target, at_paragraph_start=at_start, preserve_link=change.get("preserve_link", True), place=place
                     )
                     takes_link_off = not change.get("preserve_link", True) and text == short_links_as_words(find)
-                    new = names.write_out_short_links(text) if names and not is_same else text
+                    new = names.write_out_short_links(text, replaced=target.text, around=text_around(body, *span)) if names and not is_same else text
                     reqs = build_replace_requests(
                         target,
                         new,
@@ -878,7 +884,7 @@ def apply_doc_changes(
         "output_state": state,
         "changed": changed,
         "write_mode": "MIXED",
-        "mode_reason": "the doc's header carries #suggest, so changes to its text are suggestions and changes to its header alone are direct edits",
+        "mode_reason": f"the doc's header carries #suggest, so changes to its text are suggestions and changes to its header alone are direct edits. {CHECK_FOR_PAC}",
         "revision_id": edited.get("revision_id", suggested["revision_id"]),
         "last_edit": edited["last_edit"] or suggested["last_edit"],
         "changes": results,
