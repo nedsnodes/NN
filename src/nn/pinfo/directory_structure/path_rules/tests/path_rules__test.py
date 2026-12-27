@@ -120,6 +120,31 @@ def test_no_path_is_named_where_more_than_one_could_be_right(path: str, rule: st
     assert rule in problem.rules
 
 
+@pytest.mark.parametrize(
+    ("rule", "wrong", "right", "action"),
+    [
+        ("files_directly_in_src_nn", "helpers.py", "common/text_lines_sort__common.py", "set_aside"),
+        ("directory_name", "marketing/lerner1_website/doc-sync/check.mjs", "marketing/lerner1_website/doc_sync/check.mjs", "tell"),
+        ("job_file_name", "tools/sort-lines.timer", "tools/nn-sort-lines.timer", "tell"),
+        ("file_name", "marketing/lerner1_website/image-manifest.json", "marketing/lerner1_website/image_manifest.json", "tell"),
+        (
+            "known_subtype",
+            "pinfo/prose_review/cold_read/cold_read__answer_format__prompt.md",
+            "pinfo/prose_review/cold_read/cold_read_answer_format__prompt.md",
+            "move",
+        ),
+        ("tests_folder", "marketing/lerner1_website/doc_sync/package__test.py", "marketing/lerner1_website/doc_sync/tests/package__test.py", "move"),
+        ("docs_folder", "operations/efficiency/efficiency__contract.md", "operations/efficiency/docs/efficiency__contract.md", "set_aside"),
+        ("kept_out_of_docs", "tools/docs/sort_lines__prompt.md", "tools/sort_lines__prompt.md", "set_aside"),
+    ],
+)
+def test_the_examples_of_path_rules_HLD(rule: str, wrong: str, right: str, action: str) -> None:
+    problem = _check(f"src/nn/{wrong}")
+    assert (problem.rules, problem.action) == ((rule,), action)
+    assert problem.right_path == (f"src/nn/{right}" if action == "move" else None)
+    assert _check(f"src/nn/{right}") is None
+
+
 def test_a_name_that_could_mean_two_things_says_nothing_about_its_folder() -> None:
     problem = _check("src/nn/tools/sort--test.py")
     assert (problem.rules, problem.action) == (("file_name",), "tell")

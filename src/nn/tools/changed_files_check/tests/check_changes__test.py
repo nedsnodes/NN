@@ -116,7 +116,7 @@ def test_a_committed_reason_answers_the_finding_until_the_file_goes(repo: Repo, 
     code, output = check()
     assert code == 1 and [(finding["path"], finding["rule"]) for finding in output["findings"]] == [(kept_file, "changed_files_check.left_reason")]
     text = "\n".join(output["reasons"])
-    assert f"rm --cached -- {kept_file}" in text and "keep_file" in text and "--reason" not in text and "move it yourself" not in text
+    assert f"rm --cached -- {kept_file}" in text and "keep_file" in text and "--reason" not in text and "choose the right path" not in text
     assert all(line["rule"] != "changed_files_check.left_reason" for line in read_lines(repo.home))
     repo.git("rm", "--quiet", kept_file)
     assert check()[0] == 0

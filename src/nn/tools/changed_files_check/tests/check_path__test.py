@@ -66,8 +66,9 @@ def test_it_says_when_it_cant_tell(repo: Path, tmp_path_factory: pytest.TempPath
     assert output["output_state"] == "error" and ("not a git repository" if folder else "origin/main") in output["reasons"][0]
 
 
-def test_a_path_outside_the_worktree_is_an_error(repo: Path, capsys: pytest.CaptureFixture) -> None:
-    assert main(["check_path", "../elsewhere/sort_lines.py"], repo) == 2
+@pytest.mark.parametrize("path", ["../elsewhere/sort_lines.py", ".."])
+def test_a_path_outside_the_worktree_is_an_error(repo: Path, capsys: pytest.CaptureFixture, path: str) -> None:
+    assert main(["check_path", path], repo) == 2
     assert "outside" in json.loads(capsys.readouterr().out)["reasons"][0]
 
 
