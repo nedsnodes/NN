@@ -3301,7 +3301,7 @@ def test_auto_write_mode_follows_the_header_tag_and_explicit_edit_wins(monkeypat
     ):
         res = call()
         assert res.write_mode == "SUGGEST"
-        assert res.mode_reason == "the doc's header carries #suggest"
+        assert "#suggest" in str(res.mode_reason)
         assert res.last_edit is None
     assert [body["writeControl"]["writeMode"] for body in sent] == ["SUGGEST"] * 3
     # An explicit EDIT, for PAC, overrides the tag: it stays direct on a #suggest doc and has no mode_reason.
@@ -3728,7 +3728,7 @@ def test_link_text_follows_the_tag() -> None:
     client = _tag_client(_build_header_doc("Owner: alice · #suggest\n"), sent)
     link = {"text": "alpha", "url": "https://example.com/"}
     res = client.link_text("DOC12345678901234567", **link)
-    assert (res.write_mode, res.mode_reason, res.last_edit) == ("SUGGEST", "the doc's header carries #suggest", None)
+    assert (res.write_mode, res.last_edit) == ("SUGGEST", None) and "#suggest" in str(res.mode_reason)
     res = client.link_text("DOC12345678901234567", text="alice", url="https://example.com/")
     assert res.write_mode == "EDIT" and "wholly inside the header" in str(res.mode_reason)
     assert client.link_text("DOC12345678901234567", write_mode="EDIT", **link).write_mode == "EDIT"

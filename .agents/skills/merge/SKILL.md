@@ -55,7 +55,7 @@ The author merges, or nn-leader, and only through the launcher:
 sudo -n -u nn-merge-gate /usr/local/bin/nn-merge-gate merge NUMBER
 ```
 
-Add `--dry-run` to check without merging. Just before merging, the tool runs the combined test: it tests the PR combined with the latest main, one PR at a time. If nothing else blocks the PR, a dry run also runs the whole combined test and holds the merge lock, so it takes as long as a merge: don't run one just before the real merge.
+Add `--dry-run` to check without merging. Just before merging, the tool runs the combined test: it tests the PR combined with the latest main, together with any other PRs that are waiting to merge then. If that test fails, each PR is tested alone, so a failure that you see is your own PR's. If nothing else blocks the PR, a dry run also runs the whole combined test and holds the merge lock, so it takes as long as a merge: don't run one just before the real merge.
 
 Exit 0 means merged (with `--dry-run`, that it would merge), 1 blocked, 2 error. The command prints one JSON object. Do what its reasons and warnings say:
 - "failed when combined with main" or "conflicts with main": merge origin/main into the branch, fix the failure or the conflict, and get the new head reviewed.
