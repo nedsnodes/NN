@@ -23,6 +23,8 @@ class World:
         self.runs: dict[int, str | None] = {}
         self.branches: dict[int, str | None] = {}
         self.unreachable = False
+        self.silent_commits: set[int] = set()
+        self.lost: set[int] = set()
         self.deaf: set[str] = set()
         self.sender_fails: Exception | None = None
         self.messages: list[tuple[str, str]] = []
@@ -32,6 +34,8 @@ class World:
             raise OSError("zoo: no answer")
         if path.startswith("/commits/"):
             number = int(path.split("/")[2], 16)
+            if number in self.silent_commits:
+                raise OSError("zoo: no answer")
             branch = self.branches.get(number, f"{AUTHOR}/task_{number}")
             pull = {"number": 900 + number, "title": f"Zoo change {number}", "head": {"ref": branch}, "merged_at": "2026-12-26T00:00:00Z"}
             return [{**pull, "merge_commit_sha": sha(number), "base": {"ref": "main"}, "state": "closed"}] if branch else []
@@ -60,8 +64,9 @@ class World:
         names = command[command.index("--to") + 1].split(",")
         if self.sender_fails:
             raise self.sender_fails
-        sent = [name for name in names if name not in self.deaf]
-        refused = {name: "zoo: not running" for name in names if name in self.deaf}
+        lost = any(url(number) in kwargs["input"] for number in self.lost)
+        refused = {name: "zoo: not running" for name in names if lost or name in self.deaf}
+        sent = [name for name in names if name not in refused]
         self.messages += [(name, kwargs["input"]) for name in sent]
         answer = {"output_state": "not_sent" if refused else "sent", "sent": sent, "refused": refused, "unknown": {}}
         return subprocess.CompletedProcess(command, 1 if refused else 0, json.dumps(answer), "")
@@ -119,6 +124,17 @@ def test_a_run_still_going_at_the_first_start_is_reported_when_it_fails(tmp_path
     world.runs[2] = "failure"
     assert world.start()["output_state"] == "main_broken"
     assert world.blamed() == [2]
+
+
+def test_when_main_already_fails_at_the_first_start_a_pass_must_come_before_a_report(tmp_path, capsys):
+    world = World(tmp_path / "state.json", capsys)
+    world.runs = {1: "success", 2: "failure", 3: "cancelled"}
+    world.start()
+    world.runs[4] = "failure"
+    assert world.start()["output_state"] == "nothing_new"
+    world.runs |= {5: "success", 6: "failure"}
+    assert world.start()["run_url"] == url(6)
+    assert world.blamed() == [6]
 
 
 @pytest.mark.parametrize("conclusion", ["failure", "timed_out", "startup_failure"])
@@ -179,6 +195,38 @@ def test_a_break_before_a_run_that_is_still_going_is_reported_at_once(world):
     world.runs[12] = "success"
     assert world.start()["output_state"] == "nothing_new"
     assert world.blamed() == [11]
+
+
+@pytest.mark.parametrize("conclusion", ["cancelled", "skipped", "neutral", "action_required", "stale"])
+def test_only_success_counts_as_a_pass_and_the_rest_changes_nothing(world, conclusion):
+    world.runs[11] = conclusion
+    assert world.start()["output_state"] == "nothing_new"
+    world.runs |= {12: "failure", 13: conclusion, 14: "failure"}
+    assert world.start()["run_url"] == url(12)
+    world.runs |= {15: "success", 16: "failure"}
+    assert world.start()["run_url"] == url(16)
+    assert world.blamed() == [12, 16]
+
+
+def test_two_breaks_in_one_start_are_both_reported_and_the_output_has_the_last(world):
+    world.runs |= {11: "failure", 12: "success", 13: "failure", 14: "success"}
+    world.branches[13] = f"{MANAGER}/zoo"
+    assert world.start("--dry-run")["run_url"] == url(11)
+    out = world.start()
+    assert (out["output_state"], out["run_url"], out["branch"], out["sent_to"]) == ("main_broken", url(13), f"{MANAGER}/zoo", [MANAGER])
+    assert world.blamed() == [11, 13]
+    assert world.start()["output_state"] == "nothing_new"
+
+
+@pytest.mark.parametrize(("problem", "state"), [("lost", "error"), ("silent_commits", "unreachable")])
+def test_a_second_break_that_cannot_be_reported_yet_does_not_repeat_the_first(world, problem, state):
+    world.runs |= {11: "failure", 12: "success", 13: "failure"}
+    setattr(world, problem, {13})
+    assert world.start()["output_state"] == state
+    assert world.blamed() == [11]
+    setattr(world, problem, set())
+    assert world.start()["run_url"] == url(13)
+    assert world.blamed() == [11, 13]
 
 
 # Who gets the message.
@@ -243,6 +291,15 @@ def test_an_answer_starts_the_count_again_and_no_failure_is_lost(world):
     assert world.start()["run_url"] == url(11)
     world.unreachable = True
     assert [world.start()["output_state"] for _ in range(5)] == ["unreachable"] * 5
+
+
+def test_no_answer_about_the_pull_request_is_unreachable_and_the_report_comes_later(world):
+    world.runs[11], world.silent_commits = "failure", {11}
+    assert [world.start()["output_state"] for _ in range(6)] == ["unreachable"] * 5 + ["error"]
+    assert world.messages == []
+    world.silent_commits = set()
+    assert world.start()["run_url"] == url(11)
+    assert world.blamed() == [11]
 
 
 def test_an_answer_that_makes_no_sense_is_an_error_and_loses_no_failure(world):
