@@ -116,6 +116,30 @@ def test_a_match_across_a_pending_deletion_a_cell_edge_or_a_picture_is_an_error(
     assert doc.snapshot() == before
 
 
+CODE_BLOCK = "Intro\n\ue907uv sync\nls\n\ue907\nAfter.\n"  # Google puts a hidden character at each edge
+
+
+@pytest.mark.parametrize("find", ["Intro\nuv", "ls\n\nAfter"], ids=["first_edge", "last_edge"])
+@pytest.mark.parametrize("command", ["edit-replace", "suggest-replace", "comment"])
+def test_a_match_across_the_edge_of_a_code_block_is_an_error(google, run_command, run_mcp_tool, command, find) -> None:
+    doc = google.add(google.text(HEADER + CODE_BLOCK))
+    before = doc.snapshot()
+    options = ["--quote", find, "--text", "Why?"] if command == "comment" else ["--find", find, "--replace", "NEW"]
+    result = run_command(command, google.doc_id, *options)
+    assert (result.state, result.exit_code) == ("error", 2) and re.search(r"\bone side\b", result.reasons), result
+    change = {"op": "comment" if command == "comment" else "replace", "find": find, "text": "NEW"}
+    mode = {"mode": "suggest"} if command == "suggest-replace" else {}
+    out = _apply(run_mcp_tool, google, change, {"op": "replace", "find": "sync", "text": "run"}, dry_run=True, **mode)
+    assert [c["status"] for c in out["changes"]] == ["invalid", "would_apply"], out
+    assert doc.snapshot() == before
+
+
+@pytest.mark.parametrize("find", ["Intro", "uv sync\nls", "After"])
+def test_text_from_one_side_of_a_code_blocks_edge_is_changed(google, run_command, find) -> None:
+    doc = google.add(google.text(HEADER + CODE_BLOCK))
+    assert _replace(run_command, google, find, "NEW").state == "ok" and doc.text() == HEADER + CODE_BLOCK.replace(find, "NEW"), doc.text()
+
+
 def test_emoji_before_the_text_and_in_the_new_text_do_not_shift_the_change(google, run_command) -> None:
     doc = google.add(google.text(HEADER + "👩‍👩‍👧 🎉 a beta b 🎉\n"))
     _replace(run_command, google, "beta", f"🙂 [one 🎈]({URL}) two")
