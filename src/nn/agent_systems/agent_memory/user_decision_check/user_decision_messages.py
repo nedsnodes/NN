@@ -10,6 +10,8 @@ import sys
 from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import datetime
+from itertools import accumulate
+from operator import itemgetter
 from pathlib import Path
 
 from nn.agent_systems.named_agents.named_agent_session_dialog import read_session_dialog
@@ -49,8 +51,11 @@ def read_user_messages(transcript: Path) -> list[UserMessage]:
     messages = []
     last_text: str | None = None
     last_long_text: str | None = None
-    # A message that the user sends while the agent works stands in the transcript after texts that the agent wrote later.
-    for turn in sorted([*dialog.turns, *dialog.unread], key=lambda turn: turn.timestamp):
+    # A message that the user sends while the agent works stands in the transcript after texts that the agent wrote later, so
+    # go by the time. A turn without one gets the time of the turn before it.
+    times = accumulate((turn.timestamp for turn in dialog.turns), lambda before, time: time or before)
+    timed = [*zip(times, dialog.turns, strict=True), *((turn.timestamp, turn) for turn in dialog.unread)]
+    for _, turn in sorted(timed, key=itemgetter(0)):
         if turn.speaker == "AGENT":
             last_text = turn.text
             if len(turn.text) >= LONG_AGENT_TEXT_CHARACTERS:
