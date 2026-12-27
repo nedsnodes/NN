@@ -293,11 +293,17 @@ THIRD = "The third piece of it here"
 FILLED = "The name {name} of it is not on the list"  # in a program, where {name} is a value that it fills in
 
 
+SAME_MESSAGE = [  # its second piece, and its text as each of two batches gives it
+    (SECOND, [f"{FIRST} {SECOND}"] * 2),
+    (FILLED, [f"{FIRST} {FILLED.replace('{name}', value)}" for value in ("{..}", "<name>")]),
+]
+
+
 @pytest.mark.parametrize(
     ("second", "wholes", "sent_again"),
     [
-        pytest.param(SECOND, [f"{FIRST} {SECOND}"] * 2, False, id="the same text"),
-        pytest.param(FILLED, [f"{FIRST} {FILLED.replace('{name}', value)}" for value in ("{..}", "<name>")], False, id="another filled-in value"),
+        pytest.param(*SAME_MESSAGE[0], False, id="the same text"),
+        pytest.param(*SAME_MESSAGE[1], False, id="another filled-in value"),
         pytest.param(THIRD, [f"{FIRST} {SECOND}", f"{FIRST} {THIRD}"], True, id="another message with the same piece"),
         pytest.param(SECOND, [FIRST, f"{FIRST} {SECOND}"], True, id="a longer message that holds the first"),
         pytest.param(SECOND, [f"{FIRST} {SECOND}", SECOND], True, id="a shorter message that the first holds"),
@@ -325,6 +331,21 @@ def test_a_message_that_was_sent_is_not_sent_again_when_another_batch_gives_it(w
     assert [list(call.given.values()) for call in world.calls if call.kind == COMPARE] == [wholes[1:]]
     assert [found["message"] for found in ran["findings"]] == (wholes[1:] if sent_again else []) and len(world.notices) == sent_again
     assert world.run().code == 0 and world.notices == []
+
+
+@pytest.mark.parametrize(("second", "wholes"), SAME_MESSAGE, ids=["the same text", "another filled-in value"])
+def test_a_message_that_was_sent_is_not_sent_again_when_its_second_piece_comes_later(world, second, wholes):
+    """The first finding is saved with only one of the two pieces, so the lists of pieces differ."""
+    sent = []
+    for pieces, whole in zip(([FIRST], [FIRST, second]), wholes, strict=True):
+        world.commit({tool_path("a"): source(pieces)})
+        world.spoiled = [(LIST, "it", lambda answer, whole=whole: answer["messages"][0].update(text=whole))]
+        world.verdicts = {whole: "misled"}
+        ran = world.run()
+        assert [list(call.given.values()) for call in world.calls if call.kind == COMPARE] == [[whole]] and len(world.notices) == len(ran["findings"])
+        sent += [found["message"] for found in ran["findings"]]
+        world.now += timedelta(days=1)
+    assert sent == wholes[:1]
 
 
 @pytest.mark.parametrize(("verdicts", "sent"), [(("guessed", "misled"), 1), (("misled", "guessed"), 0), (("guessed", "guessed"), 0)])
