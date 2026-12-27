@@ -22,6 +22,7 @@ from nn_gdocs.doc_text_index import (
     _keeps_marks_as_typed,
     fence_after,
     has_plain_numbers,
+    is_item_with_mark,
     numbered_items,
     paragraph_at,
     select_tab,
@@ -83,6 +84,7 @@ class _Slot:
     index: int | None = None
     starts: bool = True  # the line is what that paragraph then starts with
     is_whole: bool = True  # no old text of that paragraph is left beside the line
+    is_item: bool = False  # it takes the place of the words of an item whose mark the text to find has
     has_typed_number: bool = False  # the old words that the line takes the place of start with a number of their own, which the text to find has too
 
 
@@ -210,24 +212,25 @@ def settle_replacement(
     if any(place.in_table or place.in_code_block for place in (first, last)):
         return SettledText(text)
     count, old = text.count("\n") + 1, len(words)
-    found = find.split("\n")
+    is_item = [is_item_with_mark(line, there.text) for line, there in zip(find.split("\n"), words, strict=True)]
+    starts = first.at_start or is_item[0]  # an item's first words can be pending deletion
 
     def has_typed_number(n: int) -> bool:
-        # An item's words can start with a number too. Then find has two, if it starts with the one that read shows.
-        return bool(NUMBERED_LINE_RE.match(words[n].text)) and _count_numbers(found[n]) <= _count_numbers(words[n].text)
+        return bool(NUMBERED_LINE_RE.match(words[n].text)) and not is_item[n]
 
     def slot(n: int) -> _Slot:
         return _Slot(
             words[n].start_index,
-            starts=n > 0 or first.at_start,
-            is_whole=(n > 0 or first.at_start) and (n < old - 1 or last.at_text_end),
+            starts=n > 0 or starts,
+            is_whole=(n > 0 or starts) and (n < old - 1 or last.at_text_end),
+            is_item=is_item[n],
             has_typed_number=has_typed_number(n),
         )
 
     if old == count:
         slots = [slot(n) for n in range(old)]
     elif count == 1:
-        slots = [_Slot(words[-1].start_index, starts=first.at_start, is_whole=first.at_start and last.at_text_end, has_typed_number=has_typed_number(old - 1))]
+        slots = [_Slot(words[-1].start_index, starts=starts, is_whole=starts and last.at_text_end, has_typed_number=has_typed_number(old - 1))]
     else:
         slots = [slot(0), *(_Slot() for _ in range(count - 2)), slot(old - 1) if old > 1 else _Slot()]
         if old == 1 and not last.at_text_end:
@@ -264,11 +267,6 @@ def _with_plain_line_breaks(text: str) -> str:
 
 def _has_numbered_line(text: str) -> bool:
     return any(map(_ITEM_LINE_RE.match, text.split("\n")))
-
-
-def _count_numbers(line: str) -> int:
-    """How many numbers such as ``2. `` the line starts with."""
-    return len(re.findall(r"\d+\. ", re.match(r"(?:\d+\. )*", line)[0]))
 
 
 def _runs(numbers: Iterable[int]) -> list[tuple[int, int]]:
@@ -360,7 +358,8 @@ class _Settler:
                 marks |= {n: mark for n in range(a, b + 1) if mark}
             for n, item in keeps.items():
                 marks[n] = _ITEM
-                is_new = not self._place_at(slots[n].index or 0).at_start  # it breaks the item in two, and the rest of the old words follow it
+                # A line behind the item's first words breaks it in two, and the rest of the old words follow the line.
+                is_new = not (slots[n].is_item or self._place_at(slots[n].index or 0).at_start)
                 settled.counted.append(_CountedLine(n, lines[n], item.list_id, is_new, (item.number or 0) + is_new, place_of(n) if is_new else (item.start, 0)))
         settled.counted.sort(key=lambda line: line.place)
         for n in sorted(marks):

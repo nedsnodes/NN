@@ -886,6 +886,12 @@ def _find_typed_needle_positions(full_text: str, starts: list[int], needle: str,
     return hits or every_literal
 
 
+def is_item_with_mark(find: str, found: str) -> bool:
+    """Whether ``find`` starts with the mark that read shows in front of a list item, and ``found``, the doc's text for it, with that item's words."""
+    mark = _SHOWN_MARK_RE.match(find)
+    return bool(mark) and not found.startswith(find[: mark.end() + 1])  # the words can start with such a mark too
+
+
 def _all_positions(text: str, needle: str) -> list[int]:
     out, pos = [], text.find(needle)
     while pos != -1:
