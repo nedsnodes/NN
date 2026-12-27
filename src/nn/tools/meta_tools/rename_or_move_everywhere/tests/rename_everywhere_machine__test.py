@@ -14,7 +14,7 @@ OLD, NEW = "red_car_manager", "blue_van_manager"
 CLAUDE = {"github_account": "nn-claude", "harness": "claude"}
 NO_NETWORK = "echo no network >&2; exit 1"
 HALF_SYNCED = "mkdir -p .venv/bin; echo \"VIRTUAL_ENV='$PWD/.venv'\" > .venv/bin/activate; exit 1"
-RESTART = "restart nn-named-agent-resume-daemon.service"
+RESTART = "restart nn-named-agent-wake-daemon.service"
 
 
 @pytest.fixture
@@ -808,7 +808,7 @@ def test_a_hindrance_is_found_before_anything_changes(machine: RenameTrial, hind
     assert snapshot(machine.home) == before
 
 
-def test_the_real_home_restarts_the_resume_daemon_and_names_timers(machine: RenameTrial) -> None:
+def test_the_real_home_restarts_the_wake_daemon_and_names_timers(machine: RenameTrial) -> None:
     units = machine.folder / "systemd/transient"  # systemd-run --user makes both files here, below XDG_RUNTIME_DIR
     put(units / f"nn-{OLD}-later.timer", "[Timer]\nOnActiveSec=1h\n")
     put(units / f"nn-{OLD}-later.service", f"[Service]\nExecStart=/bin/echo {OLD}\n")
