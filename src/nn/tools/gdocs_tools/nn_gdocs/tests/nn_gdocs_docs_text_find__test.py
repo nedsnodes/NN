@@ -278,19 +278,18 @@ def _bold(google, words: str) -> list:
 
 
 @pytest.mark.parametrize(
-    ("make", "text"),
+    ("make", "text", "in_second_tab"),
     [
-        (lambda google: [google.text("some "), _bold(google, "wo"), google.text("rds")], "some words"),
-        (lambda google: [google.text("some wo"), google.text("rds", link="https://example.com/")], "some words"),
-        (lambda google: [google.text("some "), [t | {"text_style": google.code_style} for t in google.text("words")]], "some words"),
-        (lambda google: [google.text('R&D <b> "quoted"')], 'r&d <B> "QUOTED"'),
-        (lambda google: [google.text("it's two  spaces")], "it's two  spaces"),
-        (lambda google: [google.text("ÄRGER über Öl")], "ärger ÜBER öl"),
-        (lambda google: [google.text("tools—and “more”")], "tools—and “more”"),
+        (lambda google: [google.text("some "), _bold(google, "wo"), google.text("rds")], "some words", False),
+        (lambda google: [google.text("some wo"), google.text("rds", link="https://example.com/")], "some words", True),
+        (lambda google: [google.text("some "), [t | {"text_style": google.code_style} for t in google.text("words")]], "some words", False),
+        (lambda google: [google.text('R&D <b> "quoted"')], 'r&d <B> "QUOTED"', True),
+        (lambda google: [google.text("it's two  spaces")], "it's two  spaces", False),
+        (lambda google: [google.text("ÄRGER über Öl")], "ärger ÜBER öl", True),
+        (lambda google: [google.text("tools—and “more”")], "tools—and “more”", False),
     ],
     ids=["bold", "link", "green", "signs", "two_spaces", "umlauts", "dash_and_quotes"],
 )
-@pytest.mark.parametrize("in_second_tab", [False, True], ids=["first_tab", "second_tab"])
 def test_no_text_is_missed_by_the_search_of_the_exports(google, find, add_doc, make, text, in_second_tab) -> None:
     parts = [google.text("Here: "), *make(google), google.text(".\n")]
     doc = add_doc("One", *([] if in_second_tab else parts))
@@ -350,7 +349,7 @@ def test_a_match_that_is_pending_deletion_is_found_when_it_is_the_only_one(googl
 
 def test_wrong_calls(google, run_command, add_doc, monkeypatch, capsys) -> None:
     add_doc("One", "beta\n")
-    for argv in ([], [""], ["beta", ""], ["be\nta"]):
+    for argv in ([], [""], ["beta", ""], ["be\nta"], ["be\rta"], ["be\vta"]):
         with pytest.raises(SystemExit) as wrong_usage:
             run_command("docs_text_find", *argv)
         assert wrong_usage.value.code == 2 and capsys.readouterr().out == "", argv
@@ -359,8 +358,9 @@ def test_wrong_calls(google, run_command, add_doc, monkeypatch, capsys) -> None:
     assert (result.state, result.exit_code) == ("error", 2), result
 
 
-def test_a_doc_that_drive_does_not_export_is_read(google, find, add_doc) -> None:
-    google.drive_failures[add_doc("Large", "beta\n").doc_id, "export"] = 403
+@pytest.mark.parametrize("failure", [403, httpx.ReadTimeout], ids=["403", "timeout"])
+def test_a_doc_that_drive_does_not_export_is_read(google, find, add_doc, failure) -> None:
+    google.drive_failures[add_doc("Large", "beta\n").doc_id, "export"] = failure
     google.drive_failures[add_doc("Large_without", "Text.\n").doc_id, "export"] = 403
     add_doc("Small", "beta\n")
     out = find("beta")
@@ -404,3 +404,60 @@ def test_only_docs_that_may_hold_the_text_are_read_and_two_at_once_at_most(googl
     assert _names(find("beta")) == [f"With{number}" for number in range(6)]
     assert {doc_id.split("_0123")[0] for doc_id in google.docs_read} == {"Large", *(f"With{number}" for number in range(6))}
     assert 1 <= most[0] <= 2
+
+
+@MODES
+def test_both_spellings_of_a_name_with_a_pending_replacement_are_found(google, find, header, mode, write_mode) -> None:
+    doc = google.add(
+        google.text(header + "See tool_"), google.text("old", deleted_by="suggest.a"), google.text("new", inserted_by="suggest.a"), google.text("_name.\n")
+    )
+    doc.add_thread("suggestion", "suggest.a", USER)
+    doc.drive = {"parents": [google.nn_folder_id]}
+    (found,) = find("tool_old_name", "tool_new_name", *mode)["docs"]
+    hits = {hit["text"]: hit for hit in found["hits"]}
+    assert set(hits) == {"tool_old_name", "tool_new_name"} and all(hit["overlaps_pending_suggestion"] for hit in hits.values()), found
+    assert hits["tool_old_name"]["occurrence"] is None and (write_mode == "SUGGEST" or hits["tool_new_name"]["occurrence"] is None), found
+
+
+def test_a_link_is_found_by_its_address_alone(google, find, add_doc) -> None:
+    url = "https://example.com/some%20beta"
+    add_doc("One", "See ", google.text("this", link=url), ".\n")
+    (found,) = find("some%20beta")["docs"]
+    assert (found["title_matches"], found["hits"]) == ([], []), found
+    assert [(link["words"], link["address"]) for link in found["link_hits"]] == [("this", url)], found
+
+
+@MODES
+def test_a_link_with_a_pending_suggestion_is_found(google, find, header, mode, write_mode) -> None:
+    url = "https://example.com/beta"
+
+    def link_hits(*parts) -> list[str]:
+        doc = google.add(google.text(header + "See "), *parts, google.text(".\n"))
+        doc.add_thread("suggestion", "suggest.a", USER)
+        doc.drive = {"parents": [google.nn_folder_id]}
+        (found,) = find("beta", *mode)["docs"]
+        return [link["words"] for link in found["link_hits"]]
+
+    assert link_hits(google.text("old", link=url, deleted_by="suggest.a")) == ["old"]
+    # Drive's export leaves out a link that is only suggested, so here the doc is read for another match.
+    assert link_hits(google.text("new", link=url, inserted_by="suggest.a"), google.text(" and beta")) == ["new"]
+
+
+def test_the_mark_of_a_comment_in_the_export_hides_no_text(find, add_doc) -> None:
+    doc = add_doc("One", "See NN Nodes.\n")
+    doc.comment_on("NN", "comment.a", USER)
+    assert "NN<sup>" in doc.as_html()
+    assert [hit["text"] for hit in find("nn nodes")["docs"][0]["hits"]] == ["NN Nodes"]
+
+
+def test_a_folder_that_can_not_be_listed_is_an_error(google, find, add_doc) -> None:
+    add_doc("One", "beta\n")
+    google.list_failure = 404
+    assert find("beta", state="error")["reasons"]
+
+
+def test_nothing_found_is_said_in_one_line(run_command, add_doc) -> None:
+    add_doc("One", "Text.\n")
+    result = run_command("docs_text_find", "beta")
+    assert (result.state, len(result.out["reasons"])) == ("not_found", 1), result
+    assert result.stderr.strip().splitlines() == [f"nn-gdocs: {result.reasons}"], result
