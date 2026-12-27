@@ -535,6 +535,20 @@ def test_any_other_header_change_is_a_suggestion(google, run_command, find, new)
     _assert_only_suggested(doc, HEADER + BODY)
 
 
+@pytest.mark.parametrize("name", ["Related:", "Read to use:"])
+def test_a_change_that_takes_a_soft_line_break_out_of_a_header_line_is_a_suggestion(google, run_command, run_mcp_tool, name) -> None:
+    text = f"Owner: x · #suggest\n{name} one page\vWords of the user.\n{BODY}"
+    for find, new in (("page\vWords of the user.", "NEW"), ("\vWords", "")):
+        doc = google.add(google.text(text))
+        result = run_command("edit-replace", google.doc_id, "--find", find, "--replace", new)
+        assert (result.state, result.out["write_mode"]) == ("ok", "SUGGEST"), result
+        _assert_only_suggested(doc, text)
+        doc = google.add(google.text(text))
+        out = _apply(run_mcp_tool, google, {"op": "replace", "find": find, "text": new})
+        assert (out["output_state"], out["write_mode"]) == ("applied", "SUGGEST"), out
+        _assert_only_suggested(doc, text)
+
+
 def test_two_header_changes_that_together_change_the_tag_are_never_made(google, run_mcp_tool) -> None:
     doc = google.add(google.text("Owner: x · #e12t · #suggest\n"), google.text(BODY))
     before = doc.view(accepted=False)
@@ -751,6 +765,19 @@ def test_a_new_line_below_the_header_sets_the_time_unless_it_is_a_header_line(go
     doc = google.add(google.text(STAMPED_HEADER + "Related: a\n" + BODY))
     assert run_command("edit-insert", google.doc_id, "--after", "Related: a", "--text", f"\n{line}").state == "ok"
     assert f"Related: a\n{line}\n" in doc.view() and (OLD_TIME not in doc.view()) == is_stamped, doc.view()
+
+
+@pytest.mark.parametrize("name", ["Read to use:", "Read to change:"])
+def test_a_header_line_on_what_to_read_leaves_the_time_alone(google, run_command, name) -> None:
+    doc = google.add(google.text(STAMPED_HEADER + BODY))
+    for command, *options in (
+        ["edit-insert", "--after", OLD_TIME, "--text", f"\n{name} one"],
+        ["edit-replace", "--find", f"{name} one", "--replace", f"{name} two"],
+    ):
+        assert run_command(command, google.doc_id, *options).state == "ok"
+    assert doc.view() == f"{STAMPED_HEADER}{name} two\n{BODY}"
+    assert run_command("edit-insert", google.doc_id, "--after", f"{name} two", "--text", "\nSome prose.").state == "ok"
+    assert f"{name} two\nSome prose.\n" in doc.view() and OLD_TIME not in doc.view(), doc.view()
 
 
 @pytest.mark.parametrize("is_dry_run", [False, True], ids=["real_run", "dry_run"])
