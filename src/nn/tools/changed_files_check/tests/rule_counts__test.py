@@ -102,3 +102,28 @@ def test_a_new_mistake_isnt_hidden_by_an_older_task_at_the_same_path(worktree: P
     _log(tmp_path, "sort-lines.py", "kept", branch="tools_manager/older")
     _log(tmp_path, "sort-lines.py", branch="")
     assert _count(worktree, tmp_path, capsys) == {"kept": 1, "open": 1}
+
+
+def test_a_mark_with_the_id_from_before_the_branch_counts_for_the_same_mistake(worktree: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    earlier = _log(tmp_path, "sort-lines.py", branch="")
+    _log(tmp_path, "sort-lines.py", "kept", reason="A tool needs it.")
+    assert main(["mark_false_alarm", earlier], worktree, tmp_path) == 0 and capsys.readouterr()
+    assert _count(worktree, tmp_path, capsys) == {"false_alarm": 1}
+
+
+def test_a_branch_that_isnt_checked_out_now_is_read_from_git(worktree: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    (worktree / TOOLS / "sort-lines.py").write_text("x\n")
+    for arguments in (["add", "."], ["-c", "user.name=x", "-c", "user.email=x@example.com", "commit", "--quiet", "--message", "x"]):
+        subprocess.run(["git", "-C", str(worktree), *arguments], check=True, capture_output=True)
+    subprocess.run(["git", "-C", str(worktree), "switch", "--quiet", "--detach", "origin/main"], check=True)
+    assert not (worktree / TOOLS / "sort-lines.py").exists()
+    _log(tmp_path, "sort-lines.py")
+    assert _count(worktree, tmp_path, capsys) == {"open": 1}
+
+
+def test_every_reason_of_the_makers_is_listed(worktree: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    for reason in ("The first.", "The second."):
+        _log(tmp_path, "sort-lines.py", "kept", reason=reason)
+    main(["rule_counts"], worktree, tmp_path)
+    [rule] = [rule for rule in json.loads(capsys.readouterr().out)["rules"] if rule["rule"] == RULE]
+    assert (rule["kept"], rule["makers_reasons"]) == (1, ["The first.", "The second."])

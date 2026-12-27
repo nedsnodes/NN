@@ -73,8 +73,11 @@ def test_a_staged_new_file_with_a_wrong_name_is_found_and_logged(repo: Repo, che
     assert "git -C" in text and "keep_file" in text and "tell directory_structure_manager" in text
     check()
     assert len({line["id"] for line in read_lines(repo.home)}) == 1 and len(read_lines(repo.home)) == 2
+    assert "ID of the finding" in text and "with the ID" in text
     repo.commit()
-    assert check()[0] == 0 and check("--base", "HEAD^")[0] == 1 and len(read_lines(repo.home)) == 2
+    code, output = check("--base", "HEAD^")
+    assert code == 1 and "ID" not in "\n".join(output["reasons"])  # the merge gate logs nothing
+    assert check()[0] == 0 and len(read_lines(repo.home)) == 2
 
 
 def test_only_mistakes_that_the_commit_makes_count(repo: Repo, check) -> None:

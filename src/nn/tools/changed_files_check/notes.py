@@ -13,7 +13,8 @@ def write_line(entry: dict, worktree: Path) -> str:
     """What is wrong with one file, what was done, what to do, and how to disagree, after the rule: reading it is the point."""
     path = shlex.quote(str(worktree / entry["path"]))
     ids = ", ".join(finding["id"] for finding in entry["findings"] if "id" in finding)
-    return f'{_say(entry, worktree)}\n  To keep it at {entry["path"]} instead: {KEEP_COMMAND} {path} --reason "..."{f" [finding {ids}]" if ids else ""}'
+    about = f"\n  ID of the finding: {ids}" if ids else ""
+    return f'{_say(entry, worktree)}{about}\n  To keep it at {entry["path"]} instead: {KEEP_COMMAND} {path} --reason "..."'
 
 
 def _say(entry: dict, worktree: Path) -> str:
@@ -51,9 +52,10 @@ def _say(entry: dict, worktree: Path) -> str:
 
 def write_ending(entries: list[dict]) -> str:
     owners = " and ".join(sorted({finding["owner"] for entry in entries for finding in entry["findings"]}))
+    has_ids = any("id" in finding for entry in entries for finding in entry["findings"])
     return (
         "Keep a file against a rule only if you know the rule and have a reason. Give it in one sentence, and commit the file that keep_file then names.\n"
-        f"If a rule itself is wrong, tell {owners} at once, as the call-agent skill says, with the finding's ID."
+        f"If a rule itself is wrong, tell {owners} at once, as the call-agent skill says{', with the ID of the finding' if has_ids else ''}."
     )
 
 

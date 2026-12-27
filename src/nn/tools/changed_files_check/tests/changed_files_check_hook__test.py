@@ -214,6 +214,18 @@ def test_keep_file_refuses_if_the_path_was_taken_again_after_a_move_from_before_
     assert (session.worktree / TOOLS / "sort_lines.py").read_text() == "first\n"
 
 
+def test_keep_file_isnt_stopped_by_an_older_move_whose_file_is_on_main(session: Session) -> None:
+    _git(session.worktree, "switch", "--quiet", "--detach")
+    old = session.write(f"{TOOLS}/sort-lines.py")
+    session.call()
+    _git(session.worktree, "add", ".")
+    _git(session.worktree, "commit", "--quiet", "--message", "x")
+    _git(session.worktree, "update-ref", "refs/remotes/origin/main", "HEAD")
+    _git(session.worktree, "switch", "--quiet", "--create", "tools_manager/later")
+    old.write_text("another file\n")
+    assert _keep(session, old) == 0 and old.read_text() == "another file\n"
+
+
 def test_a_move_is_told_even_if_it_cannot_be_logged(session: Session) -> None:
     log = session.home / LOG_FILE
     log.mkdir(parents=True)
@@ -226,7 +238,7 @@ def test_each_line_has_its_own_way_back_and_the_id_that_an_owner_needs(session: 
     files = [session.write(f"{TOOLS}/{name}-lines.py") for name in ("cut", "sort")]
     note = session.call()
     for file, finding in zip(files, session.findings(), strict=True):
-        assert f'keep_file {file} --reason "..." [finding {finding["id"]}]' in note
+        assert f"ID of the finding: {finding['id']}\n" in note and f'keep_file {file} --reason "..."\n' in note
         assert run_command(["mark_false_alarm", finding["id"]], session.home, session.home) == 0
 
 
@@ -748,7 +760,7 @@ def test_a_file_with_a_strange_name_is_never_lost(session: Session, name: str) -
     new = {path: text for path, text in _files(session.worktree).items() if path not in before}
     assert list(new.values()) == [b"content\n"]
     if not old.exists():
-        [_, path, option, _] = shlex.split(note[note.index("keep_file ") :].partition(" [finding")[0])
+        [_, path, option, _] = shlex.split(note[note.index("keep_file ") :].partition("\nKeep a file")[0])
         assert run_command(["keep_file", path, option, "A trial."], session.home, session.home) == 0
         assert old.read_text() == "content\n"
         kept = session.worktree / get_kept_file(f"{TOOLS}/{name}")

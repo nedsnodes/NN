@@ -78,12 +78,18 @@ def count_rules(home: Path, repo: Path, rule_sets: tuple[RuleSet, ...] = RULE_SE
     all_lines = [line for line in read_lines(home) if "rule" in line]
     # A file that was made before its branch has findings on "" too, a detached HEAD: the same mistake as the next one on a branch.
     later: dict[tuple[str, str, str], dict] = {}
-    for line in reversed(all_lines):
+    group_ids: dict[str, tuple[str, str]] = {}  # of each ID: the ID and the branch that it is counted under
+    for line in reversed([line for line in all_lines if line["action"] != "false_alarm"]):
         key = (line["worktree"], line["path"], line["rule"])
         if line["branch"]:
             later[key] = line
         same = later.get(key, line)
+        group_ids[line["id"]] = (same["id"], same["branch"])
         findings.setdefault(same["id"], []).insert(0, line | {"branch": same["branch"]})
+    for line in all_lines:
+        if line["action"] == "false_alarm" and line["id"] in group_ids:
+            group_id, branch = group_ids[line["id"]]
+            findings[group_id].append(line | {"branch": branch})
     by_branch: dict[tuple[str, str], list[list[dict]]] = {}
     for lines in findings.values():
         by_branch.setdefault((lines[0]["worktree"], lines[0]["branch"]), []).append(lines)
