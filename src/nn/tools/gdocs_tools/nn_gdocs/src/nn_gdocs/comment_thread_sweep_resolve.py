@@ -11,7 +11,7 @@ question mark and doesn't start with Question (the user, 2026-12-26, asked for s
 
     python -m nn_gdocs.comment_thread_sweep_resolve DOC --account claude --comment_id ID --last_reply_post_id ID --text AUDIT_REPLY
 
-Prints one JSON object. Exit 0 if resolved, 1 if refused, 2 on error.
+Prints one JSON object. Exit 0 if resolved, 1 if refused or if the doc changed after the thread was read, 2 on error.
 """
 
 from __future__ import annotations
@@ -26,6 +26,7 @@ from typing import Any
 
 from nn_gdocs.comment_text_gone import comments_with_text_gone
 from nn_gdocs.google_docs_client import GoogleDocsClient, agent_account_matcher, build_reply_comment_requests
+from nn_gdocs.nn_gdocs_errors import RevisionConflictError
 
 MIN_AGE = timedelta(hours=48)
 _TOOL_NAME = "comment_thread_sweep_resolve"
@@ -72,7 +73,7 @@ def sweep_resolve_refusal(
 def run_comment_thread_sweep_resolve(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         prog="python -m nn_gdocs.comment_thread_sweep_resolve",
-        description="Only comment_thread_sweep runs this: resolve one ready thread. Exit 0 if resolved, 1 if refused, 2 on error.",
+        description="Only comment_thread_sweep runs this: resolve one ready thread. Exit 0 if resolved, 1 if refused or if the doc changed meanwhile, 2 on error.",
     )
     parser.add_argument("doc", help="Document ID or URL.")
     parser.add_argument("--account", help="The nn-gdocs account to post as.")
@@ -92,7 +93,14 @@ def run_comment_thread_sweep_resolve(argv: list[str] | None = None) -> int:
                 print(f"{_TOOL_NAME}: {reason}", file=sys.stderr)
                 print(json.dumps({"output_state": "refused", "changed": False, "reasons": [reason]}))
                 return 1
-            result = client.batch_update(args.doc, build_reply_comment_requests(comment_id=args.comment_id, content=args.text, action="RESOLVE"))
+            payload = build_reply_comment_requests(comment_id=args.comment_id, content=args.text, action="RESOLVE")
+            # A reply changes the doc's version too, so a resolve pinned to this read can't close a thread over a reply that came after it.
+            result = client.batch_update(args.doc, {**payload, "writeControl": {"requiredRevisionId": raw["revisionId"]}})
+    except RevisionConflictError:
+        reason = f"Comment thread {args.comment_id} wasn't resolved: the doc changed after the thread was checked, so it must be checked again."
+        print(f"{_TOOL_NAME}: {reason}", file=sys.stderr)
+        print(json.dumps({"output_state": "conflict", "changed": False, "reasons": [reason]}))
+        return 1
     except Exception as exc:  # noqa: BLE001 - required top-level CLI catch (JSON error + exit 2)
         reason = " ".join(str(exc).split()) or type(exc).__name__
         print(f"{_TOOL_NAME}: {reason}", file=sys.stderr)
