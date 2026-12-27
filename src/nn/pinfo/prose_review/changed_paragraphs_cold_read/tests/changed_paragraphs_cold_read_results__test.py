@@ -1,7 +1,6 @@
 """What the readers' answers become: a failed reader is never clean, and no finding is lost (prose_review__contract, section 5)."""
 
 import threading
-from pathlib import Path
 
 import pytest
 
@@ -13,8 +12,8 @@ from nn.pinfo.prose_review.changed_paragraphs_cold_read.tests.changed_paragraphs
     join,
     paragraph,
 )
+from nn.pinfo.prose_review.tests.live_glossary__common import LIVE_MEANINGS, checkout_meanings, checkout_texts_in
 
-GLOSSARY = next(parent for parent in Path(__file__).resolve().parents if parent.name == "pinfo") / "glossaries/docs/NN_glossary.md"
 # Two places, far apart and so long that each has a reader of its own
 TWO = [paragraph(number, 300 if number in (1, 6) else 8) for number in range(8)]
 FIRST, SECOND = "p01w1 ", "p06w1 "  # each stands only in one reader's brief
@@ -168,14 +167,19 @@ def test_an_ordinary_run_and_its_dry_run(tool):
     planned = tool.run(new, old, "--dry_run", on_stdin=True)
     assert planned.code == 0 and planned["dry_run"] is True and planned.calls == planned.logs == []
     ran = tool.run(new, old, on_stdin=True)
-    [context], [brief] = tool.contexts, ran.briefs
-    assert GLOSSARY.read_text(encoding="utf-8").strip() in f"{context}\n{brief}"
+    [given] = [context + brief for context, brief in zip(tool.contexts, ran.calls, strict=True)]
+    assert all(meaning in given for meaning in LIVE_MEANINGS.values()) and checkout_texts_in(given) == [] and "glossary" not in ran.err.lower()
     assert ran.code == 1 and set(ran.result) == FIELDS and ran["title"] == "new" and ran.counts == (1, 1, 1)
     assert ran["findings"] == [{"section": None, "anchor": "p00w1", "problem": finding("")["problem"], "anchor_found": True}]
     assert set(planned.result) == PLAN_FIELDS | {"dry_run"} and all(planned[field] == ran[field] for field in PLAN_FIELDS - {"output_state"})
     [log] = ran.logs
     assert {field: log[field] for field in FIELDS} == ran.result and set(log) == FIELDS | {"time_utc", "place_texts"}
     assert (tool.folder / "new.md").read_text(encoding="utf-8") == new
+    tool.glossary_failure = OSError(2, "No such file or directory")
+    without_live = tool.run(new, old, on_stdin=True)
+    [given] = [context + brief for context, brief in zip(tool.contexts, without_live.calls, strict=True)]
+    assert without_live.code == 1 and all(meaning in given for meaning in checkout_meanings()) and "Live: " not in given
+    assert "glossary" in without_live.err.lower() and "glossary" in " ".join(without_live["warnings"]).lower()
 
 
 def test_a_log_that_cannot_be_written_changes_nothing_else(tool):

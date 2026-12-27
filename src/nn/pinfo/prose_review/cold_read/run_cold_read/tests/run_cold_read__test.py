@@ -15,11 +15,18 @@ from pathlib import Path
 import pytest
 
 from nn.pinfo.prose_review.cold_read.run_cold_read.run_cold_read import run_cold_read_cli
+from nn.pinfo.prose_review.tests.live_glossary__common import (
+    GLOSSARY_CALL,
+    LIVE_MEANINGS,
+    PENDING_ROW,
+    UNUSED_MEANING,
+    checkout_meanings,
+    checkout_texts_in,
+    live_glossary,
+    nn_gdocs_result,
+)
 
-REPO = next(parent for parent in Path(__file__).resolve().parents if (parent / "pyproject.toml").exists())
 MODULE = "nn.pinfo.prose_review.cold_read.run_cold_read"
-GLOSSARY = REPO / "src/nn/pinfo/glossaries/docs/NN_glossary.md"
-CONTEXT_FILES = [REPO / "AGENTS.md", GLOSSARY, REPO / "src/nn/pinfo/naming__AA.md"]
 TEXT = "Alpha beta gamma.\nDelta epsilon zeta. Eta theta iota.\nKappa lambda.\n"
 BOTH = ("--reader", "fast-clarify", "--reader", "defect-hunt")
 FAILED = {"output_state": "error", "reasons": ["it broke"]}
@@ -32,10 +39,6 @@ def finding(anchor, problem="p", confidence="sure"):
 
 def answered(*findings, result="the whole reply"):
     return {"output_state": "answered", "answer": {"findings": list(findings)}, "result": result, "cost_usd": 0.1, "wall_s": 60}
-
-
-def meaning(term):
-    return re.search(rf"^\| `{re.escape(term)}`[^|]*\| (.+?) \|$", GLOSSARY.read_text(encoding="utf-8"), re.MULTILINE)[1]
 
 
 MARKER = re.compile(r"\[[+-]SUGGESTED_(INS|DEL|LINK):(?:\[([^]]*)\]\(.*?\)|([^]]*))\](\n?)")
@@ -62,6 +65,8 @@ class Tool:
         self.read = {"text": TEXT, "title": "a__nonsuch", "document_id": "DOC9", "revision_id": "REV", "header_before_first_hr": None}
         self.check = {"output_state": "never", "doc_id": "DOC9", "revision_id": "REV", "text": TEXT}
         self.check_exit = 1
+        self.glossary_failure = None  # or how the read of the live glossary fails
+        self.err = ""
         self.commands, self.timeouts, self.cwds, self.started, self.briefs = [], [], [], [], {}
         self.while_reading = lambda: None
 
@@ -69,12 +74,11 @@ class Tool:
         self.commands.append(cmd)
         self.timeouts.append(kwargs["timeout"])
         assert kwargs["capture_output"] and kwargs["text"] and not kwargs["check"]
-        found = self.check if "check_cold_read" in cmd else self.read
-        if isinstance(found, Exception):
-            raise found
-        if isinstance(found, subprocess.CompletedProcess):
-            return found
-        return subprocess.CompletedProcess(cmd, self.check_exit if "check_cold_read" in cmd else 0, json.dumps(found), "")
+        if cmd[3:] == GLOSSARY_CALL:
+            return nn_gdocs_result(cmd, self.glossary_failure or live_glossary())
+        if "check_cold_read" in cmd:
+            return nn_gdocs_result(cmd, self.check, self.check_exit)
+        return nn_gdocs_result(cmd, self.read)
 
     def run_raw(self, *argv, records=None):
         records = {"fast-clarify": answered(), "defect-hunt": answered()} | (records or {})
@@ -100,8 +104,10 @@ class Tool:
     def run(self, *argv, records=None):
         code = self.run_raw(*argv, "--doc_change_list_file", str(self.out), records=records)
         shown = self.capsys.readouterr()
+        self.err = shown.err
         result = json.loads(shown.out)
         assert result["output_state"] in {0: ["clean"], 1: ["findings_listed"], 2: ["error"]}[code]
+        assert ("warnings" in result) == bool(self.glossary_failure)
         if code == 2:
             assert result["reasons"] and all(isinstance(reason, str) and reason for reason in result["reasons"])
             assert len(shown.err.splitlines()) == 1
@@ -199,15 +205,16 @@ def test_the_calls_to_nn_gdocs(tool, argv, account):
     assert tool.run("--doc", url, *argv)[0] == 0
     start = ["/fake/nn-gdocs", "--account", account]
     assert [[str(word) for word in command] for command in tool.commands] == [
+        [*start, *GLOSSARY_CALL],
         [*start, "read", url, "--link_addresses"],
         [*start, "check_cold_read", "DOC9", "--with_text"],
     ]
-    assert tool.timeouts == [120, 120]
+    assert tool.timeouts == [5, 120, 120]
 
 
 def test_without_a_snapshots_directory_the_doc_is_only_read(tool):
     assert tool.doc()[0] == 0
-    assert [command[3] for command in tool.commands] == ["read"]
+    assert [command[3:5] for command in tool.commands] == [GLOSSARY_CALL[:2], ["read", "DOC9"]]
 
 
 # Results
@@ -383,7 +390,7 @@ def test_pending_suggestions_are_left_out_of_the_header_and_tags_but_the_reader_
     assert not [part for part in ("Parent", "#edit", "#nonsuch", "SUGGESTED") if part in result["header"]]
     assert result["undefined"] == ["__nonsuch"]
     brief = tool.beside("fast-clarify", "brief").read_text(encoding="utf-8")
-    assert "Parent: up · Owner: x · Status: #raw · #edit #nonsuch\n" in brief and meaning("#suggest") in brief
+    assert "Parent: up · Owner: x · Status: #raw · #edit #nonsuch\n" in brief and LIVE_MEANINGS["#suggest"] in brief
 
 
 # The doc_change_list
@@ -467,23 +474,56 @@ def test_the_comment(tool, argv, confidence, comment):
 
 
 @pytest.mark.parametrize("reader", ["fast-clarify", "defect-hunt"])
-def test_the_context_files_are_in_the_brief_file_unless_zero_context(tool, reader):
-    texts = [path.read_text(encoding="utf-8").strip() for path in CONTEXT_FILES]
+def test_the_live_glossary_is_in_the_brief_file_unless_zero_context_and_no_other_nn_file_is(tool, reader):
     tool.file("--reader", reader)
     minimal = tool.beside(reader, "brief").read_text(encoding="utf-8")
-    assert all(text in minimal for text in texts) and tool.briefs[reader] in minimal
+    assert all(meaning in minimal for meaning in LIVE_MEANINGS.values()) and tool.briefs[reader] in minimal
     tool.file("--reader", reader, "--zero-context")
     zero = tool.beside(reader, "brief").read_text(encoding="utf-8")
-    lines = {line for text in texts for line in text.splitlines() if len(line) > 80}
-    assert not [line for line in lines if line in zero] and tool.briefs[reader] in zero
+    assert not [meaning for meaning in LIVE_MEANINGS.values() if meaning in zero] and tool.briefs[reader] in zero
+    assert checkout_texts_in(minimal) == checkout_texts_in(zero) == []
+
+
+@pytest.mark.parametrize(
+    ("failure", "options"),
+    [
+        (None, []),
+        (FileNotFoundError(2, "No such file or directory", "nn-gdocs"), []),
+        (subprocess.TimeoutExpired("nn-gdocs", 5), ["--dry-run"]),
+        (subprocess.CompletedProcess([], 2, json.dumps(live_glossary()), "Token expired\n"), []),
+        (subprocess.CompletedProcess([], 0, "Please sign in.\n", ""), []),
+        ({"title": "NN_glossary"}, []),
+        ({"text": "The words moved.\n| Term | Meaning |\n| --- | --- |\n"}, []),
+    ],
+    ids=["it works", "cannot start", "too slow, in a dry run", "exits with an error", "not JSON", "no text", "no term's row"],
+)
+def test_the_glossary_is_the_live_one_or_else_the_checkouts(tool, failure, options):
+    """The live one defines #live_only, and only it does. The two give __contract different meanings."""
+    tool.glossary_failure = failure
+    text = f"Owner: x · Status: #raw · #live_only\n\n---\n{TEXT}"
+    code, result = tool.file(*options, text=text, name="a__contract.md", records={"fast-clarify": answered(finding("Alpha beta"))})
+    assert code == (0 if options else 1) and tool.timeouts == [5]
+    assert result["undefined"] == (["#live_only"] if failure else [])
+    told = [tool.err, " ".join(result.get("warnings", []))]
+    assert ["glossary" in text.lower() for text in told] == [bool(failure)] * 2
+    if options:
+        return
+    brief = tool.beside("fast-clarify", "brief").read_text(encoding="utf-8")
+    if failure:
+        assert all(meaning in brief for meaning in checkout_meanings()) and "Live: " not in brief
+    else:
+        assert all(meaning in brief for meaning in LIVE_MEANINGS.values()) and checkout_texts_in(brief) == []
+        assert not [part for part in (*PENDING_ROW, "SUGGESTED", "example.com", "|  |") if part in brief]
 
 
 @pytest.mark.parametrize("reader", ["fast-clarify", "defect-hunt"])
 def test_a_zero_context_brief_has_the_document_its_metadata_and_the_answer_format(tool, reader):
     tool.file("--reader", reader, "--zero-context", text=f"Owner: someone · Status: #raw\n\n---\n{TEXT}", name="page__HLD.md")
     brief = tool.beside(reader, "brief").read_text(encoding="utf-8")
-    for part in ("page__HLD", "Owner: someone", meaning("__HLD"), meaning("#raw"), "Kappa lambda.", '"findings"', "anchor", "problem", "confidence"):
+    meanings = [LIVE_MEANINGS[term] for term in ("__HLD", "#raw")]
+    for part in ("page__HLD", "Owner: someone", *meanings, "Kappa lambda.", '"findings"', "anchor", "problem", "confidence"):
         assert part in brief
+    assert UNUSED_MEANING not in brief
 
 
 def test_only_fast_clarify_sees_sentence_ids(tool):
@@ -821,7 +861,7 @@ def test_a_dry_run_writes_nothing_and_runs_no_reader(tool, source, has_snapshots
     assert result["planned_actions"] and all(isinstance(action, str) for action in result["planned_actions"])
     assert not READER_FIELDS & set(result)
     assert {"doc", "file", "title", "subtype", "header", "revision_id", "undefined", "model", "context"} <= set(result)
-    assert bool(tool.commands) == (source == "doc")
+    assert [command[3:] for command in tool.commands[:1]] == [GLOSSARY_CALL] and (len(tool.commands) > 1) == (source == "doc")
 
 
 def test_pack_sha256_changes_only_with_the_context(tool):
@@ -1043,28 +1083,31 @@ def test_a_file_that_cannot_be_read_stops_the_tool_before_any_reader_runs(tool, 
 
 
 def run_copy(root, home, *argv):
-    """A dry run by a real process on the copy, with an empty home: it starts no reader and calls no nn-gdocs."""
+    """A dry run by a real process on the copy. It starts no reader, and its empty home has no nn-gdocs, so it falls back on the glossary's file."""
     doc = home / "doc.md"
     doc.write_text(TEXT, encoding="utf-8")
     env = {"PATH": os.environ["PATH"], "HOME": str(home), "PYTHONPATH": str(root / "src"), "PYTHONDONTWRITEBYTECODE": "1"}
     cmd = [sys.executable, "-m", MODULE, "--file", str(doc), "--doc_change_list_file", str(home / "cl.json"), "--dry-run", *argv]
     done = subprocess.run(cmd, check=False, cwd=root, env=env, capture_output=True, text=True, timeout=60)
     assert "Traceback" not in done.stderr
-    return done.returncode, json.loads(done.stdout)
+    return done.returncode, json.loads(done.stdout), done.stderr
 
 
 @pytest.mark.parametrize("argv", [[], ["--zero-context"]])
 def test_a_dry_run_as_a_real_process(repo_copy, tmp_path, argv):
-    assert run_copy(repo_copy, tmp_path, *BOTH, *argv)[0] == 0
+    code, result, err = run_copy(repo_copy, tmp_path, *BOTH, *argv)
+    assert code == 0 and "glossary" in err.lower() and "glossary" in " ".join(result["warnings"]).lower()
 
 
-@pytest.mark.parametrize("name", ["AGENTS.md", "NN_glossary.md", "cold_read__mini_agent_setup.json", "cold_read_fast_clarify__prompt.md"])
-def test_a_missing_setup_context_or_prompt_file_is_an_error_that_names_it(repo_copy, tmp_path, name):
-    (target,) = repo_copy.glob(name) if name == "AGENTS.md" else (repo_copy / "src/nn/pinfo").rglob(name)
+@pytest.mark.parametrize("name", ["NN_glossary.md", "cold_read__mini_agent_setup.json", "cold_read_fast_clarify__prompt.md"])
+def test_a_missing_setup_glossary_or_prompt_file_is_an_error_that_names_it(repo_copy, tmp_path, name):
+    (target,) = (repo_copy / "src/nn/pinfo").rglob(name)
     content = target.read_bytes()
     try:
         target.unlink()
-        code, result = run_copy(repo_copy, tmp_path)
+        code, result, _ = run_copy(repo_copy, tmp_path)
     finally:
         target.write_bytes(content)
-    assert code == 2 and set(result) == {"output_state", "reasons"} and name in " ".join(result["reasons"])
+    assert code == 2 and set(result) - {"warnings"} == {"output_state", "reasons"} and name in " ".join(result["reasons"])
+    if name == "NN_glossary.md":
+        assert "glossary" in " ".join(result["warnings"]).lower()

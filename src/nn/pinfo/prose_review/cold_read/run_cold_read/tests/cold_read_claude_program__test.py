@@ -9,11 +9,12 @@ from pathlib import Path
 import pytest
 
 from nn.agent_systems.mini_agents.mini_agent_start.mini_agent_start import run_mini_agent_job
+from nn.common.tests.claude_output__common import claude_output
 from nn.pinfo.prose_review.cold_read.run_cold_read.run_cold_read import run_cold_read_cli
+from nn.pinfo.prose_review.tests.live_glossary__common import GLOSSARY_CALL, LIVE_MEANINGS, checkout_texts_in, live_glossary, nn_gdocs_result
 
 REPO = next(parent for parent in Path(__file__).resolve().parents if (parent / "pyproject.toml").exists())
 SETUP = json.loads((REPO / "src/nn/pinfo/prose_review/cold_read/cold_read__mini_agent_setup.json").read_text(encoding="utf-8"))
-AGENTS_MD = (REPO / "AGENTS.md").read_text(encoding="utf-8").strip()
 GOOD = {"anchor": "Alpha beta", "problem": "unclear", "confidence": "sure"}
 
 
@@ -22,7 +23,7 @@ def reply(findings):
 
 
 def printed(result):
-    return subprocess.CompletedProcess(["claude"], 0, json.dumps({"result": result, "total_cost_usd": 0.1}), "")
+    return subprocess.CompletedProcess(["claude"], 0, claude_output(result, total_cost_usd=0.1), "")
 
 
 class Claude:
@@ -41,6 +42,11 @@ class Claude:
         return self.answer
 
 
+def nn_gdocs(cmd, **kwargs):
+    assert cmd[3:] == GLOSSARY_CALL
+    return nn_gdocs_result(cmd, live_glossary())
+
+
 @pytest.fixture
 def run(tmp_path, capsys):
     def run(claude, *argv):
@@ -48,7 +54,7 @@ def run(tmp_path, capsys):
         doc.write_text("Alpha beta gamma.\n", encoding="utf-8")
         code = run_cold_read_cli(
             ["--file", str(doc), "--doc_change_list_file", str(tmp_path / "cl.json"), *argv],
-            runner=lambda *args, **kwargs: pytest.fail("nn-gdocs has no part in this"),
+            runner=nn_gdocs,
             job_runner=functools.partial(run_mini_agent_job, runner=claude),
             nn_gdocs_bin=Path("/fake/nn-gdocs"),
             pack_dir=tmp_path / "packs",
@@ -67,14 +73,16 @@ def test_each_reader_is_one_claude_with_no_tools_in_its_own_empty_directory(run)
     for call in claude.calls:
         assert call["cmd"][0] == "claude" and call["cmd"][call["cmd"].index("--tools") + 1] == ""
         assert call["in_cwd"] == [] and call["timeout"] == SETUP["timeout_s"]
-        assert "Alpha beta gamma." in call["input"] and AGENTS_MD in call["context"]
+        assert "Alpha beta gamma." in call["input"] and all(meaning in call["context"] for meaning in LIVE_MEANINGS.values())
+        assert checkout_texts_in(call["context"] + call["input"]) == []
 
 
 def test_with_zero_context_claude_gets_no_context_file(run):
     claude = Claude(printed(reply([])))
     assert run(claude, "--zero-context")[0] == 0
     (call,) = claude.calls
-    assert AGENTS_MD not in call["context"] and AGENTS_MD not in call["input"]
+    given = call["context"] + call["input"]
+    assert checkout_texts_in(given) == [] and not [meaning for meaning in LIVE_MEANINGS.values() if meaning in given]
 
 
 def test_what_claude_replies_becomes_the_doc_change_list_and_the_report(run):
