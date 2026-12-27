@@ -1,0 +1,24 @@
+name: ci
+on:
+  pull_request:
+  push:
+    branches: [main]
+jobs:
+  lint-and-test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2 # a pull request is checked out merged into its base, which is then HEAD^
+      - uses: astral-sh/setup-uv@v5
+      - run: uv sync
+      - run: uv run ruff check .
+      # On a pull request, only the tests that the change can affect run. On main, all of them do.
+      - if: github.event_name == 'pull_request'
+        run: uv run python -m nn.test_systems.affected_tests_run --base HEAD^
+      - if: github.event_name != 'pull_request'
+        run: uv run pytest -n 6
+      - if: github.event_name != 'pull_request'
+        run: uv run --frozen pytest
+        working-directory: src/nn/tools/gdocs_tools/nn_gdocs
+      - run: uv run python -m nn.PIA.prose_info.docs_export --verify-gate

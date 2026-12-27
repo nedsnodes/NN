@@ -14,15 +14,15 @@ NN's Python files:
 
 All tests run when a changed file sets up every test (is_setup_of_all_tests), or when no test reaches it and it isn't known to be harmless
 (is_untested_by_design): then the links may have missed something. Other names that code puts together while it runs aren't seen, so GitHub
-still runs every test, on each pull request and on main after each merge. The merge gate runs only the affected ones.
+still runs every test on main. Before a merge, its check of the pull request and the merge gate run only the affected ones.
 
 A file in src/nn that was added or deleted, and that no test reaches, is harmless too. If a test used it before, or uses it now, a link on the
 way to it is gone or new, so a file on that way changed as well, and that file selects the test. Links are read only from Python files, so a file
 of another kind that names an added or deleted file, as a mini-agent's setup file names its prompts, counts as changed too. A test that lists a
-folder isn't seen when a new file that nothing names appears there; GitHub's run of every test, which a merge waits for, still shows it.
+folder isn't seen when a new file that nothing names appears there; only the run of every test on main shows it, after the merge.
 nn_gdocs is a uv project of its own, so a change there runs its own tests.
 
-GitHub's check of a pull request uses --then-others: it runs every test once, but the affected ones first, so that a failure there shows early.
+With --then-others, every test runs once, but the affected ones first, so that a failure there shows early.
 
 Why not record which code each test runs, as pytest-testmon does: such a record misses the programs that a test starts and the files it
 reads that aren't Python, and would then silently select nothing.
