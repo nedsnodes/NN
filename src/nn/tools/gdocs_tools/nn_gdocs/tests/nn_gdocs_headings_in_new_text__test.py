@@ -278,9 +278,10 @@ def test_a_typed_code_block_keeps_marks_until_a_line_of_fence_marks_alone_closes
         ("", "one\ntwo\nthree\nfour\nfive\nsix", "```\n# run\n- x\n```\n- y\n# Title", ["```", "# run", "- x", "```", ("bullet", "y"), ("h1", "Title")]),
         ("", "one\ntwo", "```\n# run\n- x\n```\n- y\n# Title", ["```", "# run", "- x", "```", ("bullet", "y"), ("h1", "Title")]),
         ("```\n", "one\ntwo\nthree", "- x\n```\n- y", ["- x", "```", ("bullet", "y")]),
+        ("", "```\none\ntwo\n```\nfive", "```\n# run\n- x\n```\n- y", ["```", "# run", "- x", "```", ("bullet", "y")]),
         ("```\n", "one\ntwo", "- x\n# run\n```\n- y", ["- x", "# run", "```", ("bullet", "y")]),
     ],
-    ids=["as_many_lines", "more_lines", "as_many_in_an_open_block", "more_in_an_open_block"],
+    ids=["as_many_lines", "more_lines", "as_many_in_an_open_block", "unchanged_fences", "more_in_an_open_block"],
 )
 def test_a_replacement_over_several_paragraphs_keeps_marks_as_typed_only_inside_a_code_block(google, write, above, old, new, lines) -> None:
     doc = google.add(google.text(f"Top.\n{above}{old}\nEnd.\n"))
@@ -847,12 +848,17 @@ def test_the_lines_between_are_normal_text_when_there_are_more_or_fewer_than_bef
         ("edit", ["nested number", "text", "h2", "bullet"], "New\nMid\nLast", "nested number"),
         ("suggest", ["bullet", "nested bullet"], "New\nMid\n- Last", "text"),
         ("edit", ["bullet", "nested bullet"], "New\nMid\n# Last", "text"),
+        ("edit", ["h2 bullet", "bullet"], "New\nMid\nLast", "bullet"),
+        ("suggest", ["h2 nested number", "nested number"], "New\nMid\nLast", "nested number"),
     ],
-    ids=["above_nested", "nested_above_top_level", "number_above_bullet", "one_list", "one_fewer", "marked_item", "marked_heading"],
+    ids=[
+        *("above_nested", "nested_above_top_level", "number_above_bullet", "one_list", "one_fewer", "marked_item", "marked_heading"),
+        *("a_heading_with_a_bullet", "a_heading_with_a_nested_number"),
+    ],
     indirect=["write"],
 )
 def test_unmarked_lines_between_two_replaced_items_continue_the_first_ones_list(google, write, old, new, between) -> None:
-    before = [(old[0].removeprefix("nested "), "Top"), *((kind, f"old {i}") for i, kind in enumerate(old)), ("text", "End.")]
+    before = [(old[0].removeprefix("h2 ").removeprefix("nested "), "Top"), *((kind, f"old {i}") for i, kind in enumerate(old)), ("text", "End.")]
     doc = _add(google, before)
     lists = doc.lists()
     write("replace", "\n".join(words for _, words in before[1:-1]), new)
@@ -870,6 +876,7 @@ def test_unmarked_lines_between_two_replaced_items_continue_the_first_ones_list(
         ("#suggest", ["text", "text", "h2"], [("text", "x"), ("bullet", "- w")]),
         ("#suggest", ["bullet", "bullet"], [("bullet", "x"), ("bullet", "- y"), ("text", "z")]),
         ("#suggest", ["bullet", "bullet"], [("bullet", "x"), ("bullet", "- y"), ("text", "")]),
+        ("#suggest", ["bullet", "bullet", "bullet"], [("bullet", "- x"), ("text", "")]),
     ],
     ids=[
         "item_for_text_below_nested",
@@ -878,6 +885,7 @@ def test_unmarked_lines_between_two_replaced_items_continue_the_first_ones_list(
         "item_for_a_heading",
         "text_below_items_of_one_list",
         "empty_line_below_items",
+        "empty_line_with_deleted_items_between",
     ],
 )
 def test_marked_and_unmarked_lines_when_their_number_changes(google, apply, tag, old, new) -> None:
@@ -887,6 +895,20 @@ def test_marked_and_unmarked_lines_when_their_number_changes(google, apply, tag,
     _assert_lines(doc, [before[0], *((kind, words.lstrip("-# ")) for kind, words in new), before[-1]], before)
     made = {suggestion["suggestionId"] for suggestion in doc.suggestions}
     assert bool(made) == (tag == "#suggest") and set(out["changes"][0].get("suggestion_ids", ())) == made, (out, doc.suggestions)
+
+
+@pytest.mark.parametrize("command", ["accept-suggestion", "reject-suggestion"])
+def test_settling_the_suggestions_of_a_change_over_several_lines_leaves_those_of_another_pending(google, run_ok, run_mcp_tool, command) -> None:
+    before = [("bullet", "a"), ("nested bullet", "b"), ("text", "Between."), ("text", "Last.")]
+    doc = _add(google, before)
+    changes = [{"op": "replace", "find": "a\nb", "text": "x\ny"}, {"op": "replace", "find": "Last.", "text": "End."}]
+    out = run_mcp_tool("gdocs_doc_change_list_apply", doc_id_or_url=google.doc_id, changes=changes, mode="suggest")
+    ours, other = (change["suggestion_ids"] for change in out["changes"])
+    for suggestion in ours:
+        run_ok(command, "--suggestion-id", suggestion)
+    settled = [("bullet", "x"), ("nested bullet", "y")] if command == "accept-suggestion" else before[:2]
+    assert {suggestion["suggestionId"] for suggestion in doc.suggestions} == set(other), (out, doc.suggestions)
+    assert (doc.lines(accepted=False), doc.lines()) == ([*settled, *before[2:]], [*settled, before[2], ("text", "End.")])
 
 
 @pytest.mark.parametrize(
