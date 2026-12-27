@@ -345,7 +345,13 @@ def _undo_doc_step(docs: Docs, step: dict[str, Any], hits: Iterable[dict[str, An
     number, title = step["step"], step["title"]
     left, kept = [], []
     suggestions = step["suggestions"] or (_suggestions_without_answer(docs, step) if step["state"] == "started" and "older" in step else [])
-    for suggestion in suggestions:
+    pending = {one for item in _pending(docs, step["doc"], step["tab_id"]) for one in item["ids"]} if suggestions else set()
+    if not step.get("undoing"):  # else a former undo deleted those that are gone
+        gone = [suggestion for suggestion in suggestions if suggestion not in pending]
+        left += [f"{title}: suggestion {suggestion} was accepted or rejected since; look whether an old name must go back there" for suggestion in gone]
+    if suggestions:
+        docs.journal.done(number, undoing=True)
+    for suggestion in [one for one in suggestions if one in pending]:
         if reasons := docs.call("delete-suggestion", step["doc"], "--suggestion-id", suggestion).get("reasons"):
             left += [f"{title}: suggestion {suggestion} wasn't deleted: {reason}" for reason in reasons]
             kept.append(suggestion)
