@@ -65,7 +65,7 @@ Runner = Callable[..., subprocess.CompletedProcess]
 class AllTestsTimerPaths:
     checkout: Path = field(default_factory=lambda: Path.home() / "NN-all-tests")
     state: Path = field(default_factory=lambda: Path.home() / ".local/state/nn-tests/all_tests_timer.json")
-    results: Path = field(default_factory=lambda: Path.home() / ".local/state/nn-tests/all_tests.jsonl")
+    results: Path = field(default_factory=lambda: Path.home() / ".local/state/NN_logs/test_systems/all_tests.jsonl")
 
 
 class AllTestsTimerError(Exception):
@@ -157,7 +157,7 @@ def list_commands(tests: Iterable[str]) -> str:
     lines = []
     for project, files in split_by_project(tests).items():
         if files:
-            command = f"uv run pytest --tb=no -q -rfE --disable-warnings {' '.join(files)}"
+            command = f"uv run pytest --tb=no -q -rN --disable-warnings --continue-on-collection-errors {' '.join(files)}"
             lines.append(f"(cd {project} && {command})" if project else command)
     return "\n".join(lines)
 
@@ -189,20 +189,23 @@ def report_break(checkout: Path, sha: str | None, tests: set[str], reason: str, 
     if ALL_TESTS_OWNER not in sent and send(ALL_TESTS_OWNER, text, run, output):
         sent.append(ALL_TESTS_OWNER)
     if not sent:
-        raise AllTestsTimerError(f"nobody has the report on these failing tests: {', '.join(sorted(tests)[:SHOWN_TESTS_MAX])}")
+        raise AllTestsTimerError(f"nobody has the report on these failing tests: {', '.join(sorted(tests)[:SHOWN_TESTS_MAX])}. {'; '.join(output['warnings'])}")
     return {"sha": sha, "branch": branch, "tests": sorted(tests), "sent_to": sent}
 
 
-def run_all_tests(paths: AllTestsTimerPaths, run: Runner, fetch: Fetch, clock: Callable[[], float], *, dry_run: bool) -> dict:
+def run_all_tests(paths: AllTestsTimerPaths, run: Runner, fetch: Fetch, clock: Callable[[], float], output: dict) -> None:
+    """Fill in output as the run goes on, so that after an error it still says what was done."""
     state = json.loads(paths.state.read_text(encoding="utf-8")) if paths.state.exists() else {}
     main_sha = fetch_main(paths.checkout, run)
-    output: dict = {"output_state": "not_due", "dry_run": dry_run, "main_sha": main_sha, "changed": False, "reasons": [], "warnings": []}
+    output["main_sha"] = main_sha
     started = clock()
     wait = max(ALL_TESTS_WAIT_S, ALL_TESTS_WAIT_FACTOR * state.get("seconds", 0))
     if state and (main_sha == state["last_sha"] or started - state["started"] < wait):
-        return output
-    if dry_run:
-        return output | {"output_state": "due", "planned_actions": [f"run all tests on {main_sha}"]}
+        output["output_state"] = "not_due"
+        return
+    if output["dry_run"]:
+        output |= {"output_state": "due", "changed": True, "planned_actions": [f"run all tests on {main_sha}"]}
+        return
 
     def save(**changes: object) -> None:
         state.update(changes)
@@ -220,18 +223,23 @@ def run_all_tests(paths: AllTestsTimerPaths, run: Runner, fetch: Fetch, clock: C
         else:
             breaks = [(None, new)] if new else []
         reason = f"they now fail at {last_sha} too, where they passed before." if last_sha else "this was the job's first run."
-        output["breaks"] = [report_break(paths.checkout, sha, tests, reason, run, fetch, output) for sha, tests in breaks]
-        if once - failing:
-            send(ALL_TESTS_OWNER, CHANCE_REPORT.format(sha=main_sha, tests=list_tests(once - failing), owner=ALL_TESTS_OWNER), run, output)
+        output["breaks"] = []
+        for sha, tests in breaks:
+            output["breaks"].append(report_break(paths.checkout, sha, tests, reason, run, fetch, output))
+        chance = sorted(once - failing)
+        chance_told = not chance or send(ALL_TESTS_OWNER, CHANCE_REPORT.format(sha=main_sha, tests=list_tests(chance), owner=ALL_TESTS_OWNER), run, output)
     finally:
         output["seconds"] = round(clock() - started)
         save(seconds=output["seconds"])
     save(last_sha=main_sha, failing=sorted(failing))
-    output |= {"output_state": "failed" if failing else "passed", "failing": sorted(failing), "chance_failures": sorted(once - failing)}
+    output |= {"output_state": "failed" if failing else "passed", "failing": sorted(failing), "chance_failures": chance}
     paths.results.parent.mkdir(parents=True, exist_ok=True)
     with paths.results.open("a", encoding="utf-8") as results:
         results.write(json.dumps({"started_at": datetime.fromtimestamp(started).astimezone().isoformat(timespec="seconds"), **output}) + "\n")
-    return output
+    if not chance_told:
+        raise AllTestsTimerError(
+            f"nobody has the report that these tests fail by chance: {', '.join(chance[:SHOWN_TESTS_MAX])}. {'; '.join(output['warnings'])}"
+        )
 
 
 def main(
@@ -248,11 +256,14 @@ def main(
     )
     parser.add_argument("--dry-run", action="store_true", help="fetch main and say whether a run is due; test, send and save nothing")
     options = parser.parse_args(arguments)
+    output: dict = {"output_state": "error", "dry_run": options.dry_run, "changed": False, "reasons": [], "warnings": []}
+    if options.dry_run:
+        output["planned_actions"] = []
     try:
-        output = run_all_tests(paths or AllTestsTimerPaths(), run, fetch, clock, dry_run=options.dry_run)
+        run_all_tests(paths or AllTestsTimerPaths(), run, fetch, clock, output)
     except Exception as error:  # noqa: BLE001 - the required top-level catch
         reason = str(error) if isinstance(error, AllTestsTimerError) else f"unexpected {type(error).__name__}: {error}"
-        output = {"output_state": "error", "changed": None, "reasons": [reason], "warnings": []}
+        output |= {"output_state": "error", "reasons": [reason]}
     return print_tool_output(ALL_TESTS_TIMER_TOOL_NAME, output, ALL_TESTS_TIMER_EXIT_CODES)
 
 
