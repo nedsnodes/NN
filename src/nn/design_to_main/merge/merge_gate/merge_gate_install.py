@@ -174,8 +174,10 @@ class MergeGateInstaller:
             self.run(["install", "-d", "-o", MERGE_GATE_USER, "-g", MERGE_GATE_USER, "-m", "755", str(folder)], f"make {folder} (755)")
         if link.is_symlink():
             return
+        if link.exists():
+            raise MergeGateInstallError(f"{link} is in the way of the link to {folder}: move what it holds into {folder}, delete it, and run this again")
         self.run(["mkdir", "-p", str(link.parent)], f"make {link.parent}", as_user=MERGE_GATE_USER)
-        self.run(["ln", "-sT", str(folder), str(link)], f"link {link} to {folder}", as_user=MERGE_GATE_USER)
+        self.run(["ln", "-s", str(folder), str(link)], f"link {link} to {folder}", as_user=MERGE_GATE_USER)
 
     def install_sudoers(self) -> None:
         text = build_merge_gate_sudoers_text(self.caller, self.launcher_path)
