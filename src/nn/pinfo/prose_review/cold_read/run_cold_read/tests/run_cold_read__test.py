@@ -550,6 +550,7 @@ def test_a_google_docs_text_has_no_heading_marks_and_only_the_words_of_a_link(to
         ("[+SUGGESTED_INS:An added line.]", "An added line."),
         ("- kept[-SUGGESTED_DEL: old]", "- kept"),
         ("| kept | [-SUGGESTED_DEL:old] |", "| kept |  |"),
+        ("3. [-SUGGESTED_DEL:x][+SUGGESTED_INS:y]", "3. y"),
         ("Alpha[+SUGGESTED_INS: in ][+SUGGESTED_INS:[the page](https://example.com/page)] beta.", "Alpha in the page beta."),
         ("Alpha [+SUGGESTED_INS:[the page](https://example.com/a_(b))] beta.", "Alpha the page beta."),
         ("Alpha [+SUGGESTED_LINK:[the page](https://example.com/page)] beta.", "Alpha the page beta."),
@@ -562,6 +563,7 @@ def test_a_google_docs_text_has_no_heading_marks_and_only_the_words_of_a_link(to
         "added line",
         "part of a list item",
         "part of a table row",
+        "a numbered item's whole text",
         "insertion with a link",
         "address with parentheses",
         "added link",
@@ -579,15 +581,15 @@ def test_the_readers_get_a_google_docs_text_with_its_suggestions_accepted(tool, 
 
 @pytest.mark.parametrize(
     "line",
-    ["[-SUGGESTED_DEL:A dropped line.]", "- [-SUGGESTED_DEL:A dropped item.]", "| [-SUGGESTED_DEL:one] | [-SUGGESTED_DEL:two] |"],
-    ids=["paragraph", "list item", "table row"],
+    ["[-SUGGESTED_DEL:A dropped line.]", "- [-SUGGESTED_DEL:A dropped item.]", "2. [-SUGGESTED_DEL:two]", "| [-SUGGESTED_DEL:one] | [-SUGGESTED_DEL:two] |"],
+    ids=["paragraph", "list item", "numbered list item", "table row"],
 )
 def test_a_line_that_is_only_a_suggested_deletion_becomes_an_empty_line_without_an_id(tool, line):
-    text = f"First line.\n{line}\nLast line.\n"
+    text = f"1. one\n{line}\n3. z\n"
     tool.read |= {"text": text, "suggestions": pending(text)}
     tool.doc(*BOTH, "--zero-context")
-    assert "[s1] First line.\n\n[s2] Last line." in tool.briefs["fast-clarify"]
-    assert "First line.\n\nLast line." in tool.briefs["defect-hunt"]
+    assert "[s1] 1. one\n\n[s2] 3. z" in tool.briefs["fast-clarify"]
+    assert "1. one\n\n3. z" in tool.briefs["defect-hunt"]
 
 
 @pytest.mark.parametrize(

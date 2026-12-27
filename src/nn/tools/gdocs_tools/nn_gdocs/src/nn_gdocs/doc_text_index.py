@@ -8,12 +8,13 @@ never drift across formatting runs, tables, or Unicode characters.
 
 from __future__ import annotations
 
+import bisect
 import copy
 import itertools
 import re
 import sys
 import unicodedata
-from collections.abc import Callable, Collection, Iterator
+from collections.abc import Callable, Collection, Iterator, Mapping
 from dataclasses import dataclass
 from typing import Any, Literal
 
@@ -288,7 +289,7 @@ def needs_chip(doc_tab: dict[str, Any], needle: str, **skipped: bool) -> bool:
         return False
     body = chips_as_text(doc_tab.get("body", {}).get("content", []), as_marks=True)
     text, starts, *_ = _build_char_index_map_with_links(body, **skipped)
-    return bool(find_needle_positions(text, starts, needle, bulleted_paragraph_starts(body, doc_tab.get("lists") or {})))
+    return bool(find_needle_positions(text, starts, needle, shown_list_marks(body, doc_tab.get("lists") or {})))
 
 
 def build_char_index_map(
@@ -364,7 +365,7 @@ def find_text_range(
         skip_suggested_insertions=skip_suggested_insertions,
     )
 
-    hits = find_needle_positions(full_text, starts, needle, bulleted_paragraph_starts(body_content, doc_tab.get("lists") or {}))
+    hits = find_needle_positions(full_text, starts, needle, shown_list_marks(body_content, doc_tab.get("lists") or {}))
     tab_note = f" tab {resolved_tab_id!r}" if resolved_tab_id else ""
     if occurrence is None and len(hits) > 1:
         shown = "; ".join(repr(text_snippet(full_text, pos, length)) for pos, length in hits[:3])
@@ -493,6 +494,7 @@ def split_at_line_breaks(
 
 LIST_MARKER = "- "
 _LIST_LINE_RE = re.compile(r"^- (?=\S)")
+_SHOWN_MARK_RE = re.compile(r"^(?:- (?=\S)|\d+\. (?=.*\S))")  # an item's own words can start with a space or a tab
 
 
 _HEADING_LINE_RE = re.compile(r"^(?P<marks>#{1,6})\s+(?P<title>.*\S)\s*$")
@@ -556,19 +558,58 @@ def _iter_paragraph_elements(content: list[dict[str, Any]]) -> Any:
                     yield from _iter_paragraph_elements(cell.get("content", []))
 
 
-def bulleted_paragraph_starts(content: list[dict[str, Any]], lists_map: dict[str, Any]) -> frozenset[int]:
-    """Start indices of the list items ``read`` shows as ``- item``: top-level bulleted items outside tables.
+def has_plain_numbers(bullet: dict[str, Any], lists_map: Mapping[str, Any]) -> bool:
+    """Whether the top level of a list item's list has plain numbers, such as 3, whatever mark follows them."""
+    levels = ((lists_map.get(str(bullet.get("listId") or "")) or {}).get("listProperties") or {}).get("nestingLevels") or [{}]
+    return bool(levels[0].get("glyphType") == "DECIMAL")
 
-    A bulleted heading reads as ``# text``, so it is not one.
+
+def numbered_items(content: list[dict[str, Any]], lists_map: Mapping[str, Any]) -> dict[int, int]:
+    """The number that the doc shows for each top-level item of a list with plain numbers, by the start index of its paragraph.
+
+    Google counts all items of a list, wherever they stand, those with a pending suggestion included. So does a paragraph count that is only
+    suggested to become an item, though it has no number here.
     """
-    return frozenset(
-        int(el["startIndex"])
-        for el in content
-        if "paragraph" in el
-        and "startIndex" in el
-        and _is_top_level_unordered(el["paragraph"].get("bullet"), lists_map)
-        and (el["paragraph"].get("paragraphStyle") or {}).get("namedStyleType") not in _READ_HEADING_STYLES
-    )
+    numbers: dict[int, int] = {}
+    counts: dict[str, int] = {}
+    for el in _iter_paragraph_elements(content):
+        bullet = el["paragraph"].get("bullet")
+        is_item = isinstance(bullet, dict)
+        if not is_item:
+            changes = (el["paragraph"].get("suggestedBulletChanges") or {}).values()
+            bullet = next((new for change in changes if isinstance(new := change.get("bullet"), dict) and new.get("listId")), None)
+        if bullet is None or int(bullet.get("nestingLevel") or 0) > 0 or not has_plain_numbers(bullet, lists_map):
+            continue
+        list_id = str(bullet["listId"])
+        first = lists_map[list_id]["listProperties"]["nestingLevels"][0].get("startNumber")
+        counts[list_id] = counts.get(list_id, (1 if first is None else int(first)) - 1) + 1
+        if is_item and "startIndex" in el:
+            numbers[int(el["startIndex"])] = counts[list_id]
+    return numbers
+
+
+def shown_list_marks(content: list[dict[str, Any]], lists_map: dict[str, Any]) -> dict[int, str]:
+    """The mark that ``read`` puts before each list item, by the start index of its paragraph: ``- `` or the number that the doc shows, as in ``3. ``.
+
+    Only top-level items outside tables have one, and of the numbered lists only those with plain numbers. A heading in a list reads as ``# text``.
+    Every other block of the body has an empty mark.
+    """
+    numbers = numbered_items(content, lists_map)
+    marks: dict[int, str] = {}
+    for el in content:
+        paragraph = el.get("paragraph") or {}
+        start, bullet = el.get("startIndex"), paragraph.get("bullet")
+        is_heading = (paragraph.get("paragraphStyle") or {}).get("namedStyleType") in _READ_HEADING_STYLES
+        if start is None:
+            continue
+        marks[start] = ""
+        if is_heading or not isinstance(bullet, dict) or int(bullet.get("nestingLevel") or 0) > 0:
+            continue
+        if start in numbers:
+            marks[start] = f"{numbers[start]}. "
+        elif not _is_numbered(bullet, lists_map):
+            marks[start] = LIST_MARKER
+    return marks
 
 
 @dataclass(frozen=True)
@@ -790,41 +831,55 @@ def short_links_as_words(text: str) -> str:
     return SHORT_LINK_RE.sub(r"\1", text)
 
 
-def find_needle_positions(full_text: str, starts: list[int], needle: str, bullet_starts: frozenset[int]) -> list[tuple[int, int]]:
+def find_needle_positions(full_text: str, starts: list[int], needle: str, marks: Mapping[int, str]) -> list[tuple[int, int]]:
     """Every match of ``needle`` as typed, or, if there is none, with each [[WORDS]] in it as WORDS; see ``_find_typed_needle_positions``."""
-    hits = _find_typed_needle_positions(full_text, starts, needle, bullet_starts)
+    hits = _find_typed_needle_positions(full_text, starts, needle, marks)
     words = short_links_as_words(needle)
-    return hits if hits or words == needle else _find_typed_needle_positions(full_text, starts, words, bullet_starts)
+    return hits if hits or words == needle else _find_typed_needle_positions(full_text, starts, words, marks)
 
 
-def _find_typed_needle_positions(full_text: str, starts: list[int], needle: str, bullet_starts: frozenset[int]) -> list[tuple[int, int]]:
+def _find_typed_needle_positions(full_text: str, starts: list[int], needle: str, marks: Mapping[int, str]) -> list[tuple[int, int]]:
     """Every match of ``needle`` in ``full_text`` as (start position, length), in document order, overlaps included.
 
-    ``read`` shows a real list item as ``- item`` although the doc text holds only
-    ``item``. So a needle with line-start ``- `` markers matches two ways, counted
-    together: literally, where it begins a line (an old literal ``- item`` paragraph),
-    and with the markers dropped, where every marked line begins a real list item (so
-    ``- foo`` never lands on the ``foo`` in ``kung foo``). Only when neither form hits
-    does a mid-line literal count, so prose such as ``well - foo`` never shadows a
-    list item while ``- b`` in ``a - b`` is still found.
+    ``read`` shows a real list item as ``- item`` or ``3. item`` although the doc text holds only ``item``. So each line of a needle that
+    starts with such a mark matches two ways: a line that has the mark as text (an old typed list), or, with the mark dropped, the start of a
+    real item with that mark (so ``- foo`` never lands on the ``foo`` in ``kung foo``). Only when there is no such match does a mark
+    in the middle of a line count, so prose such as ``well - foo`` never shadows a list item while ``- b`` in ``a - b`` is still found.
     """
-    stripped, marked = split_list_markers(needle)
-    every_literal = _all_positions(full_text, needle)
-    if not marked or not stripped:
-        return [(pos, len(needle)) for pos in every_literal]
-    hits = [(pos, len(needle)) for pos in every_literal if 0 not in marked or pos == 0 or full_text[pos - 1] == "\n"]
-    line_offsets, off = [], 0
-    for line in stripped.split("\n"):
-        line_offsets.append(off)
-        off += len(line) + 1
-    hits += [
-        (pos, len(stripped))
-        for pos in _all_positions(full_text, stripped)
-        if all(pos + line_offsets[n] < len(starts) and starts[pos + line_offsets[n]] in bullet_starts for n in marked)
-    ]
-    if hits:
-        return sorted(hits)
-    return [(pos, len(needle)) for pos in every_literal]
+    lines, marked = needle.split("\n"), {}
+    fence = None
+    for n, line in enumerate(lines):
+        was_open, fence = fence, fence_after(line, fence)
+        if was_open is None and fence is None and (mark := _SHOWN_MARK_RE.match(line)):
+            marked[n] = mark[0]
+    every_literal = [(pos, len(needle)) for pos in _all_positions(full_text, needle)]
+    if not marked:
+        return every_literal
+    blocks = sorted(marks)
+
+    def mark_in_front(pos: int) -> str:
+        """The mark of the block that starts between the character before this one and this one, whose own first words can be pending deletion."""
+        block = bisect.bisect_right(blocks, starts[pos]) - 1
+        return marks[blocks[block]] if block >= 0 and (pos == 0 or blocks[block] > starts[pos - 1]) else ""
+
+    parts = [f"(?P<mark{n}>{re.escape(marked[n])})?{re.escape(line[len(marked[n]) :])}" if n in marked else re.escape(line) for n, line in enumerate(lines)]
+    hits = []
+    for match in re.finditer(f"(?=(?P<all>{chr(10).join(parts)}))", full_text):
+        start, off, is_hit = match.start(), match.start(), True
+        for n, line in enumerate(lines):
+            is_typed = n not in marked or match[f"mark{n}"] is not None
+            if n in marked:
+                is_hit &= n > 0 or start == 0 or full_text[start - 1] == "\n" if is_typed else mark_in_front(off) == marked[n]
+            off += len(line) + 1 - (0 if is_typed else len(marked[n]))
+        if is_hit:
+            hits.append((start, len(match["all"])))
+    return hits or every_literal
+
+
+def is_item_with_mark(find: str, found: str) -> bool:
+    """Whether ``find`` starts with the mark that read shows in front of a list item, and ``found``, the doc's text for it, with that item's words."""
+    mark = _SHOWN_MARK_RE.match(find)
+    return bool(mark) and not found.startswith(find[: mark.end() + 1])  # the words can start with such a mark too
 
 
 def _all_positions(text: str, needle: str) -> list[int]:
@@ -972,15 +1027,12 @@ def _render_structural_content(
     *,
     inline: bool = False,
     inherited_deletion_ids: list[str] | None = None,
-    lists_map: dict[str, Any] | None = None,
+    marks: Mapping[int, str] | None = None,
     is_short_link: IsShortLink = _no_short_link,
 ) -> list[str]:
     """Recursively render paragraphs and tables (including nested tables inside cells).
 
-    A real top-level bulleted list item outside a table reads as ``- item``, the way a
-    heading reads with ``#``, so text read from a doc can be written back without
-    losing its lists. Numbered and nested items read as plain text, since the write
-    paths cannot make them.
+    ``marks`` has the list items that read with a mark in front, from shown_list_marks for the whole body. Nested items read as plain text.
     """
     lines: list[str] = []
     for structural in content:
@@ -988,7 +1040,6 @@ def _render_structural_content(
             p = structural["paragraph"]
             p_del_ids = p.get("suggestedDeletionIds") or inherited_deletion_ids
             prefix = ""
-            bullet = p.get("bullet")
             if not inline:
                 style = p.get("paragraphStyle", {}).get("namedStyleType", "NORMAL_TEXT")
                 prefix = {
@@ -1001,9 +1052,9 @@ def _render_structural_content(
                     "HEADING_6": "###### ",
                 }.get(style, "")
             rendered = _render_paragraph_runs(p.get("elements", []), links, suggestions, inherited_deletion_ids=p_del_ids, is_short_link=is_short_link)
-            if not inline and not prefix and rendered and _is_top_level_unordered(bullet, lists_map or {}):
-                prefix = LIST_MARKER
-                rendered = rendered.removeprefix(LIST_MARKER)
+            if not inline and not prefix and rendered and (mark := (marks or {}).get(structural.get("startIndex", -1))):
+                prefix = mark
+                rendered = rendered.removeprefix(LIST_MARKER) if mark == LIST_MARKER else rendered
             if inline:
                 if rendered:
                     lines.append(rendered)
@@ -1858,11 +1909,6 @@ _HEADING_STYLES = frozenset({"TITLE", "SUBTITLE", *(f"HEADING_{level}" for level
 _READ_HEADING_STYLES = _HEADING_STYLES - {"SUBTITLE"}
 
 
-def _is_top_level_unordered(bullet: Any, lists_map: dict[str, Any]) -> bool:
-    """True for a real list item at nesting level 0 whose list is bulleted, not numbered."""
-    return isinstance(bullet, dict) and int(bullet.get("nestingLevel") or 0) == 0 and not _is_numbered(bullet, lists_map)
-
-
 def _is_numbered(bullet: dict[str, Any], lists_map: dict[str, Any]) -> bool:
     """Whether a list item has a number or letter at its own nesting level."""
     level = max(0, int(bullet.get("nestingLevel") or 0))
@@ -1877,8 +1923,10 @@ def _list_item_prefix(
     ordered_counters: dict[tuple[str, int], int],
     level_marker_widths: dict[int, int],
     *,
+    shown: str = "",
     inline: bool = False,
 ) -> str:
+    """The item's mark in the export; ``shown`` is the one that read gives it, if any."""
     list_id = str(bullet.get("listId") or "")
     level = max(0, int(bullet.get("nestingLevel") or 0))
     # Reset deeper counters and marker widths on BOTH bullet and ordered paths.
@@ -1894,6 +1942,7 @@ def _list_item_prefix(
     else:
         marker = "- "
 
+    marker = shown or marker
     level_marker_widths[level] = len(marker)
     if inline:
         return marker
@@ -1906,6 +1955,7 @@ def _render_accepted_blocks(
     *,
     lists_map: dict[str, Any],
     dropped: dict[str, int],
+    marks: Mapping[int, str] | None = None,
     inline: bool = False,
 ) -> list[tuple[str, str]]:
     """Render accepted structural elements as ``(block_kind, markdown_line)`` tuples."""
@@ -1961,7 +2011,8 @@ def _render_accepted_blocks(
                 assert isinstance(bullet, dict)
                 if not rendered.strip():
                     continue
-                prefix = _list_item_prefix(bullet, lists_map, ordered_counters, level_marker_widths, inline=False)
+                shown = (marks or {}).get(structural.get("startIndex", -1), "")
+                prefix = _list_item_prefix(bullet, lists_map, ordered_counters, level_marker_widths, shown=shown)
                 item_body = rendered.strip()
                 # Strip ONE redundant literal "- " before line-start escaping so "- foo" -> "- foo"
                 # and "- - two" -> "- \- two" (never an empty bullet holding a nested bullet).
@@ -2063,7 +2114,7 @@ def render_accepted_markdown(
     body_content = doc_tab.get("body", {}).get("content", [])
     lists_map = doc_tab.get("lists") or {}
     dropped: dict[str, int] = {}
-    blocks = _render_accepted_blocks(body_content, lists_map=lists_map, dropped=dropped, inline=False)
+    blocks = _render_accepted_blocks(body_content, lists_map=lists_map, dropped=dropped, marks=shown_list_marks(body_content, lists_map))
     if not blocks:
         markdown = ""
     else:
@@ -2086,7 +2137,7 @@ def render_accepted_markdown(
     )
 
 
-def _code_block_spans(body_content: list[dict[str, Any]], lists_map: dict[str, Any], is_short_link: IsShortLink) -> list[tuple[int, int]]:
+def _code_block_spans(body_content: list[dict[str, Any]], marks: Mapping[int, str], is_short_link: IsShortLink) -> list[tuple[int, int]]:
     """Find where Google's own code blocks lie in the body's rendered text: its edge characters, paired in order.
 
     A closing edge at the start of a paragraph ends the block there: the text behind it, such as a heading, is outside.
@@ -2095,7 +2146,7 @@ def _code_block_spans(body_content: list[dict[str, Any]], lists_map: dict[str, A
     edge_ends: list[int] = []
     offset = 0
     for element in body_content:
-        lines = _render_structural_content([element], [], [], inline=False, lists_map=lists_map, is_short_link=is_short_link)
+        lines = _render_structural_content([element], [], [], inline=False, marks=marks, is_short_link=is_short_link)
         end = offset + len("\n".join(lines))
         text = "".join(str((e.get("textRun") or {}).get("content") or "") for e in (element.get("paragraph") or {}).get("elements") or [])
         starts_with_edge = text.count(CODE_BLOCK_EDGE) == 1 and text.startswith(CODE_BLOCK_EDGE)
@@ -2128,19 +2179,17 @@ def render_document_markdown(
     links: list[dict[str, str]] = []
     suggestions: list[dict[str, Any]] = []
     hr_idx = _first_horizontal_rule_index(body_content)
-    lists_map = doc_tab.get("lists") or {}
+    marks = shown_list_marks(body_content, doc_tab.get("lists") or {})
     lead_stripped = 0
     if hr_idx is None:
-        lines = _render_structural_content(body_content, links, suggestions, inline=False, lists_map=lists_map, is_short_link=is_short_link)
+        lines = _render_structural_content(body_content, links, suggestions, inline=False, marks=marks, is_short_link=is_short_link)
         raw_full = "\n".join(lines)
         full_text = raw_full.strip()
         lead_stripped = len(raw_full) - len(raw_full.lstrip())
         header_before_first_hr = ""
     else:
-        header_lines = _render_structural_content(
-            body_content[: hr_idx + 1], links, suggestions, inline=False, lists_map=lists_map, is_short_link=is_short_link
-        )
-        body_lines = _render_structural_content(body_content[hr_idx + 1 :], links, suggestions, inline=False, lists_map=lists_map, is_short_link=is_short_link)
+        header_lines = _render_structural_content(body_content[: hr_idx + 1], links, suggestions, inline=False, marks=marks, is_short_link=is_short_link)
+        body_lines = _render_structural_content(body_content[hr_idx + 1 :], links, suggestions, inline=False, marks=marks, is_short_link=is_short_link)
         raw_full = "\n".join(header_lines + body_lines)
         full_text = raw_full.strip()
         lead_stripped = len(raw_full) - len(raw_full.lstrip())
@@ -2155,7 +2204,7 @@ def render_document_markdown(
         for t in _flatten_tabs(doc.get("tabs") or [])
     ]
     code_blocks = [
-        (max(0, start - lead_stripped), min(len(full_text), end - lead_stripped)) for start, end in _code_block_spans(body_content, lists_map, is_short_link)
+        (max(0, start - lead_stripped), min(len(full_text), end - lead_stripped)) for start, end in _code_block_spans(body_content, marks, is_short_link)
     ]
 
     return {

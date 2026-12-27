@@ -50,7 +50,6 @@ from nn_gdocs.doc_text_index import (
     body_end_index,
     body_ends_in_link,
     build_char_index_map,
-    bulleted_paragraph_starts,
     chips_as_text,
     find_needle_positions,
     find_text_range,
@@ -62,6 +61,7 @@ from nn_gdocs.doc_text_index import (
     resolve_write_mode,
     select_tab,
     short_links_as_words,
+    shown_list_marks,
     text_around,
     text_snippet,
     utf16_len,
@@ -422,7 +422,7 @@ def plan_doc_changes(
     doc_tab, resolved_tab = select_tab(raw, tab_id=tab_id, id_only=tab_id_only)
     body = doc_tab.get("body", {}).get("content", [])
     full_text, char_starts, *_ = _build_char_index_map_with_links(body, skip_suggested_insertions=is_edit)
-    bullet_starts = bulleted_paragraph_starts(body, doc_tab.get("lists") or {})
+    list_marks = shown_list_marks(body, doc_tab.get("lists") or {})
     pending = _suggestion_spans(doc_tab)
     pending_kinds = [(start, end) for start, end, _ in _style_suggestions(doc_tab)]
     plan = ChangesPlan(write_mode, mode_reason, raw.get("revisionId"), full_text, results=[])
@@ -518,7 +518,7 @@ def plan_doc_changes(
                     plan.results.append(_refuse(i, op, "invalid", "find must be a non-empty string"))
                     continue
                 # The same positions find_text_range counts, a read's "- item" matching a real list item included.
-                hits = find_needle_positions(full_text, char_starts, find, bullet_starts)
+                hits = find_needle_positions(full_text, char_starts, find, list_marks)
                 occurrence = change.get("occurrence")
                 if occurrence is not None and (not isinstance(occurrence, int) or isinstance(occurrence, bool) or occurrence < 1):
                     plan.results.append(_refuse(i, op, "invalid", f"occurrence must be a whole number from 1 up, not {occurrence!r}"))

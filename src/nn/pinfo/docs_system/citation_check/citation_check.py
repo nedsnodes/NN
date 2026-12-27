@@ -39,6 +39,7 @@ from nn.pinfo.docs_system.citation_check.github_search import GITHUB_URL_RE, sea
 from nn.pinfo.docs_system.citation_check.quote_match import find_quote, show_links_as_text
 from nn.pinfo.docs_system.citation_check.session_search import AGENT_NAME_RE, SESSION_ID_RE, SessionFolders, search_sessions
 from nn.pinfo.docs_system.docs_export.docs_export import DOC_URL_RE, resolve_nn_gdocs_bin
+from nn.tools.gdocs_tools.remove_suggestion_markers import drop_bare_item_mark
 
 CITATION_CHECK_TOOL_NAME = "citation_check"
 CITATION_CHECK_COMMAND = "uv run --project ~/NN python -m nn.pinfo.docs_system.citation_check"
@@ -114,6 +115,11 @@ class _Version:
     text: str = ""
     changes: list[_Change] = field(default_factory=list)
 
+    def cut_to(self, shorter: str) -> None:
+        """Take off the end of the text, down to ``shorter``."""
+        self.text, end = shorter, len(shorter)
+        self.changes = [c._replace(start=min(c.start, end), end=min(c.end, end)) for c in self.changes]
+
     def list_suggestions(self, start: int, end: int, *, at_the_ends: bool = False) -> list[Spot]:
         """The suggestions among the words from start to end; with at_the_ends, also those right before or after them."""
         touched: dict[tuple[str, tuple[str, ...]], str] = {}
@@ -150,6 +156,8 @@ def split_versions(text: str, suggestions: list[dict[str, Any]]) -> tuple[_Versi
         was_inserted = kind == "deletion" and previous.get("type") == "insertion" and previous.get("start") == entry.get("start")
         for version, has_words in ((now, kind != "insertion" and not was_inserted), (accepted, kind != "deletion")):
             version.text += text[done : found.start()]
+            if not has_words:
+                version.cut_to(drop_bare_item_mark(version.text, text[found.end() : found.end() + 1]))
             start = len(version.text)
             version.text += found[1] if has_words else ""
             if kind != "style":  # it changes only a link's address

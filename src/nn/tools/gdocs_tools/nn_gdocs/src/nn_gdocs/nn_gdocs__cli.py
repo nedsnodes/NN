@@ -958,7 +958,7 @@ def build_parser() -> argparse.ArgumentParser:
             "Then not_made lists each one with the reason; correct the draft and run the same command again. What others have changed in the doc since the draft was saved stays. "
             "If they changed the same line as you, conflicts gives the versions and nothing is written; save a new draft and make your changes again in it. "
             "A line that starts with - becomes a bullet, one with # to ###### a heading, a new | row | in a table a row, and [words](address) or [[TITLE]] a link. "
-            "A list item under another one shows without a mark, and so does a numbered one: a line without a mark below it goes on with that list, unless a heading or - line is added with it. "
+            "A numbered item shows its number, but only Google counts, so the numbers can stay as they are. A list item under another one shows without a mark, and so does one with a letter: a line without a mark below it goes on with that list, unless a heading or - line is added with it. "
             "The draft shows a horizontal line as --- and a picture that stands alone as <!-- something that the draft can't show -->; leave those lines where they are. "
             "It shows a smart chip (a date, person, file or dropdown) as <chip: WORDS>. Change the words around it, but leave the mark as it is, where it is. "
             "Tables, horizontal lines and list items under another one can't be added, and table rows can't be deleted. "

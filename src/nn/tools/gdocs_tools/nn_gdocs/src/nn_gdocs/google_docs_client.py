@@ -65,6 +65,7 @@ from nn_gdocs.doc_text_index import (
     find_header_last_edit_range,
     find_header_lines,
     find_text_range,
+    is_item_with_mark,
     paragraph_at,
     render_accepted_markdown,
     render_document_markdown,
@@ -533,6 +534,7 @@ def parse_inline_links(text: str) -> tuple[str, list[InlineLinkSpan]]:
 
 
 _PLAIN_PLACE = ParagraphPlace()
+_ITEM_NUMBERS_RE = re.compile(r"(?:\d+\. )*")
 
 
 def parse_new_text(text: str, place: ParagraphPlace, *, at_start: bool, lists: bool = True) -> tuple[str, list[InlineLinkSpan], frozenset[int], dict[int, int]]:
@@ -1176,7 +1178,7 @@ class Replacement:
             text,
             write_mode=write_mode,
             preserve_link=self.preserve_link if preserve_link is None else preserve_link,
-            at_paragraph_start=self._place_at(words.start_index).at_start,
+            at_paragraph_start=(self.first if words.start_index == self.target.start_index else self._place_at(words.start_index)).at_start,
             at_paragraph_end=place.at_text_end and not is_above,
             place=place,
             find_names=self._find_names_at(words.start_index, words.end_index, place.fence, only_link=only_link),
@@ -1225,6 +1227,35 @@ def _line_stays(find: str, typed: str, line: str, words: TextRange, place: Parag
     return plain == words.text and same_links and kind == place.kind
 
 
+def _numbers_in_front(line: str) -> list[str]:
+    """The numbers that the line starts with, such as ``2. ``. An item's own words can start with one too, behind the one that read shows."""
+    return re.findall(r"\d+\. ", _ITEM_NUMBERS_RE.match(line)[0])
+
+
+def _without_shown_numbers(find: str, text: str, found: str) -> tuple[str, str]:
+    """``find`` and ``text`` without the item numbers that read shows and that aren't in the text ``found``, so that no item gets its number twice."""
+    find_lines, found_lines = find.split("\n"), found.split("\n")
+    shown, typed = [], set()
+    for line, there in zip(find_lines, found_lines, strict=True):
+        in_find, in_doc = _numbers_in_front(line), _numbers_in_front(there)
+        shown.append(in_find[0] if len(in_find) > len(in_doc) else "")
+        typed.update(in_doc[:1])
+    if not any(shown):
+        return find, text
+    lines = _normalize_docs_text(text).split("\n")
+    if len(lines) == len(shown):
+        in_items = [bool(number) for number in shown]
+    else:  # the first and the last line go into the first and the last paragraph, and the others between them
+        in_items = [bool(shown[0] and shown[-1])] * len(lines)
+        in_items[0], in_items[-1] = bool(shown[0]), bool(shown[-1])
+    numbers = set(shown) if len(lines) == len(shown) else set(shown) - typed
+    for n, line in enumerate(lines):
+        for number in _numbers_in_front(line)[:1]:
+            if in_items[n] and number in numbers:
+                lines[n] = line.removeprefix(number)
+    return "\n".join(line.removeprefix(mark) for line, mark in zip(find_lines, shown, strict=True)), "\n".join(lines)
+
+
 def plan_replacement(
     raw: dict[str, Any],
     target: TextRange,
@@ -1239,6 +1270,9 @@ def plan_replacement(
     """Plan to replace ``find``, matched at ``target``, with ``text``. ``names`` finds the names of NN docs to link."""
     first, last = (paragraph_at(raw, index, tab_id=tab_id, tab_id_only=tab_id_only) for index in (target.start_index, target.end_index))
     place = replace(last, fence=first.fence)
+    if is_item_with_mark(find, target.text):
+        first = replace(first, at_start=True)  # also behind words of the item that are pending deletion
+    find, text = _without_shown_numbers(find, text, target.text)
     is_same = replace_changes_nothing(find, text, target, at_paragraph_start=first.at_start, preserve_link=preserve_link, place=place)
     written = text
     if names and not is_same:

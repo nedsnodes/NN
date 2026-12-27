@@ -121,11 +121,11 @@ def test_a_line_with_a_hyphen_matches_a_real_bullet(google, run_command) -> None
     assert _bullets(doc) == ["another", "two"]
 
 
-@pytest.mark.parametrize("item", ["number", "nested bullet"])
-def test_a_line_with_a_hyphen_matches_no_item_that_read_shows_without_one(google, run_command, item) -> None:
+@pytest.mark.parametrize(("item", "shown"), [("number", "1. one thing"), ("nested bullet", "one thing")])
+def test_a_line_with_a_hyphen_matches_no_item_that_read_shows_without_one(google, run_command, item, shown) -> None:
     doc = google.add(google.text(HEADER), google.text("top\n", bullet=True), google.text("one thing\n", bullet=item), google.text("End.\n"))
     before = doc.snapshot()
-    assert "- top\none thing\n" in run_command("read", google.doc_id).out["text"]
+    assert f"- top\n{shown}\n" in run_command("read", google.doc_id).out["text"]
     assert _replace(run_command, google, "- one thing", "- another").state == "not_found" and doc.snapshot() == before
 
 
