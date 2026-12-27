@@ -233,12 +233,6 @@ def test_find_duplicate_titles_sorted():
     assert find_duplicate_titles(files) == [{"kind": "duplicate_title", "title": "X", "doc_ids": ["a", "b"]}]
 
 
-def test_usage_error_exits_2():
-    with pytest.raises(SystemExit) as exc:
-        run_instructions_export_drift_check_cli(["--nope"])
-    assert exc.value.code == 2
-
-
 def test_tool_level_masters_compare_their_mapped_copies(tmp_path, capsys):
     paths = _paths(tmp_path)
     (tmp_path / ".claude").mkdir()

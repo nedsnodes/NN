@@ -205,12 +205,6 @@ def test_build_judge_entry_caps_listed_flags(tmp_path):
     assert body.count("- needs_user_approval") == MAX_FLAGS_POSTED and "and 2 more" in body
 
 
-def test_usage_error_exits_2():
-    with pytest.raises(SystemExit) as exc:
-        run_transcript_sweep_timer_cli(["--nope"])
-    assert exc.value.code == 2
-
-
 @pytest.mark.parametrize(
     "pr",
     [

@@ -1,6 +1,9 @@
 """What section 1 of maintenance__contract promises of every command. The commands that aren't here have these cases in their own test files."""
 
 import json
+from collections.abc import Callable
+from pathlib import Path
+from typing import Any, NoReturn
 
 import pytest
 
@@ -11,11 +14,11 @@ from nn.operations.maintenance.transcript_sweep.transcript_sweep import run_tran
 from nn.operations.maintenance.transcript_sweep_timer_run.transcript_sweep_timer_run import TimerPaths, run_transcript_sweep_timer_cli
 
 
-def _refuse(*args, **kwargs):
+def _refuse(*args: Any, **kwargs: Any) -> NoReturn:
     raise AssertionError(f"help and usage errors run nothing: {args}")
 
 
-COMMANDS = {
+COMMANDS: dict[str, tuple[Callable[[list[str], Path], int], str]] = {
     "sweep": (lambda argv, home: run_transcript_sweep_cli(argv, home=home), "--minute=5"),
     "timer": (lambda argv, home: run_transcript_sweep_timer_cli(argv, paths=TimerPaths(home=home), run=_refuse), "--dry"),
     "digest": (lambda argv, home: run_failed_calls_digest_cli(argv, paths=DigestPaths(home=home), run=_refuse, job_runner=_refuse), "--dry"),
@@ -25,7 +28,7 @@ COMMANDS = {
 
 
 @pytest.mark.parametrize("command", COMMANDS)
-def test_help_is_plain_text(tmp_path, capsys, command):
+def test_help_is_plain_text(tmp_path: Path, capsys: pytest.CaptureFixture[str], command: str) -> None:
     run, _ = COMMANDS[command]
     with pytest.raises(SystemExit) as stopped:
         run(["--help"], tmp_path)
@@ -37,7 +40,7 @@ def test_help_is_plain_text(tmp_path, capsys, command):
 
 @pytest.mark.parametrize("command", COMMANDS)
 @pytest.mark.parametrize("wrong", ["unknown", "shortened"])
-def test_a_usage_error_prints_only_on_stderr(tmp_path, capsys, command, wrong):
+def test_a_usage_error_prints_only_on_stderr(tmp_path: Path, capsys: pytest.CaptureFixture[str], command: str, wrong: str) -> None:
     run, shortened = COMMANDS[command]
     with pytest.raises(SystemExit) as stopped:
         run(["--nope" if wrong == "unknown" else shortened], tmp_path)

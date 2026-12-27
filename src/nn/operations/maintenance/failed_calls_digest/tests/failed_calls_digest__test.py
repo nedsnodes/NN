@@ -628,8 +628,8 @@ def test_a_long_list_of_signatures_is_cut_in_the_message_only(tmp_path, capsys):
     (repeat,) = result["repeats"]
     assert len(repeat["signatures"]) == 12
     (line,) = [line for line in runner.calls[0][-1].splitlines() if repeat["signatures"][0] in line]
-    listed = line[line.index(repeat["signatures"][0]) :]
-    assert 190 <= len(listed) <= 205  # 200, and the end of the line's own text
+    listed = line[line.index(repeat["signatures"][0]) :].removesuffix("]")
+    assert len(listed) == 200
     logged = json.loads(paths.runs_log.read_text())["repeats"][0]["signatures"]
     assert logged == repeat["signatures"]
 
@@ -639,7 +639,7 @@ def test_the_fields_of_a_line_in_the_run_log(tmp_path, capsys):
     fields = ["output_state", "window", "tool_calls", "failed_calls", "by_kind", "by_agent", "model", "repeats", "skipped_lines"]
     _, result = _run(paths, capsys)
     (line,) = map(json.loads, paths.runs_log.read_text().splitlines())
-    assert datetime.fromisoformat(line.pop("time")).tzinfo
+    assert datetime.fromisoformat(line.pop("time")) == NOW
     assert {field: line[field] for field in fields} == {field: result[field] for field in fields}
     assert set(line) <= {*fields, "sign_hits"}
     _replace_failures(tmp_path, ONE_FAILURE)

@@ -655,12 +655,6 @@ def test_cli_exit_2_when_ned_box_transcripts_missing(tmp_path, capsys):
     assert "transcript folder not found" in out["reasons"][0] and "check the home path" in out["reasons"][0]
 
 
-def test_cli_usage_error_exits_2(capsys):
-    with pytest.raises(SystemExit) as exc:
-        run_transcript_sweep_cli(["--nope"])
-    assert exc.value.code == 2
-
-
 def test_sweep_transcripts_lists_failed_calls_only_on_request(tmp_path):
     root = tmp_path / "projects"
     records = [
