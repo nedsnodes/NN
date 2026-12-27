@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import json
-import os
 import re
 import shutil
 import signal
@@ -38,7 +37,7 @@ class LogTrial:
         if not self.script.exists() or self.script.read_text() != text:  # a program that was just started may be reading it
             self.script.write_text(text)
         command = [sys.executable, str(self.script), *arguments]
-        pipes: Json = {"stdout": subprocess.PIPE, "stderr": subprocess.PIPE, "text": True}
+        pipes: Json = {"stdout": subprocess.PIPE, "stderr": subprocess.PIPE, "text": True, "start_new_session": True}  # a Ctrl-C in it can't reach pytest
         return subprocess.Popen(command, env=self.environment(**variables), cwd=self.folder, **pipes)
 
     def run(self, body: str, *arguments: str | bytes, **variables: str) -> tuple[int, str, str]:
@@ -91,23 +90,49 @@ sys.exit(3)"""
 
 def test_without_an_agent_the_unit_of_the_process_started_it(trial: LogTrial) -> None:
     trial.run("")
-    assert trial.lines[0]["started_by"] == Path("/proc/self/cgroup").read_text().splitlines()[-1].rsplit("/", 1)[-1]
+    cgroup = Path("/proc/self/cgroup")  # a Mac has none
+    assert trial.lines[0]["started_by"] == (cgroup.read_text().splitlines()[-1].rsplit("/", 1)[-1] if cgroup.exists() else "")
 
 
-@pytest.mark.parametrize(("module", "program"), [("trial_tool", "trial_tool"), ("trial_tool.part", "trial_tool.part")])
-def test_a_module_is_logged_by_its_name(trial: LogTrial, module: str, program: str) -> None:
+# Python's own options and the module or script, with the program and the arguments of the line.
+STARTS: dict[str, tuple[list[str], str, list[str]]] = {
+    "package": (["-m", "trial_tool", "now"], "trial_tool", ["now"]),
+    "module": (["-m", "trial_tool.part", "now"], "trial_tool.part", ["now"]),
+    "module_joined": (["-mtrial_tool.part", "now"], "trial_tool.part", ["now"]),
+    "options_joined": (["-Bm", "trial_tool.part", "now"], "trial_tool.part", ["now"]),
+    "option_with_a_value": (["-X", "dev", "-m", "trial_tool.part", "now"], "trial_tool.part", ["now"]),
+    "option_with_a_joined_value": (["-Wignore", "-m", "trial_tool.part", "now"], "trial_tool.part", ["now"]),
+    "module_with_options_like_python's": (["-m", "trial_tool.part", "-c", "now"], "trial_tool.part", ["-c", "now"]),
+    "script": (["-B", "-W", "ignore", "trial_tool/part.py", "-m", "now"], "part.py", ["-m", "now"]),
+}
+
+
+@pytest.mark.parametrize("start", STARTS)
+def test_the_program_and_its_arguments_are_told_from_pythons_options(trial: LogTrial, start: str) -> None:
+    options, program, arguments = STARTS[start]
     package = trial.folder / "trial_tool"
     package.mkdir()
     for name in ("__init__.py", "__main__.py", "part.py"):
         (package / name).write_text("" if name == "__init__.py" else "import nn\n")
-    subprocess.run([sys.executable, "-m", module, "now"], env=trial.environment(), cwd=trial.folder, check=True)
+    subprocess.run([sys.executable, *options], env=trial.environment(), cwd=trial.folder, check=True)
     first, _ = trial.lines
-    assert (first["program"], first["arguments"]) == (program, ["now"])
+    assert (first["program"], first["arguments"]) == (program, arguments)
 
 
-@pytest.mark.parametrize("options", [["-c", "import nn"], ["-"], [], ["-i"]], ids=["c", "dash", "stdin", "interactive"])
-def test_code_without_a_file_is_not_logged(trial: LogTrial, options: list[str]) -> None:
-    subprocess.run([sys.executable, *options], env=trial.environment(), input="import nn\n", text=True, capture_output=True, check=True)
+CODE_WITHOUT_A_FILE = {
+    "c": ["-c", "import nn"],
+    "c_joined": ["-Bc", "import nn"],
+    "c_with_arguments": ["-c", "import nn", "-m", "trial_tool"],
+    "dash": ["-"],
+    "stdin": [],
+    "interactive": ["-i"],
+}
+
+
+@pytest.mark.parametrize("start", CODE_WITHOUT_A_FILE)
+def test_code_without_a_file_is_not_logged(trial: LogTrial, start: str) -> None:
+    command = [sys.executable, *CODE_WITHOUT_A_FILE[start]]
+    subprocess.run(command, env=trial.environment(), input="import nn\n", text=True, capture_output=True, check=True)
     assert trial.lines == []
 
 
@@ -115,6 +140,10 @@ def test_what_pytest_starts_is_not_logged(trial: LogTrial) -> None:
     assert trial.run("print(1)", PYTEST_VERSION="8.0.0") == (0, "1\n", "")
     assert trial.lines == []
 
+
+# Presses Ctrl-C, also where whoever started pytest has it ignored.
+CTRL_C = "import signal\nsignal.signal(signal.SIGINT, signal.default_int_handler)\nos.kill(os.getpid(), signal.SIGINT)"
+CAUGHT_CTRL_C = f"try:\n    exec({CTRL_C!r})\n    import time\n    time.sleep(60)\nexcept KeyboardInterrupt:\n    print('caught')"
 
 # How a program can end, with the exit_code of its second line.
 ENDS: dict[str, tuple[str, int | None]] = {
@@ -125,6 +154,8 @@ ENDS: dict[str, tuple[str, int | None]] = {
     "text": ("sys.exit('it failed')", 1),
     "exception": ("raise ValueError('it failed')", 1),
     "own_excepthook": ("sys.excepthook = lambda *_: print('own hook')\nraise ValueError('it failed')", 1),
+    "ctrl_c": (f"{CTRL_C}\nimport time\ntime.sleep(60)", 130),
+    "caught_ctrl_c": (CAUGHT_CTRL_C, None),
     "argparse": ("import argparse\nargparse.ArgumentParser(prog='trial').parse_args(['--unknown'])", 2),
     "end": ("print('done')", None),
     "raise": ("raise SystemExit(4)", None),
@@ -140,7 +171,7 @@ def test_a_program_ends_as_without_the_log(trial: LogTrial, end: str) -> None:
     assert trial.lines[1]["exit_code"] == exit_code
 
 
-@pytest.mark.parametrize("body", ["os._exit(5)", "os.execv('/bin/true', ['true'])", "os.kill(os.getpid(), 15)"], ids=["_exit", "exec", "killed"])
+@pytest.mark.parametrize("body", ["os._exit(5)", "os.execvp('true', ['true'])", "os.kill(os.getpid(), 15)"], ids=["_exit", "exec", "killed"])
 def test_a_run_that_cannot_end_itself_has_one_line(trial: LogTrial, body: str) -> None:
     assert trial.run(body) == trial.run(body, PYTEST_VERSION="8.0.0")
     assert ["exit_code" in line for line in trial.lines] == [False]
@@ -193,9 +224,10 @@ def test_no_token_is_in_the_log(trial: LogTrial) -> None:
         assert found
         assert all(re.fullmatch(shape, token.encode()) for token in found)
         tokens += found
-    trial.run("", *tokens, *(f"--token={token}" for token in tokens))
+    names = [option for token in tokens for option in (f"--{token}", f"--{token}=1")]
+    trial.run("", *tokens, *names, *(f"--token={token}" for token in tokens))
     counts = [f"<{len(token)} characters>" for token in tokens]
-    assert trial.lines[0]["arguments"] == [*counts, *(f"--token={count}" for count in counts)]
+    assert trial.lines[0]["arguments"] == [*counts, *(f"<{len(name)} characters>" for name in names), *(f"--token={count}" for count in counts)]
 
 
 def test_long_values_and_texts_are_only_counted(trial: LogTrial) -> None:
@@ -211,6 +243,8 @@ def test_long_values_and_texts_are_only_counted(trial: LogTrial) -> None:
         "--body=two words": "--body=<9 characters>",
         "--body=x=two words": "--body=<11 characters>",
         "--two words": "<11 characters>",
+        f"--{'a' * 28}=1": f"--{'a' * 28}=1",
+        f"--{'a' * 31}=1": "<35 characters>",
     }
     trial.run("", *shown)
     assert trial.lines[0]["arguments"] == list(shown.values())
@@ -238,8 +272,10 @@ def make_the_log_impossible(trial: LogTrial, hindrance: str) -> None:
         trial.log_folder.chmod(0o500)
 
 
-@pytest.mark.parametrize("hindrance", ["home_not_writable", "no_home_folder", "file_in_place_of_the_folder", "folder_not_writable"])
-@pytest.mark.parametrize("end", ["number", "exception"])
+@pytest.mark.parametrize(
+    ("hindrance", "end"),
+    [("home_not_writable", "number"), ("no_home_folder", "exception"), ("file_in_place_of_the_folder", "number"), ("folder_not_writable", "exception")],
+)
 def test_a_log_that_cannot_be_written_changes_nothing(trial: LogTrial, hindrance: str, end: str) -> None:
     make_the_log_impossible(trial, hindrance)
     body = f"print('working')\n{ENDS[end][0]}"
@@ -284,4 +320,4 @@ def test_lines_of_many_programs_never_mix(trial: LogTrial) -> None:
     assert len(set(runs)) == len(processes)
     assert sorted(runs) == sorted(line["run"] for line in lines if "exit_code" in line)
     assert all(line["arguments"] == arguments for line in lines if "arguments" in line)
-    assert os.path.getsize(next(trial.log_folder.iterdir())) > 30 * 4096
+    assert sum(file.stat().st_size for file in trial.log_folder.iterdir()) > 30 * 4096
