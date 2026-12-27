@@ -21,6 +21,7 @@ from nn.tools.meta_tools.rename_or_move_everywhere.rename_or_move_everywhere imp
     Job,
     Plan,
     change_repo,
+    folders_not_emptied,
     for_the_user,
     leave_exports_for_later,
     open_pull_requests,
@@ -179,6 +180,8 @@ def _apply_repo(args: argparse.Namespace, job: Job) -> dict[str, Any]:
     if plan.collisions:
         return {"output_state": "refused", "changed": False, "reasons": plan.collisions}
     repo = args.repo.resolve()
+    if args.exports_later and (not_emptied := folders_not_emptied(repo, plan)):
+        return {"output_state": "refused", "changed": False, "reasons": not_emptied}
     links = leave_exports_for_later(repo, plan) if args.exports_later else {}
     files = change_repo(repo, job, plan, matcher, groups=(REPO,))
     for path, target in links.items():
