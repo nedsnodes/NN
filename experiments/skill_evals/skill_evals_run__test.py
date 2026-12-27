@@ -1,5 +1,7 @@
 """Run with: uv run pytest experiments/skill_evals/skill_evals_run__test.py"""
 
+import shlex
+import shutil
 import subprocess
 from pathlib import Path
 
@@ -18,11 +20,8 @@ def write_skill(folder: Path, name: str, text: str) -> None:
     skill.write_text(text, encoding="utf-8")
 
 
-@pytest.mark.parametrize(
-    ("changed", "cases"),
-    [("merge", ["M2", "M3", "M4", "M5"]), ("cold-read", ["C5", "C6", "C7"]), ("call-agent", [])],
-)
-def test_a_pull_request_gets_the_cases_and_the_text_of_the_skills_it_changes(tmp_path, monkeypatch, changed, cases) -> None:
+def set_up_pull_request(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, changed: str) -> None:
+    """Pull request 7 changes one skill; the stored cases hold an older text of every skill."""
     origin, clone, folder = tmp_path / "origin", tmp_path / "clone", tmp_path / "cases"
     git(tmp_path, "init", "-q", "-b", "main", str(origin))
     for name in ("merge", "cold-read", "call-agent"):
@@ -40,6 +39,14 @@ def test_a_pull_request_gets_the_cases_and_the_text_of_the_skills_it_changes(tmp
     monkeypatch.setattr(skill_evals_run, "STATE", tmp_path / "state")
     monkeypatch.setattr(skill_evals_run, "CASES_FOLDER", folder)
 
+
+@pytest.mark.parametrize(
+    ("changed", "cases"),
+    [("merge", ["M2", "M3", "M4", "M5"]), ("cold-read", ["C5", "C6", "C7"]), ("call-agent", [])],
+)
+def test_a_pull_request_gets_the_cases_and_the_text_of_the_skills_it_changes(tmp_path, monkeypatch, changed, cases) -> None:
+    set_up_pull_request(tmp_path, monkeypatch, changed)
+
     for _ in range(2):  # the second run uses the same results folder
         head, out, chosen = skill_evals_run.prepare_pull_request(7)
         assert chosen == cases
@@ -51,3 +58,29 @@ def test_a_pull_request_gets_the_cases_and_the_text_of_the_skills_it_changes(tmp
         }
     else:
         assert not out.exists()
+
+
+def test_a_second_run_never_shows_a_reader_an_old_or_missing_skill_text(tmp_path, monkeypatch) -> None:
+    set_up_pull_request(tmp_path, monkeypatch, "merge")
+    _, out, _ = skill_evals_run.prepare_pull_request(7)
+
+    # From here on, git first notes what a reader of the results folder would see, each time it is asked for a skill's text.
+    seen, programs = tmp_path / "seen", tmp_path / "programs"
+    programs.mkdir()
+    stand_in = programs / "git"
+    skill_text = shlex.quote(str(out / "data/out/skills/intact/merge/SKILL.md"))
+    stand_in.write_text(
+        f"""#!/bin/bash
+case "$*" in
+  *show*:*/SKILL.md*) {{ cat {skill_text} 2>/dev/null || echo missing; }} >> {shlex.quote(str(seen))} ;;
+esac
+exec {shlex.quote(str(shutil.which("git")))} "$@"
+""",
+        encoding="utf-8",
+    )
+    stand_in.chmod(0o755)
+    monkeypatch.setenv("PATH", str(programs), prepend=":")
+
+    assert skill_evals_run.prepare_pull_request(7)[1] == out
+    assert set(seen.read_text(encoding="utf-8").splitlines()) == {"changed"}
+    assert (out / "data/out/skills/intact/merge/SKILL.md").read_text(encoding="utf-8") == "changed\n"
