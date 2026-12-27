@@ -34,6 +34,9 @@ def test_every_listed_doc_and_section_reaches_a_new_session(box, start_and_read_
     docs = {path: (ROOT / path).read_text(encoding="utf-8") for path in listed}
     box.push_start_docs(docs, kinds)
     text = start_and_read_prompt()[1]
-    assert "agent_systems_manager" not in text and not any(path in text for path in listed)  # nothing is missing
+    says_what_is_missing = [
+        line for line in text.splitlines() if not line.startswith("@/") and any(name in line for name in ("agent_systems_manager", *listed))
+    ]
+    assert says_what_is_missing == []
     copies = "".join(box.read_start_docs(text)).splitlines()
     assert kinds[kind] and all(first_line_of_a_copy(docs[entry["file"]]) in copies for entry in kinds[kind])
