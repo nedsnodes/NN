@@ -784,3 +784,151 @@ def test_nothing_is_judged_while_git_waits_for_a_conflict(session: Session, comm
     assert session.call() == "" and file.exists()
     _git(worktree, command, "--abort")
     assert "Moved" in session.call() and not file.exists()
+
+
+# keep_file and the holding folder
+
+
+def _new_files(session: Session, before: dict[str, bytes]) -> dict[str, bytes]:
+    return {path: text for path, text in _files(session.worktree).items() if path not in before}
+
+
+def test_keep_file_brings_back_what_its_maker_has_changed_since(session: Session) -> None:
+    old = session.write(f"{TOOLS}/sort-lines.py", "first\n")
+    other = session.write(f"{TOOLS}/join-lines.py", "other\n")
+    session.call()
+    moved = session.worktree / TOOLS / "sort_lines.py"
+    moved.write_text("changed there\n")
+    assert _keep(session, old) == 0
+    assert (old.read_text(), moved.exists()) == ("changed there\n", False)
+    assert not other.exists() and (session.worktree / TOOLS / "join_lines.py").read_text() == "other\n"
+
+
+def test_keep_file_takes_a_path_from_the_top_of_the_worktree(session: Session) -> None:
+    old = session.write(f"{TOOLS}/sort-lines.py")
+    session.call()
+    assert run_command(["keep_file", f"{TOOLS}/sort-lines.py", "--reason", "A tool needs it."], session.worktree, session.home) == 0
+    assert old.exists()
+
+
+def test_keep_file_makes_the_folder_again_that_is_gone(session: Session) -> None:
+    file = session.write("src/nn/new_tool/sort_lines__HLD.md", "design\n")
+    session.call()
+    assert not file.exists()
+    file.parent.rmdir()
+    assert _keep(session, file) == 0
+    assert file.read_text() == "design\n"
+
+
+def test_a_second_reason_takes_the_place_of_the_first(session: Session) -> None:
+    file = session.write(f"{TOOLS}/sort-lines.py")
+    _git(session.worktree, "add", ".")
+    reason = 'It\'s "needed" by $(a tool)\nin caf\u00e9.'
+    assert _keep(session, file) == 0
+    assert _keep(session, file, reason) == 0
+    assert json.loads((session.worktree / get_kept_file(f"{TOOLS}/sort-lines.py")).read_text())["reason"].split() == reason.split()
+    assert session.call() == ""
+
+
+@pytest.mark.parametrize("hindrance", ["reasons_cannot_be_written", "moved_on", "folder", "gone", "another_worktree"])
+def test_keep_file_changes_nothing_when_it_cannot_do_all(session: Session, hindrance: str) -> None:
+    old = session.write(f"{TOOLS}/sort-lines.py", "content\n")
+    session.call()
+    new = session.worktree / TOOLS / "sort_lines.py"
+    if hindrance == "reasons_cannot_be_written":
+        session.write(f"{TOOLS}/changed_files_check/kept_files", "in the way\n")
+    elif hindrance == "moved_on":
+        new.rename(new.with_name("sorting.py"))
+    elif hindrance == "folder":
+        old.mkdir()
+    elif hindrance == "gone":
+        new.unlink()
+    else:
+        other = session.home / "NN-worktrees/other_manager"
+        _git(session.home / "repo", "worktree", "add", "--quiet", "-b", "other_manager/task", str(other))
+        old = other / f"{TOOLS}/sort-lines.py"
+    before = _files(session.home / "NN-worktrees")
+    try:
+        code = _keep(session, old)
+    except OSError as error:
+        pytest.fail(f"it stopped with {error!r}")
+    assert code in ((1, 2) if hindrance == "reasons_cannot_be_written" else (1,))
+    assert _files(session.home / "NN-worktrees") == before
+
+
+@pytest.mark.parametrize("where", ["outside", "through_a_link"])
+def test_keep_file_reaches_nothing_outside_the_worktree(session: Session, tmp_path: Path, where: str) -> None:
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (outside / "sort-lines.py").write_text("another's\n")
+    path = outside / "sort-lines.py"
+    if where == "through_a_link":
+        (session.worktree / TOOLS / "linked").symlink_to(outside)
+        path = session.worktree / TOOLS / "linked/sort-lines.py"
+    before = _files(session.worktree)
+    assert _keep(session, path) in (1, 2)
+    assert (_files(session.worktree), _files(outside)) == (before, {"sort-lines.py": b"another's\n"})
+
+
+SET_ASIDE = "return [Finding(change.path, 'a_rule', None, {'word': 'so'}, 'set_aside') for change in changes]"
+
+
+@pytest.mark.parametrize("why", ["staged", "link", "running", "holding_folder_leads_out", "holding_folder_is_a_file"])
+def test_a_file_that_may_not_move_is_not_set_aside(session: Session, tmp_path: Path, make_rule_set, why: str) -> None:
+    file = session.worktree / TOOLS / "some_file.py"
+    if why == "link":
+        file.symlink_to("old-name.py")
+    else:
+        file.write_text("content\n")
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    if why == "staged":
+        _git(session.worktree, "add", ".")
+    elif why == "running":
+        session.run_process(77, session.id)
+    elif why == "holding_folder_leads_out":
+        (session.worktree / "temp").symlink_to(outside)
+    elif why == "holding_folder_is_a_file":
+        session.write("temp", "in the way\n")
+    before = _files(session.worktree)
+    assert "some_file.py" in session.call(rule_sets=(make_rule_set(SET_ASIDE),))
+    assert os.path.lexists(file)
+    assert (_files(session.worktree), _files(outside)) == (before, {})
+
+
+@pytest.mark.parametrize("name", ["sort lines's.py", "sort-$(touch x) `y`.py", "s\u00f6rt.py", "-sort.py", "sort\nlines.py"])
+def test_a_file_with_a_strange_name_is_set_aside_and_the_note_has_its_path(session: Session, make_rule_set, name: str) -> None:
+    file = session.write(f"{TOOLS}/{name}", "content\n")
+    note = session.call(rule_sets=(make_rule_set(SET_ASIDE),))
+    held = session.worktree / "temp/wrong_place" / TOOLS / name
+    assert (held.read_text(), file.exists()) == ("content\n", False)
+    [move] = [line for line in note.replace("sort\nlines", "sort\0lines").splitlines() if "mv -n" in line]
+    words = shlex.split(move[move.index("mv -n") :].replace("\0", "\n").split(" FOLDER/NAME")[0])
+    assert words[-1] == str(held)
+
+
+def test_the_hook_and_the_commit_check_count_a_mistake_once(session: Session, capsys: pytest.CaptureFixture[str]) -> None:
+    session.write(f"{TOOLS}/sort-lines.py")
+    _git(session.worktree, "add", ".")
+    assert "It was not moved" in session.call()
+    for _ in range(2):
+        assert run_command(["check_changes", "--staged"], session.worktree, session.home) == 1
+    [finding_id] = {finding["id"] for finding in session.findings()}
+    before = _files(session.worktree)
+
+    def count() -> dict[str, int]:
+        capsys.readouterr()
+        assert run_command(["rule_counts"], session.worktree, session.home) == 0
+        [rule] = [rule for rule in json.loads(capsys.readouterr().out)["rules"] if rule["rule"] == "path_rules.file_name"]
+        return {name: number for name, number in rule.items() if isinstance(number, int) and number}
+
+    assert count() == {"open": 1}
+    assert _keep(session, session.worktree / TOOLS / "sort-lines.py") == 0
+    assert count() == {"kept": 1}
+    log_before = (session.home / LOG_FILE).read_text()
+    assert run_command(["mark_false_alarm", "00000000"], session.worktree, session.home) == 1
+    assert (session.home / LOG_FILE).read_text() == log_before
+    for _ in range(2):
+        assert run_command(["mark_false_alarm", finding_id], session.worktree, session.home) == 0
+    assert count() == {"false_alarm": 1}
+    assert set(_new_files(session, before)) == {get_kept_file(f"{TOOLS}/sort-lines.py")}
