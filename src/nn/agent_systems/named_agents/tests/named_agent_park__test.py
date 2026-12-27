@@ -105,7 +105,7 @@ def test_a_ready_agent_gets_a_helper_and_goes_on_running(ready, park, options, s
     assert (code, output["output_state"], output["changed"], output["warnings"]) == (0, output_state, True, [])
     assert helpers(ready) == [helper] and NAME in ready.tmux
     assert state(ready) == before
-    said = output["next"].lower()
+    said = output["next"]
     assert str(ready.note_file(OLD_ID)) in said and re.search(r"\bend (your|the|this) turn\b", said) and f"tmux kill-session -t ={helper}" in said
     sentences = re.split(r"(?<=[.;:])\s+", said)
     assert any(re.search(r"\bchat\b", part) and re.search(r"\b(not|without|never)\b|n't\b", part) for part in sentences)  # the note isn't repeated there
