@@ -93,6 +93,10 @@ class Doc:
     name: str
     folder: str  # path below the NN Drive folder; "" for the top
     modified_time: str = ""  # Drive's, in UTC; header edits and comments move it too
+    # What Drive's file properties hold (tools__contract, section 17). They count before the header.
+    drive_owner: str = ""
+    owner_is_chosen: bool = False  # drive_owner was set on purpose, so the folder has no say
+    has_drive_approval: bool = False
 
     @property
     def subtype(self) -> str:
@@ -302,7 +306,11 @@ def compare_parent(doc: Doc, header: DocHeader, tree: DocTree) -> dict[str, str]
 
 
 def compare_owner(doc: Doc, header: DocHeader, tree: DocTree) -> dict[str, str] | None:
-    expected, now = tree.find_expected_owner(doc), header.owner
+    expected, now = tree.find_expected_owner(doc), doc.drive_owner or header.owner
+    if doc.owner_is_chosen:
+        if now in tree.live_agents:
+            return None
+        return {"kind": "decide", "now": now, "best_guess": expected, "why": f"its owner was set on purpose, but {now} is not a live agent on the roster"}
     if now and now == expected:
         return None
     if doc.name in tree.settled_owners:
@@ -347,7 +355,7 @@ def compare_doc_header(doc: Doc, header: DocHeader, tree: DocTree) -> dict[str, 
         differences["status"] = {"kind": "missing", "now": ""}
     if not header.edit_mode:
         differences["edit_mode"] = {"kind": "missing", "now": ""}
-    if header.status in ("live", "aspirational") and not header.has_user_approval:
+    if header.status in ("live", "aspirational") and not (header.has_user_approval or doc.has_drive_approval):
         differences["last_user_approval"] = {"kind": "missing", "now": "", "why": f"only the user's approval makes a doc #{header.status}"}
     return {name: found for name, found in differences.items() if found}
 
@@ -405,11 +413,25 @@ def wait_out_quota(run: GdocsRunner, sleep: Callable[[float], None]) -> GdocsRun
     return run_patiently
 
 
+def build_doc(file: dict[str, Any]) -> Doc:
+    """file is an entry of nn-gdocs list-folder --drive_values."""
+    values = file.get("drive_values") or {}
+    return Doc(
+        file["id"],
+        file["name"],
+        file.get("folder") or "",
+        file.get("modifiedTime") or "",
+        drive_owner=values.get("owner") or "",
+        owner_is_chosen=bool(values.get("owner_is_chosen")),
+        has_drive_approval=bool(values.get("user_approval")),
+    )
+
+
 def read_doc_tree(run: GdocsRunner, config: DocHeaderSweepConfig) -> DocTree:
     export_paths, roster_id = config.export.doc_export_map, config.roster_id
     docs = {
-        file["id"]: Doc(file["id"], file["name"], file.get("folder") or "", file.get("modifiedTime") or "")
-        for file in run(["list-folder", config.folder_id]).get("files", [])
+        file["id"]: build_doc(file)
+        for file in run(["list-folder", config.folder_id, "--drive_values"]).get("files", [])
         if file.get("mimeType") == GOOGLE_DOC_MIME_TYPE
         and (file.get("folder") or "").split("/")[0] != "archived"
         and not file["name"].startswith(TEST_DOC_PREFIXES)

@@ -190,7 +190,7 @@ def plan_doc(run: GdocsRunner, doc: Doc, tree: DocTree, old: dict[str, str] | No
     owner = OWNER_RE.search(record["owner_text"])
     if "owner" in fields and owner:
         found = compare_owner(doc, DocHeader(owner=owner[1]), tree)
-        if found and found["kind"] == "fix":
+        if found and found["kind"] == "fix" and found["should_be"] != owner[1]:  # the header may be right where Drive isn't
             changes.append(HeaderChange("owner", owner[0], owner[0].removesuffix(owner[1]) + found["should_be"]))
     return DocPlan(doc, record, changes, waiting)
 
