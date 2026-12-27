@@ -1,6 +1,6 @@
 Parent: [NN\_\_AA](../../../../NN__AA.md) · Exports To: src/nn/common/docs/root\_cause.md · Owner: code\_review\_system\_manager · Status: #raw · #edit · #last\_edit: 2026-12-27T07:29Z · #last\_fast\_review: 2026-12-27T07:29Z · #last\_full\_review: 2026-12-25T22:55Z
 
-Related: [NN\_glossary](../../PIA/glossaries/docs/NN_glossary.md) · [code\_review\_\_runbook](../../design_to_main/code_review/docs/code_review__runbook.md)
+Related: [NN\_glossary](../../pinfo/glossaries/docs/NN_glossary.md) · [code\_review\_\_runbook](../../design_to_main/code_review/docs/code_review__runbook.md)
 
 ---
 
@@ -14,7 +14,7 @@ NN's rule: always fix the root cause. If the cause is something we can't change,
 
 | **Kind of fix** | **What it changes** | **When it is allowed** | **Tag** |
 | --- | --- | --- | --- |
-| kept simple on purpose | Not a defect fix: a part kept simple on purpose, as `#kiss` is defined in [NN\_glossary](../../PIA/glossaries/docs/NN_glossary.md) | When its gaps and limits are listed | `#kiss` |
+| kept simple on purpose | Not a defect fix: a part kept simple on purpose, as `#kiss` is defined in [NN\_glossary](../../pinfo/glossaries/docs/NN_glossary.md) | When its gaps and limits are listed | `#kiss` |
 | point fix | Only the case in front of you, not the cause | To correct a plain slip that has no deeper cause, to stop an active outage until the root-cause fix, or to repair what is still broken after that fix | `none` |
 | root-cause fix | The cause itself, so this defect and its siblings cannot recur | Always the default | `none` |
 | workaround | Neither the case nor the cause, though we could change the cause: it avoids triggering the defect (skip, retry, alternate path) | Only temporarily, and paired with a GitHub issue (`GHI`) for the root-cause fix | `none` |
@@ -26,7 +26,7 @@ What to do depends on where the cause is. You don't need to say which of these r
 | **Where the cause is** | **What to do** |
 | --- | --- |
 | Something we can change: code, tools, docs, instructions, data, settings, or a decision nobody has made | Fix it there. If only the user can (a payment, a sign-in, an account), tell nn-leader at once, and look for a change that makes it unnecessary next time |
-| Something we can't change: an outside tool, API, model, hardware or network that doesn't work as we expected | Make our side cope with it or stop depending on it (this counts as the root-cause fix), add a test that notices when it changes (`outside_dependency_test` in [NN\_glossary](../../PIA/glossaries/docs/NN_glossary.md)), and, if it is a defect, report it to its owner |
+| Something we can't change: an outside tool, API, model, hardware or network that doesn't work as we expected | Make our side cope with it or stop depending on it (this counts as the root-cause fix), add a test that notices when it changes (`outside_dependency_test` in [NN\_glossary](../../pinfo/glossaries/docs/NN_glossary.md)), and, if it is a defect, report it to its owner |
 | Something outside that is down for now, such as GitHub or a service whose credits ran out | Tell the user through nn-leader, and do other work until it is over. Cope with it in our code only if it keeps happening |
 
 ## 3. How to Find a Root Cause
@@ -43,7 +43,7 @@ What to do depends on where the cause is. You don't need to say which of these r
 
 A root-cause report (in a `GHI`, PR description or review) states: what was observed and the evidence; the mechanism; which expectation was violated and which document defines it; the causal chain; which other causes you ruled out, and how; the earliest unsupported assumption, missing rule or missing check; where else the same thing happens, how you searched, and whether the fix covers it; where the fix belongs; the sign you added, or why there is none; and what the user must decide, if anything. Many diagnoses need no decision from the user, so don't force one.
 
-A PR description that fixes a defect names the cause that the change removes, and cites the exact place it was in, such as a line of code or a sentence in a doc. If it was in no one place, such as a missing rule, say what was missing and where it now is. If the root cause stays, say why, and cite where the cause still is, with a `#follow_up` link to the `GHI` or PR that will fix it. Cite a spot in a file by its path, nearest heading and a short exact quote, not by line number ([citations\_\_best\_practices](../../PIA/prose_info/docs/citations__best_practices.md)).
+A PR description that fixes a defect names the cause that the change removes, and cites the exact place it was in, such as a line of code or a sentence in a doc. If it was in no one place, such as a missing rule, say what was missing and where it now is. If the root cause stays, say why, and cite where the cause still is, with a `#follow_up` link to the `GHI` or PR that will fix it. Cite a spot in a file by its path, nearest heading and a short exact quote, not by line number ([citations\_\_best\_practices](../../pinfo/docs_system/docs/citations__best_practices.md)).
 
 ## 5. Asking the User for a Decision
 
@@ -59,7 +59,7 @@ When a bug, or a question about what the code should do, needs the user's decisi
 
 5\. The recommendation, in one sentence the user can answer with yes or no.
 
-When you compare the options, weigh the user's attention first (the most expensive resource), then agent tokens and time, then the risk of a costly outcome, such as lost data or a leaked secret. Add each request to user\_tasks\_\_list (Drive only), as [user\_tasks\_list\_updating\_\_runbook](../../user_experience/docs/user_tasks_list_updating__runbook.md) says. When the user answers, change the text or code that the answer affects, so that it says how things work now and why ([PIA\_\_runbook](../../PIA/docs/PIA__runbook.md), Put Something in Its Place). If the answer changes nothing, record it only where the question is likely to come up again.
+When you compare the options, weigh the user's attention first (the most expensive resource), then agent tokens and time, then the risk of a costly outcome, such as lost data or a leaked secret. Add each request to user\_tasks\_\_list (Drive only), as [user\_tasks\_list\_updating\_\_runbook](../../user_experience/docs/user_tasks_list_updating__runbook.md) says. When the user answers, change the text or code that the answer affects, so that it says how things work now and why ([PIA\_\_runbook](../../pinfo/docs/PIA__runbook.md), Put Something in Its Place). If the answer changes nothing, record it only where the question is likely to come up again.
 
 ## Gotchas
 
