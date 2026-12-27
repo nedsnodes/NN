@@ -15,9 +15,9 @@ pre-push refuses a push that:
     every pushed commit. It reads the message and the added lines of each commit that is on no remote branch fetched here, because
     a secret that a later commit removes is published too. It never prints the secret.
 
-Whose branch: Claude Code passes the agent's name to the commands it runs, in CLAUDE_REMOTE_CONTROL_SESSION_NAME_PREFIX,
-because named_agent_start sets that flag. Without it (Codex, Antigravity, a person), a push isn't checked for whose branch
-it is. In names, - and _ count as the same.
+Whose branch: named_agent_start puts the agent's name in NN_AGENT_NAME. Without it (nn-leader in the desktop app, Codex,
+Antigravity, a person), the worktree's folder tells: ~/NN-worktrees/AGENT and ~/NN-worktrees/AGENT-TASK are AGENT's. Outside
+~/NN-worktrees nothing tells, so the push goes on with a line that says so. In names, - and _ count as the same.
 
 A commit made while git is rebasing isn't checked: commits not yet pushed may be rebased.
 Exit 3 refuses, and any other code lets git go on: python itself exits 1 or 2 when this file can't start, and a bug here
@@ -36,7 +36,7 @@ from collections.abc import Iterator
 from itertools import chain
 from pathlib import Path
 
-AGENT_NAME_VARIABLE = "CLAUDE_REMOTE_CONTROL_SESSION_NAME_PREFIX"
+AGENT_NAME_VARIABLE = "NN_AGENT_NAME"  # named_agent_start sets it
 BRANCH_REF_PREFIX = "refs/heads/"
 REFUSED = 3  # as in the hooks that git_hooks_install writes
 # Each is the shape of a real one, so that a short made-up token in a test doesn't match. It may follow a line break written as \n.
@@ -113,17 +113,42 @@ def commit_refusal(agent_name: str | None, worktrees_folder: Path) -> str | None
     return None
 
 
-def push_refusal(agent_name: str | None, remote: str, updates: list[list[str]]) -> str | None:
+def worktree_folder(worktrees_folder: Path) -> str | None:
+    """The folder directly under ~/NN-worktrees that holds this worktree, or None."""
+    top = git_path("--show-toplevel")
+    return top.relative_to(worktrees_folder).parts[0] if worktrees_folder in top.parents else None
+
+
+def is_folder_of(folder: str, agent: str) -> bool:
+    """Whether a worktree's folder is AGENT or AGENT-TASK. AGENT-2 is another agent, AGENT_2."""
+    before, name, suffix = (normalize_name(folder) + "_").partition(normalize_name(agent) + "_")
+    return bool(name) and not before and not re.fullmatch(r"\d+_", suffix)
+
+
+def push_refusal(agent_name: str | None, remote: str, updates: list[list[str]], worktrees_folder: Path) -> str | None:
     """Why this push must not be made, or None. Each update is git's LOCAL_REF LOCAL_SHA REMOTE_REF REMOTE_SHA."""
     for _, local_sha, remote_ref, _ in updates:
         if not remote_ref.startswith(BRANCH_REF_PREFIX) or not local_sha.strip("0"):  # a tag, or a deletion
             continue
         branch = remote_ref[len(BRANCH_REF_PREFIX) :]
         agent = branch_agent(branch)
-        if agent_name and agent and normalize_name(agent) != normalize_name(agent_name):
+        if agent is None:
+            continue
+        if agent_name:
+            is_own, caller = normalize_name(agent) == normalize_name(agent_name), f"you are {agent_name}"
+        elif folder := worktree_folder(worktrees_folder):
+            is_own, caller = is_folder_of(folder, agent), f"you are in the worktree {folder}"
+        else:
+            sys.stderr.write(
+                f"git_hook_check: didn't check whether the branch {without_tokens(branch)} is yours: "
+                f"{AGENT_NAME_VARIABLE} isn't set, and this isn't a worktree under {worktrees_folder}. Only a branch's own agent pushes to it.\n"
+            )
+            continue
+        if not is_own:
             return (
-                f"the branch {branch} belongs to {agent}, and you are {agent_name}. Only a branch's own agent pushes to it.\n"
-                f"Send {agent} the change with SendMessage, or push it to your own branch: git push {remote} {local_sha}:refs/heads/{agent_name}/TASK"
+                f"the branch {branch} belongs to {agent}, and {caller}. Only a branch's own agent pushes to it.\n"
+                f"Send {agent} the change, as the call-agent skill says, or push it to your own branch: "
+                f"git push {remote} {local_sha}:refs/heads/{agent_name or 'AGENT'}/TASK"
             )
     return None
 
@@ -219,6 +244,7 @@ def secret_refusal(updates: list[list[str]]) -> str | None:
 def main() -> int:
     hook = sys.argv[1]
     try:
+        worktrees_folder = (Path.home() / "NN-worktrees").resolve()
         agent_name = os.environ.get(AGENT_NAME_VARIABLE) or None
         if hook == "pre-push":
             updates: list[list[str]] = []
@@ -229,10 +255,10 @@ def main() -> int:
                 refusal = (
                     f"the search for secrets failed, so nothing was pushed: {error!r}. It needs git 2.36 or newer. If yours is, tell git_and_github_manager."
                 )
-            refusal = refusal or push_refusal(agent_name, sys.argv[2], updates)
+            refusal = refusal or push_refusal(agent_name, sys.argv[2], updates, worktrees_folder)
             refusal = refusal and without_tokens(refusal)
         else:
-            refusal = commit_refusal(agent_name, (Path.home() / "NN-worktrees").resolve())
+            refusal = commit_refusal(agent_name, worktrees_folder)
     except Exception as error:  # noqa: BLE001 - fail open: a broken check must never stop a commit or push
         sys.stderr.write(f"git_hook_check: the {hook} check failed, so nothing was checked and git goes on: {error!r}. Tell git_and_github_manager.\n")
         return 0

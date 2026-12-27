@@ -1,0 +1,5 @@
+import sys
+
+from nn.operations.maintenance.agent_task_user_questions_check.agent_task_user_questions_check import run_agent_task_user_questions_check_cli
+
+sys.exit(run_agent_task_user_questions_check_cli())

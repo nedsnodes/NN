@@ -246,6 +246,7 @@ class RenameTrial:
             "GIT_CONFIG_GLOBAL": "/dev/null",
             "GIT_CONFIG_NOSYSTEM": "1",
             "PYTHONDONTWRITEBYTECODE": "1",
+            "PYTEST_VERSION": "trial",  # program_run_log__common then writes nothing into HOME
         }
         command = [sys.executable, "-m", TOOL, *arguments]
         done = subprocess.run(command, check=False, cwd=self.repo, env=environment, input=stdin, capture_output=True, text=True, timeout=60)

@@ -315,7 +315,7 @@ def test_when_the_first_deletion_fails_nothing_is_known_to_be_deleted(google, de
     result = delete(*DEAD)
     assert (result.state, result.exit_code, result.out["changed"]) == ("error", 2, changed), result
     assert _statuses(result) == [(COMMENT, status), (ACCEPTED, "not_tried"), (REJECTED, "not_tried")] and set(DEAD) <= _left(doc)
-    assert status == "failed" or RUN_AGAIN.search(result.out["threads"][0]["reason"] + "".join(result.out.get("reasons", []))), result
+    assert status == "failed" or RUN_AGAIN.search(result.out["threads"][0]["reason"]), result
 
 
 def test_a_doc_that_can_not_be_read_is_an_error_and_a_missing_one_not_found(google, run_command, delete, doc) -> None:

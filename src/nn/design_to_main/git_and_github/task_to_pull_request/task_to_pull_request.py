@@ -13,14 +13,13 @@ first commit is enough), or gh is signed in as another
 account than the worktree's git author, which named_agent_start sets to the agent's account. An agent that acts as its own
 GitHub App (NN_GITHUB_APP is set) has no login to compare, so there it checks that the App's token works.
 
-Without a session name from Claude Code, the worktree's folder must be named exactly for the agent.
+Without NN_AGENT_NAME, which named_agent_start sets, the worktree's folder must be named exactly for the agent.
 
 Merging is separate: the merge skill.
 """
 
 from __future__ import annotations
 
-import argparse
 import json
 import os
 import re
@@ -29,9 +28,11 @@ import sys
 from collections.abc import Callable
 from pathlib import Path
 
+from nn.common.command_frame__common import ToolArgumentParser, print_tool_output
+
 TOOL_NAME = "task_to_pull_request"
 GITHUB_APP_VARIABLE = "NN_GITHUB_APP"  # named_agent_github_app sets it
-AGENT_NAME_VARIABLE = "CLAUDE_REMOTE_CONTROL_SESSION_NAME_PREFIX"  # Claude Code sets it from a flag named_agent_start passes
+AGENT_NAME_VARIABLE = "NN_AGENT_NAME"  # named_agent_start sets it
 TASK_NAME = re.compile(r"[a-z0-9][a-z0-9_-]*")
 COMMAND_TIMEOUT_S = 300
 
@@ -201,8 +202,9 @@ class Task:
 def run_task_to_pull_request_cli(
     argv: list[str] | None = None, cwd: Path | None = None, home: Path | None = None, environ=os.environ, run: Runner = subprocess.run
 ) -> int:
-    parser = argparse.ArgumentParser(
+    parser = ToolArgumentParser(
         prog=TOOL_NAME,
+        tool_name=TOOL_NAME,
         description="Start a task's branch, or push it and open its pull request. Exit 0 if done, 1 if something is in the way, 2 if it could not tell.",
     )
     commands = parser.add_subparsers(dest="command", required=True)
@@ -225,11 +227,7 @@ def run_task_to_pull_request_cli(
         result = {"output_state": "blocked", "changed": False, "reasons": [str(error)]}
     except Exception as error:  # noqa: BLE001 - the tool's one catch-all (tool_writing__runbook §3)
         result = {"output_state": "error", "reasons": [str(error) or repr(error)]}
-    result = {**result, "dry_run": args.dry_run}
-    print(json.dumps(result))
-    if result.get("reasons"):
-        sys.stderr.write(f"{TOOL_NAME}: {result['output_state']}: {' '.join(result['reasons'][0].split())}\n")
-    return {"started": 0, "opened": 0, "blocked": 1}.get(result["output_state"], 2)
+    return print_tool_output(TOOL_NAME, {**result, "dry_run": args.dry_run}, {"started": 0, "opened": 0, "blocked": 1})
 
 
 if __name__ == "__main__":

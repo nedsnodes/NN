@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import resource
 from pathlib import Path
 from types import SimpleNamespace
@@ -127,9 +128,14 @@ def test_the_check_of_the_time_left_is_tried_again_without_an_answer(google, run
     """The limits are set in the HTTP client that the tool makes itself, so here only that client's way to the network is replaced."""
     from nn_gdocs.agent_oauth_tokens import refresh_token_expires_in  # imported here, because the google fixture imports nn_gdocs afresh
 
+    def status() -> str:
+        """The result without its times, which change when a minute passes."""
+        out = run_command("auth", "status").out
+        assert out["warnings"], out
+        return re.sub(r"\d{4}-\d\d-\d\dT\d\d:\d\dZ", "TIME", json.dumps(out))
+
     sign_in_server.seconds_left["claude"] = HOUR
-    expected = run_command("auth", "status").out
-    assert expected["warnings"], expected
+    expected = status()
     left_to_fail, timeouts = [*failures], []
 
     def answer(_transport, request: httpx.Request) -> httpx.Response:
@@ -140,8 +146,7 @@ def test_the_check_of_the_time_left_is_tried_again_without_an_answer(google, run
 
     monkeypatch.setattr(httpx.HTTPTransport, "handle_request", answer)
     monkeypatch.setattr("nn_gdocs.nn_gdocs__cli.refresh_token_expires_in", refresh_token_expires_in)
-    result = run_command("auth", "status")
-    assert result.out == expected and google.waits == [1, 3][: len(failures)], (result, google.waits)
+    assert status() == expected and google.waits == [1, 3][: len(failures)], google.waits
     assert {(timeout["connect"], timeout["read"]) for timeout in timeouts} == {(10, 10)}, timeouts
 
 

@@ -1,7 +1,7 @@
 Edward (Ned) Lerner
 Game developer and technical entrepreneur
 
-Edward (Ned) Lerner is a game developer and technology entrepreneur whose career spans early 3D simulation, immersive worlds, online voice and game-development tools. He developed Chuck Yeager’s Advanced Flight Trainer, founded Lerner Research, and cofounded Looking Glass Technologies, Multitude and Hearo.Live. At Multitude, FireTeam integrated team play with live Internet voice, followed by the communications service FireTalk. Lerner served as CTO of EA’s Maxis studio and led tools and technology engineering at Sony Worldwide Studios, where his group’s work included the Authoring Tools Framework, bringing LLVM to Sony, and getting PlayStation to switch to FreeBSD. His Sony credits include MLB the Show, God of War III, Gran Turismo 6, Uncharted 4 and Horizon Zero Dawn. He later founded Hearo, creator of Hearo: Multiplayer TV, bringing shared viewing and voice conversation to online entertainment. He’s currently furiously hacking Claude to build SDLC 2.0 and looking for collaborators. If you’re interested follow or join his NedsNodes project, https://github.com/nedsnodes/NN.
+Edward (Ned) Lerner is a game developer and technology entrepreneur whose career spans early 3D simulation, immersive worlds, online voice and game-development tools. He developed Chuck Yeager’s Advanced Flight Trainer, founded Lerner Research and Hearo.Live, and cofounded Looking Glass Technologies and Multitude. At Multitude, FireTeam integrated team play with live Internet voice, followed by the communications service FireTalk. Lerner served as CTO of EA’s Maxis studio and led tools and technology engineering at Sony Worldwide Studios, where his group’s work included the Authoring Tools Framework, bringing LLVM to Sony, and getting PlayStation to switch to FreeBSD. His Sony credits include MLB the Show, God of War III, Gran Turismo 6, Uncharted 4 and Horizon Zero Dawn. He later founded Hearo, creator of Hearo: Multiplayer TV, bringing shared viewing and voice conversation to online entertainment. He’s currently furiously hacking Claude to build SDLC 2.0 and looking for collaborators. If you’re interested follow or join his NedsNodes project, https://github.com/nedsnodes/NN.
 
 FULL BIOGRAPHY
 
@@ -9,7 +9,7 @@ Edward (Ned) Lerner is a game developer, technology leader and entrepreneur. His
 
 Blasting Off
 
-With Paul Neurath, Lerner developed Deep Space: Operation Copernicus, an early 3D game for the Apple II and Commodore 64. He also provided 3D technology for Neurath’s spacefaring game, Space Rogue.
+With Paul Neurath, Lerner developed Deep Space: Operation Copernicus, an early 3D game for the Apple II, Commodore 64 and DOS. He also provided 3D technology for Neurath’s spacefaring game, Space Rogue.
 
 Lerner Research signed with Electronic Arts in 1985. Chuck Yeager’s Advanced Flight Trainer came out in 1987, followed by Advanced Flight Trainer 2.0. EA later called the original “the company’s first number one best-seller for the IBM PC.” Lerner Research also licensed its 3D system for use in a series of EA games.
 
@@ -45,8 +45,8 @@ Lerner championed making ATF open source. Riot Games and Infinity Ward adopted i
 
 Bringing shared experience beyond games
 
-Lerner founded Hearo in 2017 to bring friends together around the same screen, even when they were far apart. Hearo: Multiplayer TV let people watch and talk together through desktop and mobile apps. During the pandemic, the team expanded plans for live sports to include television and streaming entertainment. The open beta arrived in February 2020, followed by the broader app launch that December.
+Lerner founded Hearo in 2017 to bring friends together around the same screen, even when they were far apart. Hearo: Multiplayer TV let people watch and talk together through desktop and mobile apps. The open beta arrived in February 2020. During the pandemic, the team expanded plans for live sports to include television and streaming entertainment. The broader app launch followed that December.
 
-In 2025, Lerner returned to independent work under the Lerner Research name. He’s incubating a SDLC 2.0 with NedsNodes https://github.com/nedsnodes/NN.
+In 2025, Lerner returned to independent work under the Lerner Research name. He’s incubating SDLC 2.0 with NedsNodes https://github.com/nedsnodes/NN.
 
 References and credit scope: https://www.lerner1.com/sources

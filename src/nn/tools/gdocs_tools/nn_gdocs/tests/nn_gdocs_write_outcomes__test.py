@@ -431,7 +431,7 @@ def test_a_token_with_a_line_break_is_an_error_that_does_not_show_it(google, run
     token_file.write_text(json.dumps(json.loads(token_file.read_text()) | {"token": "firsthalf\nsecondhalf"}))
     commands = [
         ["read", google.doc_id],
-        ["export", google.doc_id, "--drive-export"],
+        ["export", google.doc_id],
         ["edit-append", google.doc_id, "--text", "NEW"],
         ["create", "--title", "Fresh"],
     ]
@@ -442,7 +442,7 @@ def test_a_token_with_a_line_break_is_an_error_that_does_not_show_it(google, run
         assert "firsthalf" not in shown and "secondhalf" not in shown, shown
     for tool, arguments in (
         ("gdocs_read", {"doc_id_or_url": google.doc_id}),
-        ("gdocs_export_md", {"doc_id_or_url": google.doc_id, "drive_export": True}),
+        ("gdocs_export_md", {"doc_id_or_url": google.doc_id}),
         ("gdocs_edit_append", {"doc_id_or_url": google.doc_id, "text": "NEW"}),
         ("gdocs_create", {"title": "Fresh"}),
     ):
@@ -588,7 +588,7 @@ def test_an_added_blank_line_is_applied_only_while_it_is_there(google, run_mcp_t
     assert out["output_state"] == ("applied" if status == "applied" else "partly_applied"), out
 
 
-# Google's rate limit: HTTP 429.
+# Google's rate limit: HTTP 429, or 403 with a rate limit as its reason.
 
 
 @pytest.fixture
@@ -725,6 +725,78 @@ def test_the_second_write_of_a_doc_change_list_at_the_rate_limit_is_sent_again(g
     assert (out["output_state"], out["write_mode"]) == ("applied", "MIXED") and [c["status"] for c in out["changes"]] == ["applied"] * 2, out
     assert "Owner: y" in doc.view(accepted=False) and "beta" in doc.view(accepted=False) and doc.view().count("NEW") == 1
     assert google.writes_received == 3 and _is_one_first_wait(waits), waits
+
+
+def _forbidden(reason: str) -> bytes:
+    """The body of an HTTP 403. Google gives a reason in capitals in details, and one in the older form in errors."""
+    if reason.isupper():
+        info = {"@type": "type.googleapis.com/google.rpc.ErrorInfo", "reason": reason, "domain": "googleapis.com"}
+        error = {"code": 403, "message": "Something about the request.", "status": "PERMISSION_DENIED", "details": [info]}
+    else:
+        words = "Something about the request."
+        error = {"code": 403, "message": words, "errors": [{"domain": "usageLimits", "reason": reason, "message": words}]}
+    return json.dumps({"error": error}).encode()
+
+
+READ_DOC, LIST_FOLDER, REPLACE_BETA = ["read"], ["list-folder"], ["edit-replace", "--find", "beta", "--replace", "NEW"]
+
+
+def _run_with_failures(google, run_command, argv: list[str], *failures: int | bytes):
+    """Run a command whose first requests to Google, or first writes if it writes, are answered with these failures."""
+    setattr(google, "next_write_failures" if argv is REPLACE_BETA else "next_read_failures", [*failures])
+    return run_command(argv[0], *([] if argv is LIST_FOLDER else [google.doc_id]), *argv[1:])
+
+
+def _requests(google, argv: list[str]) -> int:
+    return google.writes_received if argv is REPLACE_BETA else google.requests_received
+
+
+@pytest.mark.parametrize(
+    ("argv", "reason"),
+    [(READ_DOC, "rateLimitExceeded"), (REPLACE_BETA, "userRateLimitExceeded"), (REPLACE_BETA, "RATE_LIMIT_EXCEEDED"), (LIST_FOLDER, "RATE_LIMIT_EXCEEDED")],
+    ids=["read", "write", "write_new_form", "drive_list_new_form"],
+)
+def test_a_403_whose_reason_is_a_rate_limit_is_sent_again(google, run_command, doc, argv, reason) -> None:
+    result = _run_with_failures(google, run_command, argv, _forbidden(reason))
+    assert result.state == "ok" and _is_one_first_wait(google.waits), (result, google.waits)
+    assert argv is not REPLACE_BETA or doc.view().count("NEW") == 1
+
+
+@pytest.mark.parametrize(
+    ("argv", "failures", "last"),
+    [
+        (READ_DOC, [429, _forbidden("rateLimitExceeded")] * 2, 403),
+        (REPLACE_BETA, [_forbidden("RATE_LIMIT_EXCEEDED"), 429] * 2, 429),
+        (REPLACE_BETA, [_forbidden("userRateLimitExceeded")] * 4, 403),
+    ],
+    ids=["read_mixed", "write_mixed", "write_403_only"],
+)
+def test_rate_limits_of_both_kinds_have_one_count_of_three_more_tries(google, run_command, doc, argv, failures, last) -> None:
+    before = doc.snapshot()
+    result = _run_with_failures(google, run_command, argv, *failures)
+    assert (result.state, result.exit_code) == ("error", 2) and _names_the_cause(result.reasons, last), result
+    assert not MAY_HAVE_LANDED.search(result.reasons) and doc.snapshot() == before, result
+    assert _requests(google, argv) == 4 and _are_the_three_waits(google.waits), google.waits
+
+
+@pytest.mark.parametrize(
+    ("argv", "body"),
+    [
+        (REPLACE_BETA, _forbidden("insufficientFilePermissions")),
+        (REPLACE_BETA, _forbidden("IAM_PERMISSION_DENIED")),
+        (LIST_FOLDER, _forbidden("dailyLimitExceeded")),
+        (REPLACE_BETA, _forbidden("sharingRateLimitExceeded")),
+        (REPLACE_BETA, b'{"error": {"code": 403, "message": "Rate limit exceeded."}}'),
+        (LIST_FOLDER, b"<html>Forbidden: rateLimitExceeded</html>"),
+        (REPLACE_BETA, b"[]"),
+    ],
+    ids=["no_permission", "no_permission_new_form", "daily_limit", "sharing_limit", "no_reason", "not_json", "not_an_object"],
+)
+def test_any_other_403_is_an_error_at_once(google, run_command, doc, argv, body) -> None:
+    before = doc.snapshot()
+    result = _run_with_failures(google, run_command, argv, body)
+    assert (result.state, result.exit_code) == ("error", 2) and _names_the_cause(result.reasons, 403), result
+    assert _requests(google, argv) == 1 and not google.waits and doc.snapshot() == before
 
 
 # A broken connection to Google.
