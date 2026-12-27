@@ -1980,7 +1980,9 @@ def test_a_change_to_a_chip_itself_is_not_made(google, run_command, draft, chang
     file = draft()
     _edit(file, *((_marks(old), _marks(new)) for old, new in changes), ("Name", "The name"))
     result = _apply_refused(run_command, doc, file)
-    assert result.out["not_made"] and re.search(r"\bchip", re.sub("<chip: .+?>", "", result.reasons)) and doc.snapshot() == before, result
+    entries = [(line["line"], line["reason"]) for line in result.out["not_made"]]
+    assert entries and len(set(entries)) == len(entries) and doc.snapshot() == before, result
+    assert all(re.search(r"\bchip", re.sub("<chip: .+?>", "", reason)) for _, reason in entries), result
 
 
 def test_words_that_would_go_in_front_of_a_chip_that_starts_its_line_are_not_made_and_the_reason_says_where_they_can_go(google, run_command, draft) -> None:
@@ -2029,7 +2031,7 @@ def test_a_chip_is_moved_within_its_line_exactly_or_not_at_all(google, run_comma
     _edit(file, (_marks(old), _marks(new)))
     result = run_command("doc_draft_apply", str(file))
     if result.state != "applied":
-        assert result.state == "refused" and any("only where the doc has" in line["reason"] for line in result.out["not_made"]), result
+        assert result.state == "refused" and ["only where the doc has" in line["reason"] for line in result.out["not_made"]] == [True], result
     expected = before.replace(old, new) if result.state == "applied" else before
     assert doc.text_with_chips() == expected and doc.text_with_chips(accepted=False) == (before if header == SUGGEST_HEADER else expected), result
 
