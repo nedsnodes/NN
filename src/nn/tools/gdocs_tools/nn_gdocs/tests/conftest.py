@@ -236,13 +236,13 @@ def picture() -> list[Token]:
 def chip(kind: str, words: str) -> list[Token]:
     """A smart chip: a person, a link to a file (richLink), a dropdown or a date (dateElement), which shows ``words``."""
     properties = {
-        "person": {"personProperties": {"name": words, "email": "someone@example.com"}},
-        "email": {"personProperties": {"email": words}},
-        "richLink": {"richLinkProperties": {"title": words, "uri": "https://example.com/file"}},
+        "person": {"personId": "kix.person", "personProperties": {"name": words, "email": "someone@example.com"}},
+        "email": {"personId": "kix.person", "personProperties": {"email": words}},
+        "richLink": {"richLinkId": "kix.file", "richLinkProperties": {"title": words, "uri": "https://example.com/file", "mimeType": DOC_MIME_TYPE}},
         "dropdown": {"dropdownProperties": {"displayValue": words}},
-        "dateElement": {"dateElementProperties": {"displayText": words, "timestamp": "2026-01-05T12:00:00Z"}},
+        "dateElement": {"dateId": "kix.date", "dateElementProperties": {"displayText": words, "timestamp": "2026-01-05T12:00:00Z", "locale": "en"}},
     }[kind]
-    return [{"kind": "chip", "element": {"person" if kind == "email" else kind: properties | {"textStyle": {}}}}]
+    return [{"kind": "chip", "shows": words, "element": {"person" if kind == "email" else kind: properties | {"textStyle": {}}}}]
 
 
 def table_of_contents(*lines: list[Token]) -> list[Token]:
@@ -353,7 +353,8 @@ class FakeTab:
                 elements.append({"startIndex": position, "endIndex": position + 1, "inlineObjectElement": {"inlineObjectId": PICTURE_ID, "textStyle": {}}})
                 last_format = None
             elif token["kind"] == "chip":
-                elements.append({"startIndex": position, "endIndex": position + 1} | copy.deepcopy(token["element"]))
+                ((kind, chip_properties),) = token["element"].items()
+                elements.append({"startIndex": position, "endIndex": position + 1, kind: copy.deepcopy(chip_properties) | self._pending(position)})
                 last_format = None
             else:
                 run_format = (token["text_style"], token["inserted_by"], token["deleted_by"], token["style_changes"])
@@ -390,7 +391,7 @@ class FakeTab:
         return {"startIndex": start, "endIndex": position, "paragraph": paragraph}, position
 
     def _pending(self, position: int) -> dict[str, Any]:
-        """The suggestions that would add or delete a horizontal line, or a table, row or cell as a whole."""
+        """The suggestions that would add or delete a horizontal line or a chip, or a table, row or cell as a whole."""
         token = self.tokens[position]
         names = {"inserted_by": "suggestedInsertionIds", "deleted_by": "suggestedDeletionIds"}
         return {name: list(token[key]) for key, name in names.items() if token.get(key)}
@@ -437,6 +438,11 @@ class FakeDoc:
         """The words of a tab: all of them, or with pending suggestions accepted (True) or rejected (False)."""
         dropped = {None: None, True: "deleted_by", False: "inserted_by"}[accepted]
         return _join([t["unit"] for t in self.tabs[tab].tokens if t["kind"] == "char" and not (dropped and t[dropped])])
+
+    def text_with_chips(self, *, accepted: bool = True) -> str:
+        """The words of the first tab with each real chip as ⟨WORDS⟩ at its place, with pending suggestions accepted or rejected."""
+        kept = [token for token in self.tokens if not token.get("deleted_by" if accepted else "inserted_by")]
+        return _join([unit for token in kept for unit in (_units(f"⟨{token['shows']}⟩") if token["kind"] == "chip" else [token.get("unit", "")]) if unit])
 
     def view(self, *, accepted: bool = True) -> str:
         """The first tab as a reader sees it, with suggestions accepted or rejected: links as [words](address), new comments as {words: comment}."""
@@ -668,8 +674,8 @@ class FakeDoc:
             return
         kept = [t for t in tab.tokens[start:end] if suggestion not in t.get("inserted_by", [])]
         for token in kept:
-            if token["kind"] == "char":
-                token["deleted_by"] = [*token["deleted_by"], suggestion]
+            if token["kind"] in ("char", "chip"):
+                token["deleted_by"] = [*token.get("deleted_by", []), suggestion]
         tab.tokens[start:end] = kept
 
     def _links_cut_by(self, tokens: list[Token], start: int, end: int, suggestion: str | None) -> set[int]:
