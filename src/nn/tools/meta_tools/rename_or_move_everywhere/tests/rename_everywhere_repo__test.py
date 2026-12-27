@@ -63,7 +63,7 @@ def test_new_text_that_holds_the_old_name_is_not_changed_again(trial: RenameTria
     assert _plan(trial, "check", exit_code=0)[0]["output_state"] == "nothing_left"
 
 
-@pytest.mark.parametrize(("old", "new"), [("red-car", "red_car"), ("RedCar", "Redcar")])
+@pytest.mark.parametrize(("old", "new"), [("red-car", "red_car"), ("RedCar", "Redcar"), ("red-car", "red_car_tool")])
 def test_a_new_name_that_is_another_spelling_of_the_old_one_is_no_old_name(trial: RenameTrial, old: str, new: str) -> None:
     trial.write_names([{"old": old, "new": new, "kind": "name"}])
     trial.commit({f"src/{old}/{old}.txt": f"In src/{old}, {old}.\n", MANIFEST: '{"files": {}}'})
@@ -73,6 +73,15 @@ def test_a_new_name_that_is_another_spelling_of_the_old_one_is_no_old_name(trial
     assert trial.run("apply_repo")["changed"] is False
     assert _files(trial) == after
     git(trial.repo, "add", "--all")
+    assert _plan(trial, "check", exit_code=0)[0]["output_state"] == "nothing_left"
+
+
+def test_a_new_name_that_extends_the_old_one_stands_beside_a_longer_name(trial: RenameTrial) -> None:
+    trial.write_names([NAME | {"new": "red_car_tool"}, GREEN_BUS | {"old": "red_car_toolbox"}])
+    expected = "red_car_tool and yellow_tram"
+    assert _changed_text(trial, "red_car and red_car_toolbox") == expected
+    assert trial.run("apply_repo")["changed"] is False
+    assert _files(trial)["notes.txt"] == expected
     assert _plan(trial, "check", exit_code=0)[0]["output_state"] == "nothing_left"
 
 
@@ -161,6 +170,7 @@ def _decision(find: str, new: str | None) -> Json:
 
 CLASHES = {
     "cuts_a_name": ("red_car and red_car", [_decision("red_car and red", "two vans, blue")]),
+    "cuts_an_undecided_name": ("red_car and Red_Car", [_decision("red_car and Red", "two vans, blue")]),
     "around_what_another_keeps": (
         "red_car then green_bus",
         [_decision("red_car then", None), _decision("red_car then green_bus", "blue_van, later yellow_tram")],
@@ -177,7 +187,7 @@ def test_a_decision_that_clashes_with_a_name_or_another_decision_is_an_error(tri
     before = snapshot(trial.repo)
     result = trial.run(action, exit_code=2)
     assert (result["output_state"], result["changed"]) == ("error", False)
-    assert "red_car" in " ".join(result["reasons"])
+    assert "red_car" in " ".join(result["reasons"]).lower()
     assert snapshot(trial.repo) == before
 
 
@@ -185,6 +195,17 @@ def test_a_decision_that_clashes_with_a_name_or_another_decision_is_an_error(tri
 def test_a_longer_name_of_a_single_word_needs_a_decision(trial: RenameTrial, text: str) -> None:
     trial.write_names([{"old": "car", "new": "van", "kind": "name"}])
     assert _changed_text(trial, f"car and {text}") == f"van and {text} (left)"
+
+
+def test_words_with_a_nonbreaking_space_between_them_are_found(trial: RenameTrial) -> None:
+    trial.write_names([{"old": "red car", "new": "blue van", "kind": "word"}])
+    text = "A red\u00a0car."
+    trial.commit({"notes.txt": text, MANIFEST: '{"files": {}}'})
+    _, plan = _plan(trial, "plan", exit_code=1)
+    assert [place["path"] for place in plan["undecided"]] == ["notes.txt"]
+    trial.write_names([{"old": "red car", "new": "blue van", "kind": "word"}], decisions=[_decision(text, "A blue van.")])
+    trial.run("apply_repo")
+    assert _files(trial)["notes.txt"] == "A blue van."
 
 
 def test_a_name_joined_to_others_with_hyphens_needs_a_decision(trial: RenameTrial) -> None:
@@ -439,6 +460,29 @@ def test_exports_later_is_refused_when_an_old_folder_would_stay(checkout: Rename
     assert snapshot(checkout.repo) == before
 
 
+def test_exports_later_is_refused_for_a_move_to_another_depth(checkout: RenameTrial) -> None:
+    checkout.write_names([{"old": "src/red_car", "new": "src/cars/blue_van", "kind": "name"}])
+    before = snapshot(checkout.repo)
+    result = checkout.run("apply_repo", "--exports_later", exit_code=None)
+    assert (result["output_state"] in ("refused", "error"), result["changed"]) == (True, False)
+    assert "src/red_car" in " ".join(result["reasons"])
+    assert snapshot(checkout.repo) == before
+
+
+def test_a_renamed_workflow_leaves_its_old_file_to_nn_leader(checkout: RenameTrial) -> None:
+    checkout.commit({".github/workflows/red_car.yml": "run: tests\n"})
+    assert "nn-leader" in str(checkout.run("apply_repo")["warnings"])
+
+
+def test_a_stopped_run_says_how_to_go_on(checkout: RenameTrial) -> None:
+    lock = put(checkout.repo / ".git/index.lock", "")  # git mv fails while it is there
+    reasons = " ".join(checkout.run("apply_repo", exit_code=2)["reasons"])
+    assert "git status" in reasons
+    lock.unlink()
+    assert checkout.run("apply_repo")["output_state"] == "applied"
+    assert _files(checkout)["src/blue_van/main.py"] == 'NAME = "blue_van"\n'
+
+
 def test_exports_later_belongs_to_apply_repo(checkout: RenameTrial) -> None:
     done = checkout.command("plan", "--exports_later")
     assert (done.returncode, done.stdout) == (2, "")
@@ -597,6 +641,25 @@ def test_open_pull_requests_that_the_rename_touches_are_listed(checkout: RenameT
     result, plan = _plan(checkout, "plan", exit_code=0)
     assert result["pull_requests"] == [41, 43, 44, 45, 47]
     assert [(p["number"], p["branch"]) for p in plan["pull_requests"]] == [(number, "someone/work") for number in (41, 43, 44, 45, 47)]
+
+
+def test_plan_warns_about_a_pull_request_with_more_files_than_gh_gives(checkout: RenameTrial) -> None:
+    entry = {"title": "A change", "headRefName": "someone/work"}
+    sizes = {5099: 99, 5100: 100}
+    put(checkout.pull_requests, [entry | {"number": n, "files": [{"path": f"docs/{i}.txt"} for i in range(size)]} for n, size in sizes.items()])
+    warnings = str(_plan(checkout, "plan", exit_code=0)[0]["warnings"])
+    assert "5100" in warnings
+    assert "5099" not in warnings
+
+
+def test_an_error_shows_nothing_else_of_a_line_of_settings(checkout: RenameTrial) -> None:
+    path = "~/.claude/settings.json"
+    put(checkout.home / ".claude/settings.json", '{"KEY": "hush-hush", "folder": "red_car and Red_Car"}\n')
+    checkout.write_names([NAME], decisions=[{"find": "red_car and Red", "new": "two vans, blue", "why": "a sentence", "path": path}])
+    done = checkout.command("plan")
+    assert done.returncode == 2
+    assert path in str(json.loads(done.stdout)["reasons"])
+    assert "hush-hush" not in done.stdout + done.stderr
 
 
 def test_plan_keeps_what_stands_beside_a_name_on_the_machine_to_itself(checkout: RenameTrial) -> None:
