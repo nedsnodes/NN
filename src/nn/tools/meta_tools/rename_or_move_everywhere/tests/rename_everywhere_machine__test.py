@@ -13,6 +13,8 @@ from nn.tools.meta_tools.rename_or_move_everywhere.tests.rename_trial__common im
 OLD, NEW = "red_car_manager", "blue_van_manager"
 CLAUDE = {"github_account": "nn-claude", "harness": "claude"}
 NO_NETWORK = "echo no network >&2; exit 1"
+HALF_SYNCED = "mkdir -p .venv/bin; echo \"VIRTUAL_ENV='$PWD/.venv'\" > .venv/bin/activate; exit 1"
+RESTART = "restart nn-named-agent-resume-daemon.service"
 
 
 @pytest.fixture
@@ -68,6 +70,7 @@ def _check_environments(folder: Path) -> None:
     """The .venv of the worktree, and of the project that had one, belong to this folder."""
     assert f"{folder}/src" in (folder / ".venv/bin/python").read_text()
     assert f"{folder}/projects/used/.venv" in (folder / "projects/used/.venv/bin/activate").read_text()
+    assert f"{folder}/projects/used/" in (folder / "projects/used/.venv/bin/python").read_text()
     assert not (folder / "projects/unused/.venv").exists()
 
 
@@ -110,17 +113,46 @@ def test_parked_agents_get_their_new_names(machine: RenameTrial) -> None:
     assert snapshot(machine.home) == before
 
 
-@pytest.mark.parametrize("script", [NO_NETWORK, f'case "$PWD" in */projects/used) {NO_NETWORK};; esac'], ids=["worktree", "project"])
-def test_the_next_run_finishes_a_stopped_one(machine: RenameTrial, script: str) -> None:
-    machine.uv_does(script)
-    assert machine.run("apply_machine", exit_code=2)["output_state"] == "error"
+STOPS = {
+    "worktree": NO_NETWORK,
+    "project": f'case "$PWD" in */projects/used) {NO_NETWORK};; esac',
+    "project_half_synced": f'case "$PWD" in */projects/used) {HALF_SYNCED};; esac',
+}
+
+
+@pytest.mark.parametrize("stop", STOPS)
+def test_the_next_run_finishes_a_stopped_one(machine: RenameTrial, stop: str) -> None:
+    machine.uv_does(STOPS[stop])
+    machine.calls.write_text("")
+    assert machine.run("apply_machine", exit_code=2, home_option=False)["output_state"] == "error"
+    assert RESTART not in machine.calls.read_text()
     machine.on_uv.unlink()
-    assert machine.run("apply_machine")["output_state"] == "applied"
+    assert machine.run("apply_machine", home_option=False)["output_state"] == "applied"
+    assert machine.calls.read_text().count(RESTART) == 1
     _check_renamed(machine)
 
 
-def test_a_worktree_that_is_no_agents_gets_new_environments_too(machine: RenameTrial) -> None:
+def test_a_stopped_run_does_not_go_on_while_the_agent_runs_under_its_new_name(machine: RenameTrial) -> None:
+    machine.uv_does(NO_NETWORK)
+    machine.run("apply_machine", exit_code=2)
+    machine.on_uv.unlink()
+    _session(machine, agent=NEW)
+    before = snapshot(machine.home)
+    result = machine.run("apply_machine", exit_code=1)
+    assert (result["output_state"], result["changed"]) == ("refused", False)
+    assert NEW in " ".join(result["reasons"])
+    assert snapshot(machine.home) == before
+    machine.sessions.write_text("")
+    machine.run("apply_machine")
+    _session(machine, agent=NEW)
+    assert machine.run("apply_machine")["changed"] is False
+
+
+@pytest.mark.parametrize("agents_file", [True, False], ids=["with_agents", "without_nn_agents_json"])
+def test_a_worktree_that_is_no_agents_gets_new_environments_too(machine: RenameTrial, *, agents_file: bool) -> None:
     old = machine.add_worktree("old_shed")
+    if not agents_file:
+        machine.agents_file.unlink()
     machine.write_names([{"old": "old_shed", "new": "new_shed", "kind": "name"}])
     machine.run("apply_machine")
     new = old.with_name("new_shed")
@@ -130,6 +162,7 @@ def test_a_worktree_that_is_no_agents_gets_new_environments_too(machine: RenameT
     machine.run("undo")
     assert not new.exists()
     _check_environments(old)
+    assert machine.run("undo")["changed"] is False
 
 
 @pytest.mark.parametrize("stopped", [False, True], ids=["complete", "stopped"])
@@ -144,6 +177,36 @@ def test_undo_takes_back_a_run(machine: RenameTrial, *, stopped: bool) -> None:
     assert {path for path in before if before[path] != after.get(path)} == set()
     assert [path for path in after if NEW in path or "new_helper" in path] == []
     assert OLD in git(machine.home / "NN", "worktree", "list")
+    assert machine.run("undo")["changed"] is False
+    assert snapshot(machine.home) == after
+
+
+@pytest.mark.parametrize("other", ["home", "names"])
+def test_undo_is_refused_when_it_does_not_fit_the_rename(machine: RenameTrial, other: str) -> None:
+    machine.run("apply_machine")
+    home = machine.home
+    before = snapshot(home)
+    if other == "home":
+        machine.home = machine.folder / "other_home"
+        machine.home.mkdir()
+    else:
+        machine.write_names([{"old": "old_helper", "new": "new_helper", "kind": "agent"}])
+    result = machine.run("undo", exit_code=1)
+    assert (result["output_state"], result["changed"]) == ("refused", False)
+    assert (str(home) if other == "home" else OLD) in " ".join(result["reasons"])
+    assert snapshot(home) == before
+    assert other == "names" or snapshot(machine.home) == {}
+
+
+def test_the_journal_is_for_its_owner_only_and_takes_any_text(machine: RenameTrial) -> None:
+    put(machine.home / ".config/nn-agents/notes.txt", f"Ask {OLD}.\u2028Then {OLD} again.\n")
+    before = snapshot(machine.home / ".config/nn-agents")
+    put(machine.journal, "").chmod(0o644)
+    machine.run("apply_machine")
+    assert machine.journal.stat().st_mode & 0o777 == 0o600
+    assert (machine.home / ".config/nn-agents/notes.txt").read_text() == f"Ask {NEW}.\u2028Then {NEW} again.\n"
+    assert machine.run("undo")["output_state"] == "undone"
+    assert snapshot(machine.home / ".config/nn-agents") == before
 
 
 def test_undo_keeps_later_changes(machine: RenameTrial) -> None:
@@ -255,11 +318,28 @@ def test_the_files_of_a_github_app_are_left_to_a_person(machine: RenameTrial, *,
     assert json.loads(key.read_text()) == {"app": "nn-red-car-manager"}
 
 
-def test_a_parked_session_does_not_stop_the_rename(machine: RenameTrial) -> None:
-    put(machine.state_folder / f"{OLD}-session.json", {"session": 1, "parked": True})
+def test_a_parked_session_is_set_aside(machine: RenameTrial) -> None:
+    record = put(machine.state_folder / f"{OLD}-session.json", {"session": 1, "parked": True})
+    text = record.read_text()
     result = machine.run("apply_machine")
-    assert "--fresh" in str(result["by_hand"])
+    assert "--fresh" not in str(result["by_hand"])
+    assert (machine.state_folder / f"{NEW}-session.json.before_rename").read_text() == text
+    assert not (machine.state_folder / f"{NEW}-session.json").exists()
     _check_renamed(machine)
+    machine.run("undo")
+    assert record.read_text() == text
+
+
+@pytest.mark.parametrize("kind", ["file", "link"])
+def test_what_is_beside_the_tokens_keeps_its_name(machine: RenameTrial, kind: str) -> None:
+    path = machine.home / f".config/nedsnodes/{OLD}_token.json"
+    if kind == "file":
+        put(path, {"token": "made up"})
+    else:
+        path.symlink_to(machine.state_folder / OLD / "notes.txt")
+    result = machine.run("apply_machine")
+    assert path.name in str(result["by_hand"])
+    assert path.is_symlink() if kind == "link" else json.loads(path.read_text()) == {"token": "made up"}
 
 
 def test_another_agent_whose_name_starts_the_same_keeps_everything(machine: RenameTrial) -> None:
@@ -285,17 +365,30 @@ def test_a_kept_file_keeps_its_names(machine: RenameTrial) -> None:
     assert NEW in json.loads(machine.agents_file.read_text())["agents"]
 
 
-def test_a_file_that_gets_in_the_way_while_it_runs_stops_it(machine: RenameTrial) -> None:
-    in_the_way = machine.agents_file.with_name("new_helper__instructions.md")
-    machine.on_systemctl.write_text(f"echo another > {in_the_way}\n")  # the daemon restarts right after nn-agents.json has changed
-    result = machine.run("apply_machine", exit_code=1, home_option=False)
+def test_a_folder_that_gets_in_the_way_while_it_runs_stops_it(machine: RenameTrial) -> None:
+    in_the_way = machine.home / "NN-worktrees" / NEW
+    note = in_the_way / "notes.txt"
+    makes_it = f'case "$*" in *"worktree move"*old_helper*) mkdir -p "{in_the_way}"; echo another > "{note}";; esac'
+    git_program = put(machine.programs / "git", f'#!/bin/sh\n{makes_it}\nexec /usr/bin/git "$@"\n')
+    git_program.chmod(0o755)
+    result = machine.run("apply_machine", exit_code=1)
     assert (result["output_state"], result["changed"]) == ("partly_applied", True)
-    assert in_the_way.name in " ".join(result["reasons"])
-    assert in_the_way.read_text() == "another\n"
-    machine.on_systemctl.unlink()
-    in_the_way.unlink()
-    machine.run("apply_machine", home_option=False)
+    assert NEW in " ".join(result["reasons"])
+    assert [path.name for path in in_the_way.iterdir()] == [note.name]
+    git_program.unlink()
+    note.unlink()
+    in_the_way.rmdir()
+    machine.run("apply_machine")
     _check_renamed(machine)
+
+
+@pytest.mark.parametrize("action", ["apply_export_config", "apply_machine"])
+def test_a_name_that_is_both_old_and_new_is_an_error(machine: RenameTrial, action: str) -> None:
+    machine.write_names([AGENT, {"old": NEW, "new": OLD, "kind": "agent"}])
+    before = snapshot(machine.home)
+    result = machine.run(action, exit_code=2)
+    assert (result["output_state"], result["changed"]) == ("error", False)
+    assert snapshot(machine.home) == before
 
 
 def _undecided_name(trial: RenameTrial) -> str:
@@ -326,9 +419,43 @@ def _worktree_in_the_way(trial: RenameTrial) -> str:
     return NEW
 
 
-@pytest.mark.parametrize("hindrance", [_undecided_name, _undecided_file_name, _similar_agent, _file_in_the_way, _folder_in_the_way, _worktree_in_the_way])
-def test_a_hindrance_is_found_before_anything_changes(machine: RenameTrial, hindrance: Callable[[RenameTrial], str]) -> None:
-    named = hindrance(machine)
+def _agent_as_a_plain_name(trial: RenameTrial) -> str:
+    trial.write_names([AGENT | {"kind": "name"}])
+    return OLD
+
+
+def _agent_by_a_decision(trial: RenameTrial) -> str:
+    trial.add_agents(f"{OLD}_2")
+    trial.write_names([AGENT], decisions=[{"find": f"{OLD}_2", "new": f"{NEW}_2", "why": "the second one", "path": "*"}])
+    return f"{OLD}_2"
+
+
+def _keep(pattern: str) -> Callable[[RenameTrial], str]:
+    def keep(trial: RenameTrial) -> str:
+        trial.write_names([AGENT], keep={pattern: "stays"})
+        return pattern.removeprefix("~/").removesuffix("/*")
+
+    return keep
+
+
+HINDRANCES: dict[str, Callable[[RenameTrial], str]] = {
+    "undecided_name": _undecided_name,
+    "undecided_file_name": _undecided_file_name,
+    "similar_agent": _similar_agent,
+    "file_in_the_way": _file_in_the_way,
+    "folder_in_the_way": _folder_in_the_way,
+    "worktree_in_the_way": _worktree_in_the_way,
+    "agent_as_a_plain_name": _agent_as_a_plain_name,
+    "agent_by_a_decision": _agent_by_a_decision,
+    "agents_file_kept": _keep("~/.config/nn-agents/nn-agents.json"),
+    "agents_own_file_kept": _keep(f"~/.config/nn-agents/{OLD}__instructions.md"),
+    "agents_worktree_kept": _keep(f"~/NN-worktrees/{OLD}"),
+}
+
+
+@pytest.mark.parametrize("hindrance", HINDRANCES)
+def test_a_hindrance_is_found_before_anything_changes(machine: RenameTrial, hindrance: str) -> None:
+    named = HINDRANCES[hindrance](machine)
     before = snapshot(machine.home)
     result = machine.run("apply_machine", exit_code=1)
     assert (result["output_state"], result["changed"]) == ("refused", False)
@@ -343,8 +470,31 @@ def test_the_real_home_restarts_the_resume_daemon_and_names_timers(machine: Rena
     result = machine.run("apply_machine", home_option=False)
     assert result["output_state"] == "applied"
     assert f"nn-{OLD}-later" in str(result["by_hand"])
-    calls = machine.calls.read_text()
-    assert "restart nn-named-agent-resume-daemon.service" in calls
+    calls = machine.calls.read_text().splitlines()
+    [restart] = [number for number, call in enumerate(calls) if RESTART in call]
+    assert restart > max(number for number, call in enumerate(calls) if call.startswith("uv "))
+    machine.calls.write_text("")
+    assert machine.run("apply_machine", home_option=False)["changed"] is False
+    assert "systemctl" not in machine.calls.read_text()
+    machine.run("undo", home_option=False)
+    assert machine.calls.read_text().count(RESTART) == 1
+    machine.calls.write_text("")
+    assert machine.run("undo", home_option=False)["changed"] is False
+    assert "systemctl" not in machine.calls.read_text()
+
+
+def test_systemd_reads_a_unit_again_that_a_later_undo_puts_back(machine: RenameTrial) -> None:
+    unit = put(machine.home / ".config/systemd/user/car.service", f"[Service]\nExecStart=/bin/echo {OLD}\n")
+    before = unit.read_text()
+    machine.run("apply_machine", home_option=False)
+    renamed = unit.read_text()
+    unit.write_text("[Service]\nExecStart=/bin/true\n")
+    assert machine.run("undo", exit_code=1, home_option=False)["output_state"] == "partly_undone"
+    unit.write_text(renamed)
+    machine.calls.write_text("")
+    assert machine.run("undo", home_option=False)["output_state"] == "undone"
+    assert unit.read_text() == before
+    assert "daemon-reload" in machine.calls.read_text()
 
 
 def test_export_paths_change_and_retired_files_stay(trial: RenameTrial) -> None:
@@ -358,7 +508,8 @@ def test_export_paths_change_and_retired_files_stay(trial: RenameTrial) -> None:
     assert "src/red_car/gone.md" in config["retired_files"]
     assert "src/blue_van/gone.md" not in config["retired_files"]
     assert trial.run("apply_export_config")["changed"] is False
-    assert trial.run("undo")["output_state"] == "undone"
+    assert trial.run("undo", home_option=False)["output_state"] == "undone"
+    assert "systemctl" not in trial.calls.read_text()
     assert json.loads(path.read_text()) == json.loads(before)
 
 
