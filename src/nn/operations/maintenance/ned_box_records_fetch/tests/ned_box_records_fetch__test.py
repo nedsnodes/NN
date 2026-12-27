@@ -18,7 +18,8 @@ from nn.operations.maintenance.tests.command_output__common import read_command_
 
 SESSIONS = ".codex/sessions"
 AGENTS = ".local/state/nn-agents"
-CHANGING = [".claude/projects", SESSIONS, ".gemini/antigravity-cli/brain", ".gemini/antigravity-cli/conversations", ".local/state/NN_logs", AGENTS]
+NN_LOGS = ".local/state/NN_logs"
+CHANGING = [".claude/projects", SESSIONS, ".gemini/antigravity-cli/brain", ".gemini/antigravity-cli/conversations", NN_LOGS, AGENTS]
 OLD_LOGS = ["nedsnodes-logs", "archive"]
 ODD_NAME = """it's a "log" $HOME; 1"""
 SECRET = b"secretmarker"
@@ -32,6 +33,7 @@ LEFT_OUT = [
     f"{AGENTS}/github-app/a",
     f"{AGENTS}/claude.json",
     f"{AGENTS}/claude.json.backup",
+    f"{NN_LOGS}/agent_systems/session_records/deep/a.jsonl",
     "archive/claude-projects-2026-12-08/a",
 ]
 PACIFIC = timezone(timedelta(hours=-8))
@@ -159,9 +161,11 @@ def records(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> Iterator[Reco
 
 def test_first_run_saves_everything_and_a_run_without_changes_nothing(records: Records) -> None:
     records.write(f"{SESSIONS}/big.jsonl", os.urandom(3_000_000))
-    # The names left out of nn-agents are kept elsewhere, and so is a longer name that begins with one of them.
+    # The names left out of nn-agents and NN_logs are kept elsewhere, and so is a longer name that begins with one of them.
     records.write(f"{SESSIONS}/mac-state/a", "kept")
     records.write(f"{AGENTS}/mac-state-notes/a", "kept")
+    for name in ("agent_systems/a.log", "agent_systems/session_records_notes/a", "session_records/a"):
+        records.write(f"{NN_LOGS}/{name}", "kept")
     output = records.fetch()
     assert output["changed"] is True
     assert 2.8 < output["saved_mb"][SESSIONS] < 3.2

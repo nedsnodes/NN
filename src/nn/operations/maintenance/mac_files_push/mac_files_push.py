@@ -44,6 +44,7 @@ LOGS = (  # from the home folder
     ".claude/mac-window-opened-for-ned-box.log",
     ".local/state/nn-agents/instructions-drift-check.log",
     ".local/state/nn-agents/mac-transcripts-push.log",
+    ".local/state/nn-agents/ned-box-records-fetch.log",
     ".local/state/nn-agents/nn-follow-agent-tabs.log",
     ".local/state/nn-agents/nn-leader-park.log",
     ".local/state/nn-agents/nn-leader-reincarnate.log",

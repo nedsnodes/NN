@@ -25,6 +25,7 @@ COPIED_FOLDERS = ("mac-transcripts", "mac-codex-sessions", "mac-state")
 LOGS = [
     "instructions-drift-check.log",
     "mac-transcripts-push.log",
+    "ned-box-records-fetch.log",
     "nn-follow-agent-tabs.log",
     "nn-leader-park.log",
     "nn-leader-reincarnate.log",
