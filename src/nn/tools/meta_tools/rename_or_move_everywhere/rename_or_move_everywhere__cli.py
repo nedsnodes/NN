@@ -176,18 +176,13 @@ def _apply_machine(args: argparse.Namespace, job: Job, machine: machine_rename.M
 
 def undo(machine: machine_rename.Machine, job: Job) -> dict[str, Any]:
     """Take back every step, the last one first."""
-    left = []
     steps, entries = machine.journal.to_undo(), machine.journal.entries
-    has_agents = any(step["kind"] == machine_rename.WORKTREE or step.get("path", "").endswith("nn-agents.json") for step in steps)
-    if has_agents:
-        try:
-            machine_rename.refuse_undo_unless_parked(machine, job)
-        except machine_rename.RenameRefusedError as refusal:
-            return {"output_state": "refused", "changed": False, "reasons": [str(refusal)]}
-    left += [problem for step in steps if (problem := machine_rename.undo_machine_step(machine, step, job))]
+    try:
+        machine_rename.refuse_wrong_undo(machine, job)
+    except machine_rename.RenameRefusedError as refusal:
+        return {"output_state": "refused", "changed": False, "reasons": [str(refusal)]}
+    left = [problem for step in steps if (problem := machine_rename.undo_machine_step(machine, step, job))]
     if steps:
-        machine_rename.after_undo(machine)
-    if has_agents:
         left += machine_rename.files_of_new_names(machine, job)
     return {
         "output_state": "partly_undone" if left else "undone",

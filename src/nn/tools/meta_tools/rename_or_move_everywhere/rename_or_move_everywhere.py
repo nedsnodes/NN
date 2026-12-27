@@ -56,7 +56,7 @@ MACHINE_PLACES = (
     "NN-worktrees",
 )
 MACHINE_INSTRUCTIONS = ("~/.claude/CLAUDE.md", "~/.codex/AGENTS.md", "*__instructions.md")  # each a copy of a Google Doc
-SECRETS_FOLDER = "~/.config/nedsnodes/"  # only docs-export.json is read there: the rest holds tokens and keys
+SECRETS_FOLDER = "~/.config/nedsnodes/"  # only docs-export.json is read there: the rest holds tokens and keys, whose files a person renames
 WORKFLOWS, WORKFLOWS_STAGED = ".github/workflows/", ".github/workflows-staged/"  # no agent can push the first; pull_request_workflow_push moves files there
 MACHINE_WORKTREE_FILES = ".claude/settings.local.json"
 # Copies, logs and records: they say what was, so they keep the old names.
@@ -392,7 +392,7 @@ def plan_docs(docs: Iterable[dict[str, Any]], job: Job, matcher: NameMatcher, pl
         plan.places += places_in(DOC_FOLDER, folder, folder.rsplit("/", 1)[-1] + "/", matcher, job.decisions, is_code=True)
 
 
-def plan_machine(home: Path, job: Job, matcher: NameMatcher, plan: Plan) -> None:
+def machine_files(home: Path) -> list[Path]:
     files = []
     for place in MACHINE_PLACES:
         path = home / place
@@ -400,9 +400,12 @@ def plan_machine(home: Path, job: Job, matcher: NameMatcher, plan: Plan) -> None
             files += sorted(path.iterdir())
         elif path.exists():
             files.append(path)
-    files += sorted((home / "NN-worktrees").glob(f"*/{MACHINE_WORKTREE_FILES}"))
+    return [*files, *sorted((home / "NN-worktrees").glob(f"*/{MACHINE_WORKTREE_FILES}"))]
+
+
+def plan_machine(home: Path, job: Job, matcher: NameMatcher, plan: Plan) -> None:
     others = other_agents(home, job)
-    for path in files:
+    for path in machine_files(home):
         shown = f"~/{path.relative_to(home)}"
         is_history = any(fnmatch(path.name, pattern) for pattern in MACHINE_HISTORY)
         if why := why_kept(shown, job):
@@ -413,10 +416,12 @@ def plan_machine(home: Path, job: Job, matcher: NameMatcher, plan: Plan) -> None
             plan.places += [Place(MACHINE_NAME, shown, 1, hit.text, hit.new, hit.unsure, hit.longer_name, shown) for hit in open_hits]
         if new_name != path.name:
             plan.machine_moves.append({"old": shown, "new": f"{shown.rsplit('/', 1)[0]}/{new_name}"})
+        if shown.startswith(SECRETS_FOLDER) and path.name != "docs-export.json":
+            continue
         if path.is_symlink():
             plan.places += places_in(MACHINE, f"{shown} (link)", str(path.readlink()), matcher, job.decisions, is_code=True)
             continue
-        if is_history or not path.is_file() or (shown.startswith(SECRETS_FOLDER) and path.name != "docs-export.json"):
+        if is_history or not path.is_file():
             continue
         if path.stat().st_size > MACHINE_FILE_MAX_BYTES:
             if _is_program(path):

@@ -20,7 +20,7 @@ class Journal:
         self._lock = threading.Lock()
         self.steps: dict[int, dict[str, Any]] = {}
         self.entries = 0  # it grows with whatever is written
-        for line in path.read_text(encoding="utf-8").splitlines() if path.exists() else ():
+        for line in path.read_text(encoding="utf-8").removesuffix("\n").split("\n") if path.exists() and path.stat().st_size else ():
             self._take_in(json.loads(line))
 
     def _take_in(self, entry: dict[str, Any]) -> None:
@@ -35,6 +35,7 @@ class Journal:
     def _write(self, entry: dict[str, Any]) -> None:
         self._path.parent.mkdir(parents=True, exist_ok=True)
         with os.fdopen(os.open(self._path, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600), "a", encoding="utf-8") as file:
+            os.fchmod(file.fileno(), 0o600)  # the file may be there already, and it holds whole docs and settings
             file.write(json.dumps(entry, ensure_ascii=False) + "\n")
             file.flush()
             os.fsync(file.fileno())
