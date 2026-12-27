@@ -167,9 +167,9 @@ def test_a_reply_after_a_stopped_one_goes_through(home):
         None,
         "",
         "Done.",
-        "https://docs.google.com/spreadsheets/d/DOC1/edit",
-        "https://docs.google.com/presentation/d/DOC1/edit",
-        "https://drive.google.com/drive/folders/DOC1",
+        "Please read https://docs.google.com/spreadsheets/d/DOC1/edit",
+        "Please read https://docs.google.com/presentation/d/DOC1/edit",
+        "Please read https://drive.google.com/drive/folders/DOC1",
     ],
 )
 def test_a_reply_that_links_to_no_google_doc_goes_through(home, message):
@@ -230,7 +230,7 @@ def test_a_doc_whose_title_ends_in_list_never_stops_a_reply(home, title, stops):
 
 def test_a_link_on_a_line_about_a_suggestion_does_not_count_but_one_on_another_line_does(home):
     about = f"{link('DOC1')}: accept the suggestion.\nSuggestions to reject: {link('DOC2')}"
-    assert home.stop(about) is None and home.calls == []
+    assert home.stop(about) is None and home.calls == [] and home.errors() == ""
     text = home.stop(f"{about}\n{link('DOC2')}")
     assert "DOC2" in text and "DOC1" not in text
 
@@ -283,11 +283,13 @@ def test_a_line_that_asks_the_user_to_read_the_doc_stops_the_reply(home, line):
 )
 def test_a_line_that_does_not_ask_the_user_to_read_the_doc_lets_the_reply_through(home, line):
     assert home.stop(line.replace("URL", DOC1_URL)) is None
+    assert home.calls == [] and home.errors() == ""
 
 
-def test_only_the_docs_on_the_lines_that_ask_are_named(home):
+def test_only_the_docs_on_the_lines_that_ask_are_checked_and_named(home):
     text = home.stop(f"I updated {DOC1_URL}\n{link('DOC2')}")
     assert "DOC2" in text and "DOC1" not in text
+    assert home.calls == [["DOC2"]] and home.errors() == ""
 
 
 # Once for each version of a doc
