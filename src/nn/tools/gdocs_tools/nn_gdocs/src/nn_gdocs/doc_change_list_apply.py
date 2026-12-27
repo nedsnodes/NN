@@ -842,7 +842,9 @@ def _locate_replacement(
     becomes_item = planned.list_lines | planned.numbers.new_lists
     if reqs and first.at_start and (0 in becomes_item or 0 in headings):
         loc.sets_kind_at = first.paragraph_start
-        loc.becomes = f"h{headings[0]}" if 0 in headings else "bullet" if 0 in planned.list_lines else "number"
+        # One suggested line for several paragraphs goes in the last one, so until it is accepted the first one keeps its kind.
+        if write_mode == "EDIT" or "\n" not in target.text or "\n" in planned.plain_text:
+            loc.becomes = f"h{headings[0]}" if 0 in headings else "bullet" if 0 in planned.list_lines else "number"
     last_line = planned.plain_text.count("\n")
     if reqs and "\n" in target.text and (last_line in becomes_item or last_line in headings or planned.restyles_last_paragraph):
         loc.sets_last_kind_at = last.paragraph_start
