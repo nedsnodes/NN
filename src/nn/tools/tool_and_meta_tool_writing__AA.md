@@ -1,4 +1,4 @@
-Parent: [tools\_\_AA](./tools__AA.md) · Exports To: src/nn/tools/tool\_and\_meta\_tool\_writing\_\_AA.md · Owner: tools\_manager · Status: #raw · #edit · #last\_edit: 2026-12-27T01:36Z · #last\_fast\_review: 2026-12-27T01:04Z · #last\_full\_review: 2026-12-25T23:51Z
+Parent: [tools\_\_AA](./tools__AA.md) · Exports To: src/nn/tools/tool\_and\_meta\_tool\_writing\_\_AA.md · Owner: tools\_manager · Status: #raw · #edit · #last\_edit: 2026-12-27T01:46Z · #last\_fast\_review: 2026-12-27T01:46Z · #last\_full\_review: 2026-12-25T23:51Z
 
 Related: [tools\_\_list](./tools__list.md) · [NN\_glossary](../PIA/glossaries/docs/NN_glossary.md) · [python\_tooling\_\_HLD](./python_tooling/docs/python_tooling__HLD.md) · [naming\_\_AA](../PIA/naming__AA.md) · [code\_review\_\_runbook](../design_to_main/code_review/docs/code_review__runbook.md)
 
@@ -10,7 +10,7 @@ Agents may build any tool, skill or node they judge useful once the team, at lea
 
 ## 1. Tool or meta-tool
 
-Write plain code unless a step needs judgment. A meta-tool is one command that replaces several tool calls an agent would otherwise make itself. It runs outside the calling agent's context and returns one short result: the answer, or a problem the caller must help with. It needs no AI step. A smart meta-tool is a meta-tool in which at least one step asks an AI model for a judgment: a `CPC` step (code runs one focused prompt and checks the answer) or a mini-agent. A plain tool does one job that an agent would do in one call. In a `CPC` or mini-agent step, the model does only what a model must do, and its answer is checked against a schema before code acts on it (if it still fails after the tool's retry limit, the result is error, exit 2) (a whole prompt or skill turned into code plus focused prompts is a `CPC`; see `meta_tool`, `smart_meta_tool` and `CPC` in [NN\_glossary](../PIA/glossaries/docs/NN_glossary.md)). Counting, parsing, git, I/O, clocks, retries and branching are code. Posting a scratchpad entry is a plain tool. nn-gdocs doc\_change\_list\_apply, which reads a doc, makes many edits and checks them, is a meta-tool. A command that also decides whether each comment thread was really answered would be a smart meta-tool.
+Write plain code unless a step needs judgment. A meta-tool is one command that replaces several tool calls an agent would otherwise make itself. It runs outside the calling agent's context and returns one short result: the answer, or a problem the caller must help with. It needs no AI step. A smart meta-tool is a meta-tool in which at least one step asks an AI model for a judgment: a `CPC` step (code runs one focused prompt and checks the answer) or a mini-agent. A plain tool does one job that an agent would do in one call. In a `CPC` or mini-agent step, the model does only what a model must do, and its answer is checked against a schema before code acts on it (if the answer still fails that check after as many tries as the tool allows, the result is error, exit 2) (a whole prompt or skill turned into code plus focused prompts is a `CPC`; see `meta_tool`, `smart_meta_tool` and `CPC` in [NN\_glossary](../PIA/glossaries/docs/NN_glossary.md)). Counting, parsing, git, I/O, clocks, retries and branching are code. Posting a scratchpad entry is a plain tool. nn-gdocs doc\_change\_list\_apply, which reads a doc, makes many edits and checks them, is a meta-tool. A command that also decides whether each comment thread was really answered would be a smart meta-tool.
 
 ## 2. One Entry Point
 
@@ -31,8 +31,8 @@ The exit code answers one yes-or-no question about the call, the same convention
 | **Exit code** | **Meaning** | **Examples** |
 | --- | --- | --- |
 | 0 | Yes: the check passed, the thing was found, or all the work was done | merged; started; nothing wrong found |
-| 1 | No: the tool finished, and the answer is no or it refused on purpose: the thing asked about doesn't exist, the check found problems, or some items were refused | blocked; not found; findings listed |
-| 2 | The tool could not answer: wrong usage, its own inputs (arguments, token, config) missing or unusable, an unreachable service, a time limit reached, a crash, or it stopped partway because it could not go on | bad arguments; API error; unexpected exception |
+| 1 | No: the tool finished, and the answer is no or it refused on purpose: the thing that the question is about (the doc to read, the PR to merge) doesn't exist, the check found problems, or some items were refused | blocked; not found; findings listed |
+| 2 | The tool could not answer: wrong usage, what it needs to find the answer (arguments, token, config, a file of instructions) missing or unusable, an unreachable service, a time limit reached, a crash, or it stopped partway because it could not go on | bad arguments; API error; unexpected exception |
 
 The JSON and the exit code always agree. No tool uses a code of its own above 2 (130 after Ctrl-C, and the code of a command it ran for its caller, aren't its own); more outcomes go in output\_state. For the common ones: needs\_human is 1, because the tool finished and hands the rest over; no\_answer and timed\_out are 2, because the question stays open. A tool that stopped partway because it could not go on exits 2 even if it found or did something, and its JSON says what it did and did not do, so the caller knows what to resume.
 
@@ -58,7 +58,7 @@ Every claim must hold in every situation the message fires in. After a partial f
 
 A tool that changes anything outside itself (a doc, a repo, a file another program owns) follows these points:
 
-- Offers --dry-run if its callers look at the changes before the tool makes them, as with bulk edits of docs. A dry run writes nothing; its JSON adds "dry\_run": true, lists the planned actions, and sets "changed" to whether a real run would change anything. A daemon, which runs until it is stopped, needs no --dry-run.
+- Offers --dry-run if its callers look at the changes before the tool makes them, as with bulk edits of docs. A dry run writes nothing; its JSON adds "dry\_run": true, lists the planned actions, and sets "changed" to whether a real run would change anything. Its exit code is the one that the real run would give, as far as it can tell without writing. A daemon, which runs until it is stopped, needs no --dry-run.
 - Doesn't write over a change it did not see: pin the version it read (a doc's revision ID, a PR's head SHA) and make the write fail if the target moved (exit 1, a state such as conflict, and nothing written to that target). When a run finishes with several targets, some written and others refused because they had moved, the state is partly\_applied, the exit code is 1, and the JSON gives each target's result. A tool that only appends, such as nn-gdocs entry-post, doesn't pin.
 - Writes nothing when there is nothing to change, reports "changed": false, and exits 0 with the output\_state a successful run would give. Timers run many tools again and again.
 - Deletes its temporary files as soon as it no longer needs them, even after a failure ([directory\_structure\_\_AA](../PIA/directory_structure/directory_structure__AA.md), section "Temporary files", says where they go).
@@ -93,6 +93,7 @@ Use these. Don't write one again: a pull request that adds a second version of o
 - Get a doc's text without its pending suggestions: remove\_suggestion\_markers, in src/nn/tools/gdocs\_tools/remove\_suggestion\_markers.py
 - Give a command its usage errors, JSON output, failure line and exit code (section 3): ToolArgumentParser and print\_tool\_output, in src/nn/common/command\_frame\_\_common.py
 - Give Claude one small job from a program, with a brief and a JSON answer: run\_mini\_agent\_job, in src/nn/agent\_systems/mini\_agents/mini\_agent\_start/mini\_agent\_start.py
+- Give a job on ned-box a PATH with uv and claude, and a wait for the network: start its service's name with nn-, and src/nn/operations/maintenance/NN\_job.conf applies by itself
 - Give a wrapper of an outside program typed input and output (section 3): read\_external\_tool\_input and read\_external\_tool\_output, in src/nn/common/external\_tool\_wrapper\_\_common.py
 - Name the variables that can hold a GitHub token: GITHUB\_CREDENTIAL\_VARIABLES, in src/nn/identity\_and\_security/github\_tokens\_\_common.py
 - Price a Claude call: price\_turn, in src/nn/common/claude\_api\_price\_\_common.py
