@@ -11,9 +11,9 @@ root_cause_signs.json holds the signs. Each has:
   pattern       a regular expression for the event's text, in which a line break is written as a backslash and an n with a
                 space on each side, and long texts are cut in the middle
   but_not       a second one, for hits to leave out, or ""
-  known_case    when the problem showed before the fix (UTC)
+  known_case    when the problem showed before the fix (UTC), to the second
 
-A sign that doesn't find its known case is wrong: --check runs each over the hour around its known case. A sign can also hit a text that is
+A sign that doesn't find its known case is wrong: --check runs each over the second before and after its known case. A sign can also hit a text that is
 only about the problem, so maintenance_manager looks at each hit after a fix, sends a real one to the owner with the report, and records with
 --judged whether the sign was right. failed_calls_digest runs the search daily.
 """
@@ -36,7 +36,7 @@ from nn.operations.maintenance.transcript_sweep_timer_run.transcript_sweep_timer
 TOOL_NAME = "root_cause_signs"
 SIGNS_FILE = Path(__file__).with_name("root_cause_signs.json")
 KINDS = frozenset({"FAIL", "OUT", "RUN", "SAY", "USER"})
-CHECK_MARGIN = timedelta(minutes=30)
+CHECK_MARGIN = timedelta(seconds=1)
 OLD_COPY_TIME = timedelta(hours=2)  # after a merge, agents still run the old code for a while
 HEAD_CHARS, TAIL_CHARS = 3000, 900
 EXAMPLES_SHOWN = 3
@@ -274,17 +274,12 @@ def search_and_count(paths: SignPaths, now: datetime, hours: int, dry_run: bool)
     return entry, {name: h.count for name, h in hits.items() if h.count}
 
 
-def known_case_window(sign: Sign) -> Window:
-    end = sign.known_case + CHECK_MARGIN
-    return sign.known_case - CHECK_MARGIN, min(end, sign.fixed) if sign.fixed else end
-
-
 def find_missed_cases(paths: SignPaths, sign_id: str) -> tuple[list[str], int]:
     """The signs that don't find their known case, and how many were checked. sign_id is an ID, or all."""
     signs = [sign for sign in read_signs(paths.signs_file) if sign_id in (sign.id, "all")]
     if not signs:
         raise ValueError(f"{paths.signs_file} has no sign {sign_id}")
-    hits = search_signs(default_roots(paths.home), {s.id: (s, known_case_window(s)) for s in signs})
+    hits = search_signs(default_roots(paths.home), {s.id: (s, (s.known_case - CHECK_MARGIN, s.known_case + CHECK_MARGIN)) for s in signs})
     missed = [name for name, h in hits.items() if not h.count]
     return missed, len(signs)
 

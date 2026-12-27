@@ -236,11 +236,11 @@ def test_the_cost_of_an_unfixed_problem_needs_7_days_and_more_than_its_fix_cost(
 # --- --check ---
 
 
-def test_check_searches_half_an_hour_around_each_known_case(tmp_path, capsys):
+def test_check_searches_a_second_around_each_known_case(tmp_path, capsys):
     case = datetime(2026, 11, 20, 12, 0, tzinfo=UTC)
-    minutes = {"early": -29, "late": 29, "too_early": -31, "too_late": 31}
-    _write(tmp_path, [r for n, (name, m) in enumerate(minutes.items()) for r in _call(case + timedelta(minutes=m), f"<{name}>", n)])
-    signs = [make_sign(name, pattern=f"<{name}>") for name in minutes]
+    seconds = {"early": -0.9, "late": 0.9, "too_early": -1.1, "too_late": 1.1}
+    _write(tmp_path, [r for n, (name, s) in enumerate(seconds.items()) for r in _call(case + timedelta(seconds=s), f"<{name}>", n)])
+    signs = [make_sign(name, pattern=f"<{name}>") for name in seconds]
     code, out = _run(tmp_path, capsys, signs, "--check", "all")
     assert (code, out["output_state"], sorted(out["missed"])) == (1, "sign_missed_its_case", ["too_early", "too_late"])
     code, out = _run(tmp_path, capsys, signs, "--check", "early")
@@ -248,16 +248,6 @@ def test_check_searches_half_an_hour_around_each_known_case(tmp_path, capsys):
     code, out = _run(tmp_path, capsys, signs, "--check", "too_late")
     assert (code, out["output_state"], out["missed"]) == (1, "sign_missed_its_case", ["too_late"])
     assert not (tmp_path / COUNTS_FILE).exists()
-
-
-def test_check_searches_nothing_from_the_fix_on(tmp_path, capsys):
-    case = datetime(2026, 11, 20, 12, 0, tzinfo=UTC)
-    fixed = case + timedelta(minutes=10)
-    seconds = {"before": -1, "at_the_fix": 0, "after": 60}
-    _write(tmp_path, [r for n, (name, s) in enumerate(seconds.items()) for r in _call(fixed + timedelta(seconds=s), f"<{name}>", n)])
-    signs = [make_sign(name, pattern=f"<{name}>", fixed=fixed.isoformat()) for name in seconds]
-    code, out = _run(tmp_path, capsys, signs, "--check", "all")
-    assert (code, sorted(out["missed"])) == (1, ["after", "at_the_fix"])
 
 
 # --- --judged ---
