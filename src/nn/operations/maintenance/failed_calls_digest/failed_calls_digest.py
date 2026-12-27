@@ -105,6 +105,8 @@ _WRAPPERS = frozenset({"timeout", "env", "time", "nice", "sudo", "bash", "sh", "
 _SHELL_SYNTAX = frozenset({"cd", "echo", "true", "false", "done", "fi", "for", "while", "if", "export", "set", "sleep", "printf", "test", "["})
 _READERS = frozenset({"tail", "head", "grep", "jq", "sed", "awk", "wc", "sort", "uniq", "cat", "tr", "cut", "xargs"})
 _VALUE_FLAGS = frozenset({"--account", "--repo", "-R", "-C", "--project", "--directory"})
+# The fixed start of a hook's refusal, which would take most of a signature, so that refusals for different reasons look alike.
+_HOOK_REFUSAL_START = re.compile(r"^PreToolUse:\S+ hook error: (?:Refused by NN's agent_tool_call_check, and nothing was run: )?")
 _QUOTED = re.compile(r"\"(?:[^\"\\]|\\.)*\"|'[^']*'", re.DOTALL)
 
 
@@ -193,7 +195,7 @@ def classify(tool: str, error: str) -> tuple[str, str]:
         body = error[code.end() :].strip(" ⏎")
         lines = [line for line in body.split("⏎") if line.strip()]
         return EXIT_STATUS, f"exit {code.group(1)}: " + (normalize(lines[-1])[:60] if lines else "no output")
-    return OTHER, normalize(error[:120])
+    return OTHER, normalize(_HOOK_REFUSAL_START.sub("", error)[:120])
 
 
 def build_known_key(command: str, kind: str, stable: str) -> str:
