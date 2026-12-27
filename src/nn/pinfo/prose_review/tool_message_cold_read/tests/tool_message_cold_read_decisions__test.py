@@ -44,6 +44,15 @@ def test_a_second_decision_replaces_the_first_with_its_reason(world, ids):
     assert b"second-reason" in saved and b"first-reason" not in saved
 
 
+def test_changed_is_false_only_if_each_id_had_the_same_decision_and_reason(world, ids):
+    def record(count, *words):
+        return world.command("record_decision", *ids[:count], "--decision", *words)["changed"]
+
+    assert [record(1, "declined"), record(1, "declined"), record(2, "declined"), record(2, "declined")] == [True, False, True, False]
+    assert [record(2, "declined", "--reason", "Too rare"), record(2, "declined", "--reason", "Too rare")] == [True, False]
+    assert [record(2, "mistaken", "--reason", "Too rare"), record(2, "mistaken", "--reason", "Too rare")] == [True, False]
+
+
 def test_with_an_unknown_id_nothing_is_saved(world, ids):
     answer = world.command("record_decision", ids[0], "no-such-id", ids[1], "--decision", "accepted")
     assert answer.code == 1 and answer["unknown_ids"] == ["no-such-id"]

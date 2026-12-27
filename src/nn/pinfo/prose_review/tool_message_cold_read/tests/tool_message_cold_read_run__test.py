@@ -2,6 +2,7 @@
 failure leaves behind, trials and dry runs, and two commands at once."""
 
 import json
+import os
 import re
 import shlex
 import subprocess
@@ -95,6 +96,19 @@ def test_a_batch_with_a_missing_or_unusable_answer_is_read_again_and_the_other_b
     world.spoiled.clear()
     ran = world.run()
     assert ran.code == 0 and ran["pieces_read"] == 2 and world.batches() == [texts("a", 2)] and world.notices == []
+
+
+def test_a_run_that_changes_nothing_writes_only_its_line(world):
+    world.add(a=1)
+    first = world.run()
+    before = read_tree(world.tool_folder)
+    for name in before:
+        os.utime(world.tool_folder / name, (0, 0))
+    second = world.run()
+    after = read_tree(world.tool_folder)
+    [written] = [name for name in after if after[name] and (world.tool_folder / name).stat().st_mtime]  # an empty file is only a lock
+    assert set(after) == set(before) and is_one_more_line(before[written], after[written])
+    assert first["changed"] is True and second["changed"] is False
 
 
 def test_a_piece_may_be_in_two_messages(world):
@@ -216,7 +230,7 @@ def test_an_unsent_finding_is_dropped_when_one_of_its_pieces_is_gone_from_main(w
     planned = world.run("--dry_run")
     assert planned.code == 0 and planned["findings_to_send"] == [] and planned["changed"] is False
     ran = world.run()
-    assert ran.code == 0 and ran["findings"] == [] and world.notices == []
+    assert ran.code == 0 and ran["findings"] == [] and ran["changed"] is True and world.notices == []
 
 
 def test_of_two_misled_findings_that_share_a_piece_only_the_first_is_sent(world):
@@ -278,7 +292,7 @@ def test_a_finding_whose_notice_failed_is_sent_by_the_next_run(world, with_new_f
         world.add(b=1)
         expected += texts("b", 1)
     ran = world.run()
-    assert ran.code == 1 and sorted(messages(ran)) == expected
+    assert ran.code == 1 and sorted(messages(ran)) == expected and ran["changed"] is True
     [(owner, notice)] = world.notices
     assert owner == "tools_manager" and all(finding["id"] in notice for finding in ran["findings"])
     assert bool(world.calls) == with_new_findings
@@ -400,7 +414,7 @@ def test_a_trial_sends_and_saves_nothing_but_a_line_in_the_log_of_runs(world):
     before = read_tree(world.tool_folder)
     ran = world.run("--program", tool_path("a"))
     assert ran.code == 1 and messages(ran) == [misled, guessed] and [found["verdict"] for found in ran["findings"]] == ["misled", "guessed"]
-    assert world.notices == []
+    assert world.notices == [] and ran["changed"] is False
     after = read_tree(world.tool_folder)
     assert set(after) == set(before)
     [changed] = [name for name in after if after[name] != before[name]]

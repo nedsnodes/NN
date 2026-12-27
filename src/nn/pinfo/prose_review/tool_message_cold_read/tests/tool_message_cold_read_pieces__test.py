@@ -2,6 +2,7 @@
 (prose_review__contract, section 3)."""
 
 import json
+import re
 import subprocess
 from datetime import timedelta
 from pathlib import Path
@@ -64,6 +65,7 @@ TEST_FILES = [
     "src/nn/tools/tests/helper.py",
     "src/nn/tools/a__test.py",
     "src/nn/tools/a__outside_dependency_test.py",
+    "src/nn/tools/a_end_to_end_test.py",
     "src/nn/tools/conftest.py",
     "src/nn/tools/a_test__common.py",
     "src/nn/tools/tests/test_a__common.py",
@@ -131,6 +133,26 @@ def test_the_second_call_gets_the_message_and_when_it_is_sent_but_no_code_and_no
     [brief] = [call.brief for call in world.calls if call.kind == READ]
     assert f"SHOWN-WHEN {text}" in brief and f'm1: "{text}"' in brief.splitlines()
     assert "RIGHT-STEP" not in brief and "UNUSED_NAME" not in brief and "def report" not in brief
+
+
+def test_the_third_call_gets_each_messages_own_text_steps_and_guesses(world):
+    """The second answer has its messages in another order, and the reader guessed nothing for one of them."""
+
+    def turn_around(answer):
+        answer["messages"][1]["guesses"] = None
+        answer["messages"].reverse()
+
+    world.add(a=3)
+    world.spoil(READ, "a", turn_around)
+    assert world.run().code == 0
+    [brief] = [call.brief for call in world.calls if call.kind == COMPARE]
+    _, *parts = re.split(r'^(m\d+): (?=")', brief, flags=re.MULTILINE)
+    given = {key: re.findall(r'("|RIGHT-STEP |READER-STEP |GUESSES )(Message \d of a)', part) for key, part in zip(parts[::2], parts[1::2], strict=True)}
+    expected = {}
+    for number, text in enumerate(texts("a", 3), 1):
+        fields = ['"', "RIGHT-STEP ", "READER-STEP "] + ["GUESSES "] * (number != 2)
+        expected[f"m{number}"] = [(field, text[:14]) for field in fields]
+    assert given == expected
 
 
 def test_each_call_gets_the_context_files_of_main_and_runs_without_tools_in_its_own_empty_directory(world, monkeypatch):
