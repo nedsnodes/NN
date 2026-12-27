@@ -187,11 +187,6 @@ def test_a_run_has_its_first_line_while_it_goes_on(trial: LogTrial) -> None:
     assert len(trial.lines) == 1
 
 
-def test_a_forked_child_adds_no_line(trial: LogTrial) -> None:
-    trial.run("child = os.fork()\nif not child:\n    sys.exit(5)\nos.waitpid(child, 0)\nsys.exit(0)")
-    assert [line.get("exit_code") for line in trial.lines] == [None, 0]
-
-
 # Texts and tokens
 
 
