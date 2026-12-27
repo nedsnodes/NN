@@ -5,6 +5,7 @@ from __future__ import annotations
 import contextlib
 import errno
 import functools
+import itertools
 import json
 import math
 import os
@@ -904,12 +905,15 @@ def build_replace_requests(
             )
         )
     # A bullet for the first new line goes on the paragraph that the old words still start. Google would delete their tabs, and so move every index.
-    if target.text.rpartition("\n")[2].startswith("\t") and any(
+    tabbed = target.text.rpartition("\n")[2][:60]
+    if tabbed.startswith("\t") and any(
         r["createParagraphBullets"]["range"]["startIndex"] == target.end_index for r in requests if "createParagraphBullets" in r
     ):
         raise ValueError(
             "a - line would take the place of a paragraph's text that starts with a tab, which Google deletes when it makes a bullet; "
-            "delete the tab first, in a change of its own, and once it is gone from the doc, send this change again without the tab in the text to find"
+            f"delete the tab first, in a change of its own, which replaces {json.dumps(tabbed, ensure_ascii=False)} with "
+            f"{json.dumps(tabbed.lstrip(chr(9)), ensure_ascii=False)}, and once it is gone from the doc, send this change again without the tab in the "
+            "text to find"
         )
     if target.end_index > target.start_index:
         requests.append({"deleteContentRange": {"range": target.to_api_range()}})
@@ -982,12 +986,14 @@ class Replacement:
                 self.target, self.text, self.place, write_mode, only_link=only_link, leaves_list=leaves_list, keeps_styles=len(old_lines) == 1
             )
         _validate_not_protected_boundary(self.target, operation="replace")
-        words = split_at_line_breaks(self.raw, self.target, tab_id=self.tab_id, tab_id_only=self.tab_id_only, skip_suggested_insertions=write_mode == "EDIT")
-        fences = [self.first.fence]  # the code fence that is open at each new line
-        for line in new_lines:
-            fences.append(fence_after(line, fences[-1]))
+        words, fences = self._words_and_fences(new_lines, write_mode)
         if len(old_lines) == len(new_lines):
-            return self._replace_line_by_line(words, new_lines, fences, write_mode)
+            requests: list[dict[str, Any]] = []
+            found, typed = self.find.split("\n"), _normalize_docs_text(self.typed_text).split("\n")
+            for n, place in reversed(self._lines_that_change(words, new_lines, fences).items()):
+                only_link = _changes_only_link(found[n], typed[n], preserve_link=self.preserve_link)
+                requests += self._replace_in_paragraph(words[n], new_lines[n], place, write_mode, only_link=only_link, keeps_styles=True)
+            return requests
 
         # A link of old words that are only part of target isn't kept.
         between, below = new_lines[1:-1], new_lines[-1]
@@ -1011,17 +1017,34 @@ class Replacement:
         first = replace(self._place_at(words[0].end_index), fence=self.first.fence, at_start=False)
         return requests + self._replace_in_paragraph(words[0], above, first, write_mode, preserve_link=False, continues_list=continues_list)
 
-    def _replace_line_by_line(self, words: list[TextRange], lines: list[str], fences: list[str | None], write_mode: WriteMode) -> list[dict[str, Any]]:
-        requests: list[dict[str, Any]] = []
+    def changed_part(self, write_mode: WriteMode) -> tuple[int, int]:
+        """The start and end in ``plain_text`` of what the requests write: all of it, or without the lines at its ends that stay as they are."""
+        lines, plain_lines = _normalize_docs_text(self.text).split("\n"), self.plain_text.split("\n")
+        if len(lines) == 1 or len(lines) != self.target.text.count("\n") + 1:
+            return 0, len(self.plain_text)
+        words, fences = self._words_and_fences(lines, write_mode)
+        changed = self._lines_that_change(words, lines, fences)
+        starts = [0, *itertools.accumulate(len(line) + 1 for line in plain_lines)]
+        return starts[min(changed)], starts[max(changed)] + len(plain_lines[max(changed)])
+
+    def _words_and_fences(self, lines: list[str], write_mode: WriteMode) -> tuple[list[TextRange], list[str | None]]:
+        """The old words in each paragraph, and the code fence that is open at each new line and behind the last one."""
+        words = split_at_line_breaks(self.raw, self.target, tab_id=self.tab_id, tab_id_only=self.tab_id_only, skip_suggested_insertions=write_mode == "EDIT")
+        fences = [self.first.fence]
+        for line in lines:
+            fences.append(fence_after(line, fences[-1]))
+        return words, fences
+
+    def _lines_that_change(self, words: list[TextRange], lines: list[str], fences: list[str | None]) -> dict[int, ParagraphPlace]:
+        """With as many new lines as paragraphs: the number and the place of each line that isn't the same as before."""
+        changed: dict[int, ParagraphPlace] = {}
         found, typed = self.find.split("\n"), _normalize_docs_text(self.typed_text).split("\n")
-        for n in reversed(range(len(lines))):
+        for n, line in enumerate(lines):
             place = replace(self._place_at(words[n].end_index), fence=fences[n])
             preserve_link = self.preserve_link or not words[n].link_spans
-            if _line_stays(found[n], typed[n], lines[n], words[n], place, at_start=n > 0 or self.first.at_start, preserve_link=preserve_link):
-                continue
-            only_link = _changes_only_link(found[n], typed[n], preserve_link=self.preserve_link)
-            requests += self._replace_in_paragraph(words[n], lines[n], place, write_mode, only_link=only_link, keeps_styles=True)
-        return requests
+            if not _line_stays(found[n], typed[n], line, words[n], place, at_start=n > 0 or self.first.at_start, preserve_link=preserve_link):
+                changed[n] = place
+        return changed
 
     def _place_at(self, index: int) -> ParagraphPlace:
         return paragraph_at(self.raw, index, tab_id=self.tab_id, tab_id_only=self.tab_id_only)
