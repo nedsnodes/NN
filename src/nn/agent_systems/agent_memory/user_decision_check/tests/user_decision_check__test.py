@@ -300,6 +300,8 @@ def test_the_same_item_reads_differently_when_the_docs_say_a_part_the_opposite_o
         world.items = [item("Always use tabs.", status, file="style__AA.md", doc_quote="Use spaces.")]
         world.check()
         texts.add(world.sent[0][1])
+        if status == "contradicted":  # the agent may find the decision on one page, and must still correct the other
+            assert re.search(r"\b(correct|fix|change)(s|ed)?\b[^.]*\beven (if|when|though)\b[^.]*\b(another|other)\b", world.sent[0][1])
     assert len(texts) == 3
 
 
@@ -720,6 +722,12 @@ def answers_something_else(program, about):
         about[1].write_text(json.dumps({"output_state": "unparsed_answer", "cost_usd": 0.5, "wall_s": 20}))
 
 
+def cannot_read_the_docs(program, about):
+    if program == "mini-agent" and "Trial" in about[0]:
+        answer = {"output_state": "error", "problem": "The search for Zanzibar broke."}
+        about[1].write_text(json.dumps({"output_state": "answered", "cost_usd": 0.5, "wall_s": 20, "answer": answer}))
+
+
 def cannot_be_run(program, about):
     if program == "mini-agent" and "Trial" in about[0]:
         raise FileNotFoundError("python")
@@ -741,6 +749,7 @@ def spoils_its_item(**changes):
 FAILURES = {
     "mini_agent_start exits 2": fails("mini-agent", "Trial"),
     "another output_state": answers_something_else,
+    "the mini-agent can't read the docs": cannot_read_the_docs,
     "mini_agent_start can't be run": cannot_be_run,
     "an item without a decision": spoils_its_item(decision=None),
     "an item without a user_quote": spoils_its_item(user_quote=None),
@@ -774,6 +783,9 @@ def test_a_failure_of_one_agent_leaves_the_others_alone_and_is_tried_again(world
         assert TRIAL not in problems
     elif breaking is not cannot_be_run:  # whether that check ran isn't said
         assert problems[TRIAL]
+    if breaking is cannot_read_the_docs:  # its own words say what went wrong, and the check has its cost
+        assert "The search for Zanzibar broke." in problems[TRIAL] and "The search for Zanzibar broke." in " ".join(result["reasons"])
+        assert [line["cost_usd"] for line in world.lines()] == [0.5, 0.5] and result["cost_usd"] == 1
     assert result["output_state"] == "error" and [recipient for recipient, _ in world.sent] == [OTHER]
     assert world.state() == (LONG_AGO, 1) and world.state(OTHER) == (OLD, 0) and result["skipped"] == []
     world.breaking = lambda program, about: None

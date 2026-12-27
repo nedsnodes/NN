@@ -266,7 +266,8 @@ def test_a_running_agent_is_left_alone(box, start):
     before = box.files_and_contents()
     code, output, err = start()
     assert (code, output["output_state"], output["changed"]) == (1, "already_running", False)
-    assert output["reasons"] and len(err.splitlines()) == 1
+    reason = " ".join(output["reasons"])
+    assert "SendMessage" in reason and re.search(rf"\b{NAME}\b", reason) and len(err.splitlines()) == 1
     assert box.started() == [] and box.files_and_contents() == before
 
 
@@ -1723,6 +1724,26 @@ def test_a_row_names_only_the_blockers_that_still_block_it(parked, start_and_rea
     assert not any(blocker in "\n".join(mixed + freed + orphan) for blocker in ("closed-done", "closed-dropped", "not-in-table"))
     for name, lines in (("own-freed", freed), ("own-orphan", orphan)):  # no blocker, as for a row that never had one
         assert lines and [line.replace(name, "own-never") for line in lines] == never
+
+
+def test_bad_rows_hide_no_good_one_and_the_prompt_gives_the_error_for_each(parked, start_and_read_prompt):
+    parked.docs[TASKS_ID] = (
+        "\n" * 740
+        + TASKS_HEADER
+        + "| no-price | T | other | $agent_task_priced | none |  |  | S |\n"
+        + "| own-first | FIRST TITLE | trial | $agent_task_proposed | none |  |  | FIRST STEP |\n"
+        + "| own-wrong | T | trial | $agent_task_begun | none |  |  | S |\n"
+        + "| own-short | T | trial | $agent_task_proposed | none |  | S |\n"  # line 746
+        + "| own-second | SECOND TITLE | trial | $agent_task_proposed | no-price |  |  | SECOND STEP |\n"
+    )
+    _, text = start_and_read_prompt()
+    [first] = [line for line in text.splitlines() if "own-first" in line]
+    [second] = [line for line in text.splitlines() if "own-second" in line]
+    assert "FIRST TITLE" in first and "FIRST STEP" in first and "no-price" not in first
+    assert "SECOND TITLE" in second and "SECOND STEP" in second and "no-price" in second
+    errors = text[max(text.index(first) + len(first), text.index(second) + len(second)) :]
+    assert re.search(r"\bno-price\b.*\bNN_(savings|cost)\b", errors) and re.search(r"\bown-wrong\b.*\$task_progress\b", errors)
+    assert re.search(r"\b746\b", errors)
 
 
 def assert_says_that_there_is_no_earlier_session(text):

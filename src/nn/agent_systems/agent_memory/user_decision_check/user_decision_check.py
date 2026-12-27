@@ -208,6 +208,8 @@ def ask_mini_agent(paths: UserDecisionCheckPaths, brief: str, timeout_s: float, 
         reasons = "; ".join(record.get("reasons") or []) or f"exit {done.returncode}"
         return CheckAnswer([], cost_usd, seconds, f"the mini-agent failed ({record.get('output_state')}): {reasons}")
     answer = record.get("answer")
+    if isinstance(answer, dict) and answer.get("output_state") == "error":
+        return CheckAnswer([], cost_usd, seconds, f"the mini-agent couldn't check: {answer.get('problem')}")
     try:
         if not isinstance(answer, dict) or answer.get("output_state") != "checked" or not isinstance(answer.get("items"), list):
             raise ValueError("it isn't {'output_state': 'checked', 'items': [...]}")
