@@ -1,4 +1,4 @@
-Parent: [design\_to\_main\_\_AA](../design_to_main__AA.md) · Exports To: src/nn/design\_to\_main/code\_review/code\_review\_\_AA.md · Owner: code\_review\_system\_manager · Status: #raw · #edit · #last\_edit: 2026-12-26T23:20Z · #last\_fast\_review: 2026-12-26T23:12Z · #last\_full\_review: pending
+Parent: [design\_to\_main\_\_AA](../design_to_main__AA.md) · Exports To: src/nn/design\_to\_main/code\_review/code\_review\_\_AA.md · Owner: code\_review\_system\_manager · Status: #raw · #edit · #last\_edit: 2026-12-26T23:46Z · #last\_fast\_review: 2026-12-26T23:46Z · #last\_full\_review: pending
 
 Related: [prose\_code\_data\_\_HLD](../../PIA/prose_info/docs/prose_code_data__HLD.md) · [coordination\_\_AA](../../agent_systems/coordination/coordination__AA.md) · [github\_accounts\_and\_tokens\_\_HLD](../../identity_and_security/docs/github_accounts_and_tokens__HLD.md) · [root\_cause](../../common/docs/root_cause.md) · [tool\_and\_meta\_tool\_writing\_\_AA](../../tools/tool_and_meta_tool_writing__AA.md) · [NN\_glossary](../../PIA/glossaries/docs/NN_glossary.md)
 
@@ -10,7 +10,7 @@ Every pull request (PR) is reviewed before it reaches main, to catch bugs, secur
 
 Review must stay fast and in proportion to risk. NN expects thousands of PRs, and an earlier project stopped because checking so much made its review queue grow faster than it drained.
 
-The code\_review subsystem doesn't merge PRs ([merge\_\_HLD](../merge/docs/merge__HLD.md)) or review docs ([prose\_review\_\_AA](../../PIA/prose_review/prose_review__AA.md)). In most docs exported to Git, it looks only for private data (Best practices, below).
+The code\_review subsystem doesn't merge PRs ([merge\_\_HLD](../merge/docs/merge__HLD.md)) or do the cold reads of docs ([prose\_review\_\_AA](../../PIA/prose_review/prose_review__AA.md)). In most docs exported to Git, it looks only for private data and for text that would mislead an agent (Best practices, below).
 
 ## Design
 
@@ -61,7 +61,7 @@ Each run of the review tool, codex or agy adds a line to a log in /var/lib/nn-me
 - A declined finding doesn't block a merge by itself, but a request for changes does until it is settled. The runbook's step 6 says how to settle one when the reviewer doesn't accept the decline.
 - Report over-engineering as a finding of its own, and say what to delete.
 - Fix the cause of a problem, not its symptom (see [root\_cause](../../common/docs/root_cause.md)).
-- In docs exported from Google Docs, except prompts, skills, the docs that the reviewers get as their rules (code\_review\_\_mini\_agent\_setup.json lists them) and AGENTS.md, look only for private data: personal email addresses, local paths and secrets. Google Doc and Drive IDs aren't private, unless the doc is open to anyone with its link.
+- Review prompts, skills, AGENTS.md and the docs that the reviewers get as their rules (code\_review\_\_mini\_agent\_setup.json lists them) like code. In other docs exported from Google Docs, look only for private data (personal email addresses, local paths and secrets) and for text that would mislead an agent. Private data is Blocking: it is taken out of the Google Doc, and the doc is exported again before the merge. Report misleading text as Minor: its owner corrects the Google Doc, and the next export brings the fix to Git. Google Doc and Drive IDs aren't private, unless the doc is open to anyone with its link.
 - Don't review with Sonnet: it misses too much.
 - After changing a reviewer's model, effort or account, test it on past PRs with known bugs before you trust its approvals: it must find at least as many of them as the reviewer had before the change. For the review tool, use review-replay. Scripts for codex and agy, and what was already tested, are listed in \~/.local/state/nn-agents/code-review/README.md on ned-box. The same model can review much less deeply on another account.
 - Keep review cheap. Don't start a long-running agent to manage reviews, a new agent for each round of fixes, or a pass that grades other reviews. Merge main into a PR only when it conflicts or needs code from main.

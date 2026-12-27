@@ -5,7 +5,7 @@ saved to a file before nn-gdocs delete-dead-threads deletes it. That command rea
 longer dead. If it fails or gives no clear result, the run stops there.
 
 The rules and promises are in prose_info__contract, section 10. It is separate from comment_thread_sweep, which promises
-never to touch a thread that an agent started.
+never to touch a thread that an agent started and whose text is still in the doc.
 
     uv run python -m nn.PIA.prose_info.dead_thread_sweep --doc ID_OR_URL --apply
 """
@@ -16,7 +16,6 @@ import argparse
 import json
 import os
 import re
-import subprocess
 import sys
 from collections.abc import Callable
 from dataclasses import dataclass, field
@@ -24,6 +23,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
+from nn.common.nn_gdocs_run__common import NnGdocsError, run_nn_gdocs
 from nn.PIA.prose_info.comment_thread_sweep.comment_thread_sweep import (
     DEFAULT_CONFIG_PATH,
     SweepConfig,
@@ -36,7 +36,6 @@ from nn.PIA.prose_info.comment_thread_sweep.comment_thread_sweep import (
 
 DEFAULT_COPIES_DIR = Path.home() / ".local" / "state" / "nn-agents" / "deleted_threads"
 DEFAULT_MAX_DELETE = 20
-_DELETE_TIMEOUT_S = 60.0
 _GOOGLE_DOC_MIME = "application/vnd.google-apps.document"
 _TOOL_NAME = "dead_thread_sweep"
 _DONE_RE = re.compile(r"Done\b")
@@ -164,18 +163,17 @@ def _make_deleter(nn_gdocs_bin: str, account: str | None) -> Callable[[str, Thre
 
     def _delete(doc_id: str, key: ThreadKey, newest: datetime) -> tuple[str, str]:
         kind, thread_id = key
-        account_args = ["--account", account] if account else []
-        command = [nn_gdocs_bin, *account_args, "delete-dead-threads", doc_id, f"--{kind}-id", thread_id, "--not-newer-than", newest.isoformat()]
+        arguments = ["delete-dead-threads", doc_id, f"--{kind}-id", thread_id, "--not-newer-than", newest.isoformat()]
         try:
-            done = subprocess.run(command, check=False, capture_output=True, text=True, timeout=_DELETE_TIMEOUT_S)
-        except (OSError, subprocess.TimeoutExpired) as exc:
-            raise SweepError(f"nn-gdocs didn't finish deleting {thread_id} in {doc_id}, so it may be gone: {exc}") from exc
+            output = run_nn_gdocs(arguments, account=account, nn_gdocs=nn_gdocs_bin)
+        except NnGdocsError as exc:
+            if exc.output is None:
+                raise SweepError(f"nn-gdocs gave no clear result for {thread_id} in {doc_id}, so it may be gone: {exc}") from exc
+            output = exc.output
         try:
-            [thread] = json.loads(done.stdout)["threads"]
+            [thread] = output["threads"]
         except (ValueError, KeyError) as exc:
-            raise SweepError(
-                f"nn-gdocs gave no clear result for {thread_id} in {doc_id} (exit {done.returncode}): {(done.stderr or done.stdout)[:400]}"
-            ) from exc
+            raise SweepError(f"nn-gdocs gave no clear result for {thread_id} in {doc_id}: {json.dumps(output, ensure_ascii=False)[:400]}") from exc
         if thread["status"] not in ("deleted", "refused", "not_found"):
             raise SweepError(f"nn-gdocs couldn't delete {thread_id} in {doc_id}: {thread.get('reason') or thread['status']}")
         return thread["status"], thread.get("reason") or ""

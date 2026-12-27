@@ -1,4 +1,4 @@
-Parent: [PIA\_prose\_information\_architecture\_\_AA](../PIA_prose_information_architecture__AA.md) · Exports To: src/nn/PIA/docs/PIA\_\_runbook.md · Owner: pia\_manager · `Status: #live` · `#edit` · `#last_edit`: 2026-12-26T17:54Z · `#last_fast_review`: 2026-12-26T15:53Z · `#last_full_review`: 2026-12-24T23:24Z · `#last_user_approval`: 2026-12-25T00:10Z
+Parent: [PIA\_prose\_information\_architecture\_\_AA](../PIA_prose_information_architecture__AA.md) · Exports To: src/nn/PIA/docs/PIA\_\_runbook.md · Owner: pia\_manager · `Status: #live` · `#edit` · `#last_edit`: 2026-12-27T00:38Z · `#last_fast_review`: 2026-12-26T15:53Z · `#last_full_review`: 2026-12-24T23:24Z · `#last_user_approval`: 2026-12-25T00:10Z
 
 `PIA` runbook: what a subsystem's page contains, how to find something, and where to put it
 
@@ -29,7 +29,7 @@ The first line of every doc links to its parent, the doc above it, and the paren
 
 ## Find Something
 
-Agents ask documentation\_expert first, because it answers questions from all the docs. If the docs don't settle your question, its manager messages you the answer. If the command itself fails, look for yourself. [AGENTS](../../../../AGENTS.md) has the command. How to look for yourself:
+Agents ask documentation\_expert first, because it answers questions from all the docs. If the docs don't settle your question, its manager messages you the answer. The command is ask\_docs "QUESTION", and the ask-docs skill explains it. If the command itself fails, look for yourself. How to look for yourself:
 
 1. Start at [NN\_\_AA](../../../../NN__AA.md), the home page. It lists the subsystems and the agent that manages each.
 2. Open the page of the subsystem your question is about, and go to the section that would hold the answer.
@@ -51,11 +51,11 @@ If something isn't where you expected it, tell the manager of the subsystem wher
 | What NN values and how it decides | [NN\_principles](../../common/docs/NN_principles.md) |
 | What every named agent needs to know for all its work | [AGENTS](../../../../AGENTS.md) |
 | The meaning of a word | [NN\_glossary](../glossaries/docs/NN_glossary.md). A project that NN builds may need a glossary of its own |
-| A decision the user made | We don't store decisions, because each one depends on its context, time and situation. Change the text it affects, so that it says how things work now, and leave out the story behind it |
-| Something the user needs to answer or do (a `user_task`) | A comment in the doc it is about, on the text it concerns. It also needs an item on user\_tasks\_\_list (Drive only). Send the item to nn-leader, who keeps that list, in the format that section 2 of [user\_tasks\_\_runbook](../../user_experience/docs/user_tasks__runbook.md) gives. If no doc fits, put the question or job itself in the item. If your work is blocked until the user acts, add the item to the list yourself, saying who and what is blocked |
+| A decision the user made | We don't store decisions, because each one depends on its context, time and situation. Change the text it affects, so that it says how things work now, and leave out the story behind it. If the user tells you something that contradicts a doc, follow the user. Unless it is a one-time exception, change the doc too, in the way that its `#edit` or `#suggest` tag allows |
+| Something the user needs to answer or do (a `user_task`) | A comment in the doc it is about, on the text it concerns. It also needs an item on user\_tasks\_\_list (Drive only): add it yourself, as [user\_tasks\_list\_updating\_\_runbook](../../user_experience/docs/user_tasks_list_updating__runbook.md) says. If no doc fits, put the question or job itself in the item |
 | Work for a named agent to do later (an `agent_task`) | agent\_tasks\_\_list (Drive only) |
 | A job to make repeatable, when you don't know whether it should be a tool, skill, runbook or something else | [technique\_choice\_\_runbook](../../tools/docs/technique_choice__runbook.md) helps you choose |
-| What a named agent must remember between sessions | Its handoff doc, named AGENT\_\_handoff |
+| What a named agent must remember between sessions | What it is in the middle of, and the next step: its `session_handoff_note`, the last message it writes in a session. Its other open jobs: agent\_tasks\_\_list (Drive only). nn-leader keeps a handoff doc instead, nn-leader\_\_handoff (Drive only) |
 | A rewrite of a page that the user must approve first | A second doc next to that page, with the same name plus `__candidate`. Once approved, its text replaces the page's |
 | Raw notes | The Notes section of the subsystem's page. They are worthless within weeks, so whoever wrote them processes them before their session ends: move each useful point to its place, worded for someone who wasn't there, and delete the rest |
 | A fact about something that others own and can change, such as an API, a tool, a model, a price or a limit | The page it is about, followed by when it was checked and on which version: (checked DATE, VERSION), or (checked DATE) if it has no version. Don't guess a missing date or version: whoever next checks the fact adds it. If one of our outside\_dependency\_tests checks the fact every day, name that test instead |

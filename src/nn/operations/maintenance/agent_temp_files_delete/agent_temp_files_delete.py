@@ -24,9 +24,9 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
-from nn.operations.maintenance.instructions_export_drift_check.worktree_instructions import TMUX_NO_SESSION_ERRORS
-
 _TOOL_NAME = "agent_temp_files_delete"
+# The last one is what tmux says when no server has run since the last boot, so its socket doesn't exist.
+TMUX_NO_SESSION_ERRORS = ("can't find session", "no server running", "(No such file or directory)")
 CLOSED_FOR = timedelta(minutes=90)
 NEWEST_SNAPSHOT_MAX_AGE = timedelta(hours=6)  # one starts every full hour and takes up to 80 minutes
 _AGENT_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]*")

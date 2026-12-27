@@ -1,28 +1,23 @@
 {
   "files": {
     "NN__AA.md": {
-      "applied_suggestion_ids": [
-        "suggest.9n7u547b6y8c",
-        "suggest.lg5kttts2r",
-        "suggest.m6skkjad22mb",
-        "suggest.rzgprw39o1xl",
-        "suggest.tojnt93m15dz",
-        "suggest.ttlcbsgrcab0",
-        "suggest.yfbesw6ebcdm"
-      ]
+      "applied_suggestion_ids": []
     },
     "src/nn/PIA/PIA_prose_information_architecture__AA.md": {
-      "applied_suggestion_ids": []
+      "applied_suggestion_ids": [
+        "suggest.kazk4kpil5l7"
+      ]
     },
     "src/nn/PIA/directory_structure/directory_structure__AA.md": {
       "applied_suggestion_ids": [
+        "suggest.1b567ppnd76",
         "suggest.3f3e1b6jf0z4",
         "suggest.6kezlu6mz1or",
         "suggest.giam717qmihu",
         "suggest.iruarrwshaai",
+        "suggest.n3h7f7qbusld",
         "suggest.tzap01ai48yf",
-        "suggest.vfuqfytcbyr5",
-        "suggest.xg1viiyv1ynv"
+        "suggest.vfuqfytcbyr5"
       ]
     },
     "src/nn/PIA/docs/PIA__HLD.md": {
@@ -32,7 +27,10 @@
       "applied_suggestion_ids": []
     },
     "src/nn/PIA/glossaries/docs/NN_glossary.md": {
-      "applied_suggestion_ids": []
+      "applied_suggestion_ids": [
+        "suggest.4bqi7c3f7ny",
+        "suggest.slnmyuecaibe"
+      ]
     },
     "src/nn/PIA/glossaries/glossaries__AA.md": {
       "applied_suggestion_ids": []
@@ -96,6 +94,10 @@
     },
     "src/nn/agent_systems/named_agents/agents_roster.md": {
       "applied_suggestion_ids": [
+        "suggest.adaiqr6un9fb",
+        "suggest.kok2m0kh3of5",
+        "suggest.n9dp1vahh0q6",
+        "suggest.plpke3m3rftf",
         "suggest.r75t2mv0hxff"
       ]
     },
@@ -112,7 +114,11 @@
       "applied_suggestion_ids": []
     },
     "src/nn/common/docs/NN_principles.md": {
-      "applied_suggestion_ids": []
+      "applied_suggestion_ids": [
+        "suggest.pxkxe83sua32",
+        "suggest.so3l1dqhhyyb",
+        "suggest.xbnu2upnbkkg"
+      ]
     },
     "src/nn/common/docs/root_cause.md": {
       "applied_suggestion_ids": [
@@ -181,8 +187,16 @@
     "src/nn/tools/docs/technique_choice__runbook.md": {
       "applied_suggestion_ids": []
     },
-    "src/nn/tools/gdocs_tools/docs/gdocs_tools__runbook.md": {
+    "src/nn/tools/gdocs_tools/docs/doc_change_watcher__HLD.md": {
       "applied_suggestion_ids": []
+    },
+    "src/nn/tools/gdocs_tools/docs/gdocs_tools__runbook.md": {
+      "applied_suggestion_ids": [
+        "suggest.5m9sm0t89a2w",
+        "suggest.cofjqwxhu06j",
+        "suggest.dml736r9qwbi",
+        "suggest.v7w30cos9bkg"
+      ]
     },
     "src/nn/tools/meta_tools/docs/meta_tool_adoption__HLD.md": {
       "applied_suggestion_ids": []
@@ -224,7 +238,7 @@
     "src/nn/tools/tools__list.md": {
       "applied_suggestion_ids": []
     },
-    "src/nn/user_experience/docs/user_tasks__runbook.md": {
+    "src/nn/user_experience/docs/user_tasks_list_updating__runbook.md": {
       "applied_suggestion_ids": []
     },
     "src/nn/user_experience/user_experience__AA.md": {

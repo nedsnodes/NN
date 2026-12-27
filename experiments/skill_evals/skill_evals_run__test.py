@@ -20,7 +20,7 @@ def write_skill(folder: Path, name: str, text: str) -> None:
 
 @pytest.mark.parametrize(
     ("changed", "cases"),
-    [("merge", ["M1", "M2", "M3", "M4", "M5"]), ("cold-read", ["C5", "C6", "C7"]), ("call-agent", [])],
+    [("merge", ["M2", "M3", "M4", "M5"]), ("cold-read", ["C5", "C6", "C7"]), ("call-agent", [])],
 )
 def test_a_pull_request_gets_the_cases_and_the_text_of_the_skills_it_changes(tmp_path, monkeypatch, changed, cases) -> None:
     origin, clone, folder = tmp_path / "origin", tmp_path / "clone", tmp_path / "cases"
