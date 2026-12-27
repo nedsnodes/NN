@@ -17,7 +17,9 @@ IS_DEMO=1 and CLAUDE_CODE_TMPDIR (a folder of NAME's own on disk, because ned-bo
 itself with
 
     claude --remote-control=NAME --name=NAME --remote-control-session-name-prefix=NAME
-           --append-system-prompt-file STANDING-TEXT --session-id ID "FIRST PROMPT"
+           --append-system-prompt-file STANDING-TEXT --autocompact=645000 --session-id ID "FIRST PROMPT"
+
+and --effort=high for a coder or test_coder.
 
 If NAME's last session ended without named_agent_park (a crash or a kill), it resumes that session instead, with
 --resume ID and the standing text as it is now, and leaves the worktree where it is (named_agent_session_record.py). --fresh starts a new session anyway.
@@ -64,7 +66,7 @@ from nn.agent_systems.named_agents.claude_json_folder_trust_and_onboarding_prese
     ClaudeJsonNotAJsonObjectError,
     write_claude_json_folder_trust_and_onboarding_presets,
 )
-from nn.agent_systems.named_agents.named_agent_context_handoff_hook import find_session_handoff_note
+from nn.agent_systems.named_agents.named_agent_context_handoff_hook import find_session_handoff_note, is_coder
 from nn.agent_systems.named_agents.named_agent_github_app import (
     NAMED_AGENT_GITHUB_APP_STATE_FOLDER,
     NamedAgentGitHubAppError,
@@ -205,6 +207,10 @@ def read_named_agent_first_prompt_lines(name: str) -> tuple[str, str]:
         raise NamedAgentStartError(str(error)) from error
 
 
+# With CLAUDE_AUTOCOMPACT_PCT_OVERRIDE=80 in ~/.claude/settings.json, Claude Code compacts at 80% of this less 20,000: about 500,000 tokens.
+AUTOCOMPACT_WINDOW_TOKENS = 645_000
+
+
 def build_named_agent_claude_command(name: str, system_prompt_addition: Path, first_prompt: str, session: SessionPlan | None = None) -> list[str]:
     return [
         "claude",
@@ -213,6 +219,8 @@ def build_named_agent_claude_command(name: str, system_prompt_addition: Path, fi
         f"--remote-control-session-name-prefix={name}",
         "--append-system-prompt-file",
         str(system_prompt_addition),
+        f"--autocompact={AUTOCOMPACT_WINDOW_TOKENS}",
+        *(["--effort=high"] if is_coder(name) else []),
         *(session.claude_arguments() if session else []),
         first_prompt,
     ]

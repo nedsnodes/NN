@@ -31,7 +31,8 @@ A hand-off has no quiet wait: its helper is called NAME-park from the start, and
 says "park_quiet_wait_s": 0, as the end_to_end_test's does.
 
 To end NAME, the helper deletes its session record, so that the next start doesn't take this end for a crash (when a coder parks
-with its context under its hand-off line, the helper marks the record as parked instead, so that the next start reopens the session), kills tmux session NAME and waits for it to be gone. With
+with its context under its hand-off line or in the middle of a job, the helper marks the record as parked instead, so that the next start
+reopens the session), kills tmux session NAME and waits for it to be gone. With
 --hand-off, it then starts NAME again as named_agent_start does, passing it the ended session's transcript, so that the new
 session can read what was said (named_agent_session_dialog.py).
 The helper logs to ~/.local/state/nn-agents/NAME-park.log and, if it fails, alerts a manager
@@ -52,6 +53,7 @@ import argparse
 import contextlib
 import dataclasses
 import json
+import os
 import shlex
 import subprocess
 import sys
@@ -71,7 +73,7 @@ from nn.agent_systems.named_agents.named_agent_context_handoff_hook import (
 )
 from nn.agent_systems.named_agents.named_agent_message_wake_hook import PARK_SESSION_SUFFIX, find_live_session
 from nn.agent_systems.named_agents.named_agent_session_dialog import Turn, read_session_dialog
-from nn.agent_systems.named_agents.named_agent_session_handoff_note import add_session_list_line
+from nn.agent_systems.named_agents.named_agent_session_handoff_note import add_session_list_line, find_open_pull_requests
 from nn.agent_systems.named_agents.named_agent_session_record import find_session_transcript, write_parked_session_record
 from nn.agent_systems.named_agents.named_agent_start import (
     NamedAgentAlreadyRunningError,
@@ -84,11 +86,13 @@ from nn.agent_systems.named_agents.named_agent_start import (
 )
 from nn.agent_systems.named_agents.send_named_agent_alert import ALERTS_LOG_NAME, start_named_agent_alert
 from nn.agent_systems.named_agents.send_named_agent_message import run_send_named_agent_message
+from nn.common.prompt_file__common import read_prompt_file
 
 NAMED_AGENT_PARK_TOOL_NAME = "named_agent_park"
 NAMED_AGENT_PARK_MODULE = "nn.agent_systems.named_agents.named_agent_park"
 NAMED_AGENT_PARK_COMMAND = f"uv run --project ~/NN python -m {NAMED_AGENT_PARK_MODULE}"
 NAMED_AGENT_PARK_HELPER_FLAG = "--inside-helper"
+NEXT_PROMPT_FILE = Path(__file__).with_name("named_agent_park__next__prompt.md")
 NAMED_AGENT_PARK_EXIT_CODES = {"parking": 0, "handing_off": 0, "not_ready_to_park": 1}
 NAMED_AGENT_NEVER_PARKS = frozenset({"nn-leader"})  # it stays live, and only hands off
 NAMED_AGENT_PARK_HELPER_DELAY_S = 20
@@ -268,8 +272,9 @@ def run_named_agent_park_helper(
     previous_transcript = ending_transcript if hand_off else None
     start_by_hand = build_start_by_hand_advice(name, account, previous_transcript)
     # Before the kill: if this helper dies between them, the next start doesn't take this for a crash.
-    if not hand_off and ending_transcript and can_session_be_reopened(name, ending_transcript):
-        write_parked_session_record(paths.session_record(name), ending_transcript.stem)
+    reopened_session_id = None if hand_off else find_session_to_reopen(name, ending_transcript, paths, run, log)
+    if reopened_session_id:
+        write_parked_session_record(paths.session_record(name), reopened_session_id)
     else:
         paths.session_record(name).unlink(missing_ok=True)
     session_id = ending_transcript.stem if ending_transcript else None
@@ -421,12 +426,27 @@ def find_ending_session_transcript(name: str, paths: NamedAgentParkPaths, log: C
         return None
 
 
-def can_session_be_reopened(name: str, transcript: Path) -> bool:
-    """Whether the next start should go on with this parked session: a coder's, if its context is under its hand-off line."""
+def find_session_to_reopen(name: str, transcript: Path | None, paths: NamedAgentParkPaths, run: Runner, log: Callable[[str], None]) -> str | None:
+    """The ID of this parked session if the next start should go on with it: a coder's with room left in its context, or in the middle of a job."""
     if not is_coder(name):
-        return False
-    tokens = context_tokens_or_none(transcript)
-    return tokens is not None and tokens / CONTEXT_WINDOW_TOKENS < handoff_threshold(name)
+        return None
+    tokens = context_tokens_or_none(transcript) if transcript else None
+    has_room = tokens is not None and tokens / CONTEXT_WINDOW_TOKENS < handoff_threshold(name)
+    if not has_room and not is_in_middle_of_job(name, run, log):
+        return None
+    try:
+        return find_running_session_id(name, paths)
+    except (OSError, ValueError, KeyError, TypeError):  # already logged, with the missing transcript
+        return None
+
+
+def is_in_middle_of_job(name: str, run: Runner, log: Callable[[str], None]) -> bool:
+    """Whether a pull request from one of NAME's branches is open; also True if that can't be checked."""
+    try:
+        return bool(find_open_pull_requests(name, run, os.environ).strip())
+    except Exception as error:  # noqa: BLE001 - a session kept for nothing costs less than one lost in the middle of a job
+        log(f"{NAMED_AGENT_PARK_TOOL_NAME}: warning: can't tell whether {name} has an open pull request, so its session is kept: {error}")
+        return True
 
 
 def read_session_status(name: str, paths: NamedAgentParkPaths) -> object:
@@ -587,13 +607,16 @@ def main(arguments: Sequence[str], paths: NamedAgentParkPaths | None = None, run
                 + (" and starts a fresh one" if args.hand_off else "")
             ]
             return print_named_agent_park_output(output)
+        note = find_running_session_note(args.name, paths)
+        next_step = build_named_agent_park_next_step(args.name, note, hand_off=args.hand_off, quiet_wait_s=quiet_wait_s)
         started = run_named_agent_park_command(command, run)
         if started.returncode != 0:
             raise NamedAgentParkError(f"tmux could not start {command[4]}: {started.stderr.strip()}")
         output["changed"] = True
-        output["next"] = build_named_agent_park_next_step(
-            args.name, prepare_session_handoff_note(args.name, paths), hand_off=args.hand_off, quiet_wait_s=quiet_wait_s
-        )
+        output["next"] = next_step
+        if note:
+            with contextlib.suppress(OSError):  # the agent then finds out itself when it writes the file
+                note.parent.mkdir(parents=True, exist_ok=True)
         return print_named_agent_park_output(output)
     except NamedAgentParkError as error:
         output.update(output_state="error", reasons=[str(error)])
@@ -607,36 +630,32 @@ def main(arguments: Sequence[str], paths: NamedAgentParkPaths | None = None, run
         return print_named_agent_park_output(output, f"error: unexpected {type(error).__name__}: {error}")
 
 
-def prepare_session_handoff_note(name: str, paths: NamedAgentParkPaths) -> Path | None:
-    """The file for this session's note, in a folder that now exists; None if nothing tells which session NAME runs."""
+def find_running_session_note(name: str, paths: NamedAgentParkPaths) -> Path | None:
+    """The file for the running session's note; None if nothing tells which session NAME runs."""
     try:
-        note = paths.session_handoff_note(name, find_running_session_id(name, paths))
+        return paths.session_handoff_note(name, find_running_session_id(name, paths))
     except (OSError, ValueError, KeyError, TypeError):
         return None
-    with contextlib.suppress(OSError):  # the agent then finds out itself when it writes the file
-        note.parent.mkdir(parents=True, exist_ok=True)
-    return note
 
 
 def build_named_agent_park_next_step(name: str, note: Path | None, *, hand_off: bool, quiet_wait_s: int) -> str:
     """What the agent must do once its park or hand-off has started."""
-    helper = f"{name}{QUIET_PARK_SESSION_SUFFIX if quiet_wait_s else PARK_SESSION_SUFFIX}"
     if note:
-        write_note = (
+        note_step = (
             f"write your session handoff note to {note} now, or bring it up to date if it is there already, and then end your turn. "
-            "Don't put the note in the chat: end with what the user still needs to hear, or with one short line. "
+            "Don't put the note in the chat: end with what the user still needs to hear, or with one short line."
         )
     else:
-        write_note = (
-            "end your turn now with your session handoff note as your last message, because no file can be named for it: it isn't known which session you run. "
+        note_step = (
+            "end your turn now with your session handoff note as your last message, because no file can be named for it: it isn't known which session you run."
         )
-    return (
-        f"{write_note}Your next session gets the note word for word, with this session's dialog. Write at most about ten lines, "
-        "and only what no doc, task row, Git or GitHub holds: what you are in the middle of and the next step; who waits for whom; what you deliberately aren't doing yet. "
-        "If there is nothing, write that in one line. "
-        "If a message has just arrived, act on it first. If it needs more than this turn, such as background work, "
-        f"first cancel the {'hand-off' if hand_off else 'park'} (tmux kill-session -t ={helper}), and run the same command again when your work is done."
-        f"{' A later turn does not cancel the park: it goes on by itself once you have been quiet long enough again.' if quiet_wait_s else ''}"
+    later_turn = " A later turn does not cancel the park: it goes on by itself once you have been quiet long enough again."
+    return read_prompt_file(
+        NEXT_PROMPT_FILE,
+        note_step=note_step,
+        park_or_hand_off="hand-off" if hand_off else "park",
+        helper=f"{name}{QUIET_PARK_SESSION_SUFFIX if quiet_wait_s else PARK_SESSION_SUFFIX}",
+        later_turn=later_turn if quiet_wait_s else "",
     )
 
 
