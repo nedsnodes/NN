@@ -19,6 +19,7 @@ from nn.identity_and_security.mac_requests import mac_request_from_ned_box_force
 from nn.identity_and_security.mac_requests import open_nn_leader_on_mac
 from nn.identity_and_security.mac_requests.tests.mac_request_fakes__common import (
     DESTINATION,
+    LATER_SECONDS,
     REFUSAL_START,
     Mac,
     NedBox,
@@ -49,7 +50,7 @@ def prints(*lines: str, exit_code: int = 0) -> str:
 # The forced command
 
 
-@pytest.mark.parametrize("after", [0, 1], ids=["at once", "later"])
+@pytest.mark.parametrize("after", [0, LATER_SECONDS], ids=["at once", "later"])
 @pytest.mark.parametrize(("state", "outcome"), [("opened", "opened"), ("already_open", "already-open")])
 def test_the_forced_command_starts_the_job_once_and_passes_its_answer_on(mac: Mac, state: str, outcome: str, after: float) -> None:
     line = answer(state)
@@ -69,7 +70,7 @@ def test_only_an_answer_added_after_the_request_counts(mac: Mac) -> None:
     old = answer(session="session_OLD", seconds_ago=60) + "\n"
     mac.leader_answers.write_text(old)
     new = answer("already_open")
-    mac.answer_leader(new, after=1)
+    mac.answer_leader(new, after=LATER_SECONDS)
     result = mac.run(REQUEST)
     assert json.loads(result.stdout.splitlines()[-2])["bridge_session_id"] == SESSION
     assert mac.leader_answers.read_text() == f"{old}{new}\n"
@@ -78,7 +79,9 @@ def test_only_an_answer_added_after_the_request_counts(mac: Mac) -> None:
 def test_an_answer_that_is_written_in_two_parts_is_read_whole(mac: Mac) -> None:
     line, file = answer(), shlex.quote(str(mac.leader_answers))
     mac.leader_answers.parent.mkdir(parents=True)
-    mac.launchctl_with(f"(printf '%s' {shlex.quote(line[:30])} >> {file}; sleep 1; printf '%s\\n' {shlex.quote(line[30:])} >> {file}) >/dev/null 2>&1 &")
+    mac.launchctl_with(
+        f"(printf '%s' {shlex.quote(line[:30])} >> {file}; sleep {LATER_SECONDS}; printf '%s\\n' {shlex.quote(line[30:])} >> {file}) >/dev/null 2>&1 &"
+    )
     result = mac.run(REQUEST)
     assert (result.returncode, result.stdout.splitlines()[-1]) == (0, ACKNOWLEDGEMENT), result.stderr
     assert json.loads(result.stdout.splitlines()[-2]) == json.loads(line)
@@ -102,7 +105,7 @@ def add_damaged_line(mac: Mac, damage: str) -> str:
 
 @pytest.mark.parametrize("damage", DAMAGED)
 def test_a_damaged_last_line_is_no_answer(mac: Mac, damage: str) -> None:
-    mac.leader_timeout = 1.0
+    mac.leader_timeout = 2 * LATER_SECONDS
     mac.launchctl_with(add_damaged_line(mac, damage))
     result = mac.run(REQUEST)
     assert (result.returncode, result.stdout) == (8, "")
@@ -113,7 +116,7 @@ def test_a_damaged_last_line_is_no_answer(mac: Mac, damage: str) -> None:
 @pytest.mark.parametrize("damage", DAMAGED)
 def test_a_good_answer_after_a_damaged_line_counts(mac: Mac, damage: str) -> None:
     line, file = answer("already_open"), shlex.quote(str(mac.leader_answers))
-    mac.launchctl_with(f"{add_damaged_line(mac, damage)}\n(sleep 1; printf '%s\\n' {shlex.quote(line)} >> {file}) >/dev/null 2>&1 &")
+    mac.launchctl_with(f"{add_damaged_line(mac, damage)}\n(sleep {LATER_SECONDS}; printf '%s\\n' {shlex.quote(line)} >> {file}) >/dev/null 2>&1 &")
     result = mac.run(REQUEST)
     assert (result.returncode, result.stdout.splitlines()[-1:]) == (0, [ACKNOWLEDGEMENT]), result.stderr
     assert json.loads(result.stdout.splitlines()[-2]) == json.loads(line)
@@ -121,7 +124,8 @@ def test_a_good_answer_after_a_damaged_line_counts(mac: Mac, damage: str) -> Non
 
 @pytest.mark.parametrize("failure", ["not_opened", "no answer", "only an old answer", "launchctl exits 1", "launchctl is missing"])
 def test_a_leader_that_was_not_opened_exits_8(mac: Mac, failure: str) -> None:
-    mac.leader_timeout = 1.0
+    if "answer" in failure:
+        mac.leader_timeout = 2 * LATER_SECONDS
     if failure == "not_opened":
         mac.answer_leader(answer("not_opened", "", "a reason from the job"))
     elif failure == "only an old answer":
@@ -196,7 +200,7 @@ def test_the_leaders_part_runs_under_python_3_9(mac: Mac) -> None:
     python39 = subprocess.run(["uv", "python", "find", "--no-project", "3.9"], check=False, capture_output=True, text=True).stdout.strip()
     if not python39:
         pytest.skip("no Python 3.9 installed (uv python install 3.9)")
-    mac.answer_leader(answer(), after=0.5)
+    mac.answer_leader(answer(), after=LATER_SECONDS)
     result = mac.run(REQUEST, program=mac.program(python39))
     assert (result.returncode, result.stdout.splitlines()[-1]) == (0, ACKNOWLEDGEMENT), result.stderr
 
