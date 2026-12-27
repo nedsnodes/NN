@@ -26,7 +26,7 @@ REAL_PROMPT_FILES = {
     named_agent_session_handoff_note.SESSION_HANDOFF_NOTE_PROMPT_FILE: {"snapshot": "2026-12-10 15:54 PST", "name": "trial-manager"},
     named_agent_session_handoff_note.SESSION_HANDOFF_NOTE_REOPENED_PROMPT_FILE: {"snapshot": "2026-12-10 15:54 PST", "name": "trial-manager"},
     named_agent_session_handoff_note.SESSION_HANDOFF_NOTE_PREVIOUS_DIALOG_PROMPT_FILE: {
-        "dialog": "/x/trial-manager_previous_dialog.md",
+        "dialog": "/x/trial-manager/previous_dialog.md",
         "characters": "12,345",
         "transcript": "/t/old.jsonl",
     },
@@ -45,6 +45,7 @@ REAL_PROMPT_FILES = {
         "helper": "trial-manager-quiet-park",
         "later_turn": " A later turn does not cancel the park.",
     },
+    named_agent_park.NEXT_PROMPT_FILE.with_name("named_agent_park_next_hand_off__prompt.md"): {"name": "trial-manager"},
     **{
         REPO_ROOT / "src/nn/agent_systems/agent_memory/user_decision_check" / name: fields
         for name, fields in {
@@ -68,6 +69,12 @@ REAL_PROMPT_FILES = {
     pull_request_review.CHECK_ROLE_PROMPT_FILE: {},
     browser_use_runbook_hook.REMINDER_FILE: {"chrome_device_id": "chrome-1"},
     REPO_ROOT / "src/nn/pinfo/prose_review/glossary_definition_check/glossary_definition_check_reader__prompt.md": {},
+    REPO_ROOT / "src/nn/pinfo/prose_review/tool_message_cold_read/tool_message_notice__prompt.md": {
+        "count": 2,
+        "findings": "## 12ab: src/nn/tools/a.py, line 2",
+        "command": "uv run python -m nn.tools.a",
+        "ids": "12ab 34cd",
+    },
     REPO_ROOT / "src/nn/pinfo/prose_review/cold_read/cold_read_writing_guide__prompt.md": {},
 }
 
@@ -75,6 +82,9 @@ REAL_PROMPT_FILES = {
 # Prompt files whose text shows an answer as JSON, which the test of REAL_PROMPT_FILES would take for a field that wasn't filled in.
 PROMPT_FILES_WITH_JSON = [
     REPO_ROOT / "src/nn/pinfo/prose_review/glossary_definition_check/glossary_definition_check__prompt.md",
+    REPO_ROOT / "src/nn/pinfo/prose_review/tool_message_cold_read/tool_message_list__prompt.md",
+    REPO_ROOT / "src/nn/pinfo/prose_review/tool_message_cold_read/tool_message_read__prompt.md",
+    REPO_ROOT / "src/nn/pinfo/prose_review/tool_message_cold_read/tool_message_compare__prompt.md",
 ]
 
 

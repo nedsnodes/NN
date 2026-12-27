@@ -115,7 +115,7 @@ class NameMatcher:
             return None
         if inside or not exact:
             new = _in_style_of(match[0], names or words, before, after)
-            if new == match[0] and not exact:  # only a joint changes, from red__car to red_car, and RED_CAR has the new one already
+            if new == plain and not exact and not re.search(r"__|[- ]", plain):  # RED_CAR needs no change when red__car becomes red_car; red-car does
                 return None
             is_agent = any(rename.kind == AGENT for rename in exact)
             return Hit(start, end, match[0], new, IN_LONGER_NAME if inside else OTHER_SPELLING, longer, is_agent)

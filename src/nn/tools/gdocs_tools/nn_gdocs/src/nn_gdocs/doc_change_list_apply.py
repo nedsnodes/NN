@@ -39,6 +39,7 @@ from nn_gdocs.doc_text_index import (
     _HEADER_LAST_EDIT_RE,
     _HEADING_STYLES,
     CHECK_FOR_PAC,
+    CHIP_IN_FIND,
     CHIP_WORDS,
     ChangeMode,
     ParagraphPlace,
@@ -54,6 +55,7 @@ from nn_gdocs.doc_text_index import (
     find_needle_positions,
     find_text_range,
     heading_hides_suggest_tag,
+    needs_chip,
     not_in_rendered_cell,
     paragraph_at,
     render_table_cell,
@@ -434,6 +436,9 @@ def plan_doc_changes(
                 if occurrence is not None and (not isinstance(occurrence, int) or isinstance(occurrence, bool) or occurrence < 1):
                     plan.results.append(_refuse(i, op, "invalid", f"occurrence must be a whole number from 1 up, not {occurrence!r}"))
                     continue
+                if not hits and needs_chip(doc_tab, find, skip_suggested_insertions=is_edit):
+                    plan.results.append(_refuse(i, op, "invalid", f"find text {find!r}: {CHIP_IN_FIND}"))
+                    continue
                 if not hits:
                     plan.results.append(_refuse(i, op, "not_found", f"find text {find!r} is not in the doc as it reads now"))
                     continue
@@ -693,41 +698,46 @@ def _reads_as(typed: str, read: str) -> bool:
     return read.strip() in (typed.strip(), short_links_as_words(typed).strip())
 
 
-def _which_read_as(typed: str, texts: list[str]) -> list[int]:
-    """The numbers of the texts that read as typed; only if there are none, of those that [[WORDS]] in it means as WORDS."""
+def _which_read_as(typed: str, texts: list[str], with_marks: list[str]) -> list[int]:
+    """The numbers of the texts that read as typed; only if there are none, of those that [[WORDS]] in it means as WORDS; and last,
+    of those that read so with <chip: WORDS> for each smart chip."""
     as_typed = [n for n, text in enumerate(texts) if text.strip() == typed.strip()]
-    return as_typed or [n for n, text in enumerate(texts) if _reads_as(typed, text)]
+    return as_typed or next((found for form in (texts, with_marks) if (found := [n for n, text in enumerate(form) if _reads_as(typed, text)])), [])
 
 
 def _rows_with_key(body: list[dict[str, Any]], key: str, *, is_edit: bool, with_all_pending: bool = False) -> list[tuple[dict[str, Any], int]]:
-    """Each table row whose first cell, with the words of its smart chips, reads key: its table's element and its number there; 0 is a table's first row.
+    """Each table row whose first cell, with its smart chips as words or as read shows them, reads key: its table's element and its number there; 0 is
+    a table's first row.
 
     with_all_pending also reads the text that a pending suggestion inserts or deletes.
     """
 
-    def text(cell: dict[str, Any]) -> str:
+    def text(cell: dict[str, Any], *, as_marks: bool) -> str:
         return _build_char_index_map_with_links(
-            chips_as_text(cell.get("content") or []), skip_suggested_insertions=is_edit and not with_all_pending, skip_suggested_deletions=not with_all_pending
+            chips_as_text(cell.get("content") or [], as_marks=as_marks),
+            skip_suggested_insertions=is_edit and not with_all_pending,
+            skip_suggested_deletions=not with_all_pending,
         )[0]
 
     rows = [(el, r, row) for el in body for r, row in enumerate((el.get("table") or {}).get("tableRows") or []) if row.get("tableCells")]
-    return [rows[n][:2] for n in _which_read_as(key, [text(row["tableCells"][0]) for *_, row in rows])]
+    found = _which_read_as(key, *([text(row["tableCells"][0], as_marks=as_marks) for *_, row in rows] for as_marks in (False, True)))
+    return [rows[n][:2] for n in found]
 
 
 def _no_such_row(i: int, op: str, body: list[dict[str, Any]], key: str, *, is_edit: bool) -> dict[str, Any]:
-    """Refuse a key that no row has, and name the rows that have it but for a smart chip, which read doesn't show."""
+    """Refuse a key that no row has, and name the rows that have it but for a smart chip."""
     first_cells = [row["tableCells"][0] for el in body for row in (el.get("table") or {}).get("tableRows") or [] if row.get("tableCells")]
     with_chip = [
         shown
         for cell in first_cells
         if _reads_as(key, _cell_text(cell, is_edit=is_edit)[0]) and not _reads_as(key, shown := _text_with_chips(cell, is_edit=is_edit))
     ]
-    hint = f"; with the words of its smart chip, which read doesn't show, a first cell is {' or '.join(map(repr, with_chip))}" if with_chip else ""
+    hint = f"; with its smart chip, a first cell is {' or '.join(map(repr, with_chip))}" if with_chip else ""
     return _refuse(i, op, "not_found", f"no table row has first cell {key!r}{hint}")
 
 
-def _text_with_chips(cell: dict[str, Any], *, is_edit: bool) -> str:
-    return _cell_text({"content": chips_as_text(cell.get("content") or [])}, is_edit=is_edit)[0].strip()
+def _text_with_chips(cell: dict[str, Any], *, is_edit: bool, as_marks: bool = False) -> str:
+    return _cell_text({"content": chips_as_text(cell.get("content") or [], as_marks=as_marks)}, is_edit=is_edit)[0].strip()
 
 
 def _all_suggestion_ids(node: Any) -> set[str]:
@@ -821,9 +831,9 @@ def _plan_table_cell_set(
     if len(hits) > 1:
         return _refuse(i, op, "ambiguous", f"{len(hits)} table rows have first cell {key!r}; row keys must be unique")
     rows, r = hits[0]
-    headers = [_cell_text(c, is_edit=is_edit)[0].strip() for c in rows[0].get("tableCells") or []]
+    headers, marked = ([_text_with_chips(c, is_edit=is_edit, as_marks=m) for c in rows[0].get("tableCells") or []] for m in (False, True))
     cells = rows[r]["tableCells"]
-    cols = _which_read_as(column.lower(), [h.lower() for h in headers])
+    cols = _which_read_as(column.lower(), [h.lower() for h in headers], [h.lower() for h in marked])
     if len(cols) != 1 or cols[0] >= len(cells):
         return _refuse(i, op, "not_found", f"column {column!r} is not one header of that table (headers: {headers})")
     cell = cells[cols[0]]

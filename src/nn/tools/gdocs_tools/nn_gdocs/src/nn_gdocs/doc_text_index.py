@@ -282,6 +282,15 @@ def _build_char_index_map_with_links(
     )
 
 
+def needs_chip(doc_tab: dict[str, Any], needle: str, **skipped: bool) -> bool:
+    """Whether text to find that isn't in the tab would be, if the marks that read shows for smart chips were text."""
+    if _CHIP_MARK not in needle:
+        return False
+    body = chips_as_text(doc_tab.get("body", {}).get("content", []), as_marks=True)
+    text, starts, *_ = _build_char_index_map_with_links(body, **skipped)
+    return bool(find_needle_positions(text, starts, needle, bulleted_paragraph_starts(body, doc_tab.get("lists") or {})))
+
+
 def build_char_index_map(
     body_content: list[dict[str, Any]],
     *,
@@ -297,6 +306,9 @@ def build_char_index_map(
         skip_table_of_contents=skip_table_of_contents,
     )
     return text, starts, ends, containers, seg_ends, protected_flags
+
+
+CHIP_IN_FIND = "read shows a smart chip as <chip: WORDS>, but a chip can't be found or changed as text. Give only text from one side of it."
 
 
 def _is_contiguous_span(
@@ -361,17 +373,30 @@ def find_text_range(
             f"mean, or pass occurrence (1 to {len(hits)}, counted from the top). {'The first 3' if len(hits) > 3 else 'They'} are: {shown}"
         )
     occurrence = occurrence or 1
-    found_pos, needle_len = hits[occurrence - 1] if occurrence <= len(hits) else (-1, len(needle))
-
-    if found_pos == -1:
-        raise TargetNotFoundError(f"Text {needle!r} (occurrence {occurrence}) not found in document{tab_note}.")
+    if not hits:
+        if needs_chip(doc_tab, needle, skip_suggested_deletions=skip_suggested_deletions, skip_suggested_insertions=skip_suggested_insertions):
+            raise ValueError(f"Text {needle!r}: {CHIP_IN_FIND}")
+        raise TargetNotFoundError(
+            f"Text {needle!r} not found in document{tab_note}. Read the doc and give its words in the same letter case, without the marks that read "
+            "adds, such as # before a heading or the brackets of a pending suggestion. Text that is suggested for deletion is never found, and a direct edit or edit-link doesn't find text that is only suggested. To comment there, quote text beside it; to change it, the suggestion must be settled first."
+        )
+    if occurrence > len(hits):
+        times = "once" if len(hits) == 1 else f"{len(hits)} times"
+        raise TargetNotFoundError(f"Text {needle!r} (occurrence {occurrence}) not found in document{tab_note}: the text occurs only {times}.")
+    found_pos, needle_len = hits[occurrence - 1]
 
     if not _is_contiguous_span(found_pos, needle_len, starts, ends, containers):
+        inside = range(starts[found_pos], ends[found_pos + needle_len - 1])
+        elements = _iter_container_elements(body_content, container_id="body", segment_end=None, skip_suggested_deletions=False)
+        chips = [chip for element, *_ in elements if int(element.get("startIndex", -1)) in inside and (chip := chip_mark(element))]
+        crossed = (
+            f"the smart chip {' and '.join(chips)}"
+            if chips
+            else "a pending deletion, inline object, table-cell boundary, or the hidden character at a code block's edge"
+        )
         raise ValueError(
-            f"Text {needle!r} (occurrence {occurrence}) in document{tab_note} is not a contiguous "
-            "span (it crosses a pending deletion, inline object, table-cell boundary, or the hidden "
-            "character at a code block's edge) and was rejected to avoid modifying unselected content. "
-            "Use text from one side of it."
+            f"Text {needle!r} (occurrence {occurrence}) in document{tab_note} is not a contiguous span (it crosses {crossed}) "
+            "and was rejected to avoid modifying unselected content. Use text from one side of it."
         )
 
     return _text_range_at(body_content, found_pos, needle_len, full_text, starts, ends, seg_ends, protected_flags, link_objs, tab_id=resolved_tab_id)
@@ -861,7 +886,7 @@ def _render_paragraph_runs(
 
     parts: list[str] = []
     for pe in elements:
-        tr = pe.get("textRun")
+        tr = pe.get("textRun") or chips_as_text(pe, as_marks=True).get("textRun")
         if not tr:
             continue
         txt = tr.get("content", "").replace(CODE_BLOCK_EDGE, "")
@@ -1034,16 +1059,26 @@ def _chip(element: dict[str, Any]) -> tuple[dict[str, Any], str]:
     return {}, ""
 
 
-def chips_as_text(node: Any) -> Any:
-    """This part of a doc with each smart chip replaced by a run of its words, linked if it is a link chip."""
+_CHIP_MARK = "<chip: "
+
+
+def chip_mark(element: dict[str, Any]) -> str:
+    """The smart chip in this element of a paragraph as read shows it, or "" if there is none, or Google gives no words for it."""
+    words = " ".join(_chip(element)[1].split())
+    return f"{_CHIP_MARK}{words}>" if words else ""
+
+
+def chips_as_text(node: Any, *, as_marks: bool = False) -> Any:
+    """This part of a doc with each smart chip replaced by a run of its words, linked if it is a link chip; or, as_marks, by what read shows for it."""
     if isinstance(node, list):
-        return [chips_as_text(item) for item in node]
+        return [chips_as_text(item, as_marks=as_marks) for item in node]
     if not isinstance(node, dict):
         return node
     chip, words = _chip(node)
     if not words:
-        return {key: chips_as_text(value) for key, value in node.items()}
-    uri = (chip.get("richLinkProperties") or {}).get("uri")
+        return {key: chips_as_text(value, as_marks=as_marks) for key, value in node.items()}
+    uri = None if as_marks else (chip.get("richLinkProperties") or {}).get("uri")
+    words = chip_mark(node) if as_marks else words
     run = {"content": words, "textStyle": {"link": {"url": uri}} if uri else {}}
     run |= {key: chip[key] for key in ("suggestedInsertionIds", "suggestedDeletionIds") if key in chip}
     return {"startIndex": node.get("startIndex", 0), "endIndex": node.get("endIndex", 0), "textRun": run}

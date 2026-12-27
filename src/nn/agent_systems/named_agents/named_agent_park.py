@@ -35,7 +35,7 @@ with its context under its hand-off line or in the middle of a job, the helper m
 reopens the session), kills tmux session NAME and waits for it to be gone. With
 --hand-off, it then starts NAME again as named_agent_start does, passing it the ended session's transcript, so that the new
 session can read what was said (named_agent_session_dialog.py).
-The helper logs to ~/.local/state/nn-agents/NAME-park.log and, if it fails, alerts a manager
+The helper logs to ~/.local/state/nn-agents/NAME/park.log and, if it fails, alerts a manager
 (send_named_agent_alert) and, on macOS, shows a notification.
 
 The config, ~/.config/nn-agents/nn-agents.json, may hold "park_quiet_wait_s", a whole number, 0 or more. --config PATH reads
@@ -43,7 +43,7 @@ another file instead, as end_to_end_tests do; the helper gets the same --config,
 that this config lists.
 
 Output is one JSON object on stdout: output_state "parking" or "handing_off" (the helper started),
-"not_ready_to_park" (a check failed; reasons say what to fix; only a waiting helper was ended), or "error". Exit 0 for parking or
+"not_ready_to_park" (a check failed; reasons say what to fix; only a waiting helper was ended), or "error". next says what the agent does now. Exit 0 for parking or
 handing_off, 1 for not_ready_to_park, 2 for error. --dry-run runs every check and starts nothing.
 """
 
@@ -94,8 +94,10 @@ NAMED_AGENT_PARK_MODULE = "nn.agent_systems.named_agents.named_agent_park"
 NAMED_AGENT_PARK_COMMAND = f"uv run --project ~/NN python -m {NAMED_AGENT_PARK_MODULE}"
 NAMED_AGENT_PARK_HELPER_FLAG = "--inside-helper"
 NEXT_PROMPT_FILE = Path(__file__).with_name("named_agent_park_next__prompt.md")
+NEXT_HAND_OFF_PROMPT_FILE = Path(__file__).with_name("named_agent_park_next_hand_off__prompt.md")
 NAMED_AGENT_PARK_EXIT_CODES = {"parking": 0, "handing_off": 0, "not_ready_to_park": 1}
-NAMED_AGENT_NEVER_PARKS = frozenset({"nn-leader"})  # it stays live, and only hands off
+NN_LEADER = "nn-leader"
+NAMED_AGENT_NEVER_PARKS = frozenset({NN_LEADER})  # it stays live, and only hands off
 NAMED_AGENT_PARK_HELPER_DELAY_S = 20
 # How long a parked agent's session stays open for the next message. nn-agents.json's park_quiet_wait_s overrides it.
 NAMED_AGENT_PARK_QUIET_WAIT_S = 600
@@ -122,7 +124,7 @@ class NamedAgentParkPaths(NamedAgentStartPaths):
     nn_gdocs: Path = field(default_factory=lambda: Path.home() / ".local" / "share" / "nn-gdocs-venv" / "bin" / "nn-gdocs")
 
     def log(self, name: str) -> Path:
-        return self.state_folder / f"{name}-park.log"
+        return self.state_folder / name / "park.log"
 
 
 class NamedAgentNotReadyToParkError(Exception):
@@ -199,7 +201,7 @@ def check_named_agent_park(name: str, account: str, *, hand_off: bool, paths: Na
     if run_named_agent_park_command(["tmux", "has-session", "-t", f"={name}"], run).returncode != 0:
         reasons.append(f"tmux session {name} isn't running, so there is nothing to park")
     if run_named_agent_park_command(["tmux", "has-session", "-t", f"={name}{PARK_SESSION_SUFFIX}"], run).returncode == 0:
-        reasons.append(f"a park helper for {name} is already running (tmux session {name}-park); wait for it, or read {paths.log(name)}")
+        reasons.append(build_already_runs_reason(name, paths))
     worktree = paths.worktree(name)
     if not worktree.is_dir():
         raise NamedAgentParkError(f"no worktree {worktree}")
@@ -556,7 +558,7 @@ def main(arguments: Sequence[str], paths: NamedAgentParkPaths | None = None, run
     if arguments and arguments[0] == NAMED_AGENT_PARK_HELPER_FLAG:
         helper = build_named_agent_park_helper_parser().parse_args(arguments[1:])
         paths = with_config(paths, helper.config)
-        paths.state_folder.mkdir(parents=True, exist_ok=True)
+        paths.log(helper.name).parent.mkdir(parents=True, exist_ok=True)
         with paths.log(helper.name).open("a", encoding="utf-8") as log_file:
 
             def log(line: str) -> None:
@@ -594,7 +596,8 @@ def main(arguments: Sequence[str], paths: NamedAgentParkPaths | None = None, run
         quiet_wait_s = 0 if args.hand_off else read_named_agent_park_quiet_wait_s(paths)
         reasons = check_named_agent_park(args.name, args.account, hand_off=args.hand_off, paths=paths, run=run)
         if reasons:
-            output.update(output_state="not_ready_to_park", reasons=reasons)
+            already_runs = build_already_runs_reason(args.name, paths) in reasons
+            output.update(output_state="not_ready_to_park", reasons=reasons, next=build_next_step_after_failure(args.name, already_runs=already_runs))
             return print_tool_output(NAMED_AGENT_PARK_TOOL_NAME, output, NAMED_AGENT_PARK_EXIT_CODES)
         command = build_named_agent_park_helper_command(
             args.name,
@@ -629,13 +632,14 @@ def main(arguments: Sequence[str], paths: NamedAgentParkPaths | None = None, run
                 note.parent.mkdir(parents=True, exist_ok=True)
         return print_tool_output(NAMED_AGENT_PARK_TOOL_NAME, output, NAMED_AGENT_PARK_EXIT_CODES)
     except NamedAgentParkError as error:
-        output.update(output_state="error", reasons=[str(error)])
+        output.update(output_state="error", reasons=[str(error)], next=build_next_step_after_failure(args.name))
         return print_tool_output(NAMED_AGENT_PARK_TOOL_NAME, output, NAMED_AGENT_PARK_EXIT_CODES)
     except Exception as error:  # noqa: BLE001 - the required top-level catch
         output.update(
             output_state="error",
             changed=None,
             reasons=[f"unexpected {type(error).__name__}: {error}; check tmux ls for {args.name}-park and {args.name}-quiet-park before retrying"],
+            next=build_next_step_after_failure(args.name),
         )
         return print_tool_output(NAMED_AGENT_PARK_TOOL_NAME, output, NAMED_AGENT_PARK_EXIT_CODES)
 
@@ -646,6 +650,29 @@ def find_running_session_note(name: str, paths: NamedAgentParkPaths) -> Path | N
         return paths.session_handoff_note(name, find_running_session_id(name, paths))
     except (OSError, ValueError, KeyError, TypeError):
         return None
+
+
+def build_already_runs_reason(name: str, paths: NamedAgentParkPaths) -> str:
+    helper = f"{name}{PARK_SESSION_SUFFIX}"
+    return (
+        f"a park or hand-off of {name} already runs (tmux session {helper}, log {paths.log(name)}) and goes on by itself once this turn has ended, "
+        "so don't start another one: bring your note up to date and end your turn. "
+        f"If you have more work, cancel it first (tmux kill-session -t '={helper}'), and run the command again when the work is done"
+    )
+
+
+def build_next_step_after_failure(name: str, *, already_runs: bool = False) -> str:
+    """What the agent must do when no park or hand-off has started now; already_runs: an earlier one is about to end the session."""
+    if already_runs:
+        return (
+            "Before your turn ends, fix anything else that reasons names. "
+            "Then do what it says about the park or hand-off that already runs, and don't run the command again unless you have cancelled that one."
+        )
+    who = "the user" if name == NN_LEADER else NN_LEADER
+    return (
+        "Fix what reasons names, and run the command again. "
+        f"If you can't fix it, or it fails the same way again, tell {who}, and don't end your turn as if you had parked or handed off."
+    )
 
 
 def build_named_agent_park_next_step(name: str, note: Path | None, *, hand_off: bool, quiet_wait_s: int) -> str:
@@ -660,13 +687,14 @@ def build_named_agent_park_next_step(name: str, note: Path | None, *, hand_off: 
             "end your turn now with your session handoff note as your last message, because no file can be named for it: it isn't known which session you run."
         )
     later_turn = " A later turn does not cancel the park: it goes on by itself once you have been quiet long enough again."
-    return read_prompt_file(
+    next_step = read_prompt_file(
         NEXT_PROMPT_FILE,
         note_step=note_step,
         park_or_hand_off="hand-off" if hand_off else "park",
         helper=f"{name}{QUIET_PARK_SESSION_SUFFIX if quiet_wait_s else PARK_SESSION_SUFFIX}",
         later_turn=later_turn if quiet_wait_s else "",
     )
+    return f"{next_step} {read_prompt_file(NEXT_HAND_OFF_PROMPT_FILE, name=name)}" if hand_off else next_step
 
 
 if __name__ == "__main__":

@@ -4,7 +4,7 @@ named_agent_park tells the agent the file's path, which holds the session's ID. 
 its last message stands in for the note. The first prompt of the agent's next new session holds the note, the path of the old session's dialog, and what this module looks up: the worktree's state,
 NAME's open pull requests and NAME's open rows in agent_tasks__list.
 
-NAME_sessions.jsonl lists the sessions of every agent. named_agent_start adds a
+NAME/session_list.jsonl lists the sessions of every agent. named_agent_start adds a
 "start" line and named_agent_park an "end" line, so a start with no end after it is a session that crashed or still runs.
 
 It is a helper of named_agent_start and named_agent_park, not a command.

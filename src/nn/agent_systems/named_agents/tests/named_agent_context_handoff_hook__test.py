@@ -219,7 +219,7 @@ REPOSITORY = Path(__file__).parents[5]
 def remind(box_without_git):
     """What the hook says about a waiting park at a prompt in trial's session, or with other input."""
     box = box_without_git
-    box.record.write_text(json.dumps({"session_id": SESSION_ID, "resumed_at": None}))
+    box.write_record(SESSION_ID)
     box.tmux.add(NAME)
 
     def run_in_time(command, **options):
@@ -283,9 +283,10 @@ def test_without_a_waiting_park_of_this_session_the_hook_says_nothing_about_one(
 @pytest.mark.parametrize("tmux_works", [True, False])
 def test_claude_code_prints_both_texts_and_later_only_the_one_about_the_park(home, tmux_works):
     """Runs the command in .claude/settings.json, which hides errors, so that only its output shows whether it worked."""
-    agent, state_folder, project = "trial-manager", home / ".local/state/nn-agents", home / "NN-worktrees" / "trial-manager"
-    state_folder.mkdir(parents=True)
-    (state_folder / f"{agent}-session.json").write_text(json.dumps({"session_id": SESSION_ID, "resumed_at": None}))
+    agent, project = "trial-manager", home / "NN-worktrees" / "trial-manager"
+    record = home / ".local/state/nn-agents" / agent / "session_record.json"
+    record.parent.mkdir(parents=True)
+    record.write_text(json.dumps({"session_id": SESSION_ID, "resumed_at": None}))
     (home / "NN").mkdir()
     for link, target in ((home / "NN/.venv", Path(sys.prefix)), (home / "NN/src", REPOSITORY / "src"), (project / "src", REPOSITORY / "src")):
         link.symlink_to(target)

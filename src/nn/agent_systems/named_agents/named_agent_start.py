@@ -31,7 +31,7 @@ The first prompt of a new session holds the previous session's handoff note, a f
 (named_agent_session_dialog.py). The previous session is the last one in NAME's session list. --previous_transcript PATH
 names another one by its transcript, and implies --fresh.
 
---first_prompt_only starts nothing. It writes the first prompt of a new session to ~/.local/state/nn-agents/NAME_first_prompt.md, and the
+--first_prompt_only starts nothing. It writes the first prompt of a new session to ~/.local/state/nn-agents/NAME/first_prompt.md, and the
 previous dialog beside it, for a session that is already open, such as nn-leader's in the Claude desktop app. Such a session isn't in the
 session list, so the previous one is then the newest transcript of the worktree, other than the running session's own.
 
@@ -71,7 +71,7 @@ from nn.agent_systems.named_agents.claude_json_folder_trust_and_onboarding_prese
     ClaudeJsonNotAJsonObjectError,
     write_claude_json_folder_trust_and_onboarding_presets,
 )
-from nn.agent_systems.named_agents.named_agent_context_handoff_hook import find_session_handoff_note, is_coder
+from nn.agent_systems.named_agents.named_agent_context_handoff_hook import find_session_handoff_note, find_session_record, is_coder
 from nn.agent_systems.named_agents.named_agent_github_app import (
     NAMED_AGENT_GITHUB_APP_STATE_FOLDER,
     NAMED_AGENT_GITHUB_APP_VARIABLE,
@@ -141,22 +141,22 @@ class NamedAgentStartPaths:
         return self.instructions_folder / f"{name}__instructions.md"
 
     def standing_text(self, name: str) -> Path:
-        return self.state_folder / f"{name}_standing_text.md"
+        return self.state_folder / name / "standing_text.md"
 
     def github_token(self, account: str) -> Path:
         return self.github_token_folder / f"{account}.token"
 
     def session_record(self, name: str) -> Path:
-        return self.state_folder / f"{name}-session.json"
+        return find_session_record(self.state_folder, name)
 
     def session_list(self, name: str) -> Path:
-        return self.state_folder / f"{name}_sessions.jsonl"
+        return self.state_folder / name / "session_list.jsonl"
 
     def previous_dialog(self, name: str) -> Path:
-        return self.state_folder / f"{name}_previous_dialog.md"
+        return self.state_folder / name / "previous_dialog.md"
 
     def first_prompt(self, name: str) -> Path:
-        return self.state_folder / f"{name}_first_prompt.md"
+        return self.state_folder / name / "first_prompt.md"
 
     def session_handoff_note(self, name: str, session_id: str) -> Path:
         return find_session_handoff_note(self.state_folder, name, session_id)
@@ -232,7 +232,7 @@ def build_named_agent_claude_command(name: str, system_prompt_addition: Path, fi
         str(system_prompt_addition),
         f"--autocompact={AUTOCOMPACT_WINDOW_TOKENS}",
         *(["--effort=high"] if is_coder(name) else []),
-        *(session.claude_arguments() if session else []),
+        *(session.claude_arguments(will_be_reopened=is_coder(name)) if session else []),
         first_prompt,
     ]
 

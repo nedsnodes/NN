@@ -6,7 +6,7 @@ Usage:
 The timer nn-user-decision-check runs it once a day on ned-box. For each named agent, it takes what the user typed since
 the agent's last check, each time with the agent's message just before it. A read-only mini-agent lists the lasting
 decisions and looks for each in a copy of NN's Google Docs. The agent then gets a message with those that it didn't find;
-nn-leader's go to pinfo_manager, because a program can't message nn-leader. See agent_session_continuity__HLD, section 3.4.
+nn-leader's go to pinfo_manager, because a program can't message nn-leader. See named_agent_lifecycle__HLD, section 7.
 
 ~/.local/state/nn-agents/user_decision_check holds the copy of the docs, state.json (up to where each agent's chat is
 checked) and checks.jsonl (what each check found and cost). The docs and the chats are private: nothing there may go into the repo.

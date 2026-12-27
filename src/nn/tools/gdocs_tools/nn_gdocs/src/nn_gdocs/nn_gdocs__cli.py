@@ -37,6 +37,7 @@ from nn_gdocs.doc_change_list_apply import apply_doc_change_list
 from nn_gdocs.doc_draft import apply_draft, save_draft
 from nn_gdocs.doc_read_trim import drop_closed_threads, lines_with_words, trim_doc_read
 from nn_gdocs.docs_text_find import find_text_in_docs, is_text_to_find
+from nn_gdocs.docs_text_save import save_docs_text
 from nn_gdocs.drive_changes import list_drive_changes
 from nn_gdocs.google_docs_client import (
     DEFAULT_MAX_TABLE_WIDTH_PT,
@@ -479,7 +480,7 @@ def build_parser() -> argparse.ArgumentParser:
     lf = sub.add_parser(
         "list-folder",
         help="List files in a shared Google Drive folder and the folders below it.",
-        description='List files in a shared Drive folder and every folder below it (each file names its folder path) as {"output_state": "ok", "files": [...]}. To read a doc in the NN folder you need no ID: read also takes its exact title. Exit 0 if listed, 1 if folder not found, 2 on error.',
+        description='List files in a shared Drive folder and every folder below it (each file names its folder path) as {"output_state": "ok", "files": [...], "folders": [...]}; folders has the ID and path of each folder below. To read a doc in the NN folder you need no ID: read also takes its exact title. Exit 0 if listed, 1 if folder not found, 2 on error.',
     )
     lf.add_argument("folder", nargs="?", help="Folder ID or URL (defaults to the NN folder).")
 
@@ -524,7 +525,7 @@ def build_parser() -> argparse.ArgumentParser:
         description="Read a Google Doc. threads_awaiting_agent, above the text, lists every open comment or suggestion thread "
         "whose last message is from a person. closed_threads_left_out counts the resolved comments and the accepted or rejected "
         "suggestions that the output leaves out. how_to_change says what the doc's #edit or #suggest tag allows. [[TITLE]] in the text is a link "
-        "to the NN doc with that title, also in text that you write. With --lines_with, stdout is plain text, and empty if nothing is found or on an error. "
+        "to the NN doc with that title, also in text that you write. <chip: WORDS> is a smart chip (a date, person, file or dropdown), which can't be found or changed as text. With --lines_with, stdout is plain text, and empty if nothing is found or on an error. "
         "Exit 0 if read, 1 if the doc, the tab or a line with WORDS isn't found, 2 on error.",
     )
     rd.add_argument("doc", help="Document ID or URL, or a doc's exact title in the NN folder, such as 'NN Glossary'.")
@@ -937,7 +938,8 @@ def build_parser() -> argparse.ArgumentParser:
             "If they changed the same line as you, conflicts gives the versions and nothing is written; save a new draft and make your changes again in it. "
             "A line that starts with - becomes a bullet, one with # to ###### a heading, a new | row | in a table a row, and [words](address) or [[TITLE]] a link. "
             "A list item under another one shows without a mark, and so does a numbered one: a line without a mark below it goes on with that list, unless a heading or - line is added with it. "
-            "The draft shows a horizontal line as --- and a picture or chip that stands alone as <!-- something that the draft can't show -->; leave those lines where they are. "
+            "The draft shows a horizontal line as --- and a picture that stands alone as <!-- something that the draft can't show -->; leave those lines where they are. "
+            "It shows a smart chip (a date, person, file or dropdown) as <chip: WORDS>. Change the words around it, but leave the mark as it is, where it is. "
             "Tables, horizontal lines and list items under another one can't be added, and table rows can't be deleted. "
             "Splitting or joining paragraphs types a part of their words again, which takes the comments off that part. Moving a paragraph types all of it again, "
             "so its comments and its number in a list go. In a direct edit, warnings names each open comment that loses all its words. "
@@ -1131,6 +1133,20 @@ def build_parser() -> argparse.ArgumentParser:
     tf.add_argument(
         "--mode", choices=("auto", "edit"), default="auto", help="As in doc_change_list_apply: edit counts occurrence for direct edits, also in #suggest docs."
     )
+
+    # docs_text_save
+    ts = sub.add_parser(
+        "docs_text_save",
+        help="Save the text and link addresses of all NN docs in one JSON file, for a program that searches them.",
+        description=(
+            "Write FILE, a JSON list with one object for each doc that docs_text_find searches: id, name, folder, text (of all its tabs) and hrefs (the addresses of its links). "
+            "Text that is only suggested is left out, text that is pending deletion is in it, and comments are left out. Changes no doc. "
+            "To find one or a few texts, use docs_text_find. FILE holds the text of all our docs, so put it in your scratch folder, never in a checkout. "
+            "An older FILE is replaced, whole or not at all. Takes about 20 seconds. Exit 0 (saved) if every doc is in it, 1 (partly_saved) if some couldn't be read: "
+            "docs_failed names them, and in FILE they have error in place of text and hrefs; 2 on error, and then FILE stays as it was."
+        ),
+    )
+    ts.add_argument("file", type=Path, metavar="FILE", help="The JSON file to write. Its folder must be there.")
 
     # notified_agents_change
     na = sub.add_parser(
@@ -1327,8 +1343,8 @@ def _dispatch(args: argparse.Namespace, parser: argparse.ArgumentParser) -> int:
             folder = _default_folder(args.folder)
             if not folder:
                 parser.error("Pass a folder ID/URL or set NN_GDOCS_DEFAULT_FOLDER.")
-            files = client.list_folder(folder)
-            _print_json({"output_state": "ok", "folder_id": folder, "files": files})
+            files, paths = client.list_folder_tree(folder)
+            _print_json({"output_state": "ok", "folder_id": folder, "files": files, "folders": [{"id": key, "folder": path} for key, path in paths.items()]})
         elif args.command == "check-table-widths":
             folder = _default_folder(args.folder)
             if not folder:
@@ -1542,6 +1558,12 @@ def _dispatch(args: argparse.Namespace, parser: argparse.ArgumentParser) -> int:
             if report["reasons"]:
                 print(f"{_TOOL_NAME}: {'; '.join(report['reasons'])}", file=sys.stderr)
             return {"found": 0, "not_found": 1}.get(report["output_state"], 2)
+        elif args.command == "docs_text_save":
+            report = save_docs_text(client, args.file)
+            _print_json(report)
+            if report["reasons"]:
+                print(f"{_TOOL_NAME}: {'; '.join(report['reasons'])}", file=sys.stderr)
+            return 0 if report["output_state"] == "saved" else 1
         elif args.command == "rename":
             if args.changes is not None:
                 if args.doc or args.title is not None or args.expect_title is not None:
