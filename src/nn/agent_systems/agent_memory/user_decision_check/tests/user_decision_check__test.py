@@ -120,7 +120,7 @@ class World:
         self.texts[doc_id] = f"Parent: agent_systems__AA · Owner: {owner} · Status: #raw · #edit\n\n---\n\nTHE TEXT OF {doc_id}. {text}\n"
 
     def lines(self) -> list[dict]:
-        """What checks.jsonl says about each check. A line names its agent in a field whose name isn't promised."""
+        """What checks.jsonl says about each check."""
         file = self.paths.state_folder / "checks.jsonl"
         return [json.loads(line) for line in file.read_text().splitlines()] if file.exists() else []
 
@@ -256,8 +256,9 @@ def test_a_whole_run_sends_the_agent_what_no_doc_says_yet(tmp_path):
         assert all(said in part for said in (f"DECIDED: {QUOTES[status]}", f"LACKS: {QUOTES[status]}", doc, owner, when, session_id)), (status, part)
     assert world.state() == (OLD + hours(1), 0)
     [line] = world.lines()
-    assert {TRIAL, 0.5, 20} <= {value for value in line.values() if isinstance(value, (str, int, float))} and line["problem"] is None
-    assert all(f"DECIDED: {quote}" in json.dumps(line) for quote in QUOTES.values())
+    expected = {"agent": TRIAL, "messages": 2, "dropped_items": 0, "cost_usd": 0.5, "seconds": 20, "problem": None}
+    assert {field: line[field] for field in expected} == expected and line["time"]
+    assert all(f"DECIDED: {quote}" in json.dumps(line["items"]) for quote in QUOTES.values())
 
     commands = len(world.commands)
     again = world.check()
@@ -357,6 +358,14 @@ def test_a_message_comes_with_the_agents_message_before_it_and_a_short_one_with_
     world.check()
     assert {letter for letter, text in texts.items() if text in world.briefs[0]} == set(taken)
     assert "yes, do that" in world.briefs[0]
+
+
+def test_the_agents_message_before_the_users_is_the_one_before_it_in_time(world):
+    """The user wrote while the agent was working, so the transcript has the message below what the agent wrote after it."""
+    minute = timedelta(minutes=1)
+    world.chat(writes("B" * 400, OLD), writes("A" * 400, OLD + 2 * minute), types("No, use tabs.", OLD + minute))
+    world.check()
+    assert "No, use tabs." in world.briefs[0] and "B" * 400 in world.briefs[0] and "A" * 400 not in world.briefs[0]
 
 
 def test_a_message_is_checked_once_it_is_four_hours_old(world):
@@ -507,13 +516,16 @@ def test_an_item_whose_quote_the_user_did_not_type_is_dropped(world):
 
 
 @pytest.mark.parametrize(
-    "items", [[item("Nobody said this.", **{"in": "Always"})], [], [item("Always use tabs.", "on_a_page")]], ids=["all dropped", "none", "all in the docs"]
+    "items",
+    [[item(f"Nobody said {what}.", **{"in": "Always"}) for what in ("this", "that")], [], [item("Always use tabs.", "on_a_page")]],
+    ids=["all dropped", "none", "all in the docs"],
 )
 def test_without_an_item_to_send_nothing_is_sent_and_the_check_is_done(world, items):
     world.chat(types("Always use tabs.", OLD))
     world.items = items
     result = world.check()
     assert (result["output_state"], result["sent"], world.sent) == ("checked", [], [])
+    assert [line["dropped_items"] for line in world.lines()] == [sum("Nobody" in found["user_quote"] for found in items)]
     assert world.state() == (OLD, 0)
 
 
@@ -584,7 +596,7 @@ def test_a_failure_of_one_agent_leaves_the_others_alone_and_is_tried_again(world
         transcript.chmod(0)
     result = world.check()
     assert result["checked"] == [{"agent": OTHER, "messages": 1}]
-    problems = {agent: line["problem"] for line in world.lines() for agent in (TRIAL, OTHER) if agent in line.values()}
+    problems = {line["agent"]: line["problem"] for line in world.lines()}
     assert problems[OTHER] is None
     if breaking is None:  # no check ran
         assert TRIAL not in problems
