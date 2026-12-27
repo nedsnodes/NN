@@ -818,6 +818,14 @@ BESIDE_EACH_OTHER = {
         [{"one"}],
         [],
     ),
+    "in_front_of_an_item_that_becomes_a_bullet": (
+        "suggest",
+        ONE_TWO,
+        [_change("replace", "two", "- two"), _change("insert_before", "two", "1. prefix ")],
+        [ONE_TWO[0], ("bullet", "1. prefix two")],
+        [{"one"}, {"1. prefix two"}],
+        [],
+    ),
     "below_a_typed_number": (
         "edit",
         [("text", "1. old"), BELOW],
