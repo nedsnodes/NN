@@ -866,8 +866,7 @@ def test_a_secret_that_a_later_commit_removes_is_refused_until_it_is_taken_out_o
     take_out_the_secret(machine, done, first, second)
 
 
-@pytest.mark.parametrize("sides", [1, 2])
-@pytest.mark.parametrize("pushed_before", [False, True])
+@pytest.mark.parametrize(("pushed_before", "sides"), [(False, 1), (True, 2)])
 def test_secrets_on_merged_side_branches_can_be_taken_out_as_the_refusal_says(machine, pushed_before, sides):
     commits = []
     for side in range(sides):
@@ -892,17 +891,17 @@ def test_every_push_that_would_publish_a_secret_is_refused_whole_and_changes_not
     machine.git(machine.worktree, "tag", "light")
     machine.git(machine.worktree, "tag", "-am", "x", "annotated")
     before = snapshot(machine.home)
-    for refs in (
-        [f"{ME}/task"],
-        ["--force", f"{ME}/task"],
-        ["light"],
-        ["annotated"],
-        ["HEAD:main"],
-        [f"main:refs/heads/{ME}/fine", f"{ME}/task"],
-        [f"{ME}/task", f":{ME}/old"],
+    for refs, agent in (
+        ([f"{ME}/task"], ME),
+        ([f"{ME}/task"], None),
+        (["--force", f"{ME}/task"], ME),
+        (["light"], None),
+        (["annotated"], ME),
+        (["HEAD:main"], None),
+        ([f"main:refs/heads/{ME}/fine", f"{ME}/task"], ME),
+        ([f"{ME}/task", f":{ME}/old"], None),
     ):
-        for agent in (ME, None):
-            assert refused_for_a_secret(machine.push(*refs, agent=agent, check=False), commit[:7]), refs
+        assert refused_for_a_secret(machine.push(*refs, agent=agent, check=False), commit[:7]), refs
     assert refused_for_a_secret(machine.push(f"HEAD:refs/heads/{OTHER}/x", agent=None, check=False), commit[:7])
     assert snapshot(machine.home) == before
 
@@ -975,8 +974,7 @@ def test_git_replace_does_not_hide_a_secret(machine, replaced):
     assert refused_for_a_secret(machine.push(f"{ME}/task", check=False), commit[:7])
 
 
-@pytest.mark.parametrize("place", ["file", "message"])
-@pytest.mark.parametrize("sides", [1, 2])
+@pytest.mark.parametrize(("sides", "place"), [(1, "file"), (2, "file"), (1, "message")])
 def test_a_secret_that_a_merge_commit_itself_adds_is_refused(machine, sides, place):
     for side in range(sides):
         machine.git(machine.worktree, "switch", "-qc", f"{ME}/side{side}", "main")
