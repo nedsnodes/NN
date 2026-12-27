@@ -75,7 +75,7 @@ def export_instructions(document_id: str, target: Path, run_nn_gdocs: Callable[[
     target.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=target.parent) as folder:
         exported = Path(folder) / target.name
-        # The default export holds accepted text only; --drive-export would merge pending suggestions into the system prompt.
+        # The default export holds accepted text only.
         run_nn_gdocs(["export", document_id, "-o", str(exported)])
         content = strip_google_markdown_escapes(exported.read_text(encoding="utf-8"))
         if not content.strip():
