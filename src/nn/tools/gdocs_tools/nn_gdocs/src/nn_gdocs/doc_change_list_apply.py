@@ -49,9 +49,11 @@ from nn_gdocs.doc_text_index import (
     body_ends_in_link,
     build_char_index_map,
     bulleted_paragraph_starts,
+    chips_as_text,
     find_needle_positions,
     find_text_range,
     heading_hides_suggest_tag,
+    not_in_rendered_cell,
     paragraph_at,
     render_table_cell,
     resolve_write_mode,
@@ -703,14 +705,14 @@ def _reads_as(typed: str, read: str) -> bool:
 
 
 def _rows_with_key(body: list[dict[str, Any]], key: str, *, is_edit: bool, with_all_pending: bool = False) -> list[tuple[dict[str, Any], int]]:
-    """Each table row whose first cell reads key, as its table's element and its number there; 0 is a table's first row.
+    """Each table row whose first cell, with the words of its smart chips, reads key: its table's element and its number there; 0 is a table's first row.
 
     with_all_pending also reads the text that a pending suggestion inserts or deletes.
     """
 
     def text(cell: dict[str, Any]) -> str:
         return _build_char_index_map_with_links(
-            cell.get("content") or [], skip_suggested_insertions=is_edit and not with_all_pending, skip_suggested_deletions=not with_all_pending
+            chips_as_text(cell.get("content") or []), skip_suggested_insertions=is_edit and not with_all_pending, skip_suggested_deletions=not with_all_pending
         )[0]
 
     return [
@@ -719,6 +721,18 @@ def _rows_with_key(body: list[dict[str, Any]], key: str, *, is_edit: bool, with_
         for r, row in enumerate((el.get("table") or {}).get("tableRows") or [])
         if row.get("tableCells") and _reads_as(key, text(row["tableCells"][0]))
     ]
+
+
+def _no_such_row(i: int, op: str, body: list[dict[str, Any]], key: str) -> dict[str, Any]:
+    """Refuse a key that no row has, and name the rows that have it but for a smart chip, which read doesn't show."""
+    first_cells = [row["tableCells"][0] for el in body for row in (el.get("table") or {}).get("tableRows") or [] if row.get("tableCells")]
+    with_chip = [shown for cell in first_cells if _reads_as(key, _cell_text(cell, is_edit=True)[0]) and not _reads_as(key, shown := _chip_text(cell))]
+    hint = f"; with the words of its smart chip, which read doesn't show, a first cell is {' or '.join(map(repr, with_chip))}" if with_chip else ""
+    return _refuse(i, op, "not_found", f"no table row has first cell {key!r}{hint}")
+
+
+def _chip_text(cell: dict[str, Any]) -> str:
+    return _cell_text({"content": chips_as_text(cell.get("content") or [])}, is_edit=True)[0].strip()
 
 
 def _all_suggestion_ids(node: Any) -> set[str]:
@@ -759,11 +773,19 @@ def _plan_table_row_delete(
     if not hits:
         if found:
             return _refuse(i, op, "refused", f"the row with first cell {key!r} is the first row of its table, which holds the column headings")
-        return _refuse(i, op, "not_found", f"no table row has first cell {key!r}")
+        return _no_such_row(i, op, body, key)
     [(el, r)] = hits
     row = el["table"]["tableRows"][r]
-    if (row["tableCells"][0].get("tableCellStyle") or {}).get("rowSpan", 1) > 1:
-        return _refuse(i, op, "refused", f"the first cell {key!r} is merged over several rows, and Google would delete all of them")
+    # Google marks a merge only on its topmost cell.
+    spans = [
+        (top, (cell.get("tableCellStyle") or {}).get("rowSpan", 1))
+        for top, above in enumerate(el["table"]["tableRows"][: r + 1])
+        for cell in above["tableCells"]
+    ]
+    if any(span > 1 and top + span > r for top, span in spans):
+        return _refuse(i, op, "refused", "a cell of the row is merged with a cell of another row, which Google may delete too")
+    if lost := next((what for cell in row["tableCells"] if (what := not_in_rendered_cell(cell))), None):
+        return _refuse(i, op, "refused", f"the row holds {lost}, which the result's cells couldn't give back")
     if not raw.get("revisionId"):
         return _refuse(i, op, "refused", "Google gave no revision ID, as for an account that may not edit the doc, so the deletion can't be tied to this read")
     if of_people := threads_of_people_refusals(_threads_in_row(raw, doc_tab, row)):
@@ -800,7 +822,7 @@ def _plan_table_cell_set(
         return _refuse(i, op, "invalid", "row_key and column must be non-empty strings")
     hits = [(el["table"]["tableRows"], r) for el, r in _rows_with_key(body, key, is_edit=is_edit) if r > 0]
     if not hits:
-        return _refuse(i, op, "not_found", f"no table row has first cell {key!r}")
+        return _no_such_row(i, op, body, key)
     if len(hits) > 1:
         return _refuse(i, op, "ambiguous", f"{len(hits)} table rows have first cell {key!r}; row keys must be unique")
     rows, r = hits[0]
