@@ -13,6 +13,7 @@ from nn.PIA.prose_review.tool_message_cold_read.tests.tool_message_cold_read_fak
 
 NN_COMMAND = "uv run --project ~/NN python -m nn.tools.a go"
 FAR_AWAY = "FAR-AWAY"
+NOT_COUNTED = "Look in src/nn/tools/a.py now"  # only three of its words are made of letters only
 
 
 class Transcripts:
@@ -133,8 +134,25 @@ def test_which_records_count(world, transcripts):
         ('"There was no task in the list"', "There was no TASK in the list", 0),
         ('"It went wrong here"', "It went wrong here", 1),
         ('"It went wrong now"', "It went wrong now", 0),
+        ('"Stop (this) job, now!"', "Stop (this) job, now!", 1),
+        (f'"{NOT_COUNTED}"', NOT_COUNTED, 0),
+        ('"python start with --dry_run"', "python start with --dry_run", 0),
     ],
-    ids=["spaces", "line breaks", "escaped line break", "escaped quotes", "escaped letter", "longest part", "a shorter part", "other words", "18", "17"],
+    ids=[
+        "spaces",
+        "line breaks",
+        "escaped line break",
+        "escaped quotes",
+        "escaped letter",
+        "longest part",
+        "a shorter part",
+        "other words",
+        "18",
+        "17",
+        "punctuation",
+        "a path",
+        "an option",
+    ],
 )
 def test_when_a_record_holds_a_piece(world, transcripts, code, said, times):
     transcripts.see(said, 1)
@@ -162,7 +180,7 @@ def test_missing_transcripts_are_a_warning(world, machines):
 # What the counts decide
 
 
-def test_a_guessed_finding_waits_until_a_piece_was_seen_5_times(world, transcripts):
+def test_a_guessed_finding_waits_until_its_message_was_seen_5_times(world, transcripts):
     piece, _ = texts("a", 2)
     world.add(a=2)
     world.verdicts[piece] = "guessed"
@@ -176,6 +194,28 @@ def test_a_guessed_finding_waits_until_a_piece_was_seen_5_times(world, transcrip
     assert world.run().code == 0 and world.notices == []
 
 
+@pytest.mark.parametrize(
+    ("counts", "verdict", "times_seen", "sent"),
+    [
+        pytest.param({"The first piece of it": 9, "The second piece of it": 5}, "guessed", 5, True, id="9 and 5"),
+        pytest.param({"The first piece of it": 9, "The second piece of it": 4}, "guessed", 4, False, id="9 and 4"),
+        pytest.param({NOT_COUNTED: 9, "The second piece of it": 5}, "guessed", 5, True, id="one that isn't counted and 5"),
+        pytest.param({NOT_COUNTED: 9}, "guessed", 0, False, id="none that is counted"),
+        pytest.param({NOT_COUNTED: 9}, "misled", 0, True, id="misled, none that is counted"),
+    ],
+)
+def test_a_message_was_seen_as_often_as_its_rarest_counted_piece(world, transcripts, counts, verdict, times_seen, sent):
+    for piece, times in counts.items():
+        transcripts.see(piece, times)
+    world.commit({tool_path("a"): source(list(counts))})
+    world.messages = [tuple(counts)]
+    world.verdicts[" ".join(counts)] = verdict
+    [found] = world.run("--program", tool_path("a"))["findings"]
+    assert found["times_seen"] == times_seen
+    ran = world.run()
+    assert ran.code == sent and [found["times_seen"] for found in ran["findings"]] == [times_seen] * sent and len(world.notices) == sent
+
+
 def test_a_waiting_guessed_finding_is_dropped_when_one_of_its_pieces_is_gone_from_main(world, transcripts):
     first, second = texts("a", 2)
     world.add(a=2)
@@ -183,7 +223,7 @@ def test_a_waiting_guessed_finding_is_dropped_when_one_of_its_pieces_is_gone_fro
     world.verdicts[f"{first} {second}"] = "guessed"
     assert world.run().code == 0
     world.commit({tool_path("a"): source([first])})
-    transcripts.see(first, 5)
+    transcripts.see(f"{first}\n{second}", 5)
     ran = world.run()
     assert ran.code == 0 and ran["findings"] == [] and world.notices == []
 
@@ -191,7 +231,7 @@ def test_a_waiting_guessed_finding_is_dropped_when_one_of_its_pieces_is_gone_fro
 @pytest.mark.parametrize(("verdicts", "sent"), [(("guessed", "misled"), 1), (("misled", "guessed"), 0), (("guessed", "guessed"), 0)])
 def test_of_two_findings_that_share_a_piece_one_is_sent(world, transcripts, verdicts, sent):
     first, shared, last = texts("a", 3)
-    transcripts.see(shared, 5)
+    transcripts.see(f"{first}\n{shared}\n{last}", 5)
     world.add(a=3)
     world.messages = [(first, shared), (shared, last)]
     both = [" ".join(message) for message in world.messages]
