@@ -1,4 +1,4 @@
-Parent: [glossaries\_\_AA](../glossaries__AA.md) · Exports To: src/nn/pinfo/glossaries/docs/NN\_glossary.md · Owner: pinfo\_manager · Status: #live · #suggest · #last\_edit: 2026-12-27T11:50Z · #last\_fast\_review: 2026-12-27T10:22Z · #last\_full\_review: 2026-12-24T19:29Z · #last\_user\_approval: 2026-12-24T23:42Z
+Parent: [glossaries\_\_AA](../glossaries__AA.md) · Exports To: src/nn/pinfo/glossaries/docs/NN\_glossary.md · Owner: pinfo\_manager · Status: #live · #suggest · #last\_edit: 2026-12-27T19:33Z · #last\_fast\_review: 2026-12-27T10:22Z · #last\_full\_review: 2026-12-24T19:29Z · #last\_user\_approval: 2026-12-24T23:42Z
 
 Related: [naming\_\_AA](../../naming__AA.md) · [glossaries\_\_AA](../glossaries__AA.md) · [tools\_\_list](../../../tools/tools__list.md) · [skills\_\_list](../../../tools/skills__list.md)
 
@@ -29,6 +29,7 @@ Each term has one row, listing every way it is written. The rows are in alphabet
 | `edit_permission` | How agents may change a doc. `one_of`: `#edit`, `#suggest`. Default: `#edit`. |
 | `#live` | The user approved it, and most of what it describes is running. `one_of` `doc_readiness`. |
 | `loose_end` | Something asked, offered or left open that nobody is tracking: it is in no task, issue, PR or doc. |
+| `NN` | NedsNodes, this project. NN\_ in front of a term marks it as ours. |
 | `NN_citation` | Evidence that a reader can find and check in one step. It names the source, such as a file, doc, issue, PR, commit, session or log. When it is about what the source says, it also gives a short exact quote, which shows the spot and can be checked. |
 | `NN_cost` | Minutes humans will spend, plus agent tokens divided by 10 million, over 1000 days. Counts only the ongoing cost, not the one-time cost of building the change. |
 | `NN_deferred, #deferred, __deferred` | A decision, question or case left for later on purpose, so reviewers don't report it as missing. |
@@ -66,6 +67,7 @@ Each term has one row, listing every way it is written. The rows are in alphabet
 | `agent_session` | One running conversation of an agent, from launch until it exits, hands off or crashes. Compaction doesn't end it. |
 | `agent_task` | A piece of work for an agent, listed in agent\_tasks\_\_list. Not one of Claude Code's own tasks, which are a private to-do list for one session. |
 | `arbitrator_agent` | An agent that knows both sides of a disagreement and rules with both in mind. It is never one of the two sides: a writer, for example, is biased in favor of its own writing. |
+| context\_pack, context pack | The files that every `mini_agent` of one kind gets first, always the same ones in the same order. So the AI provider can reuse them from its cache, which costs less. The `task_brief` comes after them. |
 | `initial_agent_instructions` | The instructions an agent is started with. |
 | `__instructions` | A file of instructions an agent loads when it starts. |
 | `mini_agent` | An agent given one job and only the context and tools that job needs. |
@@ -97,7 +99,9 @@ Each term has one row, listing every way it is written. The rows are in alphabet
 | `hand_merge` | Merging main into a PR branch and settling the conflicts by hand, changing nothing else. |
 | `head_commit` | The newest commit on a branch. |
 | `#kiss` | Acronym of Keep It Simple Stupid. Kept simple on purpose, with its gaps and limits listed, so reviewers don't report them. For which problems to guard against, see [NN\_principles](../../../common/docs/NN_principles.md), section 2. |
+| merge\_gate, merge gate | The launcher on ned-box that agents use to run our review and merge tools. It runs them as a Unix user of its own, so that no agent holds the keys that approve or merge a pull request. The merge skill says what a pull request needs before it may merge. |
 | `NN_finding` | A specific defect in code, prose or data that someone else can confirm. |
+| `nn-review1` | The GitHub account that the Claude reviewer posts its reviews with. Every pull request needs its approval. There is no second one: the 1 is there because the name nn-review was taken. |
 | `#not_worth_checking` | Turns down a suggested check, retry or fallback that isn't worth its cost. |
 | `root_cause` | The underlying reason something went wrong. A pull request that removes one says in plain words what it was and where. See [root\_cause](../../../common/docs/root_cause.md). |
 | `subagent_worktree` | A temporary working folder for a subagent that edits files while its parent works. A named agent's own worktree isn't one: it lasts, and gets a new branch for each task. |
@@ -119,6 +123,7 @@ Each term has one row, listing every way it is written. The rows are in alphabet
 | `#last_user_approval` | The date and time the user last approved it, or "pending". Set only when the user says "approved". Edits that are `PAC` don't count as changes since then. |
 | `__list` | A list that agents or tools use exactly as written. |
 | pinfo\_system, Pinfo system | The Pinfo system: NN's method for organizing, writing, testing, reviewing and maintaining its Pinfo. |
+| NN\_pinfo, Pinfo | Short for prose information: NN's own docs, prompts, instructions and handoffs. NN's method for them is the pinfo\_system. |
 | `__notes` | Notes kept for reference that fit no other subtype. Advice goes in `__best_practices`. What an agent leaves for its next session is a `session_handoff_note`, not `__notes`. |
 | `#one_shot` | Used once, then thrown away. `one_of` `doc_stability`. |
 | `#part_of` | The part or parts of NN that a file in the repo belongs to, by the names of their directories, as in `#part_of`: prose\_review. Several are separated by commas. [directory\_structure\_\_AA](../../directory_structure/directory_structure__AA.md) says where a file with several parts goes. Once new\_file\_check asks for this tag, every new file has it, except a test file, a `__tag` file, an export of a Google Doc, and a file whose format an outside tool sets, such as package.json. |
@@ -159,7 +164,7 @@ Each term has one row, listing every way it is written. The rows are in alphabet
 | `__contract` | The list of everything a subsystem promises to do. |
 | `end_to_end_test` | A test that runs a whole NN tool against the real programs, on test copies of docs and worktrees. Not run by default. |
 | `mutation_testing` | Making small deliberate errors in the code to see whether the tests catch them. |
-| `outside_dependency_test, __outside_dependency_test` | A test that runs a real outside program by itself, to confirm it still behaves as our code expects. A test of our own tool with real outside programs is an `end_to_end_test`, and a test of how well a model follows our prompt is an `agent_eval`. Not run by default. |
+| `outside_dependency_test, __outside_dependency_test` | A test that checks whether a real outside program or online service, such as git or Google Docs, still behaves as our code expects. It may call it through one of our tools. A test that checks whether our own tool does its job is an `end_to_end_test`, and one that checks how well a model follows our prompt is an `agent_eval`. Not run by default. |
 | `__test` | A Python file of tests that run by default. |
 | `test_case` | One entry in a test plan: what it tests, how, and the expected result. |
 | `__test_plan` | A document that says how a subsystem is tested, with all of its test cases. |
