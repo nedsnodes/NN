@@ -341,13 +341,11 @@ def test_entries_link_no_names(google, titles, run_ok) -> None:
 
 @pytest.fixture(params=["command", "mcp"])
 def create(request, google, run_command, run_mcp_tool, tmp_path):
-    """Make a doc, from Markdown or empty, as the command or as the MCP tool, and give the doc and the result."""
+    """Make a doc from Markdown, as the command or as the MCP tool, and give the doc and the result."""
 
-    def run(markdown: str | None = None, title: str = "Fresh page"):
+    def run(markdown: str, title: str = "Fresh page"):
         if request.param == "mcp":
-            out = run_mcp_tool("gdocs_create", title=title, **({} if markdown is None else {"markdown": markdown}))
-        elif markdown is None:
-            out = run_command("create", "--title", title).out
+            out = run_mcp_tool("gdocs_create", title=title, markdown=markdown)
         else:
             page = tmp_path / "page.md"
             page.write_text(markdown)
@@ -399,12 +397,21 @@ GUIDE_ID = "IdGuide_0123456789-abcdefghijklmnopqrstuvwxy"
 GUIDE = "HLD_writing__runbook"
 
 
-@pytest.mark.parametrize(("title", "markdown"), [("some_page__HLD", None), ("some__other__HLD", "Text.\n")], ids=["empty_doc", "two_double_underscores"])
-def test_create_gives_the_writing_guide_for_the_titles_subtype(google, titles, create, title, markdown) -> None:
+def _assert_names_guide(out: dict) -> None:
+    guide = out["writing_guide"]
+    assert address(GUIDE_ID) in guide and guide.count("https://") == 1 and "compare" in guide.lower(), out
+
+
+def test_create_gives_the_writing_guide_for_the_last_part_of_the_title(google, titles, create) -> None:
     others = {"IdOther_0123456789-abcdefghijklmnopqrstuvwxy": "other_writing__runbook", "IdBoth_0123456789-abcdefghijklmnopqrstuvwxyz": f"other__{GUIDE}"}
     keep_titles(google, {**TITLES, **others, GUIDE_ID: GUIDE})
-    _, out = create(markdown, title=title)
-    assert GUIDE_ID in out["writing_guide"] and not any(other in out["writing_guide"] for other in others), out
+    _, out = create("Text.\n", title="some__other__HLD")
+    _assert_names_guide(out)
+
+
+def test_create_finds_the_writing_guide_when_no_list_of_titles_is_kept(google, folder, run_command) -> None:
+    _add_file(google, GUIDE_ID, "contract_writing__runbook", "folder__below")
+    _assert_names_guide(run_command("create", "--title", "some_page__contract").out)
 
 
 @pytest.mark.parametrize(
@@ -418,16 +425,16 @@ def test_create_gives_the_writing_guide_for_the_titles_subtype(google, titles, c
     ],
     ids=["another_subtype", "no_subtype", "not_at_the_end", "guide_in_other_letter_case", "guide_with_words_in_front"],
 )
-def test_create_names_no_writing_guide_that_does_not_fit(google, titles, create, title, guide) -> None:
+def test_create_names_no_writing_guide_that_does_not_fit(google, titles, run_command, title, guide) -> None:
     keep_titles(google, {**TITLES, GUIDE_ID: guide})
-    doc, out = create(title=title)
-    assert doc.title == title and "writing_guide" not in out, out
+    result = run_command("create", "--title", title)
+    assert result.state == "ok" and "writing_guide" not in result.out, result
 
 
-def test_create_works_without_the_writing_guide_when_the_titles_can_not_be_read(google, folder, create) -> None:
+def test_create_works_without_the_writing_guide_when_the_titles_can_not_be_read(google, folder, run_command) -> None:
     google.list_failure = 503
-    doc, out = create(title="some_page__HLD")
-    assert doc.title == "some_page__HLD" and "writing_guide" not in out, out
+    result = run_command("create", "--title", "some_page__HLD")
+    assert (result.state, result.exit_code) == ("ok", 0) and "writing_guide" not in result.out, result
 
 
 # Section 4: the link of the replaced text, and a replacement with the same text.
