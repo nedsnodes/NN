@@ -1,4 +1,4 @@
-Parent: [PIA\_prose\_information\_architecture\_\_AA](../PIA_prose_information_architecture__AA.md) · Exports To: src/nn/PIA/docs/PIA\_\_runbook.md · Owner: pia\_manager · `Status: #live` · `#edit` · `#last_edit`: 2026-12-27T05:25Z · `#last_fast_review`: 2026-12-26T15:53Z · `#last_full_review`: 2026-12-24T23:24Z · `#last_user_approval`: 2026-12-25T00:10Z
+Parent: [PIA\_prose\_information\_architecture\_\_AA](../PIA_prose_information_architecture__AA.md) · Exports To: src/nn/PIA/docs/PIA\_\_runbook.md · Owner: pia\_manager · `Status: #live` · `#edit` · `#last_edit`: 2026-12-27T08:44Z · `#last_fast_review`: 2026-12-26T15:53Z · `#last_full_review`: 2026-12-24T23:24Z · `#last_user_approval`: 2026-12-25T00:10Z
 
 `PIA` runbook: what a subsystem's page contains, how to find something, and where to put it
 
@@ -6,26 +6,49 @@ Terms are defined in [NN\_glossary](../glossaries/docs/NN_glossary.md).
 
 ## What Is on a Subsystem's Page
 
-Every subsystem listed on [NN\_\_AA](../../../../NN__AA.md) has a page named SUBSYSTEM\_\_AA, where SUBSYSTEM is its name. Its sections come in this order, so that a reader always knows where to look. Leave out any that would be empty.
+A subsystem has two main docs, one for each thing that a reader may be about to do:
+
+- SUBSYSTEM\_\_AA, where SUBSYSTEM is its name: read it to use the subsystem. Every subsystem listed on [NN\_\_AA](../../../../NN__AA.md) has one.
+- SUBSYSTEM\_\_HLD: read it to change the subsystem, or to review or test its code. Every subsystem has a design. A small one's may be a section in the `__HLD` of the subsystem above it, until it passes about 500 words.
+
+An agent that only uses the subsystem is never sent to the `__HLD`. The `__AA` links to it only in its last line, which says that it is for changing the subsystem. Many `__AA` pages still hold both. When you change text on such a page that belongs in the `__HLD`, move that text there, and make the `__HLD` if it is missing.
+
+The sections come in this order, so that a reader always knows where to look: Summary to Subsystems in the `__AA`, and Design to Notes in the `__HLD`. Leave out any that would be empty.
 
 | **Section** | **What a reader finds there** | **Its own doc, if it outgrows the page** |
 | --- | --- | --- |
-| Summary | What the subsystem is for, and what it doesn't do | None: shorten it instead |
-| Design | How it works, and why it was built that way | SUBSYSTEM\_\_HLD |
-| Runbook | How to do each job, step by step | SUBSYSTEM\_\_runbook |
-| Agents | Which agents work in it or test it, and what each does | SUBSYSTEM\_agents\_\_list |
+| Summary | What the subsystem is for, what it doesn't do, and its limits | None: shorten it instead |
+| Runbook | How to do each job in using it, step by step | SUBSYSTEM\_\_runbook |
 | Tools | Its tools, meta-tools and skills, and when to use each | SUBSYSTEM\_tools\_\_list |
-| Best practices | What works well, and what to avoid | SUBSYSTEM\_\_best\_practices |
-| Guards | What automatically stops a mistake (`PBR`) or undoes it (`NUR`) | One doc for each guard, named GUARD\_\_PBR or GUARD\_\_NUR |
+| Best practices | What works well in using it, and what to avoid | SUBSYSTEM\_\_best\_practices |
 | Subsystems | The smaller subsystems inside this one: a sentence for each, and a link if it has a page | None |
+| Design | How the subsystem works, and why it was built that way. Steps for changing it go here too | PART\_\_HLD, for one part of the subsystem |
+| Agents | Which agents work in it or test it, and what each does | SUBSYSTEM\_agents\_\_list |
+| Guards | What automatically stops a mistake (`PBR`) or undoes it (`NUR`) | One doc for each guard, named GUARD\_\_PBR or GUARD\_\_NUR |
 | Deferred | What we chose to leave for later, and why | SUBSYSTEM\_\_deferred |
 | Notes | Raw notes that haven't been processed yet. Agents love to make notes, and this keeps them out of the other sections. Don't rely on them | None: process them instead |
 
-When a page passes about 4,000 words, move the longest section that the table gives a doc for. Leave a link and a short summary in its place. Repeat until the page is under 4,000 words, or nothing more can be moved.
+When a doc passes about 4,000 words, move the longest section that the table gives a doc for. Leave a link and a short summary in its place. Repeat until the doc is under 4,000 words, or nothing more can be moved.
 
-A small subsystem needs no page, only its row in the Subsystems section. When a row isn't enough, give it a directory and an `__AA` page of its own.
+A small subsystem that [NN\_\_AA](../../../../NN__AA.md) doesn't list needs no `__AA`, only its row in the Subsystems section. When a row isn't enough, give it a directory and an `__AA` page of its own.
 
 The first line of every doc links to its parent, the doc above it, and the parent links back to it. Instructions and prompts need no link back. Docs in the Drive folder temp/ hold only work in progress: they need no link back either, and only the handoffs, in temp/handoffs/, need a parent. Only the home page, [NN\_\_AA](../../../../NN__AA.md), has no parent.
+
+## Get Agents to Follow a Rule
+
+Agents forget most of what they read once on a page. So before you write a rule on a page, go down this list and stop at the first way that is possible and worth its cost:
+
+1\. Code does it for them, or stops or undoes the mistake.
+
+2\. Code sends them a message at the moment when the rule matters.
+
+3\. The command's --help says it.
+
+4\. A page says it: the `__AA` of its subsystem, or AGENTS.md if every named agent needs the rule for all its work.
+
+A message that code sends to agents needs as much care as a page, so cold-read every one, even a single line. Keep a message that is longer than a line or two in a file of its own, not inside the code. Test the messages that matter most, and any that an agent has misunderstood: give a fresh agent only the message and the situation, not the design, and see whether it does the right thing.
+
+To build a check that stops or undoes a mistake, read [rule\_enforcement\_\_best\_practices](../../agent_systems/agent_instructions/docs/rule_enforcement__best_practices.md).
 
 ## Find Something
 

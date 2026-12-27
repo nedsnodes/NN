@@ -1,4 +1,4 @@
-Parent: [PIA\_prose\_information\_architecture\_\_AA](../PIA_prose_information_architecture__AA.md) · Exports To: src/nn/PIA/docs/PIA\_\_HLD.md · Owner: pia\_manager · Status: `#raw` · `#edit` · `#last_edit`: 2026-12-26T17:54Z · `#last_fast_review`: 2026-12-26T04:43Z · `#last_full_review`: 2026-12-26T04:39Z · `#last_user_approval`: pending
+Parent: [PIA\_prose\_information\_architecture\_\_AA](../PIA_prose_information_architecture__AA.md) · Exports To: src/nn/PIA/docs/PIA\_\_HLD.md · Owner: pia\_manager · Status: `#raw` · `#edit` · `#last_edit`: 2026-12-27T07:04Z · `#last_fast_review`: 2026-12-26T04:43Z · `#last_full_review`: 2026-12-26T04:39Z · `#last_user_approval`: pending
 
 Related: [code\_to\_design\_\_AA](../../code_to_design/code_to_design__AA.md) · [design\_to\_main\_\_AA](../../design_to_main/design_to_main__AA.md) · [benchmark\_systems\_\_AA](../../benchmark_systems/benchmark_systems__AA.md) · [NN\_glossary](../glossaries/docs/NN_glossary.md)
 
@@ -92,7 +92,7 @@ Steps 1 and 2 can start together.
 2. **Run the closed loop once, by hand,** on one small project, with a first, simple version of the `code_to_design` prompt. Expect a poor score. One run can't prove which pieces matter most, but it shows where to look first.
 3. **Make the loop run by itself,** with the comparison rebuild and several runs of each.
 4. Build the judge\_runner, and put the cold read and the word judges on it.
-5. **Add one piece at a time,** starting with whatever the loop shows is failing. Our first guess is the judge for truth. Most other pieces in the tables above wait until the loop shows they matter. The loop can't show that for authority, upkeep, conflicts between docs or the list of what depends on what, because it skips approval, and each run writes one design for one project that then stays the same. We build those when problems in our own docs show the need.
+5. **Add one piece at a time,** starting with whatever the loop shows is failing. Our first guess is the judge for truth. Most other pieces in the tables above wait until the loop shows they matter. The loop can't show that for authority, upkeep, conflicts between docs or the list of what depends on what, because it skips approval, and each run writes one design for one project that then stays the same. So those don't wait for the loop: we build each one as soon as its `NN_value` is clearly above 0, and drop it otherwise.
 6. **Take a public benchmark,** and publish what helped and what didn't.
 
 ## Notes
