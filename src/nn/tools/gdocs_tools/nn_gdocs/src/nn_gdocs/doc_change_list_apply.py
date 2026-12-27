@@ -267,6 +267,18 @@ def _find_landed(expected: str, after: str, pos: int, new_text: str) -> int | No
     return min((max(copy + pos - start, 0) for copy in copies), key=lambda found: abs(found - pos))
 
 
+def _lines_are_back(old_text: str, new_text: str, expected: str, after: str) -> bool:
+    """Whether a change only deleted whole lines, such as a table row, and after still has them.
+
+    The place itself doesn't show it, because the line below the deleted ones is there either way.
+    after must hold more copies than expected does: the same list may add the lines again elsewhere, to move them.
+    """
+    if new_text or not old_text.strip() or not old_text.endswith("\n"):
+        return False
+    lines = f"\n{old_text}"
+    return len(_all_positions(f"\n{after}", lines)) > len(_all_positions(f"\n{expected}", lines))
+
+
 def _refuse(index: int, op: str, status: str, reason: str, **extra: Any) -> dict[str, Any]:
     return {"index": index, "op": op, "status": status, "reason": reason, **extra}
 
@@ -1009,6 +1021,8 @@ def _apply_in_one_mode(
             continue
         pos = where[local]
         found = pos if whole_doc_matches else _find_landed(expected, after_text, pos, loc.new_text)
+        if not whole_doc_matches and _lines_are_back(plan.visible_text[loc.text_pos : loc.text_pos + loc.old_len], loc.new_text, expected, after_text):
+            found = None
         if found is not None and loc.kind and loc.requests and written:
             at = char_starts[found] if found < len(char_starts) else -1
             ids = {sid for start, end, new in restyled if start <= at < end for sid in new}
@@ -1019,7 +1033,8 @@ def _apply_in_one_mode(
                 ids = ids or {sid for start, end, new in suggested_runs if start < paragraph_end <= end for sid in new & grown}
                 res["suggestion_ids"] = sorted(ids)
         if found is not None:
-            res["paragraph"] = _paragraph_at(after_text, found + len(loc.new_text) - len(loc.new_text.lstrip("\n")))
+            if loc.cells is None:  # where a row was deleted, the next row's text would be taken for it
+                res["paragraph"] = _paragraph_at(after_text, found + len(loc.new_text) - len(loc.new_text.lstrip("\n")))
             if (suggested_runs or restyled) and loc.requests and found < len(char_starts) and not loc.kind:
                 # Words that the change removes stand right beside the place of its new text, or where that would be.
                 # A chip or a picture has no character here, so a deletion is looked for from the end of the character before it.
