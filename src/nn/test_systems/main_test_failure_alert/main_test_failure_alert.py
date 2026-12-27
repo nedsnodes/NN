@@ -34,7 +34,7 @@ Run: {url}
 2. If the merge caused it, fix it at once in a new pull request, or take the merge back with one: git revert {sha}
 3. If the failed test has nothing to do with the merge, it probably fails only now and then: {owner} has the test's owner fix it.
 Others go on merging meanwhile."""
-AUTHOR_ACTS = "{author} merged this, so {author} does the steps below and tells {owner} in one line what was done or which test fails by chance. Nobody else gets this message."
+AUTHOR_ACTS = "{author} merged this, so {author} does the steps below and tells {owner} in one line what was done or which test fails by chance. Only {author} and {owner} get this message."
 OWNER_ACTS = "Only {owner} has this message, because {why}. {owner}: find who can fix it, and see that the steps below are done."
 
 Fetch = Callable[[str], object]
