@@ -9,21 +9,24 @@ It checks, in plain code, and refuses unless every check passes:
   - the worktree ~/NN-worktrees/NAME has no uncommitted changes, and neither its HEAD nor any NAME/* branch has a
     commit missing from origin's branches and pull requests (other agents' branches in the shared repository don't count);
   - NAME isn't nn-leader, unless --hand-off: nn-leader hands off but never parks.
-It then tells the agent to end its turn with its session handoff note, which the next session gets (named_agent_session_handoff_note.py).
-Then it starts a helper tmux session, which outlives the agent. It waits up to 30 minutes for the
+It then tells the agent to write its session handoff note to a file and end its turn; the next session gets the note
+(named_agent_session_handoff_note.py). It starts a helper tmux session, which outlives the agent. It waits up to 30 minutes for the
 agent's turn to end (a message that arrived just before the
 park keeps it working, and killing it then would lose the message; after 30 minutes it leaves the session running and
 reports a failed park).
 
 A park then keeps the session open until it has been quiet for NAMED_AGENT_PARK_QUIET_WAIT_S, because the next message
-often comes within minutes and would cost a new start:
+often comes within minutes and would cost a new start. After a message from the user it waits NAMED_AGENT_PARK_USER_QUIET_WAIT_S:
   - While it waits, the helper's session is called NAME-quiet-park, and messages reach NAME as usual. A new turn in NAME
-    cancels the park: the helper ends, and NAME parks again later.
-    A turn that follows the parking turn with no pause that the helper can see counts as part of it, and doesn't cancel.
+    doesn't cancel the park: the helper waits for it to end, and for a background command that it left running, and then
+    starts the quiet wait again. named_agent_context_handoff_hook tells NAME at each prompt that the park goes on.
+    A turn that follows the parking turn with no pause that the helper can see counts as part of it.
     Parking or handing off again first ends a helper that is still waiting, even if a check then refuses the new park.
-  - After the quiet time the helper renames its session NAME-park, and named_agent_message_wake_hook then holds new
-    messages. A message sent just before that may still be on its way, so the helper watches for 20 seconds more, and a
-    new turn still cancels the park.
+  - After the quiet time, if NAME had a new turn, the helper checks the worktree again. If work in it isn't saved, it
+    cancels the park and tells NAME why.
+  - Then it renames its session NAME-park, and named_agent_message_wake_hook holds new messages. A message sent just
+    before that may still be on its way, so the helper watches for 20 seconds more, and after a new turn it takes the name
+    NAME-quiet-park again and goes on waiting.
 A hand-off has no quiet wait: its helper is called NAME-park from the start, and waits at least 20 seconds for the turn to end. The same goes for a park whose config
 says "park_quiet_wait_s": 0, as the end_to_end_test's does.
 
@@ -46,6 +49,7 @@ handing_off, 1 for not_ready_to_park, 2 for error. --dry-run runs every check an
 from __future__ import annotations
 
 import argparse
+import contextlib
 import dataclasses
 import json
 import shlex
@@ -55,15 +59,18 @@ import time
 import uuid
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
+from datetime import datetime
 from pathlib import Path
 
 from nn.agent_systems.named_agents.named_agent_context_handoff_hook import (
     CONTEXT_WINDOW_TOKENS,
+    QUIET_PARK_SESSION_SUFFIX,
     context_tokens_or_none,
     handoff_threshold,
     is_coder,
 )
 from nn.agent_systems.named_agents.named_agent_message_wake_hook import PARK_SESSION_SUFFIX, find_live_session
+from nn.agent_systems.named_agents.named_agent_session_dialog import Turn, read_session_dialog
 from nn.agent_systems.named_agents.named_agent_session_handoff_note import add_session_list_line
 from nn.agent_systems.named_agents.named_agent_session_record import find_session_transcript, write_parked_session_record
 from nn.agent_systems.named_agents.named_agent_start import (
@@ -76,6 +83,7 @@ from nn.agent_systems.named_agents.named_agent_start import (
     start_named_agent,
 )
 from nn.agent_systems.named_agents.send_named_agent_alert import ALERTS_LOG_NAME, start_named_agent_alert
+from nn.agent_systems.named_agents.send_named_agent_message import run_send_named_agent_message
 
 NAMED_AGENT_PARK_TOOL_NAME = "named_agent_park"
 NAMED_AGENT_PARK_MODULE = "nn.agent_systems.named_agents.named_agent_park"
@@ -87,10 +95,12 @@ NAMED_AGENT_PARK_HELPER_DELAY_S = 20
 # How long a parked agent's session stays open for the next message. nn-agents.json's park_quiet_wait_s overrides it.
 NAMED_AGENT_PARK_QUIET_WAIT_S = 600
 NAMED_AGENT_PARK_QUIET_WAIT_CONFIG_KEY = "park_quiet_wait_s"
-# The helper's tmux session while it waits. It ends in -park, so no agent can have this name.
-NAMED_AGENT_QUIET_PARK_HELPER_SUFFIX = "-quiet-park"
+# After a message from the user, who may take longer to answer than another agent.
+NAMED_AGENT_PARK_USER_QUIET_WAIT_S = 3600
 NAMED_AGENT_PARK_BUSY_WAIT_S = 1800
+CANCELLED_PARK_SESSION_SUFFIX = "-cancelled-park"  # the helper's tmux session while it tells NAME that its park is cancelled
 SESSION_BUSY_STATUSES = ("busy", "waiting")  # waiting: its turn has stopped at a question
+SESSION_BACKGROUND_COMMAND_STATUS = "shell"  # no turn, but a background command runs
 NAMED_AGENT_PARK_KILL_WAIT_S = 60
 NAMED_AGENT_PARK_COMMAND_TIMEOUT_S = 30
 NAMED_AGENT_PARK_FETCH_TIMEOUT_S = 120
@@ -187,6 +197,12 @@ def check_named_agent_park(name: str, account: str, *, hand_off: bool, paths: Na
         check_named_agent_start_inputs(name, account, paths)
     except NamedAgentStartError as error:
         reasons.append(f"the session couldn't be started again: {error}")
+    return reasons + find_unsaved_work(name, worktree, run)
+
+
+def find_unsaved_work(name: str, worktree: Path, run: Runner) -> list[str]:
+    """A reason for uncommitted changes, and one for commits that aren't on origin."""
+    reasons: list[str] = []
     status = run_named_agent_park_command(["git", "-C", str(worktree), "status", "--porcelain"], run)
     if status.returncode != 0:
         raise NamedAgentParkError(f"git status failed in {worktree}: {status.stderr.strip()}")
@@ -203,7 +219,7 @@ def build_named_agent_park_helper_command(name: str, account: str, *, hand_off: 
     inner += ["--config", str(paths.config), "--quiet-wait-s", str(quiet_wait_s)]
     if hand_off:
         inner.append("--hand-off")
-    suffix = NAMED_AGENT_QUIET_PARK_HELPER_SUFFIX if quiet_wait_s else PARK_SESSION_SUFFIX
+    suffix = QUIET_PARK_SESSION_SUFFIX if quiet_wait_s else PARK_SESSION_SUFFIX
     return ["tmux", "new-session", "-d", "-s", f"{name}{suffix}", "-c", str(Path.home()), *inner]
 
 
@@ -217,6 +233,7 @@ def run_named_agent_park_helper(
     run: Runner = subprocess.run,
     sleep: Callable[[float], None] = time.sleep,
     log: Callable[[str], None] = print,
+    wall_time: Callable[[], float] = time.time,
 ) -> int:
     """Inside the helper session: end NAME's session once it is quiet, and for a hand-off start it again."""
     log(f"{NAMED_AGENT_PARK_TOOL_NAME}: helper for {name}, hand_off={hand_off}")
@@ -239,13 +256,14 @@ def run_named_agent_park_helper(
         log(f"{NAMED_AGENT_PARK_TOOL_NAME}: waited {waited_s}s more for {name}'s turn to end")
     if quiet_wait_s:
         try:
-            is_quiet = wait_until_quiet(name, quiet_wait_s, paths, run, sleep)
+            unsaved = wait_until_ready_to_close(name, quiet_wait_s, paths, run, sleep, log, wall_time)
+            if unsaved:
+                log(f"{NAMED_AGENT_PARK_TOOL_NAME}: {name}'s park is cancelled: {' '.join(' '.join(unsaved).split())}")
+                tell_agent_that_park_is_cancelled(name, unsaved, run)
+                return 0
         except NamedAgentParkError as error:
             what_to_do = f"{name} is still running. Ask it to run named_agent_park again."
             return report_named_agent_park_helper_failure(name, str(error), paths, run, log, what_to_do=what_to_do)
-        if not is_quiet:
-            log(f"{NAMED_AGENT_PARK_TOOL_NAME}: {name} started a new turn, so its park is cancelled")
-            return 0
     ending_transcript = find_ending_session_transcript(name, paths, log)
     previous_transcript = ending_transcript if hand_off else None
     start_by_hand = build_start_by_hand_advice(name, account, previous_transcript)
@@ -288,41 +306,119 @@ def run_named_agent_park_helper(
     return 0
 
 
-def wait_until_quiet(name: str, quiet_wait_s: int, paths: NamedAgentParkPaths, run: Runner, sleep: Callable[[float], None]) -> bool:
-    """Wait out the quiet time, then take the name NAME-park and watch a little longer; False as soon as NAME starts a new turn."""
+def wait_until_ready_to_close(
+    name: str,
+    quiet_wait_s: int,
+    paths: NamedAgentParkPaths,
+    run: Runner,
+    sleep: Callable[[float], None],
+    log: Callable[[str], None],
+    wall_time: Callable[[], float],
+) -> list[str]:
+    """Wait until NAME has been quiet long enough and take the name NAME-park; or return what isn't saved in its worktree.
+
+    Call it when the turn that ran the park command has ended.
+    """
+    waiting, closing = f"{name}{QUIET_PARK_SESSION_SUFFIX}", f"{name}{PARK_SESSION_SUFFIX}"
+    # A command that ran before the park, such as a watcher, doesn't hold it up; one that a later turn starts does.
+    ignores_background_command = read_session_status(name, paths) == SESSION_BACKGROUND_COMMAND_STATUS
+    had_new_turn = False
+
+    def is_quiet() -> bool:
+        status = read_session_status(name, paths)
+        if status == SESSION_BACKGROUND_COMMAND_STATUS:
+            return ignores_background_command or not had_new_turn
+        return status not in SESSION_BUSY_STATUSES
 
     def stays_quiet(seconds: int) -> bool:
         for _ in range(seconds):
             sleep(1)  # a model's turn takes longer than this, so no turn goes unseen
-            if is_session_busy(name, paths):
+            if not is_quiet():
                 return False
         return True
 
-    if not stays_quiet(quiet_wait_s):
+    def rename_helper(old: str, new: str) -> None:
+        renamed = run_named_agent_park_command(["tmux", "rename-session", "-t", f"={old}", new], run)
+        if renamed.returncode != 0:  # senders go by this name: under the wrong one, a message is lost or held up
+            raise NamedAgentParkError(f"tmux couldn't rename {old} to {new}, so {name} was left running: {renamed.stderr.strip()}")
+
+    while True:
+        wait_s = choose_quiet_wait_s(name, quiet_wait_s, paths, log, wall_time())
+        log(f"{NAMED_AGENT_PARK_TOOL_NAME}: waiting until {name} has been quiet for {wait_s}s")
+        if stays_quiet(wait_s):
+            unsaved = find_unsaved_work(name, paths.worktree(name), run) if had_new_turn else []
+            if is_quiet():  # the check can take a while
+                if unsaved:
+                    # Under the old name, the context hook would tell NAME that its park goes on.
+                    rename_helper(waiting, f"{name}{CANCELLED_PARK_SESSION_SUFFIX}")
+                    return unsaved
+                rename_helper(waiting, closing)
+                if stays_quiet(NAMED_AGENT_PARK_HELPER_DELAY_S):
+                    return []
+                rename_helper(closing, waiting)
+        had_new_turn = True
+        log(f"{NAMED_AGENT_PARK_TOOL_NAME}: {name} started a new turn; the park goes on when it has ended")
+        while not is_quiet():
+            sleep(1)
+
+
+def choose_quiet_wait_s(name: str, quiet_wait_s: int, paths: NamedAgentParkPaths, log: Callable[[str], None], now_ts: float) -> int:
+    """The length of a quiet wait that begins at now_ts: longer if the user wrote NAME's last message, or wrote one a short while ago."""
+    if quiet_wait_s >= NAMED_AGENT_PARK_USER_QUIET_WAIT_S:
+        return quiet_wait_s
+    try:
+        messages = [turn for turn in read_session_dialog(find_running_session_transcript(name, paths)).turns if not turn.speaker.startswith("AGENT")]
+    except (OSError, ValueError, KeyError, TypeError) as error:
+        log(f"{NAMED_AGENT_PARK_TOOL_NAME}: warning: can't tell whether the user wrote to {name}: {type(error).__name__}: {error}")
+        return quiet_wait_s
+    earliest = now_ts - NAMED_AGENT_PARK_USER_QUIET_WAIT_S
+    user_wrote = any(turn.speaker == "USER" and (turn is messages[-1] or was_sent_since(turn, earliest)) for turn in messages)
+    return NAMED_AGENT_PARK_USER_QUIET_WAIT_S if user_wrote else quiet_wait_s
+
+
+def was_sent_since(turn: Turn, earliest_ts: float) -> bool:
+    try:
+        return datetime.fromisoformat(turn.timestamp).timestamp() >= earliest_ts
+    except ValueError:  # it has no time
         return False
-    waiting, closing = f"{name}{NAMED_AGENT_QUIET_PARK_HELPER_SUFFIX}", f"{name}{PARK_SESSION_SUFFIX}"
-    renamed = run_named_agent_park_command(["tmux", "rename-session", "-t", f"={waiting}", closing], run)
-    if renamed.returncode != 0:  # without that name, senders would go on writing to a session that is about to end
-        raise NamedAgentParkError(f"tmux couldn't rename {waiting} to {closing}, so {name} was left running: {renamed.stderr.strip()}")
-    return stays_quiet(NAMED_AGENT_PARK_HELPER_DELAY_S)
 
 
-def find_ending_session_transcript(name: str, paths: NamedAgentParkPaths, log: Callable[[str], None]) -> Path | None:
-    """The transcript of NAME's running session, or None with a log line: a hand-off goes on without it.
+def tell_agent_that_park_is_cancelled(name: str, unsaved: list[str], run: Runner) -> None:
+    text = (
+        "Your park is cancelled, because your worktree was no longer ready at the end of the quiet wait:\n"
+        + "\n".join(f"- {reason}" for reason in unsaved)
+        + "\nFix this, and then run named_agent_park again."
+    )
+    outcome = run_send_named_agent_message(NAMED_AGENT_PARK_TOOL_NAME, name, text, run)
+    if not outcome.reached:
+        raise NamedAgentParkError(f"{name}'s park was cancelled because of unsaved work, and it couldn't be told so: {outcome.problem}")
+
+
+def find_running_session_id(name: str, paths: NamedAgentParkPaths) -> str:
+    """The ID of NAME's running session; raises OSError, ValueError, KeyError or TypeError if nothing names it.
 
     Claude Code's own record comes first, because a /clear gives the session an ID that named_agent_start never recorded.
     """
-    try:
-        live = find_live_session(name, paths.sessions_folder)
-        session_id = live.get("sessionId") if live else None
-        session_id = session_id or json.loads(paths.session_record(name).read_text(encoding="utf-8"))["session_id"]
-        transcript = find_session_transcript(str(uuid.UUID(str(session_id))), paths.claude_projects_folder)
-        problem = f"session {session_id} has no transcript"
-    except (OSError, ValueError, KeyError, TypeError) as error:
-        transcript, problem = None, f"{type(error).__name__}: {error}"
+    live = find_live_session(name, paths.sessions_folder)
+    session_id = live.get("sessionId") if live else None
+    return str(uuid.UUID(str(session_id or json.loads(paths.session_record(name).read_text(encoding="utf-8"))["session_id"])))
+
+
+def find_running_session_transcript(name: str, paths: NamedAgentParkPaths) -> Path:
+    session_id = find_running_session_id(name, paths)
+    transcript = find_session_transcript(session_id, paths.claude_projects_folder)
     if transcript is None:
-        log(f"{NAMED_AGENT_PARK_TOOL_NAME}: warning: the new session can't read {name}'s old dialog: {problem}")
+        raise FileNotFoundError(f"session {session_id} has no transcript")
     return transcript
+
+
+def find_ending_session_transcript(name: str, paths: NamedAgentParkPaths, log: Callable[[str], None]) -> Path | None:
+    """The transcript of NAME's running session, or None with a log line: a hand-off goes on without it."""
+    try:
+        return find_running_session_transcript(name, paths)
+    except (OSError, ValueError, KeyError, TypeError) as error:
+        log(f"{NAMED_AGENT_PARK_TOOL_NAME}: warning: the new session can't read {name}'s old dialog: {type(error).__name__}: {error}")
+        return None
 
 
 def can_session_be_reopened(name: str, transcript: Path) -> bool:
@@ -333,9 +429,14 @@ def can_session_be_reopened(name: str, transcript: Path) -> bool:
     return tokens is not None and tokens / CONTEXT_WINDOW_TOKENS < handoff_threshold(name)
 
 
-def is_session_busy(name: str, paths: NamedAgentParkPaths) -> bool:
+def read_session_status(name: str, paths: NamedAgentParkPaths) -> object:
+    """Claude Code's status of NAME's live session, or None if it isn't live."""
     session = find_live_session(name, paths.sessions_folder)
-    return session is not None and session.get("status") in SESSION_BUSY_STATUSES
+    return session.get("status") if session else None
+
+
+def is_session_busy(name: str, paths: NamedAgentParkPaths) -> bool:
+    return read_session_status(name, paths) in SESSION_BUSY_STATUSES
 
 
 def build_start_by_hand_advice(name: str, account: str, previous_transcript: Path | None = None) -> str:
@@ -458,7 +559,7 @@ def main(arguments: Sequence[str], paths: NamedAgentParkPaths | None = None, run
     try:
         if not args.dry_run:
             # An earlier park may still be waiting for quiet. There is usually none, so a failure is fine.
-            run_named_agent_park_command(["tmux", "kill-session", "-t", f"={args.name}{NAMED_AGENT_QUIET_PARK_HELPER_SUFFIX}"], run)
+            run_named_agent_park_command(["tmux", "kill-session", "-t", f"={args.name}{QUIET_PARK_SESSION_SUFFIX}"], run)
         read_named_agent_park_config(paths)  # a hand-off needs a usable config too, for the helper's alerts
         quiet_wait_s = 0 if args.hand_off else read_named_agent_park_quiet_wait_s(paths)
         reasons = check_named_agent_park(args.name, args.account, hand_off=args.hand_off, paths=paths, run=run)
@@ -478,7 +579,11 @@ def main(arguments: Sequence[str], paths: NamedAgentParkPaths | None = None, run
         if args.dry_run:
             output["planned_actions"] = [
                 f"start a helper tmux session, which ends session {args.name} "
-                + (f"once it has been quiet for {quiet_wait_s}s" if quiet_wait_s else f"in {NAMED_AGENT_PARK_HELPER_DELAY_S}s")
+                + (
+                    f"once it has been quiet for {quiet_wait_s}s, or longer if the user wrote to it lately"
+                    if quiet_wait_s
+                    else f"in {NAMED_AGENT_PARK_HELPER_DELAY_S}s"
+                )
                 + (" and starts a fresh one" if args.hand_off else "")
             ]
             return print_named_agent_park_output(output)
@@ -486,7 +591,9 @@ def main(arguments: Sequence[str], paths: NamedAgentParkPaths | None = None, run
         if started.returncode != 0:
             raise NamedAgentParkError(f"tmux could not start {command[4]}: {started.stderr.strip()}")
         output["changed"] = True
-        output["next"] = build_named_agent_park_next_step(args.name, hand_off=args.hand_off, quiet_wait_s=quiet_wait_s)
+        output["next"] = build_named_agent_park_next_step(
+            args.name, prepare_session_handoff_note(args.name, paths), hand_off=args.hand_off, quiet_wait_s=quiet_wait_s
+        )
         return print_named_agent_park_output(output)
     except NamedAgentParkError as error:
         output.update(output_state="error", reasons=[str(error)])
@@ -500,17 +607,36 @@ def main(arguments: Sequence[str], paths: NamedAgentParkPaths | None = None, run
         return print_named_agent_park_output(output, f"error: unexpected {type(error).__name__}: {error}")
 
 
-def build_named_agent_park_next_step(name: str, *, hand_off: bool, quiet_wait_s: int) -> str:
+def prepare_session_handoff_note(name: str, paths: NamedAgentParkPaths) -> Path | None:
+    """The file for this session's note, in a folder that now exists; None if nothing tells which session NAME runs."""
+    try:
+        note = paths.session_handoff_note(name, find_running_session_id(name, paths))
+    except (OSError, ValueError, KeyError, TypeError):
+        return None
+    with contextlib.suppress(OSError):  # the agent then finds out itself when it writes the file
+        note.parent.mkdir(parents=True, exist_ok=True)
+    return note
+
+
+def build_named_agent_park_next_step(name: str, note: Path | None, *, hand_off: bool, quiet_wait_s: int) -> str:
     """What the agent must do once its park or hand-off has started."""
-    helper = f"{name}{NAMED_AGENT_QUIET_PARK_HELPER_SUFFIX if quiet_wait_s else PARK_SESSION_SUFFIX}"
+    helper = f"{name}{QUIET_PARK_SESSION_SUFFIX if quiet_wait_s else PARK_SESSION_SUFFIX}"
+    if note:
+        write_note = (
+            f"write your session handoff note to {note} now, or bring it up to date if it is there already, and then end your turn. "
+            "Don't put the note in the chat: end with what the user still needs to hear, or with one short line. "
+        )
+    else:
+        write_note = (
+            "end your turn now with your session handoff note as your last message, because no file can be named for it: it isn't known which session you run. "
+        )
     return (
-        "end your turn now with your session handoff note: your next session gets your last message word for word, with this session's dialog. Write at most about ten lines, "
+        f"{write_note}Your next session gets the note word for word, with this session's dialog. Write at most about ten lines, "
         "and only what no doc, task row, Git or GitHub holds: what you are in the middle of and the next step; who waits for whom; what you deliberately aren't doing yet. "
-        "If there is nothing, say so in one line. Only your last message is passed on, so if you get another turn after this one, end that one with your whole session handoff note again. "
+        "If there is nothing, write that in one line. "
         "If a message has just arrived, act on it first. If it needs more than this turn, such as background work, "
-        f"first cancel the {'hand-off' if hand_off else 'park'} (tmux kill-session -t ={helper}). "
-        f"{'A later turn usually cancels the park too. ' if quiet_wait_s else ''}"
-        "Once it is cancelled, run the same command again when your work is done"
+        f"first cancel the {'hand-off' if hand_off else 'park'} (tmux kill-session -t ={helper}), and run the same command again when your work is done."
+        f"{' A later turn does not cancel the park: it goes on by itself once you have been quiet long enough again.' if quiet_wait_s else ''}"
     )
 
 
