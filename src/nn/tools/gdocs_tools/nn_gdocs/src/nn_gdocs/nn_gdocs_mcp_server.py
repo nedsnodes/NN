@@ -326,7 +326,8 @@ def gdocs_doc_change_list_apply(
     and detaches their comments),
     {"op": "comment", "find": T, "text": COMMENT}, or
     {"op": "reply", "comment_id" or "suggestion_id": ID, "text": REPLY, "resolve": true?} (resolve is refused unless an agent started the thread), or
-    {"op": "table_row_insert", "find": TEXT_IN_A_ROW, "cells": [CELL, ...]} (a new row below that row), or
+    {"op": "table_row_insert", "find": TEXT_IN_A_ROW, "cells": [CELL, ...]} (a new row below that row),
+    {"op": "table_row_delete", "row_key": FIRST_CELL} (refused for a table's first row or a row with a person's open comment or suggestion; returns its ``cells``), or
     {"op": "table_cell_set", "row_key": FIRST_CELL, "column": HEADER, "text": NEW, "expect": OLD} (refused as
     expect_mismatch unless the cell still reads OLD: a compare-and-swap, for example to claim a task row).
     Each change made as a suggestion returns its ``suggestion_ids``. In a person's thread, a reply that starts with Suggested must

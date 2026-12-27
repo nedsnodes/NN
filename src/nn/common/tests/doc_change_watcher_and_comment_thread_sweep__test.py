@@ -25,11 +25,15 @@ OWNER = "page_owner"
 NOW = datetime.fromisoformat(CHANGED).astimezone(UTC) + timedelta(minutes=3)
 
 # What the sweep gets from nn-gdocs: two docs, each with a comment of the user's on text that is gone, answered by an agent.
-# A doc in DECIDED has instead a suggestion of an agent's that the user accepted.
+# A doc in DECIDED has instead a suggestion of an agent's that the user accepted. NOTIFIED has the names in each doc's header entry.
 FAKE_NN_GDOCS = """
-import json, sys
+import json, pathlib, sys
 arguments = sys.argv[1:]
-if "list-folder" in arguments:
+if "notified_agents_change" in arguments:
+    with open(pathlib.Path(__file__).parent / "entry_removals", "a") as removals:
+        removals.write(arguments[arguments.index("notified_agents_change") + 1] + "\\n")
+    print("{}")
+elif "list-folder" in arguments:
     files = [{"id": i, "name": f"NN Page {i}", "mimeType": DOC, "folder": "", "modifiedTime": CHANGED} for i in DOC_IDS]
     print(json.dumps({"output_state": "ok", "files": files}))
 else:
@@ -47,6 +51,7 @@ else:
     lists = {name: [] for name in ("links", "suggestions", "code_blocks", "threads_awaiting_agent")}
     tab = {"tab_id": "t.0", "title": "Tab 1"}
     page = {"title": f"NN Page {doc_id}", "text": HEADER + "Text.", "header_before_first_hr": HEADER, "tab_id": "t.0", "tabs": [tab]}
+    page |= {"revision_id": "revision_1", "notified_agents": NOTIFIED}
     print(json.dumps({"output_state": "ok", **threads, **lists, **page}))
 """
 # The sweep runs the program named python beside nn-gdocs to close a thread. This one fails for one doc.
@@ -81,7 +86,7 @@ def _reply(**out) -> SimpleNamespace:
     return SimpleNamespace(returncode=0, stdout=json.dumps({"output_state": "ok"} | out), stderr="")
 
 
-def _watcher(tmp_path: Path, capsys: pytest.CaptureFixture[str], *, doc_ids: list[str], decided: list[str]) -> RunRound:
+def _watcher(tmp_path: Path, capsys: pytest.CaptureFixture[str], *, doc_ids: list[str], decided: list[str], notified: tuple[str, ...] = ()) -> RunRound:
     """The watcher after its first round, which only finds out where the changes start. Gives a function that runs one more and returns its report."""
     home, programs = tmp_path / "home", tmp_path / "programs"
     config = {"folder_id": "Folder", "manifesto_doc_id": "Manifesto", "human_user_ids": ["1"], "agent_user_ids": {"2": "Agent"}}
@@ -90,8 +95,9 @@ def _watcher(tmp_path: Path, capsys: pytest.CaptureFixture[str], *, doc_ids: lis
         path.parent.mkdir(parents=True)
         path.write_text(json.dumps(content))
     programs.mkdir()
-    header = f"Parent: x · Owner: {OWNER} · Status: #raw\n\n"
-    values = f"DOC, CHANGED, DOC_IDS, FAILS_FOR, DECIDED, HEADER = {(DOC, CHANGED, doc_ids, B, decided, header)}"
+    entry = f"Notified of user edits: {', '.join(notified)} · " if notified else ""
+    header = f"Parent: x · Owner: {OWNER} · {entry}Status: #raw\n\n"
+    values = f"DOC, CHANGED, DOC_IDS, FAILS_FOR, DECIDED, HEADER, NOTIFIED = {(DOC, CHANGED, doc_ids, B, decided, header, list(notified))}"
     for name, program in (("nn-gdocs", FAKE_NN_GDOCS), ("python", FAKE_PYTHON)):
         (programs / name).write_text(f"#!{sys.executable}\n{values}\n{program}")
         (programs / name).chmod(0o755)
@@ -147,3 +153,20 @@ def test_the_watcher_says_whom_the_real_sweep_told_of_a_decision(tmp_path, capsy
     assert (done["exit_code"], done["told"], done["written"], done["failed"]) == expected, report
     assert (OWNER in "\n".join(done["reasons"])) != arrives, report
     assert (tmp_path / "sent").read_text().splitlines() == [OWNER]
+
+
+def test_the_watcher_reports_a_doc_whose_header_entry_the_real_sweep_removed(tmp_path, capsys) -> None:
+    """The removal is the only change: the owner, who is also the one in the entry, was told of the decision before."""
+    run_round = _watcher(tmp_path, capsys, doc_ids=[A], decided=[A], notified=(OWNER,))
+    decisions_told = tmp_path / "home/.local/state/nn-agents/comment_thread_sweep/decisions_told.json"
+    decisions_told.parent.mkdir(parents=True)
+    decisions_told.write_text(json.dumps({"suggest.a": "2026-12-26T11:30:00Z"}))
+    removals = tmp_path / "programs" / "entry_removals"
+    for options, removed in ((("--dry-run",), []), ((), [A])):
+        report = run_round(*options)
+        (result,) = _sweeps(report)
+        assert (result["exit_code"], result["written"], result["told"], result["failed"], result["reasons"]) == (0, [A], [], [], []), report
+        assert (removals.read_text().splitlines() if removals.exists() else []) == removed
+        if options:
+            assert report["changed"] is True, report
+    assert not (tmp_path / "sent").exists()
