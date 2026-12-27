@@ -60,6 +60,7 @@ from nn_gdocs.nn_gdocs_errors import (
     AmbiguousTextError,
     ApiNotFoundError,
     ExportTargetExistsError,
+    HeaderLossRefusedError,
     RenameRefusedError,
     ReplyRefusedError,
     RevisionConflictError,
@@ -876,7 +877,8 @@ def build_parser() -> argparse.ArgumentParser:
         "edit-replace-all",
         help="Replace an entire working doc/tab body in one live edit (requires --expected-revision-id).",
         description=(
-            "Replace body below the first horizontal rule (or the whole tab, header included, if it has none) in one live edit. "
+            "Replace body below the first horizontal rule in one live edit. Without such a rule it replaces the whole tab. It is refused if that "
+            "tab has header lines (Parent:, Index: or Owner: with a #tag, and those below), unless the new text starts with such lines too. "
             "Requires --expected-revision-id from a recent read and pins the batchUpdate with requiredRevisionId. "
             "Also runs Drive revisions.list as an extra sole-editor check (note: Drive merges Google Docs revisions, "
             "so that check can miss recent edits by others and is not a safety guarantee on its own). "
@@ -1568,6 +1570,7 @@ def run_nn_gdocs_cli(argv: list[str] | None = None) -> int:
     except (
         AmbiguousTextError,
         SoleEditorRefusedError,
+        HeaderLossRefusedError,
         RenameRefusedError,
         SuggestionAcceptRefusedError,
         SuggestTagRefusedError,

@@ -216,7 +216,7 @@ nn-gdocs -a agy format-tables <DOC_ID> --expected-revision-id <REV_ID>
 # List Pageless tables wider than 648 PT (or --max-width) in every doc in a folder and the folders below it (read-only; exit 1 if any):
 nn-gdocs -a agy check-table-widths <FOLDER_ID>
 
-# Replace body below the first horizontal rule in one live edit (--expected-revision-id is required):
+# Replace body below the first horizontal rule in one live edit (--expected-revision-id is required). Without such a rule it replaces the whole tab, and is refused if that has header lines, unless the new text starts with header lines too:
 nn-gdocs -a agy edit-replace-all <DOC_ID> --from-md body.md --expected-revision-id <REV_ID>
 ```
 

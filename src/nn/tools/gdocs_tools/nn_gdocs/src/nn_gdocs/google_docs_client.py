@@ -55,11 +55,13 @@ from nn_gdocs.doc_text_index import (
     ParagraphPlace,
     TextAround,
     TextRange,
+    _first_horizontal_rule_index,
     body_end_index,
     body_ends_in_link,
     build_char_index_map,
     collect_tab_suggestion_ids,
     find_header_last_edit_range,
+    find_header_lines,
     find_text_range,
     paragraph_at,
     render_accepted_markdown,
@@ -69,6 +71,7 @@ from nn_gdocs.doc_text_index import (
     short_links_as_words,
     split_heading_marks,
     split_list_markers,
+    starts_with_header_lines,
     text_around,
     utf16_len,
 )
@@ -81,6 +84,7 @@ from nn_gdocs.nn_gdocs_errors import (
     ApiServerError,
     DocFullError,
     ExportTargetExistsError,
+    HeaderLossRefusedError,
     RenameRefusedError,
     ReplyRefusedError,
     RevisionConflictError,
@@ -3071,6 +3075,8 @@ class GoogleDocsClient:
 
         Refused (``SuggestTagRefusedError``) on a #suggest doc unless write_mode is EDIT, for an edit that is all PAC.
 
+        Refused (``HeaderLossRefusedError``) on a tab with header lines but no horizontal rule, unless ``text`` starts with header lines.
+
         Requires ``expected_revision_id`` from a recent read and pins the ``batchUpdate``
         with ``writeControl.requiredRevisionId`` so any edit since that read causes a
         clean refusal. Also runs Drive ``revisions.list`` as an extra sole-editor check,
@@ -3100,10 +3106,18 @@ class GoogleDocsClient:
             )
         how = how_to_change(raw, effective_tab, tab_id_only)
         _refuse_direct_on_suggest(raw, write_mode, f"replace the body of {doc_id}", tab_id=effective_tab, tab_id_only=tab_id_only)
+        body = _tab_body(raw, effective_tab, tab_id_only)
+        if _first_horizontal_rule_index(body) is None and find_header_lines(body) and not starts_with_header_lines(text):
+            raise HeaderLossRefusedError(
+                f"Refusing to replace the body of {doc_id}: the tab has header lines, such as Owner: and Status:, but no horizontal line below them, so "
+                "the header and its #edit or #suggest tag would be replaced too. Nothing was written. To change parts of the text, use "
+                "doc_change_list_apply (MCP: gdocs_doc_change_list_apply). To replace the whole text, start the new text with the page's header lines, "
+                "as a read shows them."
+            )
         start_idx = _body_start_after_first_hr(raw, tab_id=effective_tab, tab_id_only=tab_id_only)
         end_idx, resolved_tab = body_end_index(raw, tab_id=effective_tab, tab_id_only=tab_id_only)
         names = doc_name_linker(self, doc_id=doc_id, doc_title=str(raw.get("title") or ""))
-        doc_text, starts, *_ = build_char_index_map(select_tab(raw, tab_id=effective_tab, id_only=tab_id_only)[0].get("body", {}).get("content", []))
+        doc_text, starts, *_ = build_char_index_map(body)
         old_body = "".join(char for char, start in zip(doc_text, starts, strict=True) if start >= start_idx)
         payload = build_replace_all_requests(
             names.write_out_short_links(text, replaced=old_body),

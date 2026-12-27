@@ -1420,6 +1420,11 @@ def header_lines_in_text(lines: list[str], *, in_header: bool = False) -> range:
     return range(max(start, 0), end)
 
 
+def starts_with_header_lines(text: str) -> bool:
+    """Whether a tab that holds only ``text`` has header lines, by the same rule as a doc's own (``find_header_lines``)."""
+    return bool(find_header_lines([{"paragraph": {"elements": [{"startIndex": 0, "textRun": {"content": f"{line}\n"}}]}} for line in text.splitlines()]))
+
+
 def _is_monospace_font(font_family: str | None) -> bool:
     if not font_family:
         return False
