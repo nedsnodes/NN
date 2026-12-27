@@ -2335,18 +2335,19 @@ def test_an_item_that_is_moved_added_or_split_is_in_the_list(google, run_command
 
 @pytest.mark.parametrize(
     ("header", "new", "kind"),
-    [(SUGGEST_HEADER, "1. one\n2. two\n", "number"), (HEADER, "2. two\n3. three\n", "text")],
-    ids=["from_1_suggested", "from_2"],
+    [(SUGGEST_HEADER, "1. one\n2. two\n", "number"), (HEADER, "2. two\n3. three\n", "text"), (HEADER, "1. run tests\n2. merge\nNext.\n", "number")],
+    ids=["from_1_suggested", "from_2", "with_the_words_of_an_old_item"],
 )
 def test_a_new_run_in_a_draft_is_a_list_if_it_starts_at_1(google, run_command, draft, header, new, kind) -> None:
-    doc = google.add(google.text(header + "Above.\nBelow.\n"))
+    doc = google.add(google.text(header + "Above.\nBelow.\n"), google.text("x\nrun tests\n", bullet="number"))
     old = doc.lines()
     file = draft()
     _edit(file, ("Above.\n", "Above.\n" + new))
     result = run_command("doc_draft_apply", str(file))
-    lines = [(kind, line.partition(" ")[2] if kind == "number" else line) for line in new.splitlines()]
-    assert result.state == "applied" and doc.lines()[1:] == [("text", "Above."), *lines, ("text", "Below.")], (result, doc.lines())
-    assert any("2. two" in warning for warning in result.out["warnings"]) == (kind == "text"), result
+    lines = [("number", line[3:]) if kind == "number" and line[0].isdigit() else ("text", line) for line in new.splitlines()]
+    assert result.state == "applied" and doc.lines()[1:] == [old[1], *lines, *old[2:]], (result, doc.lines())
+    assert len(set(doc.lists().values())) == (2 if kind == "number" else 1), doc.lists()
+    assert ("2. two" in "\n".join(result.out["warnings"])) == bool(result.out["warnings"]) == (kind == "text"), result
     assert not doc.wrong_indents() and (header == HEADER or doc.lines(accepted=False) == old)
 
 
