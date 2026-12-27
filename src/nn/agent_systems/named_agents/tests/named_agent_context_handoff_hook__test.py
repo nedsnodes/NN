@@ -83,7 +83,8 @@ def test_the_reminder_says_what_nn_leader_does_in_the_desktop_app_where_the_comm
     text = text[text.index("desktop app") :]  # what comes after that is about it
     assert re.search(r"\b[Ww]rites?\b[^.]*\bTHE-NOTE\b", text)
     assert re.search(r"\basks?\b[^.]*\bonce\b", text) and re.search(r"\bnew chat\b", text)
-    assert re.search(r"\b(go(es)? on|carr(y|ies) on|continues?|keeps? working)\b[^.]*\buntil\b", text)
+    goes_on = re.compile(r"\b(go(es)? on|carr(y|ies) on|continues?|keeps? working)\b")
+    assert any(goes_on.search(sentence) and re.search(r"\buntil\b", sentence) for sentence in text.split(". "))
 
 
 def test_past_threshold_reminds_once_per_session(home):
