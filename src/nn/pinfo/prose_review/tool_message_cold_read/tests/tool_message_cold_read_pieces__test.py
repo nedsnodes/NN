@@ -56,7 +56,7 @@ TEST_FILES = [
     "src/nn/tools/a__outside_dependency_test.py",
     "src/nn/tools/conftest.py",
     "src/nn/tools/a_test__common.py",
-    "src/nn/tools/test_a__common.py",
+    "src/nn/tools/tests/test_a__common.py",
 ]
 
 
@@ -80,9 +80,10 @@ def test_which_texts_are_pieces(world):
 
 def test_tests_their_helpers_and_files_outside_the_package_are_not_read(world):
     names = [*TEST_FILES, "scripts/a.py", "src/a.py", "src/nn/tools/a.md"]
-    world.commit({name: source(texts(f"x{number}", 1)) for number, name in enumerate(names)} | {"src/nn/tools/a__common.py": source(texts("a", 1))})
+    programs = {"src/nn/tools/a__common.py": source(texts("a", 1)), "src/nn/tools/test_b__common.py": source(texts("b", 1))}
+    world.commit({name: source(texts(f"x{number}", 1)) for number, name in enumerate(names)} | programs)
     ran = world.run()
-    assert ran["pieces_read"] == 1 and world.batches() == [texts("a", 1)]
+    assert ran["pieces_read"] == 2 and world.batches() == [texts("a", 1) + texts("b", 1)]
 
 
 def test_it_reads_main_as_it_is_on_origin(world):

@@ -139,7 +139,7 @@ class World:
 
     # What is on main
 
-    def commit(self, files: dict[str, str | None]) -> None:
+    def commit(self, files: dict[str, str | bytes | None]) -> None:
         """Changes files on origin's main, which the clone doesn't learn of. None deletes a file."""
         for name, text in files.items():
             path = self.author / name
@@ -147,7 +147,7 @@ class World:
                 path.unlink()
                 continue
             path.parent.mkdir(parents=True, exist_ok=True)
-            path.write_text(text, encoding="utf-8")
+            path.write_bytes(text if isinstance(text, bytes) else text.encode())
         there = ("--git-dir", self.origin, "--work-tree", self.author)
         run_git(*there, "add", "--all", self.author)
         run_git(*there, "commit", "-q", "-m", "Change")

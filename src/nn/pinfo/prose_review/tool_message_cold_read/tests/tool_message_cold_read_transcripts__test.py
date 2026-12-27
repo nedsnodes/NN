@@ -210,12 +210,12 @@ def test_a_guessed_finding_waits_until_its_message_was_seen_5_times(world, trans
     ran = world.run()
     assert ran.code == 0 and ran["findings"] == [] and world.notices == []
     planned = world.run("--dry_run")
-    assert planned["findings_to_send"] == [] and planned["changed"] is False
+    assert planned.code == 0 and planned["findings_to_send"] == [] and planned["changed"] is False
     transcripts.see(piece, 1)
     planned = world.run("--dry_run")
     ran = world.run()
     assert ran.code == 1 and [(found["message"], found["times_seen"]) for found in ran["findings"]] == [(piece, 5)]
-    assert planned["findings_to_send"] == [ran["findings"][0]["id"]] and planned["changed"] is True
+    assert planned.code == 1 and planned["findings_to_send"] == [ran["findings"][0]["id"]] and planned["changed"] is True
     assert world.calls == [] and len(world.notices) == 1
     assert world.run().code == 0 and world.notices == []
 
@@ -295,6 +295,25 @@ def test_the_reader_gets_the_newest_case_of_a_message_with_its_command_and_nearb
     assert "nn-gdocs read NEW-DOC" in command_case and f"NEW-BEFORE {from_command} NEW-AFTER" in command_case and "OLD-" not in brief
     assert "hook" in hook_case.lower() and f"HEARD-BEFORE {from_hook} HEARD-AFTER" in hook_case and "nn-gdocs" not in hook_case
     assert no_case.count(never_seen) == 2  # the message, and when it is shown
+
+
+@pytest.mark.parametrize(
+    ("counts", "shown"),
+    [
+        pytest.param({"The first piece of it": 3, "The second piece of it": 2}, [2], id="the rarest piece's, not the newest"),
+        pytest.param({"The first piece of it": 2, "The second piece of it": 0}, [], id="none, because one never came"),
+        pytest.param({NOT_COUNTED: 2, "The second piece of it": 2}, [2], id="beside a piece that isn't counted"),
+    ],
+)
+def test_which_case_the_reader_gets_of_a_message_with_several_pieces(world, transcripts, counts, shown):
+    """The first piece always came later than the second."""
+    for number, (piece, times) in enumerate(counts.items(), 1):
+        transcripts.see(f"CASE-OF-{number} {piece}", times, days_ago=number)
+    world.commit({tool_path("a"): source(list(counts))})
+    world.messages = [tuple(counts)]
+    world.run()
+    [brief] = [call.brief for call in world.calls if call.kind == READ]
+    assert [number for number in (1, 2) if f"CASE-OF-{number}" in brief] == shown
 
 
 # Nothing secret gets out

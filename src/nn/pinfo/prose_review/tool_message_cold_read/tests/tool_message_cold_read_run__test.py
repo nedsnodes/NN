@@ -29,6 +29,7 @@ from nn.pinfo.prose_review.tool_message_cold_read.tests.tool_message_cold_read_f
     tool_path,
 )
 
+NOT_UTF_8 = b"\xff\xfe caf\xe9"
 REPO = next(parent for parent in Path(__file__).resolve().parents if (parent / "pyproject.toml").exists())
 MODULE_COMMAND = "uv run --project ~/NN python -m nn.pinfo.prose_review.tool_message_cold_read "
 SENT_FIELDS = ("id", "program", "line", "message", "shown_when", "right_step", "reader_step", "reason", "better_wording")
@@ -212,7 +213,7 @@ def test_an_unsent_finding_is_dropped_when_one_of_its_pieces_is_gone_from_main(w
     world.send_failures.clear()
     world.commit({tool_path("a"): source([first])})
     planned = world.run("--dry_run")
-    assert planned["findings_to_send"] == [] and planned["changed"] is False
+    assert planned.code == 0 and planned["findings_to_send"] == [] and planned["changed"] is False
     ran = world.run()
     assert ran.code == 0 and ran["findings"] == [] and world.notices == []
 
@@ -335,6 +336,14 @@ def test_without_a_context_file_on_main_no_model_is_called(world, name):
     assert ran.code == 2 and world.calls == [] and Path(name).name in " ".join(ran["reasons"])
 
 
+@pytest.mark.parametrize(("name", "content"), [("AGENTS.md", None), ("src/nn/pinfo/naming__AA.md", NOT_UTF_8)], ids=["missing", "not UTF-8"])
+def test_a_dry_run_without_a_usable_context_file_on_main_is_an_error(world, name, content):
+    world.add(a=1)
+    world.commit({name: content})
+    before = read_tree(world.home)
+    assert world.run("--dry_run").code == 2 and world.calls == [] and read_tree(world.home) == before
+
+
 @pytest.fixture(scope="module")
 def source_copy(tmp_path_factory):
     """A copy of the repo's src folder, from which a test may take a file away."""
@@ -343,25 +352,41 @@ def source_copy(tmp_path_factory):
     )
 
 
-@pytest.mark.parametrize("name", [f"tool_message_{call}__{kind}" for call in ("list", "read", "compare") for kind in ("mini_agent_setup.json", "prompt.md")])
-def test_without_a_setup_or_prompt_file_no_model_is_called(source_copy, world, tmp_path, monkeypatch, name):
+@pytest.mark.parametrize(
+    ("name", "content", "options"),
+    [
+        *((f"tool_message_{call}__{kind}", None, ()) for call in ("list", "read", "compare") for kind in ("mini_agent_setup.json", "prompt.md")),
+        ("tool_message_list__mini_agent_setup.json", None, ("--dry_run",)),
+        ("tool_message_read__prompt.md", None, ("--dry_run",)),
+        ("tool_message_compare__mini_agent_setup.json", b"{not JSON", ("--dry_run",)),
+        ("tool_message_list__prompt.md", NOT_UTF_8, ("--dry_run",)),
+    ],
+)
+def test_without_a_usable_setup_or_prompt_file_no_model_is_called(source_copy, world, tmp_path, monkeypatch, name, content, options):
     world.add(a=1)
     child = (
         "import pathlib, sys; from nn.pinfo.prose_review.tool_message_cold_read.tests.tool_message_cold_read_fakes__common import World; "
-        "world = World(pathlib.Path(sys.argv[1])); code = world.call_main('run'); print(); print(code, len(world.calls))"
+        "world = World(pathlib.Path(sys.argv[1])); code = world.call_main('run', *sys.argv[2:]); print(); print(code, len(world.calls))"
     )
     monkeypatch.setenv("PYTHONPATH", str(source_copy))
     monkeypatch.setenv("PYTHONDONTWRITEBYTECODE", "1")
+    before = read_tree(world.home)
     [target] = source_copy.rglob(name)
     away = target.rename(target.with_name("away"))
     try:
-        done = subprocess.run([sys.executable, "-c", child, str(tmp_path)], check=False, capture_output=True, text=True, timeout=60)
+        if content is not None:
+            target.write_bytes(content)
+        done = subprocess.run([sys.executable, "-c", child, str(tmp_path), *options], check=False, capture_output=True, text=True, timeout=60)
     finally:
-        away.rename(target)
+        away.replace(target)
     assert "Traceback" not in done.stderr, done.stderr[-300:]
     shown, _, last = done.stdout.strip().rpartition("\n")
     answer = json.loads(shown)
-    assert last == "2 0" and answer["output_state"] == "error" and name in " ".join(answer["reasons"])
+    assert last == "2 0" and answer["output_state"] == "error" and answer["reasons"]
+    if content is None:
+        assert name in " ".join(answer["reasons"])
+    if options:
+        assert read_tree(world.home) == before
 
 
 # Trials and dry runs
@@ -423,19 +448,22 @@ def test_a_dry_run_plans_what_the_next_run_reads_and_writes_nothing(world):
 def test_a_dry_run_says_whether_a_run_has_anything_to_do(world):
     [piece] = texts("a", 1)
     nothing = world.run("--dry_run")
-    assert (nothing["batches"], nothing["findings_to_send"], nothing["changed"]) == ([], [], False)
+    assert (nothing.code, nothing["batches"], nothing["findings_to_send"], nothing["changed"]) == (0, [], [], False)
     world.add(a=1)
     unread = world.run("--dry_run")
-    assert len(unread["batches"]) == 1 and unread["findings_to_send"] == [] and unread["changed"] is True
+    assert unread.code == 0 and len(unread["batches"]) == 1 and unread["findings_to_send"] == [] and unread["changed"] is True
     world.verdicts[piece] = "misled"
     world.send_failures["tools_manager"] = "no such session"
     assert world.run().code == 2
     world.send_failures.clear()
     waiting = world.run("--dry_run")
     trial = world.run("--dry_run", "--program", tool_path("a"))
+    world.add(b=1)
+    both = world.run("--dry_run")
     [sent] = world.run()["findings"]
-    assert waiting["batches"] == [] and waiting["findings_to_send"] == [sent["id"]] and waiting["changed"] is True
-    assert trial["findings_to_send"] == [] and trial["changed"] is True
+    for planned, batches in ((waiting, 0), (both, 1)):
+        assert planned.code == 1 and len(planned["batches"]) == batches and planned["findings_to_send"] == [sent["id"]] and planned["changed"] is True
+    assert trial.code == 0 and trial["findings_to_send"] == [] and trial["changed"] is True
     assert world.run("--dry_run")["changed"] is False
 
 
