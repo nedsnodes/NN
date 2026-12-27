@@ -2293,6 +2293,25 @@ def test_a_reopened_session_is_told_whether_it_parks_by_itself(box, start_and_re
         assert not parks_by_itself and "automatic-park" not in text, text
 
 
+@A_CODER
+def test_after_a_crash_a_reopened_session_is_told_that_it_no_longer_parks_by_itself(box, start_and_read_prompt):
+    """Its conversation still holds the prompt that says that it does."""
+    transcript = park_with_room(box)
+    assert "automatic-park" in start_and_read_prompt()[1]
+    box.tmux.clear()
+    box.commands.clear()
+    a_while_later = time.time() + 1_000
+    os.utime(transcript, (a_while_later, a_while_later))
+    output, text = start_and_read_prompt()
+    assert (output["resumed"], output["session_id"], helpers(box)) == (True, OLD_ID, []) and "crash" in text
+    sentences = re.split(r"(?<=\.)\s+", text)
+    by_itself = [part for part in sentences if re.search(r"\bpark(s|ed|ing)?\b[^.]*\b(by itself|on its own)\b", part)]
+    assert by_itself and all(re.search(r"\bno longer\b|\b(any ?more)\b|\bnot\b|n't\b", part) for part in by_itself), text
+    about_the_command = [part for part in sentences if "named_agent_park" in part]
+    assert any(re.search(r"\b(work|job)\b", part) for part in about_the_command), text
+    assert not any(re.search(r"(\bnot|n't|\bnever)\b[^.,;:]*\bnamed_agent_park\b", part) for part in about_the_command), text
+
+
 STILL_WAITING = [("quiet-park", "new"), ("automatic-park", "after a crash"), ("quiet-park", "reopened"), ("automatic-park", "reopened")]
 
 
