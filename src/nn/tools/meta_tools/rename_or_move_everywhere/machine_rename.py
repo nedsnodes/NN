@@ -225,6 +225,11 @@ def _renamed_with_app(text: str, job: Job) -> list[str]:
     return [rename.new for rename in job.renames if rename.kind == AGENT and agents.get(rename.old, {}).get("github_app")]
 
 
+def renamed_agents(machine: Machine, steps: list[dict[str, Any]]) -> bool:
+    """Whether these steps renamed an agent, whose settings always change."""
+    return any(step.get("path") == str(machine.path(AGENTS_CONFIG)) for step in steps)
+
+
 def refuse_wrong_undo(machine: Machine, job: Job) -> None:
     """The journal must be of this home folder and this names file, and an agent that already runs under its new name must park before its files go back."""
     steps = [step for step in machine.journal.to_undo() if step["kind"] in (TEXT, MOVE, LINK, WORKTREE, ENVIRONMENT)]
@@ -240,7 +245,7 @@ def refuse_wrong_undo(machine: Machine, job: Job) -> None:
             raise RenameRefusedError(
                 f"the journal renamed the agent {min(gone)}, which the names file doesn't name; give undo the names file that the rename had"
             )
-    now = json.loads(config.read_text(encoding="utf-8"))["agents"] if agents and steps else {}
+    now = json.loads(config.read_text(encoding="utf-8"))["agents"] if agents and renamed_agents(machine, steps) else {}
     for old, new in agents.items():
         if new in now:
             refuse_unless_parked(machine, new, old)

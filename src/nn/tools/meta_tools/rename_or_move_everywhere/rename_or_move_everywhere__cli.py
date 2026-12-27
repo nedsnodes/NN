@@ -182,7 +182,7 @@ def undo(machine: machine_rename.Machine, job: Job) -> dict[str, Any]:
     except machine_rename.RenameRefusedError as refusal:
         return {"output_state": "refused", "changed": False, "reasons": [str(refusal)]}
     left = [problem for step in steps if (problem := machine_rename.undo_machine_step(machine, step, job))]
-    if steps:
+    if machine_rename.renamed_agents(machine, steps):
         left += machine_rename.files_of_new_names(machine, job)
     return {
         "output_state": "partly_undone" if left else "undone",
