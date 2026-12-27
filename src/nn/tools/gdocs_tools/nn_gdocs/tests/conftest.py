@@ -521,6 +521,18 @@ class FakeDoc:
             units.append(token["unit"])
         return _join(units)
 
+    def fonts(self, *, accepted: bool = True) -> list[set[str | None]]:
+        """The fonts of the words of each paragraph of the first tab, with suggestions accepted or rejected."""
+        shown = copy.deepcopy(self)
+        shown._settle_all(*(("deleted_by", "inserted_by") if accepted else ("inserted_by", "deleted_by")), accept=accepted)
+        found: list[set[str | None]] = [set()]
+        for token in shown.tokens:
+            if token.get("unit") == "\n":
+                found.append(set())
+            elif token["kind"] == "char":
+                found[-1].add(token["text_style"].get("weightedFontFamily", {}).get("fontFamily"))
+        return found[:-1]
+
     def lines(self, *, accepted: bool = True) -> list[tuple[str, str]]:
         """Each paragraph of the first tab, in table cells too, with suggestions accepted or rejected: what it is (text, h1 to h6, or a list item, such as nested bullet) and its words."""
         shown = copy.deepcopy(self)
