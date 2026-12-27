@@ -2,6 +2,7 @@ import json
 import re
 import subprocess
 from dataclasses import replace
+from itertools import pairwise
 from pathlib import Path
 
 import pytest
@@ -55,7 +56,7 @@ class FakeWorld:
                 self.created[title] = command[command.index("--folder") + 1]
                 return ok(json.dumps({"output_state": "ok", "document_id": doc_id}))
             if verb == "export":
-                assert "--drive-export" not in command  # it would merge pending suggestions into the instructions
+                assert ("--pending-suggestions", "apply") in pairwise(command)
                 Path(command[command.index("-o") + 1]).write_text(self.files[command[4]][1])
                 return ok(json.dumps({"output_state": "ok"}))
         if command[:3] == ["git", "-C", str(self.paths.repo)]:
