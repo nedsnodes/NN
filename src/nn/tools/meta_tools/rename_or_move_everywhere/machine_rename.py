@@ -516,9 +516,10 @@ def _refuse_unless_agents_are_whole(machine: Machine, plan: Plan, job: Job, matc
 
 def _changes_of_place(machine: Machine, shown: str, job: Job, matcher: NameMatcher) -> tuple[Path, str, str]:
     """The file or link, its text or target, and what that becomes."""
-    path = machine.path(shown.removesuffix(LINK_MARK))
+    of_file = shown.removesuffix(LINK_MARK)
+    path = machine.path(of_file)
     text = str(path.readlink()) if shown.endswith(LINK_MARK) else path.read_bytes().decode("utf-8")
-    changes, open_hits = changes_in(shown, text, matcher, job.decisions, is_code=not shown.endswith(".md"))
+    changes, open_hits = changes_in(of_file, text, matcher, job.decisions, is_code=not shown.endswith(".md"))
     if open_hits:
         raise RenameRefusedError(f"{shown}: {open_hits[0].longer_name!r} needs a decision in the names file")
     return path, text, with_changes(text, changes)
