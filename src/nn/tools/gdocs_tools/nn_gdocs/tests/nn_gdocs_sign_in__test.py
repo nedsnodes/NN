@@ -124,16 +124,25 @@ def test_a_sign_in_that_works_stays_ok_when_the_time_left_can_not_be_had(google,
 
 @pytest.mark.parametrize("failures", [[httpx.ReadTimeout], [httpx.ConnectError, httpx.ReadTimeout]], ids=["once", "twice"])
 def test_the_check_of_the_time_left_is_tried_again_without_an_answer(google, run_command, sign_in_server, monkeypatch, failures) -> None:
-    left_to_fail = [*failures]
+    """The limits are set in the HTTP client that the tool makes itself, so here only that client's way to the network is replaced."""
+    from nn_gdocs.agent_oauth_tokens import refresh_token_expires_in  # imported here, because the google fixture imports nn_gdocs afresh
 
-    def answer(request: httpx.Request) -> httpx.Response:
+    sign_in_server.seconds_left["claude"] = HOUR
+    expected = run_command("auth", "status").out
+    assert expected["warnings"], expected
+    left_to_fail, timeouts = [*failures], []
+
+    def answer(_transport, request: httpx.Request) -> httpx.Response:
+        timeouts.append(request.extensions["timeout"])
         if left_to_fail:
             raise left_to_fail.pop(0)("no answer", request=request)
         return httpx.Response(200, json={"access_token": "made-up-new", "token_type": "Bearer", "refresh_token_expires_in": HOUR})
 
-    monkeypatch.setattr("nn_gdocs.nn_gdocs__cli.refresh_token_expires_in", _check_of_the_expiry(answer))
+    monkeypatch.setattr(httpx.HTTPTransport, "handle_request", answer)
+    monkeypatch.setattr("nn_gdocs.nn_gdocs__cli.refresh_token_expires_in", refresh_token_expires_in)
     result = run_command("auth", "status")
-    assert result.state == "ok" and result.out.get("warnings") and google.waits == [1, 3][: len(failures)], (result, google.waits)
+    assert result.out == expected and google.waits == [1, 3][: len(failures)], (result, google.waits)
+    assert {(timeout["connect"], timeout["read"]) for timeout in timeouts} == {(10, 10)}, timeouts
 
 
 def test_auth_status_warns_of_a_sign_in_with_less_than_48_hours_left(google, run_command, sign_in_server) -> None:

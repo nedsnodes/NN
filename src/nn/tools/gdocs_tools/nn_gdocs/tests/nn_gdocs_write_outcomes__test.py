@@ -852,6 +852,7 @@ def test_a_malformed_write_is_not_sent_again(google, run_command, doc, failure) 
     google.next_write_failures = [failure]
     result = run_command("edit-replace", google.doc_id, "--find", "beta", "--replace", "NEW")
     assert (result.state, result.exit_code) == ("error", 2) and "beta" in doc.view() and not google.waits, result
+    assert not MAY_HAVE_LANDED.search(result.reasons), result
 
 
 def test_the_tries_after_each_kind_of_failure_are_counted_apart(google, run_command, doc) -> None:

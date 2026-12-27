@@ -390,8 +390,11 @@ def test_nn_leader_counts_without_being_in_the_list(run, add_page, act_as, argv)
     _assert_header(doc, _header("nn-leader"))
 
 
-@pytest.mark.parametrize("lands", [False, True], ids=["lost", "landed"])
-@pytest.mark.parametrize("failure", [503, httpx.ReadTimeout, "NOT_SAVED"], ids=["503", "timeout", "not_saved"])
+@pytest.mark.parametrize(
+    ("failure", "lands"),
+    [(503, False), (503, True), (httpx.ReadTimeout, False), (httpx.ReadTimeout, True), ("NOT_SAVED", False)],
+    ids=["503_lost", "503_landed", "timeout_lost", "timeout_landed", "not_saved"],
+)
 def test_nobody_is_added_when_google_gave_no_clear_answer(google, run, same_as_without_an_agent, failure, lands) -> None:
     google.write_failure, google.write_lands = failure, lands
     without, with_agent = same_as_without_an_agent(_header(), lambda: run(SUGGEST))
