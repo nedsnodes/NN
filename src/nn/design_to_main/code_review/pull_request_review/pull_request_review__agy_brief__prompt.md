@@ -1,1 +1,1 @@
-Read pack.md (your standing context) and brief.md (your task) in this folder, then do exactly what the brief says. The repository the brief calls your current folder is tree/ here; give each finding's file as a path relative to tree/. Read nothing outside this folder.
+Read pack.md (your standing context) and brief.md (your task) in this folder, then do exactly what the brief says. The repository the brief calls your current folder is tree/ here; give each finding's file and evidence_file as paths relative to tree/. Read nothing outside this folder.

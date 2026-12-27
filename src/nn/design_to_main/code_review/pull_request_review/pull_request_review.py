@@ -389,7 +389,7 @@ def review_pull_request(
             (review_dir / "find-brief.md").write_text(find_brief, encoding="utf-8")
             (review_dir / "schema.json").write_text(json.dumps(ANSWER_SCHEMA), encoding="utf-8")
             jobs.append((reviewer, review_dir, *build_reviewer_command(reviewer, review_dir, environ if environ is not None else dict(os.environ))))
-        outcomes = run_reviewers_in_parallel(jobs, runner, timeout_s, clock, pr.get("body") or "")
+        outcomes = run_reviewers_in_parallel(jobs, runner, timeout_s, clock, pr.get("body"))
     result.reviewers = outcomes
     answered = [o for o in outcomes if o.output_state in ("approve", "request_changes")]
     result.output_state = "observed" if answered else "error"
@@ -400,7 +400,7 @@ def review_pull_request(
 
 
 def run_reviewers_in_parallel(
-    jobs: list[tuple], runner: ReviewerRunner, timeout_s: float, clock: Callable[[], float], description: str
+    jobs: list[tuple], runner: ReviewerRunner, timeout_s: float, clock: Callable[[], float], description: str | None
 ) -> list[ReviewerOutcome]:
     """Run each (reviewer, review_dir, argv, stdin, env) job in its own thread; return their outcomes in job order."""
     from concurrent.futures import ThreadPoolExecutor

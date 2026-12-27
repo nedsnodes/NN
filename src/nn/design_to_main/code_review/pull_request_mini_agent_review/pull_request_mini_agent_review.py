@@ -262,26 +262,30 @@ def simplify_quoted_text(text: str) -> str:
     return " ".join(re.sub(r"[\\*`]", "", text).split())
 
 
-def drop_findings_without_evidence(answer: dict, *, head_dir: Path, pack_text: str, description: str) -> list[dict]:
+def find_quoted_text(quote: str, file: str, *, head_dir: Path, pack_text: str, description: str | None) -> str | None:
+    """Where the quote stands: in the file of the head that is named, in the PR's description or in the reviewer's rules. None: in none of them."""
+    path, wanted = head_dir / file, simplify_quoted_text(quote)
+    in_head = file and ".." not in Path(file).parts and path.resolve().is_relative_to(head_dir.resolve()) and path.is_file()
+    rules = file if file and not in_head and file in pack_text else "NN's rules"  # a page of the rules, when the PR is in another repo
+    places = [(file, path.read_text(encoding="utf-8", errors="replace") if in_head else ""), ("the description", description or ""), (rules, pack_text)]
+    return next((place for place, text in places if wanted and wanted in simplify_quoted_text(text)), None)
+
+
+def drop_findings_without_evidence(answer: dict, *, head_dir: Path, pack_text: str, description: str | None) -> list[dict]:
     """Keep in answer only the findings whose evidence is there, set its verdict from those, and return the dropped ones.
 
     A failure must quote the real case that triggers it, and a broken rule the rule's words (REVIEW_KINDS_WITH_EVIDENCE). The
-    quote must stand in the file that it names, in the reviewer's rules or in the PR's description. The summary of a kept
-    finding then also gives the quote, so every place that shows the finding shows its case."""
+    summary of a kept finding then also gives the quote, so every place that shows the finding shows its case."""
     kept, dropped = [], []
     for finding in answer["findings"]:
         if finding["kind"] in REVIEW_KINDS_WITH_EVIDENCE:
-            file, quote = finding.get("evidence_file") or "", (finding.get("evidence_quote") or "").strip()
-            wanted = simplify_quoted_text(quote)
-            texts = [pack_text, description]
-            path = head_dir / file
-            if file and ".." not in Path(file).parts and path.resolve().is_relative_to(head_dir.resolve()) and path.is_file():
-                texts.append(path.read_text(encoding="utf-8", errors="replace"))
-            if not wanted or not any(wanted in simplify_quoted_text(text) for text in texts):
+            quote = (finding.get("evidence_quote") or "").strip()
+            place = find_quoted_text(quote, finding.get("evidence_file") or "", head_dir=head_dir, pack_text=pack_text, description=description)
+            if place is None:
                 dropped.append(finding)
                 continue
-            label = "Real case" if finding["kind"] == "failure" else "Rule"
-            finding = {**finding, "summary": f'{finding["summary"].rstrip()} {label} ({file or "the description"}): "{quote}"'}
+            label, ticks = "Real case" if finding["kind"] == "failure" else "Rule", build_code_fence(quote)
+            finding = {**finding, "summary": f"{finding['summary'].rstrip()} {label} ({place}): {ticks} {quote} {ticks}"}
         kept.append(finding)
     answer["findings"] = kept
     answer["output_state"] = "request_changes" if any(f["severity"] in ("blocking", "important") for f in kept) else "approve"
@@ -584,7 +588,7 @@ def review_pull_request_with_mini_agent(
             problems = validate_pull_request_mini_agent_review_answer(record["answer"]) if answered else record.get("reasons", [])
             result.output_state = "replayed" if answered and not problems else "error"
             if result.output_state == "replayed":
-                dropped = drop_findings_without_evidence(record["answer"], head_dir=head_dir, pack_text=pack.text, description=pr.get("body") or "")
+                dropped = drop_findings_without_evidence(record["answer"], head_dir=head_dir, pack_text=pack.text, description=pr.get("body"))
                 result.replay["dropped"] = dropped
             result.reasons += problems
             return result
@@ -630,7 +634,7 @@ def review_pull_request_with_mini_agent(
                 f"the mini-agent's answer ({record['output_state']}) can't be used, so nothing was posted: {what_failed}. "
                 "Run this again once; if it fails the same way, tell code_review_system_manager"
             )
-        log_entry["dropped"] = drop_findings_without_evidence(answer, head_dir=head_dir, pack_text=pack.text, description=pr.get("body") or "")
+        log_entry["dropped"] = drop_findings_without_evidence(answer, head_dir=head_dir, pack_text=pack.text, description=pr.get("body"))
         log_entry["verdict"] = answer["output_state"]
         log_entry["findings"] = {s: sum(f["severity"] == s for f in answer["findings"]) for s in PULL_REQUEST_MINI_AGENT_REVIEW_SEVERITIES}
         warning = append_pull_request_mini_agent_review_log(log_path, log_entry)
