@@ -11,7 +11,8 @@ from dataclasses import dataclass
 _IN_BRACKETS = r"(?:[^\[\]]|\[(?:[^\[\]]|\[[^\[\]]*\])*\])*"
 _DELETION_RE = re.compile(rf"\[-SUGGESTED_DEL:{_IN_BRACKETS}\]")
 _INSERTION_OR_LINK_RE = re.compile(rf"\[(?:\+SUGGESTED_INS|[+-]SUGGESTED_LINK):({_IN_BRACKETS})\]")
-_DOC_LINK_RE = re.compile(r"\[\[([^\[\]]+)\]\]")
+_DOC_LINK_RE = re.compile(r"\[\[([^\[\]]+)\]\]")  # [[NAME]]
+_LINK_RE = re.compile(r"\[([^\[\]]+)\]\(https?://[^()\s]+\)")  # [WORDS](URL)
 _ROW_RE = re.compile(r"\|(.*?)\|(.*)\|")
 _NOT_TERMS = ("", "Term", "---")
 _GROUP_WORD = r"(?<!\w)(?:ordered_one_of|one_of|any_of)"
@@ -25,8 +26,9 @@ class GlossaryRow:
 
 
 def accept_suggestions(text: str) -> str:
-    """The text that nn-gdocs read gives, as it will be once every pending suggestion is accepted, with each [[NAME]] as NAME."""
-    return _DOC_LINK_RE.sub(r"\1", _INSERTION_OR_LINK_RE.sub(r"\1", _DELETION_RE.sub("", text)))
+    """The text that nn-gdocs read gives, as it will be once every pending suggestion is accepted, with only the words of each link."""
+    accepted = _INSERTION_OR_LINK_RE.sub(r"\1", _DELETION_RE.sub("", text))
+    return _LINK_RE.sub(r"\1", _DOC_LINK_RE.sub(r"\1", accepted))
 
 
 def read_glossary_rows(text: str) -> list[GlossaryRow]:
@@ -75,5 +77,5 @@ def _drop_code_marks(text: str) -> str:
 
 
 if __name__ == "__main__":
-    print("glossary_definition_check: run it as: uv run python -m nn.PIA.prose_review.glossary_definition_check", file=sys.stderr)
+    print("glossary_definition_check: run it as: uv run --project ~/NN python -m nn.PIA.prose_review.glossary_definition_check", file=sys.stderr)
     sys.exit(2)
