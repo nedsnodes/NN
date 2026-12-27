@@ -1012,45 +1012,80 @@ LINKED = f"See [Anna]({URL}a)."
 A_LINE_BREAK_IN_A_HEADING = {"op": "insert_after", "find": "The", "text": f"\n- See [Anna]({URL}a)"}
 
 
-def _set(kind: str) -> dict:
-    return {"op": "paragraph_kind_set", "find": "two", "kind": kind}
+ACROSS_A_HEADING = [("text", "y"), ("h1", "a e"), ("text", "z w"), ("text", "v")]
+
+
+def _set(kind: str, find: str = "two") -> dict:
+    return {"op": "paragraph_kind_set", "find": find, "kind": kind}
+
+
+def _accept_one_by_one(doc, *, is_last_first: bool) -> None:
+    """Accept each pending suggestion, in the order of the text or in the opposite one."""
+    keys = ("inserted_by", "deleted_by", "style_changes", "paragraph_changes")
+    in_order = list(dict.fromkeys(suggestion for token in doc.tokens for key in keys for suggestion in token.get(key, ())))
+    assert in_order and set(in_order) == {suggestion["suggestionId"] for suggestion in doc.suggestions}
+    for suggestion in reversed(in_order) if is_last_first else in_order:
+        doc._settle(suggestion, accept=True)
 
 
 @pytest.mark.parametrize(
-    ("old", "change", "expected"),
+    ("old", "changes", "expected"),
     [
-        ([PART, ("text", "End.")], {"op": "insert_after", "find": "Part", "text": f"\n{LINKED}"}, [PART, ("text", "See Anna."), ("text", "End.")]),
-        ([PART, ("text", "End.")], {"op": "insert_after", "find": "Part", "text": f"\n- {LINKED}"}, [PART, ("bullet", "See Anna."), ("text", "End.")]),
-        ([PART], {"op": "insert_after", "find": "Part", "text": f"\n{LINKED}"}, [PART, ("text", "See Anna.")]),
-        ([PART], {"op": "insert_after", "find": "Part", "text": f"\n- {LINKED}"}, [PART, ("bullet", "See Anna.")]),
+        ([PART, ("text", "End.")], [{"op": "insert_after", "find": "Part", "text": f"\n{LINKED}"}], [PART, ("text", "See Anna."), ("text", "End.")]),
+        ([PART, ("text", "End.")], [{"op": "insert_after", "find": "Part", "text": f"\n- {LINKED}"}], [PART, ("bullet", "See Anna."), ("text", "End.")]),
+        ([PART], [{"op": "insert_after", "find": "Part", "text": f"\n{LINKED}"}], [PART, ("text", "See Anna.")]),
+        ([PART], [{"op": "insert_after", "find": "Part", "text": f"\n- {LINKED}"}], [PART, ("bullet", "See Anna.")]),
         (
             [PART, ("text", "End.")],
-            {"op": "replace", "find": "The Part", "text": f"A Part\n{LINKED}"},
+            [{"op": "replace", "find": "The Part", "text": f"A Part\n{LINKED}"}],
             [("h2", "A Part"), ("text", "See Anna."), ("text", "End.")],
         ),
-        ([PART, ("text", "End.")], A_LINE_BREAK_IN_A_HEADING, [("h2", "The"), ("bullet", "See Anna Part"), ("text", "End.")]),
-        ([("number", "one"), ("number", "two")], _set("bullet"), [("number", "one"), ("bullet", "two")]),
-        ([("number", "one"), ("nested number", "two")], _set("bullet"), [("number", "one"), ("bullet", "two")]),
-        ([("bullet", "one"), ("nested bullet", "two")], _set("normal_text"), [("bullet", "one"), ("text", "two")]),
-        ([("bullet", "one"), ("nested bullet", "two")], _set("h2"), [("bullet", "one"), ("h2", "two")]),
+        ([PART, ("text", "End.")], [A_LINE_BREAK_IN_A_HEADING], [("h2", "The"), ("bullet", "See Anna Part"), ("text", "End.")]),
+        ([("number", "one"), ("number", "two")], [_set("bullet")], [("number", "one"), ("bullet", "two")]),
+        ([("number", "one"), ("nested number", "two")], [_set("bullet")], [("number", "one"), ("bullet", "two")]),
+        ([("bullet", "one"), ("nested bullet", "two")], [_set("normal_text")], [("bullet", "one"), ("text", "two")]),
+        ([("bullet", "one"), ("nested bullet", "two")], [_set("h2")], [("bullet", "one"), ("h2", "two")]),
+        (
+            ACROSS_A_HEADING,
+            [{"op": "replace", "find": "y\na e", "text": "x\nm\n- n"}, _set("h2", "z")],
+            [("text", "x"), ("text", "m"), ("bullet", "n"), ("h2", "z w"), ("text", "v")],
+        ),
     ],
-    ids=["text", "bullet", "text_at_the_end", "bullet_at_the_end", "replace", "in_the_middle", "number", "nested_number", "item_to_text", "item_to_heading"],
+    ids=[
+        "text",
+        "bullet",
+        "text_at_the_end",
+        "bullet_at_the_end",
+        "replace",
+        "in_the_middle",
+        "number",
+        "nested_number",
+        "item_to_text",
+        "item_to_heading",
+        "above_a_new_heading",
+    ],
 )
-def test_suggestions_accepted_in_any_order_give_what_the_direct_edit_gives(google, apply, old, change, expected) -> None:
+def test_suggestions_accepted_in_any_order_give_what_the_direct_edit_gives(google, apply, old, changes, expected) -> None:
     def result(tag: str, *, is_last_first: bool = False) -> tuple:
         doc = _add(google, [("text", f"Owner: x · {tag}"), *old])
-        apply(change)
-        keys = ("inserted_by", "deleted_by", "style_changes", "paragraph_changes")
-        in_order = list(dict.fromkeys(suggestion for token in doc.tokens for key in keys for suggestion in token.get(key, ())))
-        assert bool(in_order) == (tag == "#suggest") and set(in_order) == {suggestion["suggestionId"] for suggestion in doc.suggestions}
-        for suggestion in reversed(in_order) if is_last_first else in_order:
-            doc._settle(suggestion, accept=True)
+        apply(*changes)
+        assert bool(doc.suggestions) == (tag == "#suggest")
+        if doc.suggestions:
+            _accept_one_by_one(doc, is_last_first=is_last_first)
         # The indent of a last new line may depend on the order at the end of the doc and in the middle of a heading.
-        is_loose = change["op"] == "insert_after" and (len(old) == 1 or change["find"] == "The")
+        is_loose = changes[0]["op"] == "insert_after" and (len(old) == 1 or changes[0]["find"] == "The")
         return doc.lines()[1:], re.findall(r"\[.*?\]\(.*?\)", doc.view()), [] if is_loose else doc.wrong_indents()
 
     links = [f"[Anna]({URL}a)"] if "Anna" in str(expected) else []
     assert [result("#edit"), result("#suggest"), result("#suggest", is_last_first=True)] == [(expected, links, [])] * 3
+
+
+@pytest.mark.parametrize("is_last_first", [False, True], ids=["in_order", "last_first"])
+def test_a_suggested_replace_up_to_the_line_break_of_a_heading_that_another_change_replaces_loses_no_words(google, apply, is_last_first) -> None:
+    doc = _add(google, [("text", "Owner: x · #suggest"), *ACROSS_A_HEADING])
+    apply({"op": "replace", "find": "y\na e", "text": "x\nm\n- n"}, {"op": "replace", "find": "\nz", "text": " z"})
+    _accept_one_by_one(doc, is_last_first=is_last_first)
+    assert doc.text() == "Owner: x · #suggest\nx\nm\nn z w\nv\n"
 
 
 def _replacing(*changes: tuple[str, str]) -> list[dict]:
