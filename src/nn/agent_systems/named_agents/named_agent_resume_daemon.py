@@ -261,4 +261,4 @@ def run_named_agent_resume_daemon_cli(
 
 
 if __name__ == "__main__":
-    raise SystemExit(run_named_agent_resume_daemon_cli())
+    sys.exit(run_named_agent_resume_daemon_cli())
