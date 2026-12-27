@@ -14,6 +14,7 @@ from nn.pinfo.prose_review.tool_message_cold_read.tests.tool_message_cold_read_f
 NN_COMMAND = "uv run --project ~/NN python -m nn.tools.a go"
 FAR_AWAY = "FAR-AWAY"
 NOT_COUNTED = "Look in src/nn/tools/a.py now"  # only three of its words are made of letters only
+SECOND = "The second piece of it here"
 
 
 class Transcripts:
@@ -339,17 +340,28 @@ def test_which_case_the_reader_gets_of_a_message_with_several_pieces(world, tran
     assert [number for number in (1, 2) if f"CASE-OF-{number}" in brief] == shown
 
 
-@pytest.mark.parametrize(("where", "counts"), [("another batch", True), ("an earlier run", True), ("another program", False)])
-def test_a_piece_of_the_program_that_only_the_messages_text_shows_counts_too(world, transcripts, where, counts):
-    """The first call gives only one piece of the message, because the other isn't in the batch."""
-    given, other = "The first piece of it here", "The second piece of it here"
-    whole = f"{given} {other}"
+@pytest.mark.parametrize(
+    ("where", "other", "times", "taken", "sent"),
+    [
+        pytest.param("another batch", SECOND, 5, True, (5, 2), id="another batch, seen 5 times"),
+        pytest.param("another batch", SECOND, 4, True, None, id="another batch, seen 4 times"),
+        pytest.param("an earlier run", SECOND, 4, True, None, id="read by an earlier run"),
+        pytest.param("another program", SECOND, 4, False, (9, 2), id="only in another program"),
+        pytest.param("another batch", "This is not in the message", 4, False, (9, 42), id="not in the message"),
+        pytest.param("another batch", NOT_COUNTED, 4, False, (9, 42), id="one that isn't counted"),
+    ],
+)
+def test_which_pieces_outside_the_batch_are_the_messages_too(world, transcripts, where, other, times, taken, sent):
+    """The first call can't give them, but the message's text shows them. They decide on times_seen, the real case and the line."""
+    given = "The first piece of it here"
+    whole = f"{'Read this' if other.startswith('This') else other} {given}"
     transcripts.see(f"CASE-OF-GIVEN {given}", 9, days_ago=1)
-    transcripts.see(f"CASE-OF-OTHER {other}", 5, days_ago=2)
+    transcripts.see(f"CASE-OF-OTHER {other}", times, days_ago=2)
     if where == "another batch":
-        pieces = [given, *texts("a", 39), other]
+        pieces = [other, *texts("a", 39), given]
     else:
-        world.commit({tool_path("b" if where == "another program" else "a"): source([other])})
+        in_program = "b" if where == "another program" else "a"
+        world.commit({tool_path(in_program): source([other])})
         assert world.run()["pieces_read"] == 1
         pieces = [given] if where == "another program" else [other, given]
     world.commit({tool_path("a"): source(pieces)})
@@ -362,9 +374,9 @@ def test_a_piece_of_the_program_that_only_the_messages_text_shows_counts_too(wor
     world.spoil(LIST, "it", show_the_whole_message)
     world.verdicts[whole] = "guessed"
     ran = world.run()
-    assert [(found["message"], found["times_seen"]) for found in ran["findings"]] == [(whole, 5 if counts else 9)]
+    assert [(found["message"], found["times_seen"], found["line"]) for found in ran["findings"]] == ([(whole, *sent)] if sent else [])
     [brief] = [call.brief for call in world.calls if call.kind == READ and whole in call.given.values()]
-    assert [name for name in ("CASE-OF-GIVEN", "CASE-OF-OTHER") if name in brief] == ["CASE-OF-OTHER" if counts else "CASE-OF-GIVEN"]
+    assert [name for name in ("CASE-OF-GIVEN", "CASE-OF-OTHER") if name in brief] == ["CASE-OF-OTHER" if taken else "CASE-OF-GIVEN"]
 
 
 # Nothing secret gets out

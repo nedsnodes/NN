@@ -300,7 +300,8 @@ def test_a_finding_whose_notice_failed_is_sent_by_the_next_run(world, with_new_f
     assert world.run().code == 0 and world.notices == []
 
 
-def test_a_finding_with_a_decision_counts_as_sent_although_its_notice_failed(world):
+@pytest.mark.parametrize("gone", [False, True], ids=["pieces still on main", "pieces gone from main"])
+def test_a_finding_with_a_decision_counts_as_sent_although_its_notice_failed(world, gone):
     """The notice did arrive, so the owner could decide."""
     world.add(a=2)
     world.verdicts = dict.fromkeys(texts("a", 2), "misled")
@@ -308,11 +309,15 @@ def test_a_finding_with_a_decision_counts_as_sent_although_its_notice_failed(wor
     assert world.run().code == 2
     decided, waiting = world.run("--dry_run")["findings_to_send"]
     assert world.command("record_decision", decided, "--decision", "accepted").code == 0
-    report = world.command("decisions_report")
-    assert (report["accepted"], report["undecided"]) == (1, 0)
     world.send_failures.clear()
-    ran = world.run()
-    assert [found["id"] for found in ran["findings"]] == [waiting] and [decided in notice for _, notice in world.notices] == [False]
+    if gone:
+        world.commit({tool_path("a"): None})
+    expected = [] if gone else [waiting]
+    assert world.run("--dry_run")["findings_to_send"] == expected
+    assert [found["id"] for found in world.run()["findings"]] == expected and not any(decided in notice for _, notice in world.notices)
+    assert world.run().code == 0 and world.notices == []
+    report = world.command("decisions_report")
+    assert (report["accepted"], report["undecided"]) == (1, len(expected))
 
 
 def test_a_notice_that_fails_for_one_owner_holds_up_no_other(world):
@@ -465,20 +470,20 @@ def test_a_trial_reads_the_programs_that_it_is_given_and_no_other(world):
 
 
 @pytest.mark.parametrize(
-    ("name", "beside_a_good_one"),
+    ("name", "others"),
     [
-        ("src/nn/tools/missing.py", True),
-        ("src/nn/tools/only_here.py", False),
-        ("src/nn/tools/tests/a__test.py", False),
-        ("src/nn/tools/tools__AA.md", False),
+        ("src/nn/tools/missing.py", ("--program", tool_path("a"))),
+        ("src/nn/tools/missing.py", ("--dry_run",)),
+        ("src/nn/tools/only_here.py", ()),
+        ("src/nn/tools/tests/a__test.py", ()),
+        ("src/nn/tools/tools__AA.md", ()),
     ],
 )
-def test_a_trial_of_what_is_no_program_on_main_calls_no_model(world, name, beside_a_good_one):
+def test_a_trial_of_what_is_no_program_on_main_calls_no_model(world, name, others):
     world.add(a=1)
     world.commit({"src/nn/tools/tests/a__test.py": source(texts("t", 1))})
     (world.repo / "src/nn/tools/only_here.py").write_text(source(texts("h", 1)))
-    good = ("--program", tool_path("a")) if beside_a_good_one else ()
-    assert world.run(*good, "--program", name).code == 2 and world.calls == []
+    assert world.run(*others, "--program", name).code == 2 and world.calls == []
 
 
 def test_a_dry_run_plans_what_the_next_run_reads_and_writes_nothing(world):

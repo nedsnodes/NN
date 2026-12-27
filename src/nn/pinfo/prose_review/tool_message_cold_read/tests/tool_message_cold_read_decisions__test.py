@@ -66,6 +66,21 @@ def test_the_report_counts_the_findings_and_costs_of_its_days(world, ids, days_l
     assert report["undecided"] == counted and report["cost_usd"] == pytest.approx(3 * CALL_COST if counted else 0)
 
 
+@pytest.mark.parametrize(("arrived", "decided_days_ago", "counted"), [(False, 25, 1), (False, 29, 0), (True, 25, 0)])
+def test_a_finding_whose_notice_failed_has_the_time_of_its_decision(world, arrived, decided_days_ago, counted):
+    """The notice was tried 35 days before the report, which counts 28 days."""
+    world.add(a=1)
+    world.verdicts = dict.fromkeys(texts("a", 1), "misled")
+    if not arrived:
+        world.send_failures["tools_manager"] = "no answer in time"
+    ran = world.run()
+    [found] = [finding["id"] for finding in ran["findings"]] if arrived else world.run("--dry_run")["findings_to_send"]
+    world.now = NOW + timedelta(days=35 - decided_days_ago)
+    assert world.command("record_decision", found, "--decision", "declined").code == 0
+    world.now = NOW + timedelta(days=35)
+    assert count_decisions(world) == {"accepted": 0, "declined": counted, "mistaken": 0, "undecided": 0}
+
+
 @pytest.mark.parametrize(("change", "paid"), [(give_one_twice, 3), (fail_without_a_folder, 2)], ids=["unusable answer", "no temporary folder"])
 def test_the_cost_includes_failed_batches_and_trials(world, ids, change, paid):
     """The run before this one and the trial paid for 3 calls each."""
