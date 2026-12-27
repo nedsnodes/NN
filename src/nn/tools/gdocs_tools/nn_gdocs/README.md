@@ -173,7 +173,7 @@ nn-gdocs -a agy doc_change_list_apply <DOC_ID> --changes changes.json
 #   A change may carry its own "doc"; a missing, repeated (without "occurrence") or suggestion-touching anchor
 #   is refused and listed while the rest apply; each applied text change returns its edited paragraph.
 #   Add a table row below the row holding some text: {"op": "table_row_insert", "find": "alpha", "cells": ["a", "b"]}
-#   Delete the row whose first cell is task-a (not a table's first row, nor one with a person's open comment); the result has its cells:
+#   Delete the row whose first cell is task-a (not a table's first row, nor one with a person's open comment or suggestion); the result has its cells:
 #   {"op": "table_row_delete", "row_key": "task-a"}
 #   Set one cell by row key and column header, only if it still reads "expect" (a claim lock):
 #   {"op": "table_cell_set", "row_key": "task-a", "column": "Owner", "expect": "unclaimed", "text": "tools-manager"}

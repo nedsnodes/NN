@@ -3686,6 +3686,27 @@ def thread_settle_refusals(raw: dict[str, Any], *, comment_ids: Iterable[str] = 
     return refusals
 
 
+def threads_of_people_refusals(threads: dict[str, dict[str, Any] | None]) -> dict[str, str]:
+    """Return why each of these comment and suggestion threads counts as a person's, by ID; those with only agents' posts are left out.
+
+    ``threads`` has None for one that isn't in the read. Any doubt about who posted makes a thread a person's.
+    """
+    if not threads:
+        return {}
+    try:
+        agents = agent_account_matcher()
+    except Exception as exc:  # noqa: BLE001 - whatever the lookup hits, an unknown author means refuse
+        why = f"the agent accounts couldn't be looked up ({' '.join(str(exc).split())}), so who posted there is unknown"
+        return dict.fromkeys(threads, why)
+    refusals: dict[str, str] = {}
+    for thread_id, thread in threads.items():
+        authors = [post.get("author") or {} for post in ((thread or {}).get("headPost") or {}, *((thread or {}).get("replies") or []))]
+        if others := [author for author in authors if not agents.matches(author)]:
+            name = next((author["displayName"] for author in others if author.get("displayName")), None)
+            refusals[thread_id] = f"{name} posted there, not an agent account" if name else "Google doesn't say who posted there"
+    return refusals
+
+
 def add_threads_awaiting_agent(result: dict[str, Any]) -> dict[str, Any]:
     """Return a read_doc result with threads_awaiting_agent placed just before its text.
 

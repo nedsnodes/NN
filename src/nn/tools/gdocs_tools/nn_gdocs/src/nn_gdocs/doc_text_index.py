@@ -922,6 +922,11 @@ def _render_structural_content(
     return lines
 
 
+def render_table_cell(cell: dict[str, Any], *, is_short_link: IsShortLink = _no_short_link) -> str:
+    """The cell's text with the marks that read shows, such as links, so that it can be typed into a new cell."""
+    return "\n".join(_render_structural_content(cell.get("content") or [], [], [], inline=True, is_short_link=is_short_link)).strip()
+
+
 def _first_horizontal_rule_index(body_content: list[dict[str, Any]]) -> int | None:
     """Return index of the first top-level paragraph containing a ``horizontalRule`` element."""
     for idx, structural in enumerate(body_content):

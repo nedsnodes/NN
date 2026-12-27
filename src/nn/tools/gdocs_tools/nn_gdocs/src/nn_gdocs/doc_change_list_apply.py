@@ -9,7 +9,7 @@ Each change is one of:
   {"op": "comment", "find": TEXT, "text": COMMENT, "occurrence": N?}
   {"op": "reply", "comment_id" | "suggestion_id": ID, "text": REPLY, "resolve": bool?}   (resolve only a thread an agent started)
   {"op": "table_row_insert", "find": TEXT_IN_A_ROW, "cells": [CELL_TEXT, ...], "occurrence": N?}  (new row below that row)
-  {"op": "table_row_delete", "row_key": FIRST_CELL}   (not a table's first row, or a row with a person's open comment; the result has its cells)
+  {"op": "table_row_delete", "row_key": FIRST_CELL}   (not a table's first row, or a row with a person's open comment or suggestion; the result has its cells)
   {"op": "table_cell_set", "row_key": FIRST_CELL, "column": HEADER, "text": NEW, "expect": OLD?}  (compare-and-swap with expect)
 and may name its doc with "doc" (ID or URL); changes are grouped into one write per doc, or
 two when a #suggest doc gets both suggestions and header edits (see apply_doc_changes).
@@ -53,6 +53,7 @@ from nn_gdocs.doc_text_index import (
     find_text_range,
     heading_hides_suggest_tag,
     paragraph_at,
+    render_table_cell,
     resolve_write_mode,
     select_tab,
     short_links_as_words,
@@ -84,6 +85,7 @@ from nn_gdocs.google_docs_client import (
     plan_last_edit_stamp,
     replace_changes_nothing,
     thread_settle_refusals,
+    threads_of_people_refusals,
     what_reply_lacks,
 )
 from nn_gdocs.nn_gdocs_errors import ApiNotFoundError, RevisionConflictError, WriteUnconfirmedError
@@ -116,6 +118,7 @@ class _Located:
     old_len: int = 0
     new_text: str = ""
     row_insert: bool = False  # a table_row_insert; several below the same row may share a point
+    row_start: int | None = None  # of the row that a table_row_insert goes below or a table_row_delete deletes
     cells: list[str] | None = None  # the texts of the row that a table_row_delete deletes
     kind: str = ""  # what a paragraph_kind_set makes of its paragraph, whose first character is at start
     starts_line: bool = False  # a replace of text from the start of a paragraph on, or an insertion there
@@ -388,7 +391,7 @@ def plan_doc_changes(
                 loc, span = found, (found.start, found.end)
             elif op == "table_row_delete":
                 find = change["row_key"]
-                found = _plan_table_row_delete(raw, doc_tab, find, i, is_edit=is_edit, tab=resolved_tab, char_starts=char_starts)
+                found = _plan_table_row_delete(raw, doc_tab, find, i, is_edit=is_edit, tab=resolved_tab, char_starts=char_starts, names=names)
                 if isinstance(found, dict):
                     plan.results.append(found)
                     continue
@@ -636,6 +639,8 @@ def _clash(a: _Located, b: _Located) -> bool:
     """
     if a.sets_kind_at is not None and a.sets_kind_at == b.sets_kind_at:
         return True
+    if a.row_start is not None and a.row_start == b.row_start:
+        return True
     if not a.kind and not b.kind:
         return _overlaps((a.start, a.end), (b.start, b.end))
     kind_set, other = (a, b) if a.kind else (b, a)
@@ -679,22 +684,55 @@ def _reads_as(typed: str, read: str) -> bool:
     return read.strip() in (typed.strip(), short_links_as_words(typed).strip())
 
 
-def _rows_with_key(body: list[dict[str, Any]], key: str, *, is_edit: bool) -> list[tuple[dict[str, Any], int]]:
-    """Each table row whose first cell reads key, as its table's element and its number there; 0 is a table's first row."""
+def _rows_with_key(body: list[dict[str, Any]], key: str, *, is_edit: bool, with_all_pending: bool = False) -> list[tuple[dict[str, Any], int]]:
+    """Each table row whose first cell reads key, as its table's element and its number there; 0 is a table's first row.
+
+    with_all_pending also reads the text that a pending suggestion inserts or deletes.
+    """
+
+    def text(cell: dict[str, Any]) -> str:
+        return _build_char_index_map_with_links(
+            cell.get("content") or [], skip_suggested_insertions=is_edit and not with_all_pending, skip_suggested_deletions=not with_all_pending
+        )[0]
+
     return [
         (el, r)
         for el in body
         for r, row in enumerate((el.get("table") or {}).get("tableRows") or [])
-        if row.get("tableCells") and _reads_as(key, _cell_text(row["tableCells"][0], is_edit=is_edit)[0])
+        if row.get("tableCells") and _reads_as(key, text(row["tableCells"][0]))
     ]
 
 
+def _all_suggestion_ids(node: Any) -> set[str]:
+    """The IDs of all pending suggestions in this part of a doc, those of a link or a format included."""
+    if isinstance(node, list):
+        return {sid for item in node for sid in _all_suggestion_ids(item)}
+    if not isinstance(node, dict):
+        return set()
+    return {sid for key, value in node.items() for sid in (value or () if key.startswith("suggested") else _all_suggestion_ids(value))}
+
+
+def _threads_in_row(raw: dict[str, Any], doc_tab: dict[str, Any], row: dict[str, Any]) -> dict[str, dict[str, Any] | None]:
+    """The threads of the open comments on any part of the row and of the suggestions in it, by ID; None for one that isn't in the read."""
+    anchors = doc_tab.get("commentAnchors") or {}
+    row_span = (row["startIndex"], row["endIndex"])
+    threads: dict[str, dict[str, Any] | None] = {}
+    for comment in raw.get("comments") or []:
+        ranges = (anchors.get(comment.get("anchorId")) or {}).get("ranges") or []
+        if comment.get("status") == "OPEN" and any(_overlaps(row_span, (r.get("startIndex", 0), r.get("endIndex", 0))) for r in ranges):
+            threads[comment["commentId"]] = comment
+    suggestions = {s.get("suggestionId"): s for s in raw.get("suggestions") or []}
+    return threads | {sid: suggestions.get(sid) for sid in sorted(_all_suggestion_ids(row))}
+
+
 def _plan_table_row_delete(
-    raw: dict[str, Any], doc_tab: dict[str, Any], key: str, i: int, *, is_edit: bool, tab: str | None, char_starts: list[int]
+    raw: dict[str, Any], doc_tab: dict[str, Any], key: str, i: int, *, is_edit: bool, tab: str | None, char_starts: list[int], names: DocNameLinker | None
 ) -> _Located | dict[str, Any]:
     """Plan deleting the one table row whose first cell is key. raw must be read with comments."""
     op = "table_row_delete"
-    found = _rows_with_key(doc_tab.get("body", {}).get("content", []), key, is_edit=is_edit)
+    body = doc_tab.get("body", {}).get("content", [])
+    # A row that is itself pending may read as empty: it is found too, and then refused for its suggestion.
+    found = _rows_with_key(body, key, is_edit=is_edit) or _rows_with_key(body, key, is_edit=is_edit, with_all_pending=True)
     hits = [(el, r) for el, r in found if r > 0]
     if len(hits) > 1:
         return _refuse(i, op, "ambiguous", f"{len(hits)} table rows have first cell {key!r}; row keys must be unique")
@@ -704,24 +742,20 @@ def _plan_table_row_delete(
         return _refuse(i, op, "not_found", f"no table row has first cell {key!r}")
     [(el, r)] = hits
     row = el["table"]["tableRows"][r]
-    start, end = row["startIndex"], row["endIndex"]
-    anchors = doc_tab.get("commentAnchors") or {}
-    ranges = lambda comment: (anchors.get(comment.get("anchorId")) or {}).get("ranges") or []
-    in_row = lambda comment: any(_overlaps((start, end), (a.get("startIndex", 0), a.get("endIndex", 0))) for a in ranges(comment))
-    comments = [c["commentId"] for c in raw.get("comments") or [] if c.get("status") == "OPEN" and in_row(c)]
-    if of_people := list(thread_settle_refusals(raw, comment_ids=comments)):
-        reason = f"the row has an open comment that no agent is known to have started ({', '.join(of_people)}), and would take its text away; leave the row until that thread is resolved"
-        return _refuse(i, op, "refused", reason)
+    if of_people := threads_of_people_refusals(_threads_in_row(raw, doc_tab, row)):
+        why = "; ".join(f"{thread}: {reason}" for thread, reason in of_people.items())
+        return _refuse(i, op, "refused", f"the row holds an open comment or suggestion that may be a person's ({why}); leave the row until that is settled")
     table_loc = {"index": el["startIndex"], **({"tabId": tab} if tab else {})}
-    text_pos = bisect.bisect_left(char_starts, start)
+    text_pos = bisect.bisect_left(char_starts, row["startIndex"])
     return _Located(
         [i],
-        start,
-        end,
+        row["startIndex"],
+        row["endIndex"],
         [{"deleteTableRow": {"tableCellLocation": {"tableStartLocation": table_loc, "rowIndex": r, "columnIndex": 0}}}],
         text_pos=text_pos,
-        old_len=bisect.bisect_left(char_starts, end) - text_pos,
-        cells=[_cell_text(cell, is_edit=is_edit)[0].rstrip("\n") for cell in row["tableCells"]],
+        old_len=bisect.bisect_left(char_starts, row["endIndex"]) - text_pos,
+        row_start=row["startIndex"],
+        cells=[render_table_cell(cell, **({"is_short_link": names.is_short_link} if names else {})) for cell in row["tableCells"]],
     )
 
 
@@ -833,7 +867,9 @@ def _plan_table_row_insert(
                     )
                 )
             new_text = "".join(parse_inline_links(c)[0] + "\n" for c in cells)
-            return _Located([i], new_row, new_row, reqs, text_pos=bisect.bisect_left(char_starts, new_row), new_text=new_text, row_insert=True)
+            return _Located(
+                [i], new_row, new_row, reqs, text_pos=bisect.bisect_left(char_starts, new_row), new_text=new_text, row_insert=True, row_start=row["startIndex"]
+            )
     raise ValueError("the find text is not inside a table row; table_row_insert needs text from the row to insert below")
 
 
