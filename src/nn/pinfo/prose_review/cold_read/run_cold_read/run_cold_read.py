@@ -27,8 +27,8 @@ has no standing context (COLD_READ_ZERO_CONTEXT_READERS). Use it for docs that m
 agent with no other context, such as the pack's own docs.
 
 Each reader's whole report is also written next to the doc_change_list, as OUT-STEM__READER__report.md, after the doc's
-text with the sentence ids the reader saw. fast-clarify's report opens with its restatement of the doc, sentence by
-sentence, so the author can check what the reader understood, even when the doc read clean.
+text with the sentence ids the reader saw. Every finding is in the doc_change_list or under unplaced, so nobody needs to
+open the report.
 
 Everything each reader was given (its context pack, then its brief) is written there too, as OUT-STEM__READER__brief.md.
 A full cold read gives that one file to another company's model, so that every reader gets the same context.
@@ -554,12 +554,12 @@ def _run(args: argparse.Namespace, *, runner: Runner, job_runner: JobRunner, nn_
         result["snapshot_file"] = str(snapshot_file)
     if reasons:
         return {**result, "output_state": "error", "reasons": reasons}
-    check = (
-        "First read each reader's report_file: fast-clarify's restates the doc sentence by sentence, so check that it understood "
-        "what the doc means to say, and fix the doc where it did not."
+    finish = (
+        "If the undefined list names a tag or a subtype, replace it with one that NN_glossary defines, or ask pinfo_manager to define it. "
+        "Then stamp #last_fast_review in the doc's header, as step 4 of the cold-read skill says."
     )
     if not changes and not unplaced:
-        return {**result, "output_state": "clean", "next": check}
+        return {**result, "output_state": "clean", "next": finish}
     if target.doc:
         apply = f"If any change is left, apply it with `nn-gdocs --account {args.account} doc_change_list_apply {target.doc} --changes {args.doc_change_list_file}`."
     else:
@@ -568,8 +568,8 @@ def _run(args: argparse.Namespace, *, runner: Runner, job_runner: JobRunner, nn_
             "If the file is exported from a Google Doc, change that doc instead."
         )
     result["next"] = (
-        f"{check} Then triage the doc_change_list and the unplaced findings, as step 2 of the cold-read skill says: drop wrong, minor and duplicate "
-        f"ones, and turn clear fixes into replace changes. {apply}"
+        "Triage the doc_change_list and the unplaced findings, as step 2 of the cold-read skill says: drop wrong, minor and duplicate "
+        f"ones, and turn clear fixes into replace changes. {apply} {finish}"
     )
     return {**result, "output_state": "findings_listed"}
 
