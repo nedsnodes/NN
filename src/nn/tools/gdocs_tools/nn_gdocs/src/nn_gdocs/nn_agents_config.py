@@ -51,14 +51,22 @@ def website_docs() -> list[str]:
     return found
 
 
-def is_known_agent(name: str) -> bool:
-    """Whether name is one of NN's named agents. Raises ValueError if the list can't be used, except for nn-leader, which isn't in it."""
-    if name == "nn-leader":
-        return True
+def is_same_agent(a: str, b: str) -> bool:
+    """Whether two names are one agent's: - and _, and upper and lower case, count as the same."""
+    return a.replace("-", "_").lower() == b.replace("-", "_").lower()
+
+
+def find_agent(name: str) -> str | None:
+    """The named agent that name means, as nn-agents.json spells it, or None.
+
+    Raises ValueError if that list can't be used, except for nn-leader, which isn't in it.
+    """
+    if is_same_agent(name, "nn-leader"):
+        return "nn-leader"
     agents = _setting("agents")
     if not isinstance(agents, dict):
         raise ValueError(f"agents in {AGENTS_CONFIG} can't be read, so nobody can tell whether {name} is an agent")  # noqa: TRY004 - a bad setting, not a bad argument
-    return name in agents
+    return next((agent for agent in agents if is_same_agent(agent, name)), None)
 
 
 def nn_folder() -> str | None:

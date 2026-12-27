@@ -26,6 +26,7 @@ from nn_gdocs.doc_text_index import (
     resolve_write_mode,
     select_tab,
 )
+from nn_gdocs.nn_agents_config import is_same_agent
 
 HEADER_DIRECT_REASON = "the doc's header carries #suggest, but the change is wholly inside the header, which agents edit directly"
 
@@ -200,11 +201,6 @@ class HeaderEntryError(ValueError):
 def _first_tab_body(raw: dict[str, Any]) -> list[dict[str, Any]]:
     body: list[dict[str, Any]] = select_tab(raw)[0].get("body", {}).get("content", [])
     return body
-
-
-def is_same_agent(a: str, b: str) -> bool:
-    """Whether two names are one agent's; - and _ count as the same."""
-    return a.replace("-", "_").lower() == b.replace("-", "_").lower()
 
 
 def _split_names(names: str) -> list[str]:

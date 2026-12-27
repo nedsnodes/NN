@@ -15,7 +15,7 @@ from typing import Any
 from nn_gdocs.doc_header_edit import HeaderEntryError, is_calling_agent_settled, notified_agents, plan_notified_agents
 from nn_gdocs.doc_text_index import TextRange, select_tab
 from nn_gdocs.google_docs_client import NOTIFIED_HOW, GoogleDocsClient, WriteResult, build_insert_after_requests, doc_url, extract_doc_id
-from nn_gdocs.nn_agents_config import is_known_agent
+from nn_gdocs.nn_agents_config import find_agent
 from nn_gdocs.nn_gdocs_errors import RevisionConflictError
 
 _TRIES = 3
@@ -54,8 +54,10 @@ def change_notified_agents(
 
     With if_revision_id, it writes only if the doc hasn't changed since that read. raw is a read to use for the first try.
     """
-    if add and not is_known_agent(add):
-        raise ValueError(f"{add!r} isn't one of the agents in nn-agents.json, so no message could reach it")
+    if add:
+        if not (agent := find_agent(add)):
+            raise ValueError(f"{add!r} isn't one of the agents in nn-agents.json, so no message could reach it")
+        add = agent
     doc_id = extract_doc_id(doc_id_or_url)
 
     def result(state: str, *reasons: str, names: list[str] | None, changed: bool = False, revision_id: str | None = None) -> dict[str, Any]:
@@ -97,7 +99,7 @@ def _add_calling_agent(client: GoogleDocsClient, doc_id: str) -> tuple[str | Non
         raw = client.get_raw_doc(doc_id, include_comments=False)
         if is_calling_agent_settled(raw):
             return None, None
-        if not is_known_agent(name):
+        if not find_agent(name):
             return None, f"{name} wasn't added to the doc's header entry Notified of user edits, because it isn't one of the agents in nn-agents.json."
         done = change_notified_agents(client, doc_id, add=name, raw=raw)
         if done["output_state"] == "ok":
