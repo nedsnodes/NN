@@ -396,8 +396,16 @@ def test_tokens_are_hidden_before_the_search(transcripts: Transcripts) -> None:
     assert transcripts.search("a1B2a1B2")["count"] == 0
 
 
-@pytest.mark.parametrize("name", ["DB_PASSWORD", "MYSQL_PASSWD", "APP_SECRET", "GH_TOKEN", "OPENAI_API_KEY"])
-@pytest.mark.parametrize("value", ["hunter2", "hunter2 and more"], ids=["one word", "with spaces"])
+@pytest.mark.parametrize(
+    ("name", "value"),
+    [
+        ("DB_PASSWORD", "hunter2 and more"),
+        ("MYSQL_PASSWD", "hunter2"),
+        ("APP_SECRET", "$hunter2 and more"),
+        ("GH_TOKEN", "hunter2"),
+        ("OPENAI_API_KEY", "hunter2"),
+    ],
+)
 def test_the_value_of_a_secret_variable_is_hidden(transcripts: Transcripts, name: str, value: str) -> None:
     transcripts.write(_result(f"HOME=/home/boom\n{name}={value}\nLANG=C"))
     (hit,) = transcripts.search("boom")["hits"]
@@ -414,10 +422,25 @@ def test_the_value_of_a_secret_variable_is_hidden(transcripts: Transcripts, name
         ("env DB_PASSWORD=hunter2 boom", "env DB_PASSWORD=[REDACTED] boom"),
         ("DB_PASSWORD='$hunter2 and more' boom", "DB_PASSWORD=[REDACTED] boom"),
         ("DB_PASSWORD=hunter2\\ and\\ more\"x y\"'and more' boom", "DB_PASSWORD=[REDACTED] boom"),
+        ("DB_PASSWORD=$'hunter2 and more' boom", "DB_PASSWORD=[REDACTED] boom"),
+        ("echo DB_PASSWORD: hunter2 boom", "DB_PASSWORD: [REDACTED] boom"),
+        ("T_TOKEN=$NAME boom", "T_TOKEN=$NAME boom"),
         ("GH_TOKEN=hunter2 gh pr list boom", "GH_TOKEN=[REDACTED] gh pr list boom"),
         ('env GH_TOKEN="$(cat token_file)" boom', 'env GH_TOKEN="$(cat token_file)" boom'),
     ],
-    ids=["double quotes", "single quotes", "a quote inside", "no quotes", "a dollar in single quotes", "parts side by side", "before a command", "worked out"],
+    ids=[
+        "double quotes",
+        "single quotes",
+        "a quote inside",
+        "no quotes",
+        "a dollar in single quotes",
+        "parts side by side",
+        "a dollar before single quotes",
+        "a colon",
+        "another variable",
+        "before a command",
+        "worked out",
+    ],
 )
 def test_a_secret_inside_a_line_is_hidden_to_its_end(transcripts: Transcripts, command: str, shown: str) -> None:
     transcripts.write(_call("Bash", {"command": command}))
@@ -430,8 +453,12 @@ def test_the_value_of_a_secret_field_is_hidden(transcripts: Transcripts) -> None
     transcripts.write(
         _call("mcp__db__run", {"env": {"DB_PASSWORD": "hunter2 and more"}, "query": "boom"}),
         _result('{"DB_PASSWORD": "hunter2 and more", "answer": "boom"}'),
+        _call("mcp__db__run", {"client_secret": "hunter2\nand more", "max_tokens": 731, "token": 5, "query": "boom"}),
+        _result('{"password": "hunter2 and more", "answer": "boom"}'),
     )
-    call, result = transcripts.search("boom")["hits"]
+    call, result, lower_call, lower_result = transcripts.search("boom")["hits"]
+    assert all(part in lower_call for part in ("client_secret: [REDACTED]", "max_tokens: 731", "token: 5"))
+    assert '{"password": [REDACTED], "answer": "boom"}' in lower_result
     assert "env.DB_PASSWORD" in call and "[REDACTED]" in call and "query: boom" in call
     assert '"DB_PASSWORD": [REDACTED]' in result and '"answer": "boom"' in result
     assert transcripts.search("hunter2")["count"] == transcripts.search("and more")["count"] == 0
@@ -451,8 +478,8 @@ def test_a_private_key_is_hidden(transcripts: Transcripts) -> None:
 
 
 def test_other_variables_are_searched(transcripts: Transcripts) -> None:
-    transcripts.write(_result("MAX_TOKENS=731\nTOKEN_COUNT=732"))
-    assert [transcripts.search(value)["count"] for value in ("731", "732")] == [1, 1]
+    transcripts.write(_result("MAX_TOKENS=731\nTOKEN_COUNT=732\nA_TOKEN=$(cat file_733)\nB_TOKEN=${NAME_734}"))
+    assert [transcripts.search(value)["count"] for value in ("731", "732", "733", "734")] == [1, 1, 1, 1]
 
 
 # What can't be searched
@@ -464,8 +491,9 @@ def test_a_missing_folder_of_transcripts(transcripts: Transcripts) -> None:
     code = run_transcript_search_cli(["boom"], home=transcripts.home, now=NOW)
     output = json.loads(transcripts.capsys.readouterr().out)
     (warning,) = output["warnings"]
-    assert (code, output["count"]) == (0, 1) and str(transcripts.mac) in warning
-    assert str(transcripts.mac) in transcripts.error("boom", "--agent", "mac:")
+    assert (code, output["count"]) == (0, 1)
+    for message in (warning, transcripts.error("boom", "--agent", "mac:")):
+        assert all(part in message for part in (str(transcripts.mac), "ned-box", "maintenance_manager"))
     transcripts.projects.rename(transcripts.home / "elsewhere")
     transcripts.error("boom")
 

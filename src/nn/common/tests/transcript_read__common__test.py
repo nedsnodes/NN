@@ -24,10 +24,13 @@ def test_redact_hides_the_whole_of_each_token_shape(token):
     assert redact(f"run --token={token} now") == "run --token=[REDACTED] now"
 
 
-@pytest.mark.parametrize("kind", ["", "RSA ", "OPENSSH "])
-@pytest.mark.parametrize("line_break", ["\n", "\\n"], ids=["lines", "one JSON string"])
+@pytest.mark.parametrize(
+    ("kind", "line_break"),
+    [("PRIVATE KEY", "\n"), ("RSA PRIVATE KEY", "\\n"), ("OPENSSH PRIVATE KEY", "\n"), ("PGP PRIVATE KEY BLOCK", "\n")],
+    ids=["plain", "RSA in a JSON string", "OPENSSH", "PGP"],
+)
 def test_redact_hides_a_whole_private_key(kind: str, line_break: str) -> None:
-    lines = [f"-----BEGIN {kind}PRIVATE KEY-----", "MIIabc+/", "defg==", f"-----END {kind}PRIVATE KEY-----"]
+    lines = [f"-----BEGIN {kind}-----", "MIIabc+/", "defg==", f"-----END {kind}-----"]
     assert redact(f"before {line_break.join(lines)} after") == "before [REDACTED] after"
     cut_off = redact(f"before {line_break.join(lines[:3])}")
     assert cut_off.startswith("before [REDACTED]") and "abc" not in cut_off and "defg" not in cut_off
