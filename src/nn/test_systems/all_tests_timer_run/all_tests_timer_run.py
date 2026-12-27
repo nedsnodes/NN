@@ -82,6 +82,7 @@ def git(checkout: Path, run: Runner, *arguments: str) -> str:
 def fetch_main(checkout: Path, run: Runner) -> str:
     """Bring the checkout, cloned the first time, up to date with GitHub, and return main's newest commit."""
     if not checkout.exists():
+        checkout.parent.mkdir(parents=True, exist_ok=True)
         git(checkout.parent, run, "clone", "--quiet", f"https://github.com/{GITHUB_REPO}.git", str(checkout))
     git(checkout, run, "fetch", "--quiet", "origin")
     return git(checkout, run, "rev-parse", "origin/main")
@@ -111,7 +112,8 @@ def find_failing_tests(checkout: Path, sha: str, run: Runner, only: Iterable[str
         processes = [] if project else ["-n", str(AFFECTED_TESTS_MAX_PROCESSES)]  # nn_gdocs sets its own number
         with tempfile.TemporaryDirectory(prefix="nn-all-tests-", dir=find_test_memory_folder(), ignore_cleanup_errors=True) as temporary:
             cache = Path(temporary) / "cache"
-            command = ["uv", "run", "--frozen", "pytest", "-q", "--tb=no", *processes, "-o", f"cache_dir={cache}", *files]
+            options = ["-q", "--tb=no", "--continue-on-collection-errors"]  # else one file that can't be imported stops all the others
+            command = ["uv", "run", "--frozen", "pytest", *options, *processes, "-o", f"cache_dir={cache}", *files]
             environment = {**os.environ, "PYTEST_DEBUG_TEMPROOT": temporary}
             code = run(command, cwd=folder, env=environment, stdout=sys.stderr, timeout=ALL_TESTS_LIMIT_S).returncode
             if code in (0, 5):  # 5: these files hold no test at this commit
@@ -226,6 +228,7 @@ def run_all_tests(paths: AllTestsTimerPaths, run: Runner, fetch: Fetch, clock: C
         save(seconds=output["seconds"])
     save(last_sha=main_sha, failing=sorted(failing))
     output |= {"output_state": "failed" if failing else "passed", "failing": sorted(failing), "chance_failures": sorted(once - failing)}
+    paths.results.parent.mkdir(parents=True, exist_ok=True)
     with paths.results.open("a", encoding="utf-8") as results:
         results.write(json.dumps({"started_at": datetime.fromtimestamp(started).astimezone().isoformat(timespec="seconds"), **output}) + "\n")
     return output
