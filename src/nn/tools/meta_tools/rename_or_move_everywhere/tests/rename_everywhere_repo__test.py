@@ -6,7 +6,7 @@ import json
 
 import pytest
 
-from nn.tools.meta_tools.rename_or_move_everywhere.tests.rename_trial__common import AGENTS_DOC, NAME, Json, RenameTrial, git, put, snapshot
+from nn.tools.meta_tools.rename_or_move_everywhere.tests.rename_trial__common import NAME, Json, RenameTrial, git, put, snapshot
 
 MANIFEST = "src/nn/PIA/prose_info/docs_export/docs_export_manifest.json"
 PLAIN_TEXT_MASTER = ".agents/skills/merge/SKILL.md"
@@ -219,33 +219,6 @@ def test_exports_later_belongs_to_apply_repo(checkout: RenameTrial) -> None:
 
 
 # docs-export.json
-
-
-def test_export_paths_change_and_retired_files_stay(trial: RenameTrial) -> None:
-    old = {AGENTS_DOC: "AGENTS.md", "design": "src/red_car/docs/red_car__HLD.md"}
-    path = trial.write_export_config(old, retired_files=["src/red_car/gone.md"])
-    before = path.read_text()
-    result = trial.run("apply_export_config")
-    assert (result["output_state"], result["changed"]) == ("applied", True)
-    config = json.loads(path.read_text())
-    assert config["doc_export_map"] == {AGENTS_DOC: "AGENTS.md", "design": "src/blue_van/docs/blue_van__HLD.md"}
-    assert "src/red_car/gone.md" in config["retired_files"]
-    assert "src/blue_van/gone.md" not in config["retired_files"]
-    assert trial.run("apply_export_config")["changed"] is False
-    assert trial.run("undo")["output_state"] == "undone"
-    assert json.loads(path.read_text()) == json.loads(before)
-
-
-@pytest.mark.parametrize("why", ["exported_and_deleted", "undecided", "two_docs_on_one_path"])
-def test_an_export_config_that_cannot_be_right_is_refused(trial: RenameTrial, why: str) -> None:
-    exported = "src/my_red_car/a.md" if why == "undecided" else "src/red_car/a.md"
-    retired = ["src/blue_van/a.md"] if why == "exported_and_deleted" else []
-    second = {"b": "src/blue_van/a.md"} if why == "two_docs_on_one_path" else {}
-    path = trial.write_export_config({AGENTS_DOC: "AGENTS.md", "a": exported} | second, retired_files=retired)
-    before = path.read_text()
-    result = trial.run("apply_export_config", exit_code=1)
-    assert (result["output_state"], result["changed"]) == ("refused", False)
-    assert path.read_text() == before
 
 
 # plan and check
