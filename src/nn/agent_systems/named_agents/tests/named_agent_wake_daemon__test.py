@@ -3,6 +3,7 @@
 import io
 import json
 import os
+import shutil
 import signal
 import subprocess
 import threading
@@ -24,6 +25,7 @@ AGENTS = ("a", "b")
 EPOCH = 1_800_000_000  # the daemon's clock when the test's clock says 0
 START_MODULE = "nn.agent_systems.named_agents.named_agent_start"
 ALERT_MODULE = "nn.agent_systems.named_agents.send_named_agent_alert"
+RUN_HOME = Path.home()  # a temporary folder for the whole test run, and the home that the daemon's module saw when it was imported
 
 
 class Daemon:
@@ -430,9 +432,9 @@ def cli(daemon):
     def interrupt(*_):
         raise KeyboardInterrupt
 
-    def run_cli():
+    def run_cli(*, by_default=False):
         out, err = io.StringIO(), io.StringIO()
-        arguments = ["--config", str(daemon.box.config), "--state-file", str(daemon.state_file)]
+        arguments = [] if by_default else ["--config", str(daemon.box.config), "--state-file", str(daemon.state_file)]
         signal.alarm(10)
         try:
             code = run_named_agent_wake_daemon_cli(arguments, run=daemon.box.run, out=out, err=err)
@@ -524,8 +526,17 @@ def test_an_alert_that_fails_changes_neither_the_exit_nor_the_event(daemon, cli,
     assert len(tried) == 1
 
 
-def test_the_command_starts_agents_in_new_processes_until_ctrl_c(daemon, cli):
+@pytest.mark.parametrize("by_default", [False, True], ids=["paths given", "default paths"])
+def test_the_command_starts_agents_in_new_processes_until_ctrl_c(daemon, cli, monkeypatch, request, by_default):
     """Ctrl-C comes during the second start."""
+    if by_default:  # the wake hook's tests check that it uses the same folder for requests by default
+        monkeypatch.setenv("HOME", str(RUN_HOME))
+        config_folder, state_folder = RUN_HOME / ".config/nn-agents", RUN_HOME / ".local/state/nn-agents"
+        for folder in (config_folder, state_folder):
+            folder.mkdir(parents=True)
+            request.addfinalizer(lambda folder=folder: shutil.rmtree(folder))
+        (config_folder / "nn-agents.json").write_text(daemon.box.config.read_text())
+        daemon.requests = state_folder / "named_agent_wake_daemon_state.json.wake-requests"
     processes = []
 
     def respond(command):
@@ -539,7 +550,7 @@ def test_the_command_starts_agents_in_new_processes_until_ctrl_c(daemon, cli):
     daemon.box.answers.append(respond)
     for name in AGENTS:
         daemon.write_request(name, time.time() + 180, request=f"for_{name}")
-    code, events, _ = cli()
+    code, events, _ = cli(by_default=by_default)
     assert code == 130 and sorted(processes) == [["-m", START_MODULE, name, ACCOUNT] for name in AGENTS]
     assert [(event["kind"], event["agent"]) for event in events] == [("woke", processes[0][2])]
 
