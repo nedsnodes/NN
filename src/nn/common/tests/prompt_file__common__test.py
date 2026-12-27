@@ -26,7 +26,7 @@ REAL_PROMPT_FILES = {
     named_agent_session_handoff_note.SESSION_HANDOFF_NOTE_PROMPT_FILE: {"snapshot": "2026-12-10 15:54 PST", "name": "trial-manager"},
     named_agent_session_handoff_note.SESSION_HANDOFF_NOTE_REOPENED_PROMPT_FILE: {"snapshot": "2026-12-10 15:54 PST", "name": "trial-manager"},
     named_agent_session_handoff_note.SESSION_HANDOFF_NOTE_PREVIOUS_DIALOG_PROMPT_FILE: {
-        "dialog": "/x/trial-manager_previous_dialog.md",
+        "dialog": "/x/trial-manager/previous_dialog.md",
         "characters": "12,345",
         "transcript": "/t/old.jsonl",
     },
