@@ -2158,13 +2158,50 @@ def test_the_draft_shows_the_numbers_that_read_shows_beside_a_suggested_item(goo
     assert draft().read_text() == HEADER + "1. one\n3. three\nEnd.\n"
 
 
-def test_a_new_line_keeps_its_number_when_an_old_item_has_the_same_words(google, run_command, draft) -> None:
-    doc = google.add(google.text(HEADER + "Mid.\nPlain.\n"), google.text("x\nrun tests\n", bullet="number"))
-    file, old = draft(), doc.lines()
-    _edit(file, ("Mid.\n", "Mid.\n1. run tests\n2. merge\n"))
+def _someone_adds_an_item(doc) -> None:
+    doc.someone_inserts("first", "run tests\n", bullet="number")
+
+
+@pytest.mark.parametrize(
+    ("above", "below", "changes", "theirs", "after"),
+    [
+        ("", "x\nrun tests\n", [("Mid.\n", "Mid.\n1. run tests\n2. merge\n")], None, "Mid.\n1. run tests\n2. merge\nPlain.\n1. x\n2. run tests\n"),
+        (
+            "first\n",
+            "x\nrun tests\n",
+            [("3. run tests\n", ""), ("Mid.\n", "Mid.\n1. run tests\n")],
+            _someone_adds_an_item,
+            "1. run tests\n2. first\nMid.\n1. run tests\nPlain.\n3. x\n",
+        ),
+        (
+            "first\nrun tests\n",
+            "",
+            [("Mid.\n", "Mid.\n1. merge\n2. run tests\n")],
+            _someone_adds_an_item,
+            "1. run tests\n2. first\n3. run tests\nMid.\n1. merge\n2. run tests\nPlain.\n",
+        ),
+        (
+            "run tests\nfirst\n",
+            "",
+            [("Mid.\n", "Mid.\n1. merge\n2. run tests\n")],
+            lambda doc: doc.someone_deletes("run tests\n"),
+            "1. first\nMid.\n1. merge\n2. run tests\nPlain.\n",
+        ),
+    ],
+    ids=["nothing_by_others", "one_added_and_ours_moved", "one_added", "one_deleted"],
+)
+def test_a_new_line_keeps_its_number_when_an_item_has_the_same_words(google, run_command, draft, above, below, changes, theirs, after) -> None:
+    """Also when someone else added or deleted such an item after the draft was saved."""
+    number = {"bullet": "number"}
+    doc = google.add(google.text(HEADER), google.text(above, **number), google.text("Mid.\nPlain.\n"), google.text(below, **number), google.text("End.\n"))
+    file = draft()
+    _edit(file, *changes)
+    if theirs:
+        theirs(doc)
+    old = set(doc.lines())
     assert run_command("doc_draft_apply", str(file)).state == "applied"
-    assert draft("draft again").read_text() == HEADER + "Mid.\n1. run tests\n2. merge\nPlain.\n1. x\n2. run tests\n"
-    assert doc.lines()[-3:] == old[-3:]
+    assert draft("draft again").read_text() == HEADER + after + "End.\n"
+    assert old <= set(doc.lines())
 
 
 @pytest.mark.parametrize("changes", [[], [("2. two", "7. two")], [("2. two", "1. two"), ("3. three", "1. three")]], ids=len)

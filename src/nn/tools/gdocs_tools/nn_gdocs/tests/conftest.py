@@ -565,11 +565,11 @@ class FakeDoc:
         """Everything a reader could notice about the doc, for "nothing was written"."""
         return json.dumps([self.title, self.drive, self.comments, self.suggestions, [[t.title, t.tokens, t.document_style] for t in self.tabs]])
 
-    def someone_inserts(self, before: str, new: str) -> None:
-        """Another person types ``new`` directly in front of the first ``before`` in the first tab."""
+    def someone_inserts(self, before: str, new: str, *, bullet: bool | str = False) -> None:
+        """Another person types ``new`` directly in front of the first ``before`` in the first tab, as list items if ``bullet`` says which."""
         units, wanted = [t.get("unit", "") for t in self.tokens], _units(before)
         position = next(i for i in range(len(units)) if units[i : i + len(wanted)] == wanted)
-        self.tokens[position:position] = text(new)
+        self.tokens[position:position] = text(new, bullet=bullet)
         self.revision += 1
 
     def someone_deletes(self, words: str) -> None:
