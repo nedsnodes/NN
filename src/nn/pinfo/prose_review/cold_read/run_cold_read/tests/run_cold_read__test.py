@@ -606,6 +606,7 @@ def test_a_table_row_is_one_sentence(tool):
         "|Run run.py and v2.1 now.",
         "|Run uv run ruff format . before every push. |Then push.",
         "|Write git add . The rest, git commit ... Then stop.",
+        "|Wait... |Then stop.",
     ],
 )
 def test_where_a_sentence_starts(tool, marked):
