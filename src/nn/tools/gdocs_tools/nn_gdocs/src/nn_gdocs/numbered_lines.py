@@ -52,6 +52,10 @@ class NumberMarks:
         """The first and the last line of each new list."""
         return _runs(self.new_lists)
 
+    def below_first(self) -> NumberMarks:
+        """The marks of the text without its first line."""
+        return NumberMarks(*(frozenset(n - 1 for n in lines if n) for lines in (self.items, self.new_lists, self.off_list)))
+
 
 NO_NUMBER_MARKS = NumberMarks()
 

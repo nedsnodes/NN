@@ -147,6 +147,8 @@ class _Located:
     settled: SettledText | None = None  # its numbered lines
     settle_again: Callable[[int], _Located] | None = None  # the same change, with numbered lines that don't join a list at the item that starts there
     leaves_list: bool = False  # a paragraph_kind_set that takes a list item off its list, also to make a numbered one a bullet
+    heading_end: ParagraphPlace | None = None  # for new lines that a suggestion puts below a heading: where the heading ends
+    build_below_heading: Callable[[ParagraphPlace], list[dict[str, Any]]] | None = None  # their requests, for another paragraph below them, or for none
 
 
 @dataclass
@@ -659,6 +661,16 @@ def plan_doc_changes(
                 place = replace(place, starts_list=place.bulleted)
             new_lines.requests = new_lines.build_at(place_of_kind(place, below.becomes) if below else place)
 
+    for new_lines in (o for o in plan.located if o.heading_end and o.build_below_heading) if not is_edit else ():
+        # They go in above the next paragraph, after it has its new kind, but not into text that another change deletes from the heading's end on,
+        # and not above lines that another change puts there, whose kind they would take.
+        heading_end, others = new_lines.heading_end, [o for o in plan.located if o is not new_lines and not o.kind]
+        next_kind = next((o.becomes for o in plan.located if o.becomes and o.requests and heading_end.paragraph_end in (o.start, o.sets_kind_at)), "")
+        is_taken = any(o.start <= new_lines.end < o.end or o.start == o.end == heading_end.paragraph_end for o in others)
+        if is_taken or next_kind:
+            below = None if is_taken else place_of_kind(heading_end.below, next_kind)
+            new_lines.requests = new_lines.build_below_heading(replace(heading_end, below=below))
+
     for loc in sorted((o for o in plan.located if o.settled), key=lambda o: (o.start, o.end)):
         plan.number_warnings += loc.settled.warnings(_items_more_above(loc, plan.located, items, is_edit=is_edit)) if loc.settled else []
 
@@ -743,6 +755,8 @@ def _locate_insertion(
         )
     if place.bulleted and "\n" in new.plain and not (new.marked_lines or ends_list):
         loc.build_off_list = partial(build, place, ends_list=True)
+    if place.below and "\n" in new.plain:
+        loc.heading_end, loc.build_below_heading = place, build
     if place.at_start:
         loc.build_at = build
         last_line = new.plain.count("\n")  # what this paragraph's own words follow
@@ -771,6 +785,8 @@ def _locate_replacement(
         loc.settle_again = lambda start: _locate_replacement(plan_it, indices, text_pos, old_len, next_char, write_mode, start)
     if reqs and first.bulleted and "\n" in new_text and not planned.is_marked:
         loc.build_off_list = partial(planned.build_requests, write_mode, leaves_list=True)
+    if reqs and last.below and "\n" in new_text and "\n" not in target.text:
+        loc.heading_end, loc.build_below_heading = last, partial(planned.build_requests, write_mode)
     if reqs and "\n" in target.text and last.at_start:
         loc.build_at = partial(planned.build_requests, write_mode)
     becomes_item = planned.list_lines | planned.numbers.new_lists

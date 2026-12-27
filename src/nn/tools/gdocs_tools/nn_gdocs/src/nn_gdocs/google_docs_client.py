@@ -690,22 +690,122 @@ def build_list_paragraph_requests(
         # New bullets on a list item would keep its numbers and its level.
         is_rebulleted = n in numbers.new_lists or n in list_lines and (place.numbered or (place.nested and n != old_line))
         starts_list = n in list_lines and (is_rebulleted or (place.below_nested and not place.bulleted))
-        fields = ["spaceBelow"]
-        if not bulleted or is_rebulleted:
-            reqs.append({"deleteParagraphBullets": {"range": rng}})
-        if not bulleted or is_rebulleted:
-            fields += ["indentStart", "indentFirstLine"]  # the deleted bullet leaves its indent behind
-        paragraph_style: dict[str, Any] = {"spaceBelow": {"magnitude": LIST_ITEM_SPACE_BELOW_PT, "unit": "PT"}} if bulleted else {}
-        if n in headings or place.in_heading:
-            paragraph_style, fields = {"namedStyleType": style, **paragraph_style}, ["namedStyleType", *fields]
-        reqs.append({"updateParagraphStyle": {"range": rng, "paragraphStyle": paragraph_style, "fields": ",".join(fields)}})
+        leaves_list = not bulleted or is_rebulleted
+        # On a bullet, new bullets would only leave an unused list, as a suggestion that nobody sees.
+        has_new_bullet = n not in numbers.lines and bulleted and (is_rebulleted or not place.bulleted)
+        bullets = _bullet_requests(rng, starts_list=starts_list) if has_new_bullet else []
+        is_restyled = (n in headings or place.in_heading) and (last or style != place.named_style)
+        reqs += _paragraph_requests(
+            rng, named_style=style if is_restyled else None, leaves_list=leaves_list, keeps_indent=not leaves_list, is_item=bulleted, bullets=bullets
+        )
         if n in numbers.new_lists:
             first_start = start if n - 1 not in numbers.new_lists else first_start
             if makes_numbered_lists and n + 1 not in numbers.new_lists:
                 reqs.append(_numbered_list_request(first_start, rng["endIndex"], tab_id))
-        elif bulleted and (is_rebulleted or not place.bulleted):  # on a bullet it would only leave an unused list, as a suggestion that nobody sees
-            reqs += _bullet_requests(rng, starts_list=starts_list)
     return reqs
+
+
+def _paragraph_requests(
+    rng: dict[str, Any], *, named_style: str | None, leaves_list: bool, keeps_indent: bool, is_item: bool, bullets: list[dict[str, Any]]
+) -> list[dict[str, Any]]:
+    """Give a paragraph a new kind. ``named_style`` is None when it has that style already.
+
+    As a suggestion, all of this is one suggestion only in this order, and only if a named style is set where it changes. Otherwise Google makes
+    two that both set the indent, and the result depends on which one is accepted first.
+    """
+    requests = _named_style_requests(rng, named_style) if named_style else []
+    if leaves_list:
+        requests.append({"deleteParagraphBullets": {"range": rng}})
+    spacing = {"spaceBelow": {"magnitude": LIST_ITEM_SPACE_BELOW_PT, "unit": "PT"}} if is_item else {}
+    fields = "spaceBelow" if keeps_indent else "spaceBelow,indentStart,indentFirstLine"  # a deleted bullet leaves its indent behind
+    requests.append({"updateParagraphStyle": {"range": rng, "paragraphStyle": spacing, "fields": fields}})
+    return requests + bullets
+
+
+def _build_text_requests(
+    plain_text: str,
+    text_styles: list[dict[str, Any]],
+    *,
+    base_index: int,
+    write_mode: WriteMode,
+    place: ParagraphPlace,
+    list_lines: frozenset[int],
+    headings: Mapping[int, int],
+    numbers: NumberMarks,
+    tab_id: str | None,
+    continues_list: bool = False,
+    **line_options: bool,
+) -> list[dict[str, Any]]:
+    """Insert text at ``base_index``, which is ``place``, and style it: with ``text_styles`` and as ``build_list_paragraph_requests`` says.
+
+    When the text breaks a heading in two, the heading's old line break ends up behind the last new line, which is another kind. As a
+    suggestion, the text and that line break's new style are then two, and Google drops the style if the text is accepted first. So:
+
+    - Below the whole heading, the new lines go in above the next paragraph instead (``place.below``). Every character is at the same index
+      then, and text and style are one suggestion.
+    - Where there is no such paragraph, or the text goes into the heading's middle, the style is set before the lines go in: the new line
+      breaks take it over, and the one that now ends the heading gets the heading's style back. A new style also takes away a look that all words
+      of the paragraph have, such as bold, so a plain spare character stands behind the heading's words meanwhile.
+    """
+
+    def insert_at(index: int, text: str) -> list[dict[str, Any]]:
+        return [{"insertText": {"location": {"index": index, **({"tabId": tab_id} if tab_id else {})}, "text": text}}] if text else []
+
+    styles = build_list_paragraph_requests(
+        base_index=base_index,
+        plain_text=plain_text,
+        list_lines=list_lines,
+        headings=headings,
+        numbers=numbers,
+        place=place,
+        tab_id=tab_id,
+        continues_list=continues_list,
+        **line_options,
+    )
+    named = {r["updateParagraphStyle"]["range"]["startIndex"]: r for r in styles if r.get("updateParagraphStyle", {}).get("fields") == "namedStyleType"}
+    last_line = base_index + utf16_len(plain_text[: plain_text.rfind("\n") + 1])
+    if write_mode == "EDIT" or not place.in_heading or last_line == base_index or last_line not in named:
+        return [*insert_at(base_index, plain_text), *text_styles, *styles]
+
+    first_line, _, lines = plain_text.partition("\n")
+    break_index = base_index + utf16_len(first_line)
+    if place.below and not continues_list and not numbers.items:  # items only go on with a list from the item above them
+        plain = _text_style_requests(break_index + 1, lines, [(0, utf16_len(lines), {})], "*", tab_id) if lines else []
+        new_lines = build_list_paragraph_requests(
+            base_index=break_index + 1,
+            plain_text=f"{lines}\n",
+            list_lines=frozenset(n - 1 for n in list_lines if n),
+            headings={n - 1: level for n, level in headings.items() if n},
+            numbers=numbers.below_first(),
+            makes_numbered_lists=False,
+            last_line_ends_paragraph=False,
+            place=replace(place.below, starts_list=place.below.bulleted),
+            tab_id=tab_id,
+        )
+        # The first line stays in the heading's own paragraph.
+        is_same_style = base_index in named and named[base_index]["updateParagraphStyle"]["paragraphStyle"]["namedStyleType"] == place.named_style
+        numbered = [r for r in styles if r.get("createParagraphBullets", {}).get("bulletPreset") == LIST_NUMBER_PRESET]  # each for all lines of a list
+        at_first = [r for r in styles if r not in numbered and next(iter(r.values()))["range"]["startIndex"] == base_index]
+        own_line = [r for r in at_first if not (is_same_style and r is named[base_index])]
+        return [*insert_at(base_index, first_line), *insert_at(break_index + 1, f"{lines}\n"), *plain, *text_styles, *new_lines, *own_line, *numbered]
+
+    spare = _api_range(break_index, break_index + 1, tab_id)
+    last_style = named[last_line]["updateParagraphStyle"]["paragraphStyle"]["namedStyleType"]
+    return [
+        *insert_at(base_index, first_line),
+        *insert_at(break_index, "."),
+        {"updateTextStyle": {"range": spare, "textStyle": {}, "fields": "*"}},
+        *_named_style_requests(_api_range(break_index + 1, break_index + 2, tab_id), last_style),
+        *insert_at(break_index + 1, f"\n{lines}"),
+        *([] if base_index in named else _named_style_requests(spare, place.named_style)),
+        {"deleteContentRange": {"range": spare}},
+        *(r for r in styles if r is not named[last_line]),
+        *text_styles,
+    ]
+
+
+def _named_style_requests(rng: dict[str, Any], named_style: str) -> list[dict[str, Any]]:
+    return [{"updateParagraphStyle": {"range": rng, "paragraphStyle": {"namedStyleType": named_style}, "fields": "namedStyleType"}}]
 
 
 def _bullet_requests(rng: dict[str, Any], *, starts_list: bool) -> list[dict[str, Any]]:
@@ -907,53 +1007,47 @@ def build_replace_requests(
     plain_replacement, inline_links, list_lines, headings, numbers = new
     if replacement and not plain_replacement:
         raise ValueError("Replacement text must not become empty after normalizing stripped characters; pass an empty string explicitly to delete.")
-    insert_loc: dict[str, Any] = {"index": target.end_index}
-    if target.tab_id:
-        insert_loc["tabId"] = target.tab_id
-
     requests: list[dict[str, Any]] = []
     if plain_replacement:
-        requests.append({"insertText": {"location": insert_loc, "text": plain_replacement}})
+        text_styles: list[dict[str, Any]] = []
         if clears_styles:
-            requests += _text_style_requests(
+            text_styles += _text_style_requests(
                 target.end_index, plain_replacement, [(0, utf16_len(plain_replacement), {})], ",".join(clears_styles), target.tab_id
             )
-        # Apply link styling before deleteContentRange so inserted indices match in EDIT and SUGGEST modes.
-        requests.extend(
-            _build_inline_link_style_requests(
-                base_index=target.end_index,
-                plain_text=plain_replacement,
-                inline_links=inline_links,
-                tab_id=target.tab_id,
-                uniform_link=target.link,
-                uniform_link_url=target.link_url,
-                ends_in_link=target.ends_in_link,
-                preserve_link=preserve_link,
-                is_suggestion=write_mode == "SUGGEST",
-                link_goes_on=target.link_goes_on,
-                names=find_names(
-                    plain_replacement,
-                    inline_links,
-                    heading_lines_after_write(
-                        plain_replacement, list_lines=list_lines | numbers.lines, headings=headings, place=place, last_line_ends_paragraph=at_paragraph_end
-                    ),
+        text_styles += _build_inline_link_style_requests(
+            base_index=target.end_index,
+            plain_text=plain_replacement,
+            inline_links=inline_links,
+            tab_id=target.tab_id,
+            uniform_link=target.link,
+            uniform_link_url=target.link_url,
+            ends_in_link=target.ends_in_link,
+            preserve_link=preserve_link,
+            is_suggestion=write_mode == "SUGGEST",
+            link_goes_on=target.link_goes_on,
+            names=find_names(
+                plain_replacement,
+                inline_links,
+                heading_lines_after_write(
+                    plain_replacement, list_lines=list_lines | numbers.lines, headings=headings, place=place, last_line_ends_paragraph=at_paragraph_end
                 ),
-            )
+            ),
         )
-        requests.extend(
-            build_list_paragraph_requests(
-                base_index=target.end_index,
-                plain_text=plain_replacement,
-                list_lines=list_lines,
-                last_line_ends_paragraph=at_paragraph_end,
-                clear_inherited_bullets=leaves_list,
-                continues_list=continues_list,
-                headings=headings,
-                numbers=numbers,
-                makes_numbered_lists=makes_numbered_lists,
-                place=place,
-                tab_id=target.tab_id,
-            )
+        # The old words are deleted last, so that the indexes of the new text are the same in EDIT and SUGGEST modes.
+        requests = _build_text_requests(
+            plain_replacement,
+            text_styles,
+            base_index=target.end_index,
+            write_mode=write_mode,
+            place=place,
+            list_lines=list_lines,
+            headings=headings,
+            numbers=numbers,
+            last_line_ends_paragraph=at_paragraph_end,
+            clear_inherited_bullets=leaves_list,
+            continues_list=continues_list,
+            makes_numbered_lists=makes_numbered_lists,
+            tab_id=target.tab_id,
         )
     # A bullet for the first new line goes on the paragraph that the old words still start. Google would delete their tabs, and so move every index.
     tabbed = target.text.rpartition("\n")[2][:60]
@@ -1065,7 +1159,7 @@ class Replacement:
                 requests += self._replace_in_paragraph(
                     words[n], new_lines[n], place, write_mode, only_link=only_link, keeps_styles=True, makes_numbered_lists=False
                 )
-            return requests + self._numbered_list_requests(requests, [w.end_index for w in words], 0, write_mode)
+            return requests + self._numbered_list_requests(requests, [w.end_index for w in words], write_mode)
 
         # A link of old words that are only part of target isn't kept.
         joining = self._lines_below_first
@@ -1082,6 +1176,7 @@ class Replacement:
         requests = self._replace_in_paragraph(
             words[-1], below, last, write_mode, preserve_link=False, is_above=bool(between) and not continues_list, makes_numbered_lists=False
         )
+        together = len(requests)
         if self.restyles_last_paragraph:
             # Between the new text and the deletion of the old words, where the paragraph's index is the same in an edit and a suggestion.
             start = words[-1].end_index + utf16_len("".join(f"{line}\n" for line in self.plain_text.split("\n")[1 + joining : -1]))
@@ -1095,8 +1190,7 @@ class Replacement:
         requests += self._replace_in_paragraph(
             words[0], above, first, write_mode, preserve_link=False, continues_list=continues_list, makes_numbered_lists=False
         )
-        ends: list[int | None] = [words[0].end_index, *(None for _ in new_lines[1:-1]), words[-1].end_index]
-        return requests + self._numbered_list_requests(requests, ends, 1 + joining, write_mode)
+        return requests + self._numbered_list_requests(requests, [words[0].end_index], write_mode, first_together=1 + joining, together=together)
 
     @property
     def _lines_below_first(self) -> int:
@@ -1119,20 +1213,20 @@ class Replacement:
         )
 
     def _numbered_list_requests(
-        self, requests: list[dict[str, Any]], line_ends: Sequence[int | None], first_new: int, write_mode: WriteMode
+        self, requests: list[dict[str, Any]], line_ends: Sequence[int], write_mode: WriteMode, *, first_together: int | None = None, together: int = 0
     ) -> list[dict[str, Any]]:
         """The requests that make each new numbered list, after requests, which put its lines into different paragraphs one by one.
 
-        line_ends has the index of the old line break that ends each new line, or None for a line of a paragraph of its own. Those go in
-        with the first request, and first_new is the first line in it.
+        line_ends has the index of the old line break that ends each new line. The lines from first_together on go in at one index
+        instead, with that many of the first requests (``together``).
         """
-        starts = [0, *itertools.accumulate(utf16_len(line) + 1 for line in self.plain_text.split("\n")[first_new:])]
+        later = [*(r for r in requests[:together] if "insertText" not in r), *requests[together:]]
+        starts = [0, *itertools.accumulate(utf16_len(line) + 1 for line in self.plain_text.split("\n")[first_together:])]
 
         def place_of(line: int) -> int:
-            index, later = line_ends[line], requests
-            if index is None:
-                index, later = requests[0]["insertText"]["location"]["index"] + starts[line - first_new], requests[1:]
-            return _index_after(later, index, write_mode)
+            if first_together is None or line < first_together:
+                return _index_after(requests, line_ends[line], write_mode)
+            return _index_after(later, requests[0]["insertText"]["location"]["index"] + starts[line - first_together], write_mode)
 
         return [_numbered_list_request(place_of(a), place_of(b) + 1, self.target.tab_id) for a, b in self.numbers.runs()]
 
@@ -1314,19 +1408,14 @@ def build_paragraph_kind_requests(place: ParagraphPlace, kind: str, *, start: in
     new = place_of_kind(place, kind)
     rng = _api_range(start, start + 1, tab_id)
     keeps_bullet = kind == "bullet" and place.bulleted and not place.numbered  # its nesting would go with it
-    style: dict[str, Any] = {"namedStyleType": new.named_style}
-    fields = ["namedStyleType", "spaceBelow"]
-    if kind == "bullet":
-        style["spaceBelow"] = {"magnitude": LIST_ITEM_SPACE_BELOW_PT, "unit": "PT"}
-    if not keeps_bullet:
-        fields += ["indentStart", "indentFirstLine"]
-    reqs: list[dict[str, Any]] = []
-    if place.bulleted and not keeps_bullet:  # new bullets on a numbered item would keep its numbers
-        reqs.append({"deleteParagraphBullets": {"range": rng}})
-    reqs.append({"updateParagraphStyle": {"range": rng, "paragraphStyle": style, "fields": ",".join(fields)}})
-    if kind == "bullet" and not keeps_bullet:
-        reqs += _bullet_requests(rng, starts_list=place.below_nested)
-    return reqs
+    return _paragraph_requests(
+        rng,
+        named_style=new.named_style if new.named_style != place.named_style else None,
+        leaves_list=place.bulleted and not keeps_bullet,  # new bullets on a numbered item would keep its numbers
+        keeps_indent=keeps_bullet,
+        is_item=kind == "bullet",
+        bullets=_bullet_requests(rng, starts_list=place.below_nested) if kind == "bullet" and not keeps_bullet else [],
+    )
 
 
 def place_of_kind(place: ParagraphPlace, kind: str) -> ParagraphPlace:
@@ -1365,41 +1454,35 @@ def build_insert_after_requests(
     plain_text, inline_links, list_lines, headings, numbers = parse_new_text(text, place, at_start=at_paragraph_start)
     if not plain_text:
         raise ValueError("Inserted text must not be empty after normalizing control characters.")
-    loc: dict[str, Any] = {"index": anchor.end_index}
-    if anchor.tab_id:
-        loc["tabId"] = anchor.tab_id
-    requests: list[dict[str, Any]] = [{"insertText": {"location": loc, "text": plain_text}}]
-    requests.extend(
-        _build_inline_link_style_requests(
-            base_index=anchor.end_index,
-            plain_text=plain_text,
-            inline_links=inline_links,
-            tab_id=anchor.tab_id,
-            uniform_link=None,
-            uniform_link_url=None,
-            ends_in_link=bool(anchor.ends_in_link or anchor.link or anchor.link_url),
-            preserve_link=False,
-            names=find_names(
-                plain_text,
-                inline_links,
-                heading_lines_after_write(
-                    plain_text, list_lines=list_lines | numbers.lines, headings=headings, place=place, last_line_ends_paragraph=at_paragraph_end
-                ),
+    text_styles = _build_inline_link_style_requests(
+        base_index=anchor.end_index,
+        plain_text=plain_text,
+        inline_links=inline_links,
+        tab_id=anchor.tab_id,
+        uniform_link=None,
+        uniform_link_url=None,
+        ends_in_link=bool(anchor.ends_in_link or anchor.link or anchor.link_url),
+        preserve_link=False,
+        names=find_names(
+            plain_text,
+            inline_links,
+            heading_lines_after_write(
+                plain_text, list_lines=list_lines | numbers.lines, headings=headings, place=place, last_line_ends_paragraph=at_paragraph_end
             ),
-        )
+        ),
     )
-    requests.extend(
-        build_list_paragraph_requests(
-            base_index=anchor.end_index,
-            plain_text=plain_text,
-            list_lines=list_lines,
-            last_line_ends_paragraph=at_paragraph_end,
-            ends_list=ends_list,
-            headings=headings,
-            numbers=numbers,
-            place=place,
-            tab_id=anchor.tab_id,
-        )
+    requests = _build_text_requests(
+        plain_text,
+        text_styles,
+        base_index=anchor.end_index,
+        write_mode=write_mode,
+        place=place,
+        list_lines=list_lines,
+        headings=headings,
+        numbers=numbers,
+        last_line_ends_paragraph=at_paragraph_end,
+        ends_list=ends_list,
+        tab_id=anchor.tab_id,
     )
     write_control: dict[str, Any] = {"writeMode": write_mode}
     if required_revision_id:
@@ -1479,34 +1562,28 @@ def build_append_requests(
     if inline_links or names or needs_paragraphs or (ends_in_link and insert_index is not None):
         if insert_index is None:
             raise ValueError("insert_index is required when building append requests with links, list lines or headings.")
-        loc: dict[str, Any] = {"index": insert_index}
-        if tab_id:
-            loc["tabId"] = tab_id
-        requests: list[dict[str, Any]] = [{"insertText": {"location": loc, "text": plain_text}}]
-        requests.extend(
-            _build_inline_link_style_requests(
-                base_index=insert_index,
-                plain_text=plain_text,
-                inline_links=inline_links,
-                tab_id=tab_id,
-                uniform_link_url=None,
-                ends_in_link=ends_in_link,
-                preserve_link=False,
-                names=names,
-            )
+        text_styles = _build_inline_link_style_requests(
+            base_index=insert_index,
+            plain_text=plain_text,
+            inline_links=inline_links,
+            tab_id=tab_id,
+            uniform_link_url=None,
+            ends_in_link=ends_in_link,
+            preserve_link=False,
+            names=names,
         )
-        requests.extend(
-            build_list_paragraph_requests(
-                base_index=insert_index,
-                plain_text=plain_text,
-                list_lines=list_lines,
-                last_line_ends_paragraph=True,
-                clear_inherited_bullets=ends_in_list_item,
-                headings=headings,
-                numbers=numbers,
-                place=place,
-                tab_id=tab_id,
-            )
+        requests = _build_text_requests(
+            plain_text,
+            text_styles,
+            base_index=insert_index,
+            write_mode=write_mode,
+            place=place,
+            list_lines=list_lines,
+            headings=headings,
+            numbers=numbers,
+            last_line_ends_paragraph=True,
+            clear_inherited_bullets=ends_in_list_item,
+            tab_id=tab_id,
         )
         return {"requests": requests, "writeControl": write_control}
 

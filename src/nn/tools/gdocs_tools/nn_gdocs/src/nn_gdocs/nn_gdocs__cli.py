@@ -414,8 +414,27 @@ def _non_empty(value: str) -> str:
     return value.strip()
 
 
+class StoreOnce(argparse.Action):
+    """Keep an option's one value, and refuse the option when it is given twice: argparse would silently keep only the last value."""
+
+    def __call__(self, parser: argparse.ArgumentParser, namespace: argparse.Namespace, values: Any, option_string: str | None = None) -> None:
+        given = f"{self.dest} was given"
+        if option_string and hasattr(namespace, given):
+            raise argparse.ArgumentError(self, "given twice, but it takes one value; run the command once for each value")
+        setattr(namespace, given, True)
+        setattr(namespace, self.dest, values)
+
+
+class NnGdocsParser(argparse.ArgumentParser):
+    """argparse makes each subcommand's parser of this class too, so StoreOnce holds for every option that takes one value."""
+
+    def __init__(self, *args: Any, **kwargs: Any) -> None:
+        super().__init__(*args, **kwargs)
+        self.register("action", None, StoreOnce)
+
+
 def build_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(
+    parser = NnGdocsParser(
         prog="nn-gdocs",
         description=(
             "Shared Google Docs CLI with native Suggested Edits and anchored comments. "
@@ -472,7 +491,7 @@ def build_parser() -> argparse.ArgumentParser:
     status_p.add_argument(
         "--account",
         "-a",
-        default=argparse.SUPPRESS,
+        dest="account_to_check",
         help="Optional single account handle to check (defaults to all saved accounts).",
     )
 
@@ -777,7 +796,9 @@ def build_parser() -> argparse.ArgumentParser:
         help="Create a new Google Doc in a shared folder.",
         description="Create a new Google Doc. writing_guide in the result, if there, links the guide for that kind of page. Exit 0 if created, 1 if the folder or the --beside doc was not found, 2 on error.",
     )
-    cr.add_argument("--title", required=True, help="Document title.")
+    cr_title = cr.add_mutually_exclusive_group(required=True)
+    cr_title.add_argument("title", nargs="?", metavar="TITLE", help="Document title.")
+    cr_title.add_argument("--title", dest="title_option", metavar="TITLE", help="The same as TITLE without the option.")
     cr_place = cr.add_mutually_exclusive_group()
     cr_place.add_argument("--folder", help="Folder ID or URL (defaults to the NN folder).")
     cr_place.add_argument("--beside", metavar="DOC", help="Put the new doc in the same folder as this one (document ID or URL).")
@@ -979,7 +1000,14 @@ def build_parser() -> argparse.ArgumentParser:
         ),
     )
     ca.add_argument("doc", nargs="?", help='Document ID or URL for every change that has no "doc" field of its own.')
-    ca.add_argument("--changes", required=True, help="Path to a JSON file holding the list of changes, or - to read it from stdin.")
+    ca_file = ca.add_mutually_exclusive_group(required=True)
+    ca_file.add_argument(
+        "file",
+        nargs="?",
+        metavar="FILE",
+        help="Path to a JSON file holding the list of changes, or - to read it from stdin. A single argument is the doc: then give the file with --changes.",
+    )
+    ca_file.add_argument("--changes", metavar="FILE", help="The same as FILE without the option.")
     ca.add_argument(
         "--expected-revision-id",
         help="Write nothing unless the doc is still at this revision, so that each occurrence is the one you saw: the doc's revision_id "
@@ -1322,7 +1350,9 @@ def _dispatch(args: argparse.Namespace, parser: argparse.ArgumentParser) -> int:
                 _print_json(_with_output_state(client.whoami()))
             return 0
         if args.auth_cmd == "status":
-            return _run_auth_status(args.account)
+            if args.account and args.account_to_check:
+                parser.error("argument --account/-a: given twice, but it takes one value; run the command once for each value")
+            return _run_auth_status(args.account_to_check or args.account)
 
     if args.command == "watch":
         return _run_watch(args)
@@ -1417,7 +1447,7 @@ def _dispatch(args: argparse.Namespace, parser: argparse.ArgumentParser) -> int:
             _print_json(
                 _with_output_state(
                     client.create_doc(
-                        args.title,
+                        args.title_option if args.title is None else args.title,
                         folder_id_or_url=None if args.beside is not None else _default_folder(args.folder),
                         beside_doc_id_or_url=args.beside,
                         markdown=md,
@@ -1471,7 +1501,7 @@ def _dispatch(args: argparse.Namespace, parser: argparse.ArgumentParser) -> int:
             )
             _print_json(_with_how_to_change(res))
         elif args.command == "doc_change_list_apply":
-            changes = _load_json_list(args.changes)
+            changes = _load_json_list(args.file if args.changes is None else args.changes)
             out = apply_doc_change_list(
                 client, changes, default_doc=args.doc, mode=args.mode, tab_id=args.tab, dry_run=args.dry_run, expected_revision_id=args.expected_revision_id
             )

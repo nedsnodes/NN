@@ -1007,6 +1007,52 @@ def test_settling_the_suggestions_of_a_change_over_several_lines_leaves_those_of
     assert (doc.lines(accepted=False), doc.lines()) == ([*settled, *before[2:]], [*settled, before[2], ("text", "End.")])
 
 
+PART = ("h2", "The Part")
+LINKED = f"See [Anna]({URL}a)."
+A_LINE_BREAK_IN_A_HEADING = {"op": "insert_after", "find": "The", "text": f"\n- See [Anna]({URL}a)"}
+
+
+def _set(kind: str) -> dict:
+    return {"op": "paragraph_kind_set", "find": "two", "kind": kind}
+
+
+@pytest.mark.parametrize(
+    ("old", "change", "expected"),
+    [
+        ([PART, ("text", "End.")], {"op": "insert_after", "find": "Part", "text": f"\n{LINKED}"}, [PART, ("text", "See Anna."), ("text", "End.")]),
+        ([PART, ("text", "End.")], {"op": "insert_after", "find": "Part", "text": f"\n- {LINKED}"}, [PART, ("bullet", "See Anna."), ("text", "End.")]),
+        ([PART], {"op": "insert_after", "find": "Part", "text": f"\n{LINKED}"}, [PART, ("text", "See Anna.")]),
+        ([PART], {"op": "insert_after", "find": "Part", "text": f"\n- {LINKED}"}, [PART, ("bullet", "See Anna.")]),
+        (
+            [PART, ("text", "End.")],
+            {"op": "replace", "find": "The Part", "text": f"A Part\n{LINKED}"},
+            [("h2", "A Part"), ("text", "See Anna."), ("text", "End.")],
+        ),
+        ([PART, ("text", "End.")], A_LINE_BREAK_IN_A_HEADING, [("h2", "The"), ("bullet", "See Anna Part"), ("text", "End.")]),
+        ([("number", "one"), ("number", "two")], _set("bullet"), [("number", "one"), ("bullet", "two")]),
+        ([("number", "one"), ("nested number", "two")], _set("bullet"), [("number", "one"), ("bullet", "two")]),
+        ([("bullet", "one"), ("nested bullet", "two")], _set("normal_text"), [("bullet", "one"), ("text", "two")]),
+        ([("bullet", "one"), ("nested bullet", "two")], _set("h2"), [("bullet", "one"), ("h2", "two")]),
+    ],
+    ids=["text", "bullet", "text_at_the_end", "bullet_at_the_end", "replace", "in_the_middle", "number", "nested_number", "item_to_text", "item_to_heading"],
+)
+def test_suggestions_accepted_in_any_order_give_what_the_direct_edit_gives(google, apply, old, change, expected) -> None:
+    def result(tag: str, *, is_last_first: bool = False) -> tuple:
+        doc = _add(google, [("text", f"Owner: x · {tag}"), *old])
+        apply(change)
+        keys = ("inserted_by", "deleted_by", "style_changes", "paragraph_changes")
+        in_order = list(dict.fromkeys(suggestion for token in doc.tokens for key in keys for suggestion in token.get(key, ())))
+        assert bool(in_order) == (tag == "#suggest") and set(in_order) == {suggestion["suggestionId"] for suggestion in doc.suggestions}
+        for suggestion in reversed(in_order) if is_last_first else in_order:
+            doc._settle(suggestion, accept=True)
+        # The indent of a last new line may depend on the order at the end of the doc and in the middle of a heading.
+        is_loose = change["op"] == "insert_after" and (len(old) == 1 or change["find"] == "The")
+        return doc.lines()[1:], re.findall(r"\[.*?\]\(.*?\)", doc.view()), [] if is_loose else doc.wrong_indents()
+
+    links = [f"[Anna]({URL}a)"] if "Anna" in str(expected) else []
+    assert [result("#edit"), result("#suggest"), result("#suggest", is_last_first=True)] == [(expected, links, [])] * 3
+
+
 def _replacing(*changes: tuple[str, str]) -> list[dict]:
     return [{"op": "replace", "find": find, "text": new} for find, new in changes]
 
