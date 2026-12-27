@@ -647,7 +647,9 @@ def plan_doc_changes(
             place = paragraph_at(raw, new_lines.end, tab_id=tab_id, tab_id_only=tab_id_only)
             if above:  # the next item now starts the list
                 place = replace(place, starts_list=place.bulleted)
-            new_lines.requests = new_lines.build_at(place_of_kind(place, below.becomes) if below else place)
+            place = place_of_kind(place, below.becomes) if below else place
+            new_lines.requests = new_lines.build_at(place)
+            new_lines.heading_end = new_lines.heading_end and place
 
     for new_lines in (o for o in plan.located if o.heading_end and o.build_below_heading) if not is_edit else ():
         # They go in above the next paragraph, after it has its new kind, but not into text that another change deletes from the heading's end on,
@@ -823,7 +825,7 @@ def _locate_replacement(
         loc.settle_again = lambda starts: _locate_replacement(plan_it, indices, text_pos, old_len, next_char, write_mode, starts)
     if reqs and first.bulleted and "\n" in new_text and not planned.is_marked:
         loc.build_off_list = partial(planned.build_requests, write_mode, leaves_list=True)
-    if reqs and last.below and "\n" in new_text and "\n" not in target.text:
+    if reqs and last.below and "\n" in new_text:
         loc.heading_end, loc.build_below_heading = last, partial(planned.build_requests, write_mode)
     if reqs and "\n" in target.text and last.at_start:
         loc.build_at = partial(planned.build_requests, write_mode)

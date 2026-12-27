@@ -689,7 +689,7 @@ class FakeDoc:
                         self.add_thread("suggestion", new, AGENT, "")
                     elif not held_in:
                         new = None
-                    is_new_line = token.get("unit") == "\n" and "inserted_by" in held_in
+                    is_new_line = token.get("unit") == "\n" and "inserted_by" in held_in and "deleted_by" not in held_in
                     for key in held_in:
                         if isinstance(token[key], dict):
                             token[key] = {new if name == suggestion else name: value for name, value in token[key].items()}
@@ -733,7 +733,9 @@ class FakeDoc:
         if link(left) != link(right):  # only text put inside a link gets the link
             style.pop("link", None)
         paragraph_end = next(t for t in tab.tokens[index:] if t.get("unit") == "\n")
-        new = [_char(u, text_style=style, inserted_by=suggestion) for u in _units(arguments["text"])]
+        # As the real Google does it: what is suggested in the middle of text that the same write suggests to delete is itself deleted too.
+        is_lost = suggestion and suggestion in left.get("deleted_by", []) and suggestion in right.get("deleted_by", [])
+        new = [_char(u, text_style=style, inserted_by=suggestion, deleted_by=suggestion if is_lost else None) for u in _units(arguments["text"])]
         for token in new:
             if token["unit"] == "\n":
                 token["text_style"].pop("link", None)
