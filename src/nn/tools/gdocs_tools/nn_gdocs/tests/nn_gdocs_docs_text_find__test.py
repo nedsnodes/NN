@@ -569,6 +569,18 @@ def test_a_link_that_is_only_suggested_on_words_of_the_doc_has_no_occurrence(goo
     assert [(link["words"], link["address"], link["occurrence"]) for link in found["link_hits"]] == [("this", url, None)], found
 
 
+@pytest.mark.parametrize(
+    "target", [{"heading": {"id": "h.a", "tabId": "t.0"}}, {"bookmark": {"id": "b.a", "tabId": "t.0"}}, {"tabId": "t.1"}], ids=["heading", "bookmark", "tab"]
+)
+def test_a_link_to_a_place_in_the_same_doc_is_a_link_without_an_address(google, find, target) -> None:
+    doc = google.add(google.text(HEADER + "See beta here.\n"))
+    for token in doc.tokens[slice(*doc.find("beta"))]:
+        token["text_style"] = {"link": target}
+    doc.drive = {"parents": [google.nn_folder_id]}
+    (found,) = find("beta")["docs"]
+    assert [(hit["link"], hit["holds_link"]) for hit in found["hits"]] == [(None, True)], found
+
+
 def test_a_hit_with_a_suggested_link_or_beside_a_suggestion_waits_for_it(google, find) -> None:
     doc = google.add(google.text(HEADER + "The beta, then beta"), google.text("_manager", deleted_by="suggest.b"), google.text(" and beta.\n"))
     for token in doc.tokens[slice(*doc.find("beta"))]:

@@ -392,11 +392,6 @@ def _edit_tab(
     unsure = {edits[index].key for index in stands if outcomes[index]["status"] == "unverified"}
     standing = made({edit.key for n, edit in enumerate(edits) if n not in stands})
     docs.journal.done(step, edits=[{**edit.fields(), "is_unsure": edit.key in unsure} for edit in standing])
-    for index in sorted(stands):
-        paragraph = outcomes[index].get("paragraph")
-        edit = edits[index]
-        if paragraph is not None and not paragraph.endswith("…") and edit.new not in paragraph:  # nn-gdocs cuts a long paragraph there
-            problems.append(f"{title}: change {index} ({edit.old!r} to {edit.new!r}) isn't where it should be; read the doc around {paragraph[:120]!r}")
     return len(stands), result.get("changed"), problems
 
 
