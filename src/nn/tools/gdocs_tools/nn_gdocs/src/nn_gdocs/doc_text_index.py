@@ -363,7 +363,7 @@ def find_text_range(
     if not hits:
         raise TargetNotFoundError(
             f"Text {needle!r} not found in document{tab_note}. Read the doc and give its words in the same letter case, without the marks that read "
-            "adds, such as # before a heading or the brackets of a pending suggestion. Text that is suggested for deletion is never found, and a direct edit doesn't find text that is only suggested: use text beside it."
+            "adds, such as # before a heading or the brackets of a pending suggestion. Text that is suggested for deletion is never found, and a direct edit or edit-link doesn't find text that is only suggested. To comment there, quote text beside it; to change it, the suggestion must be settled first."
         )
     if occurrence > len(hits):
         times = "once" if len(hits) == 1 else f"{len(hits)} times"
