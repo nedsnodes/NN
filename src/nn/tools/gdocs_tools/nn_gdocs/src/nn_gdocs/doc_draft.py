@@ -61,9 +61,7 @@ _STAMP_RE = re.compile(r"#last[_-]edit: *[^\s·]+")
 _RULE_LINE = "---"  # as nn-gdocs read shows a horizontal line
 _HIDDEN_LINE = "<!-- something that the draft can't show -->"  # a line with only a picture or a suggested insertion
 _PENDING = "A pending suggestion, a picture or a chip is among these words. Leave them as they were, and comment on nearby text instead."
-_HOLDS_MORE = (
-    "This line holds something that the draft doesn't show, such as a horizontal line, a picture or a suggested insertion, or a smart chip. Put it back in the draft."
-)
+_HOLDS_MORE = "This line holds something that the draft doesn't show, such as a horizontal line, a picture or a suggested insertion, or a smart chip. Put it back in the draft."
 _OTHER_FENCE = (
     "This line starts with a mark, and the draft adds or removes the code fence around it. First add or remove only the fence, and leave this line out. "
     "Then save a new draft and change the line in that."
