@@ -1,4 +1,4 @@
-Parent: [test\_systems\_\_AA](../test_systems__AA.md) · Exports To: src/nn/test\_systems/docs/test\_systems\_\_runbook.md · Owner: test\_systems\_manager · Status: #raw · #edit · #last\_edit: 2026-12-27T10:58Z · #last\_fast\_review: 2026-12-27T10:53Z · #last\_full\_review: 2026-12-26T20:58Z
+Parent: [test\_systems\_\_AA](../test_systems__AA.md) · Exports To: src/nn/test\_systems/docs/test\_systems\_\_runbook.md · Owner: test\_systems\_manager · Status: #raw · #edit · #last\_edit: 2026-12-27T11:01Z · #last\_fast\_review: 2026-12-27T11:01Z · #last\_full\_review: 2026-12-26T20:58Z
 
 Read to use: [test\_systems\_\_AA](../test_systems__AA.md) · [NN\_glossary](../../pinfo/glossaries/docs/NN_glossary.md)
 
@@ -30,7 +30,7 @@ When a subsystem doesn't have all four yet:
 
 In branch names, always use your own agent name, because Git hooks refuse a branch that is named for another agent. gdocs\_tools has a coder and a test\_coder of its own, but no contract of its own: gdocs\_tools\_coder works for tools\_manager, and gdocs\_tools\_test\_coder for tools\_test\_manager. Their contract and test plan are tools\_\_contract (Drive only) and tools\_\_test\_plan (Drive only).
 
-[NN\_glossary](../../pinfo/glossaries/docs/NN_glossary.md) defines each kind of doc below. A subsystem with a test\_manager of its own gets a contract of its own, SUBSYSTEM\_\_contract, in the subsystem's docs/ folder in Google Drive, beside its design. A smaller subsystem gets a section in its parent's contract. The risky cases and the test plan go beside the contract, and the tests in the subsystem's tests/ folder in Git. The contract, the risky cases and the test plan are Google Docs, so a change to one is live at once and isn't part of a pull request.
+[NN\_glossary](../../pinfo/glossaries/docs/NN_glossary.md) defines each kind of doc below. A subsystem with a test\_manager of its own gets a contract of its own, SUBSYSTEM\_\_contract, in the subsystem's docs/ folder in Google Drive, beside its design. A smaller subsystem gets a section in its parent's contract, and the parent's risky cases, test plan and test\_manager serve it too. The risky cases and the test plan go beside the contract, and the tests in the subsystem's tests/ folder in Git. The contract, the risky cases and the test plan are Google Docs, so a change to one is live at once and isn't part of a pull request.
 
 ## Who May Read and Write What
 
@@ -90,7 +90,7 @@ If a reviewer wants something tested that the contract doesn't promise, ask the 
 
 ## All Four: Change a Subsystem That Has Tests
 
-This section is for a change that adds, alters or removes a promise, or fixes a broken one. If the tool has tests but isn't in a contract yet, the manager first writes its section of the contract, or at least the promises that the change touches.
+This section is for a change that adds, alters or removes a promise, or fixes a broken one. The job is done when the code is on main together with its tests, and the test plan is up to date. If the tool has tests but isn't in a contract yet, the manager first writes its section of the contract, or at least the promises that the change touches.
 
 For any other change to the code, the coder needs no new tests, but the existing ones must still pass. It runs them from its worktree's top directory with uv run python -m nn.test\_systems.affected\_tests\_run -- --tb=no -rN --disable-warnings. That runs all tests that its changes can affect, in other subsystems and in nn\_gdocs too, and shows how many passed and failed and no test code. If one fails, the coder gives its branch to its test\_manager, who runs the tests again with --tb=line to see which test failed. If the failing test belongs to another subsystem, the coder's test\_manager passes the branch on to the test\_manager there. The test\_manager has its test\_coder look for a mistake in the test, and then judges, as step 6 of "Test\_manager: Decide What to Test" says. If the test is wrong, the test\_coder fixes it on a branch cut from the coder's, and the fix reaches the coder as in steps 4, 6 and 7 below.
 
