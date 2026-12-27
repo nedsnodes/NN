@@ -254,6 +254,11 @@ def find_delete_command(warning):
     return command
 
 
+def find_look_command(warning):
+    [command] = re.findall(r"git ls-remote \S+ \S+", warning)
+    return command
+
+
 def assert_says_to_list_again_before_deleting(warning):
     """Another PR may have been based on the branch since, and deleting the branch would close it."""
     in_order = ["gh pr edit", f"gh pr list --repo {REPO} --base claude/topic", find_delete_command(warning)]
@@ -328,8 +333,8 @@ def test_open_prs_with_other_bases_do_not_keep_the_branch():
 
 
 @pytest.mark.parametrize("why", ["newer commits", GhError("gh: Bad Gateway (HTTP 502)"), GhTimeoutError("timed out")])
-def test_a_branch_that_github_does_not_delete_is_kept_with_a_warning(why):
-    """Somebody may have pushed to it after the merge, and deleting it would lose their work."""
+def test_a_failed_deletion_gives_a_warning_that_says_how_to_look_and_what_to_do(why):
+    """Somebody may have pushed to the branch after the merge, or it may be gone although the call failed."""
     gh = FakeGh(pr(), APPROVALS, [check()], **({} if why == "newer commits" else {"fail_on": "graphql", "error": why}))
     if why == "newer commits":
         gh.newest_commits["claude/topic"] = "d" * 40
@@ -337,11 +342,14 @@ def test_a_branch_that_github_does_not_delete_is_kept_with_a_warning(why):
     assert (result.output_state, result.changed, result.merged_sha, result.reasons) == ("merged", True, "c" * 40, [])
     assert result.branch_deleted is False and "claude/topic" in gh.newest_commits
     [warning] = result.warnings
-    assert all(part in warning for part in (HEAD[:7], "newer commits", "main", "author")) and find_delete_command(warning), warning
+    # First how to look, and then what to do for each answer: nothing, the merged head or another commit.
+    _, answers = warning.split(find_look_command(warning))
+    assert find_delete_command(warning) in answers, warning
+    assert all(part in answers.replace(HEAD, "") for part in ("deleted", HEAD[:7], "pushed", "author")), warning
 
 
 @pytest.mark.parametrize("why", [{"fail_on": "graphql"}, {"open_prs": {8: "claude/topic"}}, {"pulls_error": GhError("HTTP 502")}])
-def test_the_command_in_the_warning_deletes_the_branch_only_at_the_merged_head(tmp_path, why):
+def test_the_commands_in_the_warning_find_the_branch_and_delete_it_only_at_the_merged_head(tmp_path, why):
     """Runs it with real Git. A folder stands in for github.com, and Git may use no network."""
     github, checkout = tmp_path / "github", tmp_path / "checkout"
     env = {"PATH": os.environ["PATH"], "HOME": str(tmp_path), "GIT_ALLOW_PROTOCOL": "file", "GIT_TERMINAL_PROMPT": "0"}
@@ -362,6 +370,11 @@ def test_the_command_in_the_warning_deletes_the_branch_only_at_the_merged_head(t
     result = merge_pull_request(REPO, 7, "merge-token", gh=FakeGh(pr(), APPROVALS, [check()], **why))
     [warning] = result.warnings
     command = shlex.split(find_delete_command(warning).replace(HEAD, merged_head))
+    if "fail_on" in why:
+        look = shlex.split(find_look_command(warning))[1:]
+        assert run_git(*look) == ""
+        run_git("push", "origin", f"{newer}:refs/heads/claude/topic")
+        assert run_git(*look).split() == [newer, "refs/heads/claude/topic"]
     for newest, is_kept in ((newer, True), (merged_head, False)):
         run_git("push", "--force", "origin", f"{newest}:refs/heads/claude/topic")
         pushed = subprocess.run(command, cwd=checkout, env=env, check=False, capture_output=True, text=True, timeout=30)

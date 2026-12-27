@@ -125,13 +125,16 @@ def test_nn_is_tested_with_the_commands_ci_runs():
         step = dict(re.findall(r"^\s*(if|run|working-directory): (.+)", text, re.MULTILINE))
         if "run" in step:
             steps.append((step.get("if"), [step.get("working-directory", ""), step["run"]]))
-    # CI runs other tests on a pull request than on main, so its test steps are those with a condition.
-    tests = [i for i, (condition, _) in enumerate(steps) if condition]
-    assert tests and all("pytest" in steps[i][1][1] or "affected_tests_run" in steps[i][1][1] for i in tests)
-    commands = [command for _, command in steps]
-    commands[tests[0] : tests[-1] + 1] = [["", f"{AFFECTED} --base HEAD^ >/dev/null"]]
-    assert len(commands) == len(steps) - len(tests) + 1  # no other step stands between the test steps
-    assert commands == [["", "uv sync"], *COMMANDS[REPO]["commands"]]
+    only_on_a_pr, never_on_a_pr = "github.event_name == 'pull_request'", "github.event_name != 'pull_request'"
+    assert {condition for condition, _ in steps} == {None, only_on_a_pr, never_on_a_pr}
+    commands = [["", "uv sync"], *COMMANDS[REPO]["commands"]]
+    assert [command for condition, command in steps if condition != only_on_a_pr] == commands
+    # On a pull request, one command runs the tests that the two pytest commands run elsewhere.
+    pytests = [command for command in commands if "pytest" in command[1]]
+    assert [command for condition, command in steps if condition == never_on_a_pr] == pytests
+    first, last = commands.index(pytests[0]), commands.index(pytests[-1])
+    affected = ["", "uv run python -m nn.test_systems.affected_tests_run --base HEAD^ --then-others"]
+    assert [command for condition, command in steps if condition != never_on_a_pr] == [*commands[:first], affected, *commands[last + 1 :]]
 
 
 def test_the_jail_hides_every_home_and_the_callers_environment(tmp_path):
@@ -151,10 +154,10 @@ command = args[-3:]
 os.execvpe(command[0], command, env | {{"PATH": {fake_uv!r} + ":" + env.get("PATH", os.defpath)}})
 """
 
-# Fails if it isn't started at the top of the combined files, and exits with N for --fake-exit=N.
+# Fails if it isn't started at the top of the combined files. For --fake-exit=N it says so on stderr and exits with N.
 FAKE_UV = """#!/bin/sh
 test -f from_pr.txt && test -f from_main.txt || exit 9
-case "$*" in *--fake-exit=*) exit "${*##*--fake-exit=}";; esac
+case "$*" in *--fake-exit=*) echo the-end-of-uv >&2; exit "${*##*--fake-exit=}";; esac
 """
 
 
@@ -224,12 +227,23 @@ def assert_blames_the_list(result):
         ([["", AFFECTED.replace("run", "run --frozen", 1)]], "passed"),
         ([["", f"{PYTEST} --fake-exit=1"]], "failed"),
         ([["", f"{AFFECTED} --fake-exit=1"]], "failed"),
+        ([["", f"{PYTEST} --fake-exit=2"]], "failed"),
         ([["", PYTEST], ["", "exit 1"]], "failed"),
+        ([["", AFFECTED], ["", "exit 2"]], "failed"),
     ],
 )
 def test_a_list_that_runs_the_tests_at_the_top_of_the_repo_gives_the_commands_result(origin, tmp_path, commands, expected):
     result = run_with_list(origin, StandInMachine(origin, tmp_path), entry(commands))
     assert result.output_state == expected, result.reasons
+
+
+@needs_timeout
+@pytest.mark.parametrize("command", [f"{AFFECTED} --base HEAD^ --fake-exit=2 >/dev/null", f"{AFFECTED.replace('run', 'run --frozen', 1)} --fake-exit=2"])
+@pytest.mark.parametrize(("other", "expected"), [("true", "not_run"), ("echo it broke; exit 1", "failed")])
+def test_affected_tests_that_could_not_tell_give_not_run_unless_another_command_failed(origin, tmp_path, command, other, expected):
+    result = run_own(origin, tmp_path, [["", command], ["", other]])
+    assert result.output_state == expected, result.reasons
+    assert ("the-end-of-uv" if expected == "not_run" else "it broke") in " ".join(result.reasons).replace(other, "")
 
 
 @needs_timeout
