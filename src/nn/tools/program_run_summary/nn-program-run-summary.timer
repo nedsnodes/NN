@@ -1,0 +1,9 @@
+[Unit]
+Description=Every Monday, sum up the last week of NN's program runs
+
+[Timer]
+OnCalendar=Mon 06:00
+Persistent=true
+
+[Install]
+WantedBy=timers.target
