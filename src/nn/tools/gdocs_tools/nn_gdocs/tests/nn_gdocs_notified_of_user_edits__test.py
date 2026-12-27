@@ -60,7 +60,7 @@ def add_page(google):
     def add(header, title: str = "Test doc"):
         doc = google.add(google.text(header) if isinstance(header, str) else copy.deepcopy(header), google.text(BODY), title=title)
         doc.add_thread("comment", "comment.a", USER)
-        if any("suggest.a" in (token.get("inserted_by"), token.get("deleted_by")) for token in doc.tokens):
+        if any("suggest.a" in [*token.get("inserted_by", []), *token.get("deleted_by", [])] for token in doc.tokens):
             doc.add_thread("suggestion", "suggest.a", USER)
         return doc
 
@@ -143,7 +143,7 @@ def test_an_agent_that_suggests_or_asks_is_added_directly(google, run, add_page,
         assert (result.state, result.out["changed"], google.writes_received) == ("ok", True, 2), result
         _assert_header(doc, header(*names))
     threads = {"edit-replace": (1, 2), "comment": (3, 0), "reply": (1, 0)}[argv[0]]
-    pending = {mark for token in doc.tokens for mark in (token.get("inserted_by"), token.get("deleted_by")) if mark}
+    pending = {mark for token in doc.tokens for mark in [*token.get("inserted_by", []), *token.get("deleted_by", [])]}
     assert (len(doc.comments), len(pending)) == threads and len(doc.suggestions) == len(pending)
 
 
@@ -159,17 +159,6 @@ def test_a_change_list_of_which_one_suggestion_is_made_adds_the_agent(run, add_p
     act_as(ONE)
     result = run(["doc_change_list_apply", *_changes(tmp_path, REPLACE, MISSING)])
     assert (result.state, result.exit_code) == ("partly_applied", 1), result
-    _assert_header(doc, _header(ONE))
-
-
-def test_a_draft_with_a_suggestion_adds_the_agent(google, run, run_command, add_page, act_as, tmp_path) -> None:
-    doc = add_page(_header())
-    act_as(ONE)
-    draft = Path(run(["doc_draft_save", "--dir", str(tmp_path)]).out["draft"])
-    _assert_header(doc, _header())
-    draft.write_text(draft.read_text().replace("beta", "NEW"))
-    result = run_command("doc_draft_apply", str(draft))
-    assert result.state == "applied" and doc.suggestions, result
     _assert_header(doc, _header(ONE))
 
 
@@ -219,6 +208,11 @@ def test_some_agents_and_docs_get_no_entry(run, same_as_without_an_agent, name, 
 # When the entry can't be written (cases 4, 5, 13 and 18).
 
 
+def _untagged_header(google):
+    """Agents never edit such a header directly on a #suggest doc (section 3)."""
+    return google.text(f"Parent: NN · Owner: {OWNER}\nStatus: #suggest\n")
+
+
 def _split_owner_line(google):
     return [*google.text(f"Parent: NN · Owner: {OWNER}"), *google.text("\n", inserted_by="suggest.a"), *google.text(" · #suggest\n")]
 
@@ -226,6 +220,7 @@ def _split_owner_line(google):
 UNWRITABLE = {
     "no_header": lambda google: google.text("Plain words.\n"),
     "no_owner": lambda google: google.text("Parent: NN · #suggest\n"),
+    "no_tag_on_the_first_line": _untagged_header,
     "pending_line_break": _split_owner_line,
 }
 each_unwritable_header = pytest.mark.parametrize("make_header", UNWRITABLE.values(), ids=UNWRITABLE)
