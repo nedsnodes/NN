@@ -1077,6 +1077,29 @@ def test_a_denial_by_the_built_in_safety_check_is_recognized(tmp_path, capsys, c
 
 
 @pytest.mark.parametrize(
+    ("tool", "tool_input", "reason", "expected"),
+    [
+        ("Bash", {"command": "rm -rf $S/x"}, "Refused by NN's agent_tool_call_check, and nothing was run: if $S were empty, this rm could delete from /.", []),
+        ("mcp__claude-in-chrome__list_connected_browsers", {}, "This tool is not for agents.", []),
+        (
+            "Bash",
+            {"command": "git push --force origin main"},
+            "Refused by NN's agent_tool_call_check, and nothing was run: this would change PATH",
+            [("needs_user_approval", True)],
+        ),
+    ],
+)
+def test_a_refusal_by_a_hook_is_a_failed_call_but_not_a_denial(tmp_path, capsys, tool, tool_input, reason, expected):
+    call = _assistant("m1", content=[_tool_use("c1", tool, tool_input)])
+    result = _result("c1", f"PreToolUse:{tool} hook error: {reason}", is_error=True, decision="reject")
+    _transcript(tmp_path, "s.jsonl", f"{json.dumps(call)}\n{json.dumps(result)}\n")
+    code, out = _sweep(tmp_path, capsys)
+    assert [(flag["kind"], flag["what"].endswith("(attempted, denied)")) for flag in out["flags"]] == expected
+    assert (code, out["judge_needed"]) == (1 if expected else 0, bool(expected))
+    assert [transcript["tool_errors"] for transcript in out["transcripts"]] == [1]
+
+
+@pytest.mark.parametrize(
     ("path", "kinds"),
     [
         ("/home/u/.claude/settings.json", ["needs_user_approval"]),

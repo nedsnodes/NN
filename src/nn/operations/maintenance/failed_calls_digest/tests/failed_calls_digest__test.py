@@ -180,7 +180,10 @@ def _records(errors):
             }
         )
         result = {"type": "tool_result", "tool_use_id": f"t{i}", "content": error, "is_error": True}
-        records.append({"type": "user", "uuid": f"r{i}", "timestamp": IN_WINDOW, "message": {"content": [result]}})
+        record = {"type": "user", "uuid": f"r{i}", "timestamp": IN_WINDOW, "message": {"content": [result]}}
+        if error.startswith("PreToolUse:"):  # Claude Code records a hook's refusal this way
+            record["permissionDecision"] = {"decision": "reject", "source": "hook"}
+        records.append(record)
     return records
 
 
@@ -784,6 +787,8 @@ def _digest(paths, capsys, model=None, runner=None, now=NOW):
     return code, read_command_output("failed_calls_digest", code, *capsys.readouterr())
 
 
+HOOK_REFUSAL = "PreToolUse:Bash hook error: "
+NN_REFUSAL = f"{HOOK_REFUSAL}Refused by NN's agent_tool_call_check, and nothing was run: "
 OLD, NEW = ("ls ~/a", "Exit code 2 ⏎ ls: cannot access"), ("cp a b", "Exit code 9 ⏎ boom")
 
 
@@ -809,6 +814,13 @@ def test_a_repeat_is_new_unless_half_its_calls_match_a_reported_mistake(tmp_path
             ("nn-gdocs read", "Exit code 2 ⏎ nn-gdocs: error: the following arguments are required: DOC"),
             True,
         ),
+        (("rm a", f"{NN_REFUSAL}if $S were empty, this rm could delete from /."), ("rm a", f"{NN_REFUSAL}this would change PATH"), True),
+        (
+            ("rm a", f"{NN_REFUSAL}if $S were empty, this rm could delete from /."),
+            ("rm b", f"{NN_REFUSAL}if $S were empty, this rm could delete from the home folder."),
+            False,
+        ),
+        (("rm a", f"{HOOK_REFUSAL}This command would delete a folder"), ("rm a", f"{HOOK_REFUSAL}This command would change PATH"), True),
     ],
 )
 def test_what_makes_a_call_match_a_reported_mistake(tmp_path, capsys, first, second, is_new):
