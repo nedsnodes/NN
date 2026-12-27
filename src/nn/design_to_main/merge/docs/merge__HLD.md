@@ -1,4 +1,4 @@
-Parent: [design\_to\_main\_\_AA](../../design_to_main__AA.md) · [git\_and\_github\_\_AA](../../git_and_github/git_and_github__AA.md) · Exports To: src/nn/design\_to\_main/merge/docs/merge\_\_HLD.md · Owner: design\_to\_main\_manager · Status: #raw · #edit · #last\_edit: 2026-12-27T00:01Z · #last\_fast\_review: 2026-12-27T00:01Z · #last\_full\_review: 2026-12-25T23:51Z
+Parent: [design\_to\_main\_\_AA](../../design_to_main__AA.md) · [git\_and\_github\_\_AA](../../git_and_github/git_and_github__AA.md) · Exports To: src/nn/design\_to\_main/merge/docs/merge\_\_HLD.md · Owner: design\_to\_main\_manager · Status: #raw · #edit · #last\_edit: 2026-12-27T00:23Z · #last\_fast\_review: 2026-12-27T00:01Z · #last\_full\_review: 2026-12-25T23:51Z
 
 Builds: NN's merge subsystem: the local gate script, the merge tool (pull\_request\_merge) and the rulesets on main.
 
@@ -82,12 +82,13 @@ Steps, after every check in §2.3 has passed:
 
 Groups: when a run gets the lock, other PRs may be waiting for it. The run takes all of them that are ready, puts them on the newest main one after another, its own first, and tests the result once. It never waits for more to come. The user asked for this on 2026-12-26: a group of two saves the second PR a whole test.
 
-- If the test passes, the run checks every PR of the group again, and that main hasn't moved, and then merges them all, each as its own commit with its own head pinned.
-- If the test fails, two PRs conflict, or one of them is no longer ready, nothing is merged as a group. Each is then tested and merged alone, in steps 2 to 5. There is no search for the PR at fault in smaller groups, because testing each PR alone shows which one fails.
+- If the test passes, the run checks every PR of the group again, and that main hasn't moved, and then merges them all, each as its own commit with its own head pinned. It checks each of the others once more right before its merge.
+- If the test fails, two PRs conflict, or one of the PRs that waited is no longer ready, nothing is merged as a group. Each is then tested and merged alone, in steps 2 to 5. There is no search for the PR at fault in smaller groups, because testing each PR alone shows which one fails.
 - The authors run the same command as before. Each gets the result for their own PR from their own run, which also deletes that PR's branch. The runs find each other by notes in a folder beside the lock file, and the run that merged a PR writes that in the PR's note, where the waiting run sees it within a second or so.
-- One gap is accepted: if GitHub refuses a merge in the middle of a group, the PRs already merged were tested only together with the rest. The run then stops merging the group, and the rest are tested again on the new main.
+- If the run's own PR is no longer ready, that PR is blocked and nothing is merged. The others wait on, and the next run may take them as a group.
+- One gap is accepted: the PRs of a group reach main one after another, within seconds, and only the last of these commits was tested. If GitHub refuses a merge in the middle, or a PR is no longer ready then, the run stops merging the group. The PRs already merged were then tested only together with the rest, and the rest are tested again on the new main.
 - GitHub can refuse a merge that comes seconds after another one ("Base branch was modified"), so the run tries that up to 5 times, 2 seconds apart.
-- merge\_runs.jsonl, in \~/.local/state/pull\_request\_merge/ of nn-merge-gate, has a line for each run, with the group, whether its test passed, the wait and the test time. It shows what groups save.
+- merge\_runs.jsonl, in \~/.local/state/NN\_logs/design\_to\_main/merge/ of nn-merge-gate, has a line for each run, with the group, whether its test passed, the wait and the test time. A group that didn't pass is only in the line of the run that tested it, which names all its PRs. It shows what groups save.
 
 What the author sees when the PR doesn't merge:
 
