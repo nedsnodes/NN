@@ -760,6 +760,20 @@ def test_a_time_above_a_horizontal_line_counts_without_a_header_line_when_the_li
     assert any(f"Notes · #last_edit: {time}\n" in doc.view() for time in ([OLD_TIME] if above else _minutes(start))), doc.view()
 
 
+def test_a_time_at_the_start_of_its_line_counts_whatever_its_look(google, run_command) -> None:
+    bold = [token | {"text_style": {"bold": True}} for token in google.text("#last-edit:")]
+    doc = google.add(bold, google.text(" pending\n"), google.horizontal_line(), google.text(BODY))
+    start = datetime.now(UTC)
+    assert _replace_beta(run_command, google).out["last_edit"]["action"] == "stamp"
+    assert any(doc.text().startswith(f"#last-edit: {time}\n") for time in _minutes(start)), doc.text()
+
+
+def test_a_tag_whose_value_is_no_time_stays(google, run_command) -> None:
+    header = "Owner: x · #edit · #last-edit: YYYY-MM-DD\n"
+    doc = google.add(google.text(header + BODY))
+    assert _replace_beta(run_command, google).out["last_edit"]["action"] == "missing" and doc.text().startswith(header), doc.text()
+
+
 def test_a_time_in_a_sentence_above_an_early_horizontal_line_is_no_tag(google, run_command) -> None:
     doc = google.add(google.text("Write #last_edit: pending here.\n"), google.horizontal_line(), google.text(BODY))
     assert _replace_beta(run_command, google).out["last_edit"]["action"] == "missing"

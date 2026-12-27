@@ -891,13 +891,12 @@ def test_export_names_the_suggestions_that_it_applied(google, run_command, run_m
             doc.add_thread("suggestion", f"suggest.{name}", USER)
     ids = ["suggest.a", "suggest.b", "suggest.link"] if pending else []
     apply = ["export", google.doc_id, "--pending-suggestions", "apply"]
-    for out in (
-        run_command(*apply).out,
-        run_command(*apply, "-o", str(tmp_path / "page.md")).out,
-        run_mcp_tool("gdocs_export_md", doc_id_or_url=google.doc_id, pending_suggestions="apply"),
-    ):
+    to_file = run_command(*apply, "-o", str(tmp_path / "page.md")).out
+    assert to_file["output_path"] == str(tmp_path / "page.md"), to_file
+    for out in (run_command(*apply).out, to_file, run_mcp_tool("gdocs_export_md", doc_id_or_url=google.doc_id, pending_suggestions="apply")):
         assert sorted(out["applied_suggestion_ids"]) == ids, out
-        markdown = out["markdown"] if "markdown" in out else (tmp_path / "page.md").read_text()
+        assert ("markdown" in out) != ("output_path" in out), out
+        markdown = out["markdown"] if "markdown" in out else Path(out["output_path"]).read_text()
         assert ("New [text](https://example.com/)." if pending else "Old text.") in markdown and ("More" in markdown) is not pending, markdown
 
 
@@ -920,6 +919,16 @@ def test_export_keeps_lists_tables_and_commands_usable(google, run_command) -> N
     for line in (r"[-*] +one", r"\d+\. +two", r"\| *Name *\| *State *\|", r"\|[ :-]*---[ :-]*\|[ :-]*---[ :-]*\|", r"\| *three *\| *done *\|", r" *uv sync"):
         assert re.search(rf"^{line} *$", markdown, re.MULTILINE), (line, markdown)
     assert "\ue907" not in markdown
+
+
+def test_export_keeps_typed_marks_as_text(google, run_command) -> None:
+    """Words that look like Markdown or HTML stay words. How they are escaped isn't promised."""
+    google.add(google.text(HEADER + "Give <name> here.\n# not a heading\n1. not an item\n"), google.table(["Name", "x"], ["a | b", "c"]), google.text("End.\n"))
+    markdown = run_command("export", google.doc_id).out["markdown"]
+    assert re.search(r"(\\<|&lt;)name", markdown) and "not a heading" in markdown and "not an item" in markdown, markdown
+    assert not re.search(r"^ *(# |1\. )", markdown, re.MULTILINE), markdown
+    (row,) = [line for line in markdown.splitlines() if re.search(r"\ba\b.*\bb\b.*\bc\b", line)]
+    assert len(re.findall(r"(?<!\\)\|", row)) == 3, row
 
 
 @pytest.mark.parametrize(
