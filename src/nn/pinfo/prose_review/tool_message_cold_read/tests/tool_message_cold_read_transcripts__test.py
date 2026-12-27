@@ -14,7 +14,7 @@ from nn.pinfo.prose_review.tool_message_cold_read.tests.tool_message_cold_read_f
 NN_COMMAND = "uv run --project ~/NN python -m nn.tools.a go"
 FAR_AWAY = "FAR-AWAY"
 NOT_COUNTED = "Look in src/nn/tools/a.py now"  # only three of its words are made of letters only
-SECOND = "The second piece of it here"
+FIRST, SECOND = "The first piece of it here", "The second piece of it here"
 
 
 class Transcripts:
@@ -341,34 +341,33 @@ def test_which_case_the_reader_gets_of_a_message_with_several_pieces(world, tran
 
 
 @pytest.mark.parametrize(
-    ("where", "other", "times", "taken", "sent"),
+    ("where", "other", "times", "whole", "taken", "sent"),
     [
-        pytest.param("another batch", SECOND, 5, True, (5, 2), id="another batch, seen 5 times"),
-        pytest.param("another batch", SECOND, 4, True, None, id="another batch, seen 4 times"),
-        pytest.param("an earlier run", SECOND, 4, True, None, id="read by an earlier run"),
-        pytest.param("another program", SECOND, 4, False, (9, 2), id="only in another program"),
-        pytest.param("another batch", "This is not in the message", 4, False, (9, 42), id="not in the message"),
-        pytest.param("another batch", NOT_COUNTED, 4, False, (9, 42), id="one that isn't counted"),
+        pytest.param("another batch", SECOND, 5, f"{SECOND} {FIRST}", True, (5, 2), id="another batch, seen 5 times"),
+        pytest.param("another batch", SECOND, 5, f"{FIRST} {SECOND}", True, (5, 2), id="another batch, but later in the message"),
+        pytest.param("another batch", SECOND, 4, f"{SECOND} {FIRST}", True, None, id="another batch, seen 4 times"),
+        pytest.param("an earlier run", SECOND, 4, f"{SECOND} {FIRST}", True, None, id="read by an earlier run"),
+        pytest.param("another program", SECOND, 4, f"{SECOND} {FIRST}", False, (9, 2), id="only in another program"),
+        pytest.param("another batch", "This is not in the message", 4, f"Read this: {FIRST}", False, (9, 42), id="not in the message"),
+        pytest.param("another batch", NOT_COUNTED, 4, f"{NOT_COUNTED} {FIRST}", False, (9, 42), id="one that isn't counted"),
     ],
 )
-def test_which_pieces_outside_the_batch_are_the_messages_too(world, transcripts, where, other, times, taken, sent):
+def test_which_pieces_outside_the_batch_are_the_messages_too(world, transcripts, where, other, times, whole, taken, sent):
     """The first call can't give them, but the message's text shows them. They decide on times_seen, the real case and the line."""
-    given = "The first piece of it here"
-    whole = f"{'Read this' if other.startswith('This') else other} {given}"
-    transcripts.see(f"CASE-OF-GIVEN {given}", 9, days_ago=1)
+    transcripts.see(f"CASE-OF-GIVEN {FIRST}", 9, days_ago=1)
     transcripts.see(f"CASE-OF-OTHER {other}", times, days_ago=2)
     if where == "another batch":
-        pieces = [other, *texts("a", 39), given]
+        pieces = [other, *texts("a", 39), FIRST]
     else:
         in_program = "b" if where == "another program" else "a"
         world.commit({tool_path(in_program): source([other])})
         assert world.run()["pieces_read"] == 1
-        pieces = [given] if where == "another program" else [other, given]
+        pieces = [FIRST] if where == "another program" else [other, FIRST]
     world.commit({tool_path("a"): source(pieces)})
 
     def show_the_whole_message(answer):
         for message in answer["messages"]:
-            if message["text"] == given:
+            if message["text"] == FIRST:
                 message["text"] = whole
 
     world.spoil(LIST, "it", show_the_whole_message)

@@ -299,7 +299,17 @@ def test_the_fields_of_a_finding_whose_piece_is_in_two_programs_of_the_batch(wor
     assert [name for name, _ in world.notices] == ["area_manager"]
 
 
-def test_the_line_is_that_of_the_messages_first_piece_in_the_findings_program(world):
+def test_the_line_is_the_first_in_the_program_with_a_piece_of_the_message(world):
+    """The first call gives the message's pieces in another order than the program."""
+    _, second, last = texts("a", 3)
+    world.add(a=3)
+    world.messages = [(last, second)]
+    world.verdicts[f"{last} {second}"] = "misled"
+    [finding] = world.run()["findings"]
+    assert finding["line"] == 3
+
+
+def test_the_line_is_in_the_findings_program_although_another_one_has_the_first_piece(world):
     other, first, last = texts("a", 3)
     world.commit({"src/nn/area/z.py": source([other, last]), tool_path("a"): source([first, last])})
     world.messages = [(first, last)]
