@@ -1,0 +1,130 @@
+"""What nn-gdocs knows of a doc apart from its text: its owner, its last full review and the user's approval.
+
+They are in Drive's file properties, which stay with the doc and aren't shown in it. Until every header has been shortened, a value that
+Drive doesn't have is taken from the doc's header. doc_drive_values_change.py writes them.
+
+A fingerprint is a short code worked out from the text below the header. It says whether that text is still the one that was reviewed or approved.
+Only this module works one out, so that no two programs can disagree.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import re
+import sys
+from dataclasses import dataclass
+from typing import Any
+
+from nn_gdocs.cold_read_check import cold_read_text, first_tab_header_text
+from nn_gdocs.doc_header_edit import doc_owner
+
+OWNER, OWNER_IS_CHOSEN, FULL_REVIEW, USER_APPROVAL = "nn_owner", "nn_owner_is_chosen", "nn_last_full_review", "nn_user_approval"
+MAX_PROPERTY_BYTES = 124  # Drive's limit for a property's name and value together
+
+TIME_PATTERN = r"\d{4}-\d{2}-\d{2}(?:T\d{2}:\d{2}Z)?"
+FINGERPRINT_PATTERN = r"v1:[0-9a-f]{16}"
+_EVENT_RE = re.compile(rf"(?P<time>{TIME_PATTERN})(?: (?P<fingerprint>\S+))?")
+# The dated tag that holds each value in a header that hasn't been shortened yet.
+HEADER_TAG_RES = {
+    name: re.compile(rf"(?<![\w-])#last[-_]{words}:[ \t]*(?P<value>{TIME_PATTERN}|pending)(?![\w:-])")
+    for name, words in ((FULL_REVIEW, "full[-_]review"), (USER_APPROVAL, "user[-_]approval"))
+}
+
+
+@dataclass(frozen=True)
+class DatedValue:
+    """A review or an approval: its UTC time, to the minute or only the day, and the fingerprint of the text, or None if only the time is known."""
+
+    time: str
+    fingerprint: str | None = None
+
+    def as_property(self) -> str:
+        return f"{self.time} {self.fingerprint}" if self.fingerprint else self.time
+
+    def as_json(self) -> dict[str, Any]:
+        return {"time": self.time, "fingerprint": self.fingerprint}
+
+
+@dataclass(frozen=True)
+class DriveValues:
+    """What a doc's Drive properties hold. A property that can't be read counts as missing."""
+
+    owner: str | None = None
+    owner_is_chosen: bool = False
+    last_full_review: DatedValue | None = None
+    user_approval: DatedValue | None = None
+
+    def as_json(self) -> dict[str, Any]:
+        return {
+            "owner": self.owner,
+            "owner_is_chosen": self.owner_is_chosen,
+            "last_full_review": self.last_full_review and self.last_full_review.as_json(),
+            "user_approval": self.user_approval and self.user_approval.as_json(),
+        }
+
+    def as_properties(self) -> dict[str, str | None]:
+        """The properties for these values; None takes a property away."""
+        return {
+            OWNER: self.owner,
+            OWNER_IS_CHOSEN: "yes" if self.owner_is_chosen else None,
+            FULL_REVIEW: self.last_full_review and self.last_full_review.as_property(),
+            USER_APPROVAL: self.user_approval and self.user_approval.as_property(),
+        }
+
+
+def parse_drive_values(file: dict[str, Any]) -> DriveValues:
+    """The values in a Drive file's ``properties``."""
+    properties = file.get("properties") or {}
+
+    def dated(name: str) -> DatedValue | None:
+        found = _EVENT_RE.fullmatch(properties.get(name) or "")
+        return DatedValue(found["time"], found["fingerprint"]) if found else None
+
+    owner = properties.get(OWNER) or None
+    return DriveValues(owner, owner is not None and properties.get(OWNER_IS_CHOSEN) == "yes", dated(FULL_REVIEW), dated(USER_APPROVAL))
+
+
+def _fingerprint_of(text: str) -> str:
+    return "v1:" + hashlib.sha256(" ".join(text.split()).encode()).hexdigest()[:16]
+
+
+def text_fingerprint(raw: dict[str, Any], *, suggestions_accepted: bool) -> str:
+    """The fingerprint of a doc's text, in all tabs, without the header.
+
+    A review covers the text as a cold read gets it, with all suggestions accepted. An approval covers the text without the pending suggestions,
+    because one that an agent makes afterwards doesn't change what the user approved.
+    """
+    return _fingerprint_of(cold_read_text(raw, suggestions_accepted=suggestions_accepted))
+
+
+def header_date(raw: dict[str, Any], name: str) -> str | None:
+    """The time in the header's tag for this value, "pending", or None without the tag."""
+    found = HEADER_TAG_RES[name].search(first_tab_header_text(raw))
+    return found["value"] if found else None
+
+
+def shown_doc_values(raw: dict[str, Any], drive: DriveValues | None, error: str | None = None) -> dict[str, Any]:
+    """What a read says: each value from Drive, or from the header if Drive has none. Without an answer from Drive, all are None, with the error."""
+    if drive is None:
+        return {"owner": None, "owner_from": None, "last_full_review": None, "user_approval": None, "drive_values_error": error}
+
+    def shown(value: DatedValue | None, name: str) -> dict[str, Any] | None:
+        if value is None:
+            time = header_date(raw, name)
+            return None if time in (None, "pending") else {"time": time, "text_changed": None, "from": "header"}
+        is_known = value.fingerprint is not None and re.fullmatch(FINGERPRINT_PATTERN, value.fingerprint)
+        text_changed = text_fingerprint(raw, suggestions_accepted=name == FULL_REVIEW) != value.fingerprint if is_known else None
+        return {"time": value.time, "text_changed": text_changed, "from": "drive"}
+
+    owner = drive.owner or doc_owner(raw)
+    return {
+        "owner": owner,
+        "owner_from": "drive" if drive.owner else "header" if owner else None,
+        "last_full_review": shown(drive.last_full_review, FULL_REVIEW),
+        "user_approval": shown(drive.user_approval, USER_APPROVAL),
+    }
+
+
+if __name__ == "__main__":
+    sys.stderr.write("nn-gdocs: Run the CLI instead: nn-gdocs --help\n")
+    sys.exit(2)

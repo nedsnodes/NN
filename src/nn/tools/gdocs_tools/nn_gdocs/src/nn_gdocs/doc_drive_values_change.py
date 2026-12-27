@@ -1,0 +1,187 @@
+"""Set a doc's owner, or record its full review or the user's approval, in Drive's file properties.
+
+Where the doc's header still has the old field (Owner, #last_full_review or #last_user_approval), it is changed too, so that programs which read
+only the header stay right until all headers are shortened; a missing one is never added. The user sees an approval as #live or #aspirational in the
+header, so that tag is written before the approval in Drive. A write that is cut short is finished by the same command again.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import re
+import sys
+from collections.abc import Callable
+from dataclasses import replace
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import Any
+
+from nn_gdocs.doc_drive_values import (
+    FINGERPRINT_PATTERN,
+    FULL_REVIEW,
+    HEADER_TAG_RES,
+    MAX_PROPERTY_BYTES,
+    TIME_PATTERN,
+    USER_APPROVAL,
+    DatedValue,
+    DriveValues,
+    header_date,
+    text_fingerprint,
+)
+from nn_gdocs.doc_header_edit import OWNER_RE, HeaderEdit, HeaderEntryError, check_header_edits, doc_owner, plan_header_value, plan_status_tag
+from nn_gdocs.google_docs_client import GoogleDocsClient, doc_url, extract_doc_id
+from nn_gdocs.nn_agents_config import find_agent
+from nn_gdocs.nn_gdocs_errors import RevisionConflictError
+from nn_gdocs.notified_agents import build_header_requests
+
+CHANGES_LOG = Path.home() / ".local" / "state" / "NN_logs" / "tools" / "gdocs_tools" / "doc_drive_values.jsonl"  # kept for good: Drive has no history
+_TRIES = 3
+
+# From a read of the doc and its values in Drive: the values as they should be, and the edits of the header.
+Plan = Callable[[dict[str, Any], DriveValues], tuple[DriveValues, list[HeaderEdit]]]
+
+
+def _now() -> str:
+    return datetime.now(UTC).strftime("%Y-%m-%dT%H:%MZ")
+
+
+def _checked_time(time: str) -> str:
+    """The time as given, if it is a real one that isn't in the future."""
+    if not re.fullmatch(TIME_PATTERN, time):
+        raise ValueError(f"--time {time!r} isn't a UTC time such as 2026-12-24T15:36Z, or a day such as 2026-12-24")
+    datetime.fromisoformat(time)
+    if time > _now():
+        raise ValueError(f"--time {time} is in the future; it must be in UTC")
+    return time
+
+
+def _later(old: DatedValue | None, new: DatedValue) -> DatedValue:
+    return old if old and old.time > new.time else new
+
+
+def _plan_date(raw: dict[str, Any], name: str, time: str) -> list[HeaderEdit]:
+    return [] if header_date(raw, name) in (None, time) else [plan_header_value(raw, HEADER_TAG_RES[name], time)]
+
+
+def _change(
+    client: GoogleDocsClient, doc_id_or_url: str, plan: Plan, *, command: str, why: dict[str, str], if_revision_id: str | None = None, dry_run: bool
+) -> dict[str, Any]:
+    """Write what plan asks for, first in the header and then in Drive, and return the command's result."""
+    doc_id = extract_doc_id(doc_id_or_url)
+    for tries_left in reversed(range(1 if if_revision_id else _TRIES)):
+        raw = client.get_raw_doc(doc_id, include_comments=False)
+        old, revision = client.get_drive_values(doc_id), raw.get("revisionId")
+
+        def result(state: str, values: DriveValues, revision_id: str | None, *reasons: str, header: bool = False, drive: bool = False) -> dict[str, Any]:
+            found = {"output_state": state, "changed": header or drive, "header_changed": header, "dry_run": dry_run, "document_id": doc_id}
+            return {**found, "url": doc_url(doc_id), "revision_id": revision_id, **values.as_json(), "reasons": list(reasons), "warnings": []}
+
+        if if_revision_id and revision != if_revision_id:
+            return result("conflict", old, revision, "the doc has changed since the read that --if_revision_id names")
+        try:
+            new, edits = plan(raw, old)
+            check_header_edits(raw, edits)
+        except HeaderEntryError as exc:
+            return result("refused", old, revision, str(exc))
+        properties = {name: value for name, value in new.as_properties().items() if value != old.as_properties()[name]}
+        for name, value in properties.items():
+            if len(f"{name}{value or ''}".encode()) > MAX_PROPERTY_BYTES:
+                raise ValueError(f"{name} would be longer than the {MAX_PROPERTY_BYTES} bytes that Drive keeps; nothing was written")
+        if dry_run or not (edits or properties):
+            return result("ok", new, revision, header=bool(edits), drive=bool(properties))
+        if edits:
+            payload = {"requests": build_header_requests(raw, edits), "writeControl": {"writeMode": "EDIT", "requiredRevisionId": revision}}
+            try:
+                revision = client.batch_update(doc_id, payload).revision_id
+            except RevisionConflictError:
+                if tries_left:
+                    continue
+                return result("conflict", old, None, "the doc kept changing under the write")
+        _log({"command": command, "document_id": doc_id, "title": raw.get("title"), "old": old.as_json(), "new": new.as_json(), **why}, client.account)
+        if properties:
+            try:
+                client.set_drive_properties(doc_id, properties)
+            except RuntimeError as exc:
+                header_is = "The header is changed already. " if edits else ""
+                raise RuntimeError(f"Drive may not have the new value: {exc} {header_is}Run the same command again to finish.") from exc
+        return result("ok", new, revision, header=bool(edits), drive=bool(properties))
+    raise AssertionError("the last try returns")
+
+
+def _log(entry: dict[str, Any], account: str) -> None:
+    CHANGES_LOG.parent.mkdir(parents=True, exist_ok=True)
+    who = {"time": datetime.now(UTC).isoformat(timespec="seconds"), "account": account, "agent": os.environ.get("NN_AGENT_NAME") or None}
+    with CHANGES_LOG.open("a", encoding="utf-8") as log:
+        log.write(json.dumps({**who, **entry}, ensure_ascii=False) + "\n")
+
+
+def set_doc_owner(
+    client: GoogleDocsClient, doc: str, *, owner: str = "", folder_owner: str = "", release: bool = False, dry_run: bool = False
+) -> dict[str, Any]:
+    """Set an owner on purpose, or the one that the doc's folder gives, which never replaces one set on purpose; release only ends "on purpose"."""
+    agent = None if release else find_agent(owner or folder_owner)
+    if not release and not agent:
+        raise ValueError(f"{owner or folder_owner!r} isn't one of the agents in nn-agents.json, so it can't look after a doc")
+
+    def plan(raw: dict[str, Any], old: DriveValues) -> tuple[DriveValues, list[HeaderEdit]]:
+        if release:
+            return replace(old, owner_is_chosen=False), []
+        if folder_owner and old.owner_is_chosen:
+            return old, []
+        in_header = doc_owner(raw)
+        edits = [plan_header_value(raw, OWNER_RE, agent or "", first_name_only=True)] if in_header and in_header != agent else []
+        return replace(old, owner=agent, owner_is_chosen=bool(owner)), edits
+
+    return _change(client, doc, plan, command="doc_owner_set", why={}, dry_run=dry_run)
+
+
+def record_full_review(client: GoogleDocsClient, doc: str, *, fingerprint: str | None, time: str | None = None, dry_run: bool = False) -> dict[str, Any]:
+    """Record a full review of the text with this fingerprint, or only its time. A later review that is on record stays."""
+    if fingerprint is not None and not re.fullmatch(FINGERPRINT_PATTERN, fingerprint):
+        raise ValueError(f"--fingerprint {fingerprint!r} isn't one that check_cold_read gives")
+    review = DatedValue(_checked_time(time) if time else _now(), fingerprint)
+
+    def plan(raw: dict[str, Any], old: DriveValues) -> tuple[DriveValues, list[HeaderEdit]]:
+        kept = _later(old.last_full_review, review)
+        return replace(old, last_full_review=kept), _plan_date(raw, FULL_REVIEW, kept.time)
+
+    return _change(client, doc, plan, command="doc_full_review_record", why={}, dry_run=dry_run)
+
+
+def record_approval(
+    client: GoogleDocsClient,
+    doc: str,
+    *,
+    approved_by_user: str,
+    said_in: str,
+    tag: str | None,
+    time: str | None = None,
+    if_revision_id: str | None = None,
+    dry_run: bool = False,
+) -> dict[str, Any]:
+    """Record that the user approved the doc as it is now, or, with a time, that they approved it then; without a tag, take the approval away.
+
+    approved_by_user and said_in, the user's words and where they stand, go to the log, so that citation_check can check them later.
+    """
+    if not approved_by_user.strip() or not said_in.strip():
+        raise ValueError("--approved_by_user must quote the user's words, and --said_in must name the place where they stand; one of them is empty")
+    given = _checked_time(time) if time else None
+
+    def plan(raw: dict[str, Any], old: DriveValues) -> tuple[DriveValues, list[HeaderEdit]]:
+        edits = plan_status_tag(raw, tag)
+        if tag is None:
+            return replace(old, user_approval=None), edits + _plan_date(raw, USER_APPROVAL, "pending")
+        now = DatedValue(given) if given else DatedValue(_now(), text_fingerprint(raw, suggestions_accepted=False))
+        kept = _later(old.user_approval, now)
+        if given and old.user_approval and old.user_approval.time == given:
+            kept = old.user_approval  # it may have the fingerprint too
+        return replace(old, user_approval=kept), edits + _plan_date(raw, USER_APPROVAL, kept.time)
+
+    why = {"tag": tag or "", "approved_by_user": approved_by_user.strip(), "said_in": said_in.strip()}
+    return _change(client, doc, plan, command="doc_approval_record", why=why, if_revision_id=if_revision_id, dry_run=dry_run)
+
+
+if __name__ == "__main__":
+    sys.stderr.write("nn-gdocs: Run the CLI instead: nn-gdocs --help\n")
+    sys.exit(2)

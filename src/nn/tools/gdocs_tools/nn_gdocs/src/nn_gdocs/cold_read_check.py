@@ -51,9 +51,19 @@ def _split_header(body: list[dict[str, Any]]) -> tuple[list[dict[str, Any]], lis
     return body[:end], body[end:]
 
 
-def cold_read_text(raw: dict[str, Any]) -> str:
-    """The text a cold read covers: every tab as it would read with all suggestions accepted, without the header or a title above it."""
-    return "\n".join(_build_char_index_map_with_links(_split_header(body)[1])[0] for body in _tab_bodies(raw))
+def cold_read_text(raw: dict[str, Any], *, suggestions_accepted: bool = True) -> str:
+    """The text a cold read covers: every tab as it would read with all suggestions accepted, without the header or a title above it.
+
+    With suggestions_accepted False, as it would read with all of them rejected.
+    """
+    view = {"skip_suggested_deletions": suggestions_accepted, "skip_suggested_insertions": not suggestions_accepted}
+    return "\n".join(_build_char_index_map_with_links(_split_header(body)[1], **view)[0] for body in _tab_bodies(raw))
+
+
+def first_tab_header_text(raw: dict[str, Any]) -> str:
+    """The first tab's header, with any title above it, without what is only a pending suggestion."""
+    header = _split_header(_tab_bodies(raw)[0])[0]
+    return _build_char_index_map_with_links(header, skip_suggested_deletions=False, skip_suggested_insertions=True)[0]
 
 
 def count_words_changed(old: str, new: str, *, limit: int = MAX_WORDS_CHANGED) -> int:
@@ -88,9 +98,7 @@ def _is_exempt(raw: dict[str, Any]) -> bool:
     if raw.get("documentId") == scratchpad_id() or _EXEMPT_TITLE_RE.search(str(raw.get("title") or "")):
         return True
     # Accepted text only: a suggested tag doesn't count until the user accepts it.
-    header = _split_header(_tab_bodies(raw)[0])[0]
-    text = _build_char_index_map_with_links(header, skip_suggested_deletions=False, skip_suggested_insertions=True)[0]
-    return bool(_EXEMPT_TAG_RE.search(text))
+    return bool(_EXEMPT_TAG_RE.search(first_tab_header_text(raw)))
 
 
 def check_cold_read(raw: dict[str, Any], *, in_nn_folder: Callable[[], bool | None], records: Path | None = None) -> dict[str, Any]:

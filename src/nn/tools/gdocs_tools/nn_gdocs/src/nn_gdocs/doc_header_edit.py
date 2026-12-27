@@ -35,7 +35,7 @@ NOTIFIED_LABEL = "Notified of user edits:"
 # An entry ends at the next "·", "|" or #tag, or with its line, also at a Shift+Enter.
 _TO_ENTRY_END = r"[ \t]*(?P<names>[^·|#\n\v\u2028\u2029]*?)(?=[ \t\xa0]*(?:[·|#\n\v\u2028\u2029]|$))"
 _NOTIFIED_RE = re.compile(NOTIFIED_LABEL + _TO_ENTRY_END)
-_OWNER_RE = re.compile(r"\bOwner:" + _TO_ENTRY_END)
+OWNER_RE = re.compile(r"\bOwner:" + _TO_ENTRY_END)
 
 HeaderEdit = tuple[int, int, str]  # start index, end index (the same for an insert), new text
 
@@ -201,7 +201,7 @@ def may_accept_in_header(body: list[dict[str, Any]], suggestion_ids: list[str]) 
 
 
 class HeaderEntryError(ValueError):
-    """The header entry Notified of user edits can't be changed directly."""
+    """An entry, a value or a tag in the header can't be changed directly."""
 
 
 def _first_tab_body(raw: dict[str, Any]) -> list[dict[str, Any]]:
@@ -222,9 +222,80 @@ def notified_agents(raw: dict[str, Any]) -> list[str] | None:
 def doc_owner(raw: dict[str, Any]) -> str | None:
     """The first name after Owner: in the first tab's header, or None."""
     for text, _ in find_header_lines(_first_tab_body(raw)):
-        if (owner := _OWNER_RE.search(text)) and (names := re.split(r"[,\s]+", owner["names"])) and names[0]:
+        if (owner := OWNER_RE.search(text)) and (names := re.split(r"[,\s]+", owner["names"])) and names[0]:
             return names[0]
     return None
+
+
+def _own_header_lines(raw: dict[str, Any]) -> list[dict[str, Any]]:
+    """The first tab's header lines that nn-gdocs may change by itself. On a #suggest doc, an untagged one may be a sentence of the user's."""
+    return header_lines(_first_tab_body(raw), may_be_untagged=resolve_write_mode(raw, "auto", None, False)[0] == "EDIT")
+
+
+def _edit_in_line(line: dict[str, Any], first: int, last: int, new_text: str) -> HeaderEdit:
+    """The edit that puts new_text in place of the line's characters first to last."""
+    _text, starts, ends = _accepted_chars(line)
+    start, end = (starts[first], ends[last - 1]) if first < last else (starts[first],) * 2
+    if (first < last and ends[first : last - 1] != starts[first + 1 : last]) or _touches_pending(line, start, end):
+        raise HeaderEntryError("a pending suggestion, a smart chip or a picture stands in the part of the header to change; settle or move it first")
+    return start, end, new_text
+
+
+def plan_header_value(raw: dict[str, Any], pattern: re.Pattern[str], new_text: str, *, first_name_only: bool = False) -> HeaderEdit:
+    """The edit that gives the field that pattern finds a new value: its last group, or only the first name in it."""
+    found = [(line, m) for line in _own_header_lines(raw) for m in pattern.finditer(_accepted_chars(line)[0])]
+    if len(found) != 1:
+        raise HeaderEntryError(
+            "the header has the field to change twice; make one of the two first"
+            if found
+            else "the field to change isn't in a header line that can be edited directly"
+        )
+    line, m = found[0]
+    first, last = m.span(m.lastindex or 0)
+    if first_name_only:
+        last = first + len(re.split(r"[,\s]", m.string[first:last])[0])
+    return _edit_in_line(line, first, last, new_text)
+
+
+_STATUS_TAG_RE = re.compile(r"(?<![\w-])#(?:raw|placeholder|live|aspirational)(?![\w-])")
+
+
+def plan_status_tag(raw: dict[str, Any], tag: str | None) -> list[HeaderEdit]:
+    """The edits that put #live or #aspirational (tag, without the #) in the header, in place of the doc's status tag if it has one, or that take such a tag away.
+
+    A new tag stands in front of #edit or #suggest, or else at the end of the first header line. When a tag goes, #raw takes its place behind "Status:", or
+    where the line would be empty.
+    """
+    lines = _own_header_lines(raw)
+    found = [(line, m) for line in lines for m in _STATUS_TAG_RE.finditer(_accepted_chars(line)[0])]
+    if len(found) > 1:
+        raise HeaderEntryError("the header has more than one of the tags #raw, #placeholder, #live and #aspirational; leave only the doc's own first")
+    if tag is None:
+        if not found or found[0][1][0] in ("#raw", "#placeholder"):
+            return []
+        line, m = found[0]
+        first, last = _entry_span(m.string, m)
+        is_needed = "Status:" in m.string or not (m.string[:first] + m.string[last:]).strip()
+        return [_edit_in_line(line, *m.span(), "#raw") if is_needed else _edit_in_line(line, first, last, "")]
+    if found:
+        line, m = found[0]
+        return [] if m[0] == f"#{tag}" else [_edit_in_line(line, *m.span(), f"#{tag}")]
+    if not lines:
+        raise HeaderEntryError('the doc has no header line that can be edited directly, such as "Parent: ...", so there is no place for the tag')
+    for line in lines:
+        if m := _EDIT_MODE_TAG_RE.search(_accepted_chars(line)[0]):
+            return [_edit_in_line(line, m.start(), m.start(), f"#{tag} · ")]
+    end = len(_accepted_chars(lines[0])[0].rstrip())
+    _start, at, _ = _edit_in_line(lines[0], end - 1, end, "")
+    return [(at, at, f" · #{tag}")]
+
+
+def check_header_edits(raw: dict[str, Any], edits: list[HeaderEdit]) -> None:
+    """Raise HeaderEntryError unless these edits may all be made directly."""
+    if edits and not raw.get("revisionId"):
+        raise HeaderEntryError("Google gave no revision ID, as for an account that may not edit the doc")
+    if edits and resolve_write_mode(raw, "auto", None, False)[0] == "SUGGEST" and not may_edit_header_directly(_first_tab_body(raw), edits):
+        raise HeaderEntryError("on this #suggest doc, the change can't be made directly in the header")
 
 
 def is_calling_agent_settled(raw: dict[str, Any]) -> bool:
@@ -258,7 +329,7 @@ def plan_notified_agents(raw: dict[str, Any], *, add: str = "", remove: str = ""
         raise HeaderEntryError("the header has the entry twice; make one of the two first")
     if not raw.get("revisionId"):
         raise HeaderEntryError("Google gave no revision ID, as for an account that may not edit the doc")
-    pattern = _OWNER_RE if names is None else _NOTIFIED_RE
+    pattern = OWNER_RE if names is None else _NOTIFIED_RE
     found = next(((line, m) for line in header_lines(body) if (m := pattern.search(_accepted_chars(line)[0])) and (names is not None or m["names"])), None)
     if found is None:
         raise HeaderEntryError("the doc has no header line with an Owner and a #tag that can be edited directly, or a pending suggestion splits that line")
