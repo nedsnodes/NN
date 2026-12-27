@@ -112,8 +112,8 @@ GLOSSARY_FILE = REPO_ROOT / "src/nn/pinfo/glossaries/docs/NN_glossary.md"
 WRITING_GUIDES_DIR = REPO_ROOT / "src/nn/pinfo/docs_system/docs"
 COLD_READ_SENTENCE_ID_READERS = frozenset({"fast-clarify"})
 SENTENCE_ID = re.compile(r"\[s\d+\]\s?")
-SENTENCE_END = re.compile(r"[.!?][\"'”’»)\]}]*\s+(?=\S)")
-TABLE_ROW = re.compile(r"\s*\|.*\|\s*")
+SENTENCE_END = re.compile(r"(?<!\s)(?<!\s\.\.)[.!?][\"'”’»)\]}]*\s+(?=\S)")
+TABLE_ROW = re.compile(r"^[ \t]*\|.*\|[ \t]*$", re.MULTILINE)
 # What stands before a period that ends no sentence: a list item's number (an exported doc has 1\. for it), or an abbreviation.
 NO_SENTENCE_END = re.compile(r"(?:^\W*\d+(?:\.\d+)*\\?|(?<!\w)(?:e\.g|i\.e|etc|vs|cf))\Z", re.IGNORECASE)
 INLINE_LINK = re.compile(r"\[([^\]\n]*)\]\((?:https?://|\.{1,2}/|mailto:)(?:[^()\s]|\([^()\s]*\))*\)")
@@ -223,7 +223,8 @@ def accepted_visible_text(text: str, suggestions: list[dict] | None) -> tuple[st
     suggestions: the field of that name that nn-gdocs read gave, or None if it gave none.
     """
     shown, suggested = "", []
-    for part in split_at_suggestions(HEADING_MARK.sub("", text), None if suggestions is None else [suggestion["text"] for suggestion in suggestions]):
+    text = TABLE_ROW.sub(lambda row: row[0].replace(r"\|", "|"), HEADING_MARK.sub("", text))  # read writes a cell's own | as \|
+    for part in split_at_suggestions(text, None if suggestions is None else [suggestion["text"] for suggestion in suggestions]):
         start = len(shown)
         shown += INLINE_LINK.sub(r"\1", part.text)
         if part.is_suggested:

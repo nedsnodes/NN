@@ -8,8 +8,9 @@ CASES is a JSON file, or - for stdin: a list with one object for each term. This
       "examples": [{"example": "The user approved a doc, and all that it describes runs. Is #live right?", "covered": true},
                    {"example": "Nobody has asked the user about a new doc yet. Is #live right?", "covered": false}]}]
 Without definition, the wording in NN_glossary is tested, as if every pending suggestion there were accepted. To test a
-row's current wording while a suggestion waits, give that wording as definition. A term that isn't in NN_glossary yet also
-needs names, a list of all the ways it is written. The output lists each example that a reader got wrong or called unclear.
+row's current wording while a suggestion waits, give that wording as definition. A term that isn't in NN_glossary yet, or
+that a suggestion there deletes or renames, also needs names, a list of all the ways it is written. The output lists each
+example that a reader got wrong or called unclear.
 The cause can be an unclear definition, a mistaken right answer or a slip of the reader: if two or three readers got it
 wrong, look first at the definition and the right answer. prose_review__contract, section 4, says the rest.
 """
