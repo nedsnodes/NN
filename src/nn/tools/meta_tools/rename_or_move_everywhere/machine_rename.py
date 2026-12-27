@@ -88,6 +88,17 @@ class Machine:
             self.command("uv", "sync", "--quiet", cwd=worktree)
             if self._nn_folder(worktree) != str(worktree / "src" / "nn"):
                 raise RuntimeError(f"in {worktree}, nn still comes from another folder after uv sync")
+        for project in self._projects_inside(worktree):  # uv sync alone would keep scripts that start Python from the old path
+            environment = project / ".venv"
+            activate = environment / "bin" / "activate"
+            if environment.is_dir() and not (activate.exists() and f"{environment}'" in activate.read_text(encoding="utf-8")):
+                shutil.rmtree(environment)
+                self.command("uv", "sync", "--quiet", "--frozen", cwd=project)
+
+    def _projects_inside(self, worktree: Path) -> list[Path]:
+        """The folders below the worktree's top that have a uv.lock, and so an environment of their own."""
+        locks = self.command("git", "-C", worktree, "ls-files", "-z", "--", ":(glob)*/**/uv.lock").split("\0")
+        return [(worktree / lock).parent for lock in locks if lock]
 
     def _nn_folder(self, worktree: Path) -> str:
         python = worktree / ".venv" / "bin" / "python"
