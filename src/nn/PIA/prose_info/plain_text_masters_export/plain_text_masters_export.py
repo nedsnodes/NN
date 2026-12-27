@@ -29,8 +29,9 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+from nn.common.nn_gdocs_run__common import NnGdocsError, run_nn_gdocs
+
 _TOOL_NAME = "plain_text_masters_export"
-NN_GDOCS_TIMEOUT_S = 120
 
 # master title -> file path relative to the repo root
 PLAIN_TEXT_MASTERS: dict[str, str] = {
@@ -47,16 +48,12 @@ PLAIN_TEXT_MASTERS: dict[str, str] = {
     "failed_calls_digest__prompt": "src/nn/operations/maintenance/failed_calls_digest/failed_calls_digest__prompt.md",
     "named_agent_start__opening__prompt": "src/nn/agent_systems/named_agents/named_agent_start__opening__prompt.md",
     "named_agent_start__provenance__prompt": "src/nn/agent_systems/named_agents/named_agent_start__provenance__prompt.md",
-    "named_agent_start__without_preload__prompt": "src/nn/agent_systems/named_agents/named_agent_start__without_preload__prompt.md",
-    "named_agent_start_context__preloaded__prompt": "src/nn/agent_systems/named_agents/named_agent_start_context__preloaded__prompt.md",
-    "named_agent_start_context__skip_hello__prompt": "src/nn/agent_systems/named_agents/named_agent_start_context__skip_hello__prompt.md",
-    "named_agent_start_context__entries__prompt": "src/nn/agent_systems/named_agents/named_agent_start_context__entries__prompt.md",
     "named_agent_start_context__resumed__prompt": "src/nn/agent_systems/named_agents/named_agent_start_context__resumed__prompt.md",
     "named_agent_start_context__crashed_again__prompt": "src/nn/agent_systems/named_agents/named_agent_start_context__crashed_again__prompt.md",
-    "named_agent_start_context__previous_dialog__prompt": "src/nn/agent_systems/named_agents/named_agent_start_context__previous_dialog__prompt.md",
-    "named_agent_session_note__prompt": "src/nn/agent_systems/named_agents/named_agent_session_note__prompt.md",
-    "named_agent_session_note__reopened__prompt": "src/nn/agent_systems/named_agents/named_agent_session_note__reopened__prompt.md",
-    "named_agent_session_note__previous_dialog__prompt": "src/nn/agent_systems/named_agents/named_agent_session_note__previous_dialog__prompt.md",
+    "named_agent_session_handoff_note__prompt": "src/nn/agent_systems/named_agents/named_agent_session_handoff_note__prompt.md",
+    "named_agent_session_handoff_note__nn_leader__prompt": "src/nn/agent_systems/named_agents/named_agent_session_handoff_note__nn_leader__prompt.md",
+    "named_agent_session_handoff_note__reopened__prompt": "src/nn/agent_systems/named_agents/named_agent_session_handoff_note__reopened__prompt.md",
+    "named_agent_session_handoff_note__previous_dialog__prompt": "src/nn/agent_systems/named_agents/named_agent_session_handoff_note__previous_dialog__prompt.md",
     "send_named_agent_message__sender__prompt": "src/nn/agent_systems/named_agents/send_named_agent_message__sender__prompt.md",
     "send_named_agent_message__recipient__prompt": "src/nn/agent_systems/named_agents/send_named_agent_message__recipient__prompt.md",
     "named_agent_context_handoff_hook__prompt": "src/nn/agent_systems/named_agents/named_agent_context_handoff_hook__prompt.md",
@@ -79,6 +76,10 @@ PLAIN_TEXT_MASTERS: dict[str, str] = {
     "pull_request_review__check_role__prompt": "src/nn/design_to_main/code_review/pull_request_review/pull_request_review__check_role__prompt.md",
     "agent_eval_run__judge__prompt": "src/nn/test_systems/agent_eval_run/agent_eval_run__judge__prompt.md",
     "browser_use_runbook_hook__prompt": "src/nn/tools/browser_use/browser_use_runbook_hook__prompt.md",
+    "named_agent_standing_text__prompt": "src/nn/agent_systems/agent_instructions/named_agent_standing_text__prompt.md",
+    "test_manager_standing_text__prompt": "src/nn/agent_systems/agent_instructions/test_manager_standing_text__prompt.md",
+    "coder_standing_text__prompt": "src/nn/agent_systems/agent_instructions/coder_standing_text__prompt.md",
+    "test_coder_standing_text__prompt": "src/nn/agent_systems/agent_instructions/test_coder_standing_text__prompt.md",
     "nn_gdocs_MCP__instructions": "src/nn/tools/gdocs_tools/nn_gdocs/src/nn_gdocs/nn_gdocs_mcp__instructions.md",
 }
 
@@ -102,18 +103,11 @@ class MastersPaths:
         return self.home / ".local" / "share" / "nn-gdocs-venv" / "bin" / "nn-gdocs"
 
 
-def run_nn_gdocs(paths: MastersPaths, docs_account: str, arguments: list[str], run: Runner) -> dict[str, Any]:
-    command = [str(paths.nn_gdocs), "--account", docs_account, *arguments]
+def run_masters_nn_gdocs(paths: MastersPaths, docs_account: str, arguments: list[str], run: Runner) -> dict[str, Any]:
     try:
-        done = run(command, capture_output=True, text=True, timeout=NN_GDOCS_TIMEOUT_S)
-    except (OSError, subprocess.TimeoutExpired) as error:
-        raise PlainTextMastersError(f"nn-gdocs {arguments[0]} failed: {type(error).__name__}: {error}") from error
-    if done.returncode != 0:
-        raise PlainTextMastersError(f"nn-gdocs {arguments[0]} exited {done.returncode}: {done.stderr.strip()[-300:]}")
-    try:
-        return json.loads(done.stdout)
-    except ValueError as error:
-        raise PlainTextMastersError(f"nn-gdocs {arguments[0]} printed no JSON: {done.stdout.strip()[:200]!r}") from error
+        return run_nn_gdocs(arguments, account=docs_account, nn_gdocs=paths.nn_gdocs, run=run)
+    except NnGdocsError as error:
+        raise PlainTextMastersError(str(error)) from error
 
 
 def master_file_text(title: str, doc: dict[str, Any]) -> str:
@@ -161,14 +155,14 @@ def export_plain_text_masters(repo_root: Path, paths: MastersPaths, docs_account
         folder_id = json.loads(paths.config.read_text(encoding="utf-8"))["folder_id"]
     except (OSError, ValueError, KeyError, TypeError) as error:
         raise PlainTextMastersError(f"can't read folder_id from {paths.config}: {type(error).__name__}: {error}") from error
-    ids = find_master_ids(run_nn_gdocs(paths, docs_account, ["list-folder", folder_id], run)["files"])
+    ids = find_master_ids(run_masters_nn_gdocs(paths, docs_account, ["list-folder", folder_id], run)["files"])
     staged: dict[str, str] = {}
     for title, relative in sorted(PLAIN_TEXT_MASTERS.items(), key=lambda item: item[1]):
         target = repo_root / relative
         if not target.is_file():
             raise PlainTextMastersError(f"{relative} isn't in {repo_root}; run this from the repo root of an NN checkout, or pass --repo-root")
         try:
-            read = run_nn_gdocs(paths, docs_account, ["read", ids[title], "--link_addresses"], run)
+            read = run_masters_nn_gdocs(paths, docs_account, ["read", ids[title], "--link_addresses"], run)
         except PlainTextMastersError as error:
             raise PlainTextMastersError(f"reading the master {title} ({ids[title]}) for {relative}: {error}") from error
         expected = master_file_text(title, read)

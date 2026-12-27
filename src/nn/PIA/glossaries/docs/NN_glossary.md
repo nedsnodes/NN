@@ -1,4 +1,4 @@
-Parent: [glossaries\_\_AA](../glossaries__AA.md) · Exports To: src/nn/PIA/glossaries/docs/NN\_glossary.md · Owner: pia\_manager · Status: #live · #suggest · #last\_edit: 2026-12-26T20:32Z · #last\_fast\_review: 2026-12-26T18:16Z · #last\_full\_review: 2026-12-24T19:29Z · #last\_user\_approval: 2026-12-24T23:42Z
+Parent: [glossaries\_\_AA](../glossaries__AA.md) · Exports To: src/nn/PIA/glossaries/docs/NN\_glossary.md · Owner: pia\_manager · Status: #live · #suggest · #last\_edit: 2026-12-26T23:12Z · #last\_fast\_review: 2026-12-27T01:47Z · #last\_full\_review: 2026-12-24T19:29Z · #last\_user\_approval: 2026-12-24T23:42Z
 
 Related: [naming\_\_AA](../../naming__AA.md) · [glossaries\_\_AA](../glossaries__AA.md) · [tools\_\_list](../../../tools/tools__list.md) · [skills\_\_list](../../../tools/skills__list.md)
 
@@ -52,10 +52,10 @@ Each term has one row, listing every way it is written. The rows are in alphabet
 | `#suggest` | In a doc with this tag, agents edit the header and make `PAC` directly. They only suggest any other change, or raise it in a comment. A one-line change that alters a rule counts as `PAC` here only if the user approved it. Only the user changes the `#edit` or `#suggest` tag. `one_of` `edit_permission`. |
 | `three_round_rewrite` | After 3 rounds of real edits, have the text or code rewritten cleanly, then review it again. |
 | `trash_junk, #trash_junk` | Moving a doc that nobody needs any more to the Drive trash, once anything still useful in it is where it belongs. Drive can restore it for 30 days. `any_of` `PAC`. |
-| `trivial_change, #trivial_change` | A change to a single line. `any_of` `PAC`. |
+| `trivial_change, #trivial_change` | A change to a single line that alters no rule. `any_of` `PAC`. |
 | `user_approved_change, #user_approved_change` | A specific change the user approved. `any_of` `PAC`. |
 | `user_task` | Something that needs the user: a question, a decision, a review, a concern, or a job only they can do. Not one of Claude Code's own tasks. |
-| `user_tasks__list` | The user\_tasks, most important first, questions and reviews included. Each is cold-read when it changes, so that someone who knows nothing about it understands it. See [user\_tasks\_\_runbook](../../../user_experience/docs/user_tasks__runbook.md). |
+| `user_tasks__list` | The user\_tasks, most important first, questions and reviews included. Each is cold-read when it changes, so that someone who knows nothing about it understands it. See [user\_tasks\_list\_updating\_\_runbook](../../../user_experience/docs/user_tasks_list_updating__runbook.md). |
 
 ## agent\_systems
 
@@ -71,13 +71,13 @@ Each term has one row, listing every way it is written. The rows are in alphabet
 | `__instructions` | A file of instructions an agent loads when it starts. |
 | `mini_agent` | An agent given one job and only the context and tools that job needs. |
 | `named_agent` | A lasting agent that owns an area of NN and is listed in the [agents roster](../../../agent_systems/named_agents/agents_roster.md). |
-| `NN_handoff, __handoff` | What a named agent writes before it parks (stops until a message starts it again) or is replaced, so that its next session can carry on its work. |
+| `NN_handoff, __handoff` | What a named agent writes before it parks (stops until a message starts it again) or is replaced, so that its next session can carry on its work. It is a `session_handoff_note`, except that nn-leader keeps a handoff doc, nn-leader\_\_handoff (Drive only). |
 | `NN_reincarnate` | Replace a named agent with a fresh one: the old one writes a handoff, stops, and the new one starts from it. |
 | `one_off_prompt` | A prompt used once. |
 | `__path_scoped_rules` | Rules Claude Code loads when an agent opens or edits certain files. |
 | `reusable_prompt`, `__prompt` | A prompt kept in a file or in code and used many times. |
-| `session_dialog` | The conversation between user and agent, with tool calls and repetition removed. When an agent restarts, code writes one from the old session for the new session to read. |
-| `session_handoff_note` | The last message a `named_agent` writes in a session, at most about ten lines, for its next session: what it is in the middle of and the next step, who is waiting for whom, and what it is deliberately not doing yet. Code gives it to the next session word for word, along with the old session's dialog. For agents set up to use it, it replaces the handoff doc. |
+| `session_dialog` | The conversation of one session, word for word: what the user, other agents and the agent itself said, without tool calls and their results. When a new session follows an old one, code writes the old one's dialog to a file for the new session to read. |
+| `session_handoff_note` | The last message a `named_agent` writes in a session, at most about ten lines, for its next session: what it is in the middle of and the next step, who is waiting for whom, and what it is deliberately not doing yet. Code gives it to the next session word for word, along with the old session's dialog. The agent's other open jobs go in agent\_tasks\_\_list (Drive only), and code gives the next session those rows too. nn-leader keeps a handoff doc instead. |
 | `__skills` | The master copy of a subsystem's skills. |
 | `task_brief` | The part of an agent's instructions that describes this one job. It comes last. |
 | `warm_start` | Start an agent from a copy of a saved session that has already read everything the job needs. When any file it read changes, rebuild the saved session. |
@@ -90,7 +90,6 @@ Each term has one row, listing every way it is written. The rows are in alphabet
 | `#blocking` | The named item is waiting for this one. |
 | `defect_already_on_main` | A defect that was there before the change being reviewed, so the change didn't cause it. |
 | `false_report_of_success` | Something failed but reported that it worked. |
-| `fix_kind` | What a fix does about the cause. `any_of`: `#root_cause`, `#root_cause_not_fixed`, `#point_fix`, `#workaround`. |
 | `fix_round` | One commit, or set of commits, answering a review's findings. |
 | `#follow_up` | Work to do after this change, and when. |
 | `frozen_head` | The commit that was a PR's latest when review started. Fixes go on top of it as new commits. |
@@ -100,13 +99,9 @@ Each term has one row, listing every way it is written. The rows are in alphabet
 | `#kiss` | Acronym of Keep It Simple Stupid. Kept simple on purpose, with its gaps and limits listed, so reviewers don't report them. For which problems to guard against, see [NN\_principles](../../../common/docs/NN_principles.md), section 2. |
 | `NN_finding` | A specific defect in code, prose or data that someone else can confirm. |
 | `#not_worth_checking` | Turns down a suggested check, retry or fallback that isn't worth its cost. |
-| `#point_fix` | Fixes only the case at hand, not its cause. `any_of` `fix_kind`. |
-| `protected_file` | A file that agents may edit, but whose change needs an approval from a model of another company than the writer's before it merges. AGENTS.md also needs the user's yes. The list is GATE\_FILE\_PREFIXES in pull\_request\_merge. Not the same as a `guarded_file`. |
-| `root_cause`, `#root_cause` | The underlying reason something went wrong. The tag names the cause a change removes, with an `NN_citation` of the exact place it was in, such as a line of code or a sentence in a doc. If it was in no one place, such as a missing rule, say what was missing and where it now is. `any_of` `fix_kind`. |
-| `#root_cause_not_fixed` | Names a cause this change leaves in place, and why. `any_of` `fix_kind`. |
+| [root\_cause](../../../common/docs/root_cause.md) | The underlying reason something went wrong. A pull request that removes one says in plain words what it was and where. |
 | `subagent_worktree` | A temporary working folder for a subagent that edits files while its parent works. Named agents use one lasting worktree, with a new branch for each task. |
 | `topic_branch` | A branch made from main for one task. |
-| `#workaround` | Avoids the problem without fixing the case or its cause. Temporary. `any_of` `fix_kind`. |
 
 ## PIA
 
@@ -123,7 +118,7 @@ Each term has one row, listing every way it is written. The rows are in alphabet
 | `#last_edit` | The date and time of the last edit. |
 | `#last_user_approval` | The date and time the user last approved it, or "pending". Set only when the user says "approved". Edits that are `PAC` don't count as changes since then. |
 | `__list` | A list that agents or tools use exactly as written. |
-| `NN_PIA, PIA` | Prose Information Architecture, or `PIA` for short: NN's method for organizing, writing, testing, reviewing and maintaining its prose information, which is the docs, prompts, instructions and handoffs NN writes. |
+| `NN_PIA, PIA` | Prose Information Architecture, or `PIA` for short: NN's method for organizing, writing, testing, reviewing and maintaining its prose information, which is the docs, prompts, instructions and handoffs NN writes. `PIA` also means that prose information itself, as in "put it in the `PIA`". |
 | `__notes` | Notes kept for reference. |
 | `#one_shot` | Used once, then thrown away. `one_of` `doc_stability`. |
 | `#revisit_after` | Look at this again after the date or event given. |
@@ -186,7 +181,6 @@ Each term has one row, listing every way it is written. The rows are in alphabet
 | `design_to_main` | The workflow that takes a design through code, review and tests to a merge into main. |
 | `external_tool_wrapper` | An `NN_tool` that runs an outside program with our own settings and checks. |
 | `$fail` | The step ran and the answer was no. |
-| `guarded_file` | A file protected by `PBR`. |
 | `hard_block` | A block nobody can override. `one_of` `block_type`. |
 | `PBR`, `__PBR` | Parse, Block, Retry: before an agent's tool call runs, code parses it, such as a shell command. If it breaks a rule, the code blocks it, tells the agent the rule, and lets it try again. The block is one of the `block_type` kinds. It can miss cases. |
 | `meta_tool, __meta_tool` | One command that replaces several tool calls an agent would otherwise make itself. It returns one short result, or a clear problem. An AI step is optional. A `__meta_tool` file is its main Python file. |
@@ -205,4 +199,4 @@ Each term has one row, listing every way it is written. The rows are in alphabet
 | `state_machine, __state_machine` | A workflow written as steps and the paths between them. Its `__state_machine` file, in JSON, defines it. |
 | `$timed_out` | The step ran out of time. |
 | `tool_message_to_agent` | Text a tool writes for an agent to act on, such as an error or a refusal. |
-| `NUR, __NUR` | Notice, Undo, Redo: notice a change after it happens, undo it if it breaks a rule, and redo it properly. Use it freely inside NN, where changes can be undone: it is often simpler than a `PBR` and works better. Barriers at the exits are for what leaves NN, because that can't be undone. |
+| `NUR, __NUR` | Notice, Undo, Redo: notice a change after it happens, undo it if it breaks a rule, and redo it properly. Inside NN, where changes can be undone, `PBR` what's easy to block, and `NUR` the rest. It can't undo what has left NN, so a costlier block can be worth it for that. |

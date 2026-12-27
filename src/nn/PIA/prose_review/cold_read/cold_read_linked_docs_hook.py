@@ -1,4 +1,4 @@
-"""Claude Code Stop hook: block a named agent's reply that links to a Google Doc due for a cold read.
+"""Claude Code Stop hook: block a named agent's reply that asks the user to read a Google Doc due for a cold read.
 
 Usage (from .claude/settings.json; stdin is the hook's JSON input):
     ~/NN/.venv/bin/python "$CLAUDE_PROJECT_DIR/src/nn/PIA/prose_review/cold_read/cold_read_linked_docs_hook.py" 2>/dev/null || true
@@ -6,8 +6,8 @@ Usage (from .claude/settings.json; stdin is the hook's JSON input):
 When an agent finishes a reply, it:
   1. does nothing unless this machine keeps cold-read snapshots (ned-box does, the Mac doesn't), the session's project
      folder is ~/NN-worktrees/NAME and NAME is a roster name (so mini-agents, forks and test folders stay silent);
-  2. asks `nn-gdocs check_cold_read` about each doc the reply links to, in parallel. It leaves out a link on a line that
-     mentions a suggestion, because agents link those only so that the user can accept or reject it. The command compares
+  2. asks `nn-gdocs check_cold_read`, in parallel, about each doc that the reply links on a line that asks the user to read
+     it (docs_linked_for_reading says how it tells), because agents link most docs for other reasons. The command compares
      the doc with the snapshot its last cold read left (run_cold_read saves it), and decides which docs
      are exempt;
   3. blocks the reply if any doc has no cold read on record, or changed too much since its last one. The reason tells the agent to
@@ -55,6 +55,11 @@ NAMED_AGENT_NAME_PATTERN = re.compile(
 DOC_LINK = re.compile(r"docs\.google\.com/document/(?:u/\d+/)?d/([A-Za-z0-9_-]+)")
 CHECK_TIMEOUT_S = 20  # the hook's timeout in settings.json must allow this once per new snapshot and once per 8 linked docs
 MAX_PARALLEL_CHECKS = 8
+READ_WORD = r"\b(?:ready(?: for \w+)? to read|(?:re)?ready?)\b(?!-)"  # not "read-only"
+ASKS_TO_READ = re.compile(rf"(?<!cold[- ]){READ_WORD}|\bplease review\b", re.IGNORECASE)
+# "no need to read it", "isn't ready to read". It ends at the first read word, "cold-read" included: "hasn't been cold-read, but is ready" asks.
+SAYS_NOT_TO_READ = re.compile(rf"(?:n't|\b(?:not|no need|never))\b[^,.;:?!]{{0,40}}?{READ_WORD}", re.IGNORECASE)
+LINK_TARGET = re.compile(r"https?://[^\s)>]+")
 LIST_TITLE = re.compile(r"__list\s*$")
 REASON_FILE = Path(__file__).with_name("cold_read_linked_docs_hook__prompt.md")
 
@@ -142,8 +147,16 @@ def include_fixes_in_snapshots(session_id: str, snapshots_folder: Path, check: C
 
 
 def docs_linked_for_reading(reply: str) -> list[str]:
-    """The ID of each doc that the reply links, leaving out links on a line that mentions a suggestion."""
-    return list(dict.fromkeys(doc_id for line in reply.splitlines() if "suggestion" not in line.lower() for doc_id in DOC_LINK.findall(line)))
+    """The ID of each doc linked on a line that says read, reread, ready or "please review", other than in "cold read" or after a "not".
+
+    A line that mentions a suggestion doesn't count: there the user is asked to accept or reject it, not to read the doc.
+    """
+
+    def asks_to_read(line: str) -> bool:
+        words = SAYS_NOT_TO_READ.sub("", LINK_TARGET.sub("", line))
+        return "suggestion" not in line.lower() and bool(ASKS_TO_READ.search(words))
+
+    return list(dict.fromkeys(doc_id for line in reply.splitlines() if asks_to_read(line) for doc_id in DOC_LINK.findall(line)))
 
 
 def describe_due_doc(doc_id: str, result: dict) -> str:

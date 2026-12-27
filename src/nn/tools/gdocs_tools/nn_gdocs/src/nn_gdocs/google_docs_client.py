@@ -102,7 +102,7 @@ LIST_BULLET_PRESET = "BULLET_DISC_CIRCLE_SQUARE"
 APPEND_REVISION_CONFLICT_ATTEMPTS = 3
 READ_BEFORE_RETRY = "Read the doc before trying again, or the change may be made twice."
 LOOK_BEFORE_CREATING_AGAIN = "Look for the title in the folder before trying again, or there may be two docs."
-# Google counts each account's reads by the minute. Together the waits stay under the 60 seconds after which NN's programs stop nn-gdocs.
+# Google counts each account's reads and its writes by the minute. Together the waits for one request stay under the 60 seconds after which NN's programs stop nn-gdocs.
 RATE_LIMIT_WAITS_S = (5, 15, 25)
 # Google gives no reason when it refuses an insert into a full doc. NN's scratchpad was refused at 1.55 million
 # characters, so a precondition refusal on a doc past this size is reported as a full doc.
@@ -1935,9 +1935,13 @@ class GoogleDocsClient:
         return {"Authorization": f"Bearer {self._creds.token}"}
 
     def _send(self, method: str, url: str, *, operation: str, **kwargs: Any) -> httpx.Response:
-        """Send one request. A read that Google refuses for its rate limit (HTTP 429) is sent again after each of RATE_LIMIT_WAITS_S."""
+        """Send one request, and again after each of RATE_LIMIT_WAITS_S while Google refuses it for its rate limit (HTTP 429).
+
+        That is safe for a write too: Google does no part of a request that it refuses with 429. After any other failure a
+        write may have been done, so only the caller may send it again.
+        """
         extra_headers = kwargs.pop("headers", {})
-        waits = iter(RATE_LIMIT_WAITS_S if method == "GET" else ())
+        waits = iter(RATE_LIMIT_WAITS_S)
         try:
             while True:
                 resp = self._http.request(method, url, headers={**self._headers(), **extra_headers}, **kwargs)

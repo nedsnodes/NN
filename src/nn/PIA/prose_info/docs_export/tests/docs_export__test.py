@@ -37,6 +37,7 @@ if command in doc.get("fails", []):
     print("no access", file=sys.stderr)
     sys.exit(2)
 if "refuses" in doc:
+    print("a warning", file=sys.stderr)
     print(json.dumps({{"output_state": "refused", "mode_reason": "x" * 500, "reasons": doc["refuses"]}}))
     sys.exit(1)
 if "prints" in doc:
@@ -279,8 +280,8 @@ def test_export_asks_only_for_reads_with_the_account_first(setup: Setup) -> None
     setup.run("--export")
     calls = calls_to(setup.fake)
     for doc_id in (A, B):
-        assert ["-a", "claude", "export", doc_id, "--pending-suggestions", "apply"] in calls
-    assert {(call[0], call[1]) for call in calls} == {("-a", "claude")}
+        assert ["--account", "claude", "export", doc_id, "--pending-suggestions", "apply"] in calls
+    assert {(call[0], call[1]) for call in calls} == {("--account", "claude")}
     assert {call[2] for call in calls} == {"export"}
 
 
@@ -297,14 +298,15 @@ def test_when_the_last_doc_cannot_be_read_nothing_has_changed(setup: Setup, prob
 
 
 @pytest.mark.parametrize(
-    "problem, words",
+    "problem, cause",
     [({"fails": ["export"]}, "no access"), ({"refuses": ["the doc is locked", "Nothing was written."]}, "the doc is locked; Nothing was written.")],
     ids=str,
 )
-def test_the_reason_says_why_nn_gdocs_failed(setup: Setup, problem: dict[str, Any], words: str) -> None:
+def test_the_reason_says_why_nn_gdocs_failed(setup: Setup, problem: dict[str, Any], cause: str) -> None:
     setup.docs({A: {"markdown": "# A\n"}, B: {"markdown": "# B\n", **problem}})
     code, output = setup.run("--export")
-    assert code == 2 and any(all(part in reason for part in words.split("; ")) for reason in output["reasons"])
+    assert code == 2 and any(cause in reason for reason in output["reasons"])
+    assert not any("a warning" in reason for reason in output["reasons"])
 
 
 def test_accepted_only_and_never_overwrite_files_are_never_written(setup: Setup) -> None:

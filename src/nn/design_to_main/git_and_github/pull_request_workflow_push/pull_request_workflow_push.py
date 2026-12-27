@@ -26,7 +26,6 @@ changed, with the reasons) or "error". Exit 0 pushed (with --dry-run: would push
 
 from __future__ import annotations
 
-import argparse
 import json
 import os
 import subprocess
@@ -36,8 +35,8 @@ from collections.abc import Callable
 from dataclasses import asdict, dataclass, field
 from datetime import datetime
 from pathlib import Path
-from typing import NoReturn
 
+from nn.common.command_frame__common import ToolArgumentParser, print_tool_output
 from nn.design_to_main.merge.pull_request_merge.pull_request_merge import GhError, GhRunner, read_pull_request_blockers, run_gh
 from nn.identity_and_security.github_token_mint.github_token_mint import GitHubToken, GitHubTokenMintError, mint_github_token
 from nn.identity_and_security.github_tokens__common import GITHUB_CREDENTIAL_VARIABLES
@@ -233,21 +232,14 @@ def append_workflow_push_log(log_path: Path, result: PullRequestWorkflowPushResu
         log.write(json.dumps(line) + "\n")
 
 
-class PullRequestWorkflowPushArgumentParser(argparse.ArgumentParser):
-    """argparse, with its error line starting with the tool's name."""
-
-    def error(self, message: str) -> NoReturn:
-        self.print_usage(sys.stderr)
-        self.exit(2, f"{PULL_REQUEST_WORKFLOW_PUSH_TOOL_NAME}: error: {message}\n")
-
-
 def run_pull_request_workflow_push_cli(
     argv: list[str] | None = None,
     gh: GhRunner = run_gh,
     git: GitRunner = run_git,
     mint_token: Callable[..., GitHubToken] = mint_github_token,
 ) -> int:
-    parser = PullRequestWorkflowPushArgumentParser(
+    parser = ToolArgumentParser(
+        tool_name=PULL_REQUEST_WORKFLOW_PUSH_TOOL_NAME,
         prog=PULL_REQUEST_WORKFLOW_PUSH_COMMAND,
         description=(
             f"Exit 0 if pushed (with --dry-run: if it would push), 1 if blocked, 2 on error. Once a PR would merge, moves its files "
@@ -270,11 +262,7 @@ def run_pull_request_workflow_push_cli(
             )
     except Exception as exc:  # noqa: BLE001 - the required top-level catch: JSON error and exit 2
         result = PullRequestWorkflowPushResult("error", args.repo, args.number, args.dry_run, changed=None, reasons=[f"unexpected {type(exc).__name__}: {exc}"])
-    if result.output_state != "pushed":
-        print(f"{PULL_REQUEST_WORKFLOW_PUSH_TOOL_NAME}: {result.output_state}: {'; '.join(result.reasons)}", file=sys.stderr)
-    json.dump(result.to_json(), sys.stdout, indent=2)
-    sys.stdout.write("\n")
-    return EXIT_CODES.get(result.output_state, 2)
+    return print_tool_output(PULL_REQUEST_WORKFLOW_PUSH_TOOL_NAME, result.to_json(), EXIT_CODES)
 
 
 if __name__ == "__main__":

@@ -278,6 +278,7 @@ def test_fork_own_usage_counts_only_new_responses_once_each(tmp_path):
             response("new", cache_read_input_tokens=184_881, output_tokens=1),  # first record of a response
             response("new", cache_read_input_tokens=184_881, output_tokens=40),  # its last record: the final count
             {"type": "user", "message": {"id": "u", "usage": {"input_tokens": 7}}},
+            response("placeholder", model="<synthetic>", input_tokens=3, output_tokens=10),  # Claude Code's own: no model call
         ],
     )
     usage, warnings = measure_fork_own_usage(fork, source)
@@ -292,10 +293,18 @@ def test_fork_own_usage_counts_only_new_responses_once_each(tmp_path):
 def test_fork_own_usage_warns_on_a_model_with_no_price(tmp_path):
     source, fork = tmp_path / "source.jsonl", tmp_path / "fork.jsonl"
     write_transcript(source, [])
-    write_transcript(fork, [response("a", model="<synthetic>", output_tokens=10)])
+    write_transcript(fork, [response("a", model="claude-made-up-9", output_tokens=10)])
     usage, warnings = measure_fork_own_usage(fork, source)
-    assert usage["requests"] == 1 and usage["cost_usd"] == 0
-    assert len(warnings) == 1 and "<synthetic>" in warnings[0]
+    assert (usage["requests"], usage["output_tokens"], usage["cost_usd"]) == (1, 10, 0)
+    assert len(warnings) == 1 and "claude-made-up-9" in warnings[0]
+
+
+def test_fork_own_usage_without_a_source_counts_every_response_but_claude_codes_own_placeholders(tmp_path):
+    transcript = tmp_path / "session.jsonl"
+    write_transcript(transcript, [response("a", output_tokens=40), response("b", model="<synthetic>", output_tokens=10), response("c", output_tokens=2)])
+    usage, warnings = measure_fork_own_usage(transcript, None)
+    assert warnings == [] and (usage["requests"], usage["output_tokens"]) == (2, 42)
+    assert usage["cost_usd"] == pytest.approx(price_turn("claude-sonnet-5-5", {"output_tokens": 42}), abs=1e-4)
 
 
 def test_forked_output_has_the_forks_own_usage(paths, capsys):

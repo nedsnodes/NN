@@ -72,7 +72,12 @@ PULL_REQUEST_MERGE_EXIT_CODES = {"merged": 0, "blocked": 1}
 # The wait for the merge lock has its own limit, so a long queue never shortens a test. Both limits, with time to spare for
 # the checks before and after, must fit in the launcher's limit for a merge (MERGE_GATE_TIMEOUT_S).
 PULL_REQUEST_MERGE_WAIT_LIMIT_S = 1800
-PULL_REQUEST_MERGE_TEST_LIMIT_S = 480  # NN's pytest alone took 145 to 263 seconds on 2026-12-25
+PULL_REQUEST_MERGE_TEST_LIMIT_S = 480  # all of NN's tests take about 60 seconds, but several times that on a busy machine
+# Deletes a branch only if it is still at the given commit, which GitHub's REST API can't.
+PULL_REQUEST_MERGE_DELETE_BRANCH_QUERY = (
+    "mutation($repo:ID!,$ref:GitRefname!,$head:GitObjectID!,$none:GitObjectID!)"
+    "{updateRefs(input:{repositoryId:$repo,refUpdates:[{name:$ref,beforeOid:$head,afterOid:$none}]}){clientMutationId}}"
+)
 
 
 class GhError(Exception):
@@ -140,8 +145,10 @@ def find_merge_blockers(pr: dict, reviews: list[dict], checks: list[dict], *, ch
         if check.get("status") != "completed":
             blockers.append(f"check {check['name']} is still {check.get('status')}")
         elif check.get("conclusion") == "skipped":
+            here = f"{pr['number']} --repo {pr['base']['repo']['full_name']}"
             blockers.append(
-                f"check {check['name']} was skipped, so nothing was tested: wait for the run that starts when a draft is marked ready, or close and reopen the PR to start one"
+                f"check {check['name']} was skipped, so nothing was tested: start a new run by closing and reopening the PR (gh pr close {here} && gh pr reopen {here}). "
+                "If that skips it too, the workflow in .github/workflows/ leaves it out for this PR: tell test_systems_manager"
             )
         elif check.get("conclusion") not in ("success", "neutral"):
             blockers.append(f"check {check['name']} concluded {check.get('conclusion')}")
@@ -300,14 +307,19 @@ def read_branch_commit(repo: str, branch: str, env: dict[str, str], gh: GhRunner
     return json.loads(gh(["api", f"repos/{repo}/git/ref/heads/{branch}"], env))["object"]["sha"]
 
 
-def find_reason_to_keep_branch(repo: str, branch: str, base: str, env: dict[str, str], gh: GhRunner) -> str | None:
+def build_branch_deletion_command(repo: str, branch: str, head: str) -> str:
+    """The command that deletes the branch only if it is still at the merged head."""
+    return f"git push --force-with-lease={branch}:{head} https://github.com/{repo}.git :{branch}"
+
+
+def find_reason_to_keep_branch(repo: str, branch: str, head: str, base: str, env: dict[str, str], gh: GhRunner) -> str | None:
     """Why the merged PR's branch must stay, and who deletes it later; None if it can go. GitHub closes a PR whose base branch is deleted."""
 
     listing = f"gh pr list --repo {repo} --base {branch}"
 
     def build_advice(numbers: list) -> str:
         edits = " && ".join(f"gh pr edit {number} --repo {repo} --base {base}" for number in numbers)
-        delete = f"gh api -X DELETE repos/{repo}/git/refs/heads/{branch}"
+        delete = build_branch_deletion_command(repo, branch, head)
         return f"Whoever merged this PR points each at {base} ({edits}), lists them again ({listing}), and only when none is left deletes the branch: {delete}"
 
     try:
@@ -343,7 +355,7 @@ def merge_tested_pull_request(result: PullRequestMergeResult, pr: dict, env: dic
         if dry_run:
             result.planned_actions.append(f"squash-merge PR {number} in {repo} at head {head}")
             if deletes_branch:
-                keep = find_reason_to_keep_branch(repo, pr["head"]["ref"], pr["base"]["ref"], env, gh)
+                keep = find_reason_to_keep_branch(repo, pr["head"]["ref"], head, pr["base"]["ref"], env, gh)
                 if keep:
                     result.warnings.append(f"after a real merge, and only then, this applies: the branch {pr['head']['ref']} would be kept: {keep}")
                 else:
@@ -365,16 +377,28 @@ def merge_tested_pull_request(result: PullRequestMergeResult, pr: dict, env: dic
         result.merged_sha = merged.get("sha")
         result.output_state = "merged"
         result.changed = True
-        keep = find_reason_to_keep_branch(repo, pr["head"]["ref"], pr["base"]["ref"], env, gh) if deletes_branch else None
+        keep = find_reason_to_keep_branch(repo, pr["head"]["ref"], head, pr["base"]["ref"], env, gh) if deletes_branch else None
         if keep:
             result.warnings.append(f"merged, but the branch {pr['head']['ref']} was kept: {keep}")
         elif deletes_branch:
+            branch, url = pr["head"]["ref"], f"https://github.com/{repo}.git"
+            fields = {
+                "query": PULL_REQUEST_MERGE_DELETE_BRANCH_QUERY,
+                "repo": pr["base"]["repo"]["node_id"],
+                "ref": f"refs/heads/{branch}",
+                "head": head,
+                "none": "0" * 40,
+            }
             try:
-                gh(["api", "-X", "DELETE", f"repos/{repo}/git/refs/heads/{pr['head']['ref']}"], env)
+                gh(["api", "graphql", *(part for name, value in fields.items() for part in ("-f", f"{name}={value}"))], env)
                 result.branch_deleted = True
             except GhError as exc:
                 result.warnings.append(
-                    f"merged, but the branch wasn't deleted: {exc}. Delete it with: gh api -X DELETE repos/{repo}/git/refs/heads/{pr['head']['ref']}"
+                    f"merged, but the call that deletes the branch {branch} failed: {exc}. See where the branch is now: git ls-remote {url} refs/heads/{branch}\n"
+                    f"If it shows nothing, the branch is gone, and nothing is left to do.\n"
+                    f"If it shows {head}, the merged head, make sure that no open PR is based on the branch (gh pr list --repo {repo} --base {branch}), "
+                    f"because GitHub would close that PR. Then run: {build_branch_deletion_command(repo, branch, head)}\n"
+                    f"If it shows another commit, the branch has changed since the merge. Leave it to its author: what is new there isn't on {pr['base']['ref']}"
                 )
     except (GhError, json.JSONDecodeError, KeyError) as exc:
         result.output_state = "error"

@@ -1,4 +1,4 @@
-Parent: [documentation\_\_AA](../../documentation__AA.md) · Exports To: src/nn/PIA/prose\_info/documentation\_expert/docs/documentation\_expert\_\_HLD.md · Owner: prose\_info\_manager · Status: #raw · #edit · #last\_edit: 2026-12-26T21:06Z · #last\_fast\_review: 2026-12-26T16:01Z · #last\_full\_review: 2026-12-26T10:36Z
+Parent: [documentation\_\_AA](../../documentation__AA.md) · Exports To: src/nn/PIA/prose\_info/documentation\_expert/docs/documentation\_expert\_\_HLD.md · Owner: prose\_info\_manager · Status: #raw · #edit · #last\_edit: 2026-12-27T00:58Z · #last\_fast\_review: 2026-12-27T00:31Z · #last\_full\_review: 2026-12-26T10:36Z
 
 Related: [mini\_agents\_\_HLD](../../../../agent_systems/mini_agents/docs/mini_agents__HLD.md) · [benchmark\_systems\_\_AA](../../../../benchmark_systems/benchmark_systems__AA.md)
 
@@ -6,7 +6,7 @@ Related: [mini\_agents\_\_HLD](../../../../agent_systems/mini_agents/docs/mini_a
 
 ## 1. Purpose
 
-This page designs documentation-expert: a headless expert that has read every NN doc exported to Git and answers other agents' questions about them, so an agent asks one question instead of searching the docs itself. It covers what the expert reads, how a question is answered, how the expert stays current, what an answer costs, and how the same design serves other subsystem experts. It does not cover the docs themselves ([documentation\_\_AA](../../documentation__AA.md)) or how agents decide when to ask (the AGENTS.md router line, section 9).
+This page designs documentation-expert: a headless expert that has read every NN doc exported to Git and answers other agents' questions about them, so an agent asks one question instead of searching the docs itself. It covers what the expert reads, how a question is answered, how the expert stays current, what an answer costs, and why NN has no experts for single subsystems. It does not cover the docs themselves ([documentation\_\_AA](../../documentation__AA.md)) or how agents decide when to ask (the ask-docs skill, section 9).
 
 It runs on ned-box, on Opus 5.6: documentation\_expert\_ask, documentation\_expert\_refresh and the 10-minute user timer nn-documentation-expert-refresh.timer. Unless a number in sections 3 to 7 has its own date or is called an estimate, it was measured on ned-box on 2026-12-08.
 
@@ -38,11 +38,11 @@ Measured: a rebuild costs $0.74 on Sonnet 5.5 (184,000 tokens written to the 1-h
 
 ## 4. Asking a Question
 
-An agent runs, on ned-box:
+An agent runs, on ned-box or on the Mac:
 
-uv run --project \~/NN python -m nn.PIA.prose\_info.documentation\_expert.documentation\_expert\_ask "QUESTION"
+ask\_docs "QUESTION"
 
-From the Mac, the same command goes through ssh ned-box. A question is one question. Several questions in one ask are slower and can time out.
+ask\_docs is a shell script (ask\_docs.sh) that runs documentation\_expert\_ask on ned-box, from the Mac through ssh. The ask-docs skill tells agents when to ask and what to do with each result (ask\_docs\_skill\_\_instructions (Drive only) is its master). In Codex's default sandbox on ned-box no ask can work, because it has no network and can't write in the home folder. A question is one question. Several questions in one ask are slower and can time out.
 
 The tool:
 
@@ -52,7 +52,7 @@ The tool:
 4. Compares the warm session's corpus commit with the last origin/main commit that touched the corpus. When they differ, the result lists the corpus files changed since then (stale\_files), and the tool starts a refresh in the background for the next ask. The current ask does not wait.
 5. Prints one JSON result.
 
-A failed ask never blocks the caller. On exit 2 the tool's message says to search the docs directly (grep -ril --include='\*.md' WORD \~/NN/\*.md \~/NN/src/nn) and go on.
+A failed ask never blocks the caller. On exit 2 the tool's message says to search the docs directly (grep -ril --include='\*.md' WORD \~/NN/\*.md \~/NN/src/nn \~/NN/.agents/skills/merge) and go on.
 
 ## 5. The Answer
 
@@ -86,7 +86,7 @@ When the docs don't answer a question, or conflict on it, the tool passes it on 
 
 ## 6. Staying Current
 
-A user systemd timer on ned-box runs documentation\_expert\_refresh every 10 minutes. It acts if a commit on origin/main has touched the corpus, or if Claude Code has compacted the warm session. An ask that finds the expert stale starts it too. A lock keeps two refreshes from running at once; an ask never waits for the lock. An ask builds a session itself only when there is none, or when the expert's prompt, answer schema or reading list has changed since it was built. The reading list is the files, folders and manifest that the expert's config names; a newly exported doc doesn't change it, and comes in with a diff refresh. The tool doesn't notice when the config names another manifest: after such a change, run documentation\_expert\_refresh --rebuild. Any other ask made during that build exits 2. If a refresh fails, the old warm session stays in use, and the timer tries again within 10 minutes. Two cases differ: if that session was compacted, asks exit 2, and if it was built with another prompt, schema or reading list, the next ask builds a new one. Nobody is told: the failure shows only in refresh.log in the expert's home folder, and in answers that keep listing stale\_files.
+A user systemd timer on ned-box runs documentation\_expert\_refresh every 10 minutes. It acts if a commit on origin/main has touched the corpus, or if Claude Code has compacted the warm session. An ask that finds the expert stale starts it too. A lock keeps two refreshes from running at once; an ask never waits for the lock. An ask builds a session itself only when there is none, or when the expert's prompt, answer schema or reading list has changed since it was built. The reading list is the files, folders and manifest that the expert's config names; a newly exported doc doesn't change it, and comes in with a diff refresh. The tool doesn't notice when the config names another manifest: after such a change, run documentation\_expert\_refresh --rebuild. Any other ask made during that build exits 2. If a refresh fails, the old warm session stays in use, and the timer tries again within 10 minutes. Two cases differ: if that session was compacted, asks exit 2, and if it was built with another prompt, schema or reading list, the next ask builds a new one. maintenance\_manager is told when the timer's run fails (exit 2), by nn-job-failure-alert, and passes it on. The reason is in refresh.log in the expert's home folder. Until a refresh succeeds, answers keep listing stale\_files. A run that finds another refresh running (exit 1) isn't a failure.
 
 There are two kinds of refresh. Past a set size, the expert is rebuilt from the docs instead of handed off, so that no old versions of docs stay in its context.
 
@@ -122,15 +122,15 @@ The model is Opus 5.6. Figures that don't name a model version were measured on 
 
 ## 9. How Agents Use It
 
-- AGENTS.md has one row in its router table, sending an agent that is about to look up a rule, a definition or where something is written to documentation-expert first, with the command above, the one-question rule and the meaning of exits 1 and 2.
-- A skill comes only if one line proves not to be enough.
+- The ask-docs skill alone sends agents to documentation-expert. Its description, which every agent sees, says to ask before searching the docs for a rule, a definition, an owner or where something is written.
+- The skill's text gives the command, the one-question rule and what to do on each result (section 4).
 - The expert answers from the docs. It never decides a question the docs leave open; that is the owning agent's or the user's to decide.
 
 ## 10. No Experts for Single Subsystems
 
 documentation-expert answers the questions on every subsystem. Build no expert for a single one (pia\_manager, 2026-12-26).
 
-Why: code\_review\_system\_expert, which had read the code and docs on reviewing and merging, was compared with documentation-expert on 18 logged questions (checked 2026-12-26, Opus 5.6; the grader didn't know which expert had answered). It had 17 right and 1 wrong; documentation-expert had 13 right, 2 wrong and 3 dangerous. But on the 8 questions that agents had really asked, it was 8 right against 7. The 3 dangerous answers repeated an old rule that was still in the docs, and correcting the docs fixes that. Agents ask about two such questions a day, too few for a second expert with refreshes of its own.
+Why: code\_review\_system\_expert, which had read the code and docs on reviewing and merging, was compared with documentation-expert on 18 logged questions (checked 2026-12-26, Opus 5.6; the grader didn't know which expert had answered). It had 17 right and 1 wrong; documentation-expert had 13 right, 2 wrong and 3 dangerous (wrong in a way that would make an agent break a rule). But on the 8 questions that agents had really asked, the difference was small: code\_review\_system\_expert had 8 right and documentation-expert 7. The 3 dangerous answers repeated an old rule that was still in the docs, and correcting the docs fixes that. Agents ask about two such questions a day, too few for a second expert with refreshes of its own.
 
 ## 11. The Regular Check
 
@@ -149,6 +149,7 @@ It takes at most 5 findings a check, the most harmful first. The cut comes befor
 - A fork whose --tools, --system-prompt or --json-schema differ from its source's misses the prompt cache and rewrites the whole context. So do several questions asked at once after an hour without any: at 376,000 tokens on Opus 5.6, each then costs $3 instead of $0.10 (checked 2026-12-25; section 7's figures are from a smaller session). An agent with several questions asks one first, and the others when it has answered.
 - claude -p's total\_cost\_usd and modelUsage for a resumed fork include the source session's cost. Price a fork from its own new assistant messages in its transcript.
 - Word count underestimates this corpus's tokens by half; measure tokens with the model.
+- Don't add a rule about `#raw` or planned text to the expert's prompt: it doesn't improve the answers.
 - git ls-tree takes paths, not globs, so docs/\*.md lists nothing. git log and git diff do take globs, and their \* also matches across folders.
 - Claude Code writes synthetic assistant messages (model "\<synthetic\>") that make no model call; skip them when pricing a transcript.
 - systemctl --user from an agent's shell needs XDG\_RUNTIME\_DIR=/run/user/UID and DBUS\_SESSION\_BUS\_ADDRESS=unix:path=/run/user/UID/bus.

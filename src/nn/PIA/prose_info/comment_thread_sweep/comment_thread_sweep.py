@@ -1,6 +1,6 @@
 """Resolve Google Docs comment threads that are finished: the user's that meet all four safety conditions, and any on text that is gone.
 
-Plain code; only --tell_owners uses a model, to deliver its messages. Scans Google Docs inside the configured NN Drive folder in
+Plain code; only --tell_owners and --tell_decisions use a model, to deliver their messages. Scans Google Docs inside the configured NN Drive folder in
 deterministic order, always skipping the read-only manifesto by configured doc ID
 (and title). Dry-run is the default; pass ``--apply`` to resolve threads.
 doc_change_watcher runs it on each doc soon after an edit, and a daily timer on all docs.
@@ -27,6 +27,7 @@ Apply mode resolves each thread with nn_gdocs.comment_thread_sweep_resolve, whic
 status or last reply no longer fits (it doesn't look for later edits of other posts), posts an audit reply stamped with the local time, and caps closes per run at --max-close (default 20).
 
 The result also lists the user's threads that nobody has answered (unanswered_comments.py). ``--tell_owners`` sends them to the docs' owners, and starts an owner that is parked; without --apply it only lists who would be told.
+``--tell_decisions`` does the same for the user's decisions on agents' suggestions (decided_suggestions.py).
 
 Run via:
     uv run python -m nn.PIA.prose_info.comment_thread_sweep
@@ -49,13 +50,15 @@ from pathlib import Path
 from typing import Any
 
 from nn.agent_systems.named_agents.named_agent_message_wake_hook import WakePaths
+from nn.common.nn_gdocs_run__common import NN_GDOCS_TIMEOUT_S, NnGdocsError, find_nn_gdocs, run_nn_gdocs
+from nn.PIA.prose_info.comment_thread_sweep.decided_suggestions import find_decided_suggestions, tell_owners_of_decisions
 from nn.PIA.prose_info.comment_thread_sweep.unanswered_comments import build_question_on_gone_text, find_unanswered_threads, tell_owners_of_unanswered_threads
 
 DEFAULT_CONFIG_PATH = Path.home() / ".config" / "nedsnodes" / "comment-thread-sweep.json"
 DEFAULT_UNANSWERED_STATE_PATH = Path.home() / ".local" / "state" / "nn-agents" / "comment_thread_sweep" / "unanswered_told.json"
+DEFAULT_DECISIONS_STATE_PATH = DEFAULT_UNANSWERED_STATE_PATH.with_name("decisions_told.json")
 DEFAULT_MIN_AGE_HOURS = 48.0
 DEFAULT_MAX_CLOSE = 20
-_SUBPROCESS_TIMEOUT_S = 60.0
 _GOOGLE_DOC_MIME = "application/vnd.google-apps.document"
 _ALWAYS_SKIP_TITLES = frozenset({"what is nedsnodes (nn)"})
 _TOOL_NAME = "comment_thread_sweep"
@@ -96,12 +99,10 @@ class SweepConfig:
 
 
 def resolve_nn_gdocs_bin(explicit: str | None = None) -> str:
-    """Resolve the nn-gdocs CLI binary without hardcoding machine-specific paths."""
-    default_venv_bin = Path.home() / ".local" / "share" / "nn-gdocs-venv" / "bin" / "nn-gdocs"
-    chosen = explicit or os.environ.get("NN_GDOCS_BIN") or (str(default_venv_bin) if default_venv_bin.is_file() else None) or shutil.which("nn-gdocs")
-    if not chosen:
-        raise SweepError("Could not find nn-gdocs executable; pass --nn-gdocs-bin PATH or set NN_GDOCS_BIN.")
-    return chosen
+    try:
+        return find_nn_gdocs(explicit)
+    except NnGdocsError as exc:
+        raise SweepError(str(exc)) from exc
 
 
 def load_sweep_config(
@@ -135,45 +136,39 @@ def load_sweep_config(
 
 
 def make_gdocs_runner(nn_gdocs_bin: str, account: str | None = None) -> GdocsRunner:
-    """Create a subprocess-backed runner for nn-gdocs CLI commands returning parsed JSON.
+    """Create a runner that takes the arguments of an nn-gdocs command, or of _RESOLVE_COMMAND, and returns the JSON object it printed."""
 
-    _RESOLVE_COMMAND isn't an nn-gdocs command: it runs _RESOLVE_MODULE with the python beside the nn-gdocs binary.
-    """
-
-    def _run(args: list[str]) -> Any:
-        account_args = ["--account", account] if account else []
-        if args and args[0] == _RESOLVE_COMMAND:
-            python = Path(shutil.which(nn_gdocs_bin) or nn_gdocs_bin).resolve().with_name("python")
-            cmd = [str(python), "-m", _RESOLVE_MODULE, *args[1:], *account_args]
-        else:
-            cmd = [nn_gdocs_bin, *account_args, *args]
+    def _run(args: list[str]) -> dict[str, Any]:
+        if args[0] == _RESOLVE_COMMAND:
+            return _run_resolve_module(nn_gdocs_bin, account, args[1:])
         try:
-            done = subprocess.run(
-                cmd,
-                check=False,
-                capture_output=True,
-                text=True,
-                timeout=_SUBPROCESS_TIMEOUT_S,
-            )
-        except OSError as exc:
-            raise SweepError(f"Failed to run nn-gdocs executable {nn_gdocs_bin}: {exc}") from exc
-        except subprocess.TimeoutExpired as exc:
-            if args and args[0] == _RESOLVE_COMMAND:
-                raise SweepError(
-                    f"{_RESOLVE_COMMAND} timed out after {_SUBPROCESS_TIMEOUT_S}s — the reply/resolve "
-                    "may have already applied; run dry-run to check the thread before retrying."
-                ) from exc
-            raise SweepError(f"nn-gdocs {' '.join(args[:2])} timed out after {_SUBPROCESS_TIMEOUT_S}s.") from exc
-        if done.returncode != 0:
-            err = (done.stderr or done.stdout).strip().splitlines()
-            tail = err[-1] if err else f"exit code {done.returncode}"
-            raise SweepError(f"nn-gdocs {' '.join(args[:2])} failed: {tail}")
-        try:
-            return json.loads(done.stdout)
-        except json.JSONDecodeError as exc:
-            raise SweepError(f"nn-gdocs {' '.join(args[:2])} returned invalid JSON: {exc}") from exc
+            return run_nn_gdocs(args, account=account, nn_gdocs=nn_gdocs_bin)
+        except NnGdocsError as exc:
+            raise SweepError(str(exc)) from exc
 
     return _run
+
+
+def _run_resolve_module(nn_gdocs_bin: str, account: str | None, args: list[str]) -> dict[str, Any]:
+    """Run _RESOLVE_MODULE, which isn't an nn-gdocs command, with the python beside the nn-gdocs binary."""
+    python = Path(shutil.which(nn_gdocs_bin) or nn_gdocs_bin).resolve().with_name("python")
+    command = [str(python), "-m", _RESOLVE_MODULE, *args, *([] if account is None else ["--account", account])]
+    try:
+        done = subprocess.run(command, check=False, capture_output=True, text=True, timeout=NN_GDOCS_TIMEOUT_S)
+    except OSError as exc:
+        raise SweepError(f"Failed to run {python}: {exc}") from exc
+    except subprocess.TimeoutExpired as exc:
+        raise SweepError(
+            f"{_RESOLVE_COMMAND} timed out after {NN_GDOCS_TIMEOUT_S:g}s — the reply/resolve "
+            "may have already applied; run dry-run to check the thread before retrying."
+        ) from exc
+    if done.returncode != 0:
+        lines = (done.stderr or done.stdout).strip().splitlines()
+        raise SweepError(f"{_RESOLVE_COMMAND} {args[0]} failed: {lines[-1] if lines else f'exit code {done.returncode}'}")
+    try:
+        return json.loads(done.stdout)
+    except json.JSONDecodeError as exc:
+        raise SweepError(f"{_RESOLVE_COMMAND} {args[0]} returned invalid JSON: {exc}") from exc
 
 
 def format_wall_timestamp(dt: datetime) -> str:
@@ -285,7 +280,7 @@ def evaluate_thread(
     Returns ``(kind, record)`` where ``kind`` is:
       - ``"ignore"``: resolved thread, or agent-authored thread whose text is still there (out of scope)
       - ``"eligible"``: human thread meeting all 4 conditions, or a finished thread whose text is gone
-      - ``"skipped"``: human (or unknown-author) open thread failing one or more conditions
+      - ``"skipped"``: human (or unknown-author) open thread failing one or more conditions, or an agent's unfinished thread whose text is gone
     """
     if comment.get("status") != "OPEN":
         return "ignore", {}
@@ -530,6 +525,7 @@ def sweep_comment_threads(
     human_open_threads = 0
     unanswered: list[dict[str, str]] = []
     questions_on_gone_text: list[dict[str, str]] = []
+    decided_suggestions: list[dict[str, Any]] = []
 
     for doc_id, doc_title in docs_to_scan:
         if _is_skipped_doc(doc_id, doc_title, config):
@@ -549,6 +545,8 @@ def sweep_comment_threads(
         docs_scanned += 1
         unanswered += find_unanswered_threads(doc, doc_id, effective_title, config.human_user_ids, run_now)
         sthreads_by_id, pending_inline = _index_doc_suggestions(doc)
+        decided = find_decided_suggestions(doc, doc_id, effective_title, config.human_user_ids, config.agent_user_ids, pending_inline, run_now)
+        decided_suggestions += [decided] if decided else []
         for comment in _sorted_open_comments(doc):
             kind, record = evaluate_thread(
                 doc_id=doc_id,
@@ -617,10 +615,13 @@ def sweep_comment_threads(
             "errors": len(errors),
             "unanswered": len(unanswered),
             "questions_on_gone_text": len(questions_on_gone_text),
+            "decided_suggestions": sum(len(doc["decisions"]) for doc in decided_suggestions),
         },
         "unanswered": unanswered,
         "questions_on_gone_text": questions_on_gone_text,
         "told": [],
+        "decided_suggestions": decided_suggestions,
+        "decisions_told": [],
         "candidates": candidates,
         "capped_candidates": capped_candidates,
         "closed": closed,
@@ -701,10 +702,22 @@ def _build_parser() -> argparse.ArgumentParser:
         help=f"With --tell_owners: the JSON file that remembers when each thread was reported (default: {DEFAULT_UNANSWERED_STATE_PATH}).",
     )
     parser.add_argument(
+        "--tell_decisions",
+        action="store_true",
+        help="Message the owner of each doc once about the agents' suggestions in it that the user accepted or rejected in the last 2 days. "
+        "Without --apply, only list who would be told.",
+    )
+    parser.add_argument(
+        "--decisions_state",
+        type=Path,
+        default=DEFAULT_DECISIONS_STATE_PATH,
+        help=f"With --tell_decisions: the JSON file that remembers which decisions were reported (default: {DEFAULT_DECISIONS_STATE_PATH}).",
+    )
+    parser.add_argument(
         "--agents_config",
         type=Path,
         default=None,
-        help="With --tell_owners: the JSON file whose agents field names the live agents (default: ~/.config/nn-agents/nn-agents.json).",
+        help="With --tell_owners or --tell_decisions: the JSON file whose agents field names the live agents (default: ~/.config/nn-agents/nn-agents.json).",
     )
     parser.add_argument(
         "--nn-gdocs-bin",
@@ -724,6 +737,7 @@ def run_comment_thread_sweep_cli(
     args = parser.parse_args(argv)
     dry_run = not args.apply
     closed_so_far: list[dict[str, Any]] = []
+    decisions_told: list[dict[str, Any]] = []
     try:
         run_time = now()
         config = load_sweep_config(args.config, folder_override=args.folder)
@@ -739,21 +753,23 @@ def run_comment_thread_sweep_cli(
             now=run_time,
             closed_out=closed_so_far,
         )
-        if args.tell_owners:
-            told, problems = tell_owners_of_unanswered_threads(
-                result["unanswered"] + result["questions_on_gone_text"],
-                args.agents_config or WakePaths().config,
-                args.unanswered_state,
-                run_time,
-                run_message,
-                dry_run=dry_run,
+        agents_config = args.agents_config or WakePaths().config
+        problems: list[str] = []
+        if args.tell_decisions:
+            problems = tell_owners_of_decisions(
+                result["decided_suggestions"], agents_config, args.decisions_state, run_time, run_message, decisions_told, dry_run=dry_run
             )
-            result["told"] = told
-            result["changed"] = result["changed"] or bool(told)
-            if problems:
-                result["errors"] += [{"error": problem} for problem in problems]
-                result["counts"]["errors"] = len(result["errors"])
-                result["output_state"] = "error"
+            result["decisions_told"] = decisions_told
+        if args.tell_owners:
+            result["told"], more_problems = tell_owners_of_unanswered_threads(
+                result["unanswered"] + result["questions_on_gone_text"], agents_config, args.unanswered_state, run_time, run_message, dry_run=dry_run
+            )
+            problems += more_problems
+        result["changed"] = result["changed"] or bool(result["told"]) or bool(result["decisions_told"])
+        if problems:
+            result["errors"] += [{"error": problem} for problem in problems]
+            result["counts"]["errors"] = len(result["errors"])
+            result["output_state"] = "error"
     except SweepNotFoundError as exc:
         print(f"{_TOOL_NAME}: {exc}", file=sys.stderr)
         print(
@@ -769,9 +785,10 @@ def run_comment_thread_sweep_cli(
         error_payload: dict[str, Any] = {
             "output_state": "error",
             "dry_run": dry_run,
-            "changed": len(closed_so_far) > 0,
+            "changed": bool(closed_so_far or decisions_told),
             "reasons": [one_line],
             "closed": closed_so_far,
+            "decisions_told": decisions_told,
         }
         print(json.dumps(error_payload, indent=2, ensure_ascii=False))
         return 2

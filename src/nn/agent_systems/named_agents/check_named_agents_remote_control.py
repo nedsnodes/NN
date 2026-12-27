@@ -85,7 +85,7 @@ def check_named_agents_remote_control(config: Path, sessions_folder: Path, proc:
         "not_connected": missing,
         "reasons": [
             f"{name} is running but not on Remote Control. Run this check again first, and act only if {name} is still listed.\n"
-            f"If {name} answers SendMessage, ask it to update its handoff doc and restart itself, which turns Remote Control on: "
+            f"If {name} answers SendMessage, ask it to hand off, which turns Remote Control on: "
             f"{NAMED_AGENT_PARK_COMMAND} {name} {agents.get(name, {}).get('github_account', 'GITHUB_ACCOUNT')} --hand-off\n"
             f"If it can't, type /remote-control in its terminal: tmux attach -t '={name}'"
             for name in missing
