@@ -14,7 +14,8 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from nn_gdocs.doc_text_index import (
-    LIST_MARKER,
+    _HEADING_LINE_RE,
+    _LIST_LINE_RE,
     TextRange,
     _has_deletion_marker,
     _has_insertion_marker,
@@ -324,7 +325,7 @@ class _Settler:
                         settled.above, settled.head = donor, b - a + 1
                     if mark == _JOINS_BELOW and b == len(lines) - 1:
                         settled.below, settled.tail = donor, b - a + 1
-                    is_put_above, is_put_below = mark == _ITEM and a == 0, mark == _JOINS_BELOW and b == len(lines) - 1
+                    is_put_above, is_put_below = mark == _ITEM and a == 0, mark == _JOINS_BELOW
                     for n in range(a, b + 1):
                         place = (donor.end - 0.5, n) if is_put_above else (donor.start - 0.5, n) if is_put_below else place_of(n)
                         settled.counted.append(_CountedLine(n, lines[n], donor.list_id, True, donor.number + (mark == _ITEM), place))
@@ -375,7 +376,7 @@ class _Settler:
         """The item right above or below some new lines: that of new line n, or the paragraph beyond the one at index if there is no such line."""
         if 0 <= n < len(lines):
             slot = slots[n]
-            if slot.index is None or (slot.starts and (lines[n].startswith(LIST_MARKER) or re.match(r"#{1,6} ", lines[n]))):
+            if slot.index is None or (slot.starts and self._becomes_other(lines[n], slot)):
                 return None  # a line of its own, or an item that becomes something else
             return self.items.get(self._place_at(slot.index).paragraph_start)
         at = next((k for k, (start, end) in enumerate(self.paragraphs) if start <= index < end), None)
@@ -386,6 +387,13 @@ class _Settler:
         # Text put in beside a pending line break could go with that suggestion.
         is_pending = not self.pending.isdisjoint({self.paragraphs[first][0], self.paragraphs[second][0]})
         return item if not is_pending and self.paragraphs[first][1] == self.paragraphs[second][0] else None
+
+    def _becomes_other(self, line: str, slot: _Slot) -> bool:
+        """Whether the line makes the paragraph that it takes a bullet or a heading."""
+        if _LIST_LINE_RE.match(line):
+            return True
+        assert slot.index is not None
+        return bool(_HEADING_LINE_RE.match(line)) and slot.is_whole and self._place_at(slot.index).takes_headings
 
     def _join(self, slots: Sequence[_Slot], above: ListItem | None, below: ListItem | None) -> tuple[str, str]:
         """The mark of lines beside these items, or why they stay typed. Neither if there is no list to join."""
@@ -404,7 +412,7 @@ class _Settler:
                 "right below an indented item, Google can make it a top-level item only if one of that list follows. Put it above the indented item."
             )
         else:
-            return "", "it stands right above an indented item. Put it in after or before a top-level item of that list."
+            return ("" if replaces_paragraph else _OFF_LIST), "it stands right above an indented item. Put it in after or before a top-level item of that list."
         if replaces_paragraph:
             how = (
                 "after the item above, in a text that starts with a line break"

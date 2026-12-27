@@ -1577,7 +1577,7 @@ def build_insertion(
 
 
 def split_append(
-    raw: dict[str, Any], settled: SettledText, *, write_mode: WriteMode, find_names: NameFinder, tab_id: str | None, tab_id_only: bool
+    raw: dict[str, Any], settled: SettledText, *, write_mode: WriteMode, find_names_at: Callable[[int], NameFinder], tab_id: str | None, tab_id_only: bool
 ) -> tuple[list[dict[str, Any]], str]:
     """The requests for those first lines of an append that join the list above the doc's empty last paragraph, at its last item, and the rest of the text."""
     if not settled.head or not settled.above:
@@ -1586,7 +1586,7 @@ def split_append(
     joining = SettledText("\n".join(lines[: settled.head]), above=settled.above, head=settled.head)
     end, resolved_tab = body_end_index(raw, tab_id=tab_id, tab_id_only=tab_id_only)
     anchor = TextRange(end, end, tab_id=resolved_tab)
-    requests = build_insertion(raw, joining, anchor, write_mode=write_mode, find_names_at=lambda _: find_names, tab_id=tab_id, tab_id_only=tab_id_only)
+    requests = build_insertion(raw, joining, anchor, write_mode=write_mode, find_names_at=find_names_at, tab_id=tab_id, tab_id_only=tab_id_only)
     return requests, settled.rest_of(lines)
 
 
@@ -3246,12 +3246,18 @@ class GoogleDocsClient:
         end_idx, _ = body_end_index(raw, tab_id=effective_tab, tab_id_only=tab_id_only)
         place = paragraph_at(raw, end_idx, tab_id=effective_tab, tab_id_only=tab_id_only)
         at_start, ends_in_list_item = place.at_start, place.bulleted
-        around = text_around(_tab_body(raw, effective_tab, tab_id_only), end_idx, end_idx)
+        body = _tab_body(raw, effective_tab, tab_id_only)
+        around = text_around(body, end_idx, end_idx)
         settled = settle_insertion(raw, end_idx, text, tab_id=effective_tab, tab_id_only=tab_id_only)
         settled.text = names.write_out_short_links(settled.text, around=around)
         trailing_link = body_ends_in_link(raw, tab_id=effective_tab, tab_id_only=tab_id_only)
-        find_names = names.at(around) if link_names else names.only_font_at(around)
-        at_item_above, text = split_append(raw, settled, write_mode=write_mode, find_names=find_names, tab_id=effective_tab, tab_id_only=tab_id_only)
+
+        def find_names_at(index: int) -> NameFinder:
+            beside = text_around(body, index, index)
+            return names.at(beside) if link_names else names.only_font_at(beside)
+
+        find_names = find_names_at(end_idx)
+        at_item_above, text = split_append(raw, settled, write_mode=write_mode, find_names_at=find_names_at, tab_id=effective_tab, tab_id_only=tab_id_only)
         new = parse_new_text(text, place, at_start=at_start)
         in_headings = heading_lines_after_write(
             new.plain, list_lines=new.list_lines | new.numbers.lines, headings=new.headings, place=place, last_line_ends_paragraph=True

@@ -708,6 +708,7 @@ def _locate_insertion(
     """Place text, with its short links written out, right behind target. ``without_items``: see ``settle_insertion``."""
     at = target.end_index
     place = paragraph_at(raw, at, tab_id=tab_id, tab_id_only=tab_id_only)
+    ends_list = ends_list or place.paragraph_start in without_items
     settled = settle_insertion(raw, at, text, tab_id=tab_id, tab_id_only=tab_id_only, without_items=without_items)
     build = partial(
         _insert_requests,
@@ -744,7 +745,7 @@ def _locate_insertion(
     if place.at_start:
         loc.build_at = build
         last_line = new.plain.count("\n")  # what this paragraph's own words follow
-        if not new.plain.endswith("\n") and (last_line in new.list_lines or last_line in new.headings):
+        if not new.plain.endswith("\n") and last_line in new.list_lines | new.numbers.new_lists | new.headings.keys():
             loc.sets_kind_at = place.paragraph_start
     return loc
 
@@ -764,7 +765,9 @@ def _locate_append(
     place = paragraph_at(raw, index, tab_id=tab_id, tab_id_only=tab_id_only)
     settled = settle_insertion(raw, index, "".join(text for _, text in appends), tab_id=tab_id, tab_id_only=tab_id_only, without_items=without_items)
     find_names = find_names_at(index, index)
-    at_item_above, rest = split_append(raw, settled, write_mode=write_mode, find_names=find_names, tab_id=tab_id, tab_id_only=tab_id_only)
+    at_item_above, rest = split_append(
+        raw, settled, write_mode=write_mode, find_names_at=lambda at: find_names_at(at, at), tab_id=tab_id, tab_id_only=tab_id_only
+    )
     requests = build_append_requests(
         rest,
         write_mode=write_mode,
