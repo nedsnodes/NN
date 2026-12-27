@@ -74,12 +74,6 @@ class NameMatcher:
         joint = _WORDS_JOINT if any(rename.kind == WORD for rename in self._by_words[words]) else _JOINT
         return (joint * 2).join(re.escape(word) for word in words)
 
-    def spellings(self, name: str) -> list[str]:
-        """The name with each joint that its pattern allows, in small letters."""
-        words = _words(name)
-        joints = ("_", "-", "", " ") if any(rename.kind == WORD for rename in self._by_words[words]) else ("_", "-", "")
-        return list(dict.fromkeys(joint.join(words) for joint in joints))
-
     def hits(self, text: str, *, is_code: bool = False) -> list[Hit]:
         """is_code: a whole quoted string such as "ABC" is a name there, and words in a sentence stand only in comments."""
         found = []
