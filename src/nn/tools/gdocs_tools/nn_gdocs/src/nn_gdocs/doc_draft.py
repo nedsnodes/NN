@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import bisect
 import difflib
+import functools
 import itertools
 import json
 import re
@@ -897,8 +898,14 @@ def apply_draft(client: GoogleDocsClient, draft: Path, *, mode: ChangeMode = "au
     after = draft.read_bytes().decode("utf-8").replace("\r\n", "\n").removesuffix("\n").split("\n")
     after = _without_added_blank_lines(before, after)
     doc_id, tab, tab_id_only = base["document_id"], base["tab_id"], base["tab_id_only"]
+    busy = RevisionConflictError(
+        f"Someone changed doc {doc_id} during each of the {_ATTEMPTS} tries, so nothing was written. Run the same command again in a few minutes."
+    )
     for attempt in range(1, _ATTEMPTS + 1):
         raw = client.get_raw_doc(doc_id, include_comments=True)
+        apply = functools.partial(
+            apply_doc_change_list, client, default_doc=doc_id, mode=mode, tab_id=tab, expected_revision_id=str(raw.get("revisionId") or "")
+        )
         names = doc_name_linker(client, doc_id=doc_id, doc_title=str(raw.get("title") or ""))
         nothing = {"changed": False, "dry_run": dry_run, "document_id": doc_id, "url": doc_url(doc_id), "changes": [], "not_made": [], "conflicts": []}
         nothing["how_to_change"] = how_to_change(raw, tab, tab_id_only)
@@ -918,7 +925,12 @@ def apply_draft(client: GoogleDocsClient, draft: Path, *, mode: ChangeMode = "au
             found.refuse(line, reason)
         changes = [*found.changes, *comments]
         if changes:
-            planned = apply_doc_change_list(client, changes, default_doc=doc_id, mode=mode, tab_id=tab, dry_run=True, read=raw)
+            try:
+                planned = apply(changes, dry_run=True)
+            except RevisionConflictError:
+                if attempt == _ATTEMPTS:
+                    raise busy from None
+                continue
             for change in planned["changes"]:
                 if "reason" in change:
                     sent = changes[change["index"]]
@@ -936,13 +948,11 @@ def apply_draft(client: GoogleDocsClient, draft: Path, *, mode: ChangeMode = "au
         if dry_run:
             return {**planned, "not_made": [], "conflicts": [], "warnings": list(dict.fromkeys([*planned["warnings"], *names.warnings]))}
         try:
-            result = apply_doc_change_list(client, changes, default_doc=doc_id, mode=mode, tab_id=tab, read=raw)
+            result = apply(changes, dry_run=False)
             break
         except RevisionConflictError:
             if attempt == _ATTEMPTS:
-                raise RevisionConflictError(
-                    f"Someone changed doc {doc_id} during each of the {_ATTEMPTS} tries, so nothing was written. Run the same command again in a few minutes."
-                ) from None
+                raise busy from None
         except WriteUnconfirmedError:
             base_file.write_text(json.dumps({**base, "applied": True}), encoding="utf-8")
             raise

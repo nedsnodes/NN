@@ -33,6 +33,18 @@
         ]
       }
     ],
+    "PostToolUse": [
+      {
+        "matcher": "Bash|Edit|Write|NotebookEdit",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "[ ! -f ~/NN/src/nn/tools/changed_files_check/changed_files_check_hook.py ] || ~/NN/.venv/bin/python ~/NN/src/nn/tools/changed_files_check/changed_files_check_hook.py 2>/dev/null || echo '{\"hookSpecificOutput\":{\"hookEventName\":\"PostToolUse\",\"additionalContext\":\"changed_files_check could not start. Your call is not affected: go on, and tell tools_manager with SendMessage.\"}}'",
+            "timeout": 10
+          }
+        ]
+      }
+    ],
     "PostToolUseFailure": [
       {
         "matcher": "Bash",
@@ -40,6 +52,11 @@
           {
             "type": "command",
             "command": "python3 ~/NN/src/nn/tools/missing_path_hint/missing_path_hint_hook.py 2>/dev/null || true",
+            "timeout": 10
+          },
+          {
+            "type": "command",
+            "command": "[ ! -f ~/NN/src/nn/tools/changed_files_check/changed_files_check_hook.py ] || ~/NN/.venv/bin/python ~/NN/src/nn/tools/changed_files_check/changed_files_check_hook.py 2>/dev/null || echo '{\"hookSpecificOutput\":{\"hookEventName\":\"PostToolUseFailure\",\"additionalContext\":\"changed_files_check could not start. Your call is not affected: go on, and tell tools_manager with SendMessage.\"}}'",
             "timeout": 10
           }
         ]
@@ -71,7 +88,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "~/NN/.venv/bin/python \"$CLAUDE_PROJECT_DIR/src/nn/PIA/prose_review/cold_read/cold_read_linked_docs_hook.py\" 2>/dev/null || true",
+            "command": "~/NN/.venv/bin/python \"$CLAUDE_PROJECT_DIR/src/nn/pinfo/prose_review/cold_read/cold_read_linked_docs_hook.py\" 2>/dev/null || true",
             "timeout": 120
           }
         ]

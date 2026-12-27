@@ -156,9 +156,12 @@ def _fix_links(client: GoogleDocsClient, titles: dict[str, _Titles], folder: str
 
 
 def _rename_and_fix(
-    client: GoogleDocsClient, renames: list[dict[str, Any]], *, dry_run: bool, raises: bool = False
+    client: GoogleDocsClient, renames: list[dict[str, Any]], *, dry_run: bool, titles_only: bool, raises: bool = False
 ) -> tuple[list[dict[str, Any]], _LinkReport, list[str], list[str]]:
-    """The result of each rename, the links, why the links may be unfinished, and warnings. With ``raises``, a rename that fails raises."""
+    """The result of each rename, the links, why the links may be unfinished, and warnings.
+
+    With ``titles_only``, the links stay as they are. With ``raises``, a rename that fails raises.
+    """
     results = []
     titles: dict[str, _Titles] = {}
     for item in renames:
@@ -177,7 +180,7 @@ def _rename_and_fix(
         old = result["old_title"] if result["changed"] else old
         if old and old != item["title"]:
             titles[doc_id] = _Titles(old, item["title"])
-    if not titles:
+    if not titles or titles_only:
         return results, _LinkReport(), [], []
     if not (folder := nn_folder()):
         return results, _LinkReport(), [], ["No NN folder is set, so links that show an old title weren't looked for."]
@@ -188,10 +191,12 @@ def _rename_and_fix(
     return results, report, [f"{doc['doc_title']} ({doc['document_id']}): {doc['why']}" for doc in report.failed], []
 
 
-def rename_doc_and_links(client: GoogleDocsClient, doc: str, *, title: str, expect_title: str | None = None, dry_run: bool = False) -> dict[str, Any]:
+def rename_doc_and_links(
+    client: GoogleDocsClient, doc: str, *, title: str, expect_title: str | None = None, titles_only: bool = False, dry_run: bool = False
+) -> dict[str, Any]:
     """Rename one doc and fix the words of the links to it. A refused rename raises, as ``GoogleDocsClient.rename_doc`` does."""
     (result,), report, unfinished, warnings = _rename_and_fix(
-        client, [{"doc": doc, "title": title, "expect_title": expect_title}], dry_run=dry_run, raises=True
+        client, [{"doc": doc, "title": title, "expect_title": expect_title}], dry_run=dry_run, titles_only=titles_only, raises=True
     )
     if unfinished:
         old = result["old_title"] if result["changed"] else expect_title
@@ -203,7 +208,7 @@ def rename_doc_and_links(client: GoogleDocsClient, doc: str, *, title: str, expe
     return {**result, **report.fields(), "reasons": unfinished, "warnings": warnings}
 
 
-def rename_docs(client: GoogleDocsClient, renames: Any, *, dry_run: bool = False) -> dict[str, Any]:
+def rename_docs(client: GoogleDocsClient, renames: Any, *, titles_only: bool = False, dry_run: bool = False) -> dict[str, Any]:
     """Rename many docs, looking through the NN docs only once for links that show an old title."""
     if not isinstance(renames, list) or not renames:
         raise ValueError("the list of renames must be a non-empty JSON list of objects.")
@@ -216,7 +221,7 @@ def rename_docs(client: GoogleDocsClient, renames: Any, *, dry_run: bool = False
             raise ValueError(f"rename {i} must be an object with doc and title, and expect_title if wanted, each a non-empty string. Nothing was renamed.")
     if len({extract_doc_id(item["doc"]) for item in renames}) < len(renames):
         raise ValueError("the list names a doc twice. Nothing was renamed.")
-    results, report, unfinished, warnings = _rename_and_fix(client, renames, dry_run=dry_run)
+    results, report, unfinished, warnings = _rename_and_fix(client, renames, dry_run=dry_run, titles_only=titles_only)
     states = {result["output_state"] for result in results}
     failed = [f"{result['document_id']}: {reason}" for result in results for reason in result.get("reasons") or []]
     if "error" in states or report.not_listed:

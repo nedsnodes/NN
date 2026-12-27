@@ -959,7 +959,7 @@ def _outcome(results: list[dict[str, Any]], *, written: bool) -> tuple[str, list
     return state, reasons
 
 
-def _settle_waiting(client: GoogleDocsClient, results: list[dict[str, Any]]) -> None:
+def _settle_waiting(client: GoogleDocsClient, results: list[dict[str, Any]], *, is_pinned: bool = False) -> None:
     """Take the marks out that the calling agent now waits for the user, and add it to the header entry of each doc where it does.
 
     This comes after all writes, because the entry shifts the matches that a later change to the same doc may count.
@@ -972,11 +972,25 @@ def _settle_waiting(client: GoogleDocsClient, results: list[dict[str, Any]]) -> 
             if result.pop(WAITS_FOR_USER):
                 waits.add(result["document_id"])
     for doc_id in waits:
-        results[last[doc_id]] = add_calling_agent(client, results[last[doc_id]])
+        results[last[doc_id]] = add_calling_agent(client, results[last[doc_id]], is_pinned=is_pinned)
 
 
 def _needs_comments(changes: list[dict[str, Any]]) -> bool:
     return any(change.get("op") == "table_row_delete" for change in changes)
+
+
+def _conflict(doc_id: str, raw: dict[str, Any] | None = None) -> RevisionConflictError:
+    if raw is not None and not raw.get("revisionId"):
+        why = "Google gives this account no revision ID of it, as for an account that may not edit the doc, so nothing was written. Use an account that may."
+        return RevisionConflictError(f"Doc {doc_id} can't be checked against the expected revision: {why}")
+    return RevisionConflictError(
+        f"Doc {doc_id} is no longer at the expected revision, so nothing was written. Search or read it again, and make the list anew."
+    )
+
+
+def _check_revision(doc_id: str, raw: dict[str, Any], expected_revision_id: str | None) -> None:
+    if expected_revision_id is not None and raw.get("revisionId") != expected_revision_id:
+        raise _conflict(doc_id, raw)
 
 
 def _apply_in_one_mode(
@@ -985,8 +999,6 @@ def _apply_in_one_mode(
     changes: list[dict[str, Any]],
     *,
     raw: dict[str, Any] | None,
-    may_plan_again: bool,
-    pinned_to: str | None,
     mode: ChangeMode,
     header_only: bool,
     tab_id: str | None,
@@ -996,14 +1008,17 @@ def _apply_in_one_mode(
     resolve_refusals: dict[str, str],
     threads_of_people: Collection[str],
     names: DocNameLinker,
+    expected_revision_id: str | None = None,
 ) -> dict[str, Any]:
     """Read (unless raw is given), plan, write once (pinned to the read's revision; one re-plan if another writer got in first), verify.
 
-    pinned_to is a revision of the doc to tie the write to, in place of the read's.
+    With expected_revision_id, a doc at another revision is a conflict at once, and revision_id in the result is the one that the write itself gave:
+    the read that verifies it may see a later change.
     """
     for attempt in (1, 2):
         if raw is None or attempt == 2:
             raw = client.get_raw_doc(doc_id, include_comments=_needs_comments(changes))
+        _check_revision(doc_id, raw, expected_revision_id)
         plan = plan_doc_changes(
             raw,
             changes,
@@ -1017,11 +1032,9 @@ def _apply_in_one_mode(
             threads_of_people=threads_of_people,
             names=names,
         )
-        if not dry_run and not may_plan_again and any("reason" in result for result in plan.results):
-            raise RevisionConflictError(f"A change to doc {doc_id} that could be made a moment ago can't be made now, so nothing of this write was made.")
         if dry_run or not plan.requests:
             break
-        payload = {"requests": plan.requests, "writeControl": {"writeMode": plan.write_mode, "requiredRevisionId": pinned_to or plan.revision_id}}
+        payload = {"requests": plan.requests, "writeControl": {"writeMode": plan.write_mode, "requiredRevisionId": plan.revision_id}}
         try:
             write_result = client.batch_update(doc_id, payload)
             break
@@ -1035,33 +1048,34 @@ def _apply_in_one_mode(
                 "with include_comments to get the right IDs, then send the batch again."
             ) from exc
         except RevisionConflictError:
-            if attempt == 2 or not may_plan_again:
+            if expected_revision_id is not None:
+                raise _conflict(doc_id) from None
+            if attempt == 2:
                 raise RevisionConflictError(
                     f"Doc {doc_id} changed between read and write twice in a row; nothing from this batch was written. "
                     "Someone else is probably editing it. Read the doc again and redo the list for its new text before you resend; after three refusals, stop and say so."
                 ) from None
 
     written = not dry_run and bool(plan.requests)
-    new_revision = written_revision = plan.revision_id
+    new_revision = plan.revision_id
     warnings: list[str] = []
     expected, where = _predict_text(plan)
     after_text = expected
     reread_failed = False
     latest = raw
     if written:
-        written_revision = write_result.revision_id
         try:
             after = client.get_raw_doc(doc_id, include_comments=False)
             after_text = _visible_text(after, tab_id, tab_id_only, skip_insertions=plan.write_mode == "EDIT")
         except Exception as exc:  # noqa: BLE001 - the write already landed, so the caller must hear that, not only this error
             reread_failed = True
-            new_revision = written_revision
+            new_revision = write_result.revision_id
             warnings.append(
                 f"The write went through, but the read to check it failed ({type(exc).__name__}: {' '.join(str(exc).split())}); "
                 "read the doc before sending any of these changes again, or they may be made twice."
             )
         else:
-            new_revision = after.get("revisionId") or new_revision
+            new_revision = after.get("revisionId") or new_revision if expected_revision_id is None else write_result.revision_id
             latest = after
     whole_doc_matches = after_text == expected
     suggested_runs: list[tuple[int, int, set[str]]] = []
@@ -1150,7 +1164,6 @@ def _apply_in_one_mode(
         "mode_reason": plan.mode_reason,
         "read_revision_id": plan.revision_id,
         "revision_id": new_revision,
-        "written_revision_id": written_revision,
         "last_edit": plan.last_edit.model_dump() if plan.last_edit else None,
         "changes": plan.results,
         "reasons": reasons,
@@ -1180,6 +1193,16 @@ def _header_edit_indices(raw: dict[str, Any], changes: list[dict[str, Any]], tab
     return sorted(direct + comments) if direct else []
 
 
+def _loses_its_place(raw: dict[str, Any], change: dict[str, Any], removed: list[tuple[int, int]], tab_id: str | None, tab_id_only: bool) -> bool:
+    """Whether suggestions that remove these spans hide the words that a header edit looks for, or end just where it inserts."""
+    found = find_text_range(
+        raw, change["find"], occurrence=change.get("occurrence") or 1, tab_id=tab_id, tab_id_only=tab_id_only, skip_suggested_insertions=True
+    )
+    words = (found.start_index, found.end_index)
+    is_before = change["op"] == "insert_before"
+    return any(_overlaps(words, span) or (is_before and span[1] == words[0]) for span in removed)
+
+
 def apply_doc_changes(
     client: GoogleDocsClient,
     doc_id_or_url: str,
@@ -1189,15 +1212,15 @@ def apply_doc_changes(
     tab_id: str | None = None,
     dry_run: bool = False,
     index_map: list[int] | None = None,
-    read: dict[str, Any] | None = None,
+    expected_revision_id: str | None = None,
 ) -> dict[str, Any]:
     """Apply one doc's changes in one pinned write, or in two when a #suggest doc gets both suggestions and header edits.
 
     Google takes one write mode per write. The suggestions go first, and the header edits are then found again. A pending
-    suggestion can hide a match of a header edit's find text, so a change that counts matches (occurrence) stays a suggestion
-    when others in the list do. index_map[i] is change i's position in the caller's own list, so every result and
-    message uses the caller's numbering. read is the doc, with its comments, that the caller found the changes in. Then nothing is
-    written if the doc has changed since or a change can't be made: RevisionConflictError, or for the second of two writes, a conflict in the result.
+    suggestion can hide a match of a header edit's find text, so a change to a later match (occurrence 2 or more) becomes a
+    suggestion too when others in the list change text, and so does one whose own words another suggestion removes. index_map[i] is change i's position in the caller's own list, so every result and
+    message uses the caller's numbering. With expected_revision_id, nothing is
+    written unless the doc is still at that revision, and the second write only if it is at the one that the first gave.
     """
     if not isinstance(changes, list) or not changes:
         raise ValueError("changes must be a non-empty list of change objects.")
@@ -1205,24 +1228,22 @@ def apply_doc_changes(
     index_map = index_map or list(range(len(changes)))
     to_resolve = [str(c["comment_id"]) for c in changes if c.get("op") == "reply" and c.get("resolve") and c.get("comment_id")]
     lacking = {str(c.get("comment_id") or c.get("suggestion_id")) for c in changes if c.get("op") == "reply" and what_reply_lacks(str(c.get("text") or ""))}
-    raw = read or client.get_raw_doc(doc_id, include_comments=bool(to_resolve or lacking) or _needs_comments(changes))
+    raw = client.get_raw_doc(doc_id, include_comments=bool(to_resolve or lacking) or _needs_comments(changes))
+    _check_revision(doc_id, raw, expected_revision_id)
     resolve_refusals = thread_settle_refusals(raw, comment_ids=to_resolve)
     reply_warnings: list[str] = []
     threads_of_people = {thread for thread in sorted(lacking) if is_thread_of_a_person(raw, thread, reply_warnings)}
     names = doc_name_linker(client, doc_id=doc_id, doc_title=str(raw.get("title") or ""))
 
     def with_name_warnings(result: dict[str, Any]) -> dict[str, Any]:
-        result = {k: v for k, v in result.items() if k != "written_revision_id"}
         return {**result, "warnings": [*result["warnings"], *names.warnings, *reply_warnings]}
 
-    def run(picked: list[int], *, header_only: bool, first: bool, pinned_to: str | None = None) -> dict[str, Any]:
+    def run(picked: list[int], *, header_only: bool, first: bool, expected: str | None = expected_revision_id) -> dict[str, Any]:
         return _apply_in_one_mode(
             client,
             doc_id,
             [changes[i] for i in picked],
             raw=raw if first or dry_run else None,
-            may_plan_again=read is None,
-            pinned_to=pinned_to,
             mode="edit" if header_only else mode,
             header_only=header_only,
             tab_id=tab,
@@ -1232,33 +1253,34 @@ def apply_doc_changes(
             resolve_refusals=resolve_refusals,
             threads_of_people=threads_of_people,
             names=names,
+            expected_revision_id=expected,
         )
 
     everything = list(range(len(changes)))
     direct = _header_edit_indices(raw, changes, tab, tab_id_only) if mode == "auto" and resolve_write_mode(raw, mode, tab, tab_id_only)[0] == "SUGGEST" else []
     if not direct:
         return with_name_warnings(run(everything, header_only=False, first=True))
-    rest = [i for i in everything if i not in direct]
-    # The same plan as the first write's: if that write changes text, a numbered match may move before the header edits are placed.
-    first_write = plan_doc_changes(raw, [changes[i] for i in rest], mode="suggest", tab_id=tab, tab_id_only=tab_id_only)
-    if any(o.requests and changes[rest[o.indices[0]]]["op"] not in ("comment", "paragraph_kind_set") for o in first_write.located):
-        direct = [i for i in direct if (changes[i].get("occurrence") or 1) == 1]
+    while True:
         rest = [i for i in everything if i not in direct]
+        # The same plan as the first write's: if that write changes text, a numbered match may move before the header edits are placed.
+        first_write = plan_doc_changes(raw, [changes[i] for i in rest], mode="suggest", tab_id=tab, tab_id_only=tab_id_only)
+        writes = [o for o in first_write.located if o.requests and changes[rest[o.indices[0]]]["op"] not in ("comment", "paragraph_kind_set")]
+        removed = [(o.start, o.end) for o in writes if o.start < o.end]
+        still_direct = [
+            i for i in direct if not (writes and (changes[i].get("occurrence") or 1) > 1) and not _loses_its_place(raw, changes[i], removed, tab, tab_id_only)
+        ]
+        if still_direct == direct:
+            break
+        direct = still_direct  # a change that joins the suggestions may remove text too, so look again
     if all(changes[i]["op"] == "comment" for i in direct):
         return with_name_warnings(run(everything, header_only=False, first=True))
     if all(changes[i].get("op") == "reply" for i in rest):  # a reply is the same in either mode, so it needs no write of its own
         return with_name_warnings(run(everything, header_only=True, first=True))
 
-    if read is not None and not dry_run:
-        edits = plan_doc_changes(
-            raw, [changes[i] for i in direct], mode="edit", tab_id=tab, tab_id_only=tab_id_only, dry_run=True, header_only=True, names=names
-        )
-        if any("reason" in result for result in edits.results):
-            raise RevisionConflictError(f"A change to the header of doc {doc_id} that could be made a moment ago can't be made now, so nothing was written.")
     suggested = run(rest, header_only=False, first=True)
     failure, conflict = "", False
     try:
-        edited = run(direct, header_only=True, first=False, pinned_to=suggested["written_revision_id"] if read else None)
+        edited = run(direct, header_only=True, first=False, expected=None if expected_revision_id is None else suggested["revision_id"] or "")
     except Exception as exc:
         if not suggested["changed"]:
             raise
@@ -1269,6 +1291,7 @@ def apply_doc_changes(
         edited = {"changed": False, "changes": failed, "warnings": [], "last_edit": None}
         failure = f"The header edits failed after the rest of the list was written ({why}). Never send the whole list again: send only the header edits"
         failure += ", after reading the doc to see whether they landed." if status == "unverified" else "."
+        failure += " Read or search the doc again first, because their occurrence numbers may have changed." if expected_revision_id is not None else ""
     for part in (suggested, edited):
         for res in part["changes"]:
             res["write_mode"] = part.get("write_mode", "EDIT")
@@ -1303,13 +1326,13 @@ def apply_doc_change_list(
     mode: ChangeMode = "auto",
     tab_id: str | None = None,
     dry_run: bool = False,
-    read: dict[str, Any] | None = None,
+    expected_revision_id: str | None = None,
 ) -> dict[str, Any]:
     """Apply a doc_change_list that may span several docs: group by each change's "doc" (else default_doc), one batch per doc.
 
     One doc returns that doc's result unchanged. Several docs return {"output_state", "docs": [...]}, where each change's
     "index" is its position in the caller's list. A doc that fails is reported and the other docs still run. "changed" is None
-    where a write may or may not have landed. read is for one doc: see apply_doc_changes.
+    where a write may or may not have landed.
     """
     if not isinstance(changes, list) or not changes or not all(isinstance(c, dict) for c in changes):
         raise ValueError("changes must be a non-empty list of change objects.")
@@ -1319,10 +1342,14 @@ def apply_doc_change_list(
         if not doc:
             raise ValueError(f'change {i} names no doc; give it a "doc" field or pass the doc argument.')
         groups.setdefault(extract_doc_and_tab(str(doc)), (str(doc), []))[1].append(i)
+    if expected_revision_id is not None and not expected_revision_id.strip():
+        raise ValueError("the expected revision ID is empty, so there is nothing to check the doc against; leave the option out to write without that check.")
+    if expected_revision_id is not None and len(groups) > 1:
+        raise ValueError("the expected revision ID is one doc's, but the list has changes to more than one doc or tab.")
     if len(groups) == 1:
         ((doc, _),) = groups.values()
-        docs = [apply_doc_changes(client, doc, changes, mode=mode, tab_id=tab_id, dry_run=dry_run, read=read)]
-        _settle_waiting(client, docs)
+        docs = [apply_doc_changes(client, doc, changes, mode=mode, tab_id=tab_id, dry_run=dry_run, expected_revision_id=expected_revision_id)]
+        _settle_waiting(client, docs, is_pinned=expected_revision_id is not None)
         return docs[0]
 
     docs = []

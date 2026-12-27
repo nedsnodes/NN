@@ -113,6 +113,9 @@ READ_BEFORE_RETRY = "Read the doc before trying again, or the change may be made
 LOOK_BEFORE_CREATING_AGAIN = "Look for the title in the folder before trying again, or there may be two docs."
 # Google counts each account's reads and its writes by the minute. Together the waits for one request stay under the 60 seconds after which NN's programs stop nn-gdocs.
 RATE_LIMIT_WAITS_S = (5, 15, 25)
+NO_CONNECTION_ERRORS = (httpx.ConnectTimeout, httpx.ConnectError)  # nothing was sent; a failed TLS handshake is one of these too
+NO_CONNECTION_WAITS_S = (1, 3)
+READ_NO_ANSWER_WAITS_S = (1,)
 # Google gives no reason when it refuses an insert into a full doc. NN's scratchpad was refused at 1.55 million
 # characters, so a precondition refusal on a doc past this size is reported as a full doc.
 FULL_DOC_MIN_CHARS = 1_000_000
@@ -157,10 +160,13 @@ _ALLOWLISTED_API_REASONS: set[str] = {
     "failedPrecondition",
     "exportSizeLimitExceeded",
     "fileNotExportable",
+    "rateLimitExceeded",
     "userRateLimitExceeded",
     "dailyLimitExceeded",
     "storageQuotaExceeded",
 }
+# Drive gives its rate limit as HTTP 403 with one of these reasons. Its limits for a day and for sharing have other reasons.
+_RATE_LIMIT_403_REASONS = frozenset({"rateLimitExceeded", "userRateLimitExceeded", "RATE_LIMIT_EXCEEDED"})
 
 WriteMode = Literal["EDIT", "SUGGEST"]
 # "AUTO" reads the doc's header tag on the write's own read: #suggest gives SUGGEST, anything else EDIT.
@@ -210,34 +216,38 @@ def doc_url(doc_id: str) -> str:
     return f"https://docs.google.com/document/d/{doc_id}/edit"
 
 
-def _safe_api_error_message(operation: str, resp: httpx.Response) -> str:
-    """Build a secret-free API error message using only operation, status code, and allowlisted reason."""
-    status_label: str | None = None
-    reason_label: str | None = None
+def _api_error(resp: httpx.Response) -> dict[str, Any]:
+    """The error object in Google's answer, or an empty dict if the answer holds none."""
     try:
         body = resp.json()
     except ValueError:
-        body = None
-    if isinstance(body, dict):
-        err = body.get("error")
-        if isinstance(err, dict):
-            raw_status = err.get("status")
-            if isinstance(raw_status, str) and raw_status in _ALLOWLISTED_API_STATUSES:
-                status_label = raw_status
-            for item in err.get("errors") or []:
-                if isinstance(item, dict) and item.get("reason") in _ALLOWLISTED_API_REASONS:
-                    reason_label = str(item["reason"])
-                    break
-            if not reason_label:
-                for detail in err.get("details") or []:
-                    if isinstance(detail, dict) and detail.get("reason") in _ALLOWLISTED_API_REASONS:
-                        reason_label = str(detail["reason"])
-                        break
+        return {}
+    err = body.get("error") if isinstance(body, dict) else None
+    return err if isinstance(err, dict) else {}
+
+
+def _api_error_reason(resp: httpx.Response) -> str | None:
+    """The first allowlisted reason in Google's answer: Drive's own (errors) before the general one (details)."""
+    err = _api_error(resp)
+    for item in [*(err.get("errors") or []), *(err.get("details") or [])]:
+        if isinstance(item, dict) and item.get("reason") in _ALLOWLISTED_API_REASONS:
+            return str(item["reason"])
+    return None
+
+
+def _is_rate_limit(resp: httpx.Response) -> bool:
+    """True when Google refused the request for its rate limit: HTTP 429, or 403 with a reason that says so."""
+    return resp.status_code == 429 or (resp.status_code == 403 and _api_error_reason(resp) in _RATE_LIMIT_403_REASONS)
+
+
+def _safe_api_error_message(operation: str, resp: httpx.Response) -> str:
+    """Build a secret-free API error message using only operation, status code, and allowlisted reason."""
     parts = [f"Google API {operation} failed (HTTP {resp.status_code}"]
-    if status_label:
-        parts.append(f", status={status_label}")
-    if reason_label:
-        parts.append(f", reason={reason_label}")
+    status = _api_error(resp).get("status")
+    if isinstance(status, str) and status in _ALLOWLISTED_API_STATUSES:
+        parts.append(f", status={status}")
+    if reason := _api_error_reason(resp):
+        parts.append(f", reason={reason}")
     parts.append(").")
     return "".join(parts)
 
@@ -520,7 +530,7 @@ def parse_new_text(text: str, place: ParagraphPlace, *, at_start: bool, lists: b
     if place.takes_headings:
         text, headings = split_heading_marks(_normalize_docs_text(text), first_line=at_start, last_line=place.at_text_end, fence=place.fence)
     plain, links, list_lines = parse_write_text(
-        text, first_line_starts_paragraph=at_start, lists=lists and not place.in_table and not place.in_code_block, headings=headings, fence=place.fence
+        text, first_line_starts_paragraph=at_start, lists=lists and not (place.in_table or place.in_code_block), headings=headings, fence=place.fence
     )
     return plain, links, list_lines, headings
 
@@ -748,6 +758,11 @@ def _font_requests(base_index: int, plain_text: str, names: NamesFound, tab_id: 
     return requests
 
 
+def _link_request(rng: dict[str, Any], link: dict[str, Any] | None) -> dict[str, Any]:
+    """Set the link on a range, or take it off with None."""
+    return {"updateTextStyle": {"range": rng, "textStyle": {"link": link} if link else {}, "fields": "link"}}
+
+
 def _build_inline_link_style_requests(
     *,
     base_index: int,
@@ -758,12 +773,19 @@ def _build_inline_link_style_requests(
     uniform_link_url: str | None = None,
     ends_in_link: bool,
     preserve_link: bool,
+    is_suggestion: bool = False,
+    link_goes_on: bool = False,
     names: NamesFound,
 ) -> list[dict[str, Any]]:
     """Build ``updateTextStyle`` link requests immediately after ``insertText`` at ``base_index``.
 
     ``inline_links`` were typed as links; ``names`` holds the names of NN docs and the glossary terms. A typed link takes the place of the old text's
     link, and names don't, unless one name is the whole text.
+
+    Google sets a link on the whole of any link that the range touches, in a suggestion as a second suggestion. So a suggestion that keeps the old link
+    leaves it alone where it goes on after the new text (``link_goes_on``), because Google gives it to text put in the middle of a link. At the link's
+    end, it first takes off the link that the new text gets when the same write has put other text right behind it. A direct edit just sets the link:
+    setting the same one on its other words changes nothing, and other changes of the same write may have taken it off the next character.
     """
     if not plain_text:
         return []
@@ -774,41 +796,17 @@ def _build_inline_link_style_requests(
     keeps_link = bool(effective_uniform_link and preserve_link and not inline_links and not is_one_name)
     # Fonts come before links, because clearing a color would also take a link's blue.
     reqs = _font_requests(base_index, plain_text, NamesFound(clears_font=names.clears_font) if keeps_link else names, tab_id)
+    whole = _api_range(base_index, base_index + inserted_len, tab_id)
     if keeps_link:
-        reqs.append(
-            {
-                "updateTextStyle": {
-                    "range": _api_range(base_index, base_index + inserted_len, tab_id),
-                    "textStyle": {"link": effective_uniform_link},
-                    "fields": "link",
-                }
-            }
-        )
-    else:
-        if boundary_has_link:
-            reqs.append(
-                {
-                    "updateTextStyle": {
-                        "range": _api_range(base_index, base_index + inserted_len, tab_id),
-                        "textStyle": {},
-                        "fields": "link",
-                    }
-                }
-            )
-        for span in [*inline_links, *names.links]:
-            reqs.append(
-                {
-                    "updateTextStyle": {
-                        "range": _api_range(
-                            base_index + span.utf16_start,
-                            base_index + span.utf16_end,
-                            tab_id,
-                        ),
-                        "textStyle": {"link": {"url": span.url}},
-                        "fields": "link",
-                    }
-                }
-            )
+        if is_suggestion and link_goes_on:
+            return reqs
+        if is_suggestion:
+            reqs.append(_link_request(whole, None))
+        return [*reqs, _link_request(whole, effective_uniform_link)]
+    if boundary_has_link:
+        reqs.append(_link_request(whole, None))
+    for span in [*inline_links, *names.links]:
+        reqs.append(_link_request(_api_range(base_index + span.utf16_start, base_index + span.utf16_end, tab_id), {"url": span.url}))
     return reqs
 
 
@@ -858,6 +856,8 @@ def build_replace_requests(
                 uniform_link_url=target.link_url,
                 ends_in_link=target.ends_in_link,
                 preserve_link=preserve_link,
+                is_suggestion=write_mode == "SUGGEST",
+                link_goes_on=target.link_goes_on,
                 names=find_names(
                     plain_replacement,
                     inline_links,
@@ -1211,7 +1211,6 @@ def build_insert_comment_requests(
     anchor: TextRange,
     content: str,
     *,
-    assignee_email: str | None = None,
     required_revision_id: str | None = None,
 ) -> dict[str, Any]:
     """Build a native Google Docs API v1 InsertCommentRequest payload."""
@@ -1221,8 +1220,6 @@ def build_insert_comment_requests(
         "content": content,
         "range": anchor.to_api_range(),
     }
-    if assignee_email:
-        req["assigneeEmailAddress"] = assignee_email
     payload: dict[str, Any] = {"requests": [{"insertComment": req}]}
     if required_revision_id:
         payload["writeControl"] = {"requiredRevisionId": required_revision_id}
@@ -1235,23 +1232,18 @@ def build_reply_comment_requests(
     *,
     suggestion_id: str | None = None,
     action: Literal["RESOLVE", "REOPEN"] | None = None,
-    assignee_email: str | None = None,
 ) -> dict[str, Any]:
     """Build a native Google Docs API v1 AddCommentReplyRequest payload."""
     if bool(comment_id) == bool(suggestion_id):
         raise ValueError("Provide exactly one of comment_id or suggestion_id.")
-    if suggestion_id and (action or assignee_email):
-        raise ValueError("Google Docs API does not allow resolve/reopen or assignee on suggestion-thread replies.")
-    if assignee_email and action:
-        raise ValueError("Google Docs API does not allow combining assignee with resolve/reopen.")
+    if suggestion_id and action:
+        raise ValueError("Google Docs API does not allow resolve/reopen on suggestion-thread replies.")
 
     if not content.strip():
         raise ValueError("The reply is empty; give its text.")
     post: dict[str, Any] = {"content": content}
     if action:
         post["commentAction"] = action
-    if assignee_email:
-        post["assigneeEmail"] = assignee_email
 
     reply_req: dict[str, Any] = {"post": post}
     if comment_id:
@@ -1268,22 +1260,16 @@ def build_link_requests(
     write_mode: WriteMode = "EDIT",
     required_revision_id: str | None = None,
 ) -> dict[str, Any]:
-    """Build a batchUpdate payload turning ``target`` into a clickable hyperlink."""
+    """Build a batchUpdate payload turning ``target``, and no text beside it, into a clickable hyperlink.
+
+    Google sets a link on the whole of any link that the range touches, so a link that reaches beyond ``target`` is first taken off it.
+    """
     write_control: dict[str, Any] = {"writeMode": write_mode}
     if required_revision_id:
         write_control["requiredRevisionId"] = required_revision_id
-    return {
-        "requests": [
-            {
-                "updateTextStyle": {
-                    "range": target.to_api_range(),
-                    "textStyle": {"link": {"url": url}},
-                    "fields": "link",
-                }
-            }
-        ],
-        "writeControl": write_control,
-    }
+    rng = target.to_api_range()
+    take_off = [_link_request(rng, None)] if target.link_starts_before or target.link_goes_on else []
+    return {"requests": [*take_off, _link_request(rng, {"url": url})], "writeControl": write_control}
 
 
 def build_reject_suggestion_requests(suggestion_id: str) -> dict[str, Any]:
@@ -1549,152 +1535,6 @@ def _supports_safe_dir_fd() -> bool:
     )
 
 
-_FENCE_OPEN_RE = re.compile(r"^ {0,3}(`{3,}|~{3,})")
-# Rendering-safe CommonMark punctuation escapes emitted by Google Docs Markdown export.
-# Excludes `<`, `>` (would create hidden HTML), `*` (would create emphasis/bullets),
-# and `|` on table rows (would break table columns). Line-start block markers (`\#`, `\- `,
-# `\+ `, `1\. `) are also preserved so unescaping never turns prose into headings or lists.
-_SAFE_UNESCAPE_CHARS = frozenset(r"\#-.[]_~+!={}()")
-_SAFE_UNESCAPE_CHARS_NON_TABLE = _SAFE_UNESCAPE_CHARS | frozenset("|")
-_LINE_START_ORDERED_LIST_RE = re.compile(r"^ {0,3}\d+$")
-
-
-def _unescape_prose_segment(
-    segment: str,
-    *,
-    at_line_start: bool,
-    allowed_chars: frozenset[str],
-    prefix_so_far: str,
-) -> str:
-    out: list[str] = []
-    i = 0
-    n = len(segment)
-    while i < n:
-        ch = segment[i]
-        if ch == "\\" and i + 1 < n and segment[i + 1] in allowed_chars:
-            nxt = segment[i + 1]
-            before = prefix_so_far + "".join(out)
-            is_line_lead = at_line_start and not before.strip()
-            # Keep line-start block syntax escaped so prose never renders as headings or lists.
-            if is_line_lead and nxt == "#":
-                out.append("\\#")
-                i += 2
-                continue
-            if is_line_lead and nxt in ("-", "+") and (i + 2 == n or segment[i + 2].isspace()):
-                out.append(f"\\{nxt}")
-                i += 2
-                continue
-            if at_line_start and nxt == "." and _LINE_START_ORDERED_LIST_RE.match(before) and (i + 2 == n or segment[i + 2].isspace()):
-                out.append("\\.")
-                i += 2
-                continue
-            out.append(nxt)
-            i += 2
-            continue
-        out.append(ch)
-        i += 1
-    return "".join(out)
-
-
-def _unescape_markdown_line(line: str, *, is_table_row: bool) -> str:
-    """Unescape prose on one line while skipping inline backtick code spans and escaped backticks."""
-    allowed = _SAFE_UNESCAPE_CHARS if is_table_row else _SAFE_UNESCAPE_CHARS_NON_TABLE
-    out: list[str] = []
-    prose_start = 0
-    i = 0
-    n = len(line)
-    while i < n:
-        # Skip escaped backticks (`\` + `` ` ``) so they never open an inline code span.
-        if line[i] == "\\" and i + 1 < n and line[i + 1] == "`":
-            i += 2
-            continue
-        if line[i] == "`":
-            tick_end = i
-            while tick_end < n and line[tick_end] == "`":
-                tick_end += 1
-            delim = line[i:tick_end]
-            # Find matching closing run of the exact same length.
-            search = tick_end
-            close_start = -1
-            while search < n:
-                pos = line.find(delim, search)
-                if pos == -1:
-                    break
-                after = pos + len(delim)
-                before_is_tick = pos > tick_end and line[pos - 1] == "`"
-                after_is_tick = after < n and line[after] == "`"
-                if not before_is_tick and not after_is_tick:
-                    close_start = pos
-                    break
-                search = pos + 1
-            if close_start != -1:
-                if i > prose_start:
-                    out.append(
-                        _unescape_prose_segment(
-                            line[prose_start:i],
-                            at_line_start=(prose_start == 0),
-                            allowed_chars=allowed,
-                            prefix_so_far="".join(out),
-                        )
-                    )
-                code_end = close_start + len(delim)
-                out.append(line[i:code_end])
-                i = code_end
-                prose_start = code_end
-                continue
-            i = tick_end
-            continue
-        i += 1
-
-    if prose_start < n:
-        out.append(
-            _unescape_prose_segment(
-                line[prose_start:n],
-                at_line_start=(prose_start == 0),
-                allowed_chars=allowed,
-                prefix_so_far="".join(out),
-            )
-        )
-    return "".join(out)
-
-
-def unescape_google_markdown(markdown: str) -> str:
-    """Strip rendering-safe Google Docs Markdown export backslash escapes from prose.
-
-    Unescapes mid-line command/ID/tag punctuation (``\\--``, ``\\~/``, ``\\#``, ``\\_``,
-    ``\\.``, ``\\[``, ``\\]``, etc.) while preserving Markdown rendering: fenced code blocks
-    (respecting fence character and length), inline code spans (ignoring escaped ``\\```),
-    ``\\<``/``\\>`` (no hidden HTML), ``\\*`` (no accidental emphasis), line-start ``\\#`` /
-    ``\\- `` / ``1\\. `` (no accidental headings or lists), non-punctuation escapes like
-    ``\\n``, and escaped table pipes (``\\|``) on Markdown table rows.
-    """
-    out_lines: list[str] = []
-    fence_char: str | None = None
-    fence_len = 0
-    for raw_line in markdown.splitlines(keepends=True):
-        if fence_char is None:
-            m_open = _FENCE_OPEN_RE.match(raw_line)
-            if m_open:
-                marker = m_open.group(1)
-                fence_char = marker[0]
-                fence_len = len(marker)
-                out_lines.append(raw_line)
-                continue
-        else:
-            stripped = raw_line.strip()
-            if len(stripped) >= fence_len and set(stripped) == {fence_char} and len(raw_line) - len(raw_line.lstrip(" ")) <= 3:
-                fence_char = None
-                fence_len = 0
-            out_lines.append(raw_line)
-            continue
-
-        line_stripped = raw_line.strip()
-        is_table_row = len(line_stripped) >= 3 and line_stripped.startswith("|") and line_stripped.endswith("|") and line_stripped.count("|") >= 2
-        out_lines.append(_unescape_markdown_line(raw_line, is_table_row=is_table_row))
-
-    return "".join(out_lines)
-
-
 def _validate_contained_relative_parts(output_path: str | Path, allowed_dir: str | Path) -> tuple[Path, tuple[str, ...]]:
     if not _supports_safe_dir_fd():
         raise RuntimeError(
@@ -1930,7 +1770,7 @@ class GoogleDocsClient:
         self.account = resolve_account(account)
         self._creds = load_credentials(self.account, force_refresh=force_refresh)
         self._owns_http = http_client is None
-        self._http = http_client or httpx.Client(timeout=30.0, verify=_shared_ssl_context())
+        self._http = http_client or httpx.Client(timeout=httpx.Timeout(30.0, connect=10.0), verify=_shared_ssl_context())
 
     def close(self) -> None:
         """Close the underlying httpx.Client if owned by this GoogleDocsClient."""
@@ -1949,22 +1789,30 @@ class GoogleDocsClient:
         return {"Authorization": f"Bearer {self._creds.token}"}
 
     def _send(self, method: str, url: str, *, operation: str, **kwargs: Any) -> httpx.Response:
-        """Send one request, and again after each of RATE_LIMIT_WAITS_S while Google refuses it for its rate limit (HTTP 429).
+        """Send one request, and again after a failure that is safe to repeat. Each kind of failure has its own waits, one for each new try.
 
-        That is safe for a write too: Google does no part of a request that it refuses with 429. After any other failure a
-        write may have been done, so only the caller may send it again.
+        Safe for a write too: Google does no part of a request that it refuses for its rate limit (HTTP 429 or 403), and without a
+        connection nothing was sent. Safe only for a read (GET): no answer, or a broken one. A write may then have been done,
+        so only the caller may send it again.
         """
         extra_headers = kwargs.pop("headers", {})
-        waits = iter(RATE_LIMIT_WAITS_S)
-        try:
-            while True:
+        rate_limit_waits = iter(RATE_LIMIT_WAITS_S)
+        no_connection_waits = iter(NO_CONNECTION_WAITS_S)
+        no_answer_waits = iter(READ_NO_ANSWER_WAITS_S if method == "GET" else ())
+        while True:
+            try:
                 resp = self._http.request(method, url, headers={**self._headers(), **extra_headers}, **kwargs)
-                if resp.status_code != 429 or (wait := next(waits, None)) is None:
+            except (httpx.LocalProtocolError, httpx.UnsupportedProtocol):
+                # Its text can quote the Authorization header, so neither show it nor chain it.
+                raise RuntimeError(f"{operation} wasn't sent: the request was malformed, for example by a line break in the access token.") from None
+            except httpx.TransportError as exc:
+                if (wait := next(no_connection_waits if isinstance(exc, NO_CONNECTION_ERRORS) else no_answer_waits, None)) is None:
+                    raise
+            else:
+                if not _is_rate_limit(resp) or (wait := next(rate_limit_waits, None)) is None:
                     return resp
-                sleep(wait + random.uniform(0, 2))  # the random part keeps agents that share an account from trying again together
-        except httpx.LocalProtocolError:
-            # Its text can quote the Authorization header, so neither show it nor chain it.
-            raise RuntimeError(f"{operation} wasn't sent: the request was malformed, for example by a line break in the access token.") from None
+                wait += random.uniform(0, 2)  # keeps agents that share an account from trying again together
+            sleep(wait)
 
     def _request(self, method: str, url: str, *, operation: str, if_unconfirmed: str = READ_BEFORE_RETRY, **kwargs: Any) -> dict[str, Any]:
         """Send one request. A write (any method but GET) that gets no clear answer raises WriteUnconfirmedError, ending in if_unconfirmed."""
@@ -1975,7 +1823,9 @@ class GoogleDocsClient:
             if not is_write:
                 raise
             why = " ".join(f"{type(exc).__name__}: {exc}".split())
-            raise WriteUnconfirmedError(f"Google gave no clear answer to {operation} ({why}), so it may have landed", if_unconfirmed) from exc
+            if not isinstance(exc, NO_CONNECTION_ERRORS):
+                raise WriteUnconfirmedError(f"Google gave no clear answer to {operation} ({why}), so it may have landed", if_unconfirmed) from exc
+            raise RuntimeError(f"Nothing was sent, because no connection to Google came about for {operation} ({why}).") from exc
         if resp.status_code == 404:
             raise ApiNotFoundError(
                 f"{_safe_api_error_message(operation, resp)} "
@@ -2022,37 +1872,18 @@ class GoogleDocsClient:
         output_path: str | Path | None = None,
         allowed_dir: str | Path | None = None,
         overwrite: bool = True,
-        unescape: bool = False,
         tab_id: str | None = None,
-        drive_export: bool = False,
         pending_suggestions: Literal["exclude", "apply"] = "exclude",
     ) -> dict[str, Any]:
         """Export a Google Doc to Markdown.
 
-        By default (``drive_export=False``, ``pending_suggestions="exclude"``), fetches the
-        document through Docs API v1 with ``suggestionsViewMode=PREVIEW_WITHOUT_SUGGESTIONS``
-        so only already-accepted text is exported. Pass ``pending_suggestions="apply"`` to
+        By default (``pending_suggestions="exclude"``), fetches the document through
+        Docs API v1 with ``suggestionsViewMode=PREVIEW_WITHOUT_SUGGESTIONS`` so only already-accepted text is exported. Pass ``pending_suggestions="apply"`` to
         export via ``PREVIEW_SUGGESTIONS_ACCEPTED`` with every pending suggestion cleanly
         applied (recording ``applied_suggestion_ids`` from the selected tab in the result JSON).
-        Pass ``drive_export=True`` for legacy Drive API v3 raw ``text/markdown`` export.
-
-        Raises ``ValueError`` if incompatible flags are combined:
-        - ``pending_suggestions`` is not ``"exclude"`` or ``"apply"``;
-        - ``drive_export=True`` with ``tab_id``, a ``?tab=`` URL, or ``pending_suggestions="apply"``;
-        - ``unescape=True`` without ``drive_export=True``.
         """
         if pending_suggestions not in ("exclude", "apply"):
             raise ValueError(f"Invalid pending_suggestions {pending_suggestions!r}; expected 'exclude' or 'apply'.")
-        _, url_tab = extract_doc_and_tab(doc_id_or_url)
-        if drive_export and (tab_id is not None or url_tab is not None):
-            raise ValueError("Cannot combine drive_export (--drive-export) with tab_id (--tab) or a ?tab= URL; Drive export always exports the whole document.")
-        if drive_export and pending_suggestions != "exclude":
-            raise ValueError(
-                "Cannot combine drive_export (--drive-export) with pending_suggestions='apply' (--pending-suggestions apply); "
-                "Drive export does not support Docs API suggestionsViewMode."
-            )
-        if unescape and not drive_export:
-            raise ValueError("Cannot use unescape (--unescape) without drive_export (--drive-export); Docs API export does not emit Drive backslash escapes.")
 
         doc_id, effective_tab, tab_id_only = self._resolve_doc_and_tab(doc_id_or_url, tab_id)
         validated_root_and_parts: tuple[Path, tuple[str, ...]] | None = None
@@ -2060,81 +1891,70 @@ class GoogleDocsClient:
             validated_root_and_parts = _validate_contained_relative_parts(output_path, allowed_dir)
 
         extra_fields: dict[str, Any] = {}
-        if drive_export:
-            markdown = self._request_text(
-                "GET",
-                f"{DRIVE_API}/{doc_id}/export",
-                operation="drive.files.export",
-                params={"mimeType": "text/markdown"},
-            )
-            if unescape:
-                markdown = unescape_google_markdown(markdown)
-            export_mode = "drive_markdown"
-        else:
-            view_mode = "PREVIEW_SUGGESTIONS_ACCEPTED" if pending_suggestions == "apply" else "PREVIEW_WITHOUT_SUGGESTIONS"
-            raw = self.get_raw_doc(
+        view_mode = "PREVIEW_SUGGESTIONS_ACCEPTED" if pending_suggestions == "apply" else "PREVIEW_WITHOUT_SUGGESTIONS"
+        raw = self.get_raw_doc(
+            doc_id,
+            include_comments=False,
+            suggestions_view_mode=view_mode,
+        )
+        applied_suggestion_ids: list[str] | None = None
+        revision_unverified = False
+        if pending_suggestions == "apply":
+            raw_inline = self.get_raw_doc(
                 doc_id,
                 include_comments=False,
-                suggestions_view_mode=view_mode,
+                suggestions_view_mode="SUGGESTIONS_INLINE",
             )
-            applied_suggestion_ids: list[str] | None = None
-            revision_unverified = False
-            if pending_suggestions == "apply":
+            if raw.get("revisionId") != raw_inline.get("revisionId"):
+                # Retry once on concurrent edit between the applied preview and inline reads.
+                raw = self.get_raw_doc(
+                    doc_id,
+                    include_comments=False,
+                    suggestions_view_mode=view_mode,
+                )
                 raw_inline = self.get_raw_doc(
                     doc_id,
                     include_comments=False,
                     suggestions_view_mode="SUGGESTIONS_INLINE",
                 )
                 if raw.get("revisionId") != raw_inline.get("revisionId"):
-                    # Retry once on concurrent edit between the applied preview and inline reads.
-                    raw = self.get_raw_doc(
-                        doc_id,
-                        include_comments=False,
-                        suggestions_view_mode=view_mode,
+                    raise RevisionConflictError(
+                        f"Document revision changed between PREVIEW_SUGGESTIONS_ACCEPTED ({raw.get('revisionId')!r}) "
+                        f"and SUGGESTIONS_INLINE ({raw_inline.get('revisionId')!r}) reads; retry export."
                     )
-                    raw_inline = self.get_raw_doc(
-                        doc_id,
-                        include_comments=False,
-                        suggestions_view_mode="SUGGESTIONS_INLINE",
-                    )
-                    if raw.get("revisionId") != raw_inline.get("revisionId"):
-                        raise RevisionConflictError(
-                            f"Document revision changed between PREVIEW_SUGGESTIONS_ACCEPTED ({raw.get('revisionId')!r}) "
-                            f"and SUGGESTIONS_INLINE ({raw_inline.get('revisionId')!r}) reads; retry export."
-                        )
-                revision_unverified = raw.get("revisionId") is None or raw_inline.get("revisionId") is None
-                applied_suggestion_ids = collect_tab_suggestion_ids(
-                    raw_inline,
-                    tab_id=effective_tab,
-                    tab_id_only=tab_id_only,
-                )
-            drop_notified_entry(raw)
-            rendered = render_accepted_markdown(raw, tab_id=effective_tab, tab_id_only=tab_id_only)
-            markdown = rendered.markdown
-            export_mode = "docs_suggestions_applied" if pending_suggestions == "apply" else "docs_accepted"
-            extra_fields["pending_suggestions"] = pending_suggestions
-            extra_fields["tab_id"] = rendered.tab_id
-            extra_fields["tab_count"] = rendered.tab_count
-            extra_fields["dropped_elements"] = rendered.dropped_elements
-            if applied_suggestion_ids is not None:
-                extra_fields["applied_suggestion_ids"] = applied_suggestion_ids
-            warnings: list[str] = []
-            if revision_unverified:
-                warnings.append(
-                    "Revision not verified between PREVIEW_SUGGESTIONS_ACCEPTED and SUGGESTIONS_INLINE reads "
-                    "(Docs API omitted revisionId, e.g. commenter-only access)."
-                )
-            if rendered.skipped_tabs:
-                extra_fields["skipped_tabs"] = rendered.skipped_tabs
-                warnings.append(
-                    f"Exported tab {rendered.tab_id!r} (1 of {rendered.tab_count} tabs); "
-                    f"skipped {len(rendered.skipped_tabs)} other tab(s). Pass --tab to export another tab."
-                )
-            if rendered.dropped_elements:
-                parts = [f"{k}={v}" for k, v in sorted(rendered.dropped_elements.items())]
-                warnings.append(f"Dropped non-Markdown element(s): {', '.join(parts)}.")
-            if warnings:
-                extra_fields["warnings"] = warnings
+            revision_unverified = raw.get("revisionId") is None or raw_inline.get("revisionId") is None
+            applied_suggestion_ids = collect_tab_suggestion_ids(
+                raw_inline,
+                tab_id=effective_tab,
+                tab_id_only=tab_id_only,
+            )
+        drop_notified_entry(raw)
+        rendered = render_accepted_markdown(raw, tab_id=effective_tab, tab_id_only=tab_id_only)
+        markdown = rendered.markdown
+        export_mode = "docs_suggestions_applied" if pending_suggestions == "apply" else "docs_accepted"
+        extra_fields["pending_suggestions"] = pending_suggestions
+        extra_fields["tab_id"] = rendered.tab_id
+        extra_fields["tab_count"] = rendered.tab_count
+        extra_fields["dropped_elements"] = rendered.dropped_elements
+        if applied_suggestion_ids is not None:
+            extra_fields["applied_suggestion_ids"] = applied_suggestion_ids
+        warnings: list[str] = []
+        if revision_unverified:
+            warnings.append(
+                "Revision not verified between PREVIEW_SUGGESTIONS_ACCEPTED and SUGGESTIONS_INLINE reads "
+                "(Docs API omitted revisionId, e.g. commenter-only access)."
+            )
+        if rendered.skipped_tabs:
+            extra_fields["skipped_tabs"] = rendered.skipped_tabs
+            warnings.append(
+                f"Exported tab {rendered.tab_id!r} (1 of {rendered.tab_count} tabs); "
+                f"skipped {len(rendered.skipped_tabs)} other tab(s). Pass --tab to export another tab."
+            )
+        if rendered.dropped_elements:
+            parts = [f"{k}={v}" for k, v in sorted(rendered.dropped_elements.items())]
+            warnings.append(f"Dropped non-Markdown element(s): {', '.join(parts)}.")
+        if warnings:
+            extra_fields["warnings"] = warnings
 
         result: dict[str, Any] = {
             "output_state": "ok",
@@ -2463,6 +2283,7 @@ class GoogleDocsClient:
         names = doc_name_linker(self, doc_id=None, doc_title=title)
         if markdown is not None:
             markdown = names.color_terms_in_markdown(names.link_names_in_markdown(names.write_out_short_links(markdown, markdown=True)))
+        guide = names.writing_guide()  # before the new doc makes the kept list of titles out of date
         with _titles_change():
             created = self._create_file(metadata, markdown)
 
@@ -2517,6 +2338,8 @@ class GoogleDocsClient:
         }
         if table_warnings:
             result["table_warnings"] = table_warnings
+        if guide:
+            result["writing_guide"] = guide
         return result
 
     def _record_created_doc(self, doc_id: str, title: str) -> None:
@@ -2567,7 +2390,7 @@ class GoogleDocsClient:
         )
 
     def batch_update(self, doc_id_or_url: str, payload: dict[str, Any]) -> WriteResult:
-        """Send a raw documents.batchUpdate payload and fail loudly on partial comment/suggestion errors."""
+        """Send a raw documents.batchUpdate payload. If Google saved none of its comments or suggestions, raise WriteUnconfirmedError."""
         doc_id = extract_doc_id(doc_id_or_url)
         req_wc = payload.get("writeControl")
         if isinstance(req_wc, dict) and req_wc.get("writeMode"):
@@ -2586,8 +2409,11 @@ class GoogleDocsClient:
         )
         comment_state = resp.get("commentUpdateState")
         if comment_state == "ALL_FAILED_UNKNOWN_REASON":
-            extra = " Re-read the document before retrying because the text change may have already committed." if write_mode == "SUGGEST" else ""
-            raise RuntimeError(f"Google Docs batchUpdate on {doc_id} returned partial failure (commentUpdateState={comment_state}).{extra}")
+            raise WriteUnconfirmedError(
+                f"Google didn't save the comments or suggestions in a write to {doc_id} (commentUpdateState={comment_state}), "
+                "but the rest of that write may have landed",
+                READ_BEFORE_RETRY,
+            )
         resp_wc = resp.get("writeControl")
         rev_id = resp_wc.get("requiredRevisionId") if isinstance(resp_wc, dict) else None
         return WriteResult(
@@ -3074,7 +2900,7 @@ class GoogleDocsClient:
                     operation="drive.files.update(name)",
                     params={"supportsAllDrives": "true", "fields": "id,name"},
                     json={"name": title},
-                    if_unconfirmed=f"{READ_BEFORE_RETRY} Then run the same rename with the old title, {old!r}, as the expected title: that also finishes the links.",
+                    if_unconfirmed=f"{READ_BEFORE_RETRY} Then run the same rename with the old title, {old!r}, as the expected title: that also finishes the links, unless it has --titles_only.",
                 )
         return result
 
@@ -3428,6 +3254,17 @@ class GoogleDocsClient:
         body = _tab_body(raw, effective_tab, tab_id_only)
         if requested == "AUTO" and write_mode == "SUGGEST" and may_edit_header_directly(body, [(*main_range, text)]):
             write_mode, mode_reason = "EDIT", HEADER_DIRECT_REASON
+        if target.link_addresses == {url}:
+            return WriteResult(
+                changed=False,
+                dry_run=dry_run,
+                document_id=doc_id,
+                url=doc_url(doc_id),
+                write_mode=write_mode,
+                revision_id=raw.get("revisionId"),
+                mode_reason=mode_reason,
+                how_to_change=how,
+            )
         payload = build_link_requests(target, url, write_mode=write_mode, required_revision_id=raw.get("revisionId"))
         stamp_info: LastEditStamp | None = None
         if write_mode == "EDIT":
@@ -3475,7 +3312,6 @@ class GoogleDocsClient:
         quote: str,
         text: str,
         occurrence: int | None = None,
-        assignee: str | None = None,
         tab_id: str | None = None,
     ) -> WriteResult:
         """Create a native text-anchored inline comment on ``quote``."""
@@ -3486,7 +3322,6 @@ class GoogleDocsClient:
         payload = build_insert_comment_requests(
             anchor,
             text,
-            assignee_email=assignee,
             required_revision_id=raw.get("revisionId"),
         )
         return self.batch_update(doc_id, payload).model_copy(update={"how_to_change": how, "is_agent_settled": is_calling_agent_settled(raw)})
@@ -3500,7 +3335,6 @@ class GoogleDocsClient:
         text: str,
         resolve: bool = False,
         reopen: bool = False,
-        assignee: str | None = None,
     ) -> WriteResult:
         """Reply to (and optionally resolve/reopen) an existing comment or suggestion thread.
 
@@ -3519,7 +3353,6 @@ class GoogleDocsClient:
             content=text,
             suggestion_id=suggestion_id,
             action=action,
-            assignee_email=assignee,
         )
         if resolve and comment_id:
             raw = self.get_raw_doc(doc_id_or_url, include_comments=True)

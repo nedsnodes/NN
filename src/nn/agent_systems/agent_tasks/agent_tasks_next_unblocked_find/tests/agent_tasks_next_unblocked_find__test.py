@@ -11,7 +11,11 @@ from dataclasses import dataclass
 
 import pytest
 
-from nn.agent_systems.agent_tasks.agent_tasks_next_unblocked_find.agent_tasks_next_unblocked_find import run_agent_tasks_next_unblocked_find_cli
+from nn.agent_systems.agent_tasks.agent_tasks_next_unblocked_find.agent_tasks_next_unblocked_find import (
+    AgentTasksError,
+    parse_agent_tasks_table,
+    run_agent_tasks_next_unblocked_find_cli,
+)
 
 COLUMNS = ("ID", "Title", "Owner", "$task_progress", "#blocked_by", "NN_savings", "NN_cost", "Next step")
 PRICED_STATES = ("$agent_task_priced", "$agent_task_researched", "$agent_task_tested", "$agent_task_vetted")
@@ -54,7 +58,7 @@ class Answer:
 def find(tmp_path, capsys):
     """Runs the command on a doc with this text, or with a run of the test's own, and checks what every answer must have."""
     config = tmp_path / "nn-agents.json"
-    config.write_text(json.dumps({"agent_tasks_id": "DOC"}))
+    config.write_text(json.dumps({"agent_tasks_id": "DOC", "agents": {"agy": {"github_account": "agy-account"}}}))
 
     def run_cli(text, *options, run=None) -> Answer:
         commands = []
@@ -140,6 +144,24 @@ def test_the_header_may_be_in_any_case(find, change):
 def test_any_other_header_is_no_task_table_and_the_reason_names_every_column(find, columns):
     answer = find(header(columns) + line(["a", "A", "agy", "$agent_task_priced", "none", "2", "1", "x"][: len(columns)]))
     assert answer.code == 2 and all(column.lower() in answer.reason.lower() for column in COLUMNS)
+
+
+@pytest.mark.parametrize("line_break", ["\v", "\u2028"], ids=["vertical tab", "U+2028"])
+def test_a_soft_line_break_in_a_cell_does_not_end_the_row(find, line_break):
+    broken = line(["b", "Title of b", "agy", "$agent_task_priced", "none", "2", "1", f"Ask agy.{line_break}Then rest."])
+    answer = find(header() + row("a") + broken + row("c"))
+    assert answer.ids == ["a", "b", "c"]
+    assert all(words in answer.output["tasks"][1]["next_step"] for words in ("Ask agy.", "Then rest."))
+
+
+def test_a_typed_vertical_bar_is_part_of_its_cell(find):
+    """In the text it stands as \\|."""
+    typed = line(["b", "Read \\| write", "agy", "$agent_task_priced", "none", "4", "2", "Run a \\| b."])
+    answer = find(header() + row("a", savings="3") + typed + row("c", savings="1"))
+    assert answer.ids == ["a", "b", "c"]
+    task = answer.output["tasks"][1]
+    assert (task["title"], task["next_step"]) == ("Read | write", "Run a | b.")
+    assert (task["owner"], task["state"], task["blocked_by"], task["nn_savings"], task["nn_cost"]) == ("agy", "agent_task_priced", [], 4, 2)
 
 
 def test_pending_suggestions_are_ignored(find):
@@ -323,6 +345,20 @@ def test_with_owner_only_exactly_that_owners_tasks_are_listed(find):
     assert sorted(find(text).ids) == ["a", "b", "c", "d"]
 
 
+@pytest.mark.parametrize(
+    ("name", "rows"),
+    [("agy", ""), ("agy", row("mine", blocked_by="user")), ("nn-leader", ""), ("nn-leader", row("mine", owner="nn-leader", blocked_by="user"))],
+    ids=["no task", "only a blocked task", "nn-leader without a task", "nn-leader with a blocked task"],
+)
+def test_an_agent_with_nothing_to_pick_gets_the_park_command_but_not_nn_leader(find, name, rows):
+    answer = find(header() + rows, "--pickable-by", name)
+    assert answer.code == 1
+    if name == "nn-leader":  # it never parks
+        assert "named_agent_park" not in answer.reason and re.search(r"\bend\b[^.]*\bturn\b", answer.reason)
+    else:
+        assert re.search(rf"\bnamed_agent_park {name} agy-account(?![\w-])", answer.reason)
+
+
 def test_with_pickable_by_the_agents_own_tasks_and_good_unclaimed_ones_are_listed(find):
     answer = find(
         header()
@@ -469,3 +505,30 @@ def test_it_runs_as_a_module_and_help_exits_0():
     module = "nn.agent_systems.agent_tasks.agent_tasks_next_unblocked_find"
     done = subprocess.run([sys.executable, "-m", module, "--help"], capture_output=True, text=True, check=False)
     assert done.returncode == 0 and "--pickable-by" in done.stdout
+
+
+# --- parse_agent_tasks_table
+
+
+def test_the_function_returns_every_row_in_the_tables_order():
+    next_step = "Ask **agy**, as [its page](https://example.com/agy) says"
+    table = [
+        header(),
+        line(["waits", "Title of waits", "[tools_manager](https://example.com/tools)", "$agent_task_vetted", "#open, gone", "2", "1", next_step]),
+        row("open", blocked_by=""),
+        row("finished", state="$agent_task_done"),
+        row("dropped", state="$agent_task_dropped"),
+    ]
+    tasks = parse_agent_tasks_table("Before it.\n\n" + "".join(table) + "\nAfter it.\n")
+    assert [(task.task_id, task.title, task.owner, task.state, task.blocked_by, task.next_step) for task in tasks] == [
+        ("waits", "Title of waits", "tools_manager", "agent_task_vetted", ("open", "gone"), next_step),
+        ("open", "Title of open", "agy", "agent_task_priced", (), "Next for open"),
+        ("finished", "Title of finished", "agy", "agent_task_done", (), "Next for finished"),
+        ("dropped", "Title of dropped", "agy", "agent_task_dropped", (), "Next for dropped"),
+    ]
+
+
+@pytest.mark.parametrize("text", ["No table here.\n", header() + row("a") + row("b", owner="")], ids=["no table", "a bad row"])
+def test_the_function_raises_its_own_error(text):
+    with pytest.raises(AgentTasksError):
+        parse_agent_tasks_table(text)

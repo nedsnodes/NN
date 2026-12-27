@@ -381,9 +381,60 @@ def test_create_links_names_by_the_same_rules_and_none_in_square_brackets(google
     assert doc.view() == real(f"{expected or line}\n\nThen <{CONTROL}>.\n") and out["warnings"] == []
 
 
+def test_create_links_names_in_a_heading_that_starts_with_a_code_blocks_closing_edge(google, titles, create) -> None:
+    doc, _ = create("Intro.\n\n```\ncat tools__contract\n```\n\n## About tools__contract\n\nEnd.\n")
+    assert doc.view() == real("Intro.\n\n\ue907cat tools__contract\n\ue907About <tools__contract>\n\nEnd.\n")
+
+
 def test_create_warns_of_a_title_that_two_docs_have(google, titles, create) -> None:
     doc, out = create(f"See {TWIN} and {CONTROL}.\n")
     assert doc.view() == real(f"See {TWIN} and <{CONTROL}>.\n") and TWIN in "\n".join(out["warnings"]), out
+
+
+# Section 7: the writing guide for a new doc's subtype.
+
+GUIDE_ID = "IdGuide_0123456789-abcdefghijklmnopqrstuvwxy"
+GUIDE = "HLD_writing__runbook"
+
+
+def _assert_names_guide(out: dict) -> None:
+    guide = out["writing_guide"]
+    assert address(GUIDE_ID) in guide and guide.count("https://") == 1 and "compare" in guide.lower(), out
+
+
+def test_create_gives_the_writing_guide_for_the_last_part_of_the_title(google, titles, create) -> None:
+    others = {"IdOther_0123456789-abcdefghijklmnopqrstuvwxy": "other_writing__runbook", "IdBoth_0123456789-abcdefghijklmnopqrstuvwxyz": f"other__{GUIDE}"}
+    keep_titles(google, {**TITLES, **others, GUIDE_ID: GUIDE})
+    _, out = create("Text.\n", title="some__other__HLD")
+    _assert_names_guide(out)
+
+
+def test_create_finds_the_writing_guide_when_no_list_of_titles_is_kept(google, folder, run_command) -> None:
+    _add_file(google, GUIDE_ID, "contract_writing__runbook", "folder__below")
+    _assert_names_guide(run_command("create", "--title", "some_page__contract").out)
+
+
+@pytest.mark.parametrize(
+    ("title", "guide"),
+    [
+        ("some_page__AA", GUIDE),
+        ("some_HLD", GUIDE),
+        ("some__HLD_notes", GUIDE),
+        ("some_page__HLD", "hld_writing__runbook"),
+        ("some_page__HLD", f"NN_{GUIDE}"),
+    ],
+    ids=["another_subtype", "no_subtype", "not_at_the_end", "guide_in_other_letter_case", "guide_with_words_in_front"],
+)
+def test_create_names_no_writing_guide_that_does_not_fit(google, titles, run_command, title, guide) -> None:
+    keep_titles(google, {**TITLES, GUIDE_ID: guide})
+    result = run_command("create", "--title", title)
+    assert result.state == "ok" and "writing_guide" not in result.out, result
+
+
+def test_create_works_without_the_writing_guide_when_the_titles_can_not_be_read(google, folder, run_command) -> None:
+    google.list_failure = 503
+    result = run_command("create", "--title", "some_page__HLD")
+    assert (result.state, result.exit_code) == ("ok", 0) and "writing_guide" not in result.out, result
 
 
 # Section 4: the link of the replaced text, and a replacement with the same text.
@@ -408,14 +459,30 @@ def replace(request, google, run_ok, apply):
         ("old words", "tools__contract", True, "See <tools__contract> now, stop."),
         ("old words", f"[this]({OTHER}2) and tools__contract", True, f"See [this]({OTHER}2) and <tools__contract> now, stop."),
         ("old words", "all of tools__contract", False, "See all of <tools__contract> now, stop."),
+        ("old", "tools__contract", True, f"See <tools__contract>[ words]({OTHER}) now, stop."),
+        ("old", "all of tools__contract", False, f"See all of <tools__contract>[ words]({OTHER}) now, stop."),
+        ("d w", f"[this]({OTHER}2)", True, f"See [ol]({OTHER})[this]({OTHER}2)[ords]({OTHER}) now, stop."),
     ],
-    ids=["more_than_a_name", "one_name", "a_link_of_its_own", "link_dropped"],
+    ids=[
+        *("more_than_a_name", "one_name", "a_link_of_its_own", "link_dropped"),
+        *("one_name_in_a_link", "link_dropped_in_a_link", "a_link_of_its_own_in_a_link"),
+    ],
 )
 def test_a_kept_link_and_a_name(google, titles, replace, find, new, preserve_link, expected) -> None:
     doc = google.add(google.text("See "), google.text("old words", link=OTHER), google.text(" now, stop.\n"), title=OWN_TITLE)
     replace(find, new, preserve_link=preserve_link)
     replace("stop", CONTROL)
     assert doc.view() == real(expected.replace("stop", f"<{CONTROL}>") + "\n")
+
+
+@pytest.mark.parametrize("in_a_list", [False, True], ids=["edit-insert", "doc_change_list"])
+def test_a_name_put_into_a_link_leaves_its_other_words_their_address(google, titles, run_ok, apply, in_a_list) -> None:
+    doc = google.add(google.text("See "), google.text("old words", link=OTHER), google.text(" now.\n"), title=OWN_TITLE)
+    if in_a_list:
+        apply({"op": "insert_after", "find": "old", "text": " tools__contract"})
+    else:
+        run_ok("edit-insert", "--after", "old", "--text", " tools__contract")
+    assert doc.view() == real(f"See [old]({OTHER}) <tools__contract>[ words]({OTHER}) now.\n")
 
 
 def test_the_same_text_is_not_written_although_it_holds_a_name(google, titles, replace) -> None:
@@ -1273,13 +1340,14 @@ def test_a_read_shows_only_the_words_of_a_linked_name_that_is_pending_deletion(g
     assert CONTRACT_URL in json.dumps(out["links"])
 
 
-def test_a_read_shows_a_link_that_is_only_suggested_on_text_that_was_there(google, titles, run_ok) -> None:
+def test_a_read_shows_a_link_that_is_only_suggested_on_text_that_was_there(google, titles, run_ok, run_mcp_tool) -> None:
     doc = google.add(google.text("See this now.\n"), title=OWN_TITLE)
     for token in doc.tokens[5:9]:
         token["style_changes"] = {"suggest.a": {"link": {"url": OTHER}}}
     doc.add_thread("suggestion", "suggest.a", "The user")
     out = run_ok("read")
     assert out["text"].rstrip("\n") == f"See [+SUGGESTED_LINK:[this]({OTHER})] now.", out
+    assert run_mcp_tool("gdocs_read", doc_id_or_url=google.doc_id)["text"] == out["text"]
     assert OTHER in json.dumps(out["links"]) and [suggestion["type"] for suggestion in out["suggestions"]] == ["style"], out
 
 

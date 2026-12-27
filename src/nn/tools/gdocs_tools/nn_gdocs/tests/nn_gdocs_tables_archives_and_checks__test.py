@@ -759,6 +759,15 @@ def test_list_folder_gives_every_file_below_except_trashed_ones(folder, run_comm
     assert "Below" in next(f["folder"] for f in files if f["name"] == "Deep doc")
 
 
+def test_list_folder_looks_into_every_one_of_many_folders(folder, run_command) -> None:
+    names = [f"Folder {number}" for number in range(45)]
+    folder.folders |= {name: [folder.nn_folder_id] for name in names}
+    for number, name in enumerate(names):
+        folder.add(folder.text(HEADER), doc_id=f"ManyDocs{number:02}_abcdefghijklmnopqrstuvwx", title=f"Doc in {name}").drive = {"parents": [name]}
+    listed = [f["name"] for f in run_command("list-folder").out["files"]]
+    assert sorted(name for name in listed if name.startswith("Doc in")) == sorted(f"Doc in {name}" for name in names), listed
+
+
 def test_read_takes_an_exact_title_and_never_guesses(folder, run_command, monkeypatch) -> None:
     assert "Text of Deep doc." in run_command("read", "Deep doc").out["text"]
     result = run_command("read", "Deep")
@@ -978,6 +987,17 @@ def test_a_doc_needs_a_new_cold_read_after_more_than_30_changed_words(folder, ru
     assert run_command("check_cold_read", folder.doc_id).state == state
 
 
+@pytest.mark.parametrize("line", ["Read to use:", "Read to change:"])
+def test_words_changed_in_a_header_line_on_what_to_read_need_no_new_cold_read(folder, run_command, line) -> None:
+    pages = " ".join(f"page{i}" for i in range(40))
+    doc = folder.add(folder.text(f"{HEADER}{line} {pages}\nRelated: a\n{OLD_TEXT}\n"), title="Page")
+    doc.drive = {"parents": [folder.nn_folder_id]}
+    _save_cold_read(folder.doc_id, OLD_TEXT)
+    assert run_command("check_cold_read", folder.doc_id).state == "current"
+    doc.someone_inserts("Some words", MORE)
+    assert run_command("check_cold_read", folder.doc_id).state == "changed"
+
+
 @pytest.mark.parametrize("record", ["not JSON", "[]", '{"text": "a"}', '{"read_at": "x", "text": 5}'])
 def test_a_cold_read_record_that_can_not_be_used_is_unknown(folder, run_command, record) -> None:
     folder.add(folder.text(HEADER + "Text.\n")).drive = {"parents": [folder.nn_folder_id]}
@@ -1034,6 +1054,8 @@ COLD_READ_COMMANDS = {
     "edit-append": ["--text", "NEW"],
     "suggest-replace": ["--find", "beta", "--replace", "NEW"],
     "suggest-insert": ["--after", "beta", "--text", "NEW"],
+    "edit-link": ["--text", "beta", "--url", "https://example.com/"],
+    "accept-suggestion": ["--suggestion-id", "suggest.a"],
 }
 COLD_READ_TOOLS = {
     "gdocs_read": {},
@@ -1060,7 +1082,8 @@ def cold_read_line(google, run_command, run_mcp_tool):
 
 @pytest.mark.parametrize("name", [*COLD_READ_COMMANDS, *COLD_READ_TOOLS])
 def test_every_result_says_that_a_cold_read_is_due(google, cold_read_line, name) -> None:
-    google.add(google.text(HEADER + "Some beta.\n"))
+    doc = google.add(google.text(HEADER + "Some beta."), google.text(" More.", inserted_by="suggest.a"), google.text("\n"))
+    doc.add_thread("suggestion", "suggest.a", "Agent")
     _save_cold_read("Another", "")
     line = cold_read_line(name)
     assert isinstance(line, str) and line, line

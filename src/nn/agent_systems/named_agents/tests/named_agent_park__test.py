@@ -161,9 +161,9 @@ def merge_a_pull_request_that_someone_else_added_to(box):
     box.git("update-ref", "refs/pull/7/head", added, folder=box.origin)
 
 
-def commit_on_a_branch(box, branch):
+def commit_on_a_branch(box, branch, file="work"):
     box.git("switch", "-q", "-c", branch)
-    box.commit("work")
+    box.commit(file)
     box.git("switch", "-q", "--detach", "origin/main")
 
 
@@ -190,6 +190,44 @@ def test_an_agent_that_is_not_ready_is_not_parked(ready, park, change, options):
     code, output = park(*options)
     assert (code, output["output_state"], output["changed"], output["warnings"]) == (1, "not_ready_to_park", False, [])
     assert len(output["reasons"]) == 1 and "next" not in output and ready.started() == [] and state(ready) == before
+
+
+def pushes(reason, branch):
+    """Whether the reason gives the git push command for this branch."""
+    return re.search(rf"\bgit\b[^\n]*\bpush\b[^\n]*\b{re.escape(branch)}(?![\w/-])", reason)
+
+
+UNPUSHED = {
+    "on a branch that isn't checked out": (lambda box: commit_on_a_branch(box, "trial/holds-it"), "trial/holds-it"),
+    "on the branch that is checked out": (lambda box: (box.git("switch", "-q", "-c", "trial/holds-it"), box.commit("work")), "trial/holds-it"),
+    "on a checked-out branch that isn't named for NAME": (lambda box: (box.git("switch", "-q", "-c", "fix-x"), box.commit("work")), "fix-x"),
+    "on no branch": (lambda box: box.commit("work"), None),
+}
+
+
+@pytest.mark.parametrize(("change", "holder"), UNPUSHED.values(), ids=UNPUSHED)
+def test_the_reason_names_only_the_branch_that_holds_the_commit_and_says_how_to_push_it(ready, park, change, holder):
+    commit_on_a_branch(ready, "trial/pushed", file="pushed")
+    push(ready, "trial/pushed")
+    change(ready)
+    [reason] = park()[1]["reasons"]
+    assert "trial/pushed" not in reason and [name for name in ("trial/holds-it", "fix-x") if name in reason] == ([holder] if holder else [])
+    if holder == "trial/holds-it":
+        assert pushes(reason, holder)
+    else:  # Git hooks refuse to push another branch than NAME's
+        assert re.search(r"\b(make|create|switch -c)\b.*\bpush\b", reason, re.DOTALL) and not pushes(reason, "fix-x")
+        assert holder or re.search(r"\b(no|any) branch\b", reason)
+
+
+def test_each_branch_with_an_unpushed_commit_gets_a_reason_of_its_own(ready, park):
+    branches = ["trial/one", "trial/two"]
+    for branch in branches:
+        commit_on_a_branch(ready, branch, file=branch.replace("/", "-"))
+    reasons = park()[1]["reasons"]
+    assert len(reasons) == 2
+    for branch, other in (branches, branches[::-1]):
+        [reason] = [reason for reason in reasons if branch in reason]
+        assert pushes(reason, branch) and other not in reason
 
 
 def test_every_failed_check_is_listed_together(ready, park):
@@ -576,10 +614,10 @@ def test_a_new_turn_that_ends_over_an_hour_after_the_users_message_makes_the_qui
 # --- the second check, after a new turn
 
 
-LEFT_BEHIND = {
-    "an uncommitted change": lambda box: (box.worktree / "new").write_text("new"),
-    "a commit that isn't on origin": lambda box: box.commit("work"),
-    "such a commit on another branch of NAME's": lambda box: commit_on_a_branch(box, "trial/other"),
+LEFT_BEHIND = {  # what the turn leaves, and the branch that the message must name
+    "an uncommitted change": (lambda box: (box.worktree / "new").write_text("new"), ""),
+    "a commit that isn't on origin": (lambda box: box.commit("work"), ""),
+    "such a commit on another branch of NAME's": (lambda box: commit_on_a_branch(box, "trial/other"), "trial/other"),
 }
 
 
@@ -594,13 +632,13 @@ def assert_cancelled_with_a_message(box, code, park):
     assert output["reasons"] and all(reason in message for reason in output["reasons"]) and re.search(r"park again\b", message)
 
 
-@pytest.mark.parametrize("change", LEFT_BEHIND.values(), ids=LEFT_BEHIND)
-def test_a_new_turn_that_leaves_work_behind_cancels_the_park_and_tells_the_agent(ready, helper, park, change):
+@pytest.mark.parametrize(("change", "branch"), LEFT_BEHIND.values(), ids=LEFT_BEHIND)
+def test_a_new_turn_that_leaves_work_behind_cancels_the_park_and_tells_the_agent(ready, helper, park, change, branch):
     busy(ready, 0, 5)
     busy(ready, 30, 33)
     ready.at(31, lambda: change(ready))
     code, _ = helper(quiet_wait_s=60)
-    assert NAME in ready.tmux
+    assert NAME in ready.tmux and branch in ready.messages[0][0]
     assert_cancelled_with_a_message(ready, code, park)
 
 

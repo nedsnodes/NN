@@ -32,7 +32,7 @@ Each line says what codex has today. No codex agent works as an independent peer
 
 Google Docs keep their revision history, so a past review can be replayed:
 
-1. Pick past review rounds, for example the 2026-12-04 Codex reviews on [NN\_\_AA](../../../../../../NN__AA.md) and [naming\_\_AA](../../../../PIA/naming__AA.md).
+1. Pick past review rounds, for example the 2026-12-04 Codex reviews on [NN\_\_AA](../../../../../../NN__AA.md) and [naming\_\_AA](../../../../pinfo/naming__AA.md).
 2. For each, export the doc's revision from just before the review to Markdown. The export leaves out the comments and suggestions that the first reviewers saw, so pick rounds that started with none open.
 3. Create two identical docs from that Markdown, and run the same review on each, with the same model, effort and instructions: (A) agy calls Codex as a subagent, as today; (B) agy asks for the review in one message, and Codex reviews the copy directly as a peer and puts its findings there as comments.
 4. Score both against the comments and suggestions that the user later accepted or acted on. Two findings match if they name the same problem in the same place, however they are worded. Have someone who doesn't know which way found it judge each finding that matches none, and count the valid ones separately. Measure the tokens spent by all agents, the context added to agy's session (in B, whatever it reads of codex's comments), wall time and findings, with the A/B harness (src/nn/operations/efficiency/).

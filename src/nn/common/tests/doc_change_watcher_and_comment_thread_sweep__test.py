@@ -1,4 +1,4 @@
-"""tools__contract, section 10, and prose_info__contract, sections 4 and 8: doc_change_watcher runs the real comment_thread_sweep, and understands its answer.
+"""tools__contract, section 10, and docs_system__contract, sections 4 and 8: doc_change_watcher runs the real comment_thread_sweep, and understands its answer.
 
 The sweep runs as a process, with a settings file in a home folder of its own, a fake nn-gdocs, and fakes of the programs that close a thread and send a message.
 """
@@ -68,7 +68,7 @@ SWEEP = """
 import subprocess, sys
 from datetime import datetime
 from pathlib import Path
-from nn.PIA.prose_info.comment_thread_sweep.comment_thread_sweep import run_comment_thread_sweep_cli
+from nn.pinfo.docs_system.comment_thread_sweep.comment_thread_sweep import run_comment_thread_sweep_cli
 folder, now, *arguments = sys.argv[1:]
 
 def send(command, **options):
@@ -102,7 +102,7 @@ def _watcher(tmp_path: Path, capsys: pytest.CaptureFixture[str], *, doc_ids: lis
         (programs / name).write_text(f"#!{sys.executable}\n{values}\n{program}")
         (programs / name).chmod(0o755)
     environment = {"HOME": str(home), "NN_GDOCS_BIN": str(programs / "nn-gdocs"), "PATH": "/usr/bin:/bin"}
-    sweep = [sys.executable, "-m", "nn.PIA.prose_info.comment_thread_sweep"]
+    sweep = [sys.executable, "-m", "nn.pinfo.docs_system.comment_thread_sweep"]
 
     def run_command(command: list[str], *, timeout_s: float) -> SimpleNamespace | subprocess.CompletedProcess[str]:
         """The real sweep, and fakes of the watcher's other calls, which find nothing to do."""

@@ -105,6 +105,7 @@ def test_a_write_with_no_clear_answer_says_that_it_may_have_landed(google, run_c
     assert MAY_HAVE_LANDED.search(tool_result.get("raised", "")), tool_result
     assert re.search(r"\bread\b", tool_result["raised"], re.IGNORECASE), tool_result
     assert _names_the_cause(result.reasons, failure) and _names_the_cause(tool_result["raised"], failure), (result, tool_result)
+    assert google.writes_received == 2 and not google.waits  # one by the command, one by the tool
 
 
 @each_writing_command
@@ -130,13 +131,50 @@ def test_a_write_that_google_clearly_refuses_does_not_say_that_it_may_have_lande
     assert doc.snapshot() == before
 
 
+def _says_that_google_did_not_save_it(words: str) -> bool:
+    named = "commentUpdateState" in words and "ALL_FAILED_UNKNOWN_REASON" in words
+    return named and MAY_HAVE_LANDED.search(words) is not None and re.search(r"\bread\b", words, re.IGNORECASE) is not None
+
+
+@pytest.mark.parametrize("name", ["comment", "suggest-replace", "doc_change_list_apply"])
+def test_a_comment_or_suggestion_that_google_did_not_save_is_no_clear_answer(google, run_command, doc, tmp_path, name) -> None:
+    """Google answers with HTTP 200, and only commentUpdateState says it."""
+    google.write_failure = "NOT_SAVED"
+    path = tmp_path / "changes.json"
+    path.write_text(json.dumps(CHANGES))
+    argv = {command.name: command.argv for command in FINDING_COMMANDS}.get(name) or ["--changes", str(path), "--mode", "suggest"]
+    result = run_command(name, google.doc_id, *argv)
+    assert (result.state, result.exit_code) == ("error", 2) and _says_that_google_did_not_save_it(result.reasons), result
+    assert "changes" not in result.out and google.writes_received == 1, result
+
+
+def test_suggestions_that_google_did_not_save_leave_the_other_doc_applied(google, run_mcp_tool) -> None:
+    first = google.add(google.text(SUGGEST_HEADER + "A beta.\n"))
+    second = google.add(google.text(SUGGEST_HEADER + "B beta.\n"), doc_id="SecondDoc_abcdefghijklmnopqrstuvwxyz")
+    google.before_write = lambda: setattr(google, "write_failure", "NOT_SAVED" if google.writes_received == 1 else None)
+    out = run_mcp_tool("gdocs_doc_change_list_apply", changes=[CHANGES[0] | {"doc": doc.doc_id} for doc in (first, second)])
+    failed, applied = out["docs"]
+    assert (failed["output_state"], failed["changed"]) == ("error", None) and _says_that_google_did_not_save_it(" ".join(failed["reasons"])), out
+    assert (applied["output_state"], applied["changed"], out["output_state"]) == ("applied", True, "error"), out
+    assert google.writes_received == 2 and "B NEW." in second.view(), out
+
+
+def test_header_changes_are_unverified_when_google_says_that_it_did_not_save_their_write(google, run_mcp_tool) -> None:
+    google.add(google.text(SUGGEST_HEADER + "A beta here.\n"))
+    google.after_write = lambda: setattr(google, "write_failure", "NOT_SAVED")  # the suggestions are written first
+    header_change = {"op": "replace", "find": "Owner: x", "text": "Owner: y"}
+    out = run_mcp_tool("gdocs_doc_change_list_apply", doc_id_or_url=google.doc_id, changes=[header_change, *CHANGES])
+    assert out["output_state"] == "error" and [change["status"] for change in out["changes"]] == ["unverified", "applied"], out
+    assert re.search(r"\bread\b", " ".join(out["reasons"]), re.IGNORECASE) and google.writes_received == 2, out
+
+
 @pytest.mark.parametrize("failure", NO_CLEAR_ANSWER, ids=_name)
 def test_a_doc_change_list_with_no_clear_answer_says_that_it_may_have_landed(google, run_mcp_tool, doc, failure) -> None:
     google.write_failure = failure
     out = run_mcp_tool("gdocs_doc_change_list_apply", doc_id_or_url=google.doc_id, changes=CHANGES)
     assert out.get("output_state", "error") == "error", out
     assert MAY_HAVE_LANDED.search(json.dumps(out)) and re.search(r"\bread\b", json.dumps(out), re.IGNORECASE), out
-    assert _names_the_cause(json.dumps(out), failure), out
+    assert _names_the_cause(json.dumps(out), failure) and google.writes_received == 1, out
 
 
 @pytest.mark.parametrize("status", [400, 403])
@@ -160,6 +198,7 @@ def test_create_with_no_clear_answer_says_to_look_for_the_title_in_the_folder(go
     for words in (result.reasons, tool_result.get("raised", "")):
         assert MAY_HAVE_LANDED.search(words) and "title" in words.lower() and "folder" in words.lower(), words
         assert _names_the_cause(words, failure), words
+    assert google.writes_received == 2  # one by the command, one by the tool
 
 
 @pytest.mark.parametrize("status", [400, 403])
@@ -219,7 +258,7 @@ def test_the_sweep_with_no_clear_answer_says_that_it_may_have_landed(google, run
     google.write_failure = failure
     result = _sweep(google, run_sweep_resolve)
     assert (result.state, result.exit_code) == ("error", 2) and MAY_HAVE_LANDED.search(result.reasons), result
-    assert _names_the_cause(result.reasons, failure), result.reasons
+    assert _names_the_cause(result.reasons, failure) and google.writes_received == 1, result.reasons
 
 
 @pytest.mark.parametrize("failure", NO_CLEAR_ANSWER, ids=_name)
@@ -237,6 +276,14 @@ def test_the_sweep_that_google_clearly_refuses_does_not_say_that_it_may_have_lan
     assert (result.state, result.exit_code) == ("error", 2) and not MAY_HAVE_LANDED.search(result.reasons), result
 
 
+@pytest.mark.parametrize("command", [c for c in WRITING_COMMANDS if c.name in ("format-tables", "edit-replace-all")], ids=lambda c: c.name)
+def test_a_write_that_can_not_be_tied_to_a_version_is_an_error(google, run_command, doc, command) -> None:
+    """Google hides the revision ID from an account that may not edit the doc."""
+    doc.hides_revision = True
+    result = run_command(command.name, google.doc_id, *command.argv)
+    assert (result.state, result.exit_code, google.writes_received) == ("error", 2, 0), result
+
+
 SOMEONE_ELSES_CHANGES = {
     "moves_the_text": lambda doc: doc.someone_inserts("First", "Another line.\n"),
     "adds_the_same_text_above": lambda doc: doc.someone_inserts("First", "A beta that came later.\n"),
@@ -245,7 +292,9 @@ SOMEONE_ELSES_CHANGES = {
 }
 
 
-@pytest.mark.parametrize("command", [*FINDING_COMMANDS, WRITING_COMMANDS[len(FINDING_COMMANDS)]], ids=lambda c: c.name)
+@pytest.mark.parametrize(
+    "command", [*FINDING_COMMANDS, *(c for c in WRITING_COMMANDS if c.name in ("format-tables", "edit-replace-all"))], ids=lambda c: c.name
+)
 @pytest.mark.parametrize("through_mcp", [False, True], ids=["command", "mcp"])
 @pytest.mark.parametrize("change", SOMEONE_ELSES_CHANGES.values(), ids=SOMEONE_ELSES_CHANGES)
 def test_a_doc_that_changed_after_the_read_is_a_conflict_and_nothing_is_written(google, run_command, run_mcp_tool, doc, command, change, through_mcp) -> None:
@@ -382,7 +431,7 @@ def test_a_token_with_a_line_break_is_an_error_that_does_not_show_it(google, run
     token_file.write_text(json.dumps(json.loads(token_file.read_text()) | {"token": "firsthalf\nsecondhalf"}))
     commands = [
         ["read", google.doc_id],
-        ["export", google.doc_id, "--drive-export"],
+        ["export", google.doc_id],
         ["edit-append", google.doc_id, "--text", "NEW"],
         ["create", "--title", "Fresh"],
     ]
@@ -393,7 +442,7 @@ def test_a_token_with_a_line_break_is_an_error_that_does_not_show_it(google, run
         assert "firsthalf" not in shown and "secondhalf" not in shown, shown
     for tool, arguments in (
         ("gdocs_read", {"doc_id_or_url": google.doc_id}),
-        ("gdocs_export_md", {"doc_id_or_url": google.doc_id, "drive_export": True}),
+        ("gdocs_export_md", {"doc_id_or_url": google.doc_id}),
         ("gdocs_edit_append", {"doc_id_or_url": google.doc_id, "text": "NEW"}),
         ("gdocs_create", {"title": "Fresh"}),
     ):
@@ -539,25 +588,22 @@ def test_an_added_blank_line_is_applied_only_while_it_is_there(google, run_mcp_t
     assert out["output_state"] == ("applied" if status == "applied" else "partly_applied"), out
 
 
-# Google's rate limit: HTTP 429.
+# Google's rate limit: HTTP 429, or 403 with a rate limit as its reason.
 
 
 @pytest.fixture
-def limit(google, monkeypatch):
+def limit(google):
     """Answer reads or writes with 429 until the command has waited this many times, and then do what then says. Returns the list of its waits, in seconds."""
-    waits: list[float] = []
 
     def start(kind: str, ends_after: int, then: Callable[[], None] = lambda: None) -> list[float]:
-        def sleep(seconds: float) -> None:
-            waits.append(seconds)
-            if len(waits) == ends_after:
+        def after_wait() -> None:
+            if len(google.waits) == ends_after:
                 setattr(google, f"{kind}_failure", None)
                 then()
 
-        # Without raising=False, code that never waits would fail for the missing name, not for what it does.
-        monkeypatch.setattr("nn_gdocs.google_docs_client.sleep", sleep, raising=False)
+        google.after_wait = after_wait
         setattr(google, f"{kind}_failure", 429)
-        return waits
+        return google.waits
 
     return start
 
@@ -679,3 +725,224 @@ def test_the_second_write_of_a_doc_change_list_at_the_rate_limit_is_sent_again(g
     assert (out["output_state"], out["write_mode"]) == ("applied", "MIXED") and [c["status"] for c in out["changes"]] == ["applied"] * 2, out
     assert "Owner: y" in doc.view(accepted=False) and "beta" in doc.view(accepted=False) and doc.view().count("NEW") == 1
     assert google.writes_received == 3 and _is_one_first_wait(waits), waits
+
+
+def _forbidden(reason: str) -> bytes:
+    """The body of an HTTP 403. Google gives a reason in capitals in details, and one in the older form in errors."""
+    if reason.isupper():
+        info = {"@type": "type.googleapis.com/google.rpc.ErrorInfo", "reason": reason, "domain": "googleapis.com"}
+        error = {"code": 403, "message": "Something about the request.", "status": "PERMISSION_DENIED", "details": [info]}
+    else:
+        words = "Something about the request."
+        error = {"code": 403, "message": words, "errors": [{"domain": "usageLimits", "reason": reason, "message": words}]}
+    return json.dumps({"error": error}).encode()
+
+
+READ_DOC, LIST_FOLDER, REPLACE_BETA = ["read"], ["list-folder"], ["edit-replace", "--find", "beta", "--replace", "NEW"]
+
+
+def _run_with_failures(google, run_command, argv: list[str], *failures: int | bytes):
+    """Run a command whose first requests to Google, or first writes if it writes, are answered with these failures."""
+    setattr(google, "next_write_failures" if argv is REPLACE_BETA else "next_read_failures", [*failures])
+    return run_command(argv[0], *([] if argv is LIST_FOLDER else [google.doc_id]), *argv[1:])
+
+
+def _requests(google, argv: list[str]) -> int:
+    return google.writes_received if argv is REPLACE_BETA else google.requests_received
+
+
+@pytest.mark.parametrize(
+    ("argv", "reason"),
+    [(READ_DOC, "rateLimitExceeded"), (REPLACE_BETA, "userRateLimitExceeded"), (REPLACE_BETA, "RATE_LIMIT_EXCEEDED"), (LIST_FOLDER, "RATE_LIMIT_EXCEEDED")],
+    ids=["read", "write", "write_new_form", "drive_list_new_form"],
+)
+def test_a_403_whose_reason_is_a_rate_limit_is_sent_again(google, run_command, doc, argv, reason) -> None:
+    result = _run_with_failures(google, run_command, argv, _forbidden(reason))
+    assert result.state == "ok" and _is_one_first_wait(google.waits), (result, google.waits)
+    assert argv is not REPLACE_BETA or doc.view().count("NEW") == 1
+
+
+@pytest.mark.parametrize(
+    ("argv", "failures", "last"),
+    [
+        (READ_DOC, [429, _forbidden("rateLimitExceeded")] * 2, 403),
+        (REPLACE_BETA, [_forbidden("RATE_LIMIT_EXCEEDED"), 429] * 2, 429),
+        (REPLACE_BETA, [_forbidden("userRateLimitExceeded")] * 4, 403),
+    ],
+    ids=["read_mixed", "write_mixed", "write_403_only"],
+)
+def test_rate_limits_of_both_kinds_have_one_count_of_three_more_tries(google, run_command, doc, argv, failures, last) -> None:
+    before = doc.snapshot()
+    result = _run_with_failures(google, run_command, argv, *failures)
+    assert (result.state, result.exit_code) == ("error", 2) and _names_the_cause(result.reasons, last), result
+    assert not MAY_HAVE_LANDED.search(result.reasons) and doc.snapshot() == before, result
+    assert _requests(google, argv) == 4 and _are_the_three_waits(google.waits), google.waits
+
+
+@pytest.mark.parametrize(
+    ("argv", "body"),
+    [
+        (REPLACE_BETA, _forbidden("insufficientFilePermissions")),
+        (REPLACE_BETA, _forbidden("IAM_PERMISSION_DENIED")),
+        (LIST_FOLDER, _forbidden("dailyLimitExceeded")),
+        (REPLACE_BETA, _forbidden("sharingRateLimitExceeded")),
+        (REPLACE_BETA, b'{"error": {"code": 403, "message": "Rate limit exceeded."}}'),
+        (LIST_FOLDER, b"<html>Forbidden: rateLimitExceeded</html>"),
+        (REPLACE_BETA, b"[]"),
+    ],
+    ids=["no_permission", "no_permission_new_form", "daily_limit", "sharing_limit", "no_reason", "not_json", "not_an_object"],
+)
+def test_any_other_403_is_an_error_at_once(google, run_command, doc, argv, body) -> None:
+    before = doc.snapshot()
+    result = _run_with_failures(google, run_command, argv, body)
+    assert (result.state, result.exit_code) == ("error", 2) and _names_the_cause(result.reasons, 403), result
+    assert _requests(google, argv) == 1 and not google.waits and doc.snapshot() == before
+
+
+# A broken connection to Google.
+
+NOTHING_SENT = re.compile(r"\bnothing\b[^.]*\bsent\b", re.IGNORECASE)
+CONNECTIONS_FAIL = [httpx.ConnectTimeout, httpx.ConnectTimeout, httpx.ConnectError]  # as often as a request is tried
+
+
+def _says_only_that_nothing_was_sent(reason: str) -> bool:
+    advice = re.search(r"\bread the doc|\blook for\b", reason, re.IGNORECASE)
+    return NOTHING_SENT.search(reason) is not None and not MAY_HAVE_LANDED.search(reason) and not advice and _names_the_cause(reason, CONNECTIONS_FAIL[-1])
+
+
+@pytest.mark.parametrize("failures", [[httpx.ConnectError], [httpx.ConnectTimeout, httpx.ConnectError]], ids=["once", "twice"])
+def test_a_read_that_gets_no_connection_is_tried_again(google, run_command, doc, failures) -> None:
+    google.next_read_failures = [*failures]
+    result = run_command("read", google.doc_id)
+    assert result.state == "ok" and "First words." in result.out["text"], result
+    assert google.waits == [1, 3][: len(failures)]
+
+
+def test_a_read_that_never_gets_a_connection_is_an_error_after_three_tries(google, run_command, doc) -> None:
+    google.next_read_failures = [*CONNECTIONS_FAIL]
+    result = run_command("read", google.doc_id)
+    assert (result.state, result.exit_code) == ("error", 2) and not MAY_HAVE_LANDED.search(result.reasons), result
+    assert google.requests_received == 3 and google.waits == [1, 3]
+
+
+@each_writing_command
+def test_a_write_that_gets_no_connection_is_tried_again_and_lands_once(google, run_command, doc, command) -> None:
+    google.next_write_failures = CONNECTIONS_FAIL[:2]
+    before = doc.snapshot()
+    result = run_command(command.name, google.doc_id, *command.argv)
+    assert result.exit_code == 0 and result.out["changed"] is True, result
+    assert doc.snapshot() != before and google.writes_received == 1 and google.waits == [1, 3], google.waits
+
+
+@each_writing_command
+def test_a_write_that_never_gets_a_connection_says_that_nothing_was_sent(google, run_command, doc, command) -> None:
+    google.next_write_failures = [*CONNECTIONS_FAIL]
+    before = doc.snapshot()
+    result = run_command(command.name, google.doc_id, *command.argv)
+    assert (result.state, result.exit_code) == ("error", 2) and _says_only_that_nothing_was_sent(result.reasons), result
+    assert doc.snapshot() == before and google.writes_received == 0 and google.waits == [1, 3], google.waits
+
+
+@pytest.mark.parametrize("failures", [CONNECTIONS_FAIL[:1], CONNECTIONS_FAIL], ids=["once", "three_times"])
+def test_a_write_by_an_mcp_tool_without_a_connection(google, run_mcp_tool, doc, failures) -> None:
+    google.next_write_failures = [*failures]
+    before = doc.snapshot()
+    out = run_mcp_tool("gdocs_edit_replace", doc_id_or_url=google.doc_id, find="beta", replace="NEW")
+    if len(failures) == 1:
+        assert out.get("output_state") == "ok" and doc.view().count("NEW") == 1 and google.waits == [1], out
+    else:
+        assert _says_only_that_nothing_was_sent(out.get("raised", "")) and doc.snapshot() == before and google.waits == [1, 3], out
+
+
+@pytest.mark.parametrize("from_markdown", [False, True])
+@pytest.mark.parametrize("tries", [2, 3])
+def test_create_without_a_connection(google, run_command, tmp_path, tries, from_markdown) -> None:
+    google.next_write_failures = CONNECTIONS_FAIL[:tries]
+    result = _create(run_command, tmp_path, from_markdown)
+    titles = [doc.title for doc in google.docs.values()]
+    if tries == 2:
+        assert result.state == "ok" and titles == ["Fresh page"], result
+    else:
+        assert (result.state, result.exit_code) == ("error", 2) and _says_only_that_nothing_was_sent(result.reasons) and not titles, result
+    assert google.waits == [1, 3]
+
+
+@pytest.mark.parametrize("tries", [2, 3])
+def test_a_doc_change_list_without_a_connection_for_one_of_its_docs(google, run_mcp_tool, tries) -> None:
+    first = google.add(google.text(HEADER + "A beta.\n"))
+    second = google.add(google.text(HEADER + "B beta.\n"), doc_id="SecondDoc_abcdefghijklmnopqrstuvwxyz")
+    google.next_write_failures = CONNECTIONS_FAIL[:tries]
+    out = run_mcp_tool("gdocs_doc_change_list_apply", changes=[CHANGES[0] | {"doc": doc.doc_id} for doc in (first, second)])
+    states = [(d["output_state"], d["changed"]) for d in out["docs"]]
+    assert states == [("applied", True) if tries == 2 else ("error", False), ("applied", True)], out
+    assert ("A NEW." in first.view()) is (tries == 2) and "B NEW." in second.view() and google.waits == [1, 3], out
+    if tries == 3:
+        assert _says_only_that_nothing_was_sent(" ".join(out["docs"][0]["reasons"])), out
+
+
+@pytest.mark.parametrize("command", [_write("read", []), FINDING_COMMANDS[0]], ids=lambda command: command.name)
+@pytest.mark.parametrize("failure", [httpx.ReadTimeout, httpx.ReadError, httpx.RemoteProtocolError], ids=_name)
+@pytest.mark.parametrize("times", [1, 2])
+def test_a_read_without_an_answer_is_sent_once_more(google, run_command, doc, command, failure, times) -> None:
+    google.next_read_failures = [failure] * times
+    before = doc.snapshot()
+    result = run_command(command.name, google.doc_id, *command.argv)
+    if times == 1:
+        assert result.state == "ok" and (command.name == "read" or doc.view().count("NEW") == 1), result
+    else:
+        assert (result.state, result.exit_code) == ("error", 2) and not MAY_HAVE_LANDED.search(result.reasons), result
+        assert google.requests_received == 2 and doc.snapshot() == before
+    assert google.waits == [1]
+
+
+def test_a_doc_change_list_is_checked_although_the_first_read_after_it_gets_no_answer(google, run_mcp_tool, doc) -> None:
+    google.after_write = lambda: google.next_read_failures.append(httpx.ReadTimeout)
+    out = run_mcp_tool("gdocs_doc_change_list_apply", doc_id_or_url=google.doc_id, changes=CHANGES)
+    assert out["output_state"] == "applied" and out["changes"][0]["status"] == "applied", out
+    assert google.waits == [1] and google.writes_received == 1
+
+
+@pytest.mark.parametrize("failure", [httpx.ReadTimeout, httpx.ReadError, httpx.RemoteProtocolError, httpx.WriteError, httpx.WriteTimeout], ids=_name)
+def test_a_write_that_landed_without_an_answer_after_a_failed_connection_is_not_sent_again(google, run_command, doc, failure) -> None:
+    google.next_write_failures, google.write_lands = [httpx.ConnectError, failure], True
+    result = run_command("edit-replace", google.doc_id, "--find", "beta", "--replace", "NEW")
+    assert result.state == "error" and MAY_HAVE_LANDED.search(result.reasons) and _names_the_cause(result.reasons, failure), result
+    assert not NOTHING_SENT.search(result.reasons), result
+    assert google.writes_received == 1 and google.waits == [1] and doc.view().count("NEW") == 1
+
+
+@pytest.mark.parametrize("failure", [400, 403, 500, 503, httpx.UnsupportedProtocol, httpx.LocalProtocolError], ids=_name)
+def test_a_read_that_google_refuses_or_that_is_malformed_is_not_sent_again(google, run_command, doc, failure) -> None:
+    google.next_read_failures = [failure]
+    result = run_command("read", google.doc_id)
+    assert result.exit_code != 0 and google.requests_received == 1 and not google.waits, result
+    assert result.state == "error" or failure == 403, result
+
+
+@pytest.mark.parametrize("failure", [httpx.UnsupportedProtocol, httpx.LocalProtocolError], ids=_name)
+def test_a_malformed_write_is_not_sent_again(google, run_command, doc, failure) -> None:
+    google.next_write_failures = [failure]
+    result = run_command("edit-replace", google.doc_id, "--find", "beta", "--replace", "NEW")
+    assert (result.state, result.exit_code) == ("error", 2) and "beta" in doc.view() and not google.waits, result
+    assert not MAY_HAVE_LANDED.search(result.reasons), result
+
+
+def test_the_tries_after_each_kind_of_failure_are_counted_apart(google, run_command, doc) -> None:
+    failures = [httpx.ConnectError, 429, httpx.ConnectTimeout, 429, 429]
+    google.next_read_failures, google.next_write_failures = [httpx.ReadTimeout, *failures], [*failures]
+    result = run_command("edit-replace", google.doc_id, "--find", "beta", "--replace", "NEW")
+    assert result.state == "ok" and doc.view().count("NEW") == 1, result
+    least_waits = [1, 1, 5, 3, 15, 25, 1, 5, 3, 15, 25]
+    assert len(google.waits) == len(least_waits), google.waits
+    assert all(least <= wait <= least + (2 if least >= 5 else 0) for wait, least in zip(google.waits, least_waits, strict=True)), google.waits
+
+
+def test_a_try_waits_ten_seconds_for_a_connection(google, run_command, doc, monkeypatch) -> None:
+    """The limit is set in the HTTP client that the tool makes itself, so here only that client's way to the network is replaced."""
+    from nn_gdocs.google_docs_client import GoogleDocsClient  # imported here, because the google fixture imports nn_gdocs afresh
+
+    monkeypatch.setattr("nn_gdocs.nn_gdocs__cli.GoogleDocsClient", GoogleDocsClient)
+    monkeypatch.setattr(httpx.HTTPTransport, "handle_request", lambda _transport, request: google.answer(request))
+    result = run_command("edit-replace", google.doc_id, "--find", "beta", "--replace", "NEW")
+    assert result.state == "ok" and google.writes_received == 1, result
+    assert {timeout["connect"] for timeout in google.timeouts} == {10}, google.timeouts

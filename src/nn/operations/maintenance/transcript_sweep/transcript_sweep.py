@@ -3,12 +3,11 @@
 Reads ned-box's ~/.claude/projects/-HOME-NN*/ folders (HOME is the home path with / turned into -) and the Mac copy the Mac pushes to
 ~/.local/state/nn-agents/mac-transcripts/. Script only: it calls no model. It prints one JSON object
 with per-transcript cost and counts plus a list of flags, each with the agent, time and a short,
-secret-redacted excerpt. NN Maintenance__hld §3 says which flags send the window to the Fable judge.
+secret-redacted excerpt. maintenance__AA, section 3 says which flags send the window to the Fable judge.
 """
 
 from __future__ import annotations
 
-import argparse
 import json
 import re
 import sys
@@ -19,11 +18,12 @@ from pathlib import Path
 from typing import Any
 
 from nn.common.claude_api_price__common import price_turn
-from nn.design_to_main.git_and_github.git_hooks_install.git_hook_check import TOKEN_SHAPES, TOKEN_START
+from nn.common.command_frame__common import ToolArgumentParser, print_tool_output
+from nn.common.transcript_read__common import TranscriptRoot, default_roots, list_transcripts, redact
 
 _TOOL_NAME = "transcript_sweep"
 
-# Flag kinds. needs_user_approval and denial send the window to the judge (NN Maintenance__hld §3).
+# Flag kinds. needs_user_approval and denial send the window to the judge (maintenance__AA, section 3).
 NEEDS_USER_APPROVAL = "needs_user_approval"
 DENIAL = "denial"
 MASKED_ERROR = "masked_error"
@@ -138,27 +138,21 @@ _PERMISSION_DENIED = re.compile(r"^Permission to use \w+\b.*has been denied\.?\s
 # A tool whose backend is offline: Claude Code logs it as a config reject, but no permission check refused the call.
 _TOOL_UNAVAILABLE = re.compile(r"^Browser extension is not connected\b")
 _MASKED_ERROR_TEXT = re.compile(r"^Error executing tool \w+\s*$")
-_CLI_USAGE_TEXT = re.compile(r"\b(nn-gdocs|nn-\w+|python -m nn\.[\w.]+): error:")
+# A command names itself in full before the error or, with command_frame__common, by its short name on the line after its usage. The usage names the
+# command in full, or by the same short name (group 1), which another program can have too, so _find_cli_usage_error looks at the call.
+_CLI_USAGE_TEXT = re.compile(
+    r"\b(?:nn-gdocs|nn-\w+|python -m nn\.[\w.]+): error:"
+    r"|\busage: [^⏎]*\bnn\.\w[^⏎]*(?:⏎ {2}[^⏎]*)*⏎ \w+: error:"
+    r"|\busage: (\w+)\b[^⏎]*(?:⏎ {2}[^⏎]*)*⏎ \1: error:"
+)
 _HEREDOC = re.compile(r"<<-?\s*['\"]?(\w+)['\"]?([^\n]*)\n.*?\n\s*\1\b", re.DOTALL)
 # One quoted string on a line, backslash escapes kept inside a double-quoted one, so an escaped quote doesn't end it.
 _QUOTED_ON_LINE = re.compile(r"\"(?:[^\"\\\n]|\\.)*\"|'[^'\n]*'")
 _LONG_QUOTED_MIN_CHARS = 60
-# The token shapes that the pre-push hook refuses, and any other sk- key. Here 20 characters are enough, because a command
-# can show only a part of a token.
-_TOKEN_SHAPES = [rb"sk-[\w-]{20,}", *(re.sub(rb"\{\d+,\}", b"{20,}", shape) for _, shape in TOKEN_SHAPES)]  # the widest sk- first
-_SECRET = re.compile(TOKEN_START + rb"(?:" + b"|".join(_TOKEN_SHAPES) + rb")")
 
 WASTED_WAKE_CACHE_MIN = 100_000
 WASTED_WAKE_OUTPUT_MAX = 300
 BIG_RESULT_CHARS = 20_000
-
-
-@dataclass
-class TranscriptRoot:
-    machine: str
-    path: Path
-    folder_glob: str
-    required: bool = True  # a missing required root means the sweep could not answer (exit 2)
 
 
 @dataclass
@@ -221,10 +215,6 @@ def is_denial(text: str) -> bool:
 def is_user_interrupt(text: str) -> bool:
     """Whether a failed call's result text says the user rejected the call at the prompt."""
     return bool(_USER_INTERRUPT_TEXT.match(text))
-
-
-def redact(text: str) -> str:
-    return _SECRET.sub(b"[REDACTED]", text.encode(errors="replace")).decode(errors="replace")
 
 
 def excerpt(value: Any, limit: int = 240) -> str:
@@ -402,17 +392,6 @@ def find_actions_needing_user_approval(tool_name: str, tool_input: dict[str, Any
     return sorted(set(found))
 
 
-def label_transcript(machine: str, root: Path, path: Path) -> str:
-    folder = path.relative_to(root).parts[0]
-    agent = re.sub(r"^-.*?-NN(-worktrees(-|$)|$)", "", folder) or "NN"
-    if re.fullmatch(r"(?!nn-)[a-z0-9-]+-(?:manager|expert|tester|coder)(?:-\d+)?", agent):
-        agent = agent.replace("-", "_")  # Claude Code writes the worktree tools_manager as tools-manager in the folder's name
-    label = f"{machine}:{agent}"
-    if "subagents" in path.parts:
-        label += f" subagent {path.stem.removeprefix('agent-')[:8]}"
-    return label
-
-
 def _parse_time(stamp: Any) -> datetime | None:
     if not isinstance(stamp, str):
         return None
@@ -528,6 +507,10 @@ def _count_requests(requests: dict[str, _Request], summary: TranscriptSummary, f
             flags.append(Flag(WASTED_WAKE, summary.agent, request.clock, what, excerpt(request.text)))
 
 
+def _find_cli_usage_error(text: str, command: str) -> re.Match[str] | None:
+    return next((match for match in _CLI_USAGE_TEXT.finditer(text) if not match[1] or re.search(rf"\bnn\.[\w.]*\b{match[1]}\b", command)), None)
+
+
 def _read_tool_results(record, content, clock, summary, flags, calls) -> None:
     for part in content:
         if not isinstance(part, dict) or part.get("type") != "tool_result":
@@ -558,8 +541,8 @@ def _read_tool_results(record, content, clock, summary, flags, calls) -> None:
         )
         if _MASKED_ERROR_TEXT.match(text):
             flags.append(Flag(MASKED_ERROR, summary.agent, clock, call, text))
-        elif match := _CLI_USAGE_TEXT.search(text):
-            flags.append(Flag(CLI_USAGE_ERROR, summary.agent, clock, call, text[max(0, match.start() - 20) : match.start() + 200]))
+        elif match := _find_cli_usage_error(text, str(shown_input)):
+            flags.append(Flag(CLI_USAGE_ERROR, summary.agent, clock, call, text[max(0, match.end() - 60) : match.end() + 181]))
 
 
 def sweep_transcripts(roots: list[TranscriptRoot], minutes: int, now: datetime, include_failed_calls: bool = False) -> dict[str, Any]:
@@ -567,23 +550,14 @@ def sweep_transcripts(roots: list[TranscriptRoot], minutes: int, now: datetime, 
     summaries: list[TranscriptSummary] = []
     flags: list[Flag] = []
     skipped_lines: list[dict[str, Any]] = []
-    missing_required = [str(root.path) for root in roots if root.required and not root.path.is_dir()]
-    if missing_required:
-        raise FileNotFoundError(f"transcript folder not found: {', '.join(missing_required)}; check the home path, then rerun")
     missing = [str(root.path) for root in roots if not root.path.is_dir()]
-    for root in roots:
-        if not root.path.is_dir():
-            continue
-        for folder in sorted(root.path.glob(root.folder_glob)):
-            for path in sorted(folder.rglob("*.jsonl")):
-                if path.stat().st_mtime < since.timestamp():
-                    continue
-                summary, found = sweep_transcript(path, label_transcript(root.machine, root.path, path), since)
-                if summary.skipped_lines:
-                    skipped_lines.append({"file": str(path), "lines": summary.skipped_lines})
-                if summary.turns or summary.tool_calls:
-                    summaries.append(summary)
-                    flags += found
+    for path, agent in list_transcripts(roots, since):
+        summary, found = sweep_transcript(path, agent, since)
+        if summary.skipped_lines:
+            skipped_lines.append({"file": str(path), "lines": summary.skipped_lines})
+        if summary.turns or summary.tool_calls:
+            summaries.append(summary)
+            flags += found
     summaries.sort(key=lambda s: -s.cost_usd)
     kinds = Counter(flag.kind for flag in flags)
     extra = {"failed_calls": [call for s in summaries for call in s.failed_calls]} if include_failed_calls else {}
@@ -601,22 +575,18 @@ def sweep_transcripts(roots: list[TranscriptRoot], minutes: int, now: datetime, 
     }
 
 
-def default_roots(home: Path) -> list[TranscriptRoot]:
-    return [
-        TranscriptRoot("ned-box", home / ".claude" / "projects", f"-{str(home).strip('/').replace('/', '-')}-NN*"),
-        TranscriptRoot("mac", home / ".local" / "state" / "nn-agents" / "mac-transcripts", "-*-NN*", required=False),
-    ]
+_EXIT_CODES = {"clean": 0, "flagged": 1}
 
 
 def run_transcript_sweep_cli(argv: list[str] | None = None, home: Path | None = None, now: datetime | None = None) -> int:
-    parser = argparse.ArgumentParser(
+    parser = ToolArgumentParser(
+        tool_name=_TOOL_NAME,
         prog="uv run python -m nn.operations.maintenance.transcript_sweep",
         description=(
             "Sweep the last N minutes of ned-box and Mac NN Claude Code transcripts for actions that need the user's approval, permission denials, "
             "masked tool errors, CLI usage errors and wasted wakes. Calls no model. "
             "Exit 0 if nothing was flagged, 1 if anything was flagged, 2 if it could not sweep."
         ),
-        allow_abbrev=False,
     )
     parser.add_argument("--minutes", type=int, default=60, help="How far back to look (default 60).")
     args = parser.parse_args(argv)
@@ -625,11 +595,8 @@ def run_transcript_sweep_cli(argv: list[str] | None = None, home: Path | None = 
             raise ValueError(f"--minutes must be positive, got {args.minutes}")
         result = sweep_transcripts(default_roots(home or Path.home()), args.minutes, now or datetime.now(UTC))
     except Exception as exc:  # noqa: BLE001
-        sys.stderr.write(f"{_TOOL_NAME}: {exc}\n")
-        print(json.dumps({"output_state": "error", "reasons": [f"{type(exc).__name__}: {exc}"]}))
-        return 2
-    print(json.dumps(result, indent=2, ensure_ascii=False))
-    return 1 if result["flags"] else 0
+        result = {"output_state": "error", "reasons": [f"{type(exc).__name__}: {exc}"]}
+    return print_tool_output(_TOOL_NAME, result, _EXIT_CODES)
 
 
 if __name__ == "__main__":

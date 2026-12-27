@@ -1,4 +1,5 @@
 import json
+import os
 import shutil
 import subprocess
 from datetime import datetime
@@ -88,6 +89,28 @@ def test_forks_the_newest_session_in_a_throwaway_worktree_with_github_and_docs_c
     assert not [key for key in environment if key == "NN_GITHUB_APP" or key.startswith("GIT_CONFIG_")]
     assert (paths.project_dir(worktree) / f"{SOURCE_ID}.jsonl").is_file()
     assert not worktree.exists() and output["fork_worktree_removed"] is True
+
+
+@pytest.mark.parametrize(("entrypoint", "is_forked"), [("cli", True), ("sdk-cli", False)], ids=["a session", "claude -p"])
+def test_agent_forks_the_session_written_last_that_no_program_started(paths, capsys, entrypoint, is_forked):
+    folder = paths.project_dir(paths.worktrees_folder / "tools_manager")
+    newest = "00000000-2222-3333-4444-555555555555"  # the first by name
+    (folder / f"{newest}.jsonl").write_text("".join(json.dumps({**line, "entrypoint": entrypoint}) + "\n" for line in TRANSCRIPT_LINES))
+    for session_id, written_at in ((SOURCE_ID, 10_000), (newest, 20_000)):
+        os.utime(folder / f"{session_id}.jsonl", (written_at, written_at))
+    run = FakeRun()
+    code, _ = run_main(capsys, paths, run)
+    [claude] = [command for command in run.commands if command[0] == "claude"]
+    forked, other = (newest, SOURCE_ID) if is_forked else (SOURCE_ID, newest)
+    assert code == 0 and forked in " ".join(claude) and other not in " ".join(claude)
+
+
+def test_agent_forks_nothing_when_a_program_started_every_session(paths, capsys):
+    transcript = paths.project_dir(paths.worktrees_folder / "tools_manager") / f"{SOURCE_ID}.jsonl"
+    transcript.write_text("".join(json.dumps({**line, "entrypoint": "sdk-cli"}) + "\n" for line in TRANSCRIPT_LINES))
+    run = FakeRun()
+    code, _ = run_main(capsys, paths, run)
+    assert code != 0 and not any(command[0] == "claude" for command in run.commands)
 
 
 def test_allow_docs_keeps_the_docs_login_and_keep_keeps_the_worktree(paths, capsys):

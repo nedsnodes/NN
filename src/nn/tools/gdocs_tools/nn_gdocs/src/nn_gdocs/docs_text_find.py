@@ -29,6 +29,7 @@ from nn_gdocs.google_docs_client import doc_url
 from nn_gdocs.junk_doc_check import EXPORTS_AT_ONCE, docs_to_search
 from nn_gdocs.nn_agents_config import nn_folder
 from nn_gdocs.nn_gdocs_errors import ApiNotFoundError
+from nn_gdocs.rename_docs import _spans_with_suggestion
 
 if TYPE_CHECKING:
     from nn_gdocs.doc_change_list_apply import ChangeMode
@@ -45,7 +46,9 @@ def _plain_spaces(text: str) -> str:
 def _matches(text: str, wanted: Sequence[str]) -> list[tuple[int, int]]:
     """Where each of these texts stands, as (start, end), in any letter case, overlaps included."""
     plain = _plain_spaces(text)
-    return sorted({(m.start(), m.start() + len(m[1])) for w in wanted for m in re.finditer(f"(?=({re.escape(_plain_spaces(w))}))", plain, re.IGNORECASE)})
+    lower = plain.lower()  # most texts stand in few docs, and this look costs far less than the search
+    likely = [w for w in map(_plain_spaces, wanted) if not w.isascii() or w.lower() in lower]  # a capital Σ has two small forms
+    return sorted({(m.start(), m.start() + len(m[1])) for w in likely for m in re.finditer(f"(?=({re.escape(w)}))", plain, re.IGNORECASE)})
 
 
 def _may_hold(page_html: str, wanted: Sequence[str]) -> bool:
@@ -119,14 +122,21 @@ def _find_in_tab(raw: dict[str, Any], tab: dict[str, Any], wanted: Sequence[str]
     if_accepted = _View(body, bullets, skip_insertions=False, skip_deletions=True)  # and what a suggestion sees
     if_rejected = _View(body, bullets, skip_insertions=True, skip_deletions=False)
     seen_by_a_change = without_suggestions if write_mode == "EDIT" else if_accepted
+    restyled = [(start, end) for start, end, _ in _spans_with_suggestion(body, "suggestedTextStyleChanges")]
     return (
-        _hits(seen_by_a_change, if_accepted, if_rejected, wanted, _suggestion_spans(doc_tab), {"tab_id": tab_id, "write_mode": write_mode}),
+        _hits(seen_by_a_change, if_accepted, if_rejected, wanted, _suggestion_spans(doc_tab), restyled, {"tab_id": tab_id, "write_mode": write_mode}),
         _link_hits(without_suggestions, (if_accepted, if_rejected), _suggested_links(body), wanted, tab_id),
     )
 
 
 def _hits(
-    seen_by_a_change: _View, if_accepted: _View, if_rejected: _View, wanted: Sequence[str], pending: Sequence[tuple[int, int]], about_tab: dict[str, Any]
+    seen_by_a_change: _View,
+    if_accepted: _View,
+    if_rejected: _View,
+    wanted: Sequence[str],
+    pending: Sequence[tuple[int, int]],
+    restyled: Sequence[tuple[int, int]],
+    about_tab: dict[str, Any],
 ) -> list[dict[str, Any]]:
     accepted, rejected = if_accepted.matches(wanted), if_rejected.matches(wanted)
     hits: dict[tuple[int, int, str], dict[str, Any]] = {}
@@ -136,15 +146,19 @@ def _hits(
                 continue
             paragraph_start = view.text.rfind("\n", 0, start) + 1
             paragraph_end = view.text.find("\n", start)
-            addresses = {(link or {}).get("url") for link in view.link_of_char[start:end]}
+            links = view.link_of_char[start:end]
+            addresses = {(link or {}).get("url") for link in links}
+            overlaps = not (key in accepted and key in rejected) or any(_overlaps(key[:2], p) for p in pending)
             hits[key] = {
                 "text": key[2],
                 **about_tab,
                 "paragraph": view.text[paragraph_start : paragraph_end if paragraph_end >= 0 else len(view.text)],
                 "start_in_paragraph": start - paragraph_start,
                 "link": addresses.pop() if len(addresses) == 1 else None,
+                "holds_link": any(links),
                 "occurrence": view.occurrence(start, end) if view is seen_by_a_change else None,
-                "overlaps_pending_suggestion": not (key in accepted and key in rejected) or any(_overlaps(key[:2], p) for p in pending),
+                "overlaps_pending_suggestion": overlaps,
+                "beside_suggestion": overlaps or any(key[0] <= last and first <= key[1] for first, last in [*pending, *restyled]),
             }
     return [hit for _, hit in sorted(hits.items())]
 
@@ -182,7 +196,15 @@ def _find_in_doc(client: GoogleDocsClient, file: dict[str, Any], wanted: Sequenc
     if not (hits or link_hits or title_matches):
         return None
     write_mode = resolve_write_mode(raw, mode, None, False)[0]
-    return {**_about(file), "title": title, "write_mode": write_mode, "title_matches": title_matches, "hits": hits, "link_hits": link_hits}
+    return {
+        **_about(file),
+        "title": title,
+        "revision_id": raw.get("revisionId"),
+        "write_mode": write_mode,
+        "title_matches": title_matches,
+        "hits": hits,
+        "link_hits": link_hits,
+    }
 
 
 def _about(file: dict[str, Any]) -> dict[str, Any]:

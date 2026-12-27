@@ -16,7 +16,6 @@ open, 1 if it was left closed on purpose, 2 if it couldn't be opened or the job 
 from __future__ import annotations
 
 import json
-import re
 import subprocess
 import sys
 import time
@@ -24,6 +23,8 @@ from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
+
+from nn.agent_systems.named_agents.named_agent_session_record import find_newest_session_transcript
 
 AGENT = "nn-leader"
 GITHUB_ACCOUNT = "nn-claude"
@@ -45,7 +46,7 @@ def is_running_claude(pid: str, run: Runner) -> bool:
 
 
 def find_open_session(home: Path, run: Runner) -> dict[str, Any] | None:
-    """Claude Code's record of a running nn-leader; one that is on Remote Control before one that isn't.
+    """Claude Code's record of a running nn-leader: one that is on Remote Control before one that isn't, and then the one started last.
 
     A folder or record that can't be read raises, so nothing is started."""
     worktree = (home / "NN-worktrees" / AGENT).resolve()
@@ -64,7 +65,8 @@ def find_open_session(home: Path, run: Runner) -> dict[str, Any] | None:
             continue
         if in_worktree or record.get("name") == AGENT:
             found.append(record)
-    return max(found, key=lambda record: bool(record.get("bridgeSessionId")), default=None)
+    # At a hand-off, the old session can still be open when the new one starts.
+    return max(found, key=lambda record: (bool(record.get("bridgeSessionId")), record.get("startedAt") or 0), default=None)
 
 
 def find_open_tmux_session(run: Runner) -> str | None:
@@ -85,9 +87,8 @@ def count_starts_within_hour(answers: Path, now: datetime) -> int:
 
 def build_start_command(home: Path) -> list[str]:
     """named_agent_start, with the dialog of nn-leader's newest session, since a session in the desktop app isn't recorded there."""
-    project = home / ".claude" / "projects" / re.sub(r"[^A-Za-z0-9]", "-", str(home / "NN-worktrees" / AGENT))
-    transcripts = sorted(project.glob("*.jsonl"), key=lambda path: path.stat().st_mtime)
-    follow = ["--previous_transcript", str(transcripts[-1])] if transcripts else ["--fresh"]
+    transcript = find_newest_session_transcript(home / ".claude" / "projects", home / "NN-worktrees" / AGENT)
+    follow = ["--previous_transcript", str(transcript)] if transcript else ["--fresh"]
     return [sys.executable, "-m", START_MODULE, AGENT, GITHUB_ACCOUNT, *follow]
 
 

@@ -235,6 +235,18 @@ def test_a_dry_run_says_what_would_change_and_writes_nothing(google, target, pag
     assert [target.snapshot(), page.snapshot()] == before and google.writes_received == 0
 
 
+@pytest.mark.parametrize("how", ["one", "changes"])
+def test_titles_only_leaves_the_links_in_other_docs(google, target, page, run_command, tmp_path, how) -> None:
+    before = [target.snapshot(), page.snapshot()]
+    argv = [TARGET, "--title", NEW] if how == "one" else ["--changes", write_list(tmp_path, [{"doc": TARGET, "title": NEW}])]
+    result = run_command("rename", *argv, "--titles_only", "--dry-run")
+    assert (result.state, result.exit_code) == ("would_rename", 0) and not result.out.get("links_changed"), result
+    assert [target.snapshot(), page.snapshot()] == before and google.writes_received == 0
+    result = run_command("rename", *argv, "--titles_only")
+    assert (result.state, result.exit_code, target.title, result.out["links_left"]) == ("renamed", 0, NEW, []), result
+    assert page.snapshot() == before[1] and not result.out.get("links_changed")
+
+
 def test_without_an_nn_folder_only_the_title_changes(target, page, run_command, monkeypatch) -> None:
     monkeypatch.delenv("NN_GDOCS_DEFAULT_FOLDER")
     before = page.snapshot()

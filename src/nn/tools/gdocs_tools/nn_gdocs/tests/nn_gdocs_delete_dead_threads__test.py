@@ -7,6 +7,7 @@ import re
 from pathlib import Path
 from typing import Any
 
+import httpx
 import pytest
 
 HEADER = "Owner: x · #suggest · #last_edit: 2026-01-01T00:00Z\n"
@@ -294,12 +295,27 @@ def _fail_from_the_second_deletion(google, failure) -> None:
     google.after_write = lambda: setattr(google, "write_failure", failure)
 
 
-@pytest.mark.parametrize(("failure", "status"), [(503, "unknown"), (403, "failed")])
-def test_a_failure_after_a_deletion_still_says_what_was_deleted(google, delete, doc, failure, status) -> None:
+@pytest.mark.parametrize(
+    ("failure", "status", "writes"),
+    [(503, "unknown", 2), ("NOT_SAVED", "unknown", 2), (403, "failed", 2), (httpx.ConnectError, "failed", 1)],
+    ids=["503", "not_saved", "403", "no_connection"],
+)
+def test_a_failure_after_a_deletion_still_says_what_was_deleted(google, delete, doc, failure, status, writes) -> None:
     _fail_from_the_second_deletion(google, failure)
     result = delete(*DEAD)
     assert (result.state, result.exit_code, result.out["changed"]) == ("error", 2, True), result
-    assert _statuses(result) == [(COMMENT, "deleted"), (ACCEPTED, status), (REJECTED, "not_tried")] and google.writes_received == 2
+    assert _statuses(result) == [(COMMENT, "deleted"), (ACCEPTED, status), (REJECTED, "not_tried")] and google.writes_received == writes
+
+
+@pytest.mark.parametrize(
+    ("failure", "status", "changed"), [("NOT_SAVED", "unknown", None), (httpx.ConnectError, "failed", False)], ids=["not_saved", "no_connection"]
+)
+def test_when_the_first_deletion_fails_nothing_is_known_to_be_deleted(google, delete, doc, failure, status, changed) -> None:
+    google.write_failure = failure
+    result = delete(*DEAD)
+    assert (result.state, result.exit_code, result.out["changed"]) == ("error", 2, changed), result
+    assert _statuses(result) == [(COMMENT, status), (ACCEPTED, "not_tried"), (REJECTED, "not_tried")] and set(DEAD) <= _left(doc)
+    assert status == "failed" or RUN_AGAIN.search(result.out["threads"][0]["reason"]), result
 
 
 def test_a_doc_that_can_not_be_read_is_an_error_and_a_missing_one_not_found(google, run_command, delete, doc) -> None:

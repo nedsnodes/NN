@@ -54,7 +54,6 @@ run, so ned-box reports a Mac copy only when that job didn't fix it.
 
 from __future__ import annotations
 
-import argparse
 import hashlib
 import json
 import os
@@ -73,9 +72,10 @@ from typing import Any
 
 from nn.agent_systems.named_agents.named_agent_instructions_export import strip_google_markdown_escapes
 from nn.agent_systems.named_agents.send_named_agent_message import run_send_named_agent_message
+from nn.common.command_frame__common import ToolArgumentParser, print_tool_output
 from nn.common.nn_gdocs_run__common import NnGdocsError, run_nn_gdocs
 from nn.operations.maintenance.instructions_export_drift_check.worktree_instructions import find_behind_worktrees
-from nn.PIA.prose_info.plain_text_masters_export.plain_text_masters_export import (
+from nn.pinfo.docs_system.plain_text_masters_export.plain_text_masters_export import (
     PLAIN_TEXT_MASTERS,
     MastersPaths,
     PlainTextMastersError,
@@ -415,7 +415,7 @@ def _finding_reason(finding: dict[str, Any], apply: bool, local_machine: str = N
     if finding["kind"] == "plain_text_master_drift":
         return (
             f"{finding['file']} differs from its plain-text master. Compare the doc's last edit with the file's git log: if "
-            f"the master is newer, run 'uv run --project ~/NN python -m nn.PIA.prose_info.plain_text_masters_export' from an NN worktree and open a PR; if "
+            f"the master is newer, run 'uv run --project ~/NN python -m nn.pinfo.docs_system.plain_text_masters_export' from an NN worktree and open a PR; if "
             "the file is newer (a merged change that never reached the doc), copy the file's text into the master below its rule. "
             "--apply never touches it"
         )
@@ -497,6 +497,9 @@ def post_new_findings(result: dict[str, Any], paths: DriftPaths, run: Runner, no
     return [key for key, _ in new]
 
 
+_EXIT_CODES = {"clean": 0, "drift": 1}
+
+
 def run_instructions_export_drift_check_cli(
     argv: list[str] | None = None,
     paths: DriftPaths | None = None,
@@ -506,14 +509,14 @@ def run_instructions_export_drift_check_cli(
     masters_check: MastersCheck = check_plain_text_masters,
     now: Callable[[], datetime] = lambda: datetime.now(UTC),
 ) -> int:
-    parser = argparse.ArgumentParser(
+    parser = ToolArgumentParser(
+        tool_name=_TOOL_NAME,
         prog="uv run python -m nn.operations.maintenance.instructions_export_drift_check",
         description=(
             "Compare each named agent's exported instructions, and the CLAUDE.md, GEMINI.md and codex AGENTS.md copies, with "
             "their Google Docs, and flag duplicate titles in the NN folder and masters that agent_instructions__AA doesn't link. On ned-box it checks ned-box's copies and the Mac's "
             "pushed ones; on the Mac, only the Mac's own copies. Exit 0 if there are no findings, 1 if there are any, 2 if it could not check."
         ),
-        allow_abbrev=False,
     )
     parser.add_argument("--docs-account", default="claude", help="the Google Docs account that reads (default claude)")
     parser.add_argument("--apply", action="store_true", help="rewrite drifted or escaped copies on this machine from their docs (never another machine's)")
@@ -530,9 +533,7 @@ def run_instructions_export_drift_check_cli(
     elif machine == MAC and args.post_new:
         reason = "--post-new runs only on ned-box, the one reporter (it sees the Mac's copies through mac-state); on the Mac use --apply alone."
     if reason:
-        sys.stderr.write(f"{_TOOL_NAME}: {reason}\n")
-        print(json.dumps({"output_state": "error", "reasons": [reason]}))
-        return 2
+        return print_tool_output(_TOOL_NAME, {"output_state": "error", "reasons": [reason]}, _EXIT_CODES)
     paths = paths or DriftPaths()
     try:
         started = now()
@@ -555,11 +556,7 @@ def run_instructions_export_drift_check_cli(
         except Exception as exc:  # noqa: BLE001 -- keep what the check did (fixed copies) in the output
             result["output_state"] = "error"
             result["reasons"].append(f"couldn't post new findings ({type(exc).__name__}: {exc}); the next run retries")
-    print(json.dumps(result, indent=2, ensure_ascii=False))
-    if result["output_state"] == "error":
-        sys.stderr.write(f"{_TOOL_NAME}: {result['reasons'][-1]}\n")
-        return 2
-    return 1 if result["findings"] else 0
+    return print_tool_output(_TOOL_NAME, result, _EXIT_CODES)
 
 
 if __name__ == "__main__":

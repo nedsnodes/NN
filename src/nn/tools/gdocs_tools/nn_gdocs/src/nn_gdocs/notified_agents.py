@@ -90,8 +90,12 @@ def change_notified_agents(
     return result("conflict", "the doc kept changing under the write", names=names, revision_id=revision)
 
 
-def _add_calling_agent(client: GoogleDocsClient, doc_id: str) -> tuple[str | None, str | None]:
-    """Add the agent that NN_AGENT_NAME names, and return the doc's new revision ID if that was written, and a warning if it couldn't be."""
+def _add_calling_agent(client: GoogleDocsClient, doc_id: str, after: str | None) -> tuple[str | None, str | None]:
+    """Add the agent that NN_AGENT_NAME names, and return the doc's new revision ID if that was written, and a warning if it couldn't be.
+
+    after is the revision of the caller's own write. If the doc has changed since then, the agent is added all the same, but after is returned:
+    the new revision ID would hide that change from the caller.
+    """
     name = os.environ.get("NN_AGENT_NAME", "").strip()
     if not name:
         return None, None
@@ -101,9 +105,12 @@ def _add_calling_agent(client: GoogleDocsClient, doc_id: str) -> tuple[str | Non
             return None, None
         if not find_agent(name):
             return None, f"{name} wasn't added to the doc's header entry Notified of user edits, because it isn't one of the agents in nn-agents.json."
-        done = change_notified_agents(client, doc_id, add=name, raw=raw)
+        done = change_notified_agents(client, doc_id, add=name, raw=raw, if_revision_id=after)
+        is_behind = after is not None and done["output_state"] == "conflict"
+        if is_behind:
+            done = change_notified_agents(client, doc_id, add=name)
         if done["output_state"] == "ok":
-            return done["revision_id"] if done["changed"] else None, None
+            return (after if is_behind else done["revision_id"]) if done["changed"] else None, None
         why = "; ".join(done["reasons"])
     except Exception as exc:  # noqa: BLE001 - the command's own write has landed, and its result must reach the caller
         why = f"{type(exc).__name__}: {' '.join(str(exc).split())}"
@@ -113,9 +120,12 @@ def _add_calling_agent(client: GoogleDocsClient, doc_id: str) -> tuple[str | Non
     )
 
 
-def add_calling_agent(client: GoogleDocsClient, result: dict[str, Any]) -> dict[str, Any]:
-    """Add the calling agent to the entry after a write that waits for the user, and return the write's result with what that changed."""
-    revision_id, warning = _add_calling_agent(client, str(result["document_id"]))
+def add_calling_agent(client: GoogleDocsClient, result: dict[str, Any], *, is_pinned: bool = False) -> dict[str, Any]:
+    """Add the calling agent to the entry after a write that waits for the user, and return the write's result with what that changed.
+
+    With is_pinned, the result's revision ID must not cover a change that somebody else made after the write.
+    """
+    revision_id, warning = _add_calling_agent(client, str(result["document_id"]), result["revision_id"] if is_pinned else None)
     if warning:
         return {**result, "warnings": [*result["warnings"], warning]}
     if not revision_id:

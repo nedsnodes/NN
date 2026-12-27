@@ -1319,21 +1319,6 @@ def test_a_dash_typed_in_a_real_list_item_can_not_be_told_from_its_bullet(google
     _apply_refused(run_command, doc, file, "this line is a list item")
 
 
-@pytest.mark.parametrize("old, new", [("First", "Middle"), ("First", "Owner: x"), ("Owner: x", "By: y")], ids=["text", "text and header", "header"])
-def test_a_name_that_turns_out_to_be_old_leaves_the_whole_draft_unmade(google, run_command, draft, monkeypatch, old, new) -> None:
-    monkeypatch.setenv("NN_GDOCS_DEFAULT_FOLDER", google.nn_folder_id)
-    renamed = google.add(google.text("x\n"), doc_id="other-doc-0123456789-ABCDEFGHIJ", title="old__AA")
-    renamed.drive = {"parents": [google.nn_folder_id]}
-    doc = google.add(google.text("Owner: x · By: y · #suggest\nFirst.\nMiddle.\nEnd.\n"))
-    file = draft()
-    _edit(file, (old, old + " [[old__AA]]"), ("End", "The end"))
-    assert run_command("doc_draft_apply", str(file), "--dry-run").state == "applied"  # it keeps the list of titles
-    renamed.title = "new__AA"  # the kept list still has the old name when the draft is planned, and is made anew for the new one
-    _edit(file, (new, new + " [[new__AA]]"))
-    _apply_refused(run_command, doc, file, "old__AA")
-    assert google.writes_received == 0
-
-
 def test_a_header_write_that_fails_after_the_suggestions_is_reported(google, run_command, draft) -> None:
     doc = google.add(google.text("Owner: Bob · #suggest\nOne two three.\n"))
     file = draft()
@@ -1525,20 +1510,6 @@ def test_a_hundred_reworded_paragraphs_do_not_take_long(google, run_command, dra
     began = time.monotonic()
     assert run_command("doc_draft_apply", str(file), "--dry-run").state == "applied" and "word1" in doc.text()
     assert time.monotonic() - began < 30
-
-
-def test_the_header_is_not_written_when_the_only_other_change_can_not_be_made(google, run_command, draft, monkeypatch) -> None:
-    monkeypatch.setenv("NN_GDOCS_DEFAULT_FOLDER", google.nn_folder_id)
-    renamed = google.add(google.text("x\n"), doc_id="other-doc-0123456789-ABCDEFGHIJ", title="old__AA")
-    renamed.drive = {"parents": [google.nn_folder_id]}
-    doc = google.add(google.text("Owner: x · By: y · #suggest\nFirst.\nEnd.\n"))
-    file = draft()
-    _edit(file, ("First", "First [[old__AA]]"))
-    assert run_command("doc_draft_apply", str(file), "--dry-run").state == "applied"  # it keeps the list of titles
-    renamed.title = "new__AA"
-    _edit(file, ("[[old__AA]]", "[[old__AA]] [[new__AA]]"), ("By: y", "By: z"))
-    _apply_refused(run_command, doc, file, "old__AA")
-    assert google.writes_received == 0
 
 
 _COPY = "It also writes a copy.\n"

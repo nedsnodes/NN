@@ -15,6 +15,11 @@ NN's Python files:
 All tests run when a changed file sets up every test (is_setup_of_all_tests), or when no test reaches it and it isn't known to be harmless
 (is_untested_by_design): then the links may have missed something. Other names that code puts together while it runs aren't seen, so GitHub
 still runs every test, on each pull request and on main after each merge. The merge gate runs only the affected ones.
+
+A file in src/nn that was added or deleted, and that no test reaches, is harmless too. If a test used it before, or uses it now, a link on the
+way to it is gone or new, so a file on that way changed as well, and that file selects the test. Links are read only from Python files, so a file
+of another kind that names an added or deleted file, as a mini-agent's setup file names its prompts, counts as changed too. A test that lists a
+folder isn't seen when a new file that nothing names appears there; GitHub's run of every test, which a merge waits for, still shows it.
 nn_gdocs is a uv project of its own, so a change there runs its own tests.
 
 GitHub's check of a pull request uses --then-others: it runs every test once, but the affected ones first, so that a failure there shows early.
@@ -27,7 +32,6 @@ from __future__ import annotations
 
 import argparse
 import ast
-import json
 import os
 import re
 import subprocess
@@ -38,6 +42,7 @@ from collections import defaultdict
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from pathlib import Path, PurePosixPath
 
+from nn.common.command_frame__common import ToolArgumentParser, print_tool_output
 from nn.test_systems.test_temp_folder__common import find_test_memory_folder
 
 AFFECTED_TESTS_TOOL_NAME = "affected_tests_run"
@@ -50,6 +55,7 @@ NN_GDOCS_PROJECT = "src/nn/tools/gdocs_tools/nn_gdocs"
 MODULE_NAME = re.compile(r"\bnn(?:\.\w+)+")
 MODULE_NAME_START = re.compile(r"\b(nn\.[\w.]*)\{|\b(nn\.[\w.]*\.)[\"']")
 FILE_NAME = re.compile(r"[\w.-]*\w\.\w+")
+SHARED_FILE_NAMES = {"__init__.py", "__main__.py", "conftest.py"}  # each of many packages has one
 
 Runner = Callable[..., subprocess.CompletedProcess]
 
@@ -68,9 +74,12 @@ def is_setup_of_all_tests(path: str) -> bool:
 
 
 def is_untested_by_design(path: str) -> bool:
-    """Files that no test needs to reach: pages, and code that pytest never collects or that has tests of its own."""
-    page = path.endswith(".md") and not path.endswith("__prompt.md")
-    return page or path.endswith("__outside_dependency_test.py") or path.startswith(("experiments/", f"{NN_GDOCS_PROJECT}/"))
+    """Files that no test needs to reach: pages, systemd's job files, and code that pytest never collects or that has tests of its own."""
+    return is_page(path) or path.endswith((".service", ".timer", "__outside_dependency_test.py")) or path.startswith(("experiments/", f"{NN_GDOCS_PROJECT}/"))
+
+
+def is_page(path: str) -> bool:
+    return path.endswith(".md") and not path.endswith("__prompt.md")
 
 
 def read_imports(path: str, text: str) -> set[str]:
@@ -108,7 +117,7 @@ def read_links(sources: Mapping[str, str], files: Iterable[str]) -> dict[str, se
             while name:
                 found |= {modules[module] for module in (name, f"{name}.__main__") if module in modules}
                 name = name.rpartition(".")[0]
-        for name in set(FILE_NAME.findall(text)) - {"__init__.py", "__main__.py", "conftest.py"}:  # each of many packages has one
+        for name in set(FILE_NAME.findall(text)) - SHARED_FILE_NAMES:
             found |= by_name.get(name, set())
         for name in unusual_names:
             if name in text:
@@ -126,18 +135,29 @@ def find_reached(start: str, links: Mapping[str, set[str]]) -> set[str]:
     return reached
 
 
-def select_affected_tests(changed: Iterable[str], sources: Mapping[str, str], files: Iterable[str]) -> tuple[list[str], list[str]]:
-    """The test files to run, and why all of them run (empty when only the affected ones do)."""
+def select_affected_tests(
+    changed: Iterable[str], sources: Mapping[str, str], files: Iterable[str], files_before: Iterable[str], other_texts: Mapping[str, str]
+) -> tuple[list[str], list[str]]:
+    """The test files to run, and why all of them run (empty when only the affected ones do).
+
+    files_before are the files at the commit that the changes are counted from. other_texts maps each file that isn't Python, and that a test may
+    need to reach, to its text.
+    """
     changed = set(changed)
+    added_or_deleted = changed - (set(files) & set(files_before))
+    names = {PurePosixPath(path).name for path in added_or_deleted} - SHARED_FILE_NAMES
+    naming = {path for path, text in other_texts.items() if any(name in text for name in names)}
     links = read_links(sources, {*files, *changed})  # a deleted file can still be named
     reached = {test: find_reached(test, links) for test in sources if is_test(test)}
     everything = []
     for path in sorted(changed):
         if is_setup_of_all_tests(path):
             everything.append(f"{path} sets up every test")
-        elif not is_test(path) and not is_untested_by_design(path) and not any(path in files_reached for files_reached in reached.values()):
+        elif is_test(path) or is_untested_by_design(path) or (path in added_or_deleted and path.startswith("src/nn/")):
+            continue
+        elif not any(path in files_reached for files_reached in reached.values()):
             everything.append(f"no test imports or names {path}, so it isn't known which tests it affects")
-    return sorted(test for test, files_reached in reached.items() if everything or files_reached & changed), everything
+    return sorted(test for test, files_reached in reached.items() if everything or files_reached & (changed | naming)), everything
 
 
 def git(root: Path, run: Runner, *arguments: str) -> list[str]:
@@ -175,8 +195,11 @@ def run_affected_tests(root: Path, base: str, pytest_options: Sequence[str], run
     changed = git(root, run, "diff", "--name-only", "--no-renames", "-z", start)
     changed += git(root, run, "ls-files", "--others", "--exclude-standard", "-z")
     files = [path for path in {*git(root, run, "ls-files", "-z"), *changed} if (root / path).is_file()]
-    sources = {path: (root / path).read_text(encoding="utf-8", errors="replace") for path in files if path.endswith(".py")}
-    tests, everything = select_affected_tests(changed, sources, files)
+    texts = {path: (root / path).read_text(encoding="utf-8", errors="replace") for path in files if path.endswith(".py") or not is_untested_by_design(path)}
+    sources = {path: text for path, text in texts.items() if path.endswith(".py")}
+    other_texts = {path: text for path, text in texts.items() if path not in sources}
+    files_before = git(root, run, "ls-tree", "-r", "-z", "--name-only", "--full-tree", start)
+    tests, everything = select_affected_tests(changed, sources, files, files_before, other_texts)
     nn_gdocs = any(path.startswith(f"{NN_GDOCS_PROJECT}/") for path in changed)
     output = {
         "output_state": "nothing_to_run",
@@ -234,10 +257,10 @@ def run_affected_tests(root: Path, base: str, pytest_options: Sequence[str], run
 
 
 def build_affected_tests_run_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(
+    parser = ToolArgumentParser(
+        tool_name=AFFECTED_TESTS_TOOL_NAME,
         prog=f"uv run python -m nn.test_systems.{AFFECTED_TESTS_TOOL_NAME}",
         usage="%(prog)s [-h] [--base REF] [--dry-run] [--then-others] [-- PYTEST_OPTIONS]",
-        allow_abbrev=False,
         description=(
             "Exit 0 if the tests that this worktree's changes can affect passed, or there are none; 1 if one failed; 2 if it couldn't tell. "
             "With --then-others, exit 0 only if all the other tests passed too. "
@@ -266,13 +289,7 @@ def main(arguments: Sequence[str], folder: Path | None = None, code: Path | None
         output = run_affected_tests(root, options.base, pytest_options, run, dry_run=options.dry_run, then_others=options.then_others)
     except Exception as error:  # noqa: BLE001 - an uncaught exception would exit 1, which means that a test failed
         output = {"output_state": "error", "reasons": [str(error) or type(error).__name__]}
-    code_to_exit = AFFECTED_TESTS_EXIT_CODES.get(output["output_state"], 2)
-    if code_to_exit:
-        reason = "a test failed" if output["output_state"] == "failed" else " ".join(output["reasons"][0].split())
-        print(f"{AFFECTED_TESTS_TOOL_NAME}: {reason}", file=sys.stderr)
-    json.dump(output, sys.stdout, indent=2)
-    sys.stdout.write("\n")
-    return code_to_exit
+    return print_tool_output(AFFECTED_TESTS_TOOL_NAME, output, AFFECTED_TESTS_EXIT_CODES)
 
 
 if __name__ == "__main__":

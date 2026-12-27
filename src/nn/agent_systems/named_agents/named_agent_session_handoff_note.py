@@ -12,6 +12,7 @@ It is a helper of named_agent_start and named_agent_park, not a command.
 
 from __future__ import annotations
 
+import bisect
 import json
 import sys
 from collections.abc import Callable, Mapping
@@ -21,10 +22,9 @@ from pathlib import Path
 from nn.agent_systems.agent_tasks.agent_tasks_next_unblocked_find.agent_tasks_next_unblocked_find import (
     AGENT_TASK_CLOSED_STATES,
     find_open_blockers,
-    parse_agent_tasks_table,
     read_agent_tasks_doc_id,
+    read_agent_tasks_table,
 )
-from nn.agent_systems.named_agents.named_agent_message_wake_hook import NN_LEADER
 from nn.agent_systems.named_agents.named_agent_session_dialog import PACIFIC, write_previous_dialog
 from nn.agent_systems.named_agents.named_agent_session_record import SessionPlan, find_session_transcript
 from nn.agent_systems.named_agents.named_agent_start_context import (
@@ -39,13 +39,12 @@ from nn.common.prompt_file__common import read_prompt_file
 RESUMED_PROMPT_FILE = Path(__file__).with_name("named_agent_start_context__resumed__prompt.md")
 CRASHED_AGAIN_PROMPT_FILE = Path(__file__).with_name("named_agent_start_context__crashed_again__prompt.md")
 SESSION_HANDOFF_NOTE_PROMPT_FILE = Path(__file__).with_name("named_agent_session_handoff_note__prompt.md")
-# In place of the one above, for nn-leader, which still keeps a handoff doc.
-SESSION_HANDOFF_NOTE_NN_LEADER_PROMPT_FILE = Path(__file__).with_name("named_agent_session_handoff_note__nn_leader__prompt.md")
 SESSION_HANDOFF_NOTE_PREVIOUS_DIALOG_PROMPT_FILE = Path(__file__).with_name("named_agent_session_handoff_note__previous_dialog__prompt.md")
 SESSION_HANDOFF_NOTE_REOPENED_PROMPT_FILE = Path(__file__).with_name("named_agent_session_handoff_note__reopened__prompt.md")
 FIRST_PROMPT_MAX_BYTES = 47_999
 # Four such sections fit in it.
 SESSION_HANDOFF_NOTE_SECTION_MAX_BYTES = 10_000
+NEXT_STEP_CUT_MARK = " (Cut here: read the rest in agent_tasks__list.)"
 SESSION_HANDOFF_NOTE_REPOSITORIES = ("nedsnodes/NN", "nedsnodes/nn-gdocs")
 
 
@@ -84,7 +83,10 @@ def build_session_handoff_note_first_prompt(
     instructions: Path,
     provenance: str,
     run: Runner,
+    open_session_environment: Mapping[str, str] | None = None,
+    token_file: Path | None = None,
 ) -> str:
+    """open_session_environment: for a session that is already open, and so doesn't get environment. Its own sign-in is checked, and token_file is account's."""
     snapshot = datetime.now(PACIFIC).strftime("%Y-%m-%d %H:%M %Z")
     if session.was_parked:
         return "\n\n".join([read_prompt_file(SESSION_HANDOFF_NOTE_REOPENED_PROMPT_FILE, name=name, snapshot=snapshot), provenance])
@@ -102,9 +104,9 @@ def build_session_handoff_note_first_prompt(
     parts = [
         opening,
         read_prompt_file(CRASHED_AGAIN_PROMPT_FILE, transcript=crashed) if crashed else "",
-        read_prompt_file(SESSION_HANDOFF_NOTE_NN_LEADER_PROMPT_FILE if name == NN_LEADER else SESSION_HANDOFF_NOTE_PROMPT_FILE, name=name, snapshot=snapshot),
+        read_prompt_file(SESSION_HANDOFF_NOTE_PROMPT_FILE, name=name, snapshot=snapshot),
         dialog_prompt,
-        "## Identities\n" + "\n".join(describe_named_agent_start_identities(account, nn_gdocs, run, environment)),
+        "## Identities\n" + "\n".join(describe_named_agent_start_identities(account, nn_gdocs, run, open_session_environment or environment, token_file)),
         build_session_handoff_note_section(note_file, last_message),
         "## Your worktree (git status)\n"
         + look_up(lambda: run_named_agent_start_context_command(["git", "-C", str(worktree), "status", "--short", "--branch"], run, environment)),
@@ -137,7 +139,9 @@ def build_session_handoff_note_fallback_prompt(
     """The first prompt when build_session_handoff_note_first_prompt failed; its text is here because a broken prompt file may be the cause."""
     keep_files = (
         "Your scratch folder is emptied 90 minutes after your session closes. "
-        f"Keep anything you'll need later in your worktree or in ~/.local/state/nn-agents/{name}."
+        "Put scripts and drafts there too. Commit what belongs in the repo. "
+        f"Keep any other file, in your worktree or in ~/.local/state/nn-agents/{name}, only if it is a log or a result, "
+        "or if a task row, your session handoff note, a doc or a program names it."
     )
     if session.was_parked:
         parts = ["You had parked, and named_agent_start reopened your session. Check what changed on main meanwhile, then do what the messages ask."]
@@ -157,8 +161,6 @@ def build_session_handoff_note_fallback_prompt(
                 + "Look up your open pull requests and your open rows in agent_tasks__list, and tell agent_systems_manager about this failure."
             ),
         ]
-        if name == NN_LEADER:
-            parts.append(f"Read your handoff doc, {name}__handoff, too. Never empty it, and never park.")
     return join_first_prompt([*parts, keep_files, provenance], "" if session.is_resume else at_the_start, instructions)
 
 
@@ -214,13 +216,36 @@ def find_open_pull_requests(name: str, run: Runner, environment: Mapping[str, st
 
 def find_open_task_rows(name: str, config: Path, nn_gdocs: Path, run: Runner, environment: Mapping[str, str]) -> str:
     text = run_named_agent_start_context_nn_gdocs(nn_gdocs, ["read", read_agent_tasks_doc_id(config), "--link_addresses"], run, environment)["text"]
-    tasks = parse_agent_tasks_table(text)
-    by_id = {task.task_id: task for task in tasks}
-    return "\n".join(
-        f"- {task.task_id}: {task.title}. Blocked by: {', '.join(find_open_blockers(task, by_id)) or 'nothing'}. Next step: {task.next_step}"
-        for task in tasks
+    table = read_agent_tasks_table(text)
+    by_id = {task.task_id: task for task in table.tasks}
+    rows = [
+        (f"- {task.task_id}: {task.title}. Blocked by: {', '.join(find_open_blockers(task, by_id, table.bad_ids)) or 'nothing'}. Next step: ", task.next_step)
+        for task in table.tasks
         if task.owner == name and task.state not in AGENT_TASK_CLOSED_STATES
+    ]
+    if not table.errors:
+        return fit_task_rows(rows, SESSION_HANDOFF_NOTE_SECTION_MAX_BYTES)
+    bad_rows = "\n\nThese rows break a rule of the table, so they aren't listed above. If one is yours, correct it:\n" + "\n".join(
+        f"- {error}" for error in table.errors
     )
+    return (fit_task_rows(rows, max(0, SESSION_HANDOFF_NOTE_SECTION_MAX_BYTES - len(bad_rows.encode("utf-8")))) or "None.") + bad_rows
+
+
+def fit_task_rows(rows: list[tuple[str, str]], max_bytes: int) -> str:
+    """Every row, as (all but its next step, its next step), with the longest next steps cut to one length, the longest that lets all rows fit."""
+
+    def join(length: int) -> str:
+        return "\n".join(start + cut_next_step(next_step, length) for start, next_step in rows)
+
+    too_long = bisect.bisect_right(range(max_bytes + 1), max_bytes, key=lambda length: len(join(length).encode("utf-8")))
+    return join(max(0, too_long - 1))
+
+
+def cut_next_step(next_step: str, length: int) -> str:
+    """next_step cut to length bytes, with a mark; whole if the mark would make it no shorter."""
+    if len(next_step.encode("utf-8")) <= length + len(NEXT_STEP_CUT_MARK):
+        return next_step
+    return cut_to_utf8_bytes(next_step, length)[0] + NEXT_STEP_CUT_MARK
 
 
 if __name__ == "__main__":

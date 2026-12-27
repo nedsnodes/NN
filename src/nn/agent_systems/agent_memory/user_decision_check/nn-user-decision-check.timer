@@ -1,0 +1,9 @@
+[Unit]
+Description=Daily, look for the user's decisions that no NN doc says yet
+
+[Timer]
+OnCalendar=*-*-* 06:20
+# Not Persistent: the next day's run takes what a missed one left.
+
+[Install]
+WantedBy=timers.target

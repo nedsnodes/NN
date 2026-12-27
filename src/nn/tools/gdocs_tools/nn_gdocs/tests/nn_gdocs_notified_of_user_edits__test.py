@@ -390,8 +390,11 @@ def test_nn_leader_counts_without_being_in_the_list(run, add_page, act_as, argv)
     _assert_header(doc, _header("nn-leader"))
 
 
-@pytest.mark.parametrize("lands", [False, True], ids=["lost", "landed"])
-@pytest.mark.parametrize("failure", [503, httpx.ReadTimeout], ids=["503", "timeout"])
+@pytest.mark.parametrize(
+    ("failure", "lands"),
+    [(503, False), (503, True), (httpx.ReadTimeout, False), (httpx.ReadTimeout, True), ("NOT_SAVED", False)],
+    ids=["503_lost", "503_landed", "timeout_lost", "timeout_landed", "not_saved"],
+)
 def test_nobody_is_added_when_google_gave_no_clear_answer(google, run, same_as_without_an_agent, failure, lands) -> None:
     google.write_failure, google.write_lands = failure, lands
     without, with_agent = same_as_without_an_agent(_header(), lambda: run(SUGGEST))
@@ -485,6 +488,25 @@ def test_a_doc_that_changes_under_all_three_tries_is_a_conflict(google, run, add
     _others_change_the_doc(google, range(1, 100))
     result = run([CHANGE, "--add", TWO])
     assert (result.state, result.exit_code, google.writes_received) == ("conflict", 1, 3) and _names_now(result.out, ONE), result
+    _assert_header(doc, _header(ONE))
+
+
+@pytest.mark.parametrize("lands", [False, True], ids=["lost", "landed"])
+def test_the_command_without_a_clear_answer_says_that_it_may_have_landed(google, run, add_page, lands) -> None:
+    doc = add_page(_header(ONE))
+    google.write_failure, google.write_lands = httpx.ReadTimeout, lands
+    result = run([CHANGE, "--add", TWO])
+    assert (result.state, result.exit_code, google.writes_received) == ("error", 2, 1), result
+    assert all(re.search(words, result.reasons, re.IGNORECASE) for words in (r"\b(may|might|could) have\b", r"\bread\b", "ReadTimeout")), result
+    _assert_header(doc, _header(ONE, TWO) if lands else _header(ONE))
+
+
+def test_the_command_that_google_refuses_does_not_say_that_it_may_have_landed(google, run, add_page) -> None:
+    doc = add_page(_header(ONE))
+    google.write_failure = 403
+    result = run([CHANGE, "--add", TWO])
+    assert (result.state, result.exit_code, google.writes_received) == ("error", 2, 1), result
+    assert not re.search(r"\b(may|might|could) have\b", result.reasons, re.IGNORECASE), result
     _assert_header(doc, _header(ONE))
 
 
@@ -718,9 +740,18 @@ def test_a_header_line_with_a_soft_line_break_is_never_edited_directly(run, add_
     assert doc.text(accepted=False).startswith(header), doc.text()
 
 
-def test_no_suggestion_is_accepted_when_a_header_line_has_a_soft_line_break(google, run, add_page) -> None:
+@pytest.mark.parametrize(
+    "parts",
+    [
+        [(f"Owner: {OWNER}", None), (" and y", "inserted_by"), (" · #suggest\vRelated: z\n", None)],
+        [(f"Owner: {OWNER} · #suggest\nRelated: z", None), ("\vWords of the user.", "deleted_by"), ("\n", None)],
+        [(f"Owner: {OWNER} · #suggest\nRead to use: z", None), ("\v", "deleted_by"), (" and y\n", None)],
+    ],
+    ids=["beside_the_break", "deletes_the_break_and_text", "deletes_only_the_break"],
+)
+def test_no_suggestion_is_accepted_when_a_header_line_has_a_soft_line_break(google, run, add_page, parts) -> None:
     """Section 6."""
-    doc = add_page([*google.text(f"Owner: {OWNER}"), *google.text(" and y", inserted_by="suggest.a"), *google.text(" · #suggest\vRelated: z\n")])
+    doc = add_page([token for words, how in parts for token in google.text(words, **({how: "suggest.a"} if how else {}))])
     doc.suggestions.clear()
     doc.add_thread("suggestion", "suggest.a", "Agent")
     before = doc.snapshot()

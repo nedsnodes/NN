@@ -33,7 +33,6 @@ from nn.design_to_main.code_review.pull_request_mini_agent_review.pull_request_m
     validate_pull_request_mini_agent_review_answer,
 )
 from nn.design_to_main.code_review.pull_request_review.pull_request_review import (
-    GH_TIMEOUT_S,
     PullRequestReviewError,
     PullRequestReviewResult,
     Reviewer,
@@ -41,6 +40,7 @@ from nn.design_to_main.code_review.pull_request_review.pull_request_review impor
 )
 
 SECOND_FAMILY_REVIEW_TIMEOUT_S = 1800
+GH_TIMEOUT_S = 120
 # The NN checkout this file is in (src/nn/design_to_main/code_review/ is four folders below it), which must be at main, so the
 # reviewer's context pack is main's.
 SECOND_FAMILY_REVIEW_NN_DIR = Path(__file__).resolve().parents[4]
@@ -223,8 +223,6 @@ def review_pull_request_with_second_family(
     problems = validate_pull_request_mini_agent_review_answer(answer)
     if problems:
         raise SecondFamilyReviewError(f"{tool.agent}'s answer can't be used, so nothing was posted: {'; '.join(problems)[:500]}")
-    if any(f["severity"] in ("blocking", "important") for f in answer["findings"]):
-        answer["output_state"] = "request_changes"
     result.summary, result.findings = answer["summary"], answer["findings"]
     body = build_second_family_review_body(tool, answer, head, base)
 

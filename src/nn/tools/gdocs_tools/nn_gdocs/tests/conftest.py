@@ -35,6 +35,8 @@ NN_FOLDER_ID = "FolderForTests_abcdefghijklmnopqrstuvw"
 DOC_MIME_TYPE = "application/vnd.google-apps.document"
 MODULES_WITH_A_CLIENT = ("nn_gdocs__cli", "nn_gdocs_mcp_server", "comment_thread_sweep_resolve")
 PICTURE_ID = "kix.picture"
+REST_OF_LINK = ".rest_of_link"  # ends the ID of a suggested link that widened to a whole old link, until it gets an ID of its own
+NO_CONNECTION = (httpx.ConnectError, httpx.ConnectTimeout)  # nothing reaches Google
 Token = dict[str, Any]
 
 
@@ -107,6 +109,18 @@ def text(
     return tokens
 
 
+def _link(token: Token) -> dict[str, Any] | None:
+    """The link in textStyle. Suggested text directly after a link has that link there, although the suggestion takes it off."""
+    return token.get("text_style", {}).get("link")
+
+
+def _link_as_suggested(token: Token, suggestion: str | None = None) -> dict[str, Any] | None:
+    """The link that a token has with this suggestion accepted, and on text that is only suggested, with its own accepted."""
+    changes = token.get("style_changes", {})
+    change = changes.get(suggestion) if suggestion in changes or not token.get("inserted_by") else next(iter(changes.values()), None)
+    return _link(token if change is None else {"text_style": change})
+
+
 # What Google gives the text between Markdown's backticks: Roboto Mono in #188038.
 CODE_STYLE = {
     "weightedFontFamily": {"fontFamily": "Roboto Mono", "weight": 400},
@@ -161,6 +175,10 @@ def _without_backslashes(words: str) -> str:
     return re.sub(r"\\([_\[\]()`*#.-])", r"\1", words)
 
 
+def _ends_with_empty_paragraph(tokens: list[Token]) -> bool:
+    return bool(tokens) and tokens[-1].get("unit") == "\n" and (len(tokens) == 1 or tokens[-2].get("unit", "\n") == "\n")
+
+
 def from_markdown(markdown: str) -> list[Token]:
     """What Google makes of a Markdown file, as far as the tests need it: tables, headings, ``` blocks and what _from_markdown_words does."""
     tokens: list[Token] = []
@@ -170,8 +188,16 @@ def from_markdown(markdown: str) -> list[Token]:
         if line.startswith("```") and "```" in lines:
             end = lines.index("```")
             edge = _styled("\ue907", "foregroundColor")
-            tokens += [*edge, *_styled("".join(f"{code}\n" for code in lines[:end]), *CODE_STYLE), *copy.deepcopy(edge), *text("\n")]
+            while _ends_with_empty_paragraph(tokens):
+                tokens.pop()
+            if tokens and not tokens[-1].get("paragraph_style", {}).get("namedStyleType", "").startswith("HEADING") and tokens[-2].get("unit") != "\ue907":
+                tokens += text("\n")
+            tokens += [*edge, *_styled("".join(f"{code}\n" for code in lines[:end]), *CODE_STYLE), *copy.deepcopy(edge)]
             del lines[: end + 1]
+            while lines and not lines[0]:
+                del lines[0]
+            if not (lines and re.match(r"#{1,6} ", lines[0])):  # else the closing edge is the first character of the heading
+                tokens += text("\n")
         elif line.startswith("|") and lines and re.fullmatch(r"[|\s:-]+", lines[0]):
             del lines[0]
             rows = [line]
@@ -392,7 +418,7 @@ class FakeDoc:
     new_ids: int = 0
     drive: dict[str, Any] = field(default_factory=dict)
     editors: list[str] = field(default_factory=lambda: ["agent@example.com"])
-    hides_revision: bool = False  # as Google does for an account that may not edit the doc
+    hides_revision: bool = False  # as Google does in a read for an account that may not edit the doc. Here it goes for the answer to a write too
     revisions: list[dict[str, Any]] | None = None  # Drive's history, when a test needs more of it than editors gives
 
     @property
@@ -534,11 +560,12 @@ class FakeDoc:
             raise
         if suggestion:
             self._split_suggestion(suggestion)
+            self._split_suggestion(suggestion + REST_OF_LINK)
         self.revision += 1
         return {
             "documentId": self.doc_id,
             "replies": [{} for _ in body["requests"]],
-            "writeControl": {"requiredRevisionId": self.revision_id},
+            "writeControl": {} if self.hides_revision else {"requiredRevisionId": self.revision_id},
             "commentUpdateState": "ALL_SAVED" if any("omment" in name for r in body["requests"] for name in r) else "NO_UPDATES_REQUESTED",
         }
 
@@ -595,9 +622,15 @@ class FakeDoc:
             raise BadRequest("The insertion index must be inside the bounds of an existing paragraph.")
         left, right = tab.tokens[index - 1], tab.tokens[index]
         neighbor = left if left["kind"] == "char" and left["unit"] != "\n" else right
+        style = dict(neighbor.get("text_style") or {})
+        link = _link if suggestion else _link_as_suggested
+        if link(left) != link(right):  # only text put inside a link gets the link
+            style.pop("link", None)
         paragraph_end = next(t for t in tab.tokens[index:] if t.get("unit") == "\n")
-        new = [_char(u, text_style=neighbor.get("text_style"), inserted_by=suggestion) for u in _units(arguments["text"])]
+        new = [_char(u, text_style=style, inserted_by=suggestion) for u in _units(arguments["text"])]
         for token in new:
+            if token["unit"] == "\n":
+                token["text_style"].pop("link", None)
             paragraph = paragraph_end["paragraph_changes"].get(suggestion, paragraph_end)
             token["bullet"], token["paragraph_style"] = paragraph["bullet"], dict(paragraph["paragraph_style"])
         tab.tokens[index:index] = new
@@ -617,23 +650,63 @@ class FakeDoc:
                 token["deleted_by"] = [*token["deleted_by"], suggestion]
         tab.tokens[start:end] = kept
 
+    def _links_cut_by(self, tokens: list[Token], start: int, end: int, suggestion: str | None) -> set[int]:
+        """The positions of all the words of each link that lies partly in the range and partly outside it."""
+
+        def link(position: int) -> dict[str, Any] | None:
+            return _link_as_suggested(tokens[position], suggestion) if position < len(tokens) else None
+
+        found: set[int] = set()
+        for inside, outside in ((start, start - 1), (end - 1, end)):
+            if link(inside) and link(inside) == link(outside):
+                first = last = inside
+                while link(first - 1) == link(inside):
+                    first -= 1
+                while link(last + 1) == link(inside):
+                    last += 1
+                found |= set(range(first, last + 1))
+        return found
+
     def _do_updateTextStyle(self, arguments: dict[str, Any], suggestion: str | None) -> None:
         tab, start, end = self._range(arguments["range"])
         new = arguments.get("textStyle", {})
         fields = _fields(arguments)
-        styled = [(token, fields, new) for token in tab.tokens[start:end]]
+        sets_link = bool(new.get("link")) and bool(fields & {"link", "*"})
+        whole_links = self._links_cut_by(tab.tokens, start, end, suggestion) if sets_link else set()
+        styled = [(token, fields - {"link"} if i in whole_links else fields, new, suggestion) for i, token in enumerate(tab.tokens[start:end], start)]
+        # A link that is set on a part of an old link goes on all of it, in a suggestion as one of its own.
+        styled += [(tab.tokens[i], {"link"}, {"link": new["link"]}, suggestion and suggestion + REST_OF_LINK) for i in sorted(whole_links)]
         if end < len(tab.tokens) and tab.tokens[end].get("unit") == "\n":
             # A font or color that reaches a paragraph's last character also goes on its line break. A link doesn't.
             spreading = fields & {"weightedFontFamily", "foregroundColor"}
-            styled += [(tab.tokens[end], spreading, {name: new[name] for name in spreading if name in new})] if spreading else []
-        for token, changed, values in styled:
+            styled += [(tab.tokens[end], spreading, {name: new[name] for name in spreading if name in new}, suggestion)] if spreading else []
+        link_before = _link(tab.tokens[start - 1])
+        for token, changed, values, change_id in styled:
             if token["kind"] != "char":
                 continue
-            style = {k: v for k, v in token["text_style"].items() if k not in changed and "*" not in changed} | values
-            if suggestion and suggestion not in token["inserted_by"]:
-                token["style_changes"] = {**token["style_changes"], suggestion: style}
-            else:
-                token["text_style"] = style
+            if token["unit"] == "\n":  # a line break can't have a link
+                changed, values = changed - {"link"}, {name: value for name, value in values.items() if name != "link"}
+            if not changed:
+                continue
+
+            def restyled(old: dict[str, Any], changed: set[str] = changed, values: dict[str, Any] = values) -> dict[str, Any]:
+                kept = {k: v for k, v in old.items() if k not in changed and "*" not in changed}
+                return kept | {k: v for k, v in values.items() if k in changed or "*" in changed}
+
+            others = {name: style for name, style in token["style_changes"].items() if name != change_id}
+            pending = token["style_changes"].get(change_id)
+            if change_id and change_id not in token["inserted_by"]:
+                token["style_changes"] = {**others, change_id: restyled(pending or token["text_style"])}
+                continue
+            token["text_style"] = restyled(token["text_style"])
+            if changed & {"link", "*"}:
+                token["style_changes"] = others
+                # Suggested text directly after a link is a part of that link until it is accepted.
+                if change_id and link_before and _link(token) != link_before and token["unit"] != "\n":
+                    token["style_changes"] = {**others, change_id: token["text_style"]}
+                    token["text_style"] = token["text_style"] | {"link": link_before}
+            elif pending is not None:
+                token["style_changes"] = {**others, change_id: restyled(pending)}
 
     def _change_paragraphs(self, place: dict[str, Any], suggestion: str | None, change: Callable[[dict[str, Any]], dict[str, Any]]) -> None:
         """Change the paragraphs that a range touches. A suggestion changes its own new paragraphs at once, and is pending on the others."""
@@ -964,18 +1037,26 @@ class FakeGoogle:
     def __init__(self) -> None:
         self.docs: dict[str, FakeDoc] = {}
         self.folders: dict[str, list[str]] = {"root": [], NN_FOLDER_ID: []}  # a folder's ID -> its parents' IDs
-        self.requests_received = 0  # reads and writes
-        self.writes_received = 0
+        self.requests_received = 0  # reads and writes, also those for which no connection came about
+        self.writes_received = 0  # only those that reached Google
         self.lists_received = 0  # reads of what a Drive folder holds
         self.docs_read: list[str] = []  # the ID of each doc that was asked for, once for each read
         self.unexpected: list[str] = []
         # Another person's change, made just before a write arrives, or just after it was carried out.
         self.before_write: Callable[[], None] | None = None
         self.after_write: Callable[[], None] | None = None
-        # How Google answers writes: an HTTP status, "FULL" for its answer when a doc is full, or an exception for no answer.
+        # How Google answers writes: an HTTP status, "FULL" for its answer when a doc is full, "NOT_SAVED" for HTTP 200 with comments or
+        # suggestions that weren't saved, or an exception for no answer.
         # With write_lands, it carries the write out first.
         self.write_failure: int | str | type[httpx.TransportError] | None = None
         self.write_lands = False
+        # How the next reads and writes fail, one failure for each request, before the settings here count. Bytes are the body of an HTTP 403.
+        self.next_read_failures: list[int | bytes | type[httpx.TransportError]] = []
+        self.next_write_failures: list[int | bytes | type[httpx.TransportError]] = []
+        self.timeouts: list[dict[str, float | None]] = []  # each request's limits, in seconds
+        # The waits before a request is sent again, in seconds. The tests skip them, and call after_wait instead.
+        self.waits: list[float] = []
+        self.after_wait: Callable[[], None] | None = None
         self.read_failure_after_write: int | None = None
         self.read_failure: int | type[httpx.TransportError] | None = None
         self.list_failure: int | type[httpx.TransportError] | None = None
@@ -996,8 +1077,14 @@ class FakeGoogle:
     def add_tab(self, doc: FakeDoc, *tokens: list[Token], tab_id: str = "t.second", title: str = "Second", parent: str | None = None) -> None:
         doc.tabs.append(FakeTab(tab_id, title, [{"kind": "section"}, *(t for part in tokens for t in part)], parent=parent))
 
+    def sleep(self, seconds: float) -> None:
+        self.waits.append(seconds)
+        if self.after_wait:
+            self.after_wait()
+
     def answer(self, request: httpx.Request) -> httpx.Response:
         self.requests_received += 1
+        self.timeouts.append(request.extensions["timeout"])
         sign_in = request.headers.get("Authorization", "")
         if "\n" in sign_in:  # the real HTTP library refuses this before it sends anything
             raise httpx.LocalProtocolError(f"Illegal header value {sign_in.encode()!r}", request=request)
@@ -1011,16 +1098,22 @@ class FakeGoogle:
             raise
 
     def _answer(self, request: httpx.Request) -> httpx.Response:
-        if request.method == "GET":
+        is_read = request.method == "GET"
+        next_failures = self.next_read_failures if is_read else self.next_write_failures
+        next_failure = next_failures.pop(0) if next_failures else None
+        no_connection = next_failure or (self.read_failure if is_read else self.write_failure)
+        if no_connection in NO_CONNECTION:
+            return self._fail(no_connection, request)
+        if is_read:
             if self.read_failure_after_write and self.writes_received:
                 return _error(self.read_failure_after_write, "Unavailable.", "UNAVAILABLE")
-            if self.read_failure:
-                return self._fail(self.read_failure, request)
-            return self._answer_read(request)
+            failure = next_failure or self.read_failure
+            return self._fail(failure, request) if failure else self._answer_read(request)
         self.writes_received += 1
         if self.before_write:
             self.before_write()
-        if self.write_failure is None:
+        failure = next_failure or self.write_failure  # before_write may have set it
+        if failure is None:
             response = self._carry_out(request)
             if self.after_write:
                 self.after_write()
@@ -1028,11 +1121,15 @@ class FakeGoogle:
         if self.write_lands:
             carried_out = self._carry_out(request)
             assert carried_out.status_code == 200, carried_out.text
-        return self._fail(self.write_failure, request)
+        return self._fail(failure, request)
 
-    def _fail(self, failure: int | str | type[httpx.TransportError], request: httpx.Request) -> httpx.Response:
+    def _fail(self, failure: int | str | bytes | type[httpx.TransportError], request: httpx.Request) -> httpx.Response:
+        if isinstance(failure, bytes):
+            return httpx.Response(403, content=failure)
         if failure == "FULL":
             return _error(400, "Precondition check failed.", "FAILED_PRECONDITION")
+        if failure == "NOT_SAVED":
+            return httpx.Response(200, json={"replies": [{}], "commentUpdateState": "ALL_FAILED_UNKNOWN_REASON"})
         if isinstance(failure, int):
             names = {400: "INVALID_ARGUMENT", 403: "PERMISSION_DENIED", 404: "NOT_FOUND", 429: "RESOURCE_EXHAUSTED", 500: "INTERNAL", 503: "UNAVAILABLE"}
             return _error(failure, "Something about the request.", names[failure])
@@ -1218,6 +1315,10 @@ def google(_tool_modules: tuple[Path, dict[str, Any]], tmp_path: Path, monkeypat
 
     for name in MODULES_WITH_A_CLIENT:
         monkeypatch.setattr(modules[f"nn_gdocs.{name}"], "GoogleDocsClient", client_with_fake_google)
+
+    for name in ("google_docs_client", "agent_oauth_tokens"):
+        # Without raising=False, code that never waits would fail for the missing name, not for what it does.
+        monkeypatch.setattr(modules[f"nn_gdocs.{name}"], "sleep", fake.sleep, raising=False)
 
     look_up = socket.getaddrinfo
 

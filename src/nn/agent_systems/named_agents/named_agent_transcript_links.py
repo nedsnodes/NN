@@ -2,7 +2,7 @@
 
 Claude Code calls a transcript SESSION-ID.jsonl and deletes it after some weeks. So each start of a named agent gives every
 transcript of an NN session that has no link yet a hard link in transcript_links_folder, such as
-2026-12-26_0759__pia_manager__SESSION-ID.jsonl: the Pacific time of its first entry, the agent's name on that day and its
+2026-12-26_0759__pinfo_manager__SESSION-ID.jsonl: the Pacific time of its first entry, the agent's name on that day and its
 session ID. A link takes no space, follows the transcript while the session writes it, and outlives it.
 
 It covers this machine's sessions and, on ned-box, the copies of the Mac's. A session can have two files: a changed copy of
@@ -27,7 +27,7 @@ from nn.agent_systems.named_agents.named_agent_session_dialog import PACIFIC
 NN_PROJECT_PATTERN = re.compile(r"-(home|Users)-[^-]+-NN(-worktrees(-.*)?)?")
 AGENT_NAME_PATTERN = re.compile(r'"agentName":"([A-Za-z0-9_-]+)"')
 TIMESTAMP_PATTERN = re.compile(r'"timestamp":"([^"]+)"')
-# The name and the first time come in a transcript's first lines.
+# A transcript with no timestamp in its first lines has no entry yet. The agent's name can come much later.
 TRANSCRIPT_HEAD_LINES = 60
 UNNAMED = "unnamed"
 
@@ -61,9 +61,10 @@ def needs_new_link(transcript: Path, link: Path) -> bool:
 def build_transcript_link_name(transcript: Path) -> str | None:
     with transcript.open(encoding="utf-8", errors="replace") as lines:
         head = "".join(islice(lines, TRANSCRIPT_HEAD_LINES))
-    started, agent = TIMESTAMP_PATTERN.search(head), AGENT_NAME_PATTERN.search(head)
-    if not started:
-        return None
+        started = TIMESTAMP_PATTERN.search(head)
+        if not started:
+            return None
+        agent = AGENT_NAME_PATTERN.search(head) or next(filter(None, map(AGENT_NAME_PATTERN.search, lines)), None)
     time = datetime.fromisoformat(started.group(1)).astimezone(PACIFIC).strftime("%Y-%m-%d_%H%M")
     return f"{time}__{agent.group(1) if agent else UNNAMED}__{transcript.stem}.jsonl"
 

@@ -389,7 +389,11 @@ def log_merge_run(result: PullRequestMergeResult) -> None:
         with (folder / "merge_runs.jsonl").open("a", encoding="utf-8") as log:
             log.write(json.dumps(line) + "\n")
     except OSError as exc:
-        result.warnings.append(f"couldn't log this run: {exc}")
+        result.warnings.append(
+            f"this run's line in the merge log may be missing or incomplete ({exc}). Only the log is affected: output_state, changed and "
+            "reasons are right, so go by them. Don't run the merge again because of this warning. Send this warning to "
+            "design_to_main_manager, who repairs the log (the call-agent skill says how to message an agent)."
+        )
 
 
 def read_pull_request_blockers(repo: str, number: int, env: dict[str, str], gh: GhRunner, *, checks_required: bool = True) -> tuple[dict, list[str]]:

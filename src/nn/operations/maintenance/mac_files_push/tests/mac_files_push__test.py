@@ -15,6 +15,7 @@ from typing import Any
 import pytest
 
 from nn.operations.maintenance.mac_files_push.mac_files_push import MacFilesPushPaths, run_mac_files_push_cli
+from nn.operations.maintenance.tests.command_output__common import read_command_output
 
 NOW = datetime(2026, 12, 25, 20, 30, tzinfo=UTC)
 COMMIT = "0123456789abcdef0123456789abcdef01234567"
@@ -195,8 +196,7 @@ class Mac:
         self.stderr, self.raw = captured.err, captured.out + captured.err
         assert CONTENT not in self.raw
         assert "settingssecret" not in self.raw
-        assert "Traceback" not in self.stderr
-        return code, json.loads(captured.out)
+        return code, read_command_output("mac_files_push", code, *captured)
 
     def push(self) -> dict[str, Any]:
         code, output = self.run("--apply")
@@ -208,7 +208,6 @@ class Mac:
         code, output = self.run(*argv)
         assert (code, output["output_state"]) == (2, "error")
         assert output["reasons"] and all(isinstance(reason, str) for reason in output["reasons"])
-        assert self.stderr and all(line.startswith("mac_files_push") for line in self.stderr.splitlines())
         return output
 
 

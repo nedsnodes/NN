@@ -17,7 +17,6 @@ codex session is copied while it runs, so if it later works outside NN, its earl
 
 from __future__ import annotations
 
-import argparse
 import hashlib
 import json
 import os
@@ -32,6 +31,8 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 from urllib.parse import unquote, urlsplit
+
+from nn.common.command_frame__common import ToolArgumentParser
 
 _TOOL_NAME = "mac_files_push"
 NED_BOX = "ned-box"
@@ -436,13 +437,13 @@ def run_mac_files_push_cli(
     now: Callable[[], datetime] = lambda: datetime.now().astimezone(),
     platform: Callable[[], str] = lambda: sys.platform,
 ) -> int:
-    parser = argparse.ArgumentParser(
+    parser = ToolArgumentParser(
+        tool_name=_TOOL_NAME,
         prog="uv run python -m nn.operations.maintenance.mac_files_push",
         description=(
             f"Copy the Mac's NN session records, logs and instruction files to {NED_BOX}, and fast-forward the Mac's ~/NN to origin/main. "
             "Without --apply, only list what would be copied: counts and folders, no contents. Exit 0 if both worked, 2 if not."
         ),
-        allow_abbrev=False,
     )
     parser.add_argument("--apply", action="store_true", help=f"copy the files, delete codex sessions on {NED_BOX} that no longer qualify, and update ~/NN")
     parser.add_argument(

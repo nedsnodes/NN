@@ -16,10 +16,10 @@ from nn.design_to_main.git_and_github.agent_tool_call_check import agent_tool_ca
 from nn.design_to_main.git_and_github.agent_tool_call_check.agent_tool_call_check import check_call, reminder_or_none
 
 ME = "tools_manager"
-OTHER = "pia_manager"
+OTHER = "pinfo_manager"
 MINE = f"NN-worktrees/{ME}"
 THEIRS = f"NN-worktrees/{OTHER}"
-SESSION_NAME = "CLAUDE_REMOTE_CONTROL_SESSION_NAME_PREFIX"
+SESSION_NAME = "NN_AGENT_NAME"
 REPO = Path(__file__).parents[6]
 SCRIPT = Path(agent_tool_call_check.__file__)
 

@@ -14,6 +14,7 @@ from nn.operations.maintenance.instructions_export_drift_check.instructions_expo
     run_instructions_export_drift_check_cli,
 )
 from nn.operations.maintenance.instructions_export_drift_check.worktree_instructions import find_behind_worktrees
+from nn.operations.maintenance.tests.command_output__common import read_command_output
 
 DOC_TEXT = "Run \\~/.local/bin/x with NN Maintenance\\_\\_hld.\n"
 CLEAN_TEXT = "Run ~/.local/bin/x with NN Maintenance__hld.\n"
@@ -77,7 +78,7 @@ def _clean_masters(repo_root, masters_paths, docs_account, run):
 
 def _run(paths, fake, argv, capsys, hostname=lambda: "ned-box", masters_check=_clean_masters, platform=lambda: "linux"):
     code = run_instructions_export_drift_check_cli(argv, paths=paths, run=fake, hostname=hostname, platform=platform, masters_check=masters_check)
-    return code, json.loads(capsys.readouterr().out)
+    return code, read_command_output("instructions_export_drift_check", code, *capsys.readouterr())
 
 
 def test_matching_copies_are_clean(tmp_path, capsys):
@@ -354,12 +355,12 @@ def test_a_prompt_differing_from_its_plain_text_master_is_a_finding_never_rewrit
     ]
     edited = {**out["findings"][0], "doc_digest": "def456"}  # a new edit to the master is posted again
     assert finding_key(out["findings"][0]) != finding_key(edited)
-    assert "'uv run --project ~/NN python -m nn.PIA.prose_info.plain_text_masters_export' from an NN worktree" in out["reasons"][0]
+    assert "'uv run --project ~/NN python -m nn.pinfo.docs_system.plain_text_masters_export' from an NN worktree" in out["reasons"][0]
     assert "open a PR" in out["reasons"][0] and "if the file is newer" in out["reasons"][0] and out["fixed"] == []
 
 
 def test_a_failed_masters_check_exits_2_but_keeps_every_other_finding(tmp_path, capsys):
-    from nn.PIA.prose_info.plain_text_masters_export.plain_text_masters_export import PlainTextMastersError
+    from nn.pinfo.docs_system.plain_text_masters_export.plain_text_masters_export import PlainTextMastersError
 
     paths = _paths(tmp_path)
     (paths.ned_box_folder / "a__instructions.md").write_text("old\n")
@@ -380,7 +381,7 @@ def test_a_failed_masters_check_exits_2_but_keeps_every_other_finding(tmp_path, 
 
 def test_the_default_masters_check_reads_the_masters_through_nn_gdocs(tmp_path):
     from nn.operations.maintenance.instructions_export_drift_check.instructions_export_drift_check import check_plain_text_masters
-    from nn.PIA.prose_info.plain_text_masters_export.plain_text_masters_export import MastersPaths, PlainTextMastersError
+    from nn.pinfo.docs_system.plain_text_masters_export.plain_text_masters_export import MastersPaths, PlainTextMastersError
 
     calls = []
 
@@ -398,7 +399,7 @@ def test_the_default_masters_check_reads_the_masters_through_nn_gdocs(tmp_path):
 
 def test_the_default_masters_check_never_writes_into_the_main_checkout(tmp_path):
     from nn.operations.maintenance.instructions_export_drift_check.instructions_export_drift_check import check_plain_text_masters
-    from nn.PIA.prose_info.plain_text_masters_export.plain_text_masters_export import PLAIN_TEXT_MASTERS, MastersPaths
+    from nn.pinfo.docs_system.plain_text_masters_export.plain_text_masters_export import PLAIN_TEXT_MASTERS, MastersPaths
 
     repo = tmp_path / "NN"
     for relative in PLAIN_TEXT_MASTERS.values():
@@ -542,7 +543,7 @@ def test_the_check_leaves_out_agents_named_in_nn_agents_json(tmp_path, capsys):
     code = run_instructions_export_drift_check_cli(
         [], paths=paths, run=_NnGdocs([], {}), hostname=lambda: "ned-box", masters_check=_clean_masters, now=lambda: MAIN_CHANGED + timedelta(hours=1)
     )
-    assert (code, json.loads(capsys.readouterr().out)["findings"]) == (0, [])
+    assert (code, read_command_output("instructions_export_drift_check", code, *capsys.readouterr())["findings"]) == (0, [])
 
 
 @pytest.mark.parametrize(("failing", "timeout"), [("fetch", False), ("log", False), ("fetch", True)])
@@ -561,7 +562,7 @@ def test_git_failure_in_a_real_worktree_ends_in_error_keeping_other_findings(tmp
     code = run_instructions_export_drift_check_cli(
         [], paths=paths, run=run, hostname=lambda: "ned-box", masters_check=_clean_masters, now=lambda: MAIN_CHANGED + timedelta(hours=1)
     )
-    out = json.loads(capsys.readouterr().out)
+    out = read_command_output("instructions_export_drift_check", code, *capsys.readouterr())
     assert (code, out["output_state"]) == (2, "error")
     assert "orphan_copy" in [f["kind"] for f in out["findings"]]
     expected = f"git {failing}: TimeoutExpired: Command" if timeout else f"git {failing} exited 128: fatal: unable to access"
@@ -575,7 +576,7 @@ def test_worktree_findings_reach_the_report_and_are_never_rewritten(tmp_path, ca
     code = run_instructions_export_drift_check_cli(
         ["--apply"], paths=paths, run=_NnGdocs([], {}), hostname=lambda: "ned-box", masters_check=_clean_masters, now=lambda: MAIN_CHANGED + timedelta(hours=1)
     )
-    out = json.loads(capsys.readouterr().out)
+    out = read_command_output("instructions_export_drift_check", code, *capsys.readouterr())
     assert code == 1 and [f["kind"] for f in out["findings"]] == ["worktree_behind_main"]
     assert "detached: merge origin/main" in out["reasons"][0] and detached.read_text() == "rule v1\n"
     assert any("not-a-repo" in item for item in out["unchecked"])
@@ -671,7 +672,7 @@ def test_a_worktree_whose_git_dir_is_broken_is_an_error_not_unchecked(tmp_path):
 
 
 def test_post_new_posts_check_errors_once(tmp_path, capsys):
-    from nn.PIA.prose_info.plain_text_masters_export.plain_text_masters_export import PlainTextMastersError
+    from nn.pinfo.docs_system.plain_text_masters_export.plain_text_masters_export import PlainTextMastersError
 
     paths = _post_paths(tmp_path)
 
@@ -751,7 +752,7 @@ def _mac_run(paths, fake, argv, capsys, masters_check=_clean_masters):
     code = run_instructions_export_drift_check_cli(
         argv, paths=paths, run=fake, hostname=lambda: "Some-MacBook", platform=lambda: "darwin", masters_check=masters_check
     )
-    return code, json.loads(capsys.readouterr().out)
+    return code, read_command_output("instructions_export_drift_check", code, *capsys.readouterr())
 
 
 def _write(path: Path, text: str) -> Path:
@@ -918,7 +919,7 @@ def _behind(tmp_path, capsys, now, run=None):
     code = run_instructions_export_drift_check_cli(
         [], paths=DriftPaths(home=tmp_path), run=run or _NnGdocs([], {}), hostname=lambda: "ned-box", masters_check=_clean_masters, now=lambda: now
     )
-    out = json.loads(capsys.readouterr().out)
+    out = read_command_output("instructions_export_drift_check", code, *capsys.readouterr())
     assert code in (0, 1), out["reasons"]
     return sorted(Path(finding["file"]).name for finding in out["findings"])
 

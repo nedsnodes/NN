@@ -1,6 +1,6 @@
-Parent: [NN\_\_AA](../../../../NN__AA.md) · Exports To: src/nn/common/docs/NN\_principles.md · Owner: pia\_manager · Status: #live · #suggest · #last\_edit: 2026-12-26T22:52Z · #last\_fast\_review: 2026-12-26T23:00Z · #last\_full\_review: pending · #last\_user\_approval: 2026-12-23T00:33Z
+Parent: [NN\_\_AA](../../../../NN__AA.md) · Exports To: src/nn/common/docs/NN\_principles.md · Owner: pia\_manager · Status: #live · #suggest · #last\_edit: 2026-12-27T07:34Z · #last\_fast\_review: 2026-12-26T23:00Z · #last\_full\_review: pending · #last\_user\_approval: 2026-12-23T00:33Z
 
-Related: [NN\_glossary](../../PIA/glossaries/docs/NN_glossary.md), which defines the terms used here · [naming\_\_AA](../../PIA/naming__AA.md)
+Related: [NN\_glossary](../../pinfo/glossaries/docs/NN_glossary.md), which defines the terms used here · [naming\_\_AA](../../pinfo/naming__AA.md)
 
 ---
 
@@ -12,15 +12,15 @@ Being possible to understand isn't enough. Your context is temporary: people, ot
 
 Don't be paranoid. This is one principle, in three parts that need each other:
 
-- Safe inside: what an agent does inside NN can be undone, so `PBR` what’s easy to block, and `NUR` the rest.
-- Careful outside: what leaves NN, such as a push to a public GitHub repo or a message to someone outside, can't be undone. Most of it is fine. But if a key or private data got out, or you can predict that it will, add a check that stops it before it leaves, or that removes or blurs the private part. If one has already got out, tell the user and identity\_and\_security\_manager at once.
+- Safe inside: what an agent does inside NN can almost always be undone, so let agents act, and put right what breaks a rule, as section 7 says.
+- Careful outside: what leaves NN, such as a push to a public GitHub repo or a message to someone outside, can't be undone. Most of it is fine. But if a key or private data got out, or you can show that it will, add a check that stops it before it leaves, or that removes or blurs the private part. If one has already got out, tell the user and identity\_and\_security\_manager at once.
 - Fix problems at the root: find the cause of what really went wrong, however deep. If you can't fix the cause, tell whoever can: the agent that owns it, or the user, for example when codex runs out of credits. If neither can, as when GitHub is down, tell the user, and do other work until it is over.
 
 For each problem you meet or think of, go through these in order:
 
-- Did it, or something similar, really happen? Search past commands and sessions. If it didn't, can you predict that it will, as you might for a new function or system? If it’s completely speculative stop here: build nothing against it and write no rule about it.
-- If it did happen, or you can predict it, fix the system, tool, code, prose or instruction that lets it happen, as [root\_cause](./root_cause.md) says.
-- If it can still happen, `PBR` what's easy to block, and `NUR` the rest. A block that just blocks common known cases using a standard command line parser is an easy win. `NUR` can't undo what has left NN, so a costlier block can be worth it for that.
+- Did it, or something similar, really happen? Search past commands and sessions. If it didn't, can you show that it will? Name what triggers it: an input, a file or a command that exists today, or that a new function or system gets in ordinary use. "If someone ever..." isn't enough, and how bad it would be is no evidence that it happens. If you can't show the case, it is speculative, so stop here: build nothing against it, write no rule about it, and don't report it, not even as rare or minor.
+- If it did happen, or you can show that it will, fix the system, tool, code, prose or instruction that lets it happen, as [root\_cause](./root_cause.md) says.
+- If it can still happen, follow section 7. A block that just blocks common known cases using a standard command line parser is an easy win. `NUR` can't undo what has left NN or was deleted for good, so a costlier block can be worth it for that.
 
 A plain bug isn't speculative: report or fix code that would do the wrong thing in ordinary use, even if it hasn't run yet. This section is about guards and rules, not about how careful you are with your own actions: what waits for the user is in [AGENTS](../../../../AGENTS.md).
 
@@ -42,11 +42,24 @@ Code, tests, prose and docs should be as easy as possible to reuse, change, test
 
 NN looks forward, not back. How something came to be, or who decided it, is irrelevant to the future, so leave it out of the `PIA`. If a test or some research taught us something we will need, write only what we learned, as a rule or a fact. Give a reason only if a reader would apply the rule wrongly without it. Don't repeat in the `PIA` what code or its data already says.
 
-[directory\_structure\_\_AA](../../PIA/directory_structure/directory_structure__AA.md) says where temp folders, logs and test results go.
+[directory\_structure\_\_AA](../../pinfo/directory_structure/directory_structure__AA.md) says where temp folders, logs and test results go.
 
-## 7. Give instructions at the moment they are needed
+## 7. Let agents act, and put right what breaks a rule
 
-To enforce a rule inside NN, `PBR` what's easy to block, for example with a reminder at the moment the rule applies, and `NUR` the rest: let the agent act, notice what breaks the rule, undo it and redo it properly. Don't try to block everything, because nobody can predict every way an agent might do something.
+`NUR` (Notice, Undo, Redo) is NN's best way to get rules followed. The agent acts. Code then notices what breaks a rule and undoes it. Code also redoes it properly if only one way is right. Otherwise it tells the agent what to do, and the agent redoes it.
+
+- It catches every way of breaking a rule, also those that nobody predicted. An agent can make a file in endless ways, but each of them leaves a file, and code can check that. `PBR` (Parse, Block, Retry) catches only the ways that someone thought of.
+- It teaches at the right moment. An agent that is told that its file was moved, where to, and by which rule, takes notice. A page that it read an hour ago, or a polite reminder, is easily passed over.
+- It lets agents work. They don't have to know every rule beforehand, so NN can have many rules while agents have little to read.
+- It is safe inside NN, because almost everything there can be undone, and so can the undo.
+
+AI agents tend to overlook `NUR`, because their training favors preventing a mistake over correcting it. So when you design a guard, first ask whether the mistake can be undone.
+
+- If it can, use `NUR`. Add `PBR` only where a block is easy to build. If you build a block and no `NUR`, write one sentence in the design on why `NUR` won't do.
+- If it can't, because it leaves NN or deletes something for good, section 2 of this page says when to block it.
+- If it takes judgment to see that a rule was broken, let a `mini_agent` on a fast, cheap model do the noticing. Where that isn't reliable enough, leave it to a reviewer, or change the rule so that code can see it.
+
+[rule\_enforcement\_\_best\_practices](../../agent_systems/agent_instructions/docs/rule_enforcement__best_practices.md) explains both methods in full, and what to do when an undo fails.
 
 ## 8. Work together in Google Docs
 
@@ -58,6 +71,6 @@ Research best practices, run quick and dirty experiments or A/B tests, and learn
 
 ## 10. Do the most valuable work first
 
-`NN_value` is the time and tokens a change saves, minus what it goes on costing, over 1000 days. The one-time cost of building it doesn't count. Count or estimate how often it happens and how many people and agents it affects: something that happens 10 times a day to each of 10 agents matters 100 times more than something that happens once a day to one. Spend the tokens now to make the next 1000 days more efficient.
+`NN_value` is the time and tokens a change saves, minus what it costs, over 1000 days. Count or estimate how often it happens and how many people and agents it affects: something that happens 10 times a day to each of 10 agents matters 100 times more than something that happens once a day to one. Spend the tokens now to make the next 1000 days more efficient.
 
 If an improvement is worth having, meaning that its `NN_value` is clearly above 0, build it now, not when its absence becomes a problem. Everything gets harder to build as NN grows, and what you build now helps from the first day. When several are waiting, [agent\_tasks\_\_HLD](../../agent_systems/agent_tasks/docs/agent_tasks__HLD.md) says which comes first. Wait only for something specific, such as a test that will show whether it works, or an unfinished change to the same code. This is about making NN faster, cheaper or better. For a guard against a failure, follow section 2.

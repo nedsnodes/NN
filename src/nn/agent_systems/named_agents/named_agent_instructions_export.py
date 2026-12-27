@@ -75,7 +75,7 @@ def export_instructions(document_id: str, target: Path, run_nn_gdocs: Callable[[
     target.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=target.parent) as folder:
         exported = Path(folder) / target.name
-        # The default export holds accepted text only; --drive-export would merge pending suggestions into the system prompt.
+        # The default export holds accepted text only.
         run_nn_gdocs(["export", document_id, "-o", str(exported)])
         content = strip_google_markdown_escapes(exported.read_text(encoding="utf-8"))
         if not content.strip():
@@ -90,9 +90,10 @@ def export_instructions(document_id: str, target: Path, run_nn_gdocs: Callable[[
 def export_named_agent_instructions(name: str, target: Path, nn_gdocs: Path, run: Runner) -> bool:
     """Find NAME's instructions doc in the NN folder and export it to target; return whether target changed. Raises InstructionsExportError if that fails."""
     deadline = time.monotonic() + INSTRUCTIONS_EXPORT_TIMEOUT_S
+    environment = {**os.environ, "NN_AGENT_NAME": name}  # so that the log of program runs says for whom nn-gdocs ran
 
     def run_nn_gdocs(arguments: list[str]) -> dict:
-        return run_named_agent_start_context_nn_gdocs(nn_gdocs, arguments, run, os.environ, timeout=max(0.1, deadline - time.monotonic()))
+        return run_named_agent_start_context_nn_gdocs(nn_gdocs, arguments, run, environment, timeout=max(0.1, deadline - time.monotonic()))
 
     title = INSTRUCTIONS_DOC_TITLE_TEMPLATE.format(name=name)
     try:

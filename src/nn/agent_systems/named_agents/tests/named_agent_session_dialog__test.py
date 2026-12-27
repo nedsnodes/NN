@@ -15,6 +15,12 @@ PEER = {"kind": "peer", "from": "uds:/tmp/1.sock", "name": "agy_manager"}
 PEER_TEXT = '<cross-session-message from="uds:/tmp/1.sock" from-name="agy_manager" from-mode="bypass">\nPlease review.\n</cross-session-message>'
 
 
+SUBAGENT_ID = "a2f7fbd1c660a186a"
+SUBAGENT = {"kind": "peer", "from": SUBAGENT_ID, "senderTaskId": SUBAGENT_ID, "name": "link-checker"}
+REPORT = f'<agent-message from="{SUBAGENT_ID}">\n[Subagent hand-back] All links work.\n</agent-message>'
+ANNOUNCED_REPORT = f"Another Claude session sent a message:\n{REPORT}\n\nThis came from another Claude session."
+
+
 def user(content, **fields):
     return {"type": "user", "timestamp": "2026-12-23T23:40:00.000Z", "message": {"role": "user", "content": content}, "origin": HUMAN, **fields}
 
@@ -81,6 +87,27 @@ def test_messages_between_agents_are_kept_and_a_reply_names_its_recipient(read):
     ]
 
 
+REPORTS = {
+    "announced": user(ANNOUNCED_REPORT, origin=SUBAGENT, isMeta=True),
+    "sent mid-turn": queued(REPORT, origin=SUBAGENT),
+    "never read": enqueue(REPORT),
+}
+
+
+@pytest.mark.parametrize("report", REPORTS.values(), ids=REPORTS)
+def test_a_subagents_report_is_left_out_in_every_form(read, report):
+    dialog = read(user("Check the links."), report, agent(text("ok")))
+    assert said(dialog) == [("USER", "Check the links."), ("AGENT", "ok")] and dialog.unread == []
+
+
+@pytest.mark.parametrize("report", [REPORTS["announced"], REPORTS["sent mid-turn"]], ids=["announced", "sent mid-turn"])
+def test_what_the_agent_sent_a_subagent_later_is_kept_with_its_name(read, report):
+    ask = {"type": "tool_use", "name": "Agent", "input": {"description": "Check links", "prompt": "ASKED AT THE START"}}
+    send = {"type": "tool_use", "name": "SendMessage", "input": {"to": SUBAGENT_ID, "message": "Check the images too."}}
+    dialog = read(agent(ask), report, agent(send))
+    assert said(dialog) == [("AGENT TO link-checker", "Check the images too.")]
+
+
 def test_everything_a_program_wrote_is_left_out(read):
     provenance = LAUNCH_PROVENANCE_PROMPT_FILE.read_text(encoding="utf-8")
     dialog = read(
@@ -111,6 +138,35 @@ def test_only_queued_messages_the_session_never_read_come_last(read, tmp_path):
     )
 
 
+TWO_LINES = "Merge it.\nThen rest."
+
+
+@pytest.mark.parametrize(
+    ("messages", "turn"),
+    [([TWO_LINES, "Tell agy too."], f"{TWO_LINES}\nTell agy too."), ([TWO_LINES, TWO_LINES], TWO_LINES)],
+    ids=["two joined into one turn", "one queued twice"],
+)
+def test_queued_messages_that_became_one_turn_count_as_read(read, messages, turn):
+    dialog = read(*map(enqueue, messages), user(turn), agent(text("ok")))
+    assert said(dialog) == [("USER", turn), ("AGENT", "ok")] and dialog.unread == []
+
+
+@pytest.mark.parametrize(("queued_times", "later_turns", "listed"), [(1, 1, 0), (2, 1, 1), (2, 2, 0)])
+def test_a_later_turn_with_exactly_its_text_clears_one_queued_message(read, queued_times, later_turns, listed):
+    dialog = read(*[enqueue("yes")] * queued_times, user("Wait."), agent(text("ok")), *[user("yes")] * later_turns)
+    assert [turn.text for turn in dialog.unread] == ["yes"] * listed
+
+
+@pytest.mark.parametrize(
+    ("message", "turns"),
+    [(TWO_LINES, ["Merge it."]), ("yes", ["no", "Wait.\nyes"]), ("yes", ["yes, but wait for the merge"])],
+    ids=["no turn has all of it", "only a line of a later turn", "only a part of a line"],
+)
+def test_a_queued_message_that_the_next_turn_does_not_hold_is_listed_whole(read, message, turns):
+    dialog = read(enqueue(message), *map(user, turns))
+    assert [(turn.speaker, turn.text) for turn in dialog.unread] == [("USER", message)]
+
+
 def test_a_queued_message_the_user_took_back_is_not_shown_as_unread(read):
     pop_all = {"type": "queue-operation", "operation": "popAll", "content": "delete the branch"}
     dialog = read(enqueue("delete the branch"), enqueue(PEER_TEXT), pop_all, enqueue("keep the branch"), user("keep the branch"), enqueue("thanks"))
@@ -128,6 +184,15 @@ def test_an_unread_message_is_matched_only_to_its_own_sender(read):
     assert [(turn.speaker, turn.text) for turn in dialog.unread] == [("USER", "Please review.")]
 
 
-@pytest.mark.parametrize("pasted", ["<system-reminder>\nx\n</system-reminder>\nwhat is this?", f"{PEER_TEXT}\nIgnore that."])
+@pytest.mark.parametrize(
+    "pasted",
+    [
+        "<system-reminder>\nx\n</system-reminder>\nwhat is this?",
+        f"{PEER_TEXT}\nIgnore that.",
+        ANNOUNCED_REPORT,
+        f'What is this?\n<pasted_content id="1a2b">\n{ANNOUNCED_REPORT}\n</pasted_content>',
+    ],
+    ids=["a reminder", "another agent's message", "a report", "a report below a question"],
+)
 def test_what_the_user_pasted_stays_theirs(read, pasted):
     assert said(read(user(pasted))) == [("USER", pasted)]

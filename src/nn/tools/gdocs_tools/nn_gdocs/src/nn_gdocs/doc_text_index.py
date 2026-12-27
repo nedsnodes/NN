@@ -36,7 +36,10 @@ class TextRange:
     ends_on_protected_boundary: bool = False
     link: dict[str, Any] | None = None
     link_url: str | None = None
+    link_addresses: frozenset[str | None] = frozenset()  # the addresses of its characters, None for text without one; line breaks can't have a link
     ends_in_link: bool = False
+    link_starts_before: bool = False  # the first character's link is also on the character before it
+    link_goes_on: bool = False  # the last character's link is also on the character after it
     text: str = ""  # the doc's own characters there; a [[TITLE]] in the text to find may have matched TITLE
 
     def to_api_range(self) -> dict[str, Any]:
@@ -308,6 +311,15 @@ def _is_contiguous_span(
     return True
 
 
+def _link_at(body_content: list[dict[str, Any]], index: int) -> dict[str, Any] | None:
+    """The link on the character at ``index``, text with a pending suggestion included; None without a link, or if no text is there."""
+    for pe, *_ in _iter_container_elements(body_content, container_id="body", segment_end=None, skip_suggested_deletions=False):
+        run = pe.get("textRun")
+        if run and int(pe["startIndex"]) <= index < int(pe["endIndex"]):
+            return (run.get("textStyle") or {}).get("link") or None
+    return None
+
+
 def find_text_range(
     doc: dict[str, Any],
     needle: str,
@@ -375,7 +387,10 @@ def find_text_range(
         ends_on_protected_boundary=protected_flags[last_char_idx],
         link=uniform_link,
         link_url=uniform_url,
+        link_addresses=frozenset((obj or {}).get("url") for ch, obj in zip(full_text[found_pos:], span_objs, strict=False) if ch != "\n"),
         ends_in_link=link_objs[last_char_idx] is not None,
+        link_starts_before=first_link is not None and _link_at(body_content, starts[found_pos] - 1) == first_link,
+        link_goes_on=span_objs[-1] is not None and _link_at(body_content, ends[last_char_idx]) == span_objs[-1],
     )
 
 
@@ -1052,7 +1067,7 @@ def _extract_header_elements(body_content: list[dict[str, Any]]) -> list[dict[st
 
 _HEADER_LINE_START_RE = re.compile(r"^(?:Parent|Index|Owner):")
 _HEADER_TAG_RE = re.compile(r"(?<![\w-])#[a-z]")
-_FIELD_LINE_RE = re.compile(r"^(?:Parent|Index|Owner|Exports To|Status|Related):", re.IGNORECASE)
+_FIELD_LINE_RE = re.compile(r"^(?:Parent|Index|Owner|Exports To|Status|Related|Read to use|Read to change):", re.IGNORECASE)
 
 
 def _header_line_without_rule(body_content: list[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -1945,17 +1960,21 @@ def render_accepted_markdown(
 
 
 def _code_block_spans(body_content: list[dict[str, Any]], lists_map: dict[str, Any], is_short_link: IsShortLink) -> list[tuple[int, int]]:
-    """Find where Google's own code blocks lie in the body's rendered text: its edge characters, paired in order."""
+    """Find where Google's own code blocks lie in the body's rendered text: its edge characters, paired in order.
+
+    A closing edge at the start of a paragraph ends the block there: the text behind it, such as a heading, is outside.
+    """
     edge_starts: list[int] = []
     edge_ends: list[int] = []
     offset = 0
     for element in body_content:
         lines = _render_structural_content([element], [], [], inline=False, lists_map=lists_map, is_short_link=is_short_link)
         end = offset + len("\n".join(lines))
-        runs = [e.get("textRun") or {} for e in (element.get("paragraph") or {}).get("elements") or []]
-        for _ in range(sum(str(run.get("content") or "").count(CODE_BLOCK_EDGE) for run in runs)):
+        text = "".join(str((e.get("textRun") or {}).get("content") or "") for e in (element.get("paragraph") or {}).get("elements") or [])
+        starts_with_edge = text.count(CODE_BLOCK_EDGE) == 1 and text.startswith(CODE_BLOCK_EDGE)
+        for _ in range(text.count(CODE_BLOCK_EDGE)):
             edge_starts.append(offset)
-            edge_ends.append(end)
+            edge_ends.append(offset if starts_with_edge else end)
         if lines:
             offset = end + 1
     return list(zip(edge_starts[::2], edge_ends[1::2], strict=False))

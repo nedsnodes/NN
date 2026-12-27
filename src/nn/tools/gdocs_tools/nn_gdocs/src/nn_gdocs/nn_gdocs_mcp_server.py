@@ -204,18 +204,15 @@ def gdocs_export_md(
     doc_id_or_url: str,
     output_path: str | None = None,
     overwrite: bool = False,
-    unescape: bool = False,
     tab_id: str | None = None,
-    drive_export: bool = False,
     pending_suggestions: Literal["exclude", "apply"] = "exclude",
 ) -> dict[str, Any]:
     """Export Google Doc content to Markdown.
 
-    By default (``drive_export=False``, ``pending_suggestions="exclude"``), exports only
+    By default (``pending_suggestions="exclude"``), exports only
     already-accepted text via Docs API ``PREVIEW_WITHOUT_SUGGESTIONS``. Pass
     ``pending_suggestions="apply"`` to export via ``PREVIEW_SUGGESTIONS_ACCEPTED`` with
-    ``applied_suggestion_ids`` recorded in the result JSON. Pass ``drive_export=True`` to
-    use Drive's raw Markdown export (with optional ``unescape=True``).
+    ``applied_suggestion_ids`` recorded in the result JSON.
     Writing to ``output_path`` over MCP requires ``NN_GDOCS_EXPORT_DIR``.
     """
     allowed_dir: str | None = None
@@ -229,9 +226,7 @@ def gdocs_export_md(
             output_path=output_path,
             allowed_dir=allowed_dir,
             overwrite=overwrite,
-            unescape=unescape,
             tab_id=tab_id,
-            drive_export=drive_export,
             pending_suggestions=pending_suggestions,
         )
 
@@ -244,7 +239,7 @@ def gdocs_create(
     pageless: bool = True,
     beside: str | None = None,
 ) -> dict[str, Any]:
-    """Create a new Google Doc in the shared folder, in folder_id_or_url, or in the same folder as the doc beside (an ID or URL) (Pageless + tables fitted to the fewest lines by default)."""
+    """Create a new Google Doc in the shared folder, in folder_id_or_url, or in the same folder as the doc beside (an ID or URL) (Pageless + tables fitted to the fewest lines by default). writing_guide in the result, if there, links the guide for that kind of page."""
     with _client() as client:
         return client.create_doc(
             title,
@@ -347,7 +342,7 @@ def gdocs_doc_change_list_apply(
     Skip dry_run as a rule: a real run writes only the changes it can place, so fix and resend the refused
     ones. Dry-run only when the changes must land all together or not at all.
     In text, a line starting ``- `` becomes a real bullet and one starting ``# `` to ``###### `` a real heading.
-    Table cells keep both literal, and docs titled ...__prompt or ...__instructions keep ``# `` literal.
+    Table cells and code blocks keep both literal, and docs titled ...__prompt or ...__instructions keep ``# `` literal.
     Exact titles of NN docs become links by themselves, except in code and paths.
     """
     with _client() as client:
@@ -498,6 +493,8 @@ def gdocs_edit_link(
 ) -> dict[str, Any]:
     """Make an existing text span in the doc a clickable hyperlink (stamps header ``#last_edit`` when present, unless only the header changes).
 
+    Words of an old link outside the span keep theirs. If all of the span has this link already, nothing is written.
+
     mode="auto" (default) follows the doc's header tag: on a #suggest doc the link is a Suggested Edit, unless it lies wholly inside
     one header line. On a #suggest doc, pass mode="edit" only for PAC (NN_glossary).
     """
@@ -520,7 +517,6 @@ def gdocs_comment(
     quote: str,
     text: str,
     occurrence: int | None = None,
-    assignee: str | None = None,
     tab_id: str | None = None,
 ) -> dict[str, Any]:
     """Add a native inline comment anchored to the exact highlighted ``quote`` text."""
@@ -530,7 +526,6 @@ def gdocs_comment(
             quote=quote,
             text=text,
             occurrence=occurrence,
-            assignee=assignee,
             tab_id=tab_id,
         )
         return add_calling_agent_after(client, res, post=text).model_dump()
@@ -544,7 +539,6 @@ def gdocs_reply(
     suggestion_id: str | None = None,
     resolve: bool = False,
     reopen: bool = False,
-    assignee: str | None = None,
 ) -> dict[str, Any]:
     """Reply to (and optionally resolve/reopen) an existing comment or suggestion thread.
 
@@ -560,7 +554,6 @@ def gdocs_reply(
             text=text,
             resolve=resolve,
             reopen=reopen,
-            assignee=assignee,
         )
         return add_calling_agent_after(client, res, post=text).model_dump()
 

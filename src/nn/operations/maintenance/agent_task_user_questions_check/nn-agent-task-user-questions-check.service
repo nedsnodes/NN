@@ -1,0 +1,14 @@
+# Install on ned-box, after src/nn/operations/maintenance/NN_job.conf: copy this file, nn-agent-task-user-questions-check.timer and ../job_failure_alert/nn-job-failure-alert@.service to ~/.config/systemd/user/, then
+#   systemctl --user daemon-reload && systemctl --user enable --now nn-agent-task-user-questions-check.timer
+[Unit]
+Description=NN agent task user questions check: tell owners of tasks that wait for the user although nobody asked them (maintenance__AA, section 6)
+OnFailure=nn-job-failure-alert@%N.service
+
+[Service]
+Type=oneshot
+ExecStart=%h/.local/bin/uv run --project %h/NN python -m nn.operations.maintenance.agent_task_user_questions_check
+# Exit 1 means that such tasks were found: a normal result, not a failed run.
+SuccessExitStatus=1
+TimeoutStartSec=30min
+Nice=10
+IOSchedulingClass=idle

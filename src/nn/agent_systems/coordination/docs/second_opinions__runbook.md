@@ -14,7 +14,7 @@ How a named agent asks another model for advice on a plan, a design or a doc bef
 
 ## 2. Prepare the Folder
 
-1. Make an empty folder inside your session's own temporary folder: D=$(mktemp -d -p SCRATCHPAD), where SCRATCHPAD is the path of that folder ([directory\_structure\_\_AA](../../../PIA/directory_structure/directory_structure__AA.md), "Temporary files", says where it is). Delete D when you have the answers and no more follow-ups to ask.
+1. Make an empty folder inside your session's own temporary folder: D=$(mktemp -d -p SCRATCHPAD), where SCRATCHPAD is the path of that folder ([directory\_structure\_\_AA](../../../pinfo/directory_structure/directory_structure__AA.md), "Temporary files", says where it is). Delete D when you have the answers and no more follow-ups to ask.
 2. Put everything the advisor needs into it as files: your plan, if there is one, as plan.md, and each Google Doc it should read as JSON from nn-gdocs --account ACCOUNT read DOC\_ID \> "$D/NAME.json", where ACCOUNT is your Google Docs account: claude, agy or codex.
 3. Write brief.md. It states the goal, what is already decided, the questions you want answered, and a word limit. It also says "read and advise only".
 

@@ -176,6 +176,34 @@ def test_a_record_of_an_ended_session_does_not_give_the_session_id(leader_mac: L
     assert_already_open(leader_mac, SESSION)
 
 
+@pytest.mark.parametrize(
+    ("started_at", "newest"),
+    [
+        ({101: 1_798_000_000_000, 102: 1_798_000_000_001}, 102),
+        ({101: 1_798_000_000_001, 102: 1_798_000_000_000}, 101),
+        ({102: 1_798_000_000_002, 101: 1_798_000_000_001, 103: 1_798_000_000_000}, 102),
+        ({101: None, 102: 1_798_000_000_000}, 102),
+        ({101: 1_798_000_000_000, 102: None}, 101),
+    ],
+    ids=["higher number", "lower number", "middle number, written first", "lower number has no time", "higher number has no time"],
+)
+def test_of_several_remote_control_sessions_the_one_that_started_last_is_used(leader_mac: LeaderMac, started_at: dict[int, int | None], newest: int) -> None:
+    for number, time in started_at.items():
+        leader_mac.add_session(number, startedAt=time, bridgeSessionId=f"session_{number}")
+    assert_already_open(leader_mac, f"session_{newest}")
+
+
+@pytest.mark.parametrize(
+    ("number", "changes"),
+    [(100, {"bridgeSessionId": None}), (102, {"command": None}), (102, {"cwd": "/somewhere/else"})],
+    ids=["no session ID", "its process has ended", "another agent's"],
+)
+def test_a_newer_session_that_does_not_count_is_not_used(leader_mac: LeaderMac, number: int, changes: dict) -> None:
+    leader_mac.add_session(101, startedAt=1_798_000_000_000, bridgeSessionId=SESSION)
+    leader_mac.add_session(number, **{"startedAt": 1_798_000_000_001, "bridgeSessionId": "session_WRONG", **changes})
+    assert_already_open(leader_mac, SESSION)
+
+
 def test_asking_again_starts_no_second_leader(leader_mac: LeaderMac) -> None:
     assert_opened(leader_mac)
     code, answer = leader_mac.job()
@@ -307,6 +335,83 @@ def test_it_goes_on_from_the_newest_transcript(leader_mac: LeaderMac) -> None:
     [(arguments, folder)] = leader_mac.starts
     assert arguments == ["nn-leader", "nn-claude", "--previous_transcript", str(leader_mac.transcripts / "b.jsonl")]
     assert folder == str(leader_mac.home / "NN")
+
+
+def transcript_line(entrypoint: str | None = None, content: object = "Hello", kind: str = "user") -> dict:
+    line = {"type": kind, "message": {"role": kind, "content": content}}
+    return line if entrypoint is None else {**line, "entrypoint": entrypoint}
+
+
+BEFORE_THE_FIRST_ENTRYPOINT = [{"type": "mode", "mode": "normal"}, {"type": "queue-operation", "operation": "enqueue", "content": "Hello"}]
+HEADLESS_TEXT = '"entrypoint":"sdk-cli" "entrypoint": "sdk-cli"'
+HEADLESS_TOOL_CALL = [{"type": "tool_use", "id": "toolu_1", "name": "Example", "input": {"entrypoint": "sdk-cli"}}]
+HEADLESS = {
+    "on its first line": [transcript_line("sdk-cli")],
+    "after lines without an entrypoint": [*BEFORE_THE_FIRST_ENTRYPOINT, transcript_line("sdk-cli")],
+    "opened by a person later": [transcript_line("sdk-cli"), transcript_line("cli")],
+}
+NOT_HEADLESS = {
+    "in a terminal": [*BEFORE_THE_FIRST_ENTRYPOINT, transcript_line("cli")],
+    "in the desktop app": [*BEFORE_THE_FIRST_ENTRYPOINT, transcript_line("claude-desktop")],
+    "gone on with by a program": [transcript_line("cli"), transcript_line("sdk-cli")],
+    "with the text in a message": [
+        {"type": "queue-operation", "operation": "enqueue", "content": HEADLESS_TEXT},
+        transcript_line("cli", HEADLESS_TEXT),
+    ],
+    "with the field inside a message": [transcript_line("cli", HEADLESS_TOOL_CALL, "assistant")],
+}
+
+
+def add_transcript(leader_mac: LeaderMac, name: str, lines: list[dict], minutes: int) -> Path:
+    """A transcript that was last written MINUTES before noon, in the compact JSON that Claude Code writes."""
+    leader_mac.transcripts.mkdir(parents=True, exist_ok=True)
+    path = leader_mac.transcripts / name
+    path.write_text("".join(json.dumps(line, separators=(",", ":")) + "\n" for line in lines), encoding="utf-8")
+    moment = (NOON - timedelta(minutes=minutes)).timestamp()
+    os.utime(path, (moment, moment))
+    return path
+
+
+@pytest.mark.parametrize("kind", HEADLESS)
+def test_it_passes_over_the_transcript_of_a_session_that_a_program_started(leader_mac: LeaderMac, kind: str) -> None:
+    add_transcript(leader_mac, "a.jsonl", NOT_HEADLESS["in a terminal"], minutes=30)
+    expected = add_transcript(leader_mac, "b.jsonl", NOT_HEADLESS["in a terminal"], minutes=20)
+    add_transcript(leader_mac, "c.jsonl", HEADLESS[kind], minutes=10)
+    assert_opened(leader_mac)
+    [(arguments, _)] = leader_mac.starts
+    assert arguments == ["nn-leader", "nn-claude", "--previous_transcript", str(expected)]
+
+
+@pytest.mark.parametrize("kind", NOT_HEADLESS)
+def test_it_goes_on_from_a_session_that_a_person_started(leader_mac: LeaderMac, kind: str) -> None:
+    add_transcript(leader_mac, "a.jsonl", NOT_HEADLESS["in a terminal"], minutes=20)
+    expected = add_transcript(leader_mac, "b.jsonl", NOT_HEADLESS[kind], minutes=10)
+    assert_opened(leader_mac)
+    [(arguments, _)] = leader_mac.starts
+    assert arguments == ["nn-leader", "nn-claude", "--previous_transcript", str(expected)]
+
+
+@pytest.mark.parametrize("kind", ["no entrypoint", "empty", "not JSON", "not text", "no permission"])
+def test_a_transcript_that_does_not_show_who_started_it_counts(leader_mac: LeaderMac, kind: str) -> None:
+    add_transcript(leader_mac, "a.jsonl", NOT_HEADLESS["in a terminal"], minutes=20)
+    expected = add_transcript(leader_mac, "b.jsonl", [*BEFORE_THE_FIRST_ENTRYPOINT, transcript_line()], minutes=10)
+    if kind == "no permission":
+        expected.chmod(0o000)
+    elif kind != "no entrypoint":
+        expected.write_bytes({"empty": b"", "not JSON": b'{"type": "us', "not text": b"\xff\xfe\x00"}[kind])
+        moment = (NOON - timedelta(minutes=10)).timestamp()
+        os.utime(expected, (moment, moment))
+    assert_opened(leader_mac)
+    [(arguments, _)] = leader_mac.starts
+    assert arguments == ["nn-leader", "nn-claude", "--previous_transcript", str(expected)]
+
+
+def test_with_only_transcripts_of_sessions_that_programs_started_it_starts_fresh(leader_mac: LeaderMac) -> None:
+    for minutes, lines in enumerate(HEADLESS.values(), start=1):
+        add_transcript(leader_mac, f"{minutes}.jsonl", lines, minutes)
+    assert_opened(leader_mac)
+    [(arguments, _)] = leader_mac.starts
+    assert arguments == ["nn-leader", "nn-claude", "--fresh"]
 
 
 @pytest.mark.parametrize("has_transcript", [True, False])

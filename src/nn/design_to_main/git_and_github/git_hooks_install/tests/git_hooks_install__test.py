@@ -6,15 +6,17 @@ import re
 import shutil
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 import pytest
 
 from nn.design_to_main.git_and_github.git_hooks_install.git_hooks_install import install_git_hooks, run_git_hooks_install_cli
 from nn.design_to_main.git_and_github.tests.scratch_repo_copy__common import copy_scratch_repos
+from nn.pinfo.directory_structure.path_rules.path_rules import GLOSSARY, ROSTER
 
-ME, OTHER = "tools_manager", "pia_manager"
-SESSION_NAME = "CLAUDE_REMOTE_CONTROL_SESSION_NAME_PREFIX"
+ME, OTHER = "tools_manager", "pinfo_manager"
+SESSION_NAME = "NN_AGENT_NAME"
 MODULE = "nn.design_to_main.git_and_github.git_hooks_install"
 FOLDER = Path(__file__).parents[1]
 CHECK = "src/nn/design_to_main/git_and_github/git_hooks_install/git_hook_check.py"
@@ -26,7 +28,7 @@ FOREIGN = "#!/bin/sh\nexit 0\n"
 @pytest.fixture(autouse=True)
 def clean_environment(monkeypatch, tmp_path):
     """No Git settings, session name or home folder of the machine that runs the tests."""
-    for key in [key for key in os.environ if key.startswith(("GIT_", "CLAUDE")) and key != "GIT_CONFIG_SYSTEM"]:
+    for key in [key for key in os.environ if key.startswith(("GIT_", "CLAUDE", "NN_")) and key != "GIT_CONFIG_SYSTEM"]:
         monkeypatch.delenv(key)
     monkeypatch.setenv("HOME", str(tmp_path))
     monkeypatch.setenv("GIT_CONFIG_GLOBAL", str(tmp_path / "gitconfig"))
@@ -323,15 +325,148 @@ def test_a_commit_while_a_rebase_is_under_way_goes_through(machine, where):
     assert machine.git(place, "show", f"{ME}/mine:f").stdout == "both\n"
 
 
+# The check of the staged files, which a stand-in for changed_files_check plays
+
+
+PASSED = {"output_state": "passed", "warnings": [], "reasons": []}
+FINDINGS = {"output_state": "findings", "warnings": [], "reasons": ["a.md is in the wrong place", "b.md is too"]}
+
+
+def fake_changed_files_check(checkout: Path, answer: dict | str, code: int = 0, first: str = ":") -> Path:
+    """Put a stand-in into checkout that runs first, prints answer and exits with code. Returns the file that notes each run."""
+    runs, python = checkout.parent / "runs", checkout / ".venv/bin/python"
+    python.parent.mkdir(parents=True)
+    (python.parent / "answer").write_text(answer if isinstance(answer, str) else json.dumps(answer))
+    python.write_text(
+        f'#!/bin/sh\n{{ echo "$@"; pwd -P; echo "PYTHONPATH=$PYTHONPATH"; git diff --cached --name-only; }} >> "{runs}"\n'
+        f'{first}\ncat "{python.parent}/answer"\nexit {code}\n'
+    )
+    python.chmod(0o755)
+    return runs
+
+
+@pytest.mark.parametrize(("path", "agent"), [(f"NN-worktrees/{ME}-x", ME), ("scratch", None)])
+def test_a_commit_with_findings_is_refused_with_each_reason_on_its_own_line(machine, path, agent):
+    worktree = machine.add_worktree(path, f"{ME}/a")
+    fake_changed_files_check(machine.nn, FINDINGS, 1)
+    before = machine.head(worktree)
+    done = machine.commit(worktree, agent=agent, check=False)
+    assert refused(done, "pre-commit") and machine.head(worktree) == before
+    first, second = FINDINGS["reasons"]
+    lines = done.stderr.splitlines()
+    assert [first in line for line in lines].count(True) == [second in line for line in lines].count(True) == 1
+    assert not any(first in line and second in line for line in lines)
+
+
+def test_the_commit_that_ends_a_merge_with_a_conflict_is_checked_too(machine):
+    machine.commit(machine.worktree, "mine")
+    other = machine.add_worktree("scratch", f"{ME}/b")
+    machine.commit(other, "theirs")
+    assert machine.git(machine.worktree, "merge", f"{ME}/b", agent=ME, check=False).returncode != 0
+    fake_changed_files_check(machine.nn, FINDINGS, 1)
+    assert refused(machine.commit(machine.worktree, "both", check=False), "pre-commit")
+
+
+def test_a_commit_that_passes_the_check_goes_through_and_shows_its_warnings(machine):
+    runs = fake_changed_files_check(machine.nn, PASSED | {"warnings": ["one rule was skipped", "so was another"]})
+    done = machine.commit(machine.worktree)
+    assert runs.exists() and "one rule was skipped" in done.stderr and "so was another" in done.stderr
+
+
+def test_the_check_judges_what_the_commit_takes_in_the_worktree_that_commits(machine, monkeypatch):
+    """git commit FILE makes a temporary index, which only GIT_INDEX_FILE names."""
+    runs = fake_changed_files_check(machine.nn, PASSED)
+    monkeypatch.setenv("PYTHONPATH", "elsewhere")
+    (machine.worktree / "folder").mkdir()
+    for name in ("left", "folder/taken"):
+        (machine.worktree / name).write_text("x\n")
+    machine.git(machine.worktree, "add", ".")
+    machine.git(machine.worktree / "folder", "commit", "-qm", "x", "taken", agent=ME)
+    arguments, folder, python_path, *staged = runs.read_text().splitlines()
+    assert arguments == "-P -m nn.tools.changed_files_check check_changes --staged"
+    assert Path(folder) == machine.worktree.resolve() and python_path == "PYTHONPATH=" and staged == ["folder/taken"]
+
+
+def test_the_shared_checkouts_check_judges_not_the_worktrees_own(machine):
+    fake_changed_files_check(machine.worktree, PASSED)
+    fake_changed_files_check(machine.nn, FINDINGS, 1)
+    assert refused(machine.commit(machine.worktree, check=False), "pre-commit")
+
+
+def test_the_check_does_not_run_for_a_commit_refused_anyway_or_for_gits_own_merge_commit(machine):
+    machine.commit(machine.worktree)
+    machine.git(machine.worktree, "switch", "-qc", f"{ME}/next", "main")
+    runs = fake_changed_files_check(machine.nn, FINDINGS, 1)
+    machine.git(machine.worktree, "merge", "-q", "--no-ff", "--no-edit", f"{ME}/task", agent=ME)
+    done = machine.commit(machine.nn, check=False)
+    assert refused(done, "pre-commit") and FINDINGS["reasons"][0] not in done.stderr
+    assert not runs.exists()
+
+
+@pytest.mark.parametrize(
+    ("answer", "code", "fault"),
+    [
+        ("Traceback: no JSON", 1, None),
+        ("", 0, None),
+        ("[]", 1, None),
+        (PASSED, 1, None),
+        (FINDINGS, 0, None),
+        ({"output_state": "error", "warnings": ["a rule failed (no\npage). Tell its owner.", "so did another"], "reasons": ["No rule could judge."]}, 2, None),
+        ({"output_state": "findings", "reasons": FINDINGS["reasons"]}, 1, None),
+        ({"output_state": "passed", "warnings": []}, 0, None),
+        (FINDINGS, 1, "missing"),
+        (FINDINGS, 1, "not executable"),
+        (FINDINGS, 1, "too slow"),
+    ],
+)
+def test_when_the_staged_files_cannot_be_checked_one_line_says_so_and_the_commit_goes_through(machine, answer, code, fault):
+    # Too slow: sleep is a child of the stand-in and keeps its stdout open, as a git that the real check runs would.
+    fake_changed_files_check(machine.nn, answer, code, first="sleep 20" if fault == "too slow" else ":")
+    python = machine.nn / ".venv/bin/python"
+    if fault == "missing":
+        python.unlink()
+    elif fault == "not executable":
+        python.chmod(0o644)
+    before, start = machine.head(machine.worktree), time.monotonic()
+    done = machine.commit(machine.worktree)
+    [line] = done.stderr.splitlines()
+    warnings = [warning.replace("\n", " ") for warning in answer.get("warnings", [])] if isinstance(answer, dict) else []
+    assert all(words in line for words in ("changed_files_check failed", "commit goes on", "tools_manager", *warnings))
+    assert machine.head(machine.worktree) != before
+    assert time.monotonic() - start < 15
+
+
+def test_the_hook_understands_the_real_changed_files_check(machine):
+    """If the two disagreed about the exit code or the JSON, every commit would go through with one line on stderr."""
+    right, wrong = "src/nn/tools/sort_lines.py", "src/nn/tools/sort-lines.py"
+
+    def commit(*paths: str) -> subprocess.CompletedProcess:
+        for path in paths:
+            (machine.worktree / path).parent.mkdir(parents=True, exist_ok=True)
+            (machine.worktree / path).write_text(f"| `{ME}` | {path} |\n")
+        machine.git(machine.worktree, "add", ".")
+        return machine.git(machine.worktree, "commit", "-qm", "x", agent=ME, check=False)
+
+    commit(GLOSSARY, ROSTER)
+    machine.git(machine.worktree, "update-ref", "refs/remotes/origin/main", "HEAD")  # where the check reads these two pages
+    (machine.nn / ".venv").symlink_to(sys.prefix)  # its python imports the package nn that is being tested
+    done = commit(right)
+    assert (done.returncode, done.stderr) == (0, "")
+    before = machine.head(machine.worktree)
+    done = commit(wrong)
+    assert refused(done, "pre-commit") and wrong in done.stderr and machine.head(machine.worktree) == before
+
+
 # What a refused commit says to do
 
 
-def run_step(machine: Machine, done: subprocess.CompletedProcess, pattern: str, cwd: Path, **words: str) -> None:
+def run_step(machine: Machine, done: subprocess.CompletedProcess, pattern: str, cwd: Path, agent: str | None = ME, **words: str) -> None:
     """Run the one command of a refusal that matches pattern, with its words to fill in replaced."""
     [command] = re.findall(pattern, done.stderr)
     for word, value in words.items():
         command = command.replace(word, value)
-    subprocess.run(["bash", "-c", f"set -o pipefail; {command}"], cwd=cwd, env={**os.environ, SESSION_NAME: ME}, check=True, capture_output=True)
+    environment = {**os.environ} | ({SESSION_NAME: agent} if agent else {})
+    subprocess.run(["bash", "-c", f"set -o pipefail; {command}"], cwd=cwd, env=environment, check=True, capture_output=True)
 
 
 def test_the_refusal_in_the_shared_checkout_moves_the_changes_to_the_agents_worktree(machine):
@@ -388,9 +523,10 @@ def test_ordinary_pushes_go_through(machine):
 
 
 def test_deleting_any_branch_and_moving_tags_go_through(machine):
-    machine.push(f"HEAD:refs/heads/{OTHER}/x", agent=None)
-    machine.push("--delete", f"{OTHER}/x")
-    assert not machine.remote(f"{OTHER}/x")
+    for agent in (ME, None):
+        machine.push(f"HEAD:refs/heads/{OTHER}/x", agent=OTHER)
+        machine.push("--delete", f"{OTHER}/x", agent=agent)
+        assert not machine.remote(f"{OTHER}/x")
     machine.commit(machine.worktree)
     machine.git(machine.worktree, "tag", "t")
     machine.push("t")
@@ -402,14 +538,57 @@ def test_deleting_any_branch_and_moving_tags_go_through(machine):
     machine.push("--delete", "t")
 
 
-def test_only_a_session_with_no_name_may_push_to_another_agents_branch(machine):
-    for text in ("made", "updated"):
-        machine.commit(machine.worktree, text)
-        before = machine.remote(f"{OTHER}/x")
-        assert refused(machine.push(f"HEAD:refs/heads/{OTHER}/x", check=False), "pre-push")
-        assert refused(machine.push(f"HEAD:refs/heads/{ME}_2/x", check=False), "pre-push")
-        assert machine.remote(f"{OTHER}/x") == before
-        machine.push(f"HEAD:refs/heads/{OTHER}/x", agent=None)
+def test_a_session_may_push_only_to_its_own_branches_whatever_the_worktree(machine):
+    machine.commit(machine.worktree)
+    for branch, agent in ((f"{OTHER}/x", ME), (f"{ME}_2/x", ME), (f"{ME}/x", OTHER)):
+        assert refused(machine.push(f"HEAD:refs/heads/{branch}", agent=agent, check=False), "pre-push")
+        assert not machine.remote(branch)
+
+
+@pytest.mark.parametrize("agent", [ME, ""])
+def test_a_push_that_updates_another_agents_branch_is_refused_too(machine, agent):
+    machine.push(f"main:refs/heads/{OTHER}/x", agent=OTHER)
+    machine.commit(machine.worktree)
+    assert refused(machine.push(f"HEAD:refs/heads/{OTHER}/x", agent=agent, check=False), "pre-push")
+    assert machine.remote(f"{OTHER}/x") == machine.remote("main")
+
+
+@pytest.mark.parametrize(
+    ("folder", "own", "others"),
+    [
+        (ME, [f"{ME}/x", "tools-manager/x"], [f"{OTHER}/x", f"{ME}_docs/x"]),
+        (f"{ME}-docs", [f"{ME}/x", f"{ME}-docs/x"], [f"{OTHER}/x"]),
+        (f"{ME}_2b", [f"{ME}/x"], []),
+        (f"{ME}-2", [f"{ME}-2/x"], [f"{ME}/x"]),
+        (f"{ME}s", [], [f"{ME}/x"]),
+    ],
+)
+def test_without_a_session_name_the_worktrees_folder_tells_whose_branch_it_is(machine, folder, own, others):
+    worktree = machine.worktree if folder == ME else machine.add_worktree(f"NN-worktrees/{folder}", f"{folder}/task")
+    machine.commit(worktree)
+    for branch in own:
+        machine.push(f"HEAD:refs/heads/{branch}", agent=None, cwd=worktree)
+        assert machine.remote(branch) == machine.head(worktree)
+    for branch in others:
+        assert refused(machine.push(f"HEAD:refs/heads/{branch}", agent=None, check=False, cwd=worktree), "pre-push")
+        assert not machine.remote(branch)
+
+
+@pytest.mark.parametrize(("place", "updates"), [("scratch", False), ("NN", True)])
+def test_without_a_session_name_a_push_from_elsewhere_goes_through_with_one_line_that_says_so(machine, place, updates):
+    checkout = machine.nn if place == "NN" else machine.add_worktree(place, "fix")
+    if updates:
+        machine.push(f"main:refs/heads/{OTHER}/x", agent=OTHER)
+    machine.commit(machine.worktree)
+    done = machine.push("-q", f"{ME}/task:refs/heads/{OTHER}/x", agent=None, cwd=checkout)
+    [line] = done.stderr.splitlines()
+    # The branch, that it wasn't checked, the two reasons why, and who may push to it.
+    assert all(part in line for part in (f"{OTHER}/x", "check", SESSION_NAME, "NN-worktrees", "own agent")), line
+    assert machine.remote(f"{OTHER}/x") == machine.head(machine.worktree)
+
+
+def test_with_a_session_name_a_push_from_elsewhere_to_anothers_branch_is_refused(machine):
+    assert refused(machine.push(f"HEAD:refs/heads/{OTHER}/x", cwd=machine.add_worktree("scratch", "fix"), check=False), "pre-push")
 
 
 def test_the_refusal_of_a_push_to_anothers_branch_pushes_the_commit_to_ones_own(machine):
@@ -418,6 +597,15 @@ def test_the_refusal_of_a_push_to_anothers_branch_pushes_the_commit_to_ones_own(
     assert OTHER in done.stderr
     run_step(machine, done, r"git push origin \S+", machine.worktree, TASK="mine")
     assert machine.remote(f"{ME}/mine") == machine.head(machine.worktree) and not machine.remote(f"{OTHER}/x")
+
+
+def test_without_a_session_name_the_refusal_of_a_push_also_names_the_worktrees_folder(machine):
+    worktree = machine.add_worktree(f"NN-worktrees/{ME}-docs", f"{ME}/docs")
+    machine.commit(worktree)
+    done = machine.push(f"HEAD:refs/heads/{OTHER}/x", agent=None, check=False, cwd=worktree)
+    assert OTHER in done.stderr and f"{ME}-docs" in done.stderr and ":refs/heads/AGENT/TASK" in done.stderr
+    run_step(machine, done, r"git push origin \S+", worktree, agent=None, AGENT=ME, TASK="mine")
+    assert machine.remote(f"{ME}/mine") == machine.head(worktree) and not machine.remote(f"{OTHER}/x")
 
 
 def test_one_refused_branch_stops_the_whole_push(machine):

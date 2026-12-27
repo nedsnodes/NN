@@ -22,8 +22,8 @@ from nn.tools.gdocs_tools.doc_change_watcher.doc_change_watcher__cli import run_
 START = datetime(2026, 12, 26, 12, 0, tzinfo=UTC)
 NN_GDOCS = "/made-up/nn-gdocs"
 DOC = "application/vnd.google-apps.document"
-HEADER_CHECK = ["-m", "nn.PIA.prose_info.doc_header_sweep", "--apply", "--field", "owner", "--field", "last_edit"]
-COMMENT_CHECK = ["-m", "nn.PIA.prose_info.comment_thread_sweep"]
+HEADER_CHECK = ["-m", "nn.pinfo.docs_system.doc_header_sweep", "--apply", "--field", "owner", "--field", "last_edit"]
+COMMENT_CHECK = ["-m", "nn.pinfo.docs_system.comment_thread_sweep"]
 SECOND, MINUTE, HOUR = timedelta(seconds=1), timedelta(minutes=1), timedelta(hours=1)
 QUIET = 2 * MINUTE
 ROUND = 10 * SECOND

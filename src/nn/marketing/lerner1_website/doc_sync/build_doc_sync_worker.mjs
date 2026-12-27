@@ -1,4 +1,4 @@
-import { readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { createContext, runInContext } from 'node:vm';
 import { createHash } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
@@ -13,11 +13,13 @@ const keyFile = reuseVerifier ? null : argument;
 const key = keyFile ? read(keyFile).trim() : '0'.repeat(64);
 if (!/^[0-9a-f]{64}$/.test(key)) throw Error('Expected a 32-byte hex publish key');
 const keyDigest = createHash('sha256').update(key).digest('hex');
-const digest = reuseVerifier
-  ? read(output).match(/^const PUBLISH_KEY_HASH = "([0-9a-f]{64})";/)?.[1]
-  : keyDigest;
+const oldDigest = existsSync(output) ? read(output).match(/^const PUBLISH_KEY_HASH = "([0-9a-f]{64})";/)?.[1] : null;
+const digest = reuseVerifier ? oldDigest : keyDigest;
 if (!digest || (reuseVerifier && digest === keyDigest)) {
   throw Error('No configured publish-key verifier to reuse');
+}
+if (!argument && oldDigest && oldDigest !== keyDigest) {
+  throw Error('_worker.js holds the hash of the production publish key, which this test build would overwrite. Add --reuse-verifier');
 }
 const fixture = JSON.parse(read(resolve(folder, 'doc_content.json')));
 const context = createContext({ fixture });
