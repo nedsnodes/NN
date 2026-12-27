@@ -357,7 +357,10 @@ class FakeTab:
             while self.tokens[position]["kind"] == "cell":
                 cell_start = position
                 content, position = self._content_from(position + 1)
-                cells.append({"startIndex": cell_start, "endIndex": position, "content": content, "tableCellStyle": {}} | self._pending(cell_start))
+                cells.append(
+                    {"startIndex": cell_start, "endIndex": position, "content": content, "tableCellStyle": dict(self.tokens[cell_start].get("spans", {}))}
+                    | self._pending(cell_start)
+                )
             rows.append({"startIndex": row_start, "endIndex": position, "tableCells": cells, "tableRowStyle": {}} | self._pending(row_start))
         columns = copy.deepcopy(self.tokens[start]["columns"])
         # Google can keep widths for columns that were removed, so the cells say how many columns there are.
@@ -377,6 +380,7 @@ class FakeDoc:
     new_ids: int = 0
     drive: dict[str, Any] = field(default_factory=dict)
     editors: list[str] = field(default_factory=lambda: ["agent@example.com"])
+    hides_revision: bool = False  # as Google does for an account that may not edit the doc
     revisions: list[dict[str, Any]] | None = None  # Drive's history, when a test needs more of it than editors gives
 
     @property
@@ -791,7 +795,9 @@ class FakeDoc:
             shown._settle_all(*settled[view], accept=view == "PREVIEW_SUGGESTIONS_ACCEPTED")
             return shown.as_json(parameters.remove("suggestionsViewMode"))
         assert view in ("DEFAULT_FOR_CURRENT_ACCESS", "SUGGESTIONS_INLINE"), f"the fake Google can't show the view {view}"
-        out: dict[str, Any] = {"documentId": self.doc_id, "title": self.title, "revisionId": self.revision_id}
+        out: dict[str, Any] = {"documentId": self.doc_id, "title": self.title}
+        if not self.hides_revision:
+            out["revisionId"] = self.revision_id
         tabs = []
         for index, tab in enumerate(self.tabs):
             bullets = {"listProperties": {"nestingLevels": [{"glyphSymbol": "●", "glyphFormat": "%0"}, {"glyphSymbol": "○", "glyphFormat": "%1"}]}}

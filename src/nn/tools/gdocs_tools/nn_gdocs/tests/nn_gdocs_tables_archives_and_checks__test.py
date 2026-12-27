@@ -456,9 +456,105 @@ def test_the_cells_of_a_deleted_row_put_it_back_with_its_links(google, run_comma
     out = _apply(run_mcp_tool, google, _delete("[[named__page]]"))  # the key as read shows it
     cells = out["changes"][0]["cells"]
     assert out["output_state"] == "applied" and cells == ["[[named__page]]", "[the site](https://example.com/)", NOTES], out
-    assert all(cell in shown for cell in cells) and "named__page" not in doc.view()
+    assert all(cell in shown for cell in cells[:2]) and "named__page" not in doc.view()
     out = _apply(run_mcp_tool, google, {"op": "table_row_insert", "find": "above", "cells": cells})
     assert out["output_state"] == "applied" and doc.view() == before, (out, doc.view())
+
+
+@pytest.mark.parametrize("old_url", [None, "https://example.org/old"], ids=["plain", "linked"])
+def test_the_cells_of_a_deleted_row_leave_out_an_agents_pending_link(google, run_mcp_tool, row_doc, old_url) -> None:
+    row_doc.tokens[slice(*row_doc.find("words"))] = google.text("words", link=old_url)
+    _suggestion(AGENT, "style_changes", LINK)(row_doc)
+    before = row_doc.view(accepted=False)
+    cells = _apply(run_mcp_tool, google, _delete("four"))["changes"][0]["cells"]
+    assert cells == ["four", f"d [words]({old_url})" if old_url else "d words"]
+    out = _apply(run_mcp_tool, google, {"op": "table_row_insert", "find": "above", "cells": cells})
+    assert out["output_state"] == "applied" and row_doc.view(accepted=False) == row_doc.view() == before, out
+
+
+def _merge_down(words: str):
+    """Merge the cell that starts with these words with the one below it, whose words Google moves up."""
+
+    def add(doc) -> None:
+        doc.tokens[doc.find(words)[0] - 1]["spans"] = {"rowSpan": 2, "columnSpan": 1}
+
+    return add
+
+
+def _put_in_the_second_cell(*tokens):
+    def add(doc) -> None:
+        position = doc.find("d words")[0]
+        doc.tokens[position:position] = [token for part in tokens for token in part]
+
+    return add
+
+
+def _hide_the_revision(doc) -> None:
+    doc.hides_revision = True
+
+
+@pytest.mark.parametrize("what", ["merged_first_cell", "merged_other_cell", "merged_from_the_row_above", "picture", "table_in_a_cell", "no_revision_id"])
+def test_a_row_that_can_not_be_put_back_or_safely_deleted_stays(google, run_mcp_tool, what) -> None:
+    rows = [
+        ["Key", "Value"],
+        ["above", "a"],
+        ["four", "" if what == "merged_from_the_row_above" else "d words"],
+        ["" if what == "merged_first_cell" else "five", ""],
+    ]
+    doc = google.add(google.text(HEADER), google.table(*rows), google.text("End.\n"))
+    {
+        "merged_first_cell": _merge_down("four"),
+        "merged_other_cell": _merge_down("d words"),
+        "merged_from_the_row_above": _merge_down("a\n"),
+        "picture": _put_in_the_second_cell(google.picture()),
+        "table_in_a_cell": _put_in_the_second_cell(google.table(["inner", "x"], ["more", "y"])),
+        "no_revision_id": _hide_the_revision,
+    }[what](doc)
+    before = doc.snapshot()
+    out = _apply(run_mcp_tool, google, _delete("four"))
+    assert (out["output_state"], out["changes"][0]["status"]) == ("refused", "refused") and doc.snapshot() == before, out
+
+
+CHIPS = {"date": ("dateElement", "Jan 5"), "person": ("person", "Ann Lee"), "file": ("richLink", "The plan")}
+
+
+def _chip_doc(google, run_command, chip: str, *other_rows: list[str]):
+    """A doc with a chip after a row's key and after its value, and that row's cells as read shows them."""
+    doc = google.add(google.text(HEADER), google.table(["Key", "Value"], ["four ", "due "], ["five", "e"], *other_rows), google.text("End.\n"))
+    for words in ("four ", "due "):
+        end = doc.find(words)[1]
+        doc.tokens[end:end] = google.chip(*CHIPS[chip])
+    line = next(line for line in run_command("read", google.doc_id).out["text"].splitlines() if "four" in line)
+    cells = [cell.strip() for cell in line.strip().strip("|").split("|")]
+    assert len(cells) == 2 and all(CHIPS[chip][1] in cell for cell in cells), line
+    return doc, cells
+
+
+@pytest.mark.parametrize("chip", CHIPS)
+def test_a_row_with_a_chip_is_found_by_all_the_words_of_its_first_cell(google, run_command, run_mcp_tool, chip) -> None:
+    doc, cells = _chip_doc(google, run_command, chip)
+    before = doc.snapshot()
+    out = _apply(run_mcp_tool, google, _delete("four"))
+    assert (out["output_state"], out["changes"][0]["status"]) == ("refused", "not_found") and doc.snapshot() == before, out
+    out = _apply(run_mcp_tool, google, _delete(cells[0]))
+    assert out["output_state"] == "applied" and out["changes"][0]["cells"] == cells and _rows(doc) == [["Key", "Value"], ["five", "e"]], out
+
+
+def test_a_chip_in_a_first_cell_keeps_its_row_apart_from_one_with_the_same_other_words(google, run_command, run_mcp_tool) -> None:
+    doc, _ = _chip_doc(google, run_command, "date", ["four", "f"])
+    out = _apply(run_mcp_tool, google, _delete("four"))
+    assert out["output_state"] == "applied" and out["changes"][0]["cells"] == ["four", "f"], out
+    assert _rows(doc) == [["Key", "Value"], ["four ", "due "], ["five", "e"]]
+
+
+def test_a_cell_is_set_in_a_row_with_a_chip_by_all_the_words_of_its_first_cell(google, run_command, run_mcp_tool) -> None:
+    doc, cells = _chip_doc(google, run_command, "date")
+    before = doc.snapshot()
+    change = {"op": "table_cell_set", "column": "Value", "text": "new"}
+    out = _apply(run_mcp_tool, google, change | {"row_key": "four"})
+    assert (out["output_state"], out["changes"][0]["status"]) == ("refused", "not_found") and doc.snapshot() == before, out
+    out = _apply(run_mcp_tool, google, change | {"row_key": cells[0]})
+    assert out["output_state"] == "applied" and _rows(doc) == [["Key", "Value"], ["four ", "new"], ["five", "e"]], out
 
 
 @pytest.mark.parametrize("header", [HEADER, SUGGEST_HEADER], ids=["edit_doc", "suggest_doc"])
