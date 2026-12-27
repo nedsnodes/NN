@@ -88,6 +88,11 @@ PULL_REQUEST_MERGE_GROUP_TEST_LIMIT_S = 240
 # GitHub can refuse a merge that comes seconds after another one, until it has caught up with the new base.
 PULL_REQUEST_MERGE_BASE_MODIFIED = "Base branch was modified"
 PULL_REQUEST_MERGE_TRIES = 5
+# Deletes a branch only if it is still at the given commit, which GitHub's REST API can't.
+PULL_REQUEST_MERGE_DELETE_BRANCH_QUERY = (
+    "mutation($repo:ID!,$ref:GitRefname!,$head:GitObjectID!,$none:GitObjectID!)"
+    "{updateRefs(input:{repositoryId:$repo,refUpdates:[{name:$ref,beforeOid:$head,afterOid:$none}]}){clientMutationId}}"
+)
 
 
 class GhError(Exception):
@@ -306,7 +311,7 @@ def merge_in_turn(result: PullRequestMergeResult, pr: dict, env: dict[str, str],
         if pr.get("merged"):
             finish_merged_pull_request(result, pr, pr.get("merge_commit_sha"), env, gh)
         elif note.state == "unknown":
-            raise MergeUnknownError(describe_unknown_merge(repo, number, "another run's merge call for this PR got no clear answer"))
+            raise MergeUnknownError(f"another run made the merge call for this PR: {note.problem}")
         else:
             result.changed = False
             result.output_state = "blocked"
@@ -356,9 +361,9 @@ def merge_group(result: PullRequestMergeResult, own: WaitingNote, others: list[W
         try:
             note.merged_sha = call_squash_merge(repo, note.number, note.head, env, gh)
             note.state = "merged"
-        except MergeUnknownError:
-            note.state = "unknown"
-        except (GhError, json.JSONDecodeError):
+        except MergeUnknownError as exc:
+            note.state, note.problem = "unknown", str(exc)
+        except (GhError, json.JSONDecodeError, KeyError):
             break  # GitHub refused it. This one and the rest are tested again on their own turn.
         note.group = result.group
         note.write(folder)
@@ -442,14 +447,19 @@ def read_branch_commit(repo: str, branch: str, env: dict[str, str], gh: GhRunner
     return json.loads(gh(["api", f"repos/{repo}/git/ref/heads/{branch}"], env))["object"]["sha"]
 
 
-def find_reason_to_keep_branch(repo: str, branch: str, base: str, env: dict[str, str], gh: GhRunner) -> str | None:
+def build_branch_deletion_command(repo: str, branch: str, head: str) -> str:
+    """The command that deletes the branch only if it is still at the merged head."""
+    return f"git push --force-with-lease={branch}:{head} https://github.com/{repo}.git :{branch}"
+
+
+def find_reason_to_keep_branch(repo: str, branch: str, head: str, base: str, env: dict[str, str], gh: GhRunner) -> str | None:
     """Why the merged PR's branch must stay, and who deletes it later; None if it can go. GitHub closes a PR whose base branch is deleted."""
 
     listing = f"gh pr list --repo {repo} --base {branch}"
 
     def build_advice(numbers: list) -> str:
         edits = " && ".join(f"gh pr edit {number} --repo {repo} --base {base}" for number in numbers)
-        delete = f"gh api -X DELETE repos/{repo}/git/refs/heads/{branch}"
+        delete = build_branch_deletion_command(repo, branch, head)
         return f"Whoever merged this PR points each at {base} ({edits}), lists them again ({listing}), and only when none is left deletes the branch: {delete}"
 
     try:
@@ -483,6 +493,13 @@ def call_squash_merge(repo: str, number: int, head: str, env: dict[str, str], gh
             if PULL_REQUEST_MERGE_BASE_MODIFIED not in str(exc) or tries == PULL_REQUEST_MERGE_TRIES:
                 raise
         time.sleep(2)
+        pr, blockers = read_pull_request_blockers(repo, number, env, gh)
+        if pr["head"]["sha"] != head:
+            blockers.append(f"the head moved from {head[:7]} to {pr['head']['sha'][:7]}")
+        if blockers:
+            raise GhError(
+                f"GitHub refused the merge ({PULL_REQUEST_MERGE_BASE_MODIFIED}), and before the next try the PR was no longer ready: {'; '.join(blockers)}"
+            )
 
 
 def merge_tested_pull_request(result: PullRequestMergeResult, pr: dict, env: dict[str, str], gh: GhRunner) -> PullRequestMergeResult:
@@ -516,7 +533,7 @@ def merge_ready_pull_request(
         if result.dry_run:
             result.planned_actions.append(f"squash-merge PR {number} in {repo} at head {head}")
             if (pr["head"].get("repo") or {}).get("full_name") == repo:
-                keep = find_reason_to_keep_branch(repo, pr["head"]["ref"], base, env, gh)
+                keep = find_reason_to_keep_branch(repo, pr["head"]["ref"], head, base, env, gh)
                 if keep:
                     result.warnings.append(f"after a real merge, and only then, this applies: the branch {pr['head']['ref']} would be kept: {keep}")
                 else:
@@ -541,23 +558,27 @@ def finish_merged_pull_request(result: PullRequestMergeResult, pr: dict, merged_
     result.changed = True
     if (pr["head"].get("repo") or {}).get("full_name") != repo:
         return
-    keep = find_reason_to_keep_branch(repo, branch, pr["base"]["ref"], env, gh)
+    head = pr["head"]["sha"]
+    keep = find_reason_to_keep_branch(repo, branch, head, pr["base"]["ref"], env, gh)
     if keep:
         result.warnings.append(f"merged, but the branch {branch} was kept: {keep}")
         return
+    fields = {
+        "query": PULL_REQUEST_MERGE_DELETE_BRANCH_QUERY,
+        "repo": pr["base"]["repo"]["node_id"],
+        "ref": f"refs/heads/{branch}",
+        "head": head,
+        "none": "0" * 40,
+    }
     try:
-        newest = read_branch_commit(repo, branch, env, gh)
-        if newest != pr["head"]["sha"]:
-            result.warnings.append(
-                f"merged, but the branch {branch} was kept: it has commits up to {newest[:7]} that came after the merged head {pr['head']['sha'][:7]}. "
-                f"They aren't on {pr['base']['ref']}: if they are needed, open a new PR for them; if not, the PR's author deletes the branch: "
-                f"gh api -X DELETE repos/{repo}/git/refs/heads/{branch}"
-            )
-            return
-        gh(["api", "-X", "DELETE", f"repos/{repo}/git/refs/heads/{branch}"], env)
+        gh(["api", "graphql", *(part for name, value in fields.items() for part in ("-f", f"{name}={value}"))], env)
         result.branch_deleted = True
-    except (GhError, json.JSONDecodeError, KeyError) as exc:
-        result.warnings.append(f"merged, but the branch wasn't deleted: {exc}. Delete it with: gh api -X DELETE repos/{repo}/git/refs/heads/{branch}")
+    except GhError as exc:
+        result.warnings.append(
+            f"merged, but the branch {branch} wasn't deleted: {exc}. Perhaps somebody pushed to it after the merged head {head[:7]}. "
+            f"In a checkout of {repo}, run: {build_branch_deletion_command(repo, branch, head)} . If Git rejects that as stale info, the branch has newer commits, "
+            f"which aren't on {pr['base']['ref']}: leave it to its author, who opens a new PR for them or drops them"
+        )
 
 
 class PullRequestMergeArgumentParser(argparse.ArgumentParser):

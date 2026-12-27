@@ -22,9 +22,10 @@ class WaitingNote:
     # "waiting"; "alone": its group didn't merge, so it is tested by itself; "merged" or "unknown": what another run's
     # merge call for this PR gave.
     state: str = "waiting"
-    # Once another run has made that call: the PRs tested together, and the new commit if it merged.
+    # Once another run has made that call: the PRs tested together, the new commit if it merged, and the problem if not.
     group: list[int] = field(default_factory=list)
     merged_sha: str | None = None
+    problem: str = ""  # With "unknown": what the author must know and do.
 
     def write(self, folder: Path) -> None:
         (folder / f"{self.number}.json").write_text(json.dumps(asdict(self)), encoding="utf-8")
