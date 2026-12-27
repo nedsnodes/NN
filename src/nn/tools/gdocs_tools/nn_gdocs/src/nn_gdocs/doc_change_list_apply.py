@@ -92,6 +92,7 @@ from nn_gdocs.google_docs_client import (
 )
 from nn_gdocs.nn_gdocs_errors import ApiNotFoundError, RevisionConflictError, WriteUnconfirmedError
 
+INLINE_CONTENT = ("textRun", "richLink", "person", "dateElement", "inlineObjectElement")
 PARAGRAPH_REQUESTS = ("updateParagraphStyle", "createParagraphBullets", "deleteParagraphBullets")
 CHANGE_OPS = (
     "replace",
@@ -167,7 +168,7 @@ def _suggestion_spans(doc_tab: dict[str, Any]) -> list[tuple[int, int]]:
     def walk(node: Any) -> None:
         nonlocal last_ids
         if isinstance(node, dict):
-            run = node.get("textRun")
+            run = next((node[kind] for kind in INLINE_CONTENT if kind in node), None)
             ids = {*(run.get("suggestedInsertionIds") or []), *(run.get("suggestedDeletionIds") or [])} if isinstance(run, dict) else set()
             if ids:
                 start, end = int(node.get("startIndex", 0)), int(node.get("endIndex", 0))
@@ -516,7 +517,8 @@ def plan_doc_changes(
             any(_overlaps(line_break, p) for p in pending for line_break in ((first - 1, first), (end - 1, end)))  # settling it joins two paragraphs
             or any(_overlaps((first, end), p) for p in pending_kinds)
         )
-        if touches_kind or any(_overlaps(span, p) for p in pending):
+        is_unchanged_cell = op == "table_cell_set" and not loc.requests
+        if touches_kind or (any(_overlaps(span, p) for p in pending) and not is_unchanged_cell):
             plan.results.append(
                 _refuse(i, op, "overlaps_pending_suggestion", f"find text {find!r} touches a pending suggestion; resolve that suggestion first")
             )
@@ -723,16 +725,20 @@ def _rows_with_key(body: list[dict[str, Any]], key: str, *, is_edit: bool, with_
     ]
 
 
-def _no_such_row(i: int, op: str, body: list[dict[str, Any]], key: str) -> dict[str, Any]:
+def _no_such_row(i: int, op: str, body: list[dict[str, Any]], key: str, *, is_edit: bool) -> dict[str, Any]:
     """Refuse a key that no row has, and name the rows that have it but for a smart chip, which read doesn't show."""
     first_cells = [row["tableCells"][0] for el in body for row in (el.get("table") or {}).get("tableRows") or [] if row.get("tableCells")]
-    with_chip = [shown for cell in first_cells if _reads_as(key, _cell_text(cell, is_edit=True)[0]) and not _reads_as(key, shown := _chip_text(cell))]
+    with_chip = [
+        shown
+        for cell in first_cells
+        if _reads_as(key, _cell_text(cell, is_edit=is_edit)[0]) and not _reads_as(key, shown := _text_with_chips(cell, is_edit=is_edit))
+    ]
     hint = f"; with the words of its smart chip, which read doesn't show, a first cell is {' or '.join(map(repr, with_chip))}" if with_chip else ""
     return _refuse(i, op, "not_found", f"no table row has first cell {key!r}{hint}")
 
 
-def _chip_text(cell: dict[str, Any]) -> str:
-    return _cell_text({"content": chips_as_text(cell.get("content") or [])}, is_edit=True)[0].strip()
+def _text_with_chips(cell: dict[str, Any], *, is_edit: bool) -> str:
+    return _cell_text({"content": chips_as_text(cell.get("content") or [])}, is_edit=is_edit)[0].strip()
 
 
 def _all_suggestion_ids(node: Any) -> set[str]:
@@ -773,7 +779,7 @@ def _plan_table_row_delete(
     if not hits:
         if found:
             return _refuse(i, op, "refused", f"the row with first cell {key!r} is the first row of its table, which holds the column headings")
-        return _no_such_row(i, op, body, key)
+        return _no_such_row(i, op, body, key, is_edit=is_edit)
     [(el, r)] = hits
     row = el["table"]["tableRows"][r]
     # Google marks a merge only on its topmost cell.
@@ -822,7 +828,7 @@ def _plan_table_cell_set(
         return _refuse(i, op, "invalid", "row_key and column must be non-empty strings")
     hits = [(el["table"]["tableRows"], r) for el, r in _rows_with_key(body, key, is_edit=is_edit) if r > 0]
     if not hits:
-        return _no_such_row(i, op, body, key)
+        return _no_such_row(i, op, body, key, is_edit=is_edit)
     if len(hits) > 1:
         return _refuse(i, op, "ambiguous", f"{len(hits)} table rows have first cell {key!r}; row keys must be unique")
     rows, r = hits[0]
@@ -834,6 +840,8 @@ def _plan_table_cell_set(
     cell = cells[cols[0]]
     old, starts, ends, old_links = _cell_text(cell, is_edit=is_edit)
     old_body = old.rstrip("\n")
+    if (shown := _text_with_chips(cell, is_edit=is_edit)) != old.strip():
+        return _refuse(i, op, "refused", f"the cell reads {shown!r} with the words of its smart chip, which this change would leave beside the new text")
     expect = change.get("expect")
     if expect is not None and (not isinstance(expect, str) or not _reads_as(expect, old_body)):
         return _refuse(i, op, "expect_mismatch", f"cell ({key!r}, {column!r}) reads {old_body!r}, not {expect!r}; someone changed it first", current=old_body)
@@ -1029,9 +1037,11 @@ def _apply_in_one_mode(
     whole_doc_matches = after_text == expected
     suggested_runs: list[tuple[int, int, set[str]]] = []
     restyled: list[tuple[int, int, set[str]]] = []
+    deleted_rows: list[tuple[int, int, set[str]]] = []
     if written and not reread_failed and plan.write_mode == "SUGGEST":
         old_tab, new_tab = (select_tab(doc, tab_id=tab_id, id_only=tab_id_only)[0] for doc in (raw, latest))
         suggested_runs = _suggestion_ids_by_span(new_tab)
+        deleted_rows = _deleted_rows(new_tab)
         # A change right beside an older suggestion can become part of it, so an ID counts when its suggestion is new or has grown.
         old_size, new_size = (_size_by_suggestion_id(runs) for runs in (_suggestion_ids_by_span(old_tab), suggested_runs))
         grown = {sid for sid, size in new_size.items() if size > old_size[sid]}
@@ -1074,7 +1084,10 @@ def _apply_in_one_mode(
                 # A chip or a picture has no character here, so a deletion is looked for from the end of the character before it.
                 last = char_ends[found + len(loc.new_text) - 1] if loc.new_text else char_starts[found]
                 first = char_starts[found] if loc.new_text or not found else char_ends[found - 1]
-                runs = suggested_runs if loc.cells is None else _deleted_rows(new_tab)  # a run beside the row can be another change's
+                # What is deleted with a row beside this change is that deletion's, and what is changed beside a deleted row isn't.
+                runs = (
+                    deleted_rows if loc.cells is not None else [run for run in suggested_runs if not any(_overlaps(run[:2], row[:2]) for row in deleted_rows)]
+                )
                 new_ids = {sid for start, end, ids in runs if start <= last and end >= first for sid in ids & grown}
                 if any(kind in request for request in loc.requests for kind in PARAGRAPH_REQUESTS):
                     # The change may also style the paragraph behind the last line break of its new text.
