@@ -123,9 +123,12 @@ def test_pieces_are_set_aside_after_three_unusable_answers(fresh, age, change):
     fresh.add(a=20, b=3)
     fresh.spoil(LIST, "a", change)
     both = [texts("a", 20) + texts("b", 3)]
-    for _ in range(3):
+    for number in range(1, 4):
         ran = fresh.run()
         assert ran.code == 2 and fresh.batches() == both
+        reasons = " ".join(ran["reasons"]).lower()
+        assert any("set aside" in warning for warning in ran["warnings"]) == (number == 3)
+        assert "next run" in reasons if number < 3 else "next run" not in reasons or "unless a warning says" in reasons
     fresh.spoiled.clear()
     ran = fresh.run()
     assert ran.code == 0 and fresh.calls == [] and ran[f"{age}_pieces_left"] == 0

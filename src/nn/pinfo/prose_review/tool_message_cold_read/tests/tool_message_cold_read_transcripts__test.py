@@ -43,6 +43,14 @@ class Transcripts:
             {"type": "user", "message": {"role": "user", "content": [got]}},
         ]
 
+    def parallel_results(self, *results):
+        """One record with the calls of several commands, and one with all their results."""
+        calls, answers = zip(*(self.result(text, command) for text, command in results), strict=True)
+        for records in (calls, answers):
+            for record in records[1:]:
+                records[0]["message"]["content"] += record["message"]["content"]
+        return [calls[0], answers[0]]
+
     def see(self, text, times, **where):
         for _ in range(times):
             self.write(*self.result(text), **where)
@@ -87,6 +95,8 @@ def test_in_which_commands_a_piece_counts(world, transcripts):
         "uv run python -m nn.tools.a --help": 0,
         "nn-gdocs read --help": 0,
         "uv run pytest -q src/nn/tools/tests/a__test.py": 0,
+        "uv run python -m nn.test_systems.affected_tests_run": 0,
+        "uv run python -m nn.test_systems.durations_report show": 0,
         "cat src/nn/tools/a.py": 0,
         "git log -p src/nn/tools/a.py": 0,
     }
@@ -94,6 +104,13 @@ def test_in_which_commands_a_piece_counts(world, transcripts):
     for piece, command in zip(pieces, commands, strict=True):
         transcripts.write(*transcripts.result(f"error: {piece}.", command))
     assert dict(zip(commands, count(world, pieces), strict=True)) == commands
+
+
+def test_a_record_with_the_results_of_two_commands_counts_a_piece_once(world, transcripts):
+    in_both, only_printed = pieces = texts("a", 2)
+    transcripts.write(*transcripts.parallel_results((in_both, NN_COMMAND), (in_both, "nn-gdocs read DOC")))
+    transcripts.write(*transcripts.parallel_results(("nothing that is a piece", NN_COMMAND), (only_printed, "cat src/nn/tools/a.py")))
+    assert count(world, pieces) == [1, 0]
 
 
 def test_the_results_of_the_nn_gdocs_mcp_tools_count(world, transcripts):
