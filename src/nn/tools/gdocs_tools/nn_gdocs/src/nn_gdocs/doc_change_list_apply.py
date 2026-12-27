@@ -141,7 +141,6 @@ class _Located:
         None  # for new lines that would be items of the list they go into: the requests that make them normal text instead
     )
     restyles_last_paragraph: bool = False  # a replace that makes its last line, in the last paragraph that it reaches, normal text
-    changed_part: Callable[[], tuple[int, int]] | None = None  # for a replace: where in new_text the lines are that it doesn't leave as they are
     leaves_list: bool = False  # a paragraph_kind_set that takes a list item off its list, also to make a numbered one a bullet
 
 
@@ -210,6 +209,24 @@ def _suggestion_ids_by_span(doc_tab: dict[str, Any]) -> list[tuple[int, int, set
 
     walk(doc_tab.get("body", {}).get("content", []))
     return runs
+
+
+def _ends_of_change(loc: _Located, visible_text: str) -> tuple[int, int, bool, bool]:
+    """What an insertion or a replacement does at the start and at the end of its new text.
+
+    First how many characters of the old text it leaves at each end, such as a line break or an equal line, and then whether it deletes some
+    right beside what it writes there. Its requests go from the end of the old text to its start.
+    """
+    writes = [
+        (at["location"]["index"],) * 2 if kind == "insertText" else (at["range"]["startIndex"], at["range"]["endIndex"])
+        for request in loc.requests
+        for kind, at in request.items()
+        if kind in ("insertText", "deleteContentRange")
+    ]
+    start, (last_start, end) = min(writes)[0], writes[0]
+    units = visible_text[loc.text_pos : (loc.text_pos or 0) + loc.old_len].encode("utf-16-le")
+    before, after = (len(kept.decode("utf-16-le")) for kept in (units[: 2 * (start - loc.start)], units[2 * (end - loc.start) :]))
+    return before, after, any(a == start < b for a, b in writes), last_start < end
 
 
 def _deleted_rows(doc_tab: dict[str, Any]) -> list[tuple[int, int, set[str]]]:
@@ -485,7 +502,6 @@ def plan_doc_changes(
                     new_text = full_text[pos : pos + match_len] if new.is_same else new.plain_text
                     loc = _Located([i], *span, reqs, text_pos=pos, old_len=match_len, new_text=new_text, starts_line=at_start)
                     loc.restyles_last_paragraph = new.restyles_last_paragraph
-                    loc.changed_part = partial(new.changed_part, write_mode)
                     loc.next_char = full_text[pos + match_len : pos + match_len + 1]
                     if reqs and new.first.bulleted and "\n" in new_text and not new.is_marked:
                         loc.build_off_list = partial(new.build_requests, write_mode, leaves_list=True)
@@ -1123,15 +1139,18 @@ def _apply_in_one_mode(
             if (suggested_runs or restyled) and loc.requests and found < len(char_starts) and not loc.kind:
                 # Words that the change removes stand right beside the place of its new text, or where that would be.
                 # A chip or a picture has no character here, so a deletion is looked for from the end of the character before it.
-                # A line at an end of the new text that stays as it is has the next change's suggestion beside it, not this one's.
-                start_char, end_char = (found + n for n in (loc.changed_part() if loc.changed_part else (0, len(loc.new_text))))
+                # What is suggested beside old text that stays, or where this change deletes nothing, is another change's.
+                before, after, deletes_first, deletes_last = (
+                    _ends_of_change(loc, plan.visible_text) if res["op"] in ("replace", "insert_after", "insert_before") else (0, 0, True, True)
+                )
+                start_char, end_char = found + before, found + len(loc.new_text) - after
                 last = char_ends[end_char - 1] if end_char > start_char else char_starts[start_char]
                 first = char_starts[start_char] if end_char > start_char or not start_char else char_ends[start_char - 1]
                 # What is deleted with a row beside this change is that deletion's, and what is changed beside a deleted row isn't.
                 runs = (
                     deleted_rows if loc.cells is not None else [run for run in suggested_runs if not any(_overlaps(run[:2], row[:2]) for row in deleted_rows)]
                 )
-                new_ids = {sid for start, end, ids in runs if start <= last and end >= first for sid in ids & grown}
+                new_ids = {sid for start, end, ids in runs if start < last + deletes_last and end > first - deletes_first for sid in ids & grown}
                 if any(kind in request for request in loc.requests for kind in PARAGRAPH_REQUESTS):
                     # The change may also style the paragraph behind the last line break of its new text.
                     behind = loc.end + utf16_len(loc.new_text)
