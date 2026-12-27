@@ -1218,15 +1218,19 @@ def test_previous_transcript_starts_a_new_session_that_is_told_to_read_the_dialo
     assert_holds_the_last_session(box, text)
 
 
+@pytest.mark.parametrize("has_note", [True, False], ids=["with a note", "without a note"])
 @pytest.mark.parametrize("kind", ["missing", "a folder"])
-def test_a_previous_transcript_that_cannot_be_used_is_said_and_the_agent_starts(box, start_and_read_prompt, kind):
+def test_a_previous_transcript_that_cannot_be_used_is_said_and_the_agent_starts(box, start_and_read_prompt, kind, has_note):
     crash(box)
-    path = box.folder / "unusable.jsonl"
+    path = box.folder / f"{NEW_ID}.jsonl"
+    if has_note:
+        box.write_note(NEW_ID, NOTE)
     if kind == "a folder":
         path.mkdir()
     output, text = start_and_read_prompt("--previous_transcript", str(path))
     assert output["resumed"] is False and output["session_id"] != OLD_ID and box.tmux == {NAME}
-    assert text.startswith("Start up as trial.") and str(path) in text
+    assert text.startswith("Start up as trial.") and str(path) in text and (NOTE in text) is has_note
+    assert any(re.search(r"\bdialog\b", line) and re.search(r"\b(no|not|cannot|missing|failed)\b|n't\b", line) for line in text.splitlines()), text
 
 
 def test_a_dry_run_with_previous_transcript_changes_nothing_and_reports_a_new_session(box, start):
