@@ -8,6 +8,7 @@ import re
 import shutil
 import subprocess
 import sys
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import pytest
@@ -127,7 +128,7 @@ def test_an_export_of_a_google_doc_stays_where_the_next_export_looks_for_it(sess
     page = session.write(f"{TOOLS}/sort__judge__prompt.md")
     session.write(export_map, json.dumps({f"{TOOLS}/sort__judge__prompt.md": "doc"}))
     note = session.call()
-    assert f"rename the doc, change the path in {export_map}, and export again" in note and page.exists()
+    assert "ask prose_info_manager with SendMessage to rename the doc and its export together" in note and page.exists()
 
 
 def test_the_export_maps_name_real_files_the_way_the_hook_looks_for_them() -> None:
@@ -182,6 +183,38 @@ def test_a_folder_that_only_the_branch_has_can_be_renamed_with_a_plain_mv(sessio
     assert session.call() == "" and (session.worktree / "src/nn/sheets/cut-lines.py").exists()
 
 
+def test_an_untracked_folder_that_the_session_saw_can_be_renamed(session: Session) -> None:
+    session.write("src/nn/pages/cut_lines__words.json")
+    assert "breaks a rule" in session.call()
+    (session.worktree / "src/nn/pages").rename(session.worktree / "src/nn/sheets")
+    assert session.call() == ""
+
+
+def test_the_files_of_main_are_left_alone_in_the_middle_of_a_merge(session: Session) -> None:
+    worktree = session.worktree
+    _git(worktree, "switch", "--quiet", "--create", "theirs")
+    session.write(f"{TOOLS}/cut-lines.py")
+    session.write(f"{TOOLS}/old-name.py", "theirs\n")
+    _git(worktree, "add", ".")
+    _git(worktree, "commit", "--quiet", "--message", "x")
+    _git(worktree, "update-ref", "refs/remotes/origin/main", "HEAD")
+    _git(worktree, "switch", "--quiet", "--create", "ours", "HEAD~1")
+    session.write(f"{TOOLS}/old-name.py", "ours\n")
+    _git(worktree, "commit", "--quiet", "--all", "--message", "x")
+    with pytest.raises(subprocess.CalledProcessError):
+        _git(worktree, "merge", "theirs")
+    assert (worktree / TOOLS / "cut-lines.py").exists() and session.call() == ""
+
+
+def test_calls_at_the_same_moment_move_a_file_once_and_lose_no_count(session: Session) -> None:
+    session.write(f"{TOOLS}/sort-lines.py")
+    with ThreadPoolExecutor(8) as pool:
+        notes = list(pool.map(lambda _: session.call(), range(8)))
+    assert sum("Moved" in note for note in notes) == 1 and len(session.findings()) == 1
+    counts = json.loads((session.state / "s1.json").read_text())
+    assert (counts["calls"], counts["new_files"]) == (9, 1)
+
+
 @pytest.mark.parametrize("step", ["moved", "staged", "committed"])
 def test_a_folder_renamed_with_edits_inside_its_files_is_left_alone(session: Session, step: str) -> None:
     """As in a rename of a subsystem: old names go to new folders, with other text, and Git learns of it only later."""
@@ -212,6 +245,9 @@ def test_a_folder_renamed_with_edits_inside_its_files_is_left_alone(session: Ses
         {"command": "server > log 2>&1 & echo $!"},
         {"command": "server & sleep 2; curl localhost", "event": "PostToolUseFailure"},
         {"command": "nohup server > log"},
+        {"command": "tmux -L trial new-session -d server"},
+        {"command": "systemd-run --user server"},
+        {"command": "bash -c 'server > log &'"},
     ],
 )
 def test_after_a_call_that_starts_a_background_command_nothing_is_moved(session: Session, call: dict) -> None:

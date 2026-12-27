@@ -12,11 +12,12 @@ from dataclasses import dataclass
 
 REPO_CODE_FOLDER = "src/nn"
 TEST_SUBTYPES = {"test", "outside_dependency_test"}
-TEST_FOLDERS = {"tests", "outside_dependency_tests"}  # test_systems__AA, section 5, explains the second
+OUTSIDE_TESTS_FOLDER = "src/nn/test_systems/outside_dependency_tests"  # for those of no other subsystem: test_systems__AA, section 5
 DOCS_SUBTYPES = {"HLD", "contract", "runbook", "test_plan"}
-NOT_DOCS_SUBTYPES = {"AA", "prompt", "list", "instructions"}
+NOT_DOCS_SUBTYPES = {"AA", "prompt", "instructions"}
 OUTSIDE_NAMES = {"__init__.py", "__main__.py", "conftest.py", "package-lock.json", "README.md"}  # a language or outside tool requires them
 TOP_NAMES = {"__init__.py", "conftest.py"}
+OWN_EXTENSIONS = {"py", "md", "sh"}  # other names with a hyphen may be required by an outside tool that OUTSIDE_NAMES doesn't list
 UNIT_EXTENSIONS = {"service", "timer", "plist"}
 DATE = re.compile(r"\d{4}-\d{2}-\d{2}")
 
@@ -52,7 +53,7 @@ def check_new_path(folder: str, name: str, subtypes: Collection[str], agent_name
     if name in OUTSIDE_NAMES or name.startswith("."):
         return PathProblem(tuple(reasons), None) if reasons else None
     stem, dot, extension = name.rpartition(".") if "." in name else (name, "", "")
-    if "--" in stem or "___" in stem.replace("-", "_"):  # which underscores were meant to mark a subtype?
+    if re.search(r"--|-_|_-|___", stem):  # which underscores were meant to mark a subtype?
         certain = False
     if extension in UNIT_EXTENSIONS and not stem.startswith("nn-"):
         reasons.append("the name of a service, timer or plist starts with nn-")
@@ -63,7 +64,7 @@ def check_new_path(folder: str, name: str, subtypes: Collection[str], agent_name
             without_agents = without_agents.replace(agent, "")
         if "-" in without_agents or " " in stem:
             reasons.append("names are snake_case, without hyphens or spaces")
-            certain = certain and without_agents == stem and " " not in stem and not DATE.search(stem)
+            certain = certain and extension in OWN_EXTENSIONS and without_agents == stem and " " not in stem and not DATE.search(stem)
             stem = stem.replace("-", "_")
     base, *parts = stem.split("__")
     if any(part not in subtypes for part in parts):
@@ -75,7 +76,7 @@ def check_new_path(folder: str, name: str, subtypes: Collection[str], agent_name
     subtype = parts[-1] if parts else ""
     folders = folder.split("/")
     right_folder = folder
-    if extension == "py" and subtype in TEST_SUBTYPES and not TEST_FOLDERS & set(folders):
+    if extension == "py" and subtype in TEST_SUBTYPES and "tests" not in folders and (subtype, folder) != ("outside_dependency_test", OUTSIDE_TESTS_FOLDER):
         reasons.append("tests go in the tests/ of their subsystem")
         certain = certain and not {"docs", "src"} & set(folders[1:])  # the subsystem's own folder is further up
         right_folder = f"{folder}/tests"

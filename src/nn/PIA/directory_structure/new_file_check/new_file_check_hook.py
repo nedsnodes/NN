@@ -48,7 +48,7 @@ EXPORT_MAPS = (  # the paths of the files that are exported from Google Docs
     "src/nn/PIA/prose_info/docs_export/docs_export_manifest.json",
     "src/nn/PIA/prose_info/plain_text_masters_export/plain_text_masters_export.py",
 )
-STARTS_BACKGROUND = re.compile(r"(?<![&>|\\])&(?=\s|\)|$)|\b(?:nohup|setsid)\b|\btmux new", re.MULTILINE)
+STARTS_BACKGROUND = re.compile(r"(?<![&>|\\])&(?=[\s)\"']|$)|\b(?:nohup|setsid|systemd-run)\b|\btmux\b.*\bnew", re.MULTILINE)
 IF_WRONG = "If this is wrong, tell directory_structure_manager at once with SendMessage."
 
 
@@ -59,11 +59,12 @@ def run_git_list(worktree: Path, *arguments: str) -> list[str]:
     return [field for field in listed.stdout.split("\0") if field]
 
 
-def list_new_files(worktree: Path) -> tuple[set[str], set[str]]:
+def list_new_files(worktree: Path, seen: set[str]) -> tuple[set[str], set[str]]:
     """The new untracked files, and all new files: those and the files that the branch adds. Moved files are in neither."""
     untracked = set(run_git_list(worktree, "ls-files", "--others", "--exclude-standard"))
     added = set()
     gone_names = {path.rpartition("/")[2] for path in run_git_list(worktree, "ls-files", "--deleted")}
+    gone_names |= {path.rpartition("/")[2] for path in seen if not (worktree / path).exists()}
     fields = iter(run_git_list(worktree, "diff", "--name-status", "--find-renames", "--diff-filter=ADR", "--merge-base", "origin/main"))
     for status in fields:
         path = next(fields)
@@ -75,6 +76,15 @@ def list_new_files(worktree: Path) -> tuple[set[str], set[str]]:
             next(fields)  # a rename's new path
     new = {path for path in untracked | added if path.rpartition("/")[2] not in gone_names}
     return new & untracked, new
+
+
+def is_on_main(worktree: Path, path: str) -> bool:
+    return (
+        subprocess.run(
+            ["git", "-C", str(worktree), "cat-file", "-e", f"origin/main:{path}"], capture_output=True, timeout=GIT_TIME_LIMIT_S, check=False
+        ).returncode
+        == 0
+    )
 
 
 def find_worktree(project: str, home: Path) -> Path | None:
@@ -103,7 +113,7 @@ def move_file(old: Path, new: Path) -> bool:
 
 def judge_new_paths(worktree: Path, nn_folder: Path, seen: set[str], may_move: Callable[[str], bool]) -> tuple[set[str], list[dict]]:
     """Moves what it may, and returns the paths that this session hadn't seen and what was wrong with them."""
-    untracked, new = list_new_files(worktree)
+    untracked, new = list_new_files(worktree, seen)
     new -= seen
     if not new:
         return set(), []
@@ -117,6 +127,8 @@ def judge_new_paths(worktree: Path, nn_folder: Path, seen: set[str], may_move: C
         problem = check_new_path(folder, name, subtypes, agents)
         old = worktree / path
         if problem is None or not old.exists():
+            continue
+        if path not in untracked and is_on_main(worktree, path):  # in the middle of a merge of main, its files look added
             continue
         right = problem.right_path
         exported = next((name for name, text in maps.items() if f'"{path}"' in text), None)  # the next export looks for the file at this path
@@ -153,7 +165,7 @@ def write_note(findings: list[dict], worktree: Path) -> str:
         elif finding["exported"]:
             lines.append(
                 f"- {path} breaks a rule: {rule}. It was not moved, because it is the export of a Google Doc: "
-                f"rename the doc, change the path in {finding['exported']}, and export again."
+                f"leave it here, and ask prose_info_manager with SendMessage to rename the doc and its export together."
             )
         elif finding["taken"]:
             lines.append(
