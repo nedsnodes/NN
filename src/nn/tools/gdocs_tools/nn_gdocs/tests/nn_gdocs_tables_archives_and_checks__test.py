@@ -618,6 +618,22 @@ def test_a_row_key_in_double_brackets_means_the_text_as_typed_first(google, run_
         assert out["output_state"] == "applied" and _rows(doc) == left, out
 
 
+def test_a_cells_row_key_in_double_brackets_means_the_text_as_typed_first(google, run_mcp_tool) -> None:
+    doc = google.add(google.text(HEADER), google.table(["Key", "State"], ["two", "a"], ["[[two]]", "b"]), google.text("End.\n"))
+    change = {"op": "table_cell_set", "row_key": "[[two]]", "column": "State", "text": "new"}
+    out = _apply(run_mcp_tool, google, change)
+    assert out["output_state"] == "applied" and _rows(doc) == [["Key", "State"], ["two", "a"], ["[[two]]", "new"]], out
+    doc = google.add(google.text(HEADER), google.table(["Key", "State"], ["two", "a"], ["one", "b"]), google.text("End.\n"))
+    out = _apply(run_mcp_tool, google, change)
+    assert out["output_state"] == "applied" and _rows(doc) == [["Key", "State"], ["two", "new"], ["one", "b"]], out
+
+
+def test_a_column_in_double_brackets_means_the_heading_as_typed_first(google, run_mcp_tool) -> None:
+    doc = google.add(google.text(HEADER), google.table(["Key", "State", "[[State]]"], ["one", "a", "b"]), google.text("End.\n"))
+    out = _apply(run_mcp_tool, google, {"op": "table_cell_set", "row_key": "one", "column": "[[State]]", "text": "new"})
+    assert out["output_state"] == "applied" and _rows(doc)[1] == ["one", "a", "new"], out
+
+
 def test_the_same_suggested_cell_sent_again_is_applied_and_changes_nothing(google, run_mcp_tool) -> None:
     doc = _two_tables(google, SUGGEST_HEADER)
     change = {"op": "table_cell_set", "row_key": "one", "column": "State", "text": "new"}
