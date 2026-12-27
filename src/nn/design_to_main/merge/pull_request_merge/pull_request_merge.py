@@ -381,7 +381,7 @@ def merge_tested_pull_request(result: PullRequestMergeResult, pr: dict, env: dic
         if keep:
             result.warnings.append(f"merged, but the branch {pr['head']['ref']} was kept: {keep}")
         elif deletes_branch:
-            branch = pr["head"]["ref"]
+            branch, url = pr["head"]["ref"], f"https://github.com/{repo}.git"
             fields = {
                 "query": PULL_REQUEST_MERGE_DELETE_BRANCH_QUERY,
                 "repo": pr["base"]["repo"]["node_id"],
@@ -394,9 +394,9 @@ def merge_tested_pull_request(result: PullRequestMergeResult, pr: dict, env: dic
                 result.branch_deleted = True
             except GhError as exc:
                 result.warnings.append(
-                    f"merged, but the branch {branch} wasn't deleted: {exc}. Perhaps somebody pushed to it after the merged head {head[:7]}. "
-                    f"In a checkout of {repo}, run: {build_branch_deletion_command(repo, branch, head)} . If Git rejects that as stale info, the branch has newer commits, "
-                    f"which aren't on {pr['base']['ref']}: leave it to its author, who opens a new PR for them or drops them"
+                    f"merged, but the call that deletes the branch {branch} failed: {exc}. See where the branch is now: git ls-remote {url} refs/heads/{branch} . "
+                    f"Nothing: it was deleted all the same. {head[:7]}, the merged head: delete it with {build_branch_deletion_command(repo, branch, head)} . "
+                    f"Another commit: somebody pushed after the merged head, and that isn't on {pr['base']['ref']}. Leave the branch to its author, who opens a new PR for it or drops it"
                 )
     except (GhError, json.JSONDecodeError, KeyError) as exc:
         result.output_state = "error"

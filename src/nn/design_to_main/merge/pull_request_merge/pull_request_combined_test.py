@@ -2,17 +2,18 @@
 
 PRs that each pass alone can still break main together (merge__HLD §2.5). This makes the files that the squash merge
 would make, in a throwaway clone, and has the Unix user nn-merge-test run the repo's test commands on them
-(pull_request_combined_test_run). For NN those run only the tests that the PR can affect: GitHub runs every test on main
-after each merge, which holds nobody up. uv sync and the tests both run code from the PR, so neither runs as the user that
+(pull_request_combined_test_run). uv sync and the tests both run code from the PR, so neither runs as the user that
 holds the merge gate's keys. Only a "passed" result lets a PR merge.
 """
 
 from __future__ import annotations
 
+import io
 import json
 import re
 import subprocess
 import sys
+import tarfile
 import tempfile
 import time
 from collections.abc import Callable
@@ -32,8 +33,9 @@ COMBINED_TEST_REPORT_GRACE_S = 15
 # NN's are read from the combined files, so a PR that changes CI, or moves a folder CI uses, is tested with its own list.
 COMBINED_TEST_COMMANDS_PATH = Path(__file__).resolve().with_name("pull_request_combined_test__commands.json")
 COMBINED_TEST_NN_REPO = "nedsnodes/NN"
-# Some command at the top of the repo must be this, or a PR could pass with no tests run.
-COMBINED_TEST_REQUIRED_COMMAND = re.compile(r"uv run (--\S+ )*(pytest|python -m nn\.test_systems\.affected_tests_run)( |$)")
+COMBINED_TEST_SELECTOR = "python -m nn.test_systems.affected_tests_run"
+# Some command at the top of the repo must be one of these, or a PR could pass with no tests run.
+COMBINED_TEST_REQUIRED_COMMAND = re.compile(rf"uv run (--\S+ )*(pytest|{re.escape(COMBINED_TEST_SELECTOR)})( |$)")
 
 Runner = Callable[..., subprocess.CompletedProcess]
 
@@ -110,7 +112,7 @@ def run_pull_request_combined_test(repo: str, number: int, head: str, base: str,
             if not any(folder == "" and COMBINED_TEST_REQUIRED_COMMAND.match(command) for folder, command in commands["commands"]):
                 raise CombinedTestNotRunError(
                     f"{COMBINED_TEST_COMMANDS_PATH.name} has no command at the top of the repo that starts with uv run pytest or "
-                    "uv run python -m nn.test_systems.affected_tests_run; fix it in the PR"
+                    f"uv run {COMBINED_TEST_SELECTOR}; fix it in the PR"
                 )
             # A repository of two commits, the base and the squash merge, so that the commands can ask Git what the PR changes.
             commit = [*at, *COMBINED_TEST_GIT_IDENTITY, "commit-tree", tree_sha, "-p", result.base_sha, "-m", f"PR {number}"]
@@ -118,7 +120,9 @@ def run_pull_request_combined_test(repo: str, number: int, head: str, base: str,
             run_git([*at, "update-ref", "refs/heads/combined-test", commit_sha], "commit the combined files")
             small_clone = ["clone", "--quiet", "--depth", "2", "--branch", "combined-test", f"file://{folder}/clone", f"{folder}/tree"]
             run_git(small_clone, "make a repository of the combined files")
-            files = run_step(runner, ["tar", "-C", f"{folder}/tree", "-cf", "-", "."], "pack the combined files", COMBINED_TEST_GIT_TIMEOUT_S)
+            packed = io.BytesIO()
+            with tarfile.open(fileobj=packed, mode="w") as archive:
+                archive.add(f"{folder}/tree", arcname=".")
         left_s = deadline - time.monotonic() - COMBINED_TEST_REPORT_GRACE_S
         spec = json.dumps({"limit_s": left_s, "sync": commands["sync"], "commands": commands["commands"]})
         stop_s = max(1.0, left_s + COMBINED_TEST_STOP_GRACE_S)
@@ -129,12 +133,15 @@ def run_pull_request_combined_test(repo: str, number: int, head: str, base: str,
                 ["sudo", "-n", "-H", "-u", COMBINED_TEST_USER, "/usr/bin/timeout", "-k", "5", str(stop_s), "/usr/bin/python3", "-I", "-c", script, spec],
                 f"run the tests as {COMBINED_TEST_USER}",
                 max(1.0, left_s + COMBINED_TEST_REPORT_GRACE_S),
-                files,
+                packed.getvalue(),
             )
         )
         if report["state"] != "ran":
             raise CombinedTestNotRunError(report["reason"])
-        failures = [describe_failure(command) for command in report["results"] if command["returncode"] != 0]
+        failed = [command for command in report["results"] if command["returncode"] != 0]
+        failures = [describe_failure(command) for command in failed]
+        if failed and all(command["returncode"] == 2 and COMBINED_TEST_SELECTOR in command["command"] for command in failed):
+            raise CombinedTestNotRunError(failures[0])  # Exit 2 of this tool means that it couldn't tell.
     except CombinedTestConflictError as exc:
         result.output_state = "conflict"
         result.reasons = [
