@@ -1017,10 +1017,10 @@ def _apply_in_one_mode(
             threads_of_people=threads_of_people,
             names=names,
         )
+        if not dry_run and not may_plan_again and any("reason" in result for result in plan.results):
+            raise RevisionConflictError(f"A change to doc {doc_id} that could be made a moment ago can't be made now, so nothing of this write was made.")
         if dry_run or not plan.requests:
             break
-        if not may_plan_again and pinned_to is None and any("reason" in result for result in plan.results):
-            raise RevisionConflictError(f"A change to doc {doc_id} that could be made a moment ago can't be made now, so nothing was written.")
         payload = {"requests": plan.requests, "writeControl": {"writeMode": plan.write_mode, "requiredRevisionId": pinned_to or plan.revision_id}}
         try:
             write_result = client.batch_update(doc_id, payload)
