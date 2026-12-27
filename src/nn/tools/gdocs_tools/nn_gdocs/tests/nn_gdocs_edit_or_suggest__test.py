@@ -73,6 +73,11 @@ HEADERS = {
     "below_header_lines_without_a_tag": ([("text", "Parent: x\nStatus: draft\nDocs with #suggest are different.\n")], False),
     "a_header_word_below_a_horizontal_line": ([("text", EDIT_HEADER), ("line", ""), ("text", "Status: waiting on the #suggest docs\n")], False),
     "a_line_like_a_header_below_a_horizontal_line": ([("text", "Parent: x\n"), ("line", ""), ("text", "Owner: bob likes #suggest docs\n")], False),
+    "a_read_to_use_line_above_the_tag": ([("text", "Parent: x · #raw\nRead to use: a\nRelated: b\nStatus: #suggest\n")], True),
+    "a_read_to_change_line_above_the_tag": ([("text", "Parent: x · #raw\nRelated: b\nRead to change: a\nStatus: #suggest\n")], True),
+    "read_to_use_without_its_colon_above_the_tag": ([("text", "Parent: x · #raw\nRead to use a\nStatus: #suggest\n")], False),
+    "only_a_read_to_use_line": ([("text", "Read to use: a · #suggest\n")], False),
+    "only_a_read_to_change_line": ([("text", "Read to change: a · #suggest\n")], False),
     "below_a_title_and_a_horizontal_line": ([("text", "Title\n"), ("line", ""), ("text", "Parent: x · #suggest\n")], True),
     "a_horizontal_line_in_the_header_lines_paragraph": ([("text", "Owner: x · #suggest"), ("line", "")], True),
     "a_pending_table_above_the_tag": ([("text", "Parent: x\n"), ("inserted_table", ""), ("text", "Owner: y · #suggest\n")], True),
@@ -349,6 +354,42 @@ def test_a_change_inside_one_header_line_is_direct(google, run_command, find, ne
     assert (result.state, result.out["write_mode"]) == ("ok", "EDIT"), result
     _assert_reason(result.out, tag_chose_suggest=False)
     assert doc.view(accepted=False) == (HEADER + BODY).replace(find, new) and not doc.suggestions
+
+
+@pytest.mark.parametrize(
+    ("lines", "find"),
+    [
+        ("Read to use: one\nRead to change: two\n", "one"),
+        ("Read to use: one\nRead to change: two\n", "two"),
+        ("Read to use: one\nRelated: three\n", "three"),
+        ("Read to change: two\nRelated: three\n", "three"),
+        ("Related: three\nRead to use: one\n", "one"),
+    ],
+    ids=["read_to_use", "read_to_change", "below_read_to_use", "below_read_to_change", "below_related"],
+)
+def test_the_lines_on_what_to_read_belong_to_the_header(google, run_command, run_mcp_tool, lines, find) -> None:
+    header = f"Parent: up · #suggest\n{lines}"
+    doc = google.add(google.text(header), google.text(BODY))
+    result = run_command("edit-replace", google.doc_id, "--find", find, "--replace", "NEW")
+    assert (result.state, result.out["write_mode"]) == ("ok", "EDIT") and not doc.suggestions, result
+    changes = [{"op": "replace", "find": "NEW", "text": "newer"}, TEXT_CHANGE]
+    out = _apply(run_mcp_tool, google, *changes)
+    assert out["output_state"] == "applied" and [change["write_mode"] for change in out["changes"]] == ["EDIT", "SUGGEST"], out
+    assert doc.view(accepted=False) == header.replace(find, "newer") + BODY
+    assert doc.view() == header.replace(find, "newer") + BODY.replace("beta", "NEW")
+
+
+@pytest.mark.parametrize(
+    ("line", "find", "new"),
+    [("Read to use: one", "Read to use: one", "See also: one"), ("Read to use: one", "Read to use:", "Read to use"), ("Read to use one", "two", "NEW")],
+    ids=["drops_the_line", "drops_its_colon", "below_a_line_without_the_colon"],
+)
+def test_without_the_words_read_to_use_and_their_colon_the_header_ends(google, run_command, line, find, new) -> None:
+    text = f"Parent: up · #suggest\n{line}\nStatus: two\n{BODY}"
+    doc = google.add(google.text(text))
+    result = run_command("edit-replace", google.doc_id, "--find", find, "--replace", new)
+    assert (result.state, result.out["write_mode"]) == ("ok", "SUGGEST"), result
+    _assert_only_suggested(doc, text)
 
 
 def test_a_header_change_below_the_docs_fifth_line_is_direct(google, run_command) -> None:
