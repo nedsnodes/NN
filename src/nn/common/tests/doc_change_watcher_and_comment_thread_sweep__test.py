@@ -54,6 +54,9 @@ def test_the_watcher_and_the_real_sweep_understand_each_other(tmp_path, capsys) 
     config = home / ".config/nedsnodes/comment-thread-sweep.json"
     config.parent.mkdir(parents=True)
     config.write_text(json.dumps({"folder_id": "Folder", "manifesto_doc_id": "Manifesto", "human_user_ids": ["1"], "agent_user_ids": {"2": "Agent"}}))
+    agents = home / ".config/nn-agents/nn-agents.json"  # the sweep reads it because the watcher asks it to tell owners of decisions
+    agents.parent.mkdir(parents=True)
+    agents.write_text('{"agents": {}}')
     programs.mkdir()
     values = f"DOC, CHANGED, DOC_IDS, FAILS_FOR = {(DOC, CHANGED, [A, B], B)}"
     for name, program in (("nn-gdocs", FAKE_NN_GDOCS), ("python", FAKE_PYTHON)):

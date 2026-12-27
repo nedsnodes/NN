@@ -153,8 +153,8 @@ class World:
 
     def _understand(self, command: list[str]) -> tuple[str, list[str], int, Callable[[], SimpleNamespace]]:
         if command[:3] == [sys.executable, *COMMENT_CHECK]:
-            options = [word for word in command[3:] if word != "--apply"]
-            if sorted(options[::2]) != ["--account", "--doc"]:
+            options = [word for word in command[3:] if word not in ("--apply", "--tell_decisions")]
+            if sorted(options[::2]) != ["--account", "--doc"] or command.count("--tell_decisions") != 1:
                 raise ValueError("not the comment check's options")
             doc_id = options[options.index("--doc") + 1]
             return "comment_check", [doc_id], 600, lambda: self.sweep(doc_id)

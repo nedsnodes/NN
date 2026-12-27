@@ -1,8 +1,9 @@
-"""tools__contract, section 7: create --beside, which puts a new doc in the folder of another one, and the record of the docs that create made."""
+"""tools__contract, section 7: create --beside, which puts a new doc in the folder of another one, the record of the docs that create made, and a failed layout."""
 
 from __future__ import annotations
 
 import json
+import re
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -114,6 +115,32 @@ def test_a_doc_whose_layout_failed_is_in_the_record(google, create) -> None:
     out = create()
     (new,) = google.docs
     assert ("raised" in out or out["output_state"] == "error") and [line["doc_id"] for line in _lines()] == [new], out
+
+
+@pytest.mark.parametrize("through_mcp", [False, True], ids=["command", "mcp"])
+def test_a_new_doc_that_someone_changes_before_its_layout_keeps_the_change_and_gets_no_layout(google, run_command, run_mcp_tool, tmp_path, through_mcp) -> None:
+    markdown = "# Page\n\n- one\n- two\n\n| a | b |\n| --- | --- |\n| c | d |\n"
+    after_their_change = []
+
+    def someone_changes_the_new_doc() -> None:
+        if google.docs_read and not after_their_change:  # create has read the doc that it made
+            (new,) = google.docs.values()
+            new.someone_inserts("Page", "Their words. ")
+            after_their_change.append(new.snapshot())
+
+    google.before_write = someone_changes_the_new_doc
+    if through_mcp:
+        words = run_mcp_tool("gdocs_create", title="Fresh", markdown=markdown).get("raised", "")
+    else:
+        page = tmp_path / "page.md"
+        page.write_text(markdown)
+        result = run_command("create", "--title", "Fresh", "--from-md", str(page))
+        assert (result.state, result.exit_code) == ("error", 2), result
+        words = result.reasons
+    (new,) = google.docs.values()
+    assert after_their_change == [new.snapshot()], words
+    assert new.doc_id in words and re.search(r"\b(not|n't|never)\b.*\bcreate\b.*\bagain\b", words, re.IGNORECASE | re.DOTALL), words
+    assert [line["doc_id"] for line in _lines()] == [new.doc_id]
 
 
 @pytest.mark.parametrize("why", ["google_refuses", "no_such_neighbor"])
