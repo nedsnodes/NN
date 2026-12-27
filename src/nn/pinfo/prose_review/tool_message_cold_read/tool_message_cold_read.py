@@ -392,7 +392,7 @@ def _read_and_send(outside: Outside, folder: RecordsFolder, program_paths: list[
 
     readings = []
     trial_findings: list[Finding] = []
-    next_try = "Run the trial again once." if is_trial else "The next runs try it again by themselves."
+    next_try = "Run the trial again once." if is_trial else "The next runs try it again by themselves, unless a warning says that its pieces are set aside."
     with ThreadPoolExecutor(max_workers=BATCHES_AT_ONCE) as pool:
         for future in as_completed([pool.submit(read_batch, batch, main.programs, sightings, ask) for batch in batches]):
             reading = future.result()
