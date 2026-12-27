@@ -86,6 +86,7 @@ class Drive:
             "suggestions": [],
             "comments": list(threads),
             "suggestion_threads": list(suggestion_threads),
+            "notified_agents": [],
         }
 
     def run_gdocs(self, arguments: list[str]) -> dict[str, Any]:
@@ -911,7 +912,7 @@ def posts_of(entry: dict[str, Any]) -> list[dict[str, Any]]:
 def add_waiting(
     drive: Drive, doc_id: str, owner: str, *threads: dict[str, Any], finished: tuple[dict[str, Any], ...] = (), notified: tuple[str, ...] = ()
 ) -> None:
-    """A doc with this owner and these notified agents in its header, and with these threads that wait for an answer, with their posts."""
+    """A doc with this owner in its header, with these notified agents, and with these threads that wait for an answer, with their posts."""
     comments, suggestions = list(finished), []
     for entry in threads:
         if not entry["by"]:
@@ -923,8 +924,7 @@ def add_waiting(
         else:
             suggestions.append({"suggestionId": entry["id"], "summaryText": entry["on"], **posts})
     drive.add(*comments, doc_id=doc_id, title=f"Page {doc_id}", suggestion_threads=tuple(suggestions))
-    entry = f"Notified of user edits: {', '.join(notified)} · " if notified else ""
-    header = f"Parent: x · {f'Owner: {owner} · ' if owner else ''}{entry}Status: #raw\n\n"
+    header = f"Parent: x · {f'Owner: {owner} · ' if owner else ''}Status: #raw\n\n"
     listed = [{name: value for name, value in entry.items() if name != "by"} for entry in threads]
     drive.docs[doc_id] |= {"text": f"{header}---\n\nOwner: quoted_manager\n", "header_before_first_hr": header, "threads_awaiting_agent": listed}
     drive.docs[doc_id]["notified_agents"] = list(notified)
@@ -1464,7 +1464,7 @@ def test_each_doc_gets_one_message_about_its_decisions(command: Command) -> None
         assert f"--to {to} " in message and (owner or "none") in message.partition(f"--to {to} ")[2]
         assert "137" in message and "tell that agent" in message
         assert ("pass it on" in message, "meant for nn-leader" in message) == (owner == "nn-leader",) * 2
-        assert "go on with whatever waited" in message and "you own the doc" in message and "names you" not in message
+        assert "go on with whatever waited" in message and "you own the doc" in message and WHY_NOT_THE_OWNER not in message
         for heading, name, other in (("Accepted:", "yes", "no"), ("Rejected:", "no", "yes")):
             part = under(heading, message)
             assert f"suggest.{name}_{number}" in part and f"Summary of suggest.{name}_{number}" in part and f"suggest.{other}_" not in part
@@ -1710,7 +1710,7 @@ def test_telling_decisions_uses_the_promised_default_path(command: Command) -> N
         shutil.rmtree(state, ignore_errors=True)
 
 
-# The header entry "Notified of user edits" (4.7)
+# The agents that hear about the user's edits (4.7)
 
 
 def set_doc(
@@ -1754,6 +1754,7 @@ def removals(command: Command) -> int:
     return number
 
 
+WHY_NOT_THE_OWNER = "you made a suggestion or asked something there"
 WHO_ANSWERS_AND_HOW = (
     "The agent whose question or suggestion the user's words are about",
     "the doc's Owner does",
@@ -1787,18 +1788,41 @@ def test_the_owner_and_each_agent_in_the_entry_get_one_message(command: Command,
     owners = {"nn-leader": "agent_systems_manager", "": "pinfo_manager"}
     for to, message in zip(command.order(), command.messages, strict=True):
         owns = to == owners.get(owner, owner)
-        assert ("you own the doc" in message, "names you" in message, "go on with whatever waited" in message) == (owns, not owns, True)
+        assert ("you own the doc" in message, WHY_NOT_THE_OWNER in message, "go on with whatever waited" in message) == (owns, not owns, True)
         for_leader = to == "agent_systems_manager" and "nn-leader" in (owner, *notified)
         assert ("pass it on" in message, "meant for nn-leader" in message, "tell that agent" in message) == (for_leader, for_leader, owns)
     assert [entry["notified_agents"] for entry in output["entries_removed"]] == [list(notified)] and removals(command) == 1
 
 
-def test_a_read_without_notified_agents_counts_as_no_entry(command: Command) -> None:
-    set_doc(command, accepted(command), waits=(waiting("AAAA", 0.1, now=command.now),))
-    del command.drive.docs["DOC"]["notified_agents"]
-    for after, told in ((timedelta(0), {"tools_manager": ["AAAA", "suggest.a"]}), (8 * A_DAY, {})):
-        code, output = command.tell_decisions(after=after)
-        assert (code, told_to(output), output["errors"], output["entries_removed"], removals(command)) == (0, told, [], [], 0)
+# What a read has when Drive didn't say which agents to tell. The second has no such field at all.
+NO_ANSWER_ON_WHO_IS_NOTIFIED: list[dict[str, Any]] = [{"notified_agents": None, "drive_values_error": "Drive did not answer"}, {}]
+
+
+def without_notified_agents(command: Command, instead: dict[str, Any]) -> None:
+    doc = command.drive.docs["DOC"]
+    del doc["notified_agents"]
+    doc |= instead
+
+
+@pytest.mark.parametrize("instead", NO_ANSWER_ON_WHO_IS_NOTIFIED, ids=["null", "missing"])
+def test_a_doc_whose_notified_agents_are_unknown_counts_as_not_read(command: Command, instead: dict[str, Any]) -> None:
+    def docs() -> None:
+        finished = [thread(name, hours=60, now=command.now) for name in ("IN_DOC", "IN_DOC_2")]
+        set_doc(command, accepted(command), waits=(waiting("AAAA", 5, now=command.now),), comments=(finished[0],))
+        add_waiting(command.drive, "DOC_2", "pinfo_manager", finished=(finished[1],))
+        command.drive.docs["DOC_2"]["suggestion_threads"].append(accepted(command, "suggest.b"))
+
+    docs()
+    without_notified_agents(command, instead)
+    code, output = command.tell_decisions("--tell_owners")
+    assert (code, output["output_state"], removals(command)) == (2, "error", 0)
+    (error,) = output["errors"]
+    assert (error["doc_id"], error["doc_title"]) == ("DOC", "Page DOC") and error["error"]
+    assert instead.get("drive_values_error", "") in error["error"]
+    assert (ids(output["closed"]), command.order(), told_to(output)) == (["IN_DOC_2"], ["pinfo_manager"], {"pinfo_manager": ["suggest.b"]})
+    docs()
+    code, output = command.tell_decisions(after=A_MINUTE)
+    assert (code, output["errors"], told_to(output)) == (0, [], {name: ["AAAA", "suggest.a"] for name in ("tools_manager", "efficiency_manager")})
 
 
 def test_a_message_has_the_decisions_and_the_comments_and_names_the_others(command: Command) -> None:
@@ -1836,7 +1860,7 @@ def test_a_message_with_only_comments_has_only_the_parts_for_comments(command: C
         assert all(part in message for part in WHO_ANSWERS_AND_HOW)
         assert not any(part in message for part in ("Accepted:", "Rejected:", "(no summary)", "go on with whatever waited"))
         assert ("tell that agent" in message) is (to == "tools_manager")
-        assert ("you own the doc" in message, "names you" in message) == (to == "tools_manager", to != "tools_manager")
+        assert ("you own the doc" in message, WHY_NOT_THE_OWNER in message) == (to == "tools_manager", to != "tools_manager")
         assert ("pass it on" in message, "meant for nn-leader" in message) == (to == "agent_systems_manager",) * 2
 
 
@@ -2302,12 +2326,17 @@ def test_a_notified_state_that_cannot_be_written_ends_the_run_after_the_messages
     assert (output["entries_removed"], output["changed"]) == (REMOVED, True)
 
 
-def test_a_doc_that_could_not_be_read_keeps_its_time(command: Command) -> None:
+@pytest.mark.parametrize("instead", [None, *NO_ANSWER_ON_WHO_IS_NOTIFIED], ids=["the read fails", "null", "missing"])
+def test_a_doc_that_could_not_be_read_keeps_its_time(command: Command, instead: dict[str, Any] | None) -> None:
     set_doc(command)
     command.tell_decisions()
-    command.failing_reads = (1, 2)
+    if instead is None:
+        command.failing_reads = (1, 2)
+    else:
+        without_notified_agents(command, instead)
     assert command.tell_decisions(after=3 * A_DAY)[0] == 2
     command.failing_reads = None
+    set_doc(command)
     assert command.tell_decisions(after=4 * A_DAY)[1]["entries_removed"] == REMOVED
 
 
