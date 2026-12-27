@@ -633,6 +633,9 @@ def plan_doc_changes(
     has_numbered_lines = any(o.settled and (o.settled.counted or o.settled.reasons) for o in plan.located)
     items = list_items(raw, tab_id=tab_id, tab_id_only=tab_id_only) if has_numbered_lines else []
     _settle_beside_other_changes(plan.located, items, full_text)
+    for heading in (o for o in plan.located if o.kind and o.makes_heading):  # a number in one is ordinary text, so nobody has to be told
+        for words in (o for o in plan.located if o.settled and "\n" not in o.new_text and heading.start <= o.start < heading.paragraph_end):
+            words.settled = None
     for kind_set in (o for o in plan.located if o.leaves_list):
         for new_lines in (o for o in plan.located if o.build_off_list and kind_set.start < o.start < kind_set.paragraph_end):
             new_lines.requests = new_lines.build_off_list()
@@ -724,7 +727,7 @@ def _locate_insertion(
     new = parse_new_text(settled.text, place, at_start=place.at_start)
     loc = _Located(indices, at, at, build(place), text_pos=text_pos, new_text=new.plain, starts_line=place.at_start, settled=settled)
     loc.makes_heading = bool(new.headings)
-    if settled.items_beside:
+    if settled.items_beside or settled.items_filled:
         loc.settle_again = lambda starts: _locate_insertion(
             raw,
             target,
@@ -784,7 +787,7 @@ def _locate_append(
     )["requests"]
     new_text = parse_new_text(settled.text, place, at_start=place.at_start).plain
     loc = _Located([i for i, _ in appends], index, index, requests, text_pos=text_pos, new_text=new_text, settled=settled, is_append=True)
-    if settled.items_beside:
+    if settled.items_beside or settled.items_filled:
         loc.settle_again = lambda starts: _locate_append(
             raw,
             appends,
@@ -815,7 +818,7 @@ def _locate_replacement(
     loc.starts_line, loc.settled, loc.next_char = first.at_start, planned.settled, next_char
     loc.makes_heading = bool(headings)
     loc.items_gone = planned.items_gone
-    if planned.settled.items_beside:
+    if planned.settled.items_beside or planned.settled.items_filled:
         loc.settle_again = lambda starts: _locate_replacement(plan_it, indices, text_pos, old_len, next_char, write_mode, starts)
     if reqs and first.bulleted and "\n" in new_text and not planned.is_marked:
         loc.build_off_list = partial(planned.build_requests, write_mode, leaves_list=True)
@@ -871,11 +874,14 @@ def _settle_beside_other_changes(located: list[_Located], items: Collection[List
         for n, loc in enumerate(located):
             others = [o for o in located if o is not loc]
             beside = loc.settled.items_beside if loc.settled and loc.settle_again else []
-            if lost := {item.start for item, is_above in beside if not _stays_beside(item, loc, others, items, full_text, is_above=is_above)}:
+            lost = {item.start for item, is_above in beside if not _stays_beside(item, loc, others, items, full_text, is_above=is_above)}
+            if loc.settled and loc.settle_again:  # a number in front of words that become a heading or a bullet is a part of them
+                lost |= loc.settled.items_filled & {o.sets_kind_at for o in others if o.kind}
+            if lost:
                 without[n] = without.get(n, frozenset()) | lost
                 settled_again = loc.settle_again(without[n]) if loc.settle_again else loc
-                if kind_set := next((o for o in others if o.kind and _clash(settled_again, o)), None):  # then it stays typed
-                    settled_again = replace(loc, settle_again=None, settled=None if kind_set.makes_heading else loc.settled)
+                if any(o.kind and _clash(settled_again, o) for o in others):  # then it stays typed
+                    settled_again = replace(loc, settle_again=None)
                 located[n], is_settled = settled_again, False
 
 

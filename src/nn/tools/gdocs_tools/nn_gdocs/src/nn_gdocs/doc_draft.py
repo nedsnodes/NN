@@ -552,16 +552,22 @@ class _ChangeFinder:
             self.restyled.add(n)
             kind = {"": "normal_text", LIST_MARKER: "bullet"}.get(mark, f"h{len(mark) - 1}")
             self._set_kind(old, kind, new)
-        number = NUMBERED_LINE_RE.match(new) if not old.number and not NUMBERED_LINE_RE.match(old.words) else None
+        # A plain line whose words get a number would become an item, and only some of several such lines, because each line is a change of its own. An
+        # item's or a bullet's words would lose the number. So the number is a change apart, which stays typed.
+        cut_new, words = len(mark), old.text[cut:]
+        number = NUMBERED_LINE_RE.match(new[cut_new:])
         if number and not is_fenced and not self._is_code(old.newline_at):
-            # Each line is a change of its own, so of several that follow each other only some would become items. As a change apart, the number stays typed.
-            self._insert(old.start, number[0], new)
-            self.found.typed_numbers.append(new)
-            cut_new = number.end()
-        else:
-            cut_new = len(mark)
-        item_mark = (old.number or mark) if mark == old.mark and mark in _LIST_MARKS else ""
-        self._change_words(DraftLine(old.text[cut:], old.at[cut:], old.newline_at), new[cut_new:], new, item_mark=item_mark)
+            if words.startswith(number[0]):
+                cut, cut_new = cut + number.end(), cut_new + number.end()
+            elif not NUMBERED_LINE_RE.match(words):
+                self._insert(old.start, number[0], new)
+                cut_new += number.end()
+                if not mark:
+                    self.found.typed_numbers.append(new)
+        self._change_words(DraftLine(old.text[cut:], old.at[cut:], old.newline_at), new[cut_new:], new)
+        insert = self.inserts.get(old.start)
+        if mark == _NUMBER and insert and NUMBERED_LINE_RE.match(insert["text"]):
+            insert["text"] = old.number + insert["text"]  # the planner takes one number off text in front of an item's words
 
     def _set_kind(self, paragraph: DraftLine, kind: str, line: str) -> None:
         pos = next((self.position_of[at] for at in paragraph.at if at in self.position_of), None)
@@ -599,8 +605,8 @@ class _ChangeFinder:
             else:
                 self._change_words(cell, text, new)
 
-    def _change_words(self, old: DraftLine, new: str, line: str, *, item_mark: str = "") -> None:
-        """Change only the words that differ, so that links, formatting and comments on the others stay. item_mark is what FILE shows in front of old."""
+    def _change_words(self, old: DraftLine, new: str, line: str) -> None:
+        """Change only the words that differ, so that links, formatting and comments on the others stay."""
         tokens, new_tokens = _TOKEN_RE.findall(old.text), _TOKEN_RE.findall(new)
         offsets = [0, *itertools.accumulate(map(len, tokens))]
         parts: list[list[int]] = []
@@ -621,8 +627,6 @@ class _ChangeFinder:
                 parts.append(list(part))
         for a1, a2, b1, b2 in parts:
             text = "".join(new_tokens[b1:b2])
-            if not a1 and not b1 and NUMBERED_LINE_RE.match(text) and not NUMBERED_LINE_RE.match(old.text[: offsets[a2]]):
-                text = item_mark + text  # so that a number which the item's own words start with isn't taken for the item's
             if a1 == a2:  # right behind the character before it, or in front of the first one
                 before = next((n for n in reversed(range(offsets[a1])) if old.at[n] != _NO_MARK), None)
                 self._insert(old.start if before is None else old.at[before] + utf16_len(old.text[before]), text, line)

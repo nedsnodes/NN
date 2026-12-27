@@ -114,6 +114,7 @@ class SettledText:
     items_beside: list[tuple[ListItem, bool]] = field(
         default_factory=list
     )  # whose list new lines join, which works only while they stay items, and whether each is above
+    items_filled: set[int] = field(default_factory=set)  # the starts of those that a line gives new words, though the text to find didn't show their number
 
     def warnings(self, others: Iterable[SettledText] = (), gone: Iterable[ListItem] = (), shown: Mapping[int, int] | None = None) -> list[str]:
         """Which lines stay as typed or get another number. others are the other new texts of the same write, and gone the items that it takes away.
@@ -324,6 +325,7 @@ class _Settler:
             if (
                 was_open is None
                 and fence is None
+                and self._starts_a_plain_paragraph(slots[n])
                 and (match := NUMBERED_LINE_RE.match(line) or self._item_whose_words_go(slots[n]) and _ITEM_LINE_RE.match(line))
             ):
                 numbers[n] = int(match[1])
@@ -377,6 +379,8 @@ class _Settler:
                 marks |= {n: mark for n in range(a, b + 1) if mark}
             for n, item in keeps.items():
                 marks[n] = _ITEM
+                if not slots[n].is_item:
+                    settled.items_filled.add(item.start)
                 # A line behind the item's first words breaks it in two, and the rest of the old words follow the line.
                 is_new = not (slots[n].is_item or self._place_at(slots[n].index or 0).at_start)
                 settled.counted.append(_CountedLine(n, lines[n], item.list_id, is_new, (item.number or 0) + is_new, place_of(n) if is_new else (item.start, 0)))
@@ -400,12 +404,15 @@ class _Settler:
         item = self.items.get(place.paragraph_start)
         return item if item and item.level == 0 and not place.in_heading else None
 
+    def _starts_a_plain_paragraph(self, slot: _Slot) -> bool:
+        """Whether the line starts a paragraph that isn't a heading. Elsewhere a number is ordinary text."""
+        return slot.starts and (slot.index is None or not self._place_at(slot.index).in_heading)
+
     def _stays_typed(self, slot: _Slot) -> bool:
         """Whether a numbered line is ordinary text there, so that nobody has to be told."""
         if slot.index is None:
             return False
-        place = self._place_at(slot.index)
-        return place.in_heading or not slot.is_whole or slot.has_typed_number
+        return not slot.is_whole or slot.has_typed_number
 
     def _item_beside(self, lines: Sequence[str], slots: Sequence[_Slot], n: int, index: int, *, is_above: bool) -> ListItem | None:
         """The item right above or below some new lines: that of new line n, or the paragraph beyond the one at index if there is no such line."""
