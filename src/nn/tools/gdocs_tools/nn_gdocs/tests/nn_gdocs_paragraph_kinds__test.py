@@ -98,10 +98,22 @@ def test_a_line_above_a_paragraph_that_becomes_a_bullet_or_loses_one_is_normal_t
         {"op": "replace", "find": "here.\nBel", "text": "here. Bel"},
         {"op": "replace", "find": "Above.\nSome", "text": "Some"},
         {"op": "replace", "find": "Above.\n", "text": "New above.\n"},
+        {"op": "replace", "find": "ve.\n", "text": ""},
         {"op": "insert_after", "find": "words", "text": "\nand"},
         {"op": "insert_before", "find": "Some words", "text": "- New "},
     ],
-    ids=["same op", "bullet mark", "heading mark", "line break", "line break and more", "line break above", "whole line above", "split", "mark in front"],
+    ids=[
+        "same op",
+        "bullet mark",
+        "heading mark",
+        "line break",
+        "line break and more",
+        "line break above",
+        "whole line above",
+        "end of the line above",
+        "split",
+        "mark in front",
+    ],
 )
 @pytest.mark.parametrize("is_first", [True, False])
 def test_a_second_change_of_the_kind_or_the_line_break_overlaps(google, apply, other, is_first) -> None:
@@ -211,6 +223,34 @@ def test_ends_list_holds_for_whole_lines_between_two_items(google, apply, header
     doc = _doc(google, google.text("one\ntwo\n", bullet=True), header=header)
     result = apply({**anchor, "text": "Plain.\n", "ends_list": True})
     assert result.state == "applied" and doc.lines()[2:-1] == [("bullet", "one"), ("text", "Plain."), ("bullet", "two")], (result, doc.lines())
+
+
+@pytest.mark.parametrize(
+    "change", [{"op": "insert_after", "find": "Top", "text": "\n"}, {"op": "replace", "find": "Top", "text": "New\n"}, {"op": "append", "text": "New\n"}]
+)
+def test_the_suggested_style_of_an_empty_line_is_in_the_suggestion_ids(google, apply, change) -> None:
+    doc = google.add(google.text(SUGGEST_HEADER), google.text("Top\n", style="HEADING_2"))
+    result = apply(change)
+    pending = {suggestion for token in doc.tokens for suggestion in token.get("paragraph_changes", {})}
+    assert result.state == "applied" and pending and pending <= set(result.out["changes"][0]["suggestion_ids"]), (result, pending)
+
+
+def test_insert_before_goes_below_a_table_and_directly_into_a_header_line(google, apply) -> None:
+    doc = google.add(google.text(SUGGEST_HEADER), google.table(["a", "b"], ["1", "2"]), google.text("End.\n"))
+    result = apply({"op": "insert_before", "find": "End.", "text": "New.\n"}, {"op": "insert_before", "find": "x ·", "text": "y and "})
+    assert result.state == "applied" and [c["write_mode"] for c in result.out["changes"]] == ["SUGGEST", "EDIT"], result
+    assert doc.lines()[-2:] == [("text", "New."), ("text", "End.")] and doc.lines(accepted=False)[0] == ("text", "Owner: y and x · #suggest")
+
+
+def test_a_kind_that_someone_changes_back_during_the_write_is_unverified(google, apply) -> None:
+    doc = _doc(google, google.text("Some words.\n"))
+
+    def back() -> None:
+        next(t for t in doc.tokens if t.get("paragraph_style", {}).get("namedStyleType") == "HEADING_2")["paragraph_style"]["namedStyleType"] = "NORMAL_TEXT"
+
+    google.after_write = back
+    result = apply(_set("Some", "h2"))
+    assert result.out["changed"] is True and _statuses(result) == ["unverified"], result
 
 
 @pytest.mark.parametrize("text", ["New.\n", "New "])

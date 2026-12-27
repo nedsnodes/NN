@@ -103,6 +103,7 @@ class _Located:
     new_text: str = ""
     row_insert: bool = False  # a table_row_insert; several below the same row may share a point
     kind: str = ""  # what a paragraph_kind_set makes of its paragraph, whose first character is at start
+    starts_line: bool = False  # a replace of text from the start of a paragraph on
     sets_kind_at: int | None = None  # the start of the paragraph in the doc that this change makes a heading, a bullet or normal text
     becomes: str = ""  # the kind that it gives that paragraph
     paragraph_end: int = -1  # of a paragraph_kind_set's paragraph, just behind its line break
@@ -425,7 +426,7 @@ def plan_doc_changes(
                         reqs = []  # nothing to write, but the change is still placed, so that every check below sees it
                     plain, _, list_lines, headings = parse_new_text(new, place, at_start=at_start)
                     new_text = full_text[pos : pos + match_len] if is_same else plain
-                    loc = _Located([i], *span, reqs, text_pos=pos, old_len=match_len, new_text=new_text)
+                    loc = _Located([i], *span, reqs, text_pos=pos, old_len=match_len, new_text=new_text, starts_line=at_start)
                     if reqs and at_start and (0 in list_lines or 0 in headings):
                         loc.sets_kind_at = paragraph_at(raw, target.start_index, tab_id=tab_id, tab_id_only=tab_id_only).paragraph_start
                         loc.becomes = f"h{headings[0]}" if 0 in headings else "bullet"
@@ -582,8 +583,9 @@ def _clash(a: _Located, b: _Located) -> bool:
     if other.text_pos is None or other.kind or kind_set.sets_kind_at is None:
         return False
     first, line_break = kind_set.sets_kind_at, kind_set.paragraph_end - 1
-    # Whole lines above may go, but text in their place would be written into this paragraph, after it has its new kind.
-    joins_above = other.start < first and (first < other.end or first == other.end and bool(other.new_text))
+    # Whole lines above may go. Text in their place, or the rest of a line that loses its break, would come into this paragraph after it has its new kind.
+    removes_lines = other.end == first and other.starts_line and not other.new_text
+    joins_above = other.start < first <= other.end and not removes_lines
     splits = "\n" in other.new_text and other.start >= first and kind_set.start < other.end <= kind_set.found_at  # leaves the text found in a new paragraph
     return joins_above or splits or other.start <= line_break < other.end
 
@@ -883,7 +885,9 @@ def _apply_in_one_mode(
                 first = char_starts[found] if loc.new_text or not found else char_ends[found - 1]
                 new_ids = {sid for start, end, ids in suggested_runs if start <= last and end >= first for sid in ids & grown}
                 if any(kind in request for request in loc.requests for kind in PARAGRAPH_REQUESTS):
-                    new_ids |= {sid for start, end, ids in restyled if start < last and end > first for sid in ids}
+                    # New text that ends in a line break leaves an empty line behind, unless it went in front of a paragraph.
+                    reach = last + 1 if loc.new_text.endswith("\n") and loc.build_at is None else last
+                    new_ids |= {sid for start, end, ids in restyled if start < reach and end > first for sid in ids}
                 res["suggestion_ids"] = sorted(new_ids)
         else:
             res["status"] = "unverified"
