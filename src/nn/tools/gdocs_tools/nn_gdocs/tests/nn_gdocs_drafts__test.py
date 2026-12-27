@@ -1539,3 +1539,90 @@ def test_the_header_is_not_written_when_the_only_other_change_can_not_be_made(go
     _edit(file, ("[[old__AA]]", "[[old__AA]] [[new__AA]]"), ("By: y", "By: z"))
     _apply_refused(run_command, doc, file, "old__AA")
     assert google.writes_received == 0
+
+
+_COPY = "It also writes a copy.\n"
+
+
+def _doc_with_a_copy(google):
+    return google.add(google.text(HEADER + "The tool saves the doc as a file.\n" + _COPY), google.table(["Job", "When"], ["sync", ""]), google.text("End.\n"))
+
+
+@pytest.mark.parametrize(
+    "ours",
+    [[("file.\nIt", "file. It")], [(_COPY, ""), ("| sync |  |", "| sync | It also writes a copy. |")]],
+    ids=["joined to the line above", "moved into a cell"],
+)
+def test_a_deleted_line_does_not_come_back_as_a_part_of_another(google, run_command, draft, ours) -> None:
+    doc = _doc_with_a_copy(google)
+    file = draft()
+    _edit(file, *ours)
+    doc.someone_deletes(_COPY)
+    _apply_refused(run_command, doc, file, "conflict")
+
+
+def test_a_deleted_line_that_someone_joined_to_another_is_a_conflict(google, run_command, draft) -> None:
+    doc = _doc_with_a_copy(google)
+    file = draft()
+    _edit(file, (_COPY, ""))
+    doc.someone_deletes("\nIt")
+    doc.someone_inserts(" also", " It")
+    _apply_refused(run_command, doc, file, "conflict")
+
+
+def test_a_common_word_in_a_new_line_is_no_conflict(google, run_command, draft) -> None:
+    doc = google.add(google.text(HEADER + "Open the big file and read all of it.\nThe tool writes a copy.\n"))
+    file = draft()
+    _edit(file, ("Open the", "Open"))
+    doc.someone_deletes("all of ")
+    doc.someone_inserts("The tool", "Tell the user.\n")
+    result = run_command("doc_draft_apply", str(file))
+    assert result.state == "applied" and "Open big file and read it.\nTell the user.\n" in doc.text(), (result, doc.text())
+
+
+def test_a_reworded_line_below_a_deleted_item_keeps_its_kind_and_comment(google, run_command, draft) -> None:
+    doc = google.add(
+        google.text(HEADER),
+        google.text("Agents\n", bullet=True),
+        google.text("They read the draft first.\n", bullet="nested bullet"),
+        google.text("The user reads all changes later.\nEnd.\n"),
+    )
+    doc.comment_on("reads", "comment.user", "The user")
+    file = draft()
+    _edit(file, ("They read the draft first.\nThe user reads all changes later.\n", "The user reads the changes later.\nThen the agent makes the edits.\n"))
+    assert run_command("doc_draft_apply", str(file)).state == "applied"
+    assert doc.lines()[-3:] == [("text", "The user reads the changes later."), ("text", "Then the agent makes the edits."), ("text", "End.")]
+    assert "".join(t["unit"] for t in doc.tokens if t.get("anchors")) == "reads"
+
+
+@pytest.mark.parametrize("header", [HEADER, SUGGEST_HEADER], ids=["edit", "suggest"])
+@pytest.mark.parametrize("pending", [{"inserted_by": "suggest.1"}, {"deleted_by": "suggest.1"}], ids=["insertion", "deletion"])
+def test_a_comment_on_a_numbered_match_is_refused_when_a_suggestion_changes_the_count(google, run_command, draft, header, pending) -> None:
+    doc = google.add(google.text(header + "The word stands here.\n"), google.text("A word more. ", **pending), google.text("Then the word again.\nEnd word.\n"))
+    doc.add_thread("suggestion", "suggest.1", "Other")
+    file = draft()
+    count = file.read_text().count("word")
+    comments = file.with_suffix(".comments.json")
+    comments.write_text(json.dumps([{"op": "comment", "find": "word", "occurrence": count, "text": "Why?"}]))
+    if header == HEADER and "inserted_by" in pending:  # a direct edit leaves the suggested insertion out of the count too
+        assert run_command("doc_draft_apply", str(file)).state == "applied" and doc.comments[-1]["plainTextQuote"] == "word"
+    else:
+        _apply_refused(run_command, doc, file, "A pending suggestion holds these words too")
+
+
+@pytest.mark.parametrize("change", [("- top\n", "- top\n  - sub item\n"), ("- second", "  - second")], ids=["added", "changed"])
+def test_an_indented_list_item_is_refused(google, run_command, draft, change) -> None:
+    doc = google.add(google.text(HEADER), google.text("top\nsecond\n", bullet=True), google.text("End.\n"))
+    file = draft()
+    _edit(file, change)
+    _apply_refused(run_command, doc, file, "from an indented `- ` line")
+
+
+@pytest.mark.parametrize("new", ["Middle text\n", "## Middle\nand text\n"])
+def test_text_can_be_added_at_the_empty_line_between_two_tables(google, run_command, draft, new) -> None:
+    doc = google.add(google.text(HEADER), google.table(["a", "b"]), google.text("\n"), google.table(["c", "d"]), google.text("End.\n"))
+    file = draft()
+    _edit(file, ("| c | d |", new + "| c | d |"))
+    result = run_command("doc_draft_apply", str(file))
+    assert result.state == "applied" and "\n" + new.replace("## ", "") in doc.text(), (result, doc.text())
+    assert ("h2", "Middle") in doc.lines() or "##" not in new

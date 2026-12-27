@@ -938,7 +938,8 @@ def build_parser() -> argparse.ArgumentParser:
             "A line that starts with - becomes a bullet, one with # to ###### a heading, a new | row | in a table a row, and [words](address) or [[TITLE]] a link. "
             "A list item under another one shows without a mark, and so does a numbered one: a line without a mark below it goes on with that list, unless a heading or - line is added with it. "
             "The draft shows a horizontal line as --- and a picture or chip that stands alone as <!-- something that the draft can't show -->; leave those lines where they are. "
-            "Tables and horizontal lines can't be added, and table rows can't be deleted. "
+            "Tables, horizontal lines and list items under another one can't be added, and table rows can't be deleted. "
+            "Splitting or joining paragraphs types a part of their words again, which takes the comments off that part. "
             "If TITLE.comments.json is beside the draft, its comments and replies are posted too. Exit 0 if everything was done, 1 if nothing was or the doc kept changing, 2 on error. "
             "On a #suggest doc, changes to the header are written after the suggestions; if only those fail, the state is partly_applied (exit 1) or error (exit 2), and reasons says what to do."
         ),

@@ -47,6 +47,7 @@ _BRACKETS_IN_LINK_RE = re.compile(_BRACKETS_IN_LINK)
 _SHOWN_LINK_RE = re.compile(rf"\[\[([^\[\]\n]+)\]\]|\[([^\]\n]+)\]{_ADDRESS}")
 _LINK_TOKEN_RE = re.compile(r"\[\[.+\]\]|\[.+\]\(.+\)")
 _MARK_RE = re.compile(r"^(?:#{1,6} |- )")
+_INDENTED_ITEM_RE = re.compile(r"\s+- ")
 _ROW_RE = re.compile(r"\|.*\|\s*")
 _RULE_ROW_RE = re.compile(r"\|(\s*:?-{2,}:?\s*\|)+\s*")
 _STAMP_RE = re.compile(r"#last[_-]edit: *[^\s·]+")
@@ -61,6 +62,10 @@ _OTHER_FENCE = (
 _NESTED = (
     "A list item under another one shows without a mark in the draft, and a `- ` line can't be made in its place or right beside it. "
     "Write the line without the mark to make it an item of the same level, or use doc_change_list_apply."
+)
+_INDENTED = (
+    "A list item under another one can't be made from an indented `- ` line, which would stay as typed. "
+    "Write the line without spaces in front to make it an item of the top level, or use doc_change_list_apply."
 )
 _SECOND_MARK = "The words after the mark start with another mark, which would become a heading or list item of its own. Word them differently."
 _ANCHOR_LENGTH = 60
@@ -219,6 +224,10 @@ def _shown(line: str) -> str:
     return _SHOWN_LINK_RE.sub(lambda m: m[1] or m[2], line)
 
 
+def _word_set(text: str) -> set[str]:
+    return set(re.findall(r"\w+", text.lower()))
+
+
 def _likeness(old: str, new: str) -> float:
     if not old.strip() or not new.strip() or _is_row(old) != _is_row(new) or _is_rule_row(old) != _is_rule_row(new):
         return 0.0
@@ -238,7 +247,8 @@ def _pair_lines(old: Sequence[str], new: Sequence[str]) -> dict[int, int]:
 
     This decides only which comments and links stay on their words. The text comes out the same whichever lines are paired.
     """
-    scores = [[score if (score := _likeness(before, after)) >= _LEAST_LIKENESS else 0.0 for after in new] for before in old]
+    # Squared, so that one strong pair counts more than two weak ones.
+    scores = [[score**2 if (score := _likeness(before, after)) >= _LEAST_LIKENESS else 0.0 for after in new] for before in old]
     best = [[0.0] * (len(new) + 1) for _ in range(len(old) + 1)]  # best[i][j] is for the lines from old i and new j on
     for i in reversed(range(len(old))):
         for j in reversed(range(len(new))):
@@ -324,15 +334,21 @@ def merge_lines(base: Sequence[str], theirs: Sequence[str], ours: Sequence[str])
         for line in (line for lines in found.added.values() for line in lines):
             if _likeness(_shown(old), _shown(line)) >= _MOVED_LIKENESS:
                 return line
+        words = _word_set(_shown(old))
         for n, line in found.now.items():
-            if line and (likeness := _likeness(_shown(old), _shown(line))) >= _MOVED_LIKENESS and likeness > _likeness(_shown(base[n]), _shown(line)):
+            if not line:
+                continue
+            likeness = _likeness(_shown(old), _shown(line))
+            gained = words & (_word_set(_shown(line)) - _word_set(_shown(base[n])))  # it may have become a part of a longer line
+            if likeness >= _MOVED_LIKENESS and likeness > _likeness(_shown(base[n]), _shown(line)) or len(gained) > len(words) * _MOVED_LIKENESS:
                 return line
         return None
 
     def is_split(n: int) -> bool:
         """Whether one of them removed a word from line n that the other put on a line of its own."""
-        words = [set(re.findall(r"\w+", base[n])) - set(re.findall(r"\w+", found.now[n] or "")) for found in (their, our)]
-        beside = [set(re.findall(r"\w+", "\n".join(found.beside[n]))) for found in (their, our)]
+        elsewhere = _word_set("\n".join([*base[:n], *base[n + 1 :]]))  # a common word, such as "the", says nothing
+        words = [_word_set(base[n]) - _word_set(found.now[n] or "") - elsewhere for found in (their, our)]
+        beside = [_word_set("\n".join(found.beside[n])) for found in (their, our)]
         return their.beside[n] != our.beside[n] and bool(words[0] & beside[1] or words[1] & beside[0])
 
     merged: list[str] = []
@@ -384,7 +400,7 @@ def _runs_with_style_suggestion(node: Any) -> list[tuple[int, int]]:
 
 
 class _ChangeFinder:
-    """Turns new lines for a doc into a doc_change_list, or says which of them can't be made.
+    """Finds the changes that turn a doc's lines into the new ones, as a doc_change_list, and the lines that can't be made this way, with the reason.
 
     New text is collected by its doc index first, because several changes can add some at one place.
     """
@@ -450,6 +466,9 @@ class _ChangeFinder:
             what = "a heading" if old.hidden_mark != LIST_MARKER else "a list item"
             why = f"In the doc this line is {what}, which the draft can't show. Start it with {old.hidden_mark!r}, or put the words in a new line below it."
             self.found.refuse(new, why)
+            return
+        if _INDENTED_ITEM_RE.match(new) and not _INDENTED_ITEM_RE.match(old.text) and not is_fenced and not self._is_code(old.newline_at):
+            self.found.refuse(new, _INDENTED)
             return
         typed_mark = _MARK_RE.match(new)
         if typed_mark and not old.text.startswith(typed_mark[0]) and is_fenced != (self.fences[n] is not None) and not self._is_code(old.newline_at):
@@ -559,6 +578,9 @@ class _ChangeFinder:
                     line, "A horizontal line, a picture and the like can't be added or moved this way. Leave it where it was, or out of the draft."
                 )
                 return
+            if _INDENTED_ITEM_RE.match(line) and not is_fenced and not self._is_code(lands_at):
+                self.found.refuse(line, _INDENTED)
+                return
             if is_fenced != is_written_fenced and _MARK_RE.match(line) and not self._is_code(lands_at):
                 self.found.refuse(line, _OTHER_FENCE)
                 return
@@ -587,6 +609,9 @@ class _ChangeFinder:
             )
             return
         if below is None or below.newline_at is None or not self._starts_with_text(below):
+            if newline_at is not None and not self.lines[above].hidden_mark:  # the empty line between two tables takes the new text
+                self._insert(newline_at, "\n" + text if newline_at in self.inserts else text, new[0])
+                return
             self.found.refuse(new[0], "There is no text just above or below this place to put the new lines beside. Add them to a line that has text.")
         elif adds_items and below.is_nested:
             self.found.refuse(new[0], _NESTED)
@@ -770,13 +795,6 @@ def _without_added_blank_lines(old: Sequence[str], new: list[str]) -> list[str]:
     return [line for n, line in enumerate(new) if line.strip() or fenced[n] or n not in added]
 
 
-def find_draft_changes(
-    raw: dict[str, Any], lines: list[DraftLine], new: Sequence[str], *, is_edit: bool, tab_id: str | None = None, tab_id_only: bool = False
-) -> DraftChanges:
-    """The changes that turn the doc's lines into the new ones, and the lines that can't be made this way, with the reason."""
-    return _ChangeFinder(raw, lines, is_edit=is_edit, tab_id=tab_id, tab_id_only=tab_id_only).find(new)
-
-
 def _paths(draft: Path) -> tuple[Path, Path, Path]:
     return draft.with_suffix(".base.json"), draft.with_suffix(".threads.json"), draft.with_suffix(".comments.json")
 
@@ -834,17 +852,24 @@ def _load_comments(path: Path) -> list[dict[str, Any]]:
     return changes
 
 
-def _comments_that_cannot_be_posted(comments: list[dict[str, Any]], raw: dict[str, Any], *, is_changed: bool) -> list[tuple[str, str]]:
+def _comments_that_cannot_be_posted(
+    comments: list[dict[str, Any]], raw: dict[str, Any], lines: Sequence[DraftLine], doc_text: str, *, is_changed: bool
+) -> list[tuple[str, str]]:
     """Each such comment or reply, with the reason: what a dry run of the changes can't tell."""
     threads = {thread.get(key) for kind, key in (("comments", "commentId"), ("suggestions", "suggestionId")) for thread in raw.get(kind) or []}
+    draft_text = "\n".join(part.words for line in lines for part in (line.cells or (line,)) if part.at)
     found = []
     for comment in comments:
+        words = str(comment.get("find"))
         thread = comment.get("comment_id") or comment.get("suggestion_id")
         if comment["op"] == "reply" and thread and thread not in threads:
             found.append((str(comment.get("text")), f"The doc has no comment or suggestion {thread}. TITLE.threads.json has the IDs."))
         elif is_changed and "occurrence" in comment:
             why = "Someone has changed the doc since the draft was saved, so its occurrence may be another one now. Give words that stand there only once."
-            found.append((str(comment.get("find")), why))
+            found.append((words, why))
+        elif "occurrence" in comment and draft_text.count(words) != doc_text.count(words):
+            why = "A pending suggestion holds these words too, so they can't be counted in the draft. Give words that stand there only once."
+            found.append((words, why))
     return found
 
 
@@ -887,8 +912,9 @@ def apply_draft(client: GoogleDocsClient, draft: Path, *, mode: ChangeMode = "au
             )
             return {**nothing, "output_state": "refused", "conflicts": conflicts, "reasons": reasons, "warnings": names.warnings}
         is_edit = resolve_write_mode(raw, mode, tab, tab_id_only)[0] == "EDIT"
-        found = find_draft_changes(raw, lines, merged, is_edit=is_edit, tab_id=tab, tab_id_only=tab_id_only)
-        for line, reason in _comments_that_cannot_be_posted(comments, raw, is_changed=before != [line.text for line in lines]):
+        finder = _ChangeFinder(raw, lines, is_edit=is_edit, tab_id=tab, tab_id_only=tab_id_only)
+        found = finder.find(merged)
+        for line, reason in _comments_that_cannot_be_posted(comments, raw, lines, finder.text, is_changed=before != [line.text for line in lines]):
             found.refuse(line, reason)
         changes = [*found.changes, *comments]
         if changes:
