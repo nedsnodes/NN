@@ -907,7 +907,7 @@ def _stays_beside(item: ListItem, loc: _Located, others: list[_Located], items: 
         is_behind = not loc.is_append and loc.end <= o.start  # what goes in at the end of loc's place comes after its new lines
         is_between = found.start < o.end < found.end and not is_behind if is_above else loc.end <= o.start == o.end <= found.start
         continues_list = is_above and o.build_off_list is not None  # lines without a mark below an item are items too
-        if is_between and not is_above and o.start < found.start and not new_breaks:
+        if is_between and not is_above and o.start < found.start and o.new_text.partition("\n")[0]:
             return False  # words for the end of loc's last line, which would be written before that line goes in above the item
         if is_between and new_breaks > old_breaks and not continues_list and not (o.settled and o.settled.adds_only_items_of(item.list_id)):
             return False
