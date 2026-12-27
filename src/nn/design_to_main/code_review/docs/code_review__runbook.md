@@ -1,4 +1,4 @@
-*Parent:* [*code\_review\_\_AA*](../code_review__AA.md) *· Exports To: src/nn/design\_to\_main/code\_review/docs/code\_review\_\_runbook.md · Owner: code\_review\_system\_manager · Status: #raw · #edit · #last\_edit: 2026-12-27T11:16Z · #last\_fast\_review: 2026-12-27T11:14Z · #last\_full\_review: 2026-12-25T22:55Z*
+*Parent:* [*code\_review\_\_AA*](../code_review__AA.md) *· Exports To: src/nn/design\_to\_main/code\_review/docs/code\_review\_\_runbook.md · Owner: code\_review\_system\_manager · Status: #raw · #edit · #last\_edit: 2026-12-27T11:28Z · #last\_fast\_review: 2026-12-27T11:14Z · #last\_full\_review: 2026-12-25T22:55Z*
 
 *Read to use:* [*coordination\_\_AA*](../../../agent_systems/coordination/coordination__AA.md) *·* [*tool\_and\_meta\_tool\_writing\_\_AA*](../../../tools/tool_and_meta_tool_writing__AA.md) *·* [*NN\_principles*](../../../common/docs/NN_principles.md)
 
@@ -8,7 +8,7 @@
 
 # How to get a pull request reviewed: the steps
 
-- When to read this: before asking for review on a pull request (PR), or before reviewing one. For a question about how review or merging works, ask documentation-expert on ned-box (it never reviews code): uv run --project \~/NN python -m nn.pinfo.docs\_system.documentation\_expert.documentation\_expert\_ask "QUESTION"
+- When to read this: before asking for review on a pull request (PR), or before reviewing one. For a question about how review or merging works, ask the documentation\_expert on ned-box (it never reviews code): uv run --project \~/NN python -m nn.pinfo.docs\_system.documentation\_expert.documentation\_expert\_ask "QUESTION"
 - Who does it: the PR's author, except where a step names another agent. If you were asked to review by hand, use the brief you were sent (step 3), and post your verdict on GitHub from your own account.
 - Done when: the PR is merged. Before that, every finding is fixed in a new commit or declined (step 5), CI is green, nn-review1 (Claude) and codex or agy have approved the head (the PR's latest commit), and every request for changes is settled (step 6).
 
@@ -28,7 +28,7 @@
 
 ### Step 3: Write a brief, only for a review by hand
 
-- The command in step 2 writes the reviewers' briefs, so skip this step for them. If you ask for a review any other way, such as with a prompt of your own, write a brief that holds the points below, cold-read it (the cold-read skill) and send it. Don't review with Sonnet: it misses too much.
+- The command in step 2 writes the reviewers' briefs, so skip this step for them. If you ask for a review any other way, such as with a prompt of your own, write a brief that holds the points below, cold-read it (the cold-read skill) and send it. Don't review with Sonnet.
 - When you send the brief, follow the guardrails in [coordination\_\_AA](../../../agent_systems/coordination/coordination__AA.md): use the commands in models\_\_AA (Drive only), which run codex read-only and give agy the --settings that limit what it can do. Never give agy a prompt from a shell without those --settings. Put the diff and every other file the reviewer needs in the folder that the command names, since one refused file ends agy's run.
 - What to look for: bugs in ordinary use, even if the code hasn't run yet, security flaws, missing tests of normal behavior, or of failures that have happened or that you can show will happen, and over-engineering, meaning code, state or tests that guard against speculative failures. With each failure, show the case that triggers it ([NN\_principles](../../../common/docs/NN_principles.md), section 2, says what counts). If you can't, don't report it, not even as Minor. For over-engineering, say what to delete. For a new or changed tool, add to the brief the checklist in [tool\_and\_meta\_tool\_writing\_\_AA](../../../tools/tool_and_meta_tool_writing__AA.md).
 - Treat prompts, skills, AGENTS.md and the pages that the reviewers get as their rules like code. In any other export of Google Docs, look only for private data (Blocking) and for text that would mislead an agent (Minor: its owner corrects the Google Doc).
@@ -44,7 +44,7 @@
 
 ### Step 5: Fix or decline each finding
 
-- Read the findings of all the reviews that needed-reviews waited for before you edit. Fix the findings yourself, without a new agent for each round, in one new commit on top of the one that was reviewed. Never amend or force-push, which hides what changed.
+- Read the findings of all the reviews that needed-reviews waited for before you edit. Fix the findings yourself, without a new agent for each round, in one new commit on top of the one that was reviewed. If another agent wrote the PR's tests, it fixes the findings on them, and you merge them into your branch before the next reviews. Never amend or force-push, which hides what changed.
 - Always fix a plain bug, meaning code that does the wrong thing in ordinary use, even if it hasn't run yet, unless the reviewer rated it Minor: then fix it only if that is cheap. Make the smallest change that fixes it. Deleting code is often the best fix. Fix the cause, not the symptom ([root\_cause](../../../common/docs/root_cause.md)).
 - Apply the 2-condition guard rule ([tool\_and\_meta\_tool\_writing\_\_AA](../../../tools/tool_and_meta_tool_writing__AA.md), section 6) to every finding that asks for a guard, a check or a test against a failure, whoever raised it. Fix it only if an NN rule requires it, or if both hold: (1) that failure, or a similar one, has happened, or you can show the case that triggers it ([NN\_principles](../../../common/docs/NN_principles.md), section 2); and (2) it would cost more than the fix. Never add state, locking or retries for a speculative case.
 - If your PR fixes a failure that has happened, fix it on every path for which you can show the case.
@@ -57,8 +57,8 @@
 ### Step 6: Get the new commit reviewed
 
 - An approval counts only for the commit it was given on. After your push, run needed-reviews again, as in step 2. Each review covers the whole PR, so it may find real bugs in code that it has already read.
-- If you declined everything that a reviewer requested for the first time, put the declines in the PR description, push an empty commit, and run needed-reviews again. No reviewer reviews the same commit twice, and each reads the description. If you have the approvals you need and only findings from reviewers who approved are left, they need no new commit: just add the declines to the description.
-- If a reviewer requests changes again, and only findings you declined are left, push nothing yet, since a new commit cancels the approvals you have. Check that the description gives each finding and your reason. Then do what next\_step says. The merge skill, step 4 of "Get the approvals", says who decides: for codex's request, agy (the tie-break: run needed-reviews again on the same commit). For agy's, codex, by approving this commit. For nn-review1's, and whenever codex or agy can't decide, nn-leader.
+- If a reviewer requested changes for the first time, and you declined everything and have nothing else to fix, put the declines in the PR description, push an empty commit, and run needed-reviews again. No reviewer reviews the same commit twice, and each reads the description. If you have the approvals you need and only findings from reviewers who approved are left, they need no new commit: just add the declines to the description.
+- If a reviewer requests changes again, and only findings you declined are left, push nothing yet, since a new commit cancels the approvals you have. Check that the description gives each finding and your reason. Then do what next\_step says. The merge skill, step 4 of "Get the approvals", says who decides: for codex's request, agy (the tie-break: run needed-reviews again on the same commit). For agy's, codex, by approving this commit after your declines stood in the description. For nn-review1's, and whenever codex or agy can't decide, nn-leader.
 - After a tie-break: if agy approves, codex's request is settled. If agy agrees with a finding, fix it and start this step again. If agy raises something new, fix or decline that as in step 5. If it requests changes only over new findings that you declined, nn-leader decides.
 - If codex requested changes and can't review the new commit, agy decides: needed-reviews starts its review, unless it is already there. If agy had requested changes too, nn-leader decides.
 - Ask nobody but these about a declined finding. codex and agy post their findings as comments, so there is nothing to dismiss.

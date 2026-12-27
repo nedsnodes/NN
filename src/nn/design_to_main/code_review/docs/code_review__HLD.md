@@ -1,4 +1,4 @@
-Parent: [code\_review\_\_AA](../code_review__AA.md) · Exports To: src/nn/design\_to\_main/code\_review/docs/code\_review\_\_HLD.md · Owner: code\_review\_system\_manager · Status: #raw · #edit · #last\_edit: 2026-12-27T11:16Z · #last\_fast\_review: 2026-12-27T11:14Z · #last\_full\_review: pending
+Parent: [code\_review\_\_AA](../code_review__AA.md) · Exports To: src/nn/design\_to\_main/code\_review/docs/code\_review\_\_HLD.md · Owner: code\_review\_system\_manager · Status: #raw · #edit · #last\_edit: 2026-12-27T11:28Z · #last\_fast\_review: 2026-12-27T11:14Z · #last\_full\_review: pending
 
 Read to use: [code\_review\_\_AA](../code_review__AA.md) · [code\_review\_\_runbook](./code_review__runbook.md)
 
@@ -34,15 +34,15 @@ For whoever changes the review tools, their prompts, models or rules, or reviews
 
 This holds for all three reviewers, except where a point names one.
 
-1. The tool reads the PR and stops if it is closed, if its diff is over 200,000 bytes, or if this reviewer has already reviewed this head against this base branch.
+1. The tool reads the PR and stops if it is closed, if its diff is over 200,000 bytes, or if this reviewer already has a standing review of this head against this base branch. A dismissed review doesn't count, so the commit can then be reviewed again.
 2. The brief carries the PR's description and diff as data, each inside a backtick fence longer than any run of backticks in it. So an author can't close the fence and turn their text into instructions to a reviewer whose approval gates the merge.
 3. The first pass reports everything it suspects. It gets none of NN's rules, and isn't asked for evidence: when it was, it brought only a third of the suspicions (real-case-2026-12-27).
-4. The second pass gets the rules (the files that code\_review\_\_mini\_agent\_setup.json lists), the brief and the suspicions. It checks each one, drops the wrong and trivial ones, and looks for broken rules and missing tests. For codex and agy there is no second pass if the first found nothing.
+4. The second pass gets the rules (the files that code\_review\_\_mini\_agent\_setup.json lists), the brief and the suspicions. It checks each one, and drops the wrong and trivial ones. Claude's also looks for what isn't a defect, such as broken rules, missing tests and over-engineering. codex's and agy's look for nothing new, and rate what isn't a defect as minor, except exposed private data and an out-of-date Git & GitHub doc. If their first pass found nothing, they have no second.
 5. Code looks up the evidence, drops the findings without it, and sets the verdict from those that are left (section 4).
 6. The tool logs the run and posts the review, pinned to the commit. If the PR was closed, or its commit or base branch changed meanwhile, codex's and agy's tools don't post an approval. They still post a request for changes if the PR only got a new commit or was merged, because its author can act on it. The review's last line is a marker with the commit, the base branch and the verdict, which needed-reviews and pull\_request\_merge read.
 - The rules and prompts come from main, never from the PR, so a PR can't change how it is itself reviewed. The merge gate's launcher runs main's code ([merge\_\_HLD](../../merge/docs/merge__HLD.md), section 2.3). The review tool also refuses to run if src/nn differs from origin/main. codex's and agy's tools don't check that, and rely on the launcher.
-- Reviewers only read. They get the files of the head commit and can't run the code. codex and agy run in a bwrap jail that hides the machine's keys and private folders.
-- The logs are in /var/lib/nn-merge-gate/code-review/: pull\_request\_mini\_agent\_review.jsonl for Claude, pull\_request\_review.jsonl for codex and agy. Each run adds a line with its findings, time and tokens, and what was dropped.
+- Reviewers only read. They get the files of the head commit. Claude and agy have only tools that read. codex could run commands, but its prompt forbids running the repository's code. codex and agy run in a bwrap jail that hides the machine's keys and private folders.
+- The logs are in /var/lib/nn-merge-gate/code-review/: pull\_request\_mini\_agent\_review.jsonl for Claude, pull\_request\_review.jsonl for codex and agy. Each run adds a line with its time, its tokens and the findings that were dropped for lack of a quote. The findings that were kept are there in full only for codex and agy. Claude's line has their number, and their text is in the review on the PR.
 
 ## 4. Rules
 
@@ -59,20 +59,20 @@ This holds for all three reviewers, except where a point names one.
 pull\_request\_needed\_reviews decides this from the posted reviews, and its next\_step tells the author. The merge skill has the author's steps. If you change one, change the other.
 
 - By nn-review1 or codex: settled when the same reviewer approves a later commit. An empty commit is enough if the author declined every finding, because every review reads the PR's description.
-- By agy: settled when codex approves a later commit, because codex has then seen the fixes and read the declines. Waiting for agy again would cost the time that not waiting for it saves. If codex wrote the PR or can't review, only agy itself or nn-leader can settle it. If agy's request arrives after codex's review of the head, codex hasn't read the answer to it, so needed-reviews asks for a new commit.
+- By agy: settled when codex approves a later commit, because codex has then seen the fixes and read the declines. Waiting for agy again would cost the time that not waiting for it saves. If codex wrote the PR or can't review, only agy itself or nn-leader can settle it. codex's approval settles only what it could read: if agy's request on an earlier commit arrives after codex's review of the head, needed-reviews asks for a new commit, so that codex reads the author's answer.
 - codex requests changes again over declined findings only (a tie): agy decides, on the same commit. It may decide only if it had no request of its own on the commit before, and hasn't reviewed this one yet. Otherwise nn-leader decides.
-- nn-review1 requests changes again over declined findings only: nn-leader decides. nn-review1 must still approve afterwards, so the author puts the decision in the PR's description and pushes an empty commit, because no reviewer reviews a commit twice.
+- nn-review1 requests changes again over declined findings only: nn-leader decides. If nn-leader agrees with the reviewer, the author fixes the finding. If not, nn-review1 must still approve, so the author puts the decision in the PR's description and pushes an empty commit, because no reviewer reviews a commit twice.
 - If codex requested changes and can't review the new commit, agy decides, unless it had requested changes too. Then nn-leader does.
 - needed-reviews can't see a decision by nn-leader. It stands in the PR's description, for whoever merges and for the next review.
 - codex and agy post a request for changes as a comment, on purpose: a merge must not hang on their verdict alone. As a real request on GitHub, it would block every merge until codex or agy approves, also after agy or nn-leader has decided for the author. So pull\_request\_merge can't see it, and whoever merges has to check (section 8).
 
 ## 6. Decisions
 
-- Two passes, not one: the first looks widely, and the second is strict. When the first was also asked for evidence, it brought far fewer suspicions (section 3). Repeat reviews have two as well (the user agreed, 2026-12-23).
+- Two passes, not one: the first looks widely, and the second is strict. When the first was also asked for evidence, it brought far fewer suspicions (section 3). Repeat reviews have two as well.
 - A later round reads the whole PR again. New findings on old code are usually real bugs. Limiting later rounds to the changes would save at most 6% of the rounds and lose real fixes (later-round-old-code-2026-12-26).
 - Minor findings never block. Otherwise every small remark would cost a round.
 - Exports of Google Docs, except prompts, skills, AGENTS.md and the reviewers' own rules, are checked only for private data and for misleading text. Checking only for private data was tried and dropped, because 61% of the comments on their text were fixed (docs-export-rule-2026-12-26). Misleading text is minor, because the next export brings the fix to Git.
-- Not Sonnet: it misses too much (the user, 2026-12-22).
+- Not Sonnet: it misses too much.
 - No long-running agent to manage reviews, no new agent for each round of fixes, and no pass that grades other reviews. Each would cost more than it saves.
 - No Claude Approvals, Anthropic's own PR approver. It needs a Team or Enterprise plan, can't require one approval per model family, and needs a person to approve changes to its own rules.
 - Only the Unix user nn-merge-gate holds nn-review1's key on ned-box. That keeps agents from posting an approval as nn-review1 by accident. It doesn't stop a determined agent, since agents have passwordless sudo.
@@ -81,7 +81,7 @@ pull\_request\_needed\_reviews decides this from the posted reviews, and its nex
 
 - First read \~/.local/state/nn-agents/code-review/README.md on ned-box. It lists what was already tested and dropped, the scripts for codex and agy, and the traps. A name with a date on this page, such as real-case-2026-12-27, is a folder beside it.
 - After you change a reviewer's model, effort or account, test it on past PRs with known bugs before you trust its approvals: it must find at least as many of them as the reviewer had before. The same model can review much less deeply on another account.
-- To test the Claude reviewer as it runs in the merge gate: sudo -n -u nn-merge-gate /usr/local/bin/nn-merge-gate review-replay NUMBER --head SHA. To compare its prompts or rules before a change: pull\_request\_review\_replay (its --help says how). Neither posts anything.
+- To test the Claude reviewer as it runs in the merge gate: sudo -n -u nn-merge-gate /usr/local/bin/nn-merge-gate review-replay NUMBER --head SHA --effort high. Without --effort, it runs at claude's own default and not at the setup's. To compare its prompts or rules before a change: pull\_request\_review\_replay (its --help says how). Neither posts anything.
 - The models of codex and agy are set in pull\_request\_review.py.
 - The runbook, AGENTS.md and the other files in code\_review\_\_mini\_agent\_setup.json are part of the second pass. A change to one of them changes every review. So don't write in the runbook how well a reviewer does.
 - The five prompts are the prompt files beside the review tool. codex and agy get the same ones, except that pull\_request\_review has its own check\_role prompt and a short brief for agy.
@@ -90,4 +90,4 @@ pull\_request\_needed\_reviews decides this from the posted reviews, and its nex
 ## 8. Not Built Yet
 
 - pull\_request\_merge doesn't stop a merge while codex's or agy's request for changes stands. An agent has to remember to check, helped by next\_step and the merge skill. nn-leader wants a block only if such merges really happen (task needed-reviews-first-cases).
-- Reviewers can't see real Google Docs, so bugs in editing them can be dropped for lack of a quoted case. Nothing is planned unless such a bug reaches main (nn-leader, 2026-12-27).
+- Reviewers can't see real Google Docs, so bugs in editing them can be dropped for lack of a quoted case. Nothing is planned unless such a bug reaches main.

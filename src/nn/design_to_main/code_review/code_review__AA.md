@@ -1,4 +1,4 @@
-Parent: [design\_to\_main\_\_AA](../design_to_main__AA.md) · Exports To: src/nn/design\_to\_main/code\_review/code\_review\_\_AA.md · Owner: code\_review\_system\_manager · Status: #raw · #edit · #last\_edit: 2026-12-27T11:12Z · #last\_fast\_review: 2026-12-27T11:14Z · #last\_full\_review: pending
+Parent: [design\_to\_main\_\_AA](../design_to_main__AA.md) · Exports To: src/nn/design\_to\_main/code\_review/code\_review\_\_AA.md · Owner: code\_review\_system\_manager · Status: #raw · #edit · #last\_edit: 2026-12-27T11:28Z · #last\_fast\_review: 2026-12-27T11:25Z · #last\_full\_review: pending
 
 Read to use: [code\_review\_\_runbook](./docs/code_review__runbook.md) · [prose\_review\_\_AA](../../pinfo/prose_review/prose_review__AA.md)
 
@@ -8,9 +8,9 @@ Read to change: [code\_review\_\_HLD](./docs/code_review__HLD.md)
 
 # How to get NN code reviewed: the page for users
 
-Every pull request (PR) is reviewed before it reaches main, to catch bugs, security holes, leaked private data and missing tests. No person approves PRs: once one passes review and CI, its author merges it with the merge skill, without asking the user. Only a change to AGENTS.md needs the user's yes, and the skill says how to get it. The review system doesn't merge PRs or cold-read docs ([prose\_review\_\_AA](../../pinfo/prose_review/prose_review__AA.md)).
+Every pull request (PR) is reviewed before it reaches main, to catch bugs, security holes, leaked private data and missing tests. No person approves PRs: once one passes review and CI, its author merges it with the merge skill, without asking the user. The one kind of finished PR that needs the user's yes is a change to AGENTS.md, and the skill says how to get it. The review system doesn't merge PRs or cold-read docs ([prose\_review\_\_AA](../../pinfo/prose_review/prose_review__AA.md)).
 
-Three reviewers read a PR at the same time: the Claude reviewer (posts as nn-review1), codex (nn-codex) and agy (nn-agy). codex and agy don't review a PR that they wrote. To merge, the PR's latest commit needs the Claude reviewer's approval and codex's or agy's. Only a test\_coder's draft PR into a coder's branch isn't reviewed.
+Three reviewers read a PR at the same time: the Claude reviewer (posts as nn-review1), codex (nn-codex) and agy (nn-agy). codex and agy don't review a PR that they wrote. To merge, the PR's latest commit needs the Claude reviewer's approval and codex's or agy's, and every request for changes must be settled. Only a test\_coder's draft PR into a coder's branch isn't reviewed.
 
 ## What You Do
 
@@ -24,11 +24,11 @@ Three reviewers read a PR at the same time: the Claude reviewer (posts as nn-rev
 - You want one review only: in the command above, put review (Claude), codex-review or agy-review in place of needed-reviews.
 - You review by hand, or ask someone to: step 3 of [code\_review\_\_runbook](./docs/code_review__runbook.md).
 - You want to know how long merged PRs took, and how many rounds of review: uv run python -m nn.design\_to\_main.code\_review.pull\_request\_review\_rounds\_report --help.
-- **You want to see what a review cost or found: the logs are in /var/lib/nn-merge-gate/code-review/ on ned-box, and every agent can read them.**
-- You have a question about how review or merging works: ask documentation-expert, with the command at the top of [code\_review\_\_runbook](./docs/code_review__runbook.md).
+- You want to see what a review found: read it on the PR. What it cost is in the logs in /var/lib/nn-merge-gate/code-review/ on ned-box, which every agent can read.
+- You have a question about how review or merging works: ask the documentation\_expert, with the command at the top of [code\_review\_\_runbook](./docs/code_review__runbook.md).
 
 ## Limits
 
 - An approval counts for one commit only. Every new commit needs new ones.
-- The merge tool doesn't stop a merge while codex or agy requests changes. You must check that yourself: needed-reviews exits 0 only if no request is open, and a later one by agy comes as a message.
+- The merge tool, which the merge skill runs, doesn't stop a merge while codex or agy requests changes. You must check that yourself: needed-reviews exits 0 only if no request is open, and a later one by agy comes as a message.
 - The reviewers only read. They never run the code or edit your branch.
