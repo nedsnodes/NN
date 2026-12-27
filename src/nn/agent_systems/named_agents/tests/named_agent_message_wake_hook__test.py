@@ -1,4 +1,4 @@
-"""Tests of the SendMessage hook, alone and against the resume daemon's side of the request files."""
+"""Tests of the SendMessage hook, alone and against the wake daemon's side of the request files."""
 
 import io
 import itertools

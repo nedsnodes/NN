@@ -120,11 +120,11 @@ def test_dry_run_writes_and_sends_nothing(tmp_path, capsys, monkeypatch):
     assert (code, output["output_state"]) == (1, "not_sent")
     assert "b would be refused" in output["reasons"][0]
     code, output = send(tmp_path, capsys, tmux, "hi", "--dry-run", to="a,b", agents=["b"])
-    assert (code, output["output_state"]) == (1, "not_sent") and "named_agent_resume_daemon isn't running" in output["reasons"][0]
+    assert (code, output["output_state"]) == (1, "not_sent") and "named_agent_wake_daemon isn't running" in output["reasons"][0]
     monkeypatch.setattr("nn.agent_systems.named_agents.send_named_agent_message.is_daemon_running", lambda requests: True)
     code, output = send(tmp_path, capsys, tmux, "hi", "--dry-run", to="a,b", agents=["b"])
     assert (code, output["output_state"]) == (2, "would_start")
-    assert "start b, through named_agent_resume_daemon" in output["planned_actions"]
+    assert "start b, through named_agent_wake_daemon" in output["planned_actions"]
     assert "b is parked" in output["reasons"][0]
     code, output = send(tmp_path, capsys, tmux, "hi", "--dry-run", to="b,c", agents=["b"])
     assert (code, output["output_state"]) == (1, "not_sent")

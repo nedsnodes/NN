@@ -12,12 +12,12 @@ from pathlib import Path
 import pytest
 
 from nn.agent_systems.named_agents.named_agent_message_wake_hook import WakePaths, wake_named_agent
-from nn.agent_systems.named_agents.named_agent_resume_daemon import (
-    load_named_agent_resume_daemon_config,
-    run_named_agent_resume_daemon,
-    run_named_agent_resume_daemon_cli,
-)
 from nn.agent_systems.named_agents.named_agent_start import NamedAgentAlreadyRunningError, NamedAgentStartError
+from nn.agent_systems.named_agents.named_agent_wake_daemon import (
+    load_named_agent_wake_daemon_config,
+    run_named_agent_wake_daemon,
+    run_named_agent_wake_daemon_cli,
+)
 
 ACCOUNT = "test-account"
 AGENTS = ("a", "b")
@@ -60,8 +60,8 @@ class Daemon:
         self.box.at(until, stop)
         out = io.StringIO()
         try:
-            run_named_agent_resume_daemon(
-                config=load_named_agent_resume_daemon_config(self.box.config), start=self.start, run=self.box.run, state_file=self.state_file,
+            run_named_agent_wake_daemon(
+                config=load_named_agent_wake_daemon_config(self.box.config), start=self.start, run=self.box.run, state_file=self.state_file,
                 out=out, err=io.StringIO(), sleep=self.box.sleep, wall_time=lambda: EPOCH + self.box.now,
             )  # fmt: skip
         except KeyboardInterrupt:
@@ -435,7 +435,7 @@ def cli(daemon):
         arguments = ["--config", str(daemon.box.config), "--state-file", str(daemon.state_file)]
         signal.alarm(10)
         try:
-            code = run_named_agent_resume_daemon_cli(arguments, run=daemon.box.run, out=out, err=err)
+            code = run_named_agent_wake_daemon_cli(arguments, run=daemon.box.run, out=out, err=err)
         finally:
             signal.alarm(0)
         return code, [json.loads(line) for line in out.getvalue().splitlines()], err.getvalue()
@@ -478,7 +478,7 @@ def test_a_config_that_cannot_be_read_is_an_error_without_an_alert(daemon, cli, 
 
 
 def assert_one_alert(daemon):
-    assert [sender for sender, _ in daemon.box.alerts] == ["named-agent-resume-daemon"]
+    assert [sender for sender, _ in daemon.box.alerts] == ["named_agent_wake_daemon"]
 
 
 def test_a_second_daemon_on_one_state_file_is_an_error_and_the_first_goes_on(daemon, cli):
@@ -548,12 +548,12 @@ def test_the_command_starts_agents_in_new_processes_until_ctrl_c(daemon, cli):
 def test_a_bad_argument_exits_2_with_nothing_on_stdout(daemon, capsys, arguments):
     out = io.StringIO()
     with pytest.raises(SystemExit) as exit_info:
-        run_named_agent_resume_daemon_cli(arguments, run=daemon.box.run, out=out, err=io.StringIO())
+        run_named_agent_wake_daemon_cli(arguments, run=daemon.box.run, out=out, err=io.StringIO())
     printed = capsys.readouterr()
     assert exit_info.value.code == 2 and printed.out + out.getvalue() == "" and "usage" in printed.err
 
 
 def test_help_exits_0(daemon):
     with pytest.raises(SystemExit) as exit_info:
-        run_named_agent_resume_daemon_cli(["--help"], run=daemon.box.run)
+        run_named_agent_wake_daemon_cli(["--help"], run=daemon.box.run)
     assert exit_info.value.code == 0
