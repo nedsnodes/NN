@@ -205,9 +205,8 @@ def search_signs(roots: list[TranscriptRoot], signs: dict[str, tuple[Sign, Windo
                             if match := sign.matches(kind, text):
                                 found = hits[sign.id]
                                 found.count += 1
-                                # What stands beside a token can be a password, which has no shape to hide it by.
-                                around = (0, 0) if "[REDACTED]" in text else (60, 120)
-                                shown = text[max(0, match.start() - around[0]) : match.end() + around[1]][:300]
+                                # Only the match: what stands beside it can be a password, which has no shape to hide it by.
+                                shown = match.group()[:300]
                                 found.examples = sorted([*found.examples, (when, f"{when:%m-%d %H:%MZ} {agent}: {shown}")])[-EXAMPLES_SHOWN:]
     return hits
 
@@ -323,7 +322,7 @@ def run_root_cause_signs_cli(argv: list[str] | None = None, paths: SignPaths | N
         parser.error(f"JUDGMENT must be right or false_alarm, got {args.judged[1]}")
     paths = paths or SignPaths()
     try:
-        if args.check:
+        if args.check is not None:
             missed, checked = find_missed_cases(paths, args.check)
             result: dict[str, Any] = {"output_state": "sign_missed_its_case" if missed else "checked", "checked": checked, "missed": missed}
         elif args.judged:

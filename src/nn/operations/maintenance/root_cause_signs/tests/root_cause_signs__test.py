@@ -228,10 +228,10 @@ def test_the_cost_of_an_unfixed_problem_needs_7_days_and_more_than_its_fix_cost(
     assert not (tmp_path / COUNTS_FILE).exists()
 
 
-def test_what_stands_beside_a_token_is_not_shown(tmp_path, capsys):
-    _write(tmp_path, _call(RECENT, "GH_TOKEN=ghp_" + "a1" * 18 + "\nDB_PASSWORD=hunter2"))
-    code, out = _run(tmp_path, capsys, [make_sign(pattern=r"GH_TOKEN=\[REDACTED\]")])
-    assert code == 1 and "GH_TOKEN=[REDACTED]" in out["entry"] and "hunter2" not in out["entry"]
+def test_what_stands_beside_a_match_is_not_shown(tmp_path, capsys):
+    _write(tmp_path, _call(RECENT, "PASSWORD=hunter2 boom PASSWORD=hunter2"))
+    code, out = _run(tmp_path, capsys, [make_sign()])
+    assert code == 1 and ": boom\n" in out["entry"] and "hunter2" not in out["entry"]
 
 
 @pytest.mark.parametrize("prompt", ["boom", [{"type": "text", "text": "boom"}]])
@@ -239,12 +239,6 @@ def test_a_message_that_waited_for_a_working_agent_hits(tmp_path, capsys, prompt
     record = {"type": "attachment", "uuid": "u1", "timestamp": RECENT.isoformat().replace("+00:00", "Z")}
     _write(tmp_path, [record | {"attachment": {"type": "queued_command", "prompt": prompt}}])
     assert _hits(tmp_path, capsys, kinds=["USER"]) == 1
-
-
-def test_a_token_hides_what_stands_beside_every_match_in_its_text(tmp_path, capsys):
-    _write(tmp_path, _call(RECENT, "GH_TOKEN=ghp_" + "a1" * 18 + "\nDB_PASSWORD=hunter2\nboom"))
-    code, out = _run(tmp_path, capsys, [make_sign()])
-    assert code == 1 and "boom" in out["entry"] and "hunter2" not in out["entry"]
 
 
 # --- --check ---
