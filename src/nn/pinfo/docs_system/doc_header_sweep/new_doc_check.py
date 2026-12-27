@@ -166,7 +166,7 @@ def find_new_doc_problem(doc: Doc, tree: DocTree, export_tab: Callable[..., dict
         expected, missing = parent.name, "its parent page doesn't link to it"
     else:
         return None
-    return {"doc": doc.name, "doc_id": doc.doc_id, "owner": header.owner, "missing": missing, "expected_parent": expected}
+    return {"doc": doc.name, "doc_id": doc.doc_id, "owner": doc.drive_owner or header.owner, "missing": missing, "expected_parent": expected}
 
 
 def build_new_docs_message(problems: list[dict[str, str]], recipient: str, told: dict[str, str]) -> str:
