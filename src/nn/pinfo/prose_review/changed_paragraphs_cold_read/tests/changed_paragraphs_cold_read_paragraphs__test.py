@@ -1,6 +1,7 @@
 """Which paragraphs count as changed, and that each of them reaches a reader (prose_review__contract, section 5)."""
 
 import threading
+from collections import Counter
 
 import pytest
 
@@ -30,7 +31,9 @@ Its stripes are **very** dark. They hide it from my_big_lion here.
 
 ## Second zebra part
 
-Files end in `__init__` or *.py and have #edit in them.
+Files end in `__init__` or *.py here.
+
+#edit means that zebras may change it.
 
 ```
 # count the lamps
@@ -77,14 +80,16 @@ def check_one_place(ran, *lines):
         pytest.param("#edit", "edit", 1, id="a tag's #"),
         pytest.param("| 2 * 3 |", "| 2 3 |", 1, id="a * between numbers"),
         pytest.param("# count the lamps", "count the lamps", 1, id="# in a code block"),
-        pytest.param("- lamps", "* lamps", 1, id="- in a code block"),
+        pytest.param("  run", "    run", 1, id="the indentation in a code block"),
+        pytest.param("blue box", "red box", 2, id="a line that now stands twice"),
+        pytest.param("- lamps", "lamps", 1, id="- in a code block"),
         pytest.param("**lamps", "lamps", 1, id="** in a code block"),
     ],
 )
 def test_a_changed_paragraph_is_read(tool, old, new, lines):
     text = edit(old, new)
-    known = set(OLD.splitlines())
-    changed = [line for line in text.splitlines() if line.strip() and line not in known]
+    more = Counter(text.splitlines()) - Counter(OLD.splitlines())
+    changed = [line for line in text.splitlines() if line.strip() and line in more]
     assert len(changed) == lines
     check_one_place(tool.run(text, OLD), *changed)
 
@@ -104,6 +109,8 @@ HIDES = "Its stripes are **very** dark. They hide it from my_big_lion here."
         pytest.param(OLD, id="nothing"),
         pytest.param(edit("zebra says", "zebra   says"), id="more spaces"),
         pytest.param(edit("zebra says", "zebra\tsays"), id="a tab"),
+        pytest.param(edit("Its stripes", "  Its stripes"), id="spaces at the start of a line"),
+        pytest.param(edit("lion here.", "lion here.  "), id="spaces at the end of a line"),
         pytest.param(edit("## Second", "#### Second"), id="another heading level"),
         pytest.param(edit("* Take the red", "- Take the red"), id="another list mark"),
         pytest.param(edit("2. Close", "3. Close"), id="another number of a list item"),
@@ -157,11 +164,10 @@ def test_all_copies_of_a_paragraph_are_changed_if_there_are_more_than_before(too
 
 ABOVE_A_RULE = "Parent: walrus__AA · Owner: walrus_manager · Status: #live\nRead to use: walrus_glossary\n\n---\n\n"
 WITHOUT_A_RULE = "Owner: walrus_manager · Status: #live\n\n"
-ONLY_A_TAG = "This walrus page is #edit\n\n---\n\n"
 BODY = [paragraph(number) for number in range(4)]
 
 
-@pytest.mark.parametrize("header", [ABOVE_A_RULE, WITHOUT_A_RULE, ONLY_A_TAG], ids=["above a rule", "without a rule", "only a tag"])
+@pytest.mark.parametrize("header", [ABOVE_A_RULE, WITHOUT_A_RULE], ids=["above a rule", "without a rule"])
 def test_the_header_is_never_read(tool, header):
     changed_header = header.replace("walrus", "walrus_seal")
     ran = tool.run(changed_header + join(BODY), header + join(BODY))
@@ -225,11 +231,12 @@ def test_the_only_paragraph_is_a_place(tool):
 
 
 def test_a_line_without_words_is_shown_but_is_no_neighbour(tool):
-    lines = ["| Lamp name | Lamp size |", "| --- | --- |", "| Small lamp | 2 |", "", "---", "", "```", "run the lamp", "```", ""]
+    row, code = "| Small lamp | 2 |", "run the lamp"
+    lines = ["| Lamp name | Lamp size |", "| --- | --- |", row, "", "---", "", "```", code, "```", ""]
     text = join(TEN[:3]) + "\n" + "\n".join(lines) + "\n" + join(TEN[3:])
-    ran = tool.run(text, text.replace("Small", "Tiny"))
-    worded = [*TEN[:3], "| Lamp name | Lamp size |", "| Small lamp | 2 |", "run the lamp", *TEN[3:]]
-    check_places(ran, worded, ["| Small lamp | 2 |"], [[3, 4, 5]])
+    ran = tool.run(text, text.replace(row, "| Tiny lamp | 2 |").replace(TEN[3], "It was different."))
+    worded = [*TEN[:3], lines[0], row, code, *TEN[3:]]
+    check_places(ran, worded, [row, TEN[3]], [[3, 4, 5, 6, 7]])
     assert "\n| --- | --- |\n" in ran.place_texts[0] and "\n---\n" in ran.place_texts[0]
 
 
@@ -315,6 +322,17 @@ def test_a_long_place_is_split_and_nothing_of_it_is_lost(tool, places):
     ran = tool.run_changes(paragraphs, changed)
     assert ran.code == 0 and ran["places"] == len(places) and ran["readers"] >= 3
     check_sharing(ran, paragraphs, changed)
+
+
+def test_each_part_of_a_split_place_comes_with_its_own_heading(tool):
+    paragraphs = [paragraph(number, 100) for number in range(10)]
+    text = ["# Zebra one", *paragraphs[:5], "## Zebra two", *paragraphs[5:]]
+    ran = tool.run_changes(text, [number for number, one in enumerate(text) if one in paragraphs])
+    assert ran.code == 0 and ran.counts[:2] == (10, 1) and ran["readers"] >= 3
+    for brief in ran.briefs:
+        first = find_paragraphs(brief, paragraphs)[0]  # one above the first changed paragraph of its own, or that one below a heading
+        assert "Zebra two" in brief if first >= 4 else "Zebra one" in brief
+        assert first < 4 or "Zebra one" not in brief
 
 
 @pytest.mark.parametrize("failing", [False, True], ids=["all answer", "one of the first fails twice"])

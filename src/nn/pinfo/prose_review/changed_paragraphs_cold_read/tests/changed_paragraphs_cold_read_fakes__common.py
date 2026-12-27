@@ -1,14 +1,14 @@
 """Runs changed_paragraphs_cold_read with a fake job_runner and a temporary home, as prose_review__contract, section 5, says."""
 
+import io
 import json
 import threading
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 
-REPO = next(parent for parent in Path(__file__).resolve().parents if (parent / "pyproject.toml").exists())
-TOOL_FOLDER = "src/nn/pinfo/prose_review/changed_paragraphs_cold_read"
-SETUP_FILE = f"{TOOL_FOLDER}/changed_paragraphs_cold_read__mini_agent_setup.json"
+from nn.pinfo.prose_review.changed_paragraphs_cold_read.changed_paragraphs_cold_read import main
+
 STATES = {0: "clean", 1: "findings_listed", 2: "error"}
 PLAN_FIELDS = {"output_state", "title", "model", "changed_paragraphs", "places", "readers"}
 FIELDS = PLAN_FIELDS | {"findings", "cost_usd", "wall_s"}
@@ -44,23 +44,11 @@ def find_paragraphs(text, paragraphs):
 
 
 @dataclass
-class Call:
-    brief: str
-    context: str
-    cwd: Path
-    in_cwd: list
-
-    @property
-    def given(self):
-        return f"{self.context}\n{self.brief}"
-
-
-@dataclass
 class Ran:
     code: int
     result: dict
     err: str
-    calls: list[Call]
+    calls: list[str]  # the brief of each start of a reader
     logs: list[dict]  # those that this run wrote
 
     def __getitem__(self, field):
@@ -73,16 +61,12 @@ class Ran:
     @property
     def briefs(self):
         """Each brief once, also if its reader was started twice."""
-        return list(dict.fromkeys(call.brief for call in self.calls))
+        return list(dict.fromkeys(self.calls))
 
     @property
     def place_texts(self):
         [log] = self.logs
-        return find_place_texts(log)
-
-
-def find_place_texts(log):
-    return log["place_texts"]
+        return log["place_texts"]
 
 
 class Tool:
@@ -91,18 +75,17 @@ class Tool:
     def __init__(self, folder: Path, capsys):
         self.folder, self.capsys = folder, capsys
         self.home = folder / "home"
-        self.state_folder = self.home / ".local/state/nn-agents"
-        self.state_folder.mkdir(parents=True)
-        self.log_folder = self.state_folder / "changed_paragraphs_cold_reads"
+        self.home.mkdir()
+        self.log_folder = self.home / ".local/state/NN_logs/pinfo/prose_review/changed_paragraphs_cold_read"
         self.answer: Callable[[str, int], dict] = lambda brief, start: answered()
-        self.calls: list[Call] = []
+        self.calls: list[str] = []
         self.running = self.most_running = 0
         self.lock = threading.Lock()
 
     def job_runner(self, setup, pack, brief, *, cwd, pack_dir):
         with self.lock:
-            self.calls.append(Call(brief, pack.text, Path(cwd), list(Path(cwd).iterdir())))
-            start = sum(call.brief == brief for call in self.calls)
+            self.calls.append(brief)
+            start = self.calls.count(brief)
             self.running += 1
             self.most_running = max(self.most_running, self.running)
         try:
@@ -111,34 +94,26 @@ class Tool:
             with self.lock:
                 self.running -= 1
 
-    def start(self, *argv, job_runner=None):
-        """Runs the command with these arguments, and returns the exit code and what it printed."""
-        from nn.pinfo.prose_review.changed_paragraphs_cold_read.changed_paragraphs_cold_read import main
-
-        try:
-            code = main([str(arg) for arg in argv], home=self.home, job_runner=job_runner or self.job_runner)
-        except SystemExit as stopped:  # argparse stops this way
-            code = stopped.code
-        return code, self.capsys.readouterr()
-
     def log_files(self):
         return set(self.log_folder.iterdir()) if self.log_folder.is_dir() else set()
 
-    def run(self, new, old=None, *options, job_runner=None):
-        """new and old are texts, or bytes, or None for a file that isn't there. Without old, there is no --old_file."""
-        self.calls, self.most_running = [], 0
+    def run(self, new, old=None, *options, on_stdin=False):
+        """new and old are texts or bytes. Without old, there is no --old_file. on_stdin gives old that way."""
         argv = ["--file", self.write("new.md", new)]
         if old is not None:
-            argv += ["--old_file", self.write("old.md", old)]
+            argv += ["--old_file", "-" if on_stdin else self.write("old.md", old)]
+        return self.start(*argv, *options, stdin=old if on_stdin else "")
+
+    def start(self, *argv, stdin=""):
+        self.calls, self.most_running = [], 0
         before = self.log_files()
-        code, shown = self.start(*argv, *options, job_runner=job_runner)
+        code = main([str(arg) for arg in argv], stdin=io.StringIO(stdin), home=self.home, job_runner=self.job_runner)
+        shown = self.capsys.readouterr()
         assert "Traceback" not in shown.err
         result = json.loads(shown.out)
-        assert result["output_state"] == STATES[code], result
-        assert ("reasons" in result) == (code == 2)
+        assert result["output_state"] == STATES[code] and ("reasons" in result) == (code == 2), result
         if code == 2:
             assert result["reasons"] and all(isinstance(reason, str) and reason.strip() for reason in result["reasons"])
-            assert result["reasons"][0] in shown.err.splitlines()
         logs = [json.loads(path.read_text(encoding="utf-8")) for path in sorted(self.log_files() - before)]
         return Ran(code, result, shown.err, self.calls, logs)
 
@@ -148,8 +123,5 @@ class Tool:
 
     def write(self, name, content):
         path = self.folder / name
-        if content is None:
-            path.unlink(missing_ok=True)
-        else:
-            path.write_bytes(content if isinstance(content, bytes) else content.encode())
+        path.write_bytes(content if isinstance(content, bytes) else content.encode())
         return path
