@@ -1,4 +1,4 @@
-Parent: [NN\_\_AA](../../../NN__AA.md) · Exports To: src/nn/test\_systems/test\_systems\_\_AA.md · Owner: test\_systems\_manager · Status: #raw · #edit · #last\_edit: 2026-12-27T15:51Z · #last\_fast\_review: 2026-12-27T10:52Z · #last\_full\_review: 2026-12-26T06:49Z
+Parent: [NN\_\_AA](../../../NN__AA.md) · Exports To: src/nn/test\_systems/test\_systems\_\_AA.md · Owner: test\_systems\_manager · Status: #raw · #edit · #last\_edit: 2026-12-27T16:12Z · #last\_fast\_review: 2026-12-27T10:52Z · #last\_full\_review: 2026-12-26T06:49Z
 
 Read to use: [test\_systems\_\_runbook](./docs/test_systems__runbook.md)
 
@@ -12,7 +12,7 @@ NN tests its code, a few prompts and skills, and the outside programs and logins
 
 ## What Runs by Itself
 
-- Unit tests: before a merge, those that the change can affect, on GitHub and in the merge gate. All of them run on main, after the merge.
+- Unit tests: before a merge, those that the change can affect, on GitHub and in the merge gate. All of them run on the newest main every few hours, on ned-box. When a test fails there, the author of the merge that broke it gets a message.
 - The `end_to_end_test` of starting, parking and waking agents, with a real agent: after a merge that changes those tools or the test's own code, and weekly.
 - The outside\_dependency\_tests of those programs and logins: daily.
 

@@ -1,9 +1,0 @@
-[Unit]
-Description=Every 5 minutes, check whether GitHub's tests on main have begun to fail
-
-[Timer]
-OnCalendar=*:0/5
-RandomizedDelaySec=30
-
-[Install]
-WantedBy=timers.target
