@@ -70,6 +70,7 @@ REAL_PROMPT_FILES = {
         "command": "uv run python -m nn.tools.a",
         "ids": "12ab 34cd",
     },
+    REPO_ROOT / "src/nn/pinfo/prose_review/cold_read/cold_read_writing_guide__prompt.md": {},
 }
 
 

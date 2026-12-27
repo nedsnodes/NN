@@ -31,7 +31,7 @@ We use many named agents, so that problems can be solved by agents with focused 
 | `claude-manager` | Claude specific tools and systems | not yet |
 | `code_review_system_manager` | NN code review subsystem. Own the code-reviewer agents Instructions: NN code\_review\_system\_manager\_\_instructions. | yes |
 | `codex-manager` | Codex specific tools and systems | not yet |
-| `prose_info_manager` | NN's prose itself: keeps docs, prompts and instructions correct, current and in the right place, and exports docs to Git. Child of pia\_manager. Instructions: prose\_info\_manager\_\_instructions (Drive only). | yes |
+| `docs_manager` | NN's prose itself: keeps docs, prompts and instructions correct, current and in the right place, and exports docs to Git. Child of pinfo\_manager. Instructions: docs\_manager\_\_instructions (Drive only). | yes |
 | `efficiency_manager` | What our agents cost in tokens, time and CPU, and how to lower it (efficiency\_\_AA). | yes |
 | `ghi-expert` | Answers questions, make suggestions, re NN GitHub issues.  `(queried via scripts/ghi-expert-ask.py)` | not yet |
 | `mac-manager` | Systems and work specific to Mac, including synching to Ned-Box. This agent must reside on the mac | not yet |
@@ -45,7 +45,7 @@ We use many named agents, so that problems can be solved by agents with focused 
 | `tools_manager` | NN tool subsystem, internal NN tools and wrappers/MCP for external tools. Instructions: tools\_manager\_\_instructions (Drive only). | yes |
 | `ubuntu-manager` | Systems and work specific the the ubuntu based Ned-Box | not yet |
 | `user_experience_manager` | How the user and the agents work together, and the interfaces they use (user\_experience\_\_AA). | yes |
-| `pia_manager` | All our information that isn’t code or data: docs, prompts, instructions and handoffs, and how we name, organize, write and review it (information\_architecture\_\_AA). Works on the docs with the user directly. | yes |
+| `pinfo_manager` | All our information that isn’t code or data: docs, prompts, instructions and handoffs, and how we name, organize, write and review it (information\_architecture\_\_AA). Works on the docs with the user directly. | yes |
 | `code_to_design_manager` | Turning existing code, ours or someone else’s, into a design (code\_to\_design\_\_AA). | yes |
 | `design_to_main_manager` | Taking a design to an implementation on main: branches, pull requests, checks and merging (design\_to\_main\_\_AA). Replaces the planned merge-manager. | yes |
 | `operations_manager` | Keeping NN running (operations\_\_AA). Setup, maintenance and efficiency have their own managers. | yes |
@@ -64,7 +64,7 @@ We use many named agents, so that problems can be solved by agents with focused 
 | `code_review_system_test_manager` | Decides what to test in code\_review, from code\_review\_\_contract (Drive only), and judges failures. Reads the design too, but never the code. | yes |
 | `git_and_github_test_manager` | Decides what to test in git\_and\_github, from git\_and\_github\_\_contract (Drive only), and judges failures. Reads the design too, but never the code. | yes |
 | `maintenance_test_manager` | Decides what to test in maintenance, from maintenance\_\_contract (Drive only), and judges failures. Reads the design too, but never the code. | yes |
-| `prose_info_test_manager` | Decides what to test in the prose\_info subsystem, from prose\_info\_\_contract (Drive only), and judges failures. Reads the design too, but never the code. | yes |
+| `docs_test_manager` | Decides what to test in the docs\_system subsystem, from docs\_system\_\_contract (Drive only), and judges failures. Reads the design too, but never the code. | yes |
 | `prose_review_system_test_manager` | Decides what to test in prose\_review, from prose\_review\_\_contract (Drive only), and judges failures. Reads the design too, but never the code. | yes |
 | `test_systems_test_manager` | Decides what to test in test\_systems, from test\_systems\_\_contract (Drive only), and judges failures. Reads the design too, but never the code. | yes |
 | `tools_test_manager` | Decides what to test in tools, from tools\_\_contract (Drive only), and judges failures. Reads the design too, but never the code. | yes |

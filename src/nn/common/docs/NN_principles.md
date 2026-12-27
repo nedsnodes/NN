@@ -1,4 +1,4 @@
-Parent: [NN\_\_AA](../../../../NN__AA.md) · Exports To: src/nn/common/docs/NN\_principles.md · Owner: pia\_manager · Status: #live · #suggest · #last\_edit: 2026-12-27T07:34Z · #last\_fast\_review: 2026-12-26T23:00Z · #last\_full\_review: pending · #last\_user\_approval: 2026-12-23T00:33Z
+Parent: [NN\_\_AA](../../../../NN__AA.md) · Exports To: src/nn/common/docs/NN\_principles.md · Owner: pinfo\_manager · Status: #live · #suggest · #last\_edit: 2026-12-27T10:02Z · #last\_fast\_review: 2026-12-26T23:00Z · #last\_full\_review: pending · #last\_user\_approval: 2026-12-23T00:33Z
 
 Related: [NN\_glossary](../../pinfo/glossaries/docs/NN_glossary.md), which defines the terms used here · [naming\_\_AA](../../pinfo/naming__AA.md)
 
@@ -36,11 +36,11 @@ Code is about 100 times faster, cheaper and more reliable than a prompt, and it 
 
 Code, tests, prose and docs should be as easy as possible to reuse, change, test and maintain. Split them into parts, remove duplicates and keep the syntax simple. Use full typing and precise inputs and outputs. Clean up as part of the work that made the mess, right away. Add a scheduled cleanup job only as a backstop, for what could otherwise slip through the cracks.
 
-## 6. Decide whether information belongs in the PIA, in temp, or nowhere
+## 6. Decide whether information belongs in Pinfo, in temp, or nowhere
 
-`PIA` is prose information, NN's docs, prompts and instructions, not code. Something goes in the `PIA` only if it will be needed in the future to use, run or change the system. Write it once, where it belongs, and link to it from everywhere else. If no spot in any doc fits, ask pia\_manager. Use temp for information that is only needed until a task is finished. Don’t store one-offs.
+Pinfo is prose information, NN's docs, prompts and instructions, not code. Something goes in Pinfo only if it will be needed in the future to use, run or change the system. Write it once, where it belongs, and link to it from everywhere else. If no spot in any doc fits, ask pinfo\_manager. Use temp for information that is only needed until a task is finished. Don’t store one-offs.
 
-NN looks forward, not back. How something came to be, or who decided it, is irrelevant to the future, so leave it out of the `PIA`. If a test or some research taught us something we will need, write only what we learned, as a rule or a fact. Give a reason only if a reader would apply the rule wrongly without it. Don't repeat in the `PIA` what code or its data already says.
+NN looks forward, not back. How something came to be, or who decided it, is irrelevant to the future, so leave it out of Pinfo. If a test or some research taught us something we will need, write only what we learned, as a rule or a fact. Give a reason only if a reader would apply the rule wrongly without it. Don't repeat in Pinfo what code or its data already says.
 
 [directory\_structure\_\_AA](../../pinfo/directory_structure/directory_structure__AA.md) says where temp folders, logs and test results go.
 

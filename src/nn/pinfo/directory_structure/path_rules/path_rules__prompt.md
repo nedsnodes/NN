@@ -18,7 +18,7 @@ File names in src/nn/ are snake_case, without hyphens or spaces, so that each na
 
 ## known_subtype
 
-Inside a file name, a double underscore comes only before a subtype that NN_glossary defines, such as __test or __prompt, because the subtype tells readers and tools what kind of file it is. Between the other words, use one underscore: sort_lines_judge__prompt.md. If the file really needs a new subtype, use one underscore for now, and ask pia_manager to add the subtype.
+Inside a file name, a double underscore comes only before a subtype that NN_glossary defines, such as __test or __prompt, because the subtype tells readers and tools what kind of file it is. Between the other words, use one underscore: sort_lines_judge__prompt.md. If the file really needs a new subtype, use one underscore for now, and ask pinfo_manager to add the subtype.
 
 ## tests_folder
 
