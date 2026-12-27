@@ -70,11 +70,10 @@ from nn_gdocs.google_docs_client import (
     PARAGRAPH_KINDS,
     GoogleDocsClient,
     LastEditStamp,
-    WriteMode,
     _build_inline_link_style_requests,
     build_append_requests,
-    build_insert_after_requests,
     build_insert_comment_requests,
+    build_insertion,
     build_paragraph_kind_requests,
     build_replace_requests,
     build_reply_comment_requests,
@@ -94,6 +93,7 @@ from nn_gdocs.google_docs_client import (
 )
 from nn_gdocs.nn_gdocs_errors import ApiNotFoundError, RevisionConflictError, WriteUnconfirmedError
 from nn_gdocs.notified_agents import add_calling_agent, asks_something
+from nn_gdocs.numbered_lines import ListItem, SettledText, list_items, settle_insertion
 
 INLINE_CONTENT = ("textRun", "inlineObjectElement", *CHIP_WORDS)
 WAITS_FOR_USER = "waits_for_user"  # in a doc's result only until apply_doc_change_list has seen it
@@ -141,6 +141,7 @@ class _Located:
     build_off_list: Callable[[], list[dict[str, Any]]] | None = (
         None  # for new lines that would be items of the list they go into: the requests that make them normal text instead
     )
+    settled: SettledText | None = None  # its numbered lines
     leaves_list: bool = False  # a paragraph_kind_set that takes a list item off its list, also to make a numbered one a bullet
 
 
@@ -154,6 +155,7 @@ class ChangesPlan:
     located: list[_Located] = field(default_factory=list)
     last_edit: LastEditStamp | None = None
     requests: list[dict[str, Any]] = field(default_factory=list)
+    number_warnings: list[str] = field(default_factory=list)
 
 
 def _visible_text(raw: dict[str, Any], tab_id: str | None, tab_id_only: bool, *, skip_insertions: bool) -> str:
@@ -547,13 +549,23 @@ def plan_doc_changes(
                     place = paragraph_at(raw, target.end_index, tab_id=tab_id, tab_id_only=tab_id_only)
                     if place.at_start:  # text put at the start of a paragraph would take on a link that begins there
                         target = replace(target, ends_in_link=True)
-                    text = names.write_out_short_links(text, around=text_around(body, *span)) if names else text
+                    settled = settle_insertion(raw, target.end_index, text, tab_id=tab_id, tab_id_only=tab_id_only)
+                    settled.text = names.write_out_short_links(settled.text, around=text_around(body, *span)) if names else settled.text
                     build = partial(
-                        _insert_requests, target, text, write_mode=write_mode, find_names=find_names_at(*span), ends_list=change.get("ends_list") is True
+                        _insert_requests,
+                        raw,
+                        settled,
+                        target,
+                        write_mode=write_mode,
+                        find_names_at=lambda index: find_names_at(index, index),
+                        ends_list=change.get("ends_list") is True,
+                        tab_id=tab_id,
+                        tab_id_only=tab_id_only,
                     )
-                    new_text, _, list_lines, headings = parse_new_text(text, place, at_start=place.at_start)
-                    loc = _Located([i], *span, build(place), text_pos=pos + match_len, new_text=new_text, starts_line=place.at_start)
-                    if place.bulleted and "\n" in new_text and not (list_lines or headings or change.get("ends_list") is True):
+                    new = parse_new_text(settled.text, place, at_start=place.at_start)
+                    new_text, list_lines, headings = new.plain, new.list_lines, new.headings
+                    loc = _Located([i], *span, build(place), text_pos=pos + match_len, new_text=new_text, starts_line=place.at_start, settled=settled)
+                    if place.bulleted and "\n" in new_text and not (new.marked_lines or change.get("ends_list") is True):
                         loc.build_off_list = partial(build, place, ends_list=True)
                     if place.at_start:
                         loc.build_at = build
@@ -562,24 +574,25 @@ def plan_doc_changes(
                             loc.sets_kind_at = place.paragraph_start
                 elif op == "replace":
                     span = (target.start_index, target.end_index)
-                    new = plan_replacement(
+                    planned = plan_replacement(
                         raw, target, find=find, text=text, preserve_link=change.get("preserve_link", True), names=names, tab_id=tab_id, tab_id_only=tab_id_only
                     )
-                    reqs = new.build_requests(write_mode)  # none if nothing changes, but the change is still placed, so that every check below sees it
-                    list_lines, headings, at_start = new.list_lines, new.headings, new.first.at_start
-                    new_text = new.text_in_doc(write_mode)
-                    loc = _Located([i], *span, reqs, text_pos=pos, old_len=match_len, new_text=new_text, starts_line=at_start)
+                    reqs = planned.build_requests(write_mode)  # none if nothing changes, but the change is still placed, so that every check below sees it
+                    list_lines, headings, at_start = planned.list_lines, planned.headings, planned.first.at_start
+                    new_text = planned.text_in_doc(write_mode)
+                    loc = _Located([i], *span, reqs, text_pos=pos, old_len=match_len, new_text=new_text, starts_line=at_start, settled=planned.settled)
                     loc.next_char = full_text[pos + match_len : pos + match_len + 1]
-                    if reqs and new.first.bulleted and "\n" in new_text and not new.is_marked:
-                        loc.build_off_list = partial(new.build_requests, write_mode, leaves_list=True)
-                    if reqs and "\n" in target.text and new.last.at_start:
-                        loc.build_at = partial(new.build_requests, write_mode)
-                    if reqs and at_start and (0 in list_lines or 0 in headings):
-                        loc.sets_kind_at = new.first.paragraph_start
+                    if reqs and planned.first.bulleted and "\n" in new_text and not planned.is_marked:
+                        loc.build_off_list = partial(planned.build_requests, write_mode, leaves_list=True)
+                    if reqs and "\n" in target.text and planned.last.at_start:
+                        loc.build_at = partial(planned.build_requests, write_mode)
+                    becomes_item = list_lines | planned.numbers.new_lists
+                    if reqs and at_start and (0 in becomes_item or 0 in headings):
+                        loc.sets_kind_at = planned.first.paragraph_start
                         loc.becomes = f"h{headings[0]}" if 0 in headings else "bullet"
-                    last_line = new.plain_text.count("\n")
-                    if reqs and "\n" in target.text and (last_line in list_lines or last_line in headings):
-                        loc.sets_last_kind_at = new.last.paragraph_start
+                    last_line = planned.plain_text.count("\n")
+                    if reqs and "\n" in target.text and (last_line in becomes_item or last_line in headings):
+                        loc.sets_last_kind_at = planned.last.paragraph_start
                 elif op == "table_row_insert":
                     loc = _plan_table_row_insert(body, target.start_index, cells, i, tab=resolved_tab, char_starts=char_starts, names=names)
                     span = (loc.start, loc.end)
@@ -614,7 +627,12 @@ def plan_doc_changes(
         clash = next((o for o in plan.located if _clash(loc, o) and not (stacked_rows and o.row_insert)), None)
         if clash is not None:
             other = index_map[clash.indices[0]] if index_map else clash.indices[0]
-            plan.results.append(_refuse(i, op, "overlaps_other_change", f"overlaps change {other} in this batch; merge the two into one change"))
+            reason = (
+                f"numbered lines of one of them join a list at an item that the other, change {other} or this one, changes or deletes; send one of the two by itself, after the other"
+                if _takes_away_item_of(loc, clash) or _takes_away_item_of(clash, loc)
+                else f"overlaps change {other} in this batch; merge the two into one change"
+            )
+            plan.results.append(_refuse(i, op, "overlaps_other_change", reason))
             continue
         plan.located.append(loc)
         plan.results.append({"index": i, "op": op, "status": "would_apply", **({} if loc.cells is None else {"cells": loc.cells})})
@@ -625,8 +643,9 @@ def plan_doc_changes(
         ends_in_link = body_ends_in_link(raw, tab_id=tab_id, tab_id_only=tab_id_only)
         place = paragraph_at(raw, insert_idx, tab_id=tab_id, tab_id_only=tab_id_only)
         at_start, ends_in_list_item = place.at_start, place.bulleted
+        settled = settle_insertion(raw, insert_idx, joined, tab_id=tab_id, tab_id_only=tab_id_only)
         reqs = build_append_requests(
-            joined,
+            settled.text,
             write_mode=write_mode,
             tab_id=resolved_tab,
             insert_index=insert_idx,
@@ -644,7 +663,8 @@ def plan_doc_changes(
                 insert_idx,
                 reqs,
                 text_pos=text_pos,
-                new_text=parse_new_text(joined, place, at_start=at_start)[0],
+                new_text=parse_new_text(settled.text, place, at_start=at_start).plain,
+                settled=settled,
             )
         )
 
@@ -660,6 +680,11 @@ def plan_doc_changes(
             if above:  # the next item now starts the list
                 place = replace(place, starts_list=place.bulleted)
             new_lines.requests = new_lines.build_at(place_of_kind(place, below.becomes) if below else place)
+
+    if any(o.settled and (o.settled.counted or o.settled.reasons) for o in plan.located):
+        items = list_items(raw, tab_id=tab_id, tab_id_only=tab_id_only)
+        for loc in sorted((o for o in plan.located if o.settled), key=lambda o: (o.start, o.end)):
+            plan.number_warnings += loc.settled.warnings(_items_more_above(loc, plan.located, items, is_edit=is_edit)) if loc.settled else []
 
     text_changes = [o for o in plan.located if o.text_pos is not None]
     if header_only and text_changes and not _may_edit_directly(body, text_changes):
@@ -694,19 +719,8 @@ def plan_doc_changes(
     return plan
 
 
-def _insert_requests(
-    target: TextRange, text: str, place: ParagraphPlace, *, write_mode: WriteMode, find_names: NameFinder, ends_list: bool
-) -> list[dict[str, Any]]:
-    return build_insert_after_requests(
-        target,
-        text,
-        write_mode=write_mode,
-        at_paragraph_start=place.at_start,
-        at_paragraph_end=place.at_text_end,
-        place=place,
-        find_names=find_names,
-        ends_list=ends_list,
-    )["requests"]
+def _insert_requests(raw: dict[str, Any], settled: SettledText, target: TextRange, place: ParagraphPlace, **options: Any) -> list[dict[str, Any]]:
+    return build_insertion(raw, settled, target, place=place, **options)
 
 
 def _plan_paragraph_kind_set(i: int, kind: str, target: TextRange, place: ParagraphPlace, text: str, char_starts: list[int], *, tab: str | None) -> _Located:
@@ -733,12 +747,42 @@ def _plan_paragraph_kind_set(i: int, kind: str, target: TextRange, place: Paragr
     )
 
 
+def _items_more_above(loc: _Located, located: list[_Located], items: Collection[ListItem], *, is_edit: bool) -> int:
+    """How many more items than now the list that loc's numbered lines join has above them, once the other changes are made. Google counts deleted ones until the deletion is accepted."""
+    more = 0
+    list_id = loc.settled.list_id if loc.settled else ""
+    for other in located:
+        if other is loc or other.start >= loc.start:
+            continue
+        if other.settled and other.settled.list_id == list_id:
+            more += other.settled.added
+        if is_edit:
+            gone = [
+                (r["deleteContentRange"]["range"]["startIndex"], r["deleteContentRange"]["range"]["endIndex"])
+                for r in other.requests
+                if "deleteContentRange" in r
+            ]
+            leaves = {other.sets_kind_at} if other.leaves_list else set()
+            more -= sum(
+                item.number is not None and item.list_id == list_id and (item.start in leaves or any(a < item.end <= b for a, b in gone)) for item in items
+            )
+    return more
+
+
+def _takes_away_item_of(loc: _Located, other: _Located) -> bool:
+    """Whether other changes or deletes the item that numbered lines of loc need below them to join its list."""
+    item = loc.settled.item_below if loc.settled else None
+    return item is not None and (other.sets_kind_at == item.start or other.start < item.end <= other.end)
+
+
 def _clash(a: _Located, b: _Located) -> bool:
     """Whether two changes can't both be made.
 
     A paragraph_kind_set clashes only with what sets its paragraph's kind too, takes away its line break, writes over the one above, splits it,
     or may leave a tab at the start of a new bullet.
     """
+    if _takes_away_item_of(a, b) or _takes_away_item_of(b, a):
+        return True
     if {a.sets_kind_at, a.sets_last_kind_at} & {b.sets_kind_at, b.sets_last_kind_at} - {None}:
         return True
     if a.row_start is not None and a.row_start == b.row_start:
@@ -1141,6 +1185,7 @@ def _apply_in_one_mode(
     written = not dry_run and bool(plan.requests)
     new_revision = plan.revision_id
     warnings: list[str] = []
+    is_as_planned = True
     expected, where = _predict_text(plan)
     after_text = expected
     reread_failed = False
@@ -1203,12 +1248,14 @@ def _apply_in_one_mode(
                 res["suggestion_ids"] = sorted(suggestions.ids_of(loc, found, char_starts, char_ends))
         else:
             res["status"] = "unverified"
+            is_as_planned = False
             warnings.append(
                 f"change {res['index']}: the write went through but the re-read differs from the plan there; read the doc around it before retrying"
             )
-    if written and not whole_doc_matches and not warnings:
+    if written and not whole_doc_matches and is_as_planned and not reread_failed:
         warnings.append("The re-read differs from the planned text outside these changes; another writer may have edited the doc at the same time.")
 
+    warnings += plan.number_warnings
     state, reasons = _outcome(plan.results, written=written)
     line = cold_read_line(latest)
     return {

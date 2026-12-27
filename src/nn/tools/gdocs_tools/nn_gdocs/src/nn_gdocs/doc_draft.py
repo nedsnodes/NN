@@ -412,7 +412,9 @@ class DraftChanges:
 
     def refuse(self, line: str, reason: str) -> None:
         line = line.replace(_NUMBER, "")
-        self.not_made.append({"line": line if len(line) <= 200 else line[:200] + "…", "reason": reason})
+        refused = {"line": line if len(line) <= 200 else line[:200] + "…", "reason": reason}
+        if refused not in self.not_made:
+            self.not_made.append(refused)
 
 
 def _runs_with_style_suggestion(node: Any) -> list[tuple[int, int]]:
@@ -824,7 +826,7 @@ class _ChangeFinder:
         at = [index for index in at if index != _NO_MARK]
         pos = self.position_of.get(at[0]) if at else None
         if pos is None or self.starts[pos : pos + len(at)] != at:
-            self.found.refuse(line, _PENDING)
+            self.found.refuse(line, _PENDING if self.chips.isdisjoint(at) else _NO_SUCH_CHIP)
         elif any(start <= index < end for index in at for start, end in self.restyled_runs):
             self.found.refuse(line, _RESTYLED)
         else:
