@@ -350,7 +350,8 @@ USER_WORDS_HELP = r"""to check that the user said something:
         fromjson?
         | (select(.type == "user") | .message.content[]? | select(.type == "tool_result") | .content | (.[]?.text, strings)),
           (select(.origin.kind? == "task-notification") | .message.content),
-          (.attachment | select(.type? == "queued_command" and .origin.kind? == "task-notification") | .prompt)
+          (.attachment | select(.type? == "queued_command" and .origin.kind? == "task-notification") | .prompt),
+          (.attachment | select(.type? == "edited_text_file" and (.filename | strings | test("/tasks/[^/]+[.]output$"))) | .snippet)
         | strings | split("\n")[] | capture("(?<report>[{]\"kind\": \"answer\".*[}])").report | fromjson?
         | select(.document_id == "DOC_ID")'
     The words count only if a report has them as its answer, without the tag coalesced_with_agent_edit, which means that
@@ -361,20 +362,20 @@ USER_WORDS_HELP = r"""to check that the user said something:
   By accepting a suggestion in a Google Doc: there are no words to quote, so this tool can't check it. Ask for the doc
     and the suggestion's ID, and look on ned-box who accepted it. Put them in place of DOC_ID and SUGGESTION_ID, and your
     nn-gdocs account (claude, codex or agy) in place of ACCOUNT:
-      (nn-gdocs --account ACCOUNT read DOC_ID --include-closed | jq '.suggestion_threads[]'
+      (~/.local/share/nn-gdocs-venv/bin/nn-gdocs --account ACCOUNT read DOC_ID --include-closed | jq '.suggestion_threads[]'
        cat ~/.local/state/nn-agents/deleted_threads/DOC_ID/*.json 2>/dev/null | jq '.threads[].thread') | jq -c '
         select(.suggestionId == "SUGGESTION_ID")
         | (.replies // []) as $replies
-        | {status, summaryText,
-           decided_by: ($replies | map(select(.suggestionAction | IN("ACCEPT", "REJECT"))) | max_by(.createTime) | .author.displayName),
-           replies: [$replies[] | select((.content // "") != "") | {author: .author.displayName, createTime, content}]}'
+        | ($replies | map(select(.suggestionAction | IN("ACCEPT", "REJECT"))) | max_by(.createTime)) as $decision
+        | {status, summaryText, decided_by: $decision.author.displayName, decided_at: $decision.createTime,
+           replies: [$replies[] | select((.content // "") != "") | {author: .author.displayName, createTime, updateTime, content}]}'
     The second line reads the copies of suggestions that NN has deleted from the doc since. It counts as the user's yes only
     if status is ACCEPTED and decided_by is the user's own account, and only to the text of that suggestion. The user's own
     words in replies can limit the yes or take it back. If summaryText is cut short, read the whole text in the doc. If
     it isn't there, or was edited after the user accepted it, ask nn-leader what the user saw.
   nn-leader's chat record is about a minute behind, so if the words or the report aren't there yet, look again for up to
-  5 minutes. The words must clearly cover what you are about to do. If you can't find them, or they don't, you have no
-  approval: ask nn-leader."""
+  5 minutes. The words, or the accepted suggestion, must clearly cover what you are about to do. If you find neither, or
+  what you find doesn't cover it, you have no approval: ask nn-leader."""
 
 
 def build_citation_check_parser() -> argparse.ArgumentParser:

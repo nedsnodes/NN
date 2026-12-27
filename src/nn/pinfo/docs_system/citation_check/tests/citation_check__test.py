@@ -797,7 +797,7 @@ def test_the_help_says_how_to_check_that_the_user_said_something(capsys: pytest.
             ["ACCOUNT", "DOC_ID", "SUGGESTION_ID", "decided_by", "ACCEPTED", "the user's own account", "only to the text of that suggestion"]
             + ["can limit the yes or take it back", "ask nn-leader what the user saw"],
         ),
-        ("look again for up to 5 minutes", ["must clearly cover what you are about to do"]),
+        ("look again for up to 5 minutes", ["accepted suggestion", "must clearly cover what you are about to do"]),
         ("you have no approval", ["ask nn-leader"]),
     ]
     starts = [text.find(begin) for begin, _ in parts]
@@ -830,6 +830,14 @@ def message_during_a_turn(report: str, origin: str) -> str:
     return json.dumps({"type": "attachment", "attachment": {"type": "queued_command", "origin": {"kind": origin}, "prompt": prompt}})
 
 
+def changed_file(filename: str, *lines: str) -> str:
+    """What Claude Code records when a file that the session had read has changed."""
+    snippet = "\n".join(f"{number}\t{line}" for number, line in enumerate(lines, 1))
+    shown = f"<system-reminder>\nNote: {filename} changed on disk since you last read it.\n{snippet}\n</system-reminder>"
+    attachment = {"type": "edited_text_file", "filename": filename, "snippet": snippet}
+    return json.dumps({"attachment": attachment, "type": "attachment", "rendered": [{"content": shown}]})
+
+
 def tool_result(content: object) -> str:
     return user_record([{"type": "tool_result", "content": content}])
 
@@ -845,9 +853,10 @@ def test_the_command_in_the_help_lists_the_answers_the_user_typed_in_a_doc(capsy
     in_a_text_block = answer_report("caf\u00e9\nand a second line")
     in_a_notification = answer_report("no } yet")
     during_a_turn = answer_report("in the middle of {a turn")
+    in_the_output_file = [answer_report("first {of two"), answer_report("second of two")]
     in_another_session = answer_report("later")
     from_the_watcher = json.loads(WATCHER_LINE)
-    shown = [in_a_result, after_other_output, in_a_text_block, in_a_notification, during_a_turn, in_another_session, from_the_watcher]
+    shown = [in_a_result, after_other_output, in_a_text_block, in_a_notification, during_a_turn, *in_the_output_file, in_another_session, from_the_watcher]
     quoted = json.dumps(answer_report("only quoted"))
 
     records = tmp_path / ".local/state/nn-agents/mac-transcripts"
@@ -860,6 +869,9 @@ def test_the_command_in_the_help_lists_the_answers_the_user_typed_in_a_doc(capsy
             tool_result(WATCHER_LINE),
             message(json.dumps(in_a_notification), "task-notification"),
             message_during_a_turn(json.dumps(during_a_turn), "task-notification"),
+            changed_file("/private/tmp/x/one/tasks/b9x1.output", *map(json.dumps, in_the_output_file), "", "[exited with code 0]"),
+            changed_file("/Users/x/NN/notes.output", quoted),
+            changed_file("/Users/x/NN/tasks/notes.output.md", quoted),
             message(quoted, "peer"),
             message_during_a_turn(quoted, "peer"),
             json.dumps({"type": "assistant", "message": {"content": [{"type": "text", "text": quoted}]}}),
@@ -881,9 +893,10 @@ def test_the_command_in_the_help_lists_the_answers_the_user_typed_in_a_doc(capsy
     assert sorted(printed, key=str) == sorted(shown, key=str)
 
 
-def suggestion_reply(author: str, hour: int, action: str | None = None, content: str | None = None) -> dict[str, object]:
+def suggestion_reply(author: str, hour: int, action: str | None = None, content: str | None = None, edited: int | None = None) -> dict[str, object]:
     """A reply as Google gives it: a field without a value is left out."""
-    fields = {"author": {"displayName": author}, "createTime": f"2026-12-26T{hour:02}:00:00.000Z", "suggestionAction": action, "content": content}
+    created, updated = (hour and f"2026-12-26T{hour:02}:00:00.000Z" for hour in (hour, edited))
+    fields = {"author": {"displayName": author}, "createTime": created, "updateTime": updated, "suggestionAction": action, "content": content}
     return {name: value for name, value in fields.items() if value is not None}
 
 
@@ -918,13 +931,13 @@ def test_the_command_in_the_help_says_who_decided_a_suggestion(capsys: pytest.Ca
         suggestion_record(
             "with_words",
             "ACCEPTED",
-            suggestion_reply("The User", 3, content='Yes, but "shorter".\nAnd later.'),
+            suggestion_reply("The User", 3, content='Yes, but "shorter".\nAnd later.', edited=9),
             suggestion_reply("Claude", 4, content="Done."),
             suggestion_reply("The User", 5, "ACCEPT"),
             suggestion_reply("The User", 6, "ACCEPT", ""),
             suggestion_reply("The User", 7, content="Wait, not yet."),
         ),
-        suggestion_record("yes_with_words", "ACCEPTED", suggestion_reply("The User", 5, "ACCEPT", "Only here.")),
+        suggestion_record("yes_with_words", "ACCEPTED", suggestion_reply("The User", 5, "ACCEPT", "Only here.", edited=8)),
         suggestion_record("in_both", "ACCEPTED", suggestion_reply("The User", 5, "ACCEPT")),
     ]
     saved_words = suggestion_reply("The User", 4, content="Only in the copy.")
@@ -933,43 +946,61 @@ def test_the_command_in_the_help_says_who_decided_a_suggestion(capsys: pytest.Ca
         f"{DOC_ID}/two.json": [suggestion_record("saved_2", "ACCEPTED", saved_words, suggestion_reply("The User", 5, "ACCEPT")), in_the_doc[-1]],
         "1AnotherDoc/one.json": [suggestion_record("elsewhere", "ACCEPTED", suggestion_reply("The User", 5, "ACCEPT"))],
     }
-    programs = tmp_path / "bin"
-    programs.mkdir()
-    write(programs / "doc.json", json.dumps({"title": "A doc", "suggestion_threads": in_the_doc}))
-    fake = write(programs / "nn-gdocs", f'#!/bin/bash\n[ "$*" = "--account codex read {DOC_ID} --include-closed" ] && cat "{programs}/doc.json"\n')
+    doc = write(tmp_path / "doc.json", json.dumps({"title": "A doc", "suggestion_threads": in_the_doc}))
+    program = tmp_path / ".local/share/nn-gdocs-venv/bin/nn-gdocs"  # not on the PATH
+    program.parent.mkdir(parents=True)
+    fake = write(program, f'#!/bin/bash\n[ "$*" = "--account codex read {DOC_ID} --include-closed" ] && cat "{doc}"\n')
     fake.chmod(0o755)
 
-    def look_up(name: str) -> list[tuple[str, str | None, list[tuple[str, str, str]]]]:
+    def hour(time: str | None) -> str | None:
+        return time and time[11:13]
+
+    def look_up(name: str) -> list[tuple[Any, ...]]:
+        """For each record: its status, who decided it and when, and of each reply the author, when it was written and edited, and the text."""
         shell_command = template.replace("SUGGESTION_ID", f"suggest.{name}").replace("DOC_ID", DOC_ID).replace("ACCOUNT", "codex")
-        env = {"HOME": str(tmp_path), "PATH": f"{programs}:{os.environ['PATH']}"}
+        env = {"HOME": str(tmp_path), "PATH": os.environ["PATH"]}
         done = subprocess.run(["bash", "-c", shell_command], check=False, env=env, capture_output=True, text=True, timeout=60)
         assert (done.returncode, done.stderr) == (0, ""), name
         records = [json.loads(line) for line in done.stdout.splitlines()]
         assert all(record["summaryText"] == f"Add {name}" for record in records)
         return [
-            (record["status"], record["decided_by"], [(reply["author"], reply["createTime"][11:13], reply["content"]) for reply in record["replies"]])
+            (
+                record["status"],
+                record["decided_by"],
+                hour(record["decided_at"]),
+                [(reply["author"], hour(reply["createTime"]), hour(reply["updateTime"]), reply["content"]) for reply in record["replies"]],
+            )
             for record in records
         ]
 
-    assert (look_up("yes"), look_up("saved"), look_up("nowhere")) == ([("ACCEPTED", "The User", [])], [], [])  # there are no copies yet
+    assert (look_up("yes"), look_up("saved"), look_up("nowhere")) == ([("ACCEPTED", "The User", "05", [])], [], [])  # there are no copies yet
     for path, threads in copies.items():
         copy = tmp_path / ".local/state/nn-agents/deleted_threads" / path
         copy.parent.mkdir(parents=True, exist_ok=True)
         write(copy, json.dumps({"threads": [{"thread": thread} for thread in threads]}))
     expected = {
-        "yes": [("ACCEPTED", "The User", [])],
-        "no": [("REJECTED", "The User", [])],
-        "by_agent": [("ACCEPTED", "Claude", [])],
-        "newest_first": [("ACCEPTED", "The User", [])],
-        "open": [("OPEN", None, [])],
-        "no_replies": [("OPEN", None, [])],
+        "yes": [("ACCEPTED", "The User", "05", [])],
+        "no": [("REJECTED", "The User", "05", [])],
+        "by_agent": [("ACCEPTED", "Claude", "05", [])],
+        "newest_first": [("ACCEPTED", "The User", "05", [])],
+        "open": [("OPEN", None, None, [])],
+        "no_replies": [("OPEN", None, None, [])],
         "with_words": [
-            ("ACCEPTED", "The User", [("The User", "03", 'Yes, but "shorter".\nAnd later.'), ("Claude", "04", "Done."), ("The User", "07", "Wait, not yet.")])
+            (
+                "ACCEPTED",
+                "The User",
+                "06",
+                [
+                    ("The User", "03", "09", 'Yes, but "shorter".\nAnd later.'),
+                    ("Claude", "04", None, "Done."),
+                    ("The User", "07", None, "Wait, not yet."),
+                ],
+            )
         ],
-        "yes_with_words": [("ACCEPTED", "The User", [("The User", "05", "Only here.")])],
-        "in_both": [("ACCEPTED", "The User", [])] * 2,
-        "saved": [("REJECTED", "The User", [])],
-        "saved_2": [("ACCEPTED", "The User", [("The User", "04", "Only in the copy.")])],
+        "yes_with_words": [("ACCEPTED", "The User", "05", [("The User", "05", "08", "Only here.")])],
+        "in_both": [("ACCEPTED", "The User", "05", [])] * 2,
+        "saved": [("REJECTED", "The User", "05", [])],
+        "saved_2": [("ACCEPTED", "The User", "05", [("The User", "04", None, "Only in the copy.")])],
         "elsewhere": [],
         "nowhere": [],
     }
