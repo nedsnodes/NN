@@ -640,9 +640,11 @@ def plan_doc_changes(
             )
         )
 
+    has_numbered_lines = any(o.settled and (o.settled.counted or o.settled.reasons) for o in plan.located)
+    items = list_items(raw, tab_id=tab_id, tab_id_only=tab_id_only) if has_numbered_lines else []
     for n, loc in enumerate(plan.located):
         item = loc.settled.item_below if loc.settled else None
-        if item and loc.settle_again and any(o is not loc and _takes_away(item, o) for o in plan.located):
+        if item and loc.settle_again and not _keeps_item_there(item, [o for o in plan.located if o is not loc], items):
             plan.located[n] = loc.settle_again(item.start)
     for kind_set in (o for o in plan.located if o.leaves_list):
         for new_lines in (o for o in plan.located if o.build_off_list and kind_set.start < o.start < kind_set.paragraph_end):
@@ -657,10 +659,8 @@ def plan_doc_changes(
                 place = replace(place, starts_list=place.bulleted)
             new_lines.requests = new_lines.build_at(place_of_kind(place, below.becomes) if below else place)
 
-    if any(o.settled and (o.settled.counted or o.settled.reasons) for o in plan.located):
-        items = list_items(raw, tab_id=tab_id, tab_id_only=tab_id_only)
-        for loc in sorted((o for o in plan.located if o.settled), key=lambda o: (o.start, o.end)):
-            plan.number_warnings += loc.settled.warnings(_items_more_above(loc, plan.located, items, is_edit=is_edit)) if loc.settled else []
+    for loc in sorted((o for o in plan.located if o.settled), key=lambda o: (o.start, o.end)):
+        plan.number_warnings += loc.settled.warnings(_items_more_above(loc, plan.located, items, is_edit=is_edit)) if loc.settled else []
 
     text_changes = [o for o in plan.located if o.text_pos is not None]
     if header_only and text_changes and not _may_edit_directly(body, text_changes):
@@ -833,9 +833,19 @@ def _items_more_above(loc: _Located, located: list[_Located], items: Collection[
     return more
 
 
-def _takes_away(item: ListItem, other: _Located) -> bool:
-    """Whether a change gives the item another kind, or deletes its line break. Then lines right above it can't join its list there."""
-    return other.sets_kind_at == item.start or other.start < item.end <= other.end
+def _keeps_item_there(item: ListItem, others: list[_Located], items: Collection[ListItem]) -> bool:
+    """Whether a top-level item of the same list still stands where item starts, once the other changes are made. Then lines right above it can join the list there."""
+    found: ListItem | None = item
+    while found and found.level == 0 and found.list_id == item.list_id:
+        start, end = found.start, found.end
+        taker = next((o for o in others if o.sets_kind_at == start or o.start < end <= o.end), None)
+        if taker is None:
+            return True
+        if taker.start != start or taker.new_text or taker.sets_kind_at is not None:
+            return False
+        # Only deletes whole lines, so the paragraph below them moves up.
+        found = next((o for o in items if o.start == taker.end), None)
+    return False
 
 
 def _clash(a: _Located, b: _Located) -> bool:
