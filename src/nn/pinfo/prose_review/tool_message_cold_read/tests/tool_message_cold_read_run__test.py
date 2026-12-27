@@ -101,13 +101,13 @@ def test_a_batch_with_a_missing_or_unusable_answer_is_read_again_and_the_other_b
 def test_a_run_that_changes_nothing_writes_only_its_line(world):
     world.add(a=1)
     first = world.run()
-    before = read_tree(world.tool_folder)
+    before = read_tree(world.home)
     for name in before:
-        os.utime(world.tool_folder / name, (0, 0))
+        os.utime(world.home / name, (0, 0))
     second = world.run()
-    after = read_tree(world.tool_folder)
-    [written] = [name for name in after if after[name] and (world.tool_folder / name).stat().st_mtime]  # an empty file is only a lock
-    assert set(after) == set(before) and is_one_more_line(before[written], after[written])
+    after = read_tree(world.home)
+    [written] = [name for name in after if after[name] and (world.home / name).stat().st_mtime]  # an empty file is only a lock
+    assert world.home / written == world.log and set(after) == set(before) and is_one_more_line(before[written], after[written])
     assert first["changed"] is True and second["changed"] is False
 
 
@@ -229,9 +229,10 @@ def test_an_unsent_finding_is_dropped_when_one_of_its_pieces_is_gone_from_main(w
     world.send_failures.clear()
     world.commit({tool_path("a"): source([first])})
     planned = world.run("--dry_run")
-    assert planned.code == 0 and planned["findings_to_send"] == [] and planned["changed"] is False
+    assert planned.code == 0 and planned["findings_to_send"] == [] and planned["changed"] is True
     ran = world.run()
     assert ran.code == 0 and ran["findings"] == [] and ran["changed"] is True and world.notices == []
+    assert world.run("--dry_run")["changed"] is False
 
 
 def test_of_two_misled_findings_that_share_a_piece_only_the_first_is_sent(world):
@@ -275,6 +276,44 @@ def test_the_record_decision_command_in_the_notice_works(world):
     assert world.command(*words).code == 0
     report = world.command("decisions_report")
     assert (report["accepted"], report["undecided"]) == (2, 0)
+
+
+FAKE_CLAUDE = """#!{python}
+import json, pathlib, re, sys
+folder = pathlib.Path(__file__).parent
+to, message = re.findall('"([^"]+)"', sys.argv[sys.argv.index("-p") + 1])[:2]
+with (folder / "calls.jsonl").open("a") as calls:
+    print(json.dumps([sys.argv[sys.argv.index("--name") + 1], to, message]), file=calls)
+call = {{"type": "tool_use", "id": "t1", "name": "SendMessage", "input": {{"to": to, "message": message}}}}
+result = {{"type": "tool_result", "tool_use_id": "t1", "content": (folder / "result").read_text()}}
+for block in (call, result):
+    print(json.dumps({{"message": {{"content": [block]}}}}))
+"""
+
+
+def test_without_a_fake_send_the_owner_gets_the_notice_from_the_tool(world, tmp_path, monkeypatch):
+    """The real send_named_agent_message runs, with a fake claude program that delivers its message or refuses it."""
+    programs = tmp_path / "programs"
+    programs.mkdir()
+    claude, calls, result = (programs / name for name in ("claude", "calls.jsonl", "result"))
+    claude.write_text(FAKE_CLAUDE.format(python=sys.executable))
+    claude.chmod(0o755)
+    monkeypatch.setenv("PATH", str(programs), prepend=os.pathsep)
+    world.with_real_sender = True
+    world.add(a=1)
+    world.verdicts = dict.fromkeys(texts("a", 1), "misled")
+    result.write_text(json.dumps({"success": False, "message": "No such session"}))
+    refused = world.run()
+    assert refused.code == 2 and "No such session" in " ".join(refused["reasons"])
+    result.write_text(json.dumps({"success": True}))
+    ran = world.run()
+    assert ran.code == 1 and messages(ran) == texts("a", 1)
+    assert world.run().code == 0
+    sent = [json.loads(line) for line in calls.read_text().splitlines()]
+    assert [(sender, owner) for sender, owner, _ in sent] == [("tool_message_cold_read", "tools_manager")] * 2
+    for _, _, message in sent:
+        [file] = [Path(word) for word in message.split() if word.startswith("/")]
+        assert ran["findings"][0]["id"] in file.read_text()
 
 
 # A failed call or a failed send
@@ -344,11 +383,13 @@ def test_without_a_fetch_nothing_is_read_or_sent(world, options):
     assert ran.code == 1 and messages(ran) == texts("a", 1) and len(world.notices) == 1
 
 
-def test_without_its_folder_a_run_reads_and_sends_nothing(fresh):
+@pytest.mark.parametrize("find_folder", [lambda world: world.tool_folder, lambda world: world.log.parent], ids=["its own", "its log's"])
+def test_without_its_folders_a_run_reads_and_sends_nothing(fresh, find_folder):
     fresh.add(a=1)
     fresh.verdicts = dict.fromkeys(texts("a", 1), "misled")
-    fresh.tool_folder.parent.mkdir(parents=True)
-    fresh.tool_folder.write_text("in the way")
+    folder = find_folder(fresh)
+    folder.parent.mkdir(parents=True)
+    folder.write_text("in the way")
     assert fresh.run().code == 2 and fresh.calls == [] and fresh.notices == []
 
 
@@ -432,14 +473,14 @@ def test_a_trial_sends_and_saves_nothing_but_a_line_in_the_log_of_runs(world):
     world.run()
     misled, guessed, _ = texts("a", 3)
     world.verdicts = {misled: "misled", guessed: "guessed"}
-    before = read_tree(world.tool_folder)
+    before = read_tree(world.home)
     ran = world.run("--program", tool_path("a"))
     assert ran.code == 1 and messages(ran) == [misled, guessed] and [found["verdict"] for found in ran["findings"]] == ["misled", "guessed"]
     assert world.notices == [] and ran["changed"] is False
-    after = read_tree(world.tool_folder)
+    after = read_tree(world.home)
     assert set(after) == set(before)
     [changed] = [name for name in after if after[name] != before[name]]
-    assert is_one_more_line(before[changed], after[changed])
+    assert world.home / changed == world.log and is_one_more_line(before[changed], after[changed])
     answer = world.command("record_decision", ran["findings"][0]["id"], "--decision", "accepted")
     assert answer.code == 1 and answer["unknown_ids"] == [ran["findings"][0]["id"]]
 
@@ -514,7 +555,7 @@ def test_a_dry_run_says_whether_a_run_has_anything_to_do(world):
     [sent] = world.run()["findings"]
     for planned, batches in ((waiting, 0), (both, 1)):
         assert planned.code == 1 and len(planned["batches"]) == batches and planned["findings_to_send"] == [sent["id"]] and planned["changed"] is True
-    assert trial.code == 0 and trial["findings_to_send"] == [] and trial["changed"] is True
+    assert trial.code == 0 and trial["findings_to_send"] == [] and trial["changed"] is False
     assert world.run("--dry_run")["changed"] is False
 
 
@@ -527,7 +568,7 @@ def test_a_dry_run_of_a_trial_plans_all_its_batches(world):
 
 def test_a_trial_or_a_dry_run_does_not_settle_which_pieces_are_old(fresh):
     fresh.add(a=1)
-    assert fresh.run("--program", tool_path("a")).code == 0 and fresh.run("--dry_run").code == 0
+    assert fresh.run("--program", tool_path("a")).code == 0 and fresh.run("--dry_run")["changed"] is True
     fresh.add(b=160)
     ran = fresh.run()
     assert ran["pieces_read"] == 81 and ran["old_pieces_left"] == 80 and ran["new_pieces_left"] == 0

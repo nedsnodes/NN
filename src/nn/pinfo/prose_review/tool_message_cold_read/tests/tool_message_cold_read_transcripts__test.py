@@ -9,12 +9,22 @@ from datetime import timedelta
 import pytest
 
 from nn.common.transcript_read__common import default_roots
-from nn.pinfo.prose_review.tool_message_cold_read.tests.tool_message_cold_read_fakes__common import LIST, NOW, READ, read_tree, source, texts, tool_path
+from nn.pinfo.prose_review.tool_message_cold_read.tests.tool_message_cold_read_fakes__common import (
+    COMPARE,
+    LIST,
+    NOW,
+    READ,
+    read_tree,
+    source,
+    texts,
+    tool_path,
+)
 
 NN_COMMAND = "uv run --project ~/NN python -m nn.tools.a go"
 FAR_AWAY = "FAR-AWAY"
 NOT_COUNTED = "Look in src/nn/tools/a.py now"  # only three of its words are made of letters only
 FIRST, SECOND = "The first piece of it here", "The second piece of it here"
+INSIDE_FIRST = "first piece of it here"
 
 
 class Transcripts:
@@ -278,6 +288,34 @@ def test_a_waiting_guessed_finding_is_dropped_when_one_of_its_pieces_is_gone_fro
     assert ran.code == 0 and ran["findings"] == [] and world.notices == []
 
 
+THIRD = "The third piece of it here"
+FILLED = "The name {name} of it is not on the list"  # in a program, where {name} is a value that it fills in
+
+
+@pytest.mark.parametrize(
+    ("second", "wholes", "sent_again"),
+    [
+        pytest.param(SECOND, [f"{FIRST} {SECOND}"] * 2, False, id="the same text"),
+        pytest.param(FILLED, [f"{FIRST} {FILLED.replace('{name}', value)}" for value in ("{..}", "<name>")], False, id="another filled-in value"),
+        pytest.param(THIRD, [f"{FIRST} {SECOND}", f"{FIRST} {THIRD}"], True, id="another message with the same piece"),
+    ],
+)
+def test_a_message_that_was_sent_is_not_sent_again_when_another_batch_gives_it(world, second, wholes, sent_again):
+    """Each run reads a batch with one piece, and its first call gives the text of the whole message."""
+    sent = []
+    for pieces, whole in zip(([FIRST], [FIRST, second]), wholes, strict=True):
+        world.commit({tool_path("a"): source(pieces)})
+        world.spoiled = [(LIST, "it", lambda answer, whole=whole: answer["messages"][0].update(text=whole))]
+        world.verdicts = {whole: "misled"}
+        ran = world.run()
+        [compared] = [list(call.given.values()) for call in world.calls if call.kind == COMPARE]
+        assert compared == [whole] and len(world.notices) == len(ran["findings"])
+        sent += [found["message"] for found in ran["findings"]]
+        world.now += timedelta(days=1)
+    assert sent == (wholes if sent_again else wholes[:1])
+    assert world.run().code == 0 and world.notices == []
+
+
 @pytest.mark.parametrize(("verdicts", "sent"), [(("guessed", "misled"), 1), (("misled", "guessed"), 0), (("guessed", "guessed"), 0)])
 def test_of_two_findings_that_share_a_piece_one_is_sent(world, transcripts, verdicts, sent):
     first, shared, last = texts("a", 3)
@@ -349,6 +387,8 @@ def test_which_case_the_reader_gets_of_a_message_with_several_pieces(world, tran
         pytest.param("an earlier run", SECOND, 4, f"{SECOND} {FIRST}", True, None, id="read by an earlier run"),
         pytest.param("another program", SECOND, 4, f"{SECOND} {FIRST}", False, (9, 2), id="only in another program"),
         pytest.param("another batch", "This is not in the message", 4, f"Read this: {FIRST}", False, (9, 42), id="not in the message"),
+        pytest.param("another batch", INSIDE_FIRST, 1, FIRST, False, (9, 42), id="only inside a longer piece"),
+        pytest.param("another batch", INSIDE_FIRST, 1, f"{INSIDE_FIRST}: {FIRST}", False, (9, 2), id="inside a longer piece and beside it"),
         pytest.param("another batch", NOT_COUNTED, 4, f"{NOT_COUNTED} {FIRST}", False, (9, 42), id="one that isn't counted"),
     ],
 )
@@ -395,4 +435,4 @@ def test_secrets_the_command_and_distant_text_stay_in_the_transcript(world, tran
     written = [text.decode(errors="replace") for name, text in read_tree(world.home).items() if not name.startswith(kept_out)]
     texts_out = [call.brief for call in world.calls] + [text for _, text in world.notices] + [json.dumps(ran)] + written
     assert [word for word in (in_command, in_result, FAR_AWAY) if any(word in text for text in texts_out)] == []
-    assert not any(b"walrus" in text for text in read_tree(world.tool_folder).values())
+    assert not any(b"walrus" in text for text in (*read_tree(world.tool_folder).values(), world.log.read_bytes()))

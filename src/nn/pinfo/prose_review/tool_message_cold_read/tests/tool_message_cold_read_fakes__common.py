@@ -108,13 +108,15 @@ class World:
     def __init__(self, folder: Path, capsys=None) -> None:
         self.capsys = capsys
         self.home, self.origin, self.author, self.repo = (folder / name for name in ("home", "origin.git", "author", "repo"))
-        self.tool_folder = self.home / ".local/state/NN_logs/pinfo/prose_review/tool_message_cold_read"
+        self.tool_folder = self.home / ".local/state/tool_message_cold_read"
+        self.log = self.home / ".local/state/NN_logs/pinfo/prose_review/tool_message_cold_read/runs.jsonl"
         self.now = NOW
         self.messages: list[tuple[str, ...]] = []  # messages made of these pieces; every other piece is a message of its own
         self.not_for_agents: set[str] = set()
         self.verdicts: dict[str, str] = {}  # by message; ok for every other
         self.spoiled: list[tuple[str, str, Change]] = []
         self.send_failures: dict[str, str] = {}  # the reason, by owner
+        self.with_real_sender = False
         self.during_call: Callable[[str], None] | None = None
         self.calls: list[ModelCall] = []
         self.notices: list[tuple[str, str]] = []
@@ -213,7 +215,8 @@ class World:
     def call_main(self, *argv: str) -> int:
         from nn.pinfo.prose_review.tool_message_cold_read.tool_message_cold_read import main
 
-        return main(list(argv), home=self.home, repo=self.repo, now=lambda: self.now, job_runner=self.job_runner, send=self.send)
+        sender = {} if self.with_real_sender else {"send": self.send}
+        return main(list(argv), home=self.home, repo=self.repo, now=lambda: self.now, job_runner=self.job_runner, **sender)
 
     def command(self, *argv: str) -> CommandAnswer:
         """Runs any command but one with bad arguments, and checks what holds for each of them."""
