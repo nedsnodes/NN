@@ -810,6 +810,10 @@ LATE_HEADER = "One\nTwo\nThree\nFour\nFive\nOwner: y · #raw\nNEW"
         (SUGGEST_HEADER, "NEW", {"mode": "edit"}),
         (LOW_TAG_HEADER, "NEW", {}),
         (TIME_HEADER, "Owner: y\nSome text with a #tag.", {}),
+        ("Parent: x\n", "NEW", {}),
+        ("#live · #suggest\n", "NEW", {"mode": "edit"}),
+        ("#live · #suggest\n", "Parent: x\nNEW", {"mode": "edit"}),
+        ("Parent: x\nTitle\n#suggest\n", "Parent: y\nNEW", {"mode": "edit"}),
     ],
     ids=[
         "ordinary_text",
@@ -819,6 +823,10 @@ LATE_HEADER = "One\nTwo\nThree\nFour\nFive\nOwner: y · #raw\nNEW"
         "suggest_doc",
         "the_old_tag_is_on_the_second_line",
         "a_tag_in_the_text_below_a_header_line",
+        "the_old_header_has_no_tag",
+        "the_old_header_is_only_tags",
+        "a_new_header_without_the_old_tags",
+        "the_old_tag_is_below_a_title",
     ],
 )
 def test_overwriting_a_header_without_a_line_below_it_is_refused(google, overwrite, header, text, options) -> None:
@@ -838,8 +846,15 @@ def test_overwriting_a_header_without_a_line_below_it_is_refused(google, overwri
 
 @pytest.mark.parametrize(
     ("header", "text"),
-    [(HEADER, "Owner: y · #raw\nNEW"), (HEADER, LATE_HEADER.removeprefix("One\n")), (HEADER, f"{LOW_TAG_HEADER}NEW"), ("Owner: x\n", "NEW")],
-    ids=["a_new_header", "a_new_header_below_four_lines", "the_new_tag_is_on_the_second_line", "the_old_line_has_no_tag"],
+    [
+        (HEADER, "Owner: y · #raw\nNEW"),
+        (HEADER, LATE_HEADER.removeprefix("One\n")),
+        (HEADER, f"{LOW_TAG_HEADER}NEW"),
+        ("Parent: x\n", "Parent: y\nNEW"),
+        (HEADER, "#raw\nNEW"),
+        ("Words. ", "NEW"),
+    ],
+    ids=["a_new_header", "a_new_header_below_four_lines", "the_new_tag_is_on_the_second_line", "neither_has_a_tag", "only_tags", "no_old_header"],
 )
 def test_overwriting_a_whole_tab_needs_a_new_header_only_for_an_old_one(google, overwrite, header, text) -> None:
     doc = google.add(google.text(f"{header}Old text.\n"))
