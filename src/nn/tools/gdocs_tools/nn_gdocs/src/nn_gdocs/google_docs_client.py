@@ -3517,9 +3517,9 @@ class GoogleDocsClient:
         if _first_horizontal_rule_index(body) is None and loses_header_lines(body, text):
             raise HeaderLossRefusedError(
                 f"Refusing to replace the body of {doc_id}: the tab has header lines, such as Parent: or #live · #suggest, but no horizontal line below them, so "
-                "the header and its #edit or #suggest tag would be replaced too. Nothing was written. To change parts of the text, use "
-                "doc_change_list_apply (MCP: gdocs_doc_change_list_apply). To replace the whole text, start the new text with the page's header lines, "
-                "with their #tags, as a read shows them."
+                "they would be replaced too, and the new text lacks header lines, or the #tags that the old ones have. Nothing was written. To change "
+                "parts of the text, use doc_change_list_apply (MCP: gdocs_doc_change_list_apply). To replace the whole text, start the new text with the "
+                "page's header lines, with any #tags in them, as a read shows them."
             )
         main_range = (start_idx, end_idx)
         stamp_info, stamp_range, stamp_reqs = plan_last_edit_stamp(
