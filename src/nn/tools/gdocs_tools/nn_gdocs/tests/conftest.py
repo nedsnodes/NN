@@ -233,7 +233,7 @@ def picture() -> list[Token]:
     return [{"kind": "picture"}]
 
 
-def chip(kind: str, words: str) -> list[Token]:
+def chip(kind: str, words: str, *, inserted_by: str | None = None, deleted_by: str | None = None) -> list[Token]:
     """A smart chip: a person, a link to a file (richLink), a dropdown or a date (dateElement), which shows ``words``."""
     properties = {
         "person": {"personId": "kix.person", "personProperties": {"name": words, "email": "someone@example.com"}},
@@ -242,7 +242,8 @@ def chip(kind: str, words: str) -> list[Token]:
         "dropdown": {"dropdownProperties": {"displayValue": words}},
         "dateElement": {"dateId": "kix.date", "dateElementProperties": {"displayText": words, "timestamp": "2026-01-05T12:00:00Z", "locale": "en"}},
     }[kind]
-    return [{"kind": "chip", "shows": words, "element": {"person" if kind == "email" else kind: properties | {"textStyle": {}}}}]
+    pending = {name: [by] for name, by in (("inserted_by", inserted_by), ("deleted_by", deleted_by)) if by}
+    return [{"kind": "chip", "shows": words, **pending, "element": {"person" if kind == "email" else kind: properties | {"textStyle": {}}}}]
 
 
 def table_of_contents(*lines: list[Token]) -> list[Token]:

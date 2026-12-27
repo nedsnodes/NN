@@ -1647,6 +1647,18 @@ def test_an_indented_list_item_goes_in_as_typed_in_a_doc_that_holds_a_files_text
     assert result.state == "applied" and doc.lines()[1:] == expected, (result, doc.lines())
 
 
+@pytest.mark.parametrize("header", [HEADER, SUGGEST_HEADER], ids=["edit", "suggest"])
+def test_an_old_line_that_becomes_an_indented_list_item_reads_as_typed_in_a_doc_that_holds_a_files_text(google, run_command, draft, header) -> None:
+    doc = google.add(google.text(header + "Steps:\nplain words\n"), google.text("top\nlast\n", bullet=True), google.text("End.\n"), title="some__prompt")
+    before = doc.lines()
+    file = draft()
+    _edit(file, ("plain words\n", "  - plain words\n"), ("- last\n", "  - last\n"))
+    result = run_command("doc_draft_apply", str(file))
+    expected = [("text", "Steps:"), ("text", "  - plain words"), ("bullet", "top"), ("text", "  - last"), ("text", "End.")]
+    assert result.state == "applied" and doc.lines()[1:] == expected, (result, doc.lines())
+    assert header == HEADER or doc.lines(accepted=False) == before
+
+
 @pytest.mark.parametrize("new", ["Middle text\n", "## Middle\nand text\n"])
 def test_text_can_be_added_at_the_empty_line_between_two_tables(google, run_command, draft, new) -> None:
     doc = google.add(google.text(HEADER), google.table(["a", "b"]), google.text("\n"), google.table(["c", "d"]), google.text("End.\n"))
@@ -1820,6 +1832,20 @@ def test_a_suggestion_forced_on_an_edit_doc_holds_the_header_and_the_body(google
     assert "Owner: y" in doc.text(accepted=True) and "One 2" in doc.text(accepted=True)
 
 
+@pytest.mark.parametrize("change", [("| alpha |  |", "| alpha | on |"), ("| beta | due  |", "| beta |  |")], ids=["filled", "emptied"])
+def test_a_table_cell_with_a_picture_is_not_filled_or_emptied(google, run_command, draft, change) -> None:
+    table = google.table(["Name", "State"], ["alpha", ""], ["beta", "due "])
+    for cell in [n for n, token in enumerate(table) if token["kind"] == "cell"][:2:-1][::2]:  # the last cell of each of the two rows
+        end = next(n for n in range(cell, len(table)) if table[n].get("unit") == "\n")
+        table[end:end] = google.picture()
+    doc = google.add(google.text(HEADER), table, google.text("End.\n"))
+    file = draft()
+    _edit(file, change)
+    before = doc.snapshot()
+    _apply_refused(run_command, doc, file, "picture")
+    assert doc.snapshot() == before
+
+
 # Smart chips. The draft shows one as <chip: WORDS>, and doc.text_with_chips() as ⟨WORDS⟩, so that a mark that is only typed can't pass for a chip.
 
 
@@ -1852,6 +1878,15 @@ def test_the_draft_shows_a_chip_by_its_words_and_other_things_as_before(google, 
     doc = google.add(google.text(HEADER), google.picture(), google.text("\n"), suggested, google.text("\n"), _with_chips(google, "- ⟨Done⟩\n"))
     doc.add_thread("suggestion", "suggest.a", "The user")
     assert draft("again").read_text() == f"{HEADER}{HIDDEN['picture']}\n{HIDDEN['picture']}\n- <chip: Done>\n"
+
+
+def test_a_suggested_chip_is_left_out_of_the_draft_and_one_that_is_pending_deletion_shows(google, draft) -> None:
+    added = google.chip("dateElement", "Jan 5", inserted_by="suggest.a")
+    gone = google.chip("person", "Ann Lee", deleted_by="suggest.b")
+    doc = google.add(google.text(HEADER + "Due "), added, google.text(", then ask "), gone, google.text(" now.\n"))
+    for name in ("suggest.a", "suggest.b"):
+        doc.add_thread("suggestion", name, "The user")
+    assert draft().read_text() == HEADER + "Due , then ask <chip: Ann Lee> now.\n"
 
 
 @pytest.mark.parametrize("header", [HEADER, SUGGEST_HEADER], ids=["edit", "suggest"])

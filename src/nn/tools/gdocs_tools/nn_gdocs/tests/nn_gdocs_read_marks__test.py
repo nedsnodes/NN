@@ -5,6 +5,8 @@ suggested link with a web address in nn_gdocs_names_of_docs__test.py: test_a_rea
 
 from __future__ import annotations
 
+import json
+
 import pytest
 
 HEADER = "Owner: x · #edit\n"
@@ -73,6 +75,18 @@ def test_text_that_is_both_suggested_and_pending_deletion_has_the_mark_of_a_dele
 )
 def test_a_chip_shows_its_words_at_its_place(google, read, chip, before, after, bullet, line) -> None:
     assert read("Above.\n", before, google.chip(*chip), google.text(after, bullet=bullet), "End.\n") == f"Above.\n{line}\nEnd."
+
+
+def test_a_chip_that_is_only_suggested_or_pending_deletion_has_the_marks_of_pending_text(google, run_command, run_mcp_tool) -> None:
+    added = google.chip("dateElement", "Jan 5", inserted_by="suggest.a")
+    gone = google.chip("person", "Ann Lee", deleted_by="suggest.b")
+    doc = google.add(google.text(HEADER + "Due "), added, google.text(", then ask "), gone, google.text(" now.\n"))
+    for name in ("suggest.a", "suggest.b"):
+        doc.add_thread("suggestion", name, "The user")
+    out = run_command("read", google.doc_id).out
+    assert out["text"] == f"{HEADER}Due [+SUGGESTED_INS:<chip: Jan 5>], then ask [-SUGGESTED_DEL:<chip: Ann Lee>] now."
+    assert run_mcp_tool("gdocs_read", doc_id_or_url=google.doc_id)["text"] == out["text"]
+    assert all(name in json.dumps(out["suggestions"]) for name in ("suggest.a", "suggest.b")), out
 
 
 def test_chips_show_in_a_table_and_with_section_too(google, read, run_command, run_mcp_tool) -> None:
