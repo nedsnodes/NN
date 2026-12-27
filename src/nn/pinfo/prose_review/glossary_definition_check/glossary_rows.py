@@ -13,7 +13,7 @@ from nn.pinfo.prose_review.suggestions_accept__common import accept_suggestions
 
 _DOC_LINK_RE = re.compile(r"\[\[([^\[\]]+)\]\]")  # [[NAME]]
 _ROW_RE = re.compile(r"\|(.*?)\|(.*)\|")
-_NOT_TERMS = ("", "Term", "---")
+_NOT_TERMS = ("", "Term", "**Term**", "---")  # the export in Git has the first row in bold
 _GROUP_WORD = r"(?<!\w)(?:ordered_one_of|one_of|any_of)"
 _LISTED_MEMBERS_RE = re.compile(rf"{_GROUP_WORD}:([^.]*)")
 
@@ -25,14 +25,23 @@ class GlossaryRow:
 
 
 def read_glossary_rows(text: str) -> list[GlossaryRow]:
-    """Every term's row, in the doc's order, with only the words of each link. A row whose names are deleted by a suggestion has none, and is left out."""
-    shown = show_links_as_text(_DOC_LINK_RE.sub(r"\1", accept_suggestions(text)))
-    cells = [(match[1].strip(), match[2].strip()) for line in shown.split("\n") if (match := _ROW_RE.fullmatch(line.strip()))]
-    return [GlossaryRow(split_names(names), meaning) for names, meaning in cells if names not in _NOT_TERMS]
+    """Every term's row once the pending suggestions are accepted."""
+    return parse_glossary_rows(accept_suggestions(text))
+
+
+def parse_glossary_rows(text: str) -> list[GlossaryRow]:
+    """Every term's row, in the doc's order, with only the words of each link. The text holds no suggestion markers. A row without names is left out."""
+    cells = [(match[1].strip(), match[2].strip()) for line in show_link_words(text).split("\n") if (match := _ROW_RE.fullmatch(line.strip()))]
+    return [GlossaryRow(split_names(_drop_code_marks(names).replace(r"\_", "_")), meaning) for names, meaning in cells if names not in _NOT_TERMS]
+
+
+def show_link_words(text: str) -> str:
+    return show_links_as_text(_DOC_LINK_RE.sub(r"\1", text))
 
 
 def split_names(names: str) -> tuple[str, ...]:
-    return tuple(name for part in names.split(",") if (name := part.strip()))
+    """The names between commas, or on lines of their own in a cell: nn-gdocs read gives a line break in a cell as \\x0b."""
+    return tuple(name for part in re.split(r"[,\x0b]", names) if (name := part.strip()))
 
 
 def find_needed_rows(tested: GlossaryRow, rows: Sequence[GlossaryRow]) -> list[GlossaryRow]:

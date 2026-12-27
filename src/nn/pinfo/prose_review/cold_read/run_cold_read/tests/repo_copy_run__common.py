@@ -12,6 +12,9 @@ import threading
 from dataclasses import dataclass
 from pathlib import Path
 
+from nn.common.tests.claude_output__common import claude_output
+from nn.pinfo.prose_review.tests.live_glossary__common import GLOSSARY_CALL, live_glossary, nn_gdocs_result
+
 MODULE = "nn.pinfo.prose_review.cold_read.run_cold_read.tests.repo_copy_run__common"
 GUIDE_MARK = "zebra-crossing-rule"  # Every made-up guide holds it, so that the fake claude knows the reader that has a guide.
 
@@ -21,7 +24,7 @@ class CopyRun:
     code: int
     result: dict
     calls: list  # One for each start of claude: reader, context and input.
-    nn_gdocs_calls: list  # The subcommand of each call to nn-gdocs.
+    nn_gdocs_calls: list  # The subcommand of each call to nn-gdocs, or "glossary" for the read of NN_glossary.
 
     @property
     def started(self):
@@ -54,10 +57,13 @@ def main():
     home, calls, nn_gdocs_calls, lock = Path(case["home"]), [], [], threading.Lock()
 
     def nn_gdocs(cmd, **kwargs):
+        if cmd[3:] == GLOSSARY_CALL:
+            nn_gdocs_calls.append("glossary")
+            return nn_gdocs_result(cmd, live_glossary())
         nn_gdocs_calls.append(cmd[3])
         read = case["read"]
         check = {"output_state": "never", "doc_id": read["document_id"], "revision_id": read["revision_id"], "text": read["text"]}
-        return subprocess.CompletedProcess(cmd, 0, json.dumps(check if "check_cold_read" in cmd else read), "")
+        return nn_gdocs_result(cmd, check if "check_cold_read" in cmd else read)
 
     def claude(cmd, **kwargs):
         context = ""
@@ -71,7 +77,7 @@ def main():
         if findings is None:
             return subprocess.CompletedProcess(cmd, 1, "", "it broke\n")
         reply = json.dumps({"output_state": "answered", "findings": findings})
-        return subprocess.CompletedProcess(cmd, 0, json.dumps({"result": reply, "total_cost_usd": 0.1}), "")
+        return subprocess.CompletedProcess(cmd, 0, claude_output(reply, total_cost_usd=0.1), "")
 
     code = run_cold_read_cli(
         case["argv"],

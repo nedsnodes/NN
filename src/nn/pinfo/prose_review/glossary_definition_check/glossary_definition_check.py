@@ -37,6 +37,7 @@ from nn.common.external_tool_wrapper__common import ExternalToolTypeError, read_
 from nn.common.nn_gdocs_run__common import run_nn_gdocs
 from nn.common.prompt_file__common import read_prompt_file
 from nn.pinfo.prose_review.glossary_definition_check.glossary_rows import GlossaryRow, find_needed_rows, read_glossary_rows
+from nn.pinfo.prose_review.glossary_read__common import GLOSSARY_DOC_ID
 
 TOOL_NAME = "glossary_definition_check"
 COMMAND = f"uv run --project ~/NN python -m nn.pinfo.prose_review.{TOOL_NAME}"
@@ -45,7 +46,6 @@ SETUP_FILE = FOLDER / "glossary_definition_check__mini_agent_setup.json"
 PROMPT_FILE = FOLDER / "glossary_definition_check__prompt.md"
 NN_GDOCS = Path(".local/share/nn-gdocs-venv/bin/nn-gdocs")  # in the home folder
 PACK_FOLDER = Path(".local/state/nn-agents/mini-agent-packs")  # in the home folder
-GLOSSARY_DOC_ID = "1tG8WskFXqxwjaNfmX0qbEeUDJixIcfXAnY7zp1RS-cA"
 MAX_BATCH_TERMS = 8
 READERS = 3
 READERS_AT_ONCE = 10
