@@ -311,7 +311,9 @@ def plan_repo(repo: Path, job: Job, matcher: NameMatcher, plan: Plan) -> None:
         new_path = _new_name(path, matcher, job.decisions)
         why = why_kept(path, job)
         if not why:
-            plan.places += [place for place in places_in(REPO_NAME, path, path, matcher, job.decisions, is_code=True) if place.unsure]
+            plan.places += [
+                place for place in places_in(REPO_NAME, path, path, matcher, job.decisions, is_code=True) if place.unsure or path.startswith(WORKFLOWS)
+            ]
         if new_path != path and not why and not path.startswith((WORKFLOWS, WORKFLOWS_STAGED)):
             plan.moves.append({"old": path, "new": new_path})
         full = repo / path
@@ -449,7 +451,8 @@ def workflows_in_the_way(repo: Path, job: Job, plan: Plan, matcher: NameMatcher)
     for path in sorted({place.path for place in plan.places if place.group in (REPO, REPO_NAME) and place.path.startswith(WORKFLOWS)}):
         staged = _staged_workflow(path, matcher, job.decisions)
         there, new = _read_text(repo / staged), _new_text(path, _read_text(repo / path) or "", job, matcher, frozenset())
-        if there is not None and new != _read_text(repo / path) and there != new:
+        is_changed = new != _read_text(repo / path) or _new_name(path, matcher, job.decisions) != path
+        if there is not None and is_changed and there != new:
             found.append(f"{staged} is there already with other changes; {path} can be renamed once those are live")
     return found
 
@@ -464,11 +467,13 @@ def change_repo(repo: Path, job: Job, plan: Plan, matcher: NameMatcher, *, group
     """Change the files of these groups and move the renamed ones with git mv; return the files and links that changed. Undo it with git."""
     later = later or LaterExports()
     changed = []
-    for path in sorted({place.path for place in plan.places if place.group in groups}):
+    renamed_workflows = {place.path for place in plan.places if place.group == REPO_NAME and place.path.startswith(WORKFLOWS)}
+    for path in sorted({place.path for place in plan.places if place.group in groups} | renamed_workflows):
         text = _read_text(repo / path) or ""
         new_text = _new_text(path, text, job, matcher, later.names)
         target = _staged_workflow(path, matcher, job.decisions) if path.startswith(WORKFLOWS) else path
-        if new_text != text and new_text != _read_text(repo / target):
+        is_renamed = path.startswith(WORKFLOWS) and _new_name(path, matcher, job.decisions) != path
+        if (new_text != text or is_renamed) and new_text != _read_text(repo / target):
             (repo / target).parent.mkdir(parents=True, exist_ok=True)
             (repo / target).write_bytes(new_text.encode())
             changed.append(target)
