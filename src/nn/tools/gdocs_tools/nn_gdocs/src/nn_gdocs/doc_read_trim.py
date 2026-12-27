@@ -111,7 +111,7 @@ def trim_doc_read(
         "output_state": str(result.get("output_state") or "ok"),
         **{
             key: result[key]
-            for key in ("document_id", "title", "revision_id", "tab_id", "tabs", "url", "cold_read", "applied_suggestion_ids", *DRIVE_VALUE_KEYS)
+            for key in ("document_id", "title", "revision_id", "tab_id", "tabs", "url", "cold_read", "applied_suggestion_ids", "warnings", *DRIVE_VALUE_KEYS)
             if key in result
         },
     }

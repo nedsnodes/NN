@@ -2385,6 +2385,17 @@ def how_to_change(raw: dict[str, Any], tab_id: str | None, tab_id_only: bool) ->
     )
 
 
+def _warn_of_unverified_revision(accepted: dict[str, Any], inline: dict[str, Any]) -> list[str]:
+    """A warning if Google didn't say which version of a doc two reads gave, as it does for an account that may only comment."""
+    if accepted.get("revisionId") and inline.get("revisionId"):
+        return []
+    warning = (
+        "Google gave no revisionId, because this account can't edit the doc. If someone edited the doc during this read, "
+        "applied_suggestion_ids may not fit the text."
+    )
+    return [warning]
+
+
 class GoogleDocsClient:
     """HTTP client for Google Docs v1 + Drive v3 authenticated as one named agent."""
 
@@ -2514,10 +2525,10 @@ class GoogleDocsClient:
 
         extra_fields: dict[str, Any] = {}
         applied_suggestion_ids: list[str] | None = None
-        revision_unverified = False
+        warnings: list[str] = []
         if pending_suggestions == "apply":
             raw, raw_inline = self._get_raw_doc_with_suggestions_accepted(doc_id, include_comments=False)
-            revision_unverified = raw.get("revisionId") is None or raw_inline.get("revisionId") is None
+            warnings += _warn_of_unverified_revision(raw, raw_inline)
             applied_suggestion_ids = collect_tab_suggestion_ids(raw_inline, tab_id=effective_tab, tab_id_only=tab_id_only)
         else:
             raw = self.get_raw_doc(doc_id, include_comments=False, suggestions_view_mode="PREVIEW_WITHOUT_SUGGESTIONS")
@@ -2531,12 +2542,6 @@ class GoogleDocsClient:
         extra_fields["dropped_elements"] = rendered.dropped_elements
         if applied_suggestion_ids is not None:
             extra_fields["applied_suggestion_ids"] = applied_suggestion_ids
-        warnings: list[str] = []
-        if revision_unverified:
-            warnings.append(
-                "Revision not verified between PREVIEW_SUGGESTIONS_ACCEPTED and SUGGESTIONS_INLINE reads "
-                "(Docs API omitted revisionId, e.g. commenter-only access)."
-            )
         if rendered.skipped_tabs:
             extra_fields["skipped_tabs"] = rendered.skipped_tabs
             warnings.append(
@@ -2831,8 +2836,8 @@ class GoogleDocsClient:
             if accepted.get("revisionId") == inline.get("revisionId"):
                 return accepted, inline
         raise RevisionConflictError(
-            f"The doc changed between a read with its suggestions accepted (revision {accepted.get('revisionId')!r}) "
-            f"and one with them inline ({inline.get('revisionId')!r}), twice. Run the same command again."
+            f"Doc {doc_id} changed twice while it was read, so its text with the suggestions accepted and its list of suggestions don't fit together. "
+            "Run the same command again once. If it fails the same way, someone is editing the doc: wait until they have stopped."
         )
 
     def read_doc(
@@ -2873,6 +2878,8 @@ class GoogleDocsClient:
         if shown is not raw:
             out["applied_suggestion_ids"] = collect_tab_suggestion_ids(raw, tab_id=effective_tab, tab_id_only=tab_id_only)
             out["suggestion_threads"] = raw.get("suggestions", [])
+            if warnings := _warn_of_unverified_revision(shown, raw):
+                out["warnings"] = warnings
         out["comments"] = comments_with_text_gone(raw)
         out["output_state"] = "ok"
         out["url"] = doc_url(str(out["document_id"]))
