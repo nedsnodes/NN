@@ -13,14 +13,14 @@ import sys
 from collections import Counter
 from collections.abc import Callable, Iterable, Sequence
 from concurrent.futures import ThreadPoolExecutor
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from fnmatch import fnmatch
 from itertools import pairwise
 from pathlib import Path
 from typing import Any
 
 from nn.PIA.prose_info.plain_text_masters_export.plain_text_masters_export import PLAIN_TEXT_MASTERS
-from nn.tools.meta_tools.rename_or_move_everywhere.name_matching import AGENT, GITHUB_APP, KINDS, WORD, Hit, NameMatcher, Rename
+from nn.tools.meta_tools.rename_or_move_everywhere.name_matching import AGENT, GITHUB_APP, KINDS, WORD, Hit, NameMatcher, Rename, stands_in_new
 
 TOOL_NAME = "rename_or_move_everywhere"
 MANIFEST = "docs_export_manifest.json"
@@ -139,7 +139,20 @@ def read_job(text: str) -> Job:
     agents = Counter(rename.new for rename in renames if rename.kind == AGENT)
     if twice := [name for name, count in agents.items() if count > 1]:
         raise ValueError(f"two agents can't both become {twice[0]}")
-    return Job(renames, data.get("keep") or {}, tuple(Decision(**item) for item in data.get("decisions") or []), tuple(data.get("drive_folders") or ()))
+    matcher = NameMatcher(renames)
+    decisions = []
+    for item in data.get("decisions") or []:
+        decision = Decision(**item)
+        new_path = with_changes(decision.path, changes_in(decision.path, decision.path, matcher, (), is_code=True)[0])
+        decisions += [decision, replace(decision, path=new_path)] if new_path != decision.path else [decision]  # its file may have moved already
+    return Job(renames, data.get("keep") or {}, tuple(decisions), tuple(data.get("drive_folders") or ()))
+
+
+def warn_of_chains(job: Job) -> list[str]:
+    """The names that a second run would take for old ones."""
+    olds = {(rename.old, rename.kind == WORD) for rename in job.renames}
+    both = sorted({rename.new for rename in job.renames if (rename.new, rename.kind == WORD) in olds})
+    return [f"{name} is a new name and an old one, so a second run would rename it again: run each action only once" for name in both]
 
 
 def _line_of(text: str, at: int) -> tuple[int, str]:
@@ -164,7 +177,8 @@ def decision_for(path: str, text: str, hit: Hit, decisions: Sequence[Decision]) 
         at = text.find(decision.find, max(0, hit.start - len(decision.find)))
         while 0 <= at <= hit.start:
             if hit.end <= at + len(decision.find):
-                return at, decision
+                is_done = decision.new is not None and stands_in_new(text, at, at + len(decision.find), decision.find, decision.new)
+                return at, replace(decision, new=None, why="it has its new wording") if is_done else decision
             at = text.find(decision.find, at + 1)
     return None
 
@@ -223,6 +237,11 @@ def places_in(group: str, path: str, text: str, matcher: NameMatcher, decisions:
 def _new_name(name: str, matcher: NameMatcher, decisions: Sequence[Decision]) -> str:
     """The new path or title. What still needs a decision keeps its old name."""
     return with_changes(name, changes_in(name, name, matcher, decisions, is_code=True)[0])
+
+
+def _with_new_folders(path: str, matcher: NameMatcher, decisions: Sequence[Decision]) -> str:
+    """The new path of a file that keeps its own name."""
+    return "/".join([*_new_name(path, matcher, decisions).split("/")[:-1], path.rsplit("/", 1)[-1]])
 
 
 def why_kept(path: str, job: Job) -> str | None:
@@ -286,13 +305,14 @@ def tracked_files(repo: Path) -> list[str]:
 def plan_repo(repo: Path, job: Job, matcher: NameMatcher, plan: Plan) -> None:
     files = tracked_files(repo)
     exported, manifest = exported_files(repo, files)
-    exported |= {_new_name(path, matcher, job.decisions) for path in exported}  # after the moves, until the manifest is written anew
+    # After the moves, until the manifest is written anew; with --exports_later only the folders get their new names.
+    exported |= {name for path in exported for name in (_new_name(path, matcher, job.decisions), _with_new_folders(path, matcher, job.decisions))}
     for path in files:
         new_path = _new_name(path, matcher, job.decisions)
         why = why_kept(path, job)
         if not why:
             plan.places += [place for place in places_in(REPO_NAME, path, path, matcher, job.decisions, is_code=True) if place.unsure]
-        if new_path != path and not why:
+        if new_path != path and not why and not path.startswith((WORKFLOWS, WORKFLOWS_STAGED)):
             plan.moves.append({"old": path, "new": new_path})
         full = repo / path
         if full.is_symlink():
@@ -419,18 +439,35 @@ def undecided(plan: Plan) -> list[Place]:
     return [place for place in plan.places if place.unsure and place.decided is None and place.group not in DECIDED_ELSEWHERE]
 
 
-def change_repo(repo: Path, job: Job, plan: Plan, matcher: NameMatcher, *, groups: Sequence[str], names_for_later: frozenset[str] = frozenset()) -> list[str]:
-    """Change the files of these groups and move the renamed ones with git mv; return the files and links that changed. Undo it with git.
+def _staged_workflow(path: str, matcher: NameMatcher, decisions: Sequence[Decision]) -> str:
+    return _new_name(path, matcher, decisions).replace(WORKFLOWS, WORKFLOWS_STAGED, 1)
 
-    names_for_later: file names that stay for now, and so do the references to them.
-    """
+
+def workflows_in_the_way(repo: Path, job: Job, plan: Plan, matcher: NameMatcher) -> list[str]:
+    """The staged workflows that hold something else than what the rename would write there."""
+    found = []
+    for path in sorted({place.path for place in plan.places if place.group in (REPO, REPO_NAME) and place.path.startswith(WORKFLOWS)}):
+        staged = _staged_workflow(path, matcher, job.decisions)
+        there, new = _read_text(repo / staged), _new_text(path, _read_text(repo / path) or "", job, matcher, frozenset())
+        if there is not None and new != _read_text(repo / path) and there != new:
+            found.append(f"{staged} is there already with other changes; {path} can be renamed once those are live")
+    return found
+
+
+def _new_text(path: str, text: str, job: Job, matcher: NameMatcher, names_for_later: frozenset[str], *, is_link: bool = False) -> str:
+    changes, _ = changes_in(path, text, matcher, job.decisions, is_code=is_link or not path.endswith(".md"))
+    stay = [match.span() for name in names_for_later for match in re.finditer(re.escape(name), text)]
+    return with_changes(text, [change for change in changes if not any(start <= change.start and change.end <= end for start, end in stay)])
+
+
+def change_repo(repo: Path, job: Job, plan: Plan, matcher: NameMatcher, *, groups: Sequence[str], later: LaterExports | None = None) -> list[str]:
+    """Change the files of these groups and move the renamed ones with git mv; return the files and links that changed. Undo it with git."""
+    later = later or LaterExports()
     changed = []
     for path in sorted({place.path for place in plan.places if place.group in groups}):
         text = _read_text(repo / path) or ""
-        changes, _ = changes_in(path, text, matcher, job.decisions, is_code=not path.endswith(".md"))
-        stay = [match.span() for name in names_for_later for match in re.finditer(re.escape(name), text)]
-        new_text = with_changes(text, [change for change in changes if not any(start <= change.start and change.end <= end for start, end in stay)])
-        target = path.replace(WORKFLOWS, WORKFLOWS_STAGED, 1) if path.startswith(WORKFLOWS) else path
+        new_text = _new_text(path, text, job, matcher, later.names)
+        target = _staged_workflow(path, matcher, job.decisions) if path.startswith(WORKFLOWS) else path
         if new_text != text and new_text != _read_text(repo / target):
             (repo / target).parent.mkdir(parents=True, exist_ok=True)
             (repo / target).write_bytes(new_text.encode())
@@ -438,7 +475,7 @@ def change_repo(repo: Path, job: Job, plan: Plan, matcher: NameMatcher, *, group
     for path in sorted({place.path for place in plan.places if place.group == REPO_LINK}):
         link = repo / path
         target = str(link.readlink())
-        if (new_target := with_changes(target, changes_in(path, target, matcher, job.decisions, is_code=True)[0])) != target:
+        if (new_target := _new_text(path, target, job, matcher, later.names, is_link=True)) != target:
             link.unlink()
             link.symlink_to(new_target)
             changed.append(path)
@@ -449,6 +486,13 @@ def change_repo(repo: Path, job: Job, plan: Plan, matcher: NameMatcher, *, group
             if folder == repo or any(folder.iterdir()):
                 break
             folder.rmdir()
+            if new_folder := later.links.get(str(folder.relative_to(repo))):
+                folder.symlink_to(new_folder)
+                break
+    if later.manifest:  # last, because a run that goes on after a stop learns from the old one which files an export writes
+        path, text = later.manifest
+        if text != _read_text(repo / path):
+            (repo / path).write_bytes(text.encode())
     return changed
 
 
@@ -476,28 +520,30 @@ class LaterExports:
 
     links: dict[str, str] = field(default_factory=dict)  # each old folder's path -> the new folder's name, so that old relative links still work
     names: frozenset[str] = frozenset()  # the files' names, which references must keep too
-    manifest: tuple[str, str] | None = None  # its path and new text
+    manifest: tuple[str, str] | None = None  # its new path and new text
 
 
-def leave_exports_for_later(repo: Path, plan: Plan) -> LaterExports:
+def leave_exports_for_later(repo: Path, job: Job, plan: Plan, matcher: NameMatcher) -> LaterExports:
     """Take the exported files' new names out of the plan's moves; write nothing."""
     exported, manifest = exported_files(repo, tracked_files(repo))
     links = {}
-    names = set()
+    new_paths = {path: path if why_kept(path, job) else _with_new_folders(path, matcher, job.decisions) for path in exported}
+    names = {path.rsplit("/", 1)[-1] for path in exported if not why_kept(path, job)}
+    names |= {name.replace("_", r"\_") for name in names}
+    exported |= set(new_paths.values())
     for move in plan.moves:
         old, new = move["old"].split("/"), move["new"].split("/")
-        if move["old"] in exported and new[-1] != old[-1]:
-            names |= {old[-1], old[-1].replace("_", r"\_")}
+        if move["old"] in exported:
             move["new"] = "/".join([*new[:-1], old[-1]])
         for at, (old_name, new_name) in enumerate(zip(old[:-1], new[:-1], strict=True)):
             if old_name != new_name:
                 links["/".join([*new[:at], old_name])] = new_name
     new_manifest = None
     if manifest:
-        text = (repo / manifest).read_text(encoding="utf-8")
-        for move in plan.moves:
-            text = text.replace(f'"{move["old"]}"', f'"{move["new"]}"')
-        new_manifest = (manifest, text)
+        text = _read_text(repo / manifest) or ""
+        for old_path, new_path in new_paths.items():
+            text = text.replace(f'"{old_path}"', f'"{new_path}"')
+        new_manifest = (next((move["new"] for move in plan.moves if move["old"] == manifest), manifest), text)
     plan.moves = [move for move in plan.moves if move["old"] != move["new"]]
     plan.collisions = collisions_of(repo, plan.moves)
     return LaterExports(links, frozenset(names), new_manifest)

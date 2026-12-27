@@ -33,6 +33,8 @@ from nn.tools.meta_tools.rename_or_move_everywhere.rename_or_move_everywhere imp
     plan_repo,
     read_job,
     undecided,
+    warn_of_chains,
+    workflows_in_the_way,
 )
 
 EXIT_CODES = {
@@ -163,14 +165,21 @@ def _docs_only_if_named(home: Path) -> frozenset[str]:
 
 
 def _apply_docs(args: argparse.Namespace, job: Job, journal: Journal) -> dict[str, Any]:
-    only = None if args.docs == "all" else frozenset(args.docs.split(","))
+    only = None if args.docs == "all" else frozenset(document_id.strip() for document_id in args.docs.split(","))
     scope = docs_rename.DocsScope(
         args.folder or "", only, "edit" if args.suggest_docs == "edit" else "auto", args.what, _docs_only_if_named(_home(args)) if only is None else frozenset()
     )
     docs = docs_rename.Docs(args.account, journal)
     apply = docs_rename.rename_titles if args.action == TITLES else docs_rename.rename_text
     report = apply(docs, job, scope, dry_run=args.dry_run)
+    unknown = sorted((only or frozenset()) - set(report.pop("seen")))
+    warnings = []
+    if args.action == TITLES:
+        report["left"] += [f"--docs: {document_id} is no file in the NN folder and not under drive_folders" for document_id in unknown]
+    else:
+        warnings = [f"--docs: {document_id} holds no old or new name, or isn't an NN doc" for document_id in unknown]
     return {
+        "warnings": warnings,
         "output_state": "partly_applied" if report["left"] else "would_apply" if args.dry_run else "applied",
         "dry_run": args.dry_run,
         **report,
@@ -182,15 +191,10 @@ def _apply_repo(args: argparse.Namespace, job: Job) -> dict[str, Any]:
     matcher, plan, repo = NameMatcher(job.renames), Plan(), args.repo.resolve()
     plan_repo(repo, job, matcher, plan)
     not_emptied = folders_not_emptied(repo, plan) if args.exports_later else []
-    later = leave_exports_for_later(repo, plan) if args.exports_later else LaterExports()
-    if refusals := [*plan.collisions, *not_emptied]:
+    later = leave_exports_for_later(repo, job, plan, matcher) if args.exports_later else LaterExports()
+    if refusals := [*plan.collisions, *not_emptied, *workflows_in_the_way(repo, job, plan, matcher)]:
         return {"output_state": "refused", "changed": False, "reasons": refusals}
-    if later.manifest:
-        path, text = later.manifest
-        (repo / path).write_text(text, encoding="utf-8")
-    files = change_repo(repo, job, plan, matcher, groups=(REPO,), names_for_later=later.names)
-    for path, target in later.links.items():
-        (repo / path).symlink_to(target)
+    files = change_repo(repo, job, plan, matcher, groups=(REPO,), later=later)
     left = [f"{place.path}, line {place.line}: {place.longer_name!r} needs a decision" for place in undecided(plan)]
     staged = [path for path in files if path.startswith(WORKFLOWS_STAGED)]
     return {
@@ -201,7 +205,10 @@ def _apply_repo(args: argparse.Namespace, job: Job) -> dict[str, Any]:
         "links": later.links,
         "left": left,
         "reasons": [f"{len(left)} places need a decision; they are under left"] if left else [],
-        "warnings": [f"{path} takes the place of the live workflow through pull_request_workflow_push, because no agent can push it" for path in staged],
+        "warnings": [
+            f"{path} takes the place of the live workflow through pull_request_workflow_push, because no agent can push it; if its file name changed, ask nn-leader to delete the old one"
+            for path in staged
+        ],
     }
 
 
@@ -270,6 +277,11 @@ def _check_arguments(parser: argparse.ArgumentParser, args: argparse.Namespace) 
 
 def _run(args: argparse.Namespace) -> dict[str, Any]:
     job = read_job(_read_file(args.names_file))
+    output = _run_job(args, job)
+    return {**output, "warnings": [*warn_of_chains(job), *output.get("warnings", [])]}
+
+
+def _run_job(args: argparse.Namespace, job: Job) -> dict[str, Any]:
     if args.action in (PLAN, CHECK):
         return _plan_or_check(args, job)
     if args.action == REPO_FILES:
@@ -294,7 +306,7 @@ def run_rename_or_move_everywhere_cli(argv: Sequence[str] | None = None) -> int:
     args = parser.parse_args(argv)
     _check_arguments(parser, args)
     try:
-        output = {"warnings": [], **_run(args)}
+        output = _run(args)
     except Exception as error:  # noqa: BLE001
         changed = False if args.action in (PLAN, CHECK) or args.dry_run else None
         output = {"output_state": "error", "changed": changed, "reasons": [f"{type(error).__name__}: {error}", *_how_to_go_on(args)], "warnings": []}

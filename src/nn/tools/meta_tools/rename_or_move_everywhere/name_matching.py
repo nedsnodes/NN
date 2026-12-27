@@ -95,6 +95,8 @@ class NameMatcher:
         longer = f"{before}{plain}{after}"
         inside = (before and not before.endswith("__")) or (after and not after.startswith("__"))
         exact = [rename for rename in renames if rename.old == plain]
+        if any(stands_in_new(text, start, end, rename.old, rename.new) for rename in exact):
+            return None
         if inside and _is_part_of_a_word(plain, before, after, bool(exact)):
             return None
         if inside or not exact:
@@ -106,6 +108,17 @@ class NameMatcher:
             new = as_name[0].new
             return Hit(start, end, match[0], new.replace("_", r"\_") if _escapes_underscores(text, start, end) else new, None, longer)
         return Hit(start, end, match[0], next(rename.new for rename in exact if rename.kind == WORD), IN_SENTENCE, longer)
+
+
+def stands_in_new(text: str, start: int, end: int, old: str, new: str) -> bool:
+    """Whether this old text stands inside its new text already, as red_car in red_car__common after a first run."""
+    at = new.find(old)
+    while at >= 0:
+        first = start - at
+        if first >= 0 and text[first : first + len(new)] == new and first + len(new) >= end:
+            return True
+        at = new.find(old, at + 1)
+    return False
 
 
 def _is_part_of_a_word(plain: str, before: str, after: str, is_exact: bool) -> bool:

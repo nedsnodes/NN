@@ -219,28 +219,32 @@ def refuse_undo_unless_parked(machine: Machine, job: Job) -> None:
 
 
 def _config_with_old_names(now: str, step: dict[str, Any], job: Job) -> tuple[str, list[str]]:
-    """nn-agents.json was changed after the rename, so put back only what the rename changed; name the agents whose own entries were changed since."""
-    config = json.loads(now)
-    before, after = (json.loads(step[key])["agents"] for key in ("before", "after"))
-    old_names = {rename.new: rename.old for rename in job.renames if rename.kind == AGENT and rename.old in before}
-    agents, changed_since = {}, []
-    for name, entry in config["agents"].items():
-        old = old_names.get(name)
-        if old and entry != after.get(name):
-            changed_since.append(old)
-            own = {key: before[old].get(key, value) if value == after.get(name, {}).get(key) else value for key, value in entry.items()}
-            agents[old] = {**{key: value for key, value in before[old].items() if key not in after.get(name, {})}, **own}
-        else:
-            agents[old or name] = before[old] if old else entry
-    config["agents"] = agents
-    return json.dumps(config, indent=2, ensure_ascii=False) + "\n", changed_since
+    """nn-agents.json was changed after the rename, so put back only what the rename changed; name the settings that were changed since."""
+    current, before, after = json.loads(now), json.loads(step["before"]), json.loads(step["after"])
+    old_names = {rename.new: rename.old for rename in job.renames if rename.kind == AGENT and rename.old in before["agents"]}
+    for config in (current, after):
+        config["agents"] = {old_names.get(name, name): entry for name, entry in config["agents"].items()}
+    changed_since: list[str] = []
+    return json.dumps(_taken_back(current, before, after, "", changed_since), indent=2, ensure_ascii=False) + "\n", changed_since
+
+
+def _taken_back(now: Any, before: Any, after: Any, path: str, changed_since: list[str]) -> Any:
+    """now, with before wherever it still is as after; path and changed_since are for naming the places where both changed."""
+    if now == after:
+        return before
+    if isinstance(now, dict) and isinstance(before, dict) and isinstance(after, dict):
+        inner = {key: _taken_back(value, before.get(key), after.get(key), f"{path}.{key}".strip("."), changed_since) for key, value in now.items()}
+        return {**inner, **{key: value for key, value in before.items() if key not in after and key not in now}}
+    if before != after:
+        changed_since.append(path)
+    return now
 
 
 def files_of_new_names(machine: Machine, job: Job) -> list[str]:
     """What an agent got under its new name only, which no step of the journal can take back."""
     folders = (".config/nn-agents", ".local/state/nn-agents", ".local/state/nn-agents/claude_tmp", "NN-worktrees")
     names = [rename.new for rename in job.renames if rename.kind == AGENT]
-    others = other_agents(machine.home, job)
+    others = [*other_agents(machine.home, job), *(rename.old for rename in job.renames if rename.kind == AGENT)]
     paths = [path for folder in folders if (machine.home / folder).is_dir() for path in sorted((machine.home / folder).iterdir())]
     return [
         f"{path} is there from the time under the new name; look whether anything in it is still needed"
@@ -277,11 +281,14 @@ def rename_machine(machine: Machine, job: Job) -> dict[str, Any]:
     if agents:
         config = machine.path(AGENTS_CONFIG)
         old_text = config.read_bytes().decode("utf-8")
+        first_text = next(
+            (step["before"] for step in machine.journal.steps.values() if step.get("path") == str(config) and step["state"] != "undone"), old_text
+        )
         machine.by_hand += [
-            f"{name} works without its GitHub App; once the App has the new name, set github_app to true" for name in _renamed_with_app(old_text, job)
+            f"{name} works without its GitHub App; once the App has the new name, set github_app to true" for name in _renamed_with_app(first_text, job)
         ]
         for agent in agents:
-            if (machine.home / ".local/state/nn-agents" / f"{agent.old}-session.json").exists():
+            if any((machine.home / ".local/state/nn-agents" / f"{name}-session.json").exists() for name in (agent.old, agent.new)):
                 machine.by_hand.append(f"{agent.new} has a parked session that belongs to its old worktree path; start it with named_agent_start --fresh")
         if (new_text := renamed_config(old_text, job, matcher)) != old_text:
             machine.write(config, new_text, before=old_text)
@@ -305,8 +312,9 @@ def rename_machine(machine: Machine, job: Job) -> dict[str, Any]:
             machine.move_worktree(old, new)
         else:
             machine.move(old, new)
+    moved = {step["new"] for step in machine.journal.steps.values() if step["kind"] == WORKTREE and step["state"] != "undone"}
     for worktree in sorted(worktrees.iterdir()) if worktrees.is_dir() else ():
-        if any(belongs_to(worktree.name, agent.new, others) for agent in agents):
+        if str(worktree) in moved or any(belongs_to(worktree.name, agent.new, others) for agent in agents):
             machine.renew_environments(worktree, must_have_one=any(worktree.name == agent.new for agent in agents))
     _record_agents(machine, [(agent.old, agent.new) for agent in agents])
     return {"changed": len(machine.journal.steps) > first_step, "steps": len(machine.journal.steps) - first_step, "by_hand": machine.by_hand}
@@ -399,7 +407,7 @@ def _take_back(machine: Machine, step: dict[str, Any], job: Job) -> str | None:
             text, changed_since = _config_with_old_names(now, step, job)
             _replace_file(path, text)
             if changed_since:
-                machine.warnings.append(f"{path}: someone changed the settings of {', '.join(changed_since)} after the rename; those changes stay")
+                machine.warnings.append(f"{path}: someone changed {', '.join(changed_since)} after the rename; look whether an old name must go back there")
             return None
         if now != step["after"]:
             return f"{path} was changed after the rename, so it is left as it is; its old text is in the journal"
