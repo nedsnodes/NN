@@ -139,7 +139,11 @@ def find_merge_blockers(pr: dict, reviews: list[dict], checks: list[dict], *, ch
     for check in checks:
         if check.get("status") != "completed":
             blockers.append(f"check {check['name']} is still {check.get('status')}")
-        elif check.get("conclusion") not in ("success", "skipped", "neutral"):
+        elif check.get("conclusion") == "skipped":
+            blockers.append(
+                f"check {check['name']} was skipped, so nothing was tested: wait for the run that starts when a draft is marked ready, or close and reopen the PR to start one"
+            )
+        elif check.get("conclusion") not in ("success", "neutral"):
             blockers.append(f"check {check['name']} concluded {check.get('conclusion')}")
 
     latest: dict[str, dict] = {}
