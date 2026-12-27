@@ -53,6 +53,14 @@ def _hook_block(text: str, call_id: str = "t1") -> Record:
     return {"type": "attachment", "attachment": {"type": "hook_blocking_error", "blockingError": {"blockingError": text}, "toolUseID": call_id}}
 
 
+def _hook_success(content: str, stdout: str = "", call_id: str = "t1") -> Record:
+    return {"type": "attachment", "attachment": {"type": "hook_success", "content": content, "stdout": stdout, "toolUseID": call_id}}
+
+
+def _decided(result: Record, decision: str) -> Record:
+    return result | {"permissionDecision": {"decision": decision}}
+
+
 class Transcripts:
     """A temporary home folder with made-up transcripts."""
 
@@ -126,6 +134,7 @@ def transcripts(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> Transcrip
         (_queued(PEER.format("a boom"), "peer"), "peer"),
         (_user("<task-notification>boom</task-notification>", "task-notification"), "program"),
         (_queued("<task-notification>boom</task-notification>", "task-notification"), "program"),
+        (_user("<task-notification><summary>Agent finished</summary><result>The report: boom</result></task-notification>", "task-notification"), "program"),
         (_user("Base directory for this skill: boom", None), "program"),
         (_said("API Error: boom", "<synthetic>"), "program"),
         (_said("a boom"), "agent"),
@@ -137,7 +146,11 @@ def transcripts(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> Transcrip
         (_result([{"type": "text", "text": "quiet"}, {"type": "text", "text": "a boom"}]), "result"),
         (_result("a boom", failed=True), "failed"),
         (_hook_context("quiet", "a boom"), "hook"),
+        (_decided(_result("a boom"), "accept"), "result"),
+        (_decided(_result("a boom"), "deny"), "failed"),
+        (_decided(_result("a boom", failed=True), "accept"), "failed"),
         (_hook_block("a boom"), "hook"),
+        (_hook_success("a boom", "a boom\n"), "hook"),
     ],
 )
 def test_each_event_has_one_kind(transcripts: Transcripts, record: Record, kind: str) -> None:
@@ -164,8 +177,7 @@ def test_a_slash_command_counts_with_its_arguments(transcripts: Transcripts) -> 
 
 
 def test_what_is_not_part_of_an_event_is_not_searched(transcripts: Transcripts) -> None:
-    success = {"type": "attachment", "attachment": {"type": "hook_success", "content": "boom", "stdout": "boom", "toolUseID": "t1"}}
-    transcripts.write(_call("Bash", {"command": "true", "description": "boom"}), success)
+    transcripts.write(_call("Bash", {"command": "true", "description": "boom"}), _hook_success("", "boom"))
     assert transcripts.kinds() == {}
 
 
@@ -181,6 +193,13 @@ def test_the_input_of_other_calls_is_searched_as_its_text(transcripts: Transcrip
         _call("Write", {"file_path": "/a/b", "content": 'the big\nboom of a "café"'}), _call("Other", {"limit": 731, "deep": {"key": ["value-9"]}})
     )
     for text in ("big boom", "café", 'a "café"', "content: the big", "file_path: /a/b", "limit: 731", "value-9"):
+        assert transcripts.kinds(text) == {"call": 1}, text
+
+
+def test_nested_input_of_a_call_is_searched_as_its_text(transcripts: Transcripts) -> None:
+    changes = [{"op": "append", "text": "quiet"}, {"op": "replace", "find": "x", "text": 'say "yes"\nto the café'}]
+    transcripts.write(_call("mcp__gdocs__apply", {"doc": "d1", "changes": changes}))
+    for text in ('say "yes" to the café', 'text: say "yes"', "op: replace"):
         assert transcripts.kinds(text) == {"call": 1}, text
 
 
@@ -241,20 +260,39 @@ def test_a_copied_record_counts_once(transcripts: Transcripts) -> None:
     assert transcripts.kinds() == {"agent": 2, "user": 2}
 
 
+def test_parallel_calls_in_a_copied_record_each_count_once(transcripts: Transcripts) -> None:
+    calls = [{"type": "tool_use", "id": call_id, "name": "Bash", "input": {"command": "echo boom"}} for call_id in ("p1", "p2")]
+    results = [{"type": "tool_result", "tool_use_id": call_id, "content": "boom", "is_error": False} for call_id in ("p1", "p2")]
+    records = [_assistant(calls) | {"uuid": "copy-1"}, _user(results, None) | {"uuid": "copy-2"}]
+    transcripts.write(*records)
+    transcripts.write(*records, file="resumed.jsonl")
+    assert transcripts.kinds() == {"call": 2, "result": 2}
+
+
 def test_a_search_never_finds_itself(transcripts: Transcripts) -> None:
     search = "uv run python -m nn.operations.maintenance.transcript_search boom"
     transcripts.write(
         _call("Bash", {"command": search}, "s1"),
         _hook_context("boom", call_id="s1"),
         _result("boom", call_id="s1"),
-        _call("Agent", {"prompt": f"Run {search}"}, "s2"),
+        _call("Bash", {"command": search}, "s2"),
         _result("boom", failed=True, call_id="s2"),
         _hook_block("boom", call_id="s2"),
-        _call("Bash", {"command": "echo boom"}, "s3"),
-        _result("boom", call_id="s3"),
+        _hook_success("boom", call_id="s2"),
+    )
+    assert transcripts.kinds() == {}
+
+
+def test_what_else_names_the_search_is_found(transcripts: Transcripts) -> None:
+    transcripts.write(
+        _call("Agent", {"prompt": "Run transcript_search boom"}, "s1"),
+        _result("boom", call_id="s1"),
+        _hook_context("boom", call_id="s1"),
+        _call("Bash", {"command": "echo boom"}, "s2"),
+        _result("transcript_search finds boom", failed=True, call_id="s2"),
         _user("transcript_search finds boom"),
     )
-    assert transcripts.kinds() == {"call": 1, "result": 1, "user": 1}
+    assert transcripts.kinds() == {"call": 2, "result": 1, "hook": 1, "failed": 1, "user": 1}
 
 
 # The output
@@ -274,9 +312,10 @@ def test_a_hit_says_when_who_what_and_where(transcripts: Transcripts) -> None:
     assert output["transcripts"][SESSION[:8]] == str(path)
 
 
-def test_a_subagents_hit_shows_its_own_id(transcripts: Transcripts) -> None:
+@pytest.mark.parametrize("name", ["agent-abcdef1234", "agent-acompact-abcdef1234"], ids=["subagent", "compaction"])
+def test_a_subagents_hit_shows_its_own_id(transcripts: Transcripts, name: str) -> None:
     main = transcripts.write(_said("boom"))
-    subagent = transcripts.write(_said("boom"), file=f"{SESSION}/subagents/agent-abcdef1234.jsonl", at=RECENT + timedelta(minutes=1))
+    subagent = transcripts.write(_said("boom"), file=f"{SESSION}/subagents/{name}.jsonl", at=RECENT + timedelta(minutes=1))
     quiet = transcripts.write(_said("quiet"), file="99999999-1.jsonl")
     output = transcripts.search("boom")
     assert [hit[hit.rindex("[") :] for hit in output["hits"]] == [f"[{SESSION[:8]}:1]", "[abcdef12:1]"]
@@ -284,11 +323,13 @@ def test_a_subagents_hit_shows_its_own_id(transcripts: Transcripts) -> None:
 
 
 def test_unusable_lines_are_skipped(transcripts: Transcripts) -> None:
-    path = transcripts.write(_said("boom") | {"timestamp": None}, _said("boom") | {"timestamp": "soon"}, _said("boom"))
+    path = transcripts.write(
+        _said("boom") | {"timestamp": None}, _said("boom") | {"timestamp": "soon"}, _said("boom") | {"timestamp": "2026-12-20T11:00:00"}, _said("boom")
+    )
     path.write_text("{boom\n\n" + path.read_text() + '{"type": "user", "boom')
     os.utime(path, (NOW.timestamp(), NOW.timestamp()))
     (hit,) = transcripts.search("boom")["hits"]
-    assert hit.endswith(":5]")
+    assert hit.endswith(":6]")
 
 
 def test_a_hit_shows_a_short_part_of_a_long_text(transcripts: Transcripts) -> None:
@@ -359,6 +400,8 @@ def test_no_transcript_at_all_is_an_error_only_with_agent(transcripts: Transcrip
         [""],
         ["boom", "--kinds", "user,thought"],
         ["bo(om", "--regex"],
+        ["a{99999999999999999999}", "--regex"],
+        ["(" * 5000 + "a" + ")" * 5000, "--regex"],
         ["boom", "--days", "0"],
         ["boom", "--days", "-1"],
         ["boom", "--limit", "0"],
