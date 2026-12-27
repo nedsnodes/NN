@@ -11,6 +11,7 @@ jobs:
       - uses: astral-sh/setup-uv@v5
       - run: uv sync
       - run: uv run ruff check .
+      - run: uv run python -m nn.tools.changed_files_check check_changes --base HEAD^ || [ $? -eq 2 ]
       # Only the tests that the change can affect. On ned-box, all_tests_timer_run runs all of them on main every few hours.
       - run: uv run python -m nn.test_systems.affected_tests_run --base HEAD^
       - run: uv run python -m nn.PIA.prose_info.docs_export --verify-gate
