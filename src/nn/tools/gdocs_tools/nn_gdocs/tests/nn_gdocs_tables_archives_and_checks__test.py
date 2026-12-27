@@ -96,6 +96,23 @@ def test_a_suggested_row_is_gone_when_it_is_rejected(google, run_mcp_tool) -> No
     assert _rows(doc) == [["Name", "State"], ["one", "old"]]
 
 
+@pytest.mark.parametrize("last", ["two", "one"])
+def test_a_row_can_be_added_below_the_last_row(google, run_mcp_tool, last) -> None:
+    rows = [["Name", "State"], ["one", "old"], ["two", ""]][: 3 if last == "two" else 2]
+    doc = google.add(google.text(HEADER), google.table(*rows), google.text("End.\n"))
+    out = _apply(run_mcp_tool, google, {"op": "table_row_insert", "find": last, "cells": ["new", "fresh"]})
+    assert out["output_state"] == "applied" and _rows(doc) == [*rows, ["new", "fresh"]], out
+
+
+def test_a_cell_with_a_link_and_several_lines_is_replaced_whole(google, run_mcp_tool) -> None:
+    doc = google.add(google.text(HEADER), google.table(["Name", "State"], ["one", "first\nsecond"]), google.text("End.\n"))
+    for token in doc.tokens:
+        if token.get("unit") == "f":
+            token["text_style"] = {"link": {"url": "https://example.com/"}}
+    out = _apply(run_mcp_tool, google, {"op": "table_cell_set", "row_key": "one", "column": "State", "text": "new"})
+    assert out["output_state"] == "applied" and _rows(doc)[1] == ["one", "new"], out
+
+
 # Commands that look things up (section 8).
 
 
@@ -130,16 +147,112 @@ def test_read_takes_an_exact_title_and_never_guesses(folder, run_command, monkey
     assert run_command("read", "Same title").exit_code != 0
 
 
-@pytest.mark.parametrize(("width", "state", "exit_code"), [(324.4, "ok", 0), (330, "wide_tables_found", 1)])
-def test_check_table_widths_finds_tables_that_are_too_wide(folder, run_command, width, state, exit_code) -> None:
+def _add_by_title(google, title: str, doc_id: str = "FolderDoc9_abcdefghijklmnopqrstuvwx") -> None:
+    google.add(google.text(HEADER + "Found by title.\n"), doc_id=doc_id, title=title).drive = {"parents": [google.nn_folder_id]}
+
+
+@pytest.mark.parametrize(
+    ("title", "found"),
+    [
+        ("Plan2026-abcdefghijklmnopq", False),
+        ("Plan2026-abcdefghijklmnop", False),
+        ("Plan2026-abcdefghijklmno", True),
+        ("plan2026-abcdefghijklmnopq", True),
+        ("Plan-abcdefghijklmnopqrstuvw", True),
+    ],
+    ids=["26_characters", "25_characters", "24_characters", "no_capital", "no_digit"],
+)
+def test_read_takes_what_could_be_an_id_as_an_id_and_the_rest_as_a_title(folder, run_command, run_mcp_tool, title, found) -> None:
+    _add_by_title(folder, title)
+    result = run_command("read", title)
+    assert result.state == ("ok" if found else "not_found"), result
+    out = run_mcp_tool("gdocs_read", doc_id_or_url=title)
+    assert out["output_state"] == result.state, out
+    assert not found or "Found by title." in result.out["text"] and "Found by title." in out["text"]
+
+
+@pytest.mark.parametrize(
+    ("width", "options", "mode", "below", "state", "exit_code"),
+    [
+        (324.4, [], "PAGELESS", False, "ok", 0),
+        (325, [], "PAGELESS", False, "wide_tables_found", 1),
+        (325, [], "PAGELESS", True, "wide_tables_found", 1),
+        (330, [], "PAGES", False, "ok", 0),
+        (330, [], "PAGES", True, "ok", 0),
+        (330, ["--max-width", "700"], "PAGELESS", False, "ok", 0),
+        (150, ["--max-width", "200"], "PAGELESS", False, "wide_tables_found", 1),
+    ],
+    ids=["within_a_point", "too_wide", "in_a_tab_under_another", "with_pages", "with_pages_in_a_tab_under_another", "within_max_width", "over_max_width"],
+)
+def test_check_table_widths_finds_tables_that_are_too_wide(folder, run_command, width, options, mode, below, state, exit_code) -> None:
     doc = folder.docs["FolderDoc1_abcdefghijklmnopqrstuvwx"]
-    doc.tokens[-1:-1] = folder.text("\n") + folder.table(["a", "b"])
-    for token in doc.tokens:
+    if below:
+        folder.add_tab(doc, folder.text("Text.\n"), parent="t.0")
+    tab = doc.tabs[-1]
+    tab.document_style = {"documentFormat": {"documentMode": mode}}
+    tab.tokens[-1:-1] = folder.text("\n") + folder.table(["a", "b"])
+    for token in tab.tokens:
         if token["kind"] == "table":
             token["columns"] = [{"widthType": "FIXED_WIDTH", "width": {"magnitude": width, "unit": "PT"}}] * 2
-    result = run_command("check-table-widths")
+    result = run_command("check-table-widths", *options)
     assert (result.state, result.exit_code) == (state, exit_code), result
     assert (doc.doc_id in json.dumps(result.out)) == (state != "ok")
+
+
+@pytest.mark.parametrize(("width", "state"), [(300, "ok"), (330, "wide_tables_found")])
+def test_the_widths_of_removed_columns_do_not_count(folder, run_command, width, state) -> None:
+    doc = folder.docs["FolderDoc1_abcdefghijklmnopqrstuvwx"]
+    doc.tokens[-1:-1] = folder.text("\n") + folder.table(["a", "b"])
+    columns = [{"widthType": "FIXED_WIDTH", "width": {"magnitude": width, "unit": "PT"}}] * 3  # the table has two columns now
+    next(token for token in doc.tokens if token["kind"] == "table")["columns"] = columns
+    assert run_command("check-table-widths").state == state
+
+
+def _add_table(folder, doc, *widths: float) -> None:
+    """Add a table with columns of these widths. Without widths it has two columns as Google makes them, evenly distributed and with no width."""
+    table = folder.table(["a"] * (len(widths) or 2))
+    if widths:
+        table[0]["columns"] = [{"widthType": "FIXED_WIDTH", "width": {"magnitude": width, "unit": "PT"}} for width in widths]
+    doc.tokens[-1:-1] = folder.text("\n") + table
+
+
+@pytest.mark.parametrize(
+    ("tables", "state"),
+    [([()], "ok"), ([(100, 100), (100, 500)], "ok"), ([(100, 100), (100, 600)], "wide_tables_found"), ([(100, 600), ()], "wide_tables_found")],
+    ids=["no_widths", "all_narrow", "second_too_wide", "first_too_wide"],
+)
+def test_check_table_widths_looks_at_every_table_and_adds_up_its_columns(folder, run_command, tables, state) -> None:
+    for widths in tables:
+        _add_table(folder, folder.docs["FolderDoc1_abcdefghijklmnopqrstuvwx"], *widths)
+    assert run_command("check-table-widths").state == state
+
+
+@pytest.mark.parametrize(("failure", "state", "exit_code"), [(503, "error", 2), (404, "not_found", 1)])
+def test_check_table_widths_stops_at_a_doc_that_can_not_be_read(folder, run_command, failure, state, exit_code) -> None:
+    doc_id = "FolderDoc0_abcdefghijklmnopqrstuvwx"  # the first of the two
+    folder.doc_failures[doc_id] = failure
+    result = run_command("check-table-widths")
+    assert (result.state, result.exit_code) == (state, exit_code) and set(folder.docs_read) == {doc_id}, result
+
+
+def test_check_table_widths_passes_over_files_that_are_not_docs(folder, run_command) -> None:
+    sheet = folder.add(folder.text("Cells.\n"), doc_id="FolderSheet_abcdefghijklmnopqrstuvwx", title="A sheet")
+    sheet.drive = {"parents": [folder.nn_folder_id], "mimeType": "application/vnd.google-apps.spreadsheet"}
+    result = run_command("check-table-widths")
+    assert (result.state, result.exit_code) == ("ok", 0), result
+
+
+def test_check_table_widths_looks_only_in_the_folder_it_is_given(folder, run_command) -> None:
+    _add_table(folder, folder.docs["FolderDoc0_abcdefghijklmnopqrstuvwx"], 330, 330)  # in the NN folder itself, not in the one below
+    folder.folders["Other_abcdefghijklmnopqrstuvwxyz"] = [folder.nn_folder_id]
+    other = folder.add(folder.text("Text.\n"), doc_id="OtherDoc_0123456789-abcdefghijklmn")
+    other.drive = {"parents": ["Other_abcdefghijklmnopqrstuvwxyz"]}
+    assert run_command("check-table-widths").state == "wide_tables_found"
+    assert run_command("check-table-widths", "Other_abcdefghijklmnopqrstuvwxyz").state == "ok"
+    _add_table(folder, other, 330, 330)
+    assert run_command("check-table-widths", "Other_abcdefghijklmnopqrstuvwxyz").state == "wide_tables_found"
+    both = json.dumps(run_command("check-table-widths").out)
+    assert "FolderDoc0_" in both and other.doc_id in both and "FolderDoc1_" not in both, both
 
 
 OLD_TEXT = "Some words that were read before. " * 5
@@ -154,8 +267,11 @@ MORE = "And here is another sentence that nobody has read yet. " * 4
         (HEADER, "Page__candidate", False, "exempt", 0),
         ("Owner: x · #placeholder\n", "Page", False, "exempt", 0),
         ("Owner: x · #dynamic\n", "Page", False, "exempt", 0),
+        (HEADER, "Page__cold_read", False, "exempt", 0),
+        (HEADER, "Page__candidate__AA", False, "never", 1),
+        (HEADER + "The #dynamic tag in the text.\n", "Page", False, "never", 1),
     ],
-    ids=["current", "never", "candidate", "placeholder", "dynamic"],
+    ids=["current", "never", "candidate", "placeholder", "dynamic", "cold_read", "candidate_inside_the_title", "tag_in_the_text"],
 )
 def test_check_cold_read_gives_the_docs_state(folder, run_command, header, title, saved, state, exit_code) -> None:
     doc = folder.add(folder.text(header + OLD_TEXT + "\n"), title=title)
@@ -192,6 +308,148 @@ def test_check_cold_read_counts_the_words_changed_since(folder, run_command) -> 
     doc.tokens[-1:-1] = folder.text(MORE, inserted_by="suggest.a")
     result = run_command("check_cold_read", folder.doc_id)
     assert (result.state, result.exit_code) == ("changed", 1), result
+
+
+@pytest.mark.parametrize(
+    ("how", "changed", "state"),
+    [
+        ("added", 31, "changed"),
+        ("removed", 31, "changed"),
+        ("replaced", 30, "current"),  # a replaced word counts once, not as one removed and one added
+        ("replaced", 31, "changed"),
+        ("scattered", 30, "current"),
+        ("scattered", 31, "changed"),
+    ],
+)
+def test_a_doc_needs_a_new_cold_read_after_more_than_30_changed_words(folder, run_command, how, changed, state) -> None:
+    words = [f"w{i}" for i in range(100)]
+    now = {
+        "added": [*words, *(f"x{i}" for i in range(changed))],
+        "removed": words[changed:],
+        "replaced": [*(f"x{i}" for i in range(changed)), *words[changed:]],
+        "scattered": [f"x{i}" if i % 3 == 0 and i < 3 * changed else word for i, word in enumerate(words)],
+    }
+    between = "\n" if how == "scattered" else " "  # a line break instead of a space changes no word
+    doc = folder.add(folder.text("Owner: a changed header · #edit\nRelated: a new line of the header\n" + between.join(now[how]) + "\n"), title="Page")
+    doc.drive = {"parents": [folder.nn_folder_id]}
+    _save_cold_read(folder.doc_id, " ".join(words) + "\n")
+    assert run_command("check_cold_read", folder.doc_id).state == state
+
+
+@pytest.mark.parametrize("record", ["not JSON", "[]", '{"text": "a"}', '{"read_at": "x", "text": 5}'])
+def test_a_cold_read_record_that_can_not_be_used_is_unknown(folder, run_command, record) -> None:
+    folder.add(folder.text(HEADER + "Text.\n")).drive = {"parents": [folder.nn_folder_id]}
+    _save_cold_read(folder.doc_id, "Text.\n")
+    (Path(os.environ["HOME"]) / f".local/state/nn-agents/cold_reads/{folder.doc_id}.json").write_text(record)
+    result = run_command("check_cold_read", folder.doc_id)
+    assert (result.state, result.exit_code) == ("unknown", 2), result
+
+
+def test_without_the_nn_folder_a_doc_that_needs_a_cold_read_is_unknown(google, run_command) -> None:
+    google.add(google.text(HEADER + "Text.\n"))
+    _save_cold_read("Another", "")
+    result = run_command("check_cold_read", google.doc_id)
+    assert (result.state, result.exit_code) == ("unknown", 2), result
+
+
+def test_the_scratchpad_needs_no_cold_read(folder, run_command) -> None:
+    folder.add(folder.text(HEADER + "Text.\n")).drive = {"parents": [folder.nn_folder_id]}
+    _save_cold_read("Another", "")
+    config = Path(os.environ["HOME"]) / ".config/nn-agents/nn-agents.json"
+    config.parent.mkdir(parents=True)
+    for scratchpad, state in (("AnotherDoc", "never"), (folder.doc_id, "exempt")):
+        config.write_text(json.dumps({"scratchpad_id": scratchpad}))
+        assert run_command("check_cold_read", folder.doc_id).state == state
+
+
+def test_check_cold_read_takes_a_suggested_deletion_as_accepted(folder, run_command) -> None:
+    doc = folder.add(folder.text(HEADER + "Kept. "), folder.text(MORE, deleted_by="suggest.a"), folder.text("\n"), title="Page")
+    doc.drive = {"parents": [folder.nn_folder_id]}
+    _save_cold_read(folder.doc_id, "Kept.\n")
+    assert run_command("check_cold_read", folder.doc_id).state == "current"
+    _save_cold_read(folder.doc_id, "Kept. " + MORE + "\n")
+    assert run_command("check_cold_read", folder.doc_id).state == "changed"
+
+
+@pytest.mark.parametrize("parent", [None, "t.0"], ids=["top_tab", "tab_under_another"])
+def test_check_cold_read_counts_the_words_of_every_tab(folder, run_command, parent) -> None:
+    doc = folder.add(folder.text(HEADER + OLD_TEXT + "\n"), title="Page")
+    doc.drive = {"parents": [folder.nn_folder_id]}
+    _save_cold_read(folder.doc_id, OLD_TEXT)
+    folder.add_tab(doc, folder.text(MORE + "\n"), parent=parent)
+    assert run_command("check_cold_read", folder.doc_id).state == "changed"
+
+
+# The cold_read line of read and the commands that change text (section 8, first paragraph).
+
+COLD_READ_COMMANDS = {
+    "read": [],
+    "edit-replace": ["--find", "beta", "--replace", "NEW"],
+    "edit-insert": ["--after", "beta", "--text", "NEW"],
+    "edit-append": ["--text", "NEW"],
+    "suggest-replace": ["--find", "beta", "--replace", "NEW"],
+    "suggest-insert": ["--after", "beta", "--text", "NEW"],
+}
+COLD_READ_TOOLS = {
+    "gdocs_read": {},
+    "gdocs_edit_replace": {"find": "beta", "replace": "NEW"},
+    "gdocs_suggest_replace": {"find": "beta", "replace": "NEW"},
+    "gdocs_doc_change_list_apply": {"changes": [{"op": "replace", "find": "beta", "text": "NEW"}]},
+}
+
+
+@pytest.fixture
+def cold_read_line(google, run_command, run_mcp_tool):
+    """Run a command or MCP tool on the doc, and give its cold_read line."""
+
+    def run(name: str = "read") -> str | None:
+        if name in COLD_READ_COMMANDS:
+            out = run_command(name, google.doc_id, *COLD_READ_COMMANDS[name]).out
+        else:
+            out = run_mcp_tool(name, doc_id_or_url=google.doc_id, **COLD_READ_TOOLS[name])
+        assert out.get("output_state") in ("ok", "applied"), out
+        return out.get("cold_read")
+
+    return run
+
+
+@pytest.mark.parametrize("name", [*COLD_READ_COMMANDS, *COLD_READ_TOOLS])
+def test_every_result_says_that_a_cold_read_is_due(google, cold_read_line, name) -> None:
+    google.add(google.text(HEADER + "Some beta.\n"))
+    _save_cold_read("Another", "")
+    line = cold_read_line(name)
+    assert isinstance(line, str) and line, line
+
+
+@pytest.mark.parametrize(
+    ("header", "saved", "due"),
+    [
+        (HEADER, None, True),
+        (HEADER, "Quite other words. " * 20, True),
+        (HEADER, "Some beta.\n", False),
+        ("Owner: x · #edit · #dynamic\n", None, False),
+        ("", None, False),
+    ],
+    ids=["never", "changed", "current", "exempt", "no_header"],
+)
+def test_a_read_says_when_a_cold_read_is_due(google, cold_read_line, header, saved, due) -> None:
+    google.add(google.text(header + "Some beta.\n"))
+    _save_cold_read(google.doc_id if saved else "Another", saved or "")
+    line = cold_read_line()
+    assert isinstance(line, str) and line if due else line is None, line
+
+
+@pytest.mark.parametrize(
+    ("record", "name"),
+    [(None, "read"), ("not JSON", "edit-replace"), ("not JSON", "gdocs_doc_change_list_apply")],
+    ids=["no_folder_of_records", "unusable_record", "unusable_record_and_a_change_list"],
+)
+def test_a_cold_read_that_can_not_be_checked_fails_no_command(google, cold_read_line, record, name) -> None:
+    google.add(google.text(HEADER + "Some beta.\n"))
+    if record:
+        _save_cold_read(google.doc_id, "")
+        (Path(os.environ["HOME"]) / f".local/state/nn-agents/cold_reads/{google.doc_id}.json").write_text(record)
+    assert cold_read_line(name) is None
 
 
 # auth status (section 8).

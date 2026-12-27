@@ -10,6 +10,7 @@ import pytest
 
 COMMANDS = [
     "pull_request_mini_agent_review",
+    "pull_request_review_replay",
     "pull_request_codex_review",
     "pull_request_agy_review",
     "pull_request_review_rounds_report",
