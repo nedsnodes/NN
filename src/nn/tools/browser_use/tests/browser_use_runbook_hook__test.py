@@ -21,8 +21,11 @@ def run(home: Path, session: str = "s1", tool: str = "navigate", **fields: str) 
     return stdout.getvalue()
 
 
-def reason(printed: str) -> str:
-    return " ".join(json.loads(printed)["hookSpecificOutput"]["permissionDecisionReason"].split())
+def denial(printed: str) -> str:
+    """The text of what the hook printed, which must stop the call."""
+    decision = json.loads(printed)["hookSpecificOutput"]
+    assert (decision["hookEventName"], decision["permissionDecision"]) == ("PreToolUse", "deny")
+    return " ".join(decision["permissionDecisionReason"].split())
 
 
 @pytest.fixture
@@ -33,9 +36,8 @@ def config(tmp_path: Path) -> Path:
 
 
 def test_only_the_first_browser_call_is_denied(tmp_path: Path) -> None:
-    decision = json.loads(run(tmp_path))["hookSpecificOutput"]
-    assert (decision["hookEventName"], decision["permissionDecision"]) == ("PreToolUse", "deny")
-    assert [run(tmp_path), run(tmp_path, tool="computer")] == ["", ""]
+    assert denial(run(tmp_path, tool="list_connected_browsers"))
+    assert [run(tmp_path, tool="list_connected_browsers"), run(tmp_path)] == ["", ""]
     changed = [path.relative_to(tmp_path) for path in tmp_path.rglob("*") if path.is_file()]
     assert changed and all(path.is_relative_to(STATE) for path in changed), changed
 
@@ -48,19 +50,19 @@ def test_each_session_and_each_subagent_is_stopped_once(tmp_path: Path) -> None:
         {"session": "s2"},
         {"session": "s2", "agent_id": "a1"},
     ]
-    assert [bool(run(tmp_path, **agent)) for agent in agents] == [True] * 5
+    assert all(denial(run(tmp_path, **agent)) for agent in agents)
     assert [run(tmp_path, **agent) for agent in agents] == [""] * 5
 
 
 def test_the_text_tells_the_rules(tmp_path: Path) -> None:
-    text = reason(run(tmp_path))
-    needed = ("browser_use__runbook", "Brave", "Chrome", "list_connected_browsers", "deviceId", "connect", "tell the user", "wait")
-    assert [words for words in needed if words not in text] == [], text
+    text = denial(run(tmp_path))
+    needed = ("browser_use__runbook", "Brave", "Chrome", "list_connected_browsers", "deviceId", r"\bconnect\b", "tell the user", r"\bwait\b")
+    assert [words for words in needed if not re.search(words, text)] == [], text
 
 
 def test_the_text_gives_the_id_of_the_users_chrome(tmp_path: Path, config: Path) -> None:
     config.write_text(json.dumps({"user_chrome_device_id": "chrome-1"}))
-    text = reason(run(tmp_path))
+    text = denial(run(tmp_path))
     assert "chrome-1" in text and not NOT_RECORDED.search(text), text
 
 
@@ -68,7 +70,7 @@ def test_the_text_gives_the_id_of_the_users_chrome(tmp_path: Path, config: Path)
 def test_without_the_id_the_call_is_stopped_all_the_same(tmp_path: Path, config: Path, content: str | None) -> None:
     if content is not None:
         config.write_text(content)
-    assert NOT_RECORDED.search(reason(run(tmp_path)))
+    assert NOT_RECORDED.search(denial(run(tmp_path)))
     assert run(tmp_path) == ""
 
 
@@ -100,4 +102,5 @@ def test_settings_json_runs_the_hook_on_browser_tools_only() -> None:
     script = re.search(r"~/NN/(\S+)", command)
     assert script and (SETTINGS.parents[1] / script.group(1)).samefile(hook.__file__), command
     assert command.endswith("|| true"), command
-    assert re.fullmatch(matcher, "mcp__claude-in-chrome__navigate") and not re.fullmatch(matcher, "mcp__nn-gdocs__gdocs_read")
+    assert all(re.fullmatch(matcher, f"mcp__claude-in-chrome__{tool}") for tool in ("list_connected_browsers", "navigate"))
+    assert not re.fullmatch(matcher, "mcp__nn-gdocs__gdocs_read")
