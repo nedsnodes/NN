@@ -479,6 +479,11 @@ def change_repo(repo: Path, job: Job, plan: Plan, matcher: NameMatcher, *, group
             link.unlink()
             link.symlink_to(new_target)
             changed.append(path)
+    # Links first where their place is free, and each other one as soon as its old folder is empty, so that a run after a stop misses none.
+    for path, target in later.links.items():
+        if not os.path.lexists(repo / path):
+            (repo / path).parent.mkdir(parents=True, exist_ok=True)
+            (repo / path).symlink_to(target)
     for move in plan.moves:
         (repo / move["new"]).parent.mkdir(parents=True, exist_ok=True)
         _git(repo, "mv", move["old"], move["new"])
