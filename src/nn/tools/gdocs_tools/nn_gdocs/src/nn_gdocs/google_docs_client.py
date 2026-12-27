@@ -159,6 +159,7 @@ _SAFE_DRIVE_ID_RE = re.compile(r"^[A-Za-z0-9_-]+$")
 GOOGLE_DOC_MIME_TYPE = "application/vnd.google-apps.document"
 GOOGLE_FOLDER_MIME_TYPE = "application/vnd.google-apps.folder"
 FOLDERS_PER_LIST_QUERY = 40  # keeps the files.list query well under Drive's length limit
+PERMISSION_IDS_OF_ANYONE = frozenset({"anyoneWithLink", "anyone"})  # the IDs that Drive gives to a sharing with anyone: by link, and also found by a search
 DRIVE_ID_MIN_LENGTH = 25  # Drive file IDs seen so far run 28 to 44 characters
 _INLINE_LINK_HEAD_RE = re.compile(r"\[([^\[\]\n]+)\]\((https?://)")
 _DOCS_STRIPPED_CTRL_RE = re.compile(r"[\x00-\x08\x0c\x0e-\x1f\x7f\ue000-\uf8ff]")
@@ -2384,6 +2385,17 @@ def how_to_change(raw: dict[str, Any], tab_id: str | None, tab_id_only: bool) ->
     )
 
 
+def _warn_of_unverified_revision(accepted: dict[str, Any], inline: dict[str, Any]) -> list[str]:
+    """A warning if Google didn't say which version of a doc two reads gave, as it does for an account that may only comment."""
+    if accepted.get("revisionId") and inline.get("revisionId"):
+        return []
+    warning = (
+        "Google gave no revisionId, because this account can't edit the doc. If someone edited the doc during this read, "
+        "applied_suggestion_ids may not fit the text."
+    )
+    return [warning]
+
+
 class GoogleDocsClient:
     """HTTP client for Google Docs v1 + Drive v3 authenticated as one named agent."""
 
@@ -2512,43 +2524,14 @@ class GoogleDocsClient:
             validated_root_and_parts = _validate_contained_relative_parts(output_path, allowed_dir)
 
         extra_fields: dict[str, Any] = {}
-        view_mode = "PREVIEW_SUGGESTIONS_ACCEPTED" if pending_suggestions == "apply" else "PREVIEW_WITHOUT_SUGGESTIONS"
-        raw = self.get_raw_doc(
-            doc_id,
-            include_comments=False,
-            suggestions_view_mode=view_mode,
-        )
         applied_suggestion_ids: list[str] | None = None
-        revision_unverified = False
+        warnings: list[str] = []
         if pending_suggestions == "apply":
-            raw_inline = self.get_raw_doc(
-                doc_id,
-                include_comments=False,
-                suggestions_view_mode="SUGGESTIONS_INLINE",
-            )
-            if raw.get("revisionId") != raw_inline.get("revisionId"):
-                # Retry once on concurrent edit between the applied preview and inline reads.
-                raw = self.get_raw_doc(
-                    doc_id,
-                    include_comments=False,
-                    suggestions_view_mode=view_mode,
-                )
-                raw_inline = self.get_raw_doc(
-                    doc_id,
-                    include_comments=False,
-                    suggestions_view_mode="SUGGESTIONS_INLINE",
-                )
-                if raw.get("revisionId") != raw_inline.get("revisionId"):
-                    raise RevisionConflictError(
-                        f"Document revision changed between PREVIEW_SUGGESTIONS_ACCEPTED ({raw.get('revisionId')!r}) "
-                        f"and SUGGESTIONS_INLINE ({raw_inline.get('revisionId')!r}) reads; retry export."
-                    )
-            revision_unverified = raw.get("revisionId") is None or raw_inline.get("revisionId") is None
-            applied_suggestion_ids = collect_tab_suggestion_ids(
-                raw_inline,
-                tab_id=effective_tab,
-                tab_id_only=tab_id_only,
-            )
+            raw, raw_inline = self._get_raw_doc_with_suggestions_accepted(doc_id, include_comments=False)
+            warnings += _warn_of_unverified_revision(raw, raw_inline)
+            applied_suggestion_ids = collect_tab_suggestion_ids(raw_inline, tab_id=effective_tab, tab_id_only=tab_id_only)
+        else:
+            raw = self.get_raw_doc(doc_id, include_comments=False, suggestions_view_mode="PREVIEW_WITHOUT_SUGGESTIONS")
         drop_notified_entry(raw)
         rendered = render_accepted_markdown(raw, tab_id=effective_tab, tab_id_only=tab_id_only)
         markdown = rendered.markdown
@@ -2559,12 +2542,6 @@ class GoogleDocsClient:
         extra_fields["dropped_elements"] = rendered.dropped_elements
         if applied_suggestion_ids is not None:
             extra_fields["applied_suggestion_ids"] = applied_suggestion_ids
-        warnings: list[str] = []
-        if revision_unverified:
-            warnings.append(
-                "Revision not verified between PREVIEW_SUGGESTIONS_ACCEPTED and SUGGESTIONS_INLINE reads "
-                "(Docs API omitted revisionId, e.g. commenter-only access)."
-            )
         if rendered.skipped_tabs:
             extra_fields["skipped_tabs"] = rendered.skipped_tabs
             warnings.append(
@@ -2749,11 +2726,15 @@ class GoogleDocsClient:
         """
         return self.list_folder_tree(folder_id_or_url, page_size=page_size)[0]
 
-    def list_folder_tree(self, folder_id_or_url: str, *, page_size: int = 100, drive_values: bool = False) -> tuple[list[dict[str, Any]], dict[str, str]]:
+    def list_folder_tree(
+        self, folder_id_or_url: str, *, page_size: int = 100, drive_values: bool = False, open_to_anyone: bool = False
+    ) -> tuple[list[dict[str, Any]], dict[str, str]]:
         """The files as ``list_folder`` gives them, and the path of each folder below the listed one, by its ID.
 
-        With ``drive_values``, each Google Doc has what its Drive properties hold (see doc_drive_values).
+        With ``drive_values``, each Google Doc has what its Drive properties hold (see doc_drive_values). With ``open_to_anyone``,
+        each file says whether anyone with its link can open it: None if Drive doesn't tell this account who can.
         """
+        more_fields = (",properties" if drive_values else "") + (",permissionIds" if open_to_anyone else "")
         paths = {extract_folder_id(folder_id_or_url): ""}
         level = list(paths)
         files: list[dict[str, Any]] = []
@@ -2761,11 +2742,16 @@ class GoogleDocsClient:
             next_level: list[str] = []
             for start in range(0, len(level), FOLDERS_PER_LIST_QUERY):
                 batch = level[start : start + FOLDERS_PER_LIST_QUERY]
-                for item in self._list_folder_children(batch, page_size, ",properties" if drive_values else ""):
+                for item in self._list_folder_children(batch, page_size, more_fields):
                     parent = next((p for p in item.pop("parents", []) if p in batch), batch[0])
                     if item.get("mimeType") != GOOGLE_FOLDER_MIME_TYPE:
-                        values = {"drive_values": parse_drive_values(item).as_JSON()} if drive_values and item.get("mimeType") == GOOGLE_DOC_MIME_TYPE else {}
+                        values: dict[str, Any] = (
+                            {"drive_values": parse_drive_values(item).as_JSON()} if drive_values and item.get("mimeType") == GOOGLE_DOC_MIME_TYPE else {}
+                        )
                         item.pop("properties", None)
+                        if open_to_anyone:
+                            permission_ids = item.pop("permissionIds", None)
+                            values["open_to_anyone"] = None if permission_ids is None else not PERMISSION_IDS_OF_ANYONE.isdisjoint(permission_ids)
                         files.append({**item, "folder": paths[parent], **values})
                     elif item["id"] not in paths:
                         paths[item["id"]] = f"{paths[parent]}/{item['name']}".lstrip("/")
@@ -2839,24 +2825,61 @@ class GoogleDocsClient:
             params["commentsViewMode"] = "COMMENTS_VIEW_MODE_INCLUDED"
         return self._request("GET", f"{DOCS_API}/{doc_id}", operation="docs.documents.get", params=params)
 
-    def read_doc(self, doc_id_or_url: str, *, tab_id: str | None = None, short_links: bool = False, drive_values: bool = False) -> dict[str, Any]:
+    def _get_raw_doc_with_suggestions_accepted(self, doc_id: str, *, include_comments: bool) -> tuple[dict[str, Any], dict[str, Any]]:
+        """The same version of a doc twice: with every pending suggestion accepted, and as it is, with the suggestions inline.
+
+        Only the second can have the comments: Google refuses to give them with a preview (HTTP 400).
+        """
+        for _ in range(2):  # once more if someone edited the doc between the two reads
+            accepted = self.get_raw_doc(doc_id, include_comments=False, suggestions_view_mode="PREVIEW_SUGGESTIONS_ACCEPTED")
+            inline = self.get_raw_doc(doc_id, include_comments=include_comments)
+            if accepted.get("revisionId") == inline.get("revisionId"):
+                return accepted, inline
+        raise RevisionConflictError(
+            f"Doc {doc_id} changed twice while it was read, so its text with the suggestions accepted and its list of suggestions don't fit together. "
+            "Run the same command again once. If it fails the same way, someone is editing the doc: wait until they have stopped."
+        )
+
+    def read_doc(
+        self,
+        doc_id_or_url: str,
+        *,
+        tab_id: str | None = None,
+        short_links: bool = False,
+        drive_values: bool = False,
+        pending_suggestions: Literal["mark", "apply"] = "mark",
+    ) -> dict[str, Any]:
         """Read a Google Doc and return text, inline suggestions, links, comments, and threads.
 
         With ``short_links``, a link to an NN doc by its title reads as [[TITLE]], and ``links`` leaves it out. With ``drive_values``, the
         result also has the doc's owner, last full review, approval and notified agents, which Drive is asked for while Google Docs gives the text.
+        With ``pending_suggestions="apply"``, the text and all that is taken from it are as if every pending suggestion were accepted, without marks, and
+        ``applied_suggestion_ids`` lists those of the tab. The comments and threads are the same in both.
         """
         doc_id, effective_tab, tab_id_only = self._resolve_doc_and_tab(doc_id_or_url, tab_id)
         values: dict[str, Any] = {}
+
+        def get_shown_and_raw() -> tuple[dict[str, Any], dict[str, Any]]:
+            if pending_suggestions == "apply":
+                return self._get_raw_doc_with_suggestions_accepted(doc_id, include_comments=True)
+            raw = self.get_raw_doc(doc_id, include_comments=True)
+            return raw, raw
+
         if drive_values:
             self._headers()  # renews an old sign-in once, before two threads need it
             with ThreadPoolExecutor(1) as pool:
                 asked = pool.submit(self._try_drive_values, doc_id)
-                raw = self.get_raw_doc(doc_id, include_comments=True)
+                shown, raw = get_shown_and_raw()
                 values = shown_doc_values(raw, *asked.result())
         else:
-            raw = self.get_raw_doc(doc_id, include_comments=True)
+            shown, raw = get_shown_and_raw()
         short = {"is_short_link": doc_name_linker(self, doc_id=doc_id, doc_title="").is_short_link} if short_links else {}
-        out = render_document_markdown(raw, tab_id=effective_tab, tab_id_only=tab_id_only, **short)
+        out = render_document_markdown(shown, tab_id=effective_tab, tab_id_only=tab_id_only, **short)
+        if shown is not raw:
+            out["applied_suggestion_ids"] = collect_tab_suggestion_ids(raw, tab_id=effective_tab, tab_id_only=tab_id_only)
+            out["suggestion_threads"] = raw.get("suggestions", [])
+            if warnings := _warn_of_unverified_revision(shown, raw):
+                out["warnings"] = warnings
         out["comments"] = comments_with_text_gone(raw)
         out["output_state"] = "ok"
         out["url"] = doc_url(str(out["document_id"]))
