@@ -530,6 +530,12 @@ def test_a_read_that_stays_at_the_rate_limit_is_an_error_after_four_requests(goo
     assert google.requests_received == 4 and _are_the_three_waits(waits), waits
 
 
+def _create(run_command, tmp_path, from_markdown: bool):
+    page = tmp_path / "page.md"
+    page.write_text("Page words.\n")
+    return run_command("create", "--title", "Fresh page", *(["--from-md", str(page)] if from_markdown else []))
+
+
 def _is_one_first_wait(waits: list[float]) -> bool:
     return len(waits) == 1 and 5 <= waits[0] <= 7
 
@@ -551,10 +557,12 @@ def test_a_doc_change_list_at_the_rate_limit_is_sent_again(google, run_mcp_tool,
     assert google.writes_received == 2 and _is_one_first_wait(waits), waits
 
 
-def test_create_at_the_rate_limit_is_sent_again(google, run_command, doc, limit) -> None:
+@pytest.mark.parametrize("from_markdown", [False, True])
+def test_create_at_the_rate_limit_is_sent_again(google, run_command, doc, limit, tmp_path, from_markdown) -> None:
     waits = limit("write", ends_after=1)
-    result = run_command("create", "--title", "Fresh page")
-    assert result.state == "ok" and [d.title for d in google.docs.values()].count("Fresh page") == 1, result
+    result = _create(run_command, tmp_path, from_markdown)
+    new_docs = [d for d in google.docs.values() if d.title == "Fresh page"]
+    assert result.state == "ok" and len(new_docs) == 1 and ("Page words." in new_docs[0].view()) == from_markdown, result
     assert _is_one_first_wait(waits), waits
 
 
@@ -584,9 +592,10 @@ def test_a_write_is_sent_four_times_at_most(google, run_command, run_mcp_tool, d
         assert not succeeded and _names_the_cause(reason, 429) and not MAY_HAVE_LANDED.search(reason) and doc.snapshot() == before, reason
 
 
-def test_create_that_stays_at_the_rate_limit_is_an_error_after_four_requests(google, run_command, doc, limit) -> None:
+@pytest.mark.parametrize("from_markdown", [False, True])
+def test_create_that_stays_at_the_rate_limit_is_an_error_after_four_requests(google, run_command, doc, limit, tmp_path, from_markdown) -> None:
     waits = limit("write", ends_after=99)
-    result = run_command("create", "--title", "Fresh page")
+    result = _create(run_command, tmp_path, from_markdown)
     assert (result.state, result.exit_code) == ("error", 2) and _names_the_cause(result.reasons, 429), result
     assert not MAY_HAVE_LANDED.search(result.reasons) and list(google.docs) == [google.doc_id], result
     assert google.writes_received == 4 and _are_the_three_waits(waits), waits
