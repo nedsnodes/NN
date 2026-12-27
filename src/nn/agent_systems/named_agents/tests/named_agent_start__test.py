@@ -1004,7 +1004,8 @@ def test_claude_gets_its_name_and_session(launch, is_resume, flag):
     command, _ = launch(session=SessionPlan(NEW_ID, is_resume=is_resume))
     assert f"--name={NAME}" in command and flag in command
     assert sum(part.startswith(("--session-id", "--resume")) for part in command) == 1
-    assert ("--system-prompt-snapshot=off" in command) is is_resume  # so that a resumed session gets the newest standing text
+    # It stands in a new session too: a resumed one gets the newest standing text, and keeps its prompt cache if that text is the same.
+    assert [part for part in command[:-1] if part.startswith("--system-prompt-snapshot")] == ["--system-prompt-snapshot=off"]
 
 
 @pytest.mark.parametrize(
