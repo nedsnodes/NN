@@ -18,7 +18,7 @@ from nn.agent_systems.mini_agents.mini_agent_start.mini_agent_start import (
     read_mini_agent_setup,
     run_mini_agent_start_cli,
 )
-from nn.tests.claude_output__common import claude_output
+from nn.common.tests.claude_output__common import claude_output
 
 
 def _setup(tmp_path: Path, **over) -> Path:

@@ -15,7 +15,7 @@ import pytest
 
 from nn.agent_systems.agent_memory.user_decision_check.user_decision_check import UserDecisionCheckPaths, main, run_user_decision_check
 from nn.agent_systems.mini_agents.mini_agent_start.mini_agent_start import run_mini_agent_start_cli
-from nn.tests.claude_output__common import claude_output
+from nn.common.tests.claude_output__common import claude_output
 
 NOW = datetime(2026, 12, 26, 20, tzinfo=UTC)
 LONG_AGO = NOW - timedelta(days=30)
