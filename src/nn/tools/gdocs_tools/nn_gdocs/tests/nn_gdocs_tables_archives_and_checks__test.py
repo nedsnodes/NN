@@ -334,6 +334,26 @@ def test_an_open_thread_of_a_persons_keeps_its_row(google, run_mcp_tool, row_doc
         assert row_doc.snapshot() == before and google.writes_received == 0
 
 
+@pytest.mark.parametrize("kind", ["suggestedInsertionIds", "suggestedDeletionIds"])
+def test_an_agents_pending_change_of_only_a_chip_keeps_its_row(google, run_mcp_tool, row_doc, kind) -> None:
+    (chip,) = google.chip("richLink", "The plan")
+    chip["element"]["richLink"][kind] = ["here"]
+    end = row_doc.find("d words")[1]
+    row_doc.tokens[end:end] = [chip]
+    row_doc.add_thread("suggestion", "here", AGENT)
+    before = row_doc.snapshot()
+    out = _apply(run_mcp_tool, google, _delete("four"))
+    assert (out["output_state"], out["changes"][0]["status"]) == ("refused", "overlaps_pending_suggestion") and row_doc.snapshot() == before, out
+
+
+@pytest.mark.parametrize("add", [_comment, lambda author: _suggestion(author, "style_changes", BOLD)], ids=["comment", "suggestion"])
+def test_a_thread_between_two_agent_accounts_does_not_keep_its_row(google, run_mcp_tool, row_doc, add) -> None:
+    (Path(os.environ["HOME"]) / ".config/nedsnodes/human-edits-watch.json").write_text(json.dumps({"ignore_display_names": [AGENT, "Codex"]}))
+    _then(add(author="Codex"), AGENT, "Codex")(row_doc)
+    out = _apply(run_mcp_tool, google, _delete("four"))
+    assert out["output_state"] == "applied" and _rows(row_doc) == [["Key", "Value"], ["above", "a"], ["five", ""]], out
+
+
 def test_a_row_is_deleted_in_the_tab_that_is_named(google, run_mcp_tool, row_doc) -> None:
     google.add_tab(row_doc, google.text(HEADER), google.table(["Key", "Value"], ["four", "other words"], ["five", ""]))
     _comment()(row_doc)  # on the row with the same key, in the first tab
@@ -400,9 +420,10 @@ def test_rows_are_deleted_together_with_other_changes(google, run_mcp_tool, head
     assert header == HEADER or _rows(doc, accepted=False) == ALL_ROWS
 
 
-def test_a_suggested_deletion_and_a_change_in_the_next_row_have_their_own_suggestions(google, run_mcp_tool) -> None:
+@pytest.mark.parametrize("text", ["new", ""], ids=["replaced", "deleted"])
+def test_a_suggested_deletion_and_a_change_in_the_next_row_have_their_own_suggestions(google, run_mcp_tool, text) -> None:
     doc = _two_tables(google, SUGGEST_HEADER)
-    out = _apply(run_mcp_tool, google, _delete("two"), {"op": "replace", "find": "three", "text": "new"})
+    out = _apply(run_mcp_tool, google, _delete("two"), {"op": "replace", "find": "three", "text": text})
     assert out["output_state"] == "applied", out
     ids = [change["suggestion_ids"] for change in out["changes"]]
     for change_ids, words in zip(ids, ("two", "three"), strict=True):
@@ -559,14 +580,44 @@ def test_a_chip_in_a_first_cell_keeps_its_row_apart_from_one_with_the_same_other
 
 
 def test_a_cell_is_set_in_a_row_with_a_chip_by_all_the_words_of_its_first_cell(google, run_mcp_tool) -> None:
-    doc, key, _ = _chip_doc(google, "date")
+    doc = google.add(google.text(HEADER), google.table(["Key", "Value"], ["four ", "old"], ["five", "e"]), google.text("End.\n"))
+    end = doc.find("four ")[1]
+    doc.tokens[end:end] = google.chip("dateElement", "Jan 5")
     before = doc.snapshot()
     change = {"op": "table_cell_set", "column": "Value", "text": "new"}
     out = _apply(run_mcp_tool, google, change | {"row_key": "four"})
     assert (out["output_state"], out["changes"][0]["status"]) == ("refused", "not_found") and doc.snapshot() == before, out
-    assert key in str(out["changes"][0]), out
-    out = _apply(run_mcp_tool, google, change | {"row_key": key})
+    assert "four Jan 5" in str(out["changes"][0]), out
+    out = _apply(run_mcp_tool, google, change | {"row_key": "four Jan 5"})
     assert out["output_state"] == "applied" and _rows(doc) == [["Key", "Value"], ["four ", "new"], ["five", "e"]], out
+
+
+@pytest.mark.parametrize(("text", "dry_run"), [("new", False), ("due", False), ("new", True)], ids=["new_text", "the_text_that_read_shows", "dry_run"])
+def test_a_cell_that_holds_a_chip_is_not_set(google, run_mcp_tool, text, dry_run) -> None:
+    doc, key, _ = _chip_doc(google, "date")
+    before = doc.snapshot()
+    change = {"op": "table_cell_set", "row_key": key, "column": "Value", "text": text}
+    out = run_mcp_tool("gdocs_doc_change_list_apply", doc_id_or_url=google.doc_id, changes=[change], dry_run=dry_run)
+    assert (out["output_state"], out["changes"][0]["status"]) == ("refused", "refused") and "due Jan 5" in str(out["changes"][0]), out
+    assert doc.snapshot() == before and google.writes_received == 0
+
+
+def test_the_words_beside_a_chip_include_a_suggested_insertion_when_the_change_is_a_suggestion(google, run_mcp_tool) -> None:
+    doc = google.add(google.text(SUGGEST_HEADER), google.table(["Key", "Value"], ["four", "d"]), google.text("End.\n"))
+    end = doc.find("four")[1]
+    doc.tokens[end:end] = [*google.text(" more ", inserted_by="here"), *google.chip("dateElement", "Jan 5")]
+    doc.add_thread("suggestion", "here", AGENT)
+    out = _apply(run_mcp_tool, google, _delete("four more"))
+    assert out["changes"][0]["status"] == "not_found" and "four more Jan 5" in str(out["changes"][0]), out
+
+
+def test_the_same_suggested_cell_sent_again_is_applied_and_changes_nothing(google, run_mcp_tool) -> None:
+    doc = _two_tables(google, SUGGEST_HEADER)
+    change = {"op": "table_cell_set", "row_key": "one", "column": "State", "text": "new"}
+    assert _apply(run_mcp_tool, google, change)["changed"] is True
+    before = doc.snapshot()
+    out = _apply(run_mcp_tool, google, change)
+    assert (out["output_state"], out["changed"]) == ("applied", False) and doc.snapshot() == before, out
 
 
 @pytest.mark.parametrize("header", [HEADER, SUGGEST_HEADER], ids=["edit_doc", "suggest_doc"])
