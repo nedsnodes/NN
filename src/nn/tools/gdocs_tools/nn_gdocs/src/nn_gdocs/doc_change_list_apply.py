@@ -33,7 +33,7 @@ from functools import partial
 from typing import Any
 
 from nn_gdocs.cold_read_check import cold_read_line
-from nn_gdocs.doc_header_edit import HEADER_DIRECT_REASON, is_header_only, may_edit_header_directly
+from nn_gdocs.doc_header_edit import HEADER_DIRECT_REASON, is_calling_agent_settled, is_header_only, may_edit_header_directly
 from nn_gdocs.doc_name_links import DocNameLinker, NameFinder, find_no_names
 from nn_gdocs.doc_text_index import (
     _HEADER_LAST_EDIT_RE,
@@ -960,7 +960,7 @@ def _outcome(results: list[dict[str, Any]], *, written: bool) -> tuple[str, list
 
 
 def _settle_waiting(client: GoogleDocsClient, result: dict[str, Any]) -> dict[str, Any]:
-    """Take out the mark that the doc now waits for the user, and add the calling agent to its header entry if it does."""
+    """Take out the mark that the calling agent now waits for the user without being told, and add it to the doc's header entry if it does."""
     return add_calling_agent(client, result) if result.pop(WAITS_FOR_USER) else result
 
 
@@ -1136,7 +1136,7 @@ def _apply_in_one_mode(
         "reasons": reasons,
         "warnings": warnings,
         **({"cold_read": line} if line else {}),
-        WAITS_FOR_USER: written and (is_suggested or has_asked),
+        WAITS_FOR_USER: written and (is_suggested or has_asked) and not is_calling_agent_settled(latest),
     }
 
 
