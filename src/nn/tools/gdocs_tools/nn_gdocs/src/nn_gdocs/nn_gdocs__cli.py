@@ -915,7 +915,7 @@ def build_parser() -> argparse.ArgumentParser:
         "--from-md",
         type=Path,
         help=(
-            "Read replacement Markdown from a local file. Headings, top-level '- ' bullets and inline links are formatted; "
+            "Read replacement Markdown from a local file. Headings, top-level '- ' bullets, numbered lines from 1. up and inline links are formatted; "
             "tables and code fences go in as plain text, pipes and backticks included."
         ),
     )
