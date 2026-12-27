@@ -1,0 +1,5 @@
+import sys
+
+from nn.design_to_main.code_review.pull_request_review_replay.pull_request_review_replay import run_pull_request_review_replay_cli
+
+sys.exit(run_pull_request_review_replay_cli())
