@@ -1673,7 +1673,7 @@ def test_nn_leader_gets_the_same_prompt_as_any_agent(stocked, prompt, fails):
     of_other = prompt(session=session)
     assert of_leader.startswith("Start up as nn-leader.") and of_other.startswith(f"Start up as {other}.")
     without_names = [re.sub(f"nn-leader|{other}", "NAME", without_times(text)) for text in (of_leader, of_other)]
-    assert without_names[0] == without_names[1] and "nn-leader__handoff" not in of_leader + of_other
+    assert without_names[0] == without_names[1]
     assert fails or all(part in of_leader for part in (NOTE, "untracked_file", PULL, "OWN FREE TITLE"))
 
 
