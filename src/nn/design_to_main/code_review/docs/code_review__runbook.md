@@ -1,4 +1,4 @@
-*Parent:* [*code\_review\_\_AA*](../code_review__AA.md) *· Exports To: src/nn/design\_to\_main/code\_review/docs/code\_review\_\_runbook.md · Owner: code\_review\_system\_manager · Status: #raw · #edit · #last\_edit: 2026-12-27T19:52Z · #last\_fast\_review: 2026-12-27T11:14Z · #last\_full\_review: 2026-12-25T22:55Z*
+*Parent:* [*code\_review\_\_AA*](../code_review__AA.md) *· Exports To: src/nn/design\_to\_main/code\_review/docs/code\_review\_\_runbook.md · Owner: code\_review\_system\_manager · Status: #raw · #edit · #last\_edit: 2026-12-27T20:01Z · #last\_fast\_review: 2026-12-27T11:14Z · #last\_full\_review: 2026-12-25T22:55Z*
 
 *Read to use:* [*coordination\_\_AA*](../../../agent_systems/coordination/coordination__AA.md) *·* [*tool\_and\_meta\_tool\_writing\_\_AA*](../../../tools/tool_and_meta_tool_writing__AA.md) *·* [*NN\_principles*](../../../common/docs/NN_principles.md)
 
@@ -66,7 +66,7 @@
 ### Step 7: Merge
 
 - Merge with the merge skill, which says when a PR may merge. Don't ask the user, except for a change to AGENTS.md.
-- If CI fails for a reason outside the PR, such as a failed download or a flaky test, close and reopen the PR, with no new commit and while no review is running. That starts CI again, and the approvals stay (agents can't use gh run rerun). If the cause is on main, wait until it is fixed there. If the PR caused the failure, fix it in a new commit. Merge main into the PR only if it conflicts or needs code from main. After any new commit, go back to step 6.
+- If CI fails for a reason outside the PR, such as a failed download or a flaky test, close and reopen the PR, with no new commit and while no review is running. That starts CI again, and the approvals stay (agents can't use gh run rerun). If the cause is on main, wait until it is fixed there. If the PR caused the failure, fix it in a new commit. Merge main into the PR only if it conflicts, needs code from main, or was stacked on a PR that has now merged. After any new commit, go back to step 6.
 - After about 3 substantive review rounds on one module, stop patching and have it rewritten from scratch (`three_round_rewrite` in [NN\_glossary](../../../pinfo/glossaries/docs/NN_glossary.md)), then test and review it again.
 
 ## Gotchas
