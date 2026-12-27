@@ -1,0 +1,150 @@
+"""Count how often agents got each message piece in the last days, from the transcripts, and keep the newest case (tool_message_cold_read__HLD, section 2).
+
+A piece is found by its longest part without filled-in values. That part and the transcript are compared after JSON escapes
+are read, because many tools print their messages inside JSON, and after each run of white space has become one space.
+"""
+
+from __future__ import annotations
+
+import re
+import sys
+from collections import defaultdict
+from collections.abc import Collection, Iterator
+from dataclasses import dataclass
+from datetime import datetime, timedelta
+from pathlib import Path
+
+from nn.common.transcript_read__common import EventKind, default_roots, list_record_events, list_transcripts, read_records, redact
+
+DAYS_COUNTED = 7
+MIN_PART_CHARS = 18
+CHARS_BEFORE, CHARS_AFTER = 300, 600  # of the newest case, around the piece
+MAX_COMMAND_CHARS = 500
+
+_FILLED_IN = re.compile(r"\{(?:\.\.|\w+)\}")  # {name} too: a constant that the program formats somewhere else
+_JSON_ESCAPE = re.compile(r"\\+(?:u([0-9a-fA-F]{4})|([ntr])|([\"/]))")
+_HEREDOC = re.compile(r"(<<-?\s*(['\"]?)(\w+)\2[^\n]*\n).*?^\s*\3\s*$", re.DOTALL | re.MULTILINE)
+_QUOTED = re.compile(r"'[^']*'|\"(?:\\.|[^\"\\])*\"", re.DOTALL)
+_NN_PROGRAM = re.compile(
+    r"-m\s+nn\.\w"
+    r"|(?<![\w-])nn-gdocs(?=[\s\"'])"
+    r"|\b(?:python[\d.]*|uv run|sh|bash)\s+(?:-\S+\s+)*[^\s;&|]*src/nn/\S+\.(?:py|sh)\b"
+    r"|(?:^|[;&|(])\s*[^\s;&|]*src/nn/\S+\.(?:py|sh)\b",
+    re.MULTILINE,
+)
+_HELP_OR_TEST = re.compile(r"(?<!\S)--help\b|\bpytest\b|\baffected_tests_run\b|__test\.py\b")
+_GIT_HISTORY = re.compile(r"\bgit\s+(?:-\S+\s+(?:[^\s-]\S*\s+)?)*(?:show|diff|log|grep|blame)\b|\bgh\s+pr\s+diff\b")
+_COMMAND_START = re.compile(r"(?:(?:do|then|else|time|sudo|!|\{|\w+=\S*)\s+)*")
+_FILE_PRINTER = re.compile(r"(?:cat|head|tail|less|more|nl|bat|grep|egrep|rg|awk|diff|sed(?!\s+-i))\s+(?!\s*[<>])")
+
+
+@dataclass(frozen=True)
+class NewestCase:
+    command: str  # "" if a hook told the agent
+    excerpt: str
+
+
+@dataclass
+class Sighting:
+    """How often a piece came, and the newest time. The texts are those of the transcript until newest_case removes what looks like a secret."""
+
+    part: str
+    count: int
+    newest_time: datetime
+    command: str
+    text: str
+
+    @property
+    def newest_case(self) -> NewestCase:
+        text = redact(self.text)
+        start = max(text.find(self.part), 0)
+        excerpt = text[max(start - CHARS_BEFORE, 0) : start + len(self.part) + CHARS_AFTER]
+        return NewestCase(redact(_HEREDOC.sub(r"\1", self.command))[-MAX_COMMAND_CHARS:], excerpt)
+
+
+def normalize_text(text: str) -> str:
+    def read_escape(match: re.Match[str]) -> str:
+        code, space, character = match.groups()
+        return chr(int(code, 16)) if code else " " if space else character
+
+    return " ".join(_JSON_ESCAPE.sub(read_escape, text).split())
+
+
+def find_longest_part(piece: str) -> str:
+    return max((normalize_text(part) for part in _FILLED_IN.split(piece)), key=len)
+
+
+def is_counted_command(command: str) -> bool:
+    """Whether a shell command ran an NN program, and neither asked for --help, ran tests, nor printed files or Git history."""
+    command = _HEREDOC.sub(r"\1", command)
+    if not _NN_PROGRAM.search(command) or _HELP_OR_TEST.search(command):
+        return False
+    bare = _QUOTED.sub("Q", command)
+    if _GIT_HISTORY.search(bare):
+        return False
+    for step in re.split(r"&&|\|\||[;\n(&]", bare):
+        first = step.split("|")[0].strip()  # what stands after a pipe filters the program's own output
+        if _FILE_PRINTER.match(first, _COMMAND_START.match(first).end()):
+            return False
+    return True
+
+
+def find_missing_transcripts(home: Path) -> list[str]:
+    """A warning for each machine without transcripts."""
+    return [
+        f"the transcripts of {root.machine} are missing (no folder {root.path}), so the counts leave out what its agents got"
+        for root in default_roots(home)
+        if not root.path.is_dir()
+    ]
+
+
+def count_sightings(pieces: Collection[str], home: Path, now: datetime) -> dict[str, Sighting]:
+    """The pieces that came at least once. Each record counts once, although a resumed session copies it into a second file."""
+    pieces_by_part: dict[str, list[str]] = defaultdict(list)
+    for piece in pieces:
+        if len(part := find_longest_part(piece)) >= MIN_PART_CHARS:
+            pieces_by_part[part].append(piece)
+    parts_by_start: dict[str, list[str]] = defaultdict(list)
+    for part in pieces_by_part:
+        parts_by_start[part[:MIN_PART_CHARS]].append(part)
+    found: dict[str, Sighting] = {}
+    if not parts_by_start:
+        return {}
+    for when, command, text in _list_texts_that_count(home, now):
+        text = normalize_text(text)
+        starts = {text[at : at + MIN_PART_CHARS] for at in range(len(text) - MIN_PART_CHARS + 1)} & parts_by_start.keys()
+        for part in (part for start in starts for part in parts_by_start[start] if part in text):
+            sighting = found.setdefault(part, Sighting(part, 0, when, command, text))
+            sighting.count += 1
+            if when >= sighting.newest_time:
+                sighting.newest_time, sighting.command, sighting.text = when, command, text
+    return {piece: sighting for part, sighting in found.items() for piece in pieces_by_part[part]}
+
+
+def _list_texts_that_count(home: Path, now: datetime) -> Iterator[tuple[datetime, str, str]]:
+    """The time, the command and the text of each result of an NN program, and of each text from a hook, with "" as its command."""
+    since = now - timedelta(days=DAYS_COUNTED)
+    roots = [root for root in default_roots(home) if root.path.is_dir()]
+    seen: set[str] = set()
+    for path, _ in list_transcripts(roots, since):
+        commands: dict[str, str] = {}  # by call, for the calls that count
+        for _, when, record in read_records(path, since, now):
+            uuid = record.get("uuid")
+            is_copy = uuid in seen
+            if uuid:
+                seen.add(uuid)
+            texts: dict[str, list[str]] = defaultdict(list)
+            for event in list_record_events(record):
+                if event.kind == EventKind.CALL and event.tool == "Bash" and is_counted_command(event.text):
+                    commands[event.call_id] = event.text  # from a copy too: its result can be new
+                elif event.kind == EventKind.HOOK:
+                    texts[""].append(event.text)
+                elif event.kind in (EventKind.RESULT, EventKind.FAILED) and event.call_id in commands:
+                    texts[commands[event.call_id]].append(event.text)
+            if not is_copy:
+                yield from ((when, command, "\n".join(parts)) for command, parts in texts.items())
+
+
+if __name__ == "__main__":
+    print("run this tool as: uv run python -m nn.PIA.prose_review.tool_message_cold_read", file=sys.stderr)
+    sys.exit(2)
