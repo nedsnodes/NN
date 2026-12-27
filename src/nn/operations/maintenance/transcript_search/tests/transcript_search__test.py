@@ -148,9 +148,18 @@ def test_each_event_has_one_kind(transcripts: Transcripts, record: Record, kind:
     assert transcripts.kinds("boom", "--kinds", ",".join(others)) == {}
 
 
+SLASH_COMMAND = "<command-message>{0}</command-message>\n<command-name>/{0}</command-name>\n<command-args>{1}</command-args>"
+
+
+def test_a_slash_command_that_arrives_during_work_is_never_the_users(transcripts: Transcripts) -> None:
+    queued = _queued(SLASH_COMMAND.format("merge", "the boom"))
+    del queued["attachment"]["origin"]
+    transcripts.write(queued)
+    assert transcripts.kinds() == {"program": 1}
+
+
 def test_a_slash_command_counts_with_its_arguments(transcripts: Transcripts) -> None:
-    command = "<command-message>{0}</command-message>\n<command-name>/{0}</command-name>\n<command-args>{1}</command-args>"
-    transcripts.write(_user(command.format("merge", "the boom"), None), _user(command.format("boom", "nothing"), None))
+    transcripts.write(_user(SLASH_COMMAND.format("merge", "the boom"), None), _user(SLASH_COMMAND.format("boom", "nothing"), None))
     assert transcripts.kinds("boom", "--kinds", "user") == {"user": 1}
 
 
@@ -160,10 +169,19 @@ def test_what_is_not_part_of_an_event_is_not_searched(transcripts: Transcripts) 
     assert transcripts.kinds() == {}
 
 
-def test_a_reminder_before_the_users_text_is_not_the_users(transcripts: Transcripts) -> None:
-    transcripts.write(_user("<system-reminder>\nboom\n</system-reminder>\nplease go on"))
-    assert transcripts.kinds("boom", "--kinds", "user") == {}
+@pytest.mark.parametrize("count", [1, 2])
+def test_reminders_before_the_users_text_are_not_searched(transcripts: Transcripts, count: int) -> None:
+    transcripts.write(_user("<system-reminder>\nboom\n</system-reminder>\n" * count + "please go on"))
+    assert transcripts.kinds() == {}
     assert transcripts.kinds("go on") == {"user": 1}
+
+
+def test_the_input_of_other_calls_is_searched_as_its_text(transcripts: Transcripts) -> None:
+    transcripts.write(
+        _call("Write", {"file_path": "/a/b", "content": 'the big\nboom of a "café"'}), _call("Other", {"limit": 731, "deep": {"key": ["value-9"]}})
+    )
+    for text in ("big boom", "café", 'a "café"', "content: the big", "file_path: /a/b", "limit: 731", "value-9"):
+        assert transcripts.kinds(text) == {"call": 1}, text
 
 
 # What matches
@@ -256,6 +274,23 @@ def test_a_hit_says_when_who_what_and_where(transcripts: Transcripts) -> None:
     assert output["transcripts"][SESSION[:8]] == str(path)
 
 
+def test_a_subagents_hit_shows_its_own_id(transcripts: Transcripts) -> None:
+    main = transcripts.write(_said("boom"))
+    subagent = transcripts.write(_said("boom"), file=f"{SESSION}/subagents/agent-abcdef1234.jsonl", at=RECENT + timedelta(minutes=1))
+    quiet = transcripts.write(_said("quiet"), file="99999999-1.jsonl")
+    output = transcripts.search("boom")
+    assert [hit[hit.rindex("[") :] for hit in output["hits"]] == [f"[{SESSION[:8]}:1]", "[abcdef12:1]"]
+    assert output["transcripts"] == {SESSION[:8]: str(main), "abcdef12": str(subagent)} and str(quiet) not in output["transcripts"].values()
+
+
+def test_unusable_lines_are_skipped(transcripts: Transcripts) -> None:
+    path = transcripts.write(_said("boom") | {"timestamp": None}, _said("boom") | {"timestamp": "soon"}, _said("boom"))
+    path.write_text("{boom\n\n" + path.read_text() + '{"type": "user", "boom')
+    os.utime(path, (NOW.timestamp(), NOW.timestamp()))
+    (hit,) = transcripts.search("boom")["hits"]
+    assert hit.endswith(":5]")
+
+
 def test_a_hit_shows_a_short_part_of_a_long_text(transcripts: Transcripts) -> None:
     transcripts.write(_said("~" * 5000 + "Q" * 500 + "^" * 5000))
     (hit,) = transcripts.search("Q+", "--regex")["hits"]
@@ -303,6 +338,18 @@ def test_a_missing_folder_of_transcripts(transcripts: Transcripts) -> None:
     assert (code, json.loads(transcripts.capsys.readouterr().out)["count"]) == (0, 1)
     transcripts.projects.rename(transcripts.home / "elsewhere")
     transcripts.error("boom")
+
+
+def test_a_transcript_that_cannot_be_read_is_an_error(transcripts: Transcripts) -> None:
+    transcripts.write(_said("boom"))
+    path = transcripts.write(_said("boom"), folder="NN-worktrees-beta")
+    path.chmod(0)
+    assert str(path) in transcripts.error("boom")
+
+
+def test_no_transcript_at_all_is_an_error_only_with_agent(transcripts: Transcripts) -> None:
+    assert re.search(r"\b0\b", " ".join(transcripts.search("boom")["reasons"]))
+    transcripts.error("boom", "--agent", "alpha")
 
 
 @pytest.mark.parametrize(
