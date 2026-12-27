@@ -55,7 +55,7 @@ EMPHASIS = re.compile(
     r"(?<!\\)(\*{1,3})(?=\S)((?:[^*]|(?<=\s)\*(?=\s))+)(?<=[^\s\\])\1"
     r"|(?<![\w\\])(_{1,3})(?=\S)((?:[^_]|(?<=\w)_(?=\w))+)(?<=[^\s\\])\3(?!\w)"
 )
-LIST_AND_HEADING_MARKS = re.compile(r"^(?:(?:[-*+]|\d+[.)])\s+)*(?:#{1,6}\s+)?")
+LIST_AND_HEADING_MARKS = re.compile(r"^(?:(?:[-*+]|\d+\\?[.)])\s+)*(?:#{1,6}\s+)?")  # an exported doc has 3\. for a list item's number
 IN_CODE = "\0"  # stands for a character, or a whole code span, in which no Markdown mark counts
 
 JobRunner = Callable[..., dict[str, Any]]
@@ -198,7 +198,9 @@ def ask_reader(ask: Callable[[], dict[str, Any]]) -> ReaderResult:
     for _ in range(TRIES_PER_READER):
         record = ask()
         cost_usd += record.get("cost_usd") or 0.0
-        if record.get("output_state") != "answered":
+        if record.get("output_state") == "unparsed_answer":
+            why = "its reply held no JSON object with an output_state"
+        elif record.get("output_state") != "answered":
             why = "; ".join(record.get("reasons") or []) or f"it ended as {record.get('output_state')}"
         elif (findings := usable_findings(record["answer"])) is None:
             why = "its answer has no list of findings that each have a problem"
@@ -287,18 +289,21 @@ def read_change(args: argparse.Namespace, *, stdin: TextIO, home: Path, job_runn
         "cost_usd": round(sum((result.cost_usd for result in results), 0.0), 4),
         "wall_s": round(time.monotonic() - started, 1),
     }
-    if shares:
-        write_log(output, [part for parts in shown for part in parts], home)
+    if shares and (warning := write_log(output, [part for parts in shown for part in parts], home)):
+        print(f"{TOOL_NAME}: {warning}", file=sys.stderr)
+        output["warnings"] = [warning]
     return output
 
 
-def write_log(output: dict[str, Any], place_texts: list[str], home: Path) -> None:
+def write_log(output: dict[str, Any], place_texts: list[str], home: Path) -> str | None:
+    """Return a warning if the log can't be written."""
     now = datetime.now(UTC)
     log = {"time_utc": now.isoformat(timespec="seconds"), **output, "place_texts": place_texts}
     try:
         write_file_atomically(home / LOG_FOLDER / f"{now:%Y-%m-%dT%H%M%S.%fZ}.json", json.dumps(log, indent=1, ensure_ascii=False) + "\n", 0o600)
     except OSError as error:
-        print(f"{TOOL_NAME}: the log of this run couldn't be written: {error}. The result is complete, so there is nothing to do.", file=sys.stderr)
+        return f"the log of this run couldn't be written: {error}. The result is complete, so there is nothing to do."
+    return None
 
 
 def build_parser() -> ToolArgumentParser:
