@@ -111,14 +111,20 @@ def build_session_handoff_note_first_prompt(
         "## Your open rows in agent_tasks__list\n" + look_up(lambda: find_open_task_rows(name, config, nn_gdocs, run, environment)),
         provenance,
     ]
-    if at_the_start:  # the agent's own words on what to do at the start; they get the room that the rest leaves
+    return join_first_prompt(parts, at_the_start, instructions)
+
+
+def join_first_prompt(parts: list[str], at_the_start: str, instructions: Path) -> str:
+    """Join the parts, with at_the_start after the first one; it gets the room that they leave."""
+    if at_the_start:
         room = FIRST_PROMPT_MAX_BYTES - len("\n\n".join(parts).encode("utf-8"))
         text, was_cut = cut_to_utf8_bytes(at_the_start, max(0, room))
-        parts.insert(1, "## At the start, from your instructions\n" + text + (f"\n(Cut here: read the rest in {instructions}.)" if was_cut else ""))
+        cut_notice = f"\n(Cut here: read the rest in {instructions}.)" if was_cut else ""
+        parts = [parts[0], f"## At the start, from your instructions\n{text}{cut_notice}", *parts[1:]]
     return "\n\n".join(filter(None, parts))
 
 
-def build_session_handoff_note_fallback_prompt(name: str, session: SessionPlan, opening: str, at_the_start: str, provenance: str) -> str:
+def build_session_handoff_note_fallback_prompt(name: str, session: SessionPlan, opening: str, at_the_start: str, instructions: Path, provenance: str) -> str:
     """The first prompt when build_session_handoff_note_first_prompt failed; its text is here because a broken prompt file may be the cause."""
     keep_files = (
         "Your scratch folder is emptied 90 minutes after your session closes. "
@@ -131,7 +137,6 @@ def build_session_handoff_note_fallback_prompt(name: str, session: SessionPlan, 
     else:
         parts = [
             opening,
-            cut_section(at_the_start),
             (
                 "Your start-up reads could not be preloaded, so do them yourself. Your session handoff note is "
                 f"the last message in your previous session's transcript, {session.previous_transcript or 'which is not recorded'}. "
@@ -140,7 +145,7 @@ def build_session_handoff_note_fallback_prompt(name: str, session: SessionPlan, 
         ]
         if name == NN_LEADER:
             parts.append(f"Read your handoff doc, {name}__handoff, too. Never empty it, and never park.")
-    return "\n\n".join(filter(None, [*parts, keep_files, provenance]))
+    return join_first_prompt([*parts, keep_files, provenance], "" if session.is_resume else at_the_start, instructions)
 
 
 def cut_section(text: str) -> str:
