@@ -327,6 +327,15 @@ def test_a_retired_file_is_deleted_even_if_another_list_has_it(setup: Setup, fie
     assert not (setup.repo / "src/nn/old.md").exists()
 
 
+def test_a_retired_file_that_the_map_has_too_is_written_and_deleted_and_the_gate_fails(setup: Setup) -> None:
+    setup.configure({A: "src/nn/a.md"}, retired_files=["src/nn/a.md"])
+    code, output = setup.run("--export")
+    assert (code, output["output_state"], output["export"]["removed_retired_files"]) == (1, "gate_failed", ["src/nn/a.md"])
+    assert not (setup.repo / "src/nn/a.md").exists()
+    assert list(json.loads(setup.file(MANIFEST))["files"]) == ["src/nn/a.md"]
+    assert any("src/nn/a.md" in error for error in output["gate"]["errors"])
+
+
 def test_the_same_docs_give_the_same_manifest(setup: Setup) -> None:
     assert setup.run("--export")[0] == 0
     first = snapshot(setup.repo)
@@ -805,16 +814,19 @@ def test_a_config_that_is_not_utf8_is_an_error_and_nothing_is_written(setup: Set
     assert snapshot(setup.repo) == before
 
 
-@pytest.mark.parametrize("problem", ["not UTF-8", "a folder"])
+@pytest.mark.parametrize("problem", ["not UTF-8", "a folder", "{", "[]"])
 def test_a_manifest_that_cannot_be_read_stops_the_gate_and_an_export(setup: Setup, problem: str) -> None:
     write(setup.repo / "src/nn/a.md", "# Old\n")
     if problem == "not UTF-8":
         write(setup.repo / MANIFEST, "").write_bytes(b'{"files": {"caf\xe9.md": {}}}')
-    else:
+    elif problem == "a folder":
         (setup.repo / MANIFEST).mkdir(parents=True)
+    else:
+        write(setup.repo / MANIFEST, problem)
+    before = snapshot(setup.repo)
     assert setup.run_process("--verify-gate")[0] == 2
     assert setup.run_process("--export")[0] == 2
-    assert setup.file("src/nn/a.md") == "# Old\n"
+    assert snapshot(setup.repo) == before
 
 
 def test_an_error_after_everything_was_written_still_reports_the_export(setup: Setup) -> None:
