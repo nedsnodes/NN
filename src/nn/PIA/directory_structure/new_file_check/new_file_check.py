@@ -15,7 +15,8 @@ TEST_SUBTYPES = {"test", "outside_dependency_test"}
 DOCS_SUBTYPES = {"HLD", "contract", "runbook", "test_plan"}
 NOT_DOCS_SUBTYPES = {"AA", "prompt", "list", "instructions"}
 OUTSIDE_NAMES = {"__init__.py", "__main__.py", "conftest.py", "package-lock.json", "README.md"}  # a language or outside tool requires them
-UNIT_FILE = re.compile(r"nn-.*\.(service|timer|plist)")  # NN_job.conf applies to a service only if its name starts with nn-
+TOP_NAMES = {"__init__.py", "conftest.py"}
+UNIT_EXTENSIONS = {"service", "timer", "plist"}
 DATE = re.compile(r"\d{4}-\d{2}-\d{2}")
 
 
@@ -39,34 +40,41 @@ def check_new_path(folder: str, name: str, subtypes: Collection[str], agent_name
     """None if folder/name, both relative to the top of the repo, breaks no rule that this module holds."""
     if folder != REPO_CODE_FOLDER and not folder.startswith(REPO_CODE_FOLDER + "/"):
         return None
-    if name in OUTSIDE_NAMES or name.startswith("."):
-        return None
-    if folder == REPO_CODE_FOLDER:
-        return PathProblem((f"only directories, __init__.py and conftest.py go directly in {REPO_CODE_FOLDER}/",), None)
     reasons = []
-    certain = True
-    stem, dot, extension = name.partition(".")
-    if not UNIT_FILE.fullmatch(name):
+    certain = True  # whether one path alone can be right
+    if folder == REPO_CODE_FOLDER and name not in TOP_NAMES:
+        reasons.append(f"only directories, __init__.py and conftest.py go directly in {REPO_CODE_FOLDER}/")
+        certain = False
+    if "-" in folder or " " in folder or "__" in folder:
+        reasons.append("directory names are snake_case, without hyphens, spaces or double underscores")
+        certain = False
+    if name in OUTSIDE_NAMES or name.startswith("."):
+        return PathProblem(tuple(reasons), None) if reasons else None
+    stem, dot, extension = name.rpartition(".") if "." in name else (name, "", "")
+    if extension in UNIT_EXTENSIONS and "-" in stem and not stem.startswith("nn-"):
+        reasons.append("the name of a service, timer or plist starts with nn-, so that NN_job.conf applies to it")
+        certain = False
+    elif extension not in UNIT_EXTENSIONS or " " in stem:
         without_agents = stem
         for agent in agent_names:
             without_agents = without_agents.replace(agent, "")
         if "-" in without_agents or " " in stem:
             reasons.append("names are snake_case, without hyphens or spaces")
-            certain = without_agents == stem and " " not in stem and not DATE.search(stem)
+            certain = certain and without_agents == stem and " " not in stem and not DATE.search(stem)
             stem = stem.replace("-", "_")
-    if "-" in folder or " " in folder:
-        reasons.append("directory names are snake_case, without hyphens or spaces")
-        certain = False
     base, *parts = stem.split("__")
     if any(part not in subtypes for part in parts):
         reasons.append("a double underscore comes only before a subtype that NN_glossary defines")
         certain = certain and bool(base) and parts[-1] in subtypes
-        stem = base + "".join(f"__{part}" if part in subtypes else f"_{part}" for part in parts)
+        while parts and any(part not in subtypes for part in parts):
+            base += f"_{parts.pop(0)}"
+        stem = "__".join([base, *parts])
     subtype = parts[-1] if parts else ""
     folders = folder.split("/")
     right_folder = folder
-    if subtype in TEST_SUBTYPES and "tests" not in folders:
+    if extension == "py" and subtype in TEST_SUBTYPES and "tests" not in folders:
         reasons.append("tests go in the tests/ of their subsystem")
+        certain = certain and not {"docs", "src"} & set(folders[1:])  # the subsystem's own folder is further up
         right_folder = f"{folder}/tests"
     if extension == "md" and subtype in DOCS_SUBTYPES and "docs" not in folders:
         reasons.append(f"a __{subtype} goes in docs/")

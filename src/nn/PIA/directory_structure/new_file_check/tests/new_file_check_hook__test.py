@@ -6,12 +6,13 @@ import io
 import json
 import shutil
 import subprocess
+import sys
 from pathlib import Path
 
 import pytest
 
 from nn.PIA.directory_structure.new_file_check import new_file_check_hook
-from nn.PIA.directory_structure.new_file_check.new_file_check_hook import GLOSSARY, ROSTER, STATE_FOLDER, main
+from nn.PIA.directory_structure.new_file_check.new_file_check_hook import EXPORT_MANIFEST, GLOSSARY, LOG_FILE, ROSTER, STATE_FOLDER, main
 
 SETTINGS = Path(__file__).parents[6] / ".claude" / "settings.json"
 TOOLS = "src/nn/tools"
@@ -67,7 +68,7 @@ class Session:
         return output["additionalContext"]
 
     def findings(self) -> list[dict]:
-        return [json.loads(line) for line in (self.state / "findings.jsonl").read_text().splitlines()]
+        return [json.loads(line) for line in (self.home / LOG_FILE).read_text().splitlines()]
 
 
 @pytest.fixture
@@ -102,7 +103,9 @@ def test_a_test_beside_its_code_moves_into_a_new_tests_folder(session: Session) 
 def test_a_file_already_at_the_right_path_is_never_overwritten(session: Session) -> None:
     right = session.write(f"{TOOLS}/sort_lines.py", "first\n")
     old = session.write(f"{TOOLS}/sort-lines.py", "second\n")
-    assert f"{TOOLS}/sort-lines.py should be {TOOLS}/sort_lines.py" in session.call()
+    note = session.call()
+    assert f"{TOOLS}/sort-lines.py should be {TOOLS}/sort_lines.py, but that file exists already" in note
+    assert "Compare the two" in note and "move it yourself" not in note
     assert (right.read_text(), old.read_text()) == ("first\n", "second\n")
 
 
@@ -116,6 +119,12 @@ def test_a_staged_or_committed_file_is_only_told_and_once(session: Session) -> N
     _git(session.worktree, "add", ".")
     _git(session.worktree, "commit", "--quiet", "--message", "x")
     assert "join-lines.py should be" in session.call()
+
+
+def test_an_export_of_a_google_doc_stays_where_the_next_export_looks_for_it(session: Session) -> None:
+    page = session.write(f"{TOOLS}/sort-lines.md")
+    session.write(EXPORT_MANIFEST, json.dumps({f"{TOOLS}/sort-lines.md": "doc"}))
+    assert "It is an export of a Google Doc: rename the doc" in session.call() and page.exists()
 
 
 def test_a_problem_without_one_right_path_is_only_told(session: Session) -> None:
@@ -199,7 +208,7 @@ def test_outside_an_agents_worktree_nothing_happens(session: Session) -> None:
 
 
 def test_the_calls_and_new_files_are_counted(session: Session) -> None:
-    session.write(f"{TOOLS}/sort_lines.py")
+    session.write(f"{TOOLS}/sort-lines.py")
     session.call()
     counts = json.loads((session.state / "s1.json").read_text())
     assert (counts["calls"], counts["new_files"], counts["worktree"]) == (2, 1, "tools_manager") and counts["max_ms"] > 0
@@ -213,3 +222,29 @@ def test_the_settings_run_the_hook_after_the_tools_that_make_files() -> None:
         ("PostToolUse", "Bash|Edit|Write|NotebookEdit"),
         ("PostToolUseFailure", "Bash"),
     ]
+
+
+@pytest.mark.parametrize("tool", ["Bash", "Edit", "Write", "NotebookEdit"])
+def test_the_command_in_the_settings_moves_a_file_and_does_nothing_without_the_script(session: Session, tool: str) -> None:
+    [command] = [hook["command"] for entry in json.loads(SETTINGS.read_text())["hooks"]["PostToolUse"] for hook in entry["hooks"]]
+    environment = {"HOME": str(session.home), "CLAUDE_PROJECT_DIR": str(session.worktree), "PATH": "/usr/bin:/bin"}
+    call = json.dumps({"session_id": "s1", "cwd": "/", "hook_event_name": "PostToolUse", "tool_name": tool, "tool_input": {"file_path": "x"}})
+    file = session.write(f"{TOOLS}/sort-lines.py")
+
+    def run() -> str:
+        return subprocess.run(["bash", "-c", command], input=call, env=environment, capture_output=True, text=True, check=True).stdout
+
+    assert run() == "" and file.exists()
+    main_checkout = session.home / "NN"
+    script = main_checkout / "src/nn" / str(Path(new_file_check_hook.__file__)).split("/src/nn/")[1]
+    for name in (GLOSSARY, ROSTER):
+        (main_checkout / name).parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy(session.worktree / name, main_checkout / name)
+    script.parent.mkdir(parents=True, exist_ok=True)
+    script.symlink_to(new_file_check_hook.__file__)
+    assert "new_file_check could not start" in json.loads(run())["hookSpecificOutput"]["additionalContext"]
+    python = main_checkout / ".venv/bin/python"
+    python.parent.mkdir(parents=True)
+    python.write_text(f'#!/bin/sh\nexec {sys.executable} "$@"\n')
+    python.chmod(0o755)
+    assert "Moved" in json.loads(run())["hookSpecificOutput"]["additionalContext"] and not file.exists()

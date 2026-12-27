@@ -4,17 +4,19 @@ Usage (from .claude/settings.json, on Bash, Edit, Write and NotebookEdit, and on
     ~/NN/.venv/bin/python ~/NN/src/nn/PIA/directory_structure/new_file_check/new_file_check_hook.py
 
 After each call it looks at the files that are new in the agent's own worktree under ~/NN-worktrees: untracked files that
-.gitignore doesn't cover, and files that the branch adds. new_file_check judges each new path. A renamed
+.gitignore doesn't cover, and files that the branch adds. It leaves other worktrees alone, even one that the session has
+changed into, because that one is usually another agent's. new_file_check judges each new path. A renamed
 file isn't new, and neither is one whose name a file had that is gone from another folder: it was moved, even if it was
 edited too and Git doesn't know of the move yet.
 
 It moves a file only if all of this holds; otherwise it only tells the agent:
   - one path alone is right, and nothing is there yet. It never overwrites or deletes;
   - the file is untracked and a regular file, and wasn't there after the session's last call;
+  - it isn't an export of a Google Doc, which the next export would look for at the same path;
   - no background command could be using it: this call started none, and if an earlier one did, this call names the file.
 It speaks about each path once per session, so an agent can take a move back. Every move and note is a line in
-~/.local/state/new_file_check/findings.jsonl. Each session's own file beside it holds the paths seen, how many calls and new
-files there were, and how long the hook took, without Python's start.
+LOG_FILE. Each session's own file in STATE_FOLDER holds the paths seen, how many calls and new files there were, and how
+long the hook took, without Python's start.
 
 If it fails, it says so in one line, once per session, and the agent's work goes on. It runs ~/NN's copy, so a branch
 can't change its own check.
@@ -40,6 +42,8 @@ NN_FOLDER = Path(__file__).parents[5]
 GLOSSARY = "src/nn/PIA/glossaries/docs/NN_glossary.md"
 ROSTER = "src/nn/agent_systems/named_agents/agents_roster.md"
 STATE_FOLDER = ".local/state/new_file_check"
+LOG_FILE = ".local/state/NN_logs/PIA/directory_structure/new_file_check/findings.jsonl"
+EXPORT_MANIFEST = "src/nn/PIA/prose_info/docs_export/docs_export_manifest.json"
 STARTS_BACKGROUND = re.compile(r"(?<![&>|\\])&(?=\s|\)|$)|\b(?:nohup|setsid)\b|\btmux new", re.MULTILINE)
 IF_WRONG = "If this is wrong, tell directory_structure_manager at once with SendMessage."
 
@@ -100,6 +104,8 @@ def judge_new_paths(worktree: Path, nn_folder: Path, seen: set[str], may_move: C
         return set(), []
     subtypes = read_subtypes((nn_folder / GLOSSARY).read_text(encoding="utf-8"))
     agents = read_agent_names((nn_folder / ROSTER).read_text(encoding="utf-8"))
+    manifest_file = worktree / EXPORT_MANIFEST
+    manifest = manifest_file.read_text(encoding="utf-8") if manifest_file.exists() else ""
     findings = []
     now_seen = set(new)
     for path in sorted(new):
@@ -109,10 +115,16 @@ def judge_new_paths(worktree: Path, nn_folder: Path, seen: set[str], may_move: C
         if problem is None or not old.exists():
             continue
         right = problem.right_path
-        moved = bool(right and may_move(name) and path in untracked and old.is_file() and not old.is_symlink() and move_file(old, worktree / right))
+        exported = f'"{path}"' in manifest  # the next export looks for the page at this path
+        moved = bool(
+            right and not exported and may_move(name) and path in untracked and old.is_file() and not old.is_symlink() and move_file(old, worktree / right)
+        )
         if moved:
             now_seen.add(right)
-        findings.append({"action": "moved" if moved else "told", "path": path, "right_path": right, "reasons": problem.reasons})
+        taken = bool(right) and not moved and (worktree / right).exists()
+        findings.append(
+            {"action": "moved" if moved else "told", "path": path, "taken": taken, "exported": exported, "right_path": right, "reasons": problem.reasons}
+        )
     return now_seen, findings
 
 
@@ -125,8 +137,16 @@ def write_note(findings: list[dict], worktree: Path) -> str:
                 f"- Moved {path} to {right}. Rule: {rule}. Change whatever names the old path. "
                 f"To take it back: mv '{worktree / right}' '{worktree / path}' (it won't be moved again in this session)."
             )
+        elif finding["exported"]:
+            lines.append(
+                f"- {path} breaks a rule: {rule}. It is an export of a Google Doc: rename the doc, change its path in docs_export's map, and export again."
+            )
+        elif finding["taken"]:
+            lines.append(
+                f"- {path} should be {right}, but that file exists already. Rule: {rule}. Compare the two, keep what is needed of both, and overwrite neither unread."
+            )
         elif right:
-            lines.append(f"- {path} should be {right}. Rule: {rule}. It was not moved: move it yourself, and change whatever names it.")
+            lines.append(f"- {path} should be {right}. Rule: {rule}. It was not moved: move it yourself with mv -n, and change whatever names it.")
         else:
             lines.append(f"- {path} breaks a rule: {rule}. Choose the right path and move it yourself, if it is yours.")
     pages = "The rules are in directory_structure__AA and naming__AA."
@@ -159,11 +179,13 @@ def check_call(call: dict, home: Path, project: str, nn_folder: Path) -> str | N
         session["background"] = session["background"] or starts_background
         if findings:
             now = datetime.now(UTC).isoformat(timespec="seconds")
-            with (state_folder / "findings.jsonl").open("a", encoding="utf-8") as log:
+            log_file = home / LOG_FILE
+            log_file.parent.mkdir(parents=True, exist_ok=True)
+            with log_file.open("a", encoding="utf-8") as log:
                 log.writelines(json.dumps({"time": now, "session": call["session_id"], "worktree": worktree.name, **finding}) + "\n" for finding in findings)
         took_ms = round((time.perf_counter() - started) * 1000, 1)
         session["calls"] += 1
-        session["new_files"] += len(new)
+        session["new_files"] += len(new) - sum(finding["action"] == "moved" for finding in findings)  # a move adds its new path to new
         session["total_ms"] = round(session["total_ms"] + took_ms, 1)
         session["max_ms"] = max(session["max_ms"], took_ms)
         session["seen"] = sorted({*session["seen"], *new})
