@@ -673,6 +673,25 @@ class FakeDoc:
             new += [{"kind": "cell", **copy.deepcopy(by)}, _char("\n", text_style=style, inserted_by=suggestion)]
         tokens[position:position] = new
 
+    def _do_deleteTableRow(self, arguments: dict[str, Any], suggestion: str | None) -> None:
+        cell = arguments["tableCellLocation"]
+        tokens = self._tab(cell["tableStartLocation"]).tokens
+        start = cell["tableStartLocation"]["index"]
+        if tokens[start]["kind"] != "table":
+            raise BadRequest("No table starts there.")
+        rows = [i for i in range(start, _part_end(tokens, start)) if tokens[i]["kind"] == "row"]
+        if cell.get("rowIndex", 0) >= len(rows):
+            raise BadRequest("No such table cell.")
+        row = rows[cell.get("rowIndex", 0)]
+        end = _part_end(tokens, row)
+        if suggestion:
+            for token in tokens[row:end]:
+                token["deleted_by"] = [*token.get("deleted_by", []), suggestion]
+        elif len(rows) == 1:  # a table goes with its last row
+            del tokens[start : _part_end(tokens, start)]
+        else:
+            del tokens[row:end]
+
     def _do_updateTableColumnProperties(self, arguments: dict[str, Any], _suggestion: str | None) -> None:
         place = arguments["tableStartLocation"]
         token = self._tab(place).tokens[place["index"]]
