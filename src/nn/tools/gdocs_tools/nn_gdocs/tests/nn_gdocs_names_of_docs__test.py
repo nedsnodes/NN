@@ -1273,13 +1273,14 @@ def test_a_read_shows_only_the_words_of_a_linked_name_that_is_pending_deletion(g
     assert CONTRACT_URL in json.dumps(out["links"])
 
 
-def test_a_read_shows_a_link_that_is_only_suggested_on_text_that_was_there(google, titles, run_ok) -> None:
+def test_a_read_shows_a_link_that_is_only_suggested_on_text_that_was_there(google, titles, run_ok, run_mcp_tool) -> None:
     doc = google.add(google.text("See this now.\n"), title=OWN_TITLE)
     for token in doc.tokens[5:9]:
         token["style_changes"] = {"suggest.a": {"link": {"url": OTHER}}}
     doc.add_thread("suggestion", "suggest.a", "The user")
     out = run_ok("read")
     assert out["text"].rstrip("\n") == f"See [+SUGGESTED_LINK:[this]({OTHER})] now.", out
+    assert run_mcp_tool("gdocs_read", doc_id_or_url=google.doc_id)["text"] == out["text"]
     assert OTHER in json.dumps(out["links"]) and [suggestion["type"] for suggestion in out["suggestions"]] == ["style"], out
 
 

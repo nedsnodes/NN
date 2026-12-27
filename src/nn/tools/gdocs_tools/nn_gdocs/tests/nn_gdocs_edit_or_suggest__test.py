@@ -792,6 +792,15 @@ def test_accepting_a_suggestion_outside_the_first_tabs_text_leaves_the_time(goog
     assert f"#last_edit: {OLD_TIME}\n" in doc.text(), doc.text()
 
 
+@pytest.mark.parametrize("changed", [0, 1], ids=["first_tab", "second_tab"])
+def test_a_direct_edit_sets_the_time_of_its_own_tab_alone(google, run_command, changed) -> None:
+    doc = google.add(google.text(STAMPED_HEADER + BODY))
+    google.add_tab(doc, google.text(STAMPED_HEADER + BODY))
+    assert _replace_beta(run_command, google, "--tab", doc.tabs[changed].tab_id).out["last_edit"]["action"] == "stamp"
+    assert OLD_TIME not in doc.text(changed) and "#last_edit: 20" in doc.text(changed) and "Some NEW" in doc.text(changed)
+    assert doc.text(1 - changed) == STAMPED_HEADER + BODY
+
+
 def test_a_direct_edit_leaves_a_time_that_is_only_suggested(google, run_command) -> None:
     doc = google.add(google.text("Owner: x · #edit"), google.text(f" · #last_edit: {OLD_TIME}", inserted_by="suggest.a"), google.text("\n" + BODY))
     doc.add_thread("suggestion", "suggest.a", "The user")

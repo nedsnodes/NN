@@ -335,6 +335,43 @@ def test_replacing_linked_words_keeps_drops_or_changes_the_link(google, run_comm
     assert doc.view() == f"{HEADER}A x z b.\n"
 
 
+@pytest.mark.parametrize(
+    ("command", "find", "new", "expected"),
+    [
+        ("edit-replace", "old", "NEW", f"See [NEW words here]({URL}a) or [more text]({URL}b)[ of this]({URL}c)."),
+        ("suggest-replace", "words", "NEW", f"See [old NEW here]({URL}a) or [more text]({URL}b)[ of this]({URL}c)."),
+        ("edit-replace", "here", "NEW", f"See [old words NEW]({URL}a) or [more text]({URL}b)[ of this]({URL}c)."),
+        ("suggest-replace", "See old", "NEW", f"NEW[ words here]({URL}a) or [more text]({URL}b)[ of this]({URL}c)."),
+        ("edit-replace", "here or", "NEW", f"See [old words ]({URL}a)NEW [more text]({URL}b)[ of this]({URL}c)."),
+        ("suggest-replace", "here or more", "NEW", f"See [old words ]({URL}a)NEW[ text]({URL}b)[ of this]({URL}c)."),
+        ("edit-replace", "here or more", f"a [NEW]({URL}d) one", f"See [old words ]({URL}a)a [NEW]({URL}d) one[ text]({URL}b)[ of this]({URL}c)."),
+        ("edit-replace", "text of", "NEW", f"See [old words here]({URL}a) or [more ]({URL}b)NEW[ this]({URL}c)."),
+        ("suggest-replace", "text of", "NEW", f"See [old words here]({URL}a) or [more ]({URL}b)NEW[ this]({URL}c)."),
+    ],
+    ids=[
+        *("first_word", "middle_word", "last_word", "text_before_too", "text_after_too", "two_links", "two_links_and_a_new_one"),
+        *("adjacent_links", "adjacent_links_suggested"),
+    ],
+)
+def test_only_words_of_one_link_pass_it_on_and_the_words_around_keep_theirs(google, run_command, command, find, new, expected) -> None:
+    links = [google.text(words, link=URL + name) for words, name in (("old words here", "a"), ("more text", "b"), (" of this", "c"))]
+    doc = google.add(google.text(HEADER + "See "), links[0], google.text(" or "), links[1], links[2], google.text(".\n"))
+    before = doc.view()
+    assert run_command(command, google.doc_id, "--find", find, "--replace", new).state == "ok"
+    assert doc.view() == f"{HEADER}{expected}\n", doc.view()
+    if command == "suggest-replace":
+        assert doc.view(accepted=False) == before
+
+
+def test_a_link_to_a_place_in_the_doc_is_kept_or_dropped_like_any_other(google, run_command) -> None:
+    bookmark = {"link": {"bookmark": {"id": "kix.a", "tabId": "t.0"}}}
+    for options, style in (([], bookmark), (["--no-preserve-link"], {})):
+        doc = google.add(google.text(HEADER + "A beta b.\n"))
+        doc.tokens[slice(*doc.find("beta"))] = [token | {"text_style": bookmark} for token in google.text("beta")]
+        assert _replace(run_command, google, "beta", "two", *options).state == "ok"
+        assert [token["text_style"] for token in doc.tokens[slice(*doc.find("two"))]] == [style] * 3, doc.tokens
+
+
 def test_inserted_text_does_not_pick_up_the_link_before_it(google, run_command) -> None:
     doc = google.add(google.text(HEADER + "A "), google.text("beta", link=URL), google.text(" b.\n"))
     run_command("edit-insert", google.doc_id, "--after", "beta", "--text", " new")
@@ -678,6 +715,42 @@ def test_a_refused_change_does_not_stop_the_others(google, run_command, tmp_path
     assert [statuses[1], *statuses[3:]] == ["not_found", "invalid", "invalid", "applied"], result
     assert [(c["index"], c["op"]) for c in result.out["changes"]][:4] == [(i, "replace") for i in range(4)]
     assert "four 5 six" in doc.view()
+
+
+AFTER_ONE = {"op": "insert_after", "find": "one"}
+BEFORE_TWO = {"op": "insert_before", "find": " two"}
+
+
+@pytest.mark.parametrize(
+    ("first", "second"), [(AFTER_ONE, AFTER_ONE), (AFTER_ONE, BEFORE_TWO), (BEFORE_TWO, AFTER_ONE)], ids=["same_op", "before_last", "before_first"]
+)
+def test_of_two_inserts_at_the_same_place_only_the_first_in_the_list_lands(google, run_mcp_tool, first, second) -> None:
+    doc = google.add(google.text(HEADER + "one two\n"))
+    out = _apply(run_mcp_tool, google, first | {"text": " FIRST"}, second | {"text": " SECOND"})
+    assert (out["output_state"], [c["status"] for c in out["changes"]]) == ("partly_applied", ["applied", "overlaps_other_change"]), out
+    assert doc.view() == HEADER + "one FIRST two\n"
+
+
+@pytest.mark.parametrize(
+    ("header", "replace_first", "inserts"),
+    [
+        (HEADER, True, ["before"]),
+        (HEADER, False, ["before", "after"]),
+        (SUGGEST_HEADER, True, ["before", "after"]),
+        (SUGGEST_HEADER, False, ["after"]),
+    ],
+    ids=["edit_doc_before", "edit_doc_both_and_replace_last", "suggest_doc_both", "suggest_doc_after_and_replace_last"],
+)
+def test_an_insert_where_a_replaced_text_begins_or_ends_lands_beside_the_new_text(google, run_mcp_tool, header, replace_first, inserts) -> None:
+    doc = google.add(google.text(header + "Some one two.\n"))
+    replace = {"op": "replace", "find": "one", "text": "NEW"}
+    others = [{"op": f"insert_{place}", "find": "one", "text": f"({place})"} for place in inserts]
+    out = _apply(run_mcp_tool, google, *([replace, *others] if replace_first else [*others, replace]))
+    assert out["output_state"] == "applied" and {c["status"] for c in out["changes"]} == {"applied"}, out
+    expected = "".join(("(before)" if "before" in inserts else "", "NEW", "(after)" if "after" in inserts else ""))
+    assert doc.view() == f"{header}Some {expected} two.\n", doc.view()
+    if header == SUGGEST_HEADER:
+        assert doc.view(accepted=False) == header + "Some one two.\n"
 
 
 def test_a_list_with_nothing_written_is_refused_and_an_empty_one_is_an_error(google, run_command, tmp_path) -> None:
