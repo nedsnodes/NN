@@ -8,6 +8,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from nn.pinfo.prose_review.changed_paragraphs_cold_read.changed_paragraphs_cold_read import main
+from nn.pinfo.prose_review.tests.live_glossary__common import GLOSSARY_CALL, live_glossary, nn_gdocs_result
 
 STATES = {0: "clean", 1: "findings_listed", 2: "error"}
 PLAN_FIELDS = {"output_state", "title", "model", "changed_paragraphs", "places", "readers"}
@@ -89,10 +90,15 @@ class Tool:
         self.home.mkdir()
         self.log_folder = self.home / ".local/state/NN_logs/pinfo/prose_review/changed_paragraphs_cold_read"
         self.answer: Callable[[str, int], dict] = lambda brief, start: answered()
+        self.glossary = live_glossary()  # or how the read of it fails
         self.calls: list[str] = []
         self.contexts: list[str] = []
         self.running = self.most_running = 0
         self.lock = threading.Lock()
+
+    def nn_gdocs(self, cmd, **kwargs):
+        assert cmd[1:] == ["--account", "claude", *GLOSSARY_CALL] and kwargs["timeout"] == 5
+        return nn_gdocs_result(cmd, self.glossary)
 
     def job_runner(self, setup, pack, brief, *, cwd, pack_dir):
         with self.lock:
@@ -120,7 +126,7 @@ class Tool:
     def start(self, *argv, stdin=""):
         self.calls, self.contexts, self.most_running = [], [], 0
         before = self.log_files()
-        code = main([str(arg) for arg in argv], stdin=io.StringIO(stdin), home=self.home, job_runner=self.job_runner)
+        code = main([str(arg) for arg in argv], stdin=io.StringIO(stdin), home=self.home, runner=self.nn_gdocs, job_runner=self.job_runner)
         shown = self.capsys.readouterr()
         assert "Traceback" not in shown.err
         result = json.loads(shown.out)
