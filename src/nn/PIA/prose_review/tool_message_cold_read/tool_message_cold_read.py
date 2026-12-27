@@ -53,6 +53,7 @@ DEFAULT_OWNER = "prose_review_system_manager"
 MAX_NEW_BATCHES, MAX_OLD_BATCHES = 10, 3  # a run
 MIN_TIMES_SEEN = 5  # for a guessed finding to be sent
 BATCHES_AT_ONCE = 4
+SYMBOLIC_LINK_MODE = "120000"  # as git ls-tree shows it
 GIT_TIMEOUT_S = 120
 DECISIONS = ("accepted", "declined", "mistaken")
 EXIT_CODES = {"clean": 0, "planned": 0, "recorded": 0, "reported": 0, "findings_listed": 1, "not_found": 1}
@@ -93,7 +94,8 @@ class Main:
     def fetch(self) -> None:
         self._git("fetch", "--quiet", "origin", "+refs/heads/main:refs/remotes/origin/main")
         self.commit = self._git("rev-parse", "origin/main").strip()
-        self.paths = sorted(path for path in self._git("ls-tree", "-r", "-z", "--name-only", self.commit, "--", "src/nn").split("\0") if path)
+        entries = [entry.split("\t", 1) for entry in self._git("ls-tree", "-r", "-z", self.commit, "--", "src/nn").split("\0") if entry]
+        self.paths = sorted(path for kind, path in entries if not kind.startswith(SYMBOLIC_LINK_MODE))  # what a link leads to has its own path
         for path in filter(is_program, self.paths):
             try:
                 self.programs[path] = read_program(path, self.read(path))
