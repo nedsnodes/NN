@@ -1,5 +1,10 @@
 """What a failed command of NN really prints, as a tool result holds it: made by the shared frame, not written by hand."""
 
+import signal
+from collections.abc import Iterator
+from contextlib import contextmanager
+from typing import NoReturn
+
 import pytest
 
 from nn.common.command_frame__common import ToolArgumentParser, print_tool_output
@@ -44,3 +49,25 @@ def results(capsys: pytest.CaptureFixture[str]) -> dict[str, tuple[str, bool]]:
 
 
 RESULTS = ("usage error", "runtime error", "help, then a runtime error", "runtime error, then a usage error")
+
+
+def long_usage(command: str) -> str:
+    """What git push -h prints: a usage line, an empty line and many indented lines, with no error line after them."""
+    options = "".join(f"    --option-{number:02}[=<value>]  what option {number} does\n" for number in range(25))
+    return f"usage: {command} [<options>]\n\n{options}"
+
+
+@contextmanager
+def time_limit(seconds: int = 10) -> Iterator[None]:
+    """Fail the test, instead of hanging, when the command never finishes."""
+
+    def stop(*_: object) -> NoReturn:
+        pytest.fail(f"not finished after {seconds} seconds")
+
+    before = signal.signal(signal.SIGALRM, stop)
+    signal.alarm(seconds)
+    try:
+        yield
+    finally:
+        signal.alarm(0)
+        signal.signal(signal.SIGALRM, before)

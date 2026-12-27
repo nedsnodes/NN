@@ -423,6 +423,21 @@ def test_an_error_line_is_a_usage_error_after_a_usage_line_or_with_the_whole_nam
     assert output["failed_calls"] == 1 and (output["by_kind"].get(CLI_USAGE, 0) == 1) is is_usage
 
 
+@pytest.mark.parametrize("command", ["git push", "uv run python -m nn.x.y"])
+def test_a_long_usage_text_without_an_error_line_is_handled_at_once_and_is_no_usage_error(tmp_path, capsys, command):
+    paths = _home(tmp_path, [(f"{command} -h", f"Exit code 129\n{command_failure.long_usage(command)}")])
+    with command_failure.time_limit():
+        _, output = _run(paths, capsys)
+    assert output["failed_calls"] == 1 and CLI_USAGE not in output["by_kind"]
+
+
+def test_an_error_line_of_a_tool_that_names_a_timeout_is_a_timeout(tmp_path, capsys):
+    tool = "instructions_export_drift_check"
+    error = f"{tool}: error: TimeoutExpired: Command '['git', 'fetch']' timed out after 60 seconds"
+    _, output = _run(_home(tmp_path, [(f"python -m nn.operations.maintenance.{tool}", f"Exit code 2\n{error}")]), capsys)
+    assert output["by_kind"] == {"timeout": 1}
+
+
 @pytest.mark.parametrize("case", command_failure.RESULTS)
 def test_what_a_command_really_prints_is_a_usage_error_only_if_it_has_one(tmp_path, capsys, case):
     result, is_usage = command_failure.results(capsys)[case]

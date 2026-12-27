@@ -533,6 +533,18 @@ def test_a_usage_error_is_flagged_and_another_error_of_the_command_is_not(tmp_pa
     assert [flag["kind"] for flag in out["flags"]].count(CLI_USAGE_ERROR) == int(flagged)
 
 
+def test_a_long_usage_text_without_an_error_line_is_handled_at_once_and_not_flagged(tmp_path, capsys):
+    command = "uv run python -m nn.x.y"
+    records = [
+        _assistant("m1", content=[_tool_use("c1", "Bash", {"command": f"{command} -h"})]),
+        _result("c1", f"Exit code 129\n{command_failure.long_usage(command)}", is_error=True),
+    ]
+    home = _home_with(tmp_path, records)
+    with command_failure.time_limit():
+        out = _sweep(home, capsys)[1]
+    assert out["transcripts"][0]["tool_errors"] == 1 and out["flags"] == []
+
+
 @pytest.mark.parametrize("case", command_failure.RESULTS)
 def test_what_a_command_really_prints_is_flagged_only_for_a_usage_error(tmp_path, capsys, case):
     result, is_usage = command_failure.results(capsys)[case]
