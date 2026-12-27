@@ -1080,7 +1080,8 @@ def build_parser() -> argparse.ArgumentParser:
         "has decided on an agent's suggestion in the doc or written a comment there. nn-gdocs adds the calling agent by itself after it made a suggestion "
         "or asked something, and the entry is removed when nobody waits any more, so you rarely need this. It is always a direct edit of the first "
         "tab's header and leaves #last_edit as it is. output_state: ok (exit 0; changed is false if nothing had to change), refused (exit 1: the "
-        "entry can't be edited directly) or conflict (exit 1: the doc changed). notified_agents has the names in the entry afterwards.",
+        "entry can't be edited directly), conflict (exit 1: the doc changed), not_found (exit 1: no such doc) or error (exit 2, such as an unknown "
+        "agent). notified_agents has the names in the entry afterwards; it is missing after not_found or an error, or if they aren't known.",
     )
     na.add_argument("doc", help="Document ID or URL.")
     na_what = na.add_mutually_exclusive_group(required=True)

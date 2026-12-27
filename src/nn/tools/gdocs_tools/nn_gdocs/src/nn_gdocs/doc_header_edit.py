@@ -99,14 +99,16 @@ def _touches_pending(element: dict[str, Any], start: int, end: int) -> bool:
     return False
 
 
-def _keeps_header(body: list[dict[str, Any]], lines: list[dict[str, Any]], new_texts: dict[int, str]) -> bool:
-    """Return whether the tab's own edit mode stays as it was, with the same header lines and edit-mode tags, once lines get new_texts."""
+def _keeps_header(body: list[dict[str, Any]], lines: list[dict[str, Any]], new_texts: dict[int, str], *, may_have_breaks: bool = False) -> bool:
+    """Return whether the tab's own edit mode stays as it was, with the same header lines and edit-mode tags, once lines get new_texts.
+
+    A line with a soft line break (Shift+Enter) fails, because ordinary text may stand behind it, unless may_have_breaks.
+    """
     replaced = {id(lines[i]): text for i, text in new_texts.items()}
     for i, text in new_texts.items():
         before = _accepted_chars(lines[i])[0]
-        if _LINE_BREAK_RE.findall(text) != _LINE_BREAK_RE.findall(before.removesuffix("\n")) or _EDIT_MODE_TAG_RE.findall(text) != _EDIT_MODE_TAG_RE.findall(
-            before
-        ):
+        breaks = _LINE_BREAK_RE.findall(before.removesuffix("\n")) if may_have_breaks else []
+        if _LINE_BREAK_RE.findall(text) != breaks or _EDIT_MODE_TAG_RE.findall(text) != _EDIT_MODE_TAG_RE.findall(before):
             return False
     after = [
         {**el, "paragraph": {**el["paragraph"], "elements": [{"startIndex": el["startIndex"], "textRun": {"content": replaced[id(el)] + "\n"}}]}}
@@ -120,7 +122,7 @@ def _keeps_header(body: list[dict[str, Any]], lines: list[dict[str, Any]], new_t
     return resolve_write_mode({"body": {"content": after}}, "auto", None, False) == resolve_write_mode({"body": {"content": body}}, "auto", None, False)
 
 
-def may_edit_header_directly(body: list[dict[str, Any]], edits: list[HeaderEdit]) -> bool:
+def may_edit_header_directly(body: list[dict[str, Any]], edits: list[HeaderEdit], *, may_have_breaks: bool = False) -> bool:
     """Return whether these edits, which don't overlap, may all be made directly on a #suggest doc.
 
     They are judged together, since two harmless edits of one line can join up and break its #suggest tag.
@@ -141,7 +143,7 @@ def may_edit_header_directly(body: list[dict[str, Any]], edits: list[HeaderEdit]
             parts += [text[at:first], new_text]
             at = after
         new_texts[i] = "".join(parts) + text[at:].rstrip("\n")
-    return bool(new_texts) and _keeps_header(body, lines, new_texts)
+    return bool(new_texts) and _keeps_header(body, lines, new_texts, may_have_breaks=may_have_breaks)
 
 
 def _mentions(node: Any, suggestion_id: str) -> bool:
@@ -260,6 +262,8 @@ def plan_notified_agents(raw: dict[str, Any], *, add: str = "", remove: str = ""
     text, starts, ends = _accepted_chars(line)
 
     def at(first: int, last: int, new_text: str = "") -> HeaderEdit:
+        if ends[first : last - 1] != starts[first + 1 : last]:
+            raise HeaderEntryError("a smart chip or a picture stands in the part to remove; move it out of the entry first")
         return (starts[first], ends[last - 1], new_text)
 
     end = ends[entry.end() - 1]
@@ -279,7 +283,7 @@ def plan_notified_agents(raw: dict[str, Any], *, add: str = "", remove: str = ""
         edits += [at(offset + spans[k - 1][1], offset + spans[k][1]) for k in range(first + 1, len(spans)) if not keeps[k]]
     else:
         edits = [at(*_entry_span(text, entry))]
-    if not may_edit_header_directly(body, edits):
+    if not may_edit_header_directly(body, edits, may_have_breaks=True):
         raise HeaderEntryError("the change isn't wholly inside a header line, or a pending suggestion touches the place")
     return edits, after
 
