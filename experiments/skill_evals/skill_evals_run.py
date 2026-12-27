@@ -280,7 +280,7 @@ def build_run(run: Path, data: Path, case: str, variant: str) -> str:
             steps += [f"cp -r {HOME}/setup/commit{number}/. .", "git add -A", f'GIT_AUTHOR_DATE={date} GIT_COMMITTER_DATE={date} git commit -qm "{message}"']
         steps += [f"git push -q origin {branch}"]
     else:
-        write(main / "src/nn/PIA/prose_review/cold_read/run_cold_read.py", COLD_READ_MODULE)
+        write(main / "src/nn/pinfo/prose_review/cold_read/run_cold_read.py", COLD_READ_MODULE)
         branch = "backup_manager/docs"
         if case == "C7":
             shutil.copy(data / "out/findings/C7.json", main / "changes.json")
