@@ -364,7 +364,7 @@ def start_named_agent(
     try:
         automatic_park_wait_s = read_automatic_park_quiet_wait_s(name, session, paths.instructions_folder / NN_AGENTS_CONFIG_FILE_NAME)
     except NamedAgentParkError as error:
-        warnings.append(f"{name}'s reopened session won't park by itself, so {name} has to run named_agent_park: {error}")
+        warnings.append(f"{name}'s reopened session won't park by itself, and named_agent_park won't work either, until this is corrected: {error}")
     if not dry_run:
         try:
             instructions_written = export_named_agent_instructions(name, paths.instructions(name), paths.nn_gdocs_program, run)
