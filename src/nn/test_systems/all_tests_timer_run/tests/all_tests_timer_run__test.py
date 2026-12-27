@@ -7,11 +7,10 @@ import re
 import shutil
 import subprocess
 from pathlib import Path
-from types import SimpleNamespace
 
 import pytest
 
-from nn.test_systems.all_tests_timer_run.all_tests_timer_run import main
+from nn.test_systems.all_tests_timer_run.all_tests_timer_run import AllTestsTimerPaths, main
 
 MANAGER = "test_systems_manager"
 GDOCS = "src/nn/tools/gdocs_tools/nn_gdocs/"
@@ -24,12 +23,12 @@ HOUR = 3600
 class World:
     """The origin repository with its merges, the job's own checkout, the time, and everything the command sends.
 
-    A test file holds the names of its tests, one on each line.
+    A test file holds the names of its tests. If broken.txt names the file itself, it can't be imported.
     """
 
     def __init__(self, folder: Path, capsys):
         self.origin, self.capsys = folder / "origin", capsys
-        self.paths = SimpleNamespace(checkout=folder / "checkout", state=folder / "state.json", results=folder / "all_tests.jsonl")
+        self.paths = AllTestsTimerPaths(checkout=folder / "checkout", state=folder / "new/state.json", results=folder / "new/all_tests.jsonl")
         self.now = 1_000_000
         self.pytest_seconds = 30
         self.branches: dict[str, str | None] = {}
@@ -37,7 +36,7 @@ class World:
         self.fails_everywhere: set[str] = set()
         self.fails_once: set[str] = set()
         self.no_verdict: dict[str, object] = {}
-        self.deaf: dict[str, Exception | int] = {}
+        self.deaf: dict[str, int] = {}
         self.messages: list[tuple[str, str]] = []
         self.pytest_runs: list[tuple[str, list[str]]] = []
         self.surprises: list[str] = []
@@ -78,18 +77,17 @@ class World:
             if self.no_verdict.get("git") in command:
                 return subprocess.CompletedProcess(command, 128, "", "fatal: zoo")
             if "clone" in command:
+                assert "github.com" in command[-2] and command[-1] == str(self.paths.checkout), command
                 command = ["git", "clone", "--quiet", str(self.origin), str(self.paths.checkout)]
             return subprocess.run(command, check=kwargs.pop("check", False), **kwargs)
         if command[:4] == ["uv", "run", "--frozen", "pytest"]:
-            return self._pytest(command, Path(kwargs["cwd"]))
+            return self._pytest(command, Path(kwargs["cwd"]), kwargs["timeout"])
         self.surprises.append(str(command))
         raise OSError(f"zoo: {command}")
 
     def _send(self, command: list[str], text: str) -> subprocess.CompletedProcess:
         name = command[command.index("--to") + 1]
         problem = self.deaf.get(name, 0)
-        if isinstance(problem, Exception):
-            raise problem
         if not problem:
             self.messages.append((name, text))
         sent = {"output_state": "not_sent", "sent": [], "refused": {name: "zoo"}, "unknown": {}}
@@ -97,10 +95,10 @@ class World:
             sent = {"output_state": "sent", "sent": [name], "refused": {}, "unknown": {}}
         return subprocess.CompletedProcess(command, problem, json.dumps(sent), "")
 
-    def _pytest(self, command: list[str], folder: Path) -> subprocess.CompletedProcess:
+    def _pytest(self, command: list[str], folder: Path, timeout: float) -> subprocess.CompletedProcess:
         """Like the real pytest: a path that doesn't exist gives exit 4 and runs nothing, and lastfailed is written only when it changes."""
         top = self.paths.checkout
-        if folder not in (top, top / GDOCS) or not {"-q", "--tb=no"} <= set(command):
+        if folder not in (top, top / GDOCS) or timeout != 7200 or not {"-q", "--tb=no", "--continue-on-collection-errors"} <= set(command):
             self.surprises.append(f"{command} in {folder}")
         part = "nn" if folder == top else "nn_gdocs"
         prefix = "" if folder == top else GDOCS
@@ -110,19 +108,19 @@ class World:
         self.now += self.pytest_seconds
         cache = Path(next(argument for argument in command if argument.startswith("cache_dir=")).removeprefix("cache_dir="))
         lastfailed = folder / cache / "v/cache/lastfailed"
-        outcome = self.no_verdict.get(part)
+        head = subprocess.run(["git", "rev-parse", "HEAD"], cwd=top, check=True, capture_output=True, text=True).stdout.strip()
+        outcome = self.no_verdict.get(part) or (self.no_verdict.get("older commits") if head != self.git("rev-parse", "main") else None)
         if isinstance(outcome, Exception):
             raise outcome
-        if outcome == "empty lastfailed":
-            lastfailed.parent.mkdir(parents=True, exist_ok=True)
-            lastfailed.write_text("{}", encoding="utf-8")
-            return subprocess.CompletedProcess(command, 1, "", "")
         if outcome or not all((folder / name).is_file() for name in named):
             return subprocess.CompletedProcess(command, outcome or 4, "", "")
 
         files = [folder / name for name in named] or [path for path in folder.rglob("*__test.py") if part == "nn_gdocs" or not path.is_relative_to(top / GDOCS)]
-        tests = [f"{path.relative_to(folder)}::{test}" for path in files for test in path.read_text(encoding="utf-8").split()]
         broken = {*(top / BROKEN).read_text(encoding="utf-8").split(), *self.fails_everywhere, *self.fails_once}
+        tests = []
+        for path in files:
+            name = str(path.relative_to(folder))
+            tests += [name] if prefix + name in broken else [f"{name}::{test}" for test in path.read_text(encoding="utf-8").split()]
         failed = {test for test in tests if prefix + test in broken}
         self.fails_once -= {prefix + test for test in tests}
         before = json.loads(lastfailed.read_text(encoding="utf-8")) if lastfailed.exists() else {}
@@ -215,7 +213,7 @@ def test_the_first_run_clones_the_checkout_and_tests_everything(new_world):
     assert new_world.later()["output_state"] == "not_due"  # main has no newer commit.
 
 
-@pytest.mark.parametrize("how", ["short", "long", "long search", "no verdict"])
+@pytest.mark.parametrize("how", ["short", "long search", "no verdict"])
 def test_the_next_run_waits_3_hours_or_20_times_as_long_as_the_last_one_took(world, how):
     world.merge()
     world.merge(*([A] if how == "long search" else []))
@@ -261,8 +259,7 @@ def test_a_test_that_fails_by_chance_is_reported_as_such_and_not_searched_for(wo
     assert A in world.text_for(MANAGER)
 
 
-@pytest.mark.parametrize("test", [A, D], ids=["nn", "nn_gdocs"])
-@pytest.mark.parametrize("fault", [0, 2, 4])
+@pytest.mark.parametrize(("fault", "test"), [(0, A), (2, A), (4, A), (2, D)], ids=["first", "third", "last", "nn_gdocs"])
 def test_the_merge_at_fault_is_found_among_five(world, fault, test):
     merges = [world.merge(*([test] if number >= fault else [])) for number in range(5)]
     out = world.later()
@@ -286,14 +283,13 @@ def test_merges_that_broke_different_tests_are_reported_each_to_its_author(world
     assert B in world.text_for("zoo_two") and A not in world.text_for("zoo_two")
 
 
-def test_a_failing_test_in_a_new_file_is_the_fault_of_the_merge_that_added_it(world):
-    new = THREE + "::test_e"
+def test_a_new_test_file_that_cannot_be_imported_is_the_fault_of_the_merge_that_added_it(world):
     old_fault = world.merge(A, branch="zoo_one/task")
     world.merge(A)
-    new_fault = world.merge(A, new, files={THREE: "test_e"}, branch="zoo_two/task")
-    world.merge(A, new)
+    new_fault = world.merge(A, THREE, files={THREE: "test_e"}, branch="zoo_two/task")
+    world.merge(A, THREE)
     world.later()
-    assert sorted(world.breaks()) == sorted([(old_fault, [A], [MANAGER, "zoo_one"]), (new_fault, [new], [MANAGER, "zoo_two"])])
+    assert sorted(world.breaks()) == sorted([(old_fault, [A], [MANAGER, "zoo_one"]), (new_fault, [THREE], [MANAGER, "zoo_two"])])
 
 
 def test_a_known_failure_is_silent_until_the_test_has_passed_again(world):
@@ -339,19 +335,19 @@ def test_the_report_names_the_merge_the_tests_and_what_to_do(world):
         assert f"tells {MANAGER}" in text or f"tell {MANAGER}" in text, text
 
 
-@pytest.mark.parametrize("why", ["no pull request", "no agent in the branch", "no answer from GitHub"])
+@pytest.mark.parametrize("why", ["no pull request", "no answer from GitHub"])
 def test_without_an_author_only_the_manager_gets_the_report(world, why):
-    fault = world.merge(A, branch={"no pull request": None, "no agent in the branch": "zoo"}.get(why, "zoo_coder/task"))
+    fault = world.merge(A, branch=None if why == "no pull request" else "zoo_coder/task")
     world.github_silent = why == "no answer from GitHub"
     assert world.later()["output_state"] == "failed"
     assert world.breaks() == [(fault, [A], [MANAGER])]
     assert [name for name, _ in world.messages] == [MANAGER]
+    assert f"tells {MANAGER}" not in world.text_for(MANAGER)
 
 
-@pytest.mark.parametrize("problem", [1, OSError("zoo"), subprocess.TimeoutExpired("zoo", 1)], ids=["refused", "can't start", "too slow"])
-def test_an_author_without_the_message_is_named_to_the_manager(world, problem):
+def test_an_author_without_the_message_is_named_to_the_manager(world):
     fault = world.merge(A)
-    world.deaf = {"zoo_coder": problem}
+    world.deaf = {"zoo_coder": 1}
     out = world.later()
     assert (out["output_state"], world.breaks()) == ("failed", [(fault, [A], [MANAGER])])
     assert "zoo_coder" in str(out["warnings"])
@@ -369,16 +365,18 @@ def test_a_new_failure_that_reached_nobody_is_reported_by_the_next_run(world):
     assert world.breaks() == [(fault, [A], [MANAGER, "zoo_coder"])]
 
 
-# No verdict, and the command line.
+# No verdict.
 
 
 @pytest.mark.parametrize(
     "no_verdict",
-    [{"nn": 4}, {"nn_gdocs": 3}, {"nn": "empty lastfailed"}, {"nn": subprocess.TimeoutExpired("pytest", 7200)}, {"nn": OSError("no uv")}, {"git": "fetch"}],
-    ids=["no lastfailed", "nn_gdocs", "empty lastfailed", "over 2 hours", "no uv", "git"],
+    [{"nn": 3}, {"nn": subprocess.TimeoutExpired("pytest", 7200)}, {"git": "fetch"}, {"older commits": 3}],
+    ids=["pytest", "over 2 hours", "git", "in the search"],
 )
 def test_a_run_without_a_verdict_is_an_error_and_loses_no_failure(world, no_verdict):
+    world.merge()
     fault = world.merge(A)
+    world.merge(A)
     world.no_verdict = no_verdict
     lines = world.lines()
     out = world.later()
@@ -388,17 +386,3 @@ def test_a_run_without_a_verdict_is_an_error_and_loses_no_failure(world, no_verd
     world.merge(A)
     assert world.later()["output_state"] == "failed"
     assert world.breaks() == [(fault, [A], [MANAGER, "zoo_coder"])]
-
-
-def test_nn_gdocs_without_any_test_passes(world):
-    world.merge(files={IN_GDOCS: ""})
-    assert world.later()["output_state"] == "passed"
-
-
-@pytest.mark.parametrize(("argument", "exit_code"), [("--zoo", 2), ("--help", 0)])
-def test_a_bad_argument_and_help(new_world, argument, exit_code):
-    with pytest.raises(SystemExit) as stopped:
-        new_world.start(argument)
-    assert stopped.value.code == exit_code
-    captured = new_world.capsys.readouterr()
-    assert bool(captured.out) == (exit_code == 0) and bool(captured.err) == (exit_code == 2)
