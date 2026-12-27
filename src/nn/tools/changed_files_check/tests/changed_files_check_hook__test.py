@@ -194,6 +194,14 @@ def test_keep_file_refuses_and_changes_nothing_without_a_broken_rule_a_file_or_a
     assert error.value.code == 2 and _files(session.worktree) == before
 
 
+def test_keep_file_finds_a_file_that_was_moved_before_its_branch_was_made(session: Session) -> None:
+    _git(session.worktree, "switch", "--quiet", "--detach")
+    old = session.write(f"{TOOLS}/sort-lines.py")
+    assert "Moved" in session.call()
+    _git(session.worktree, "switch", "--quiet", "--create", "tools_manager/later")
+    assert _keep(session, old) == 0 and old.exists()
+
+
 def test_a_surely_wrong_file_without_one_right_path_is_set_aside(session: Session) -> None:
     file = session.write(f"{TOOLS}/sort_lines__HLD.md", "design\n")
     held = session.worktree / f"temp/wrong_place/{TOOLS}/sort_lines__HLD.md"

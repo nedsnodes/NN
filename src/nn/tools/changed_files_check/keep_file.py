@@ -27,9 +27,11 @@ def refuse(path: str, reason: str) -> dict:
 
 
 def find_moved_file(path: str, files: WorktreeFiles, branch: str, home: Path) -> str | None:
-    """Where the hook put the file that was at path, if it is still there."""
-    moves = [line for line in read_lines(home) if (line.get("worktree"), line.get("branch"), line.get("path")) == (files.worktree.name, branch, path)]
-    places = [f"{WRONG_PLACE_FOLDER}/{path}", *(line["to"] for line in reversed(moves) if line.get("to"))]
+    """Where the hook put the file that was at path, if it is still there. A move on another branch counts only if nothing is at path, because it may be long settled."""
+    moves = [line for line in read_lines(home) if line.get("to") and (line["worktree"], line["path"]) == (files.worktree.name, path)]
+    if files.exists(path):
+        moves = [line for line in moves if line["branch"] == branch]
+    places = [f"{WRONG_PLACE_FOLDER}/{path}", *(line["to"] for line in reversed(moves))]
     return next((place for place in places if files.is_inside(place) and (files.worktree / place).is_file()), None)
 
 
@@ -41,7 +43,7 @@ def keep_file(path: str, reason: str, worktree: Path, home: Path, rule_sets: tup
     if moved_to and files.exists(path):
         return refuse(path, f"The file that the check took from {path} is at {moved_to}, and something else is at {path} now. Compare the two and move one.")
     if moved_to is None and not target.is_file():
-        return refuse(path, f"No file is at {path}, and the check put none from there anywhere else on this branch. Give the path that the file had.")
+        return refuse(path, f"No file is at {path}, and no file that the check took from there is left. Give the path that the file had.")
     if moved_to and not move_file(worktree / moved_to, target):
         raise OSError(f"{moved_to} could not be moved back to {path}")
     is_kept = False
