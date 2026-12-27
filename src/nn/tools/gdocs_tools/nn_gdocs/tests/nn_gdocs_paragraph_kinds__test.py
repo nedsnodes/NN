@@ -148,16 +148,33 @@ def test_a_second_suggestion_of_a_kind_is_refused_while_the_first_is_pending(goo
     assert result.state == "refused" and _statuses(result) == ["overlaps_pending_suggestion"], result
 
 
-@pytest.mark.parametrize("suggested", ["words", "break inserted", "break deleted"])
+@pytest.mark.parametrize("suggested", ["words", "break inserted", "break deleted", "break above inserted", "break above deleted"])
 def test_a_kind_beside_a_pending_suggestion_is_refused(google, apply, suggested) -> None:
     parts = {
-        "words": [google.text("Some "), google.text("words", deleted_by="suggest.a"), google.text(" here.\n")],
+        "words": [google.text("Some "), google.text("words", inserted_by="suggest.a"), google.text(" here.\n")],
         "break inserted": [google.text("Some words"), google.text("\n", inserted_by="suggest.a"), google.text(" here.\n")],
         "break deleted": [google.text("Some words"), google.text("\n", deleted_by="suggest.a"), google.text("here.\n")],
+        "break above inserted": [google.text("Before"), google.text("\n", inserted_by="suggest.a"), google.text("Some words here.\n")],
+        "break above deleted": [google.text("Before"), google.text("\n", deleted_by="suggest.a"), google.text("Some words here.\n")],
     }[suggested]
     _doc(google, *parts, header=SUGGEST_HEADER)
     result = apply(_set("words" if suggested == "words" else "Some", "h2"))
-    assert _statuses(result) in (["overlaps_pending_suggestion"], ["not_found"]) and result.state == "refused", result
+    assert _statuses(result) == ["overlaps_pending_suggestion"] and result.state == "refused", result
+
+
+def test_a_paragraph_that_starts_with_a_tab_gets_no_bullet(google, apply) -> None:
+    _doc(google, google.text("\tSome words.\n"))
+    result = apply(_set("Some", "bullet"))
+    assert _statuses(result) == ["invalid"] and "tab" in result.out["changes"][0]["reason"], result
+    assert apply(_set("Some", "h2")).state == "applied"
+
+
+@HEADERS
+@pytest.mark.parametrize("new, kind", [("## Roadmap", "h2"), ("- Roadmap", "bullet")])
+def test_a_new_line_above_one_that_a_replace_gives_a_mark_is_normal_text(google, apply, header, new, kind) -> None:
+    doc = _doc(google, google.text("Plan\n"), header=header)
+    result = apply({"op": "replace", "find": "Plan", "text": new}, {"op": "insert_before", "find": "Plan", "text": "Intro\n"})
+    assert result.state == "applied" and doc.lines()[2:-1] == [("text", "Intro"), (kind, "Roadmap")], (result, doc.lines())
 
 
 def test_a_direct_new_kind_stamps_the_doc_and_one_that_changes_nothing_does_not(google, apply) -> None:

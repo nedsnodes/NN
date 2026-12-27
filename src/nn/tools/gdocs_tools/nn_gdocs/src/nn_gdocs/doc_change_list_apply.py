@@ -103,6 +103,7 @@ class _Located:
     row_insert: bool = False  # a table_row_insert; several below the same row may share a point
     kind: str = ""  # what a paragraph_kind_set makes of its paragraph, whose first character is at start
     sets_kind_at: int | None = None  # the start of the paragraph in the doc that this change makes a heading, a bullet or normal text
+    becomes: str = ""  # the kind that it gives that paragraph
     paragraph_end: int = -1  # of a paragraph_kind_set's paragraph, just behind its line break
     found_at: int = -1  # where the text that a paragraph_kind_set finds starts
     build_at: Callable[[ParagraphPlace], list[dict[str, Any]]] | None = (
@@ -426,21 +427,26 @@ def plan_doc_changes(
                     loc = _Located([i], *span, reqs, text_pos=pos, old_len=match_len, new_text=new_text)
                     if reqs and at_start and (0 in list_lines or 0 in headings):
                         loc.sets_kind_at = paragraph_at(raw, target.start_index, tab_id=tab_id, tab_id_only=tab_id_only).paragraph_start
+                        loc.becomes = f"h{headings[0]}" if 0 in headings else "bullet"
                 elif op == "table_row_insert":
                     loc = _plan_table_row_insert(body, target.start_index, cells, i, tab=resolved_tab, char_starts=char_starts, names=names)
                     span = (loc.start, loc.end)
                 elif op == "paragraph_kind_set":
                     span = (target.start_index, target.end_index)
                     place = paragraph_at(raw, target.start_index, tab_id=tab_id, tab_id_only=tab_id_only)
-                    loc = _plan_paragraph_kind_set(i, change["kind"], target, place, char_starts, tab=resolved_tab)
+                    loc = _plan_paragraph_kind_set(i, change["kind"], target, place, full_text, char_starts, tab=resolved_tab)
                 else:  # comment
                     span = (target.start_index, target.end_index)
                     loc = _Located([i], *span, build_insert_comment_requests(target, text)["requests"])
         except ValueError as exc:  # includes TargetNotFoundError and the request builders' refusals
             plan.results.append(_refuse(i, op, "invalid", " ".join(str(exc).split())))
             continue
-        line_break = (loc.paragraph_end - 1, loc.paragraph_end)
-        if any(_overlaps(span, p) for p in pending) or loc.kind and any(_overlaps(line_break, p) for p in [*pending, *pending_kinds]):
+        first, end = loc.sets_kind_at or 0, loc.paragraph_end
+        touches_kind = loc.kind and (
+            any(_overlaps(line_break, p) for p in pending for line_break in ((first - 1, first), (end - 1, end)))  # settling it joins two paragraphs
+            or any(_overlaps((first, end), p) for p in pending_kinds)
+        )
+        if touches_kind or any(_overlaps(span, p) for p in pending):
             plan.results.append(
                 _refuse(i, op, "overlaps_pending_suggestion", f"find text {find!r} touches a pending suggestion; resolve that suggestion first")
             )
@@ -486,9 +492,9 @@ def plan_doc_changes(
             )
         )
 
-    for kind_set in (o for o in plan.located if o.kind and o.requests):
+    for kind_set in (o for o in plan.located if o.becomes and o.requests):
         for above in (o for o in plan.located if o.build_at and o.start in (kind_set.start, kind_set.sets_kind_at)):  # written after it, so into the new kind
-            above.requests = above.build_at(place_of_kind(paragraph_at(raw, above.start, tab_id=tab_id, tab_id_only=tab_id_only), kind_set.kind))
+            above.requests = above.build_at(place_of_kind(paragraph_at(raw, above.start, tab_id=tab_id, tab_id_only=tab_id_only), kind_set.becomes))
 
     text_changes = [o for o in plan.located if o.text_pos is not None]
     if header_only and text_changes and not _may_edit_directly(body, text_changes):
@@ -538,12 +544,14 @@ def _insert_requests(
     )["requests"]
 
 
-def _plan_paragraph_kind_set(i: int, kind: str, target: TextRange, place: ParagraphPlace, char_starts: list[int], *, tab: str | None) -> _Located:
+def _plan_paragraph_kind_set(i: int, kind: str, target: TextRange, place: ParagraphPlace, text: str, char_starts: list[int], *, tab: str | None) -> _Located:
     if place.in_table or place.in_code_block:
         raise ValueError(f"the find text is in a {'table cell' if place.in_table else 'code block'}, whose paragraphs stay as they are")
     if target.end_index > place.paragraph_end:
         raise ValueError("the find text goes over a line break; give text from the one paragraph to change")
     text_pos = bisect.bisect_left(char_starts, place.paragraph_start)
+    if kind == "bullet" and text[text_pos] == "\t" and place.kind != kind:
+        raise ValueError("the paragraph starts with a tab, which Google deletes when it makes a bullet; delete the tab first, in a list of its own")
     start = char_starts[text_pos]  # behind the edge of a code block above, which is not in the text
     return _Located(
         [i],
@@ -553,6 +561,7 @@ def _plan_paragraph_kind_set(i: int, kind: str, target: TextRange, place: Paragr
         text_pos=text_pos,
         kind=kind,
         sets_kind_at=place.paragraph_start,
+        becomes=kind,
         paragraph_end=place.paragraph_end,
         found_at=target.start_index,
     )
