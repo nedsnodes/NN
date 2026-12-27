@@ -1,4 +1,4 @@
-"""tools__contract, sections 8 and 9: auth status, and how a refreshed sign-in is saved."""
+"""tools__contract, sections 1, 8 and 9: auth status, how a refreshed sign-in is saved, and what a command with a valid sign-in doesn't load."""
 
 from __future__ import annotations
 
@@ -6,6 +6,8 @@ import json
 import os
 import re
 import resource
+import subprocess
+import sys
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -161,6 +163,42 @@ def test_auth_status_warns_of_a_sign_in_with_less_than_48_hours_left(google, run
     for name in ("codex", "agy"):
         result = run_command("auth", "status", account=name)
         assert (result.state, result.exit_code) == ("ok", 0) and "warnings" not in result.out, result
+
+
+# A sign-in that is still valid (section 1).
+
+# Runs nn-gdocs with the answers of Google that the file ANSWERS holds, by address, and then says which of the libraries it has loaded.
+FRESH_RUN = """
+import json, runpy, sys
+import httpx
+answers = json.load(open(sys.argv.pop(1)))
+httpx.HTTPTransport.handle_request = lambda _transport, request: httpx.Response(200, json=answers[str(request.url)])
+del sys.argv[0]
+try:
+    runpy.run_path(sys.argv[0], run_name="__main__")
+finally:
+    print("loaded:", [name for name in sys.modules if name.split(".")[0] in ("google_auth_oauthlib", "cryptography")], file=sys.stderr)
+"""
+
+
+def test_a_command_with_a_valid_sign_in_does_not_load_the_libraries_for_signing_in(google, run_command, monkeypatch, tmp_path) -> None:
+    google.add(google.text("Some text.\n"))
+    answers, answer = {}, google.answer
+
+    def record(request: httpx.Request) -> httpx.Response:
+        response = answer(request)
+        answers[str(request.url)] = response.json()
+        return response
+
+    monkeypatch.setattr(google, "answer", record)
+    assert run_command("read", google.doc_id).state == "ok"
+    script, saved = tmp_path / "fresh_run.py", tmp_path / "answers.json"
+    script.write_text(FRESH_RUN)
+    saved.write_text(json.dumps(answers))
+    program = Path(sys.executable).with_name("nn-gdocs")
+    done = subprocess.run([sys.executable, script, saved, program, "read", google.doc_id], capture_output=True, text=True, check=False)
+    assert done.returncode == 0 and json.loads(done.stdout)["text"] == "Some text.", done
+    assert done.stderr == "loaded: []\n"
 
 
 # Saving a sign-in (section 9).
