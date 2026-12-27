@@ -305,7 +305,9 @@ def check_citation(
         searched = f"The source, without {' and '.join(left_out)}," if left_out else "The source"
         output["reasons"].append(f"{searched} doesn't contain these words now. Look at it yourself before you rely on the citation.")
         if DOC_URL_RE.match(source):
-            output["reasons"].append("The tool can't see a doc's footnotes and smart chips (a person, date or file shown as a chip).")
+            output["reasons"].append(
+                "The tool can't see a doc's footnotes. It sees a smart chip (a person, date or file) as <chip: WORDS>, so write it like that in a quote that goes over one."
+            )
         if GITHUB_URL_RE.match(source):
             output["reasons"].append(
                 "On GitHub the tool searches only what the link names: a pull request's or issue's title, description, comments and reviews, "
