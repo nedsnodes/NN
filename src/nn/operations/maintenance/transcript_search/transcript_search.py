@@ -30,11 +30,11 @@ OWN_COMMAND = re.compile(rf"-m\s+nn\.operations\.maintenance\.{TOOL_NAME}\b")
 # A variable or a field that holds a credential, by its name: a password has no shape of its own, so redact can't know it. What a command works
 # out, such as "$(cat FILE)", is no secret.
 _CREDENTIAL_WORD = "[A-Z0-9_]*(?:PASSWORD|PASSWD|SECRET|TOKEN|API_KEY)"
-_NOT_WORKED_OUT = r'(?!"?\$)'
+_NOT_TO_HIDE = r'(?!"?\$|\[REDACTED\])'  # what a command works out, and what is hidden already
 _SHELL_VALUE = r"""(?:"(?:[^"\\]|\\.)*"|'[^']*'|\\.|[^\s"'\\;&|])+"""  # quoted and unquoted parts can stand side by side
 CREDENTIAL_IN_JSON = re.compile(rf'("{_CREDENTIAL_WORD}"\s*:\s*)"(?:[^"\\]|\\.)*"')
-CREDENTIAL_LINE = re.compile(rf"^((?:[\w-]+\.)*{_CREDENTIAL_WORD}(?:=|: )){_NOT_WORKED_OUT}.+$", re.MULTILINE)  # from env, or a field of a call
-CREDENTIAL = re.compile(rf"""\b({_CREDENTIAL_WORD}["']?(?:=|:[ ]?)){_NOT_WORKED_OUT}{_SHELL_VALUE}""", re.DOTALL)
+CREDENTIAL_LINE = re.compile(rf"^((?:[\w-]+\.)*{_CREDENTIAL_WORD}(?:=|: )){_NOT_TO_HIDE}.+$", re.MULTILINE)  # from env, or a field of a call
+CREDENTIAL = re.compile(rf"""\b({_CREDENTIAL_WORD}["']?(?:=|:[ ]?)){_NOT_TO_HIDE}{_SHELL_VALUE}""", re.DOTALL)
 WORKERS = 8  # half of ned-box's processors
 EXIT_CODES = {"found": 0, "not_found": 1}
 

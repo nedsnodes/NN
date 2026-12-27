@@ -23,6 +23,7 @@ from typing import Any
 
 from nn.design_to_main.git_and_github.git_hooks_install.git_hook_check import TOKEN_SHAPES, TOKEN_START
 
+_DAY = re.compile(r'"timestamp"\s*:\s*"(\d{4}-\d\d-\d\d)')
 _LAUNCH_TEXT = re.compile(r"Start up as [\w-]+\.|.*the user did not type it\.?\s*$", re.DOTALL)
 _APP_REMINDER = re.compile(r"\s*<system-reminder>.*?</system-reminder>\s*", re.DOTALL)
 _PEER_MESSAGE = re.compile(r"<cross-session-message\b.*</cross-session-message>", re.DOTALL)
@@ -102,12 +103,11 @@ def shorten_session_id(path: Path) -> str:
 def read_records(path: Path, start: datetime, end: datetime) -> Iterator[tuple[int, datetime, dict[str, Any]]]:
     """The records of a transcript from start until before end, each with its line number and time. A line that can't be read is left out: the
     transcript sweep reports those."""
-    first, last = (time.astimezone(UTC).date() for time in (start, end))
-    days = "|".join(str(first + timedelta(days=n)) for n in range((last - first).days + 1))
-    in_days = re.compile(rf'"timestamp"\s*:\s*"(?:{days})')  # trying this first is cheaper than reading each line's JSON
+    # A day more on each side, for a time with an offset. Comparing days first is cheaper than reading each line's JSON.
+    first, last = (str(time.astimezone(UTC).date()) for time in (start - timedelta(days=1), end + timedelta(days=1)))
     with path.open(encoding="utf-8", errors="replace") as lines:
         for number, line in enumerate(lines, 1):
-            if not in_days.search(line):
+            if not any(first <= day <= last for day in _DAY.findall(line)):
                 continue
             try:
                 record = json.loads(line)
