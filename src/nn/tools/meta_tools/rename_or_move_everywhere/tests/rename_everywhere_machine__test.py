@@ -284,10 +284,11 @@ def test_undo_lists_and_keeps_files_made_under_the_new_name(machine: RenameTrial
         put(machine.agents_file.with_name(f"{NEW}__instructions.md.previous"), "made later\n"),
         put(machine.state_folder / f"{NEW}-park.log", "made later\n"),
     ]
-    result = machine.run("undo", exit_code=None)
+    result = machine.run("undo")
+    assert (result["output_state"], result["left"]) == ("undone", [])
     for path in made:
         assert path.read_text() == "made later\n"
-        assert path.name in json.dumps(result)
+        assert path.name in str(result["warnings"])
 
 
 def _run_to_the_end(trial: RenameTrial, *, stopped: bool) -> Json:
@@ -388,17 +389,19 @@ def test_a_folder_that_gets_in_the_way_while_it_runs_stops_it(machine: RenameTri
 
 
 @pytest.mark.parametrize("action", ["apply_machine", "undo"])
-def test_an_agent_that_starts_while_it_runs_keeps_its_worktree(machine: RenameTrial, action: str) -> None:
+@pytest.mark.parametrize("sign", ["tmux", "record"])
+def test_an_agent_that_starts_while_it_runs_keeps_its_worktree(machine: RenameTrial, action: str, sign: str) -> None:
     before = snapshot(machine.home)
     if action == "undo":
         machine.run("apply_machine")
     done, stopped = ("applied", "partly_applied") if action == "apply_machine" else ("undone", "partly_undone")
     # The agent whose worktree isn't the first to move starts then. Which names count depends on how far its files are.
+    makes_the_sign = f'echo $name >> "{machine.sessions}"' if sign == "tmux" else f'echo "{{}}" > "{machine.state_folder}/$name-session.json"'
     starts = f"""if [ ! -e "{machine.folder}/moved" ]; then
   touch "{machine.folder}/moved"
   case "$*" in *{OLD}*|*{NEW}*) second=helper;; *) second=manager;; esac
   if [ $second = helper ]; then names="old_helper new_helper"; else names="{OLD} {NEW}"; fi
-  for name in $names; do echo $name >> "{machine.sessions}"; done
+  for name in $names; do {makes_the_sign}; done
   echo $names > "{machine.folder}/moved"
 fi"""
     git_program = put(machine.programs / "git", f'#!/bin/sh\ncase "$*" in *"worktree move"*) {starts};; esac\nexec /usr/bin/git "$@"\n')
@@ -411,6 +414,8 @@ fi"""
     assert not (machine.home / "NN-worktrees" / comes).exists()
     git_program.unlink()
     machine.sessions.write_text("")
+    for record in machine.state_folder.glob("*-session.json"):
+        record.unlink()
     assert machine.run(action)["output_state"] == done
     if action == "apply_machine":
         _check_renamed(machine)
@@ -419,14 +424,14 @@ fi"""
         assert {path for path in before if before[path] != after.get(path)} == set()
 
 
-@pytest.mark.parametrize("place", ["searched", "below"])
+@pytest.mark.parametrize("place", ["searched", "below", "moves"])
 def test_the_journal_may_not_be_where_the_tool_searches(machine: RenameTrial, place: str) -> None:
-    folder = machine.state_folder if place == "searched" else machine.state_folder / "green_manager/renames"
+    folder = machine.state_folder / {"searched": "", "below": "green_manager/renames", "moves": f"{OLD}/renames"}[place]
     folder.mkdir(exist_ok=True)
     machine.journal = folder / "x.jsonl"
     before = snapshot(machine.home)
-    result = machine.run("apply_machine", exit_code=1 if place == "searched" else 0)
-    if place == "searched":
+    result = machine.run("apply_machine", exit_code=0 if place == "below" else 1)
+    if place != "below":
         assert (result["output_state"], result["changed"]) == ("refused", False)
         assert snapshot(machine.home) == before
     else:
@@ -522,6 +527,80 @@ def test_undo_keeps_the_new_name_while_the_old_worktree_path_is_taken(machine: R
     assert machine.run("undo")["output_state"] == "undone"
     assert OLD in json.loads(machine.agents_file.read_text())["agents"]
     assert (machine.home / "NN-worktrees" / OLD / ".git").exists()
+
+
+def test_undo_keeps_the_new_name_while_a_new_file_is_at_an_old_place(machine: RenameTrial) -> None:
+    machine.run("apply_machine")
+    in_the_way = put(machine.state_folder / f"{OLD}_sessions.jsonl", "another\n")
+    result = machine.run("undo", exit_code=1)
+    assert result["output_state"] == "partly_undone"
+    assert in_the_way.name in str(result["left"])
+    assert NEW in json.loads(machine.agents_file.read_text())["agents"]
+    assert in_the_way.read_text() == "another\n"
+    in_the_way.unlink()
+    assert machine.run("undo")["output_state"] == "undone"
+    assert OLD in json.loads(machine.agents_file.read_text())["agents"]
+    assert in_the_way.read_text() == '{"session": 1}\n'
+
+
+def test_undo_of_an_older_rename_keeps_the_line_of_a_newer_one(machine: RenameTrial) -> None:
+    machine.write_names([AGENT])
+    machine.run("apply_machine")
+    older, machine.journal = machine.journal, machine.folder / "second_journal"
+    machine.write_names([{"old": "old_helper", "new": "new_helper", "kind": "agent"}])
+    machine.run("apply_machine")
+    machine.journal = older
+    machine.write_names([AGENT])
+    assert machine.run("undo")["output_state"] == "undone"
+    assert [line.split()[1:] for line in machine.agent_renames.read_text().splitlines()] == [["old_helper", "new_helper"]]
+
+
+@pytest.mark.parametrize("action", ["apply_machine", "undo"])
+def test_a_second_worktree_stays_when_its_owner_starts_meanwhile(machine: RenameTrial, action: str) -> None:
+    """The agent starts, under both names, when the first of its two worktrees moves."""
+    machine.write_names([AGENT])
+    machine.add_worktree(f"{OLD}-task")
+    if action == "undo":
+        machine.run("apply_machine")
+    start = f'case "$*" in *"worktree move"*) printf "{OLD}\\n{NEW}\\n" > "{machine.sessions}";; esac'
+    git_program = put(machine.programs / "git", f'#!/bin/sh\n{start}\nexec /usr/bin/git "$@"\n')
+    git_program.chmod(0o755)
+    result = machine.run(action, exit_code=1)
+    assert (result["output_state"], result["changed"]) == ("partly_applied" if action == "apply_machine" else "partly_undone", True)
+    worktrees = {path.name for path in (machine.home / "NN-worktrees").iterdir()} - {"old_helper", "green_manager"}
+    assert worktrees in ({OLD, f"{NEW}-task"}, {NEW, f"{OLD}-task"})
+    if action == "apply_machine":
+        assert isinstance(result["by_hand"], list)
+    git_program.unlink()
+    machine.sessions.write_text("")
+    machine.run(action)
+    name = NEW if action == "apply_machine" else OLD
+    worktrees = {path.name for path in (machine.home / "NN-worktrees").iterdir()} - {"old_helper", "green_manager"}
+    assert worktrees == {name, f"{name}-task"}
+
+
+@pytest.mark.parametrize("action", ["apply_machine", "undo"])
+def test_a_folder_that_leads_out_of_the_home_is_refused(machine: RenameTrial, action: str) -> None:
+    if action == "undo":
+        machine.run("apply_machine")
+    folder, outside = machine.home / ".local/bin", machine.folder / "outside"
+    folder.rename(outside)
+    put(outside / f"{OLD}_tool", "nothing\n")
+    folder.symlink_to(outside)
+    before = snapshot(machine.home, outside)
+    result = machine.run(action, exit_code=1)
+    assert (result["output_state"], result["changed"]) == ("refused", False)
+    assert ".local/bin" in " ".join(result["reasons"])
+    assert snapshot(machine.home, outside) == before
+
+
+def test_what_is_kept_is_left_to_nobody(machine: RenameTrial) -> None:
+    machine.write_names([{"old": "old_shed", "new": "new_shed", "kind": "name"}], decisions=[{"find": "Old_Shed", "new": None, "why": "a title", "path": "*"}])
+    machine.write_export_config({AGENTS_DOC: "AGENTS.md", "design": "docs/Old_Shed.md"})
+    units = machine.folder / "systemd/transient"
+    put(units / "nn-Old_Shed.timer", "[Timer]\nOnActiveSec=1h\n")
+    put(units / "nn-Old_Shed.service", "[Service]\nExecStart=/bin/echo Old_Shed\n")
+    assert machine.run("apply_machine", home_option=False)["by_hand"] == []
 
 
 def test_a_list_of_renames_without_a_last_line_break_stays_readable(machine: RenameTrial) -> None:
@@ -625,6 +704,43 @@ def _agents_file_has_both_names(trial: RenameTrial) -> str:
     return NEW
 
 
+def _agents_file_has_neither_name(trial: RenameTrial) -> str:
+    trial.write_names([AGENT | {"old": "lost_manager", "new": "found_manager"}])
+    return "lost_manager"
+
+
+def _name_that_no_agent_can_have(trial: RenameTrial) -> str:
+    trial.write_names([AGENT | {"new": "Blue Van/manager"}])
+    return "Blue Van/manager"
+
+
+def _key(new: str | None) -> Callable[[RenameTrial], str]:
+    def decide(trial: RenameTrial) -> str:
+        find = f'"{OLD}": '  # the agent's key, with what stands beside it
+        decision = {"find": find, "new": new and f'"{new}": ', "why": "the key", "path": "~/.config/nn-agents/nn-agents.json"}
+        trial.write_names([AGENT], decisions=[decision])
+        return "nn-agents.json"
+
+    return decide
+
+
+def _file_of_an_unlisted_agent(trial: RenameTrial) -> str:
+    trial.write_names([AGENT, {"old": "green_manager_sessions", "new": "green_manager_runs", "kind": "name"}])
+    return "green_manager"
+
+
+def _journal_of_another_home(trial: RenameTrial) -> str:
+    home, trial.home = trial.home, trial.folder / "other_home"
+    trial.home.mkdir()
+    put(trial.home / ".config/nn-agents/notes.txt", "In old_shed.\n")
+    names = trial.names_file.read_text()
+    trial.write_names([{"old": "old_shed", "new": "new_shed", "kind": "name"}])
+    trial.run("apply_machine")
+    trial.names_file.write_text(names)
+    other, trial.home = trial.home, home
+    return str(other)
+
+
 HINDRANCES: dict[str, Callable[[RenameTrial], str]] = {
     "undecided_name": _undecided_name,
     "undecided_file_name": _undecided_file_name,
@@ -643,6 +759,12 @@ HINDRANCES: dict[str, Callable[[RenameTrial], str]] = {
     "session_of_the_new_name": _session_of_the_new_name,
     "two_files_with_one_new_name": _two_files_with_one_new_name,
     "agents_file_has_both_names": _agents_file_has_both_names,
+    "agents_file_has_neither_name": _agents_file_has_neither_name,
+    "name_that_no_agent_can_have": _name_that_no_agent_can_have,
+    "agents_key_kept": _key(None),
+    "agents_key_changed": _key("green_van_manager"),
+    "file_of_an_unlisted_agent": _file_of_an_unlisted_agent,
+    "journal_of_another_home": _journal_of_another_home,
 }
 
 

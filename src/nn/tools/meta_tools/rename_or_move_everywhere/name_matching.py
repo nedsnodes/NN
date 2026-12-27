@@ -132,7 +132,7 @@ def stands_in_new(text: str, start: int, end: int, old: str, new: str) -> bool:
 
 
 def _is_part_of_a_word(plain: str, before: str, after: str, is_exact: bool) -> bool:
-    """Whether the letters only happen to occur in another word or an ID, as car does in scarf; OLD_ABC_x, CarList and red_cars are longer names."""
+    """Whether the letters only happen to occur in another word or an ID, as car does in scarf; OLD_ABC_x, CarList and cars are longer names."""
     piece = before.split("_")[-1] + plain + after.split("_")[0]
     if len(piece) >= _ID_MIN_CHARS and "_" not in piece and all(re.search(chars, piece) for chars in ("[a-z]", "[A-Z]", "[0-9]")):
         return True
@@ -141,7 +141,8 @@ def _is_part_of_a_word(plain: str, before: str, after: str, is_exact: bool) -> b
     letter_before = before[-1:].isalpha() and not (plain[0].isupper() and (before[-1].islower() or plain[1:2].islower()))
     is_acronym_before_word = plain.isupper() and len(plain) > 1 and re.match(r"[A-Z][a-z]", after)  # ABCList
     letter_after = after[:1].isalpha() and not (after[0].isupper() and plain[-1].islower()) and not is_acronym_before_word
-    return letter_before or letter_after or (not is_exact and (before[-1:].isdigit() or after[:1].isdigit()))
+    is_plural = re.match(r"s(?![A-Za-z0-9])", after)
+    return letter_before or (letter_after and not is_plural) or (not is_exact and (before[-1:].isdigit() or after[:1].isdigit()))
 
 
 def _name_part_before(text: str, start: int, is_code: bool) -> str:
