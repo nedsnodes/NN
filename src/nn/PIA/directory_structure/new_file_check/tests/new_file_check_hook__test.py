@@ -135,6 +135,26 @@ def test_old_renamed_and_ignored_files_are_left_alone(session: Session) -> None:
     assert session.call() == ""
 
 
+@pytest.mark.parametrize("step", ["moved", "staged", "committed"])
+def test_a_folder_renamed_with_edits_inside_its_files_is_left_alone(session: Session, step: str) -> None:
+    """As in a rename of a subsystem: old names go to new folders, with other text, and Git learns of it only later."""
+    for name in ("cut-lines.py", "cut_lines__test.py", "cut_lines__judge__prompt.md"):
+        session.write(f"{TOOLS}/{name}", "from old import x\n")
+    _git(session.worktree, "add", ".")
+    _git(session.worktree, "commit", "--quiet", "--message", "x")
+    _git(session.worktree, "update-ref", "refs/remotes/origin/main", "HEAD")
+    (session.worktree / TOOLS).rename(session.worktree / "src/nn/implements")
+    for file in (session.worktree / "src/nn/implements").iterdir():
+        file.write_text("quite different text, so that Git sees no rename\n" * 3)
+    if step != "moved":
+        _git(session.worktree, "add", ".")
+    if step == "committed":
+        _git(session.worktree, "commit", "--quiet", "--message", "x")
+    assert session.call() == ""
+    session.write("src/nn/implements/new-name.py")
+    assert "Moved src/nn/implements/new-name.py" in session.call()
+
+
 @pytest.mark.parametrize("call", [{"run_in_background": True}, {"command": "server &"}, {"command": "(server &)"}, {"command": "nohup server > log"}])
 def test_after_a_call_that_starts_a_background_command_nothing_is_moved(session: Session, call: dict) -> None:
     file = session.write(f"{TOOLS}/sort-lines.py")

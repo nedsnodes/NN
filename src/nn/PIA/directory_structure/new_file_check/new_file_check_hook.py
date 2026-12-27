@@ -4,7 +4,9 @@ Usage (from .claude/settings.json, on Bash, Edit, Write and NotebookEdit; stdin 
     ~/NN/.venv/bin/python ~/NN/src/nn/PIA/directory_structure/new_file_check/new_file_check_hook.py
 
 After each call it looks at the files that are new in the agent's own worktree under ~/NN-worktrees: untracked files that
-.gitignore doesn't cover, and files that the branch adds. A renamed file isn't new. new_file_check judges each new path.
+.gitignore doesn't cover, and files that the branch adds. new_file_check judges each new path. A renamed
+file isn't new, and neither is one whose name a file had that is gone from another folder: it was moved, even if it was
+edited too and Git doesn't know of the move yet.
 Outside the worktree it looks only at ~/.local/state/nn-agents, and only when the call names it: a new entry there must
 start with an agent's name.
 
@@ -45,11 +47,28 @@ STARTS_BACKGROUND = re.compile(r"(?<![&>|\\])&\s*(?:$|\)|disown)|\b(?:nohup|sets
 IF_WRONG = "If this is wrong, tell directory_structure_manager at once with SendMessage."
 
 
-def list_files(worktree: Path, *arguments: str) -> set[str]:
+def run_git_list(worktree: Path, *arguments: str) -> list[str]:
     listed = subprocess.run(
         ["git", "--no-optional-locks", "-C", str(worktree), *arguments, "-z"], capture_output=True, text=True, timeout=GIT_TIME_LIMIT_S, check=True
     )
-    return {path for path in listed.stdout.split("\0") if path}
+    return [field for field in listed.stdout.split("\0") if field]
+
+
+def list_new_files(worktree: Path) -> tuple[set[str], set[str]]:
+    """The new untracked files, and all new files: those and the files that the branch adds. Moved files are in neither."""
+    untracked = set(run_git_list(worktree, "ls-files", "--others", "--exclude-standard"))
+    added, gone_names = set(), set()
+    fields = iter(run_git_list(worktree, "diff", "--name-status", "--find-renames", "--diff-filter=ADR", "--merge-base", "origin/main"))
+    for status in fields:
+        path = next(fields)
+        if status == "A":
+            added.add(path)
+        elif status == "D":
+            gone_names.add(path.rpartition("/")[2])
+        else:
+            next(fields)  # a rename's new path
+    new = {path for path in untracked | added if path.rpartition("/")[2] not in gone_names}
+    return new & untracked, new
 
 
 def find_worktree(project: str, home: Path) -> Path | None:
@@ -75,9 +94,8 @@ def move_file(old: Path, new: Path) -> bool:
 
 def judge_new_paths(call: dict, worktree: Path, home: Path, nn_folder: Path, seen: set[str], may_move: Callable[[str], bool]) -> tuple[set[str], list[dict]]:
     """Moves what it may, and returns the paths that this session hadn't seen and what was wrong with them."""
-    untracked = list_files(worktree, "ls-files", "--others", "--exclude-standard")
-    added = list_files(worktree, "diff", "--name-only", "--diff-filter=A", "--merge-base", "origin/main")
-    new = (untracked | added) - seen
+    untracked, new = list_new_files(worktree)
+    new -= seen
     entries = {f"nn-agents/{name}" for name in NN_AGENTS_PATH.findall(json.dumps(call.get("tool_input") or {}))} - seen
     if not new and not entries:
         return set(), []
