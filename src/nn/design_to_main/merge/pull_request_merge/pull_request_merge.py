@@ -118,7 +118,7 @@ class PullRequestMergeResult:
     branch_deleted: bool = False
     group: list[int] = field(default_factory=list)  # The PRs that were tested together with this one, itself included.
     # "passed"; or why each PR of the group was tested again alone: the test's "failed", "conflict" or "not_run", or
-    # "member_not_ready" after it passed. None if this PR was in no group.
+    # "member_not_ready" after it passed. None if this PR was in no group, or in one that didn't pass and that another run tested.
     group_state: str | None = None
     wait_s: float | None = None  # How long it waited for its turn.
     test_s: float | None = None  # How long its own run's tests took, a group's included.
@@ -350,6 +350,9 @@ def merge_group(result: PullRequestMergeResult, own: WaitingNote, others: list[W
     if result.output_state != "merged":
         return True
     for note in others:
+        # The merges before this one took seconds, in which a reviewer may object or the PR's own run may give up waiting.
+        if not is_ready(note):
+            break
         try:
             note.merged_sha = call_squash_merge(repo, note.number, note.head, env, gh)
             note.state = "merged"
@@ -368,8 +371,10 @@ def log_merge_run(result: PullRequestMergeResult) -> None:
     """Add a line on this run to merge_runs.jsonl, which shows what testing PRs together saves."""
     line = {"time": datetime.now(UTC).isoformat(timespec="seconds")}
     line |= {name: getattr(result, name) for name in ("repo", "number", "output_state", "group", "group_state", "wait_s", "test_s")}
+    folder = Path.home() / ".local" / "state" / "NN_logs" / "design_to_main" / "merge"
     try:
-        with (get_merge_state_folder() / "merge_runs.jsonl").open("a", encoding="utf-8") as log:
+        folder.mkdir(parents=True, exist_ok=True)
+        with (folder / "merge_runs.jsonl").open("a", encoding="utf-8") as log:
             log.write(json.dumps(line) + "\n")
     except OSError as exc:
         result.warnings.append(f"couldn't log this run: {exc}")
@@ -529,7 +534,7 @@ def merge_ready_pull_request(
 
 
 def finish_merged_pull_request(result: PullRequestMergeResult, pr: dict, merged_sha: str | None, env: dict[str, str], gh: GhRunner) -> None:
-    """Report the PR as merged, and delete its branch if that is in the same repo and no open PR is based on it."""
+    """Report the PR as merged, and delete its branch if that is in the same repo, has no newer commit and no open PR is based on it."""
     repo, branch = result.repo, pr["head"]["ref"]
     result.merged_sha = merged_sha
     result.output_state = "merged"
@@ -541,9 +546,17 @@ def finish_merged_pull_request(result: PullRequestMergeResult, pr: dict, merged_
         result.warnings.append(f"merged, but the branch {branch} was kept: {keep}")
         return
     try:
+        newest = read_branch_commit(repo, branch, env, gh)
+        if newest != pr["head"]["sha"]:
+            result.warnings.append(
+                f"merged, but the branch {branch} was kept: it has commits up to {newest[:7]} that came after the merged head {pr['head']['sha'][:7]}. "
+                f"They aren't on {pr['base']['ref']}: if they are needed, open a new PR for them; if not, the PR's author deletes the branch: "
+                f"gh api -X DELETE repos/{repo}/git/refs/heads/{branch}"
+            )
+            return
         gh(["api", "-X", "DELETE", f"repos/{repo}/git/refs/heads/{branch}"], env)
         result.branch_deleted = True
-    except GhError as exc:
+    except (GhError, json.JSONDecodeError, KeyError) as exc:
         result.warnings.append(f"merged, but the branch wasn't deleted: {exc}. Delete it with: gh api -X DELETE repos/{repo}/git/refs/heads/{branch}")
 
 
