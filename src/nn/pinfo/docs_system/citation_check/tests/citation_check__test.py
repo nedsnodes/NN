@@ -550,6 +550,15 @@ def test_a_link_as_google_workspace_writes_it_is_a_link_to_a_doc() -> None:
     assert Doc(Tab("No tool.\n")).check("No tool", link)["output_state"] == "found"
 
 
+@pytest.mark.parametrize("quote, state", [("Due <chip: Jan 5>, then", "found"), ("Jan 5", "found"), ("Due Jan 5, then", "not_found")])
+def test_a_quote_across_a_smart_chip_needs_its_marks(quote: str, state: str) -> None:
+    output = Doc(Tab("Due <chip: Jan 5>, then done.\n")).check(quote)
+    assert output["output_state"] == state
+    if state == "not_found":
+        reasons = " ".join(output["reasons"]).lower()
+        assert "chip" in reasons and "footnote" in reasons
+
+
 THREADS = {
     "a comment": (
         {"comments": (comment("C1", post("Ned", "Say: No **tool** uses it.", "2026-12-20T09:00:00Z"), post("nn-claude", "Done.")),)},
@@ -669,6 +678,14 @@ FOUND = {  # the doc, the quote, and what its pending_suggestions lists: type, t
         "[+SUGGESTED_INS:...] here. No tool",
         [(I, "more ", ["suggest.ins"])],
     ),
+    "a numbered item that is only suggested": (["1. one\n2. ", ins("two"), "\n3. three\n"], "1. one 3. three", [(I, "two", ["suggest.ins"])]),
+    "a bullet that is only suggested": (["- one\n- ", ins("two"), "\n- three\n"], "- one - three", [(I, "two", ["suggest.ins"])]),
+    "an item with some suggested words": (["1. one\n2. two", ins(" more"), "\n3. three\n"], "1. one 2. two 3. three", [(I, " more", ["suggest.ins"])]),
+    "an item whose words are replaced": (
+        ["1. one\n2. ", dele("two"), ins("2nd"), "\n3. three\n"],
+        "1. one 2. two 3. three",
+        [(D, "two", ["suggest.del"]), (I, "2nd", ["suggest.ins"])],
+    ),
 }
 
 
@@ -689,6 +706,8 @@ NOT_FOUND = {  # the doc, the quote, and the suggestions that would bring it, or
     "a longer name": (["see root", ins("_cause"), " here\n"], "root_cause", [I]),
     "a shorter name": (["see root", dele("_cause"), " here\n"], "see root", [D]),
     "words inserted and deleted again": (["No ", run_of("ever ", ins=["s.1"], dele=["s.2"]), "tool\n"], "No ever tool", None),
+    "the items around a deleted numbered item": (["1. one\n2. ", dele("two"), "\n3. three\n"], "1. one 3. three", [D]),
+    "the items around a deleted bullet": (["- one\n- ", dele("two"), "\n- three\n"], "- one - three", [D]),
     "nowhere": (["No tool.\n", ins("Every rule.\n")], "Nobody wrote this", None),
     "a marker's name": (["No ", ins("more "), "tool\n"], "SUGGESTED_INS:more", None),
     "the words around a marker in the doc's own words": (["Write [+SUGGESTED_INS:new words] here.\n"], "Write here", None),
