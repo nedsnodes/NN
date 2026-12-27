@@ -40,6 +40,7 @@ PROMPTS = Path(__file__).parents[2] / "pull_request_mini_agent_review"
 MAIN_PROMPT = "pull_request_mini_agent_review__prompt.md"
 SUSPECT, SERIOUS = finding(summary="A suspicion."), finding("important", summary="A real problem.")
 FOUND, CHECKED = answer("request_changes", SUSPECT), answer("request_changes", SERIOUS)
+NO_SUMMARY = {name: value for name, value in FOUND.items() if name != "summary"}
 REVIEW_S = 600
 ACCOUNTS = {"claude": ("nn-review1[bot]", "Bot"), "codex": ("nn-codex", "User"), "agy": ("nn-agy", "User")}
 MARKERS = {
@@ -220,6 +221,15 @@ def test_the_base_is_that_of_nn_review1s_first_review_of_the_commit(world):
     assert code == 0, result["reasons"]
 
 
+def test_a_case_whose_base_branch_is_gone_is_an_error_that_says_what_to_do(world):
+    """The parent branch of a stacked PR was deleted after its merge, and the PR points at main today."""
+    review = posted("claude", world.head, world.began + timedelta(minutes=10), base="deleted-parent")
+    world.github.reviews = [review | {"html_url": f"https://github.com/{REPO}/pull/{NUMBER}#0"}]
+    code, result = world.build_case()
+    assert (code, result["output_state"]) == (2, "error")
+    assert_reasons_say(result, "choose a commit of another PR")
+
+
 # run: the same review as the real one
 
 
@@ -266,7 +276,7 @@ def test_case_fetches_the_commit_that_run_needs(world):
     assert world.replay_case(case_of(world, head_sha=old))[0] == 0 and world.reviews[0].files["x.py"] == b"x = 1\n"
 
 
-@pytest.mark.parametrize("bad", [Raw("words"), ClaudeError("Overloaded")], ids=["unusable", "error"])
+@pytest.mark.parametrize("bad", [Raw("words"), Raw("[]"), NO_SUMMARY, ClaudeError("Overloaded")], ids=["words", "a list", "no summary", "error"])
 def test_a_pass_that_fails_is_an_error(world, bad):
     world.claude = [bad, answer()]
     code, result = world.replay_case(case_of(world))
@@ -285,6 +295,13 @@ def test_a_diff_that_is_too_large_exits_1_and_claude_is_not_started(world):
     argv = ["run", world.save(case_of(world)), "--repo_dir", str(world.clone)]
     assert run_pull_request_review_replay_cli(argv, runner=world, nn_dir=world.nn_dir, pack_dir=world.pack_dir, log_path=world.log) == 1
     assert len(world.capsys.readouterr().err.splitlines()) == 1
+
+
+def test_a_diff_with_files_that_are_not_text_can_be_replayed(world):
+    previous, files = world.head, {"image.png": b"\x89PNG\x00\xff\xfe", "latin.txt": "caf\u00e9\n".encode("latin-1")}
+    world.push_to_pr(files)
+    assert "image.png" in diff_since(world, previous)
+    assert len(world.reviews) == 2 and all(call.files.items() >= files.items() for call in world.reviews)
 
 
 def test_claude_gets_only_six_environment_variables(world, monkeypatch):
@@ -326,8 +343,9 @@ def test_the_case_may_come_on_stdin(world, monkeypatch):
     assert world.replay("run", "-", "--repo_dir", str(world.clone))[0] == 0 and "From stdin" in world.reviews[0].request
 
 
-def test_a_first_pass_that_failed_has_nothing_to_check(world):
-    world.claude = Raw("words")
+@pytest.mark.parametrize("bad", [Raw("words"), NO_SUMMARY], ids=["words", "no summary"])
+def test_a_first_pass_that_failed_has_nothing_to_check(world, bad):
+    world.claude = bad
     _, failed = world.replay_case(case_of(world), "--find_only")
     code, result = world.replay_case(case_of(world), "--candidates", world.save(failed, "run.json"))
     assert code == 2 and world.reviews == [] and failed["find"]["reasons"]
@@ -474,6 +492,19 @@ def test_each_of_the_five_prompts_reaches_its_pass(world):
     name = "pull_request_mini_agent_review__{}__prompt.md".format
     first, second = {name("opening"), name("find")}, {name("check"), name("check_role"), MAIN_PROMPT}
     assert first <= marks[0] <= first | {MAIN_PROMPT} and marks[1] == second
+
+
+PROMPT_FILES = [MAIN_PROMPT, *(f"pull_request_mini_agent_review__{name}__prompt.md" for name in ("opening", "find", "check", "check_role"))]
+
+
+@pytest.mark.parametrize("file", PROMPT_FILES)
+def test_a_fault_in_a_prompt_is_an_error_before_claude_is_started(world, file):
+    prompt = Path(copy_prompts(world)) / file
+    prompt.write_text(prompt.read_text() + "{no_such_field}\n")
+    code, result = world.replay_case(case_of(world), "--prompts", str(prompt.parent))
+    assert (code, result["output_state"], world.reviews) == (2, "error", []) and result["reasons"]
+    if "check" in file:
+        assert world.replay_case(case_of(world), "--prompts", str(prompt.parent), "--find_only")[0] == 0 and len(world.reviews) == 1
 
 
 # Bad arguments
