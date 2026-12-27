@@ -60,6 +60,7 @@ from nn_gdocs.doc_text_index import (
     body_ends_in_link,
     build_char_index_map,
     collect_tab_suggestion_ids,
+    encode_markdown_url,
     fence_after,
     find_header_last_edit_range,
     find_header_lines,
@@ -1071,13 +1072,31 @@ def _changes_only_link(find: str, typed: str, *, preserve_link: bool) -> bool:
     return typed == find or (not preserve_link and typed == short_links_as_words(find))
 
 
+def _links_as_read(text: str, spans: Iterable[tuple[int, int, str | None]]) -> list[tuple[int, int, str | None]]:
+    """The links of ``text`` as a read shows them: one for parts that touch and have one address, and without the spaces at its ends."""
+    joined: list[tuple[int, int, str | None]] = []
+    for start, end, url in spans:
+        address = encode_markdown_url(url) if url else None
+        if joined and joined[-1][1:] == (start, address):
+            start = joined.pop()[0]
+        joined.append((start, end, address))
+    units = text.encode("utf-16-le")
+    found = []
+    for start, end, address in joined:
+        label = units[2 * start : 2 * end].decode("utf-16-le")
+        if label.strip():
+            found.append((start + utf16_len(label) - utf16_len(label.lstrip()), end - utf16_len(label) + utf16_len(label.rstrip()), address))
+    return found
+
+
 def _line_stays(find: str, typed: str, line: str, words: TextRange, place: ParagraphPlace, *, at_start: bool, preserve_link: bool) -> bool:
     """Whether the new ``line``, ``typed`` with its short links written out, leaves the paragraph whose ``words`` it replaces as it is."""
     if replace_changes_nothing(find, typed, words, at_paragraph_start=at_start, preserve_link=preserve_link, place=place):
         return True
     plain, links, list_lines, headings = parse_new_text(line, place, at_start=at_start)
     kind = "bullet" if list_lines else f"h{headings[0]}" if headings else place.kind
-    same_links = tuple((link.utf16_start, link.utf16_end, link.url) for link in links) == words.link_spans or (preserve_link and not links)
+    typed_links = _links_as_read(plain, [(link.utf16_start, link.utf16_end, link.url) for link in links])
+    same_links = typed_links == _links_as_read(words.text, words.link_spans) or (preserve_link and not links)
     return plain == words.text and same_links and kind == place.kind
 
 

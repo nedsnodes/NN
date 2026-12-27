@@ -37,7 +37,7 @@ class TextRange:
     link: dict[str, Any] | None = None
     link_url: str | None = None
     link_addresses: frozenset[str | None] = frozenset()  # the addresses of its characters, None for text without one; line breaks can't have a link
-    link_spans: tuple[tuple[int, int, str | None], ...] = ()  # each link in it: UTF-16 start and end from its own start, and the address, None for a heading
+    link_spans: tuple[tuple[int, int, str | None], ...] = ()  # each link in it: UTF-16 start and end in text, and the address, None for a heading
     ends_in_link: bool = False
     link_starts_before: bool = False  # the first character's link is also on the character before it
     link_goes_on: bool = False  # the last character's link is also on the character after it
@@ -397,10 +397,12 @@ def _text_range_at(
     uniform_link = dict(first_link) if first_link is not None and all(obj == first_link for obj in span_objs) else None
     uniform_url = str(uniform_link["url"]) if uniform_link and uniform_link.get("url") else None
     link_spans: list[tuple[int, int, str | None]] = []
+    at = 0
     for link, chars in itertools.groupby(range(found_pos, last_char_idx + 1), key=lambda pos: link_objs[pos]):
-        linked = list(chars)
+        end = at + utf16_len("".join(full_text[pos] for pos in chars))
         if link is not None:
-            link_spans.append((starts[linked[0]] - starts[found_pos], ends[linked[-1]] - starts[found_pos], link.get("url")))
+            link_spans.append((at, end, link.get("url")))
+        at = end
     return TextRange(
         text=full_text[found_pos : found_pos + length],
         start_index=starts[found_pos],
@@ -1533,7 +1535,7 @@ def _format_code_span(text: str, *, in_table: bool) -> str:
     return f"{fence}{code}{fence}"
 
 
-def _encode_markdown_url(url: str) -> str:
+def encode_markdown_url(url: str) -> str:
     return url.replace(" ", "%20").replace("|", "%7C").replace("(", "%28").replace(")", "%29").replace("<", "%3C").replace(">", "%3E")
 
 
@@ -1799,7 +1801,7 @@ def _render_accepted_paragraph_runs(
             parts.append(f"{lead}{trail}".replace("\x0b", line_break))
             continue
         label_parts = _render_styled_runs(core_runs, line_break=line_break, in_table=in_table)
-        encoded_url = _encode_markdown_url(link_url)
+        encoded_url = encode_markdown_url(link_url)
         parts.append(f"{lead.replace(chr(0x0B), line_break)}[{''.join(label_parts)}]({encoded_url}){trail.replace(chr(0x0B), line_break)}")
 
     rendered = "".join(parts)
