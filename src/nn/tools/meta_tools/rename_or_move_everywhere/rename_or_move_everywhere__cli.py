@@ -55,7 +55,7 @@ def _parser() -> argparse.ArgumentParser:
         prog=TOOL_NAME,
         description="Rename names everywhere: find them in code, docs, agents and this machine, and change the checkout. "
         "plan and check change nothing: plan exits 0 if every place is decided and 1 if some need a decision, check exits 0 if no old name is left, 1 if some are, and 2 if it found none but couldn't read every doc or file. "
-        "apply_repo changes and moves the files of the checkout that no export writes, and puts a changed GitHub workflow in .github/workflows-staged/ (undo it with git). "
+        "apply_repo changes and moves the files of the checkout; those that an export writes move too but keep their text, so CI passes only after the next export, or with --exports_later. It puts a changed GitHub workflow in .github/workflows-staged/ (undo it with git). "
         "It exits 0 if all was done, and 1 if something was refused or left, which is then under left. Every action exits 2 if it could not finish; running it again goes on from there.",
     )
     parser.add_argument("action", choices=(PLAN, CHECK, REPO_FILES))
