@@ -611,6 +611,13 @@ def test_the_words_beside_a_chip_include_a_suggested_insertion_when_the_change_i
     assert out["changes"][0]["status"] == "not_found" and "four more Jan 5" in str(out["changes"][0]), out
 
 
+def test_a_row_key_in_double_brackets_means_the_text_as_typed_first(google, run_mcp_tool) -> None:
+    doc = google.add(google.text(HEADER), google.table(["Key", "Value"], ["two", "a"], ["[[two]]", "b"]), google.text("End.\n"))
+    for left in ([["Key", "Value"], ["two", "a"]], [["Key", "Value"]]):
+        out = _apply(run_mcp_tool, google, _delete("[[two]]"))
+        assert out["output_state"] == "applied" and _rows(doc) == left, out
+
+
 def test_the_same_suggested_cell_sent_again_is_applied_and_changes_nothing(google, run_mcp_tool) -> None:
     doc = _two_tables(google, SUGGEST_HEADER)
     change = {"op": "table_cell_set", "row_key": "one", "column": "State", "text": "new"}
