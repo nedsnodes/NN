@@ -14,7 +14,6 @@ from __future__ import annotations
 import html
 import json
 import os
-import re
 import subprocess
 import sys
 from collections.abc import Callable
@@ -25,6 +24,7 @@ from typing import Any
 from nn.agent_systems.named_agents.named_agent_github_app import write_file_atomically
 from nn.agent_systems.named_agents.send_named_agent_message import run_send_named_agent_message
 from nn.PIA.prose_info.doc_header_sweep.doc_header_sweep import LEADER, normalize_agent_name, parse_doc_header
+from nn.tools.gdocs_tools.remove_suggestion_markers import remove_suggestion_markers
 
 WAIT = timedelta(hours=2)
 # The job runs daily, but not at exactly the same second: a full day here would skip every other run.
@@ -54,7 +54,7 @@ def read_owner(doc: dict[str, Any]) -> str:
     block = doc.get("header_before_first_hr") or ""
     text = f"{block}\n---\n" if block.strip() else doc.get("text") or ""
     # Until a suggested Owner is accepted, the present one stands.
-    return parse_doc_header(re.sub(r"\[\+SUGGESTED_INS:[^\]]*\]|\[-SUGGESTED_DEL:([^\]]*)\]", r"\1", text)).owner
+    return parse_doc_header(remove_suggestion_markers(text)).owner
 
 
 def build_question_on_gone_text(doc: dict[str, Any], doc_id: str, doc_title: str, comment: dict[str, Any], last_post: dict[str, Any]) -> dict[str, str]:

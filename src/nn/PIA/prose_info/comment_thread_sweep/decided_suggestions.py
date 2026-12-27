@@ -10,6 +10,7 @@ same time, so a lock covers each message from reading the state file to writing 
 from __future__ import annotations
 
 import fcntl
+import html
 import json
 import subprocess
 import sys
@@ -51,13 +52,13 @@ def find_decided_suggestions(
                 {
                     "id": thread["suggestionId"],
                     "decision": "accepted" if last["suggestionAction"] == "ACCEPT" else "rejected",
-                    "summary": " ".join((thread.get("summaryText") or "").split()),
+                    "summary": html.unescape(thread.get("summaryText") or ""),  # Google gives it as HTML
                     "time": last["createTime"],
                 }
             )
     if not decisions:
         return None
-    decisions.sort(key=lambda decision: (decision["time"], decision["id"]))
+    decisions.sort(key=lambda decision: (datetime.fromisoformat(decision["time"]), decision["id"]))
     return {"doc_id": doc_id, "doc_title": doc_title, "owner": read_owner(doc), "decisions": decisions, "still_open": still_open}
 
 
@@ -72,7 +73,9 @@ def build_decisions_message(doc: dict[str, Any]) -> str:
     )
     parts = [intro]
     for word in ("accepted", "rejected"):
-        lines = [f"- {decision['id']}: {decision['summary'] or '(no summary)'}" for decision in doc["decisions"] if decision["decision"] == word]
+        lines = [
+            f"- {decision['id']}: {' '.join(decision['summary'].split()) or '(no summary)'}" for decision in doc["decisions"] if decision["decision"] == word
+        ]
         if lines:
             parts.append("\n".join([f"{word.capitalize()}:", *lines]))
     parts.append(f"Agents' suggestions still open in this doc: {doc['still_open']}.")
@@ -84,17 +87,25 @@ def build_decisions_message(doc: dict[str, Any]) -> str:
 
 
 def tell_owners_of_decisions(
-    docs: list[dict[str, Any]], agents_config: Path, state_path: Path, now: datetime, run: Callable[..., subprocess.CompletedProcess], *, dry_run: bool
-) -> tuple[list[dict[str, Any]], list[str]]:
-    """Return the docs whose decisions were reported, or in a dry run would be, each with its recipient in to, and what went wrong."""
+    docs: list[dict[str, Any]],
+    agents_config: Path,
+    state_path: Path,
+    now: datetime,
+    run: Callable[..., subprocess.CompletedProcess],
+    reported: list[dict[str, Any]],
+    *,
+    dry_run: bool,
+) -> list[str]:
+    """Return what went wrong. reported gets each doc whose decisions were reported, or in a dry run would be, with its recipient in to, as soon as it is done."""
     agents = json.loads(agents_config.read_text(encoding="utf-8"))["agents"]
-    reported, errors = [], []
+    errors: list[str] = []
+    told = read_told(state_path)  # a damaged file stops the run, even if there is nothing to tell
     if dry_run:
-        told = read_told(state_path)
-        return [{**new, "to": find_recipient(doc["owner"], agents)} for doc in docs if (new := keep_untold(doc, told))], []
+        reported += [{**new, "to": find_recipient(doc["owner"], agents)} for doc in docs if (new := keep_untold(doc, told))]
+        return errors
     state_path.parent.mkdir(parents=True, exist_ok=True)
     for doc in docs:
-        with state_path.with_suffix(".lock").open("w") as lock:  # closing the file releases the lock
+        with state_path.with_name(f"{state_path.name}.lock").open("a") as lock:  # closing the file releases the lock
             fcntl.flock(lock, fcntl.LOCK_EX)
             told = read_told(state_path)
             new = keep_untold(doc, told)
@@ -111,7 +122,7 @@ def tell_owners_of_decisions(
             told |= {decision["id"]: decision["time"] for decision in new["decisions"]}
             told = {key: time for key, time in told.items() if now - datetime.fromisoformat(time) < REPORT_WITHIN}
             write_file_atomically(state_path, json.dumps(told, indent=1) + "\n", 0o600)
-    return reported, errors
+    return errors
 
 
 def read_told(state_path: Path) -> dict[str, str]:
@@ -120,8 +131,13 @@ def read_told(state_path: Path) -> dict[str, str]:
 
 
 def keep_untold(doc: dict[str, Any], told: dict[str, str]) -> dict[str, Any] | None:
-    """The doc with only the decisions that weren't reported yet, or None if all were. A suggestion decided again counts as new."""
-    new = [decision for decision in doc["decisions"] if told.get(decision["id"]) != decision["time"]]
+    """The doc with only the decisions that weren't reported yet, or None if all were. A suggestion decided again counts as new,
+    but not an older decision: a slow run may still hold one after another run has reported the newer one."""
+    new = [
+        decision
+        for decision in doc["decisions"]
+        if decision["id"] not in told or datetime.fromisoformat(decision["time"]) > datetime.fromisoformat(told[decision["id"]])
+    ]
     return {**doc, "decisions": new} if new else None
 
 

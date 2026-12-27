@@ -745,6 +745,7 @@ def run_comment_thread_sweep_cli(
     args = parser.parse_args(argv)
     dry_run = not args.apply
     closed_so_far: list[dict[str, Any]] = []
+    decisions_told: list[dict[str, Any]] = []
     try:
         run_time = now()
         config = load_sweep_config(args.config, folder_override=args.folder)
@@ -763,9 +764,10 @@ def run_comment_thread_sweep_cli(
         agents_config = args.agents_config or WakePaths().config
         problems: list[str] = []
         if args.tell_decisions:
-            result["decisions_told"], problems = tell_owners_of_decisions(
-                result["decided_suggestions"], agents_config, args.decisions_state, run_time, run_message, dry_run=dry_run
+            problems = tell_owners_of_decisions(
+                result["decided_suggestions"], agents_config, args.decisions_state, run_time, run_message, decisions_told, dry_run=dry_run
             )
+            result["decisions_told"] = decisions_told
         if args.tell_owners:
             result["told"], more_problems = tell_owners_of_unanswered_threads(
                 result["unanswered"] + result["questions_on_gone_text"], agents_config, args.unanswered_state, run_time, run_message, dry_run=dry_run
@@ -791,9 +793,10 @@ def run_comment_thread_sweep_cli(
         error_payload: dict[str, Any] = {
             "output_state": "error",
             "dry_run": dry_run,
-            "changed": len(closed_so_far) > 0,
+            "changed": bool(closed_so_far or decisions_told),
             "reasons": [one_line],
             "closed": closed_so_far,
+            "decisions_told": decisions_told,
         }
         print(json.dumps(error_payload, indent=2, ensure_ascii=False))
         return 2
