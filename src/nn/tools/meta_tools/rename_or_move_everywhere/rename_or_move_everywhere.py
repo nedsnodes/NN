@@ -15,7 +15,7 @@ from collections.abc import Callable, Collection, Iterable, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field, replace
 from fnmatch import fnmatch
-from itertools import pairwise
+from itertools import pairwise, zip_longest
 from pathlib import Path
 from typing import Any
 
@@ -229,8 +229,10 @@ def changes_in(path: str, text: str, matcher: NameMatcher, decisions: Sequence[D
         elif found[1].why != IS_DONE:
             kept.append(hit)
     alone = [name for name in names if not any(sentence.start <= name.start and name.end <= sentence.end for sentence in sentences)]
-    if lost := next((hit for hit in kept for sentence in sentences if hit.start < sentence.end and sentence.start < hit.end), None):
-        raise DecisionsClashError(f"{path}: one decision keeps {lost.text!r} and another one changes the words around it, in {_line_of(text, lost.start)[1]!r}")
+    # The line itself isn't shown, because a line of settings can hold a secret.
+    if lost := next((hit for hit in [*kept, *open_hits] for sentence in sentences if hit.start < sentence.end and sentence.start < hit.end), None):
+        why = "one decision keeps it and another one changes the words around it" if lost in kept else "a decision changes a part of it"
+        raise DecisionsClashError(f"{path}, line {_line_of(text, lost.start)[0]}: {lost.text!r} can't be changed, because {why}")
     changes = sorted([*alone, *sentences], key=lambda change: change.start)
     for before, after in pairwise(changes):
         if after.start < before.end:
@@ -338,9 +340,10 @@ def repo_group(path: str, exported: set[str]) -> str:
     return AGENTS_MD if path == AGENTS_MD else EXPORTED if path in exported else REPO
 
 
-def exported_files(repo: Path, files: Sequence[str]) -> tuple[set[str], str | None]:
+def exported_files(repo: Path, files: Sequence[str], matcher: NameMatcher, decisions: Sequence[Decision]) -> tuple[set[str], str | None]:
     """The files that an export writes, and the path of the docs export's manifest."""
-    manifest = next((path for path in files if path.endswith(f"/{MANIFEST}")), None)
+    names = (MANIFEST, _new_name(MANIFEST, matcher, decisions))
+    manifest = next((path for path in files if path.rsplit("/", 1)[-1] in names), None)
     return {*PLAIN_TEXT_MASTERS.values(), *(json.loads((repo / manifest).read_text(encoding="utf-8"))["files"] if manifest else {})}, manifest
 
 
@@ -366,7 +369,7 @@ def tracked_files(repo: Path) -> list[str]:
 
 def plan_repo(repo: Path, job: Job, matcher: NameMatcher, plan: Plan) -> None:
     files = tracked_files(repo)
-    exported, manifest = exported_files(repo, files)
+    exported, manifest = exported_files(repo, files, matcher, job.decisions)
     # After the moves, until the manifest is written anew; with --exports_later only the folders get their new names.
     exported |= {name for path in exported for name in (_new_name(path, matcher, job.decisions), _with_new_folders(path, matcher, job.decisions))}
     for path in files:
@@ -613,7 +616,7 @@ def _renamed_folders(moves: Iterable[dict[str, str]]) -> list[str]:
     renamed = set()
     for move in moves:
         old, new = move["old"].split("/")[:-1], move["new"].split("/")[:-1]
-        first = next((at for at, names in enumerate(zip(old, new, strict=True)) if names[0] != names[1]), None)
+        first = next((at for at, names in enumerate(zip_longest(old, new)) if names[0] != names[1] and at < len(old)), None)
         if first is not None:
             renamed.add("/".join(old[: first + 1]))
     return sorted(renamed)
@@ -642,7 +645,7 @@ class LaterExports:
 
 def leave_exports_for_later(repo: Path, job: Job, plan: Plan, matcher: NameMatcher) -> LaterExports:
     """Take the exported files' new names out of the plan's moves; write nothing."""
-    exported, manifest = exported_files(repo, tracked_files(repo))
+    exported, manifest = exported_files(repo, tracked_files(repo), matcher, job.decisions)
     links = {}
     new_paths = {path: path if _why_file_kept(path, exported, job) else _with_new_folders(path, matcher, job.decisions) for path in exported}
     names = {path.rsplit("/", 1)[-1] for path in exported if not _why_file_kept(path, exported, job)}
@@ -650,6 +653,10 @@ def leave_exports_for_later(repo: Path, job: Job, plan: Plan, matcher: NameMatch
     exported |= set(new_paths.values())
     for move in plan.moves:
         old, new = move["old"].split("/"), move["new"].split("/")
+        if len(old) != len(new):
+            raise DecisionsClashError(
+                f"{move['old']} would become {move['new']}, in another depth, where no link can lead old paths; move it without --exports_later"
+            )
         if move["old"] in exported:
             move["new"] = "/".join([*new[:-1], old[-1]])
         for at, (old_name, new_name) in enumerate(zip(old[:-1], new[:-1], strict=True)):

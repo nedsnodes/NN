@@ -24,9 +24,10 @@ IN_LONGER_NAME = "in_longer_name"
 IN_SENTENCE = "in_sentence"
 
 _JOINT = r"(?:\\?_|-)?"  # exported Markdown writes red\_car
-_WORDS_JOINT = r"(?:\\?_|[ -])?"  # only words may stand apart: in_abc isn't meant by "in ABC"
+_WORDS_JOINT = r"(?:\\?_|[ \xa0-])?"  # only words may stand apart: in_abc isn't meant by "in ABC"
 _ID_MIN_CHARS = 24  # letters of both kinds and digits in one piece, such as the ID of a Google Doc
 _ESCAPE_LETTERS = "abfnrtvABdDsSwWZ"  # of strings and regular expressions, such as \n and \b
+_GOES_ON = re.compile(r"[A-Za-z0-9]|\\?_(?!\\?_)")  # two underscores start a subtype
 _NAME_CHARS = re.compile(r"[A-Za-z0-9_]")
 
 
@@ -54,7 +55,7 @@ def _escaped(name: str) -> str:
 
 
 def _words(name: str) -> tuple[str, ...]:
-    return tuple(word.lower() for word in re.split(r"[_ -]+", name))
+    return tuple(word.lower() for word in re.split(r"[_ \xa0-]+", name))
 
 
 class NameMatcher:
@@ -97,9 +98,8 @@ class NameMatcher:
         longer = f"{before}{plain}{after}"
         inside = (before and not before.endswith("__")) or (after and not after.startswith("__"))
         exact = [rename for rename in renames if rename.old == plain]
-        if any(stands_in_new(text, start, end, spell(rename.old), spell(rename.new)) for rename in exact for spell in (str, _escaped)):
-            return None
-        if not exact and any(rename.new == plain for rename in renames):  # only its joints or capitals changed, as from red-car to red_car
+        # A first run has been here: the new name holds the old one, or only its joints or capitals changed, as from red-car to red_car.
+        if any(stands_in_new(text, start, end, match[0], spell(rename.new), is_name=True) for rename in renames for spell in (str, _escaped)):
             return None
         if inside and _is_part_of_a_word(plain, before, after, bool(exact)):
             return None
@@ -114,12 +114,13 @@ class NameMatcher:
         return Hit(start, end, match[0], next(rename.new for rename in exact if rename.kind == WORD), IN_SENTENCE, longer)
 
 
-def stands_in_new(text: str, start: int, end: int, old: str, new: str) -> bool:
-    """Whether this old text stands inside its new text already, as red_car in red_car__common after a first run."""
+def stands_in_new(text: str, start: int, end: int, old: str, new: str, *, is_name: bool = False) -> bool:
+    """Whether this old text stands inside its new text already, as red_car in red_car__common after a first run. A name must also end there."""
     at = new.find(old)
     while at >= 0:
         first = start - at
-        if first >= 0 and text[first : first + len(new)] == new and first + len(new) >= end:
+        last = first + len(new)
+        if first >= 0 and text[first:last] == new and last >= end and not (is_name and _GOES_ON.match(text, last)):
             return True
         at = new.find(old, at + 1)
     return False
