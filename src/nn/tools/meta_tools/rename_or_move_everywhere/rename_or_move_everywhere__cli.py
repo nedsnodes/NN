@@ -130,6 +130,8 @@ def _home(args: argparse.Namespace) -> Path:
 
 def _plan_or_check(args: argparse.Namespace, job: Job) -> dict[str, Any]:
     docs = json.loads(_read_file(args.docs_file)) if args.docs_file else None
+    if args.docs_file and not isinstance(docs, list):
+        raise ValueError("--docs_file needs a JSON list of docs")
     plan = plan_everything(top_of_checkout(args.repo), _home(args), job, docs, open_pull_requests)
     args.plan_file.write_text(json.dumps(plan_fields(job, plan), indent=1, ensure_ascii=False), encoding="utf-8")
     left = undecided(plan)
@@ -201,7 +203,7 @@ def _apply_repo(args: argparse.Namespace, job: Job) -> dict[str, Any]:
     not_emptied = folders_not_emptied(repo, plan) if args.exports_later else []
     later = leave_exports_for_later(repo, job, plan, matcher) if args.exports_later else LaterExports()
     if refusals := [*plan.collisions, *not_emptied, *workflows_in_the_way(repo, job, plan, matcher, later.names)]:
-        return {"output_state": "refused", "changed": False, "reasons": refusals}
+        return {"output_state": "refused", "changed": False, "left": [], "reasons": refusals, "warnings": []}
     files = change_repo(repo, job, plan, matcher, groups=(REPO,), later=later)
     new_paths = {move["old"]: move["new"] for move in plan.moves}
     open_places = [f"{new_paths.get(place.path, place.path)}, line {place.line}: {place.longer_name!r} needs a decision" for place in undecided(plan)]
@@ -308,6 +310,8 @@ def _how_to_go_on(args: argparse.Namespace) -> list[str]:
             "Some files may be changed already: git status shows them, and the same command goes on from there.",
             "If the rename moves the tool's own modules, run it from another checkout with --repo, or undo the changes with git first.",
         ]
+    if not args.journal.exists():
+        return []
     return [f"What was done until then is in {args.journal}. Once the cause is gone, the same command goes on from there; undo takes it back."]
 
 
