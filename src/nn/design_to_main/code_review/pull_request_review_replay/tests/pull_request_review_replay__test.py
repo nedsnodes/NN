@@ -29,6 +29,7 @@ from nn.design_to_main.code_review.tests.code_review_test_helpers__common import
     answer,
     assert_bad_argument,
     assert_reasons_say,
+    failure,
     finding,
     git,
     github_review,
@@ -226,6 +227,13 @@ def test_the_output_holds_a_record_of_each_pass(world):
         record = result[name]
         assert (record["answer"], record["cost_usd"], record["input_tokens"], record["output_tokens"]) == (given, 0.18, 10, 50)
         assert record["wall_s"] >= 0 and record["output_state"]
+
+
+def test_a_finding_without_evidence_is_moved_from_the_second_passs_answer_to_dropped(world):
+    world.claude = [FOUND, answer("request_changes", SERIOUS, failure("x = 2", summary="Only a guess."))]
+    code, result = world.replay_case(case_of(world))
+    assert (code, result["check"]["answer"]["findings"]) == (0, [SERIOUS])
+    assert [found["summary"] for found in result["dropped"]] == ["Only a guess."]
 
 
 def test_case_fetches_the_commit_that_run_needs(world):

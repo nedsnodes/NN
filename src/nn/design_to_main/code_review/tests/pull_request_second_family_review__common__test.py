@@ -29,8 +29,10 @@ from nn.design_to_main.code_review.tests.code_review_test_helpers__common import
     Raw,
     answer,
     assert_bad_argument,
+    assert_kept_with_its_evidence,
     assert_posted_review_holds,
     assert_reasons_say,
+    failure,
     finding,
     github_review,
     make_codex_environ,
@@ -109,9 +111,9 @@ def setting(request, tmp_path, capsys) -> Setting:
 
 @pytest.mark.parametrize("worst", [None, "minor", "important", "blocking"])
 @pytest.mark.parametrize("said", ["approve", "request_changes"])
-def test_the_verdict_is_what_the_reviewer_said_unless_a_finding_is_serious(setting, said, worst):
+def test_the_verdict_depends_only_on_whether_a_finding_is_serious(setting, said, worst):
     findings = [finding(worst)] if worst else []
-    verdict = "request_changes" if worst in ("important", "blocking") else said
+    verdict = "request_changes" if worst in ("important", "blocking") else "approve"
     github = setting.github()
     code, result = setting.run(github, setting.reviewers(answer(said, *findings)))
     assert (code, result["output_state"], result["changed"]) == (0 if verdict == "approve" else 1, verdict, True)
@@ -119,6 +121,25 @@ def test_the_verdict_is_what_the_reviewer_said_unless_a_finding_is_serious(setti
     assert github.posts[0]["commit_id"] == HEAD and github.posts[0]["body"].splitlines()[-1] == setting.tool.marker(verdict=verdict)
     assert (result["repo"], result["number"], result["head_sha"], result["base_ref"], result["dry_run"]) == (REPO, NUMBER, HEAD, "main", False)
     assert result["summary"] == "Sets x to 1." and result["findings"] == findings and result["review_url"].startswith("https://github.com/")
+
+
+def test_a_finding_without_evidence_is_only_in_the_log_and_one_with_it_is_posted_with_its_quote(setting):
+    given, guess = failure("x = 1"), failure("x = 2", severity="blocking", summary="Only a guess.")
+    github = setting.github()
+    code, result = setting.run(github, setting.reviewers(answer("request_changes", given, guess)))
+    (kept,) = result["findings"]
+    assert_kept_with_its_evidence(kept, given)
+    body = github.posts[0]["body"]
+    assert (code, result["output_state"]) == (1, "request_changes")
+    assert "x = 1" in body and "Only a guess." not in body + json.dumps(result)
+    line = json.loads(setting.log.read_text())
+    assert line["findings"] == [kept] and [found["summary"] for found in line["dropped"]] == ["Only a guess."]
+
+
+def test_the_verdict_is_approve_when_the_only_serious_finding_has_no_evidence(setting):
+    github = setting.github()
+    code, result = setting.run(github, setting.reviewers(answer("request_changes", failure("x = 2"))))
+    assert (code, result["output_state"], result["findings"], github.posts[0]["event"]) == (0, "approve", [], "APPROVE")
 
 
 def assert_posts_nothing(setting, github, expected_code, state, reviewers=None, *, reviewed: bool) -> dict:

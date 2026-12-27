@@ -112,9 +112,9 @@ def test_an_answer_may_be_the_whole_text_or_in_a_block(setting, family, place):
 
 
 @pytest.mark.parametrize("severity", ["blocking", "important"])
-def test_what_a_reviewer_said_is_not_corrected(setting, family, severity):
-    assert setting.outcome(family, answer("approve", finding(severity))).output_state == "approve"
-    assert setting.outcome(family, answer("request_changes")).output_state == "request_changes"
+def test_output_state_depends_only_on_whether_a_finding_is_serious(setting, family, severity):
+    assert setting.outcome(family, answer("approve", finding(severity))).output_state == "request_changes"
+    assert setting.outcome(family, answer("request_changes")).output_state == "approve"
 
 
 def test_a_reviewer_runs_again_with_its_findings_and_only_the_second_answer_counts(setting, family):
@@ -132,9 +132,9 @@ def test_a_reviewer_runs_again_with_its_findings_and_only_the_second_answer_coun
 
 
 def test_a_reviewer_runs_once_when_it_finds_nothing(setting, family):
-    reviewers = FakeReviewers(**{family: [answer("request_changes", summary="Not needed.")]})
+    reviewers = FakeReviewers(**{family: [answer(summary="Not needed.")]})
     (outcome,) = setting.run(family, reviewers).reviewers
-    assert (outcome.output_state, outcome.summary, outcome.candidates, len(reviewers.calls)) == ("request_changes", "Not needed.", None, 1)
+    assert (outcome.output_state, outcome.summary, outcome.candidates, len(reviewers.calls)) == ("approve", "Not needed.", None, 1)
 
 
 # What it reads
