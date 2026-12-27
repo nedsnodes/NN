@@ -460,10 +460,12 @@ def test_a_run_below_an_unchanged_line_of_a_replacement_joins_the_list_below(mak
     assert set(doc.lists().values()) == {"kix.numbers"}
 
 
-@pytest.mark.parametrize("how", ["edit", "suggest"])
-def test_a_run_in_place_of_fewer_paragraphs_is_one_list(make, change, how) -> None:
+@pytest.mark.parametrize(("how", "is_bold"), [("edit", False), ("suggest", True)], ids=["edit", "suggested_for_bold_words"])
+def test_a_run_in_place_of_fewer_paragraphs_is_one_list(make, change, how, is_bold) -> None:
     before = [("text", "Alpha"), ("text", "Beta"), ("text", "Below.")]
     doc = make(*before)
+    for token in doc.tokens[slice(*doc.find("Alpha"))] if is_bold else []:
+        token["text_style"] = {"bold": True}
     assert change("replace", "Alpha\nBeta", RUN, how) == ""
     _assert_lines(doc, [*ONE_TWO, ("number", "three"), before[-1]], before)
     assert len(set(doc.lists().values())) == 1
@@ -578,6 +580,132 @@ def test_a_run_below_an_indented_item_stays_typed_where_google_can_make_it_no_to
     warnings = change("insert_after", "in a", "\n2. x\n3. y")
     assert _names(warnings, "2. x"), warnings
     _assert_lines(doc, [*before, ("text", "2. x"), ("text", "3. y"), *below])
+
+
+# Several changes beside each other in one change list. Each has: the mode, the old lines, the changes, the lines after them, the words of the items that are
+# in one list, and what the warnings name.
+
+
+def _change(op: str, find: str, text: str) -> dict:
+    return {"op": op, "find": find, "text": text}
+
+
+ABOVE, BELOW, NEW_TOP = ("text", "Above."), ("text", "Below."), _change("insert_after", "Above.", "\n1. new")
+SECOND = _change("insert_before", "Below.", "2. new\n")
+BESIDE_EACH_OTHER = {
+    "text_between": (
+        "edit",
+        [ABOVE, *ONE_TWO],
+        [NEW_TOP, _change("insert_before", "one", "Plain\n")],
+        [ABOVE, ("number", "new"), ("text", "Plain"), *ONE_TWO],
+        [{"new"}, {"one", "two"}],
+        [],
+    ),
+    "bullet_between": (
+        "suggest",
+        [ABOVE, *ONE_TWO],
+        [NEW_TOP, _change("insert_before", "one", "- b\n")],
+        [ABOVE, ("number", "new"), ("bullet", "b"), *ONE_TWO],
+        [{"new"}, {"b"}, {"one", "two"}],
+        [],
+    ),
+    "above_replaced_items": (
+        "suggest",
+        [ABOVE, *ONE_TWO],
+        [NEW_TOP, _change("replace", "1. one\n2. two", "1. ONE\n2. TWO")],
+        [ABOVE, ("number", "new"), ("number", "ONE"), ("number", "TWO")],
+        [{"new", "ONE", "TWO"}],
+        ["1. ONE"],
+    ),
+    "below_an_item_that_becomes_text": (
+        "edit",
+        [("number", "a"), BELOW],
+        [SECOND, {"op": "paragraph_kind_set", "find": "a", "kind": "normal_text"}],
+        [("text", "a"), ("text", "2. new"), BELOW],
+        [],
+        ["2. new"],
+    ),
+    "below_an_item_that_becomes_a_heading": (
+        "suggest",
+        [("number", "a"), BELOW],
+        [SECOND, {"op": "paragraph_kind_set", "find": "a", "kind": "h2"}],
+        [("h2", "a"), ("text", "2. new"), BELOW],
+        [],
+        ["2. new"],
+    ),
+    "below_an_item_that_goes": (
+        "suggest",
+        [ABOVE, ("number", "a"), BELOW],
+        [SECOND, _change("replace", "a\n", "")],
+        [ABOVE, ("text", "2. new"), BELOW],
+        [],
+        ["2. new"],
+    ),
+    "below_a_new_line_of_text": (
+        "edit",
+        [("number", "a"), BELOW],
+        [SECOND, _change("insert_after", "a", "\nPlain") | {"ends_list": True}],
+        [("number", "a"), ("text", "Plain"), ("text", "2. new"), BELOW],
+        [{"a"}],
+        ["2. new"],
+    ),
+    "below_a_new_bullet": (
+        "edit",
+        [ABOVE, ("text", "Alpha")],
+        [_change("replace", "Alpha", "1. one"), _change("insert_before", "Alpha", "- bullet\n")],
+        [ABOVE, ("bullet", "bullet"), ("number", "one")],
+        [{"bullet"}, {"one"}],
+        [],
+    ),
+    "above_an_item_with_the_number_that_it_gets": (
+        "edit",
+        [ABOVE, *ONE_TWO],
+        [NEW_TOP, _change("replace", "2. two", "3. TWO")],
+        [ABOVE, ("number", "new"), ("number", "one"), ("number", "TWO")],
+        [{"new", "one", "TWO"}],
+        [],
+    ),
+    "above_an_item_with_its_old_number": (
+        "suggest",
+        [ABOVE, *ONE_TWO],
+        [NEW_TOP, _change("replace", "2. two", "2. TWO")],
+        [ABOVE, ("number", "new"), ("number", "one"), ("number", "TWO")],
+        [{"new", "one", "TWO"}],
+        ["2. TWO", "item 3"],
+    ),
+}
+
+
+@pytest.mark.parametrize(("mode", "before", "changes", "after", "lists", "named"), BESIDE_EACH_OTHER.values(), ids=BESIDE_EACH_OTHER)
+def test_a_run_beside_another_change_of_the_list_is_what_its_new_place_makes_it(google, make, run_mcp_tool, mode, before, changes, after, lists, named) -> None:
+    doc = make(*before)
+    out = run_mcp_tool("gdocs_doc_change_list_apply", doc_id_or_url=google.doc_id, changes=changes, mode=mode)
+    assert out["output_state"] == "applied" and bool(doc.suggestions) == (mode == "suggest"), out
+    _assert_lines(doc, after, before)
+    found = doc.lists()
+    assert sorted(sorted(words for words in found if found[words] == name) for name in set(found.values())) == sorted(sorted(group) for group in lists), found
+    assert _names("\n".join(out["warnings"]), *named) and bool(out["warnings"]) == bool(named), out["warnings"]
+
+
+def test_a_numbered_line_below_an_unmarked_one_joins_the_item_below(make, change) -> None:
+    doc = make(*ONE_TWO)
+    change("insert_after", "one", "\nplain\n3. x", "suggest")
+    _assert_lines(doc, [("number", "one"), ("text", "plain"), ("number", "x"), ("number", "two")], ONE_TWO)
+    assert set(doc.lists().values()) == {"kix.numbers"}
+
+
+def test_a_numbered_line_put_into_the_middle_of_an_item_is_the_next_item(make, change) -> None:
+    doc = make(("number", "foo bar"), BELOW)
+    assert change("insert_after", "foo", "\n2. new ") == ""
+    _assert_lines(doc, [("number", "foo"), ("number", "new  bar"), BELOW])
+    assert set(doc.lists().values()) == {"kix.numbers"}
+
+
+def test_a_lone_carriage_return_between_numbered_lines_is_a_line_break(make, change) -> None:
+    doc = make(ABOVE)
+    assert change("insert_after", "Above.", "\n1. one\r2. two", "suggest") == ""
+    _assert_lines(doc, [ABOVE, *ONE_TWO], [ABOVE])
+    assert len(set(doc.lists().values())) == 1
 
 
 # In place of old text.
