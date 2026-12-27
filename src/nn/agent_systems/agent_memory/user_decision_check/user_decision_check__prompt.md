@@ -24,7 +24,7 @@ Search the docs for each item, with several different words, because a doc seldo
 - contradicted: a doc says the opposite.
 - missing: you searched with at least three different wordings and found nothing.
 
-A doc whose name ends in __instructions or __prompt reaches only the agent that it is for, so it counts as a page only if the decision concerns that agent alone. Text marked [+SUGGESTED_INS: ...] is a change that waits for the user: it counts as written.
+A doc whose name ends in __instructions or __prompt reaches only the agent that it is for, so it counts as a page only if the decision concerns that agent alone. The exception is a doc whose name holds standing_text: it reaches every agent of the kind that its name gives, such as every coder, and named_agent_standing_text reaches every named agent. Text marked [+SUGGESTED_INS: ...] is a change that waits for the user: it counts as written.
 
 For partly, contradicted and missing, say in "harm" what an agent that knows only the docs would do wrong, as one concrete act. If you can't name one, leave the item out.
 

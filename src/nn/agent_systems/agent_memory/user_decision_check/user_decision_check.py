@@ -36,7 +36,7 @@ from nn.common.external_tool_wrapper__common import read_external_tool_input
 from nn.common.nn_gdocs_run__common import NnGdocsError, run_nn_gdocs
 from nn.common.prompt_file__common import read_prompt_file
 from nn.PIA.prose_info.citation_check.quote_match import find_quote
-from nn.PIA.prose_info.doc_header_sweep.doc_header_sweep import TEST_DOC_PREFIXES, parse_doc_header
+from nn.PIA.prose_info.doc_header_sweep.doc_header_sweep import parse_doc_header
 from nn.PIA.prose_info.documentation_expert.documentation_expert_shared import append_json_line, hold_lock
 from nn.tools.gdocs_tools.remove_suggestion_markers import remove_suggestion_markers
 
@@ -53,6 +53,7 @@ MIN_MESSAGE_AGE = timedelta(hours=4)
 MAX_BRIEF_CHARACTERS = 120_000
 MAX_CHECKS_AT_ONCE = 4
 MAX_FAILED_TRIES = 3
+THROWAWAY_DOC_PREFIXES = ("NN Test", "trial_", "[EXP COPY]")
 GOOGLE_DOC_MIME_TYPE = "application/vnd.google-apps.document"
 WHAT_DOCS_SAY = {"partly": "a doc says only a part", "contradicted": "a doc says the opposite", "missing": "no doc says it"}
 
@@ -140,7 +141,7 @@ def is_left_out(title: str, folder: str) -> bool:
     """Whether a decision that stands only in this doc isn't written down for good. folder is the doc's path in NN's folder."""
     return (
         folder.split("/")[0] in ("archived", "temp")
-        or title.startswith(TEST_DOC_PREFIXES)
+        or title.startswith(THROWAWAY_DOC_PREFIXES)
         or title.endswith("__handoff")
         or any(word in title.lower() for word in ("scratchpad", "archive"))
     )
