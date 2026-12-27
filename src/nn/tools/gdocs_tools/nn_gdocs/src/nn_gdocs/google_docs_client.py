@@ -37,7 +37,6 @@ from nn_gdocs.doc_header_edit import (
     may_edit_header_directly,
     notified_agents,
     suggestion_is_header_only,
-    without_notified_entry,
 )
 from nn_gdocs.doc_name_links import (
     DocNameLinker,
@@ -2068,7 +2067,6 @@ class GoogleDocsClient:
                 operation="drive.files.export",
                 params={"mimeType": "text/markdown"},
             )
-            markdown = "\n".join(without_notified_entry(markdown.split("\n")))
             if unescape:
                 markdown = unescape_google_markdown(markdown)
             export_mode = "drive_markdown"

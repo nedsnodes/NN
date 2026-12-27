@@ -36,7 +36,7 @@ import httpx
 
 from nn_gdocs.agent_oauth_tokens import list_accounts
 from nn_gdocs.doc_header_edit import without_upkeep
-from nn_gdocs.doc_text_index import render_document_markdown, select_tab
+from nn_gdocs.doc_text_index import header_lines_in_text, render_document_markdown, select_tab
 
 DEFAULT_IGNORE_CONFIG_PATH = Path.home() / ".config" / "nedsnodes" / "human-edits-watch.json"
 DEFAULT_STATE_DIR = Path.home() / ".local" / "state" / "nn-gdocs" / "human-edits-watch"
@@ -362,6 +362,15 @@ def _list_suggestion_replies(raw_doc: dict[str, Any]) -> list[SuggestionReply]:
     ]
 
 
+def _header_elements(body: list[dict[str, Any]]) -> range:
+    """The numbers of the elements of body that are the doc's header lines; a horizontal line or a table ends them."""
+    texts = []
+    for el in body:
+        text, _, has_rule = _paragraph_accepted_text_and_bold(el.get("paragraph") or {})
+        texts.append("---" if has_rule or "table" in el else text)
+    return header_lines_in_text(texts)
+
+
 def parse_doc_snapshot(
     raw_doc: dict[str, Any],
     *,
@@ -379,7 +388,9 @@ def parse_doc_snapshot(
     doc_tab, _ = select_tab(raw_doc, tab_id=tab_id, id_only=tab_id_only)
     body_content = doc_tab.get("body", {}).get("content", [])
 
+    header = _header_elements(body_content)
     all_accepted_lines: list[str] = []
+    compared_lines: list[str] = []  # the same, but in the header without what nn-gdocs keeps up to date there
     non_answer_lines: list[str] = []
     answers: list[AnswerEntry] = []
     item_blocks: list[tuple[str, str]] = []
@@ -396,7 +407,7 @@ def parse_doc_snapshot(
         current_item_lines = []
         current_item_body_lines = []
 
-    for el in body_content:
+    for n, el in enumerate(body_content):
         if "paragraph" in el:
             p = el["paragraph"]
             style = (p.get("paragraphStyle") or {}).get("namedStyleType", "NORMAL_TEXT")
@@ -404,6 +415,9 @@ def parse_doc_snapshot(
             stripped = text.strip()
             if stripped:
                 all_accepted_lines.append(stripped)
+                if n in header:
+                    stripped = without_upkeep(stripped)
+                compared_lines.append(stripped)
 
             if has_hr or style in _HEADING_STYLES:
                 _flush_item()
@@ -465,6 +479,7 @@ def parse_doc_snapshot(
                 row_str = " | ".join(cells).strip()
                 if row_str:
                     all_accepted_lines.append(row_str)
+                    compared_lines.append(row_str)
                     non_answer_lines.append(row_str)
                     if current_item_title is not None:
                         current_item_lines.append(row_str)
@@ -507,11 +522,10 @@ def parse_doc_snapshot(
         canonical_sugs.append({"id": sid, "deleted": deleted, "inserted": inserted})
 
     effective_comments = comments if comments is not None else []
-    non_answer_lines = without_upkeep(non_answer_lines)
     return DocSnapshot(
         document_id=str(raw_doc.get("documentId") or ""),
         revision_id=raw_doc.get("revisionId"),
-        text_sha=_sha256_canonical(without_upkeep(all_accepted_lines)),
+        text_sha=_sha256_canonical(compared_lines),
         non_answer_text_sha=_sha256_canonical(non_answer_lines),
         suggestions_sha=_sha256_canonical(canonical_sugs),
         comments_sha=compute_comments_sha(effective_comments),
@@ -1050,7 +1064,9 @@ def watch_human_edits(
         saved_lines = saved.get("non_answer_lines")
         saved_sugs = saved.get("suggestions_by_id")
         if isinstance(saved_lines, list) and isinstance(saved_sugs, dict):
-            saved_lines = without_upkeep([str(x) for x in saved_lines])  # a state file from before 2026-12-27 has the header as it stood
+            # A state file from before 2026-12-27 has the header line as it stood.
+            known_lines = set(init_snapshot.non_answer_lines)
+            saved_lines = [str(x) if x in known_lines else without_upkeep(str(x)) for x in saved_lines]
             restored_sugs = {
                 str(sid): SuggestionSnapshot(
                     suggestion_id=str(sid),

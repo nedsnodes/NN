@@ -22,7 +22,6 @@ from nn_gdocs.doc_text_index import (
     _HEADER_TAG_RE,
     _build_char_index_map_with_links,
     find_header_lines,
-    header_lines_in_text,
     resolve_write_mode,
     select_tab,
 )
@@ -34,9 +33,8 @@ _EDIT_MODE_TAG_RE = re.compile(r"(?<![\w-])#(?:edit|suggest)(?![\w-])")
 _LINE_BREAK_RE = re.compile(r"[\n\r\v\f\u2028\u2029]")
 
 NOTIFIED_LABEL = "Notified of user edits:"
-# An entry ends at the next "·", "|" or #tag, or with its line, also at a Shift+Enter. Drive's Markdown has a backslash before some
-# characters, and may close code, bold or italics behind the entry.
-_TO_ENTRY_END = r"[ \t]*(?P<names>[^·|#\n\v\u2028\u2029]*?)(?=[ \t\xa0]*[`*_]*[ \t\xa0]*(?:[·|\n\v\u2028\u2029]|\\?#|$))"
+# An entry ends at the next "·", "|" or #tag, or with its line, also at a Shift+Enter.
+_TO_ENTRY_END = r"[ \t]*(?P<names>[^·|#\n\v\u2028\u2029]*?)(?=[ \t\xa0]*(?:[·|#\n\v\u2028\u2029]|$))"
 _NOTIFIED_RE = re.compile(NOTIFIED_LABEL + _TO_ENTRY_END)
 _OWNER_RE = re.compile(r"\bOwner:" + _TO_ENTRY_END)
 
@@ -106,7 +104,9 @@ def _keeps_header(body: list[dict[str, Any]], lines: list[dict[str, Any]], new_t
     replaced = {id(lines[i]): text for i, text in new_texts.items()}
     for i, text in new_texts.items():
         before = _accepted_chars(lines[i])[0]
-        if _LINE_BREAK_RE.search(text) or _EDIT_MODE_TAG_RE.findall(text) != _EDIT_MODE_TAG_RE.findall(before):
+        if _LINE_BREAK_RE.findall(text) != _LINE_BREAK_RE.findall(before.removesuffix("\n")) or _EDIT_MODE_TAG_RE.findall(text) != _EDIT_MODE_TAG_RE.findall(
+            before
+        ):
             return False
     after = [
         {**el, "paragraph": {**el["paragraph"], "elements": [{"startIndex": el["startIndex"], "textRun": {"content": replaced[id(el)] + "\n"}}]}}
@@ -306,28 +306,13 @@ def drop_notified_entry(raw: dict[str, Any]) -> None:
                     run["content"] = "".join(kept)
 
 
-def without_notified_entry(lines: list[str]) -> list[str]:
-    """The lines of a doc's text or Markdown, with the entry Notified of user edits taken out of its header lines."""
-
-    def cut(line: str) -> str:
-        if not (entry := _NOTIFIED_RE.search(line)):
-            return line
+def without_upkeep(line: str) -> str:
+    """The text of a header line without what nn-gdocs keeps up to date there: the entry Notified of user edits, and the time in #last_edit."""
+    if entry := _NOTIFIED_RE.search(line):
         start, end = _entry_span(line, entry)
-        return line[:start] + line[end:]
-
-    header = header_lines_in_text([line.lstrip("`*_ ") for line in lines])
-    return [cut(line) if n in header else line for n, line in enumerate(lines)]
-
-
-def without_upkeep(lines: list[str]) -> list[str]:
-    """The lines of a doc's text without what nn-gdocs keeps up to date in its header lines: that entry, and the time in #last_edit."""
-
-    def cut(line: str) -> str:
-        stamp = _HEADER_LAST_EDIT_RE.search(line)
-        return line[: stamp.start("value")] + line[stamp.end("value") :] if stamp else line
-
-    header = header_lines_in_text(lines)
-    return [cut(line) if n in header else line for n, line in enumerate(without_notified_entry(lines))]
+        line = line[:start] + line[end:]
+    stamp = _HEADER_LAST_EDIT_RE.search(line)
+    return line[: stamp.start("value")] + line[stamp.end("value") :] if stamp else line
 
 
 if __name__ == "__main__":
