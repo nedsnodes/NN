@@ -1,4 +1,4 @@
-Parent: [pinfo\_\_AA](../pinfo__AA.md) · Exports To: src/nn/pinfo/glossaries/glossaries\_\_AA.md · Owner: glossaries\_manager · Status: #raw · #edit · #last\_edit: 2026-12-27T20:10Z · #last\_fast\_review: 2026-12-27T20:11Z · #last\_full\_review: 2026-12-26T04:43Z
+Parent: [pinfo\_\_AA](../pinfo__AA.md) · Exports To: src/nn/pinfo/glossaries/glossaries\_\_AA.md · Owner: glossaries\_manager · Status: #raw · #edit · #last\_edit: 2026-12-27T21:35Z · #last\_fast\_review: 2026-12-27T20:11Z · #last\_full\_review: 2026-12-26T04:43Z
 
 Builds: [NN\_glossary](./docs/NN_glossary.md) · [skills\_\_list](../../tools/skills__list.md) · [tools\_\_list](../../tools/tools__list.md)
 
@@ -45,7 +45,7 @@ Each NN term has one full definition, in its glossary entry or on another page t
 - Write and test the definition as "What Makes a Definition Good" says.
 - If the full definition or rule is under 250 words, it may sit in the glossary. A longer one goes on the page that [pinfo\_\_runbook](../docs/pinfo__runbook.md) gives for it. If it is kept on another page, whatever its length, the entry gives a correct summary of under 60 words and ends "See \<link\>".
 - List every way the term is written in its Term cell, separated by commas.
-- If you find two full definitions of one term that mean the same, keep the one in the place this page gives, and replace the other with a link. If they differ in meaning, first check whether they describe two different things, which need two names ([naming\_\_AA](../naming__AA.md), section 2). If they describe one thing, the definition that the user approved is right. If the user approved neither or both, suggest the one that NN follows in practice, and let the user decide.
+- If you find two full definitions of one term that mean the same, keep the one in the place this page gives, and replace the other with a link. If they differ in meaning, first check whether they describe two different things, which need two names ([naming\_\_AA](../naming__AA.md), section 2). If they describe one thing, suggest the one that `NN` follows in practice.
 - Agents add, change and remove rows directly in [tools\_\_list](../../tools/tools__list.md) and [skills\_\_list](../../tools/skills__list.md).
 
 ## What Makes a Definition Good
