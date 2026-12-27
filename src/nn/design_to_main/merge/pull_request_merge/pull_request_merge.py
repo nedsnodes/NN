@@ -297,7 +297,10 @@ def merge_in_turn(result: PullRequestMergeResult, pr: dict, env: dict[str, str],
             return
         # Another run may have merged it in this very second, or got no clear answer; no other run merges it from here on.
         result.changed = None
-        pr = json.loads(gh(["api", f"repos/{repo}/pulls/{number}"], env))
+        try:
+            pr = json.loads(gh(["api", f"repos/{repo}/pulls/{number}"], env))
+        except (GhError, json.JSONDecodeError) as exc:
+            raise MergeUnknownError(describe_unknown_merge(repo, number, f"couldn't see whether another run merged this PR: {exc}")) from exc
         if pr.get("merged"):
             finish_merged_pull_request(result, pr, pr.get("merge_commit_sha"), env, gh)
         elif note.state == "unknown":
