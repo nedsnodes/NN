@@ -1,5 +1,8 @@
+import itertools
 import json
+import os
 import re
+import shlex
 import subprocess
 import sys
 import threading
@@ -20,7 +23,7 @@ REPO = "nedsnodes/NN"
 HEAD = "a" * 40
 MAIN = "b" * 40
 PULLS = f"repos/{REPO}/pulls"
-DELETE_TOPIC = f"gh api -X DELETE repos/{REPO}/git/refs/heads/claude/topic"
+REPO_NODE_ID = "R_nn"
 
 
 @pytest.fixture(autouse=True)
@@ -43,7 +46,7 @@ def pr(state="open", draft=False, author="mac-claude", head_repo=REPO):
         "number": 7,
         "state": state,
         "draft": draft,
-        "base": {"ref": "main", "sha": "b" * 40, "repo": {"full_name": REPO}},
+        "base": {"ref": "main", "sha": "b" * 40, "repo": {"full_name": REPO, "node_id": REPO_NODE_ID}},
         "user": {"login": author},
         "head": {"sha": HEAD, "ref": "claude/topic", "repo": None if head_repo is None else {"full_name": head_repo}},
     }
@@ -129,8 +132,13 @@ def test_each_reason_to_wait_is_reported(the_pr, reviews, checks, expected):
     assert any(expected in b for b in blockers), blockers
 
 
+def find_path(args):
+    """What gh api is asked for: a path in the repo, or graphql."""
+    return next(a for a in args if a.startswith("repos/") or a == "graphql")
+
+
 class FakeGh:
-    """open_prs maps the number of each other open PR to its base branch. pulls_error is raised when asked which open
+    """newest_commits maps each branch to its newest commit. open_prs maps the number of each other open PR to its base branch. pulls_error is raised when asked which open
     PRs have a given base."""
 
     def __init__(self, the_pr, reviews, checks, fail_on=None, error=None, open_prs=None, pulls_error=None):
@@ -141,9 +149,9 @@ class FakeGh:
             f"repos/{REPO}/pulls/7/reviews": [reviews],
             f"repos/{REPO}/commits/{HEAD}/check-runs": {"check_runs": checks},
             f"repos/{REPO}/pulls/7/merge": {"sha": "c" * 40, "merged": True},
-            f"repos/{REPO}/git/refs/heads/claude/topic": {},
             f"repos/{REPO}/git/ref/heads/main": {"object": {"sha": MAIN}},
         }
+        self.newest_commits = {"claude/topic": HEAD}
         self.calls = []
         self.envs = []
         self.fail_on = fail_on
@@ -151,13 +159,26 @@ class FakeGh:
 
     def __call__(self, args, env):
         self.envs.append(env)
-        path = next(a for a in args if a.startswith("repos/"))
+        path = find_path(args)
         self.calls.append((args, env.get("GH_TOKEN")))
         if self.fail_on and self.fail_on in path:
             raise type(self.error)(f"gh api {path} failed: {self.error}")
         if path == PULLS:
             return self.list_open_prs(args)
+        if path == "graphql":
+            return self.delete_branch(args)
         return json.dumps(self.responses[path])
+
+    def delete_branch(self, args):
+        """As GitHub does, refuse if the branch isn't at the commit that the call names."""
+        fields = dict(value.split("=", 1) for flag, value in itertools.pairwise(args) if flag == "-f")
+        assert "updateRefs" in fields["query"] and fields["repo"] == REPO_NODE_ID and fields["none"] == "0" * 40, args
+        branch = fields["ref"].removeprefix("refs/heads/")
+        assert branch != fields["ref"], args
+        if self.newest_commits.get(branch) != fields["head"]:
+            raise GhError("gh: the branch is not at the commit that was given")
+        del self.newest_commits[branch]
+        return json.dumps({"data": {"updateRefs": {"clientMutationId": None}}})
 
     def list_open_prs(self, args):
         assert "GET" in args and "state=open" in args, args  # without GET, gh would post the fields and open a PR
@@ -223,14 +244,23 @@ def test_a_run_goes_on_with_its_own_code_when_nns_main_moves(monkeypatch, tmp_pa
 
 
 def is_delete_called(gh):
-    return any("DELETE" in args for args, _ in gh.calls)
+    return any("graphql" in args for args, _ in gh.calls)
+
+
+def find_delete_command(warning):
+    [command] = re.findall(r"git push .*?(?= \. |$)", warning, re.MULTILINE)
+    return command
+
+
+def find_look_command(warning):
+    [command] = re.findall(r"git ls-remote \S+ \S+", warning)
+    return command
 
 
 def assert_says_to_list_again_before_deleting(warning):
     """Another PR may have been based on the branch since, and deleting the branch would close it."""
-    in_order = ["gh pr edit", f"gh pr list --repo {REPO} --base claude/topic", DELETE_TOPIC]
+    in_order = ["gh pr edit", f"gh pr list --repo {REPO} --base claude/topic", find_delete_command(warning)]
     assert re.search(".*".join(re.escape(command) for command in in_order), warning), warning
-    assert warning.count(DELETE_TOPIC) == 1
 
 
 def find_parts(command):
@@ -300,6 +330,59 @@ def test_open_prs_with_other_bases_do_not_keep_the_branch():
     assert result.branch_deleted is True and is_delete_called(gh) and result.warnings == []
 
 
+@pytest.mark.parametrize("why", ["newer commits", GhError("gh: Bad Gateway (HTTP 502)"), GhTimeoutError("timed out")])
+def test_a_failed_deletion_gives_a_warning_that_says_how_to_look_and_what_to_do(why):
+    """Somebody may have pushed to the branch after the merge, or it may be gone although the call failed."""
+    gh = FakeGh(pr(), APPROVALS, [check()], **({} if why == "newer commits" else {"fail_on": "graphql", "error": why}))
+    if why == "newer commits":
+        gh.newest_commits["claude/topic"] = "d" * 40
+    result = merge_pull_request(REPO, 7, "merge-token", gh=gh)
+    assert (result.output_state, result.changed, result.merged_sha, result.reasons) == ("merged", True, "c" * 40, [])
+    assert result.branch_deleted is False and "claude/topic" in gh.newest_commits
+    [warning] = result.warnings
+    # First how to look, and then a line for each answer: nothing, the merged head or another commit.
+    look, nothing, merged_head, another_commit = warning.splitlines()
+    assert look.endswith(find_look_command(warning)), warning
+    assert re.search("gone|deleted", nothing) and "author" in another_commit, warning
+    # GitHub would close an open PR that is based on the branch, so its reader looks for those before deleting it.
+    before, list_command, after = merged_head.partition(f"gh pr list --repo {REPO} --base claude/topic")
+    assert HEAD in before and list_command and after.endswith(find_delete_command(warning)), warning
+
+
+@pytest.mark.parametrize("why", [{"fail_on": "graphql"}, {"open_prs": {8: "claude/topic"}}, {"pulls_error": GhError("HTTP 502")}])
+def test_the_commands_in_the_warning_find_the_branch_and_delete_it_only_at_the_merged_head(tmp_path, why):
+    """Runs it with real Git. A folder stands in for github.com, and Git may use no network."""
+    github, checkout = tmp_path / "github", tmp_path / "checkout"
+    env = {"PATH": os.environ["PATH"], "HOME": str(tmp_path), "GIT_ALLOW_PROTOCOL": "file", "GIT_TERMINAL_PROMPT": "0"}
+
+    def run_git(*args):
+        return subprocess.run(["git", *args], cwd=checkout, env=env, check=True, capture_output=True, text=True, timeout=30).stdout.strip()
+
+    def commit():
+        run_git("-c", "user.name=a", "-c", "user.email=a@example.com", "commit", "--allow-empty", "-m", "a commit")
+        return run_git("rev-parse", "HEAD")
+
+    checkout.mkdir()
+    run_git("init", "--bare", str(github / f"{REPO}.git"))
+    run_git("init")
+    run_git("config", f"url.{github}/.insteadOf", "https://github.com/")
+    run_git("remote", "add", "origin", f"https://github.com/{REPO}.git")
+    merged_head, newer = commit(), commit()
+    result = merge_pull_request(REPO, 7, "merge-token", gh=FakeGh(pr(), APPROVALS, [check()], **why))
+    [warning] = result.warnings
+    command = shlex.split(find_delete_command(warning).replace(HEAD, merged_head))
+    if "fail_on" in why:
+        look = shlex.split(find_look_command(warning))[1:]
+        assert run_git(*look) == ""
+        run_git("push", "origin", f"{newer}:refs/heads/claude/topic")
+        assert run_git(*look).split() == [newer, "refs/heads/claude/topic"]
+    for newest, is_kept in ((newer, True), (merged_head, False)):
+        run_git("push", "--force", "origin", f"{newest}:refs/heads/claude/topic")
+        pushed = subprocess.run(command, cwd=checkout, env=env, check=False, capture_output=True, text=True, timeout=30)
+        assert (pushed.returncode != 0) is is_kept, pushed.stderr
+        assert (newest in run_git("ls-remote", "origin", "refs/heads/claude/topic")) is is_kept
+
+
 @pytest.mark.parametrize("dry_run", [False, True])
 @pytest.mark.parametrize("head_repo", ["someone/NN", None])
 def test_a_forks_branch_is_left_alone_without_asking_or_warning(head_repo, dry_run):
@@ -338,13 +421,21 @@ def test_cli_merged_exits_0_with_nothing_on_stderr(capsys):
     assert err == ""
 
 
-@pytest.mark.parametrize("why", [{"fail_on": "git/refs"}, {"open_prs": {8: "claude/topic"}}, {"pulls_error": GhError("HTTP 502")}])
+@pytest.mark.parametrize(
+    "why",
+    [
+        {"fail_on": "graphql"},
+        {"open_prs": {8: "claude/topic"}},
+        {"pulls_error": GhError("HTTP 502")},
+    ],
+)
 def test_cli_merged_with_branch_left_warns_on_stderr_and_still_exits_0(capsys, why):
     gh = FakeGh(pr(), APPROVALS, [check()], **why)
     code, output, err = run_cli(capsys, [REPO, "7", "--app", "nn-merge"], gh=gh)
     assert code == 0 and output["changed"] is True and output["branch_deleted"] is False and output["reasons"] == []
-    assert any(DELETE_TOPIC in warning for warning in output["warnings"])
-    assert len(err.splitlines()) == len(output["warnings"]) and DELETE_TOPIC in err
+    [warning] = output["warnings"]
+    assert " ".join(warning.split()) in err and len(err.splitlines()) == 1
+    assert is_delete_called(gh) is ("fail_on" in why)
 
 
 def test_a_check_that_times_out_does_not_claim_a_merge_may_have_happened(capsys):
@@ -365,7 +456,7 @@ def test_dry_run_of_a_ready_pr_lists_the_merge_and_delete_and_writes_nothing(cap
         f"squash-merge PR 7 in {REPO} at head {HEAD}",
         f"delete branch claude/topic in {REPO}",
     ]
-    assert not any("PUT" in args or "DELETE" in args for args, _ in gh.calls)
+    assert not is_merge_called(gh) and not is_delete_called(gh)
     assert err == ""
 
 
@@ -421,7 +512,7 @@ def test_a_merge_call_without_a_clear_answer_says_that_the_pr_may_have_merged(ca
     assert output["merged_sha"] is None and output["branch_deleted"] is False
     assert any("may have merged" in reason for reason in output["reasons"])
     assert any("gh pr view 7 --repo nedsnodes/NN --json state" in reason for reason in output["reasons"])
-    assert not any("DELETE" in args for args, _ in gh.calls)
+    assert not is_delete_called(gh)
 
 
 @pytest.mark.parametrize("status", [403, 405, 409])
@@ -430,7 +521,7 @@ def test_a_merge_call_that_github_refused_changed_nothing(capsys, status):
     code, output, _ = run_cli(capsys, [REPO, "7", "--app", "nn-merge"], gh=gh)
     assert code == 2 and output["output_state"] == "error" and output["changed"] is False
     assert f"HTTP {status}" in output["reasons"][0]
-    assert not any("DELETE" in args for args, _ in gh.calls)
+    assert not is_delete_called(gh)
 
 
 def test_merge_put_timing_out_in_real_run_gh_reports_it_may_have_merged(monkeypatch):
@@ -588,7 +679,7 @@ class PagingGh(FakeGh):
         self.total_count = len(checks) if total_count is None else total_count
 
     def __call__(self, args, env):
-        path = next(a for a in args if a.startswith("repos/"))
+        path = find_path(args)
         if "/check-runs" not in path:
             return super().__call__(args, env)
         self.calls.append((args, env.get("GH_TOKEN")))
@@ -661,7 +752,8 @@ def test_the_second_reading_of_the_pr_decides_whether_it_conflicts(combined_test
 
 
 def assert_says_nothing_was_tested_and_how_to_start_a_new_run(reason):
-    assert all(word in reason.lower() for word in ("nothing", "tested", "close", "reopen")), reason
+    commands = [f"gh pr {verb} 7 --repo {REPO}" for verb in ("close", "reopen")]
+    assert all(text in reason for text in ("tested", *commands, "test_systems_manager")), reason
 
 
 def run_of(run_id, conclusion="success", app=1, name="lint-and-test"):
