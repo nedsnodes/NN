@@ -8,8 +8,8 @@ SendMessage texts. Queued messages that the old session never read come last. It
 thinking, subagents, task notifications, skill texts, compaction summaries and launch prompts.
 
 The file holds only the talk between the user and the agent (keep_user_talk), because the messages between agents distract the new session from what
-the user wants, and the old session's handoff note says what is still open with other agents. If the old session left no note, the file holds the
-whole dialog. If there is nothing to keep, there is no file. Of a long dialog, the oldest messages are left out.
+the user wants, and the old session's handoff note says what is still open with other agents. If it left a note and there is no such
+talk, there is no file. If it left no note, there is always a file, with the whole dialog. Of a long dialog, the oldest messages are left out.
 
 It is a helper of named_agent_start, not a command.
 """
