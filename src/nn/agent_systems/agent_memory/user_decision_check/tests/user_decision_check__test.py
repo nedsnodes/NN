@@ -493,11 +493,12 @@ def test_some_docs_are_left_out(world, check_again):
     world.add_doc("E", "session__handoff_rules")
     world.add_doc("F", "a_scratchpad")
     world.add_doc("G", "archived_plans")
-    world.add_doc("H", "NN Test — a table")
+    world.add_doc("H", "NN Test of a table")
     world.add_doc("I", "trial_manager__instructions")
     world.add_doc("J", "a_plan", folder="temp")
     world.add_doc("K", "another_plan", folder="temp/PIA/docs")
     world.add_doc("L", "how_a_trial_runs__AA")  # its name only holds it
+    world.add_doc("M", "[EXP COPY] style__AA")
     assert check_again()[1] == ["E", "L", "STYLE"]
 
 
@@ -575,10 +576,21 @@ def test_the_real_mini_agent_start_takes_the_command_and_its_answer_is_read(worl
     assert "DECIDED: Always use tabs." in world.sent[0][1]
 
 
-@pytest.mark.parametrize(("quote", "is_sent"), [("Yes", False), ("you can", False), ("Yesterday you", True)])
-def test_a_quote_is_made_of_whole_words(world, quote, is_sent):
-    world.chat(types("Yesterday you can't have meant tabs.", OLD))
-    world.items = [item(quote)]
+QUOTED = {
+    "a part of a word": ("Yes", False),
+    "a part of a word with an apostrophe": ("you can", False),
+    "another order": ("you Yesterday can't", False),
+    "whole words": ("Yesterday you", True),
+    "another case": ("YESTERDAY you can't", True),
+    "other quotation marks": ("said “no tabs”", True),
+    "without the Markdown marks": ("in every file", True),
+}
+
+
+@pytest.mark.parametrize(("quote", "is_sent"), QUOTED.values(), ids=QUOTED)
+def test_a_quote_has_the_users_words_in_their_order_whatever_the_marks_and_the_case(world, quote, is_sent):
+    world.chat(types('Yesterday you can\'t have said "no tabs" in **every** file.', OLD))
+    world.items = [item(quote, **{"in": "Yesterday"})]
     assert world.check()["output_state"] == "checked" and len(world.sent) == is_sent
 
 
