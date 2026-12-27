@@ -633,6 +633,22 @@ def test_a_change_in_nn_gdocs_alone_runs_only_its_tests(repo, start):
     assert out["results"] == {"nn_gdocs": "passed"}
 
 
+def test_a_change_to_a_file_that_a_symlink_in_nn_gdocs_leads_to_runs_its_tests_too(repo, start):
+    link, target = repo.top / GDOCS / "src/zoo_shared.py", repo.top / ZOO / "zoo_whole.py"
+    link.parent.mkdir()
+    link.symlink_to(os.path.relpath(target, link.parent))
+    repo.commit_on_main({})
+    repo.write(ZOO + "zoo_first.py")
+    _, out = start()
+    assert (out["test_files"], out["nn_gdocs_tests"]) == (_names("from_package"), False)
+    repo.git("checkout", "--quiet", ".")
+    repo.write(ZOO + "zoo_whole.py")
+    fake = FakeRun()
+    _, out = start(fake=fake)
+    assert (out["test_files"], out["all_tests"], out["nn_gdocs_tests"]) == (_names("whole"), False, True)
+    assert fake.started == ["nn", "gdocs"]
+
+
 SLOW = subprocess.TimeoutExpired("pytest", 1200)
 
 
