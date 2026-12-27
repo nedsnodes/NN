@@ -190,13 +190,17 @@ def _suggestion_spans(doc_tab: dict[str, Any]) -> list[tuple[int, int]]:
 
 
 def _suggestion_ids_by_span(doc_tab: dict[str, Any]) -> list[tuple[int, int, set[str]]]:
-    """Return the start index, end index and suggestion IDs of each run of text that a pending suggestion inserts or deletes."""
+    """Return the start index, end index and suggestion IDs of each run of text that a pending suggestion inserts, deletes or restyles.
+
+    A suggested heading or normal text can also reset the text style of the paragraph's words, as a suggestion of its own.
+    """
+    keys = ("suggestedInsertionIds", "suggestedDeletionIds", "suggestedTextStyleChanges")
     runs: list[tuple[int, int, set[str]]] = []
 
     def walk(node: Any) -> None:
         if isinstance(node, dict):
             run = node.get("textRun")
-            if isinstance(run, dict) and (ids := {*(run.get("suggestedInsertionIds") or []), *(run.get("suggestedDeletionIds") or [])}):
+            if isinstance(run, dict) and (ids := {sid for key in keys for sid in run.get(key) or ()}):
                 runs.append((int(node.get("startIndex", 0)), int(node.get("endIndex", 0)), ids))
         for value in node.values() if isinstance(node, dict) else node if isinstance(node, list) else ():
             walk(value)
