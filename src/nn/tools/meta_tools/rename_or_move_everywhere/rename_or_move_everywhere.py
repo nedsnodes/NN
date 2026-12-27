@@ -225,12 +225,20 @@ def with_changes(text: str, changes: Sequence[Change]) -> str:
 
 
 def places_in(group: str, path: str, text: str, matcher: NameMatcher, decisions: Sequence[Decision], *, is_code: bool = False) -> list[Place]:
+    if group in DECIDED_ELSEWHERE:
+        decisions = [decision for decision in decisions if any(fnmatch(name, decision.path) for name in (path, _title_of_copy(path)))]
+        decisions = [replace(decision, path="*", find=find) for decision in decisions for find in (decision.find, decision.find.replace("_", r"\_"))]
     found = []
     for hit in hits_to_change(path, text, matcher, is_code=is_code):
         line, context = _line_of(text, hit.start)
         new, decided = _decide(path, text, hit, decisions)
         found.append(Place(group, path, line, hit.text, new, hit.unsure, hit.longer_name, context, decided))
     return found
+
+
+def _title_of_copy(path: str) -> str:
+    """The title of the Google Doc that this file is a copy of, for a file that has its doc's name."""
+    return path.rsplit("/", 1)[-1].removesuffix(".md")
 
 
 def _new_name(name: str, matcher: NameMatcher, decisions: Sequence[Decision]) -> str:
@@ -330,7 +338,7 @@ def plan_repo(repo: Path, job: Job, matcher: NameMatcher, plan: Plan) -> None:
     exported |= {name for path in exported for name in (_new_name(path, matcher, job.decisions), _with_new_folders(path, matcher, job.decisions))}
     for path in files:
         new_path = _new_name(path, matcher, job.decisions)
-        why = why_kept(path, job)
+        why = why_kept(path, job) or (why_kept(f"doc:{_title_of_copy(path)}", job) if path in exported else None)
         stays = _is_never_moved(path) or _leads_to(repo, path, new_path)
         if not why:
             plan.places += [place for place in places_in(REPO_NAME, path, path, matcher, job.decisions, is_code=True) if place.unsure or stays]
