@@ -813,6 +813,7 @@ LATE_HEADER = "One\nTwo\nThree\nFour\nFive\nOwner: y · #raw\nNEW"
         ("Parent: x\n", "NEW", {}),
         ("#live · #suggest\n", "NEW", {"mode": "edit"}),
         ("#live · #suggest\n", "Parent: x\nNEW", {"mode": "edit"}),
+        ("Parent: x\nTitle\n#suggest\n", "Parent: y\nNEW", {"mode": "edit"}),
     ],
     ids=[
         "ordinary_text",
@@ -825,6 +826,7 @@ LATE_HEADER = "One\nTwo\nThree\nFour\nFive\nOwner: y · #raw\nNEW"
         "the_old_header_has_no_tag",
         "the_old_header_is_only_tags",
         "a_new_header_without_the_old_tags",
+        "the_old_tag_is_below_a_title",
     ],
 )
 def test_overwriting_a_header_without_a_line_below_it_is_refused(google, overwrite, header, text, options) -> None:

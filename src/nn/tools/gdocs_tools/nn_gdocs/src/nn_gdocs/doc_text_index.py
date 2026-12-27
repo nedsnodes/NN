@@ -1262,7 +1262,7 @@ _DOC_TAGS = (
     "#self_readable",
     "#writers_own_notes",
 )
-_DATED_TAG = r"#last[-_][a-z_]+:[ \t]*(?:pending|\d{4}-\d{2}-\d{2}(?:T\d{2}:\d{2}Z)?)"
+_DATED_TAG = r"#last[-_][a-z_-]+:[ \t]*(?:pending|\d{4}-\d{2}-\d{2}(?:T\d{2}:\d{2}Z)?)"
 _TAG_IN_LINE = rf"(?:(?:{'|'.join(_DOC_TAGS).replace('_', '[-_]')})(?![\w-])|{_DATED_TAG}(?![\w:-]))"
 _TAG_LINE_RE = re.compile(rf"^{_TAG_IN_LINE}(?:[\s·|,]+{_TAG_IN_LINE})*[\s·|,]*$")
 
@@ -1387,7 +1387,7 @@ def _tagged_start_lines(body: list[dict[str, Any]]) -> str:
 
     Here a tag may have any name, so that a new or misspelled one beside #suggest can't make agents edit the doc directly.
     They count for the tag even below a line that ``find_header_lines`` doesn't know, such as "Builds:" or a title. A rule or a
-    table below an earlier "Parent:", "Index:" or "Owner:" line ends the search.
+    table below any earlier header line ends the search.
     """
     found: list[str] = []
     started = False
@@ -1402,10 +1402,9 @@ def _tagged_start_lines(body: list[dict[str, Any]]) -> str:
             break
         if is_tagged_start_line(text) or _LINE_OF_TAGS_OF_ANY_NAME_RE.match(text):
             found.append(text)
-        if _HEADER_LINE_START_RE.match(text):
-            started = True
-            if found and found[-1] == text:
-                break
+        if _HEADER_LINE_START_RE.match(text) and found and found[-1] == text:
+            break
+        started = started or _HEADER_LINE_START_RE.match(text) is not None or is_tag_line(text)
     return "\n".join(found)
 
 
@@ -1416,8 +1415,8 @@ def find_header_lines(body: list[dict[str, Any]]) -> list[tuple[str, list[dict[s
     lines directly below it. When several groups of lines fit, the first with both a "Parent:", "Index:" or "Owner:" line and a
     #tag is the header, else the first group: a line of only tags further down may be the tag of a part of the doc.
     Only the first few lines with accepted text are searched for the start, so pending insertions above it can't hide it.
-    Any other text ends the header, and so does a horizontal rule, below which only a doc without a "Parent:", "Index:" or
-    "Owner:" line above it can have its header.
+    Any other text ends the header, and so does a horizontal rule, below which only a doc without a header line above it can
+    have its header.
     """
     first: list[tuple[str, list[dict[str, Any]]]] = []
     lines: list[tuple[str, list[dict[str, Any]]]] = []
@@ -1435,7 +1434,7 @@ def find_header_lines(body: list[dict[str, Any]]) -> list[tuple[str, list[dict[s
             if lines and is_field_line(text):
                 lines.append((text, elements))
                 continue
-        if is_whole() or (has_field() and text is None) or non_empty > _MAX_HEADER_PARAGRAPHS:
+        if is_whole() or (text is None and (first or lines)) or non_empty > _MAX_HEADER_PARAGRAPHS:
             break
         first = first or lines
         lines = [(text, elements)] if text is not None and (_HEADER_LINE_START_RE.match(text) or is_tag_line(text)) else []
@@ -1652,9 +1651,12 @@ def header_lines_in_text(lines: list[str], *, in_header: bool = False) -> range:
 
 def loses_header_lines(body: list[dict[str, Any]], text: str) -> bool:
     """Whether a tab with ``body`` would lose its header lines, or all #tags in them, if it held only ``text``."""
-    old = _header_lines_text(body)
-    new = _header_lines_text([{"paragraph": {"elements": [{"startIndex": 0, "textRun": {"content": f"{line}\n"}}]}} for line in text.splitlines()])
-    return bool(old) and (not new or (_HEADER_TAG_RE.search(old) is not None and _HEADER_TAG_RE.search(new) is None))
+    new_body: list[dict[str, Any]] = [{"paragraph": {"elements": [{"startIndex": 0, "textRun": {"content": f"{line}\n"}}]}} for line in text.splitlines()]
+
+    def has_tag(content: list[dict[str, Any]]) -> bool:
+        return _HEADER_TAG_RE.search(f"{_header_lines_text(content)}\n{_tagged_start_lines(content)}") is not None
+
+    return bool(find_header_lines(body)) and (not find_header_lines(new_body) or (has_tag(body) and not has_tag(new_body)))
 
 
 def _is_monospace_font(font_family: str | None) -> bool:

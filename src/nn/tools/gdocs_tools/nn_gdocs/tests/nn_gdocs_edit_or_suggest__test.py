@@ -105,6 +105,9 @@ HEADERS = {
     "only_tags_with_a_horizontal_line_below": ([("text", "#live · #suggest\n"), ("line", "")], True),
     "only_tags_without_a_dot_between": ([("text", "#suggest #aspirational\n")], True),
     "only_tags_one_with_a_time": ([("text", f"#live · #suggest · #last_edit: {OLD_TIME}\n")], True),
+    "only_tags_one_with_hyphens_and_a_time": ([("text", "#suggest · #last-full-review: 2026-01-02\n")], True),
+    "a_header_line_below_only_tags_and_a_horizontal_line": ([("text", "#live\n"), ("line", ""), ("text", "Owner: x · #suggest\n")], False),
+    "only_tags_below_only_tags_and_a_horizontal_line": ([("text", "#live\n"), ("line", ""), ("text", "#suggest\n")], False),
     "only_tags_below_a_title": ([("text", "Title\n\n#live · #suggest\n")], True),
     "only_tags_above_what_to_read": ([("text", "#live · #suggest\nRead to use: a\n")], True),
     "only_tags_below_what_to_read": ([("text", "Read to use: a\n#live · #suggest\n")], True),
@@ -443,6 +446,14 @@ def test_in_a_header_of_only_tags_agents_edit_all_but_the_suggest_tag(google, ru
         _assert_only_suggested(doc, header + BODY)
     else:
         assert doc.view(accepted=False) == (header + BODY).replace(find, new) and not doc.suggestions
+
+
+def test_a_header_line_below_a_header_of_only_tags_and_a_horizontal_line_is_text(google, run_command) -> None:
+    doc = google.add(google.text("#live · #suggest\n"), google.horizontal_line(), google.text("Parent: example · #raw\n" + BODY))
+    for find, new, mode in (("#live", "#aspirational", "EDIT"), ("example", "NEW", "SUGGEST")):
+        result = run_command("edit-replace", google.doc_id, "--find", find, "--replace", new)
+        assert (result.state, result.out["write_mode"]) == ("ok", mode), result
+    assert "#aspirational" in doc.view(accepted=False) and "NEW" not in doc.view(accepted=False)
 
 
 def test_edit_link_is_direct_only_for_the_link_in_the_header(google, run_command) -> None:
