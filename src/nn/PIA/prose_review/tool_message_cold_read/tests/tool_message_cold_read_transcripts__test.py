@@ -134,9 +134,11 @@ def test_which_records_count(world, transcripts):
         ('"There was no task in the list"', "There was no TASK in the list", 0),
         ('"It went wrong here"', "It went wrong here", 1),
         ('"It went wrong now"', "It went wrong now", 0),
-        ('"Stop (this) job, now!"', "Stop (this) job, now!", 1),
+        ('"Stop. (this) job, now!"', "Stop. (this) job, now!", 1),
+        (r'"[Why?] `Look`: \'into\'; \"that\"…"', "[Why?] `Look`: 'into'; \"that\"…", 1),
         (f'"{NOT_COUNTED}"', NOT_COUNTED, 0),
-        ('"python start with --dry_run"', "python start with --dry_run", 0),
+        *((f'"{text}"', text, 0) for text in ("Look in --all folders", "Look- into that folder", "Look into folder/ again", "Look into ~folder again")),
+        ('"Look into #folder again"', "Look into #folder again", 0),
     ],
     ids=[
         "spaces",
@@ -150,8 +152,13 @@ def test_which_records_count(world, transcripts):
         "18",
         "17",
         "punctuation",
+        "more punctuation",
         "a path",
         "an option",
+        "a hyphen",
+        "a slash",
+        "a tilde",
+        "a hash",
     ],
 )
 def test_when_a_record_holds_a_piece(world, transcripts, code, said, times):
