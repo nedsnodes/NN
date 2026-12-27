@@ -379,3 +379,49 @@ def test_the_suggested_style_of_an_empty_item_in_the_middle_is_in_the_suggestion
     result = apply({"op": "insert_after", "find": "one\n", "text": "# New\n"})
     pending = {suggestion for token in doc.tokens for suggestion in token.get("paragraph_changes", {})}
     assert result.state == "applied" and pending and pending <= set(result.out["changes"][0]["suggestion_ids"]), (result, pending)
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        {"op": "insert_before", "find": "Notes", "text": "# Introduction\n"},
+        {"op": "replace", "find": "Notes \u00b7 #suggest", "text": "# Notes \u00b7 #suggest"},
+        {"op": "insert_after", "find": "#suggest", "text": "\n## More"},
+    ],
+    ids=["before", "replace", "after"],
+)
+def test_new_text_with_a_heading_that_would_hide_the_suggest_tag_is_refused(google, apply, change) -> None:
+    doc = google.add(google.text("Notes \u00b7 #suggest\n"), google.horizontal_line(), google.text("\nWords.\n"))
+    before = doc.text()
+    result = apply(change)
+    assert _statuses(result) == ["invalid"] and "#suggest" in result.out["changes"][0]["reason"] and doc.text() == before, result
+    assert apply({"op": "insert_after", "find": "Words.", "text": "\n## More"}).state == "applied"
+
+
+def test_a_line_between_an_item_that_leaves_its_list_and_a_reworded_one_is_normal_text(google, apply) -> None:
+    doc = _doc(google, google.text("one\n", bullet=True), google.text("two\n", bullet=True))
+    changes = [_set("one", "h2"), {"op": "insert_after", "find": "one\n", "text": "New\n"}, {"op": "replace", "find": "- two", "text": "- two more"}]
+    result = apply(*changes)
+    assert result.state == "applied" and doc.lines()[2:-1] == [("h2", "one"), ("text", "New"), ("bullet", "two more")], (result, doc.lines())
+
+
+def test_a_replace_over_two_numbered_items_keeps_the_first_ones_number(google, apply) -> None:
+    doc = _doc(google, google.text("Intro\n", bullet="number"), google.text("Goals\n", bullet="number", style="HEADING_2"))
+    assert apply({"op": "replace", "find": "Intro\n", "text": "Overview\n"}).state == "applied"
+    assert doc.lines()[2] == ("number", "Overview"), doc.lines()
+
+
+def test_a_kind_named_by_a_whole_line_goes_with_a_new_line_below(google, apply) -> None:
+    doc = _doc(google, google.text("Plan\n"))
+    result = apply(_set("Plan\n", "h2"), {"op": "insert_after", "find": "Plan", "text": "\nSummary"})
+    assert result.state == "applied" and doc.lines()[2:-1] == [("h2", "Plan"), ("text", "Summary")], (result, doc.lines())
+
+
+@HEADERS
+@pytest.mark.parametrize("kind", ["h2", "bullet"])
+def test_a_new_kind_keeps_the_font(google, apply, header, kind) -> None:
+    doc = _doc(google, google.text("Run "), google.text("uv sync", font="Roboto Mono"), google.text(" today.\n"), header=header)
+    fonts = [token["text_style"] for token in doc.tokens if token["kind"] == "char"]
+    assert apply(_set("today", kind)).state == "applied"
+    after = [token["text_style"] for token in doc.tokens if token["kind"] == "char"]
+    assert [f for f in after if "weightedFontFamily" in f] == [f for f in fonts if "weightedFontFamily" in f] and any("weightedFontFamily" in f for f in fonts)
