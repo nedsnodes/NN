@@ -600,10 +600,10 @@ def _clash(a: _Located, b: _Located) -> bool:
     A paragraph_kind_set clashes only with what sets its paragraph's kind too, takes away its line break, writes over the one above, splits it in front
     of the text found or in it, or leaves a tab at the start of a new bullet.
     """
-    if not a.kind and not b.kind:
-        return _overlaps((a.start, a.end), (b.start, b.end))
     if a.sets_kind_at is not None and a.sets_kind_at == b.sets_kind_at:
         return True
+    if not a.kind and not b.kind:
+        return _overlaps((a.start, a.end), (b.start, b.end))
     kind_set, other = (a, b) if a.kind else (b, a)
     if other.text_pos is None or other.kind or kind_set.sets_kind_at is None:
         return False

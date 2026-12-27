@@ -329,3 +329,11 @@ def test_a_numbered_match_in_the_header_is_edited_directly_beside_a_new_kind(goo
     doc = google.add(google.text("Owner: ann, ann \u00b7 #suggest\n\n---\n\nSome words.\n"))
     result = apply({"op": "replace", "find": "ann", "text": "bob", "occurrence": 2}, _set("Some", "h2"))
     assert result.state == "applied" and "ann, bob" in doc.text(accepted=False), (result, doc.text(accepted=False))
+
+
+@pytest.mark.parametrize("is_first", [True, False])
+def test_two_marks_for_one_paragraph_overlap(google, apply, is_first) -> None:
+    _doc(google, google.text("Plan\n"))
+    changes = [{"op": "replace", "find": "Plan", "text": "## Plan"}, {"op": "insert_before", "find": "Plan", "text": "- Intro "}]
+    result = apply(*(changes if is_first else reversed(changes)))
+    assert _statuses(result) == ["applied", "overlaps_other_change"], result
