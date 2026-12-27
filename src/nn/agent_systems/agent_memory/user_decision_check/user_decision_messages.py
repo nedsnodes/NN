@@ -49,6 +49,7 @@ def read_user_messages(transcript: Path) -> list[UserMessage]:
     messages = []
     last_text: str | None = None
     last_long_text: str | None = None
+    # A message that the user sends while the agent works stands in the transcript after texts that the agent wrote later.
     for turn in sorted([*dialog.turns, *dialog.unread], key=lambda turn: turn.timestamp):
         if turn.speaker == "AGENT":
             last_text = turn.text
