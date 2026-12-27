@@ -266,7 +266,7 @@ def find_quoted_text(quote: str, file: str, *, head_dir: Path, pack_text: str, d
     """Where the quote stands: in the file of the head that is named, in the PR's description or in the reviewer's rules. None: in none of them."""
     path, wanted = head_dir / file, simplify_quoted_text(quote)
     in_head = file and ".." not in Path(file).parts and path.resolve().is_relative_to(head_dir.resolve()) and path.is_file()
-    rules = file if file and not in_head and file in pack_text else "NN's rules"  # a page of the rules, when the PR is in another repo
+    rules = file if not in_head and f"= FILE: {file} =" in pack_text else "NN's rules"  # a page of the rules, when the PR is in another repo
     places = [(file, path.read_text(encoding="utf-8", errors="replace") if in_head else ""), ("the description", description or ""), (rules, pack_text)]
     return next((place for place, text in places if wanted and wanted in simplify_quoted_text(text)), None)
 
