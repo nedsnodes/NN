@@ -55,7 +55,7 @@ The author merges, or nn-leader, and only through the launcher:
 sudo -n -u nn-merge-gate /usr/local/bin/nn-merge-gate merge NUMBER
 ```
 
-Add `--dry-run` to check without merging. Just before merging, the tool runs the combined test: it tests the PR combined with the latest main, one PR at a time, with the tests that the PR can affect. GitHub runs all tests on main after the merge. If your merge is the one that breaks main, you get a message: fix it at once in a new PR, or revert the merge. If nothing else blocks the PR, a dry run also runs the whole combined test and holds the merge lock, so it takes as long as a merge: don't run one just before the real merge.
+Add `--dry-run` to check without merging. Just before merging, the tool runs the combined test: it tests the PR combined with the latest main, and with up to 7 other PRs that are waiting to merge then. It runs the tests that they can affect. If they fail, each PR is tested alone, so a failure that you see is your own PR's. GitHub runs all tests on main after the merge. If your merge is the one that breaks main, you get a message: fix it at once in a new PR, or revert the merge. If nothing else blocks the PR, a dry run also runs the whole combined test and holds the merge lock, so it takes as long as a merge: don't run one just before the real merge.
 
 Exit 0 means merged (with `--dry-run`, that it would merge), 1 blocked, 2 error. The command prints one JSON object. Do what its reasons and warnings say:
 - "failed when combined with main" or "conflicts with main": merge origin/main into the branch, fix the failure or the conflict, and get the new head reviewed.
