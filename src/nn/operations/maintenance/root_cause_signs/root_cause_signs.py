@@ -69,7 +69,7 @@ class Sign:
 class SignHits:
     sign: Sign
     count: int = 0
-    examples: list[str] = field(default_factory=list)
+    examples: list[tuple[datetime, str]] = field(default_factory=list)  # the last ones, by time
 
 
 @dataclass
@@ -107,6 +107,8 @@ def read_signs(path: Path) -> list[Sign]:
             for key in ("id", "problem", "report", "owner", "pattern", "but_not", "known_case"):
                 if not isinstance(item[key], str):
                     raise TypeError(f"{key} must be text")
+            if item["fixed"] is None and (isinstance(item["fix_cost"], bool) or not isinstance(item["fix_cost"], int | float)):
+                raise TypeError("fix_cost must be a number")
             kinds = frozenset(item["kinds"])
             if not kinds or kinds - KINDS:
                 raise ValueError(f"kinds must be some of {sorted(KINDS)}, got {sorted(kinds)}")
@@ -116,12 +118,12 @@ def read_signs(path: Path) -> list[Sign]:
                     problem=item["problem"],
                     report=item["report"],
                     owner=item["owner"],
-                    fixed=parse_utc(item["fixed"]) if item["fixed"] else None,
+                    fixed=None if item["fixed"] is None else parse_utc(item["fixed"]),
                     kinds=kinds,
                     pattern=re.compile(item["pattern"]),
                     but_not=re.compile(item["but_not"]) if item["but_not"] else None,
                     known_case=parse_utc(item["known_case"]),
-                    fix_cost=0.0 if item["fixed"] else float(item["fix_cost"]),
+                    fix_cost=float(item["fix_cost"]) if item["fixed"] is None else 0.0,
                 )
             )
         except (KeyError, TypeError, ValueError, re.error) as error:
@@ -168,16 +170,19 @@ def search_signs(roots: list[TranscriptRoot], signs: dict[str, tuple[Sign, Windo
     if not signs:
         return hits
     since = min(start for _, (start, _) in signs.values())
-    days = {f'"timestamp":"{day}' for _, window in signs.values() for day in list_days(window)}
+    days = {day for _, window in signs.values() for day in list_days(window)}
+    in_days = re.compile(rf'"timestamp"\s*:\s*"(?:{"|".join(sorted(days))})')
     seen: set[str] = set()
     for root in roots:
+        if root.required and not root.path.is_dir():
+            raise FileNotFoundError(f"{root.path} is missing, so there is nothing to search")
         for path in sorted(p for folder in root.path.glob(root.folder_glob) for p in folder.rglob("*.jsonl")):
             if path.stat().st_mtime < since.timestamp():
                 continue
             agent = label_transcript(root.machine, root.path, path)
             with path.open(encoding="utf-8", errors="replace") as lines:
                 for line in lines:
-                    if not any(day in line for day in days):
+                    if not in_days.search(line):
                         continue  # cheaper than reading the JSON
                     try:
                         record = json.loads(line)
@@ -185,16 +190,18 @@ def search_signs(roots: list[TranscriptRoot], signs: dict[str, tuple[Sign, Windo
                     except (ValueError, KeyError, TypeError):
                         continue  # the sweep reports lines that can't be read
                     due = [sign for sign, (start, end) in signs.values() if start <= when < end]
-                    if not due or record.get("uuid") in seen:
+                    uuid = record.get("uuid")
+                    if not due or uuid in seen:
                         continue
-                    seen.add(record.get("uuid"))
+                    if uuid:
+                        seen.add(uuid)
                     for kind, text in list_events(record):
                         for sign in due:
                             if match := sign.matches(kind, text):
                                 found = hits[sign.id]
                                 found.count += 1
                                 shown = text[max(0, match.start() - 60) : match.end() + 120][:300]
-                                found.examples = [*found.examples, f"{when:%m-%d %H:%MZ} {agent}: {shown}"][-EXAMPLES_SHOWN:]
+                                found.examples = sorted([*found.examples, (when, f"{when:%m-%d %H:%MZ} {agent}: {shown}")])[-EXAMPLES_SHOWN:]
     return hits
 
 
@@ -227,7 +234,7 @@ def build_signs_entry(hits: dict[str, SignHits], counts: dict[str, dict[str, Any
         )
     for h in back:
         lines.append(f"- {h.sign.id}: {h.count} hits since its fix. {h.sign.problem} Report: {h.sign.report}. Owner: {h.sign.owner}.")
-        lines += [f"    {example}" for example in h.examples]
+        lines += [f"    {example}" for _, example in h.examples]
     if costly:
         lines.append("Known problems that we don't fix, and that now cost more than a fix (minutes over 1,000 days). Tell each owner once:")
     for sign in costly:
