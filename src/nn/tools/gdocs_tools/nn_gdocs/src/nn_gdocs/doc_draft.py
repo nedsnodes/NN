@@ -560,7 +560,8 @@ class _ChangeFinder:
             cut_new = number.end()
         else:
             cut_new = len(mark)
-        self._change_words(DraftLine(old.text[cut:], old.at[cut:], old.newline_at), new[cut_new:], new)
+        item_mark = (old.number or mark) if mark == old.mark and mark in _LIST_MARKS else ""
+        self._change_words(DraftLine(old.text[cut:], old.at[cut:], old.newline_at), new[cut_new:], new, item_mark=item_mark)
 
     def _set_kind(self, paragraph: DraftLine, kind: str, line: str) -> None:
         pos = next((self.position_of[at] for at in paragraph.at if at in self.position_of), None)
@@ -598,8 +599,8 @@ class _ChangeFinder:
             else:
                 self._change_words(cell, text, new)
 
-    def _change_words(self, old: DraftLine, new: str, line: str) -> None:
-        """Change only the words that differ, so that links, formatting and comments on the others stay."""
+    def _change_words(self, old: DraftLine, new: str, line: str, *, item_mark: str = "") -> None:
+        """Change only the words that differ, so that links, formatting and comments on the others stay. item_mark is what FILE shows in front of old."""
         tokens, new_tokens = _TOKEN_RE.findall(old.text), _TOKEN_RE.findall(new)
         offsets = [0, *itertools.accumulate(map(len, tokens))]
         parts: list[list[int]] = []
@@ -620,6 +621,8 @@ class _ChangeFinder:
                 parts.append(list(part))
         for a1, a2, b1, b2 in parts:
             text = "".join(new_tokens[b1:b2])
+            if not a1 and not b1 and a2 and NUMBERED_LINE_RE.match(text):
+                text = item_mark + text  # so that a number which the item's own words start with isn't taken for the item's
             if a1 == a2:  # right behind the character before it, or in front of the first one
                 before = next((n for n in reversed(range(offsets[a1])) if old.at[n] != _NO_MARK), None)
                 self._insert(old.start if before is None else old.at[before] + utf16_len(old.text[before]), text, line)
@@ -668,7 +671,7 @@ class _ChangeFinder:
             if (mark := _MARK_RE.match(line)) and _MARK_RE.match(line[mark.end() :]) and not is_fenced and not is_code:
                 self.found.refuse(line, _SECOND_MARK)
                 return
-            if is_fenced != is_written_fenced and _MARK_RE.match(line) and not is_code:
+            if is_fenced != is_written_fenced and (_MARK_RE.match(line) or NUMBERED_LINE_RE.match(line)) and not is_code:
                 self.found.refuse(line, _OTHER_FENCE)
                 return
         if newline_at is not None and newline_at not in self.position_of:

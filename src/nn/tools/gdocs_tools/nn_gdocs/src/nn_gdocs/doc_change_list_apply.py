@@ -763,7 +763,9 @@ def _locate_append(
 ) -> _Located:
     index, resolved_tab = body_end_index(raw, tab_id=tab_id, tab_id_only=tab_id_only)
     place = paragraph_at(raw, index, tab_id=tab_id, tab_id_only=tab_id_only)
-    settled = settle_insertion(raw, index, "".join(text for _, text in appends), tab_id=tab_id, tab_id_only=tab_id_only, without_items=without_items)
+    settled = settle_insertion(
+        raw, index, "".join(text for _, text in appends), tab_id=tab_id, tab_id_only=tab_id_only, without_items=without_items, is_append=True
+    )
     find_names = find_names_at(index, index)
     at_item_above, rest = split_append(
         raw, settled, write_mode=write_mode, find_names_at=lambda at: find_names_at(at, at), tab_id=tab_id, tab_id_only=tab_id_only

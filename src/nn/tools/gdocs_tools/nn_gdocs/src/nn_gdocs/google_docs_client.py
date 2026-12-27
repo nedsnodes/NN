@@ -3253,7 +3253,7 @@ class GoogleDocsClient:
         at_start, ends_in_list_item = place.at_start, place.bulleted
         body = _tab_body(raw, effective_tab, tab_id_only)
         around = text_around(body, end_idx, end_idx)
-        settled = settle_insertion(raw, end_idx, text, tab_id=effective_tab, tab_id_only=tab_id_only)
+        settled = settle_insertion(raw, end_idx, text, tab_id=effective_tab, tab_id_only=tab_id_only, is_append=True)
         settled.text = names.write_out_short_links(settled.text, around=around)
         trailing_link = body_ends_in_link(raw, tab_id=effective_tab, tab_id_only=tab_id_only)
 

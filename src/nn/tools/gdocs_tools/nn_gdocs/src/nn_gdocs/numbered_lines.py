@@ -175,9 +175,19 @@ def count_lines_joining_above(lines: Sequence[str]) -> int:
 
 
 def settle_insertion(
-    raw: dict[str, Any], index: int, text: str, *, tab_id: str | None = None, tab_id_only: bool = False, without_items: Collection[int] = ()
+    raw: dict[str, Any],
+    index: int,
+    text: str,
+    *,
+    tab_id: str | None = None,
+    tab_id_only: bool = False,
+    without_items: Collection[int] = (),
+    is_append: bool = False,
 ) -> SettledText:
-    """Settle the numbered lines of text that goes in at index. The list items that start at ``without_items`` count as none, because other changes take them away."""
+    """Settle the numbered lines of text that goes in at index. The list items that start at ``without_items`` count as none, because other changes take them away.
+
+    With ``is_append``, the first line fills an empty item at index. Otherwise whole lines go in above it.
+    """
     text = _with_plain_line_breaks(text)
     if not _has_numbered_line(text):
         return SettledText(text)
@@ -188,7 +198,9 @@ def settle_insertion(
     slots = [_Slot() for _ in range(count)]
     if not place.at_start:
         slots[0] = _Slot(index, starts=False, is_whole=False)
-    if count == 1 and place.at_start or count > 1 and not (place.at_text_end and not place.at_start):
+    if is_append and place.at_start and place.at_text_end and place.bulleted:
+        slots[0] = _Slot(index)
+    elif count == 1 and place.at_start or count > 1 and not (place.at_text_end and not place.at_start):
         slots[-1] = _Slot(index, is_whole=place.at_text_end)
     return _Settler(raw, tab_id, tab_id_only, without_items).settle(text, slots, index, index, fence=place.fence)
 
@@ -346,7 +358,8 @@ class _Settler:
                         settled.counted.append(_CountedLine(n, lines[n], donor.list_id, True, donor.number + (mark == _ITEM), place))
                 elif not reason:
                     typed = [numbers[n] for n in range(a, b + 1)]
-                    later = [runs[k][0] for k in range(run_number + 1, len(runs)) if numbers[runs[k][0]] == typed[-1] + 1]
+                    before_next_list = itertools.takewhile(lambda n: numbers[n] != 1, (start for start, _ in runs[run_number + 1 :]))
+                    later = [n for n in before_next_list if numbers[n] == typed[-1] + 1]
                     mark, reason = self._start_list(typed, lines[later[0]] if later else "", slots[a : b + 1])
                 if reason:
                     settled.items_beside += [
