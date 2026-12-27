@@ -2,7 +2,21 @@
   "kinds": {
     "nn-leader": [
       {"file": "NN__AA.md"},
-      {"file": "src/nn/common/docs/NN_principles.md"},
+      {
+        "file": "src/nn/common/docs/NN_principles.md",
+        "sections": [
+          "Be impossible to misunderstand",
+          "Fix the root_cause of real problems, and ignore purely speculative ones",
+          "Speak up",
+          "Turn repeated work into code",
+          "Keep everything minimal, simple and said once",
+          "Decide whether information belongs in Pinfo, in temp, or nowhere",
+          "Let agents act, and put right what breaks a rule",
+          "Work together in Google Docs",
+          "Keep improving the system",
+          "Do the most valuable work first"
+        ]
+      },
       {"file": "src/nn/pinfo/glossaries/docs/NN_glossary.md"},
       {"file": "src/nn/pinfo/naming__AA.md"}
     ],
@@ -11,7 +25,6 @@
       {
         "file": "src/nn/common/docs/NN_principles.md",
         "sections": [
-          "What NN is for",
           "Be impossible to misunderstand",
           "Fix the root_cause of real problems, and ignore purely speculative ones",
           "Speak up",
@@ -26,7 +39,6 @@
       {
         "file": "src/nn/common/docs/NN_principles.md",
         "sections": [
-          "What NN is for",
           "Be impossible to misunderstand",
           "Fix the root_cause of real problems, and ignore purely speculative ones",
           "Speak up",
@@ -41,7 +53,6 @@
       {
         "file": "src/nn/common/docs/NN_principles.md",
         "sections": [
-          "What NN is for",
           "Be impossible to misunderstand",
           "Fix the root_cause of real problems, and ignore purely speculative ones",
           "Speak up",
@@ -54,13 +65,41 @@
     ],
     "manager": [
       {"file": "NN__AA.md"},
-      {"file": "src/nn/common/docs/NN_principles.md"},
+      {
+        "file": "src/nn/common/docs/NN_principles.md",
+        "sections": [
+          "Be impossible to misunderstand",
+          "Fix the root_cause of real problems, and ignore purely speculative ones",
+          "Speak up",
+          "Turn repeated work into code",
+          "Keep everything minimal, simple and said once",
+          "Decide whether information belongs in Pinfo, in temp, or nowhere",
+          "Let agents act, and put right what breaks a rule",
+          "Work together in Google Docs",
+          "Keep improving the system",
+          "Do the most valuable work first"
+        ]
+      },
       {"file": "src/nn/pinfo/glossaries/docs/NN_glossary.md"},
       {"file": "src/nn/pinfo/naming__AA.md"}
     ],
     "other": [
       {"file": "NN__AA.md"},
-      {"file": "src/nn/common/docs/NN_principles.md"},
+      {
+        "file": "src/nn/common/docs/NN_principles.md",
+        "sections": [
+          "Be impossible to misunderstand",
+          "Fix the root_cause of real problems, and ignore purely speculative ones",
+          "Speak up",
+          "Turn repeated work into code",
+          "Keep everything minimal, simple and said once",
+          "Decide whether information belongs in Pinfo, in temp, or nowhere",
+          "Let agents act, and put right what breaks a rule",
+          "Work together in Google Docs",
+          "Keep improving the system",
+          "Do the most valuable work first"
+        ]
+      },
       {"file": "src/nn/pinfo/glossaries/docs/NN_glossary.md"},
       {"file": "src/nn/pinfo/naming__AA.md"}
     ]
