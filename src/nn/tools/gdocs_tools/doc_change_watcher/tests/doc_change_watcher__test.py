@@ -36,10 +36,14 @@ def reply(exit_code: int = 0, **out) -> SimpleNamespace:
     return SimpleNamespace(returncode=exit_code, stdout=json.dumps(out), stderr="Something.\n" if exit_code else "")
 
 
-def swept(*, closed: int = 0, candidates: int = 0, errors: list[dict] | None = None) -> SimpleNamespace:
-    """What the comment check answers, with this many threads that it closed or would close. With errors it exits 2, and gives them instead of reasons."""
+def swept(*, closed: int = 0, candidates: int = 0, told: list[str] | None = None, errors: list[dict] | None = None) -> SimpleNamespace:
+    """What the comment check answers, with this many threads that it closed or would close, and the agents that it told of decisions, or would tell.
+
+    With errors it exits 2, and gives them instead of reasons.
+    """
     threads = [{"comment_id": f"comment.{number}"} for number in range(max(closed, candidates))]
     out = {"output_state": "error" if errors else "swept", "closed": threads[:closed], "candidates": threads[:candidates], "errors": errors or []}
+    out["decisions_told"] = [{"doc_id": "x", "decisions": [{"id": "suggest.a", "decision": "accepted"}], "to": agent} for agent in told or []]
     return SimpleNamespace(returncode=2 if errors else 0, stdout=json.dumps(out), stderr="")
 
 
@@ -153,8 +157,8 @@ class World:
 
     def _understand(self, command: list[str]) -> tuple[str, list[str], int, Callable[[], SimpleNamespace]]:
         if command[:3] == [sys.executable, *COMMENT_CHECK]:
-            options = [word for word in command[3:] if word != "--apply"]
-            if sorted(options[::2]) != ["--account", "--doc"]:
+            options = [word for word in command[3:] if word not in ("--apply", "--tell_decisions")]
+            if sorted(options[::2]) != ["--account", "--doc"] or command.count("--tell_decisions") != 1:
                 raise ValueError("not the comment check's options")
             doc_id = options[options.index("--doc") + 1]
             return "comment_check", [doc_id], 600, lambda: self.sweep(doc_id)
@@ -214,7 +218,11 @@ class World:
         self.capsys.readouterr()
         exit_code = self.cli(*argv)
         captured = self.capsys.readouterr()
-        return Result(exit_code, [json.loads(line) for line in captured.out.splitlines()], captured.err)
+        reports = [json.loads(line) for line in captured.out.splitlines()]
+        for result in (result for report in reports for result in report.get("results", [])):
+            if not isinstance(result["told"], list) or result["told"] and result["check"] != "comment_thread_sweep":
+                self.wrong.append(f"told is wrong: {result}")
+        return Result(exit_code, reports, captured.err)
 
     def run_ok(self, time: timedelta = timedelta(), *argv: str) -> list[dict]:
         result = self.run(time, *argv)
@@ -339,6 +347,18 @@ def test_the_output_says_in_which_docs_the_comment_check_closed_a_thread_and_its
     results = [result for result in report["results"] if result["check"] == "comment_thread_sweep"]
     assert [(result["exit_code"], result["written"], result["failed"]) for result in results] == [(0, [A], []), (2, [B], [B]), (0, [], [])], report
     assert "HTTP 500." in "\n".join(results[1]["reasons"]) and results[0]["reasons"] == results[2]["reasons"] == [], report
+
+
+def test_the_output_says_whom_the_comment_check_told_of_a_decision(world) -> None:
+    error = {"error": "No message to another_agent."}
+    answers = {A: swept(told=["some_agent"]), B: swept(closed=1, candidates=1, told=["some_agent"], errors=[error]), C: swept()}
+    world.sweep = answers.get
+    for doc_id in (A, B, C):
+        world.edit(doc_id)
+    (report,) = world.run_ok(3 * MINUTE)
+    results = [result for result in report["results"] if result["check"] == "comment_thread_sweep"]
+    found = [(result["told"], result["written"], result["failed"]) for result in results]
+    assert found == [(["some_agent"], [], []), (["some_agent"], [B], [B]), ([], [], [])], report
 
 
 @pytest.mark.parametrize(("options", "interval"), [([], 10), (["--interval_s", "3"], 3)])
@@ -788,19 +808,24 @@ def run_dry(world):
     return run
 
 
-@pytest.mark.parametrize(("by_header", "by_link", "by_sweep"), [([], [], []), ([A], [B], []), ([], [], [B])], ids=["nothing", "header_and_link", "comments"])
-def test_a_dry_run_says_what_would_be_written_and_writes_nothing(world, run_dry, by_header, by_link, by_sweep) -> None:
+@pytest.mark.parametrize(
+    ("by_header", "by_link", "by_sweep", "told"),
+    [([], [], [], []), ([A], [B], [], []), ([], [], [B], []), ([], [], [], ["some_agent"])],
+    ids=["nothing", "header_and_link", "comments", "only_a_message"],
+)
+def test_a_dry_run_says_what_would_be_written_or_told_and_does_neither(world, run_dry, by_header, by_link, by_sweep, told) -> None:
     world.header_check = lambda ids: reply(output_state="done", written=[{"doc": "x", "doc_id": doc_id} for doc_id in by_header], reasons=[])
     world.link = lambda doc_id: reply(changed=doc_id in by_link, link_state="linked" if doc_id in by_link else "nothing_to_link")
-    world.sweep = lambda doc_id: swept(candidates=int(doc_id in by_sweep))
+    world.sweep = lambda doc_id: swept(candidates=int(doc_id in by_sweep), told=told if doc_id == B else [])
     world.edit(A)
     world.edit(B)
     world.now += QUIET
     for _ in range(2):
         report = run_dry()
-        assert report["dry_run"] is True and report["changed"] is bool(by_header or by_link or by_sweep), report
+        assert report["dry_run"] is True and report["changed"] is bool(by_header or by_link or by_sweep or told), report
         written = [written_by(report, check) for check in ("doc_header_sweep", "link_doc_names", "comment_thread_sweep")]
         assert written == [by_header, by_link, by_sweep], report
+        assert [result["told"] for result in report["results"] if result["check"] == "comment_thread_sweep"] == [[], told], report
     world.calls.clear()
     world.run_ok(timedelta(), "--once")  # the docs are still due
     assert [(call.docs, call.is_dry) for call in world.checks()] == [([A, B], False)] and world.linked() == [A, B]

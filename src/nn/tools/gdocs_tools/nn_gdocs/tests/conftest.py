@@ -453,6 +453,13 @@ class FakeDoc:
         del self.tokens[position : position + len(wanted)]
         self.revision += 1
 
+    def someone_replies(self, thread_id: str, words: str) -> None:
+        """Another person replies in a comment thread."""
+        author = {"displayName": "Someone", "me": False}
+        reply = {"author": author, "content": words, "createTime": "2026-01-03T00:00:00Z", "postId": self.new_id("post")}
+        self._thread("comment", thread_id)["replies"].append(reply)
+        self.revision += 1
+
     def new_id(self, kind: str) -> str:
         self.new_ids += 1
         return f"{kind}.new{self.new_ids}"
