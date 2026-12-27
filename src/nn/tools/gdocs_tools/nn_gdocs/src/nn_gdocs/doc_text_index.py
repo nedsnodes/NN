@@ -36,7 +36,7 @@ class TextRange:
     ends_on_protected_boundary: bool = False
     link: dict[str, Any] | None = None
     link_url: str | None = None
-    link_urls: frozenset[str | None] = frozenset()  # the addresses of its characters, None for text without one; line breaks can't have a link
+    link_addresses: frozenset[str | None] = frozenset()  # the addresses of its characters, None for text without one; line breaks can't have a link
     ends_in_link: bool = False
     link_starts_before: bool = False  # the first character's link is also on the character before it
     link_goes_on: bool = False  # the last character's link is also on the character after it
@@ -387,7 +387,7 @@ def find_text_range(
         ends_on_protected_boundary=protected_flags[last_char_idx],
         link=uniform_link,
         link_url=uniform_url,
-        link_urls=frozenset((obj or {}).get("url") for ch, obj in zip(full_text[found_pos:], span_objs, strict=False) if ch != "\n"),
+        link_addresses=frozenset((obj or {}).get("url") for ch, obj in zip(full_text[found_pos:], span_objs, strict=False) if ch != "\n"),
         ends_in_link=link_objs[last_char_idx] is not None,
         link_starts_before=first_link is not None and _link_at(body_content, starts[found_pos] - 1) == first_link,
         link_goes_on=span_objs[-1] is not None and _link_at(body_content, ends[last_char_idx]) == span_objs[-1],

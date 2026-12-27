@@ -779,7 +779,6 @@ def _build_inline_link_style_requests(
     leaves it alone where it goes on after the new text (``link_goes_on``), because Google gives it to text put in the middle of a link. At the link's
     end, it first takes off the link that the new text gets when the same write has put other text right behind it. A direct edit just sets the link:
     setting the same one on its other words changes nothing, and other changes of the same write may have taken it off the next character.
-    Where the font and color were cleared, every write takes the link off and sets it anew, because only that brings back its blue.
     """
     if not plain_text:
         return []
@@ -792,9 +791,9 @@ def _build_inline_link_style_requests(
     reqs = _font_requests(base_index, plain_text, NamesFound(clears_font=names.clears_font) if keeps_link else names, tab_id)
     whole = _api_range(base_index, base_index + inserted_len, tab_id)
     if keeps_link:
-        if is_suggestion and link_goes_on and not names.clears_font:
+        if is_suggestion and link_goes_on:
             return reqs
-        if is_suggestion or names.clears_font:
+        if is_suggestion:
             reqs.append(_link_request(whole, None))
         return [*reqs, _link_request(whole, effective_uniform_link)]
     if boundary_has_link:
@@ -3429,7 +3428,7 @@ class GoogleDocsClient:
         body = _tab_body(raw, effective_tab, tab_id_only)
         if requested == "AUTO" and write_mode == "SUGGEST" and may_edit_header_directly(body, [(*main_range, text)]):
             write_mode, mode_reason = "EDIT", HEADER_DIRECT_REASON
-        if target.link_urls == {url}:
+        if target.link_addresses == {url}:
             return WriteResult(
                 changed=False,
                 dry_run=dry_run,
