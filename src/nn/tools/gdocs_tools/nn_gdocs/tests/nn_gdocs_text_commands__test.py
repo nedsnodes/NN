@@ -427,29 +427,30 @@ def test_inserted_text_does_not_pick_up_the_link_before_it(google, run_command) 
 
 
 @pytest.mark.parametrize(
-    ("find", "in_one_write", "expected"),
+    ("find", "more", "in_one_write", "expected"),
     [
-        ("page", True, f"See [zebra_crossing NEW]({PAGE}) more now."),
-        ("page", False, f"See [zebra_crossing NEW]({PAGE}) more now."),
-        ("zebra_crossing", True, f"See [NEW]({PAGE}) more[ page]({PAGE}) now."),
-        ("zebra_crossing", False, f"See [NEW]({PAGE}) more[ page]({PAGE}) now."),
-        ("crossing", True, f"See [zebra_NEW]({PAGE}) more[ page]({PAGE}) now."),
+        ("page", " more", True, f"See [zebra_crossing NEW]({PAGE}) more now."),
+        ("page", " more", False, f"See [zebra_crossing NEW]({PAGE}) more now."),
+        ("page", f"[ more]({URL}other)", True, f"See [zebra_crossing NEW]({PAGE})[ more]({URL}other) now."),
+        ("zebra_crossing", " more", True, f"See [NEW]({PAGE}) more[ page]({PAGE}) now."),
+        ("zebra_crossing", " more", False, f"See [NEW]({PAGE}) more[ page]({PAGE}) now."),
+        ("crossing", " more", True, f"See [zebra_NEW]({PAGE}) more[ page]({PAGE}) now."),
     ],
-    ids=["last_word", "last_word_text_pending_before", "first_word", "first_word_text_pending_before", "letters_inside"],
+    ids=["last_word", "last_word_text_pending_before", "last_word_another_link", "first_word", "first_word_text_pending_before", "letters_inside"],
 )
-def test_a_replacement_in_a_link_beside_suggested_text_leaves_the_rest_as_it_is(google, run_command, run_mcp_tool, find, in_one_write, expected) -> None:
+def test_a_replacement_in_a_link_beside_suggested_text_leaves_the_rest_as_it_is(google, run_command, run_mcp_tool, find, more, in_one_write, expected) -> None:
     doc = _add_linked(google, SUGGEST_HEADER)
     before = doc.view()
     if in_one_write:
-        out = _apply(run_mcp_tool, google, {"op": "replace", "find": find, "text": "NEW"}, {"op": "insert_after", "find": find, "text": " more"})
-        ids = {suggestion_id for change in out["changes"] for suggestion_id in change["suggestion_ids"]}
-        assert out["output_state"] == "applied" and ids == {s["suggestionId"] for s in doc.suggestions}, (out, doc.suggestions)
+        out = _apply(run_mcp_tool, google, {"op": "replace", "find": find, "text": "NEW"}, {"op": "insert_after", "find": find, "text": more})
+        assert out["output_state"] == "applied", out
+        assert [change["suggestion_ids"] for change in out["changes"]] == [[s["suggestionId"] for s in doc.suggestions]] * 2, (out, doc.suggestions)
     else:
-        assert run_command("suggest-insert", google.doc_id, "--after", find, "--text", " more").state == "ok"
+        assert run_command("suggest-insert", google.doc_id, "--after", find, "--text", more).state == "ok"
         assert run_command("suggest-replace", google.doc_id, "--find", find, "--replace", "NEW").state == "ok"
     assert doc.view() == f"{SUGGEST_HEADER}{expected}\n" and doc.view(accepted=False) == before, doc.view()
     _assert_only_pending(doc, find, "NEW more")
-    assert len(doc.suggestions) == (1 if in_one_write else 2), doc.suggestions
+    assert len(doc.suggestions) <= (1 if in_one_write else 2), doc.suggestions  # Google may make one of two that touch
 
 
 @pytest.mark.parametrize(
