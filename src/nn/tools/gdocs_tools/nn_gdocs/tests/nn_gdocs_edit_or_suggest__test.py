@@ -204,7 +204,7 @@ def test_every_read_says_what_kind_of_doc_it_is_also_without_the_header(google, 
 RULES_FOR_EVERY_DOC = [
     ("only the user", "#edit", "#suggest", "tag"),
     ("doc_change_list_apply", "one"),
-    ("every", "thread", "done", "suggested", "suggestion ids", "question", "deferred"),
+    ("every", "thread", "done", "suggested", "suggestion ids", "question", "deferred", "answered"),
     ("never resolve", "user"),
     ("gdocs_tools__runbook", "read"),
 ]
@@ -213,7 +213,7 @@ RULES_FOR_A_SUGGEST_DOC = [
     ("pac", "directly", "--mode edit", "apart"),
     ("every other", "suggestion", "header line"),
     ("rule", "pac", "only", "user", "approved"),
-    ("agents", "always", "user", "yes", "pac"),
+    ("agents", "only suggest", "pac", "no yes"),
     ("edit-replace-all", "format-tables", "refused"),
 ]
 RULES_FOR_AN_EDIT_DOC = [("edit-replace-all", "no one else", "edits", "comments")]

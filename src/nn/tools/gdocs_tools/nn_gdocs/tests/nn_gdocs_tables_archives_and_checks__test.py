@@ -1265,6 +1265,7 @@ def test_a_cold_read_that_can_not_be_checked_fails_no_command(google, cold_read_
 def test_the_mcp_server_gives_short_instructions_and_only_the_promised_tools(google) -> None:
     server = sys.modules["nn_gdocs.nn_gdocs_mcp_server"].mcp
     assert 0 < len(server.instructions.split()) <= 300
+    assert "In AGENTS, only suggest" in server.instructions and "Answered" in server.instructions
     tools = {tool.name: tool for tool in asyncio.run(server.list_tools())}
     without_one = {"delete_dead_threads", "doc_draft_save", "doc_draft_apply", "docs_text_find", "link_doc_names", "list_changes"}
     without_one |= {"check_table_widths", "check_cold_read", "notified_agents_change", "auth_status"}

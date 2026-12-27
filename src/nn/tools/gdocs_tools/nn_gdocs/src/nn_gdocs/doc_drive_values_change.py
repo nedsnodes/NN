@@ -1,8 +1,9 @@
-"""Set a doc's owner, or record its full review or the user's approval, in Drive's file properties.
+"""Set a doc's owner, its full review, the user's approval, or the agents that hear about the user's edits, in Drive's file properties.
 
-Where the doc's header still has the old field (Owner, #last_full_review or #last_user_approval), it is changed too, so that programs which read
-only the header stay right until all headers are shortened; a missing one is never added. The user sees an approval as #live or #aspirational in the
-header, so that tag is written before the approval in Drive. A write that is cut short is finished by the same command again.
+Where the doc's header still has the old field (Owner, #last_full_review, #last_user_approval or Notified of user edits), it is changed too, so that
+programs which read only the header stay right until all headers are shortened. A missing one is never added, and an agent to notify is added only in Drive.
+The user sees an approval as #live or #aspirational in the header, so that tag is written before the approval in Drive. A write that is cut short is
+finished by the same command again.
 """
 
 from __future__ import annotations
@@ -17,24 +18,38 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
+import httpx
+
 from nn_gdocs.doc_drive_values import (
     FAST_REVIEW,
     FINGERPRINT_PATTERN,
     FULL_REVIEW,
     HEADER_TAG_RES,
+    NOTIFIED_PREFIX,
     TIME_PATTERN,
     USER_APPROVAL,
     DatedValue,
     DriveValues,
+    all_notified_agents,
     date_on_record,
     header_date,
     text_fingerprint,
 )
-from nn_gdocs.doc_header_edit import OWNER_RE, HeaderEdit, HeaderEntryError, check_header_edits, doc_owner, first_tab_text, plan_header_value, plan_status_tag
-from nn_gdocs.google_docs_client import GoogleDocsClient, doc_url, extract_doc_id
-from nn_gdocs.nn_agents_config import find_agent
+from nn_gdocs.doc_header_edit import (
+    OWNER_RE,
+    HeaderEdit,
+    HeaderEntryError,
+    check_header_edits,
+    doc_owner,
+    first_tab_text,
+    plan_header_value,
+    plan_notified_removal,
+    plan_status_tag,
+)
+from nn_gdocs.doc_text_index import TextRange, select_tab
+from nn_gdocs.google_docs_client import GoogleDocsClient, build_insert_after_requests, doc_url, extract_doc_id
+from nn_gdocs.nn_agents_config import find_agent, is_same_agent
 from nn_gdocs.nn_gdocs_errors import RevisionConflictError, WriteUnconfirmedError
-from nn_gdocs.notified_agents import build_header_requests
 
 CHANGES_LOG = Path.home() / ".local" / "state" / "NN_logs" / "tools" / "gdocs_tools" / "doc_drive_values.jsonl"  # kept for good: Drive has no history
 _TRIES = 3
@@ -71,8 +86,11 @@ def _unchanged(state: str, reason: str, found: dict[str, Any], values: DriveValu
     return {"output_state": state, "changed": False, **found, "header_changes": [], **values.as_JSON(), "reasons": [reason], "warnings": []}
 
 
-def _how_to_finish(exc: RuntimeError, has_edits: bool, is_header_done: bool, approved_at: str | None) -> str:
-    """The error for a write that failed: what is written, and how to finish. approved_at is the doc's version, if the command records an approval."""
+def _how_to_finish(exc: RuntimeError, has_edits: bool, is_header_done: bool, approved_at: str | None, pinned_at: str | None) -> str:
+    """The error for a write that failed: what is written, and how to finish.
+
+    approved_at is the doc's version, if the command records an approval, and pinned_at if another command got --if_revision_id.
+    """
     is_unclear = isinstance(exc, WriteUnconfirmedError)
     what = exc.what if isinstance(exc, WriteUnconfirmedError) else str(exc)
     again = "run the same command again once: it writes only what is still missing"
@@ -86,27 +104,52 @@ def _how_to_finish(exc: RuntimeError, has_edits: bool, is_header_done: bool, app
         done = f"{'The header is changed already. ' if is_header_done else ''}Drive {'may not have' if is_unclear else 'does not have'} the new value"
         if approved_at:
             again += f". Give it --if_revision_id {approved_at}, so that it covers no other text than now"
+        elif is_header_done and pinned_at:
+            again += f". Give it --if_revision_id {pinned_at}, the version after the change of the header"
     return f"{done}: {what}. To finish, {again}. If it fails the same way, tell tools_manager."
 
 
+def build_header_requests(raw: dict[str, Any], edits: list[tuple[int, int, str]]) -> list[dict[str, Any]]:
+    """The requests for these edits of the first tab. New text takes the font of the text that it replaces or stands behind."""
+    tab = select_tab(raw)[1]
+    requests: list[dict[str, Any]] = []
+    for start, end, text in sorted(edits, reverse=True):  # the last first, so that each leaves the others' places as they are
+        if text:  # ends_in_link: a link on the name in front doesn't spread to it
+            place = TextRange(start_index=end, end_index=end, tab_id=tab, ends_in_link=True)
+            requests += build_insert_after_requests(place, text, write_mode="EDIT")["requests"]
+        if start < end:
+            requests.append({"deleteContentRange": {"range": {"startIndex": start, "endIndex": end, **({"tabId": tab} if tab else {})}}})
+    return requests
+
+
 def _change(
-    client: GoogleDocsClient, doc_id_or_url: str, plan: Plan, *, command: str, why: dict[str, str], if_revision_id: str | None = None, dry_run: bool
+    client: GoogleDocsClient,
+    doc_id_or_url: str,
+    plan: Plan,
+    *,
+    command: str,
+    why: dict[str, str],
+    if_revision_id: str | None = None,
+    may_have_breaks: bool = False,
+    dry_run: bool,
 ) -> dict[str, Any]:
     """Write what plan asks for, first in the header and then in Drive, and return the command's result."""
     doc_id = extract_doc_id(doc_id_or_url)
     for tries_left in reversed(range(1 if if_revision_id else _TRIES)):
+        old = client.get_drive_values(doc_id)  # before the doc, so that an agent noted after the read of the doc isn't taken away
         raw = client.get_raw_doc(doc_id, include_comments=False)
-        old, revision = client.get_drive_values(doc_id), raw.get("revisionId")
+        revision = raw.get("revisionId")
 
         found = {"dry_run": dry_run, "document_id": doc_id, "url": doc_url(doc_id), "revision_id": revision}
         if if_revision_id and revision != if_revision_id:
             return _unchanged("conflict", "the doc has changed since the read that --if_revision_id names", found, old)
         try:
             new, edits = plan(raw, old)
-            check_header_edits(raw, edits)
+            check_header_edits(raw, edits, may_have_breaks=may_have_breaks)
         except HeaderEntryError as exc:
             return _unchanged("refused", str(exc), found, old)
-        properties = {name: value for name, value in new.as_properties().items() if value != old.as_properties()[name]}
+        before, after = old.as_properties(), new.as_properties()
+        properties = {name: after.get(name) for name in before | after if after.get(name) != before.get(name)}
         header_changes = [{"old": first_tab_text(raw, start, end), "new": new_text} for start, end, new_text in edits]
         done = {
             "output_state": "ok",
@@ -119,7 +162,15 @@ def _change(
         }
         if dry_run or not done["changed"]:
             return done
-        entry = {"command": command, "document_id": doc_id, "title": raw.get("title"), "old": old.as_JSON(), "new": new.as_JSON(), **why}
+        entry = {
+            "command": command,
+            "document_id": doc_id,
+            "title": raw.get("title"),
+            "old": old.as_JSON(),
+            "new": new.as_JSON(),
+            "header_changes": header_changes,
+            **why,
+        }
         is_header_done = False
         try:
             if edits:
@@ -135,7 +186,8 @@ def _change(
         except RuntimeError as exc:
             is_unclear = isinstance(exc, WriteUnconfirmedError)
             _log({**entry, "outcome": "unconfirmed" if is_unclear else "failed"}, client.account)
-            raise RuntimeError(_how_to_finish(exc, bool(edits), is_header_done, revision if command == "doc_approval_record" else None)) from exc
+            approved_at = revision if command == "doc_approval_record" else None
+            raise RuntimeError(_how_to_finish(exc, bool(edits), is_header_done, approved_at, revision if if_revision_id else None)) from exc
         _log({**entry, "outcome": "done"}, client.account)
         return {**done, "revision_id": revision}
     raise AssertionError("the last try returns")
@@ -203,15 +255,79 @@ def record_approval(
     given = _checked_time(time) if time else None
 
     def plan(raw: dict[str, Any], old: DriveValues) -> tuple[DriveValues, list[HeaderEdit]]:
-        edits = plan_status_tag(raw, tag)
         if tag is None:
-            return replace(old, user_approval=None), edits + _plan_date(raw, USER_APPROVAL, "pending")
+            return replace(old, user_approval=None), plan_status_tag(raw, tag) + _plan_date(raw, USER_APPROVAL, "pending")
         now = DatedValue(given) if given else DatedValue(_now(), text_fingerprint(raw, suggestions_accepted=False))
         kept = _later(date_on_record(raw, old.user_approval, USER_APPROVAL), now)
+        edits = [] if kept.time > now.time else plan_status_tag(raw, tag)  # the tag belongs to the later approval
         return replace(old, user_approval=kept), edits + _plan_date(raw, USER_APPROVAL, kept.time)
 
     why = {"tag": tag or "", "approved_by_user": approved_by_user.strip(), "said_in": said_in.strip()}
     return _change(client, doc, plan, command="doc_approval_record", why=why, if_revision_id=if_revision_id, dry_run=dry_run)
+
+
+def change_notified_agents(
+    client: GoogleDocsClient,
+    doc: str,
+    *,
+    add: str = "",
+    remove: str = "",
+    remove_all: bool = False,
+    if_revision_id: str | None = None,
+    dry_run: bool = False,
+) -> dict[str, Any]:
+    """Add an agent to those that hear about the user's edits, or remove one or all. The doc's owner hears about them anyway, so it isn't added.
+
+    With if_revision_id, it writes only if the doc hasn't changed since that read, and a removal is undone if the doc changes before it is done.
+    notified_agents in the result is missing if the names aren't known.
+    """
+    agent = find_agent(add) if add else None
+    if add and not agent:
+        raise ValueError(f"{add!r} isn't one of the agents in nn-agents.json, so no message could reach it")
+    names: list[str] | None = None
+    times: dict[str, str] = {}
+
+    def is_gone(name: str) -> bool:
+        return remove_all or (bool(remove) and is_same_agent(name, remove))
+
+    def plan(raw: dict[str, Any], old: DriveValues) -> tuple[DriveValues, list[HeaderEdit]]:
+        nonlocal names, times
+        names, times = all_notified_agents(raw, old), old.notified_agent_times
+        if agent:
+            is_told = any(is_same_agent(agent, name) for name in [*names, old.owner or doc_owner(raw) or ""])
+            return (old if is_told else replace(old, notified_agent_times={**old.notified_agent_times, agent: _now()})), []
+        kept = {name: time for name, time in times.items() if not is_gone(name)}
+        return replace(old, notified_agent_times=kept), plan_notified_removal(raw, remove=remove)
+
+    done = _change(client, doc, plan, command="notified_agents_change", why={}, if_revision_id=if_revision_id, may_have_breaks=True, dry_run=dry_run)
+    if names is None:
+        return done
+    if if_revision_id and not agent and done["changed"] and not dry_run:
+        failure: Exception | None = None
+        try:
+            has_changed = client.get_raw_doc(done["document_id"], include_comments=False).get("revisionId") != done["revision_id"]
+        except (RuntimeError, httpx.HTTPError) as exc:
+            has_changed, failure = True, exc
+        if has_changed:  # an agent that suggested something meanwhile may have relied on its name, which was there until now
+            gone = {name: times.get(name) or _now() for name in names if is_gone(name)}
+            entry = {"command": "notified_agents_change", "document_id": done["document_id"], "restored": gone}
+            try:
+                client.set_drive_properties(done["document_id"], {NOTIFIED_PREFIX + name: time for name, time in gone.items()})
+            except RuntimeError as exc:
+                _log({**entry, "outcome": "unconfirmed" if isinstance(exc, WriteUnconfirmedError) else "failed"}, client.account)
+                raise RuntimeError(
+                    f"Add these agents again, if they are missing, with nn-gdocs --account {client.account} notified_agents_change {done['document_id']} "
+                    f"--add AGENT: {', '.join(gone)}. The doc may have changed during their removal, and they couldn't be put back ({exc})."
+                ) from exc
+            _log({**entry, "outcome": "done"}, client.account)
+            if failure:
+                why = f"{type(failure).__name__}: {' '.join(str(failure).split())}"
+                raise RuntimeError(f"The names are in Drive again, because the doc couldn't be read after their removal ({why}). Try again later.") from failure
+            restored = {"changed": bool(done["header_changes"]), "notified_agents": names, "notified_agent_times": {**times, **gone}, "revision_id": None}
+            return {**done, **restored, "output_state": "conflict", "reasons": ["the doc changed during the removal, so the names are in Drive again"]}
+    if done["output_state"] == "ok":
+        names = [*(name for name in names if not is_gone(name)), *([agent] if agent and done["changed"] else [])]
+    return {**done, "notified_agents": names}
 
 
 if __name__ == "__main__":

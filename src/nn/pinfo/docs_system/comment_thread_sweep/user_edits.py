@@ -1,11 +1,11 @@
-"""Tell a doc's Owner, and the agents its header names under "Notified of user edits", what the user decided and wrote there.
+"""Tell a doc's Owner, and the agents that nn-gdocs notes for it because they suggested or asked something there, what the user decided and wrote there.
 
 The user's decisions are on agents' suggestions. What they wrote is a comment or reply that no agent has answered yet. So an agent that waits for
 the user can go on without the user saying in chat that they are done. It posts nothing in the docs. Finding all this takes no model. Each message
 does, as in unanswered_comments.
 
 Each doc gives each recipient one message per run. The state file keeps, for each decision and post, who is to be told and who still waits. That is
-settled when it is first found, so an agent that joins the header entry later gets no old news. doc_change_watcher and the daily timer may run this
+settled when it is first found, so an agent that is noted later gets no old news. doc_change_watcher and the daily timer may run this
 at the same time, so a lock covers each doc's messages from reading the state file to writing it.
 """
 
@@ -90,7 +90,7 @@ def find_user_edits(
         "decisions": decisions,
         "still_open": still_open,
         "new_comments": new_comments,
-        "notified_agents": doc.get("notified_agents") or [],
+        "notified_agents": doc["notified_agents"],
     }
 
 
@@ -141,16 +141,18 @@ def build_user_edits_message(doc: dict[str, Any], recipient: str, others: list[s
         parts.append("\n".join([f"The user {'also wrote there' if doc['decisions'] else f'wrote in {place}'}:", *lines]))
         parts.append(
             "The agent whose question or suggestion the user's words are about does what they ask and answers in the thread; for any other thread, the doc's "
-            "Owner does. Start the answer with Done, Suggested, Question or Deferred, and leave the thread open."
+            "Owner does. Start the answer with Done, Suggested, Question, Deferred or Answered, and leave the thread open."
         )
-    why = "you own the doc, or because it has no live owner" if is_for_owner else 'the doc\'s header names you under "Notified of user edits"'
+    listed = [normalize_agent_name(name) for name in doc["notified_agents"]]
+    named = "you" if recipient in listed else LEADER
+    why = "you own the doc, or because it has no live owner" if is_for_owner else f"the agents to tell about this doc include {named}"
     sent_too = f"It also goes to {', '.join(others)}." if others else "It goes to nobody else."
     parts.append(f"You get this once, because {why}. {sent_too}")
-    if is_for_owner:  # the header may not name everyone: an agent's name comes into it only with its next suggestion or question
+    if is_for_owner:  # an agent that did so without nn-gdocs, or before nn-gdocs noted names, isn't known
         parts.append(
             "If another agent, not named here, made one of these suggestions, asked the user something there or waits for an answer, please tell that agent."
         )
-    if recipient == LEADER_CONTACT and LEADER in (normalize_agent_name(name) for name in (doc["owner"], *doc["notified_agents"])):
+    if recipient == LEADER_CONTACT and LEADER in (normalize_agent_name(doc["owner"]), *listed):
         parts.append(f"It is also meant for {LEADER}, which a program can't message: please pass it on.")
     return "\n\n".join(parts)
 

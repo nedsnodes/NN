@@ -367,7 +367,7 @@ class WriteResult(BaseModel):
     mode_reason: str | None = None  # set when the mode was picked from the doc's tag (AUTO)
     warnings: list[str] = []
     how_to_change: str | None = Field(default=None, exclude=True)  # only the command prints it, so model_dump leaves it out
-    is_agent_settled: bool = Field(default=False, exclude=True)  # by the read before this write, notified_agents.py needn't add the calling agent
+    is_agent_settled: bool = Field(default=False, exclude=True)  # by the read before this write, notified_agents.py needn't note the calling agent
 
 
 def _current_UTC_minute() -> str:
@@ -2371,14 +2371,14 @@ def how_to_change(raw: dict[str, Any], tab_id: str | None, tab_id_only: bool) ->
     tag = (
         "#suggest doc: first sort your changes. PAC (NN_glossary), such as a new name, a link, a typo or another one-line change that alters no rule, "
         "needs no approval: make it directly, with --mode edit, in a call apart from the others. With the edit commands and doc_change_list_apply, "
-        "every other change becomes a suggestion by itself, except one inside a header line. A change that alters a rule is PAC there only if the user approved it. A change to AGENTS always needs the "
-        "user's yes, even PAC. edit-replace-all and format-tables can't make suggestions, so they are refused without --mode edit, which is only for PAC."
+        "every other change becomes a suggestion by itself, except one inside a header line. A change that alters a rule is PAC there only if the user approved it. In the doc AGENTS, only suggest "
+        "changes, even PAC, without --mode edit; a suggestion there needs no yes first. edit-replace-all and format-tables can't make suggestions, so they are refused without --mode edit, which is only for PAC."
         if is_suggest
         else "#edit doc: edit it directly, but use edit-replace-all only if no one else edits or comments on it."
     )
     return (
         f"{tag} Only the user changes the #edit or #suggest tag. Send several changes as one doc_change_list_apply (its --help gives the format). "
-        "Reply on every thread you act on, starting with Done, Suggested (then name the suggestion IDs), Question or Deferred, and never resolve the user's threads. "
+        "Reply on every thread you act on, starting with Done, Suggested (then name the suggestion IDs), Question, Deferred or Answered, and never resolve the user's threads. "
         "Before you create, trash or export a doc, change tables, links or layout, or make a change that these lines don't cover, read gdocs_tools__runbook."
         f"{'' if notified_agents(raw) is None else f' {NOTIFIED_HOW}'}"
     )
@@ -2843,7 +2843,7 @@ class GoogleDocsClient:
         """Read a Google Doc and return text, inline suggestions, links, comments, and threads.
 
         With ``short_links``, a link to an NN doc by its title reads as [[TITLE]], and ``links`` leaves it out. With ``drive_values``, the
-        result also has the doc's owner, last full review and approval, which Drive is asked for while Google Docs gives the text.
+        result also has the doc's owner, last full review, approval and notified agents, which Drive is asked for while Google Docs gives the text.
         """
         doc_id, effective_tab, tab_id_only = self._resolve_doc_and_tab(doc_id_or_url, tab_id)
         values: dict[str, Any] = {}
@@ -2863,7 +2863,6 @@ class GoogleDocsClient:
         if line := cold_read_line(raw):
             out["cold_read"] = line
         out["how_to_change"] = how_to_change(raw, effective_tab, tab_id_only)
-        out["notified_agents"] = notified_agents(raw) or []
         return {**out, **values}
 
     def get_drive_values(self, doc_id: str) -> DriveValues:
@@ -2879,7 +2878,10 @@ class GoogleDocsClient:
             why = f"HTTP {resp.status_code}"
         except (httpx.HTTPError, ValueError) as exc:
             why = type(exc).__name__
-        return None, f"Drive didn't give the doc's owner, last full review and approval ({why}), so they aren't known. Read again if you need them."
+        return (
+            None,
+            f"Drive didn't give the doc's owner, last full review, approval and notified agents ({why}), so they aren't known. Read again if you need them.",
+        )
 
     def set_drive_properties(self, doc_id: str, properties: dict[str, str | None]) -> None:
         """Set some of the file's Drive properties, and take away those that are None. The others stay."""

@@ -7,11 +7,14 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import sys
 from pathlib import Path
 from typing import Any
 
 AGENTS_CONFIG = Path.home() / ".config" / "nn-agents" / "nn-agents.json"
+AGENTS_ROSTER = Path(__file__).resolve().parents[5] / "agent_systems" / "named_agents" / "agents_roster.md"
+_LIVE_AGENT_ROW_RE = re.compile(r"^\| `([\w-]+)` \|.*\| yes \|$", re.MULTILINE)
 
 
 def scratchpad_id() -> str | None:
@@ -57,13 +60,15 @@ def is_same_agent(a: str, b: str) -> bool:
 
 
 def find_agent(name: str) -> str | None:
-    """The named agent that name means, as nn-agents.json spells it, or None.
+    """The named agent that name means, as nn-agents.json spells it, or None. nn-leader isn't in that list and counts all the same.
 
-    Raises ValueError if that list can't be used, except for nn-leader, which isn't in it.
+    On the Mac, that file has no list of agents, so there the live agents of the exported agents_roster count. Raises ValueError if neither can be used.
     """
     if is_same_agent(name, "nn-leader"):
         return "nn-leader"
     agents = _setting("agents")
+    if agents is None and _setting("folder_id") and AGENTS_ROSTER.exists():
+        agents = dict.fromkeys(_LIVE_AGENT_ROW_RE.findall(AGENTS_ROSTER.read_text(encoding="utf-8")))
     if not isinstance(agents, dict):
         raise ValueError(f"agents in {AGENTS_CONFIG} can't be read, so nobody can tell whether {name} is an agent")  # noqa: TRY004 - a bad setting, not a bad argument
     return next((agent for agent in agents if is_same_agent(agent, name)), None)

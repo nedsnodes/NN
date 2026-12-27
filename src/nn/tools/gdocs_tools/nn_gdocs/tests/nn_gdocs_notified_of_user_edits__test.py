@@ -1,4 +1,4 @@
-"""tools__contract, section 12: the header entry "Notified of user edits", and the command notified_agents_change."""
+"""tools__contract, section 12: the agents that hear about the user's edits, in Drive and in older headers, and the command notified_agents_change."""
 
 from __future__ import annotations
 
@@ -6,6 +6,7 @@ import copy
 import json
 import os
 import re
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import httpx
@@ -95,6 +96,23 @@ def _assert_header(doc, header: str) -> None:
     assert not any(token.get("style_changes") for token in doc.tokens[: len(header) + 1])
 
 
+def _noted(doc) -> dict[str, str]:
+    """The agents in Drive, each with its time."""
+    return {name.removeprefix("nn_notified_"): time for name, time in doc.drive.get("properties", {}).items() if name.startswith("nn_notified_")}
+
+
+def _note(doc, *names: str, time: str = OLD_TIME):
+    doc.drive["properties"] = doc.drive.get("properties", {}) | {f"nn_notified_{name}": time for name in names}
+    return doc
+
+
+def _assert_noted(doc, header: str, *names: str) -> None:
+    """These agents are in Drive, and the header is as it was."""
+    assert set(_noted(doc)) == set(names), _noted(doc)
+    assert all(re.fullmatch(r"\d{4}-\d\d-\d\dT\d\d:\d\dZ", time) for time in _noted(doc).values())
+    _assert_header(doc, header)
+
+
 def _warned(out: dict, *words: str) -> bool:
     return any(all(word in warning for word in words) for warning in out.get("warnings") or [])
 
@@ -153,7 +171,7 @@ def test_an_agent_that_suggests_or_asks_is_added_directly(google, run, add_page,
         google.writes_received = 0
         result = run([word.replace("beta", "beta" if names == [ONE] else "end") for word in argv])
         assert (result.state, result.out["changed"], google.writes_received) == ("ok", True, 2), result
-        _assert_header(doc, header(*names))
+        _assert_noted(doc, header(), *names)
     threads = {"edit-replace": (1, 2), "comment": (3, 0), "reply": (1, 0)}[argv[0]]
     pending = {mark for token in doc.tokens for mark in [*token.get("inserted_by", []), *token.get("deleted_by", [])]}
     assert (len(doc.comments), len(pending)) == threads and len(doc.suggestions) == len(pending)
@@ -163,7 +181,7 @@ def test_a_suggestion_on_an_edit_doc_adds_the_agent(run, add_page, act_as) -> No
     doc = add_page(_header(kind="#edit"))
     act_as(ONE)
     assert run(["suggest-replace", *SUGGEST[1:]]).state == "ok"
-    _assert_header(doc, _header(ONE, kind="#edit"))
+    _assert_noted(doc, _header(kind="#edit"), ONE)
 
 
 def test_a_change_list_of_which_one_suggestion_is_made_adds_the_agent(run, add_page, act_as, tmp_path) -> None:
@@ -171,7 +189,7 @@ def test_a_change_list_of_which_one_suggestion_is_made_adds_the_agent(run, add_p
     act_as(ONE)
     result = run(["doc_change_list_apply", *_changes(tmp_path, REPLACE, MISSING)])
     assert (result.state, result.exit_code) == ("partly_applied", 1), result
-    _assert_header(doc, _header(ONE))
+    _assert_noted(doc, _header(), ONE)
 
 
 LINK = "https://example.com/"
@@ -190,7 +208,7 @@ def test_every_command_that_suggests_adds_the_agent(run, add_page, act_as, argv)
     act_as(ONE)
     result = run(argv)
     assert (result.state, result.out["revision_id"]) == ("ok", doc.revision_id), result
-    _assert_header(doc, _header(ONE))
+    _assert_noted(doc, _header(), ONE)
 
 
 @KINDS
@@ -199,7 +217,7 @@ def test_a_change_list_with_only_a_question_adds_the_agent(run, add_page, act_as
     doc = add_page(_header(kind=kind))
     act_as(ONE)
     assert run(["doc_change_list_apply", *_changes(tmp_path, change)]).state == "applied"
-    _assert_header(doc, _header(ONE, kind=kind))
+    _assert_noted(doc, _header(kind=kind), ONE)
 
 
 def test_a_change_list_for_two_docs_adds_the_agent_to_each(google, run, add_page, act_as, tmp_path) -> None:
@@ -208,19 +226,18 @@ def test_a_change_list_for_two_docs_adds_the_agent_to_each(google, run, add_page
     act_as(ONE)
     result = run(["doc_change_list_apply", *_changes(tmp_path, REPLACE, {**QUESTION, "doc": second.doc_id})])
     assert result.state == "applied" and [doc["revision_id"] for doc in result.out["docs"]] == [first.revision_id, second.revision_id], result
-    _assert_header(first, _header(ONE))
-    _assert_header(second, _owner_last(ONE))
+    _assert_noted(first, _header(), ONE)
+    _assert_noted(second, _owner_last(), ONE)
 
 
-def test_a_change_list_for_two_tabs_adds_the_agent_after_all_its_changes(google, run_command, act_as, tmp_path) -> None:
-    """The new entry holds the word user, and must not shift the match that a change names."""
-    doc = google.add(google.text(_header(kind="#edit").replace(f" · #last_edit: {OLD_TIME}", "") + "A user and a user.\n"))
+def test_a_change_list_for_two_tabs_notes_the_agent_once(google, run_command, act_as, tmp_path) -> None:
+    doc = google.add(google.text(_header(kind="#edit") + "A user and a user.\n"))
     google.add_tab(doc, google.text(BODY))
     link = f"https://docs.google.com/document/d/{google.doc_id}/edit?tab="
     act_as(ONE)
-    changes = [{**QUESTION, "doc": link + "t.second"}, {"op": "replace", "find": "user", "occurrence": 1, "text": "NEW", "doc": link + "t.0"}]
+    changes = [{**QUESTION, "doc": link + "t.second"}, {**QUESTION, "find": "user", "occurrence": 1, "doc": link + "t.0"}]
     assert run_command("doc_change_list_apply", *_changes(tmp_path, *changes)).state == "applied"
-    assert doc.text() == _header(ONE, kind="#edit").replace(f" · #last_edit: {OLD_TIME}", "") + "A NEW and a user.\n"
+    assert list(_noted(doc)) == [ONE] and google.writes_received == 3
 
 
 TOOLS = {
@@ -242,7 +259,7 @@ def test_the_mcp_tools_add_the_agent_too(google, run_mcp_tool, add_page, act_as,
     act_as(ONE)
     out = run_mcp_tool(tool, doc_id_or_url=google.doc_id, **arguments)
     assert (out["output_state"], out["revision_id"]) == ("applied" if "changes" in arguments else "ok", doc.revision_id), out
-    _assert_header(doc, _header(ONE))
+    _assert_noted(doc, _header(), ONE)
 
 
 NOT_ADDED = {
@@ -251,7 +268,7 @@ NOT_ADDED = {
     "comment_that_asks_nothing": (_header(), ["comment", "--quote", "beta", "--text", "No question here."]),
     "reply_that_asks_nothing": (_header(), ["reply", "--comment-id", "comment.a", "--text", "Done."]),
     "dry_run": (_header(), [*SUGGEST, "--dry-run"]),
-    "in_the_entry_already": (_header(TWO, ONE), SUGGEST),
+    "in_the_header_already": (_header(TWO, ONE), SUGGEST),
 }
 
 
@@ -303,9 +320,27 @@ each_unwritable_header = pytest.mark.parametrize("make_header", UNWRITABLE.value
 
 @each_unwritable_header
 @pytest.mark.parametrize("argv", [["suggest-replace", *SUGGEST[1:]], ASK], ids=["suggestion", "question"])
-def test_an_entry_that_can_not_be_direct_is_not_written(google, run, same_as_without_an_agent, make_header, argv) -> None:
-    without, with_agent = same_as_without_an_agent(make_header(google), lambda: run(argv))
-    assert len(with_agent) == len(without) + 1 and _warned({"warnings": with_agent}, ONE)
+def test_an_agent_is_noted_whatever_the_header_is_like(google, run, add_page, act_as, make_header, argv) -> None:
+    doc = add_page(make_header(google))
+    act_as(ONE)
+    result = run(argv)
+    assert result.state == "ok" and not result.out.get("warnings") and list(_noted(doc)) == [ONE], result
+
+
+@pytest.mark.parametrize(("minutes", "is_renewed"), [(5, False), (55, False), (65, True), (60 * 24 * 9, True)])
+def test_the_time_is_renewed_when_it_is_more_than_an_hour_old(google, run, add_page, act_as, minutes, is_renewed) -> None:
+    old = (datetime.now(UTC) - timedelta(minutes=minutes)).strftime("%Y-%m-%dT%H:%MZ")
+    doc = _note(add_page(_header()), ONE, time=old)
+    act_as(ONE)
+    assert run(SUGGEST).state == "ok"
+    assert (_noted(doc)[ONE] > old, google.writes_received) == (is_renewed, 1 + is_renewed)
+
+
+def test_the_owner_in_drive_is_not_noted(google, run, add_page, act_as) -> None:
+    doc = add_page("Parent: NN · #suggest\n")
+    doc.drive["properties"] = {"nn_owner": ONE}
+    act_as(ONE)
+    assert run(SUGGEST).state == "ok" and not _noted(doc) and google.writes_received == 1
 
 
 def _others_change_the_doc(google, writes: range) -> None:
@@ -315,23 +350,20 @@ def _others_change_the_doc(google, writes: range) -> None:
 
 
 @pytest.mark.parametrize("argv", [SUGGEST, ASK], ids=["suggestion", "question"])
-@pytest.mark.parametrize("failure", [403, 500, httpx.ReadTimeout, "conflicts"], ids=lambda failure: getattr(failure, "__name__", str(failure)))
+@pytest.mark.parametrize("failure", [403, 500, httpx.ReadTimeout], ids=lambda failure: getattr(failure, "__name__", str(failure)))
 def test_a_failed_write_of_the_entry_only_gives_a_warning(google, run, add_page, act_as, argv, failure) -> None:
     add_page(_header())
     act_as(None)
     alone = run(argv)
     doc = add_page(_header())
     google.writes_received = 0
-    if failure == "conflicts":
-        _others_change_the_doc(google, range(2, 100))
-    else:
-        google.after_write = lambda: setattr(google, "write_failure", failure)
+    google.after_write = lambda: setattr(google, "write_failure", failure)
     act_as(ONE)
     result = run(argv)
     assert (result.state, result.out["changed"], result.exit_code) == (alone.state, alone.out["changed"], alone.exit_code) == ("ok", True, 0), result
     assert _warned(result.out, ONE, "notified_agents_change"), result
-    assert google.writes_received == 4 if failure == "conflicts" else 2 <= google.writes_received <= 4
-    _assert_header(doc, _header())
+    assert 2 <= google.writes_received <= 4
+    _assert_noted(doc, _header())
 
 
 def test_an_entry_whose_answer_is_lost_is_there_once(google, run, add_page, act_as) -> None:
@@ -344,31 +376,25 @@ def test_an_entry_whose_answer_is_lost_is_there_once(google, run, add_page, act_
     act_as(ONE)
     result = run(SUGGEST)
     assert (result.state, result.out["changed"], result.exit_code) == ("ok", True, 0), result
-    _assert_header(doc, _header(ONE))
+    _assert_noted(doc, _header(), ONE)
 
 
-@pytest.mark.parametrize("trouble", ["failed_read", "no_revision_id"])
-def test_an_entry_that_can_not_be_tied_to_a_read_is_not_written(google, run, add_page, act_as, trouble) -> None:
+def test_an_agent_is_not_noted_when_the_doc_can_not_be_read(google, run, add_page, act_as) -> None:
     doc = add_page(_header())
-    if trouble == "failed_read":
-        google.read_failure_after_write = 503
-    else:
-        google.after_write = lambda: setattr(doc, "hides_revision", True)
+    google.read_failure_after_write = 503
     act_as(ONE)
     result = run(ASK)
     assert (result.state, result.out["changed"], result.exit_code) == ("ok", True, 0) and _warned(result.out, ONE), result
-    _assert_header(doc, _header())
+    _assert_noted(doc, _header())
 
 
-@pytest.mark.parametrize("tries", [1, 2])
-def test_the_entry_is_tried_again_when_the_doc_changes(google, run, add_page, act_as, tries) -> None:
+def test_noting_an_agent_hides_no_change_by_someone_else(google, run, add_page, act_as) -> None:
     doc = add_page(_header())
-    _others_change_the_doc(google, range(2, 2 + tries))
+    _others_change_the_doc(google, range(2, 3))
     act_as(ONE)
     result = run(SUGGEST)
-    assert result.state == "ok" and not result.out.get("warnings"), result
-    _assert_header(doc, _header(ONE))
-    assert doc.text().count("More. ") == tries and result.out["revision_id"] == doc.revision_id
+    assert result.state == "ok" and not result.out.get("warnings") and result.out["revision_id"] != doc.revision_id, result
+    _assert_noted(doc, _header(), ONE)
 
 
 @pytest.mark.parametrize("damage", ["unknown", "missing", "damaged"])
@@ -387,7 +413,7 @@ def test_nn_leader_counts_without_being_in_the_list(run, add_page, act_as, argv)
     doc = add_page(_header())
     act_as("nn-leader")
     assert run(argv).state == "ok"
-    _assert_header(doc, _header("nn-leader"))
+    _assert_noted(doc, _header(), "nn-leader")
 
 
 @pytest.mark.parametrize(
@@ -412,7 +438,7 @@ def test_a_suggestion_that_is_unverified_adds_the_agent(google, run, add_page, a
     act_as(ONE)
     result = run(["doc_change_list_apply", *_changes(tmp_path, REPLACE)])
     assert [change["status"] for change in result.out["changes"]] == ["unverified"], result
-    _assert_header(doc, _header(ONE))
+    _assert_noted(doc, _header(), ONE)
 
 
 def test_suggestions_that_landed_before_a_failed_header_write_add_the_agent(google, run, add_page, act_as, tmp_path) -> None:
@@ -422,7 +448,7 @@ def test_suggestions_that_landed_before_a_failed_header_write_add_the_agent(goog
     result = run(["doc_change_list_apply", *_changes(tmp_path, REPLACE, HEADER_CHANGE)])
     assert (result.state, result.exit_code) == ("error", 2), result
     assert [change["status"] for change in result.out["changes"]] == ["applied", "not_written"], result
-    _assert_header(doc, _header(ONE))
+    _assert_noted(doc, _header(), ONE)
 
 
 # The command notified_agents_change (cases 6 to 9, 19 and 21).
@@ -445,28 +471,59 @@ CHANGES = [
 ]
 
 
+@pytest.mark.parametrize("place", ["drive", "header"])
 @pytest.mark.parametrize(
     ("kind", "names", "options", "after"),
     [("#suggest" if number % 2 else "#edit", *change) for number, change in enumerate(CHANGES)],
     ids=[f"{len(names)}_names-{'_'.join(options)[2:]}" for names, options, _ in CHANGES],
 )
-def test_the_command_changes_the_names(google, run, add_page, kind, names, options, after) -> None:
-    doc = add_page(_header(*names, kind=kind))
+def test_the_command_changes_the_names(google, run, add_page, kind, names, options, after, place) -> None:
+    doc = add_page(_header(*names, kind=kind)) if place == "header" else _note(add_page(_header(kind=kind)), *names)
     before = doc.snapshot()
     result = run([CHANGE, *options, "--dry-run"])
-    assert (result.state, result.out["changed"], result.out["notified_agents"], google.writes_received) == ("ok", names != after, after, 0), result
+    assert (result.state, result.out["changed"], sorted(result.out["notified_agents"]), google.writes_received) == ("ok", names != after, sorted(after), 0), (
+        result
+    )
     result = run([CHANGE, *options])
-    assert (result.state, result.out["changed"], result.out["notified_agents"]) == ("ok", names != after, after), result
-    _assert_header(doc, _header(*after, kind=kind))
+    assert (result.state, result.out["changed"], sorted(result.out["notified_agents"])) == ("ok", names != after, sorted(after)), result
+    added = [name for name in after if name not in names]
+    if place == "header":
+        _assert_noted(doc, _header(*(name for name in after if name in names), kind=kind), *added)
+    else:
+        _assert_noted(doc, _header(kind=kind), *after)
     assert google.writes_received == (names != after) and (names != after or doc.snapshot() == before) and not doc.suggestions
 
 
-def test_an_entry_at_the_end_of_its_line_comes_and_goes(run, add_page) -> None:
-    doc = add_page(_owner_last())
-    before = doc.text()
-    assert run([CHANGE, "--add", ONE]).state == "ok"
-    _assert_header(doc, _owner_last(ONE))
-    assert run([CHANGE, "--remove", ONE]).state == "ok" and doc.text() == before
+def test_names_in_both_places_count_once_and_go_together(google, run, add_page) -> None:
+    doc = _note(add_page(_header(ONE, TWO)), THREE, ONE)
+    assert run(["read"]).out["notified_agents"] == [ONE, TWO, THREE]
+    result = run([CHANGE, "--remove", ONE])
+    assert (result.out["notified_agents"], google.writes_received) == ([TWO, THREE], 2), result
+    _assert_noted(doc, _header(TWO), THREE)
+    log = Path(os.environ["HOME"]) / ".local/state/NN_logs/tools/gdocs_tools/doc_drive_values.jsonl"
+    assert ONE in json.dumps(json.loads(log.read_text())["header_changes"])
+    assert run([CHANGE, "--remove_all"]).out["notified_agents"] == []
+    _assert_noted(doc, _header())
+
+
+@pytest.mark.parametrize("is_pinned", [False, True])
+def test_a_removal_that_drive_refuses_says_how_to_finish(google, run, add_page, is_pinned) -> None:
+    doc = _note(add_page(_header(ONE)), TWO)
+    google.after_write = lambda: setattr(google, "write_failure", 403)
+    pin = ["--if_revision_id", doc.revision_id] if is_pinned else []
+    result = run([CHANGE, "--remove_all", *pin])
+    assert (result.state, result.exit_code) == ("error", 2) and "same command again" in result.reasons, result
+    assert (f"--if_revision_id {doc.revision_id}" in result.reasons) is is_pinned
+    google.after_write = google.write_failure = None
+    pin = ["--if_revision_id", doc.revision_id] if is_pinned else []
+    assert run([CHANGE, "--remove_all", *pin]).state == "ok"
+    _assert_noted(doc, _header())
+
+
+def test_an_entry_at_the_end_of_its_line_goes(run, add_page) -> None:
+    doc = add_page(_owner_last(ONE))
+    assert run([CHANGE, "--remove", ONE]).state == "ok"
+    _assert_header(doc, _owner_last())
 
 
 def _names_now(out: dict, *names: str) -> bool:
@@ -475,18 +532,28 @@ def _names_now(out: dict, *names: str) -> bool:
 
 
 @each_unwritable_header
-def test_the_command_is_refused_when_the_entry_can_not_be_direct(google, run, add_page, make_header) -> None:
+def test_the_command_adds_an_agent_whatever_the_header_is_like(google, run, add_page, make_header) -> None:
     doc = add_page(make_header(google))
+    before = doc.text()
+    assert run([CHANGE, "--add", ONE]).out["notified_agents"] == [ONE]
+    assert list(_noted(doc)) == [ONE] and doc.text() == before
+
+
+@pytest.mark.parametrize("make_header", [UNWRITABLE["no_tag_on_the_first_line"], UNWRITABLE["pending_line_break"]], ids=["untagged", "pending_line_break"])
+def test_a_name_in_a_header_that_can_not_be_edited_directly_stays_everywhere(google, run, add_page, make_header) -> None:
+    header = make_header(google)
+    at = "".join(token.get("unit", "") for token in header).index(OWNER) + len(OWNER)
+    doc = _note(add_page([*header[:at], *google.text(_entry(ONE)), *header[at:]]), TWO)
     before = doc.snapshot()
-    result = run([CHANGE, "--add", ONE])
-    assert (result.state, result.exit_code) == ("refused", 1) and _names_now(result.out), result
-    assert doc.snapshot() == before
+    result = run([CHANGE, "--remove_all"])
+    assert (result.state, result.exit_code) == ("refused", 1) and _names_now(result.out, ONE, TWO), result
+    assert doc.snapshot() == before and list(_noted(doc)) == [TWO]
 
 
 def test_a_doc_that_changes_under_all_three_tries_is_a_conflict(google, run, add_page) -> None:
     doc = add_page(_header(ONE))
     _others_change_the_doc(google, range(1, 100))
-    result = run([CHANGE, "--add", TWO])
+    result = run([CHANGE, "--remove", ONE])
     assert (result.state, result.exit_code, google.writes_received) == ("conflict", 1, 3) and _names_now(result.out, ONE), result
     _assert_header(doc, _header(ONE))
 
@@ -497,8 +564,8 @@ def test_the_command_without_a_clear_answer_says_that_it_may_have_landed(google,
     google.write_failure, google.write_lands = httpx.ReadTimeout, lands
     result = run([CHANGE, "--add", TWO])
     assert (result.state, result.exit_code, google.writes_received) == ("error", 2, 1), result
-    assert all(re.search(words, result.reasons, re.IGNORECASE) for words in (r"\b(may|might|could) have\b", r"\bread\b", "ReadTimeout")), result
-    _assert_header(doc, _header(ONE, TWO) if lands else _header(ONE))
+    assert all(re.search(words, result.reasons, re.IGNORECASE) for words in (r"\bmay not have\b", "same command again", "ReadTimeout")), result
+    _assert_noted(doc, _header(ONE), *([TWO] if lands else []))
 
 
 def test_the_command_that_google_refuses_does_not_say_that_it_may_have_landed(google, run, add_page) -> None:
@@ -536,52 +603,78 @@ def test_only_known_agents_can_be_added(google, run, add_page, config, config_te
     assert exit_code == 2 and google.writes_received == 0
 
 
-def _someone_comments(doc, _run) -> None:
+def _someone_comments(doc) -> None:
     doc.add_thread("comment", "comment.b", USER)
     doc.revision += 1
 
 
 SINCE_THE_READ = {
-    "agent_added": (lambda _doc, run: run([CHANGE, "--add", TWO]), [ONE, TWO]),
-    "comment": (_someone_comments, [ONE]),
-    "reply": (lambda doc, _run: doc.someone_replies("comment.a", "Yes."), [ONE]),
-    "text": (lambda doc, _run: doc.someone_inserts("The end", "More. "), [ONE]),
+    "suggestion": lambda doc: doc.someone_inserts("The end", "More. "),
+    "comment": _someone_comments,
+    "reply": lambda doc: doc.someone_replies("comment.a", "Yes."),
 }
 
 
 @pytest.mark.parametrize(
-    ("change", "names", "options", "during_the_command"),
-    [
-        (*SINCE_THE_READ["agent_added"], ["--remove", ONE], False),
-        (*SINCE_THE_READ["agent_added"], ["--remove_all"], True),
-        (*SINCE_THE_READ["comment"], ["--remove_all"], False),
-        (*SINCE_THE_READ["reply"], ["--remove", ONE], True),
-        (*SINCE_THE_READ["text"], ["--remove_all"], False),
-    ],
-    ids=["agent_added", "agent_added_during_the_command", "comment", "reply_during_the_command", "text"],
+    ("change", "options"), list(zip(SINCE_THE_READ.values(), [["--remove", ONE], ["--remove_all"], ["--add", THREE]], strict=True)), ids=SINCE_THE_READ
 )
-def test_a_change_since_the_read_is_a_conflict_that_is_not_tried_again(google, run, add_page, change, names, options, during_the_command) -> None:
-    doc = add_page(_header(ONE))
+def test_a_change_since_the_read_is_a_conflict_that_is_not_tried_again(google, run, add_page, change, options) -> None:
+    doc = _note(add_page(_header(ONE)), TWO)
     revision = run(["read"]).out["revision_id"]
-    seen = []
-
-    def make_change() -> None:
-        google.before_write = None
-        if during_the_command and names == [ONE, TWO]:
-            doc.someone_inserts(" · Status:", f", {TWO}")
-        else:
-            change(doc, run)
-        google.writes_received = int(during_the_command)
-        seen.append(doc.snapshot())
-
-    if during_the_command:
-        google.before_write = make_change
-    else:
-        make_change()
+    change(doc)
+    before = doc.snapshot()
     result = run([CHANGE, *options, "--if_revision_id", revision])
-    assert (result.state, result.exit_code) == ("conflict", 1) and google.writes_received <= 1, result
-    assert [doc.snapshot()] == seen and _names_now(result.out, *names), result
-    _assert_header(doc, _header(*names))
+    assert (result.state, result.exit_code, google.writes_received) == ("conflict", 1, 0) and _names_now(result.out, ONE, TWO), result
+    assert doc.snapshot() == before
+    _assert_noted(doc, _header(ONE), TWO)
+
+
+def test_a_change_during_the_command_leaves_every_name(google, run, add_page) -> None:
+    doc = _note(add_page(_header(ONE)), TWO)
+    revision = run(["read"]).out["revision_id"]
+    _others_change_the_doc(google, range(1, 2))
+    result = run([CHANGE, "--remove_all", "--if_revision_id", revision])
+    assert (result.state, result.exit_code, google.writes_received) == ("conflict", 1, 1), result
+    _assert_noted(doc, _header(ONE), TWO)
+
+
+@pytest.mark.parametrize(
+    ("read_failure", "ends_in"), [(None, ("conflict", 1)), (503, ("error", 2)), (httpx.ReadTimeout, ("error", 2))], ids=["doc_changed", "503", "no_answer"]
+)
+def test_names_come_back_when_the_doc_may_have_changed_during_their_removal(google, run, add_page, read_failure, ends_in) -> None:
+    """An agent that suggests something in that second still counts on its name."""
+    doc = _note(add_page(_header(ONE)), TWO)
+    revision = run(["read"]).out["revision_id"]
+
+    def after_write() -> None:
+        if google.writes_received == 2:
+            google.read_failure = read_failure
+            if not read_failure:
+                doc.someone_inserts("The end", "More. ")
+
+    google.after_write = after_write
+    result = run([CHANGE, "--remove_all", "--if_revision_id", revision])
+    assert (result.state, result.exit_code) == ends_in and "in Drive again" in result.reasons, result
+    _assert_noted(doc, _header(), ONE, TWO)
+    assert _noted(doc)[TWO] == OLD_TIME
+
+
+def test_names_that_come_back_all_in_drive_leave_nothing_changed(google, run, add_page) -> None:
+    doc = _note(add_page(_header()), TWO)
+    google.after_write = lambda: doc.someone_inserts("The end", "More. ") if google.writes_received == 1 else None
+    result = run([CHANGE, "--remove_all", "--if_revision_id", doc.revision_id])
+    assert (result.state, result.out["changed"], _noted(doc)) == ("conflict", False, {TWO: OLD_TIME}), result
+
+
+def test_names_that_can_not_be_put_back_are_named_with_the_way_to_add_them(google, run, add_page) -> None:
+    doc = _note(add_page(_header()), TWO)
+
+    def after_write() -> None:
+        google.read_failure = google.write_failure = 503
+
+    google.after_write = after_write
+    result = run([CHANGE, "--remove_all", "--if_revision_id", doc.revision_id])
+    assert (result.state, result.exit_code) == ("error", 2) and TWO in result.reasons and "--add" in result.reasons, result
 
 
 @pytest.mark.parametrize("argv", [["read"], SUGGEST, ASK], ids=["read", "suggestion", "question"])
@@ -597,7 +690,7 @@ def test_the_revision_of_a_result_fits_the_next_change(run, add_page, act_as, ar
 def test_the_command_changes_a_doc_with_a_test_title_too(run, add_page) -> None:
     doc = add_page(_header(), "NN Test — a page")
     assert run([CHANGE, "--add", ONE]).out["changed"] is True
-    _assert_header(doc, _header(ONE))
+    _assert_noted(doc, _header(), ONE)
 
 
 # What readers see (cases 10, 12, 19 and 20). human-edits-watch has its tests in human_edits_watch__test.py.
@@ -633,17 +726,25 @@ READ_OPTIONS = ["--section Part", "--outline-only", "--tail-chars 4", "--include
 
 @pytest.mark.parametrize("options", READ_OPTIONS)
 def test_every_read_names_the_agents(google, run, options) -> None:
-    google.add(google.text(_header(ONE, TWO)), google.text("Part\n", style="HEADING_1"), google.text(BODY))
+    _note(google.add(google.text(_header(ONE)), google.text("Part\n", style="HEADING_1"), google.text(BODY)), TWO)
     assert run(["read", *options.split()]).out["notified_agents"] == [ONE, TWO]
+
+
+def test_when_drive_gives_no_answer_a_read_names_nobody_rather_than_too_few(google, run, add_page) -> None:
+    _note(add_page(_header(ONE)), TWO)
+    google.properties_failure = 500
+    out = run(["read"]).out
+    assert out["notified_agents"] is None and "notified agents" in out["drive_values_error"]
 
 
 @KINDS
 def test_how_to_change_explains_the_entry_where_there_is_one(run, add_page, act_as, kind) -> None:
     add_page(_header(kind=kind))
-    assert "Notified of user edits" not in run(["read"]).out["how_to_change"]
     act_as(ONE)
-    said = run(["suggest-replace", *SUGGEST[1:]]).out["how_to_change"]
-    assert said == run(["read"]).out["how_to_change"]
+    for argv in (["suggest-replace", *SUGGEST[1:]], ["read"]):
+        assert "Notified of user edits" not in run(argv).out["how_to_change"]
+    add_page(_header(ONE, kind=kind))
+    said = run(["read"]).out["how_to_change"]
     (sentences,) = re.findall(r"[^.]*Notified of user edits.*", said, re.DOTALL)
     assert "nn-gdocs" in sentences and re.search(r"\b(not|never|don't|nobody)\b[^.]*\b(edit|change|hand)\b", sentences, re.IGNORECASE), said
 
@@ -651,20 +752,20 @@ def test_how_to_change_explains_the_entry_where_there_is_one(run, add_page, act_
 # Which header, which Owner and which entry (cases 14 to 17).
 
 
-def test_only_the_first_tab_has_the_entry(google, run, run_command, add_page, act_as) -> None:
+def test_every_tab_has_the_same_agents(google, run, run_command, add_page, act_as) -> None:
     second = f"Owner: {THREE} · #suggest\n"
     doc = add_page(_header())
     google.add_tab(doc, google.text(second + BODY))
     for name, argv in ((ONE, SUGGEST), (TWO, ["comment", "--quote", "end", "--text", "Is it?"])):
         act_as(name)
         assert run(argv, "--tab", "t.second").state == "ok"
-    _assert_header(doc, _header(ONE, TWO))
+    _assert_noted(doc, _header(), ONE, TWO)
     act_as(None)
     link = f"https://docs.google.com/document/d/{google.doc_id}/edit?tab=t.second"
     assert run_command(CHANGE, link, "--add", THREE).out["notified_agents"] == [ONE, TWO, THREE]
-    _assert_header(doc, _header(ONE, TWO, THREE))
+    _assert_noted(doc, _header(), ONE, TWO, THREE)
     assert doc.text(1, accepted=False) == second + BODY and "NEW" in doc.text(1)
-    assert run(["read", "--tab", "t.second"]).out["notified_agents"] == [ONE, TWO, THREE]
+    assert sorted(run(["read", "--tab", "t.second"]).out["notified_agents"]) == sorted([ONE, TWO, THREE])
 
 
 @pytest.mark.parametrize("link", [None, "https://example.com/"], ids=["plain", "linked"])
@@ -673,32 +774,28 @@ def test_only_the_first_name_after_owner_is_the_owner(google, run, add_page, act
     doc = add_page([*google.text("Owner: "), *google.text(OWNER, link=link), *google.text(f", {TWO} · #suggest\n")])
     act_as(OWNER)
     assert not run(SUGGEST).out.get("warnings")
-    _assert_header(doc, f"{line} · #suggest\n")
+    _assert_noted(doc, f"{line} · #suggest\n")
     act_as(TWO)
     assert run(ASK[:2] + ["end"] + ASK[3:]).state == "ok"
-    _assert_header(doc, f"{line}{_entry(TWO)} · #suggest\n")
+    _assert_noted(doc, f"{line} · #suggest\n", TWO)
 
 
-def test_an_entry_elsewhere_in_the_header_is_changed_where_it_stands(run, add_page, act_as) -> None:
+def test_an_entry_elsewhere_in_the_header_is_changed_where_it_stands(run, add_page) -> None:
     def header(*names: str) -> str:
         return f"Owner: {OWNER} · #suggest\nStatus: #raw{_entry(*names)} · #last_edit: {OLD_TIME}\n"
 
-    doc = add_page(header(ONE))
-    assert run(["read"]).out["notified_agents"] == [ONE]
-    act_as(TWO)
-    assert run(SUGGEST).state == "ok"
-    _assert_header(doc, header(ONE, TWO))
-    for options, names in ((["--add", THREE], [ONE, TWO, THREE]), (["--remove", ONE], [TWO, THREE]), (["--remove_all"], [])):
+    doc = add_page(header(ONE, TWO, THREE))
+    for options, names in ((["--remove", ONE], [TWO, THREE]), (["--remove_all"], [])):
         assert run([CHANGE, *options]).out["notified_agents"] == names
         _assert_header(doc, header(*names))
 
 
-def test_the_owner_and_the_entry_end_at_a_soft_line_break(run, add_page) -> None:
+def test_the_entry_ends_at_a_soft_line_break(run, add_page) -> None:
     def header(*names: str) -> str:
         return f"Owner: {OWNER}{_entry(*names)}\vRelated: some page · #suggest\n"
 
-    doc = add_page(header())
-    for options, names in ((["--add", ONE], [ONE]), (["--add", TWO], [ONE, TWO]), (["--remove_all"], [])):
+    doc = add_page(header(ONE, TWO))
+    for options, names in ((["--remove", TWO], [ONE]), (["--remove_all"], [])):
         assert run([CHANGE, *options]).out["notified_agents"] == names
         _assert_header(doc, header(*names))
 
@@ -717,14 +814,12 @@ def test_a_removal_that_would_take_a_chip_or_a_picture_with_it_is_refused(google
     assert (result.state, result.exit_code) == ("refused", 1) and _names_now(result.out, *names) and doc.snapshot() == unchanged, result
 
 
-@pytest.mark.parametrize(("options", "names"), [(["--remove", ONE], [TWO, THREE]), (["--add", OTHER], [ONE, TWO, THREE, OTHER])], ids=["remove_another", "add"])
-def test_a_chip_in_the_entry_stops_no_other_change(google, run, add_page, config, options, names) -> None:
-    config.write_text(json.dumps({"agents": {name: {} for name in (OWNER, ONE, TWO, THREE, OTHER)}}))
+def test_a_chip_in_the_entry_stops_no_other_change(google, run, add_page) -> None:
     start = f"Owner: {OWNER}{_entry(ONE, TWO)},"
     doc = add_page([*google.text(start), *google.chip("person", "Ann Lee"), *google.text(f" {THREE} · #suggest\n")])
-    result = run([CHANGE, *options])
-    assert (result.state, result.out["notified_agents"]) == ("ok", names), result
-    _assert_header(doc, f"Owner: {OWNER}{_entry(*names)} · #suggest\n")
+    result = run([CHANGE, "--remove", ONE])
+    assert (result.state, result.out["notified_agents"]) == ("ok", [TWO, THREE]), result
+    _assert_header(doc, f"Owner: {OWNER}{_entry(TWO, THREE)} · #suggest\n")
     assert [token["kind"] for token in doc.tokens].count("chip") == 1
 
 
@@ -768,8 +863,8 @@ def test_an_entry_behind_a_soft_line_break_is_changed_directly(run, add_page) ->
     def header(*names: str) -> str:
         return f"Owner: {OWNER} · #suggest\vRelated: some page{_entry(*names)}\n"
 
-    doc = add_page(header(ONE))
-    for options, names in ((["--add", TWO], [ONE, TWO]), (["--remove", ONE], [TWO]), (["--remove_all"], [])):
+    doc = add_page(header(ONE, TWO))
+    for options, names in ((["--remove", ONE], [TWO]), (["--remove_all"], [])):
         assert run([CHANGE, *options]).out["notified_agents"] == names
         _assert_header(doc, header(*names))
 
@@ -817,19 +912,17 @@ UNCLEAR = {"twice": _twice, "name_pending_deletion": _name_pending(deleted_by="s
 
 
 @pytest.mark.parametrize("case", UNCLEAR)
-def test_an_entry_that_is_there_twice_or_has_a_pending_suggestion_is_left_alone(google, run, add_page, same_as_without_an_agent, case) -> None:
+def test_an_entry_that_is_there_twice_or_has_a_pending_suggestion_is_left_alone(google, run, add_page, case) -> None:
     header = UNCLEAR[case](google)
     doc = add_page(header)
     if case != "twice":
         assert run(["read"]).out["notified_agents"] == [ONE, TWO]
     before = doc.snapshot()
-    for options in (["--add", THREE], ["--remove", ONE]):
-        result = run([CHANGE, *options])
-        assert (result.state, result.exit_code) == ("refused", 1), result
-        assert case == "twice" or _names_now(result.out, ONE, TWO), result
+    result = run([CHANGE, "--remove", ONE])
+    assert (result.state, result.exit_code) == ("refused", 1), result
+    assert case == "twice" or _names_now(result.out, ONE, TWO), result
     assert doc.snapshot() == before
-    without, with_agent = same_as_without_an_agent(header, lambda: run(SUGGEST), THREE)
-    assert len(with_agent) == len(without) + 1 and _warned({"warnings": with_agent}, THREE)
+    assert run([CHANGE, "--add", THREE]).state == "ok" and list(_noted(doc)) == [THREE]
 
 
 def test_a_draft_with_a_suggestion_adds_the_agent(google, run, run_command, add_page, act_as, tmp_path) -> None:
@@ -840,4 +933,4 @@ def test_a_draft_with_a_suggestion_adds_the_agent(google, run, run_command, add_
     draft.write_text(draft.read_text().replace("beta", "NEW"))
     result = run_command("doc_draft_apply", str(draft))
     assert result.state == "applied" and doc.suggestions, result
-    _assert_header(doc, _header(ONE))
+    _assert_noted(doc, _header(), ONE)

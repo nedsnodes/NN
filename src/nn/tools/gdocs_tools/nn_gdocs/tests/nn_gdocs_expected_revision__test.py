@@ -127,8 +127,8 @@ def test_the_second_write_is_made_only_if_the_doc_is_as_the_first_left_it(google
 
 
 @pytest.mark.parametrize("someone_writes", [False, True], ids=["alone", "someone_writes_in_between"])
-def test_the_version_that_a_write_gives_counts_the_header_entry_but_hides_no_change_before_it(google, apply, monkeypatch, someone_writes) -> None:
-    """Section 12: after a suggestion, the agent is added to the header, in a write of its own."""
+def test_noting_the_agent_leaves_the_version_that_a_write_gives(google, apply, monkeypatch, someone_writes) -> None:
+    """Section 12: after a suggestion, the agent is noted in Drive, in a write of its own."""
     config = Path(os.environ["HOME"]) / ".config/nn-agents/nn-agents.json"
     config.parent.mkdir(parents=True, exist_ok=True)
     config.write_text(json.dumps({"agents": {"tester_one": {}}}))
@@ -141,7 +141,7 @@ def test_the_version_that_a_write_gives_counts_the_header_entry_but_hides_no_cha
 
     google.after_write = someone_changes_the_doc if someone_writes else None
     first = apply(doc.revision_id, REPLACE)
-    assert first.state == "applied" and "Notified of user edits: tester_one" in doc.text(accepted=False), (first, doc.text())
+    assert first.state == "applied" and "nn_notified_tester_one" in doc.drive["properties"], first
     second = apply(first.out["revision_id"], REPLACE | {"find": "text", "text": "words"})
     if someone_writes:
         _assert_conflict(second)
