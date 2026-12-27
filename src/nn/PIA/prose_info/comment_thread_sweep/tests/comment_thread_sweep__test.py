@@ -1796,6 +1796,15 @@ def test_a_comment_is_told_once_and_a_later_post_in_its_thread_again(command: Co
     assert told_to(command.tell_decisions()[1]) == {}
 
 
+def test_a_comment_told_as_new_is_still_reported_as_unanswered(command: Command) -> None:
+    set_doc(command, waits=(waiting("AAAA", 1, now=command.now),))
+    for after, unanswered, new in ((timedelta(0), [], True), (2 * AN_HOUR, ["AAAA"], False), (19 * AN_HOUR, [], False), (2 * AN_HOUR, ["AAAA"], False)):
+        code, output = command.run_telling("--tell_owners", "--tell_decisions", after=after)
+        assert (code, thread_ids(output["told"])) == (0, unanswered)
+        assert told_to(output) == ({"tools_manager": ["AAAA"], "efficiency_manager": ["AAAA"]} if new else {})
+        assert sorted(command.order()) == sorted([*(["tools_manager"] if unanswered else []), *told_to(output)])
+
+
 @pytest.mark.parametrize("missed, reached", [("tools_manager", "efficiency_manager"), ("efficiency_manager", "tools_manager")])
 def test_only_the_agent_that_was_not_reached_is_told_again(command: Command, missed: str, reached: str) -> None:
     set_doc(command, accepted(command), waits=(waiting("AAAA", now=command.now),))
@@ -1804,6 +1813,8 @@ def test_only_the_agent_that_was_not_reached_is_told_again(command: Command, mis
     assert (code, output["changed"], told_to(output)) == (2, True, {reached: ["AAAA", "suggest.a"]})
     (error,) = output["errors"]
     assert missed in error["error"] and "DOC" in error["error"]
+    (arrived,) = [message for to, message in zip(command.order(), command.messages, strict=True) if to == reached]
+    assert missed in arrived
     assert (output["entries_removed"], removals(command)) == ([], 0)
     code, output = command.tell_decisions(after=AN_HOUR)
     assert (code, told_to(output), command.order(), output["entries_removed"]) == (2, {}, [missed], [])
