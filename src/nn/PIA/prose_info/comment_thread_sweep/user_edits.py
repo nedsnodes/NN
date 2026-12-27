@@ -54,14 +54,19 @@ def find_user_edits(
         if thread.get("status") not in ("ACCEPTED", "REJECTED") or not actions:
             continue
         last = max(actions, key=lambda reply: datetime.fromisoformat(reply["createTime"]))
-        if get_user(last) in human_user_ids and now - datetime.fromisoformat(last["createTime"]) < REPORT_WITHIN:
+        if get_user(last) not in human_user_ids:
+            continue
+        posts = find_unanswered_posts(thread, human_user_ids)
+        # Words that the user adds after the decision make it news again, since a decided thread is no longer among threads_awaiting_agent.
+        time = max((post["createTime"] for post in (last, *posts)), key=datetime.fromisoformat)
+        if now - datetime.fromisoformat(time) < REPORT_WITHIN:
             decisions.append(
                 {
                     "id": thread["suggestionId"],
                     "decision": "accepted" if last["suggestionAction"] == "ACCEPT" else "rejected",
                     "summary": html.unescape(thread.get("summaryText") or ""),  # Google gives it as HTML
-                    "messages": [post["content"] for post in find_unanswered_posts(thread, human_user_ids)],
-                    "time": last["createTime"],
+                    "messages": [post["content"] for post in posts],
+                    "time": time,
                 }
             )
     new_comments = []
