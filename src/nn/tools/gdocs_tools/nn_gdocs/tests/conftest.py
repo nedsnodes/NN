@@ -38,7 +38,7 @@ NN_FOLDER_ID = "FolderForTests_abcdefghijklmnopqrstuvw"
 DOC_MIME_TYPE = "application/vnd.google-apps.document"
 DOCX_MIME_TYPE = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
 DOWNLOAD_HOST = "doc-00-94-docstext.googleusercontent.com"  # where Google redirects the export of an old version to
-MODULES_WITH_A_CLIENT = ("nn_gdocs__cli", "nn_gdocs_mcp_server", "comment_thread_sweep_resolve")
+PROGRAMS = ("nn_gdocs__cli", "nn_gdocs_mcp_server", "comment_thread_sweep_resolve")
 PICTURE_ID = "kix.picture"
 STYLE_APART = ".style_apart"  # ends the ID of a suggested named style that is a suggestion of its own, until it gets one
 REST_OF_LINK = ".rest_of_link"  # ends the ID of a suggested link that widened to a whole old link, until it gets an ID of its own
@@ -1626,7 +1626,7 @@ def _tool_modules(tmp_path_factory: pytest.TempPathFactory) -> tuple[Path, dict[
         patch.setenv("HOME", str(home))
         for name in [n for n in os.environ if n.startswith("NN_GDOCS_")]:
             patch.delenv(name)
-        for name in MODULES_WITH_A_CLIENT:
+        for name in PROGRAMS:
             importlib.import_module(f"nn_gdocs.{name}")
         fresh = {name: sys.modules.pop(name) for name in list(sys.modules) if name.split(".")[0] == "nn_gdocs"}
     sys.modules.update(already_imported)
@@ -1660,8 +1660,9 @@ def google(_tool_modules: tuple[Path, dict[str, Any]], tmp_path: Path, monkeypat
     def client_with_fake_google(*args: Any, **kwargs: Any) -> Any:
         return real_client(*args, **kwargs, http_client=httpx.Client(transport=httpx.MockTransport(fake.answer)))
 
-    for name in MODULES_WITH_A_CLIENT:
-        monkeypatch.setattr(modules[f"nn_gdocs.{name}"], "GoogleDocsClient", client_with_fake_google)
+    for name, module in modules.items():
+        if name != "nn_gdocs.google_docs_client" and getattr(module, "GoogleDocsClient", None) is real_client:
+            monkeypatch.setattr(module, "GoogleDocsClient", client_with_fake_google)
 
     for name in ("google_docs_client", "agent_oauth_tokens"):
         # Without raising=False, code that never waits would fail for the missing name, not for what it does.

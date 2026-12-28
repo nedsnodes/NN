@@ -1,0 +1,61 @@
+"""Print the result of a command of nn-gdocs, and put a doc's ID in place of its title."""
+
+from __future__ import annotations
+
+import argparse
+import json
+import sys
+from typing import Any
+
+from nn_gdocs.google_docs_client import FOUND_BESIDE_FIELDS, FOUND_DOC_FIELDS, GoogleDocsClient, WriteResult, find_doc_id_of_title, found_by_title
+
+_TOOL_NAME = "nn-gdocs"
+
+
+def _one_line(exc: BaseException) -> str:
+    return " ".join(str(exc).split()) or type(exc).__name__
+
+
+def _print_json(data: dict[str, Any], *, compact: bool = False) -> None:
+    if found := found_by_title.get({}):
+        data = {"output_state": data["output_state"], **found, **data} if "output_state" in data else {**found, **data}
+    if compact:
+        print(json.dumps(data, ensure_ascii=False))
+    else:
+        print(json.dumps(data, indent=2, ensure_ascii=False))
+
+
+def _with_output_state(data: dict[str, Any], state: str = "ok") -> dict[str, Any]:
+    if "output_state" in data:
+        return data
+    return {"output_state": state, **data}
+
+
+def _with_how_to_change(result: WriteResult) -> dict[str, Any]:
+    """Return a write's result as the command prints it, with the rules for changing the doc near the top, as in a read."""
+    return {"output_state": result.output_state, "how_to_change": result.how_to_change, **result.model_dump()}
+
+
+def _is_plain_text_read(args: argparse.Namespace) -> bool:
+    """Whether the command is a read whose stdout holds only text of the doc, so nothing else, such as an error, may be printed there."""
+    return args.command == "read" and (args.format or ("text" if args.lines_with else "json")) == "text"
+
+
+def _replace_titles_by_ids(args: argparse.Namespace) -> None:
+    """Put the doc's ID in place of its exact title in the arguments, and note both for the result, so that a wrong doc shows at once."""
+    found: dict[str, str] = {}
+    for argument, fields in (("doc", FOUND_DOC_FIELDS), ("beside", FOUND_BESIDE_FIELDS)):
+        if doc_ref := getattr(args, argument, None):
+            doc_id, title = find_doc_id_of_title(doc_ref, lambda: GoogleDocsClient(account=args.account))
+            if title:
+                setattr(args, argument, doc_id)
+                found |= zip(fields, (title, doc_id), strict=True)
+    found_by_title.set(found)
+    if found and (args.command in {"watch", "human-edits-watch"} or _is_plain_text_read(args)):  # their stdout has a form of its own
+        print(f"{_TOOL_NAME}: {found['resolved_from_title']!r} is the doc {found['document_id']}", file=sys.stderr)
+        found_by_title.set({})
+
+
+if __name__ == "__main__":
+    sys.stderr.write("nn-gdocs: Run the CLI instead: nn-gdocs --help\n")
+    sys.exit(2)

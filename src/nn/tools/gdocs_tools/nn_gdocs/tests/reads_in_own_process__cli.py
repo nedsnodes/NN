@@ -23,7 +23,9 @@ def run_reads(reads: list[list[str]]) -> None:
     def client_with_fake_google(*args: Any, **kwargs: Any) -> GoogleDocsClient:
         return GoogleDocsClient(*args, **kwargs, http_client=httpx.Client(transport=httpx.MockTransport(google.answer)))
 
-    nn_gdocs__cli.GoogleDocsClient = client_with_fake_google
+    for name, module in list(sys.modules.items()):
+        if name.startswith("nn_gdocs.") and name != "nn_gdocs.google_docs_client" and hasattr(module, "GoogleDocsClient"):
+            module.GoogleDocsClient = client_with_fake_google
     for _, doc_id, title in reads:
         google.add(google.text("Some words.\n"), doc_id=doc_id, title=title)
     print("ready", flush=True)
