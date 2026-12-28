@@ -70,7 +70,6 @@ PLAIN_TEXT_MASTERS: dict[str, str] = {
     "documentation_expert_warm__prompt": "src/nn/pinfo/docs_system/documentation_expert/documentation_expert_warm__prompt.md",
     "documentation_expert_refresh__prompt": "src/nn/pinfo/docs_system/documentation_expert/documentation_expert_refresh__prompt.md",
     "documentation_expert_refresh_deleted__prompt": "src/nn/pinfo/docs_system/documentation_expert/documentation_expert_refresh_deleted__prompt.md",
-    "documentation_expert_check__prompt": "src/nn/pinfo/docs_system/documentation_expert/documentation_expert_check__prompt.md",
     "mini_agent_start__prompt": "src/nn/agent_systems/mini_agents/mini_agent_start/mini_agent_start__prompt.md",
     "cold_read_fast_clarify_zero_context__prompt": "src/nn/pinfo/prose_review/cold_read/cold_read_fast_clarify_zero_context__prompt.md",
     "cold_read_defect_hunt_zero_context__prompt": "src/nn/pinfo/prose_review/cold_read/cold_read_defect_hunt_zero_context__prompt.md",

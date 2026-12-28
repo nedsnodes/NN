@@ -1,4 +1,4 @@
-"""What documentation_expert_ask, documentation_expert_refresh and documentation_expert_check share: the expert's config, home folder, state,
+"""What documentation_expert_ask and documentation_expert_refresh share: the expert's config, home folder, state,
 corpus snapshot, warm-session build, citation check and real-cost pricing. Design: NN Documentation Expert__hld.
 
 Not a tool: run documentation_expert_ask or documentation_expert_refresh instead.
@@ -51,7 +51,6 @@ DOCUMENTATION_EXPERT_SYSTEM_PROMPT_FILE = Path(__file__).with_name("documentatio
 DOCUMENTATION_EXPERT_WARM_PROMPT_FILE = Path(__file__).with_name("documentation_expert_warm__prompt.md")
 DOCUMENTATION_EXPERT_REFRESH_PROMPT_FILE = Path(__file__).with_name("documentation_expert_refresh__prompt.md")
 DOCUMENTATION_EXPERT_REFRESH_DELETED_PROMPT_FILE = Path(__file__).with_name("documentation_expert_refresh_deleted__prompt.md")
-DOCUMENTATION_EXPERT_CHECK_PROMPT_FILE = Path(__file__).with_name("documentation_expert_check__prompt.md")
 DOCUMENTATION_EXPERT_ANSWER_SCHEMA = {
     "type": "object",
     "additionalProperties": False,
@@ -134,18 +133,6 @@ class DocumentationExpertPaths:
     @property
     def conflicts_file(self) -> Path:
         return self.home / "conflicts.jsonl"
-
-    @property
-    def findings_file(self) -> Path:
-        return self.home / "findings.json"
-
-    @property
-    def checks_file(self) -> Path:
-        return self.home / "checks.json"
-
-    @property
-    def check_lock_file(self) -> Path:
-        return self.home / "check.lock"
 
     @property
     def asks_log(self) -> Path:
