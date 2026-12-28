@@ -27,7 +27,22 @@ import pytest
 
 KEPT_VARIABLES = frozenset({"PATH", "LANG", "TERM", "TMPDIR", "TZ", "USER", "LOGNAME", "SHELL", "CI", "COLUMNS", "NO_COLOR", "VIRTUAL_ENV"})
 KEPT_PREFIXES = ("LC_", "PYTEST_", "PYTHON", "UV_")
-BLOCKED_PROGRAMS = ("agy", "claude", "codex", "curl", "gh", "nn-gdocs", "notify-send", "osascript", "ssh", "sudo", "systemctl", "tmux")
+BLOCKED_PROGRAMS = (
+    "afplay",
+    "agy",
+    "claude",
+    "codex",
+    "curl",
+    "gh",
+    "nn-gdocs",
+    "notify-send",
+    "osascript",
+    "ssh",
+    "sudo",
+    "system_profiler",
+    "systemctl",
+    "tmux",
+)
 STAND_IN = """#!/bin/sh
 echo "$(basename "$0") is blocked in normal tests: pass in a fake, or write an outside_dependency_test (src/nn/conftest.py)" >&2
 exit 97
