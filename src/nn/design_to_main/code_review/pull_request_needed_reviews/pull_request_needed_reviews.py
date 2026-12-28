@@ -204,6 +204,11 @@ class ReviewState:
         decision = self.on_head.get(self.find_tie_breaker(name) or "")
         return decision is not None and decision.verdict == "approve" and decision.order > self.on_head[name].order
 
+    def has_lost_tie(self, name: str) -> bool:
+        """Whether the tie-breaker has requested changes too, after name repeated its request on the head."""
+        decision = self.on_head.get(self.find_tie_breaker(name) or "")
+        return decision is not None and decision.verdict == "request_changes" and decision.order > self.on_head[name].order
+
     @property
     def undecided(self) -> list[str]:
         """Of codex and agy, those that requested changes before and haven't reviewed the head, if no one has decided in
@@ -368,7 +373,7 @@ def build_late_request_step(late: PostedReview) -> str:
     )
 
 
-def build_decision_step(review_round: int) -> str:
+def build_decision_step(review_round: int, *, has_open_findings: bool) -> str:
     next_due = review_round + DECISION_HOLDS_ROUNDS - (review_round - DECISION_ROUND) % DECISION_HOLDS_ROUNDS
     return (
         f"Round {review_round} of reviews, which a new commit needs, starts only when the author's manager has decided how this PR goes on. Ask it before you fix anything more:\n"
@@ -377,7 +382,8 @@ def build_decision_step(review_round: int) -> str:
         f"2. It answers with one of these and a reason: {', '.join(DECISIONS)}. (take out: the part that draws the findings leaves this PR.) "
         "Put its answer in the PR description, on a line of its own, in this form:\n"
         f"Round {review_round} decision by AGENT: DECISION: REASON\n"
-        f"3. Do what it decided, push if that changed the code, and run this command again. The next decision is due at round {next_due}."
+        f"3. {'Do what it decided, but push only once, together with the answers to the findings as said below' if has_open_findings else 'Do what it decided, push if that changed the code, and run this command again'}. "
+        f"The next decision is due at round {next_due}."
     )
 
 
@@ -407,11 +413,11 @@ def build_next_step(result: NeededReviewsResult, state: ReviewState, unread: Pos
         return f"Wait until the review by {' and '.join(result.still_running)} that is already running has ended, then run this command again. Push nothing before that."
     if state.open_requests:
         # Claude's request needs a new commit in any case.
-        is_tie_broken = "claude" not in state.open_requests and any(state.find_tie_breaker(name) in state.on_head for name in state.open_requests)
+        is_tie_broken = "claude" not in state.open_requests and any(state.has_lost_tie(name) for name in state.open_requests)
         push = "Push" if is_tie_broken else "Push (an empty commit if you declined everything)"
         first = ""
         if is_decision_missing(description, state.round + 1):
-            first = f"{build_decision_step(state.round + 1)}\nFor what stays in this PR: "
+            first = f"{build_decision_step(state.round + 1, has_open_findings=True)}\nFor what stays in this PR: "
         elif state.round >= REWORK_ROUND:
             first = build_rework_step(state.round)
         steps = [
@@ -483,7 +489,7 @@ def run_needed_reviews(
     if not state.on_head and last and (last.open_requests or last.undecided) and is_decision_missing(pr.get("body"), state.round):
         result.output_state = "decision_needed"
         result.reasons.append(f"PR {number} has had {state.round - 1} rounds of reviews, and its description has no decision for round {state.round}")
-        result.next_step = build_decision_step(state.round)
+        result.next_step = build_decision_step(state.round, has_open_findings=False)
         return
     needed = find_missing_reviewers(state)
     if result.dry_run:
