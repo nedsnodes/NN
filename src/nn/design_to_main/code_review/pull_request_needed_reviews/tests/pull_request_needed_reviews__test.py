@@ -286,6 +286,10 @@ WHO_MUST_REVIEW = {
         [was("claude", YES), was("codex", YES), was("agy", NO), posted("agy", NO)],
         ["codex"],
     ),
+    "the description changed after a tie-break that requested changes": (
+        [posted("codex", NO, OLD), was("claude", YES), was("codex", NO), was("agy", NO)],
+        ["codex", "agy"],
+    ),
     "tie-break done": ([posted("codex", NO, OLD), posted("claude", YES), posted("codex", NO), posted("agy", YES)], []),
 }
 
@@ -368,6 +372,18 @@ DECISIONS = {
     "agy's tie-break settled codex's repeated request": (
         6,
         [*before_round(6), posted("claude", YES, ROUND_5_COMMIT), posted("agy", YES, ROUND_5_COMMIT)],
+        {},
+        False,
+    ),
+    "agy's tie-break settled the request that codex had repeated on the same commit": (
+        6,
+        [
+            *before_round(5, posted("codex", YES, "4" * 40)),
+            posted("claude", YES, ROUND_5_COMMIT, read=BEFORE),
+            posted("codex", NO, ROUND_5_COMMIT, read=BEFORE),
+            posted("codex", NO, ROUND_5_COMMIT, read=BETWEEN),
+            posted("agy", YES, ROUND_5_COMMIT, read=BETWEEN),
+        ],
         {},
         False,
     ),
@@ -831,23 +847,16 @@ SECOND_LOOK_FAILS = {
         "incomplete",
         ["codex", "codex", "agy"],
     ),
-    "agy, and codex approves now": (first_round("agy"), "", {"agy": FAILS}, YES, ["agy", "agy", "codex"]),
-    "agy, and codex approved only before the request": (
-        first_round("agy"),
+    "agy, in whose place codex isn't run": (first_round("agy"), "", {"agy": FAILS}, "incomplete", ["agy", "agy"]),
+    "agy, and codex's own second look approves": (
+        [was("claude", YES), was("codex", NO), was("agy", NO)],
         "",
-        {"codex": FAILS, "agy": FAILS},
+        {"agy": FAILS},
         "incomplete",
-        ["codex", "codex", "agy", "agy"],
+        ["codex", "agy", "agy"],
     ),
     "codex, and agy approved after the request but read the same description": (
         [was("claude", YES), was("codex", NO), was("agy", YES)],
-        "",
-        {"codex": FAILS, "agy": FAILS},
-        "incomplete",
-        ["codex", "codex", "agy", "agy"],
-    ),
-    "agy, and codex approved after the request but read the same description": (
-        [was("claude", YES), was("agy", NO), was("codex", YES)],
         "",
         {"codex": FAILS, "agy": FAILS},
         "incomplete",
@@ -926,6 +935,15 @@ def post_during(github: FakeGitHub, starts: str, *reviews: dict) -> Callable[[st
             add_reviews(github, *reviews)
 
     return post
+
+
+@pytest.mark.parametrize(("looks_again", "had_approved"), [("codex", "claude"), ("claude", "codex")])
+def test_a_first_request_by_agy_that_comes_during_a_second_look_stays_open(run, looks_again, had_approved):
+    github = FakeGitHub()
+    late_request = post_during(github, looks_again, was("agy", NO))  # agy began before the description changed
+    code, result, launcher = run(was(had_approved, YES), was(looks_again, NO), github=github, during=late_request)
+    assert (code, result["output_state"], launcher.ran) == (1, NO, [looks_again])
+    assert {review["reviewer"]: review["verdict"] for review in result["reviews"]} == {looks_again: YES, had_approved: YES, "agy": NO}
 
 
 DISMISSED_BY_A_PUSH = [posted("claude", YES, OLD, state="DISMISSED"), posted("codex", YES, OLD, state="DISMISSED")]
@@ -1137,6 +1155,7 @@ FIRST_REQUESTS = {
     ),
     "first round, claude and agy": ([], {"claude": NO, "agy": NO}),
     "first round, codex and agy": ([], {"codex": NO, "agy": NO}),
+    "agy, in the tie-break after codex repeated its request": ([posted("codex", NO, OLD), posted("claude", YES), posted("codex", NO)], {"agy": NO}),
     "claude had requested changes, and codex does now": ([posted("claude", NO, OLD), posted("codex", YES, OLD)], {"codex": NO}),
     "codex had requested changes, and claude does now": ([posted("claude", YES, OLD), posted("codex", NO, OLD)], {"claude": NO}),
 }
@@ -1203,12 +1222,17 @@ def test_after_claude_repeats_its_request_nn_leader_decides_and_codexs_still_has
     assert_says(result, "push nothing", "run this command again", "nn-leader", "agy")
 
 
-@pytest.mark.parametrize("does", [NO, FAILS])
-@pytest.mark.parametrize(("repeats", "other"), [("codex", "agy"), ("agy", "codex")])
+@pytest.mark.parametrize(("repeats", "other", "does"), [("codex", "agy", FAILS), ("agy", "codex", NO), ("agy", "codex", FAILS)])
 def test_when_the_other_does_not_approve_after_a_repeated_request_nn_leader_decides(run, repeats, other, does):
     code, result, launcher = run(posted(repeats, NO, OLD), posted("claude", YES), posted(repeats, NO), **{other: does})
     assert (code, result["output_state"]) == (1, NO) and launcher.ran == [other] * (2 if does == FAILS else 1)
     assert_says(result, "push nothing", "nn-leader", *(["couldn't review", other] if does == FAILS else []))
+
+
+def test_when_codex_and_agy_both_repeat_their_requests_after_a_tie_break_nn_leader_decides(run):
+    code, result, _ = run(posted("codex", NO, OLD), was("claude", YES), was("codex", NO), was("agy", NO), codex=NO, agy=NO)
+    assert (code, result["output_state"]) == (1, NO)
+    assert_says(result, "push nothing", "nn-leader")
 
 
 def test_an_approval_that_agy_gave_in_codexs_place_does_not_close_the_request_that_codex_then_repeats(run):
