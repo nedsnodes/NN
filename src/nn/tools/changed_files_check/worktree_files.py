@@ -160,6 +160,8 @@ def is_unfinished(worktree: Path) -> bool:
 def list_new_files(worktree: Path, known: Collection[str]) -> tuple[set[str], set[str], set[str]] | None:
     """All untracked files; the new files: untracked ones and those that the branch adds, without moved ones; and the files whose text the branch changes.
 
+    One that was moved and changed too much for Git to see the move is among the last.
+
     known: the paths where this session has seen a file. A file counts as moved if one of the same name is gone from there,
     from the last commit or from main. None while a merge or the like is unfinished.
     """
@@ -186,7 +188,7 @@ def list_new_files(worktree: Path, known: Collection[str]) -> tuple[set[str], se
             if status != "R100":  # moved, with the same text
                 changed.add(new_path)
     new = {path for path in untracked | added if path.rpartition("/")[2] not in gone_names}
-    return untracked, new, changed
+    return untracked, new, changed | (added - new)
 
 
 if __name__ == "__main__":

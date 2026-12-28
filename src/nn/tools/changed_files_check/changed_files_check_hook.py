@@ -164,7 +164,8 @@ def check_call(call: dict, home: Path, project: str, rule_sets: tuple[RuleSet, .
         on_main = list_on_main(worktree, new - known, untracked)
         for path in on_main:
             for rule_set in rule_sets:
-                session["judged"].setdefault(rule_set.name, []).append(path)
+                if not rule_set.judges_changed_files:
+                    session["judged"].setdefault(rule_set.name, []).append(path)
         active = [rule_set for rule_set in rule_sets if "hook" in rule_set.callers and rule_set.name not in session["failed"]]
 
         def list_unjudged(rule_set: RuleSet, paths: set[str], kind: str) -> list[Change]:
@@ -179,7 +180,8 @@ def check_call(call: dict, home: Path, project: str, rule_sets: tuple[RuleSet, .
         unsettled = {entry["path"] for entry in entries}  # these may move, so they wait for the next call
         for rule_set in active:
             if rule_set.judges_changed_files:
-                changes = [*list_unjudged(rule_set, new - unsettled, "new"), *list_unjudged(rule_set, changed - unsettled, "changed")]
+                # All as changed, so that the rule set compares them with main: a file that looks new may be there since a squash merge.
+                changes = list_unjudged(rule_set, (new | changed) - unsettled, "changed")
                 found, more_failures = judge([(rule_set, changes)], files, now + TIME_FOR_RULES_S)
                 session["judged"].setdefault(rule_set.name, []).extend(entry["path"] for entry in found)
                 unsettled |= {entry["path"] for entry in found}
