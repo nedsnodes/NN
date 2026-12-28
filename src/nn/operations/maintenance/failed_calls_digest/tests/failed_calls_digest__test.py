@@ -643,11 +643,11 @@ def test_a_good_answer_gives_no_warning(tmp_path, capsys):
 @pytest.mark.parametrize(
     ("repeats", "expected"),
     [
-        *(([{**GOOD_REPEAT, "fix_place": place}], place) for place in ("tool", "instructions", "unsure")),
+        *(([{**GOOD_REPEAT, "fix_place": place}], place) for place in ("tool", "instructions", "unsure", "none")),
         ([], "unsure"),  # the model left the repeat out
         ([{**GOOD_REPEAT, "fix_place": "elsewhere"}], "unsure"),
     ],
-    ids=["tool", "instructions", "unsure", "left out", "another word"],
+    ids=["tool", "instructions", "unsure", "none", "left out", "another word"],
 )
 def test_the_output_and_the_log_say_where_the_fix_belongs(tmp_path, capsys, repeats, expected):
     _, result = _run(_home(tmp_path, REPEATED), capsys, runner=_Runner(), model=_Model(answer={"repeats": repeats}))
@@ -657,6 +657,16 @@ def test_the_output_and_the_log_say_where_the_fix_belongs(tmp_path, capsys, repe
 
 
 TWO_REPEATS = [*REPEATED, ("cp a b", "Exit code 9 ⏎ boom"), ("cp c d", "Exit code 9 ⏎ boom")]
+
+
+def test_a_repeat_that_is_no_mistake_is_logged_but_not_posted(tmp_path, capsys):
+    paths, runner = _home(tmp_path, REPEATED), _Runner()
+    model = _Model(answer={"repeats": [{**GOOD_REPEAT, "fix_place": "none"}]})
+    code, result = _run(paths, capsys, runner=runner, model=model)
+    assert (code, result["output_state"], runner.calls) == (0, "nothing_new", [])
+    (logged,) = json.loads(paths.runs_log.read_text())["repeats"]
+    assert (logged["signatures"], logged["new"]) == ([LS_SIGNATURE], False)
+    assert _run(paths, capsys, runner=runner)[0] == 1  # not recorded as reported: a later day's real mistake posts
 
 
 def test_a_malformed_repeat_does_not_hide_the_good_one_beside_it(tmp_path, capsys):
