@@ -108,7 +108,7 @@ def find_exchanges(dialog: SessionDialog, agent: str, session: str, pattern: re.
             continue
         may_answer, before = before, []  # a question that the user has answered isn't what the next message answers
         own_words, pasted = PASTED_RE.sub(" [PASTED TEXT] ", typed), [match[0] for match in PASTED_RE.finditer(typed) if pattern.search(match[0])]
-        is_found = bool(pasted or pattern.search(own_words))
+        is_found = bool(pasted or pattern.search(PASTED_RE.sub(" ", typed)))  # not in the mark for pasted text
         if not is_found and len(typed) >= SHORT_ANSWER:
             continue
         agent_texts = choose_agent_texts(may_answer, not is_found, pattern)
