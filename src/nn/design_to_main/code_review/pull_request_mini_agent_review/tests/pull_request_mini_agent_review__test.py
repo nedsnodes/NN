@@ -11,6 +11,7 @@ from pathlib import Path
 import pytest
 
 from nn.design_to_main.code_review.pull_request_mini_agent_review.pull_request_mini_agent_review import (
+    build_description_line,
     parse_pull_request_mini_agent_review_marker,
     run_pull_request_mini_agent_review_cli,
 )
@@ -65,7 +66,8 @@ def marker(sha: str, base: str = "main", verdict: str = "approve") -> str:
 
 def standing(world: World, verdict: str = "approve", *, login="nn-review1[bot]", user_type="Bot", state=None, body=None, at="2026-12-11T10:00:00Z", **parts):
     state = state or {"approve": "APPROVED", "request_changes": "CHANGES_REQUESTED"}[verdict]
-    return github_review(login, user_type, state, body or f"Fine.\n{marker(parts.pop('sha', world.head), verdict=verdict, **parts)}", at)
+    line = parts.pop("line", f"{build_description_line(world.github.body)}\n")
+    return github_review(login, user_type, state, body or f"Fine.\n{line}{marker(parts.pop('sha', world.head), verdict=verdict, **parts)}", at)
 
 
 def diff_bytes(world: World) -> int:
@@ -93,7 +95,7 @@ def test_the_verdict_depends_only_on_whether_a_finding_is_serious(world, said, w
     assert (code, result["output_state"], result["changed"]) == (0 if verdict == "approve" else 1, verdict, True)
     (post,) = world.github.posts
     assert (post["event"], post["commit_id"]) == ("APPROVE" if verdict == "approve" else "REQUEST_CHANGES", world.head)
-    assert post["body"].splitlines()[-1] == marker(world.head, verdict=verdict)
+    assert post["body"].splitlines()[-2:] == [build_description_line(world.github.body), marker(world.head, verdict=verdict)]
     assert (result["repo"], result["number"], result["head_sha"], result["summary"]) == (REPO, NUMBER, world.head, "Sets x to 1.")
     assert result.get("findings", []) == findings and result["review_url"].startswith("https://github.com/") and result["cost_usd"] == 0.36
 
@@ -105,6 +107,14 @@ def test_a_standing_review_is_the_answer_and_nothing_runs(world, verdict):
     assert (code, result["output_state"], result["changed"]) == (0 if verdict == "approve" else 1, verdict, False)
     assert_reasons_say(result, "push a new commit")
     world.assert_nothing_ran_or_was_posted()
+
+
+@pytest.mark.parametrize("line", [f"{build_description_line('Another text.')}\n", ""], ids=["another description", "an older review"])
+@pytest.mark.parametrize("verdict", ["approve", "request_changes"])
+def test_a_head_is_reviewed_again_once_the_description_has_changed(world, verdict, line):
+    world.github.reviews = [standing(world, verdict, line=line)]
+    code, result = world.run()
+    assert (code, result["output_state"], result["changed"], len(world.github.posts)) == (0, "approve", True, 1)
 
 
 def test_a_closed_pr_is_not_reviewed(world):

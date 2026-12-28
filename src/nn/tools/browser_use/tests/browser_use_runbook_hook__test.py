@@ -10,7 +10,6 @@ from nn.tools.browser_use import browser_use_runbook_hook as hook
 
 SETTINGS = Path(__file__).parents[5] / ".claude" / "settings.json"
 STATE = Path(".local/state/nn-agents/browser_use_runbook_hook")
-NOT_RECORDED = re.compile(r"(\bnot|n't) recorded\b")
 
 
 def run(home: Path, session: str = "s1", tool: str = "navigate", **fields: str) -> str:
@@ -26,13 +25,6 @@ def denial(printed: str) -> str:
     decision = json.loads(printed)["hookSpecificOutput"]
     assert (decision["hookEventName"], decision["permissionDecision"]) == ("PreToolUse", "deny")
     return " ".join(decision["permissionDecisionReason"].split())
-
-
-@pytest.fixture
-def config(tmp_path: Path) -> Path:
-    path = tmp_path / ".config" / "nn-agents" / "browser_use.json"
-    path.parent.mkdir(parents=True)
-    return path
 
 
 def test_only_the_first_browser_call_is_denied(tmp_path: Path) -> None:
@@ -56,22 +48,8 @@ def test_each_session_and_each_subagent_is_stopped_once(tmp_path: Path) -> None:
 
 def test_the_text_tells_the_rules(tmp_path: Path) -> None:
     text = denial(run(tmp_path))
-    needed = ("browser_use__runbook", "Brave", "Chrome", "list_connected_browsers", "deviceId", r"\bconnect\b", "tell the user", r"\bwait\b")
+    needed = ("browser_use__runbook", "Brave", "Chrome", "list_connected_browsers", "deviceId", "empty tab", r"\bconnect\b", "tell the user", r"\bwait\b")
     assert [words for words in needed if not re.search(words, text)] == [], text
-
-
-def test_the_text_gives_the_id_of_the_users_chrome(tmp_path: Path, config: Path) -> None:
-    config.write_text(json.dumps({"user_chrome_device_id": "chrome-1"}))
-    text = denial(run(tmp_path))
-    assert "chrome-1" in text and not NOT_RECORDED.search(text), text
-
-
-@pytest.mark.parametrize("content", [None, "{}", "{damaged", "[]"], ids=["missing", "without_the_id", "damaged", "not_an_object"])
-def test_without_the_id_the_call_is_stopped_all_the_same(tmp_path: Path, config: Path, content: str | None) -> None:
-    if content is not None:
-        config.write_text(content)
-    assert NOT_RECORDED.search(denial(run(tmp_path)))
-    assert run(tmp_path) == ""
 
 
 @pytest.mark.parametrize("given", ["", "{damaged", "[]", "{}"], ids=["empty", "damaged", "not_an_object", "without_a_session"])

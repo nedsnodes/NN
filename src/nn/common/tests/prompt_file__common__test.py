@@ -1,3 +1,4 @@
+import re
 from pathlib import Path
 
 import pytest
@@ -89,7 +90,7 @@ REAL_PROMPT_FILES = {
 }
 
 
-# Prompt files whose text shows an answer as JSON, which the test of REAL_PROMPT_FILES would take for a field that wasn't filled in.
+# Prompt files whose text shows an answer as JSON. REAL_PROMPT_FILES doesn't have their fields, so only their masters are checked here.
 PROMPT_FILES_WITH_JSON = [
     REPO_ROOT / "src/nn/pinfo/prose_review/changed_paragraphs_cold_read/changed_paragraphs_cold_read__prompt.md",
     REPO_ROOT / "src/nn/pinfo/prose_review/glossary_definition_check/glossary_definition_check__prompt.md",
@@ -109,7 +110,7 @@ def test_each_of_these_prompt_files_has_a_master(path):
 def test_each_real_prompt_file_fills_with_its_tools_fields_and_has_a_master(path, fields):
     text = read_prompt_file(path, **fields)
     assert text.strip() and not text.endswith("\n")
-    assert "{" not in text or path.name == "user_decision_check__prompt.md"  # which shows JSON
+    assert re.search(r"\{\w+\}", text) is None  # a field that wasn't filled in; any other brace is part of the text
     assert path.relative_to(REPO_ROOT).as_posix() in PLAIN_TEXT_MASTERS.values()
 
 

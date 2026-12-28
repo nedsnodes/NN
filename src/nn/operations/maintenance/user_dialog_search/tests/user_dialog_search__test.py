@@ -142,6 +142,8 @@ def test_only_what_the_user_typed_counts(sessions: Sessions) -> None:
         _peer("The user asks about the backup disk.", "beta_manager"),
         _user("Thanks for all of it, and now please go on with the other work that I gave you."),
     )
+    launch_without_ending = _user("Start up as alpha_manager.\n\nRead your handoff doc.\nThen look after the backup disk.")
+    sessions.write("alpha_manager", "bbbbbbbb", launch_without_ending | {"timestamp": "2026-12-05T20:00:00.000Z"}, _agent("I am ready."))
     sessions.find_nothing("alpha_manager", "backup disk")
 
 

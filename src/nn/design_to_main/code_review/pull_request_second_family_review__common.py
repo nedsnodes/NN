@@ -2,8 +2,8 @@
 
 pull_request_codex_review (as nn-codex) and pull_request_agy_review (as nn-agy) each describe themselves with a
 SecondFamilyReviewTool and call review_pull_request_with_second_family with a gh that acts as that login. It:
-  1. Stops if the PR isn't open, or if the login already has a standing review of this head against this base branch
-     (so a rerun after a failed post posts at most once, and a retargeted PR is reviewed again).
+  1. Stops if the PR isn't open, or if the login already has a standing review of this head against this base branch, with
+     the description as it is now (so a rerun after a failed post doesn't post twice, and a PR with another base or description is reviewed again).
   2. Runs that one reviewer of pull_request_review on the head commit, with the same brief and context pack as nn-review1.
   3. Checks the answer's shape. A blocking or important finding makes the verdict request_changes.
   4. Reads the PR again, and posts nothing if it closed or its head or base changed. But it does post a request for
@@ -29,6 +29,9 @@ from pathlib import Path
 from nn.design_to_main.code_review.pull_request_mini_agent_review.pull_request_mini_agent_review import (
     PULL_REQUEST_MINI_AGENT_REVIEW_SEVERITIES,
     build_code_fence,
+    build_description_line,
+    hash_description,
+    parse_description_line,
     remove_email_addresses,
     validate_pull_request_mini_agent_review_answer,
 )
@@ -136,9 +139,9 @@ def parse_second_family_review_marker(tool_name: str, body: str | None) -> Secon
     return SecondFamilyReviewMarker(match[1], match[2], match[3], match[4]) if match else None
 
 
-def find_second_family_review_verdict(tool: SecondFamilyReviewTool, reviews: list[dict], head_sha: str, base_ref: str) -> str | None:
-    """The verdict of the tool's latest standing review of head_sha against base_ref, or None. Only the user it posts as
-    counts, so a marker quoted anywhere else can't stop the tool from posting."""
+def find_second_family_review_verdict(tool: SecondFamilyReviewTool, reviews: list[dict], head_sha: str, base_ref: str, description: str | None) -> str | None:
+    """The verdict of the tool's latest standing review of head_sha against base_ref, or None if there is none, or if the
+    description has changed since that review. Only the user it posts as counts, so a marker quoted anywhere else can't stop the tool from posting."""
     verdict = None
     for review in sorted(reviews, key=lambda r: r.get("submitted_at") or ""):
         user = review.get("user") or {}
@@ -148,11 +151,11 @@ def find_second_family_review_verdict(tool: SecondFamilyReviewTool, reviews: lis
             continue
         marker = parse_second_family_review_marker(tool.name, review.get("body"))
         if marker and (marker.head_sha, marker.base_ref) == (head_sha, base_ref):
-            verdict = marker.verdict
+            verdict = marker.verdict if parse_description_line(review.get("body")) == hash_description(description) else None
     return verdict
 
 
-def build_second_family_review_body(tool: SecondFamilyReviewTool, answer: dict, head_sha: str, base_ref: str) -> str:
+def build_second_family_review_body(tool: SecondFamilyReviewTool, answer: dict, head_sha: str, base_ref: str, description: str | None) -> str:
     """The GitHub review body, from the answer's checked fields only, with every email address removed. The reviewer's
     text is quoted in fenced blocks and file names in code spans, so it can't forge the marker line or format the page."""
 
@@ -175,6 +178,7 @@ def build_second_family_review_body(tool: SecondFamilyReviewTool, answer: dict, 
         f"_Read-only review by {tool.agent} ({tool.reviewer.model}) on {head_sha[:7]}, posted by {tool.name} through the merge gate. "
         f"pull_request_merge counts an {tool.github_login} approval of the head as the other model family's._"
     )
+    lines.append(build_description_line(description))
     lines.append(build_second_family_review_marker(tool, SecondFamilyReviewMarker(head_sha, base_ref, answer["output_state"], tool.reviewer.model)))
     return "\n".join(lines)
 
@@ -199,10 +203,12 @@ def review_pull_request_with_second_family(
         result.reasons.append(f"PR {number} is {pr.get('state')}, so it wasn't reviewed")
         return result
     reviews = [item for page in json.loads(gh(["api", "--paginate", "--slurp", f"repos/{repo}/pulls/{number}/reviews?per_page=100"])) for item in page]
-    standing = find_second_family_review_verdict(tool, reviews, head, base)
+    standing = find_second_family_review_verdict(tool, reviews, head, base, pr.get("body"))
     if standing:
         result.output_state = "already_reviewed"
-        result.reasons.append(f"{tool.github_login} already reviewed {head[:7]} against {base} ({standing}); push a new commit for a new review")
+        result.reasons.append(
+            f"{tool.github_login} already reviewed {head[:7]} against {base} ({standing}) with the same description; change the description or push a new commit for a new review"
+        )
         return result
 
     observed = review(repo, number, reviewers=(tool.reviewer,), nn_dir=nn_dir, timeout_s=timeout_s, gh=gh)
@@ -224,7 +230,7 @@ def review_pull_request_with_second_family(
     if problems:
         raise SecondFamilyReviewError(f"{tool.agent}'s answer can't be used, so nothing was posted: {'; '.join(problems)[:500]}")
     result.summary, result.findings = answer["summary"], answer["findings"]
-    body = build_second_family_review_body(tool, answer, head, base)
+    body = build_second_family_review_body(tool, answer, head, base, pr.get("body"))
 
     now = json.loads(gh(["api", f"repos/{repo}/pulls/{number}"]))
     # A request for changes is still worth its author's time after a new commit or the merge. An approval isn't.
@@ -250,7 +256,7 @@ def review_pull_request_with_second_family(
         )
     except (PullRequestReviewError, json.JSONDecodeError) as exc:
         raise SecondFamilyReviewError(
-            f"posting the review failed ({exc}), but GitHub may have saved it. Run this again: it stops if the review of {head[:7]} is there"
+            f"posting the review failed ({exc}), but GitHub may have saved it. Run this again: if the review of {head[:7]} is there, it stops, unless the PR's description has changed since"
         ) from exc
     result.changed = True
     result.output_state = answer["output_state"]
