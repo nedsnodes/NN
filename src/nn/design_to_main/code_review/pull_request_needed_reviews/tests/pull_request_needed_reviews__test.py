@@ -1191,9 +1191,19 @@ def test_a_pr_that_conflicts_gets_no_review_and_is_not_approved(run):
     github.mergeable = None
     code, result, _ = run(github=github)
     assert (code, result["output_state"]) == (0, "approve")
-    code, result, _ = run(github=github, during=lambda _: setattr(github, "mergeable", False))
-    assert (code, result["output_state"]) == (1, "incomplete")
-    assert_says(result, "git merge origin/main")
+
+
+@pytest.mark.parametrize(
+    ("reviewer", "codex", "ran", "state"),
+    [("claude", YES, ["agy", "claude", "codex"], "incomplete"), ("codex", YES, ["agy", "codex"], "incomplete"), ("codex", NO, ["agy", "codex"], NO)],
+    ids=["while claude reviews", "before claude starts", "before claude starts, and codex requests changes"],
+)
+def test_a_pr_that_conflicts_during_the_run_is_not_approved_and_claude_is_no_longer_started(run, reviewer, codex, ran, state):
+    github = FakeGitHub()
+    code, result, launcher = run(github=github, during=lambda name: name == reviewer and setattr(github, "mergeable", False), codex=codex)
+    assert (code, result["output_state"]) == (1, state) and sorted(launcher.ran) == ran
+    if state == "incomplete":
+        assert_says(result, "git merge origin/main", "run this command again")
 
 
 def test_a_diff_that_is_too_large_for_the_reviewers_is_too_large(run):
