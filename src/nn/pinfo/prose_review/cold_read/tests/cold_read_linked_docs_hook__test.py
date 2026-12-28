@@ -91,8 +91,9 @@ class Home:
         self.titles.parent.mkdir(parents=True, exist_ok=True)
         self.titles.write_text(json.dumps({"saved_at": saved_at, "docs": docs}), encoding="utf-8")
 
-    def save_snapshot(self, doc="DOC1", session="s1", read_at=READ_AT):
+    def save_snapshot(self, doc="DOC1", session="s1", read_at=READ_AT, **more):
         record = {"doc_id": doc, "title": "Some page", "read_at": read_at, "revision_id": "R0", "text": "Text as read.", "session_id": session}
+        record |= {"readers": ["defect-hunt"], "models": ["some-model"], "context": "minimal", **more}
         (self.snapshots / f"{doc}.json").write_text(json.dumps(record), encoding="utf-8")
         return record
 
@@ -626,22 +627,34 @@ def test_a_second_read_in_the_session_gets_its_own_fixes(home):
     assert home.snapshot()["text"] == "Fixed again."
 
 
-def test_the_hook_updates_a_snapshot_that_run_cold_read_saved(home, monkeypatch, capsys):
+@pytest.mark.parametrize(
+    ("reads", "full_read_text"),
+    [([["--full"]], "Text now."), ([["--full"], []], "Text now."), ([[]], "Text of an older full read.")],
+    ids=["a full read", "a full read and then a fast one", "a fast read"],
+)
+def test_the_hook_updates_a_snapshot_that_run_cold_read_saved(home, monkeypatch, capsys, reads, full_read_text):
+    """The fixes made from a full read also move full_read_text on, once."""
     monkeypatch.setenv("CLAUDE_CODE_SESSION_ID", "s1")
+    home.save_snapshot(session="s0", full_read_text="Text of an older full read.", fixes_included=True)
     read = {"output_state": "never", "doc_id": "DOC1", "document_id": "DOC1", "title": "T", "revision_id": "R", "text": "Text as read."}
-    code = run_cold_read_cli(
-        ["--doc", "DOC1", "--doc_change_list_file", str(home.path / "cl.json")],
-        runner=lambda cmd, **kwargs: subprocess.CompletedProcess(cmd, 0, json.dumps(read), ""),
-        job_runner=lambda *args, **kwargs: {"output_state": "answered", "answer": {"findings": []}, "result": "r", "cost_usd": 0, "wall_s": 1},
-        nn_gdocs_bin=Path("/fake/nn-gdocs"),
-        pack_dir=home.path / "packs",
-        snapshots_dir=home.snapshots,
-    )
+    for argv in reads:
+        code = run_cold_read_cli(
+            ["--doc", "DOC1", "--doc_change_list_file", str(home.path / "cl.json"), *argv],
+            runner=lambda cmd, **kwargs: subprocess.CompletedProcess(cmd, 0, json.dumps(read), ""),
+            job_runner=lambda *args, **kwargs: {"output_state": "answered", "answer": {"findings": []}, "result": "r", "cost_usd": 0, "wall_s": 1},
+            nn_gdocs_bin=Path("/fake/nn-gdocs"),
+            pack_dir=home.path / "packs",
+            snapshots_dir=home.snapshots,
+        )
+        assert code == 0
     before = home.snapshot()
-    home.docs["DOC1"] = due("changed")
-    home.stop("Fixed.")
-    assert code == 0 and "fixes_included" not in before
-    assert home.snapshot() == {**before, "text": "Text now.", "fixes_included": True}
+    assert "fixes_included" not in before and before["text"] == "Text as read."
+    for text in ("Text now.", "Later text."):
+        home.docs["DOC1"] = due("changed", text=text)
+        home.stop("Fixed.")
+        after = home.snapshot()
+        assert (after["text"], after["full_read_text"], after["fixes_included"]) == ("Text now.", full_read_text, True)
+    assert all(after[field] == before[field] for field in ("doc_id", "title", "read_at", "revision_id", "session_id", "readers", "models", "context"))
 
 
 # Log files

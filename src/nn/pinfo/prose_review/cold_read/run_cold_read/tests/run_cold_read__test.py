@@ -1084,7 +1084,7 @@ def test_a_snapshot_records_the_read_and_replaces_the_earlier_one(tool, monkeypa
     if session:
         monkeypatch.setenv("CLAUDE_CODE_SESSION_ID", session)
     tool.snapshots.mkdir()
-    tool.snapshot.write_text("an earlier one", encoding="utf-8")
+    tool.snapshot.write_text(json.dumps({"text": "Earlier.", "readers": ["defect-hunt"], "context": "minimal"}), encoding="utf-8")
     tool.check["text"] = "As it was.\n"
     # Someone edits the doc while the readers run.
     tool.while_reading = lambda: tool.check.update(text="Edited.\n", revision_id="LATER")
@@ -1102,6 +1102,30 @@ def test_a_snapshot_records_the_read_and_replaces_the_earlier_one(tool, monkeypa
         "models": ["some-model"],
         "context": "zero",
     }
+
+
+FULL_READ = {"text": "Earlier.", "readers": ["fast-clarify", "defect-hunt"], "context": "minimal"}  # a snapshot from before there was full_read_text
+
+
+@pytest.mark.parametrize(
+    ("argv", "earlier", "full_read_text"),
+    [
+        (["--full"], {**FULL_READ, "full_read_text": "The last full one."}, TEXT),
+        ([], {**FULL_READ, "full_read_text": "The last full one."}, "The last full one."),
+        ([], FULL_READ, "Earlier."),
+        ([], {**FULL_READ, "readers": ["defect-hunt"]}, None),
+        ([], {**FULL_READ, "context": "zero"}, None),
+        ([], None, None),
+    ],
+    ids=["full", "fast", "fast after a full one without the field", "fast after a fast one", "fast after one with zero context", "fast and the first"],
+)
+def test_a_snapshot_keeps_the_text_of_the_last_full_read(tool, argv, earlier, full_read_text):
+    tool.snapshots.mkdir()
+    if earlier:
+        tool.snapshot.write_text(json.dumps({"doc_id": "DOC9", "read_at": "2026-12-01T00:00:00+00:00", "session_id": None, **earlier}), encoding="utf-8")
+    assert tool.doc(*argv)[0] == 0
+    record = json.loads(tool.snapshot.read_text(encoding="utf-8"))
+    assert record["text"] == TEXT and record.get("full_read_text") == full_read_text and ("full_read_text" in record) == (full_read_text is not None)
 
 
 @pytest.mark.parametrize("state", ["never", "changed", "current", "unknown"])
