@@ -1,27 +1,31 @@
-"""Claude Code Stop hook: block a named agent's reply that asks the user to read a Google Doc due for a cold read.
+"""Claude Code Stop hook: block a named agent's reply that asks the user to read a Google Doc due for a cold read, or to open
+one of our docs without linking it.
 
 Usage (from .claude/settings.json; stdin is the hook's JSON input):
     ~/NN/.venv/bin/python "$CLAUDE_PROJECT_DIR/src/nn/pinfo/prose_review/cold_read/cold_read_linked_docs_hook.py" 2>/dev/null || true
 
 When an agent finishes a reply, it:
-  1. does nothing unless this machine keeps cold-read snapshots (ned-box does, the Mac doesn't), the session's project
-     folder is ~/NN-worktrees/NAME and NAME is a roster name (so mini-agents, forks and test folders stay silent);
-  2. asks `nn-gdocs check_cold_read`, in parallel, about each doc that the reply links on a line that asks the user to read
-     it (docs_linked_for_reading says how it tells), because agents link most docs for other reasons. The command compares
+  1. does nothing unless the session's project folder is ~/NN-worktrees/NAME and NAME is a roster name (so mini-agents, forks
+     and test folders stay silent);
+  2. looks for our docs that the reply asks the user to open without linking them (find_docs_without_link), and blocks the reply
+     with the finished links. Their addresses come from nn-gdocs' kept list of titles (read_doc_ids);
+  3. only if this machine keeps cold-read snapshots (ned-box does, the Mac doesn't), asks `nn-gdocs check_cold_read`, in
+     parallel, about each doc that a line of the reply asks the user to read, with a link (docs_linked_for_reading says how it
+     tells) or as one of step 2's docs. Agents link most docs for other reasons. The command compares
      the doc with the snapshot its last cold read left (run_cold_read saves it), and decides which docs
      are exempt;
-  3. blocks the reply if any doc has no cold read on record, or changed too much since its last one. The reason tells the agent to
+  4. blocks the reply if any doc has no cold read on record, or changed too much since its last one. The reason tells the agent to
      cold-read the doc now, or to answer that it isn't ready, or that it is linked only for reference. It leaves out a
      __list, which agents link to point at an item, and a doc that already blocked this agent at the same revision.
 
 A streamed reply has reached the user by then, so the block adds a corrected reply; it can't take back the link.
 
 It blocks a reply once: while Claude Code is continuing because of a Stop hook (stop_hook_active), the next reply goes
-through. After that, a doc blocks the same agent again only once it has a new revision.
+through. After that, a doc due for a cold read blocks the same agent again only once it has a new revision.
 
 blocks.jsonl, in the folder that holds errors.log, gets a line for each block (the agent, the docs, their states and revisions)
 and one for how it ended: for each doc cold_read or not_read, and the start of the answer.
-A block with no ending was interrupted.
+A block with no ending was interrupted. link_reminders.jsonl, beside it, gets a line for each reply that was given a missing link.
 
 One cold read covers the fixes made from it before the agent next stops. Each snapshot in
 ~/.local/state/nn-agents/cold_reads/ names the session that ran the read. At that session's first stop after the read,
@@ -43,7 +47,7 @@ import subprocess
 import sys
 import tempfile
 import traceback
-from collections.abc import Callable
+from collections.abc import Callable, Collection
 from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime
 from pathlib import Path
@@ -55,6 +59,7 @@ NAMED_AGENT_NAME_PATTERN = re.compile(
 DOC_LINK = re.compile(r"docs\.google\.com/document/(?:u/\d+/)?d/([A-Za-z0-9_-]+)")
 CHECK_TIMEOUT_S = 20  # the hook's timeout in settings.json must allow this once per new snapshot and once per 8 linked docs
 MAX_PARALLEL_CHECKS = 8
+BLOCKS_LOG, LINK_REMINDERS_LOG = "blocks.jsonl", "link_reminders.jsonl"
 READ_WORD = r"\b(?:ready(?: for \w+)? to read|(?:re)?ready?)\b(?!-)"  # not "read-only"
 ASKS_TO_READ = re.compile(rf"(?<!cold[- ]){READ_WORD}|\bplease review\b", re.IGNORECASE)
 # "no need to read it", "isn't ready to read". It ends at the first read word, "cold-read" included: "hasn't been cold-read, but is ready" asks.
@@ -62,6 +67,36 @@ SAYS_NOT_TO_READ = re.compile(rf"(?:n't|\b(?:not|no need|never))\b[^,.;:?!]{{0,4
 LINK_TARGET = re.compile(r"https?://[^\s)>]+")
 LIST_TITLE = re.compile(r"__list\s*$")
 REASON_FILE = Path(__file__).with_name("cold_read_linked_docs_hook__prompt.md")
+MISSING_LINK_REASON_FILE = Path(__file__).with_name("cold_read_linked_docs_hook_missing_link__prompt.md")
+
+# How a sentence asks the user to open a doc. These patterns were tuned on real replies (cold_read__HLD, section 7), so test a change on such replies too.
+NEVER_LINKED = {"agent_tasks__list", "user_tasks__list"}
+VERB = r"(?:read|re-?read|open|review|approve|accept|reject|look at|go through)"
+VERBS = rf"{VERB}(?: or {VERB})?"
+GAP = r"(?:[^.?!;:\n]{0,90}?)"
+WAITS = r"wait(?:s|ing)? for you"
+DOC = r"(?<![\w/`.\-\[])[`*\"]*(?P<doc>(?-i:NAMES))[`*\"]*(?![\w/(\-]|\.\w|\])"  # NAMES: the docs' names. Not in a path, file name or longer word
+ASKS_TO_OPEN = (
+    rf"(?:^|[.!?:;,]\s+|\bplease |\band |\bthen |\bnext, |[-*] |\d\. |\*\*)(?:please |then |next, )?{VERBS}\b(?! (?:it|by)\b){GAP}{DOC}",
+    rf"\b(?:do you|will you|would you|can you|could you) (?:still |now |also )?{VERBS}\b{GAP}{DOC}",
+    rf"{DOC}{GAP}\b(?:is|are) (?:still |now |also )*(?:your next (?:page|doc)|next\b|waiting for you|ready for (?:you|your)|ready to read|on your list|yours to)",
+    rf"\byour next (?:page|doc)\b{GAP}(?:is|:) {GAP}{DOC}",
+    rf"\b(?:suggestions?|questions?|comments?)\b{GAP}\b(?:on|in) {GAP}{DOC}{GAP}\b(?:{WAITS}|for you to|(?:is|are) (?:still )?(?:open|yours))",
+    rf"{DOC}{GAP}\b(?:suggestions?|questions?)\b{GAP}\b(?:{WAITS}|for you to {VERB})",
+    rf"\byour list\b[^:.]{{0,40}}: (?:[^.]{{0,160}}, (?:then )?)?{DOC}",
+    rf"\b(?:waiting for you|still open for you|for you to {VERB})\b{GAP}{DOC}",
+)
+DOESNT_ASK_TO_OPEN = re.compile(
+    r"\b(no need to|don't need to|needn't|nothing for you|(?:not|isn't|aren't) (?:yet |still )?ready"
+    rf"|(?:don't|do not) (?:yet )?{VERB}"
+    r"|I(?:'ve| have|'ll| will| asked| read| opened|'m)|you(?:'ve| have) (?:already |just )?(?:read|accepted|approved|reviewed)"
+    r"|once you|after you|when you(?:'ve| have)?|if you (?:want|like)|agents?|before you)\b",
+    re.IGNORECASE,
+)
+REST = "no need to read the rest"  # said beside a request, so it doesn't take the request back
+FENCED_OR_QUOTED = re.compile(r"```[\s\S]*?```|^>.*$", re.MULTILINE)
+MARKDOWN_LINK = re.compile(r"\[([^\]]+)\]\([^)]*\)")
+SENTENCE_END = re.compile(r"(?<=[.?!])\**\s+|\n")
 
 Runner = Callable[..., subprocess.CompletedProcess]
 
@@ -72,42 +107,60 @@ def log_problem(state_folder: Path, problem: str) -> None:
         log.write(f"{datetime.now().isoformat(timespec='seconds')} {problem}\n")
 
 
-def log_block(state_folder: Path, entry: dict) -> None:
-    state_folder.mkdir(parents=True, exist_ok=True)
+def append_log_line(log_file: Path, entry: dict) -> None:
+    log_file.parent.mkdir(parents=True, exist_ok=True)
     # Private (0600), because it quotes replies. json.dumps escapes every line break inside a reply.
-    with open(state_folder / "blocks.jsonl", "a", encoding="utf-8", opener=lambda path, flags: os.open(path, flags, 0o600)) as log:
-        log.write(json.dumps({"at": utc_now(), **entry}) + "\n")
+    with open(log_file, "a", encoding="utf-8", opener=lambda path, flags: os.open(path, flags, 0o600)) as log:
+        log.write(json.dumps(entry) + "\n")
 
 
 def utc_now() -> str:
-    return datetime.now(UTC).isoformat(timespec="seconds")  # the form of a snapshot's read_at, so the two compare as text
+    return datetime.now(UTC).isoformat()
 
 
-def read_block_log(state_folder: Path) -> list[dict]:
-    log_file = state_folder / "blocks.jsonl"
+def read_log(log_file: Path) -> list[dict]:
     return [json.loads(line) for line in log_file.read_text(encoding="utf-8").splitlines()] if log_file.exists() else []
+
+
+def replace_private_file(file: Path, text: str) -> None:
+    """Write the file in one step, so that nobody reads half of it."""
+    file.parent.mkdir(parents=True, exist_ok=True)
+    # A temporary file is private (0600).
+    with tempfile.NamedTemporaryFile("w", dir=file.parent, prefix=f".{file.name}.", delete=False, encoding="utf-8") as new_file:
+        new_file.write(text)
+    os.replace(new_file.name, file)
 
 
 def revisions_that_blocked(agent: str, state_folder: Path) -> set[tuple[str, str]]:
     """Each (doc ID, revision) that has already blocked this agent, in any session."""
-    blocks = [entry for entry in read_block_log(state_folder) if entry["event"] == "block" and entry["agent"] == agent]
+    blocks = [entry for entry in read_log(state_folder / BLOCKS_LOG) if entry["event"] == "block" and entry["agent"] == agent]
     return {(doc_id, revision) for entry in blocks for doc_id, revision in entry.get("revisions", {}).items() if revision}
 
 
 def log_block_ending(hook_input: dict, agent: str, snapshots_folder: Path, state_folder: Path) -> None:
-    """Log how this session's last block ended, if that isn't logged yet."""
-    block = next((entry for entry in reversed(read_block_log(state_folder)) if entry["session_id"] == hook_input["session_id"]), None)
+    """Log how this session's last block for a cold read ended, if that isn't logged yet."""
+
+    def last_entry(log_name: str) -> dict | None:
+        return next((entry for entry in reversed(read_log(state_folder / log_name)) if entry["session_id"] == hook_input["session_id"]), None)
+
+    block, reminder = last_entry(BLOCKS_LOG), last_entry(LINK_REMINDERS_LOG)
     if block is None or block["event"] != "block":
-        return  # another Stop hook made Claude Code continue
+        return  # another Stop hook made Claude Code continue, or this one did only for a missing link
+    blocked_at = datetime.fromisoformat(block["at"])
+    if reminder and datetime.fromisoformat(reminder["at"]) > blocked_at:
+        return  # this answers a later stop, only for a missing link. A stop for both has the same time in both logs
     answer = hook_input.get("last_assistant_message") or ""
 
     def ending(doc_id: str) -> str:
         snapshot_file = snapshots_folder / f"{doc_id}.json"
-        was_read = snapshot_file.exists() and json.loads(snapshot_file.read_text(encoding="utf-8"))["read_at"] >= block["at"]
-        return "cold_read" if was_read else "not_read"
+        if not snapshot_file.exists():
+            return "not_read"
+        read_at = datetime.fromisoformat(json.loads(snapshot_file.read_text(encoding="utf-8"))["read_at"])
+        return "cold_read" if read_at >= blocked_at.replace(microsecond=0) else "not_read"  # read_at has whole seconds
 
     docs = {doc_id: ending(doc_id) for doc_id in block["docs"]}
-    log_block(state_folder, {"event": "ending", "session_id": hook_input["session_id"], "agent": agent, "docs": docs, "answer": answer[:500]})
+    ending_entry = {"at": utc_now(), "event": "ending", "session_id": hook_input["session_id"], "agent": agent, "docs": docs, "answer": answer[:500]}
+    append_log_line(state_folder / BLOCKS_LOG, ending_entry)
 
 
 def check_doc(doc_id: str, nn_gdocs_bin: Path, runner: Runner, options: tuple[str, ...] = ()) -> dict:
@@ -140,23 +193,78 @@ def include_fixes_in_snapshots(session_id: str, snapshots_folder: Path, check: C
         result = check(snapshot["doc_id"], ("--with_text",))
         # If the check failed (it is logged), the text that was read stands, so no later change is taken for a fix.
         text = result["text"] if result["output_state"] in ("current", "changed") else snapshot["text"]
-        # A temporary file is private (0600), as the tool made the snapshot.
-        with tempfile.NamedTemporaryFile("w", dir=snapshots_folder, prefix=f".{snapshot_file.name}.", delete=False, encoding="utf-8") as new_file:
-            new_file.write(json.dumps({**snapshot, "text": text, "fixes_included": True}, indent=1, ensure_ascii=False) + "\n")
-        os.replace(new_file.name, snapshot_file)
+        replace_private_file(snapshot_file, json.dumps({**snapshot, "text": text, "fixes_included": True}, indent=1, ensure_ascii=False) + "\n")
 
 
-def docs_linked_for_reading(reply: str) -> list[str]:
-    """The ID of each doc linked on a line that says read, reread, ready or "please review", other than in "cold read" or after a "not".
+def asks_to_read(line: str) -> bool:
+    """Whether a line says read, reread, ready or "please review", other than in "cold read" or after a "not".
 
     A line that mentions a suggestion doesn't count: there the user is asked to accept or reject it, not to read the doc.
     """
+    words = SAYS_NOT_TO_READ.sub("", LINK_TARGET.sub("", line))
+    return "suggestion" not in line.lower() and bool(ASKS_TO_READ.search(words))
 
-    def asks_to_read(line: str) -> bool:
-        words = SAYS_NOT_TO_READ.sub("", LINK_TARGET.sub("", line))
-        return "suggestion" not in line.lower() and bool(ASKS_TO_READ.search(words))
 
+def docs_linked_for_reading(reply: str) -> list[str]:
+    """The ID of each doc linked on a line that asks the user to read it."""
     return list(dict.fromkeys(doc_id for line in reply.splitlines() if asks_to_read(line) for doc_id in DOC_LINK.findall(line)))
+
+
+def read_titles_list(file: Path) -> tuple[str, dict[str, str]] | None:
+    """When a list of titles was saved, and the ID of each of our docs in it by the doc's name, or None if the file is missing or damaged."""
+    try:
+        kept = json.loads(file.read_text(encoding="utf-8"))
+        return kept["saved_at"], {title: doc_id for doc_id, title in kept["docs"].items() if ("_" in title and " " not in title) or title == "AGENTS"}
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        return None
+
+
+def read_doc_ids(titles_folder: Path, copy: Path) -> dict[str, str]:
+    """The ID of each of our docs by its name, from the newest list of titles that nn-gdocs keeps, however old it is, or else from our copy of the last one.
+
+    nn-gdocs deletes its list whenever a doc is created, renamed or trashed, so each list that is found replaces the copy.
+    """
+    kept = [(titles[0], file) for file in titles_folder.glob("*.json") if (titles := read_titles_list(file))]
+    if kept:
+        text = max(kept)[1].read_text(encoding="utf-8")
+        if not (copy.exists() and copy.read_text(encoding="utf-8") == text):
+            replace_private_file(copy, text)
+    titles = read_titles_list(copy)
+    return titles[1] if titles else {}
+
+
+def without_links(text: str) -> str:
+    return MARKDOWN_LINK.sub("LINKED", text)
+
+
+def straighten(reply: str) -> str:
+    return reply.replace("\\_", "_").replace("\u2019", "'")
+
+
+def find_docs_without_link(reply: str, names: Collection[str]) -> dict[str, list[str]]:
+    """The docs of these names that the reply asks the user to open and links nowhere, each with the sentences that ask for it."""
+    text = straighten(reply)
+    present = sorted((name for name in names if name in text), key=len, reverse=True)  # the longest first, because one name can hold another
+    body = FENCED_OR_QUOTED.sub("", text)
+    if not present or re.search(r"https?://docs\.google", MARKDOWN_LINK.sub("", body)):
+        return {}  # nobody can tell which doc a bare address is
+    linked_words = " ".join(re.findall(r"\[([^\]]+)\]\(", body))
+    any_name = "|".join(map(re.escape, present))
+    patterns = [re.compile(pattern.replace("NAMES", any_name), re.IGNORECASE) for pattern in ASKS_TO_OPEN]
+    found: dict[str, list[str]] = {}
+    for sentence in SENTENCE_END.split(without_links(body)):
+        tested = re.sub(rf"^.*?(?={REST})", "", sentence) if "linked only so that you can" in sentence else sentence
+        if DOESNT_ASK_TO_OPEN.search(re.sub(any_name, "DOC", tested).replace(REST, "")):  # a name can hold a word such as agents
+            continue
+        for name in dict.fromkeys(match["doc"] for pattern in patterns for match in pattern.finditer(sentence)):
+            if name not in linked_words and name not in NEVER_LINKED:
+                found.setdefault(name, []).append(sentence.strip())
+    return found
+
+
+def is_asked_to_read(reply: str, sentences: list[str]) -> bool:
+    """Whether a line of the reply that has one of these sentences asks the user to read, as docs_linked_for_reading tells it of a linked doc."""
+    return any(asks_to_read(line) and any(sentence in without_links(straighten(line)) for sentence in sentences) for line in reply.splitlines())
 
 
 def describe_due_doc(doc_id: str, result: dict) -> str:
@@ -165,7 +273,14 @@ def describe_due_doc(doc_id: str, result: dict) -> str:
 
 
 def block_reason_or_none(
-    hook_input: dict, project_dir: Path, worktrees_folder: Path, snapshots_folder: Path, state_folder: Path, nn_gdocs_bin: Path, runner: Runner
+    hook_input: dict,
+    project_dir: Path,
+    worktrees_folder: Path,
+    snapshots_folder: Path,
+    state_folder: Path,
+    titles_folder: Path,
+    nn_gdocs_bin: Path,
+    runner: Runner,
 ) -> str | None:
     """Why this reply must not end the turn yet, or None to let it through."""
     if project_dir.parent != worktrees_folder or not NAMED_AGENT_NAME_PATTERN.fullmatch(project_dir.name):
@@ -178,43 +293,65 @@ def block_reason_or_none(
             log_problem(state_folder, f"couldn't check {doc_id} ({project_dir.name}): {result['output_state']}: {why}")
         return result
 
-    include_fixes_in_snapshots(hook_input["session_id"], snapshots_folder, check)
+    keeps_snapshots = snapshots_folder.is_dir()
+    if keeps_snapshots:
+        include_fixes_in_snapshots(hook_input["session_id"], snapshots_folder, check)
     if hook_input.get("stop_hook_active"):
-        log_block_ending(hook_input, project_dir.name, snapshots_folder, state_folder)
+        if keeps_snapshots:
+            log_block_ending(hook_input, project_dir.name, snapshots_folder, state_folder)
         return None
-    linked = docs_linked_for_reading(hook_input.get("last_assistant_message") or "")
-    if not linked:
-        return None
+    reply = hook_input.get("last_assistant_message") or ""
+    doc_ids = read_doc_ids(titles_folder, state_folder / "doc_titles.json")
+    unlinked = find_docs_without_link(reply, doc_ids)
+    due = {}
+    if keeps_snapshots:
+        to_read = [*docs_linked_for_reading(reply), *(doc_ids[name] for name, sentences in unlinked.items() if is_asked_to_read(reply, sentences))]
+        due = find_due_docs(list(dict.fromkeys(to_read)), project_dir.name, state_folder, check)
+    logged = {"at": utc_now(), "session_id": hook_input["session_id"], "agent": project_dir.name}
+    reasons = []
+    if due:
+        reasons.append(read_reason(REASON_FILE).format(docs=", ".join(describe_due_doc(*doc) for doc in due.items())))
+        docs = {doc_id: result["output_state"] for doc_id, result in due.items()}
+        revisions = {doc_id: result.get("revision_id") for doc_id, result in due.items()}
+        append_log_line(state_folder / BLOCKS_LOG, {**logged, "event": "block", "docs": docs, "revisions": revisions})
+    if unlinked:
+        links = "\n".join(f"[{name}](https://docs.google.com/document/d/{doc_ids[name]}/edit)" for name in unlinked)
+        reasons.append(read_reason(MISSING_LINK_REASON_FILE).format(links=links))
+        sentences = list(dict.fromkeys(sentence for asking in unlinked.values() for sentence in asking))
+        append_log_line(state_folder / LINK_REMINDERS_LOG, {**logged, "docs": {doc_ids[name]: name for name in unlinked}, "sentences": sentences})
+    return "\n\n".join(reasons) or None
+
+
+def read_reason(file: Path) -> str:
+    return file.read_text(encoding="utf-8").removesuffix("\n")
+
+
+def find_due_docs(doc_ids: list[str], agent: str, state_folder: Path, check: Callable[..., dict]) -> dict[str, dict]:
+    """check_cold_read's result for each of the docs that is due for a cold read and hasn't stopped this agent at the same revision."""
+    if not doc_ids:
+        return {}
     with ThreadPoolExecutor(max_workers=MAX_PARALLEL_CHECKS) as pool:
-        checks = dict(zip(linked, pool.map(check, linked), strict=True))
-    blocked_before = revisions_that_blocked(project_dir.name, state_folder)
-    due = {
+        checks = dict(zip(doc_ids, pool.map(check, doc_ids), strict=True))
+    blocked_before = revisions_that_blocked(agent, state_folder)
+    return {
         doc_id: result
         for doc_id, result in checks.items()
         if result["output_state"] in ("never", "changed")
         and not LIST_TITLE.search(result.get("title") or "")
         and (doc_id, result.get("revision_id")) not in blocked_before
     }
-    if not due:
-        return None
-    reason = REASON_FILE.read_text(encoding="utf-8").removesuffix("\n").format(docs=", ".join(describe_due_doc(*doc) for doc in due.items()))
-    docs = {doc_id: result["output_state"] for doc_id, result in due.items()}
-    revisions = {doc_id: result.get("revision_id") for doc_id, result in due.items()}
-    log_block(state_folder, {"event": "block", "session_id": hook_input["session_id"], "agent": project_dir.name, "docs": docs, "revisions": revisions})
-    return reason
 
 
 def main(stdin=sys.stdin, stdout=sys.stdout, environ=os.environ, home: Path | None = None, runner: Runner = subprocess.run) -> int:
     home = home or Path.home()
     snapshots_folder = home / ".local" / "state" / "nn-agents" / "cold_reads"
     state_folder = snapshots_folder.with_name("cold_read_linked_docs_hook")
+    titles_folder = home / ".local" / "state" / "nn-gdocs" / "doc-titles"
     nn_gdocs_bin = home / ".local" / "share" / "nn-gdocs-venv" / "bin" / "nn-gdocs"
-    if not snapshots_folder.is_dir():
-        return 0
     try:
         hook_input = json.load(stdin)
         project_dir = Path(environ.get("CLAUDE_PROJECT_DIR") or hook_input.get("cwd") or "")
-        reason = block_reason_or_none(hook_input, project_dir, home / "NN-worktrees", snapshots_folder, state_folder, nn_gdocs_bin, runner)
+        reason = block_reason_or_none(hook_input, project_dir, home / "NN-worktrees", snapshots_folder, state_folder, titles_folder, nn_gdocs_bin, runner)
         if reason:
             stdout.write(json.dumps({"decision": "block", "reason": reason}))
     except Exception:  # noqa: BLE001 - fail open: a broken hook must never hold back a reply
