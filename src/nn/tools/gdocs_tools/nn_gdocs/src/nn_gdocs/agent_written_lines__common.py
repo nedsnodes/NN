@@ -1,8 +1,8 @@
 """Keep which lines each direct edit of nn-gdocs changed in a doc that has a watcher, so that human-edits-watch doesn't report them as a person's.
 
-The edit writes one small file into a folder beside the watcher's state file. The watcher takes the files over, in order, into the lines that it compares
-the doc with. A person's edit must never be taken for an agent's. So an edit is kept only if nobody else can have written between the two reads that it is
-taken from, and of an edit only the lines are taken over that read, right before it, as the watcher expects. Where the edit wrote over
+Each write leaves one small file in a folder beside the watcher's state file. The watcher takes the files over, in order, into the lines that it compares
+the doc with. A person's edit must never be taken for an agent's. So the lines are kept only if nobody else can have written between the two reads that
+they are taken from, and only those are taken over that read, right before the edit, as the watcher expects. Where the edit wrote over
 a person's change so that the comparison no longer shows it, the watcher gets the lines to report.
 """
 
@@ -46,37 +46,39 @@ def _changes_between(old: list[str], new: list[str]) -> dict[str, Any]:
     }
 
 
-def read_before_watched_edit(read_doc: Callable[[], dict[str, Any]], doc_id: str, payload: dict[str, Any]) -> dict[str, Any] | None:
+def read_before_watched_edit(read_doc: Callable[[], dict[str, Any]], doc_id: str, revision: str | None) -> dict[str, Any] | None:
     """The doc right before a direct edit, if a watcher will want to know what the edit changed, else None.
 
-    An edit that names no revision gives None: someone else could write between this read and the edit.
+    ``revision`` is the one that the edit requires. If it requires none, the caller has it require the revision of the doc that this returns.
     """
-    control = payload.get("writeControl") or {}
-    revision = control.get("requiredRevisionId")
-    if not revision or control.get("writeMode") == "SUGGEST" or not default_state_file_path(doc_id).exists():
+    if not default_state_file_path(doc_id).exists():
         return None
     with contextlib.suppress(Exception):  # the edit doesn't depend on this
         raw = read_doc()
-        if raw.get("revisionId") == revision:
+        if raw.get("revisionId") and revision in (None, raw["revisionId"]):
             return raw
     return None
 
 
-def keep_agent_written_lines(read_doc: Callable[[], dict[str, Any]], doc_id: str, before: dict[str, Any], revision_after: str | None) -> None:
-    """Keep which lines the edit changed that led from ``before`` to ``revision_after``, unless someone has written since."""
-    with contextlib.suppress(Exception):  # the edit has landed, and its result must reach the caller
-        after = read_doc()
-        if not revision_after or after.get("revisionId") != revision_after:
-            return
-        lines_after = _lines_by_tab(after)
-        tabs: dict[str, Any] = {}
-        for tab_id, old in _lines_by_tab(before).items():
-            new = lines_after.get(tab_id, [])
-            if old != new:
-                tabs[tab_id] = _changes_between(old, new)
-        if not tabs:
-            return
-        folder = _folder(default_state_file_path(doc_id))
+def keep_agent_edit(read_doc: Callable[[], dict[str, Any]], doc_id: str, before: dict[str, Any] | None, revision_after: str | None) -> None:
+    """Keep that a write by an agent landed in a doc that has a watcher and, for a direct edit, which lines it changed.
+
+    The lines are kept only if nobody has written between ``before`` and the write, or since. Without them the watcher still learns that a new
+    version may hold a person's edit beside the agent's.
+    """
+    state_file = default_state_file_path(doc_id)
+    if not state_file.exists():
+        return
+    tabs: dict[str, Any] = {}
+    with contextlib.suppress(Exception):  # the write has landed, and its result must reach the caller; so too below
+        if before and revision_after and (after := read_doc()).get("revisionId") == revision_after:
+            lines_after = _lines_by_tab(after)
+            for tab_id, old in _lines_by_tab(before).items():
+                new = lines_after.get(tab_id, [])
+                if old != new:
+                    tabs[tab_id] = _changes_between(old, new)
+    with contextlib.suppress(OSError):
+        folder = _folder(state_file)
         folder.mkdir(exist_ok=True)
         path = folder / f"{time.time_ns()}_{os.getpid()}.json"
         unfinished = path.with_suffix(".tmp")
@@ -89,17 +91,6 @@ def load_agent_edits(state_file: Path | None) -> dict[Path, dict[str, Any]]:
     if state_file is None:
         return {}
     return {path: json.loads(path.read_text(encoding="utf-8")) for path in sorted(_folder(state_file).glob("*.json"))}
-
-
-def drop_known_edits(edits: dict[Path, dict[str, Any]], known_revision: str | None) -> dict[Path, dict[str, Any]]:
-    """Return only the edits after ``known_revision``, which the watcher's lines hold already, and delete the files of the others.
-
-    Such a file is there if the watcher read the doc between an edit and the moment when it was kept.
-    """
-    paths = list(edits)
-    count = max((n for n, edit in enumerate(edits.values(), 1) if known_revision and edit["revision_after"] == known_revision), default=0)
-    forget_agent_edits(paths[:count])
-    return {path: edits[path] for path in paths[count:]}
 
 
 def forget_agent_edits(paths: Iterable[Path]) -> None:
