@@ -36,7 +36,7 @@ from pathlib import Path
 from typing import Any
 
 from nn.common.nn_agents_config__common import NnAgentsConfigError, read_nn_agents_config
-from nn.pinfo.doc_header__common import is_tag_line
+from nn.pinfo.doc_header__common import find_header_lines, remove_marks
 from nn.pinfo.docs_system.docs_export.docs_export import (
     DOC_URL_RE,
     DocsExportError,
@@ -59,11 +59,7 @@ COMMON_FOLDER = "common"  # nn-leader owns it (directory_structure__AA)
 FOLDERS_OF_NO_SYSTEM = ("", "agents", "temp")  # a doc in or below one may belong to any system
 SPECIAL_SUBTYPES = ("handoff", "instructions", "prompt")
 
-_FIELD_LINE_RE = re.compile(r"^\W*(?:Parent|Index|Owner|Exports To|Status|Related|Read to use|Read to change):", re.IGNORECASE)
-_MAX_LINES_BEFORE_RULE = 8
-_MAX_LINES_BEFORE_TAG_LINE = 4  # further down, a line of only tags may belong to a part of the doc
 HEADER_SEARCH_CHARS = 1500  # a pending suggestion this near the top may add or change a header line
-_MARKDOWN_ESCAPE_RE = re.compile(r"\\([^\w\s])|\\(_)")
 _PARENT_PATTERN = r"{label}:[ \t]*(?:\[(?P<title>[^\]]*)\]\((?P<url>[^)]*)\)|(?P<plain>[^·\n(#]+))"
 _PARENT_RE, _INDEX_RE = (re.compile(_PARENT_PATTERN.replace("{label}", label)) for label in ("Parent", "Index"))
 _INDEX_LINE_RE = re.compile(r"Index:[^·\n]*")
@@ -210,34 +206,10 @@ def normalize_agent_name(name: str) -> str:
     return LEADER if name.replace("_", "-").lower() == LEADER else name.replace("-", "_").lower()
 
 
-def is_header_line(line: str) -> bool:
-    return _FIELD_LINE_RE.match(line) is not None or is_tag_line(line.strip())
-
-
-def split_doc_header(markdown: str) -> tuple[str, str]:
-    """The header and the text below it, without blank lines, backslash escapes, bold, italics or code marks.
-
-    The header is the lines above the first horizontal line when it comes early, else the first run of lines that start with a header field
-    or hold only tags. Without a field, that run must start near the top.
-    """
-    plain = re.sub(r"[*`]|</?(?:strong|em)>", "", _MARKDOWN_ESCAPE_RE.sub(lambda m: m[1] or m[2], markdown))
-    lines = [line for line in plain.splitlines() if line.strip()]
-    for index, line in enumerate(lines[: _MAX_LINES_BEFORE_RULE + 1]):
-        if line.strip() == "---":
-            return "\n".join(lines[:index]), "\n".join(lines[index + 1 :])
-    start = next((index for index, line in enumerate(lines[: _MAX_LINES_BEFORE_RULE + 1]) if _FIELD_LINE_RE.match(line)), None)
-    if start is None:
-        start = next((index for index, line in enumerate(lines[: _MAX_LINES_BEFORE_TAG_LINE + 1]) if is_tag_line(line.strip())), None)
-    if start is None:
-        return "", "\n".join(lines)
-    while start > 0 and is_header_line(lines[start - 1]):
-        start -= 1
-    end = next((index for index in range(start, len(lines)) if not is_header_line(lines[index])), len(lines))
-    return "\n".join(lines[start:end]), "\n".join(lines[:start] + lines[end:])
-
-
 def extract_header_text(markdown: str) -> str:
-    return split_doc_header(markdown)[0]
+    """Without blank lines, backslash escapes, bold, italics or code marks."""
+    lines = remove_marks(markdown).splitlines()
+    return "\n".join(lines[index] for index in find_header_lines(markdown))
 
 
 def parse_doc_header(markdown: str) -> DocHeader:
