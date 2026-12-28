@@ -37,24 +37,26 @@ def _paths(draft: Path) -> tuple[Path, Path, Path]:
     return draft.with_suffix(".base.json"), draft.with_suffix(".threads.json"), draft.with_suffix(".comments.json")
 
 
-def save_draft(client: GoogleDocsClient, doc_id_or_url: str, *, folder: Path, tab_id: str | None = None, with_text: bool = False) -> dict[str, Any]:
-    """Write a doc's text to TITLE.md in folder, for editing, with a copy to compare it with and the open threads in files beside it."""
+def save_draft(
+    client: GoogleDocsClient, doc_id_or_url: str, *, folder: Path, file_name: str | None = None, tab_id: str | None = None, with_text: bool = False
+) -> dict[str, Any]:
+    """Write a doc's text to TITLE.md in folder, or to file_name there, for editing, with a copy to compare it with and the open threads in files beside it."""
     doc_id, tab, tab_id_only = client._resolve_doc_and_tab(doc_id_or_url, tab_id)
     raw = client.get_raw_doc(doc_id, include_comments=True)
     title = str(raw.get("title") or doc_id)
     _, tab = select_tab(raw, tab_id=tab, id_only=tab_id_only)  # its ID, so that the draft goes back to it when tabs are moved or renamed
     tab_id_only = tab is not None
-    draft = folder / (re.sub(r"[^\w.-]+", "_", title).strip("_.") + ".md")
+    draft = folder / (file_name or re.sub(r"[^\w.-]+", "_", title).strip("_.") + ".md")
     base_file, threads_file, comments_file = _paths(draft)
     if taken := [p for p in (draft, base_file, threads_file, comments_file) if p.exists()]:
         raise ExportTargetExistsError(
-            f"Already there: {', '.join(map(str, taken))}. They may hold edits that aren't in the doc yet. Give another --dir, or delete them first."
+            f"Already there: {', '.join(map(str, taken))}. They may hold edits that aren't in the doc yet. Give another --dir or file, or delete them first."
         )
     names = doc_name_linker(client, doc_id=doc_id, doc_title="")
     lines = draft_lines(raw, tab_id=tab, tab_id_only=tab_id_only, is_short_link=names.is_short_link)
     text = "\n".join(line.shown for line in lines) + "\n"
     threads = {kind: [t for t in raw.get(kind) or [] if isinstance(t, dict) and t.get("status") == "OPEN"] for kind in ("comments", "suggestions")}
-    folder.mkdir(parents=True, exist_ok=True)
+    draft.parent.mkdir(parents=True, exist_ok=True)
     draft.write_text(text, encoding="utf-8", newline="")
     base = {"document_id": doc_id, "title": title, "tab_id": tab, "tab_id_only": tab_id_only, "text": text}
     base["numbered"] = [n for n, line in enumerate(lines) if line.number]
@@ -111,7 +113,7 @@ def _comments_that_cannot_be_posted(
         words = str(comment.get("find"))
         wrong = [f"The doc has no {key.removesuffix('_id')} {comment[key]}" for key in threads if comment.get(key) and comment[key] not in threads[key]]
         if comment["op"] == "reply" and wrong:
-            found.append((str(comment.get("text")), f"{wrong[0]}. TITLE.threads.json has the IDs."))
+            found.append((str(comment.get("text")), f"{wrong[0]}. The .threads.json file beside the draft has the IDs."))
         elif is_changed and "occurrence" in comment:
             why = "Someone has changed the doc since the draft was saved, so its occurrence may be another one now. Give words that stand there only once."
             found.append((words, why))

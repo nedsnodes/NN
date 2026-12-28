@@ -522,6 +522,24 @@ def test_delete_suggestion_withdraws_only_the_accounts_own(google, run_command, 
     assert doc.view() == HEADER + "Text user's.\n"
 
 
+@pytest.mark.parametrize(
+    ("argv", "rejected", "accepted"),
+    [
+        (["accept-suggestion", "DOC", "suggest.a", "--id", "suggest.b"], "Text a b.\n", "Text a b c.\n"),
+        (["reject-suggestion", "DOC", "suggest.a"], "Text.\n", "Text b c.\n"),
+        (["delete-suggestion", "DOC", "--id", "suggest.a"], "Text.\n", "Text b c.\n"),
+    ],
+    ids=["accept", "reject", "delete"],
+)
+def test_a_suggestions_id_can_be_given_without_its_option(google, run_command, argv, rejected, accepted) -> None:
+    """tools__contract, section 1, Guessed arguments. The others stay pending: the doc's text differs with them rejected and accepted."""
+    doc = google.add(google.text(HEADER + "Text"), *(google.text(f" {name}", inserted_by=f"suggest.{name}") for name in "abc"), google.text(".\n"))
+    for name in "abc":
+        doc.add_thread("suggestion", f"suggest.{name}", AGENT)
+    result = run_command(*(google.doc_id if part == "DOC" else part for part in argv))
+    assert result.state == "ok" and (doc.view(accepted=False), doc.view()) == (HEADER + rejected, HEADER + accepted), (result, doc.view())
+
+
 # Section 7: rename and trash.
 
 
