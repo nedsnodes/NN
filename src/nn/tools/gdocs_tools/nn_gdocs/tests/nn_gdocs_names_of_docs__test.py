@@ -317,6 +317,7 @@ def test_a_name_that_replaces_monospaced_text_stays_plain(google, titles, run_ok
 
 # New text in place of code. "$ " marks a line in a monospaced font, in the old and in the wanted text. Each has: how the change is made, the old lines, the
 # text to find in them, the new text, the lines after it, and what a warning says of the font: that it was kept or dropped, or None without one.
+# Where a case is about which lines are list items, "* " and "  * " mark each item and nested item in the lines after it.
 IN_PLACE_OF_CODE = {
     "item": ("edit", "$ old", "old", "- tools__contract", "<tools__contract>", "dropped"),
     "heading": ("suggest", "$ old", "old", "# tools__contract", "<tools__contract>", "dropped"),
@@ -444,6 +445,22 @@ IN_PLACE_OF_CODE = {
         "$ ```\n$ code\n$ ```\nx <tools__contract>",
         "dropped",
     ),
+    "item_and_text_below_old_fences": (
+        "edit",
+        "$ ```\n$ code\n$ ```\n$ after",
+        "```\nafter",
+        "```\n- x tools__contract\nmore",
+        "$ ```\n$ code\n$ ```\n* x <tools__contract>\nmore",
+        "dropped",
+    ),
+    "draft_lines_added_above_a_changed_nested_item": (
+        "draft",
+        "- first\n  - $ run it",
+        "first\nrun it",
+        "first\nnew words\nmore words\nrun it now",
+        "* first\n$ new words\n$ more words\n  * $ run it now",
+        "kept",
+    ),
     "same_line_above_an_item_that_joins_a_list": ("change_list", "$ old\n1. it\n1. that", "old", "old\n1. step", "$ old\nstep\nit\nthat", None),
     "command_above_text_that_becomes_an_item": (
         "edit",
@@ -470,8 +487,8 @@ IN_PLACE_OF_CODE = {
 def test_new_text_in_place_of_code_stays_code_unless_it_makes_an_item_or_a_heading(
     google, titles, run_command, run_mcp_tool, tmp_path, how, old, find, new, after, warns
 ) -> None:
-    lines = [re.fullmatch(r"(- |1\. )?(# )?(\$ )?(.*)", line).groups() for line in old.splitlines()]
-    kinds = {None: False, "- ": True, "1. ": "number"}
+    lines = [re.fullmatch(r"(- |  - |1\. )?(# )?(\$ )?(.*)", line).groups() for line in old.splitlines()]
+    kinds = {None: False, "- ": True, "  - ": "nested bullet", "1. ": "number"}
     code = [
         google.text(f"{words}\n", bullet=kinds[item], style="HEADING_1" if heading else None, font="Courier New" if font else None)
         for item, heading, font, words in lines
@@ -489,9 +506,12 @@ def test_new_text_in_place_of_code_stays_code_unless_it_makes_an_item_or_a_headi
     else:
         out = run_command("suggest-replace" if how == "suggest" else "edit-replace", google.doc_id, "--find", find, "--replace", new).out
     assert out["output_state"] in {"ok", "applied"}, out
-    assert doc.view().splitlines()[1:-1] == real(after.replace("$ ", "")).splitlines()
+    marks, after_lines = zip(*[re.fullmatch(r"( *\* )?(.*)", line).groups() for line in after.splitlines()], strict=True)
+    assert doc.view().splitlines()[1:-1] == [real(line.removeprefix("$ ")) for line in after_lines]
+    if any(marks):
+        assert [kind for kind, _ in doc.lines()[1:-1]] == [{None: "text", "* ": "bullet", "  * ": "nested bullet"}[mark] for mark in marks], doc.lines()
     assert len(set(doc.lists().values())) <= 1, doc.lists()  # a new item beside an old one is in its list
-    assert doc.fonts()[1:-1] == [{"Courier New"} if line.startswith("$ ") else {None} if line else set() for line in after.splitlines()], doc.fonts()
+    assert doc.fonts()[1:-1] == [{"Courier New"} if line.startswith("$ ") else {None} if line else set() for line in after_lines], doc.fonts()
     # Lines of ``` are the way to get a dropped code font back, so only the warning that it was dropped names them.
     font_warnings = [warning for warning in out["warnings"] if "font" in warning]
     assert ["```" in warning for warning in font_warnings] == ([warns == "dropped"] if warns else []), out["warnings"]
