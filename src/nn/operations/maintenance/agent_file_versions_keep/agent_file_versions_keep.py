@@ -40,13 +40,12 @@ def run_agent_file_versions_keep(home: Path, now: datetime, dry_run: bool) -> di
     since = 0.0 if save_all else max(all_files_time, find_newest_tar_time(changes_folder)).timestamp()
     files, unreadable = list_files_to_keep(state, VERSION_MAX_BYTES, since, ENTRIES_LEFT_OUT)
     target = kept / now.astimezone(UTC).strftime(KEPT_TAR_NAME)
-    if files and not dry_run:
-        save_kept_files(state, files, target)
+    file_count = save_kept_files(state, files, target) if files and not dry_run else len(files)
     result: dict[str, Any] = {
         "output_state": "error" if unreadable else "kept" if files else "nothing_changed",
         "dry_run": dry_run,
         "changed": bool(files),
-        "file_count": len(files),
+        "file_count": file_count,
         "kept": str(target) if files and not dry_run else None,
     }
     if unreadable:
