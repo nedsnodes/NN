@@ -124,7 +124,7 @@ def test_a_reached_cap_stops_the_run(ready: Mac) -> None:
     ready.cloud.failing["file upload"] = "Cannot upload or copy files, storage cap exceeded."
     code, output = ready.run("upload")
     assert code == 2 and "Caps & Alerts" in " ".join(output["reasons"])
-    assert len(ready.cloud.uploads()) == 1 and not ready.uploaded_lines()
+    assert len(ready.cloud.uploads()) == 1 and not ready.uploaded_lines() and ready.messages
 
 
 @pytest.mark.parametrize("name", [SMALL, LARGE])
@@ -402,6 +402,12 @@ def _zstd(content: str) -> bytes:
     return subprocess.run(["zstd", "-q", "-c"], input=content.encode(), capture_output=True, check=True, timeout=60).stdout
 
 
+def _restored(folder: Path) -> dict[str, bytes]:
+    """Every file in the folder, which only the user may read."""
+    assert all(path.stat().st_mode & 0o077 == 0 for path in (folder, *folder.rglob("*")))
+    return {str(path.relative_to(folder)): path.read_bytes() for path in folder.rglob("*") if path.is_file()}
+
+
 def test_restore_all_saves_the_oldest_whole_version(mac: Mac) -> None:
     mac.platform = "linux"
     mac.cloud.add_bucket()
@@ -420,14 +426,16 @@ def test_restore_all_saves_the_oldest_whole_version(mac: Mac) -> None:
     mac.answers = [MASTER_ID, MASTER_KEY, f"{SECRET.lower()} "]
     code, output = mac.run("restore_all", "--to", str(folder))
     assert code == 2 and LARGE in " ".join(output["reasons"])
-    assert (folder / SMALL).read_bytes() == good and not (folder / LARGE).exists()
+    assert _restored(folder) == {SMALL: good} and "pbcopy" not in mac.programs
 
+    mac.platform = "darwin"
     mac.cloud.failing.clear()
     mac.cloud.calls.clear()
     mac.answers = [MASTER_ID, MASTER_KEY, SECRET]
     assert _run(mac, "restore_all", "--to", str(folder)) == (0, "all_restored")
     assert len([call for call in mac.cloud.calls if call[:2] == ["file", "download"]]) == 1
-    assert {str(path.relative_to(folder)): path.read_bytes() for path in folder.rglob("*") if path.is_file()} == {SMALL: good, LARGE: large}
+    assert _restored(folder) == {SMALL: good, LARGE: large}
+    assert mac.clipboard == "" and "uvx" not in mac.programs[: mac.programs.index("pbcopy")]
 
 
 @pytest.mark.parametrize("fault", ["wrong key", "no list", "age stops halfway"])
@@ -440,3 +448,12 @@ def test_restore_all_never_calls_a_lost_pack_restored(mac: Mac, fault: str) -> N
     mac.answers = [MASTER_ID, MASTER_KEY, OTHER_SECRET if fault == "wrong key" else SECRET]
     assert _run(mac, "restore_all", "--to", str(mac.home / "restored")) == ERROR
     assert not (mac.home / "restored" / SMALL).exists()
+
+
+def test_restore_all_leaves_nothing_unfinished_when_it_is_stopped(mac: Mac) -> None:
+    mac.cloud.add_bucket()
+    mac.cloud.add_version(f"{SMALL}.age", seal(_zstd("sessions")))
+    mac.cloud.failing["file download"] = KeyboardInterrupt()
+    mac.answers = [MASTER_ID, MASTER_KEY, SECRET]
+    mac.stop_with_ctrl_c("restore_all", "--to", str(mac.home / "restored"))
+    assert not mac.files() and mac.clipboard == ""

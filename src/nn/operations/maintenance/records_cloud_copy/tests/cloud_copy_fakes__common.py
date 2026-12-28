@@ -104,6 +104,8 @@ class Backblaze:
         self.calls.append(arguments)
         for start, failure in self.failing.items():
             if " ".join(arguments).startswith(start) or (arguments[:2] == ["file", "upload"] and start in arguments[-1]):
+                if arguments[:2] == ["file", "download"]:
+                    Path(arguments[-1]).write_bytes(AGE_MAGIC)  # what a broken download leaves
                 if isinstance(failure, BaseException):
                     raise failure
                 raise Refused(f"ERROR: {failure}, signed in with {key_id} {key}")
@@ -418,6 +420,7 @@ class Mac:
         assert [text for text in LAST_WORDS.values() if text in "".join(self.shown[-1:])] == ([words] if words else [])
         if code == 2:
             assert output["output_state"] == "error" and output["reasons"]
+        assert datetime.fromisoformat(output["time"]) == self.clock
         if argv == ("upload",):
             assert out.count("\n") == 1
         return code, output
