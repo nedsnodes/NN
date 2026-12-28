@@ -55,6 +55,14 @@ class Unsafe(Exception):
     """The bucket or the storage key isn't as it must be."""
 
 
+def ask_master_key(run: Runner, terminal: UserTerminal) -> Backblaze:
+    key_id = terminal.ask("keyID of the master key: ").strip()
+    key = terminal.ask_hidden("applicationKey of the master key (it stays invisible): ").strip()
+    if not key_id or not key:
+        raise CommandFailed("no master key was given")
+    return Backblaze(run, key_id, key)
+
+
 def empty_clipboard(run: Runner) -> None:
     run_command(run, ["pbcopy"], input="")
 
@@ -125,8 +133,7 @@ def storage_set_up(files: RecordsFiles, run: Runner, terminal: UserTerminal, now
     if files.storage_key.exists():
         return {"output_state": "exists", "changed": False, "reasons": [f"there is a storage key already, in {files.storage_key}. Nothing was changed"]}
     try:
-        master_id = terminal.ask("keyID of the master key: ").strip()
-        master = Backblaze(run, master_id, terminal.ask_hidden("applicationKey of the master key (it stays invisible): ").strip())
+        master = ask_master_key(run, terminal)
         terminal.show("Setting up and testing. This takes a minute or two.")
         bucket = prepare_bucket(master)
         rights = ",".join(sorted(STORAGE_KEY_RIGHTS))
@@ -244,8 +251,7 @@ def restore_all(run: Runner, terminal: UserTerminal, target: Path, on_mac: bool)
     run_command(run, ["zstd", "--version"])
     check_age_version(run)
     try:
-        master_id = terminal.ask("keyID of the master key: ").strip()
-        master = Backblaze(run, master_id, terminal.ask_hidden("applicationKey of the master key (it stays invisible): ").strip())
+        master = ask_master_key(run, terminal)
         secret = "".join(terminal.ask_hidden("The secret encryption key (it stays invisible): ").split()).upper()
     finally:
         if on_mac:

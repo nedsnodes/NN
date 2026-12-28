@@ -123,6 +123,13 @@ class CloudCopyUpload:
 
     def tell(self, texts: list[str]) -> bool:
         lines = ["records_cloud_copy: the nightly cloud copy of the records on the Mac needs a look.", *(f"- {text}" for text in texts)]
+        if self.unknown and texts == self.differences:
+            lines += [
+                "About a version that this job didn't list (you are told of each only once):",
+                "- An upload with the name of a pack that is on the Mac is probably from a run that was cut off. Nothing to do.",
+                "- Any other upload, or a hide, may mean that someone has the storage key. Tell nn-leader and identity_and_security_manager at once.",
+                "- That key can't delete or read anything, so the older versions are still there.",
+            ]
         lines.append(f"The job runs again tomorrow at 05:00. To run it sooner, ask nn-leader to run this on the Mac, in ~/NN: {COMMAND} upload")
         try:
             run_command(self.run, SEND, input="\n".join(lines))
