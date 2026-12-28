@@ -563,6 +563,27 @@ def test_kept_files_are_deleted_after_90_days(box: NedBox, backups: str) -> None
     assert box.left() == ["one"]
 
 
+def test_list_of_a_sessions_moments_is_deleted_after_90_days_and_its_folder_when_empty(box: NedBox) -> None:
+    lists = {}
+    for name, changed in (("session_old", -1 / 60), ("session_old_list", -1 / 60), ("session_fresh_list", 0)):
+        (box.kept / name).mkdir(parents=True)
+        lists[name] = box.kept / name / "moments.jsonl"
+        lists[name].write_text("{}\n")
+        os.utime(lists[name], (box.at(changed).timestamp(), box.at(changed).timestamp()))
+    old, fresh = box.tar_file("session_old", -1 / 60), box.tar_file("session_old_list", 0)
+    for path in (old, fresh):
+        path.write_bytes(b"kept")
+    before = _fingerprint(box.home)
+    _, dry = box.check(90 * 24 * 60, "--dry-run")
+    assert _fingerprint(box.home) == before
+    code, output = box.check(90 * 24 * 60)
+    assert (code, output["output_state"]) == (0, "deleted")
+    expired = sorted(map(str, (old, lists["session_old"], lists["session_old_list"])))
+    assert (sorted(output["expired"]), sorted(dry["expired"])) == (expired, expired)
+    assert box.tar_files() == {str(fresh), str(lists["session_fresh_list"])}
+    assert sorted(path.name for path in box.kept.iterdir()) == ["session_fresh_list", "session_old_list"]
+
+
 # Deletions that fail, and the next session
 
 
