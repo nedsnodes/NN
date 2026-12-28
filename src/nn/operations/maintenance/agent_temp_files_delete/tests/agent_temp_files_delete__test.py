@@ -497,7 +497,7 @@ def test_file_that_cannot_be_read_is_named_and_the_others_are_kept(box: NedBox) 
 
 @pytest.mark.parametrize("backups", ["running", "stopped"])
 def test_kept_files_are_deleted_after_90_days(box: NedBox, backups: str) -> None:
-    old, fresh = box.tar_file("gone", -1 / 60), box.tar_file("one", 0)
+    old, fresh = box.tar_file("files_outside_claude_tmp", -1 / 60), box.tar_file("one", 0)
     for path in (old, fresh):
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_bytes(b"kept")
