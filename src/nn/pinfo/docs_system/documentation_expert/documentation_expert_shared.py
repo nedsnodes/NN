@@ -201,6 +201,8 @@ def build_claude_arguments(config: SystemExpertConfig, model: str) -> list[str]:
         read_documentation_expert_prompt(config.system_prompt_file),
         "--tools",
         "",
+        # --tools leaves out only the built-in tools. Without this, a call may also load the user's claude.ai connectors, such as Gmail.
+        "--strict-mcp-config",
         "--setting-sources",
         "",
         "--json-schema",
