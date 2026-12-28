@@ -21,8 +21,8 @@ import tempfile
 import time
 from collections.abc import Callable, Iterator, Sequence
 from contextlib import contextmanager
-from dataclasses import dataclass, field
-from datetime import UTC, datetime, timedelta
+from dataclasses import asdict, dataclass, field
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -31,15 +31,16 @@ from nn.agent_systems.named_agents.named_agent_session_dialog import replace_pri
 from nn.code_to_design.design_code_differences_find.texts_to_compare import (
     CODE_FOLDER,
     CompareInputError,
+    LeftOut,
     build_code_text,
     build_design_text,
     count_words,
     find_code_files,
     find_contract_title,
+    find_heading_above,
     find_program_files,
     find_quote_place,
     format_part,
-    is_test,
     pick_sections,
     split_contract,
 )
@@ -51,17 +52,16 @@ from nn.pinfo.docs_system.documentation_expert.documentation_expert_shared impor
 
 TOOL_NAME = "design_code_differences_find"
 MODULE = "nn.code_to_design.design_code_differences_find"
-EXIT_CODES = {"found": 0, "none_found": 0, "would_compare": 0, "recorded": 0, "refused": 1}
+EXIT_CODES = {"found": 0, "none_found": 0, "would_compare": 0, "recorded": 0}
 REPO_OF_THIS_CODE = Path(__file__).resolve().parents[4]
 SETUP_FILE = Path(__file__).with_name("design_code_differences_find__mini_agent_setup.json")
 PROMPT_FILE = Path(__file__).with_name("design_code_differences_find__prompt.md")
 ANSWERS = ("code", "design", "declined")
 CASE_HAPPENED = ("yes", "no", "not_checked")
-UNUSED_FOR = timedelta(days=14)
-TEST_CHECKOUT = "NN-test"  # program_run_log__common: runs there aren't real use
 GIT_TIMEOUT_S = 60
 LOCK_WAIT_S = 30
 WHAT_TO_DO = (
+    "First look for an open pull request that changes one of the compared files: a contract is changed before its code, so a difference can be a change under way. "
     "The program's manager decides each finding: change the code, or change the contract, or decline. Change a sentence of the contract only if it is wrong about "
     "what the program should do, never just because the code does something else. Don't show the findings to a test_manager or test_coder, and don't put them "
     "into a pull request: they quote the code, and the contract, which isn't public. If the contract changes, tell the test_manager which sentences. "
@@ -85,7 +85,6 @@ class DesignCodeDifferencesPaths:
     repo: Path = field(default_factory=Path.cwd)
     config: Path = field(default_factory=nn_agents_config_path)
     state_folder: Path = Path.home() / ".local" / "state" / TOOL_NAME
-    run_log_folder: Path = Path.home() / ".local" / "state" / "NN_logs" / "tools" / "program_runs"
 
     @property
     def findings_file(self) -> Path:
@@ -102,11 +101,12 @@ class TextsToCompare:
     brief: str
     code: dict[str, str]  # the whole text of each code file that the model sees something of
     design: dict[str, str]  # the whole text of the contract and the HLD
+    left_out: list[LeftOut]
 
 
-def run_git(repo: Path, arguments: Sequence[str], run: Runner, ok_exit_codes: tuple[int, ...] = (0,)) -> str:
+def run_git(repo: Path, arguments: Sequence[str], run: Runner) -> str:
     done = run(["git", "-C", str(repo), *arguments], capture_output=True, text=True, timeout=GIT_TIMEOUT_S, check=False)
-    if done.returncode not in ok_exit_codes:
+    if done.returncode != 0:
         raise CompareError(f"git {arguments[0]} exited {done.returncode}: {(done.stderr or '').strip()[-300:]}")
     return done.stdout
 
@@ -134,44 +134,6 @@ def change_findings(paths: DesignCodeDifferencesPaths) -> Iterator[list[Finding]
         time.sleep(0.2)
 
 
-def is_run_in_log(paths: DesignCodeDifferencesPaths, module: str) -> bool:
-    for log in sorted(paths.run_log_folder.glob("*.jsonl")):
-        for line in log.read_text(encoding="utf-8", errors="replace").splitlines():
-            if module not in line:
-                continue
-            try:
-                entry = json.loads(line)
-            except ValueError:
-                continue
-            program = entry.get("program") or ""
-            if (program == module or program.startswith(f"{module}.")) and Path(entry.get("checkout") or "").name != TEST_CHECKOUT:
-                return True
-    return False
-
-
-def find_why_unused(paths: DesignCodeDifferencesPaths, program: str, files: list[Path], now: datetime, run: Runner) -> str | None:
-    """Why nobody seems to run the program, or None if somebody does or it can't be told."""
-    main_file = next((path for path in files if path.name == "__main__.py" and path.parent.name == program), None)
-    logged_days = sorted(log.stem for log in paths.run_log_folder.glob("*.jsonl"))
-    if not main_file or not logged_days or datetime.fromisoformat(logged_days[0]).replace(tzinfo=UTC) > now - UNUSED_FOR:
-        return None
-    try:
-        added = run_git(paths.repo, ["log", "origin/main", "--format=%ct", "--", str(main_file)], run).split()
-    except CompareError:  # no origin/main here
-        return None
-    if not added or datetime.fromtimestamp(int(added[-1]), UTC) > now - UNUSED_FOR:
-        return None
-    naming = run_git(paths.repo, ["grep", "-l", "-w", program], run, ok_exit_codes=(0, 1)).splitlines()
-    if any(main_file.parent not in Path(name).parents and not is_test(Path(name)) and "tests" not in Path(name).parts for name in naming):
-        return None
-    if is_run_in_log(paths, ".".join(main_file.parent.relative_to("src").parts)):
-        return None
-    return (
-        f"nobody seems to run {program}: no other file in the repo names it, and the run log has no run of it since {logged_days[0]}. "
-        "The log doesn't have the merge gate's runs or the Mac's. To compare it all the same, add --even_if_never_run"
-    )
-
-
 def gather_texts(paths: DesignCodeDifferencesPaths, options: argparse.Namespace, run: Runner, declined: list[Finding], files: list[Path]) -> TextsToCompare:
     """Read the code from the worktree and the contract from Google Docs, and build the model's brief."""
 
@@ -192,15 +154,18 @@ def gather_texts(paths: DesignCodeDifferencesPaths, options: argparse.Namespace,
     design = {title: nn_gdocs("read", doc_ids[title], "--pending_suggestions", "apply")["text"] for title in filter(None, (contract, hld))}
     opening, sections = split_contract(design[contract])
     own = pick_sections(options.program, sections, options.sections)
-    code_text, code = build_code_text(paths.repo, files, find_code_files(paths.repo))
-    parts = [code_text, format_part(f"DESIGN: from {contract}", build_design_text(opening, sections, own))]
+    code_text, code, code_left_out = build_code_text(paths.repo, files, find_code_files(paths.repo))
+    design_text, design_left_out = build_design_text(opening, sections, own)
+    parts = [code_text, format_part(f"DESIGN: from {contract}", design_text)]
     if hld:
         parts.append(format_part(f"DESIGN: {hld}", design[hld]))
     if declined:
         quotes = "\n\n".join(f"- {finding['title']}\n  design: {finding['design']}\n  code: {finding['code']}" for finding in declined)
         parts.append(format_part("DIFFERENCES THAT THE OWNER KNOWS AND DECLINED: leave these out", quotes))
     brief = "".join(parts) + read_prompt_file(PROMPT_FILE)
-    return TextsToCompare(options.program, contract, [section.number or section.heading for section in own], files, hld, brief, code, design)
+    return TextsToCompare(
+        options.program, contract, [section.number or section.heading for section in own], files, hld, brief, code, design, design_left_out + code_left_out
+    )
 
 
 def ask_model(paths: DesignCodeDifferencesPaths, brief: str, run: Runner) -> tuple[list[Finding], float]:
@@ -266,7 +231,7 @@ def place_findings(paths: DesignCodeDifferencesPaths, texts: TextsToCompare, dif
             {
                 **{key: difference[key] for key in ("title", "difference", "case")},
                 "design": difference["design"] if design else None,
-                "design_at": f"{design_at[0]}, line {design_at[1]}" if design_at else None,
+                "design_at": {"doc": design_at[0], "heading": find_heading_above(texts.design[design_at[0]], design_at[1])} if design_at else None,
                 "code": difference["code"] if code else None,
                 "code_at": f"{code_at[0]}:{code_at[1]}" if code_at else None,
                 "code_changed": find_last_change(paths.repo, *code_at, run) if code_at else None,
@@ -295,13 +260,10 @@ def compare(paths: DesignCodeDifferencesPaths, options: argparse.Namespace, now:
             raise CompareInputError(f"not a file in {paths.repo}: {', '.join(missing)}; give each path from the worktree's top")
     else:
         files = find_program_files(options.program, find_code_files(paths.repo))
-    why_unused = None if options.even_if_never_run else find_why_unused(paths, options.program, files, now, run)
-    if why_unused:
-        output |= {"output_state": "refused", "reasons": [why_unused]}
-        return
     declined = [finding for finding in read_findings(paths) if finding["program"] == options.program and finding["answer"] == "declined"]
     texts = gather_texts(paths, options, run, declined, files)
     output["compared"] = {"files": list(map(str, files)), "contract": texts.contract, "sections": texts.sections, "hld": texts.hld}
+    output["compared"]["left_out"] = [asdict(text) for text in texts.left_out]
     if options.dry_run:
         output |= {"output_state": "would_compare", "words": count_words(texts.brief)}
         return
@@ -373,7 +335,7 @@ def build_parser() -> ToolArgumentParser:
         "compare",
         help="compare a program's code with its contract, by one run of a model",
         description="Run it from the top of the worktree that has the code. One JSON object on stdout. "
-        "Exit 0 if the comparison was made, 1 if it was refused because nobody runs the program, 2 if it failed: see reasons.",
+        "Exit 0 if the comparison was made, 2 if it failed: see reasons.",
     )
     comparing.add_argument(
         "program", type=program_name, help=f"the name of a folder below {CODE_FOLDER}, or of a file there without .py; with --files, any name"
@@ -383,7 +345,6 @@ def build_parser() -> ToolArgumentParser:
     comparing.add_argument(
         "--files", nargs="+", metavar="FILE", help="the code files, from the worktree's top (default: all that PROGRAM names, without tests)"
     )
-    comparing.add_argument("--even_if_never_run", action="store_true", help="compare it even if nobody seems to run it")
     comparing.add_argument("--dry-run", action="store_true", help="read and check everything, but run no model and save nothing")
     recording = commands.add_parser(
         "record_answer",

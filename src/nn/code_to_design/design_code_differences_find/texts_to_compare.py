@@ -12,10 +12,10 @@ from dataclasses import dataclass
 from pathlib import Path
 
 CODE_FOLDER = Path("src/nn")
-MAX_WORDS_OF_ONE_MODULE = 2500  # of an imported module: what the program uses of it
-MAX_WORDS_OF_ALL_MODULES = 6000
-MAX_WORDS_OF_REFERRED_SECTION = 1500
-MAX_WORDS_OF_FOLDER_USES = 1000
+MAX_WORDS_OF_ONE_MODULE = 4000  # of an imported module: what the program uses of it
+MAX_WORDS_OF_ALL_MODULES = 10_000
+MAX_WORDS_OF_REFERRED_SECTION = 5000
+MAX_WORDS_OF_FOLDER_USES = 1500
 STATE_FOLDER = ".local/state/"  # where NN's programs keep their files
 MIN_PARTS_OF_OWN_FOLDER = 4  # .local/state/nn-agents, with three parts, is shared by many programs
 HEADING_FOR_ALL_COMMANDS_RE = re.compile(r"\b(All|Both|Share[ds]?|Every)\b|Results and errors")
@@ -27,6 +27,14 @@ Definition = ast.FunctionDef | ast.AsyncFunctionDef | ast.ClassDef | ast.Assign 
 
 class CompareInputError(ValueError):
     """The program, its files or its contract's sections can't be found; the message says what to pass instead."""
+
+
+@dataclass(frozen=True)
+class LeftOut:
+    """A text that belongs to the comparison but is too long for it."""
+
+    what: str
+    words: int
 
 
 @dataclass(frozen=True)
@@ -96,18 +104,21 @@ def pick_sections(program: str, sections: list[ContractSection], numbers: list[s
     return [section for section in sections if section.number in numbers]
 
 
-def build_design_text(opening: str, sections: list[ContractSection], own: list[ContractSection]) -> str:
-    """The opening, the program's sections, and what they rest on, in the contract's order."""
+def build_design_text(opening: str, sections: list[ContractSection], own: list[ContractSection]) -> tuple[str, list[LeftOut]]:
+    """The opening, the program's sections and what they rest on, in the contract's order; and the sections that are too long."""
     referred = {number for section in own for match in SECTION_NUMBERS_RE.finditer(section.text) for number in re.findall(r"\d+", match[1])}
-
-    def is_needed(place: int, section: ContractSection) -> bool:
-        if section in own or KNOWN_GAPS_RE.search(section.heading):
-            return True
-        if place == 0 and HEADING_FOR_ALL_COMMANDS_RE.search(section.heading):
-            return True
-        return section.number in referred and count_words(section.text) <= MAX_WORDS_OF_REFERRED_SECTION
-
-    return "\n\n".join([opening, *(section.text for place, section in enumerate(sections) if is_needed(place, section))])
+    texts, left_out = [opening], []
+    for place, section in enumerate(sections):
+        is_shared = place == 0 and HEADING_FOR_ALL_COMMANDS_RE.search(section.heading)
+        if section in own or is_shared or KNOWN_GAPS_RE.search(section.heading):
+            texts.append(section.text)
+        elif section.number in referred:
+            words = count_words(section.text)
+            if words <= MAX_WORDS_OF_REFERRED_SECTION:
+                texts.append(section.text)
+            else:
+                left_out.append(LeftOut(f"section {section.heading}", words))
+    return "\n\n".join(texts), left_out
 
 
 def names_defined(node: ast.stmt) -> list[str]:
@@ -123,22 +134,27 @@ def source_of(node: ast.stmt, lines: list[str]) -> str:
     return "\n".join(lines[first - 1 : node.end_lineno])
 
 
-def extract_definitions(text: str, wanted: list[str]) -> str:
-    """The wanted functions, classes and values of a module, and those of the same module that they use, up to a number of words."""
+def extract_definitions(text: str, wanted: list[str]) -> tuple[str, int]:
+    """The wanted functions, classes and values of a module, and those of the same module that they use; and how many words of these were too many."""
     defined = {name: node for node in ast.parse(text).body for name in names_defined(node)}
     lines = text.splitlines()
     waiting = [name for name in wanted if name in defined]
     taken: list[ast.stmt] = []
-    words = 0
+    skipped: list[ast.stmt] = []
+    words = words_skipped = 0
     while waiting:
         node = defined[waiting.pop(0)]
+        if node in taken or node in skipped:
+            continue
         size = count_words(source_of(node, lines))
-        if node in taken or words + size > MAX_WORDS_OF_ONE_MODULE:
+        if words + size > MAX_WORDS_OF_ONE_MODULE:
+            skipped.append(node)
+            words_skipped += size
             continue
         words += size
         taken.append(node)
         waiting += [name.id for name in ast.walk(node) if isinstance(name, ast.Name) and name.id in defined]
-    return "\n\n".join(source_of(node, lines) for node in sorted(taken, key=lambda node: node.lineno))
+    return "\n\n".join(source_of(node, lines) for node in sorted(taken, key=lambda node: node.lineno)), words_skipped
 
 
 def find_imports(texts: Iterable[str]) -> dict[Path, list[str]]:
@@ -181,8 +197,9 @@ def find_own_folders(texts: Iterable[str]) -> set[str]:
     return folders
 
 
-def find_folder_uses(folders: set[str], others: dict[Path, str]) -> dict[Path, str]:
-    """The statements of other modules that name one of these folders itself, such as an installer that puts it somewhere else. The shortest come first."""
+def find_folder_uses(folders: set[str], others: dict[Path, str]) -> tuple[dict[Path, str], list[LeftOut]]:
+    """The statements of other modules that name one of these folders itself, such as an installer that puts it somewhere else. The shortest
+    come first, and those that are too many are left out."""
     found: list[tuple[int, Path, str]] = []
     for path, text in others.items():
         if not any(folder.rsplit("/", 1)[-1] in text for folder in folders):
@@ -193,42 +210,53 @@ def find_folder_uses(folders: set[str], others: dict[Path, str]) -> dict[Path, s
                 source = source_of(node, lines)
                 found.append((count_words(source), path, source))
     uses: dict[Path, str] = {}
+    left_out = []
     words = 0
     for size, path, source in sorted(found, key=lambda use: (use[0], str(use[1]))):
         words += size
         if words > MAX_WORDS_OF_FOLDER_USES:
-            break
+            left_out.append(LeftOut(f"a statement of {path} that names the same folder", size))
+            continue
         uses[path] = f"{uses[path]}\n\n{source}" if path in uses else source
-    return uses
+    return uses, left_out
 
 
 def format_part(title: str, text: str) -> str:
     return f"===== {title} =====\n{text.strip()}\n===== END {title} =====\n\n"
 
 
-def build_code_text(repo: Path, files: list[Path], code_files: list[Path]) -> tuple[str, dict[str, str]]:
-    """The program's code with what it uses of other modules, as the model gets it, and the whole text of each file in it."""
+def build_code_text(repo: Path, files: list[Path], code_files: list[Path]) -> tuple[str, dict[str, str], list[LeftOut]]:
+    """The program's code with what it uses of other modules, as the model gets it; the whole text of each file in it; and what was too long."""
     texts = {path: (repo / path).read_text(encoding="utf-8") for path in files}
     texts = {path: text for path, text in texts.items() if text.strip()}
     shown = [format_part(f"CODE: {path}", text) for path, text in texts.items()]
     sources = {str(path): text for path, text in texts.items()}
     parts = list(texts.values())
+    left_out: list[LeftOut] = []
     words = 0
     for module, names in find_imports(texts.values()).items():
-        if module in files or module not in code_files or words > MAX_WORDS_OF_ALL_MODULES:
+        if module in files or module not in code_files:
             continue
         text = (repo / module).read_text(encoding="utf-8")
-        if used := extract_definitions(text, names):
+        used, words_skipped = extract_definitions(text, names)
+        if words + count_words(used) > MAX_WORDS_OF_ALL_MODULES:
+            left_out.append(LeftOut(f"what it uses of {module}", count_words(used) + words_skipped))
+            continue
+        if words_skipped:
+            left_out.append(LeftOut(f"a part of what it uses of {module}", words_skipped))
+        if used:
             words += count_words(used)
             parts.append(used)
             sources[str(module)] = text
             shown.append(format_part(f"CODE: parts of {module}, which it uses", used))
     if folders := find_own_folders(parts):
         others = {path: (repo / path).read_text(encoding="utf-8") for path in code_files if path not in files}
-        for path, uses in find_folder_uses(folders, others).items():
+        folder_uses, too_many = find_folder_uses(folders, others)
+        left_out += too_many
+        for path, uses in folder_uses.items():
             sources[str(path)] = others[path]
             shown.append(format_part(f"CODE: parts of {path}, which name the same folder", uses))
-    return "".join(shown), sources
+    return "".join(shown), sources, left_out
 
 
 def find_quote_place(quote: str, texts: dict[str, str]) -> tuple[str, int, int] | None:
@@ -240,3 +268,9 @@ def find_quote_place(quote: str, texts: dict[str, str]) -> tuple[str, int, int] 
         if match := pattern.search(text):
             return name, text.count("\n", 0, match.start()) + 1, text.count("\n", 0, match.end()) + 1
     return None
+
+
+def find_heading_above(text: str, line: int) -> str | None:
+    """The nearest heading at or above the line, without its marks."""
+    headings = [shown for shown in text.splitlines()[:line] if re.match(r"#{1,6} ", shown)]
+    return headings[-1].lstrip("#").strip() if headings else None
