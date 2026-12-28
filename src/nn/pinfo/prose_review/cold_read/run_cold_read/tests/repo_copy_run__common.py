@@ -1,11 +1,13 @@
 """Runs run_cold_read from a copy of the repo, in a process of its own, with fakes for nn-gdocs and the claude program.
 
 A test calls run_on_copy. The process runs main, which imports the tool from the copy.
+names and says_not_to_run_again are checks of a warning, for every test of run_cold_read.
 """
 
 import functools
 import json
 import os
+import re
 import subprocess
 import sys
 import threading
@@ -17,6 +19,15 @@ from nn.pinfo.prose_review.tests.live_glossary__common import GLOSSARY_CALL, liv
 
 MODULE = "nn.pinfo.prose_review.cold_read.run_cold_read.tests.repo_copy_run__common"
 GUIDE_MARK = "zebra-crossing-rule"  # Every made-up guide holds it, so that the fake claude knows the reader that has a guide.
+
+
+def names(reader, text):
+    """Whether the text names this reader, and not only defect-hunt-2 where defect-hunt is meant."""
+    return re.search(rf"{reader}(?![\w-])", text) is not None
+
+
+def says_not_to_run_again(text):
+    return re.search(r"(n't|not|no need to)\b[^.]*\bagain", text) is not None
 
 
 @dataclass
@@ -36,7 +47,10 @@ class CopyRun:
 
 
 def run_on_copy(root, home, *argv, read=None, answers=None):
-    """read is what the fake nn-gdocs gives for the doc. answers has a reader's findings, or None if it fails; the default is no finding."""
+    """read is what the fake nn-gdocs gives for the doc. answers has a reader's findings, or None if it fails; the default is no finding.
+
+    In a full read, "second defect-hunt" is the answer of the later of the two defect-hunt calls, if it differs from the first one's.
+    """
     calls_file = home / "calls.json"
     case = {"argv": argv, "read": read, "answers": answers or {}, "home": str(home), "calls_file": str(calls_file)}
     env = {"PATH": os.environ["PATH"], "HOME": str(home), "PYTHONPATH": str(root / "src"), "PYTHONDONTWRITEBYTECODE": "1"}
@@ -72,8 +86,11 @@ def main():
         given = kwargs["input"]
         reader = "fast-clarify" if "[s1]" in given else "writing-guide" if GUIDE_MARK in context + given else "defect-hunt"
         with lock:
+            is_second_hunt = reader == "defect-hunt" and any(call["reader"] == reader for call in calls)
             calls.append({"reader": reader, "context": context, "input": given})
         findings = case["answers"].get(reader, [])
+        if is_second_hunt:
+            findings = case["answers"].get("second defect-hunt", findings)
         if findings is None:
             return subprocess.CompletedProcess(cmd, 1, "", "it broke\n")
         reply = json.dumps({"output_state": "answered", "findings": findings})

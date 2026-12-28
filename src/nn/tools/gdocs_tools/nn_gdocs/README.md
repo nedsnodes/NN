@@ -114,9 +114,11 @@ NN_GDOCS_ACCOUNT = "codex"
 NN_GDOCS_DEFAULT_FOLDER = "<YOUR_SHARED_FOLDER_ID>"
 
 # Required for headless `codex exec` (`approval = "never"`). Approve the tools
-# that read, comment, suggest, and make direct edits (on a `#suggest` doc those
-# edit tools make suggestions by themselves; if `NN_AGENT_NAME` is set, a
-# suggestion or a question also notes that agent in the doc's Drive properties).
+# that read, comment, suggest, and make direct edits. On a `#suggest` doc those
+# edit tools make suggestions by default, but still edit header lines directly,
+# and anything with mode="edit", which is only for `PAC`. If `NN_AGENT_NAME` is
+# set, a suggestion or a question also notes that agent in the doc's Drive
+# properties.
 # Creating, trashing and renaming docs, overwriting a whole body, replacing
 # everywhere, formatting tables, and accepting, rejecting or deleting
 # suggestions aren't approved:
