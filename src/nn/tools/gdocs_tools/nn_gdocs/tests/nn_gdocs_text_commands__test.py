@@ -1067,12 +1067,33 @@ def test_a_doc_change_list_plans_once_more_when_the_doc_changes(google, run_mcp_
     assert doc.view().count("More. ") == others
 
 
-def test_each_doc_in_the_result_is_named_by_its_bare_id(google, run_mcp_tool) -> None:
-    google.add(google.text(HEADER + "A beta.\n"))
-    ids = [google.doc_id, "MissingDoc_abcdefghijklmnopqrstuvwxyz"]
-    change = {"op": "replace", "find": "beta", "text": "NEW"}
-    out = run_mcp_tool("gdocs_doc_change_list_apply", changes=[change | {"doc": f"https://docs.google.com/document/d/{doc_id}/edit"} for doc_id in ids])
-    assert {d["document_id"]: d["output_state"] for d in out["docs"]} == dict(zip(ids, ("applied", "not_found"), strict=True)), out
+@pytest.mark.parametrize("in_mcp", [True, False], ids=["mcp", "command"])
+def test_each_doc_in_the_result_is_named_by_its_bare_id(google, run_command, run_mcp_tool, tmp_path, monkeypatch, in_mcp) -> None:
+    """Whether its changes name it by a link, an ID or its title. A title that no doc or several docs have fails only the changes that name it."""
+    monkeypatch.setenv("NN_GDOCS_DEFAULT_FOLDER", google.nn_folder_id)
+    ids = [google.doc_id, *(f"{name}Doc_0123456789_abcdefghijklmnopqrs" for name in ("Second", "TwinOne", "TwinTwo", "Missing"))]
+    titles = ["NN Test — first", "NN Test — second", "NN Test — twin", "NN Test — twin"]
+    first, second, *twins = docs = [
+        google.add(google.text(HEADER + "A beta, a gamma.\n"), doc_id=doc_id, title=title) for doc_id, title in zip(ids, titles, strict=False)
+    ]
+    for doc in docs:
+        doc.drive = {"parents": [google.nn_folder_id]}
+    before = [twin.snapshot() for twin in twins]
+    link = f"https://docs.google.com/document/d/{ids[0]}/edit"
+    named = [(link, "beta"), (titles[1], "beta"), (ids[1], "gamma"), (ids[4], "beta"), ("NN Test — none", "beta"), (titles[2], "beta")]
+    changes = [{"op": "replace", "doc": doc, "find": find, "text": "NEW"} for doc, find in named]
+    if in_mcp:
+        out = run_mcp_tool("gdocs_doc_change_list_apply", changes=changes)
+    else:
+        (tmp_path / "changes.json").write_text(json.dumps(changes))
+        out = run_command("doc_change_list_apply", "--changes", str(tmp_path / "changes.json")).out
+    entries = [(entry["document_id"], entry["output_state"], entry.get("resolved_from_title")) for entry in out["docs"]]
+    assert entries[:3] == [(ids[0], "applied", None), (ids[1], "applied", titles[1]), (ids[4], "not_found", None)], out
+    assert [entry[:2] for entry in entries[3:]] == [(None, "not_found"), (None, "error")] and out["output_state"] == "error", out
+    none, several = ("\n".join(entry["reasons"]) for entry in out["docs"][3:])
+    assert "NN Test — none" in none and all(words in several for words in (titles[2], ids[2], ids[3])), out
+    assert first.view() == HEADER + "A NEW, a gamma.\n" and second.view() == HEADER + "A NEW, a NEW.\n", out
+    assert [twin.snapshot() for twin in twins] == before and google.writes_received == 2  # one for each doc, however its changes name it
 
 
 def test_one_docs_failure_does_not_stop_the_others(google, run_mcp_tool) -> None:
@@ -1091,6 +1112,7 @@ def test_one_docs_failure_does_not_stop_the_others(google, run_mcp_tool) -> None
         second.doc_id: [2],
     }, out
     assert out["output_state"] == "partly_applied", out
+    assert "cold_read" not in out and all("cold_read" in d for d in out["docs"] if d["output_state"] == "applied"), out
     out = _apply(run_mcp_tool, google, {**change, "find": "absent"}, missing)
     assert out["output_state"] == "refused", out
 

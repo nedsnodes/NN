@@ -1117,7 +1117,7 @@ COLD_READ_TOOLS = {
 
 @pytest.fixture
 def cold_read_line(google, run_command, run_mcp_tool):
-    """Run a command or MCP tool on the doc, and give its cold_read line."""
+    """Run a command or MCP tool on the doc, and give its cold_read line, which is never missing: without one it is null."""
 
     def run(name: str = "read") -> str | None:
         if name in COLD_READ_COMMANDS:
@@ -1125,7 +1125,7 @@ def cold_read_line(google, run_command, run_mcp_tool):
         else:
             out = run_mcp_tool(name, doc_id_or_url=google.doc_id, **COLD_READ_TOOLS[name])
         assert out.get("output_state") in ("ok", "applied"), out
-        return out.get("cold_read")
+        return out["cold_read"]
 
     return run
 
@@ -1162,7 +1162,7 @@ def test_a_change_list_that_makes_a_cold_read_due_says_so(google, run_mcp_tool) 
     _save_cold_read(google.doc_id, "Some beta.\n")
     for text, due in ((" one", False), (" word" * 31, True)):
         out = _apply(run_mcp_tool, google, {"op": "insert_after", "find": "beta", "text": text})
-        assert out["output_state"] == "applied" and bool(out.get("cold_read")) is due, out
+        assert out["output_state"] == "applied" and bool(out["cold_read"]) is due, out
 
 
 MANY_WORDS = " word" * 31
@@ -1173,7 +1173,7 @@ def test_another_command_that_makes_a_cold_read_due_leaves_it_to_the_next_one_to
     _save_cold_read(google.doc_id, "Some beta.\n")
     for text, due in ((MANY_WORDS, False), (" one", True)):
         result = run_command("edit-insert", google.doc_id, "--after", "beta", "--text", text)
-        assert result.state == "ok" and bool(result.out.get("cold_read")) is due, result
+        assert result.state == "ok" and bool(result.out["cold_read"]) is due, result
 
 
 @pytest.mark.parametrize("in_a_list", [True, False], ids=["doc_change_list_apply", "edit-replace"])
@@ -1184,7 +1184,7 @@ def test_a_command_that_removes_the_words_that_need_a_cold_read(google, run_comm
         out = _apply(run_mcp_tool, google, {"op": "replace", "find": MANY_WORDS, "text": ""})
     else:
         out = run_command("edit-replace", google.doc_id, "--find", MANY_WORDS, "--replace", "").out
-    assert out["changed"] is True and bool(out.get("cold_read")) is not in_a_list, out
+    assert out["changed"] is True and bool(out["cold_read"]) is not in_a_list, out
 
 
 def test_a_draft_that_makes_a_cold_read_due_says_so(google, run_command, tmp_path) -> None:

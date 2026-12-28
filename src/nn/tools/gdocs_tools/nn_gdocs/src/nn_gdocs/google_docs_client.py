@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import contextlib
+import contextvars
 import errno
 import functools
 import itertools
@@ -161,6 +162,8 @@ _DOC_URL_RE = re.compile(r"/document/d/([A-Za-z0-9_-]+)")
 _FOLDER_URL_RE = re.compile(r"/folders/([A-Za-z0-9_-]+)")
 _SAFE_DRIVE_ID_RE = re.compile(r"^[A-Za-z0-9_-]+$")
 GOOGLE_DOC_MIME_TYPE = "application/vnd.google-apps.document"
+DOCX_MIME_TYPE = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+DOCX_EXPORT_TIMEOUT_S = 120.0
 GOOGLE_FOLDER_MIME_TYPE = "application/vnd.google-apps.folder"
 FOLDERS_PER_LIST_QUERY = 40  # keeps the files.list query well under Drive's length limit
 PERMISSION_IDS_OF_ANYONE = frozenset({"anyoneWithLink", "anyone"})  # the IDs that Drive gives to a sharing with anyone: by link, and also found by a search
@@ -2497,6 +2500,8 @@ def is_doc_title(doc_ref: str, folder_id_or_url: str | None) -> bool:
 # In a result, the title that a doc was found by, and the doc's ID: of the doc itself, and of the doc that a new one goes beside.
 FOUND_DOC_FIELDS = ("resolved_from_title", "document_id")
 FOUND_BESIDE_FIELDS = ("beside_resolved_from_title", "beside_document_id")
+# These fields for the docs that the running command or MCP tool has found by title so far. They go into its result, or its error.
+found_by_title: contextvars.ContextVar[dict[str, str]] = contextvars.ContextVar("found_by_title")
 
 
 def find_doc_id_of_title(doc_ref: str, open_client: Callable[[], GoogleDocsClient]) -> tuple[str, str | None]:
@@ -2972,17 +2977,19 @@ class GoogleDocsClient:
                 return children
             params = {**params, "pageToken": data["nextPageToken"]}
 
-    def resolve_doc_title(self, doc_id_or_url: str, folder_id_or_url: str | None) -> tuple[str, str | None]:
+    def resolve_doc_title(self, doc_id_or_url: str, folder_id_or_url: str | None, *, files: list[dict[str, Any]] | None = None) -> tuple[str, str | None]:
         """Return ``(doc ID or URL, title it was resolved from)``.
 
         A doc ID or URL passes through untouched, with no Drive call. Anything else (is_doc_title) is looked up among the titles of
         the Google Docs in ``folder_id_or_url`` (the NN folder) and the folders below it; no match or more than one is refused, so a
-        read or a write never lands on a guess.
+        read or a write never lands on a guess. ``files`` is what list_folder gave for that folder, if the caller has it.
         """
         if not is_doc_title(doc_id_or_url, folder_id_or_url):
             return doc_id_or_url, None
         title = doc_id_or_url.strip()
-        docs = [f for f in self.list_folder(folder_id_or_url) if f.get("mimeType") == GOOGLE_DOC_MIME_TYPE and f.get("name") == title]
+        docs = [
+            f for f in (self.list_folder(folder_id_or_url) if files is None else files) if f.get("mimeType") == GOOGLE_DOC_MIME_TYPE and f.get("name") == title
+        ]
         if not docs:
             raise TargetNotFoundError(
                 f"{title!r} is not a doc ID or URL, and no Google Doc in the NN folder has exactly that title. "
@@ -3068,8 +3075,7 @@ class GoogleDocsClient:
         out["comments"] = comments_with_text_gone(raw)
         out["output_state"] = "ok"
         out["url"] = doc_url(str(out["document_id"]))
-        if line := cold_read_line(raw):
-            out["cold_read"] = line
+        out["cold_read"] = cold_read_line(raw)
         out["how_to_change"] = how_to_change(raw, effective_tab, tab_id_only)
         return {**out, **values}
 
@@ -3598,14 +3604,22 @@ class GoogleDocsClient:
         """Drive's HTML export of a doc: all its tabs with their links, without pending suggestions."""
         return self._request_text("GET", f"{DRIVE_API}/{doc_id}/export", operation="drive.files.export", params={"mimeType": "text/html"})
 
-    def list_revisions(self, doc_id: str) -> list[dict[str, Any]]:
-        """Drive's history of a doc: each revision's id, modifiedTime and lastModifyingUser.
+    def export_revision_docx(self, doc_id: str, revision: dict[str, Any]) -> bytes:
+        """The .docx export of a revision that list_revisions gave with its export links: all tabs, with pending suggestions as tracked changes."""
+        operation = f"export of version {revision['id']} of {doc_id}"
+        resp = self._send("GET", revision["exportLinks"][DOCX_MIME_TYPE], operation=operation, follow_redirects=True, timeout=DOCX_EXPORT_TIMEOUT_S)
+        if resp.status_code != 200:
+            raise RuntimeError(_safe_api_error_message(operation, resp))
+        return resp.content
+
+    def list_revisions(self, doc_id: str, *, with_export_links: bool = False) -> list[dict[str, Any]]:
+        """Drive's history of a doc, oldest first: each revision's id, modifiedTime and lastModifyingUser, and exportLinks if asked for.
 
         Drive merges revisions of Google Docs, so one account's edit can sit in a revision credited to another.
         """
         revisions: list[dict[str, Any]] = []
         params: dict[str, Any] = {
-            "fields": "nextPageToken,revisions(id,modifiedTime,lastModifyingUser(displayName,emailAddress,permissionId,me))",
+            "fields": f"nextPageToken,revisions(id,modifiedTime,lastModifyingUser(displayName,emailAddress,permissionId,me){',exportLinks' if with_export_links else ''})",
             "pageSize": 200,
         }
         while True:
