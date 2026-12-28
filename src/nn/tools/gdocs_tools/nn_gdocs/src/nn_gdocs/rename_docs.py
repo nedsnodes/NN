@@ -18,13 +18,13 @@ import httpx
 
 from nn_gdocs.doc_and_folder_ids__common import doc_url, extract_doc_id
 from nn_gdocs.doc_body_elements__common import _flatten_tabs, select_tab
-from nn_gdocs.doc_change_list_apply import plan_doc_changes
 from nn_gdocs.doc_header_lines__common import resolve_write_mode
 from nn_gdocs.doc_text_index import _all_positions, _build_char_index_map_with_links, text_snippet
 from nn_gdocs.junk_doc_check import EXPORTS_AT_ONCE, docs_to_search
 from nn_gdocs.link_doc_names import SCRATCHPAD_ARCHIVE_TITLE
 from nn_gdocs.nn_agents_config import nn_folder
 from nn_gdocs.nn_gdocs_errors import ApiNotFoundError, RenameRefusedError, WriteUnconfirmedError
+from nn_gdocs.plan_doc_changes__common import plan_doc_changes
 
 if TYPE_CHECKING:
     from nn_gdocs.google_docs_client import GoogleDocsClient
