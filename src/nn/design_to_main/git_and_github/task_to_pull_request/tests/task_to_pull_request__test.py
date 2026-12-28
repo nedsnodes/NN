@@ -536,10 +536,10 @@ def test_open_reminds_of_the_doc_and_opens_the_pull_request_all_the_same(started
     assert started.called(CREATE) == [[*CREATE, "--head", f"{ME}/fix", "--base", "main", "--title", "T", "--body-file", str(started.body)]]
 
 
-@pytest.mark.parametrize("doc", GIT_DOCS)
-def test_naming_one_of_the_docs_in_the_description_ends_the_reminder(started, doc):
+@pytest.mark.parametrize("line", [*(f"I updated {doc}, section 2." for doc in GIT_DOCS), "No Git & GitHub doc changes: only a comment moved."])
+def test_naming_a_doc_or_saying_why_none_changes_ends_the_reminder(started, line):
     started.commit(started.worktree, WORKFLOW, "x")
-    started.body.write_text(f"why\n\nI updated {doc}, section 2.\n")
+    started.body.write_text(f"why\n\n{line}\n")
     assert dry_run_warnings(started) == []
 
 
