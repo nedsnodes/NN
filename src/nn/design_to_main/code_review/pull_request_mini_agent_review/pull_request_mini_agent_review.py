@@ -26,8 +26,8 @@ except the review itself:
      2026-12-10). Its body's last line is a marker naming the
      commit, the base branch it was diffed against and the verdict, which step 1 and pull_request_merge read: a
      retargeted PR has a new diff, so it needs a new review.
-  6. Append one line per mini-agent run to PULL_REQUEST_MINI_AGENT_REVIEW_LOG_PATH: PR, commit, verdict, cost,
-     time and tokens.
+  6. Append one line per review to PULL_REQUEST_MINI_AGENT_REVIEW_LOG_PATH: PR, commit, context pack, verdict, the
+     findings kept and dropped, cost, time and tokens.
 
 --review_past_commit SHA instead reviews that commit of the PR, open or merged, to measure the reviewer: same steps 2 to 4, with
 --effort in place of the setup's (default: claude's own default), but its GitHub token can only read, nothing is posted
@@ -90,6 +90,8 @@ PULL_REQUEST_MINI_AGENT_REVIEW_EVENTS = {"approve": "APPROVE", "request_changes"
 PULL_REQUEST_MINI_AGENT_REVIEW_DIFF_MAX_BYTES = 200_000
 PULL_REQUEST_MINI_AGENT_REVIEW_LOG_PATH = Path.home() / ".local" / "state" / "nn-agents" / "code-review" / "pull_request_mini_agent_review.jsonl"
 PULL_REQUEST_MINI_AGENT_REVIEW_SETUP_PATH = "src/nn/design_to_main/code_review/code_review__mini_agent_setup.json"
+# A one-week trial: the real reviews of pull requests with an even number get only these files in place of the setup's.
+SMALL_PACK_FILES = ("src/nn/test_systems/docs/tests_worth_writing_rules.md", "src/nn/tools/tool_rules_4_to_6__prompt.md")
 PULL_REQUEST_MINI_AGENT_REVIEW_PROMPT_FOLDER = Path(__file__).parent
 PULL_REQUEST_MINI_AGENT_REVIEW_PROMPT_PATH = PULL_REQUEST_MINI_AGENT_REVIEW_PROMPT_FOLDER / "pull_request_mini_agent_review__prompt.md"
 # The first pass's standing context, and what it and the second pass are told to do. codex's review uses these three too.
@@ -478,8 +480,9 @@ def build_review_job(
     nn_dir: Path,
     rules_commit: str = PULL_REQUEST_MINI_AGENT_REVIEW_RULES_COMMIT,
     prompts: Path = PULL_REQUEST_MINI_AGENT_REVIEW_PROMPT_FOLDER,
+    small_pack: bool = False,
 ) -> ReviewJob:
-    """Write the PR's files into folder, and build the rules and the briefs. Only a replay passes the last two parameters."""
+    """Write the PR's files into folder, and build the rules and the briefs. Only a replay passes rules_commit and prompts."""
     head_dir, base_dir = folder / "head", folder / "base"
     head_dir.mkdir()
     base_dir.mkdir()
@@ -487,6 +490,8 @@ def build_review_job(
     extract_git_tree(runner, nn_dir, rules_commit, base_dir, [PULL_REQUEST_MINI_AGENT_REVIEW_SETUP_PATH])
     try:
         setup = read_mini_agent_setup(base_dir / PULL_REQUEST_MINI_AGENT_REVIEW_SETUP_PATH)
+        if small_pack:
+            setup = replace(setup, files=SMALL_PACK_FILES)
         extract_git_tree(runner, nn_dir, rules_commit, base_dir, list(setup.files))
         pack = build_mini_agent_context_pack(setup, base_dir)
     except MiniAgentStartError as exc:
@@ -598,8 +603,9 @@ def review_pull_request_with_mini_agent(
         ) from exc
     check_pull_request_mini_agent_review_source_is_main(runner, nn_dir, PULL_REQUEST_MINI_AGENT_REVIEW_RULES_COMMIT)
 
+    small_pack = number % 2 == 0 and not past_commit
     with tempfile.TemporaryDirectory(prefix="nn-pr-review-") as tmp:
-        job = build_review_job(runner, repo, pr, head_sha, diff, diff_stat, folder=Path(tmp), repo_dir=repo_dir, nn_dir=nn_dir)
+        job = build_review_job(runner, repo, pr, head_sha, diff, diff_stat, folder=Path(tmp), repo_dir=repo_dir, nn_dir=nn_dir, small_pack=small_pack)
         setup, pack, find_brief, brief, head_dir = job.setup, job.pack, job.find_brief, job.brief, job.head_dir
         if past_commit:
             setup = replace(setup, effort=replay_effort)
@@ -639,6 +645,7 @@ def review_pull_request_with_mini_agent(
             "diff_bytes": len(diff.encode("utf-8")),
             "model": record.get("model"),
             "effort": setup.effort,
+            "pack": "small" if small_pack else "full",
             "claude_version": read_claude_version(runner),
             "mini_agent_output_state": record["output_state"],
             **{k: record.get(k) for k in (*PASS_TOTAL_KEYS, "candidates")},
@@ -672,6 +679,7 @@ def review_pull_request_with_mini_agent(
         log_entry["dropped"] = drop_findings_without_evidence(answer, head_dir=head_dir, pack_text=pack.text, description=pr.get("body"))
         log_entry["verdict"] = answer["output_state"]
         log_entry["findings"] = {s: sum(f["severity"] == s for f in answer["findings"]) for s in PULL_REQUEST_MINI_AGENT_REVIEW_SEVERITIES}
+        log_entry["kept"] = [{key: finding.get(key) for key in REVIEW_FINDING_KEYS} for finding in answer["findings"]]
         warning = append_pull_request_mini_agent_review_log(log_path, log_entry)
         result.warnings += [warning] if warning else []
         body = build_pull_request_mini_agent_review_body(

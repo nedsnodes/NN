@@ -222,6 +222,11 @@ def test_a_replay_of_a_case_gives_claude_what_the_real_review_gave_it(world):
     assert [seen(call) for call in world.reviews] == [seen(call) for call in world.real_calls]
 
 
+def test_a_pr_with_an_even_number_gets_the_setups_rules_in_a_replay(world):
+    code, result = world.replay_case(case_of(world, number=NUMBER + 1))
+    assert (code, result["number"]) == (0, NUMBER + 1) and world.reviews[1].rules == world.real_calls[1].rules
+
+
 def test_the_output_holds_a_record_of_each_pass(world):
     world.claude = [FOUND, CHECKED]
     code, result = world.replay_case(case_of(world))
