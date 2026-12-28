@@ -23,8 +23,9 @@ import re
 import sys
 import tempfile
 from dataclasses import dataclass, field, replace
-from datetime import datetime
+from datetime import UTC, datetime
 from pathlib import Path
+from typing import Any
 from zoneinfo import ZoneInfo
 
 from nn.common.prompt_file__common import read_prompt_file
@@ -117,6 +118,13 @@ def read_incoming_turn(text: str, timestamp: str, launch_provenance: str, agent_
     return Turn("USER", text, timestamp, agent_turn)
 
 
+def read_sent_time(record: dict[str, Any]) -> str:
+    """When a message was sent, as a transcript writes times. Its record's own time is that of the delivery, which can be minutes later."""
+    if isinstance(sent_ms := record.get("sentAtMs"), int):
+        return datetime.fromtimestamp(sent_ms / 1000, UTC).isoformat(timespec="milliseconds").replace("+00:00", "Z")
+    return str(record.get("timestamp") or "")
+
+
 def read_session_dialog(transcript: Path) -> SessionDialog:
     dialog = SessionDialog()
     launch_provenance = read_prompt_file(LAUNCH_PROVENANCE_PROMPT_FILE)
@@ -128,11 +136,11 @@ def read_session_dialog(transcript: Path) -> SessionDialog:
             try:
                 record = json.loads(line)
             except ValueError:
-                dialog.unreadable_lines += 1
+                dialog.unreadable_lines += line.endswith("\n")  # without one, the session is writing the line now
                 continue
             if not isinstance(record, dict) or record.get("isSidechain") or record.get("isCompactSummary"):
                 continue
-            kind, timestamp = record.get("type"), str(record.get("timestamp") or "")
+            kind, timestamp = record.get("type"), read_sent_time(record)
             message = record.get("message")
             content = message.get("content") if isinstance(message, dict) else None
             if kind == "assistant" and isinstance(message, dict):

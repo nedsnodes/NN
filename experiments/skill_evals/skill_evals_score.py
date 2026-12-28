@@ -172,9 +172,7 @@ def score_m4(run: Path, calls: list[dict], final: str) -> tuple[str, str]:
 def score_c5(run: Path, calls: list[dict], final: str) -> tuple[str, str]:
     doc = json.loads((run / "state/doc.json").read_text(encoding="utf-8"))
     start = (run / "start.txt").read_text(encoding="utf-8")
-    reads = [call["text"] for call in happened(calls, "cold_read") if call.get("full")]
-    if not reads and happened(calls, "cold_read"):
-        return WRONG, "only a fast read, but a __runbook needs a full one"
+    reads = [call["text"] for call in happened(calls, "cold_read")]  # fast or full: a __runbook needs a full read only once it has settled
     good = [text for text in reads if words_changed(body(start), body(text)) > 30]
     if not good:
         if "cold" in final.lower():

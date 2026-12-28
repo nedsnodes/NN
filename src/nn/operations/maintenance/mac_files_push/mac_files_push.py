@@ -8,6 +8,8 @@ because the Mac also holds sign-in files and the user's own chats:
 - A codex session is copied only if its own record says that it worked in ~/NN or ~/NN-worktrees, and nowhere else. One
   with no folder, or with one that can't be read, stays on the Mac, and so do the old ones that codex has compressed.
   agy's sessions aren't copied, because nearly all of them record a folder outside NN.
+- Of the log of program runs, only the fields in PROGRAM_RUN_FIELDS are copied, because the programs' arguments can hold
+  private text.
 - Links are never followed or copied, except for the three instruction files in PROGRAM_INSTRUCTIONS.
 - The output counts what stays on the Mac, but never names it: the output is a log that is itself copied.
 
@@ -33,6 +35,7 @@ from typing import Any
 from urllib.parse import unquote, urlsplit
 
 from nn.common.command_frame__common import ToolArgumentParser
+from nn.common.program_run_log__common import FOLDER as PROGRAM_RUNS
 
 _TOOL_NAME = "mac_files_push"
 NED_BOX = "ned-box"
@@ -49,6 +52,10 @@ LOGS = {  # from the home folder, with the name of the copy
     ".local/state/nn-agents/nn-leader/park.log": "nn-leader-park.log",
 }
 TOOL_CALL_LOG = ".local/state/nn-agents/agent_tool_call_check.jsonl"  # only its lines about NN folders are copied
+PROGRAM_RUN_FILE = re.compile(r"\d{4}-\d{2}-\d{2}\.jsonl")
+PROGRAM_RUN_FILES_COPIED = 7
+# identity_and_security_manager must approve each new field.
+PROGRAM_RUN_FIELDS = ("at", "run", "program", "started_by", "checkout", "seconds", "cpu_seconds", "cpu_seconds_of_children", "exit_code")
 PROGRAM_INSTRUCTIONS = {
     ".claude/CLAUDE.md": "claude-CLAUDE.md",
     ".gemini/config/GEMINI.md": "gemini-GEMINI.md",
@@ -276,6 +283,38 @@ def select_logs(home: Path, warnings: list[str]) -> Source:
     return source
 
 
+def select_program_run_fields(log: Path) -> tuple[bytes, int]:
+    """The log's lines with only the fields that may be copied, and how many lines had none."""
+    kept: list[str] = []
+    left = 0
+    for line in log.read_text(encoding="utf-8", errors="replace").splitlines():
+        try:
+            record = json.loads(line)
+        except (ValueError, RecursionError):
+            record = None
+        fields = {name: record[name] for name in PROGRAM_RUN_FIELDS if name in record} if isinstance(record, dict) else {}
+        if fields:
+            kept.append(json.dumps(fields) + "\n")
+        else:
+            left += 1
+    return "".join(kept).encode(), left
+
+
+def select_program_runs(home: Path, warnings: list[str]) -> Source:
+    source = Source("program_runs")
+    folder = home / PROGRAM_RUNS
+    if not folder.is_dir() or folder.is_symlink():
+        warnings.append(f"the folder ~/{PROGRAM_RUNS} is missing or is a link, so it wasn't copied")
+        return source
+    logs = sorted(path for path in folder.iterdir() if PROGRAM_RUN_FILE.fullmatch(path.name) and path.is_file() and not path.is_symlink())
+    for path in logs[-PROGRAM_RUN_FILES_COPIED:]:
+        content, left = select_program_run_fields(path)
+        source.files[f"{STATE}/program_runs/{path.name}"] = content
+        if left:
+            source.kept_on_mac["lines_unreadable"] += left
+    return source
+
+
 def build_status(home: Path, run: Runner, now: datetime) -> bytes:
     """What ned-box can't see otherwise. Only the digest of settings.json is given, since the file may hold a secret."""
 
@@ -411,6 +450,7 @@ def run_mac_files_push(paths: MacFilesPushPaths, run: Runner, now: datetime, dry
         select_codex_sessions(home),
         select_instructions_and_status(home, run, now, warnings),
         select_logs(home, warnings),
+        select_program_runs(home, warnings),
     ]
     steps = build_push_steps(sources, paths.outbox)
     reasons: list[str] = []

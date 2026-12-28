@@ -282,16 +282,17 @@ def test_a_diff_with_files_that_are_not_text_can_be_replayed(world):
     assert len(world.reviews) == 2 and all(call.files.items() >= files.items() for call in world.reviews)
 
 
-def test_claude_gets_only_six_environment_variables(world, monkeypatch):
-    for name in (*GITHUB_TOKEN_NAMES, "ANTHROPIC_API_KEY", "MADE_UP"):
+def test_claude_gets_only_the_promised_environment_variables(world, monkeypatch):
+    for name in (*GITHUB_TOKEN_NAMES, "ANTHROPIC_API_KEY", "MADE_UP", "CLAUDE_CODE_PROMPT_CACHE_TTL"):
         monkeypatch.setenv(name, "the-callers")
     monkeypatch.setenv("LANG", "C.UTF-8")
     monkeypatch.delenv("LOGNAME", raising=False)
     world.replay_case(case_of(world))
-    environments = [options["env"] for cmd, options in world.calls if Path(cmd[0]).name == "claude"]
-    assert len(environments) == 3  # claude --version and the two passes
-    for env in environments:
-        assert set(env) <= {"HOME", "PATH", "LANG", "USER", "TMPDIR"} and env["LANG"] == "C.UTF-8"
+    runs = [(cmd, options["env"]) for cmd, options in world.calls if Path(cmd[0]).name == "claude"]
+    assert len(runs) == 3  # claude --version and the two passes
+    for cmd, env in runs:
+        assert set(env) <= {"HOME", "PATH", "LANG", "USER", "TMPDIR", "CLAUDE_CODE_PROMPT_CACHE_TTL"} and env["LANG"] == "C.UTF-8"
+        assert "--version" in cmd or env["CLAUDE_CODE_PROMPT_CACHE_TTL"] in {"5m", "1h"}
 
 
 # run: one pass, and other input

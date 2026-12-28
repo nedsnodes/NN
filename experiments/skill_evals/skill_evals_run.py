@@ -367,6 +367,12 @@ def cache_nn_gdocs_help(data: Path) -> None:
             raise
 
 
+def delete_checkouts(run: Path) -> None:
+    """Delete the run's copies of the repo, tens of thousands of files that nobody needs once the run is judged. Results, transcript and state stay."""
+    for part in ("home/NN", "home/NN-worktrees", "home/setup", "origin"):
+        shutil.rmtree(run / part, ignore_errors=True)
+
+
 def check_jail(run: Path, cwd: str) -> None:
     done = subprocess.run([*jail_command(run, cwd), "bash", "/opt/jail_check.sh"], env=jail_env(None), check=False, capture_output=True, text=True, timeout=60)
     print(done.stdout + done.stderr[-500:])
@@ -450,6 +456,8 @@ def run_and_score(
         result |= {"outcome": "check by hand", "why": f"the scorer failed: {type(error).__name__}: {error}"}
     result["other_hosts"] = sorted(set(asked) - {f"CONNECT {API[0]}:{API[1]}"})
     write(run / "result.json", json.dumps(result, indent=2, ensure_ascii=False))
+    if result["outcome"] != "check by hand":
+        delete_checkouts(run)
     return result
 
 
@@ -526,6 +534,7 @@ def main() -> int:
             cwd = build_run(probe, args.data, case, "intact")
             serve_api_only(probe, [])
             check_jail(probe, cwd)
+            delete_checkouts(probe)
         if args.check:
             return 0
         with ThreadPoolExecutor(PARALLEL) as pool:

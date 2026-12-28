@@ -16,6 +16,7 @@ from nn.operations.maintenance.records_cloud_copy.records_cloud_copy import run_
 from nn.operations.maintenance.transcript_search.transcript_search import run_transcript_search_cli
 from nn.operations.maintenance.transcript_sweep.transcript_sweep import run_transcript_sweep_cli
 from nn.operations.maintenance.transcript_sweep_timer_run.transcript_sweep_timer_run import TimerPaths, run_transcript_sweep_timer_cli
+from nn.operations.maintenance.user_dialog_search.user_dialog_search import run_user_dialog_search_cli
 
 
 def _refuse(*args: Any, **kwargs: Any) -> NoReturn:
@@ -29,6 +30,7 @@ COMMANDS: dict[str, tuple[Callable[[list[str], Path], int], str]] = {
     "digest": (lambda argv, home: run_failed_calls_digest_cli(argv, paths=DigestPaths(home=home), run=_refuse, job_runner=_refuse), "--dry"),
     "drift": (lambda argv, home: run_instructions_export_drift_check_cli(argv, paths=DriftPaths(home=home), run=_refuse, masters_check=_refuse), "--appl"),
     "fetch": (lambda argv, home: run_ned_box_records_fetch_cli(argv, home=home, run=_refuse, platform=lambda: "darwin"), "--appl"),
+    "dialog": (lambda argv, home: run_user_dialog_search_cli(["alpha_manager", "boom", *argv], home=home), "--limi=5"),
     "cloud copy": (lambda argv, home: run_records_cloud_copy_cli(["upload", *argv], home=home, run=_refuse, platform=lambda: "darwin"), "--dry"),
     "versions": (lambda argv, home: run_agent_file_versions_keep_cli(argv, home=home, now=_refuse), "--dry"),
     "questions": (lambda argv, home: run_agent_task_user_questions_check_cli(argv, home=home, run=_refuse), "--dry"),
