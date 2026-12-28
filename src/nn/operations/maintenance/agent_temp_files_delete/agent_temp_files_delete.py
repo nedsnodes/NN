@@ -4,7 +4,11 @@ named_agent_start gives each named agent the folder ~/.local/state/nn-agents/cla
 the folder of an agent whose tmux session has been closed for 90 minutes, if nothing in it changed in that time and a
 finished snapshot started after the last change. The folder of an agent whose session runs is left alone.
 
-With no snapshot from the last 6 hours, it deletes nothing and exits 2.
+Before it deletes a folder, it saves the folder's files in ~/.local/state/nn-agents/agent_temp_files_kept/NAME, as one compressed
+tar file, except what can be made again, sign-in files and files over 10 MB. Tests that reopen old sessions need the files that those
+sessions had made. It deletes each tar file after 90 days.
+
+With no snapshot from the last 6 hours, it deletes no agent's folder and exits 2.
 ~/.local/state/nn-agents/maintenance_manager/agent-temp-files-closed.json keeps when a run first found each session closed.
 """
 
@@ -24,12 +28,16 @@ from typing import Any
 
 from nn.common.atomic_file_write__common import write_file_atomically
 from nn.common.command_frame__common import ToolArgumentParser, print_tool_output
+from nn.operations.maintenance.files_keep__common import KEPT_TAR_NAME, list_files_to_keep, save_kept_files
 
 _TOOL_NAME = "agent_temp_files_delete"
 # The last one is what tmux says when no server has run since the last boot, so its socket doesn't exist.
 TMUX_NO_SESSION_ERRORS = ("can't find session", "no server running", "(No such file or directory)")
 CLOSED_FOR = timedelta(minutes=90)
 NEWEST_SNAPSHOT_MAX_AGE = timedelta(hours=6)  # one starts every full hour and takes up to 80 minutes
+KEPT_FOR = timedelta(days=90)
+ONLY_IN_SNAPSHOT = "only a Timeshift snapshot holds them (to get one back: maintenance__AA, section 7)"
+KEPT_FILE_MAX_BYTES = 10_000_000
 _AGENT_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]*")
 # Timeshift writes these two lines when a snapshot is complete. A snapshot is named for its start, in local time.
 _SNAPSHOT_NAME = re.compile(r"Created control file: \S*/snapshots/(\d{4}-\d\d-\d\d_\d\d-\d\d-\d\d)/info\.json")
@@ -50,6 +58,10 @@ class AgentTempFilesPaths:
     @property
     def claude_tmp(self) -> Path:
         return self.state / "claude_tmp"
+
+    @property
+    def kept(self) -> Path:
+        return self.state / "agent_temp_files_kept"
 
     @property
     def closed_file(self) -> Path:
@@ -95,11 +107,21 @@ def write_closed(path: Path, closed: dict[str, datetime]) -> None:
     write_file_atomically(path, json.dumps({name: time.isoformat() for name, time in sorted(closed.items())}, indent=1), 0o600)
 
 
+def describe_not_kept(name: str, error: OSError) -> str:
+    """The folder is deleted all the same, because a snapshot holds it, and a full disk must not stop the clean-up."""
+    return f"couldn't keep {name}'s files for {KEPT_FOR.days} days ({type(error).__name__}: {error}), so {ONLY_IN_SNAPSHOT}"
+
+
+def find_expired_kept_files(kept: Path, now: datetime) -> list[Path]:
+    return [file for file in sorted(kept.glob("*/*.tar.gz")) if now - datetime.strptime(file.name, KEPT_TAR_NAME).replace(tzinfo=UTC) > KEPT_FOR]
+
+
 def run_agent_temp_files_delete(paths: AgentTempFilesPaths, run: Runner, now: datetime, dry_run: bool) -> dict[str, Any]:
     before = read_closed(paths.closed_file)
     closed: dict[str, datetime] = {}
     waiting: dict[str, str] = {}
     due: list[str] = []
+    last_changes: dict[str, datetime] = {}
     running: list[str] = []
     reasons: list[str] = []
     entries = sorted(paths.claude_tmp.iterdir()) if paths.claude_tmp.is_dir() else []
@@ -109,7 +131,9 @@ def run_agent_temp_files_delete(paths: AgentTempFilesPaths, run: Runner, now: da
     backed_up = snapshot is not None and now - snapshot <= NEWEST_SNAPSHOT_MAX_AGE
     if folders and not backed_up:
         newest = f"the newest started at {snapshot.isoformat()}" if snapshot else f"none is recorded in {paths.timeshift_logs}"
-        reasons.append(f"Timeshift finished no snapshot in the last {NEWEST_SNAPSHOT_MAX_AGE.seconds // 3600} hours ({newest}), so nothing was deleted")
+        reasons.append(
+            f"Timeshift finished no snapshot in the last {NEWEST_SNAPSHOT_MAX_AGE.seconds // 3600} hours ({newest}), so no agent's folder was deleted"
+        )
 
     for folder in folders:
         name = folder.name
@@ -132,15 +156,41 @@ def run_agent_temp_files_delete(paths: AgentTempFilesPaths, run: Runner, now: da
             waiting[name] = "no finished snapshot is newer than its last change"
         else:
             due.append(name)
+            last_changes[name] = last_change
+
+    files_to_keep: dict[str, list[str]] = {}
+    for name in due:
+        files_to_keep[name], unreadable = list_files_to_keep(paths.claude_tmp / name, KEPT_FILE_MAX_BYTES)
+        if unreadable:
+            reasons.append(f"couldn't read these files of {name}, so {ONLY_IN_SNAPSHOT}: {', '.join(unreadable)}")
+    expired = [str(file) for file in find_expired_kept_files(paths.kept, now)]
 
     deleted = due
-    changed = bool(due) or closed != before
+    kept: list[str] = []
+    changed = bool(due or expired) or closed != before
     if not dry_run:
+        for file in expired:
+            os.unlink(file)
         deleted = []
         for name in due:
+            if files_to_keep[name]:
+                target = paths.kept / name / now.astimezone(UTC).strftime(KEPT_TAR_NAME)
+                try:
+                    save_kept_files(paths.claude_tmp / name, files_to_keep[name], target)
+                    kept.append(str(target))
+                except OSError as error:
+                    reasons.append(describe_not_kept(name, error))
             try:
+                # Its agent may have started again while its files were being saved.
+                if session_runs(name, run):
+                    running.append(name)
+                    del closed[name]
+                    continue
+                if find_last_change(paths.claude_tmp / name) != last_changes[name]:
+                    waiting[name] = "changed since this run began"
+                    continue
                 shutil.rmtree(paths.claude_tmp / name)
-            except OSError as error:
+            except (OSError, subprocess.TimeoutExpired) as error:
                 reasons.append(f"couldn't delete all of {name}'s files ({type(error).__name__}: {error}); a later run will retry")
                 continue
             deleted.append(name)
@@ -149,18 +199,24 @@ def run_agent_temp_files_delete(paths: AgentTempFilesPaths, run: Runner, now: da
             write_closed(paths.closed_file, closed)
 
     result: dict[str, Any] = {
-        "output_state": "error" if reasons else "deleted" if deleted else "nothing_due",
+        "output_state": "error" if reasons else "deleted" if deleted or expired else "nothing_due",
         "dry_run": dry_run,
         "changed": changed,
         "newest_snapshot_start": snapshot.isoformat() if snapshot else None,
         "deleted": deleted,
+        "kept": kept,
+        "expired": expired,
         "waiting": waiting,
         "running": running,
     }
     if reasons:
         result["reasons"] = reasons
     if dry_run:
-        result["planned_actions"] = [f"delete everything in {paths.claude_tmp / name}" for name in due]
+        result["planned_actions"] = [f"delete {file}" for file in expired]
+        for name in due:
+            if files_to_keep[name]:
+                result["planned_actions"].append(f"keep {len(files_to_keep[name])} files of {paths.claude_tmp / name} in {paths.kept / name}")
+            result["planned_actions"].append(f"delete everything in {paths.claude_tmp / name}")
     return result
 
 
@@ -178,7 +234,8 @@ def run_agent_temp_files_delete_cli(
         prog="uv run python -m nn.operations.maintenance.agent_temp_files_delete",
         description=(
             "Delete the temporary files of named agents whose session has been closed for 90 minutes, once a Timeshift snapshot holds them. "
-            "Exit 0 if that worked, 2 if something couldn't be checked or deleted."
+            "Those that can't be made again are first kept for 90 days, in ~/.local/state/nn-agents/agent_temp_files_kept. "
+            "Exit 0 if that worked, 2 if something couldn't be checked, kept or deleted."
         ),
     )
     parser.add_argument("--dry-run", action="store_true", help="say what would be deleted, but delete and write nothing")

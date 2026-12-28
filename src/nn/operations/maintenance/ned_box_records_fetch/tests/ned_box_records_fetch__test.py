@@ -27,6 +27,7 @@ LEFT_OUT = [
     ".claude/projects/deep/er/.credentials.json",
     "nedsnodes-logs/first/deep/.credentials.json",
     f"{AGENTS}/claude_tmp/a",
+    f"{AGENTS}/agent_temp_files_kept/one/a",
     f"{AGENTS}/mac-transcripts/a",
     f"{AGENTS}/mac-codex-sessions/a",
     f"{AGENTS}/mac-state/a",

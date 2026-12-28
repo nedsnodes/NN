@@ -1,0 +1,5 @@
+import sys
+
+from nn.operations.maintenance.agent_file_versions_keep.agent_file_versions_keep import run_agent_file_versions_keep_cli
+
+sys.exit(run_agent_file_versions_keep_cli())

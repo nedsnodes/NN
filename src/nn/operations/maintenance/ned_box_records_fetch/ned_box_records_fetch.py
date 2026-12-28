@@ -35,7 +35,7 @@ CHANGING_FOLDERS: dict[str, tuple[str, ...]] = {
     # Hard links to the sessions of .claude/projects, and of the Mac, which has its own.
     ".local/state/NN_logs": ("agent_systems/session_records",),
     # Temporary files, what the Mac sent, and sign-in files, which can be made again.
-    ".local/state/nn-agents": ("claude_tmp", "mac-transcripts", "mac-codex-sessions", "mac-state", "github-app", "claude.json*"),
+    ".local/state/nn-agents": ("claude_tmp", "agent_temp_files_kept", "mac-transcripts", "mac-codex-sessions", "mac-state", "github-app", "claude.json*"),
 }
 OLD_LOG_FOLDERS: dict[str, tuple[str, ...]] = {
     "nedsnodes-logs": (),

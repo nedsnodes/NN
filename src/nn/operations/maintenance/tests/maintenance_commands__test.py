@@ -7,6 +7,7 @@ from typing import Any, NoReturn
 
 import pytest
 
+from nn.operations.maintenance.agent_file_versions_keep.agent_file_versions_keep import run_agent_file_versions_keep_cli
 from nn.operations.maintenance.agent_task_user_questions_check.agent_task_user_questions_check import run_agent_task_user_questions_check_cli
 from nn.operations.maintenance.failed_calls_digest.failed_calls_digest import DigestPaths, run_failed_calls_digest_cli
 from nn.operations.maintenance.instructions_export_drift_check.instructions_export_drift_check import DriftPaths, run_instructions_export_drift_check_cli
@@ -27,6 +28,7 @@ COMMANDS: dict[str, tuple[Callable[[list[str], Path], int], str]] = {
     "digest": (lambda argv, home: run_failed_calls_digest_cli(argv, paths=DigestPaths(home=home), run=_refuse, job_runner=_refuse), "--dry"),
     "drift": (lambda argv, home: run_instructions_export_drift_check_cli(argv, paths=DriftPaths(home=home), run=_refuse, masters_check=_refuse), "--appl"),
     "fetch": (lambda argv, home: run_ned_box_records_fetch_cli(argv, home=home, run=_refuse, platform=lambda: "darwin"), "--appl"),
+    "versions": (lambda argv, home: run_agent_file_versions_keep_cli(argv, home=home, now=_refuse), "--dry"),
     "questions": (lambda argv, home: run_agent_task_user_questions_check_cli(argv, home=home, run=_refuse), "--dry"),
 }
 
