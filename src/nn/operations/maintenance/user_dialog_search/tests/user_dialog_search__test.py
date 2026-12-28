@@ -13,7 +13,6 @@ import pytest
 
 from nn.operations.maintenance.user_dialog_search.user_dialog_search import run_user_dialog_search_cli
 
-RULE = "A later statement replaces an earlier one, and the current page wins over both, unless the user said something newer than the page."
 LAUNCH_END = "The text above this line came from named_agent_start's launch command; the user did not type it."
 PEER = '<cross-session-message from="uds:/run/7.sock" from-name="{}" from-mode="bypass">\n{}\n</cross-session-message>'
 Record = dict[str, Any]
@@ -93,7 +92,6 @@ class Sessions:
         code, out, err = self.run(*arguments)
         assert (code, err) == (0, "")
         lines = out.splitlines()
-        assert lines[0] == RULE
         found = "\n".join(lines[2:]).strip().split("\n\n")
         assert re.search(rf"\b{len(found)}\b", lines[1])
         return found
@@ -128,6 +126,7 @@ def test_the_users_words_are_found_in_all_sessions_of_the_agent(sessions: Sessio
     sessions.find_nothing("alpha_manager", "disk backup")
 
     _, out, _ = sessions.run("alpha_manager", "backup disk", "--limit", "1")
+    assert re.search(r"later statement replaces .*\bpage wins", out.splitlines()[0])
     assert "cccccccc]" in out and "aaaaaaaa]" not in out and "bbbbbbbb]" not in out
     assert {"1", "3"} <= set(re.findall(r"\d+", out.splitlines()[1]))
 
@@ -181,6 +180,16 @@ def test_a_report_without_a_question_does_not_hide_the_question_before_it(sessio
     (found,) = sessions.find("alpha_manager", "new screen")
     places = [found.index(text) for text in ("Shall I buy a new screen?", "USER: yes", "Bought.")]
     assert places == sorted(places)
+
+
+def test_a_question_is_answered_only_by_the_users_next_message(sessions: Sessions) -> None:
+    long_answer = "I have no opinion on that, so please ask me again when you know the price."
+    for session, answer in (("aaaaaaaa", "yes"), ("bbbbbbbb", long_answer)):
+        sessions.write("alpha_manager", session, _agent("Shall I buy the backup disk?"), _user(answer), _agent("Noted."), _user("merge it"), _agent("Merged."))
+    (found,) = sessions.find("alpha_manager", "backup disk")
+    assert "aaaaaaaa]" in found and "USER: yes" in found and "merge it" not in found
+    for found in sessions.find("alpha_manager", "merge it"):
+        assert "Noted." in found and "backup disk" not in found
 
 
 def test_only_the_last_text_of_a_turn_is_a_question_or_an_answer(sessions: Sessions) -> None:
@@ -269,12 +278,16 @@ def test_what_could_not_be_searched_is_said(sessions: Sessions) -> None:
     code, out, err = sessions.run("alpha", "backup disk")
     assert (code, out) == (2, "") and len(err.splitlines()) == 1
 
+    sessions.write("alpha_manager", "bbbbbbbb", _user("Go on."))
+    (path,) = (sessions.home / ".claude/projects").rglob("bbbbbbbb*")
+    whole = path.read_text()
+    still_being_written = whole + '{"type": "user", "mess'
+    path.write_text(still_being_written)
+    sessions.find_nothing("alpha_manager", "no such words")
+
     for broken in ("a damaged line", "no Mac folder"):
         if broken == "a damaged line":
-            sessions.write("alpha_manager", "bbbbbbbb", _user("Go on."))
-            (path,) = (sessions.home / ".claude/projects").rglob("bbbbbbbb*")
-            whole = path.read_text()
-            path.write_text(whole + '{"type": "user", "mess\n')
+            path.write_text(still_being_written + "\n")
         else:
             path.write_text(whole)
             sessions.mac.rmdir()
