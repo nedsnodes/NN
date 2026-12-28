@@ -12,7 +12,7 @@ from nn.agent_systems.named_agents import (
     named_agent_start_inputs,
 )
 from nn.common.prompt_file__common import PromptFileError, read_prompt_file
-from nn.design_to_main.code_review.pull_request_mini_agent_review import pull_request_mini_agent_review
+from nn.design_to_main.code_review.pull_request_mini_agent_review import review_job__common
 from nn.design_to_main.code_review.pull_request_review import pull_request_review
 from nn.pinfo.docs_system.documentation_expert import documentation_expert_shared as expert
 from nn.pinfo.docs_system.plain_text_masters_export.plain_text_masters_export import PLAIN_TEXT_MASTERS
@@ -69,10 +69,10 @@ REAL_PROMPT_FILES = {
     cold_read.COLD_READ_ZERO_CONTEXT_READER_FILE: {},
     cold_read.COLD_READ_ABOUT_DOCUMENT_FILE: {"title": "x__AA", "kind": "__AA: top page", "header": "Owner: x", "tags": "- it has no tags"},
     pull_request_review.AGY_BRIEF_PROMPT_FILE: {},
-    pull_request_mini_agent_review.PULL_REQUEST_MINI_AGENT_REVIEW_OPENING_PROMPT_PATH: {},
-    pull_request_mini_agent_review.PULL_REQUEST_MINI_AGENT_REVIEW_FIND_PROMPT_PATH: {},
-    pull_request_mini_agent_review.PULL_REQUEST_MINI_AGENT_REVIEW_CHECK_PROMPT_PATH: {"candidates": "[]", "role": "Check."},
-    pull_request_mini_agent_review.PULL_REQUEST_MINI_AGENT_REVIEW_CHECK_ROLE_PROMPT_PATH: {},
+    review_job__common.PULL_REQUEST_MINI_AGENT_REVIEW_OPENING_PROMPT_PATH: {},
+    review_job__common.PULL_REQUEST_MINI_AGENT_REVIEW_FIND_PROMPT_PATH: {},
+    review_job__common.PULL_REQUEST_MINI_AGENT_REVIEW_CHECK_PROMPT_PATH: {"candidates": "[]", "role": "Check."},
+    review_job__common.PULL_REQUEST_MINI_AGENT_REVIEW_CHECK_ROLE_PROMPT_PATH: {},
     pull_request_review.CHECK_ROLE_PROMPT_FILE: {},
     browser_use_runbook_hook.REMINDER_FILE: {"chrome_device_id": "chrome-1"},
     REPO_ROOT / "src/nn/pinfo/prose_review/glossary_definition_check/glossary_definition_check_reader__prompt.md": {},

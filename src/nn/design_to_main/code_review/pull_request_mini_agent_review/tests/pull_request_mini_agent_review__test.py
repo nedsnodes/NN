@@ -10,11 +10,11 @@ from pathlib import Path
 
 import pytest
 
-from nn.design_to_main.code_review.pull_request_mini_agent_review.pull_request_mini_agent_review import (
+from nn.design_to_main.code_review.pull_request_mini_agent_review.posted_review__common import (
     build_description_line,
     parse_pull_request_mini_agent_review_marker,
-    run_pull_request_mini_agent_review_cli,
 )
+from nn.design_to_main.code_review.pull_request_mini_agent_review.pull_request_mini_agent_review import run_pull_request_mini_agent_review_cli
 from nn.design_to_main.code_review.pull_request_mini_agent_review.tests.review_tool_test_helpers__common import (
     APP_TOKEN,
     CLAUDE_VERSION,

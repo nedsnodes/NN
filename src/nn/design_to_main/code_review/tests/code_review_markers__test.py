@@ -6,7 +6,7 @@ import re
 
 import pytest
 
-from nn.design_to_main.code_review.pull_request_mini_agent_review.pull_request_mini_agent_review import (
+from nn.design_to_main.code_review.pull_request_mini_agent_review.posted_review__common import (
     build_description_line,
     parse_pull_request_mini_agent_review_marker,
 )
