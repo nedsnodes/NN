@@ -8,7 +8,7 @@ this model (the user, 2026-12-22: "pin agy's reviews to gemini neon high"). The 
 write one by hand. It:
   1. Reads the token from --token-file, does every GitHub call with it alone, and stops unless it is nn-agy's.
   2. Does what pull_request_second_family_review__common describes with pull_request_review's gemini reviewer: reviews
-     the head, then posts APPROVE, or COMMENT with its findings, once for each head and base.
+     the head, then posts APPROVE, or COMMENT with its findings, once for each head, base and PR description.
 
 --dry-run does everything except the post, and prints the review body it would post.
 

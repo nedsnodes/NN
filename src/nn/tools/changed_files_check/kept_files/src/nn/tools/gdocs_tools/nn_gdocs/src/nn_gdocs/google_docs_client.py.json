@@ -1,0 +1,8 @@
+{
+  "path": "src/nn/tools/gdocs_tools/nn_gdocs/src/nn_gdocs/google_docs_client.py",
+  "maker": "gdocs_tools_coder",
+  "rules": [
+    "program_file_length.program_file_length"
+  ],
+  "reason": "Nearly all of it is one class, GoogleDocsClient, whose methods read and write docs over one signed-in connection; cutting the class up would be more than a move of code."
+}

@@ -1,0 +1,8 @@
+[Unit]
+Description=Every 2 minutes, look for a usage limit that the merge gate's Claude account has hit
+
+[Timer]
+OnCalendar=*:1/2
+
+[Install]
+WantedBy=timers.target

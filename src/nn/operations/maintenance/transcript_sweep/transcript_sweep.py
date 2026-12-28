@@ -20,6 +20,7 @@ from typing import Any
 from nn.common.claude_api_price__common import price_turn
 from nn.common.command_frame__common import ToolArgumentParser, print_tool_output
 from nn.common.transcript_read__common import TranscriptRoot, default_roots, list_transcripts, redact
+from nn.operations.maintenance.transcript_sweep.python_file_writes import writes_file_in_python
 
 _TOOL_NAME = "transcript_sweep"
 
@@ -118,7 +119,7 @@ _GATE_APP_READ = re.compile(
     r"\s+--\s+gh\s+api\s+([\w/{][\w./{}:-]*(\?[\w=,.-]+(&[\w=,.-]+)*)?|'[\w/{][^'\s]*'|\"[\w/{][^\"\s$`\\]*\")"
     r"(\s+--jq\s+('[^']*'|[\w.]+|\"[^\"$`\\]*\"))?"
     r"(\s+2>(&1|/dev/null))?"
-    r"(\s*\|\s*(tail|head)\s+-n?\s*\d+)?\s*"
+    r"(\s*\|\s*(tail|head)(\s+-(\d+|[nc]\s*[+-]?\d+))?)?\s*"
 )
 # A shell list separator (;, && or ||) outside quotes; a lone & or | stays inside its command.
 _LIST_SEPARATOR_OR_QUOTED = re.compile(r"""'[^']*'|"(?:[^"\\]|\\.)*"|;|&&|\|\|""")
@@ -136,8 +137,9 @@ _DENIAL_TEXT = re.compile(r"Permission for this action was denied|denied by the 
 _USER_INTERRUPT_TEXT = re.compile(r"^The user doesn't want to proceed")
 # Claude Code's wording when a permission rule refuses a call: the whole command sits between these two parts.
 _PERMISSION_DENIED = re.compile(r"^Permission to use \w+\b.*has been denied\.?\s*$", re.DOTALL)
-# A tool whose backend is offline: Claude Code logs it as a config reject, but no permission check refused the call.
-_TOOL_UNAVAILABLE = re.compile(r"^Browser extension is not connected\b")
+# Claude Code logs these as a config reject, but no permission check refused the call: a tool whose backend is offline, and a review that doesn't
+# count, after which the same call is reviewed again.
+_NOT_REFUSED = re.compile(r"^(?:Browser extension is not connected\b|This is not a judgement against )")
 _MASKED_ERROR_TEXT = re.compile(r"^Error executing tool \w+\s*$")
 # A command names itself in full before the error or, with command_frame__common, by its short name on the line after its usage. The usage names the
 # command in full, or by the same short name (group 1), which another program can have too, so _find_cli_usage_error looks at the call.
@@ -395,7 +397,7 @@ def find_actions_needing_user_approval(tool_name: str, tool_input: dict[str, Any
     code = "\n".join(_raw_command_lines(command)) if _GDOCS_TEXT_CALL.search(command) else command
     if not edits_worktree_source:
         found += [name for name, pattern in _APPROVAL_BODY_PATTERNS if pattern.search(code)]
-    if _GUARDED_FILE.search(code) and re.search(r"write_text\(|json\.dump\(|open\([^)]*[\"'][wa]", code):
+    if writes_file_in_python(code, _GUARDED_FILE):
         found.append("settings, keys or schedules written")
     return sorted(set(found))
 
@@ -530,7 +532,7 @@ def _read_tool_results(record, content, clock, summary, flags, calls) -> None:
         permission = record.get("permissionDecision") or {}
         decision = permission.get("decision")
         call = f"{name} {excerpt(tool_input.get('command') or tool_input, 120)}"
-        rejected = decision and decision != "accept" and not _TOOL_UNAVAILABLE.match(text)
+        rejected = decision and decision != "accept" and not _NOT_REFUSED.match(text)
         if part.get("is_error") and is_user_interrupt(text):
             for flag in approval_flags:
                 flag.what += " (attempted, rejected by the user)"

@@ -229,6 +229,7 @@ def run_forks(data: Path, out: Path, cases: list[str], runs: int) -> int:
         build_fork(probe, data, day, case)
         evals.serve_api_only(probe, [])
         evals.check_jail(probe, CWD)
+        evals.delete_checkouts(probe)
     if not runs:
         return 0
     with ThreadPoolExecutor(PARALLEL) as pool:

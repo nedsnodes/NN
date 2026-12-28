@@ -10,6 +10,9 @@ nn-leader's go to pinfo_manager, because a program can't message nn-leader. See 
 
 ~/.local/state/user_decision_check holds the copy of the docs, state.json (up to where each agent's chat is
 checked) and checks.jsonl (what each check found and cost). The docs and the chats are private: nothing there may go into the repo.
+
+Every run brings the copy of the docs up to date, also when there is nothing to check, because the copy, docs/, is also the
+backup of the docs that exist only in Drive. Don't remove or move it, or turn this job off, without putting another backup in its place.
 """
 
 from __future__ import annotations
@@ -304,15 +307,15 @@ class DailyCheck:
                 self.output["skipped"].append({"agent": tried.agent, "messages": len(tried.messages)})
         self.save_state()
 
-    def check_agents(self, tries: list[AgentTry], folder_id: str) -> None:
+    def update_docs_and_check_agents(self, tries: list[AgentTry], folder_id: str) -> None:
+        """Bring the copy of the docs up to date, also without tries, because it is a backup too. Then check the agents."""
+        try:
+            docs = update_docs_folder(self.paths, folder_id, self.run)
+        except NnGdocsError as error:
+            self.output["reasons"].append(f"NN's folder can't be listed, so the copy of the docs wasn't updated and no agent was checked: {error}")
+            return
+        self.output["warnings"] += docs.warnings
         to_check = [tried for tried in tries if not tried.problem]
-        if to_check:
-            try:
-                docs = update_docs_folder(self.paths, folder_id, self.run)
-            except NnGdocsError as error:
-                self.output["reasons"].append(f"NN's folder can't be listed, so no agent was checked: {error}")
-                return
-            self.output["warnings"] += docs.warnings
         for tried in tries:
             if tried.problem:
                 self.record_failure(tried, tried.problem)
@@ -367,8 +370,7 @@ def check_user_decisions(paths: UserDecisionCheckPaths, now: datetime, dry_run: 
         daily_check = DailyCheck(paths, now, run, deepcopy(state) | new_agents, output)
         if new_agents:
             daily_check.save_state()
-        if tries:
-            daily_check.check_agents(tries, config["folder_id"])
+        daily_check.update_docs_and_check_agents(tries, config["folder_id"])
     output["output_state"] = "error" if output["reasons"] else "checked" if tries else "nothing_to_check"
 
 
@@ -398,7 +400,8 @@ def build_parser() -> ToolArgumentParser:
     parser = ToolArgumentParser(
         tool_name=TOOL_NAME,
         prog=TOOL_NAME,
-        description="Find what the user decided in each named agent's chat and no NN doc says yet, and send the agent a list. "
+        description="Bring the local copy of NN's Google Docs up to date, which is also their backup. Then find what the user decided in "
+        "each named agent's chat and no NN doc says yet, and send the agent a list. "
         "Exit 0 if every agent with something new was checked, or there was none; 1 if another run is at work; 2 if something failed: see reasons.",
     )
     parser.add_argument(

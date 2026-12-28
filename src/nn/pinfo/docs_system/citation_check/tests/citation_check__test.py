@@ -11,6 +11,7 @@ import os
 import shutil
 import subprocess
 import sys
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -24,6 +25,7 @@ DOC_ID = "1AbCdEfGhIjKlMnOpQrStUvWxYz0123456789_-AbCdE"
 DOC = f"https://docs.google.com/document/d/{DOC_ID}/edit"
 FIELDS = {"output_state", "source", "quote", "spots", "more_spots", "reasons", "warnings"}
 EXITS = {"found": 0, "not_found": 1, "error": 2}
+NO_COPIES = Path("/no/such/folder")  # of deleted threads: without it, a test would search this machine's real ones
 
 
 # What counts as the same words (12.2)
@@ -279,7 +281,7 @@ class Doc:
         return subprocess.CompletedProcess(command, 0, json.dumps(output), "")
 
     def check(self, quote: str, source: str = DOC, **more: Any) -> dict[str, Any]:
-        output = check_citation(source, quote, nn_gdocs=NN_GDOCS, run=self.run, **more)
+        output = check_citation(source, quote, nn_gdocs=NN_GDOCS, run=self.run, **{"deleted_threads_dir": NO_COPIES, **more})
         assert output.keys() >= FIELDS and output["output_state"] in EXITS
         assert output["output_state"] != "error" or (output["reasons"] and not output["spots"])
         assert (output["output_state"] == "found") == bool(output["spots"])
@@ -531,7 +533,7 @@ def test_nn_gdocs_is_called_with_the_account_in_the_environment(tmp_path: Path, 
         monkeypatch.delenv("NN_GDOCS_ACCOUNT", raising=False)
     doc = Doc(Tab("No tool.\n"), Tab("x\n"))
     doc.program = [str(program), "--account", account]
-    assert check_citation(DOC, "No tool", run=doc.run)["output_state"] == "found"
+    assert check_citation(DOC, "No tool", run=doc.run, deleted_threads_dir=NO_COPIES)["output_state"] == "found"
     assert len(doc.calls) == 2
 
 
@@ -602,6 +604,68 @@ def test_words_that_only_a_thread_is_attached_to_or_that_run_over_two_posts_are_
     doc = Doc(Tab("The last line\n"), comments=threads, suggestion_threads=(suggestion_thread("suggest.1", "Add: No tool"),))
     for quote in ("No tool", "here. And", "line It"):
         assert doc.check(quote)["output_state"] == "not_found", quote
+
+
+def save_copy(folder: Path, day: int, *threads: dict[str, Any], doc_id: str = DOC_ID) -> str:
+    """A copy as dead_thread_sweep saves it (10.2), on that day of December. Returns its path."""
+    saved_at = datetime(2026, 12, day, 12, 50, tzinfo=UTC)
+    entries = [
+        {"kind": "comment" if "commentId" in thread else "suggestion", "id": thread.get("commentId") or thread["suggestionId"], "thread": thread}
+        for thread in threads
+    ]
+    path = folder / doc_id / f"{saved_at:%Y-%m-%dT%H%M%S.%fZ}.json"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    write(path, json.dumps({"doc_id": doc_id, "doc_title": "A page", "saved_at_utc": saved_at.isoformat(), "threads": entries}))
+    return str(path)
+
+
+def test_a_thread_that_is_no_longer_in_the_doc_is_searched_in_its_newest_copy(tmp_path: Path) -> None:
+    # The newer copy is written first: the time in the name decides, not the file's own.
+    new = save_copy(
+        tmp_path,
+        25,
+        suggestion_thread("suggest.1", "Add: more", post("Ned", "Yes, merge it.", "2026-12-21T09:00:00Z"), status="REJECTED"),
+        comment("TWICE", post("Ned", "Only the newer copy says this.")),
+    )
+    old = save_copy(
+        tmp_path,
+        24,
+        comment("GONE", post("Agy", "May I?"), post("Ned", "Yes, **merge** it.", "2026-12-20T09:00:00Z"), status="RESOLVED", on="Ned&#39;s rule"),
+        comment("KEPT", post("Ned", "Only the copy of a kept thread says this.")),
+        comment("TWICE", post("Ned", "Only the older copy says this.")),
+    )
+    save_copy(tmp_path, 26, comment("C9", post("Ned", "This is about another doc.")), doc_id="1AnotherDoc")
+    doc = Doc(Tab("Merge it.\n"), comments=(comment("KEPT", post("Agy", "Shall I merge it?")),))
+
+    def check(quote: str) -> dict[str, Any]:
+        return doc.check(quote, deleted_threads_dir=tmp_path)
+
+    output = check("merge it")
+    in_the_text, in_the_doc, *in_copies = output["spots"]
+    assert (in_the_text.get("comment_id"), in_the_doc["comment_id"], output["warnings"]) == (None, "KEPT", [])
+    assert "deleted_thread_copy" not in in_the_text.keys() | in_the_doc.keys()
+    fields = ("comment_id", "author", "attached_to", "words", "deleted_thread_copy")
+    assert sorted(tuple(spot[field] for field in fields) for spot in in_copies) == [
+        ("GONE", "Ned", "Ned's rule", "merge** it", old),
+        ("suggest.1", "Ned", "Add: more", "merge it", new),
+    ]
+    assert sorted(spot["time"][:13] for spot in in_copies) == ["2026-12-20T09", "2026-12-21T09"]
+    assert all(DOC_ID in spot["link"] for spot in in_copies)
+    assert [spot["deleted_thread_copy"] for spot in check("Only the newer copy says this")["spots"]] == [new]
+    for quote in ("Only the older copy says this", "Only the copy of a kept thread says this", "This is about another doc"):
+        assert check(quote)["output_state"] == "not_found", quote
+
+    empty = tmp_path / "empty"
+    empty.mkdir()
+    for folder, named in ((NO_COPIES, True), (empty, False)):  # only without the folder were deleted threads not searched
+        output = doc.check("Nobody wrote this", deleted_threads_dir=folder)
+        assert (output["output_state"], "ned-box" in " ".join(output["reasons"])) == ("not_found", named)
+
+    damaged = write(tmp_path / DOC_ID / "2026-12-23T125000.000000Z.json", '{"threads": [')
+    output = check("Only the newer copy says this")
+    assert output["output_state"] == "found" and damaged.name in " ".join(output["warnings"]) and "incomplete" in " ".join(output["warnings"])
+    output = check("Nobody wrote this")
+    assert output["output_state"] == "error" and damaged.name in " ".join(output["reasons"])
 
 
 UNREADABLE = {
@@ -753,7 +817,7 @@ def test_at_most_ten_places_are_listed_that_suggestions_would_bring() -> None:
 
 
 def command(capsys: pytest.CaptureFixture[str], doc: Doc, *arguments: str) -> tuple[int, dict[str, Any], str]:
-    exit_code = run_citation_check_cli(list(arguments), nn_gdocs=NN_GDOCS, run=doc.run)
+    exit_code = run_citation_check_cli(list(arguments), nn_gdocs=NN_GDOCS, run=doc.run, deleted_threads_dir=NO_COPIES)
     printed = capsys.readouterr()
     return exit_code, json.loads(printed.out), printed.err
 
@@ -790,7 +854,7 @@ def test_the_help_says_how_to_check_that_the_user_said_something(capsys: pytest.
     text = " ".join(help_part_on_the_user(capsys).split())
     parts = [  # how each part begins, and what it must name
         ("In a chat", ["--only_user", "--since DATE", "pasted"]),
-        ("In a comment on a Google Doc", ["comment_id", "the user's own account"]),
+        ("In a comment on a Google Doc", ["comment_id", "the user's own account", "deleted_thread_copy"]),
         ("In a Google Doc's text", ["DOC_ID", "coalesced_with_agent_edit", "only the newest report counts", "no longer in the doc", "more than one question"]),
         (
             "By accepting a suggestion in a Google Doc",

@@ -113,9 +113,15 @@ enabled = true
 NN_GDOCS_ACCOUNT = "codex"
 NN_GDOCS_DEFAULT_FOLDER = "<YOUR_SHARED_FOLDER_ID>"
 
-# Required for headless `codex exec` (`approval = "never"`). Approve only the
-# non-destructive read/comment/suggest tools so direct live edits stay gated. One edit isn't: if NN_AGENT_NAME
-# is set, a suggestion or a question also notes that agent in the doc's Drive properties:
+# Required for headless `codex exec` (`approval = "never"`). Approve the tools
+# that read, comment, suggest, and make direct edits. On a `#suggest` doc those
+# edit tools make suggestions by default, but still edit header lines directly,
+# and anything with mode="edit", which is only for `PAC`. If `NN_AGENT_NAME` is
+# set, a suggestion or a question also notes that agent in the doc's Drive
+# properties.
+# Creating, trashing and renaming docs, overwriting a whole body, replacing
+# everywhere, formatting tables, and accepting, rejecting or deleting
+# suggestions aren't approved:
 [mcp_servers.nn-gdocs.tools.gdocs_whoami]
 approval_mode = "approve"
 [mcp_servers.nn-gdocs.tools.gdocs_list_folder]
@@ -133,6 +139,16 @@ approval_mode = "approve"
 [mcp_servers.nn-gdocs.tools.gdocs_suggest_replace]
 approval_mode = "approve"
 [mcp_servers.nn-gdocs.tools.gdocs_suggest_insert]
+approval_mode = "approve"
+[mcp_servers.nn-gdocs.tools.gdocs_edit_replace]
+approval_mode = "approve"
+[mcp_servers.nn-gdocs.tools.gdocs_edit_insert]
+approval_mode = "approve"
+[mcp_servers.nn-gdocs.tools.gdocs_edit_append]
+approval_mode = "approve"
+[mcp_servers.nn-gdocs.tools.gdocs_edit_link]
+approval_mode = "approve"
+[mcp_servers.nn-gdocs.tools.gdocs_doc_change_list_apply]
 approval_mode = "approve"
 ```
 
@@ -159,7 +175,7 @@ nn-gdocs -a agy read <DOC_ID>
 nn-gdocs -a agy read <DOC_ID> --lines_with "rate limit" --lines_with 429
 
 # The same as JSON, with lines (the lines found) and text (what is printed without --format):
-nn-gdocs -a agy read <DOC_ID> --lines_with "rate limit" --format json
+nn-gdocs -a agy read <DOC_ID> --lines_with "rate limit" --lines_with 429 --format json
 
 # Print only the doc's text, or a part of it, in place of JSON:
 nn-gdocs -a agy read <DOC_ID> --section "Reviews" --format text
@@ -248,6 +264,11 @@ nn-gdocs -a agy edit-replace-all <DOC_ID> --from-md body.md --expected-revision-
 > #kiss: if someone changes the tag while a write is under way, the write may land as an edit instead of a suggestion. That is fine.
 >
 > **Bullets and headings in new text:** a line that starts with `- ` becomes a real bullet, and one that starts with `# ` to `###### ` a real heading. Lines that start with `1. `, `2. ` and so on, right below each other, become a new numbered list, or items of the numbered list right above or below them; `warnings` says when lines stay as typed, with the reason, and when items get other numbers than the typed ones; of several such lines, it names the first and counts the rest. In docs whose title ends in `__prompt` or `__instructions`, only `edit-replace-all` makes a new numbered list. Table cells and code blocks keep all of these as typed. `# ` also stays as typed in docs whose title ends in `__prompt` or `__instructions`, which may hold a file's exact source (only `edit-replace-all` makes headings there). A line added after a heading is normal text.
+
+> **What an edit keeps, also for reviewers of this code** (tools__contract, section 2, has the full rule and its known gaps):
+> - Always, whatever the edit: it never loses, moves or changes words, open comments, links, other people's open suggestions, pictures or smart chips, unless it is meant to replace them. Paragraphs outside the edit keep their style, bullet, level, font and color. If a command can't promise all of this for a change, it writes nothing for that change and names a plain way to do it.
+> - The looks of the lines that the edit itself writes (font, color, bold, list number, bullet, level, heading) are promised only for the commonest edits: replacing words inside one paragraph, list item, heading or table cell; replacing whole lines by as many lines; adding whole lines, plain or with `- `, `# ` or a number, above or below a paragraph or a top-level item; adding a table row; and the green of glossary terms.
+> - After any other edit, such as one beside indented or lettered items, a line that the edit writes may come out plain or look like the line beside it. That is no fault, and no test should expect either look. `paragraph_kind_set` gives such a line the right kind.
 
 > **Names of NN docs in new text:** the exact title of a Google Doc in the NN folder (section 3) becomes a link to it, if the title holds an underscore or starts with `NN `. Names in code, paths, web addresses and links stay plain, and so does a title that two docs share (the result's `warnings` say so). When linked text is replaced, its old link stays, unless the whole new text is one such name: then that name's link wins. To take the link off a name, replace it with the same text and `--no-preserve-link`; the doc change watcher links it again soon after. No name is linked by itself in docs whose title ends in `__prompt`, `__instructions` or `__handoff`, by `entry-post`, or in comments; `[[TITLE]]` (below) is, except in comments. `read` shows a link to an NN doc by its exact title as `[[TITLE]]`, without the address, and `[[TITLE]]` in new text or in text to find means that link; `create --from-md` keeps it as typed in code (without an NN folder, reads show addresses, and `[[TITLE]]` in new text stays as typed, with a warning); `read --link_addresses` (or `--include-links`, MCP `include_links`) gives the addresses. The titles are kept for an hour in `~/.local/state/nn-gdocs/doc-titles/`.
 

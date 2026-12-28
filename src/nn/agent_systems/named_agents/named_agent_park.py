@@ -34,7 +34,8 @@ the session only if the next start will reopen it, because NAME has written no n
 open and tells NAME to run named_agent_park. If NAME's session ends by itself meanwhile, that stays a crash for the next start.
 
 A hand-off has no quiet wait: its helper is called NAME-park from the start, and waits at least 20 seconds for the turn to end. The same goes for a park whose config
-says "park_quiet_wait_s": 0, as the end_to_end_test's does.
+says "park_quiet_wait_s": 0, as the end_to_end_test's does. At nn-leader's hand-off on a Mac, the helper then plays a chime, so that the user stops
+writing in the old chat (named_agent_hand_off_chime.py), and watches for 20 seconds more: a turn that starts meanwhile may still end.
 
 To end NAME, the helper deletes its session record, so that the next start doesn't take this end for a crash (when a coder parks
 with its context under its hand-off line or in the middle of a job, the helper marks the record as parked instead, so that the next start
@@ -78,6 +79,7 @@ from nn.agent_systems.named_agents.named_agent_context_handoff_hook import (
     handoff_threshold,
     is_coder,
 )
+from nn.agent_systems.named_agents.named_agent_hand_off_chime import play_hand_off_chime
 from nn.agent_systems.named_agents.named_agent_message_wake_hook import PARK_SESSION_SUFFIX, find_live_session
 from nn.agent_systems.named_agents.named_agent_park_helper_start import (
     NAMED_AGENT_PARK_COMMAND_TIMEOUT_S,
@@ -229,31 +231,31 @@ def run_named_agent_park_helper(
     sleep: Callable[[float], None] = time.sleep,
     log: Callable[[str], None] = print,
     wall_time: Callable[[], float] = time.time,
+    platform: str = sys.platform,
 ) -> int:
     """Inside the helper session: end NAME's session once it is quiet, and for a hand-off start it again.
 
     automatic: named_agent_start began this park when it reopened NAME's session, so NAME has written no note. Such a park closes
     the session only if the next start will reopen it.
     """
+
+    def report_failure(message: str, what_to_do: str) -> int:
+        return report_named_agent_park_helper_failure(name, message, paths, run, log, platform=platform, what_to_do=what_to_do)
+
+    park_again = f"{NAMED_AGENT_PARK_COMMAND} {name} {account}{' --hand-off' if hand_off else ''}"
+    ask_again = f"When its work is done, ask {name} to run this again: {park_again}"
     log(f"{NAMED_AGENT_PARK_TOOL_NAME}: helper for {name}, hand_off={hand_off}, automatic={automatic}")
     if not automatic:  # an automatic park waits for the first turn as for any later one
         if not quiet_wait_s:  # with a quiet wait, a turn that starts in these seconds must be seen as a new one
             sleep(NAMED_AGENT_PARK_HELPER_DELAY_S)
-        waited_s = 0
-        while waited_s < NAMED_AGENT_PARK_BUSY_WAIT_S and is_session_busy(name, paths):
-            sleep(1)
-            waited_s += 1
+        waited_s = wait_for_turn_to_end(name, paths, sleep, log)
         if waited_s >= NAMED_AGENT_PARK_BUSY_WAIT_S:
-            return report_named_agent_park_helper_failure(
-                name,
-                f"{name} was still working {waited_s}s after it asked to park, so its session was left running",
-                paths,
-                run,
-                log,
-                what_to_do=f"When its work is done, ask {name} to run named_agent_park again.",
-            )
-        if waited_s:
-            log(f"{NAMED_AGENT_PARK_TOOL_NAME}: waited {waited_s}s more for {name}'s turn to end")
+            return report_failure(f"{name} was still working {waited_s}s after it asked to park, so its session was left running", ask_again)
+    if plays_hand_off_chime(name, hand_off=hand_off, platform=platform):
+        play_hand_off_chime(run, lambda line: log(f"{NAMED_AGENT_PARK_TOOL_NAME}: {line}"))
+        waited_s = watch_for_new_turn(name, paths, sleep, log)
+        if waited_s >= NAMED_AGENT_PARK_BUSY_WAIT_S:
+            return report_failure(f"{name} was still working {waited_s}s after it began a new turn at the chime, so its session was left running", ask_again)
     try:
         if quiet_wait_s:
             wait_until_ready_to_close(name, quiet_wait_s, paths, run, sleep, log, wall_time, automatic=automatic)
@@ -266,8 +268,7 @@ def run_named_agent_park_helper(
     except ParkStoppedError:
         return 0
     except NamedAgentParkError as error:
-        what_to_do = f"{name} is still running. Ask it to run named_agent_park again."
-        return report_named_agent_park_helper_failure(name, str(error), paths, run, log, what_to_do=what_to_do)
+        return report_failure(str(error), f"{name} is still running. Ask it to run this again: {park_again}")
     previous_transcript = ending_transcript if hand_off else None
     start_by_hand = build_start_by_hand_advice(name, account, previous_transcript)
     # Before the kill: if this helper dies between them, the next start doesn't take this for a crash.
@@ -283,14 +284,7 @@ def run_named_agent_park_helper(
             break
         sleep(1)
     else:
-        return report_named_agent_park_helper_failure(
-            name,
-            f"tmux session {name} was still running {NAMED_AGENT_PARK_KILL_WAIT_S}s after kill-session",
-            paths,
-            run,
-            log,
-            what_to_do=start_by_hand,
-        )
+        return report_failure(f"tmux session {name} was still running {NAMED_AGENT_PARK_KILL_WAIT_S}s after kill-session", start_by_hand)
     log(f"{NAMED_AGENT_PARK_TOOL_NAME}: session {name} ended")
     if not hand_off:
         log(f"{NAMED_AGENT_PARK_TOOL_NAME}: {name} parked")
@@ -302,11 +296,35 @@ def run_named_agent_park_helper(
         log(f"{NAMED_AGENT_PARK_TOOL_NAME}: {name} was already running again (started by someone else); nothing to do")
         return 0
     except NamedAgentStartError as error:
-        return report_named_agent_park_helper_failure(name, f"the restart after the hand-off failed: {error}", paths, run, log, what_to_do=start_by_hand)
+        return report_failure(f"the restart after the hand-off failed: {error}", start_by_hand)
     for warning in started.warnings:
         log(f"{NAMED_AGENT_PARK_TOOL_NAME}: warning: {warning}")
     log(f"{NAMED_AGENT_PARK_TOOL_NAME}: {name} restarted (hand-off); launcher exit 0")
     return 0
+
+
+def plays_hand_off_chime(name: str, *, hand_off: bool, platform: str) -> bool:
+    return hand_off and name == NN_LEADER and platform == "darwin"
+
+
+def wait_for_turn_to_end(name: str, paths: NamedAgentParkPaths, sleep: Callable[[float], None], log: Callable[[str], None]) -> int:
+    """How many seconds NAME stayed busy; at NAMED_AGENT_PARK_BUSY_WAIT_S it gives up."""
+    waited_s = 0
+    while waited_s < NAMED_AGENT_PARK_BUSY_WAIT_S and is_session_busy(name, paths):
+        sleep(1)
+        waited_s += 1
+    if 0 < waited_s < NAMED_AGENT_PARK_BUSY_WAIT_S:
+        log(f"{NAMED_AGENT_PARK_TOOL_NAME}: waited {waited_s}s more for {name}'s turn to end")
+    return waited_s
+
+
+def watch_for_new_turn(name: str, paths: NamedAgentParkPaths, sleep: Callable[[float], None], log: Callable[[str], None]) -> int:
+    """After the chime, let the user finish and send a message: if NAME gets busy in these seconds, wait for that turn as wait_for_turn_to_end does."""
+    for _ in range(NAMED_AGENT_PARK_HELPER_DELAY_S):
+        if is_session_busy(name, paths):
+            break
+        sleep(1)
+    return wait_for_turn_to_end(name, paths, sleep, log)
 
 
 def wait_until_ready_to_close(
@@ -614,6 +632,7 @@ def main(arguments: Sequence[str], paths: NamedAgentParkPaths | None = None, run
         state = "handing_off" if args.hand_off else "parking"
         output.update(output_state=state, changed=args.dry_run, helper_command=command, log=str(paths.log(args.name)))
         if args.dry_run:
+            plays_chime = plays_hand_off_chime(args.name, hand_off=args.hand_off, platform=sys.platform)
             output["planned_actions"] = [
                 f"start a helper tmux session, which ends session {args.name} "
                 + (
@@ -621,6 +640,7 @@ def main(arguments: Sequence[str], paths: NamedAgentParkPaths | None = None, run
                     if quiet_wait_s
                     else f"in {NAMED_AGENT_PARK_HELPER_DELAY_S}s"
                 )
+                + (f", plays a chime and watches for {NAMED_AGENT_PARK_HELPER_DELAY_S}s more before that," if plays_chime else "")
                 + (" and starts a fresh one" if args.hand_off else "")
             ]
             return print_tool_output(NAMED_AGENT_PARK_TOOL_NAME, output, NAMED_AGENT_PARK_EXIT_CODES)

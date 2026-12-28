@@ -887,6 +887,133 @@ def test_a_notification_that_cannot_be_shown_does_not_stop_the_alert(ready):
     assert len(ready.alerts) == 1
 
 
+# --- the chime at nn-leader's hand-off
+
+
+CHIME = [  # on a Mac whose built-in speakers have a volume of 6
+    ["osascript", "-e", "get volume settings"],
+    ["system_profiler", "SPAudioDataType", "-json"],
+    ["osascript", "-e", "set volume output volume 30"],
+    ["afplay", "/System/Library/Sounds/Glass.aiff"],
+    ["osascript", "-e", "set volume output volume 6"],
+]
+CHIME_PROGRAMS = {command[0] for command in CHIME}
+AUDIO_DEVICES = [
+    {"_name": "LG Monitor", "coreaudio_device_transport": "coreaudio_device_type_displayport"},
+    {"_name": "MacBook Air Speakers", "coreaudio_default_audio_output_device": "spaudio_yes", "coreaudio_device_transport": "coreaudio_device_type_builtin"},
+]
+NN_LEADER = pytest.mark.parametrize("agent_name", ["nn-leader"])
+
+
+class HandOffOnMac:
+    """The helper of a hand-off that a turn of 30 seconds asked for, on a Mac whose built-in speakers have a volume of 6."""
+
+    def __init__(self, box):
+        self.box, self.volume, self.is_muted = box, 6, False
+        self.chime = []  # (when, command)
+        self.failures = {}  # how a program fails, as arguments of fail
+        self.while_it_plays = lambda: None
+        self.ended_at = None
+        box.answers.append(self.answer)
+
+    def answer(self, command):
+        if command == ["tmux", "kill-session", "-t", f"={self.box.name}"] and self.ended_at is None:
+            self.ended_at = self.box.now
+        if command[0] not in CHIME_PROGRAMS or (command[0] == "osascript" and "volume" not in command[-1]):
+            return None  # a notification of a failed park isn't part of the chime
+        self.chime.append((self.box.now, command))
+        printed = ""
+        if command[0] == "afplay":
+            self.while_it_plays()
+        if command[0] in self.failures:
+            return fail(lambda _: True, **self.failures[command[0]])(command)
+        if command[-1] == "get volume settings":
+            printed = f"output volume:{self.volume}, input volume:50, alert volume:100, output muted:{str(self.is_muted).lower()}\n"
+        elif command[0] == "osascript":
+            self.volume = int(command[-1].split()[-1])
+        elif command[0] == "system_profiler":
+            printed = json.dumps({"SPAudioDataType": [{"_items": AUDIO_DEVICES, "_name": "coreaudio_device"}]})
+        return subprocess.CompletedProcess(command, 0, printed, "")
+
+    def run(self, platform="darwin"):
+        self.box.tmux.add(f"{self.box.name}-park")
+        busy(self.box, 0, 30)
+        return run_to_its_end(self.box, True, 0, lambda line: None, platform=platform)
+
+    def ends_the_session_20_seconds_after_the_chime(self):
+        return 20 <= self.ended_at - self.chime[-1][0] <= 25
+
+    def assert_handed_off(self, code):
+        assert code == 0 and self.box.alerts == []
+        assert len(self.box.started()) == 1 and self.box.name in self.box.tmux
+
+
+@pytest.fixture
+def mac(ready):
+    return HandOffOnMac(ready)
+
+
+@pytest.mark.parametrize(("agent_name", "platform", "has_chime"), [("nn-leader", "darwin", True), ("nn-leader", "linux", False), (NAME, "darwin", False)])
+def test_only_nn_leaders_hand_off_on_a_mac_plays_a_chime_before_it_ends_the_session(ready, mac, platform, has_chime):
+    mac.assert_handed_off(mac.run(platform))
+    if has_chime:
+        assert [command for _, command in mac.chime] == CHIME
+        assert mac.chime[0][0] >= 30 and mac.ends_the_session_20_seconds_after_the_chime()
+    else:
+        assert not [command for command in ready.commands if command[0] in CHIME_PROGRAMS]
+
+
+HOW_A_PROGRAM_FAILS = {
+    "exits 1": {},
+    "is missing": {"error": FileNotFoundError("missing")},
+    "hangs": {"error": subprocess.TimeoutExpired("program", 20)},
+}
+NO_CHIME = {
+    "a muted Mac": {},
+    **{f"every program {how}": {program: failure for program in CHIME_PROGRAMS} for how, failure in HOW_A_PROGRAM_FAILS.items()},
+    **{f"only afplay {how}": {"afplay": failure} for how, failure in HOW_A_PROGRAM_FAILS.items()},
+}
+
+
+@NN_LEADER
+@pytest.mark.parametrize("case", NO_CHIME)
+def test_a_hand_off_without_a_working_chime_goes_on_after_the_same_20_seconds(mac, case):
+    mac.failures, mac.is_muted = NO_CHIME[case], case == "a muted Mac"
+    mac.assert_handed_off(mac.run())
+    assert mac.ends_the_session_20_seconds_after_the_chime() and mac.volume == 6
+    if mac.is_muted:
+        assert [command for _, command in mac.chime] == CHIME[:1]
+    elif "afplay" in case:
+        assert [command for _, command in mac.chime] == CHIME
+
+
+@NN_LEADER
+@pytest.mark.parametrize(
+    ("begins_after", "lasts"), [(0, 100), (19.5, 1_790), (10, None)], ids=["while it plays", "in the last of the 20 seconds", "a turn that never ends"]
+)
+def test_a_message_at_the_chime_is_answered_before_the_session_ends(ready, mac, begins_after, lasts):
+    turn = []
+
+    def send_a_message():
+        turn.append(ready.now + begins_after)
+        if begins_after:
+            ready.at(turn[0], lambda: ready.change_session(status="busy"))
+        else:
+            ready.change_session(status="busy")
+        if lasts:
+            ready.at(turn[0] + lasts, lambda: ready.change_session(status="idle"))
+
+    mac.while_it_plays = send_a_message
+    code = mac.run()
+    assert len(turn) == 1  # it isn't played again
+    if lasts:
+        mac.assert_handed_off(code)
+        assert turn[0] + lasts <= mac.ended_at <= turn[0] + lasts + 25
+    else:
+        assert code == 2 and mac.ended_at is None and ready.name in ready.tmux and ready.record.exists()
+        assert [sender for sender, _ in ready.alerts] == [f"{ready.name}-park"]
+
+
 # --- the session list
 
 

@@ -25,7 +25,6 @@ DOC_TAGS = (
     "#zero_context",
     "#minimal_context",
     "#normal_context",
-    "#self_readable",
     "#writers_own_notes",
 )
 _FIELD_LINE_RE = re.compile(r"^\W*(?:Parent|Index|Owner|Exports To|Status|Related|Read to use|Read to change):", re.IGNORECASE)

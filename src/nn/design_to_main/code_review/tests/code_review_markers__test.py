@@ -2,9 +2,14 @@
 
 from __future__ import annotations
 
+import re
+
 import pytest
 
-from nn.design_to_main.code_review.pull_request_mini_agent_review.pull_request_mini_agent_review import parse_pull_request_mini_agent_review_marker
+from nn.design_to_main.code_review.pull_request_mini_agent_review.pull_request_mini_agent_review import (
+    build_description_line,
+    parse_pull_request_mini_agent_review_marker,
+)
 from nn.design_to_main.code_review.pull_request_second_family_review__common import SecondFamilyReviewMarker, parse_second_family_review_marker
 
 SHA = "0123456789abcdef0123456789abcdef01234567"
@@ -69,3 +74,10 @@ def test_a_second_family_marker_names_its_model_and_an_older_one_has_none(second
     assert parse_second_family_review_marker(second_family_tool, line) == SecondFamilyReviewMarker(SHA, "main", "approve", "some-model")
     older = line.replace(" model=some-model", "")
     assert parse_second_family_review_marker(second_family_tool, older) == SecondFamilyReviewMarker(SHA, "main", "approve", None)
+
+
+def test_the_description_line_depends_only_on_the_words_of_the_description():
+    line = build_description_line("Sets x to 1.\n\nThe end.")
+    assert re.fullmatch(r"<!-- reviewed_description [0-9a-fA-F]{16} -->", line)
+    assert build_description_line("  Sets x\r\nto 1. The   end.\n") == line != build_description_line("Sets x to 2.\n\nThe end.")
+    assert build_description_line(None) == build_description_line("")

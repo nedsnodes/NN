@@ -248,6 +248,8 @@ def plan(start):
         assert "results" not in out
         something = out["test_files"] or out["nn_gdocs_tests"]
         assert out["output_state"] == ("planned" if something else "nothing_to_run"), out
+        if something:
+            assert out["would_run"] == [*out["test_files"], *(["nn_gdocs"] if out["nn_gdocs_tests"] else [])]
         return out
 
     return _plan
@@ -460,15 +462,23 @@ def test_a_file_deleted_and_made_again_with_other_text_counts_as_edited(repo, pl
         lambda repo: repo.write(ADDED),
         lambda repo: repo.git("mv", PROMPT, ADDED),
         _add_and_edit_later,
+        lambda repo: repo.write(FAR + "zoo_new/README.md"),
     ],
-    ids=["deleted", "renamed from the name", "added", "renamed to the name", "added, and edited in a later commit"],
+    ids=[
+        "deleted",
+        "renamed from the name",
+        "added",
+        "renamed to the name",
+        "added, and edited in a later commit",
+        "page added that is named by its whole path",
+    ],
 )
 def test_an_unchanged_file_that_names_an_added_or_deleted_one_leads_to_its_tests(repo, plan, change):
     (repo.top / FAR / "zoo_picture.png").write_bytes(b"\x89PNG\xff\xfe\x00")  # Not text, so it can't be read as text.
     repo.commit_on_main(
         {
             PROMPT: "a prompt that is long enough for git to see a rename\n",
-            FAR + "zoo_index.json": '["zoo_alone__prompt.md", "zoo_né.json"]',
+            FAR + "zoo_index.json": f'["zoo_alone__prompt.md", "zoo_né.json", "{FAR}zoo_new/README.md"]',
             # It names a file that only counts as changed, and the others without their endings.
             FAR + "zoo_catalog.toml": 'names = "zoo_index.json zoo_alone__prompt zoo_né"\n',
         }
@@ -848,7 +858,7 @@ def test_a_dry_run_with_then_others_is_always_planned(repo, start, changed, test
         repo.write(changed)
     fake = FakeRun()
     _, out = start("--then-others", "--dry-run", fake=fake)
-    assert (out["output_state"], out["test_files"]) == ("planned", tests)
+    assert (out["output_state"], out["test_files"], out["would_run"]) == ("planned", tests, tests)
     assert "results" not in out and not fake.started
 
 
@@ -861,6 +871,258 @@ def test_then_others_counts_the_changes_from_the_base(repo, start):
     _, out = start("--base", "HEAD^", "--then-others", fake=fake)
     assert (out["base_sha"], out["test_files"]) == (base, _names("whole"))
     assert fake.commands["others"][-1] == f"--ignore={TESTS}whole__test.py"
+
+
+@pytest.mark.parametrize(
+    ("changed", "tests"),
+    [
+        (PROMPT, _names("setup")),
+        (ZOO + "zoo_unlinked.py", _names("setup")),
+        (FAR + "zoo_script.py", _names("named")),
+        (FAR + "zoo_alone.md", []),
+        (FAR + "SKILL.md", []),
+    ],
+    ids=["prompt", "module", "named by another JSON file", "page", "a name that many directories have"],
+)
+def test_a_mini_agent_setup_file_links_to_the_files_it_names(repo, plan, changed, tests):
+    repo.commit_on_main(
+        {
+            TESTS + "setup__test.py": 'NAMES = "zoo_vet__mini_agent_setup.json zoo_plain.json"\n',
+            FAR + "zoo_vet__mini_agent_setup.json": '["zoo_alone__prompt.md", "zoo_unlinked.py", "zoo_alone.md", "SKILL.md"]',
+            FAR + "zoo_plain.json": '["zoo_script.py"]',
+        }
+    )
+    repo.write(changed)
+    out = plan()
+    assert (out["test_files"], out["all_tests"]) == (tests, False)
+
+
+# The memory of passed tests, which only a linked worktree has.
+
+AFFECTED = sorted([*_names("whole", "inside", "relative", "circle", "prompt"), "src/nn/zoo_den/tests/den__test.py"])
+SHORTCUT = "src/nn/zoo_shortcut"  # A symlink to a folder.
+
+
+class Worktree(Repo):
+    def __init__(self, top: Path, start):
+        super().__init__(top)
+        self.start = start
+
+    def run(self, *arguments: str, fake: FakeRun | None = None) -> tuple[dict, list[str]]:
+        """Run the command. Return its output and the NN test files that it started, and check that the output fits them."""
+        fake = fake or FakeRun()
+        _, out = self.start(*arguments, fake=fake, folder=self.top, code=self.top / CODE)
+        ran = [part for part in fake.commands.get("nn", []) if part in out["test_files"]]
+        if "src" in fake.commands.get("nn", []):
+            ran = out["test_files"]
+        if "--dry-run" not in arguments:
+            assert out["passed_before_count"] == len(out["test_files"]) - len(ran), out
+            assert (out["results"].get("nn") == "passed_before") == (bool(out["test_files"]) and not ran), out
+            assert (out["results"].get("nn_gdocs") == "passed_before") == (
+                out["nn_gdocs_tests"] and "gdocs" not in fake.started and "not_run" not in out["results"].values()
+            ), out
+        return out, ran
+
+    def memory(self) -> Path:
+        return Path(self.git("rev-parse", "--absolute-git-dir")) / "affected_tests_passed.json"
+
+    def merge_main_with(self, name: str) -> None:
+        own = self.commit()
+        self.git("checkout", "--quiet", "--detach", "origin/main")
+        self.commit_on_main({name: "# changed on main\n"})
+        self.git("checkout", "--quiet", "--detach", own)
+        self.git("merge", "--quiet", "--no-edit", "origin/main")
+
+
+def _add_run_and_edit(tree: Worktree) -> None:
+    tree.write("src/nn/zoo_new/zoo_new__prompt.md")
+    assert tree.run()[1] == AFFECTED
+    tree.write("src/nn/zoo_new/zoo_new__prompt.md", "changed again\n")
+
+
+@pytest.fixture
+def worktree(repo, start, tmp_path) -> Worktree:
+    repo.git("worktree", "add", "--quiet", "--detach", str(tmp_path / "linked"))
+    return Worktree(tmp_path / "linked", start)
+
+
+@pytest.mark.parametrize(
+    ("change", "again"),
+    [
+        (lambda tree: None, []),
+        (lambda tree: tree.commit(), []),
+        (lambda tree: tree.write(FAR + "zoo_alone.md"), []),
+        (lambda tree: tree.write("zoo_ignored/zoo_new.py"), []),
+        (lambda tree: tree.write(WHOLE, "# changed again\n"), _names("whole")),
+        (lambda tree: tree.write(TESTS + "whole__test.py", TEST_FILES[TESTS + "whole__test.py"] + "#\n"), _names("whole")),
+        (lambda tree: (tree.top / WHOLE).chmod(0o755), _names("whole")),
+        (lambda tree: tree.write(ZOO + "zoo_right.py", "import nn.zoo.zoo_left  # changed\n"), _names("circle")),
+        (lambda tree: tree.write(FAR + "zoo_rules__prompt.md", "changed again\n"), _names("prompt")),
+        (lambda tree: tree.write(ZOO + "zoo_fixture.py"), ["src/nn/zoo_den/tests/den__test.py"]),
+        (lambda tree: tree.write("src/nn/zoo_new/zoo_newer.py"), AFFECTED),
+        (_add_run_and_edit, AFFECTED),
+        (lambda tree: _delete(tree, ZOO + "zoo_unlinked.py"), AFFECTED),
+        (lambda tree: tree.git("mv", FAR + "zoo_alone.md", FAR + "zoo_moved.md"), AFFECTED),
+        (lambda tree: (tree.top / "src/nn/zoo_new_shortcut").symlink_to("zoo_far"), AFFECTED),
+        (lambda tree: (tree.top / SHORTCUT).unlink(), AFFECTED),
+        (lambda tree: (tree.top / SHORTCUT).unlink() or (tree.top / SHORTCUT).symlink_to("zoo_start"), AFFECTED),
+        (lambda tree: tree.merge_main_with("uv.lock"), AFFECTED),
+        (lambda tree: tree.merge_main_with(PROMPT), AFFECTED),
+    ],
+    ids=[
+        "nothing",
+        "only a commit",
+        "a page",
+        "an ignored file",
+        "a linked file",
+        "only the test file",
+        "may be run as a program",
+        "the end of a chain",
+        "a prompt",
+        "a module that a conftest.py imports",
+        "a file added",
+        "a new file that no test leads to, edited after a pass",
+        "a file deleted",
+        "a file renamed",
+        "a symlink to a folder added",
+        "a symlink to a folder deleted",
+        "a symlink to a folder pointed elsewhere",
+        "uv.lock, by a merge of main",
+        "a file that no test leads to, by a merge of main",
+    ],
+)
+def test_a_passed_test_runs_again_only_when_something_it_depends_on_changed(worktree, change, again):
+    (worktree.top / SHORTCUT).symlink_to("zoo_far")
+    worktree.commit()
+    for name in (WHOLE, ZOO + "zoo_inside.py", ZOO + "zoo_sibling.py", FAR + "zoo_rules__prompt.md"):
+        worktree.write(name)
+    worktree.write(ZOO + "zoo_left.py", "import nn.zoo.zoo_right  # changed\n")
+    worktree.write("src/nn/zoo_den/conftest.py", "from nn.zoo import zoo_fixture  # changed\n")
+    out, ran = worktree.run()
+    assert (out["test_files"], ran) == (AFFECTED, AFFECTED)
+    change(worktree)
+    out, ran = worktree.run("--", "--tb=no", "-rN", "--disable-warnings")
+    assert (out["output_state"], out["test_files"], ran) == ("passed", AFFECTED, again)
+    assert worktree.run()[1] == []
+
+
+@pytest.mark.parametrize("outcome", [1, 2, 5, SLOW, FileNotFoundError("zoo")], ids=["failed", "stopped", "no tests", "too slow", "not started"])
+def test_a_run_that_did_not_pass_adds_nothing_and_takes_nothing_away(worktree, outcome):
+    worktree.write(WHOLE)
+    worktree.run()
+    worktree.write(ZOO + "zoo_inside.py")
+    worktree.write(ZOO + "zoo_sibling.py")
+    assert worktree.run(fake=FakeRun(outcome))[1] == _names("inside", "relative")
+    worktree.write(ZOO + "zoo_inside.py", "# fixed\n")
+    assert worktree.run()[1] == _names("inside", "relative")
+    assert worktree.run()[1] == []
+
+
+@pytest.mark.parametrize("arguments", [["--passed_too"], ["--then-others"], ["--", "-k", "zoo"]])
+def test_a_failed_run_of_passed_tests_forgets_their_passes_and_no_others(worktree, arguments):
+    worktree.write(WHOLE)
+    worktree.commit()
+    worktree.write(BOTH)
+    worktree.commit()
+    worktree.run()
+    # Counted from the last commit, whole__test.py isn't affected.
+    worktree.run("--base", "HEAD^", *arguments, fake=FakeRun(5))
+    assert worktree.run()[1] == []
+    worktree.run("--base", "HEAD^", *arguments, fake=FakeRun(1))
+    fake = FakeRun()
+    assert worktree.run(fake=fake)[1] == _names("named")
+    assert fake.started == ["nn"]
+    worktree.run("--base", "HEAD^", *arguments, fake=FakeRun(gdocs=1))
+    fake = FakeRun()
+    worktree.run(fake=fake)
+    assert fake.started == ["gdocs"]
+
+
+@pytest.mark.parametrize(("name", "again"), [(WHOLE, _names("whole")), ("src/nn/zoo_new/zoo_newer.py", _names("inside", "whole"))], ids=["edited", "added"])
+def test_a_pass_does_not_count_for_what_changed_while_the_tests_ran(worktree, name, again):
+    class _EditingRun(FakeRun):
+        def __call__(self, command, **kwargs):
+            if "pytest" in command:
+                worktree.write(name, "# changed during the run\n")
+            return super().__call__(command, **kwargs)
+
+    worktree.write(WHOLE)
+    worktree.write(ZOO + "zoo_inside.py")
+    worktree.run(fake=_EditingRun())
+    assert worktree.run()[1] == again
+
+
+@pytest.mark.parametrize(
+    ("arguments", "remembers"),
+    [
+        (["--passed_too"], True),
+        (["--then-others"], True),
+        (["--", "-k", "zoo"], False),
+        (["--", "--tb=line", "--lf"], False),
+        (["--", TESTS + "inside__test.py"], False),
+    ],
+)
+def test_the_options_that_leave_nothing_out(worktree, arguments, remembers):
+    worktree.write(WHOLE)
+    worktree.run(*arguments, fake=FakeRun(others=1))  # With --then-others, the affected tests pass and another one fails.
+    assert worktree.run()[1] == ([] if remembers else _names("whole"))
+    assert worktree.run(*arguments)[1] == _names("whole")
+
+
+@pytest.mark.parametrize(
+    ("change", "started"),
+    [
+        (lambda tree: tree.write(WHOLE), ["nn"]),
+        (lambda tree: tree.write(GDOCS + "zoo_ignored/zoo_new.py"), []),
+        (lambda tree: tree.write(IN_GDOCS, "# changed again\n"), ["gdocs"]),
+        (lambda tree: tree.write(ZOO + "zoo_first.py", "# changed again\n"), ["nn", "gdocs"]),
+        (lambda tree: tree.write(GDOCS + "zoo_new.py"), ["nn", "gdocs"]),
+    ],
+    ids=["a file elsewhere", "an ignored file", "a file in nn_gdocs", "a file that a symlink leads to", "a new file in nn_gdocs"],
+)
+def test_the_tests_of_nn_gdocs_are_left_out_all_together(worktree, change, started):
+    (worktree.top / GDOCS / "zoo_shared.py").symlink_to(os.path.relpath(worktree.top / ZOO / "zoo_first.py", worktree.top / GDOCS))
+    worktree.commit_on_main({})
+    worktree.write(IN_GDOCS)
+    worktree.write(ZOO + "zoo_first.py")
+    out, _ = worktree.run(fake=FakeRun(nn=1))
+    assert out["results"] == {"nn": "failed", "nn_gdocs": "passed"}
+    fake = FakeRun()
+    worktree.run(fake=fake)
+    assert fake.started == ["nn"]
+    change(worktree)
+    fake = FakeRun()
+    out, _ = worktree.run(fake=fake)
+    assert (out["output_state"], fake.started) == ("passed", started)
+
+
+def test_only_the_same_linked_worktree_remembers(repo, start, worktree, tmp_path):
+    repo.git("worktree", "add", "--quiet", "--detach", str(tmp_path / "second"))
+    second, plain = Worktree(tmp_path / "second", start), Worktree(repo.top, start)
+    for tree in (worktree, second, plain):
+        tree.write(WHOLE)
+        assert tree.run()[1] == _names("whole")
+    assert [tree.run()[1] for tree in (worktree, second, plain)] == [[], [], _names("whole")]
+    assert [tree.memory().exists() for tree in (worktree, second, plain)] == [True, True, False]
+
+
+def test_a_dry_run_is_planned_and_leaves_the_memory_as_it_was(worktree):
+    worktree.write(WHOLE)
+    worktree.write(BOTH)
+    assert worktree.run("--dry-run")[0]["output_state"] == "planned" and not worktree.memory().exists()
+    worktree.run()
+    before = worktree.memory().read_bytes()
+    every = [*_names("named", "whole"), "nn_gdocs"]
+    for arguments, count, would_run in ([], 2, []), (["--passed_too"], 0, every), (["--then-others"], 0, every), (["--", "-k", "zoo"], 0, every):
+        out, _ = worktree.run("--dry-run", *arguments)
+        assert (out["output_state"], out["test_files"]) == ("planned", _names("named", "whole"))
+        assert (out["passed_before_count"], out["would_run"]) == (count, would_run)
+    assert worktree.memory().read_bytes() == before
+    worktree.write(WHOLE, "# changed again\n")
+    out, _ = worktree.run("--dry-run")
+    assert (out["passed_before_count"], out["would_run"]) == (1, _names("whole"))
+    worktree.memory().unlink()
+    assert worktree.run()[1] == _names("named", "whole")
 
 
 # Errors.

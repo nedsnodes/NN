@@ -41,7 +41,6 @@ WHAT_TO_DO = [
     "follow-up",
     "agent_tasks__list",
     "skip",
-    "push an empty commit",
     "needed-reviews",
     "is merged",
     "new pull request",
@@ -121,6 +120,8 @@ def test_the_author_gets_one_message_with_the_serious_findings(setting, said):
     assert f"https://github.com/{REPO}/pull/{NUMBER}" in text and HEAD[:7] in text and "some_agent/a-task" in text
     said = " ".join(text.lower().split())
     assert all(words in said for words in WHAT_TO_DO), text
+    # once for a PR whose newer commit is approved, and once for an author who declines everything
+    assert said.count("push nothing") >= 2 and "empty commit" not in said, text
     for found in (IMPORTANT, BLOCKING):
         assert all(str(found[name]) in text for name in ("severity", "file", "line", "summary"))
     assert MINOR["summary"] not in text and MINOR["file"] not in text
@@ -149,6 +150,24 @@ def test_an_answer_without_a_serious_finding_is_done_without_a_message(setting, 
     setting.assert_nothing_new("--dry-run")
     setting.assert_nothing_new()
     setting.review(answer("request_changes", IMPORTANT))
+    setting.assert_nothing_new()
+
+
+def test_the_first_answer_counts_even_if_a_later_one_on_the_same_commit_approves(setting):
+    setting.answer_without_agy()
+    setting.review(answer("request_changes", IMPORTANT))
+    setting.review(answer())
+    assert len(setting.review_log.read_text().splitlines()) == 2
+    setting.assert_sends("some_agent")
+    assert IMPORTANT["summary"] in setting.sent[0][1]
+    setting.assert_nothing_new()
+
+
+def test_a_later_answer_with_a_serious_finding_does_not_count(setting):
+    setting.answer_without_agy()
+    setting.review(answer())
+    setting.review(answer("request_changes", IMPORTANT))
+    assert len(setting.review_log.read_text().splitlines()) == 2
     setting.assert_nothing_new()
 
 

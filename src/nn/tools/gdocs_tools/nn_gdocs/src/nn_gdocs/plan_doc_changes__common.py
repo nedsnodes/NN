@@ -3,12 +3,14 @@
 from __future__ import annotations
 
 import bisect
+import math
 import sys
 from collections.abc import Callable, Collection, Mapping
 from dataclasses import dataclass, field, replace
 from functools import partial
 from typing import Any
 
+from nn_gdocs.build_insertion__common import build_append_requests, split_append
 from nn_gdocs.build_text_requests__common import PARAGRAPH_KINDS, build_font_clear_requests, build_paragraph_kind_requests, place_of_kind
 from nn_gdocs.build_thread_requests__common import build_insert_comment_requests, build_reply_comment_requests, what_reply_lacks
 from nn_gdocs.doc_body_elements__common import TextRange, select_tab
@@ -29,9 +31,9 @@ from nn_gdocs.doc_text_index import (
     text_snippet,
 )
 from nn_gdocs.find_new_suggestions__common import _style_suggestions, _suggestion_spans
-from nn_gdocs.google_docs_client import Replacement, build_append_requests, plan_replacement, split_append
 from nn_gdocs.numbered_lines import ListItem, list_items, settle_insertion
 from nn_gdocs.parse_new_text__common import parse_new_text
+from nn_gdocs.plan_replacement__common import Replacement, plan_replacement
 from nn_gdocs.plan_table_row_changes import _plan_table_cell_set, _plan_table_row_delete, _plan_table_row_insert
 from nn_gdocs.write_mode__common import WriteMode
 
@@ -352,7 +354,21 @@ def plan_doc_changes(
     appended = {i for i, _ in appends}
     # Rows stacked below one row go in last first: each lands directly below the anchor row, above the ones before it.
     # A paragraph's kind is set after every change from its first character on, and before anything is put in front of that.
-    key = lambda o: (o.start, o.start + 0.5 if o.kind else o.end, bool(appended & set(o.indices)), o.row_insert and o.indices[0])
+    # New rows that go in above one ordinary row go in empty first, before that one is deleted, so that each is made like it. Then the last is filled first.
+    for start in {o.start for o in plan.located if o.fill_above_row}:
+        new_rows = sorted((o for o in plan.located if o.fill_above_row and o.start == start), key=lambda o: o.indices[0])
+        inserts = [o.requests[0] for o in new_rows]
+        for n, (loc, insert) in enumerate(zip(new_rows, inserts, strict=True)):
+            insert["insertTableRow"]["tableCellLocation"]["rowIndex"] += n
+            loc.requests = [*(inserts if n == len(new_rows) - 1 else []), *loc.fill_above_row(n)]
+        for deletion in (o for o in plan.located if o.cells is not None and o.row_start == start):
+            deletion.requests[0]["deleteTableRow"]["tableCellLocation"]["rowIndex"] += len(new_rows)
+    key = lambda o: (
+        o.start,
+        o.start + 0.5 if o.kind else math.inf if o.fill_above_row else o.end,
+        bool(appended & set(o.indices)),
+        o.row_insert and o.indices[0],
+    )
     ordered = sorted(plan.located, key=key, reverse=True)
     for line_start, staying in sorted(losing_font.items(), reverse=True):  # after the changes of that line, and of lines put in at its start
         made = next((n for n, loc in enumerate(ordered) if loc.start < line_start), len(ordered))

@@ -222,6 +222,11 @@ def test_a_replay_of_a_case_gives_claude_what_the_real_review_gave_it(world):
     assert [seen(call) for call in world.reviews] == [seen(call) for call in world.real_calls]
 
 
+def test_a_pr_with_an_even_number_gets_the_setups_rules_in_a_replay(world):
+    code, result = world.replay_case(case_of(world, number=NUMBER + 1))
+    assert (code, result["number"]) == (0, NUMBER + 1) and world.reviews[1].rules == world.real_calls[1].rules
+
+
 def test_the_output_holds_a_record_of_each_pass(world):
     world.claude = [FOUND, CHECKED]
     code, result = world.replay_case(case_of(world))
@@ -282,16 +287,17 @@ def test_a_diff_with_files_that_are_not_text_can_be_replayed(world):
     assert len(world.reviews) == 2 and all(call.files.items() >= files.items() for call in world.reviews)
 
 
-def test_claude_gets_only_six_environment_variables(world, monkeypatch):
-    for name in (*GITHUB_TOKEN_NAMES, "ANTHROPIC_API_KEY", "MADE_UP"):
+def test_claude_gets_only_the_promised_environment_variables(world, monkeypatch):
+    for name in (*GITHUB_TOKEN_NAMES, "ANTHROPIC_API_KEY", "MADE_UP", "CLAUDE_CODE_PROMPT_CACHE_TTL"):
         monkeypatch.setenv(name, "the-callers")
     monkeypatch.setenv("LANG", "C.UTF-8")
     monkeypatch.delenv("LOGNAME", raising=False)
     world.replay_case(case_of(world))
-    environments = [options["env"] for cmd, options in world.calls if Path(cmd[0]).name == "claude"]
-    assert len(environments) == 3  # claude --version and the two passes
-    for env in environments:
-        assert set(env) <= {"HOME", "PATH", "LANG", "USER", "TMPDIR"} and env["LANG"] == "C.UTF-8"
+    runs = [(cmd, options["env"]) for cmd, options in world.calls if Path(cmd[0]).name == "claude"]
+    assert len(runs) == 3  # claude --version and the two passes
+    for cmd, env in runs:
+        assert set(env) <= {"HOME", "PATH", "LANG", "USER", "TMPDIR", "CLAUDE_CODE_PROMPT_CACHE_TTL"} and env["LANG"] == "C.UTF-8"
+        assert "--version" in cmd or env["CLAUDE_CODE_PROMPT_CACHE_TTL"] in {"5m", "1h"}
 
 
 # run: one pass, and other input

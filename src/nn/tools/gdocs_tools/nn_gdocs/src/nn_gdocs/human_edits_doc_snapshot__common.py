@@ -10,7 +10,7 @@ import sys
 from dataclasses import dataclass
 from typing import Any
 
-from nn_gdocs.doc_body_elements__common import select_tab
+from nn_gdocs.doc_body_elements__common import _has_insertion_marker, select_tab
 from nn_gdocs.doc_header_edit import without_notified_entry
 from nn_gdocs.doc_header_lines__common import header_lines_in_text
 from nn_gdocs.render_doc_read__common import render_document_markdown
@@ -71,6 +71,24 @@ class DocSnapshot:
 def _sha256_canonical(obj: Any) -> str:
     payload = json.dumps(obj, sort_keys=True, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
     return hashlib.sha256(payload).hexdigest()
+
+
+def _join_over_suggested_breaks(content: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """The elements, with each paragraph whose line break is only suggested as the start of the next one, as it reads without the suggestion."""
+    joined: list[dict[str, Any]] = []
+    held: list[dict[str, Any]] = []  # the runs of such paragraphs
+    for el in content:
+        if "paragraph" not in el:
+            joined.append(el)
+            continue
+        runs = held + (el["paragraph"].get("elements") or [])
+        held = []
+        last = runs[-1].get("textRun", {}) if runs else {}
+        if last.get("suggestedInsertionIds") and last.get("content", "").endswith("\n"):
+            held = runs
+        else:
+            joined.append({**el, "paragraph": {**el["paragraph"], "elements": runs}})
+    return joined
 
 
 def _paragraph_accepted_text_and_bold(paragraph: dict[str, Any]) -> tuple[str, bool, bool]:
@@ -166,7 +184,7 @@ def parse_doc_snapshot(
     item can never contaminate a human answer.
     """
     doc_tab, _ = select_tab(raw_doc, tab_id=tab_id, id_only=tab_id_only)
-    body_content = doc_tab.get("body", {}).get("content", [])
+    body_content = _join_over_suggested_breaks(doc_tab.get("body", {}).get("content", []))
 
     header = _header_elements(body_content)
     all_accepted_lines: list[str] = []
@@ -245,12 +263,16 @@ def parse_doc_snapshot(
             if current_item_title is not None:
                 current_item_lines.append(stripped)
                 current_item_body_lines.append(stripped)
-        elif "table" in el:
+        elif "table" in el and not _has_insertion_marker(el["table"]):
             for row in el["table"].get("tableRows", []):
+                if _has_insertion_marker(row):
+                    continue
                 cells: list[str] = []
                 for cell in row.get("tableCells", []):
+                    if _has_insertion_marker(cell):
+                        continue
                     c_parts: list[str] = []
-                    for cel in cell.get("content", []):
+                    for cel in _join_over_suggested_breaks(cell.get("content", [])):
                         if "paragraph" in cel:
                             ct, _, _ = _paragraph_accepted_text_and_bold(cel["paragraph"])
                             if ct.strip():

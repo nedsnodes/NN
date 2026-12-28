@@ -30,6 +30,7 @@ LOGS = [
     "nn-leader-park.log",
 ]
 LOG_SOURCES = {name: name for name in LOGS} | {"nn-leader-park.log": "nn-leader/park.log"}  # the copy's name: the log on the Mac
+PROGRAM_RUNS = ".local/state/NN_logs/tools/program_runs"
 PROGRAM_FILES = {
     ".claude/CLAUDE.md": "claude-CLAUDE.md",
     ".gemini/config/GEMINI.md": "gemini-GEMINI.md",
@@ -87,7 +88,7 @@ class Mac:
         self.raw = ""
         (self.box / STATE).mkdir(parents=True)
         self.shell = root / "ned-box-shell"
-        for folder in ("NN", "NN-worktrees/tester", "NN-other", "private", ".codex/sessions", ".claude/projects"):
+        for folder in ("NN", "NN-worktrees/tester", "NN-other", "private", ".codex/sessions", ".claude/projects", PROGRAM_RUNS):
             (self.home / folder).mkdir(parents=True)
         for log, source in LOG_SOURCES.items():
             self.write(f"{STATE}/{source}", f"{CONTENT} {log}\n")
@@ -661,8 +662,13 @@ def test_copies_of_other_files_stay_when_the_files_are_gone(mac: Mac) -> None:
     mac.write(".config/nn-agents/old__instructions.md", CONTENT)
     mac.push()
     before = mac.on_box("mac-transcripts"), mac.on_box("mac-state")
-    assert before[0] and "instructions/old__instructions.md" in before[1] and f"logs/{LOGS[0]}" in before[1]
-    for path in (*mac.home.glob(".claude/projects/*/a.jsonl"), mac.home / ".config/nn-agents/old__instructions.md", mac.home / STATE / LOGS[0]):
+    assert before[0] and "instructions/old__instructions.md" in before[1] and {f"logs/{LOGS[0]}", "program_runs/2026-12-25.jsonl"} <= before[1]
+    for path in (
+        *mac.home.glob(".claude/projects/*/a.jsonl"),
+        mac.home / ".config/nn-agents/old__instructions.md",
+        mac.home / STATE / LOGS[0],
+        *mac.home.glob(f"{PROGRAM_RUNS}/*"),
+    ):
         path.unlink()
     mac.push()
     assert (mac.on_box("mac-transcripts"), mac.on_box("mac-state")) == before
@@ -726,6 +732,8 @@ def test_only_the_three_program_files_may_be_links(mac: Mac) -> None:
     (mac.home / ".config/nn-agents/link__instructions.md").symlink_to(target)
     (mac.home / STATE / LOGS[0]).unlink()
     (mac.home / STATE / LOGS[0]).symlink_to(target)
+    runs = mac.write("private/runs/2026-12-24.jsonl", '{"run": "1"}\n')
+    (mac.home / PROGRAM_RUNS / "2026-12-25.jsonl").symlink_to(runs)
     mac.push()
     top = mac.box / STATE / "mac-state"
     for copy in PROGRAM_FILES.values():
@@ -734,13 +742,19 @@ def test_only_the_three_program_files_may_be_links(mac: Mac) -> None:
     copied = mac.on_box("mac-state")
     assert "instructions/link__instructions.md" not in copied
     assert f"logs/{LOGS[0]}" not in copied
+    assert not [name for name in copied if name.startswith("program_runs/")]
+    shutil.rmtree(mac.home / PROGRAM_RUNS)
+    (mac.home / PROGRAM_RUNS).symlink_to(runs.parent)
+    assert any("program_runs" in str(warning) for warning in mac.push()["warnings"])
+    assert not [name for name in mac.on_box("mac-state") if name.startswith("program_runs/")]
 
 
-@pytest.mark.parametrize("missing", [f"{STATE}/{LOGS[2]}", ".codex/AGENTS.md", ".claude/mac-window-opened-for-ned-box.log"])
+@pytest.mark.parametrize("missing", [f"{STATE}/{LOGS[2]}", ".codex/AGENTS.md", ".claude/mac-window-opened-for-ned-box.log", PROGRAM_RUNS])
 def test_missing_file_is_a_warning(mac: Mac, missing: str) -> None:
     mac.quick_copy = True
     before = len(mac.push()["warnings"])
-    (mac.home / missing).unlink()
+    path = mac.home / missing
+    path.rmdir() if path.is_dir() else path.unlink()
     mac.session(CHOSEN)
     warnings = mac.push()["warnings"]
     assert len(warnings) == before + 1
@@ -784,12 +798,46 @@ def test_tool_call_line_not_known_to_be_in_nn_is_not_copied(mac: Mac, line: str 
     assert copy.splitlines() == [good, good]
 
 
+def test_program_runs_are_copied_without_arguments_and_unknown_fields(mac: Mac) -> None:
+    caller = {"started_by": "a_tester", "session": "0a1b2c3d", "started_by_run": "0"}
+    start = {"at": "2026-12-25T20:29:00Z", "run": "1", "program": CONTENT, **caller, "checkout": "HOME/NN"}
+    end = {"at": "2026-12-25T20:29:01Z", "run": "1", "seconds": 1.5, "cpu_seconds": 0.5, "cpu_seconds_of_children": 0.0, "exit_code": None}
+    private = {"arguments": ["--text", "keptprivate"], "new_field": {"program": "keptprivate"}}
+    unreadable = [
+        '["keptprivate"]',
+        '"keptprivate"',
+        "keptprivate",
+        json.dumps(private),
+        "{}",
+        b'{"run": "keptprivate \xff',
+        '{"run": "3", "arguments": ["keptpri',
+    ]
+    lines = [json.dumps(private | start), *unreadable[:-1], json.dumps(end | private), unreadable[-1]]
+    mac.write(f"{PROGRAM_RUNS}/2027-01-02.jsonl", b"\n".join(line if isinstance(line, bytes) else line.encode() for line in lines))
+    older = ["2027-01-01", "2026-12-31", "2026-12-30", "2026-12-29", "2026-12-28", "2026-12-27", "2026-12-26", "2026-12-25"]
+    for place, day in enumerate(older):
+        path = mac.write(f"{PROGRAM_RUNS}/{day}.jsonl", json.dumps({"run": day}) + "\n")
+        os.utime(path, (NOW.timestamp() + place,) * 2)  # the oldest day was changed last
+    for name in ("week_2026-12-21.jsonl.gz", "week_2026-12-21.jsonl", "2027-01-03.jsonl.gz", "2027-01-03.txt", "2027-01-03-a.jsonl", "notes.jsonl"):
+        mac.write(f"{PROGRAM_RUNS}/{name}", '{"run": "keptprivate"}\n')
+    output = mac.push()
+    copies = mac.box / STATE / "mac-state/program_runs"
+    assert mac.on_box("mac-state/program_runs") == {f"{day}.jsonl" for day in ("2027-01-02", *older[:6])}
+    assert [json.loads(line) for line in (copies / "2027-01-02.jsonl").read_text().split("\n") if line] == [start, end]
+    for day in older[:6]:
+        assert json.loads((copies / f"{day}.jsonl").read_text()) == {"run": day}
+    assert not [name for name, (_, _, content) in _tree(mac.box).items() if b"keptpri" in content]
+    assert output["sources"]["program_runs"] == {"files": 7, "kept_on_mac": {"lines_unreadable": len(unreadable)}}
+    assert output["warnings"] == [] and "keptpri" not in mac.raw
+
+
 # ---- Modes, the outbox, and what a run leaves alone
 
 
 def _fill(mac: Mac) -> None:
     mac.session(CHOSEN)
     mac.write(f".claude/projects/{str(mac.home).replace('/', '-')}-NN/a.jsonl", CONTENT)
+    mac.write(f"{PROGRAM_RUNS}/2026-12-25.jsonl", json.dumps({"run": "1", "program": CONTENT}) + "\n")
 
 
 def _assert_private(mac: Mac) -> None:
@@ -930,11 +978,12 @@ def test_without_apply_nothing_changes(mac: Mac) -> None:
     assert "nn_update" not in output
     assert output["planned_actions"]
     sources = output["sources"]
-    assert set(sources) == {"claude", "codex", "instructions_and_status", "logs"}
+    assert set(sources) == {"claude", "codex", "instructions_and_status", "logs", "program_runs"}
     assert sources["codex"]["folders"] == {"~/NN": 1, "~/NN-worktrees/tester": 1}
     assert sum(sources["claude"]["folders"].values()) == sources["claude"]["files"] == 1
     assert any("claude-CLAUDE.md" in path for path in sources["instructions_and_status"]["copies"])
     assert any("nn-leader-park.log" in path for path in sources["logs"]["copies"])
+    assert [path.endswith("mac-state/program_runs/2026-12-25.jsonl") for path in sources["program_runs"]["copies"]] == [True]
     pushed = mac.push()
     assert {name: source["files"] for name, source in pushed["sources"].items()} == {name: source["files"] for name, source in sources.items()}
 

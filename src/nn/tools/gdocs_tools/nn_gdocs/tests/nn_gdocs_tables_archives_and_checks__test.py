@@ -54,6 +54,52 @@ def test_a_row_is_added_below_the_row_that_holds_the_text(google, run_mcp_tool, 
     assert rows == [["Name", "State"], ["one", "old"], ["two", ""], ["same", "a"], ["same", "b"]]
 
 
+def _looks(doc, *, accepted: bool) -> list[tuple[list[str], bool, bool, bool]]:
+    """Each row's words, and whether it is a header row, has a background and has bold words."""
+    doc = copy.deepcopy(doc)
+    doc._settle_all(*(("deleted_by", "inserted_by") if accepted else ("inserted_by", "deleted_by")), accept=accepted)
+    rows: list[list[dict]] = []
+    for token in doc.tokens:
+        if token["kind"] == "row":
+            rows.append([])
+        if rows and token["kind"] != "table_end":
+            rows[-1].append(token)
+        if token["kind"] == "table_end":
+            break
+    return [
+        (
+            words,
+            bool(row[0]["style"].get("tableHeader")),
+            any(token["style"].get("backgroundColor") for token in row if token["kind"] == "cell"),
+            any(token["text_style"].get("bold") for token in row if token["kind"] == "char"),
+        )
+        for words, row in zip(_rows(doc), rows, strict=True)
+    ]
+
+
+@pytest.mark.parametrize(
+    ("header", "header_rows", "ordinary_rows", "deletes_them", "new_rows"),
+    [
+        (HEADER, 1, [["one", "old"], ["two", ""]], False, [["new", "fresh"]]),
+        (SUGGEST_HEADER, 1, [["one", "old"], ["two", ""]], False, [["new", "fresh"]]),
+        (HEADER, 2, [["one", "old"], ["two", ""]], False, [["new", "fresh"]]),
+        (HEADER, 1, [["one", "old"]], True, [["new", "fresh"], ["newer", "fresher"]]),
+    ],
+    ids=["direct_edit", "suggestion", "below_the_last_of_two_header_rows", "two_in_place_of_the_only_ordinary_row"],
+)
+def test_a_row_added_below_a_header_row_is_an_ordinary_row(google, run_mcp_tool, header, header_rows, ordinary_rows, deletes_them, new_rows) -> None:
+    rows = [*[["Name", "State"], ["(who)", "(how)"]][:header_rows], *ordinary_rows]
+    doc = google.add(google.text(header), google.table(*rows, header_rows=header_rows), google.text("End.\n"))
+    before = _looks(doc, accepted=True)
+    deletions = [_delete(row[0]) for row in ordinary_rows if deletes_them]
+    out = _apply(run_mcp_tool, google, *deletions, *({"op": "table_row_insert", "find": "Name", "cells": cells} for cells in new_rows))
+    assert out["output_state"] == "applied", out
+    after = _looks(doc, accepted=True)
+    added = [(cells, False, False, False) for cells in new_rows]
+    assert after == [*before[:header_rows], *added, *([] if deletes_them else before[header_rows:])]
+    assert _looks(doc, accepted=False) == (before if header == SUGGEST_HEADER else after)
+
+
 @pytest.mark.parametrize(("row", "old"), [("one", "old"), ("two", "")])
 def test_a_cell_is_set_by_its_rows_first_cell_and_its_columns_heading(google, run_mcp_tool, table_doc, row, old) -> None:
     out = _apply(run_mcp_tool, google, {"op": "table_cell_set", "row_key": row, "column": "sTATE", "text": "new", "expect": old})
@@ -954,14 +1000,12 @@ MORE = "And here is another sentence that nobody has read yet. " * 4
         ("Owner: x · #placeholder\n", "Page", False, "exempt", 0),
         ("Owner: x · #dynamic\n", "Page", False, "exempt", 0),
         ("#dynamic\n", "Page", False, "exempt", 0),
-        ("Owner: x · #self_readable\n", "Page", False, "exempt", 0),
-        ("Owner: x · #self-readable\n", "Page", False, "exempt", 0),
         (HEADER, "Page__cold_read", False, "exempt", 0),
         (HEADER, "Page__candidate__AA", False, "never", 1),
         (HEADER + "The #dynamic tag in the text.\n", "Page", False, "never", 1),
     ],
     ids=[
-        *("current", "never", "candidate", "placeholder", "dynamic", "only_tags", "self_readable", "self-readable"),
+        *("current", "never", "candidate", "placeholder", "dynamic", "only_tags"),
         *("cold_read", "candidate_inside_the_title", "tag_in_the_text"),
     ],
 )

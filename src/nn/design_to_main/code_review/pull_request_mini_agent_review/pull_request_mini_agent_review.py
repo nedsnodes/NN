@@ -8,7 +8,7 @@ Its verdict gates merging: pull_request_merge needs this tool's approval, posted
 GitHub App nn-review1, besides codex's or agy's (the user, 2026-12-10; NN GitHub Accounts and Tokens__hld). Steps, all code
 except the review itself:
   1. Read the PR from GitHub (gh, as the GitHub App nn-review1, with a token minted for this run). A PR that is closed, or whose head commit already
-     carries this tool's review, ends here: nothing is run or posted.
+     carries this tool's review of the description as it is now, ends here: nothing is run or posted.
   2. Fetch the PR head and its base into --repo-dir (a clone of the repo), and diff base...head. A diff over
      PULL_REQUEST_MINI_AGENT_REVIEW_DIFF_MAX_BYTES is not reviewed (output_state too_large): split it, since
      pull_request_merge needs this tool's approval.
@@ -26,8 +26,8 @@ except the review itself:
      2026-12-10). Its body's last line is a marker naming the
      commit, the base branch it was diffed against and the verdict, which step 1 and pull_request_merge read: a
      retargeted PR has a new diff, so it needs a new review.
-  6. Append one line per mini-agent run to PULL_REQUEST_MINI_AGENT_REVIEW_LOG_PATH: PR, commit, verdict, cost,
-     time and tokens.
+  6. Append one line per review to PULL_REQUEST_MINI_AGENT_REVIEW_LOG_PATH: PR, commit, context pack, verdict, the
+     findings kept and dropped, cost, time and tokens.
 
 --review_past_commit SHA instead reviews that commit of the PR, open or merged, to measure the reviewer: same steps 2 to 4, with
 --effort in place of the setup's (default: claude's own default), but its GitHub token can only read, nothing is posted
@@ -90,6 +90,8 @@ PULL_REQUEST_MINI_AGENT_REVIEW_EVENTS = {"approve": "APPROVE", "request_changes"
 PULL_REQUEST_MINI_AGENT_REVIEW_DIFF_MAX_BYTES = 200_000
 PULL_REQUEST_MINI_AGENT_REVIEW_LOG_PATH = Path.home() / ".local" / "state" / "nn-agents" / "code-review" / "pull_request_mini_agent_review.jsonl"
 PULL_REQUEST_MINI_AGENT_REVIEW_SETUP_PATH = "src/nn/design_to_main/code_review/code_review__mini_agent_setup.json"
+# A one-week trial: the real reviews of pull requests with an even number get only these files in place of the setup's.
+SMALL_PACK_FILES = ("src/nn/test_systems/docs/tests_worth_writing_rules.md", "src/nn/tools/tool_rules_4_to_6__prompt.md")
 PULL_REQUEST_MINI_AGENT_REVIEW_PROMPT_FOLDER = Path(__file__).parent
 PULL_REQUEST_MINI_AGENT_REVIEW_PROMPT_PATH = PULL_REQUEST_MINI_AGENT_REVIEW_PROMPT_FOLDER / "pull_request_mini_agent_review__prompt.md"
 # The first pass's standing context, and what it and the second pass are told to do. codex's review uses these three too.
@@ -120,6 +122,11 @@ REVIEW_KINDS_WITH_EVIDENCE = ("failure", "broken_rule")
 REVIEW_FINDING_KEYS = ("severity", "kind", "file", "line", "summary", "evidence_file", "evidence_quote")
 # What claude says when its sign-in is missing, expired or revoked. No field of its JSON output marks all of these.
 CLAUDE_SIGN_IN_FAILURE_PATTERN = re.compile(r"Please run /login|Failed to authenticate")
+# What claude says when its account has used up its share, such as "You've hit your weekly limit · resets Jan 2, 2027, 3am (America/Los_Angeles)".
+# It doesn't always name a time. The other wordings stand in claude's program.
+CLAUDE_USAGE_LIMIT_PATTERN = re.compile(
+    r"(?i)(?:You've hit your [^\n]*?limit|You're out of (?:extra usage|usage credits)|(?:Claude (?:AI )?)?usage limit reached)[^\n]*"
+)
 
 # What a review's two passes add up to; logged once per review.
 PASS_TOTAL_KEYS = (
@@ -201,8 +208,26 @@ def parse_pull_request_mini_agent_review_marker(body: str | None) -> tuple[str, 
     return (match[1], match[2], match[3]) if match else None
 
 
-def find_pull_request_mini_agent_review_verdict(reviews: list[dict], head_sha: str, base_ref: str) -> str | None:
-    """The verdict of this tool's latest standing review of head_sha against base_ref, or None if there is none.
+def hash_description(description: str | None) -> str:
+    """What a review's description line holds, to tell whether the PR's description has changed since."""
+    return hashlib.sha256("\n".join((description or "").split()).encode()).hexdigest()[:16]
+
+
+def build_description_line(description: str | None) -> str:
+    """The line above the marker of every posted review: which description its reviewer read."""
+    return f"<!-- reviewed_description {hash_description(description)} -->"
+
+
+def parse_description_line(body: str | None) -> str | None:
+    """The hash on the line above the marker of a review's body, or None if there is none, as in older reviews."""
+    lines = (body or "").rstrip().splitlines()
+    match = re.fullmatch(r"<!-- reviewed_description ([0-9a-f]{16}) -->", lines[-2].strip()) if len(lines) > 1 else None
+    return match[1] if match else None
+
+
+def find_pull_request_mini_agent_review_verdict(reviews: list[dict], head_sha: str, base_ref: str, description: str | None) -> str | None:
+    """The verdict of this tool's latest standing review of head_sha against base_ref, or None if there is none, or if the
+    description has changed since that review.
 
     Only nn-review1[bot]'s approvals and change requests count: a marker in anyone else's review, in a comment, or in a
     dismissed review would otherwise stop the tool from posting the approval pull_request_merge needs."""
@@ -215,7 +240,7 @@ def find_pull_request_mini_agent_review_verdict(reviews: list[dict], head_sha: s
             continue
         marker = parse_pull_request_mini_agent_review_marker(review.get("body"))
         if marker and marker[:2] == (head_sha, base_ref):
-            verdict = marker[2]
+            verdict = marker[2] if parse_description_line(review.get("body")) == hash_description(description) else None
     return verdict
 
 
@@ -300,7 +325,7 @@ def remove_email_addresses(text: str) -> str:
     return EMAIL_PATTERN.sub("(email removed)", text)
 
 
-def build_pull_request_mini_agent_review_body(answer: dict, head_sha: str, base_ref: str, *, model: str, scrub: list[str]) -> str:
+def build_pull_request_mini_agent_review_body(answer: dict, head_sha: str, base_ref: str, description: str | None, *, model: str, scrub: list[str]) -> str:
     """The GitHub review body, from the answer's checked fields only, with each scrub path (the temp folders) and every
     email address removed."""
     scrub = sorted(set(scrub), key=len, reverse=True)  # longest first, so /private/var/x is removed before /var/x
@@ -325,6 +350,7 @@ def build_pull_request_mini_agent_review_body(answer: dict, head_sha: str, base_
         f"_Read-only review by the code_review mini-agent ({model}) on {head_sha[:7]}; it read the code but ran nothing. "
         f"Posted as {PULL_REQUEST_MINI_AGENT_REVIEW_GITHUB_APP}, whose approval of the head commit every merge needs, besides nn-codex's or nn-agy's._"
     )
+    lines.append(build_description_line(description))
     lines.append(f"{PULL_REQUEST_MINI_AGENT_REVIEW_MARKER_PREFIX}{head_sha} base={base_ref} verdict={answer['output_state']} -->")
     return "\n".join(lines)
 
@@ -454,8 +480,9 @@ def build_review_job(
     nn_dir: Path,
     rules_commit: str = PULL_REQUEST_MINI_AGENT_REVIEW_RULES_COMMIT,
     prompts: Path = PULL_REQUEST_MINI_AGENT_REVIEW_PROMPT_FOLDER,
+    small_pack: bool = False,
 ) -> ReviewJob:
-    """Write the PR's files into folder, and build the rules and the briefs. Only a replay passes the last two parameters."""
+    """Write the PR's files into folder, and build the rules and the briefs. Only a replay passes rules_commit and prompts."""
     head_dir, base_dir = folder / "head", folder / "base"
     head_dir.mkdir()
     base_dir.mkdir()
@@ -463,6 +490,8 @@ def build_review_job(
     extract_git_tree(runner, nn_dir, rules_commit, base_dir, [PULL_REQUEST_MINI_AGENT_REVIEW_SETUP_PATH])
     try:
         setup = read_mini_agent_setup(base_dir / PULL_REQUEST_MINI_AGENT_REVIEW_SETUP_PATH)
+        if small_pack:
+            setup = replace(setup, files=SMALL_PACK_FILES)
         extract_git_tree(runner, nn_dir, rules_commit, base_dir, list(setup.files))
         pack = build_mini_agent_context_pack(setup, base_dir)
     except MiniAgentStartError as exc:
@@ -540,10 +569,12 @@ def review_pull_request_with_mini_agent(
         result.reasons.append(f"PR {number} in {repo} is {pr['state']}, so it was not reviewed; nothing to do")
         return result
     pages = json.loads(run_command(runner, ["gh", "api", "--paginate", "--slurp", f"repos/{repo}/pulls/{number}/reviews"], env=github_env).stdout)
-    prior = find_pull_request_mini_agent_review_verdict([r for page in pages for r in page], head_sha, base_ref)
+    prior = find_pull_request_mini_agent_review_verdict([r for page in pages for r in page], head_sha, base_ref, pr.get("body"))
     if prior and not past_commit:
         result.output_state = prior
-        result.reasons.append(f"head {head_sha[:7]} on {base_ref} already has this tool's review ({prior}); push a new commit to review again")
+        result.reasons.append(
+            f"head {head_sha[:7]} on {base_ref} already has this tool's review ({prior}) of the same description; change the description or push a new commit to review again"
+        )
         return result
 
     base = f"origin/{base_ref}"
@@ -572,8 +603,9 @@ def review_pull_request_with_mini_agent(
         ) from exc
     check_pull_request_mini_agent_review_source_is_main(runner, nn_dir, PULL_REQUEST_MINI_AGENT_REVIEW_RULES_COMMIT)
 
+    small_pack = number % 2 == 0 and not past_commit
     with tempfile.TemporaryDirectory(prefix="nn-pr-review-") as tmp:
-        job = build_review_job(runner, repo, pr, head_sha, diff, diff_stat, folder=Path(tmp), repo_dir=repo_dir, nn_dir=nn_dir)
+        job = build_review_job(runner, repo, pr, head_sha, diff, diff_stat, folder=Path(tmp), repo_dir=repo_dir, nn_dir=nn_dir, small_pack=small_pack)
         setup, pack, find_brief, brief, head_dir = job.setup, job.pack, job.find_brief, job.brief, job.head_dir
         if past_commit:
             setup = replace(setup, effort=replay_effort)
@@ -613,6 +645,7 @@ def review_pull_request_with_mini_agent(
             "diff_bytes": len(diff.encode("utf-8")),
             "model": record.get("model"),
             "effort": setup.effort,
+            "pack": "small" if small_pack else "full",
             "claude_version": read_claude_version(runner),
             "mini_agent_output_state": record["output_state"],
             **{k: record.get(k) for k in (*PASS_TOTAL_KEYS, "candidates")},
@@ -621,9 +654,18 @@ def review_pull_request_with_mini_agent(
         problems = validate_pull_request_mini_agent_review_answer(answer) if record["output_state"] == "answered" else record.get("reasons", [])
         if problems:
             log_entry["verdict"] = None
+            what_failed = "; ".join(problems)[:500]
+            limit = CLAUDE_USAGE_LIMIT_PATTERN.search(what_failed) if record["output_state"] == "error" else None
+            if limit:
+                log_entry["usage_limit"] = limit[0]  # claude_limit_alert reads it
             warning = append_pull_request_mini_agent_review_log(log_path, log_entry)
             result.warnings += [warning] if warning else []
-            what_failed = "; ".join(problems)[:500]
+            if limit:
+                raise PullRequestMiniAgentReviewError(
+                    "the merge gate's Claude account has hit its usage limit, so nn-review1 can't review any PR, and nothing was posted. "
+                    "Claude's words, at the end here, say when the limit resets: don't run it again before. If they name no time, run it again once an hour. "
+                    f"claude_limit_alert tells nn-leader, so nobody needs to be told. Claude says: {limit[0]}"  # last, because needed-reviews passes these words on
+                )
             if record["output_state"] == "error" and CLAUDE_SIGN_IN_FAILURE_PATTERN.search(what_failed):
                 raise PullRequestMiniAgentReviewError(
                     "the merge gate isn't signed in to Claude, so nn-review1 can't review any PR until the user signs it in again: tell nn-leader now. "
@@ -637,10 +679,11 @@ def review_pull_request_with_mini_agent(
         log_entry["dropped"] = drop_findings_without_evidence(answer, head_dir=head_dir, pack_text=pack.text, description=pr.get("body"))
         log_entry["verdict"] = answer["output_state"]
         log_entry["findings"] = {s: sum(f["severity"] == s for f in answer["findings"]) for s in PULL_REQUEST_MINI_AGENT_REVIEW_SEVERITIES}
+        log_entry["kept"] = [{key: finding.get(key) for key in REVIEW_FINDING_KEYS} for finding in answer["findings"]]
         warning = append_pull_request_mini_agent_review_log(log_path, log_entry)
         result.warnings += [warning] if warning else []
         body = build_pull_request_mini_agent_review_body(
-            answer, head_sha, base_ref, model=setup.model, scrub=[str(head_dir), str(head_dir.resolve()), tmp, str(Path(tmp).resolve())]
+            answer, head_sha, base_ref, pr.get("body"), model=setup.model, scrub=[str(head_dir), str(head_dir.resolve()), tmp, str(Path(tmp).resolve())]
         )
 
     result.changed = None  # from here a failure may come after GitHub saved the review
@@ -666,8 +709,8 @@ def review_pull_request_with_mini_agent(
         )
     except (PullRequestMiniAgentReviewError, json.JSONDecodeError) as exc:
         raise PullRequestMiniAgentReviewError(
-            f"posting the review failed ({exc}), but GitHub may have saved it. Run this again: it does nothing if the review for {head_sha[:7]} is there, "
-            "and posts it if not"
+            f"posting the review failed ({exc}), but GitHub may have saved it. Run this again: if the review for {head_sha[:7]} is there, it does nothing, "
+            "unless the PR's description has changed since"
         ) from exc
     result.changed = True
     result.output_state = answer["output_state"]

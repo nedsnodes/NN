@@ -1,0 +1,9 @@
+# When ned-box copies itself to the USB disk (maintenance__AA, section 7). Timeshift has "every hour" built in and writes that into
+# this file after each run, so the file is locked. To change it: sudo chattr -i /etc/cron.d/timeshift-hourly, then
+# sudo cp ~/NN/src/nn/operations/maintenance/ned_box_backups/timeshift_hourly.cron /etc/cron.d/timeshift-hourly, then
+# sudo chattr +i /etc/cron.d/timeshift-hourly.
+SHELL=/bin/bash
+PATH=/usr/local/sbin:/usr/local/bin:/sbin:/bin:/usr/sbin:/usr/bin
+MAILTO=""
+
+0 4,12,20 * * * root timeshift --check --scripted

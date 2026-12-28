@@ -58,7 +58,7 @@ def sign_in_server(monkeypatch) -> SimpleNamespace:
         return SimpleNamespace(status=400 if is_refused else 200, headers={}, data=json.dumps(answer).encode())
 
     monkeypatch.setattr("nn_gdocs.agent_oauth_tokens.make_request_sender", lambda: send)
-    monkeypatch.setattr("nn_gdocs.nn_gdocs__cli.refresh_token_expires_in", server.seconds_left.get)
+    monkeypatch.setattr("nn_gdocs.run_auth_status.refresh_token_expires_in", server.seconds_left.get)
     return server
 
 
@@ -107,7 +107,7 @@ def _check_of_the_expiry(answer):
 def test_auth_status_takes_the_time_left_from_googles_answer(google, run_command, sign_in_server, monkeypatch, left, is_warned) -> None:
     check = _check_of_the_expiry(lambda _request: httpx.Response(200, json={"access_token": "made-up-new", "token_type": "Bearer", **left}))
     assert check("claude") == left.get("refresh_token_expires_in")
-    monkeypatch.setattr("nn_gdocs.nn_gdocs__cli.refresh_token_expires_in", check)
+    monkeypatch.setattr("nn_gdocs.run_auth_status.refresh_token_expires_in", check)
     result = run_command("auth", "status")
     assert result.state == "ok" and bool(result.out.get("warnings")) is is_warned, result
 
@@ -122,7 +122,7 @@ def _is_down(_request) -> httpx.Response:
     ids=["http_500", "no_connection"],
 )
 def test_a_sign_in_that_works_stays_ok_when_the_time_left_can_not_be_had(google, run_command, sign_in_server, monkeypatch, answer, waits) -> None:
-    monkeypatch.setattr("nn_gdocs.nn_gdocs__cli.refresh_token_expires_in", _check_of_the_expiry(answer))
+    monkeypatch.setattr("nn_gdocs.run_auth_status.refresh_token_expires_in", _check_of_the_expiry(answer))
     result = run_command("auth", "status")
     assert (result.state, result.exit_code) == ("ok", 0) and "made-up-" not in json.dumps(result.out) + result.stderr, result
     assert google.waits == waits
@@ -150,7 +150,7 @@ def test_the_check_of_the_time_left_is_tried_again_without_an_answer(google, run
         return httpx.Response(200, json={"access_token": "made-up-new", "token_type": "Bearer", "refresh_token_expires_in": HOUR})
 
     monkeypatch.setattr(httpx.HTTPTransport, "handle_request", answer)
-    monkeypatch.setattr("nn_gdocs.nn_gdocs__cli.refresh_token_expires_in", refresh_token_expires_in)
+    monkeypatch.setattr("nn_gdocs.run_auth_status.refresh_token_expires_in", refresh_token_expires_in)
     assert status() == expected and google.waits == [1, 3][: len(failures)], google.waits
     assert {(timeout["connect"], timeout["read"]) for timeout in timeouts} == {(10, 10)}, timeouts
 

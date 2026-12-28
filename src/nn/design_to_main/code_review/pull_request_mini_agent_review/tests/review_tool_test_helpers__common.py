@@ -119,6 +119,21 @@ class World:
         git(self.origin, "switch", "--quiet", "main")
         return self.head
 
+    def renumber(self, number: int) -> None:
+        """Give the PR another number."""
+        self.github.number = number
+        git(self.origin, "update-ref", f"refs/pull/{number}/head", self.head)
+
+    def add_to_nns_main(self, files: dict[str, str]) -> None:
+        """Commit files on NN's main, and bring the NN checkout up to date with it."""
+        source = self.folder / "nn-origin"
+        for name, text in files.items():
+            (source / name).parent.mkdir(parents=True, exist_ok=True)
+            (source / name).write_text(text)
+        git(source, "add", "--all")
+        git(source, "commit", "--quiet", "--message=More rules")
+        git(self.nn_dir, "pull", "--quiet", "--ff-only")
+
     # The fakes
 
     def mint(self, app, repos, permissions) -> GitHubToken:
@@ -169,7 +184,7 @@ class World:
     # Running the command
 
     def argv(self, *more: str) -> list[str]:
-        return [str(NUMBER), "--repo-dir", str(self.clone), *more]
+        return [str(self.github.number), "--repo-dir", str(self.clone), *more]
 
     def fakes(self) -> dict:
         now = datetime(2026, 12, 20, tzinfo=UTC)

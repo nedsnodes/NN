@@ -8,7 +8,7 @@ Before it deletes a folder, it saves the folder's files in ~/.local/state/nn-age
 tar file, except what can be made again, sign-in files and files over 10 MB. Tests that reopen old sessions need the files that those
 sessions had made. It deletes each tar file after 90 days.
 
-With no snapshot from the last 6 hours, it deletes no agent's folder and exits 2.
+With no finished snapshot that started in the last 12 hours, it deletes no agent's folder and exits 2.
 ~/.local/state/nn-agents/maintenance_manager/agent-temp-files-closed.json keeps when a run first found each session closed.
 """
 
@@ -34,7 +34,7 @@ _TOOL_NAME = "agent_temp_files_delete"
 # The last one is what tmux says when no server has run since the last boot, so its socket doesn't exist.
 TMUX_NO_SESSION_ERRORS = ("can't find session", "no server running", "(No such file or directory)")
 CLOSED_FOR = timedelta(minutes=90)
-NEWEST_SNAPSHOT_MAX_AGE = timedelta(hours=6)  # one starts every full hour and takes up to 80 minutes
+NEWEST_SNAPSHOT_MAX_AGE = timedelta(hours=12)  # enough for one every 8 hours that takes over 3
 KEPT_FOR = timedelta(days=90)
 ONLY_IN_SNAPSHOT = "only a Timeshift snapshot holds them (to get one back: maintenance__AA, section 7)"
 KEPT_FILE_MAX_BYTES = 10_000_000
@@ -113,7 +113,15 @@ def describe_not_kept(name: str, error: OSError) -> str:
 
 
 def find_expired_kept_files(kept: Path, now: datetime) -> list[Path]:
-    return [file for file in sorted(kept.glob("*/*.tar.gz")) if now - datetime.strptime(file.name, KEPT_TAR_NAME).replace(tzinfo=UTC) > KEPT_FOR]
+    """The tar files over 90 days old. A folder of session_state_save_hook goes as a whole, because its later moments need its first tar files."""
+    expired: list[Path] = []
+    for folder in sorted(kept.glob("*/")):
+        moments = folder / "moments.jsonl"
+        if not moments.exists():
+            expired += [file for file in sorted(folder.glob("*.tar.gz")) if now - datetime.strptime(file.name, KEPT_TAR_NAME).replace(tzinfo=UTC) > KEPT_FOR]
+        elif now - datetime.fromtimestamp(moments.stat().st_mtime, UTC) > KEPT_FOR:
+            expired.append(folder)
+    return expired
 
 
 def run_agent_temp_files_delete(paths: AgentTempFilesPaths, run: Runner, now: datetime, dry_run: bool) -> dict[str, Any]:
@@ -170,7 +178,10 @@ def run_agent_temp_files_delete(paths: AgentTempFilesPaths, run: Runner, now: da
     changed = bool(due or expired) or closed != before
     if not dry_run:
         for file in expired:
-            os.unlink(file)
+            if os.path.isdir(file):
+                shutil.rmtree(file)
+            else:
+                os.unlink(file)
         deleted = []
         for name in due:
             if files_to_keep[name]:

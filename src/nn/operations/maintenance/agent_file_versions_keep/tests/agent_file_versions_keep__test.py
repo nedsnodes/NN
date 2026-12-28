@@ -238,6 +238,26 @@ def test_file_that_vanishes_during_the_run_is_no_error(state: State) -> None:
     assert saved == state.files("one/a", "one/z")
 
 
+def test_file_that_vanishes_just_before_its_access_rights_are_checked_is_no_error(state: State, monkeypatch: pytest.MonkeyPatch) -> None:
+    for name in ("one/a", "one/vanishing", "one/z"):
+        state.write(name, b"x")
+    vanishing = state.top / "one/vanishing"
+    real_access = os.access
+
+    def access(path: Any, *arguments: Any, **options: Any) -> bool:
+        if os.path.basename(os.fspath(path)) == vanishing.name:
+            vanishing.unlink(missing_ok=True)
+        return real_access(path, *arguments, **options)
+
+    monkeypatch.setattr(os, "access", access)
+    code, output = state.run()
+    assert not vanishing.exists(), "the command never checked the file's access rights"
+    saved = state.saved(state.all_files)
+    assert (code, output["output_state"], output["file_count"]) == (0, "kept", len(saved))
+    saved.pop(FOLDER_NAMES_FILE, None)
+    assert saved == state.files("one/a", "one/z")
+
+
 @pytest.mark.parametrize("now_holds", [b"longer than it was" * 50_000, b""], ids=["grows", "is cut short"])
 def test_file_that_changes_while_it_is_read_is_no_error_and_is_saved_whole_by_the_next_run(state: State, now_holds: bytes) -> None:
     for name in ("one/a", "one/changing", "one/z"):

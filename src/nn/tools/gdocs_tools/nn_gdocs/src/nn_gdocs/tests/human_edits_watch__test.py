@@ -12,6 +12,7 @@ import pytest
 
 from nn_gdocs import nn_gdocs__cli as cli
 from nn_gdocs import nn_gdocs_mcp_server as mcp_mod
+from nn_gdocs import run_watch_commands
 from nn_gdocs.doc_header_lines__common import header_lines_in_text
 from nn_gdocs.google_docs_client import GoogleDocsClient
 from nn_gdocs.human_edits_doc_snapshot__common import parse_doc_snapshot
@@ -266,6 +267,14 @@ def test_mid_answer_typing_waits_for_settle_seconds_and_emits_final_text_once() 
     assert ev["answer"] == "Y as a stopgap, ask agent"
     assert ev["settled"] is True
     assert ev["settle_reason"] == "quiet_timeout"
+
+
+def test_an_answer_corrected_in_an_agents_version_in_the_round_in_which_it_settles_is_reported_only_corrected(tmp_path: Path) -> None:
+    steps: list[dict[str, Any]] = [{"at": float(second)} for second in range(10, 420, 10)]
+    steps[1] |= {"version": "2", "user": _human_user(), "doc": _user_tasks_doc(ans1="yes")}
+    steps[19] |= {"version": "3", "user": _agent_user(), "doc": _user_tasks_doc(ans1="no")}  # 180 seconds later
+    _rc, events, _ = _run_timeline(steps, init_doc=_user_tasks_doc(), state_file=tmp_path / "watch-state.json")
+    assert [(event["kind"], event["answer"]) for event in events] == [("answer", "no")]
 
 
 def test_settled_rule_per_answer_timestamps_prevent_premature_settling_of_earlier_half_typed_answer() -> None:
@@ -749,11 +758,12 @@ def test_resolve_ignored_accounts_cli_single_line_errors_print_state_and_mcp_pro
     assert any("/comments" in u for u in calls)
 
     # CLI probe-doc and --print-state
-    monkeypatch.setattr(
-        cli,
-        "GoogleDocsClient",
-        lambda account=None: GoogleDocsClient(account="agy", http_client=httpx.Client(transport=httpx.MockTransport(handler))),
-    )
+    for module in (cli, run_watch_commands):
+        monkeypatch.setattr(
+            module,
+            "GoogleDocsClient",
+            lambda account=None: GoogleDocsClient(account="agy", http_client=httpx.Client(transport=httpx.MockTransport(handler))),
+        )
     rc_probe = cli.run_nn_gdocs_cli(["-a", "agy", "probe-doc", DOC_ID])
     probe_cap = capsys.readouterr()
     assert rc_probe == 0
@@ -875,8 +885,11 @@ def _two_suggestions(second_text: str | None) -> dict[str, Any]:
     )
 
 
-def test_a_suggestion_merged_into_an_agents_version_bump_is_still_reported() -> None:
+@pytest.mark.parametrize("has_author", [True, False], ids=["with_its_author", "without_an_author"])
+def test_a_suggestion_merged_into_an_agents_version_bump_is_still_reported(has_author) -> None:
     merged = _two_suggestions("second")
+    if not has_author:
+        del merged["suggestions"][-1]["headPost"]["author"]
     merged["tabs"][0]["documentTab"]["body"]["content"].append(_para("Agent housekeeping line"))
     steps = [{"at": 10.0, "version": "2", "user": _agent_user(), "doc": merged}, {"at": 100.0}]
     _rc, events, _ = _run_timeline(steps, init_doc=_two_suggestions(None))

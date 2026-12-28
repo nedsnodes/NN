@@ -453,7 +453,7 @@ def test_when_google_does_not_answer_a_check_it_is_an_error(google, stops) -> No
 def test_another_doc_that_can_be_neither_exported_nor_read_is_an_error(google, stops, add_linker) -> None:
     add_linker(google.text("Nothing."))
     google.drive_failures[LINKER_ID, "export"] = 403
-    google.doc_failures[LINKER_ID] = 403
+    google.doc_failures[LINKER_ID] = "NOT_SHARED"
     stops("error")
 
 
