@@ -80,7 +80,9 @@ def save_moment(call: dict[str, Any], home: Path, worktree: Path, temp: Path, no
             else:
                 uncommitted[path] = already[path]
         if files:
-            save_kept_files(home, files, target)
+            vanished = set(files) - save_kept_files(home, files, target)  # at the start of a session, the agent works while its files are saved
+            temp_paths -= vanished
+            uncommitted.update({path: "deleted" for path in uncommitted if str(worktree / path) in vanished})
         head, _, branch = read_git(worktree, "rev-parse", "HEAD", "--abbrev-ref", "HEAD").partition("\n")
         moment = {
             "time": now.isoformat(),
