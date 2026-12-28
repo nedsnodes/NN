@@ -442,6 +442,14 @@ IN_PLACE_OF_CODE = {
         "step one\nrun it alpha later",
         "dropped",
     ),
+    "suggested_draft_item_below_a_line_that_gets_a_word": (
+        "suggested_draft",
+        "$ run it alpha now",
+        "run it alpha now",
+        "run it alpha now later\n- step one",
+        "run it alpha now later\nstep one",
+        "dropped",
+    ),
     "draft_item_above_googles_code_block": (
         "draft",
         "$ uv sync\n$ \ue907run it\n$ cd x\n$ \ue907",
