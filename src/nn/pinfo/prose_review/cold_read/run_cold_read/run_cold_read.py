@@ -586,30 +586,15 @@ def _run(
     with ThreadPoolExecutor(max_workers=len(readers)) as pool:
         records = dict(zip(readers, pool.map(run_reader, readers), strict=True))
     findings_by_reader, reader_rows, reasons = {}, [], []
-    excused = None  # a reader that failed, but without which the read counts
-
-    def excuse_reader(reader: str, why: tuple[str, str], why_it_counts: str) -> str:
-        warnings.append(f"the {reader} reader failed ({why[0]}): {why[1].rstrip('.')}. {why_it_counts}")
-        print(f"{RUN_COLD_READ_TOOL_NAME}: {' '.join(warnings[-1].split())}", file=sys.stderr)
-        return reader
-
-    if has_stand_in and (why := why_reader_failed(records[FAST_READER])):
+    excused, excuse, excused_failure, dropped = None, "", "", []  # a reader that failed, but without which the read counts, and what the warnings say
+    if has_stand_in and why_reader_failed(records[FAST_READER]):
         records[FAST_READER_STAND_IN] = run_reader(FAST_READER_STAND_IN)
         if why_reader_failed(records[FAST_READER_STAND_IN]) is None:
-            excused = excuse_reader(
-                FAST_READER,
-                why,
-                f"{FAST_READER_STAND_IN} read the doc in its place, and finds fewer problems. The read counts as a fast cold read, so don't run it again for this.",
-            )
+            excused, excuse = FAST_READER, f"{FAST_READER_STAND_IN} read the doc in its place, and finds fewer problems."
     if args.full:
-        failed_runs = {reader: why for reader in (FAST_READER, SECOND_FAST_READER) if (why := why_reader_failed(records[reader]))}
+        failed_runs = [reader for reader in (FAST_READER, SECOND_FAST_READER) if why_reader_failed(records[reader])]
         if len(failed_runs) == 1:
-            [(failed_run, why)] = failed_runs.items()
-            excused = excuse_reader(
-                failed_run,
-                why,
-                "A full cold read needs only one of its two defect-hunt runs, and the other one answered, so don't run the read again for this.",
-            )
+            excused, excuse = failed_runs[0], "The other one of the two defect-hunt runs answered."
     read_at = datetime.now(UTC)
     for reader, record in records.items():
         failure = why_reader_failed(record)
@@ -634,6 +619,7 @@ def _run(
             row["report_file"] = str(report_file)
         reader_rows.append(row)
         if findings is None and reader == excused:
+            excused_failure = f"the {reader} reader failed ({output_state}): {why.rstrip('.')}. {excuse}"
             continue
         if findings is None:
             reasons.append(
@@ -645,9 +631,9 @@ def _run(
             if blank := len(record["answer"]["findings"]) - len(findings):
                 # A caller such as changed_docs_cold_read deletes the report with its temporary folder, but not the log.
                 lasting_copy = f", or in its lasting copy, {log_file}" if log_file.exists() else ""
-                warnings.append(
+                dropped.append(
                     f"the {reader} reader gave {blank} of its {blank + len(findings)} findings with an empty problem, so they were dropped: "
-                    f"look for them in its report, {cold_read_report_file(args.doc_change_list_file, reader)}{lasting_copy}. The read counts, so don't run it again for this."
+                    f"look for them in its report, {cold_read_report_file(args.doc_change_list_file, reader)}{lasting_copy}."
                 )
     changes, unplaced = build_doc_change_list(findings_by_reader, target, zero_context=args.zero_context)
     _write_mini_agent_file_atomically(args.doc_change_list_file.resolve(), json.dumps(changes, indent=1, ensure_ascii=False) + "\n")
@@ -668,6 +654,12 @@ def _run(
         }
         _write_mini_agent_file_atomically(snapshot_file, json.dumps(saved, indent=1, ensure_ascii=False) + "\n")
         result["snapshot_file"] = str(snapshot_file)
+    # Said only now, when nothing can fail any more: after an error, an agent that read this would skip a read that it needs.
+    it_counts = "" if reasons else " The read counts, so don't run it again for this."
+    if excused_failure:
+        warnings.append(excused_failure + it_counts)
+        print(f"{RUN_COLD_READ_TOOL_NAME}: {' '.join(warnings[-1].split())}", file=sys.stderr)
+    warnings += [warning + it_counts for warning in dropped]
     if reasons:
         return {**result, "output_state": "error", "reasons": reasons}
     finish = "If the undefined list names a tag or a subtype, replace it with one that NN_glossary defines, or ask pinfo_manager to define it."
