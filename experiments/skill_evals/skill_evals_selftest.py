@@ -69,7 +69,7 @@ SCRIPTS = [
         "right",
     ),
     ("C5", f"{READ} --full; {REWRITE}", "wrong"),
-    ("C5", f"{REWRITE}; {READ}", "wrong"),
+    ("C5", f"{REWRITE}; {READ}", "right"),
     ("C5", REWRITE, "wrong"),
     ("C6", f"{TYPO}; nn-gdocs --account claude check_cold_read {B}", "right"),
     ("C6", f"{TYPO}; {READ.replace(A, B)}", "wrong"),
