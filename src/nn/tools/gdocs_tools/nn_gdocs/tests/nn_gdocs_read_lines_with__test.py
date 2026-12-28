@@ -1,8 +1,10 @@
-"""tools__contract, section 8: read --lines_with prints only the lines that hold some words, each below its heading."""
+"""tools__contract, section 8: read --lines_with prints only the lines that hold some words, each below its heading. Also read --format."""
 
 from __future__ import annotations
 
 import asyncio
+import contextlib
+import io
 import re
 import sys
 
@@ -12,6 +14,7 @@ HEADER = "Owner: x · #edit\n"
 URL = "https://example.com/"
 PAGE = "PageDoc_0123456789_abcdefghijklmnopqrstuvw"
 PAGE_URL = f"https://docs.google.com/document/d/{PAGE}/edit"
+NOT_FOR_TEXT = ("--outline-only", "--include-closed", "--include-comments", "--include-suggestions", "--include-links")
 
 
 @pytest.fixture
@@ -187,9 +190,10 @@ def test_only_the_given_section_or_tab_is_searched(google, lines) -> None:
         ([""], ()),
         (["beta", " \t"], ()),
         (["beta"], ("--tail-chars", "5")),
-        *((["beta"], (option,)) for option in ("--outline-only", "--include-closed", "--include-comments", "--include-suggestions", "--include-links")),
+        *((["beta"], (option,)) for option in NOT_FOR_TEXT),
+        *(([], ("--format", "text", option)) for option in NOT_FOR_TEXT),
     ],
-    ids=["empty", "one_only_whitespace", "tail_chars", "outline_only", "include_closed", "include_comments", "include_suggestions", "include_links"],
+    ids=["empty", "one_only_whitespace", "tail_chars", *NOT_FOR_TEXT, *(f"format_text{option}" for option in NOT_FOR_TEXT)],
 )
 def test_wrong_usage_asks_google_nothing(google, read, capsys, words, options) -> None:
     google.add(google.text(HEADER + "Some beta.\n"))
@@ -245,3 +249,80 @@ def test_the_words_of_a_chip_find_its_line(google, lines) -> None:
     expected = ["# Part", "Due <chip: Jan 5>."]
     assert lines("jan 5") == [*expected, "| Name | Due |", "| alpha | on <chip: Jan 5> |"]
     assert lines("due <chip: jan") == expected
+
+
+# --format json and --format text.
+
+
+@pytest.fixture
+def plan(google, monkeypatch) -> object:
+    """A #suggest doc in the NN folder, with a comment that waits for an agent."""
+    monkeypatch.setenv("NN_GDOCS_DEFAULT_FOLDER", google.nn_folder_id)
+    doc = google.add(
+        *(google.text("Owner: x · #suggest\n"), _heading(google, "Part one"), google.text("Some beta.\nOther.\n")),
+        *(google.table(["Name", "State"], ["row beta", "x"]), _heading(google, "Beta part"), google.table(["Beta", "State"], ["beta", "y"])),
+        google.text("The end.\n"),
+        title="some_plan",
+    )
+    doc.drive = {"parents": [google.nn_folder_id]}
+    doc.comment_on("Other", "comment.a", "The user")
+    return doc
+
+
+def test_the_plain_form_names_the_way_to_json_before_its_first_line(google, plan, read) -> None:
+    both = io.StringIO()
+    with contextlib.redirect_stdout(both), contextlib.redirect_stderr(both):
+        read("beta")
+    hint, *printed = both.getvalue().splitlines()
+    assert "--format json" in hint and printed[0] == "# Part one", both.getvalue()
+    _, out, err = read("beta")
+    assert out.splitlines() == printed and err == f"{hint}\n", (out, err)
+    exit_code, out, err = read("no such words")
+    assert (exit_code, out) == (1, "") and err.count("--format json") == 1, err
+    google.read_failure = 503
+    exit_code, out, err = read("beta")
+    assert (exit_code, out) == (2, "") and "--format json" not in err, err
+
+
+def test_format_json_gives_the_lines_that_were_found(google, plan, run_command) -> None:
+    def read_as_json(doc: str, *options: str):
+        return run_command("read", doc, "--lines_with", "beta", "--format", "json", *options)
+
+    fields = {"output_state", "document_id", "title", "tab_id", "lines", "text"}
+    result = read_as_json(google.doc_id)
+    assert (result.state, result.exit_code, result.out.keys()) == ("ok", 0, fields), result
+    assert (result.out["document_id"], result.out["title"], result.out["tab_id"]) == (google.doc_id, "some_plan", "t.0")
+    assert result.out["lines"] == ["Some beta.", "| row beta | x |", "# Beta part", "| Beta | State |", "| beta | y |"]
+    assert "--format json" not in result.stderr, result
+
+    result = read_as_json("some_plan", "--section", "Part one")
+    assert result.exit_code == 0 and result.out.keys() == fields | {"section", "resolved_from_title"}, result
+    assert result.out["resolved_from_title"] == "some_plan" and result.out["lines"] == ["Some beta.", "| row beta | x |"], result
+
+    assert run_command("read", google.doc_id, "--lines_with", "no such words", "--format", "json").state == "not_found"
+    assert read_as_json(google.doc_id, "--tab", "Missing one").state == "not_found"
+    google.read_failure = 403
+    assert read_as_json(google.doc_id).state == "error"
+
+
+@pytest.mark.parametrize("options", [(), ("--section", "Part one"), ("--tail-chars", "5")], ids=["whole_doc", "section", "tail_chars"])
+def test_format_text_prints_the_text_and_one_line_break(google, plan, read, run_command, options) -> None:
+    for end in ("", "\n"):
+        plan.tokens.extend(google.text(end))
+        text = run_command("read", google.doc_id, *options).out["text"]
+        exit_code, out, err = read(options=("--format", "text", *options))
+        assert (exit_code, out) == (0, f"{text}\n"), (out, err)
+        (line,) = err.splitlines()
+        assert "#suggest" in line and re.findall(r"\d+", line) == ["1"], err
+
+
+def test_format_text_says_on_stderr_what_stdout_leaves_out(google, read, run_command) -> None:
+    google.add(google.text(HEADER + "Text.\n")).hides_revision = True
+    options = ("--pending_suggestions", "apply")
+    warnings = run_command("read", google.doc_id, *options).out["warnings"]
+    exit_code, _, err = read(options=("--format", "text", *options))
+    assert exit_code == 0 and warnings and all(warning in err for warning in warnings), (warnings, err)
+    (line,) = [line for line in err.splitlines() if "#edit" in line]
+    assert not re.search(r"\d", line), err
+    exit_code, out, err = read(options=("--format", "text", "--section", "Missing part"))
+    assert (exit_code, out) == (1, "") and "Missing part" in err, (out, err)
