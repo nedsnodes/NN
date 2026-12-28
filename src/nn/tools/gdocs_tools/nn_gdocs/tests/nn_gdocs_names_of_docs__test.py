@@ -349,6 +349,14 @@ IN_PLACE_OF_CODE = {
         "* Run this:\n$ cat tools__contract\n$ ls",
         "kept",
     ),
+    "more_lines_in_place_of_the_first_item": (
+        "edit",
+        "- $ alpha\n- $ bravo",
+        "- alpha\n- bravo",
+        "One.\nTwo.\n- bravo",
+        "* $ One.\n$ Two.\n* $ bravo",
+        "kept",
+    ),
     "item_in_place_of_a_whole_block": ("edit", "$ ```\n$ code\n$ ```", "```\ncode\n```", "- it tools__contract", "* it <tools__contract>", "dropped"),
     "item_added_between_two_lines_that_stay": (
         "edit",
