@@ -252,12 +252,10 @@ def read_last_use(paths: DocumentationExpertPaths) -> LastUse:
 
 
 def record_last_use(paths: DocumentationExpertPaths, *, cache_used_at: float, asked_at: float = 0.0) -> None:
-    # Asks end at the same time, so without the lock one could write over the newer times of another.
-    with hold_lock(paths.home / "last_use.lock", wait_s=10):
-        last = read_last_use(paths)
-        # An ask that began before the newest use may end after it, so never go back in time.
-        latest = LastUse(cache_used_at=max(last.cache_used_at, cache_used_at), asked_at=max(last.asked_at, asked_at))
-        write_file_atomically(paths.last_use_file, json.dumps(asdict(latest)) + "\n")
+    last = read_last_use(paths)
+    # An ask that began before the newest use may end after it, so never go back in time.
+    latest = LastUse(cache_used_at=max(last.cache_used_at, cache_used_at), asked_at=max(last.asked_at, asked_at))
+    write_file_atomically(paths.last_use_file, json.dumps(asdict(latest)) + "\n")
 
 
 def is_cache_warm(paths: DocumentationExpertPaths, now: float) -> bool:

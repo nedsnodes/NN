@@ -317,7 +317,9 @@ def keep_expert_warm(
     clock: Callable[[], float],
 ) -> str:
     """Renew the provider's cache if it is about to expire while the expert is in use; the caller holds the refresh lock."""
-    if fetch and not dry_run:
+    if dry_run:
+        output["planned_actions"] = ["fetch origin main"] if fetch else []
+    elif fetch:
         run_git(paths, ["fetch", "--quiet", "origin", "main"], run)
     state = read_state(paths, config)
     last, started = read_last_use(paths), clock()
@@ -330,7 +332,7 @@ def keep_expert_warm(
     else:
         output.update(action="keep_warm", why="the cache was about to expire, and someone asked in the last two hours", changed=True)
         if dry_run:
-            output["planned_actions"] = ["send the warm session one short prompt"]
+            output["planned_actions"].append("send the warm session one short prompt")
             return "current"
         source = paths.transcript(state["warm_session_id"])
         if not source.is_file():
@@ -351,14 +353,15 @@ def keep_expert_warm(
             )
         except AgentSessionForkError as error:
             fork_state, fork_output["reasons"] = "error", [str(error)]
+        transcript = paths.transcript(fork_output["fork_session_id"]) if fork_output.get("fork_session_id") else None
+        if transcript is not None:
+            output["cost_usd"] = price_new_model_calls(transcript, source)
+            transcript.unlink(missing_ok=True)
         if fork_state != "forked":
             raise DocumentationExpertError(
                 f"the call that keeps the cache warm failed ({'; '.join(fork_output['reasons'])}). Nothing to do: the next run tries again, and asks still work."
             )
         record_last_use(paths, cache_used_at=started)
-        transcript = paths.transcript(fork_output["fork_session_id"])
-        output["cost_usd"] = price_new_model_calls(transcript, source)
-        transcript.unlink(missing_ok=True)
         return "current"
     output.update(action="none", why=why)
     return "current"
