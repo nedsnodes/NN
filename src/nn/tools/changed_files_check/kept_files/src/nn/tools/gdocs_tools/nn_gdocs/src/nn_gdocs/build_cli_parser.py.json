@@ -1,0 +1,8 @@
+{
+  "path": "src/nn/tools/gdocs_tools/nn_gdocs/src/nn_gdocs/build_cli_parser.py",
+  "maker": "gdocs_tools_coder",
+  "rules": [
+    "program_file_length.program_file_length"
+  ],
+  "reason": "It is one function that lists every command with its options and help; cutting it up would be more than a move of code."
+}
