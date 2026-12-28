@@ -193,17 +193,6 @@ def test_no_nn_gdocs_anywhere_is_an_error_for_export_but_not_for_the_gate_alone(
 # The config (1.1)
 
 
-@pytest.mark.parametrize("arguments, code", [(["--help"], 0), (["--no-such-option"], 2)])
-def test_help_exits_0_and_a_bad_argument_2_with_no_json(setup: Setup, arguments: list[str], code: int) -> None:
-    with pytest.raises(SystemExit) as stopped:
-        setup.run(*arguments)
-    assert stopped.value.code == code and not setup.capsys.readouterr().out.startswith("{")
-
-
-def test_neither_export_nor_verify_gate_is_an_error(setup: Setup) -> None:
-    assert setup.run()[0] == 2
-
-
 @pytest.mark.parametrize("content", [None, "{", '{"doc_export_map": {"DOC": "src/nn/a.md"}}', '{"account": "claude"}'])
 def test_a_config_that_is_missing_or_bad_is_named_and_nothing_changes(setup: Setup, content: str | None) -> None:
     setup.config.unlink()
@@ -225,11 +214,6 @@ def test_forbidden_substrings_must_be_a_list_of_non_empty_texts(setup: Setup, co
     setup.configure({A: "src/nn/a.md"}, forbidden_substrings=forbidden)
     before = snapshot(setup.repo)
     assert (setup.run(command)[0], snapshot(setup.repo)) == (2, before)
-
-
-def test_unknown_config_fields_are_ignored(setup: Setup) -> None:
-    setup.configure({A: "src/nn/a.md"}, something_new=[1])
-    assert setup.run("--export")[0] == 0
 
 
 def test_config_fields_are_attributes_with_the_promised_defaults(setup: Setup) -> None:
@@ -555,10 +539,48 @@ def test_a_bare_address_becomes_the_path_only_for_an_exported_or_redirected_doc(
     assert rewrite(bare) == bare
 
 
-def test_a_bare_private_address_reaches_the_file_and_the_gate_rejects_it(setup: Setup) -> None:
+@pytest.mark.parametrize(
+    "around, ending", [("See URL, then go.", "/edit"), ("See URL.", "/edit#heading=h.abc"), ("Open `URL` now.", "/edit?tab=t.0"), ("See **URL** now.", "/edit")]
+)
+def test_what_stands_around_a_bare_address_stays(around: str, ending: str) -> None:
+    before, after = around.split("URL")
+    out = rewrite(f"{before}{DOC_URL}{A}{ending}{after}\n").removesuffix("\n")
+    assert out.startswith(before) and out.endswith(after)
+    assert os.path.normpath(os.path.join("src/nn/x", out[len(before) : len(out) - len(after)])) == "src/nn/x/near.md"
+
+
+def test_an_address_in_the_text_of_a_link_changes_too() -> None:
+    address = f"{DOC_URL}{A}/edit"
+    address_as_text = address.replace("_", "\\_")  # as nn-gdocs writes it
+    out = rewrite(f"See [{address_as_text}]({address}).\n")
+    text = out.removeprefix("See [").partition("](")[0]
+    assert os.path.normpath(os.path.join("src/nn/x", text)) == "src/nn/x/near.md"
+    assert link_goes_to(out) == "src/nn/x/near.md"
+
+
+@pytest.mark.parametrize(
+    "around, query, page",
+    [
+        ("See [Page](URL).\n", "q=https%3A%2F%2Fexample.com%2Fmy%2520page%2529&sa=D", "https://example.com/my%20page%29"),
+        ("See URL now.\n", "q=https://example.com/my%2520page&sa=D", "https://example.com/my%20page"),
+        ("See [Page](URL).\n", "q=https://example.com/s?a%3D1%26b%3D2%23part&sa=D", "https://example.com/s?a=1&b=2#part"),
+    ],
+)
+def test_an_address_through_google_becomes_the_address_it_leads_to(around: str, query: str, page: str) -> None:
+    assert rewrite(around.replace("URL", f"https://www.google.com/url?{query}")) == around.replace("URL", page)
+
+
+ESCAPED_PRIVATE = PRIVATE.replace("_", "\\_")  # as nn-gdocs writes an ID in text
+
+
+@pytest.mark.parametrize("markdown", [f"See {DOC_URL}{PRIVATE}/edit now.\n", f"See [{DOC_URL}{ESCAPED_PRIVATE}/edit]({DOC_URL}{PRIVATE}/edit) now.\n"])
+def test_a_private_address_that_can_be_read_reaches_the_file_and_the_gate_rejects_it(setup: Setup, markdown: str) -> None:
     setup.configure({A: "src/nn/a.md"}, drive_only_ids=[PRIVATE])
-    setup.docs({A: {"markdown": f"See {DOC_URL}{PRIVATE}/edit now.\n"}})
-    assert setup.run("--export")[0] == 1
+    setup.docs({A: {"markdown": markdown}})
+    code, output = setup.run("--export")
+    assert (code, output["output_state"]) == (1, "gate_failed")
+    assert any("src/nn/a.md" in error for error in output["gate"]["errors"])
+    assert "PRIVATE" not in setup.printed
 
 
 def test_all_other_text_stays_the_same() -> None:
@@ -648,6 +670,16 @@ def test_a_secret_fails_the_gate_and_is_located_but_never_repeated(setup: Setup,
     code, output = setup.run("--verify-gate")
     assert (code, output["output_state"], output["gate"]["ok"]) == (1, "gate_failed", False)
     assert found_on_line_3(output, path)
+    assert secret.lower() not in setup.printed.lower()
+
+
+@pytest.mark.parametrize("secret", ["home/alice", "alice@example.com", "hush-hush"])
+def test_a_secret_in_a_link_to_a_missing_file_is_never_repeated(setup: Setup, secret: str) -> None:
+    setup.configure({A: "src/nn/a.md"}, forbidden_substrings=["Hush-Hush"])
+    write(setup.repo / "src/nn/a.md", f"# A\n\n[Gone](../{secret}/gone.md)\n")
+    setup.manifest("src/nn/a.md")
+    code, output = setup.run("--verify-gate")
+    assert (code, found_on_line_3(output, "src/nn/a.md")) == (1, True)
     assert secret.lower() not in setup.printed.lower()
 
 
@@ -799,22 +831,6 @@ def test_reasons_holds_the_first_50_errors_and_the_gate_holds_all(setup: Setup) 
     output = setup.run("--verify-gate")[1]
     assert len(output["gate"]["errors"]) == 60
     assert output["reasons"] == output["gate"]["errors"][:50]
-
-
-def test_the_gate_counts_the_files_and_links_it_checked(setup: Setup) -> None:
-    write(setup.repo / "src/nn/a.md", "[B](./sub/b.md)\n")
-    write(setup.repo / "src/nn/sub/b.md", "# B\n")
-    setup.manifest("src/nn/a.md", "src/nn/sub/b.md")
-    gate = setup.run("--verify-gate")[1]["gate"]
-    assert (gate["ok"], gate["files_checked"], gate["relative_links_checked"], gate["errors"]) == (True, 3, 1, [])
-
-
-def test_export_counts_docs_and_suggestions(setup: Setup) -> None:
-    setup.configure({A: "src/nn/a.md", B: "src/nn/sub/b.md", AGENTS: "src/nn/c.md"})
-    no_ids = {"markdown": "# C\n"}
-    setup.docs({A: {"markdown": "# A\n", "ids": ["suggest.1", "suggest.2"]}, B: {"markdown": "# B\n", "ids": ["suggest.3"]}, AGENTS: no_ids})
-    export = setup.run("--export")[1]["export"]
-    assert (export["exported_count"], export["docs_with_applied_suggestions"], export["total_applied_suggestion_ids"]) == (3, 2, 3)
 
 
 # The functions (1.6)

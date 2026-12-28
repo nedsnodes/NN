@@ -247,9 +247,10 @@ def compare_parent(doc: Doc, header: DocHeader, tree: DocTree) -> dict[str, str]
         return None if not header.parent_is_link and now == expected.name else fix
     current = tree.docs.get(header.parent_id) if header.parent_id != doc.doc_id else None
     below_expected = current is not None and expected.system_folder != "" and f"{current.system_folder}/".startswith(f"{expected.system_folder}/")
-    if tree.main_pages.get(doc.system_folder) == doc and current and f"{current.system_folder}/".startswith(f"{doc.system_folder}/"):
+    is_main_page = tree.main_pages.get(doc.system_folder) == doc
+    if is_main_page and current and f"{current.system_folder}/".startswith(f"{doc.system_folder}/"):
         return fix  # a system's own page can't have a parent inside the system
-    if current and current.subtype != "AA" and (below_expected or current.system_folder == doc.system_folder != ""):
+    if current and current.subtype != "AA" and not is_main_page and (below_expected or current.system_folder == doc.system_folder != ""):
         return None
     if current and current.subtype == "AA" and current.system_folder == doc.system_folder != "":
         return None

@@ -18,9 +18,7 @@ Run it as uv run --project ~/NN python -m nn.pinfo.docs_system.plain_text_master
 
 from __future__ import annotations
 
-import argparse
 import hashlib
-import json
 import os
 import subprocess
 import sys
@@ -30,10 +28,12 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+from nn.common.command_frame__common import ToolArgumentParser, print_tool_output
 from nn.common.nn_agents_config__common import NnAgentsConfigError, nn_agents_config_path, read_nn_agents_config
 from nn.common.nn_gdocs_run__common import NnGdocsError, run_nn_gdocs
 
 _TOOL_NAME = "plain_text_masters_export"
+_EXIT_CODES = {"exported": 0, "clean": 0, "differs": 1}
 
 # master title -> file path relative to the repo root
 PLAIN_TEXT_MASTERS: dict[str, str] = {
@@ -134,7 +134,7 @@ def master_file_text(title: str, doc: dict[str, Any]) -> str:
     if doc.get("suggestions"):  # a read with the suggestions applied lists none
         raise PlainTextMastersError(
             f"{title} has pending suggestions, and anyone with its link may be able to open it, so someone outside NN could have made them. "
-            "Accept or reject them, or stop sharing the doc by link, then export again"
+            "Only the user may accept them or stop sharing the doc by link; an agent can reject its own. Then export again"
         )
     header, text = doc.get("header_before_first_hr") or "", doc.get("text") or ""
     if not header or not text.startswith(header):
@@ -220,14 +220,14 @@ def export_plain_text_masters(repo_root: Path, paths: MastersPaths, docs_account
 
 
 def run_plain_text_masters_export_cli(argv: list[str] | None = None, paths: MastersPaths | None = None, run: Runner = subprocess.run) -> int:
-    parser = argparse.ArgumentParser(
+    parser = ToolArgumentParser(
+        tool_name=_TOOL_NAME,
         prog="uv run python -m nn.pinfo.docs_system.plain_text_masters_export",
         description=(
             "Write each mini-agent prompt, skill and tool-instructions file from its plain-text Google Doc master, as if the master's pending suggestions were accepted. "
             "Exit 0 if every file matches or was rewritten (or would be, with --dry-run), 1 with --check if any differs, "
             "2 if it could not run."
         ),
-        allow_abbrev=False,
     )
     modes = parser.add_mutually_exclusive_group()
     modes.add_argument("--check", action="store_true", help="write nothing; exit 1 if any file differs from its master")
@@ -238,11 +238,8 @@ def run_plain_text_masters_export_cli(argv: list[str] | None = None, paths: Mast
     try:
         result = export_plain_text_masters(args.repo_root, paths or MastersPaths(), args.docs_account, run, args.check, args.dry_run)
     except Exception as exc:  # noqa: BLE001
-        sys.stderr.write(f"{_TOOL_NAME}: {exc}\n")
-        print(json.dumps({"output_state": "error", "reasons": [f"{type(exc).__name__}: {exc}"]}))
-        return 2
-    print(json.dumps(result, indent=2, ensure_ascii=False))
-    return 1 if args.check and result["files"] else 0
+        result = {"output_state": "error", "reasons": [f"{type(exc).__name__}: {exc}"]}
+    return print_tool_output(_TOOL_NAME, result, _EXIT_CODES)
 
 
 if __name__ == "__main__":

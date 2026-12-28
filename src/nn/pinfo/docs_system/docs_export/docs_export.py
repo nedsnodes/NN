@@ -1,8 +1,8 @@
 """Export NN Google Docs to Markdown, record applied suggestions in a committed manifest, and run the export gate.
 
 Plain code, no model. Reads which Google Doc goes to which file from a local JSON config file
-(default ``~/.config/nedsnodes/docs-export.json``), so no Drive IDs or machine-specific
-paths live in Git.
+(default ``~/.config/nedsnodes/docs-export.json``), so the list of docs and the machine-specific
+paths stay out of Git.
 
 Modes:
   - ``--export``: export every configured doc via ``nn-gdocs export --pending-suggestions apply`` (``exclude`` for a doc
@@ -28,8 +28,9 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
-from urllib.parse import parse_qs, unquote, urlparse
+from urllib.parse import parse_qs, urlparse
 
+from nn.common.command_frame__common import ToolArgumentParser, print_tool_output
 from nn.common.nn_gdocs_run__common import NnGdocsError, find_nn_gdocs, run_nn_gdocs
 from nn.pinfo.doc_header__common import find_header_lines, is_header_line, remove_marks
 
@@ -40,10 +41,15 @@ EXPORT_SEARCH_DIRS = ("docs", "src/nn")
 # Markdown under src/nn that isn't a docs export: plain_text_masters_export writes it.
 NON_EXPORT_SUFFIXES = ("__prompt.md", "__instructions.md")
 _TOOL_NAME = "docs_export"
+_EXIT_CODES = {"ok": 0, "gate_failed": 1}
 
+# An address ends before a space, a bracket, a code mark, a quote mark, a bold mark or a table's |, and before punctuation that ends a sentence.
+_ADDRESS_REST = r"""(?:[^\s)\]>`"*|]*[^\s)\]>`"*|.,;:!?'\\])"""
 # A browser signed in to several accounts adds /u/N/ to a doc's address; a Workspace domain adds /a/DOMAIN/.
-DOC_URL_RE = re.compile(r"https?://docs\.google\.com/(?:a/[^/\s]+/)?document/(?:u/\d+/)?d/([A-Za-z0-9_-]+)(?:/[^\s\)\]>]*)?")
-GOOGLE_REDIRECT_RE = re.compile(r"https://www\.google\.com/url\?[^\s\)\]>]+")
+DOC_URL_RE = re.compile(rf"https?://docs\.google\.com/(?:a/[^/\s]+/)?document/(?:u/\d+/)?d/([A-Za-z0-9_-]+)(?:/{_ADDRESS_REST}?)?")
+GOOGLE_REDIRECT_RE = re.compile(rf"https://www\.google\.com/url\?{_ADDRESS_REST}")
+# In ordinary text, nn-gdocs writes the _ of an address as \_, as it does everywhere.
+_ESCAPED_GOOGLE_ADDRESS_RE = re.compile(r"https?://(?:docs|drive|www)\.google\.com/[^\s)\]>`]*\\_[^\s)\]>`]*")
 REF_DEF_RE = re.compile(r"^\[([^\]]+)\]:\s*<?([^>\s]+)>?\s*$", re.MULTILINE)
 # A link's text may hold escaped brackets, and pairs of brackets one level deep. It ends at a blank line at the latest,
 # or a long text full of escaped brackets would take seconds to search.
@@ -56,7 +62,7 @@ REF_LINK_MD_RE = re.compile(r"^\[([^\]]+)\]:\s*<?([^>\s#]+?\.md)(?:#[^>\s]+)?>?\
 # Any Google Docs or Drive address. One that isn't a Google Doc (an image, folder or sheet) is never exported.
 DRIVE_URL_RE = re.compile(r"https?://(?:docs|drive)\.google\.com/")
 # Whatever the address's form, a run of 15 or more ID characters in it is taken as a Drive ID.
-REAL_DRIVE_URL_RE = re.compile(r"(?:docs|drive)\.google\.com/[^\s)\]>`]*?[A-Za-z0-9_-]{15,}")
+REAL_DRIVE_URL_RE = re.compile(r"(?:docs|drive)\.google\.com/[^\s)\]>`]*?(?:[A-Za-z0-9_-]|\\_){15,}")
 # A real account or volume name starts with a word character, so placeholders such as `/Users/...` pass.
 PRIVATE_PATH_RE = re.compile(r"/(?:Users|Volumes|home)/\w[\w.-]*", re.IGNORECASE)
 # Claude Code names transcript folders after the path with / as -, so -Users-NAME-NN leaks the account name too.
@@ -142,7 +148,7 @@ def unwrap_google_redirect(url: str) -> str:
     if url.startswith("https://www.google.com/url?"):
         qs = parse_qs(urlparse(url).query)
         if qs.get("q"):
-            return unquote(qs["q"][0])
+            return qs["q"][0]  # parse_qs has decoded it
     return url
 
 
@@ -170,13 +176,14 @@ def rewrite_links(
     """Rewrite links to exported Google Docs as relative ``.md`` paths; turn links to any other Google Doc into plain text.
 
     A Google Doc is Drive-only when it is listed in ``drive_only_ids`` or has no path in ``doc_export_map`` or
-    ``redirect_map``. Every other Drive item (an image, folder or sheet) is Drive-only too. Its link keeps the link text followed by `` (Drive only)``, so no Drive ID reaches Git.
+    ``redirect_map``. Every other Drive item (an image, folder or sheet) is Drive-only too. Its link keeps the link text followed by `` (Drive only)``, so no link that a reader of the repo can't open reaches Git.
     A bare Drive URL with no link text is left as is for the export gate to reject.
     When ``unlisted_ids_out`` is given, the ID of each Drive-only doc not listed in ``drive_only_ids`` is added
     to it, so the caller can warn: such a doc may be a public doc missing from ``doc_export_map``.
     """
     redir = redirect_map or {}
-    md = GOOGLE_REDIRECT_RE.sub(lambda m: unwrap_google_redirect(m.group(0)), markdown)
+    md = _ESCAPED_GOOGLE_ADDRESS_RE.sub(lambda m: m.group(0).replace("\\_", "_"), markdown)
+    md = GOOGLE_REDIRECT_RE.sub(lambda m: unwrap_google_redirect(m.group(0)), md)
 
     def _export_target(did: str, *, record_unlisted: bool = True) -> str | None:
         if did in drive_only_ids:
@@ -354,9 +361,13 @@ def _strip_inline_code(text: str) -> str:
     return INLINE_CODE_RE.sub("", text)
 
 
+def _line_number(text: str, offset: int) -> int:
+    return text.count("\n", 0, offset) + 1
+
+
 def _drive_url_errors(rel: str, text: str) -> list[str]:
-    """Report the line of each Drive URL, never the URL: CI logs are public and it holds a Drive ID."""
-    return [f"REAL DRIVE URL in {rel}:{text.count(chr(10), 0, m.start()) + 1}" for m in REAL_DRIVE_URL_RE.finditer(text)]
+    """Report the line of each Drive URL."""
+    return [f"REAL DRIVE URL in {rel}:{_line_number(text, m.start())}" for m in REAL_DRIVE_URL_RE.finditer(text)]
 
 
 def _privacy_errors(rel: str, text: str, forbidden: tuple[str, ...]) -> list[str]:
@@ -370,10 +381,8 @@ def _privacy_errors(rel: str, text: str, forbidden: tuple[str, ...]) -> list[str
     if forbidden:
         folded = text.casefold()
         for needle in forbidden:
-            offset = folded.find(needle)
-            if offset >= 0:
-                number = folded.count("\n", 0, offset) + 1
-                errors.append(f"FORBIDDEN SUBSTRING in {rel}:{number}")
+            numbers = sorted({_line_number(folded, found.start()) for found in re.finditer(re.escape(needle), folded)})
+            errors.extend(f"FORBIDDEN SUBSTRING in {rel}:{number}" for number in numbers)
     return errors
 
 
@@ -396,7 +405,10 @@ def verify_export_gate(
     repo_root: Path,
     config: ExportConfig | None = None,
 ) -> dict[str, Any]:
-    """Verify exported Markdown files + manifest against privacy, link, formatting, and suggestion rules."""
+    """Verify exported Markdown files + manifest against privacy, link, formatting, and suggestion rules.
+
+    An error names the file and the line, never the text found there: CI logs are public, and any text may hold something private.
+    """
     errors: list[str] = []
     manifest_path = repo_root / MANIFEST_REL_PATH
     manifest_files = set(load_manifest(manifest_path))
@@ -417,26 +429,20 @@ def verify_export_gate(
         errors.extend(_drive_url_errors(rel, text))
         errors.extend(_privacy_errors(rel, text, forbidden))
         for m in SUG_MARKER_RE.finditer(text):
-            errors.append(f"SUGGESTION MARKER in {rel}: {m.group(0)}")
+            errors.append(f"SUGGESTION MARKER in {rel}:{_line_number(text, m.start())}")
         for m in BULLET_HEADING_RE.finditer(text):
-            errors.append(f"BULLETED HEADING in {rel}: {m.group(0).strip()!r}")
-        for m in PLACEHOLDER_LINK_RE.finditer(_strip_inline_code(text)):
-            errors.append(f"UNBACKTICKED PLACEHOLDER LINK in {rel}: {m.group(0)!r}")
+            errors.append(f"BULLETED HEADING in {rel}:{_line_number(text, m.end())}")
+        without_code = _strip_inline_code(text)
+        for m in PLACEHOLDER_LINK_RE.finditer(without_code):
+            errors.append(f"UNBACKTICKED PLACEHOLDER LINK in {rel}:{_line_number(without_code, m.start())}")
 
-        targets: list[str] = []
-        for m in LINK_MD_RE.finditer(text):
-            t = m.group(1)
-            if not t.startswith(("http://", "https://")):
-                targets.append(t)
-        for m in REF_LINK_MD_RE.finditer(text):
-            t = m.group(2)
-            if not t.startswith(("http://", "https://")):
-                targets.append(t)
-        for t in targets:
+        targets = [(m.start(1), m.group(1)) for m in LINK_MD_RE.finditer(text)] + [(m.start(2), m.group(2)) for m in REF_LINK_MD_RE.finditer(text)]
+        for offset, target in targets:
+            if target.startswith(("http://", "https://")):
+                continue
             link_count += 1
-            resolved = (path.parent / t).resolve()
-            if not resolved.exists():
-                errors.append(f"BROKEN RELATIVE LINK in {rel}: {t}")
+            if not (path.parent / target).resolve().exists():
+                errors.append(f"BROKEN RELATIVE LINK in {rel}:{_line_number(text, offset)}")
 
     # The manifest itself holds no Drive URLs or private text, and lists exactly the exports on disk.
     manifest_text = manifest_path.read_text(encoding="utf-8") if manifest_path.exists() else ""
@@ -454,7 +460,8 @@ def verify_export_gate(
 
 
 def build_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(
+    parser = ToolArgumentParser(
+        tool_name=_TOOL_NAME,
         prog=_TOOL_NAME,
         description=(
             "Export NN Google Docs to Markdown with a committed manifest and verify the export gate. "
@@ -473,10 +480,7 @@ def run_docs_export_cli(argv: list[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
     if not args.export and not args.verify_gate:
-        msg = "Pass --export and/or --verify-gate."
-        print(f"{_TOOL_NAME}: {msg}", file=sys.stderr)
-        print(json.dumps({"output_state": "error", "reasons": [msg]}))
-        return 2
+        return print_tool_output(_TOOL_NAME, {"output_state": "error", "reasons": ["Pass --export and/or --verify-gate."]}, _EXIT_CODES)
 
     result: dict[str, Any] = {"output_state": "ok"}
     try:
@@ -506,15 +510,8 @@ def run_docs_export_cli(argv: list[str] | None = None) -> int:
         if not gate["ok"]:
             result["output_state"] = "gate_failed"
             result["reasons"] = gate["errors"][:50]
-            print(f"{_TOOL_NAME}: export gate failed with {len(gate['errors'])} error(s).", file=sys.stderr)
-            print(json.dumps(result, indent=2))
-            return 1
-
-        print(json.dumps(result, indent=2))
-        return 0
     except Exception as exc:  # noqa: BLE001 - required top-level CLI catch (JSON error + exit 2)
         msg = " ".join(str(exc).split()) or type(exc).__name__
-        print(f"{_TOOL_NAME}: {msg}", file=sys.stderr)
         # If the export had already written its files, result still says what it changed.
-        print(json.dumps({**result, "output_state": "error", "reasons": [msg]}))
-        return 2
+        result = {**result, "output_state": "error", "reasons": [msg]}
+    return print_tool_output(_TOOL_NAME, result, _EXIT_CODES)
