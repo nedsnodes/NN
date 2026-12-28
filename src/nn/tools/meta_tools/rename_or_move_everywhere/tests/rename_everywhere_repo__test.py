@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 
 import pytest
 
@@ -214,11 +215,15 @@ def _decision(find: str, new: str | None) -> Json:
 
 
 CLASHES = {
-    "cuts_a_name": ("red_car and red_car", [_decision("red_car and red", "two vans, blue")]),
-    "cuts_an_undecided_name": ("red_car and Red_Car", [_decision("red_car and Red", "two vans, blue")]),
+    "cuts_a_name": ("red_car zebra red_car", [_decision("red_car zebra red", "two vans, blue")]),
+    "cuts_an_undecided_name": ("red_car zebra Red_Car", [_decision("red_car zebra Red", "two vans, blue")]),
     "around_what_another_keeps": (
-        "red_car then green_bus",
-        [_decision("red_car then", None), _decision("red_car then green_bus", "blue_van, later yellow_tram")],
+        "red_car zebra green_bus",
+        [_decision("red_car zebra", None), _decision("red_car zebra green_bus", "blue_van, later yellow_tram")],
+    ),
+    "two_that_overlap": (
+        "old my_red_cars zebra my_red_cars end",
+        [_decision("old my_red_cars zebra", "old vans"), _decision("zebra my_red_cars end", "vans end")],
     ),
 }
 
@@ -228,11 +233,16 @@ CLASHES = {
 def test_a_decision_that_clashes_with_a_name_or_another_decision_is_an_error(trial: RenameTrial, action: str, clash: str) -> None:
     text, decisions = CLASHES[clash]
     trial.write_names([NAME, GREEN_BUS], decisions=decisions)
-    trial.commit({"a.txt": "red_car\n", "notes.txt": text, MANIFEST: '{"files": {}}'})
+    trial.commit({"a.txt": "red_car\n", "notes.txt": f"One line.\n{text}", MANIFEST: '{"files": {}}'})
     before = snapshot(trial.repo)
-    result = trial.run(action, exit_code=2)
-    assert (result["output_state"], result["changed"]) == ("error", False)
-    assert "red_car" in " ".join(result["reasons"]).lower()
+    done = trial.command(action)
+    result = json.loads(done.stdout)
+    assert (done.returncode, result["output_state"], result["changed"]) == (2, "error", False)
+    reasons = " ".join(result["reasons"])
+    assert "red_car" in reasons.lower()
+    assert "notes.txt" in reasons
+    assert re.search(r"\b2\b", reasons)
+    assert "zebra" not in done.stdout + done.stderr
     assert snapshot(trial.repo) == before
 
 

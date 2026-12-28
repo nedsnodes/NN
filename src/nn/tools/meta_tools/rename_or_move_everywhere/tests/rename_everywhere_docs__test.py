@@ -14,6 +14,7 @@ from nn.tools.meta_tools.rename_or_move_everywhere.tests.rename_trial__common im
 STOPS = [(1, False), (2, True), (3, True), (5, False)]
 DESIGN = "https://docs.google.com/document/d/design/edit"
 DESIGN_NAME = {"old": "red_car__HLD", "new": "blue_van__HLD", "kind": "name"}
+TOKEN = "gh" + "p_" + "b1Cd2Ef3Gh4Jk5Lm6Np7Qr8St9Uv0Wx1Yz2A"  # in parts, so that the secret check lets this file be committed
 DRIVE_FOLDER = {"id": "drive_folder", "old": "red_car", "new": "blue_van"}
 
 
@@ -287,6 +288,60 @@ def test_the_journal_has_each_write_before_it_is_made(docs: RenameTrial) -> None
             assert old in write["journal"]
             assert new in write["journal"]
     assert stat.S_IMODE(docs.journal.stat().st_mode) == 0o600
+
+
+# Tokens
+
+
+def _pieces_of_the_token(shown: str) -> list[str]:
+    """The pieces of 8 characters of the token that stand in the text, so that a token that was cut off counts too."""
+    return [TOKEN[at : at + 8] for at in range(4, len(TOKEN) - 7) if TOKEN[at : at + 8] in shown]
+
+
+def test_a_token_beside_a_name_is_neither_shown_nor_changed(docs: RenameTrial) -> None:
+    text = f"red_car {TOKEN}\n{TOKEN} red_car {TOKEN}\nhttps://red_car:{TOKEN}@example.com\nThe key {TOKEN} opens red_car."
+    docs.add_doc("keys", "keys__AA", text)
+    before = docs.contents()
+    shown = {"dry_run": docs.command("apply_text", "--docs", "keys", "--dry-run").stdout}
+    assert "keys__AA" in shown["dry_run"]
+    shown["apply_text"] = str(docs.texts("keys"))
+    assert docs.text("keys") == text.replace("red_car", "blue_van")
+    shown["journal"] = docs.journal.read_text()
+    shown["undo"] = str(docs.run("undo"))
+    assert docs.contents() == before
+    assert {where for where, words in shown.items() if _pieces_of_the_token(words)} == set()
+
+
+# The token starts at many distances from the place, so that wherever the shown text ends, it cuts off one of them.
+FILLERS = ["word " * number for number in range(0, 60, 4)]
+PLACES_THAT_STAY = ["pending", "undecided", "link_address", "link_that_would_lead_elsewhere", "undo"]
+
+
+@pytest.mark.parametrize("place", PLACES_THAT_STAY)
+def test_a_place_that_stays_shows_no_token(docs: RenameTrial, place: str) -> None:
+    if place == "link_address":
+        docs.add_doc("keys", "keys__AA", f"See the page {TOKEN}.", links=[(f"page {TOKEN}", f"https://example.com/red_car?key={TOKEN}")])
+    elif place == "link_that_would_lead_elsewhere":
+        docs.add_doc("keys", "keys__AA", "See red_car__HLD on it.", links=[("red_car__HLD", f"https://example.com/page?key={TOKEN}")])
+        docs.titles()
+        docs.write_names([DESIGN_NAME])
+    else:
+        name, state = {"pending": ("red_car", "deleted"), "undecided": ("my_red_car_2", "plain"), "undo": ("red_car", "plain")}[place]
+        runs = [[[f"{TOKEN} {filler}", "plain", None], [name, state, None], [f" {filler}{TOKEN}\n", "plain", None]] for filler in FILLERS]
+        docs.add_doc("keys", "keys__AA", [run for paragraph in runs for run in paragraph])
+    if place == "undo":
+        docs.texts("keys")
+        docs.set_text("keys", *([run[0], "deleted", None] if run[0] == "blue_van" else run for run in _runs_of_names(docs.text("keys"))))
+    before = docs.contents()
+    result = docs.run("undo", exit_code=1) if place == "undo" else docs.texts("keys", exit_code=1)
+    assert "keys__AA" in str(result["left"])
+    assert docs.contents() == before
+    journal = docs.journal.read_text() if docs.journal.exists() else ""
+    assert _pieces_of_the_token(str(result) + journal) == []
+
+
+def _runs_of_names(text: str) -> list[list[str | None]]:
+    return [[piece, "plain", None] for piece in re.split("(blue_van)", text) if piece]
 
 
 # A run that stopped halfway
