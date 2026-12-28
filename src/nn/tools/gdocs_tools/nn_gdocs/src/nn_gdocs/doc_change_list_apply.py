@@ -34,7 +34,7 @@ from typing import Any, Self
 
 from nn_gdocs.cold_read_check import cold_read_line
 from nn_gdocs.doc_header_edit import HEADER_DIRECT_REASON, is_calling_agent_settled, is_header_only, may_edit_header_directly
-from nn_gdocs.doc_name_links import DocNameLinker, NameFinder, find_no_names
+from nn_gdocs.doc_name_links import CodeFontVerdict, DocNameLinker, NameFinder, find_no_names
 from nn_gdocs.doc_text_index import (
     _HEADING_STYLES,
     CHECK_FOR_PAC,
@@ -66,12 +66,14 @@ from nn_gdocs.doc_text_index import (
     utf16_len,
 )
 from nn_gdocs.google_docs_client import (
+    FOUND_DOC_FIELDS,
     PARAGRAPH_KINDS,
     GoogleDocsClient,
     Replacement,
     WriteMode,
     _build_inline_link_style_requests,
     build_append_requests,
+    build_font_clear_requests,
     build_insert_comment_requests,
     build_insertion,
     build_paragraph_kind_requests,
@@ -80,7 +82,9 @@ from nn_gdocs.google_docs_client import (
     doc_name_linker,
     doc_url,
     extract_doc_and_tab,
+    found_by_title,
     how_to_change,
+    is_doc_title,
     is_thread_of_a_person,
     parse_inline_links,
     parse_new_text,
@@ -91,7 +95,8 @@ from nn_gdocs.google_docs_client import (
     threads_of_people_refusals,
     what_reply_lacks,
 )
-from nn_gdocs.nn_gdocs_errors import ApiNotFoundError, RevisionConflictError, WriteUnconfirmedError
+from nn_gdocs.nn_agents_config import nn_folder
+from nn_gdocs.nn_gdocs_errors import ApiNotFoundError, RevisionConflictError, TargetNotFoundError, WriteUnconfirmedError
 from nn_gdocs.notified_agents import asks_something, note_calling_agent
 from nn_gdocs.numbered_lines import ListItem, SettledText, list_items, settle_insertion
 
@@ -139,9 +144,11 @@ class _Located:
     build_at: Callable[[ParagraphPlace], list[dict[str, Any]]] | None = (
         None  # the requests of an insertion at a paragraph's start, or of a replacement up to there, for another kind of paragraph
     )
+    build_in_kind: Callable[[str], list[dict[str, Any]]] | None = None  # the requests of a change of words, if their paragraph gets this kind
     build_off_list: Callable[[], list[dict[str, Any]]] | None = (
         None  # for new lines that would be items of the list they go into: the requests that make them normal text instead
     )
+    font: CodeFontVerdict | None = None  # what became of the code font of the lines that a replace replaces
     settled: SettledText | None = None  # its numbered lines
     settle_again: Callable[[frozenset[int]], _Located] | None = (
         None  # the same change, with numbered lines that don't join a list at the items that start there
@@ -431,6 +438,9 @@ def plan_doc_changes(
     def find_names_at(start: int, end: int) -> NameFinder:
         return names.at(text_around(body, start, end)) if names else find_no_names
 
+    def find_names_off_code_at(fence: str | None, start: int, end: int) -> NameFinder:
+        return names.at(names.without_code_font(replace(text_around(body, start, end), fence=fence))) if names else find_no_names
+
     write_mode, mode_reason = resolve_write_mode(raw, mode, tab_id, tab_id_only)
     if header_only:
         mode_reason = HEADER_DIRECT_REASON
@@ -444,6 +454,7 @@ def plan_doc_changes(
     plan = ChangesPlan(write_mode, mode_reason, raw.get("revisionId"), full_text, results=[])
     replies: list[dict[str, Any]] = []
     appends: list[tuple[int, str]] = []
+    losing_font: dict[int, tuple[tuple[int, int, bool], ...]] = {}  # by the start of a line: see CodeFontVerdict
 
     for i, change in enumerate(changes):
         op = str(change.get("op", ""))
@@ -557,6 +568,7 @@ def plan_doc_changes(
                     continue
                 target = find_text_range(raw, find, occurrence=nth, tab_id=tab_id, tab_id_only=tab_id_only, skip_suggested_insertions=is_edit)
                 pos, match_len = hits[nth - 1]
+                verdict = verdict if isinstance(verdict := change.get("code_font_verdict"), CodeFontVerdict) else None  # only doc_draft gives one
                 if op in ("insert_after", "insert_before"):
                     if op == "insert_before":  # the same insertion, after nothing at the place where the found text starts; no link beside it spreads to it
                         target = replace(target, end_index=target.start_index, ends_on_protected_boundary=False, ends_in_link=True)
@@ -565,7 +577,12 @@ def plan_doc_changes(
                     place = paragraph_at(raw, target.end_index, tab_id=tab_id, tab_id_only=tab_id_only)
                     if place.at_start:  # text put at the start of a paragraph would take on a link that begins there
                         target = replace(target, ends_in_link=True)
-                    text = names.write_out_short_links(text, around=text_around(body, *span)) if names else text
+                    around, drops_font = text_around(body, *span), verdict is not None and verdict.code_font == "dropped"
+                    lands_in_code = verdict and names and names.takes_code_font(around)
+                    if names:
+                        text = names.write_out_short_links(
+                            text, around=names.without_code_font(replace(around, fence=verdict.fence)) if verdict and drops_font else around
+                        )
                     loc = _locate_insertion(
                         raw,
                         target,
@@ -573,15 +590,16 @@ def plan_doc_changes(
                         [i],
                         pos + match_len,
                         write_mode=write_mode,
-                        find_names_at=find_names_at,
+                        find_names_at=partial(find_names_off_code_at, verdict.fence) if verdict and drops_font else find_names_at,
                         ends_list=change.get("ends_list") is True,
                         tab_id=tab_id,
                         tab_id_only=tab_id_only,
+                        font=verdict if lands_in_code else None,
                     )
                 elif op == "replace":
                     span = (target.start_index, target.end_index)
                     plan_it = partial(plan_replacement, raw, target, find=find, text=text, preserve_link=change.get("preserve_link", True), names=names)
-                    plan_it = partial(plan_it, tab_id=tab_id, tab_id_only=tab_id_only)
+                    plan_it = partial(plan_it, tab_id=tab_id, tab_id_only=tab_id_only, verdict=verdict)
                     loc = _locate_replacement(plan_it, [i], pos, match_len, full_text[pos + match_len : pos + match_len + 1], write_mode)
                 elif op == "table_row_insert":
                     loc = _plan_table_row_insert(body, target.start_index, cells, i, tab=resolved_tab, char_starts=char_starts, names=names)
@@ -619,6 +637,8 @@ def plan_doc_changes(
             other = index_map[clash.indices[0]] if index_map else clash.indices[0]
             plan.results.append(_refuse(i, op, "overlaps_other_change", f"overlaps change {other} in this batch; merge the two into one change"))
             continue
+        if op in ("replace", "insert_after", "insert_before") and verdict and verdict.staying:
+            losing_font[verdict.line_start] = verdict.staying
         plan.located.append(loc)
         plan.results.append({"index": i, "op": op, "status": "would_apply", **({} if loc.cells is None else {"cells": loc.cells})})
 
@@ -632,6 +652,9 @@ def plan_doc_changes(
     for heading in (o for o in plan.located if o.kind and o.makes_heading):  # a number in one is ordinary text, so nobody has to be told
         for words in (o for o in plan.located if o.settled and "\n" not in o.new_text and heading.start <= o.start < heading.paragraph_end):
             words.settled = None
+    for kind_set in (o for o in plan.located if o.kind and o.requests):  # in a heading, glossary terms aren't green
+        for words in (o for o in plan.located if o.build_in_kind and (kind_set.sets_kind_at or 0) <= o.start < kind_set.paragraph_end):
+            words.requests = words.build_in_kind(kind_set.kind)
     for kind_set in (o for o in plan.located if o.leaves_list):
         for new_lines in (o for o in plan.located if o.build_off_list and kind_set.start < o.start < kind_set.paragraph_end):
             new_lines.requests = new_lines.build_off_list()
@@ -672,7 +695,19 @@ def plan_doc_changes(
     # Rows stacked below one row go in last first: each lands directly below the anchor row, above the ones before it.
     # A paragraph's kind is set after every change from its first character on, and before anything is put in front of that.
     key = lambda o: (o.start, o.start + 0.5 if o.kind else o.end, bool(appended & set(o.indices)), o.row_insert and o.indices[0])
-    for loc in sorted(plan.located, key=key, reverse=True):
+    ordered = sorted(plan.located, key=key, reverse=True)
+    for line_start, staying in sorted(losing_font.items(), reverse=True):  # after the changes of that line, and of lines put in at its start
+        made = next((n for n, loc in enumerate(ordered) if loc.start < line_start), len(ordered))
+        after = [request for loc in ordered[:made] for request in loc.requests]
+        clears = [
+            request
+            for start, end, is_link in sorted(staying, reverse=True)
+            for request in build_font_clear_requests(
+                raw, start, end, is_link=is_link, after=after, write_mode=plan.write_mode, tab_id=tab_id, tab_id_only=tab_id_only
+            )
+        ]
+        ordered.insert(made, _Located([], line_start, line_start, clears))
+    for loc in ordered:
         plan.requests.extend(loc.requests)
     plan.requests.extend(replies)
     return plan
@@ -690,6 +725,7 @@ def _locate_insertion(
     ends_list: bool,
     tab_id: str | None,
     tab_id_only: bool,
+    font: CodeFontVerdict | None,
     without_items: Collection[int] = (),
 ) -> _Located:
     """Place text, with its short links written out, right behind target. ``without_items``: see ``settle_insertion``."""
@@ -697,19 +733,31 @@ def _locate_insertion(
     place = paragraph_at(raw, at, tab_id=tab_id, tab_id_only=tab_id_only)
     ends_list = ends_list or place.paragraph_start in without_items
     settled = settle_insertion(raw, at, text, tab_id=tab_id, tab_id_only=tab_id_only, without_items=without_items)
+    kinds: list[str] = []  # the one that the paragraph above the new lines gets by another change
+
+    def find_names(index: int) -> NameFinder:
+        found = find_names_at(index, index)
+        return _find_names_below_words(found, is_heading=kinds[-1][0] == "h") if kinds and index == at else found
+
+    def build_in_kind(kind: str) -> list[dict[str, Any]]:
+        kinds.append(kind)
+        return build(place)
+
     build = partial(
         _insert_requests,
         raw,
         settled,
         target,
         write_mode=write_mode,
-        find_names_at=lambda index: find_names_at(index, index),
+        find_names_at=find_names,
         ends_list=ends_list,
+        replaces_code=font is not None,
         tab_id=tab_id,
         tab_id_only=tab_id_only,
     )
     new = parse_new_text(settled.text, place, at_start=place.at_start)
     loc = _Located(indices, at, at, build(place), text_pos=text_pos, new_text=new.plain, starts_line=place.at_start, settled=settled)
+    loc.font = font if font and font.in_doubt else None
     loc.makes_heading = bool(new.headings)
     if settled.items_beside or settled.items_filled:
         loc.settle_again = lambda starts: _locate_insertion(
@@ -723,8 +771,13 @@ def _locate_insertion(
             ends_list=ends_list,
             tab_id=tab_id,
             tab_id_only=tab_id_only,
+            font=font,
             without_items=starts,
         )
+    if "\n" not in new.plain:
+        loc.build_in_kind = lambda kind: build(place_of_kind(place, kind))
+    elif not place.at_start:
+        loc.build_in_kind = build_in_kind
     if place.bulleted and "\n" in new.plain and not (new.marked_lines or ends_list):
         loc.build_off_list = partial(build, place, ends_list=True)
     if place.below and "\n" in new.plain:
@@ -794,19 +847,26 @@ def _locate_replacement(
     write_mode: WriteMode,
     without_items: Collection[int] = (),
 ) -> _Located:
-    planned = plan_it(without_items=without_items)
+    asked = plan_it(without_items=without_items)
+    planned, pos, size, follows = asked.narrowed or asked, text_pos, old_len, next_char
+    if asked.narrowed:
+        pos += sum(len(line) + 1 for line in asked.target.text.split("\n")[: asked.lines_above])
+        size, follows = len(planned.target.text), "\n" if asked.lines_below else next_char
     target, first, last, headings = planned.target, planned.first, planned.last, planned.headings
     leaves_list = "\n" in planned.plain_text and first.paragraph_start in without_items
     reqs = planned.build_requests(write_mode, leaves_list=leaves_list)  # none if nothing changes, but the change is still placed, so that every check sees it
     new_text = planned.text_in_doc(write_mode)
-    loc = _Located(indices, target.start_index, target.end_index, reqs, text_pos=text_pos, old_len=old_len, new_text=new_text)
-    loc.starts_line, loc.settled, loc.next_char = first.at_start, planned.settled, next_char
+    loc = _Located(indices, target.start_index, target.end_index, reqs, text_pos=pos, old_len=size, new_text=new_text)
+    loc.starts_line, loc.settled, loc.next_char = first.at_start, planned.settled, follows
     loc.makes_heading = bool(headings)
     loc.items_gone = planned.items_gone
+    loc.font = planned.font_to_tell if reqs else None
     if planned.settled.items_beside or planned.settled.items_filled:
         loc.settle_again = lambda starts: _locate_replacement(plan_it, indices, text_pos, old_len, next_char, write_mode, starts)
     if reqs and first.bulleted and "\n" in new_text and not planned.is_marked:
         loc.build_off_list = partial(planned.build_requests, write_mode, leaves_list=True)
+    if reqs and "\n" not in target.text + new_text:
+        loc.build_in_kind = lambda kind: planned.build_requests(write_mode, place_of_kind(last, kind))
     if reqs and last.below and "\n" in new_text:
         loc.heading_end, loc.build_below_heading = last, partial(planned.build_requests, write_mode)
     if reqs and "\n" in target.text and last.at_start:
@@ -814,7 +874,9 @@ def _locate_replacement(
     becomes_item = planned.list_lines | planned.numbers.new_lists
     if reqs and first.at_start and (0 in becomes_item or 0 in headings):
         loc.sets_kind_at = first.paragraph_start
-        loc.becomes = f"h{headings[0]}" if 0 in headings else "bullet" if 0 in planned.list_lines else "number"
+        # One suggested line for several paragraphs goes in the last one, so until it is accepted the first one keeps its kind.
+        if write_mode == "EDIT" or "\n" not in target.text or "\n" in planned.plain_text:
+            loc.becomes = f"h{headings[0]}" if 0 in headings else "bullet" if 0 in planned.list_lines else "number"
     last_line = planned.plain_text.count("\n")
     if reqs and "\n" in target.text and (last_line in becomes_item or last_line in headings or planned.restyles_last_paragraph):
         loc.sets_last_kind_at = last.paragraph_start
@@ -945,6 +1007,11 @@ def _find_names_in_cell(find_names: NameFinder, cell: dict[str, Any]) -> NameFin
     """The finder for text whose every line takes the cell's paragraph style, which may be a heading's."""
     is_heading = (cell["content"][0].get("paragraph", {}).get("paragraphStyle") or {}).get("namedStyleType") in _HEADING_STYLES
     return lambda text, links, _in_headings: find_names(text, links, range(text.count("\n") + 1) if is_heading else ())
+
+
+def _find_names_below_words(find_names: NameFinder, *, is_heading: bool) -> NameFinder:
+    """The finder for lines whose first goes on with a paragraph that another change makes a heading, or no heading any more."""
+    return lambda text, links, in_headings: find_names(text, links, {*in_headings, 0} if is_heading else {*in_headings} - {0})
 
 
 def _reads_as(typed: str, read: str) -> bool:
@@ -1370,7 +1437,13 @@ def _apply_in_one_mode(
             if loc.cells is None:  # where a row was deleted, the next row's text would be taken for it
                 res["paragraph"] = _paragraph_at(after_text, found + len(loc.new_text) - len(loc.new_text.lstrip("\n")))
             if suggestions and loc.requests and found < len(char_starts) and not loc.kind:
-                res["suggestion_ids"] = sorted(suggestions.ids_of(loc, found, char_starts, char_ends))
+                ids = suggestions.ids_of(loc, found, char_starts, char_ends)
+                verdict = changes[local].get("code_font_verdict")
+                if isinstance(verdict, CodeFontVerdict) and verdict.staying:  # the words that stay are in front of the new text or behind it
+                    ends = (char_starts[found], char_starts[min(found + len(loc.new_text), len(char_starts) - 1)])
+                    first, last = (paragraph_at(latest, at, tab_id=tab_id, tab_id_only=tab_id_only) for at in ends)
+                    ids |= _ids_in(suggestions.text_styles, [(first.paragraph_start, last.paragraph_end)])
+                res["suggestion_ids"] = sorted(ids)
         else:
             res["status"] = "unverified"
             is_as_planned = False
@@ -1380,9 +1453,10 @@ def _apply_in_one_mode(
     if written and not whole_doc_matches and is_as_planned and not reread_failed:
         warnings.append("The re-read differs from the planned text outside these changes; another writer may have edited the doc at the same time.")
 
-    warnings += plan.number_warnings(numbers_now)
+    font_tab = tab_id and select_tab(raw, tab_id=tab_id, id_only=tab_id_only)[1]  # a title can hold spaces
+    font_warnings = dict.fromkeys(loc.font.warning(client.account, doc_id, font_tab, plan.write_mode, dry_run=dry_run) for loc in plan.located if loc.font)
+    warnings += [*plan.number_warnings(numbers_now), *font_warnings]
     state, reasons = _outcome(plan.results, written=written)
-    line = cold_read_line(latest)
     return {
         "output_state": state,
         "how_to_change": how_to_change(latest, tab_id, tab_id_only),
@@ -1397,7 +1471,7 @@ def _apply_in_one_mode(
         "changes": plan.results,
         "reasons": reasons,
         "warnings": warnings,
-        **({"cold_read": line} if line else {}),
+        "cold_read": cold_read_line(latest),
         WAITS_FOR_USER: written and (is_suggested or has_asked) and not is_calling_agent_settled(latest),
     }
 
@@ -1531,8 +1605,8 @@ def apply_doc_changes(
         state, reasons = state if conflict else "error", [failure, *(r for r in suggested["reasons"][:-1])]
     latest = suggested if failure else edited
     mixed = {
-        **{k: v for k, v in suggested.items() if k != "cold_read"},
-        **({"cold_read": latest["cold_read"]} if latest.get("cold_read") else {}),
+        **suggested,
+        "cold_read": latest["cold_read"],
         "output_state": state,
         "changed": changed,
         "write_mode": "MIXED",
@@ -1544,6 +1618,21 @@ def apply_doc_changes(
         WAITS_FOR_USER: suggested[WAITS_FOR_USER] or edited.get(WAITS_FOR_USER, False),
     }
     return with_name_warnings(mixed)
+
+
+def _find_docs_by_title(client: GoogleDocsClient, doc_refs: list[str]) -> dict[str, tuple[str, str] | ValueError]:
+    """(ID, title) for each doc that is named by its exact title, or why it can't be found, with one look at the NN folder for all of them."""
+    folder = nn_folder()
+    titles = [ref for ref in dict.fromkeys(doc_refs) if is_doc_title(ref, folder)]
+    files = client.list_folder(folder) if titles else []
+    found: dict[str, tuple[str, str] | ValueError] = {}
+    for ref in titles:
+        try:
+            doc_id, title = client.resolve_doc_title(ref, folder, files=files)
+            found[ref] = (doc_id, str(title))
+        except ValueError as exc:
+            found[ref] = exc
+    return found
 
 
 def apply_doc_change_list(
@@ -1558,33 +1647,52 @@ def apply_doc_change_list(
 ) -> dict[str, Any]:
     """Apply a doc_change_list that may span several docs: group by each change's "doc" (else default_doc), one batch per doc.
 
-    One doc returns that doc's result unchanged. Several docs return {"output_state", "docs": [...]}, where each change's
+    A doc is an ID, a URL or an exact title. One doc returns that doc's result unchanged. Several docs return {"output_state", "docs": [...]}, where each change's
     "index" is its position in the caller's list. A doc that fails is reported and the other docs still run. "changed" is None
     where a write may or may not have landed.
     """
     if not isinstance(changes, list) or not changes or not all(isinstance(c, dict) for c in changes):
         raise ValueError("changes must be a non-empty list of change objects.")
-    groups: dict[tuple[str, str | None], tuple[str, list[int]]] = {}  # (doc ID, URL tab) -> (doc as first given, indices)
-    for i, change in enumerate(changes):
-        doc = change.get("doc") or default_doc
-        if not doc:
-            raise ValueError(f'change {i} names no doc; give it a "doc" field or pass the doc argument.')
-        groups.setdefault(extract_doc_and_tab(str(doc)), (str(doc), []))[1].append(i)
+    refs = [str(change.get("doc") or default_doc or "") for change in changes]
+    if "" in refs:
+        raise ValueError(f'change {refs.index("")} names no doc; give it a "doc" field or pass the doc argument.')
+    by_title = _find_docs_by_title(client, refs)
+    groups: dict[tuple[str, str | None], tuple[str, list[int]]] = {}  # (doc ID, URL tab) -> (doc as first given, or its ID, and indices)
+    titles: dict[tuple[str, str | None], str] = {}
+    not_found: dict[tuple[str, str | None], ValueError] = {}
+    for i, ref in enumerate(refs):
+        match by_title.get(ref):
+            case ValueError() as why:
+                doc, key = ref, (ref, None)
+                not_found[key] = why
+            case (doc, title):
+                key = (doc, None)
+                titles[key] = title
+            case _:
+                doc, key = ref, extract_doc_and_tab(ref)
+        groups.setdefault(key, (doc, []))[1].append(i)
     if expected_revision_id is not None and not expected_revision_id.strip():
         raise ValueError("the expected revision ID is empty, so there is nothing to check the doc against; leave the option out to write without that check.")
     if expected_revision_id is not None and len(groups) > 1:
         raise ValueError("the expected revision ID is one doc's, but the list has changes to more than one doc or tab.")
     if len(groups) == 1:
-        ((doc, _),) = groups.values()
+        ((key, (doc, _)),) = groups.items()
+        if key in not_found:
+            raise not_found[key]
+        if key in titles:
+            found_by_title.set(dict(zip(FOUND_DOC_FIELDS, (titles[key], key[0]), strict=True)))
         docs = [apply_doc_changes(client, doc, changes, mode=mode, tab_id=tab_id, dry_run=dry_run, expected_revision_id=expected_revision_id)]
         _settle_waiting(client, docs)
         return docs[0]
 
     docs = []
-    for (doc_id, _tab), (doc, indices) in groups.items():
+    for key, (doc, indices) in groups.items():
+        doc_id = None if key in not_found else key[0]
         try:
+            if key in not_found:
+                raise not_found[key]
             out = apply_doc_changes(client, doc, [changes[i] for i in indices], mode=mode, tab_id=tab_id, dry_run=dry_run, index_map=indices)
-        except ApiNotFoundError as exc:
+        except (TargetNotFoundError, ApiNotFoundError) as exc:
             out = {"output_state": "not_found", "changed": False, "document_id": doc_id, "reasons": [" ".join(str(exc).split())], "warnings": []}
         except RevisionConflictError as exc:
             out = {"output_state": "conflict", "changed": False, "document_id": doc_id, "reasons": [" ".join(str(exc).split())], "warnings": []}
@@ -1598,6 +1706,8 @@ def apply_doc_change_list(
                 "reasons": [f"{type(exc).__name__}: {' '.join(str(exc).split())}"],
                 "warnings": [],
             }
+        if key in titles:
+            out = {"output_state": out["output_state"], **dict(zip(FOUND_DOC_FIELDS, (titles[key], doc_id), strict=True)), **out}
         docs.append(out)
     _settle_waiting(client, docs)
     states = {d["output_state"] for d in docs}
@@ -1614,7 +1724,7 @@ def apply_doc_change_list(
         "changed": True if any(d["changed"] for d in docs) else None if any(d["changed"] is None for d in docs) else False,
         "dry_run": dry_run,
         "docs": docs,
-        "reasons": [f"{d['document_id']}: {r}" for d in docs for r in d.get("reasons", [])],
+        "reasons": [f"{d['document_id']}: {r}" if d["document_id"] else r for d in docs for r in d.get("reasons", [])],
     }
 
 

@@ -6,6 +6,7 @@ In the expected text of these tests, <TITLE> stands for a link to the doc with t
 
 from __future__ import annotations
 
+import copy
 import dataclasses
 import json
 import re
@@ -313,6 +314,381 @@ def test_a_name_that_replaces_monospaced_text_stays_plain(google, titles, run_ok
     run_ok("edit-replace", "--find", "old", "--replace", "tools__contract")
     run_ok("edit-append", "--text", f" {CONTROL}")
     assert doc.view() == real(f"uv sync tools__contract now\nEnd. <{CONTROL}>\n")
+
+
+# New text in place of code. "$ " marks a line in a monospaced font, in the old and in the wanted text. Each has: how the change is made, the old lines, the
+# text to find in them, the new text, the lines after it, and what a warning says of the font: that it was kept or dropped, or None without one.
+# "dropped in LINE" also checks that the warning names LINE. "unchecked" instead checks only the words and the kinds of the lines.
+# Where a case is about the kinds of the lines, "* ", "  * ", "1* " and "# " mark each item, nested item, numbered item and heading in the lines after it.
+IN_PLACE_OF_CODE = {
+    "item": ("edit", "$ old", "old", "- tools__contract", "<tools__contract>", "dropped"),
+    "heading": ("suggest", "$ old", "old", "# tools__contract", "<tools__contract>", "dropped"),
+    "numbered_item": ("change_list", "$ old", "old", "1. tools__contract", "<tools__contract>", "dropped"),
+    "plain_line_above_an_item": ("change_list", "$ old\n$ low", "old\nlow", "NN Glossary\n- tools__contract", "<NN Glossary>\n<tools__contract>", "dropped"),
+    "same_line_above_an_item": ("suggest", "$ same\n$ old", "same\nold", "same\n- tools__contract", "$ same\n<tools__contract>", "dropped"),
+    "plain_line": ("edit", "$ old", "old", "cat tools__contract", "$ cat tools__contract", None),
+    "item_in_place_of_an_item": ("suggest", "- $ old", "old", "- tools__contract", "$ tools__contract", None),
+    "heading_in_place_of_a_heading": ("change_list", "# $ old", "old", "## tools__contract", "$ tools__contract", None),
+    "between_old_fences": ("edit", "$ ```\n$ old\n$ ```", "old", "- tools__contract", "$ ```\n$ - tools__contract\n$ ```", None),
+    "between_new_fences": ("suggest", "$ old", "old", "```\n- tools__contract\n```", "$ ```\n$ - tools__contract\n$ ```", None),
+    "more_plain_lines": ("change_list", "$ old", "old", "cat tools__contract\nls", "$ cat tools__contract\n$ ls", "kept"),
+    "more_plain_lines_below_an_item": ("edit", "- first\n$ old", "old", "cat tools__contract\nls", "first\n$ cat tools__contract\n$ ls", "kept"),
+    "lines_that_end_with_the_line_break": ("edit", "$ old\nplain", "old\n", "a\nb\n", "$ a\n$ b\nplain", "kept"),
+    "new_fences_between_an_item_and_a_heading": ("edit", "$ old", "old", "- x\n```\n- code\n```\n# y", "x\n$ ```\n$ - code\n$ ```\ny", "dropped"),
+    "headings_in_place_of_a_heading_and_code": (
+        "edit",
+        "# Usage\n$ run it",
+        "Usage\nrun it",
+        "# How to use it\n### Do tools__contract",
+        "How to use it\nDo <tools__contract>",
+        "dropped",
+    ),
+    "more_lines_in_place_of_an_item_and_code": (
+        "edit",
+        "- Run:\n$ run it",
+        "Run:\nrun it",
+        "- Run this:\ncat tools__contract\nls",
+        "* Run this:\n$ cat tools__contract\n$ ls",
+        "kept",
+    ),
+    "more_lines_in_place_of_the_first_item": (
+        "edit",
+        "- $ alpha\n- $ bravo",
+        "- alpha\n- bravo",
+        "One.\nTwo.\n- bravo",
+        "* $ One.\n$ Two.\n* $ bravo",
+        "kept",
+    ),
+    "line_break_included_in_place_of_an_item": ("edit", "- $ run a\nplain", "run a\n", "run b\nPlain\n", "* $ run b\nPlain\nplain", "dropped in Plain"),
+    "same_linked_item_above_a_heading": (
+        "edit",
+        "1. $ uv <tools__contract>\n$ uv lock",
+        "1. uv tools__contract\nuv lock",
+        "1. uv tools__contract\n# Next\nSome text",
+        "1* uv <tools__contract>\n# Next\nSome text",
+        "dropped",
+    ),
+    "same_linked_item_above_plain_lines": (
+        "edit",
+        "1. $ uv <tools__contract>\n$ uv lock",
+        "1. uv tools__contract\nuv lock",
+        "1. uv tools__contract\nx\ny",
+        "1* $ uv tools__contract\n$ x\n$ y",
+        "kept",
+    ),
+    "item_in_place_of_a_whole_block": ("edit", "$ ```\n$ code\n$ ```", "```\ncode\n```", "- it tools__contract", "* it <tools__contract>", "dropped"),
+    "item_in_place_of_a_line_and_an_empty_one": ("edit", "$ old\n$ ", "old\n", "- see tools__contract", "* see <tools__contract>", "dropped"),
+    "line_and_item_in_place_of_a_line_and_an_empty_one": (
+        "edit",
+        "$ old\n$ ",
+        "old\n",
+        "new\n- see tools__contract",
+        "new\n* see <tools__contract>",
+        "dropped",
+    ),
+    "more_lines_in_place_of_a_heading_below_a_line_that_stays": (
+        "edit",
+        "plain\n# $ alpha",
+        "plain\nalpha",
+        "plain\nOne.\nTwo.",
+        "plain\nOne.\n# Two.",
+        "unchecked",
+    ),
+    "one_line_in_place_of_a_line_and_an_item": ("edit", "$ alpha\n- $ bravo\nplain", "alpha\n- bravo\n", "One.\n", "One.\nplain", "unchecked"),
+    "more_lines_below_a_line_that_stays": ("change_list", "$ same\n$ old", "same\nold", "same\nOne.\nTwo.", "$ same\n$ One.\n$ Two.", "kept"),
+    "line_added_between_an_item_that_stays_and_a_nested_one": (
+        "edit",
+        "- $ first cmd\n  - $ inner cmd",
+        "first cmd\ninner cmd",
+        "first cmd\nmiddle one\ninner two",
+        "* $ first cmd\n* $ middle one\n  * $ inner two",
+        "kept",
+    ),
+    "item_added_between_two_lines_that_stay": (
+        "edit",
+        "$ uv sync\n$ uv lock",
+        "uv sync\nuv lock",
+        "uv sync\n- Run it\nuv lock",
+        "$ uv sync\n* $ Run it\n$ uv lock",
+        "kept",
+    ),
+    "draft_item_with_the_old_words": ("draft", "$ old", "old", "- old tools__contract", "old <tools__contract>", "dropped"),
+    "suggested_draft_item_with_the_old_words": ("suggested_draft", "$ old", "old", "- old tools__contract", "old <tools__contract>", "dropped"),
+    "draft_item_below_a_changed_ordinary_line": (
+        "draft",
+        "$ run it\nN is how many calls.",
+        "run it\nN is how many calls.",
+        "run it tools__contract\nN is how many calls count.\n- see it",
+        "$ run it tools__contract\nN is how many calls count.\n* see it",
+        None,
+    ),
+    "draft_item_below_a_line_that_gets_a_mark": (
+        "draft",
+        "$ run it\nN is how many calls.",
+        "run it\nN is how many calls.",
+        "run it tools__contract\n- N is how many calls.\n- see it",
+        "$ run it tools__contract\n* N is how many calls.\n* see it",
+        None,
+    ),
+    "draft_neighbors": ("draft", "$ old\n$ low", "old\nlow", "- tools__contract\nlow NN Glossary", "<tools__contract>\nlow <NN Glossary>", "dropped"),
+    "draft_same_line_between": (
+        "draft",
+        "$ old\n$ same\n$ low",
+        "old\nsame\nlow",
+        "- tools__contract\nsame\nlow NN Glossary",
+        "<tools__contract>\n$ same\n$ low NN Glossary",
+        "dropped",
+    ),
+    "draft_only_a_mark": ("draft", "$ old", "old", "- old", "$ old", None),
+    "draft_only_a_heading_mark": ("draft", "$ old", "old", "# old", "$ old", None),
+    "draft_only_a_mark_above": ("draft", "$ old\n$ low", "old\nlow", "- old\nlow NN Glossary", "$ old\n$ low NN Glossary", None),
+    "draft_item_added": ("draft", "$ old", "old", "old\n- new", "$ old\n$ new", None),
+    "draft_number_added": ("draft", "$ old", "old", "1. old", "$ 1. old", None),
+    "draft_more_lines_with_items": (
+        "draft",
+        "$ old",
+        "old",
+        "Some words.\n- tools__contract\n- more",
+        "Some words.\n<tools__contract>\nmore",
+        "dropped",
+    ),
+    "draft_typed_mark": ("draft", "$ # old", "# old", "# new tools__contract", "$ # new tools__contract", None),
+    "suggested_draft_item_above_a_typed_number": (
+        "suggested_draft",
+        "$ old\n$ low",
+        "old\nlow",
+        "- new\n1. tools__contract",
+        "new\n1. <tools__contract>",
+        "dropped",
+    ),
+    "suggested_draft_item_above_a_line_with_some_of_the_old_words": (
+        "suggested_draft",
+        "$ run it alpha now",
+        "run it alpha now",
+        "- step one\nrun it alpha later",
+        "step one\nrun it alpha later",
+        "dropped",
+    ),
+    "suggested_draft_item_below_a_line_that_gets_a_word": (
+        "suggested_draft",
+        "$ run it alpha now",
+        "run it alpha now",
+        "run it alpha now later\n- step one",
+        "run it alpha now later\nstep one",
+        "dropped",
+    ),
+    "draft_item_above_googles_code_block": (
+        "draft",
+        "$ uv sync\n$ \ue907run it\n$ cd x\n$ \ue907",
+        "uv sync\nrun it\n",
+        "- Do this first\nrun it tools__contract\n",
+        "* Do this first\n$ \ue907run it tools__contract\n$ cd x\n$ \ue907",
+        "dropped",
+    ),
+    "same_line_above_an_item_in_place_of_text": ("change_list", "$ same\nold", "same\nold", "same\n- tools__contract", "$ same\n<tools__contract>", None),
+    "same_item_above_an_item": ("change_list", "- same\n$ old", "same\nold", "same\n- tools__contract", "same\n<tools__contract>", "dropped"),
+    "item_that_joins_a_list_of_code": ("change_list", "$ old\n1. $ low", "old", "new\n1. tools__contract", "new\n<tools__contract>\n$ low", "dropped"),
+    "suggested_draft_more_plain_lines": (
+        "suggested_draft",
+        "$ uv run nn-gdocs read DOC",
+        "uv run nn-gdocs read DOC",
+        "Read the doc first.\nThen change it as you like.",
+        "$ Read the doc first.\n$ Then change it as you like.",
+        "kept",
+    ),
+    "item_above_new_fences": (
+        "change_list",
+        "$ uv sync",
+        "uv sync",
+        "- Run this:\n```\nuv sync tools__contract\n```\nafter tools__contract",
+        "Run this:\n$ ```\n$ uv sync tools__contract\n$ ```\nafter <tools__contract>",
+        "dropped",
+    ),
+    "draft_item_that_joins_a_list": ("draft", "$ old\n1. it\n1. that", "old", "w\n5. tools__contract", "w\n<tools__contract>\nit\nthat", "dropped"),
+    "draft_numbers_that_stay_typed": ("draft", "$ old", "old", "w\n1. tools__contract\n3. y", "$ w\n$ 1. tools__contract\n$ 3. y", "kept"),
+    "draft_line_added_above_a_changed_command": (
+        "draft",
+        "$ uv run nn-gdocs read DOC",
+        "uv run nn-gdocs read DOC",
+        "Run this first:\nuv run nn-gdocs read DOC --full",
+        "$ Run this first:\n$ uv run nn-gdocs read DOC --full",
+        "kept",
+    ),
+    "draft_line_in_two_parts": ("draft", "p\n$ run a\nz", "run a", "first words\nruns ab", "p\n$ first words\n$ runs ab\nz", "kept"),
+    "draft_fences_between_an_item_and_text": (
+        "draft",
+        "p\n$ run a\nz",
+        "run a",
+        "- Do this:\n```\nuv sync --all\n```\nruns ab",
+        "p\nDo this:\n$ ```\n$ uv sync --all\n$ ```\nruns ab\nz",
+        "dropped",
+    ),
+    "draft_fences_above_an_item": (
+        "draft",
+        "$ uv sync\n$ uv run nn-gdocs read DOC",
+        "uv sync\nuv run nn-gdocs read DOC",
+        "```\nuv sync --all\n```\n- Then uv run nn-gdocs read DOC with tools__contract",
+        "$ ```\n$ uv sync --all\n$ ```\nThen uv run nn-gdocs read DOC with <tools__contract>",
+        "dropped",
+    ),
+    "draft_fences_above_a_heading": (
+        "draft",
+        "$ run a",
+        "run a",
+        "```\nuv sync\n\nuv lock\n```\n# runs ab",
+        "$ ```\n$ uv sync\n\n$ uv lock\n$ ```\nruns ab",
+        "dropped",
+    ),
+    "draft_fences_around_a_changed_line": ("draft", "p\n$ run a\nz", "run a", "```\nrun a b\nmore\n```", "p\n$ ```\n$ run a b\n$ more\n$ ```\nz", None),
+    "draft_number_put_on_a_line_below_an_item": (
+        "draft",
+        "$ old\n$ low",
+        "old\nlow",
+        "- new\nextra prose\n1. low",
+        "new\nextra prose\n$ 1. low",
+        "dropped",
+    ),
+    "draft_fewer_lines": ("draft", "$ run the tool now\n$ old line", "run the tool now\nold line", "run the tool later", "$ run the tool later", "kept"),
+    "draft_heading_that_becomes_text": ("draft", "# $ old", "# old", "old", "$ old", None),
+    "draft_line_above_a_heading": ("draft", "p\n# $ run a\nz", "# run a", "first words\n# runs ab", "p\n$ first words\n$ runs ab\nz", "kept"),
+    "draft_old_fences_go": (
+        "draft",
+        "$ out a\n$ ```\n$ run b\n$ ```",
+        "out a\n```\nrun b\n```",
+        "- outs ab\nrun b with tools__contract",
+        "outs ab\nrun b with <tools__contract>",
+        "dropped",
+    ),
+    "item_below_old_fences": (
+        "change_list",
+        "$ ```\n$ code\n$ ```\n$ after",
+        "```\nafter",
+        "```\n- x tools__contract",
+        "$ ```\n$ code\n$ ```\nx <tools__contract>",
+        "dropped",
+    ),
+    "item_and_text_below_old_fences": (
+        "edit",
+        "$ ```\n$ code\n$ ```\n$ after",
+        "```\nafter",
+        "```\n- x tools__contract\nmore",
+        "$ ```\n$ code\n$ ```\n* x <tools__contract>\nmore",
+        "dropped",
+    ),
+    "draft_lines_added_above_a_changed_nested_item": (
+        "draft",
+        "- first\n  - $ run it",
+        "first\nrun it",
+        "first\nnew words\nmore words\nrun it now",
+        "* first\n$ new words\n$ more words\n  * $ run it now",
+        "kept",
+    ),
+    "same_line_above_an_item_that_joins_a_list": ("change_list", "$ old\n1. it\n1. that", "old", "old\n1. step", "$ old\nstep\nit\nthat", None),
+    "command_above_text_that_becomes_an_item": (
+        "edit",
+        "$ efficiency_report RUNS.jsonl [--json]\nN is how many later model calls.",
+        "efficiency_report RUNS.jsonl [--json]\nN is how many later model calls.",
+        "efficiency_report RUNS.jsonl [--later-calls N] [--json]\n- N is how many model calls count, see tools__contract.",
+        "$ efficiency_report RUNS.jsonl [--later-calls N] [--json]\nN is how many model calls count, see <tools__contract>.",
+        None,
+    ),
+    "draft_command_above_text_that_becomes_an_item": (
+        "draft",
+        "$ efficiency_report RUNS.jsonl [--json]\nN is how many later model calls.",
+        "efficiency_report RUNS.jsonl [--json]\nN is how many later model calls.",
+        "efficiency_report RUNS.jsonl [--later-calls N] [--json]\n- N is how many model calls count, see tools__contract.",
+        "$ efficiency_report RUNS.jsonl [--later-calls N] [--json]\nN is how many model calls count, see <tools__contract>.",
+        None,
+    ),
+    "in_googles_code_block": ("change_list", "$ \ue907old\n$ \ue907", "old", "- tools__contract\nls", "$ \ue907- tools__contract\n$ ls\n$ \ue907", None),
+    "in_a_prompt": ("edit_of_a_prompt", "$ old", "old", "# new", "$ # new", None),
+}
+
+
+@pytest.mark.parametrize(("how", "old", "find", "new", "after", "warns"), IN_PLACE_OF_CODE.values(), ids=IN_PLACE_OF_CODE)
+def test_new_text_in_place_of_code_stays_code_unless_it_makes_an_item_or_a_heading(
+    google, titles, run_command, run_mcp_tool, tmp_path, how, old, find, new, after, warns
+) -> None:
+    warns, _, named_line = (warns or "").partition(" in ")
+    lines = [re.fullmatch(r"(- |  - |1\. )?(# )?(\$ )?(.*)", line).groups() for line in old.splitlines()]
+    kinds = {None: False, "- ": True, "  - ": "nested bullet", "1. ": "number"}
+    code = [
+        google.text(
+            piece.strip("<>"),
+            link=re.search(r"\]\((.+)\)|$", real(piece))[1],
+            bullet=kinds[item],
+            style="HEADING_1" if heading else None,
+            font="Courier New" if font else None,
+        )
+        for item, heading, font, words in lines
+        for piece in re.split(r"(<.+?>)", f"{words}\n")
+    ]
+    tag = "#suggest" if how == "suggested_draft" else "#edit"
+    doc = google.add(google.text(f"Owner: x · {tag}\n"), *code, google.text("End.\n"), title="own__prompt" if how == "edit_of_a_prompt" else OWN_TITLE)
+    before = doc.fonts()
+    first_start = len(f"Owner: x · {tag}\n") + 1  # the token in front of the header is the section
+    first_end = first_start + len(doc.text().splitlines()[1]) + 1  # with its line break, which holds the line's kind, number and level
+    # Known gap in tools__contract, section 2: outside a draft, a change of the number of lines can type the lines that stay anew, without their comments
+    # and links. It does so where it only adds lines, where it replaces items of two levels, and where the old text has a link.
+    has_two_levels = {"- ", "  - "} <= {item for item, *_ in lines}
+    has_other_number_of_lines = "draft" not in how and len(find.splitlines()) != len(new.splitlines())
+    is_known_gap = has_other_number_of_lines and (set(find.splitlines()) <= set(new.splitlines()) or has_two_levels or "<" in old)
+    is_first_line_the_same = find.splitlines()[0] == new.splitlines()[0] and not is_known_gap and warns != "unchecked"
+    commented = find if how in ("draft", "suggested_draft") and find in new else doc.text().splitlines()[1] if is_first_line_the_same else ""
+    if commented:
+        doc.comment_on(commented, "comment.user", "The user")
+    first_line = copy.deepcopy(doc.tokens[first_start:first_end])
+    if how in ("draft", "suggested_draft"):
+        file = Path(run_command("doc_draft_save", google.doc_id, "--dir", str(tmp_path)).out["draft"])
+        assert file.read_text().count(find) == 1, file.read_text()
+        file.write_text(file.read_text().replace(find, new))
+        out = run_command("doc_draft_apply", str(file)).out
+    elif how == "change_list":
+        out = run_mcp_tool("gdocs_doc_change_list_apply", doc_id_or_url=google.doc_id, changes=[{"op": "replace", "find": find, "text": new}])
+    else:
+        out = run_command("suggest-replace" if how == "suggest" else "edit-replace", google.doc_id, "--find", find, "--replace", new).out
+    assert out["output_state"] in {"ok", "applied"} and {change["status"] for change in out.get("changes", [])} <= {"applied"}, out
+    marks, after_lines = zip(*[re.fullmatch(r"( *\* |1\* |# )?(.*)", line).groups() for line in after.splitlines()], strict=True)
+    assert doc.view().splitlines()[1:-1] == [real(line.removeprefix("$ ")) for line in after_lines]
+    if any(marks) or warns == "unchecked":
+        assert [kind for kind, _ in doc.lines()[1:-1]] == [
+            {None: "text", "* ": "bullet", "  * ": "nested bullet", "1* ": "number", "# ": "h1"}[mark] for mark in marks
+        ], doc.lines()
+    if any(item for item, *_ in lines):
+        assert len(set(doc.lists().values())) <= 1, doc.lists()  # a new item beside an old one is in its list
+    assert warns == "unchecked" or doc.fonts()[1:-1] == [{"Courier New"} if line.startswith("$ ") else {None} if line else set() for line in after_lines], (
+        doc.fonts()
+    )
+    if commented:  # a comment on a line that stays, or on words that stay in a draft, is still on them
+        still = [t["unit"] for t in doc.tokens if t["kind"] == "char" and doc.comments[0]["anchorId"] in t.get("anchors", []) and not t["deleted_by"]]
+        assert "".join(still) == commented
+    if is_first_line_the_same:  # it isn't touched: it keeps its number, links and comments too
+        assert doc.tokens[first_start:first_end] == first_line
+    # Lines of ``` are the way to get a dropped code font back, so only the warning that it was dropped names them.
+    font_warnings = [warning for warning in out["warnings"] if "font" in warning]
+    assert warns == "unchecked" or ["```" in warning for warning in font_warnings] == ([warns == "dropped"] if warns else []), out["warnings"]
+    assert not named_line or named_line in font_warnings[0], font_warnings
+    is_suggested = how.startswith("suggest")
+    assert not is_suggested or doc.fonts(accepted=False) == before
+    if how == "suggested_draft":  # the IDs name every pending suggestion, those of the font too, so accepting them leaves nothing pending
+        named = {suggestion for change in out["changes"] for suggestion in change["suggestion_ids"]}
+        assert named and named == {suggestion["suggestionId"] for suggestion in doc.suggestions}, (out, doc.suggestions)
+    # What it says to do then is done in the same way: a suggestion isn't followed by a direct edit.
+    assert all(set(re.findall(r"--mode (\w+)", warning)) == {"suggest" if is_suggested else "edit"} for warning in font_warnings), font_warnings
+    # Each advises to delete lines, and an open comment on one of them would lose its words.
+    assert all("open comment" in warning for warning in font_warnings), font_warnings
+    # What the warning says to do then: a doc_change_list with places to fill in. Its new lines are normal text, also below a list item.
+    if warns and how in ("edit", "change_list") and find == "old" and old.endswith("$ old"):
+        [way_out] = re.findall(r"\[\{.*\}\]", font_warnings[0])
+        shown = doc.text().splitlines()
+        above, replaced = shown[: len(lines)], shown[len(lines) : -1]
+        for name, words in {"OLD-LINES": "\n".join(replaced), "NEW-LINES": new, "WORDS-ABOVE": above[-1].split()[-1]}.items():
+            way_out = way_out.replace(name, json.dumps(words)[1:-1])
+        run_mcp_tool("gdocs_doc_change_list_apply", doc_id_or_url=google.doc_id, changes=json.loads(way_out))
+        fence = doc.view().splitlines()[len(above)]  # lines of ``` or ~~~, whichever leaves the new text as it is typed
+        wanted = f"{fence}\n{new}\n{fence}" if warns == "dropped" else real(new.replace("tools__contract", "<tools__contract>"))
+        assert doc.view().splitlines() == [*above, *wanted.splitlines(), "End."] and set().union(*doc.fonts()) == {None}, doc.fonts()
+        assert {kind for kind, _ in doc.lines()[len(above) :]} == {"text"}, doc.lines()
 
 
 def test_the_docs_own_title_stays_plain(google, titles, run_ok) -> None:

@@ -191,7 +191,7 @@ def settle_insertion(
     With ``is_append``, the first line fills an empty item at index. Otherwise whole lines go in above it.
     """
     text = _with_plain_line_breaks(text)
-    if not _has_numbered_line(text):
+    if not has_numbered_line(text):
         return SettledText(text)
     place = paragraph_at(raw, index, tab_id=tab_id, tab_id_only=tab_id_only)
     if place.in_table or place.in_code_block:
@@ -219,7 +219,7 @@ def settle_replacement(
 ) -> SettledText:
     """Settle the numbered lines of text that takes the place of target, matched by ``find``. ``without_items``: see ``settle_insertion``."""
     text = _with_plain_line_breaks(text)
-    if not _has_numbered_line(text):
+    if not has_numbered_line(text):
         return SettledText(text)
     words = split_at_line_breaks(raw, target, tab_id=tab_id, tab_id_only=tab_id_only)
     first, last = (paragraph_at(raw, at, tab_id=tab_id, tab_id_only=tab_id_only) for at in (target.start_index, target.end_index))
@@ -262,7 +262,7 @@ def settle_whole_text(text: str) -> SettledText:
     text = _with_plain_line_breaks(text)
     return (
         _Settler(None, None, False).settle(text, [_Slot() for _ in range(text.count("\n") + 1)], 0, 0, fence=None)
-        if _has_numbered_line(text)
+        if has_numbered_line(text)
         else SettledText(text)
     )
 
@@ -279,7 +279,7 @@ def _with_plain_line_breaks(text: str) -> str:
     return text.translate(_WITHOUT_MARKS).replace("\r\n", "\n").replace("\r", "\n")
 
 
-def _has_numbered_line(text: str) -> bool:
+def has_numbered_line(text: str) -> bool:
     return any(map(ITEM_LINE_RE.match, text.split("\n")))
 
 

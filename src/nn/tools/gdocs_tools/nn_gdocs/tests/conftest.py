@@ -10,6 +10,7 @@ import asyncio
 import copy
 import html
 import importlib
+import io
 import itertools
 import json
 import os
@@ -17,6 +18,7 @@ import re
 import shutil
 import socket
 import sys
+import zipfile
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field
 from email import message_from_bytes
@@ -34,6 +36,8 @@ AGENT = "Agent"  # the display name that the fake HOME's human-edits-watch.json 
 DOC_ID = "1DocForTests-0123456789-abcdefghijklmnopqrst"
 NN_FOLDER_ID = "FolderForTests_abcdefghijklmnopqrstuvw"
 DOC_MIME_TYPE = "application/vnd.google-apps.document"
+DOCX_MIME_TYPE = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+DOWNLOAD_HOST = "doc-00-94-docstext.googleusercontent.com"  # where Google redirects the export of an old version to
 MODULES_WITH_A_CLIENT = ("nn_gdocs__cli", "nn_gdocs_mcp_server", "comment_thread_sweep_resolve")
 PICTURE_ID = "kix.picture"
 STYLE_APART = ".style_apart"  # ends the ID of a suggested named style that is a suggestion of its own, until it gets one
@@ -484,6 +488,8 @@ class FakeDoc:
     editors: list[str] = field(default_factory=lambda: ["agent@example.com"])
     hides_revision: bool = False  # as Google does in a read for an account that may not edit the doc. Here it goes for the answer to a write too
     revisions: list[dict[str, Any]] | None = None  # Drive's history, when a test needs more of it than editors gives
+    # The same with what the doc held: each version's ID, its time, and the body of word/document.xml in its .docx.
+    old_versions: list[tuple[str, str, str]] | None = None
 
     @property
     def tokens(self) -> list[Token]:
@@ -520,6 +526,18 @@ class FakeDoc:
                 units += _units("{" + starts[position]["quoted"] + ": " + starts[position]["headPost"]["content"] + "}")
             units.append(token["unit"])
         return _join(units)
+
+    def fonts(self, *, accepted: bool = True) -> list[set[str | None]]:
+        """The fonts of the words of each paragraph of the first tab, with suggestions accepted or rejected."""
+        shown = copy.deepcopy(self)
+        shown._settle_all(*(("deleted_by", "inserted_by") if accepted else ("inserted_by", "deleted_by")), accept=accepted)
+        found: list[set[str | None]] = [set()]
+        for token in shown.tokens:
+            if token.get("unit") == "\n":
+                found.append(set())
+            elif token["kind"] == "char":
+                found[-1].add(token["text_style"].get("weightedFontFamily", {}).get("fontFamily"))
+        return found[:-1]
 
     def lines(self, *, accepted: bool = True) -> list[tuple[str, str]]:
         """Each paragraph of the first tab, in table cells too, with suggestions accepted or rejected: what it is (text, h1 to h6, or a list item, such as nested bullet) and its words."""
@@ -632,6 +650,7 @@ class FakeDoc:
         if required and required != self.revision_id:
             raise BadRequest(f"The required revision ID '{required}' does not match the latest revision.")
         before = copy.deepcopy((self.tabs, self.comments, self.suggestions))
+        self.just_deleted: tuple[FakeTab, int, Token] | None = None  # where the last text change of this batch deleted text, and its first character
         self.items_ended = {}  # the line breaks of paragraphs whose bullet this batch has taken off, by id()
         suggestion = self.new_id("suggest") if control.get("writeMode") == "SUGGEST" else None
         try:
@@ -675,20 +694,23 @@ class FakeDoc:
 
     def _split_suggestion(self, suggestion: str) -> None:
         """Give each separate place that a write's suggestion changed an ID and a thread of its own. Places right beside each other share one,
-        except when a new line break stands right in front of old words that are deleted.
+        except when a new line break stands right in front of old words that are deleted, and when old words that only change their style stand beside
+        words that are added or deleted.
 
         A pending change of a paragraph's style or bullet has its own, apart from the text's.
         """
         for keys in (("inserted_by", "deleted_by", "style_changes"), ("paragraph_changes",)):
             for tab in self.tabs:
-                new, is_new_line = None, False
+                new, is_new_line, was_only_style = None, False, False
                 for token in tab.tokens:
                     held_in = [key for key in keys if suggestion in token.get(key, [])]
-                    if held_in and (not new or (is_new_line and "deleted_by" in held_in)):
+                    is_only_style = held_in == ["style_changes"]
+                    if held_in and (not new or (is_new_line and "deleted_by" in held_in) or is_only_style != was_only_style):
                         new = self.new_id("suggest")
                         self.add_thread("suggestion", new, AGENT, "")
                     elif not held_in:
                         new = None
+                    was_only_style = is_only_style
                     is_new_line = token.get("unit") == "\n" and "inserted_by" in held_in and "deleted_by" not in held_in
                     for key in held_in:
                         if isinstance(token[key], dict):
@@ -728,9 +750,15 @@ class FakeDoc:
             raise BadRequest("The insertion index must be inside the bounds of an existing paragraph.")
         left, right = tab.tokens[index - 1], tab.tokens[index]
         neighbor = left if left["kind"] == "char" and left["unit"] != "\n" else right
-        style = dict(neighbor.get("text_style") or {})
+        style = dict(neighbor.get("style_changes", {}).get(suggestion) or neighbor.get("text_style") or {}) | {
+            "link": neighbor.get("text_style", {}).get("link")
+        }
         link = _link if suggestion else _link_as_suggested
-        if link(left) != link(right):  # only text put inside a link gets the link
+        if self.just_deleted and self.just_deleted[0] is tab and self.just_deleted[1] == index:
+            # As the real Google does it: this text has the look of the text that was deleted here, but not its link.
+            style = {**self.just_deleted[2]["text_style"], "link": style.get("link")}
+        self.just_deleted = None
+        if link(left) != link(right) or not style.get("link"):  # only text put inside a link gets the link
             style.pop("link", None)
         paragraph_end = next(t for t in tab.tokens[index:] if t.get("unit") == "\n")
         # As the real Google does it: what is suggested in the middle of text that the same write suggests to delete is itself deleted too.
@@ -753,6 +781,8 @@ class FakeDoc:
             raise BadRequest("The range cannot be deleted.")
         if not suggestion:
             self._join_paragraphs(tab, start, end)
+            first = tab.tokens[start]
+            self.just_deleted = (tab, start, first) if first["kind"] == "char" and first["unit"] != "\n" else None
             del tab.tokens[start:end]
             return
         kept = [t for t in tab.tokens[start:end] if suggestion not in t.get("inserted_by", [])]
@@ -887,10 +917,24 @@ class FakeDoc:
             return {"paragraph_style": {"namedStyleType": "NORMAL_TEXT"} | kept | {n: v for n, v in new.items() if n in fields or "*" in fields}}
 
         for token in self._paragraph_ends(arguments["range"]):
+            if fields & {"namedStyleType", "*"}:
+                self._clear_shared_formats(self._tab(arguments["range"]), token, suggestion)
             if suggestion and suggestion not in token["inserted_by"] and fields & {"namedStyleType", "*"}:
                 self._suggest_named_style(self._tab(arguments["range"]), token, suggestion, change)
             else:
                 self._change_paragraph(token, suggestion, change)
+
+    def _clear_shared_formats(self, tab: FakeTab, paragraph_end: Token, suggestion: str | None) -> None:
+        """As the real Google does it: a paragraph that gets a named style, also the one that it has, loses each format that all its words have, but not a link."""
+        end = next(i for i, token in enumerate(tab.tokens) if token is paragraph_end)
+        start = end
+        while tab.tokens[start - 1]["kind"] in ("char", "line", "picture", "chip") and tab.tokens[start - 1].get("unit") != "\n":
+            start -= 1
+        looks = [token["style_changes"].get(suggestion, token["text_style"]) for token in tab.tokens[start:end] or [paragraph_end] if token["kind"] == "char"]
+        shared = [name for name in (looks[0] if looks else {}) if name != "link" and all(look.get(name) == looks[0][name] for look in looks)]
+        if shared:
+            place = {"startIndex": start, "endIndex": max(end, start + 1), "tabId": tab.tab_id}
+            self._do_updateTextStyle({"range": place, "textStyle": {}, "fields": ",".join(shared)}, suggestion)
 
     def _item_above(self, tab: FakeTab, paragraph_end: Token, suggestion: str | None) -> dict[str, Any] | None:
         """The bullet of the paragraph right above this one, or None."""
@@ -1158,8 +1202,22 @@ class FakeDoc:
     def drive_revisions(self) -> list[dict[str, Any]]:
         if self.revisions is not None:
             return self.revisions
-        people = [{"emailAddress": e, "displayName": e, "me": e == "agent@example.com"} for e in self.editors]
-        return [{"id": str(i), "modifiedTime": "2026-01-01T00:00:00Z", "lastModifyingUser": person} for i, person in enumerate(people)]
+        if self.old_versions is not None:
+            revisions = [{"id": version, "modifiedTime": time} for version, time, _ in self.old_versions]
+        else:
+            people = [{"emailAddress": e, "displayName": e, "me": e == "agent@example.com"} for e in self.editors]
+            revisions = [{"id": str(i), "modifiedTime": "2026-01-01T00:00:00Z", "lastModifyingUser": person} for i, person in enumerate(people)]
+        address = f"https://docs.google.com/feeds/download/documents/export/Export?id={self.doc_id}"
+        formats = {"text/html": "html", DOCX_MIME_TYPE: "docx", "application/pdf": "pdf"}
+        for revision in revisions:
+            revision["exportLinks"] = {kind: f"{address}&revision={revision['id']}&exportFormat={ending}" for kind, ending in formats.items()}
+        return revisions
+
+    def docx_of(self, version: str) -> bytes | None:
+        """The export of an old version, or None if there is no such version."""
+        bodies = {str(revision["id"]): "<w:p><w:r><w:t>Old text.</w:t></w:r></w:p>" for revision in self.drive_revisions()}
+        bodies |= {version_id: body for version_id, _, body in self.old_versions or []}
+        return _docx(bodies[version]) if version in bodies else None
 
     def drive_comments(self) -> list[dict[str, Any]]:
         """The same comment threads as in a read of the doc, in the form of Drive's API."""
@@ -1231,6 +1289,16 @@ def _html_link(url: str, words: str) -> str:
     return f'<a href="https://www.google.com/url?q={quote(url, safe=":/")}&amp;sa=D&amp;source=editors&amp;ust=1&amp;usg=x">{words}</a>'
 
 
+def _docx(body: str) -> bytes:
+    """What an export of Google's has that the text comes from: a zip with word/document.xml."""
+    names = "http://schemas.openxmlformats.org/"
+    spaces = f'xmlns:w="{names}wordprocessingml/2006/main" xmlns:r="{names}officeDocument/2006/relationships"'
+    file = io.BytesIO()
+    with zipfile.ZipFile(file, "w") as packed:
+        packed.writestr("word/document.xml", f"<w:document {spaces}><w:body>{body}<w:sectPr/></w:body></w:document>")
+    return file.getvalue()
+
+
 def _field_mask(fields: str) -> dict[str, Any]:
     """Drive's fields parameter, such as "nextPageToken,files(id,owners/emailAddress)", as nested dicts. An empty dict means the whole value."""
     mask: dict[str, Any] = {}
@@ -1300,7 +1368,7 @@ class FakeGoogle:
         self.properties_failure: int | type[httpx.TransportError] | None = None  # how each read of a doc's Drive properties alone fails
         self.list_failure: int | type[httpx.TransportError] | None = None
         self.doc_failures: dict[str, int | type[httpx.TransportError]] = {}  # a doc's ID -> how reads of that doc alone fail
-        # A doc's ID and what is asked of Drive about it (file, export, revisions or comments), or "changes" and a page's token -> how that alone fails.
+        # A doc's ID and what is asked of Drive about it (file, export, revisions, old_version or comments), or "changes" and a page's token -> how that alone fails.
         self.drive_failures: dict[tuple[str, str], int | type[httpx.TransportError]] = {}
         self.changes: list[dict[str, Any]] = []  # Drive's list of changes. A token is the number of changes that come before it
         self.users: dict[str, dict[str, str]] = {}  # an account's token -> who Drive says it is
@@ -1417,6 +1485,21 @@ class FakeGoogle:
         self.unexpected.append(f"{request.method} {request.url}")
         return _error(404, "The fake Google doesn't know this address.", "NOT_FOUND")
 
+    def _answer_export_of_old_version(self, request: httpx.Request) -> httpx.Response:
+        """The first address needs the access token, and redirects to a second one, which has the file."""
+        asked = request.url.params
+        doc = self.docs.get(asked.get("id", ""))
+        docx = doc.docx_of(asked.get("revision", "")) if doc else None
+        if not docx or asked.get("exportFormat") != "docx":
+            return self._unexpected(request)
+        if request.url.host == DOWNLOAD_HOST:
+            return httpx.Response(200, content=docx, headers={"Content-Type": DOCX_MIME_TYPE})
+        if request.headers.get("Authorization") != "Bearer made-up-token":
+            return _error(401, "Invalid Credentials", "UNAUTHENTICATED")
+        if (doc.doc_id, "old_version") in self.drive_failures:
+            return self._fail(self.drive_failures[doc.doc_id, "old_version"], request)
+        return httpx.Response(302, headers={"Location": f"https://{DOWNLOAD_HOST}/export?{request.url.query.decode()}"})
+
     def _answer_read(self, request: httpx.Request) -> httpx.Response:
         host, path = request.url.host, request.url.path
         last = path.rsplit("/", 1)[-1]
@@ -1435,6 +1518,8 @@ class FakeGoogle:
             if self.after_read:
                 self.after_read()
             return response
+        if host in ("docs.google.com", DOWNLOAD_HOST):
+            return self._answer_export_of_old_version(request)
         if host == "www.googleapis.com" and path == "/oauth2/v2/userinfo":
             return httpx.Response(200, json={"email": "agent@example.com", "name": AGENT})
         if host == "www.googleapis.com" and path == "/drive/v3/about" and self.users:

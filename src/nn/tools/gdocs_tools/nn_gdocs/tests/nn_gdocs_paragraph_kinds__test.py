@@ -504,6 +504,13 @@ def test_a_replace_over_two_numbered_items_keeps_the_first_ones_number(google, a
     assert doc.lines()[2] == ("number", "Overview"), doc.lines()
 
 
+def test_a_numbered_line_in_place_of_an_item_and_the_code_below_it_is_applied(google, apply) -> None:
+    doc = _doc(google, google.text("first\n", bullet="number"), google.text("cmd\n", font="Courier New"))
+    result = apply({"op": "replace", "find": "1. first\ncmd\n", "text": "5. step\n"})
+    assert result.state == "applied" and _statuses(result) == ["applied"], result
+    assert "step" in doc.text() and "first" not in doc.text() and "cmd" not in doc.text(), doc.text()
+
+
 def test_a_kind_named_by_a_whole_line_goes_with_a_new_line_below(google, apply) -> None:
     doc = _doc(google, google.text("Plan\n"))
     result = apply(_set("Plan\n", "h2"), {"op": "insert_after", "find": "Plan", "text": "\nSummary"})
@@ -511,13 +518,27 @@ def test_a_kind_named_by_a_whole_line_goes_with_a_new_line_below(google, apply) 
 
 
 @HEADERS
-@pytest.mark.parametrize("kind", ["h2", "bullet"])
-def test_a_new_kind_keeps_the_font(google, apply, header, kind) -> None:
-    doc = _doc(google, google.text("Run "), google.text("uv sync", font="Roboto Mono"), google.text(" today.\n"), header=header)
-    fonts = [token["text_style"] for token in doc.tokens if token["kind"] == "char"]
-    assert apply(_set("today", kind)).state == "applied"
-    after = [token["text_style"] for token in doc.tokens if token["kind"] == "char"]
-    assert [f for f in after if "weightedFontFamily" in f] == [f for f in fonts if "weightedFontFamily" in f] and any("weightedFontFamily" in f for f in fonts)
+@pytest.mark.parametrize(
+    ("kind", "before", "behind"),
+    [("h2", "Run ", " today."), ("bullet", "Run ", " today."), ("h2", "", "")],
+    ids=["heading", "bullet", "heading_all_in_one_look"],
+)
+def test_a_new_kind_keeps_the_look_of_the_words(google, apply, header, kind, before, behind) -> None:
+    code = google.text("uv sync", font="Roboto Mono")
+    for token in code:
+        token["text_style"] |= {"bold": True, "foregroundColor": {"color": {"rgbColor": {"red": 1.0}}}}
+    doc = _doc(google, google.text(before), code, google.text(f"{behind}\n"), header=header)
+
+    def looks() -> list[tuple[str, dict]]:
+        return [(token["unit"], token["text_style"]) for token in doc.tokens if token["kind"] == "char" and token["unit"] != "\n" and token["text_style"]]
+
+    old = looks()
+    result = apply(_set("uv sync", kind))
+    assert result.state == "applied", result
+    for suggestion in result.out["changes"][0].get("suggestion_ids", []):
+        doc._settle(suggestion, accept=True)
+    assert doc.lines(accepted=False)[2] == (kind, f"{before}uv sync{behind}")  # nothing of the change is pending any more
+    assert len(old) == len("uv sync") and looks() == old
 
 
 def test_a_heading_goes_above_the_rule_where_the_suggest_tag_does_not_need_it(google, apply) -> None:

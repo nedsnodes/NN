@@ -451,8 +451,34 @@ def styles_not_to_take(body: list[dict[str, Any]], old: TextRange, index: int) -
 
     See ``styles_taken_at``.
     """
+    words = _word_styles(body, old)
+    return [name for name in styles_taken_at(body, index) if not all(style.get(name) for style in words)]
+
+
+def has_code_font(body: list[dict[str, Any]], old: TextRange) -> bool:
+    """Whether ``old`` has words, all of them in a monospaced font."""
+    words = _word_styles(body, old)
+    return bool(words) and all(_is_monospace_font((style.get("weightedFontFamily") or {}).get("fontFamily")) for style in words)
+
+
+def has_words_in_code_font(body: list[dict[str, Any]], old: TextRange) -> bool:
+    """Whether some words of ``old`` have a monospaced font."""
+    return any(_is_monospace_font((style.get("weightedFontFamily") or {}).get("fontFamily")) for style in _word_styles(body, old))
+
+
+def code_look_at(body: list[dict[str, Any]], index: int) -> dict[str, Any]:
+    """The monospaced font, and the color, of the character at ``index``. Empty if its font isn't monospaced. The color of a link is the link's own."""
+    runs = (element for paragraph in _iter_paragraph_elements(body) for element in paragraph["paragraph"].get("elements") or [])
+    run: dict[str, Any] = next((r for r in runs if r.get("startIndex", 0) <= index < r.get("endIndex", 0)), {})
+    style = (run.get("textRun") or {}).get("textStyle") or {}
+    is_code = _is_monospace_font((style.get("weightedFontFamily") or {}).get("fontFamily"))
+    fields = ("weightedFontFamily",) if style.get("link") else ("foregroundColor", "weightedFontFamily")
+    return {field: style[field] for field in fields if field in style} if is_code else {}
+
+
+def _word_styles(body: list[dict[str, Any]], old: TextRange) -> list[dict[str, Any]]:
+    """The text style of each run of ``old`` that isn't only whitespace or pending deletion."""
     words: list[dict[str, Any]] = []
-    taken = styles_taken_at(body, index)
     for paragraph in _iter_paragraph_elements(body):
         for element in paragraph["paragraph"].get("elements") or []:
             run, start = element.get("textRun"), element.get("startIndex", 0)
@@ -463,7 +489,7 @@ def styles_not_to_take(body: list[dict[str, Any]], old: TextRange, index: int) -
             inside = units[2 * max(old.start_index - start, 0) : 2 * max(old.end_index - start, 0)].decode("utf-16-le", "replace")
             if inside.strip() and not run.get("suggestedDeletionIds"):
                 words.append(style)
-    return [name for name in taken if not all(style.get(name) for style in words)]
+    return words
 
 
 def styles_taken_at(body: list[dict[str, Any]], index: int) -> list[str]:
@@ -500,6 +526,21 @@ def split_at_line_breaks(
             ranges.append(TextRange(index, index, tab_id=target.tab_id, ends_in_link=n > 0 or _link_at(body, index - 1) is not None))
         pos += len(words) + 1
     return ranges
+
+
+def without_outer_lines(
+    doc: dict[str, Any], target: TextRange, above: int, below: int, *, tab_id: str | None = None, tab_id_only: bool = False
+) -> TextRange | None:
+    """``target`` without its first ``above`` lines and its last ``below`` ones. None if nothing is left."""
+    doc_tab, _ = select_tab(doc, tab_id=tab_id, id_only=tab_id_only)
+    body = doc_tab.get("body", {}).get("content", [])
+    full_text, starts, ends, _, *char_facts = _build_char_index_map_with_links(body)
+    lines = target.text.split("\n")
+    pos, words = starts.index(target.start_index), "\n".join(lines[above : len(lines) - below])
+    if not words:
+        return None
+    pos += sum(len(line) + 1 for line in lines[:above])
+    return _text_range_at(body, pos, len(words), full_text, starts, ends, *char_facts, tab_id=target.tab_id)
 
 
 LIST_MARKER = "- "
@@ -719,6 +760,7 @@ class TextAround:
         None  # the text of the run whose font it takes, if that is in GREEN_TERM_STYLE and none of the run's text stays on its other side; empty in an empty paragraph
     )
     replaces_green_run: bool = False  # it takes the place of exactly that run, which has text
+    drops_font: bool = False  # it would take a font from there that it must not have
     in_header: bool = False  # it starts in one of the doc's header lines
     is_whole_text: bool = False  # it is the whole text of the doc or tab, which may hold header lines of its own
 

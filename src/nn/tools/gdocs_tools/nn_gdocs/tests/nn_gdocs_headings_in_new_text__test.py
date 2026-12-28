@@ -657,10 +657,16 @@ def test_a_marked_line_put_into_the_middle_of_a_nested_item_is_at_the_top_level(
     _assert_lines(doc, [before[0], *added, *before[2:]], before)
 
 
-@pytest.mark.parametrize("item", ["bullet", "nested bullet", "h2"])
-def test_a_marked_line_suggested_in_a_paragraphs_place_has_all_its_suggestions_in_suggestion_ids(google, apply, item) -> None:
-    doc = _add(google, [("text", "Owner: x · #suggest"), ("bullet", "a"), (item, "old"), ("text", "End.")])
-    out = apply({"op": "replace", "find": "old", "text": "- new"})
+@pytest.mark.parametrize(
+    ("item", "old", "font", "new"),
+    [("bullet", "old", None, "- new"), ("nested bullet", "old", None, "- new"), ("h2", "old", None, "- new"), ("h2", "Q", "Courier New", "# W\nmore")],
+    ids=["bullet", "nested bullet", "heading", "one_letter_heading_of_code"],
+)
+def test_a_marked_line_suggested_in_a_paragraphs_place_has_all_its_suggestions_in_suggestion_ids(google, apply, item, old, font, new) -> None:
+    doc = _add(google, [("text", "Owner: x · #suggest"), ("bullet", "a"), (item, old), ("text", "End.")])
+    for token in doc.tokens[doc.find(old)[0] : doc.find(old)[1]]:
+        token["text_style"] = {"weightedFontFamily": {"fontFamily": font, "weight": 400}} if font else {}
+    out = apply({"op": "replace", "find": old, "text": new})
     assert set(out["changes"][0]["suggestion_ids"]) == {suggestion["suggestionId"] for suggestion in doc.suggestions}, (out, doc.suggestions)
 
 
@@ -755,25 +761,28 @@ def test_as_many_lines_as_before_keep_each_paragraphs_kind_level_and_list(google
 
 
 @pytest.mark.parametrize(
-    ("write", "link", "preserve_link"),
+    ("write", "above", "link", "preserve_link"),
     [
-        ("edit", "Anna", True),
-        ("suggest", "Anna", True),
-        ("edit", f"[Anna]({URL})", True),
-        ("suggest", f"[Anna]({URL})", True),
-        ("suggest", f"[Anna]({URL})", False),
+        ("edit", "Part\n", "Anna", True),
+        ("suggest", "Part\n", "Anna", True),
+        ("edit", "Part\n", f"[Anna]({URL})", True),
+        ("suggest", "Part\n", f"[Anna]({URL})", True),
+        ("suggest", "Part\n", f"[Anna]({URL})", False),
+        ("edit", "", "Anna", True),
+        ("suggest", "", "Anna", True),
     ],
-    ids=["direct", "suggested", "link_repeated", "link_repeated_suggested", "link_repeated_and_not_preserved"],
+    ids=["direct", "suggested", "link_repeated", "link_repeated_suggested", "link_repeated_and_not_preserved", "first_line", "first_line_suggested"],
     indirect=["write"],
 )
-def test_a_line_that_stays_the_same_keeps_its_comment_link_and_font(google, write, link, preserve_link) -> None:
-    item = [google.text("See ", bullet=True), google.text("Anna", link=URL), google.text(" or "), google.text("x_y", font="Roboto Mono")]
-    doc = google.add(paragraph(google, "h2", "Part"), *item, google.text("\n", bullet=True), paragraph(google, "text", "Last"), google.text("End.\n"))
+def test_a_line_that_stays_the_same_keeps_its_comment_link_and_font(google, write, above, link, preserve_link) -> None:
+    kind = {"bullet": True} if above else {"style": "HEADING_1"}  # the line that stays is an item, or without a line above it in the text a heading
+    item = [google.text("See ", **kind), google.text("Anna", link=URL), google.text(" or "), google.text("x_y", font="Roboto Mono")]
+    doc = google.add(paragraph(google, "h2", "Part"), *item, google.text("\n", **kind), paragraph(google, "text", "Last"), google.text("End.\n"))
     doc.comment_on("Anna or", "c1", "Ned")
     start, end = doc.find("See Anna or x_y\n")
     before = copy.deepcopy(doc.tokens[start:end])
-    write("replace", "Part\nSee Anna or x_y\nLast", f"New\nSee {link} or x_y\nNew last", preserve_link=preserve_link)
-    assert doc.lines() == [("h2", "New"), ("bullet", "See Anna or x_y"), ("text", "New last"), ("text", "End.")]
+    write("replace", f"{above}See Anna or x_y\nLast", f"{above.replace('Part', 'New')}See {link} or x_y\nNew last", preserve_link=preserve_link)
+    assert doc.lines() == [("h2", "New" if above else "Part"), ("bullet" if above else "h1", "See Anna or x_y"), ("text", "New last"), ("text", "End.")]
     start, end = doc.find("See Anna or x_y\n")
     assert doc.tokens[start:end] == before
 
@@ -1060,6 +1069,11 @@ def _accept_one_by_one(doc, *, is_last_first: bool) -> None:
             [{"op": "replace", "find": "y\na e", "text": "x\nm\n- n"}, _set("h2", "z")],
             [("text", "x"), ("text", "m"), ("bullet", "n"), ("h2", "z w"), ("text", "v")],
         ),
+        (
+            [*ACROSS_A_HEADING[:2], ("h2", "z w"), ("text", "v")],
+            [{"op": "replace", "find": "y\na e", "text": "x\nm\n- n"}, {"op": "replace", "find": "z w\nv", "text": "- Z"}],
+            [("text", "x"), ("text", "m"), ("bullet", "n"), ("bullet", "Z")],
+        ),
     ],
     ids=[
         "text",
@@ -1073,6 +1087,7 @@ def _accept_one_by_one(doc, *, is_last_first: bool) -> None:
         "item_to_text",
         "item_to_heading",
         "above_a_new_heading",
+        "above_paragraphs_that_become_one_item",
     ],
 )
 def test_suggestions_accepted_in_any_order_give_what_the_direct_edit_gives(google, apply, old, changes, expected) -> None:
