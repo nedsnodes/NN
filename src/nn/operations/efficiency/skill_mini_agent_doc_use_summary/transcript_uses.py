@@ -211,12 +211,19 @@ def _read_skill_text(record: dict[str, Any], session: _Session) -> bool:
     if call and call[2].kind == "skill":
         use = call[2]
     else:
-        named = _SKILL_FOLDER.search(text)
         use = _new_use(record, session, record.get("uuid") or "")
-        use.kind, use.name, use.led_by = "skill", named[1] if named else "?", "typed by the user"
+        use.kind, use.name, use.led_by = "skill", _name_loaded_skill(record, text), "typed by the user"
     use.version, use.state = hashlib.sha256(text.partition("\n")[2].encode()).hexdigest()[:12], "loaded"
     _add_text(session, use, len(text))
     return True
+
+
+def _name_loaded_skill(record: dict[str, Any], text: str) -> str:
+    """The folder of a skill from the claude.ai account doesn't have the skill's name, so invokedSkill goes first; older records lack it."""
+    if name := (record.get("invokedSkill") or {}).get("name"):
+        return str(name)
+    folder = _SKILL_FOLDER.search(text)
+    return folder[1] if folder else "?"
 
 
 def _read_results(record: dict[str, Any], session: _Session) -> None:
@@ -265,8 +272,7 @@ def _note_names(record: dict[str, Any], session: _Session) -> None:
         elif event.speaker == "named_agent_start":
             source = "launch text"
         if record.get("isMeta") and event.text.startswith("Base directory for this skill"):
-            named = _SKILL_FOLDER.search(event.text)
-            source = f"skill {named[1] if named else '?'}"
+            source = f"skill {_name_loaded_skill(record, event.text)}"
         elif event.kind in (EventKind.USER, EventKind.PEER) or (event.kind is EventKind.PROGRAM and not record.get("isMeta")):
             session.turn_started_by, session.named_by = source, {}
         for name in session.docs.titles.intersection(_WORD.findall(event.text)):
