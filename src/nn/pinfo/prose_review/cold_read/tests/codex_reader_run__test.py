@@ -99,3 +99,22 @@ def test_a_failure_is_an_error_that_gives_the_cause(tmp_path, codex, cause):
 def test_a_reply_without_a_json_answer_is_unparsed(tmp_path):
     record = read(Codex(reply="It all looks fine."), tmp_path)
     assert (record["output_state"], record["result"]) == ("unparsed_answer", "It all looks fine.")
+
+
+def test_a_run_writes_one_line_in_the_log_of_mini_agent_runs_and_its_result_stays_the_same(tmp_path, monkeypatch):
+    """agent_systems__contract, section 9. The log is off while PYTEST_VERSION is set."""
+    home = tmp_path / "home"
+    home.mkdir()
+    monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setenv("PYTEST_VERSION", "1")
+    without_log = read(Codex(), tmp_path)
+    assert list(home.iterdir()) == []
+    monkeypatch.delenv("PYTEST_VERSION")
+    record = read(Codex(), tmp_path)
+    assert record | {"wall_s": 0} == without_log | {"wall_s": 0}  # how long each took may differ
+    (log,) = (home / ".local/state/NN_logs/agent_systems/mini_agent_runs").iterdir()
+    (line,) = log.read_text(encoding="utf-8").splitlines()
+    logged = json.loads(line)
+    assert {key: logged[key] for key in ("kind", "cost_usd", "output_state")} == {key: record[key] for key in ("kind", "cost_usd", "output_state")}
+    assert logged["model"] == SETUP.model
+    assert [logged[key] for key in ("input_tokens", "cache_read_input_tokens", "cache_creation_input_tokens", "output_tokens")] == [None] * 4
