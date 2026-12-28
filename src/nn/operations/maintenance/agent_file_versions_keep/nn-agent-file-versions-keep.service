@@ -1,0 +1,12 @@
+# Install on ned-box, after src/nn/operations/maintenance/NN_job.conf: copy this file, nn-agent-file-versions-keep.timer and ../job_failure_alert/nn-job-failure-alert@.service to ~/.config/systemd/user/, then
+#   systemctl --user daemon-reload && systemctl --user enable --now nn-agent-file-versions-keep.timer
+[Unit]
+Description=NN agent file versions: save the files of ~/.local/state/nn-agents that changed, for tests that reopen old sessions
+OnFailure=nn-job-failure-alert@%N.service
+
+[Service]
+Type=oneshot
+ExecStart=%h/.local/bin/uv run --frozen --project %h/NN python -m nn.operations.maintenance.agent_file_versions_keep
+TimeoutStartSec=15min
+Nice=10
+IOSchedulingClass=idle

@@ -1,0 +1,10 @@
+[Unit]
+Description=Hourly, save the changed files of ~/.local/state/nn-agents
+
+[Timer]
+OnCalendar=*:30
+RandomizedDelaySec=60
+Persistent=true
+
+[Install]
+WantedBy=timers.target

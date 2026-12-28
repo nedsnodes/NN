@@ -18,10 +18,8 @@ import json
 import os
 import re
 import shutil
-import stat
 import subprocess
 import sys
-import tarfile
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
@@ -30,6 +28,7 @@ from typing import Any
 
 from nn.common.atomic_file_write__common import write_file_atomically
 from nn.common.command_frame__common import ToolArgumentParser, print_tool_output
+from nn.operations.maintenance.files_keep__common import KEPT_TAR_NAME, list_files_to_keep, save_kept_files
 
 _TOOL_NAME = "agent_temp_files_delete"
 # The last one is what tmux says when no server has run since the last boot, so its socket doesn't exist.
@@ -38,9 +37,6 @@ CLOSED_FOR = timedelta(minutes=90)
 NEWEST_SNAPSHOT_MAX_AGE = timedelta(hours=6)  # one starts every full hour and takes up to 80 minutes
 KEPT_FOR = timedelta(days=90)
 KEPT_FILE_MAX_BYTES = 10_000_000
-FOLDERS_NOT_KEPT = {".git", "node_modules", "__pycache__", ".cache", ".pytest_cache", ".ruff_cache"}
-_SIGN_IN_FILE = re.compile(r"\.credentials\.json|auth\.json|\.?claude\.json.*|.*\.(pem|key)")
-_KEPT_FILE_NAME = "%Y-%m-%dT%H%M%SZ.tar.gz"
 _AGENT_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]*")
 # Timeshift writes these two lines when a snapshot is complete. A snapshot is named for its start, in local time.
 _SNAPSHOT_NAME = re.compile(r"Created control file: \S*/snapshots/(\d{4}-\d\d-\d\d_\d\d-\d\d-\d\d)/info\.json")
@@ -110,55 +106,13 @@ def write_closed(path: Path, closed: dict[str, datetime]) -> None:
     write_file_atomically(path, json.dumps({name: time.isoformat() for name, time in sorted(closed.items())}, indent=1), 0o600)
 
 
-def is_not_kept(folder: str, names: set[str]) -> bool:
-    """Whether the folder, which holds these names, can be made again: a cache, a virtual environment, Git's own files or a copy of the repo."""
-    name = os.path.basename(folder)
-    return (
-        name in FOLDERS_NOT_KEPT
-        or name.startswith("pytest-of-")
-        or "pyvenv.cfg" in names
-        or {"HEAD", "objects", "refs"} <= names
-        or ("pyproject.toml" in names and os.path.isdir(os.path.join(folder, "src", "nn")))
-    )
-
-
-def list_files_to_keep(folder: Path) -> tuple[list[str], list[str]]:
-    """The folder's files that can't be made again, and those of them that can't be read."""
-    to_keep: list[str] = []
-    unreadable: list[str] = []
-    for parent, folders, files in os.walk(folder):
-        if is_not_kept(parent, {*folders, *files}):
-            folders.clear()
-            continue
-        for file in files:
-            path = os.path.join(parent, file)
-            status = os.lstat(path)
-            if not stat.S_ISREG(status.st_mode) or status.st_size > KEPT_FILE_MAX_BYTES or _SIGN_IN_FILE.fullmatch(file):
-                continue
-            (to_keep if os.access(path, os.R_OK) else unreadable).append(path)
-    return sorted(to_keep), sorted(unreadable)
-
-
-def save_kept_files(folder: Path, files: list[str], target: Path) -> None:
-    """Save the files, with their paths inside the folder, as the tar file target."""
-    target.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
-    unfinished = target.parent / "unfinished"
-    try:
-        with open(os.open(unfinished, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "wb") as file, tarfile.open(fileobj=file, mode="w:gz") as tar:
-            for path in files:
-                tar.add(path, arcname=os.path.relpath(path, folder), recursive=False)
-        unfinished.rename(target)
-    finally:
-        unfinished.unlink(missing_ok=True)
-
-
 def describe_not_kept(name: str, error: OSError) -> str:
     """The folder is deleted all the same, because a snapshot holds it, and a full disk must not stop the clean-up."""
     return f"couldn't keep {name}'s files for {KEPT_FOR.days} days ({type(error).__name__}: {error}); only a Timeshift snapshot holds them"
 
 
 def find_expired_kept_files(kept: Path, now: datetime) -> list[Path]:
-    return [file for file in sorted(kept.glob("*/*.tar.gz")) if now - datetime.strptime(file.name, _KEPT_FILE_NAME).replace(tzinfo=UTC) > KEPT_FOR]
+    return [file for file in sorted(kept.glob("*/*.tar.gz")) if now - datetime.strptime(file.name, KEPT_TAR_NAME).replace(tzinfo=UTC) > KEPT_FOR]
 
 
 def run_agent_temp_files_delete(paths: AgentTempFilesPaths, run: Runner, now: datetime, dry_run: bool) -> dict[str, Any]:
@@ -204,7 +158,7 @@ def run_agent_temp_files_delete(paths: AgentTempFilesPaths, run: Runner, now: da
     files_to_keep: dict[str, list[str]] = {}
     for name in due:
         try:
-            files_to_keep[name], unreadable = list_files_to_keep(paths.claude_tmp / name)
+            files_to_keep[name], unreadable = list_files_to_keep(paths.claude_tmp / name, KEPT_FILE_MAX_BYTES)
         except OSError as error:
             files_to_keep[name] = []
             reasons.append(describe_not_kept(name, error))
@@ -222,7 +176,7 @@ def run_agent_temp_files_delete(paths: AgentTempFilesPaths, run: Runner, now: da
         deleted = []
         for name in due:
             if files_to_keep[name]:
-                target = paths.kept / name / now.astimezone(UTC).strftime(_KEPT_FILE_NAME)
+                target = paths.kept / name / now.astimezone(UTC).strftime(KEPT_TAR_NAME)
                 try:
                     save_kept_files(paths.claude_tmp / name, files_to_keep[name], target)
                     kept.append(str(target))
