@@ -13,7 +13,7 @@ applied, as an agent gets it, strips Google's Markdown escapes as named_agent_cr
 - orphan_copy: a NAME__instructions.md copy (ned-box or Mac) with no NAME__instructions doc, so nobody can review it.
 - worktree_behind_main: a ~/NN-worktrees/* worktree whose AGENTS.md, CLAUDE.md, GEMINI.md or skills are behind its repo's
   main, so the agent working there loads old rules (see worktree_instructions.py). Never rewritten here. One that
-  its agent's next start will move to main is left out. A folder that
+  its agent's next start will move to main is left out, and so are those of the stand-ins agy and codex. A folder that
   isn't a git worktree is listed under "unchecked"; a git failure in a real worktree ends the run in error (exit 2),
   keeping every finding.
 
@@ -22,7 +22,7 @@ ends in " — ". The agent is the part after it. An __instructions doc with no c
 is listed under "unmapped", so a doc nothing exports is seen rather than silently skipped.
 
 The tool-level instruction files have masters too (agent_instruction_masters__list), each mapped to its copy in
-MACHINE_FILE_COPIES: ned-box's ~/.claude/CLAUDE.md and ~/.codex/AGENTS.md, and the Mac's ~/.claude/CLAUDE.md, agy's GEMINI.md and codex's
+MACHINE_FILE_COPIES: ned-box's ~/.claude/CLAUDE.md, ~/.codex/AGENTS.md and ~/NN-worktrees/agy/GEMINI.md, and the Mac's ~/.claude/CLAUDE.md, agy's GEMINI.md and codex's
 AGENTS.md, whose copies the Mac pushes to mac-state/instructions/ under the names below. Such a copy holds only the
 doc's body (below its first horizontal rule), and trailing spaces on a line don't count as drift. A mapped copy that
 isn't there yet is listed under "unchecked", not as a finding.
@@ -104,7 +104,10 @@ MAC = "mac"
 MACHINE_FILE_COPIES: dict[str, list[tuple[str, str]]] = {
     "ned_box_claude__instructions": [("ned-box", ".claude/CLAUDE.md")],
     "mac_claude__instructions": [("mac", ".local/state/nn-agents/mac-state/instructions/claude-CLAUDE.md")],
-    "agy__instructions": [("mac", ".local/state/nn-agents/mac-state/instructions/gemini-GEMINI.md")],
+    "agy__instructions": [
+        ("mac", ".local/state/nn-agents/mac-state/instructions/gemini-GEMINI.md"),
+        ("ned-box", "NN-worktrees/agy/GEMINI.md"),  # not in ~/.gemini, so that cold reads and reviews by agy stay without NN's rules
+    ],
     "codex__instructions": [
         ("mac", ".local/state/nn-agents/mac-state/instructions/codex-AGENTS.md"),
         ("ned-box", ".codex/AGENTS.md"),
