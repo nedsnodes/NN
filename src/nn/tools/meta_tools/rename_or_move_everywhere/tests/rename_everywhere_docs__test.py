@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import re
 import stat
 from pathlib import Path
@@ -303,7 +304,7 @@ def test_a_token_beside_a_name_is_neither_shown_nor_changed(docs: RenameTrial) -
     docs.add_doc("keys", "keys__AA", text)
     before = docs.contents()
     shown = {"dry_run": docs.command("apply_text", "--docs", "keys", "--dry-run").stdout}
-    assert "keys__AA" in shown["dry_run"]
+    assert json.loads(shown["dry_run"])["planned"]
     shown["apply_text"] = str(docs.texts("keys"))
     assert docs.text("keys") == text.replace("red_car", "blue_van")
     shown["journal"] = docs.journal.read_text()

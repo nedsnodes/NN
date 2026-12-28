@@ -233,7 +233,7 @@ CLASHES = {
 def test_a_decision_that_clashes_with_a_name_or_another_decision_is_an_error(trial: RenameTrial, action: str, clash: str) -> None:
     text, decisions = CLASHES[clash]
     trial.write_names([NAME, GREEN_BUS], decisions=decisions)
-    trial.commit({"a.txt": "red_car\n", "notes.txt": f"One line.\n{text}", MANIFEST: '{"files": {}}'})
+    trial.commit({"a.txt": "red_car\n", "notes.txt": "One line.\n" * 6 + text, MANIFEST: '{"files": {}}'})
     before = snapshot(trial.repo)
     done = trial.command(action)
     result = json.loads(done.stdout)
@@ -241,7 +241,7 @@ def test_a_decision_that_clashes_with_a_name_or_another_decision_is_an_error(tri
     reasons = " ".join(result["reasons"])
     assert "red_car" in reasons.lower()
     assert "notes.txt" in reasons
-    assert re.search(r"\b2\b", reasons)
+    assert re.search(r"\b7\b", reasons)
     assert "zebra" not in done.stdout + done.stderr
     assert snapshot(trial.repo) == before
 
