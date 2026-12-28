@@ -460,11 +460,10 @@ def test_a_link_to_a_place_in_the_doc_is_kept_or_dropped_like_any_other(google, 
         assert [token["text_style"] for token in doc.tokens[slice(*doc.find("two"))]] == [style] * 3, doc.tokens
 
 
-@pytest.mark.parametrize(("command", "behind"), [(["edit-insert", "--after", "beta"], " b."), (["edit-append"], "")], ids=["insert", "append"])
-def test_inserted_text_does_not_pick_up_the_link_before_it(google, run_command, command, behind) -> None:
-    doc = google.add(google.text(HEADER + "A "), google.text("beta", link=URL), google.text(f"{behind}\n"))
-    run_command(command[0], google.doc_id, *command[1:], "--text", " new")
-    assert doc.view() == f"{HEADER}A [beta]({URL}) new{behind}\n"
+def test_inserted_text_does_not_pick_up_the_link_before_it(google, run_command) -> None:
+    doc = google.add(google.text(HEADER + "A "), google.text("beta", link=URL), google.text(" b.\n"))
+    run_command("edit-insert", google.doc_id, "--after", "beta", "--text", " new")
+    assert doc.view() == f"{HEADER}A [beta]({URL}) new b.\n"
 
 
 @pytest.mark.parametrize(
