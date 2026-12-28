@@ -186,13 +186,14 @@ def test_first_run_saves_everything_and_a_run_without_changes_nothing(records: R
     assert _files(records.target) == saved
 
 
-def test_state_of_every_tool_is_saved_without_what_has_an_entry_of_its_own_or_is_bulky(records: Records) -> None:
+def test_state_of_every_tool_is_saved_whole_also_when_the_folders_inside_it_have_newer_packs(records: Records) -> None:
     state = ".local/state"
-    kept = ("a_tool/deep/checks.jsonl", "nn-tests/agent_eval.jsonl", "nn-agents-notes/a")
+    records.fetch()
+    assert records.packs(NN_LOGS) and records.packs(AGENTS)
+    kept = ("a_tool/deep/checks.jsonl", "nn-agents-notes/a")
     for name in kept:
-        records.write(f"{state}/{name}", "kept")
-    for name in ("nn-benchmark-systems/a", "nn-tests/skill_evals/deep/a"):
-        records.write(f"{state}/{name}", SECRET)
+        records.write(f"{state}/{name}", "older than the packs of NN_logs and nn-agents")
+    records.clock += timedelta(days=1)
     records.fetch()
     assert records.unpack(state, _pack_name(records.clock)).keys() == set(kept)
 
