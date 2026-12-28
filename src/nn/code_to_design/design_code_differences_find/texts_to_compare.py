@@ -21,7 +21,7 @@ MAX_WORDS_OF_ALL_MODULES = 10_000
 MAX_WORDS_OF_REFERRED_SECTION = 5000
 MAX_WORDS_OF_FOLDER_USES = 1500
 STATE_FOLDER = ".local/state/"  # where NN's programs keep their files
-MIN_PARTS_OF_OWN_FOLDER = 4  # .local/state/nn-agents, with three parts, is shared by many programs
+SHARED_STATE_FOLDERS = {".local/state/nn-agents", ".local/state/NN_logs"}  # many programs keep folders of their own in these
 HEADING_FOR_ALL_COMMANDS_RE = re.compile(r"\b(All|Both|Share[ds]?|Every)\b|Results and errors")
 KNOWN_GAPS_RE = re.compile("known gaps", re.IGNORECASE)
 SECTION_NUMBERS_RE = re.compile(r"\bsections? (\d+(?:(?:, | and | or )\d+)*)")
@@ -210,8 +210,9 @@ def find_own_folders(texts: Iterable[str]) -> set[str]:
             parts = name.split("/")
             if "." in parts[-1][1:] or parts[-1] == "*":
                 parts = parts[:-1]
-            if name.startswith(STATE_FOLDER) and len(parts) >= MIN_PARTS_OF_OWN_FOLDER and "*" not in parts:
-                folders.add("/".join(parts))
+            folder = "/".join(parts)
+            if folder.startswith(STATE_FOLDER) and folder not in SHARED_STATE_FOLDERS and "*" not in parts:
+                folders.add(folder)
     return folders
 
 

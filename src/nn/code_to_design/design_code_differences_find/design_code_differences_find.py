@@ -283,6 +283,7 @@ def compare(paths: DesignCodeDifferencesPaths, options: argparse.Namespace, now:
             raise CompareInputError(f"not a file in {paths.repo}: {', '.join(missing)}; give each path from the worktree's top")
     else:
         files = find_program_files(options.program, find_code_files(paths.repo))
+    commit = run_git(paths.repo, ["rev-parse", "HEAD"], run).strip()
     declined = [finding for finding in read_findings(paths) if finding["program"] == options.program and finding["answer"] == "declined"]
     texts = gather_texts(paths, options, run, declined, files)
     output["compared"] = {"files": list(map(str, files)), "contract": texts.contract, "sections": texts.sections, "hld": texts.hld}
@@ -290,7 +291,6 @@ def compare(paths: DesignCodeDifferencesPaths, options: argparse.Namespace, now:
     if options.dry_run:
         output |= {"output_state": "would_compare", "words": count_words(texts.brief)}
         return
-    commit = run_git(paths.repo, ["rev-parse", "HEAD"], run).strip()
     differences, output["cost_usd"] = ask_model(paths, texts.brief, run)
     found = place_findings(paths, texts, differences, declined, run)
     output["findings"] = save_findings(paths, texts, found, commit, now)
