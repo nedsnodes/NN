@@ -318,7 +318,6 @@ def test_a_name_that_replaces_monospaced_text_stays_plain(google, titles, run_ok
 # New text in place of code. "$ " marks a line in a monospaced font, in the old and in the wanted text. Each has: how the change is made, the old lines, the
 # text to find in them, the new text, the lines after it, and what a warning says of the font: that it was kept or dropped, or None without one.
 # Where a case is about which lines are list items, "* " and "  * " mark each item and nested item in the lines after it.
-# "? " marks a line whose font the contract leaves open, and "open" stands for a warning that it leaves open.
 IN_PLACE_OF_CODE = {
     "item": ("edit", "$ old", "old", "- tools__contract", "<tools__contract>", "dropped"),
     "heading": ("suggest", "$ old", "old", "# tools__contract", "<tools__contract>", "dropped"),
@@ -356,8 +355,8 @@ IN_PLACE_OF_CODE = {
         "$ uv sync\n$ uv lock",
         "uv sync\nuv lock",
         "uv sync\n- Run it\nuv lock",
-        "$ uv sync\n* ? Run it\n$ uv lock",
-        "open",
+        "$ uv sync\n* $ Run it\n$ uv lock",
+        "kept",
     ),
     "draft_item_with_the_old_words": ("draft", "$ old", "old", "- old tools__contract", "old <tools__contract>", "dropped"),
     "suggested_draft_item_with_the_old_words": ("suggested_draft", "$ old", "old", "- old tools__contract", "old <tools__contract>", "dropped"),
@@ -547,18 +546,17 @@ def test_new_text_in_place_of_code_stays_code_unless_it_makes_an_item_or_a_headi
         out = run_command("suggest-replace" if how == "suggest" else "edit-replace", google.doc_id, "--find", find, "--replace", new).out
     assert out["output_state"] in {"ok", "applied"}, out
     marks, after_lines = zip(*[re.fullmatch(r"( *\* )?(.*)", line).groups() for line in after.splitlines()], strict=True)
-    assert doc.view().splitlines()[1:-1] == [real(re.sub(r"^[$?] ", "", line)) for line in after_lines]
+    assert doc.view().splitlines()[1:-1] == [real(line.removeprefix("$ ")) for line in after_lines]
     if any(marks):
         assert [kind for kind, _ in doc.lines()[1:-1]] == [{None: "text", "* ": "bullet", "  * ": "nested bullet"}[mark] for mark in marks], doc.lines()
     assert len(set(doc.lists().values())) <= 1, doc.lists()  # a new item beside an old one is in its list
-    for line, found in zip(after_lines, doc.fonts()[1:-1], strict=True):
-        assert line.startswith("? ") or found == ({"Courier New"} if line.startswith("$ ") else {None} if line else set()), doc.fonts()
+    assert doc.fonts()[1:-1] == [{"Courier New"} if line.startswith("$ ") else {None} if line else set() for line in after_lines], doc.fonts()
     if keeps_words:  # a comment on words that stay in a draft is still on them
         commented = [t["unit"] for t in doc.tokens if t["kind"] == "char" and doc.comments[0]["anchorId"] in t.get("anchors", []) and not t["deleted_by"]]
         assert "".join(commented) == find
     # Lines of ``` are the way to get a dropped code font back, so only the warning that it was dropped names them.
     font_warnings = [warning for warning in out["warnings"] if "font" in warning]
-    assert warns == "open" or ["```" in warning for warning in font_warnings] == ([warns == "dropped"] if warns else []), out["warnings"]
+    assert ["```" in warning for warning in font_warnings] == ([warns == "dropped"] if warns else []), out["warnings"]
     is_suggested = how.startswith("suggest")
     assert not is_suggested or doc.fonts(accepted=False) == before
     # What it says to do then is done in the same way: a suggestion isn't followed by a direct edit.
