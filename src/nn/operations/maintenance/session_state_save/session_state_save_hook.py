@@ -24,7 +24,7 @@ _MOMENT = re.compile(
     r"\bgit\b[^|;&\n]*\s(?:commit|push|merge|cherry-pick|revert)(?![\w-])"
     r"|\bgh\s+pr\s+(?:create|edit|ready|comment|merge|close|reopen|review|update-branch)\b"
     r"|\bgh\s+api\b[^|;&\n]*\s(?:(?:-X|--method)[\s=]*(?:POST|PATCH|PUT|DELETE)|-[fF]|--field|--raw-field|--input)\b"
-    r"|\btask_to_pull_request\s+open\b|\bpull_request_workflow_push\b|\b(?:apply_titles|apply_text)\b"
+    r"|\btask_to_pull_request\s+open\b|\bpull_request_workflow_push\b|\b(?:apply_titles|apply_text|rename_or_move_everywhere\s+undo)\b"
     r"|(?:\bnn-merge-gate|\$\{?\w+\}?)\"?\s+(?:merge|needed-reviews|review|codex-review|agy-review)(?![\w-])"
     r"|\b(?:doc_change_list_apply|doc_draft_apply|edit-(?:replace|replace-all|insert|append|link)|suggest-(?:replace|insert)|entry-post|format-tables"
     r"|link_doc_names|(?:accept|reject|delete)-suggestion|delete-dead-threads|notified_agents_change|doc_(?:owner_set|full_review_record|approval_record))\b"
