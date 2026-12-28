@@ -264,7 +264,7 @@ def check_new_docs(
         except OSError as error:
             reasons.append(f"Couldn't write {log_path}: {error}. The message was sent, so nothing else is lost.")
     return {
-        "changed": sent or (dry_run and bool(by_recipient)),  # like the header writes: what was done, or in a dry run what would be
+        "changed": sent or (dry_run and bool(by_recipient)),  # like the owners written: what was done, or in a dry run what would be
         "checked": checked,
         "waiting": len(unchecked) - len(due),
         "problems": [found for _, problems in sorted(by_recipient.items()) for found in problems],
@@ -273,7 +273,5 @@ def check_new_docs(
 
 
 if __name__ == "__main__":
-    sys.stderr.write(
-        "new_doc_check: Run the package instead: uv run python -m nn.pinfo.docs_system.doc_header_sweep --apply --field last_edit --check_new_docs\n"
-    )
+    sys.stderr.write("new_doc_check: Run the package instead: uv run python -m nn.pinfo.docs_system.doc_header_sweep --apply --check_new_docs\n")
     sys.exit(2)
