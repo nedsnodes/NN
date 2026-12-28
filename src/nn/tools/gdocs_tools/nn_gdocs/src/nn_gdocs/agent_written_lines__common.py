@@ -93,8 +93,11 @@ def keep_agent_edit(read_doc: Callable[[], dict[str, Any]], doc_id: str, before:
         folder = _folder(default_state_file_path(doc_id))
         path = folder / f"{time.time_ns()}_{os.getpid()}.json"
         unfinished = path.with_suffix(".tmp")
-        unfinished.write_text(json.dumps({"revision_after": revision_after, "tabs": tabs}, ensure_ascii=False), encoding="utf-8")
-        unfinished.replace(path)
+        try:
+            unfinished.write_text(json.dumps({"revision_after": revision_after, "tabs": tabs}, ensure_ascii=False), encoding="utf-8")
+            unfinished.replace(path)
+        finally:
+            unfinished.unlink(missing_ok=True)
 
 
 def load_agent_edits(state_file: Path | None) -> dict[Path, dict[str, Any]]:
