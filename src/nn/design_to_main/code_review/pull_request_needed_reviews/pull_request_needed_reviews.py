@@ -10,7 +10,7 @@ It reads the PR's reviews from GitHub, and decides by code_review__runbook who m
     because the author may have declined the findings there. A request that a tie-break settled needs none.
   - Tie-break: when all of those have reviewed the head, and codex has requested changes and then again on the head, agy
     decides on the head. codex decides on agy's repeated request, if it reviewed the head before the author answered it. The author starts it by running this command again.
-It waits for agy only if codex wrote the PR or can't review, in a tie-break, and if only agy takes a second look. Otherwise agy runs on after the answer,
+It waits for agy only if codex wrote the PR or can't review, in a tie-break, and if agy takes a second look. Otherwise agy runs on after the answer,
 and AGY_NOT_AWAITED_LOG_PATH gets a line, from which late_agy_finding_alert tells the author if agy requests changes.
 Nobody else who has already reviewed the head is run again. Each review is the launcher's own command (review, codex-review,
 agy-review), which posts it. A review that it waits for is run once more if it fails. If codex or agy still can't review, the other one
@@ -115,7 +115,7 @@ EXIT_CODES = {
 }
 
 UNAWAITED_AGY_HELP = (
-    " It doesn't wait for agy, unless codex wrote the PR or can't review, agy breaks a tie, or only agy looks again at the same commit. So agy's review may still run, and post, after this command"
+    " It doesn't wait for agy, unless codex wrote the PR or can't review, agy breaks a tie, or agy looks again at the same commit. So agy's review may still run, and post, after this command"
     " has ended. If agy then requests changes, late_agy_finding_alert messages the author."
 )
 EXIT_CODE_HELP = " Exit 0 if the head has the approvals it needs and no request for changes on it is open and it doesn't conflict (with --dry-run: if it could plan), 1 if not, 2 if it could not tell. Do what next_step says also after exit 0: a late request by agy on an earlier commit may still need an answer."
@@ -233,7 +233,7 @@ class ReviewState:
         def approved_before(review: PostedReview | None) -> bool:
             return review is not None and review.verdict == "approve" and review.order < request.order and review.description != request.description
 
-        return next((n for n in self.seconds if n != name and (n not in self.needed or approved_before(self.on_head.get(n)))), None)
+        return next((n for n in self.seconds if n != name and (n not in self.needed or (name == "codex" and approved_before(self.on_head.get(n))))), None)
 
     def is_settled(self, name: str) -> bool:
         """Whether the tie-breaker has decided for the author, after name repeated its request on the head and with the description that name read."""
@@ -394,16 +394,13 @@ class UnawaitedReview:
 
 def is_agy_awaited(state: ReviewState) -> bool:
     """Whether this run needs agy's verdict from the start: codex wrote the PR, agy breaks a tie, or
-    only agy looks again at the head, so that no newer review by codex can settle its request."""
-    is_alone = "agy" in state.second_looks and "codex" in state.on_head
-    return "codex" not in state.seconds or "agy" not in state.needed or is_alone
+    agy looks again at the head: late_agy_finding_alert can't tell its two reviews of one commit apart."""
+    return "codex" not in state.seconds or "agy" not in state.needed or "agy" in state.second_looks
 
 
-def has_reviewed(name: str, reviews: list[dict], head: str, base: str, known: int) -> bool:
-    """Whether name has posted a standing review of this head against this base since the PR had known reviews."""
-    return any(
-        review.standing and review.order >= known and (review.head_sha, review.base_ref) == (head, base) for review in read_posted_reviews(reviews)[name]
-    )
+def has_reviewed(name: str, reviews: list[dict], head: str, base: str) -> bool:
+    """Whether name has a standing review of this head against this base."""
+    return any(review.standing and (review.head_sha, review.base_ref) == (head, base) for review in read_posted_reviews(reviews)[name])
 
 
 def log_agy_not_awaited(log_path: Path, repo: str, pr: dict, head: str) -> None:
@@ -609,18 +606,21 @@ def run_needed_reviews(
     agy = UnawaitedReview(repo, number, start) if "agy" in needed and not is_agy_awaited(state) else None
     awaited = [n for n in needed if n != "agy" or agy is None]
     answers = run_reviews(awaited, repo, number, run)
-    if any(answers[n]["output_state"] == "error" for n in awaited if n in state.seconds):
+    failed = [n for n in awaited if n in state.seconds and answers[n]["output_state"] == "error"]
+    if failed:
         if agy:
             answers["agy"] = run_review("agy", repo, number, run, first_answer=agy.wait_for_answer())
         else:
-            answers |= run_reviews([n for n in state.seconds if n not in answers and (n not in state.on_head or state.second_looks)], repo, number, run)
+            answers |= run_reviews(
+                [n for n in state.seconds if n not in answers and not all(state.has_looked_since(n, name) for name in failed)], repo, number, run
+            )
     for name, answer in answers.items():
         result.add_answer(name, answer)
 
     agy_ended = agy is not None and agy.has_ended()  # asked before GitHub is, so that a review it posted is in what GitHub says
     pr, reviews = read_pull_request(gh, repo, number)
     if agy and "agy" not in answers:
-        agy_posted = has_reviewed("agy", reviews, head, base, known)
+        agy_posted = has_reviewed("agy", reviews, head, base)
         if agy_ended or agy_posted:
             answers["agy"] = agy.wait_for_answer()  # having posted, it is about to end
             if answers["agy"]["output_state"] != "still_running":
