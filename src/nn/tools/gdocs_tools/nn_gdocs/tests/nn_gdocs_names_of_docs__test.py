@@ -436,6 +436,22 @@ IN_PLACE_OF_CODE = {
         "dropped",
     ),
     "same_line_above_an_item_that_joins_a_list": ("change_list", "$ old\n1. it\n1. that", "old", "old\n1. step", "$ old\nstep\nit\nthat", None),
+    "command_above_text_that_becomes_an_item": (
+        "edit",
+        "$ efficiency_report RUNS.jsonl [--json]\nN is how many later model calls.",
+        "efficiency_report RUNS.jsonl [--json]\nN is how many later model calls.",
+        "efficiency_report RUNS.jsonl [--later-calls N] [--json]\n- N is how many model calls count, see tools__contract.",
+        "$ efficiency_report RUNS.jsonl [--later-calls N] [--json]\nN is how many model calls count, see <tools__contract>.",
+        None,
+    ),
+    "draft_command_above_text_that_becomes_an_item": (
+        "draft",
+        "$ efficiency_report RUNS.jsonl [--json]\nN is how many later model calls.",
+        "efficiency_report RUNS.jsonl [--json]\nN is how many later model calls.",
+        "efficiency_report RUNS.jsonl [--later-calls N] [--json]\n- N is how many model calls count, see tools__contract.",
+        "$ efficiency_report RUNS.jsonl [--later-calls N] [--json]\nN is how many model calls count, see <tools__contract>.",
+        None,
+    ),
     "in_googles_code_block": ("change_list", "$ \ue907old\n$ \ue907", "old", "- tools__contract\nls", "$ \ue907- tools__contract\n$ ls\n$ \ue907", None),
     "in_a_prompt": ("edit_of_a_prompt", "$ old", "old", "# new", "$ # new", None),
 }
