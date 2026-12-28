@@ -101,7 +101,7 @@ class CodeFontVerdict:
         write_anew = (
             f"run {command} {apply} --changes - with this list as its input: "
             f'[{{"op": "replace", "find": "OLD-LINES\\n", "text": ""}}, {{"op": "insert_after", "find": "WORDS-ABOVE", "text": "{lines}"}}]. '
-            "OLD-LINES are these lines as the doc has them now, and WORDS-ABOVE the last words above them in the ordinary font, enough of them to stand only "
+            "OLD-LINES are these lines as the doc has them now, and WORDS-ABOVE the last words that stand above them, enough of them to stand only "
             'there in the doc. If OLD-LINES end the doc, find "\\nOLD-LINES". Run it with --dry-run first, and without it only if both changes are would_apply: '
             "one of them alone would delete the lines or leave them there twice."
         )
@@ -110,6 +110,8 @@ class CodeFontVerdict:
             return (
                 f"The new text that starts with {start!r} has the code font of the lines that it replaced.\n"
                 "- If it is code, do nothing.\n"
+                "- If it isn't code, but the last words above it have a monospaced font too, leave it as it is: nn-gdocs can't give it the ordinary font there. "
+                "The lines below are for text with ordinary words right above it.\n"
                 f"{first}- If it isn't code, give it the ordinary font: {write_anew}"
             )
         way_back = (

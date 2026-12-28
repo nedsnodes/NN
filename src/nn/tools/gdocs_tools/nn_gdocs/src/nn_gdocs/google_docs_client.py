@@ -1626,9 +1626,8 @@ def build_insert_after_requests(
     )
     if code_look:
         code = names.keeps_font if names.clears_font else [(0, utf16_len(plain_text.rstrip("\n")))]
-        requests += _text_style_requests(
-            anchor.end_index, plain_text, [(*span, code_look) for span in code], "foregroundColor,weightedFontFamily", anchor.tab_id
-        )
+        styles = [(start, end, code_look) for start, end in code if start < end]  # Google refuses the empty range of an empty line
+        requests += _text_style_requests(anchor.end_index, plain_text, styles, "foregroundColor,weightedFontFamily", anchor.tab_id)
     write_control: dict[str, Any] = {"writeMode": write_mode}
     if required_revision_id:
         write_control["requiredRevisionId"] = required_revision_id
