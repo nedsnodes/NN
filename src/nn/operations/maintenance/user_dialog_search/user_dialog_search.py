@@ -31,7 +31,7 @@ SHOWN_OF_AGENT = 300
 SHOWN_OF_QUESTION = 1000
 SHOWN_BEFORE_QUOTE = 100
 SHORT_ANSWER = 60  # A reply this short, such as "Yes", gets its topic from the question that it answers.
-NOT_SEARCHED = "It doesn't see what the user answered to the question tool or when they refused a tool call: use transcript_search for these."
+NOT_SEARCHED = 'It doesn\'t see what the user answered to the question tool or when they refused a tool call: use this for these: uv run --project ~/NN python -m nn.operations.maintenance.transcript_search "TOPIC" --kinds result,failed --agent AGENT --days 30'
 WORKERS = 8  # half of ned-box's processors
 LAUNCH_OPENING = "Start up as "  # Launch texts from before 2026-12-10 don't say that the user didn't type them.
 PARAGRAPH_BREAK = re.compile(r"\n\s*\n|\n(?=\s*(?:[-*]|\d+\.)\s)")
@@ -92,7 +92,9 @@ def choose_agent_texts(before: list[str], is_short: bool, pattern: re.Pattern[st
     newest = before[-1] if before else ""
     texts = [shorten(newest, pattern, SHOWN_OF_AGENT)] if newest else []
     question = shorten(find_question(asking), pattern, SHOWN_OF_QUESTION)
-    return texts if question in "".join(texts) else [question, *texts]
+    if question in "".join(texts):
+        return texts
+    return [*texts, question] if asking == newest else [question, *texts]  # as they were written
 
 
 def find_exchanges(dialog: SessionDialog, agent: str, session: str, pattern: re.Pattern[str]) -> Iterator[Exchange]:
@@ -196,7 +198,7 @@ def print_user_dialogs(home: Path, agent: str, topics: list[str], limit: int) ->
     shown = exchanges[-limit:]
     count = f"{len(exchanges)} found" + (f"; only the newest {len(shown)} are shown, --limit N shows more" if len(shown) < len(exchanges) else "")
     text = "\n\n".join([f"{HEADER}\n{count}.", *(exchange.to_text() for exchange in shown)])
-    print(text.encode("utf-8", "backslashreplace").decode("utf-8"))
+    print(text)
     return 0
 
 
@@ -210,7 +212,7 @@ def run_user_dialog_search_cli(argv: list[str] | None = None, home: Path | None 
             "Exit 0 if something was found, 1 if nothing was, 2 if it could not search."
         ),
         epilog=(
-            f'Example: {TOOL_NAME} maintenance_manager backup "cloud copy" "time machine". An exchange is found if the user\'s words hold one of the topics, or if the user '
+            f'Example: uv run --project ~/NN python -m nn.operations.maintenance.{TOOL_NAME} maintenance_manager backup "cloud copy" "time machine". An exchange is found if the user\'s words hold one of the topics, or if the user '
             "answered in a few words, such as Yes, a question that holds one. Long texts are cut; to read on, search the session, whose ID starts with the 8 characters "
             f"in brackets. {NOT_SEARCHED}"
         ),
