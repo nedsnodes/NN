@@ -47,7 +47,7 @@ def read_passed_tests(memory_file: Path) -> dict[str, str]:
 
 
 def record_test_run(memory_file: Path, states: Mapping[str, str], *, passed: bool) -> None:
-    """Remember the states in which the tests passed; after a failure, forget the earlier passes in the same states, which only a forced run can meet."""
+    """Remember the states in which the tests passed; after a failure, forget the earlier passes in the same states, which only a run that left nothing out can meet."""
     before = read_passed_tests(memory_file)
     after = before | dict(states) if passed else dict(before.items() - states.items())
     if after != before:

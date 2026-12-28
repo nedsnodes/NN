@@ -246,9 +246,10 @@ def run_affected_tests(root: Path, base: str, pytest_options: Sequence[str], run
         states = read_test_states(root, needed_files, files)
         return states | read_test_states(root, {"nn_gdocs": nn_gdocs_files}, ()) if nn_gdocs else states
 
-    memory_file = find_memory_file(root, run) if runs_every_test(pytest_options) else None
+    memory_file = find_memory_file(root, run)
+    whole_files = runs_every_test(pytest_options)
     states = read_states() if memory_file else {}
-    passed = read_passed_tests(memory_file) if memory_file and not (passed_too or then_others) else {}
+    passed = read_passed_tests(memory_file) if memory_file and whole_files and not (passed_too or then_others) else {}
     passed_before = {test for test, state in states.items() if passed.get(test) == state}
     tests_to_run = [test for test in tests if test not in passed_before]
     output = {
@@ -298,7 +299,7 @@ def run_affected_tests(root: Path, base: str, pytest_options: Sequence[str], run
         except AffectedTestsError as error:
             results[name] = "error"
             return output | {"output_state": "error", "reasons": [str(error), *everything]}
-        if memory_file and name in affected:
+        if memory_file and name in affected and (whole_files or results[name] == "failed"):
             now = read_states()  # what changed while the tests ran may not be what they saw
             unchanged = {test: states[test] for test in (tests_to_run if name == "nn" else [name]) if now[test] == states[test]}
             record_test_run(memory_file, unchanged, passed=results[name] == "passed")
