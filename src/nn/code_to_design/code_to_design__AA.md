@@ -36,7 +36,7 @@ design\_code\_differences\_find lists where the code of an `NN` program and its 
 uv run python -m nn.code\_to\_design.design\_code\_differences\_find compare PROGRAM
 
 - One run costs about $0.20 to $1.
-- It takes the sections of the contract whose heading names the program, and compared in its output lists them. It also adds the contract's shared sections and those that the listed ones refer to, without listing them; left\_out names any that were too long. If other sections are about the program too, run it with --sections and the numbers of all sections about it, the listed ones too. If it finds no section, it says so and is an error, not a clean result.
+- It takes the sections of the contract whose heading names the program, and compared in its output lists them. Without listing them, it also adds the first section if its heading says that it is shared, sections on known gaps, and sections that the listed ones refer to by number; left\_out names only those that were too long. If the program depends on any other section, run it with --sections and the numbers of all sections that it needs, the listed ones too. If it finds no section, it says so and is an error, not a clean result.
 - Its output says what to do with the findings, and who must not see them. code\_to\_design\_\_contract (Drive only) has the rest.
 
 ## How Far to Trust a Design

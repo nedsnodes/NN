@@ -37,6 +37,7 @@ What belongs to one machine isn't in Git. On ned-box it goes in these folders:
 - \~/.local/state/nn-agents/NAME: an agent's own files that must outlive its worktree.
 - \~/.local/share/: installed environments.
 - \~/.cache/: only what can be made again, because it isn't backed up.
+- \~/Projects/PROJECT/: the checkout of a project other than `NN`. Its worktrees go in \~/Projects/PROJECT-worktrees/. Keep the project's files, and anything private about it, out of `NN`'s repo, which is public.
 
 \~/NN, \~/NN-worktrees and \~/NN-test hold only checkouts of the repo.
 

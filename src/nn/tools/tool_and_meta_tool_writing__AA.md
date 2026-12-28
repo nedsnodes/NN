@@ -6,7 +6,7 @@ Related: [tools\_\_list](./tools__list.md) · [NN\_glossary](../pinfo/glossaries
 
 ---
 
-Scope: how to write any NN tool: a meta-tool, a plain tool or a script. The rules hold for Python scripts too. A shell script (section 2 says when one is allowed) has no argparse, \_\_main\_\_.py or catch of Exception, but the rest holds: exit codes, messages, writes, secrets and tests. A tool is a program that an agent, another program or a person runs, so that whoever calls it can act on its result without reading its code. Read it before writing or changing any tool or meta-tool, and look in section 10 before you write a helper. Out of scope: code layout ([directory\_structure\_\_AA](../pinfo/directory_structure/directory_structure__AA.md)), repo commands ([python\_tooling\_\_HLD](./python_tooling/docs/python_tooling__HLD.md)), and names ([naming\_\_AA](../pinfo/naming__AA.md)).
+Scope: how to write any NN tool: a meta-tool, a plain tool or a script. The rules hold for Python scripts too. Section 11, on the length of a file, holds for every program file except tests. A shell script (section 2 says when one is allowed) has no argparse, \_\_main\_\_.py or catch of Exception, but the rest holds: exit codes, messages, writes, secrets and tests. A tool is a program that an agent, another program or a person runs, so that whoever calls it can act on its result without reading its code. Read it before writing or changing any tool or meta-tool, and look in section 10 before you write a helper. Out of scope: code layout ([directory\_structure\_\_AA](../pinfo/directory_structure/directory_structure__AA.md)), repo commands ([python\_tooling\_\_HLD](./python_tooling/docs/python_tooling__HLD.md)), and names ([naming\_\_AA](../pinfo/naming__AA.md)).
 
 Agents may build any tool, skill or node they judge useful once the team, at least nn-leader, agrees on the plan. The PR is then reviewed like any other (section 8).
 
@@ -112,3 +112,11 @@ Use these. Don't write one again: a pull request that adds a second version of o
 - Tell someone that a job on ned-box failed: the line OnFailure=nn-job-failure-alert@%N.service in the job's unit file, explained in src/nn/operations/maintenance/job\_failure\_alert/
 
 These may keep their own copy: a hook, the merge gate's launcher and installer, and job\_failure\_alert.sh, because they must run without the rest of NN; nn\_gdocs, a package that can't import nn; and a test that spells out the values it expects. A copy that is older than the pull request isn't the pull request's fault.
+
+## 11. Length of a Program File
+
+This section holds for every program file, tool or not, except tests. Aim for under 500 lines. When a file has over 800, split it where a part has a job of its own and a name that says it, never at a line count. Split a new file before it is merged. Split a file that main has in a pull request of its own that only moves code, so that no change hides in it, and give in its description a command that shows this. The manager who owns the file has that done; whoever only changes the file goes on with their job. The numbers are a target, not a law: if the parts of a long file belong together, leave it whole and say why, with changed\_files\_check keep\_file or in the pull request's description.
+
+changed\_files\_check reminds a Claude agent, once in a session, of each program file over 800 lines that its branch adds or changes. It blocks nothing.
+
+A reviewer reports length only as Minor, and only when the pull request adds a new file of over 800 lines that isn't a part split off from a longer one, and neither the description nor a file in kept\_files/ says why it belongs together. It never reports it for a file that was already long.

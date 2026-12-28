@@ -40,6 +40,7 @@ Humans and AIs coordinate with Google Docs, working together to build and mainta
 - [identity\_and\_security\_\_AA](src/nn/identity_and_security/identity_and_security__AA.md) · identity\_and\_security\_manager
 - [user\_experience\_\_AA](src/nn/user_experience/user_experience__AA.md) · user\_experience\_manager
 - [marketing\_\_AA](src/nn/marketing/marketing__AA.md) · marketing\_manager
+- external\_projects\_\_AA · external\_projects\_manager
 
 **Foundational Documents**
 

@@ -88,7 +88,7 @@ pull\_request\_needed\_reviews decides this from the posted reviews, and its nex
 - To test the Claude reviewer as it runs in the merge gate: sudo -n -u nn-merge-gate /usr/local/bin/nn-merge-gate review-replay NUMBER --head SHA --effort high. Without --effort, it runs at claude's own default and not at the setup's. To compare its prompts or rules before a change: pull\_request\_review\_replay (its --help says how). Neither posts anything.
 - The models of codex and agy are set in pull\_request\_review.py.
 - The runbook, AGENTS.md and the other files in code\_review\_\_mini\_agent\_setup.json are part of the second pass. A change to one of them changes every review. So don't write in the runbook how well a reviewer does.
-- The five prompts are the prompt files beside the review tool. codex and agy get the same ones, except that pull\_request\_review has its own check\_role prompt, and gives agy a short brief of its own in place of the opening prompt.
+- The five prompts are the prompt files beside the review tool. Each prompt file has a master, the Google Doc with the same title. Change both alike, or the next export undoes the change in Git. codex and agy get the same ones, except that pull\_request\_review has its own check\_role prompt, and gives agy a short brief of its own in place of the opening prompt.
 - code\_review\_system\_manager owns the tools, the prompts and these pages. code\_review\_system\_test\_manager owns their tests. design\_to\_main\_manager owns the launcher and the merge tool.
 
 ## 8. Not Built Yet
