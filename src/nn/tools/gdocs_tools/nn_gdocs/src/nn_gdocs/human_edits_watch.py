@@ -28,8 +28,7 @@ from typing import Any, TextIO
 
 import httpx
 
-from nn_gdocs.doc_header_edit import without_notified_entry
-from nn_gdocs.human_edits_compare import (
+from nn_gdocs.compare_human_edits import (
     PendingAnswer,
     _apply_agent_line_delta,
     _author_label,
@@ -38,9 +37,10 @@ from nn_gdocs.human_edits_compare import (
     _reconcile_title_renames,
     _version_delta,
 )
-from nn_gdocs.human_edits_doc_snapshot import DocSnapshot, SuggestionSnapshot, _sha256_canonical, compute_comments_sha, parse_doc_snapshot
-from nn_gdocs.human_edits_watch_state import _load_watch_state, _save_watch_state, _seed_tracked_comments, _TrackedComment, _utc_now_iso
-from nn_gdocs.ignored_accounts import IgnoredAccounts
+from nn_gdocs.doc_header_edit import without_notified_entry
+from nn_gdocs.human_edits_doc_snapshot__common import DocSnapshot, SuggestionSnapshot, _sha256_canonical, compute_comments_sha, parse_doc_snapshot
+from nn_gdocs.human_edits_watch_state__common import _load_watch_state, _save_watch_state, _seed_tracked_comments, _TrackedComment, _utc_now_iso
+from nn_gdocs.ignored_accounts__common import IgnoredAccounts
 
 READ_ERRORS = (RuntimeError, OSError, ValueError, TypeError, httpx.HTTPError)
 

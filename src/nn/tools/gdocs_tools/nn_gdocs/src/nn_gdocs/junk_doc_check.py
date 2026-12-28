@@ -15,7 +15,7 @@ from nn_gdocs.nn_agents_config import scratchpad_id
 
 if TYPE_CHECKING:
     from nn_gdocs.google_docs_client import GoogleDocsClient
-    from nn_gdocs.ignored_accounts import IgnoredAccounts
+    from nn_gdocs.ignored_accounts__common import IgnoredAccounts
 
 QUIET_DAYS = 7  # a person's edit or comment within this time means that they may still want the doc
 ARCHIVE_FOLDER = "archived"

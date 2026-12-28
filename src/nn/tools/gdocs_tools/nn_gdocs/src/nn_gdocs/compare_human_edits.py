@@ -7,7 +7,7 @@ from collections import Counter
 from dataclasses import dataclass
 from typing import Any
 
-from nn_gdocs.human_edits_doc_snapshot import AnswerEntry, DocSnapshot
+from nn_gdocs.human_edits_doc_snapshot__common import AnswerEntry, DocSnapshot
 
 
 @dataclass

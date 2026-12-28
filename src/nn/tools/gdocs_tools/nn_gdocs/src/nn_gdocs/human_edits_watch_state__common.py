@@ -11,7 +11,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-from nn_gdocs.human_edits_doc_snapshot import DocSnapshot
+from nn_gdocs.human_edits_doc_snapshot__common import DocSnapshot
 
 DEFAULT_STATE_DIR = Path.home() / ".local" / "state" / "nn-gdocs" / "human-edits-watch"
 
