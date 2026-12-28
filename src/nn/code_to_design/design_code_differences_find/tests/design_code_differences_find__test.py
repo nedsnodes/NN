@@ -29,6 +29,9 @@ Json = dict[str, Any]
 
 PARK = "src/nn/zoo/zoo_park/"
 FEED = PARK + "zoo_feed/zoo_feed.py"
+NAP = PARK + "zoo_nap.py"
+SWEEP = PARK + "zoo_sweep.sh"
+CLOCK = "src/nn/zoo/zoo_units/zoo_clock.service"
 FEED_START = '''"""Feeds the animals. mark_code"""
 
 from nn.zoo.zoo_bowls import bowl_fill
@@ -49,8 +52,18 @@ FILES = {
     PARK + "zoo_feed/tests/zoo_feed__test.py": "# mark_test_folder\n",
     PARK + "zoo_feed/zoo_side__test.py": "# mark_test_file\n",
     PARK + "zoo_feed/conftest.py": "# mark_conftest\n",
-    PARK + "zoo_nap.py": "nap = 1\n",
+    NAP: "nap = 1\n",
 }
+
+LATE = '''"""mark_uncommitted"""
+
+from nn.zoo.zoo_shed import zoo_tools as shed
+from nn_gdocs.zoo_signs import sign_read
+
+
+def late() -> list[str]:
+    return [sign_read(), shed.rake_lend()]
+'''
 
 BOWLS = "Bowls are round. mark_bowls"
 CONTRACT = f"""Covers: the zoo's park
@@ -81,7 +94,7 @@ HEADINGS = ["For all commands", "zoo_feed: what goes in", "zoo_feed: what comes 
 DOCS = {
     "zoo_park__contract": CONTRACT,
     "zoo__contract": "The whole zoo.\n\n## 1. zoo_feed: in the whole zoo\n\nThe zoo feeds its animals. mark_whole_zoo\n",
-    "zoo_feed__HLD": "## Why\n\nHungry animals bite.\n",
+    "zoo_feed__HLD": "## Why\n\nHungry animals bite. mark_hld\n",
 }
 
 DESIGN = "the herons eat at dawn"
@@ -104,6 +117,11 @@ def _line(quote: str, text: str = FEED_THIRD) -> int:
 
 def _titles(out: Json) -> set[str]:
     return {finding["title"] for finding in out["findings"]}
+
+
+def _marks(fake: FakeRun) -> set[str]:
+    [brief] = fake.briefs
+    return set(re.findall(r"mark_\w+", brief))
 
 
 class FakeRun:
@@ -163,6 +181,11 @@ class Zoo:
             self.config.write_text('{"folder_id": "zoo_folder"}', encoding="utf-8")
         self.docs = dict(DOCS)
 
+    def write(self, files: dict[str, str]) -> None:
+        for name, text in files.items():
+            (self.top / name).parent.mkdir(parents=True, exist_ok=True)
+            (self.top / name).write_text(text, encoding="utf-8")
+
     def start(self, arguments: list[str], fake: FakeRun) -> Json:
         paths = DesignCodeDifferencesPaths(repo=self.top, config=self.config, state_folder=self.state)
         stdout, stderr = io.StringIO(), io.StringIO()
@@ -182,8 +205,8 @@ class Zoo:
         fake = FakeRun(self.docs, _answered(*differences))
         return self.start(["compare", program, *options], fake), fake
 
-    def answer(self, finding_id: str, answer: str, reason: str = "seen at lunch") -> Json:
-        arguments = ["record_answer", finding_id, answer, "--case_happened", "yes", "--reason", reason]
+    def answer(self, finding_id: str, answer: str, reason: str = "seen at lunch", case_happened: str = "yes") -> Json:
+        arguments = ["record_answer", finding_id, answer, "--case_happened", case_happened, "--reason", reason]
         return self.start(arguments, FakeRun(self.docs, _answered()))
 
     def saved(self) -> str:
@@ -193,6 +216,9 @@ class Zoo:
     def saved_line(self, finding_id: str) -> str:
         [line] = [line for line in self.saved().splitlines() if f'"{finding_id}"' in line]
         return line
+
+    def saved_values(self, finding_id: str) -> set[str]:
+        return set(re.findall(r':\s*"([^"]*)"', self.saved_line(finding_id)))
 
 
 @pytest.fixture(scope="session")
@@ -262,13 +288,36 @@ def test_compare_the_usual_way(zoo: Zoo) -> None:
 
 def test_what_the_model_gets(zoo: Zoo) -> None:
     """D2"""
-    late = zoo.top / PARK / "zoo_feed/zoo_sub/zoo_late.py"
-    late.parent.mkdir()
-    late.write_text("# mark_uncommitted\n", encoding="utf-8")
+    zoo.write(
+        {
+            PARK + "zoo_feed/zoo_open.sh": "echo mark_shell\n",
+            PARK + "zoo_feed/.venv/lib/zoo_dependency.py": "# mark_venv\n",
+            PARK + "zoo_feed/zoo_sub/zoo_late.py": LATE,
+            "src/nn/tools/gdocs_tools/nn_gdocs/src/nn_gdocs/zoo_signs.py": 'def sign_read() -> str:\n    return "mark_gdocs_import"\n',
+            "src/nn/zoo/zoo_shed/zoo_tools.py": 'def rake_lend() -> str:\n    return "mark_module_import"\n',
+        }
+    )
     _, fake = zoo.compare()
-    [brief] = fake.briefs
-    marks = {"mark_code", "mark_uncommitted", "mark_goes_in", "mark_comes_out", "mark_bowls", "mark_import"}
-    assert set(re.findall(r"mark_\w+", brief)) == marks
+    code = {"mark_code", "mark_shell", "mark_uncommitted", "mark_import", "mark_gdocs_import", "mark_module_import"}
+    assert _marks(fake) == code | {"mark_hld", "mark_goes_in", "mark_comes_out", "mark_bowls"}
+
+
+@pytest.mark.parametrize(
+    ("program", "options", "compared", "marks"),
+    [
+        pytest.param("zoo_sweep", (), [SWEEP], {"mark_sweep"}, id="one .sh file"),
+        pytest.param("zoo_part_two", ("--files", NAP, CLOCK), [NAP, CLOCK], {"mark_nap", "mark_clock"}, id="--files"),
+        pytest.param("zoo_part_two", ("--files", NAP, PARK + "zoo_gone.py"), None, None, id="a file that isn't there"),
+    ],
+)
+def test_which_files_are_compared(zoo: Zoo, program: str, options: tuple[str, ...], compared: list[str] | None, marks: set[str] | None) -> None:
+    """D12"""
+    zoo.write({SWEEP: "echo mark_sweep\n", NAP: "nap = 1  # mark_nap\n", CLOCK: "[Unit]\nDescription=mark_clock\n"})
+    out, fake = zoo.compare(program=program, options=(*options, "--contract", "zoo_park__contract", "--sections", "1"))
+    if compared is None:
+        assert (out["output_state"], fake.briefs) == ("error", [])
+    else:
+        assert (sorted(out["compared"]["files"]), _marks(fake)) == (compared, marks)
 
 
 @pytest.mark.parametrize(
@@ -324,6 +373,12 @@ def test_a_section_over_the_limit_is_named(zoo: Zoo) -> None:
 def test_which_findings_are_dropped(zoo: Zoo) -> None:
     """D6"""
     invented = "the pandas eat at tea time"
+    # Each of the two quotes also stands earlier, as the end of one longer line and as the start of another.
+    snack_code, snack_design = "snacks = 1", "Sparrows eat crumbs"
+    longer_lines = FEED_THIRD + "more_snacks = 1\nsnacks = 12\n"
+    zoo.write({FEED: longer_lines + snack_code + "\n"})
+    contract = CONTRACT.replace("mark_goes_in", f"At noon, {snack_design}\n\n{snack_design} and seeds.")
+    zoo.docs["zoo_park__contract"] = contract.replace("Badgers eat at night. mark_comes_out", f"{OTHER_DESIGN}\n\n{snack_design}")
     out, _ = zoo.compare(
         _difference("Other spaces", design="the  herons\n   eat at\tdawn", code='second   =\n "herons  at dusk"'),
         _difference("No such design", design=invented),
@@ -331,11 +386,17 @@ def test_which_findings_are_dropped(zoo: Zoo) -> None:
         _difference("Code words as design", design=CODE),
         _difference("No quote", design=None, code=None),
         _difference("Only design", code=None),
+        _difference("Only in the HLD", design="Hungry animals bite."),
+        _difference("Whole lines", design=snack_design, code=snack_code),
     )
-    assert (_titles(out), out["dropped"]) == ({"Other spaces", "Only design"}, 4)
-    [spaces] = [finding for finding in out["findings"] if finding["title"] == "Other spaces"]
+    findings = {finding["title"]: finding for finding in out["findings"]}
+    assert (set(findings), out["dropped"]) == ({"Other spaces", "Only design", "Only in the HLD", "Whole lines"}, 4)
+    spaces, hld, whole = findings["Other spaces"], findings["Only in the HLD"], findings["Whole lines"]
     assert spaces["code_at"] == f"{FEED}:{_line(CODE)}"
     assert spaces["design_at"]["doc"] == "zoo_park__contract" and "zoo_feed: what goes in" in spaces["design_at"]["heading"]
+    assert hld["design_at"]["doc"] == "zoo_feed__HLD" and "Why" in hld["design_at"]["heading"]
+    assert whole["code_at"] == f"{FEED}:{longer_lines.count(chr(10)) + 1}"
+    assert whole["design_at"]["doc"] == "zoo_park__contract" and "zoo_feed: what comes out" in whole["design_at"]["heading"]
 
     out, _ = zoo.compare(_difference("No such design", design=invented))
     assert (out["output_state"], out["dropped"]) == ("none_found", 1)
@@ -439,17 +500,21 @@ def test_record_answer(zoo: Zoo) -> None:
     zoo.answer(badgers, "code", reason="the badgers' own reason")
     badgers_line = zoo.saved_line(badgers)
 
-    out = zoo.answer(herons, "code", reason="the earlier reason")
-    expected = {"output_state": "recorded", "id": herons, "answer": "code", "case_happened": "yes", "changed": True, "reasons": []}
+    out = zoo.answer(herons, "code", reason="the earlier reason", case_happened="not_checked")
+    expected = {"output_state": "recorded", "id": herons, "answer": "code", "case_happened": "not_checked", "changed": True, "reasons": []}
     assert {name: out.get(name) for name in expected} == expected
-    assert '"the earlier reason"' in zoo.saved_line(herons)
+    earlier, later = {"code", "not_checked", "the earlier reason"}, {"design", "no", "the later reason"}
+    assert earlier <= zoo.saved_values(herons)
 
-    assert zoo.answer(herons, "design", reason="the later reason")["answer"] == "design"
-    line = zoo.saved_line(herons)
-    assert '"design"' in line and '"the later reason"' in line and "the earlier reason" not in line
+    assert zoo.answer(herons, "design", reason="the later reason", case_happened="no")["changed"] is True
+    values = zoo.saved_values(herons)
+    assert later <= values and not earlier & values
     assert zoo.saved_line(badgers) == badgers_line
 
     before = zoo.saved()
+    out = zoo.answer(herons, "design", reason="the later reason", case_happened="no")
+    assert (out["output_state"], out["changed"], zoo.saved()) == ("recorded", False, before)
+
     out = zoo.answer("F987654", "code")
     assert (out["output_state"], out["changed"]) == ("error", False)
     assert zoo.saved() == before
