@@ -1080,6 +1080,16 @@ def _accept_one_by_one(doc, *, is_last_first: bool) -> None:
             [{"op": "replace", "find": "y\na e", "text": "x\nm\n- n"}, {"op": "replace", "find": "z w\nv", "text": "- Z"}],
             [("text", "x"), ("text", "m"), ("bullet", "n"), ("bullet", "Z")],
         ),
+        (
+            [("h2", "The kept Part"), ("text", "End.")],
+            [{"op": "replace", "find": "Part", "text": LINKED}],
+            [("h2", "The kept See Anna."), ("text", "End.")],
+        ),
+        (
+            [PART, ("text", "Middle."), ("text", "Some kept words.")],
+            [{"op": "replace", "find": "The Part\nMiddle.", "text": f"New\n- {LINKED}"}],
+            [("h2", "New"), ("bullet", "See Anna."), ("text", "Some kept words.")],
+        ),
     ],
     ids=[
         "text",
@@ -1094,21 +1104,27 @@ def _accept_one_by_one(doc, *, is_last_first: bool) -> None:
         "item_to_heading",
         "above_a_new_heading",
         "above_paragraphs_that_become_one_item",
+        "comment_in_the_paragraph",
+        "comment_in_the_paragraph_below",
     ],
 )
 def test_suggestions_accepted_in_any_order_give_what_the_direct_edit_gives(google, apply, old, changes, expected) -> None:
     def result(tag: str, *, is_last_first: bool = False) -> tuple:
         doc = _add(google, [("text", f"Owner: x · {tag}"), *old])
+        if commented:
+            doc.comment_on(commented, "comment.a", "The user")
         apply(*changes)
         assert bool(doc.suggestions) == (tag == "#suggest")
         if doc.suggestions:
             _accept_one_by_one(doc, is_last_first=is_last_first)
         # The indent of a last new line may depend on the order at the end of the doc and in the middle of a heading.
         is_loose = changes[0]["op"] == "insert_after" and (len(old) == 1 or changes[0]["find"] == "The")
-        return doc.lines()[1:], re.findall(r"\[.*?\]\(.*?\)", doc.view()), [] if is_loose else doc.wrong_indents()
+        words_with_comment = "".join(token["unit"] for token in doc.tokens if token.get("anchors"))
+        return doc.lines()[1:], re.findall(r"\[.*?\]\(.*?\)", doc.view()), words_with_comment, [] if is_loose else doc.wrong_indents()
 
     links = [f"[Anna]({URL}a)"] if "Anna" in str(expected) else []
-    assert [result("#edit"), result("#suggest"), result("#suggest", is_last_first=True)] == [(expected, links, [])] * 3
+    commented = "kept" if "kept" in str(old) else ""
+    assert [result("#edit"), result("#suggest"), result("#suggest", is_last_first=True)] == [(expected, links, commented, [])] * 3
 
 
 @pytest.mark.parametrize("is_last_first", [False, True], ids=["in_order", "last_first"])

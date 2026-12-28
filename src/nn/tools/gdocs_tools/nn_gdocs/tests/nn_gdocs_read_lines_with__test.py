@@ -326,3 +326,6 @@ def test_format_text_says_on_stderr_what_stdout_leaves_out(google, read, run_com
     assert not re.search(r"\d", line), err
     exit_code, out, err = read(options=("--format", "text", "--section", "Missing part"))
     assert (exit_code, out) == (1, "") and "Missing part" in err, (out, err)
+    google.read_failure = 403
+    exit_code, out, err = read(options=("--format", "text"))
+    assert (exit_code, out) == (2, "") and "403" in err, (out, err)
