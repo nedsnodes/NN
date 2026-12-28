@@ -3,10 +3,10 @@ from __future__ import annotations
 import math
 import os
 import resource
-import sys
 import tarfile
 import time
-from collections.abc import Callable
+from collections.abc import Iterator
+from contextlib import contextmanager
 from datetime import UTC, datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
@@ -15,20 +15,22 @@ import pytest
 
 from nn.operations.maintenance.agent_file_versions_keep.agent_file_versions_keep import run_agent_file_versions_keep_cli
 from nn.operations.maintenance.tests.command_output__common import read_command_output
+from nn.operations.maintenance.tests.file_open_hook__common import when_file_opened
 
 Files = dict[str, tuple[int, bytes]]
 PACIFIC = timezone(timedelta(hours=-8))
-_when_opened: dict[str, Callable[[], object]] = {}
+FOLDER_NAMES_FILE = "maintenance_manager/agent-file-versions-folders.json"
 
 
-def _audit(event: str, arguments: tuple[Any, ...]) -> None:
-    if event == "open" and _when_opened and isinstance(arguments[0], str | os.PathLike):
-        change = _when_opened.pop(os.path.basename(os.fspath(arguments[0])), None)
-        if change:
-            change()
-
-
-sys.addaudithook(_audit)  # Python can't remove it again. It does nothing while _when_opened is empty.
+@contextmanager
+def _files_over_300_kB_fail() -> Iterator[None]:
+    """A larger file fails partway, as on a full disk."""
+    limits = resource.getrlimit(resource.RLIMIT_FSIZE)
+    resource.setrlimit(resource.RLIMIT_FSIZE, (300_000, limits[1]))
+    try:
+        yield
+    finally:
+        resource.setrlimit(resource.RLIMIT_FSIZE, limits)
 
 
 class State:
@@ -81,12 +83,15 @@ class State:
             assert set(self.home.rglob("*")) == before
             assert output["kept"] is None
         else:
-            assert new == ({Path(output["kept"])} if output["kept"] else set())
+            assert new - {self.top / FOLDER_NAMES_FILE} == ({Path(output["kept"])} if output["kept"] else set())
             assert output["kept"] in (None, str(self.tar_file(self.changed_files)), str(self.tar_file(self.all_files)))
         return code, output
 
     def keep(self, folder: Path) -> Files:
-        """Run the command without an error, and return what it saved, which may only be in this folder. A dry run first says the same."""
+        """Run the command without an error, and return what it saved, which may only be in this folder. A dry run first says the same.
+
+        The file in which the command keeps the names of the folders is left out of the result.
+        """
         dry_code, dry = self.run("--dry-run")
         code, output = self.run()
         saved = self.saved(folder) if output["kept"] else {}
@@ -94,6 +99,7 @@ class State:
         assert (output["changed"], output["file_count"]) == (bool(saved), len(saved))
         assert dry_code == code and all(dry[field] == output[field] for field in ("changed", "file_count"))
         assert bool(dry["planned_actions"]) is bool(saved)
+        saved.pop(FOLDER_NAMES_FILE, None)
         return saved
 
 
@@ -149,6 +155,7 @@ def test_later_run_saves_only_what_changed_since_the_newest_tar_file(state: Stat
 
     state.clock += timedelta(hours=1)
     assert state.keep(state.changed_files) == {}
+    assert not state.tar_file(state.changed_files).exists()  # not even for the names of the folders, which are the same
     assert first_tar_file.exists() and older.exists()
 
 
@@ -171,11 +178,15 @@ def test_file_that_cannot_be_read_is_named_and_saved_once_it_can_be_read(state: 
     state.write("one/a", b"a")
     unreadable = state.write("one/a unreadable", b"kept back")
     unreadable.chmod(0)
+    counts = []
     for arguments in (["--dry-run"], []):
         code, output = state.run(*arguments)
-        assert (code, output["output_state"], output["file_count"]) == (2, "error", 1)
+        assert (code, output["output_state"]) == (2, "error")
         assert "a unreadable" in " ".join(output["reasons"])
-    assert state.saved(state.all_files).keys() == {"one/a"}
+        counts.append(output["file_count"])
+    saved = state.saved(state.all_files).keys()
+    assert counts == [len(saved)] * 2
+    assert saved - {FOLDER_NAMES_FILE} == {"one/a"}
     unreadable.chmod(0o600)
     state.clock += timedelta(hours=1)
     assert state.keep(state.changed_files)["one/a unreadable"][1] == b"kept back"
@@ -185,29 +196,46 @@ def test_tar_file_that_cannot_be_written_leaves_nothing_and_the_next_run_saves_i
     names = [f"one/{number}" for number in range(5)]
     for name in names:
         state.write(name, os.urandom(150_000))
-    limits = resource.getrlimit(resource.RLIMIT_FSIZE)
-    resource.setrlimit(resource.RLIMIT_FSIZE, (300_000, limits[1]))  # a larger file fails partway, as on a full disk
-    try:
+    with _files_over_300_kB_fail():
         code, output = state.run()
-    finally:
-        resource.setrlimit(resource.RLIMIT_FSIZE, limits)
     assert (code, output["output_state"], output.get("kept")) == (2, "error", None)
     assert output["reasons"] and not [path for path in (state.top / "agent_temp_files_kept").rglob("*") if path.is_file()]
     state.clock += timedelta(hours=1)
     assert state.keep(state.all_files) == state.files(*names)
 
 
+def test_renamed_folder_is_saved_whole_even_if_the_first_run_after_it_fails(state: State) -> None:
+    state.write("one/a", os.urandom(400_000))
+    for name in ("one/deep/b", "one/auth.json", "two/c"):
+        state.write(name, name.encode())
+    state.clock += timedelta(minutes=1)  # so that no file here changes after a tar file's time
+    state.keep(state.all_files)
+    state.clock += timedelta(hours=1)
+    assert state.keep(state.changed_files) == {}
+
+    (state.top / "one").rename(state.top / "renamed")
+    (state.home / "outside").mkdir()
+    (state.home / "outside/a").write_bytes(b"not in STATE")
+    (state.top / "link").symlink_to(state.home / "outside")
+    state.clock += timedelta(hours=1)
+    with _files_over_300_kB_fail():
+        code, output = state.run()
+    assert (code, output["output_state"]) == (2, "error")
+    state.clock += timedelta(hours=1)
+    assert state.keep(state.changed_files) == state.files("renamed/a", "renamed/deep/b")
+    state.clock += timedelta(hours=1)
+    assert state.keep(state.changed_files) == {}
+
+
 def test_file_that_vanishes_during_the_run_is_no_error(state: State) -> None:
     for name in ("one/a", "one/vanishing", "one/z"):
         state.write(name, b"x")
-    _when_opened["vanishing"] = (state.top / "one/vanishing").unlink  # just before the command can read it
-    try:
+    with when_file_opened("vanishing", (state.top / "one/vanishing").unlink):
         code, output = state.run()
-    finally:
-        _when_opened.clear()
-    assert not (state.top / "one/vanishing").exists(), "the command never opened the file"
-    assert state.saved(state.all_files) == state.files("one/a", "one/z")
-    assert (code, output["output_state"], output["file_count"]) == (0, "kept", 2)
+    saved = state.saved(state.all_files)
+    assert (code, output["output_state"], output["file_count"]) == (0, "kept", len(saved))
+    saved.pop(FOLDER_NAMES_FILE, None)
+    assert saved == state.files("one/a", "one/z")
 
 
 @pytest.mark.parametrize("now_holds", [b"longer than it was" * 50_000, b""], ids=["grows", "is cut short"])
@@ -215,11 +243,8 @@ def test_file_that_changes_while_it_is_read_is_no_error_and_is_saved_whole_by_th
     for name in ("one/a", "one/changing", "one/z"):
         state.write(name, b"start" * 10_000)
     others = state.files("one/a", "one/z")
-    _when_opened["changing"] = lambda: (state.top / "one/changing").write_bytes(now_holds)
-    try:
+    with when_file_opened("changing", lambda: (state.top / "one/changing").write_bytes(now_holds)):
         code, output = state.run()
-    finally:
-        _when_opened.clear()
     assert (code, output["output_state"]) == (0, "kept")
     saved = state.saved(state.all_files)
     assert {name: saved[name] for name in others} == others

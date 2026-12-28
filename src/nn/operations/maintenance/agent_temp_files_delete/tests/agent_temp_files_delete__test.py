@@ -16,6 +16,7 @@ import pytest
 
 from nn.operations.maintenance.agent_temp_files_delete.agent_temp_files_delete import AgentTempFilesPaths, run_agent_temp_files_delete_cli
 from nn.operations.maintenance.tests.command_output__common import read_command_output
+from nn.operations.maintenance.tests.file_open_hook__common import when_file_opened
 
 SAVED = "RSYNC Snapshot saved successfully (12s)"
 NO_SESSION = [
@@ -356,6 +357,49 @@ def test_folder_is_left_alone_if_tmux_cannot_tell(box: NedBox, failure: tuple[in
     assert sorted(output["deleted"]) == ["one", "two"]  # the others are still handled
     assert box.left() == ["unclear"]
     assert _fingerprint(box.claude_tmp / "unclear") == before
+
+
+@pytest.mark.parametrize(
+    ("event", "due_again"),
+    [
+        ("the session starts again", 200),  # it closes before the run at minute 110
+        ("a file is added", 190),
+        ("tmux can't tell", 110),
+    ],
+)
+def test_folder_is_left_alone_if_its_agent_comes_back_while_its_files_are_saved(box: NedBox, event: str, due_again: int) -> None:
+    box.due("one")
+    folder = box.claude_tmp / "one"
+    (folder / "work/being saved").write_text("x")
+    _set_changed(folder, box.at(0))
+
+    def happens() -> None:
+        if event == "the session starts again":
+            box.sessions = {"one"}
+        elif event == "a file is added":
+            (folder / "work/new").write_text("new")
+            os.utime(folder / "work/new", (box.at(100).timestamp(),) * 2)
+        else:
+            box.tmux_failures = {"one": (1, "error connecting to /tmp/tmux-1000/default (Permission denied)")}
+
+    with when_file_opened("being saved", happens):
+        code, output = box.check(100)
+    if event == "tmux can't tell":
+        box.assert_error(code, output, "one")
+    else:
+        assert (code, output["output_state"]) == (0, "nothing_due")
+        assert (output["running"], list(output["waiting"])) == ((["one"], []) if box.sessions else ([], ["one"]))
+    assert output["deleted"] == []
+    assert output["kept"] == [str(box.tar_file("one", 100))]
+    assert (folder / "work/file").exists() and (folder / "work/being saved").exists()
+    assert (folder / "work/new").exists() is (event == "a file is added")
+
+    box.sessions, box.tmux_failures = set(), {}
+    box.snapshot(105)
+    assert box.deleted(110) == (["one"] if due_again == 110 else [])
+    if due_again > 110:
+        assert box.deleted(due_again - 0.01) == []
+        assert box.deleted(due_again) == ["one"]
 
 
 # What is deleted with a folder, and what never is
