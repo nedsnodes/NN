@@ -834,6 +834,7 @@ def test_a_repeat_is_new_unless_half_its_calls_match_a_reported_mistake(tmp_path
         (("python -m nn.x.y; python -m nn.x.z", "Exit code 2 ⏎ one"), ("python -m nn.x.z", "Exit code 2 ⏎ two"), False),
         (("gh api x | python3 -m json.tool", "Exit code 2 ⏎ one"), ("gh api y", "Exit code 2 ⏎ two"), False),
         (("git push", "Exit code 2 ⏎ one"), ("cd ~/NN && git push origin x | tail -3; echo done", "Exit code 2 ⏎ two"), False),
+        (("git push", "Exit code 2 ⏎ one"), ("export A=1; timeout 60 env B=2 git push; sleep 5", "Exit code 2 ⏎ two"), False),
         (("git push", "Exit code 2 ⏎ one"), ("git fetch", "Exit code 2 ⏎ one"), True),
         (("git push; gh pr view 1", "Exit code 2 ⏎ one"), ("gh pr view 2", "Exit code 2 ⏎ two"), False),
         (("cd a && cat b", "Exit code 2 ⏎ one"), ("cat c", "Exit code 2 ⏎ two"), False),
