@@ -905,6 +905,49 @@ def test_undoing_a_rename_that_failed_starts_the_wake_daemon_again(machine: Rena
     assert machine.calls.read_text().count(RESTART) == 1
 
 
+def _warns(result: Json) -> bool:
+    """Whether the last reason says that the wake daemon may be stopped, not to start it by hand, and that undo starts it too. No other line may."""
+    *others, last = result["reasons"] or [""]
+    assert "by hand" not in " ".join(others)
+    return all(words in last for words in ("nn-named-agent-wake-daemon.service", "by hand", "undo"))
+
+
+def test_a_run_that_leaves_the_wake_daemon_stopped_says_so(machine: RenameTrial) -> None:
+    _session(machine)
+    assert not _warns(machine.run("apply_machine", exit_code=1, home_option=False))  # nothing is stopped yet
+    machine.sessions.write_text("")
+    machine.uv_does(NO_NETWORK)
+    assert _warns(machine.run("apply_machine", exit_code=2, home_option=False))
+    machine.on_uv.unlink()
+    _session(machine, agent=NEW)
+    for action in ("apply_machine", "undo"):
+        result = machine.run(action, exit_code=1, home_option=False)
+        assert (result["output_state"], _warns(result)) == ("refused", True)
+    machine.sessions.write_text("")
+    taken = put(machine.home / "NN-worktrees" / OLD / "notes.txt", "another\n")
+    result = machine.run("undo", exit_code=1, home_option=False)
+    assert (result["output_state"], _warns(result)) == ("partly_undone", True)
+    assert RESTART not in machine.calls.read_text()
+    taken.unlink()
+    taken.parent.rmdir()
+    assert machine.run("undo", home_option=False)["reasons"] == []
+    assert machine.calls.read_text().count(RESTART) == 1
+    _session(machine)
+    assert not _warns(machine.run("apply_machine", exit_code=1, home_option=False))
+
+
+@pytest.mark.parametrize("agents", [True, False], ids=["with_agents", "only_a_name"])
+def test_only_a_rename_of_agents_warns_of_the_wake_daemon_after_an_error(machine: RenameTrial, *, agents: bool) -> None:
+    if not agents:
+        machine.write_names([{"old": "old_shed", "new": "new_shed", "kind": "name"}])
+        put(machine.home / ".config/systemd/user/car.service", "[Service]\nExecStart=/bin/echo old_shed\n")
+    for action in ("apply_machine", "undo"):
+        machine.on_systemctl.write_text('case "$*" in *restart*) exit 1;; esac\n')
+        assert _warns(machine.run(action, exit_code=2, home_option=False)) is agents
+        machine.on_systemctl.unlink()
+        machine.run(action, home_option=False)
+
+
 @pytest.mark.parametrize("agents", [True, False], ids=["with_agents", "only_a_name"])
 def test_systemd_reads_a_unit_again_that_a_later_undo_puts_back(machine: RenameTrial, *, agents: bool) -> None:
     if not agents:
