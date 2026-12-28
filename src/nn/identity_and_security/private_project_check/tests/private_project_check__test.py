@@ -110,7 +110,7 @@ def machine_template(tmp_path_factory: pytest.TempPathFactory) -> Path:
         {
             "deep/er/notes.txt": f"The {COPIED_WORDS} tonight.\n\n{SPLIT_WORDS}\n\n{UNCOMMITTED_WORDS}\n\n{SHORT_WORDS}\n\n{NUMBERS}\n",
             "code.py": f"{LONG_IDENTIFIER} = 1\n{SHORT_IDENTIFIER} = 2\nwm4_Kettle-Drumming_Quayside_9 = 3\n",
-            "place.txt": "camp at 41.23456, -151.65432 by the rock\nboat at 12.50000, -122.00253 by the reef\n",
+            "place.txt": "camp at 41.23456, -151.65432 by the rock\nboat at 35.63750, -122.00253 by the reef\n",
             ".gitignore": "ignored.txt\n",
             "ignored.txt": IGNORED_WORDS,
             "shared.txt": f"{NN_WORDS}\n\n{FALSE_ALARM_WORDS}\n",
@@ -181,7 +181,13 @@ PRIVATE_TEXTS = {
     "long identifier": f"call {LONG_IDENTIFIER}()",
     "coordinates at the end of a sentence": "They camped at 41.23456, -151.65432.",
     "coordinates in the other order, close by": "-151.6549 41.2341",
-    "coordinates halfway between two thousandths": "12.5000, -122.0025",
+    "coordinates halfway between two thousandths": "35.6375, -122.0025",
+    "coordinates 0.001 higher and lower": "41.23556, -151.65532",
+    "coordinates 0.001 lower and higher": "35.6365, -122.00153",
+    "copied words after a written line break": f'{{"a": "b\\n{COPIED_WORDS}"}}',
+    "file name after a written carriage return": "b\\rlanternsurvey.txt",
+    "long identifier after a written tab": f"b\\t{LONG_IDENTIFIER}",
+    "coordinates after a written line break": "b\\n41.23456, -151.65432",
     "coordinates on two lines": "lat: 41.2346\nlon: -151.6543",
 }
 HARMLESS_TEXTS = {
@@ -200,7 +206,7 @@ HARMLESS_TEXTS = {
     "words in a lock file": LOCK_WORDS,
     "words in a binary file": BINARY_WORDS,
     "identifier of 19 characters": SHORT_IDENTIFIER,
-    "coordinates 1 km away": "41.24456, -151.65432",
+    "coordinates 0.002 away": "41.23656, -151.65432",
     "coordinates with two decimals": "41.23, -151.65",
 }
 PRIVATE_FILES = {"copied file": CONTENT_200, "copied binary file": BINARY_CONTENT, "copied file that is a false alarm": FALSE_ALARM_TEXT.encode()}
