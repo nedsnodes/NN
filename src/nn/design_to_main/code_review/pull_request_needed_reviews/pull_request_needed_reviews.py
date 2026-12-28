@@ -118,7 +118,10 @@ EXIT_CODES = {
     "error": 2,
 }
 
-CLAUDE_WAITS_REASON = "claude hasn't reviewed this commit: its review starts only once codex has approved the commit and you have answered agy's request for changes on it, if there is one"
+CLAUDE_WAITS_REASON = (
+    "claude's review of this commit is still missing: this command starts it once codex has approved the commit or a tie-break has settled codex's request, "
+    "and once you have answered agy's first request for changes on it, if there is one"
+)
 UNAWAITED_AGY_HELP = (
     " It doesn't wait for agy, unless codex wrote the PR or can't review, agy breaks a tie, or agy looks again at the same commit. So agy's review may still run, and post, after this command"
     " has ended. If agy then requests changes, late_agy_finding_alert messages the author."
@@ -639,7 +642,8 @@ def run_needed_reviews(
     if state.is_claude_waiting:
         pr, reviews = read_pull_request(gh, repo, number)
         is_same = pr.get("state") == "open" and (pr["head"]["sha"], pr["base"]["ref"]) == (head, base)
-        if is_same and ("codex" in failed or not build_review_state(pr, reviews, description, known).is_claude_waiting):
+        # A conflict that has come up meanwhile needs a new commit, and with it a new review by Claude.
+        if is_same and pr.get("mergeable") is not False and ("codex" in failed or not build_review_state(pr, reviews, description, known).is_claude_waiting):
             second_batch.append("claude")
     later_answers = run_reviews(second_batch, repo, number, run, started=agy)
     for name, answer in later_answers.items():
@@ -689,9 +693,10 @@ def run_needed_reviews(
         result.output_state = "approve"
     else:
         result.output_state = "incomplete"
-    if result.output_state == "approve" and pr.get("mergeable") is False:
+    is_held_by_conflict = result.output_state == "incomplete" and not result.still_running and "claude" not in {*state.on_head, *answers}
+    if (result.output_state == "approve" or is_held_by_conflict) and pr.get("mergeable") is False:
         result.output_state = "incomplete"
-        result.reasons.append(f"PR {number} is approved, but conflicts with {base}, so it can't merge")
+        result.reasons.append(f"PR {number} conflicts with {base}, so it can't merge" + (", and claude's review wasn't started" if is_held_by_conflict else ""))
         result.next_step = build_conflict_step(base)
     else:
         result.next_step = build_next_step(result, state, unread, pr.get("body"))
