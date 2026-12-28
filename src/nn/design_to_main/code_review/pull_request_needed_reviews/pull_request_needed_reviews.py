@@ -11,7 +11,8 @@ It reads the PR's reviews from GitHub, and decides by code_review__runbook who m
   - Tie-break: when all of those have reviewed the head, and codex has requested changes and then again on the head, agy
     decides on the head. codex decides on agy's repeated request, if it reviewed the head before the author answered it. The author starts it by running this command again.
 Claude's reviews cost the most, so Claude waits for codex: its review starts, in the same run, once codex has approved the head
-or a tie-break has settled codex's request on it. It starts at once if codex wrote the PR, can't review (failed twice), or
+or a tie-break has settled codex's request on it. It also waits if agy has requested changes on the head by then, until the author has
+answered: a repeated request doesn't hold it up. It starts at once if codex wrote the PR, can't review (failed twice), or
 doesn't have to review because agy has done so in its place. The other reviews run at the same time.
 It waits for agy only if codex wrote the PR or can't review, in a tie-break, and if agy takes a second look. Otherwise agy runs on after the answer,
 and AGY_NOT_AWAITED_LOG_PATH gets a line, from which late_agy_finding_alert tells the author if agy requests changes.
@@ -117,7 +118,7 @@ EXIT_CODES = {
     "error": 2,
 }
 
-CLAUDE_WAITS_REASON = "claude hasn't reviewed this commit: its review starts only once codex has approved the commit, in the same run of this command"
+CLAUDE_WAITS_REASON = "claude hasn't reviewed this commit: its review starts only once codex has approved the commit and you have answered agy's request for changes on it, if there is one"
 UNAWAITED_AGY_HELP = (
     " It doesn't wait for agy, unless codex wrote the PR or can't review, agy breaks a tie, or agy looks again at the same commit. So agy's review may still run, and post, after this command"
     " has ended. If agy then requests changes, late_agy_finding_alert messages the author."
@@ -244,8 +245,12 @@ class ReviewState:
 
     @property
     def is_claude_waiting(self) -> bool:
-        """Whether Claude's review of the head is missing, but has to wait until codex approves the head or a tie-break settles codex's request."""
-        return "claude" not in self.on_head and "codex" in self.needed and not self.is_approved_by_codex and not self.is_settled("codex")
+        """Whether Claude's review of the head is missing, but would probably be wasted now, because the author still has to act: codex hasn't
+        approved the head and no tie-break has settled its request, or agy has made a first request on it that the author hasn't answered."""
+        if "claude" in self.on_head or "codex" not in self.needed:
+            return False
+        is_agy_unanswered = "agy" in self.open_requests and not self.repeats("agy")
+        return is_agy_unanswered or not (self.is_approved_by_codex or self.is_settled("codex"))
 
     def find_decider(self, name: str) -> str | None:
         """Who may still decide on name's repeated request by reviewing the head: the tie-breaker, or the other one if it approved
@@ -621,6 +626,8 @@ def run_needed_reviews(
     agy = UnawaitedReview(repo, number, start) if "agy" in needed and not is_agy_awaited(state) else None
     awaited = [n for n in needed if n != "agy" or agy is None]
     answers = run_reviews(awaited, repo, number, run)
+    for name, answer in answers.items():
+        result.add_answer(name, answer)
     failed = [n for n in awaited if n in state.seconds and answers[n]["output_state"] == "error"]
     second_batch: list[str] = []
     if failed:
@@ -634,9 +641,10 @@ def run_needed_reviews(
         is_same = pr.get("state") == "open" and (pr["head"]["sha"], pr["base"]["ref"]) == (head, base)
         if is_same and ("codex" in failed or not build_review_state(pr, reviews, description, known).is_claude_waiting):
             second_batch.append("claude")
-    answers |= run_reviews(second_batch, repo, number, run, started=agy)
-    for name, answer in answers.items():
+    later_answers = run_reviews(second_batch, repo, number, run, started=agy)
+    for name, answer in later_answers.items():
         result.add_answer(name, answer)
+    answers |= later_answers
 
     agy_ended = agy is not None and agy.has_ended()  # asked before GitHub is, so that a review it posted is in what GitHub says
     pr, reviews = read_pull_request(gh, repo, number)
