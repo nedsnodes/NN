@@ -84,9 +84,10 @@ def target_repos(arguments: list[str]) -> list[str]:
         if match := re.fullmatch(r"(?:--repo|-[A-Za-z]*?R)=?(.*)", argument):  # -dR REPO too; a value that only looks so makes the call checked
             named.append(match[1] or following)
     named = [match[1] if (match := REPO_ON_GITHUB.fullmatch(repo)) else repo for repo in named]
-    linked = [match[1] for argument in arguments if (match := REPO_ON_GITHUB.fullmatch(argument))]  # gh pr comment LINK writes to the link's repo
-    from_environment = [os.environ["GH_REPO"]] if os.environ.get("GH_REPO") else []
-    return named + linked or from_environment or folder_repos()
+    if not named:
+        named = [os.environ["GH_REPO"]] if os.environ.get("GH_REPO") else folder_repos()
+    linked = [match[1] for argument in arguments if (match := REPO_ON_GITHUB.fullmatch(argument))]
+    return named and named + linked  # a link may be the target, but also only the text of --body, so it never replaces the others
 
 
 def writes_only_to_own_repo(arguments: list[str]) -> bool:
