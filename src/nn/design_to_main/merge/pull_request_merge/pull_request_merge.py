@@ -17,7 +17,7 @@ nn-merge, with a token minted for this run), once a PR is ready:
     no person approves by hand (the user, 2026-12-10). nn-codex's doesn't count if its marker names another base.
 Then it tests the PR combined with the latest commit of its base branch
 (pull_request_combined_test) and merges only if the tests pass: for NN, those
-that the PR can affect, since GitHub runs all of them on main after each merge.
+that the PR can affect, since all_tests_timer_run runs all of them on main every few hours.
 A lock per repo lets one run at a time test and merge, since each merge changes
 what the next is combined with. The run that has the lock takes the ready PRs of
 the runs that wait for it then, at most PULL_REQUEST_MERGE_GROUP_LIMIT with its
@@ -221,6 +221,13 @@ def find_merge_blockers(pr: dict, reviews: list[dict], checks: list[dict], *, ch
             blockers.append(f"no approval from {REVIEW_APPROVER_LOGIN}: run pull_request_mini_agent_review on the head {head[:7]}")
         elif review["state"] == "DISMISSED":
             blockers.append(f"{REVIEW_APPROVER_LOGIN}'s review was dismissed: run pull_request_mini_agent_review on the head {head[:7]}")
+        elif review.get("commit_id") == head:
+            blockers.append(f"{REVIEW_APPROVER_LOGIN}'s latest review asks for changes to the head {head[:7]}: settle its findings as the merge skill says")
+        else:
+            blockers.append(
+                f"{REVIEW_APPROVER_LOGIN}'s latest review asks for changes to an older commit, not the head {head[:7]}: "
+                f"run {MERGE_GATE_COMMAND} needed-reviews {pr['number']}"
+            )
     other_family_approvers = set(OTHER_FAMILY_APPROVERS) & set(approvers)
     agy = PULL_REQUEST_AGY_REVIEW_TOOL
     unpinned = ""
