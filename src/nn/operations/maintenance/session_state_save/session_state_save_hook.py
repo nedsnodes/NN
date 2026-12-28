@@ -20,13 +20,13 @@ from pathlib import Path
 from typing import Any
 
 _MOMENT = re.compile(
-    r"\bgit\b[^|;&\n]*\s(?:commit|push|merge|cherry-pick|revert)(?=\s|$)"
+    r"\bgit\b[^|;&\n]*\s(?:commit|push|merge|cherry-pick|revert)(?![\w-])"
     r"|\bgh\s+pr\s+(?:create|edit|ready|comment|merge|close|reopen|review|update-branch)\b"
-    r"|\bgh\s+api\b[^|;&\n]*\s(?:-X|--method)[\s=]*(?:POST|PATCH|PUT|DELETE)\b"
+    r"|\bgh\s+api\b[^|;&\n]*\s(?:(?:-X|--method)[\s=]*(?:POST|PATCH|PUT|DELETE)|-[fF]|--field|--raw-field|--input)\b"
     r"|\btask_to_pull_request\s+open\b|\bnn-merge-gate\s+merge\b"
     r"|\b(?:doc_change_list_apply|doc_draft_apply|edit-(?:replace|replace-all|insert|append|link)|suggest-(?:replace|insert)|entry-post|format-tables"
     r"|link_doc_names|(?:accept|reject|delete)-suggestion|delete-dead-threads|notified_agents_change|doc_(?:owner_set|full_review_record|approval_record))\b"
-    r"|(?:nn-gdocs|\$\{?\w+\}?)\"?(?:\s+--account\s+\w+)?\s+(?:comment|reply|create|rename|trash)\s"
+    r"|(?:nn-gdocs|\$\{?\w+\}?)\"?(?:\s+--account[\s=]+\w+)?\s+(?:comment|reply|create|rename|trash)\s"
 )
 _READING_TOOL = re.compile(r"mcp__nn-gdocs__gdocs_(?:read|whoami|list_folder|probe_doc|export_md)$")
 _FILE_MAX_BYTES = 1_000_000
@@ -91,7 +91,7 @@ def save_moment(call: dict[str, Any], home: Path, worktree: Path, temp: Path, no
 
 def run_session_state_save_hook(call: dict[str, Any], home: Path, environment: dict[str, str], now: datetime) -> None:
     if call["tool_name"] == "Bash":
-        is_moment = _MOMENT.search(str(call["tool_input"].get("command") or "")) is not None
+        is_moment = _MOMENT.search(str(call["tool_input"].get("command") or "").replace("\\\n", " ")) is not None
     else:
         is_moment = not _READING_TOOL.match(call["tool_name"])
     if not is_moment:
