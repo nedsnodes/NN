@@ -247,24 +247,18 @@ class ReviewState:
         decider = other if approved else self.find_tie_breaker(name)
         return None if decider in self.up_to_date else decider
 
-    def has_looked_since(self, other: str, name: str) -> bool:
-        """Whether other has reviewed the head and, if name's open request is on the head too, has read the author's answer to it: it
-        read the description as it is now, after that request had come."""
-        if name not in self.second_looks:
-            return other in self.on_head
-        return other in self.up_to_date and self.on_head[other].order > self.before[name].order
-
     @property
     def undecided(self) -> list[str]:
         """Of codex and agy, those that requested changes before and haven't reviewed the head, if no one has decided in
-        their place. For agy, codex's review of the head is enough. For codex, only agy's approval is, and only if agy
-        wasn't needed in this round itself."""
-
-        def is_approved_for(name: str) -> bool:
-            return any(n not in self.needed and self.has_looked_since(n, name) and self.on_head[n].verdict == "approve" for n in self.seconds)
-
-        missing = [n for n in self.seconds if self.asked_before(n) and n not in self.on_head and not is_approved_for(n)]
-        return [n for n in missing if n == "codex" or not self.has_looked_since("codex", n)]
+        their place. For agy, codex's review of a newer commit is enough, but nobody's review of the same commit: agy's request may
+        have come late, so that not even the newest description answers it. For codex, only agy's approval is enough, and only if
+        agy wasn't needed in this round itself and, for a request on the head, has read the author's answer."""
+        agy = self.on_head.get("agy")
+        agy_approves = agy is not None and agy.verdict == "approve" and "agy" not in self.needed
+        if "codex" in self.second_looks and agy_approves:
+            agy_approves = "agy" in self.up_to_date and agy.order > self.before["codex"].order
+        missing = [n for n in self.seconds if self.asked_before(n) and n not in self.on_head]
+        return [n for n in missing if (not agy_approves if n == "codex" else n in self.second_looks or "codex" not in self.on_head)]
 
     @property
     def leaves_request_open(self) -> bool:
@@ -309,9 +303,9 @@ def build_last_round(posted: dict[str, list[PostedReview]], seconds: tuple[str, 
     return ReviewState(seconds, on_last, find_reviews_before(earlier, last, on_last), len(first_review), up_to_date=tuple(on_last))
 
 
-def build_review_state(pr: dict, reviews: list[dict], description_at_start: str | None = None) -> ReviewState:
-    """description_at_start is the one that the PR had when this run began, for the state after it. The reviews of this run read
-    that one, also if the author has changed it since."""
+def build_review_state(pr: dict, reviews: list[dict], description_at_start: str | None = None, known: int | None = None) -> ReviewState:
+    """For the state after a run: description_at_start is the PR's description when the run began, which its reviews read, also if
+    the author has changed it since. known is how many reviews the PR had then. The author can't have answered a later one."""
     head = (pr["head"]["sha"], pr["base"]["ref"])
     posted = read_posted_reviews(reviews)
     on_head = {name: found[-1] for name, all_ in posted.items() if (found := [r for r in all_ if r.standing and (r.head_sha, r.base_ref) == head])}
@@ -323,7 +317,7 @@ def build_review_state(pr: dict, reviews: list[dict], description_at_start: str 
     current = {hash_description(pr.get("body")), hash_description(description_at_start or pr.get("body"))}
     up_to_date = tuple(name for name, review in on_head.items() if review.description in current)
     state = ReviewState(seconds, on_head, before, last_round.round + 1 if last_round else 1, up_to_date, last_round)
-    asked = {name: on_head[name] for name in state.open_requests if name not in up_to_date}
+    asked = {name: on_head[name] for name in state.open_requests if name not in up_to_date and (known is None or on_head[name].order < known)}
     others = {name: review for name, review in on_head.items() if name not in asked}
     return replace(state, on_head=others, before=before | asked, second_looks=tuple(asked))
 
@@ -495,6 +489,8 @@ def list_steps_without_push(state: ReviewState, failed: list[str]) -> list[str]:
                 f"{only_declined}: codex has approved this commit with your reasons in the description, and that settles them. "
                 "Merge with the merge skill once Claude has approved it too and CI is green."
             )
+        elif name == "codex" and "agy" in state.open_requests and not state.repeats("agy"):
+            continue  # agy decided against the author, or raised something new: the author fixes or declines that first
         elif state.repeats(name):
             steps.append(
                 f"{only_declined} and ask nn-leader to decide. If it agrees with you, put its decision in the description. "
@@ -611,7 +607,7 @@ def run_needed_reviews(
                 [
                     n
                     for n in state.seconds
-                    if n not in answers and (n not in state.on_head or (n not in state.up_to_date and set(failed) & set(state.second_looks)))
+                    if n not in answers and (n not in state.on_head or (n == "agy" and "codex" in state.second_looks and n not in state.up_to_date))
                 ],
                 repo,
                 number,
@@ -642,7 +638,7 @@ def run_needed_reviews(
         result.reasons.append(f"the PR moved from {head[:7]} on {base} to {pr['head']['sha'][:7]} on {pr['base']['ref']} during the reviews")
         result.next_step = "Run this command again, and push nothing while it runs." + (AGY_NOT_AWAITED_NOTE if result.not_awaited else "")
         return
-    state = build_review_state(pr, reviews, description)
+    state = build_review_state(pr, reviews, description, known)
     result.round = state.round
     summaries = {name: answer.get("summary") for name, answer in answers.items()}
     result.reviews = list_reviews(state, summaries)
