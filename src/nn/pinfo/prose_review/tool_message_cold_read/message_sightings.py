@@ -1,7 +1,8 @@
 """Count how often agents got each message piece in the last days, from the transcripts, and keep the newest case (tool_message_cold_read__HLD, section 2).
 
-A piece is found by its longest part without filled-in values. That part and the transcript are compared after JSON escapes
-are read, because many tools print their messages inside JSON, and after each run of white space has become one space.
+A piece is found where all its fixed parts, the stretches of its text around the filled-in values, stand in their order and close
+together. They and the transcript are compared after JSON escapes are read, because many tools print their messages inside JSON,
+and after each run of white space has become one space.
 """
 
 from __future__ import annotations
@@ -18,8 +19,9 @@ from nn.common.transcript_read__common import EventKind, default_roots, list_rec
 from nn.pinfo.prose_review.tool_message_cold_read.message_pieces import FILLED_IN
 
 DAYS_COUNTED = 7
-MIN_PART_CHARS = 18
+MIN_PART_CHARS = 18  # of a piece's longest fixed part
 MIN_PART_WORDS = 4  # of letters only: the start of a link or a command is everywhere
+MAX_FILLED_IN_CHARS = 1500  # between one fixed part and the next
 CHARS_BEFORE, CHARS_AFTER = 300, 600  # of the newest case, around the piece
 MAX_COMMAND_CHARS = 500
 
@@ -56,7 +58,7 @@ class NewestCase:
 class Sighting:
     """How often a piece came, and the newest time. The texts are those of the transcript until newest_case removes what looks like a secret."""
 
-    part: str
+    piece: str
     count: int
     newest_time: datetime
     command: str
@@ -65,8 +67,8 @@ class Sighting:
     @property
     def newest_case(self) -> NewestCase:
         text = redact(self.text)
-        start = max(text.find(self.part), 0)
-        excerpt = text[max(start - CHARS_BEFORE, 0) : start + len(self.part) + CHARS_AFTER]
+        start, end = find_piece(self.piece, text) or (0, 0)
+        excerpt = text[max(start - CHARS_BEFORE, 0) : end + CHARS_AFTER]
         return NewestCase(redact(_HEREDOC.sub(r"\1", self.command))[-MAX_COMMAND_CHARS:], excerpt)
 
 
@@ -79,12 +81,36 @@ def normalize_text(text: str) -> str:
 
 
 def list_fixed_parts(piece: str) -> list[str]:
-    """The piece without its filled-in values."""
-    return [normalize_text(part) for part in piece.split(FILLED_IN)]
+    """The stretches of the piece before, between and after its filled-in values, without empty ones."""
+    return [part for part in map(normalize_text, piece.split(FILLED_IN)) if part]
 
 
 def find_longest_part(piece: str) -> str:
     return max(list_fixed_parts(piece), key=len)
+
+
+def find_piece(piece: str, text: str) -> tuple[int, int] | None:
+    """Where the piece's fixed parts stand in a normalized text, in their order and each at most MAX_FILLED_IN_CHARS after the one before it:
+    the start of the first and the end of the last, in the shortest such place. None if they don't."""
+    first, *others = list_fixed_parts(piece)
+    places = [(at, at + len(first)) for at in _list_places(first, text)]
+    for part in others:
+        # Of the places that end before this part, the last one is the closest and also starts last, so no other one has to be tried.
+        longer_places, earlier = [], 0
+        for at in _list_places(part, text) if places else ():
+            while earlier < len(places) and places[earlier][1] <= at:
+                earlier += 1
+            if earlier and at - places[earlier - 1][1] <= MAX_FILLED_IN_CHARS:
+                longer_places.append((places[earlier - 1][0], at + len(part)))
+        places = longer_places
+    return min(places, key=lambda place: place[1] - place[0], default=None)
+
+
+def _list_places(part: str, text: str) -> Iterator[int]:
+    at = text.find(part)
+    while at >= 0:
+        yield at
+        at = text.find(part, at + 1)
 
 
 def can_be_counted(piece: str) -> bool:
@@ -136,20 +162,22 @@ def count_sightings(pieces: Collection[str], home: Path, now: datetime) -> dict[
         parts_by_start[part[:MIN_PART_CHARS]].append(part)
     found: dict[str, Sighting] = {}
     if not parts_by_start:
-        return {}
+        return found
     for when, texts in _list_records_that_count(home, now):
-        held: dict[str, tuple[str, str]] = {}  # by part, the first command and text of the record that hold it
+        held: dict[str, tuple[str, str]] = {}  # by piece, the first command and text of the record that hold it
         for command, text in texts.items():
             text = normalize_text(text)
             starts = {text[at : at + MIN_PART_CHARS] for at in range(len(text) - MIN_PART_CHARS + 1)} & parts_by_start.keys()
             for part in (part for start in starts for part in parts_by_start[start] if part in text):
-                held.setdefault(part, (command, text))
-        for part, (command, text) in held.items():
-            sighting = found.setdefault(part, Sighting(part, 0, when, command, text))
+                for piece in pieces_by_part[part]:
+                    if piece not in held and find_piece(piece, text):
+                        held[piece] = (command, text)
+        for piece, (command, text) in held.items():
+            sighting = found.setdefault(piece, Sighting(piece, 0, when, command, text))
             sighting.count += 1
             if when >= sighting.newest_time:
                 sighting.newest_time, sighting.command, sighting.text = when, command, text
-    return {piece: sighting for part, sighting in found.items() for piece in pieces_by_part[part]}
+    return found
 
 
 def _list_records_that_count(home: Path, now: datetime) -> Iterator[tuple[datetime, dict[str, str]]]:

@@ -113,10 +113,7 @@ class Main:
                 self.warnings.append(f"{path} was left out, because Python can't parse it: {error}")
 
     def read(self, path: str) -> str:
-        try:
-            return self._git("show", f"{self.commit}:{path}")
-        except UnicodeDecodeError as error:
-            raise ValueError(f"{path} on origin/main isn't UTF-8 text: {error}") from error
+        return self._git("show", f"{self.commit}:{path}")
 
     def _git(self, *arguments: str) -> str:
         command = ["git", "-C", str(self.outside.repo), *arguments]
@@ -421,8 +418,6 @@ def _read_and_send(outside: Outside, folder: RecordsFolder, program_paths: list[
             readings.append(reading)
             output["cost_usd"] += reading.cost_usd
             if reading.problem:
-                programs = ", ".join(reading.batch.programs)
-                output["reasons"].append(f"a batch of {len(reading.batch.pieces)} pieces of {programs} wasn't read: {reading.problem}. {next_try}")
                 continue
             output["pieces_read"] += len(reading.batch.pieces)
             findings = list_findings(reading, started.isoformat())
@@ -430,13 +425,17 @@ def _read_and_send(outside: Outside, folder: RecordsFolder, program_paths: list[
                 trial_findings += findings
             else:
                 folder.change(lambda records, reading=reading, findings=findings: note_batch_read(records, reading.batch, findings))
+    failed = [reading for reading in readings if reading.problem]
+    is_outage = not any(reading.model_answered for reading in readings)  # which says nothing about the pieces
+    output["reasons" if is_trial or is_outage else "warnings"] += [
+        f"a batch of {len(reading.batch.pieces)} pieces of {', '.join(reading.batch.programs)} wasn't read: {reading.problem}. {next_try}" for reading in failed
+    ]
     if is_trial:
         shown = [show_finding(finding, main, sightings) for finding in trial_findings]
         output["findings"] = sorted(shown, key=lambda f: (f["verdict"] != MISLED, f["program"], f["line"]))
     else:
-        failed = [reading.batch for reading in readings if reading.problem]
-        if failed and any(reading.model_answered for reading in readings):  # an outage of the model says nothing about the pieces
-            folder.change(lambda records: note_failures(records, failed))
+        if failed and not is_outage:
+            folder.change(lambda records: note_failures(records, [reading.batch for reading in failed]))
         send_findings(main, folder, sightings, output)
     records = folder.read()
     left = find_unread(pieces, records)
@@ -497,7 +496,8 @@ def build_parser() -> ToolArgumentParser:
         "run",
         help="read the unread messages that are next, and send the findings",
         description="Exit 0 if the run sent no finding, 1 if it sent at least one (a trial: found one), 2 if anything failed. Reads the unread messages that "
-        "are next, and sends the findings to the programs' owners. With --dry_run: exit 0 if no finding waits to be sent, 1 if at least one does, 2 if anything failed.",
+        "are next, and sends the findings to the programs' owners. A batch of messages whose reading failed is only a warning, unless no model call "
+        "gave an answer or this is a trial. With --dry_run: exit 0 if no finding waits to be sent, 1 if at least one does, 2 if anything failed.",
     )
     run.add_argument(
         "--program", action="append", default=[], metavar="PATH", help="a trial of this program, from the top of the repo: send and save nothing. Repeatable"

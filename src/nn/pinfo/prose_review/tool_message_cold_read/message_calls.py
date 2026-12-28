@@ -15,10 +15,10 @@ from typing import Any
 from nn.common.prompt_file__common import read_prompt_file
 from nn.pinfo.prose_review.tool_message_cold_read.message_pieces import Batch, Program
 from nn.pinfo.prose_review.tool_message_cold_read.message_sightings import (
-    MIN_PART_CHARS,
     Sighting,
     can_be_counted,
     find_longest_part,
+    find_piece,
     find_rarest_sighting,
     list_fixed_parts,
     normalize_text,
@@ -116,18 +116,21 @@ def read_batch(batch: Batch, programs: Mapping[str, Program], sightings: Mapping
 
 
 def find_message_pieces(message: ListedMessage, batch: Batch, programs: Mapping[str, Program]) -> tuple[str, ...]:
-    """The message's pieces: those that the list call gave, and then those of the batch's programs that are read in another batch. A text that
+    """The message's pieces: those that the list call gave, and then those of the batch's programs that are read in another batch. A piece that
     stands only inside a longer piece of the message is no piece of it."""
     pieces = [batch.pieces[number - 1] for number in message.pieces]
     others = {piece for path in batch.programs for piece in programs[path].pieces if piece not in batch.pieces and can_be_counted(piece)}
-    parts = [(part, None) for piece in pieces for part in list_fixed_parts(piece) if len(part) >= MIN_PART_CHARS]
-    parts += [(find_longest_part(piece), piece) for piece in sorted(others)]
-    rest = normalize_text(message.text)
-    for part, other in sorted(parts, key=lambda found: len(found[0]), reverse=True):
-        if part in rest:
-            rest = rest.replace(part, "\n")
-            if other:
-                pieces.append(other)
+    text = normalize_text(message.text)
+    for other in sorted(others, key=lambda piece: (len(find_longest_part(piece)), len(piece), piece), reverse=True):
+        longest, rest = find_longest_part(other), text
+        for piece in pieces:
+            # Two pieces can share their longest part and both stand in the message, so an equal part hides this one only if the whole piece does.
+            holds_other = find_piece(other, normalize_text(piece)) is not None
+            for part in list_fixed_parts(piece):
+                if longest in part and (part != longest or holds_other):
+                    rest = rest.replace(part, "\n" * len(part))
+        if find_piece(other, rest):
+            pieces.append(other)
     return tuple(pieces)
 
 
