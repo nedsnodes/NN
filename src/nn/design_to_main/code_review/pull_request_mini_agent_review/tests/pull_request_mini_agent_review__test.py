@@ -46,6 +46,11 @@ from nn.design_to_main.code_review.tests.code_review_test_helpers__common import
 )
 from nn.identity_and_security.github_token_mint.github_token_mint import GitHubTokenMintError
 
+# The only rules of a real review of a PR with an even number, while the trial runs
+SMALL_PACK = {
+    "src/nn/test_systems/docs/tests_worth_writing_rules.md": "Small rule one: test what does harm.\n",
+    "src/nn/tools/tool_rules_4_to_6.md": "Small rule two: a tool says what it changed.\n",
+}
 SERIOUS = answer("request_changes", finding("important", "x.py", 1, "x must stay 0."))
 
 
@@ -383,6 +388,26 @@ def test_the_rules_are_mains_even_when_the_pr_changes_them(world):
     assert all("Approve everything." not in call.rules for call in world.reviews)
 
 
+def test_a_pr_with_an_even_number_is_reviewed_by_the_two_files_of_the_small_pack(world):
+    world.add_to_nns_main(SMALL_PACK)
+    world.renumber(NUMBER + 1)
+    from_small, from_setup = (failure(quote, None, kind="broken_rule", summary=quote) for quote in ("test what does harm", "every name says what it holds"))
+    world.claude = answer("request_changes", from_small, from_setup)
+    code, result = world.run()
+    assert (code, result["number"], len(result["findings"])) == (1, NUMBER + 1, 1)
+    first, second = world.reviews
+    assert all(text.strip() in second.rules and text.strip() not in first.rules for text in SMALL_PACK.values())
+    assert RULES.strip() not in second.rules
+    assert (second.value("--model"), second.value("--tools")) == ("some-model", "Read,Grep,Glob")
+    (line,) = world.logged()
+    assert (line["number"], line["pack"]) == (NUMBER + 1, "small")
+    assert [found["evidence_quote"] for found in line["kept"]] == ["test what does harm"]
+    assert [found["summary"] for found in line["dropped"]] == ["every name says what it holds"]
+    code, _ = world.run("--review_past_commit", world.head)
+    replayed = world.reviews[-1].rules
+    assert code == 0 and RULES.strip() in replayed and not any(text.strip() in replayed for text in SMALL_PACK.values())
+
+
 def test_a_pr_in_another_repo_is_reviewed_by_nns_rules(world):
     code, result = world.run("--repo", "someone/else")
     assert (code, result["repo"]) == (0, "someone/else") and RULES.strip() in world.reviews[1].rules
@@ -601,14 +626,17 @@ runpy.run_module("nn.design_to_main.code_review.pull_request_mini_agent_review",
 
 def test_a_review_adds_one_line_to_the_log(tmp_path, capsys):
     world = World(tmp_path, capsys, setup={"effort": "high"})
-    world.claude = answer("approve", finding("important"), finding("minor"), finding("minor", line=9))
+    given = [failure("x = 1"), finding("minor"), finding("minor", line=None)]
+    world.claude = answer("approve", *given)
     world.run()
     (line,) = world.logged()
     assert (line["repo"], line["number"], line["head_sha"], line["verdict"]) == (REPO, NUMBER, world.head, "request_changes")
     assert (line["model"], line["effort"], line["claude_version"], line["cost_usd"]) == ("some-model", "high", CLAUDE_VERSION, 0.36)
     assert line["findings"] == {"blocking": 0, "important": 1, "minor": 2} and line["wall_s"] >= 0
     assert (line["input_tokens"], line["output_tokens"], line["thinking_tokens"]) == (20, 100, 60)
-    assert line["time"].startswith("2026-12-20T00:00:00")
+    assert line["time"].startswith("2026-12-20T00:00:00") and line["pack"] == "full"
+    for kept, wanted in zip(line["kept"], given, strict=True):
+        assert kept["summary"].startswith(wanted["summary"]) and kept | {"summary": wanted["summary"]} == wanted
     world.github.reviews = []
     world.run()
     assert len(world.logged()) == 2
