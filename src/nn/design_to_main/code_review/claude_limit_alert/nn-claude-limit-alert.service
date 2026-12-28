@@ -1,0 +1,11 @@
+# Install on ned-box, after src/nn/operations/maintenance/NN_job.conf: copy this file and nn-claude-limit-alert.timer to ~/.config/systemd/user/, then
+#   systemctl --user daemon-reload && systemctl --user enable --now nn-claude-limit-alert.timer
+[Unit]
+Description=NN: tell nn-leader when the merge gate's Claude account has hit its usage limit
+OnFailure=nn-job-failure-alert@%N.service
+
+[Service]
+Type=oneshot
+ExecStart=%h/.local/bin/uv run --frozen --project %h/NN python -m nn.design_to_main.code_review.claude_limit_alert
+TimeoutStartSec=20min
+Nice=10

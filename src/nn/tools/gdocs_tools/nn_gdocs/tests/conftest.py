@@ -38,7 +38,7 @@ NN_FOLDER_ID = "FolderForTests_abcdefghijklmnopqrstuvw"
 DOC_MIME_TYPE = "application/vnd.google-apps.document"
 DOCX_MIME_TYPE = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
 DOWNLOAD_HOST = "doc-00-94-docstext.googleusercontent.com"  # where Google redirects the export of an old version to
-MODULES_WITH_A_CLIENT = ("nn_gdocs__cli", "nn_gdocs_mcp_server", "comment_thread_sweep_resolve")
+PROGRAMS = ("nn_gdocs__cli", "nn_gdocs_mcp_server", "comment_thread_sweep_resolve")
 PICTURE_ID = "kix.picture"
 STYLE_APART = ".style_apart"  # ends the ID of a suggested named style that is a suggestion of its own, until it gets one
 REST_OF_LINK = ".rest_of_link"  # ends the ID of a suggested link that widened to a whole old link, until it gets an ID of its own
@@ -297,13 +297,21 @@ def table_of_contents(*lines: list[Token]) -> list[Token]:
     return [{"kind": "contents"}, *(token for line in lines for token in line), {"kind": "contents_end"}]
 
 
-def table(*rows: list[str], inserted_by: str | None = None) -> list[Token]:
+GREY = {"color": {"rgbColor": {"red": 0.9, "green": 0.9, "blue": 0.9}}}
+
+
+def table(*rows: list[str], inserted_by: str | None = None, header_rows: int = 0) -> list[Token]:
+    """The first ``header_rows`` rows are header rows, with bold words and a background."""
     by = {"inserted_by": [inserted_by]} if inserted_by else {}
     tokens: list[Token] = [{"kind": "table", "columns": [{"widthType": "EVENLY_DISTRIBUTED"} for _ in rows[0]], **by}]
-    for row in rows:
-        tokens.append({"kind": "row", **by})
+    for number, row in enumerate(rows):
+        is_header = number < header_rows
+        tokens.append({"kind": "row", "style": {"tableHeader": True} if is_header else {}, **by})
         for cell in row:
-            tokens += [{"kind": "cell", **by}, *text(f"{cell}\n", inserted_by=inserted_by)]
+            words = text(f"{cell}\n", inserted_by=inserted_by)
+            tokens += [{"kind": "cell", "style": {"backgroundColor": copy.deepcopy(GREY)} if is_header else {}, **by}, *words]
+            for token in words if is_header else []:
+                token["text_style"]["bold"] = True
     return [*tokens, {"kind": "table_end", **by}]
 
 
@@ -461,11 +469,10 @@ class FakeTab:
             while self.tokens[position]["kind"] == "cell":
                 cell_start = position
                 content, position = self._content_from(position + 1)
-                cells.append(
-                    {"startIndex": cell_start, "endIndex": position, "content": content, "tableCellStyle": dict(self.tokens[cell_start].get("spans", {}))}
-                    | self._pending(cell_start)
-                )
-            rows.append({"startIndex": row_start, "endIndex": position, "tableCells": cells, "tableRowStyle": {}} | self._pending(row_start))
+                look = copy.deepcopy(self.tokens[cell_start].get("spans", {}) | self.tokens[cell_start].get("style", {}))
+                cells.append({"startIndex": cell_start, "endIndex": position, "content": content, "tableCellStyle": look} | self._pending(cell_start))
+            look = copy.deepcopy(self.tokens[row_start].get("style", {}))
+            rows.append({"startIndex": row_start, "endIndex": position, "tableCells": cells, "tableRowStyle": look} | self._pending(row_start))
         columns = copy.deepcopy(self.tokens[start]["columns"])
         # Google can keep widths for columns that were removed, so the cells say how many columns there are.
         body = {"rows": len(rows), "columns": len(rows[0]["tableCells"]), "tableRows": rows, "tableStyle": {"tableColumnProperties": columns}}
@@ -558,6 +565,17 @@ class FakeDoc:
             found.append((" ".join(kinds) or "text", _join(units)))
             units = []
         return found
+
+    def matches(self, expected: list[tuple[str, str]]) -> bool:
+        """Whether lines() gives these, with the right indents. "any" stands for the look of a line that an edit wrote, where none is promised:
+        only its words count then, with or without a typed mark in front of them."""
+        shown = self.lines()
+        written = {words for (kind, _), (_, words) in zip(expected, shown, strict=False) if kind == "any"}
+        fits = [
+            re.fullmatch(rf"(- |#+ |\d+\. )?{re.escape(words)}", now) if kind == "any" else (kind, words) == (kind_now, now)
+            for (kind, words), (kind_now, now) in zip(expected, shown, strict=False)
+        ]
+        return len(expected) == len(shown) and all(fits) and all(words in written for words, _ in self.wrong_indents())
 
     def _indents(self, *, accepted: bool) -> list[tuple[str, dict[str, Any], dict[str, Any] | None]]:
         """The words of each paragraph of the first tab, its indents and its bullet, with suggestions accepted or rejected."""
@@ -997,12 +1015,14 @@ class FakeDoc:
         cells = [i for i in range(beside, _part_end(tokens, beside)) if tokens[i]["kind"] == "cell"]
         if cell.get("columnIndex", 0) >= len(cells):
             raise BadRequest("No such table cell.")
-        new = [{"kind": "row", **by}]
+        # The new row takes the header mark and the cells' background of the row that the request names, also when it goes above that row.
+        new = [{"kind": "row", "style": copy.deepcopy(tokens[beside].get("style", {})), **by}]
         for old in cells:  # not one for each width, because Google can keep widths for columns that were removed
             held = [t for t in tokens[old : _part_end(tokens, old)] if t["kind"] == "char"]
             # A new cell takes the text style, but no link, of the first character of the cell beside it.
             style = {name: value for name, value in held[0]["text_style"].items() if name != "link"}
-            new += [{"kind": "cell", **copy.deepcopy(by)}, _char("\n", text_style=style, inserted_by=suggestion)]
+            look = copy.deepcopy(tokens[old].get("style", {}))
+            new += [{"kind": "cell", "style": look, **copy.deepcopy(by)}, _char("\n", text_style=style, inserted_by=suggestion)]
         tokens[position:position] = new
 
     def _do_deleteTableRow(self, arguments: dict[str, Any], suggestion: str | None) -> None:
@@ -1324,8 +1344,9 @@ def _masked(value: Any, mask: dict[str, Any]) -> Any:
     return {name: _masked(part, mask[name]) for name, part in value.items() if name in mask}
 
 
-def _error(status: int, message: str, name: str) -> httpx.Response:
-    return httpx.Response(status, json={"error": {"code": status, "message": message, "status": name}})
+def _error(status: int, message: str, name: str, *, details: list[dict[str, Any]] | None = None) -> httpx.Response:
+    error = {"code": status, "message": message, "status": name} | ({"details": details} if details else {})
+    return httpx.Response(status, json={"error": error})
 
 
 class FakeGoogle:
@@ -1351,8 +1372,9 @@ class FakeGoogle:
         self.before_write: Callable[[], None] | None = None
         self.after_write: Callable[[], None] | None = None
         self.after_read: Callable[[], None] | None = None  # the same, just after a read of a doc's text was answered
-        # How Google answers writes: an HTTP status, "FULL" for its answer when a doc is full, "NOT_SAVED" for HTTP 200 with comments or
-        # suggestions that weren't saved, or an exception for no answer.
+        # How Google answers writes: an HTTP status (403 as for an API that is switched off), "NOT_SHARED" for the Docs API's 403 when the doc
+        # isn't shared with the account, "FULL" for its answer when a doc is full, "NOT_SAVED" for HTTP 200 with comments or suggestions
+        # that weren't saved, or an exception for no answer.
         # With write_lands, it carries the write out first.
         self.write_failure: int | str | type[httpx.TransportError] | None = None
         self.write_lands = False
@@ -1367,7 +1389,7 @@ class FakeGoogle:
         self.read_failure: int | type[httpx.TransportError] | None = None
         self.properties_failure: int | type[httpx.TransportError] | None = None  # how each read of a doc's Drive properties alone fails
         self.list_failure: int | type[httpx.TransportError] | None = None
-        self.doc_failures: dict[str, int | type[httpx.TransportError]] = {}  # a doc's ID -> how reads of that doc alone fail
+        self.doc_failures: dict[str, int | str | bytes | type[httpx.TransportError]] = {}  # a doc's ID -> how reads of that doc alone fail
         # A doc's ID and what is asked of Drive about it (file, export, revisions, old_version or comments), or "changes" and a page's token -> how that alone fails.
         self.drive_failures: dict[tuple[str, str], int | type[httpx.TransportError]] = {}
         self.changes: list[dict[str, Any]] = []  # Drive's list of changes. A token is the number of changes that come before it
@@ -1443,13 +1465,16 @@ class FakeGoogle:
     def _fail(self, failure: int | str | bytes | type[httpx.TransportError], request: httpx.Request) -> httpx.Response:
         if isinstance(failure, bytes):
             return httpx.Response(403, content=failure)
+        if failure == "NOT_SHARED":
+            return _error(403, "The caller does not have permission", "PERMISSION_DENIED")
         if failure == "FULL":
             return _error(400, "Precondition check failed.", "FAILED_PRECONDITION")
         if failure == "NOT_SAVED":
             return httpx.Response(200, json={"replies": [{}], "commentUpdateState": "ALL_FAILED_UNKNOWN_REASON"})
         if isinstance(failure, int):
             names = {400: "INVALID_ARGUMENT", 403: "PERMISSION_DENIED", 404: "NOT_FOUND", 429: "RESOURCE_EXHAUSTED", 500: "INTERNAL", 503: "UNAVAILABLE"}
-            return _error(failure, "Something about the request.", names[failure])
+            info = {"@type": "type.googleapis.com/google.rpc.ErrorInfo", "reason": "SERVICE_DISABLED", "domain": "googleapis.com"}
+            return _error(failure, "Something about the request.", names[failure], details=[info] if failure == 403 else None)
         raise failure("the fake Google gave no answer", request=request)
 
     def _folder(self, folder_id: str) -> dict[str, Any]:
@@ -1626,7 +1651,7 @@ def _tool_modules(tmp_path_factory: pytest.TempPathFactory) -> tuple[Path, dict[
         patch.setenv("HOME", str(home))
         for name in [n for n in os.environ if n.startswith("NN_GDOCS_")]:
             patch.delenv(name)
-        for name in MODULES_WITH_A_CLIENT:
+        for name in PROGRAMS:
             importlib.import_module(f"nn_gdocs.{name}")
         fresh = {name: sys.modules.pop(name) for name in list(sys.modules) if name.split(".")[0] == "nn_gdocs"}
     sys.modules.update(already_imported)
@@ -1660,8 +1685,9 @@ def google(_tool_modules: tuple[Path, dict[str, Any]], tmp_path: Path, monkeypat
     def client_with_fake_google(*args: Any, **kwargs: Any) -> Any:
         return real_client(*args, **kwargs, http_client=httpx.Client(transport=httpx.MockTransport(fake.answer)))
 
-    for name in MODULES_WITH_A_CLIENT:
-        monkeypatch.setattr(modules[f"nn_gdocs.{name}"], "GoogleDocsClient", client_with_fake_google)
+    for name, module in modules.items():
+        if name != "nn_gdocs.google_docs_client" and getattr(module, "GoogleDocsClient", None) is real_client:
+            monkeypatch.setattr(module, "GoogleDocsClient", client_with_fake_google)
 
     for name in ("google_docs_client", "agent_oauth_tokens"):
         # Without raising=False, code that never waits would fail for the missing name, not for what it does.
@@ -1695,10 +1721,11 @@ def run_command(google: FakeGoogle, _tool_modules: tuple[Path, dict[str, Any]], 
         exit_code = _tool_modules[1]["nn_gdocs.nn_gdocs__cli"].run_nn_gdocs_cli([*(["--account", account] if account else []), *argv])
         captured = capsys.readouterr()
         result = CommandResult(exit_code, json.loads(captured.out), captured.err)
-        if result.state in ("not_found", "conflict", "refused", "error") and "changes" not in result.out and "docs" not in result.out:
-            assert exit_code == (2 if result.state == "error" else 1), result
-            assert result.out["reasons"] and all(isinstance(reason, str) for reason in result.out["reasons"]), result
+        if result.state in ("not_found", "conflict", "refused", "error"):
             assert any(line.startswith("nn-gdocs: ") for line in captured.err.splitlines()), result
+            if "changes" not in result.out and "docs" not in result.out:
+                assert exit_code == (2 if result.state == "error" else 1), result
+                assert result.out["reasons"] and all(isinstance(reason, str) for reason in result.out["reasons"]), result
         elif result.state == "ok":
             assert exit_code == 0, result
         return result

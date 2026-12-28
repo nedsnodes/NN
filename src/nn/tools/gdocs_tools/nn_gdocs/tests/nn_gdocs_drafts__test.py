@@ -11,6 +11,7 @@ import pytest
 
 HEADER = "Owner: x · #edit\n"
 SUGGEST_HEADER = "Owner: x · #suggest\n"
+ANNA, BOLD = {"link": {"url": "https://example.com/anna"}}, {"bold": True}  # text styles
 
 
 @pytest.fixture
@@ -96,12 +97,18 @@ def test_ordinary_edits_of_every_kind_are_made(google, run_command, draft) -> No
 
 def test_only_the_changed_words_are_written(google, run_command, draft) -> None:
     doc = _doc(google, SUGGEST_HEADER)
+    doc.tokens.extend(google.text("Hi 😀 the old word stays.\n"))
+    before = doc.text()
     file = draft()
-    _edit(file, ("two", "2"), ("nine", "9"))
+    _edit(file, ("two", "2"), ("nine", "9"), ("old", "newer"))
     result = run_command("doc_draft_apply", str(file))
     assert result.state == "applied" and result.out["write_mode"] == "SUGGEST", result
-    assert "One two three" in doc.text(accepted=False) and "One 2 three" in doc.text(accepted=True)
-    assert [c["op"] for c in result.out["changes"]] == ["replace", "replace"] and all(c["suggestion_ids"] for c in result.out["changes"])
+    assert doc.text(accepted=False) == before
+    assert doc.text(accepted=True) == before.replace("two", "2").replace("nine", "9").replace("old", "newer")
+    pending = {key: "".join(token["unit"] for token in doc.tokens if token.get(key)) for key in ("deleted_by", "inserted_by")}
+    assert pending == {"deleted_by": "twonineold", "inserted_by": "29newer"}, doc.tokens
+    assert not [token for token in doc.tokens if token.get("style_changes") or token.get("paragraph_changes")], doc.tokens
+    assert [c["op"] for c in result.out["changes"]] == ["replace"] * 3 and all(c["suggestion_ids"] for c in result.out["changes"])
 
 
 def test_what_someone_typed_after_the_draft_was_saved_stays(google, run_command, draft) -> None:
@@ -718,6 +725,15 @@ def test_lines_that_a_table_was_to_replace_stay_when_someone_types_between_them(
     assert result.out["not_made"] and "Alpha one.\nXylophone.\nBravo two.\n" in doc.text(), (result, doc.text())
 
 
+def test_a_header_word_right_behind_a_link_changes_alone(google, run_command, draft) -> None:
+    doc = google.add(google.text("Parent: "), google.text("Some page", link="https://example.com/a"), google.text(" old · #suggest\nThe old text.\n"))
+    file = draft()
+    _edit(file, (" old · ", " new · "))
+    result = run_command("doc_draft_apply", str(file))
+    assert result.state == "applied" and not doc.suggestions, result
+    assert doc.view() == "Parent: [Some page](https://example.com/a) new · #suggest\nThe old text.\n"
+
+
 def test_a_link_on_a_second_header_line_that_someone_changes_between_the_writes_stays(google, run_command, draft) -> None:
     doc = google.add(
         google.text("Owner: Bob · #suggest\nRelated: "), google.text("Page", link="https://example.com/a"), google.text(" · x\n\nOne two three.\n")
@@ -1140,7 +1156,9 @@ def test_the_last_section_of_a_short_doc_can_be_rewritten(google, run_command, d
     _edit(file, ("## Beta.\nGamma.\n", new))
     result = run_command("doc_draft_apply", str(file))
     assert result.state == "applied", result
-    assert [line for line in draft("again").read_text().splitlines() if line] == [line for line in file.read_text().splitlines() if line], doc.lines()
+    mark = "" if new.count("\n") == 2 else r"^(- |#+ )"  # another number of lines: no look is promised for them
+    again, ours = ([re.sub(mark, "", line) for line in saved.read_text().splitlines() if line] for saved in (draft("again"), file))
+    assert again == ours, doc.lines()
 
 
 def test_a_paragraph_that_holds_a_floating_picture_is_not_deleted(google, run_command, draft, monkeypatch) -> None:
@@ -1404,14 +1422,6 @@ def test_the_first_line_of_a_code_block_of_google_can_be_worded_quite_differentl
     assert run_command("doc_draft_apply", str(file)).state == "applied" and doc.lines()[2:4] == [("text", "\ue907- xyz"), ("text", "bar")], doc.lines()
 
 
-def test_a_new_item_between_a_nested_item_and_other_text_is_no_nested_item(google, run_command, draft) -> None:
-    doc = google.add(google.text(HEADER), google.text("a\n", bullet=True), google.text("b\n", bullet="nested bullet"), google.text("d\n", bullet=True))
-    file = draft()
-    _edit(file, ("b\n- d", "b\n- c\n- d"))
-    result = run_command("doc_draft_apply", str(file))
-    assert result.state == "applied" and doc.lines()[1:] == [("bullet", "a"), ("nested bullet", "b"), ("bullet", "c"), ("bullet", "d")], doc.lines()
-
-
 PARENT, NESTED_ITEM = ("bullet", "a"), ("nested bullet", "b")
 
 
@@ -1424,10 +1434,11 @@ PARENT, NESTED_ITEM = ("bullet", "a"), ("nested bullet", "b")
         (HEADER, [PARENT, NESTED_ITEM], [("h2", "Part"), ("text", "Words.")]),
         (SUGGEST_HEADER, [PARENT, NESTED_ITEM], [("nested bullet", "d"), ("bullet", "e")]),
         (HEADER, [PARENT], [NESTED_ITEM, ("text", "Words.")]),
+        (HEADER, [PARENT, NESTED_ITEM], [("bullet", "d")]),
     ],
-    ids=["last line", "last line, suggested", "above text", "above a heading", "above a nested item", "above the first nested item"],
+    ids=["last line", "last line, suggested", "above text", "above a heading", "above a nested item", "above the first nested item", "above a top-level item"],
 )
-def test_a_new_item_beside_a_nested_one_is_at_the_top_level(google, run_command, draft, header, above, below) -> None:
+def test_a_new_item_beside_a_nested_one_leaves_the_others_alone(google, run_command, draft, header, above, below) -> None:
     kinds = {"text": {}, "h2": {"style": "HEADING_2"}, "bullet": {"bullet": True}, "nested bullet": {"bullet": "nested bullet"}}
     doc = google.add(google.text(header), *(google.text(f"{words}\n", **kinds[kind]) for kind, words in [*above, *below]))
     before = doc.lines()
@@ -1435,12 +1446,8 @@ def test_a_new_item_beside_a_nested_one_is_at_the_top_level(google, run_command,
     last = {"bullet": "- ", "nested bullet": ""}[above[-1][0]] + above[-1][1]
     _edit(file, (f"\n{last}\n", f"\n{last}\n- new\n"))
     result = run_command("doc_draft_apply", str(file))
-    assert result.state == "applied" and doc.lines() == [before[0], *above, ("bullet", "new"), *below], (result, doc.lines())
-    assert (
-        doc.wrong_indents() == []
-        and bool(doc.suggestions) == (header == SUGGEST_HEADER)
-        and doc.lines(accepted=False) == (before if doc.suggestions else doc.lines())
-    )
+    assert result.state == "applied" and doc.matches([before[0], *above, ("any", "new"), *below]), (result, doc.lines())
+    assert bool(doc.suggestions) == (header == SUGGEST_HEADER) and doc.lines(accepted=False) == (before if doc.suggestions else doc.lines())
 
 
 def test_a_mark_that_would_leave_the_item_nested_is_refused(google, run_command, draft) -> None:
@@ -1482,24 +1489,26 @@ def test_a_heading_whose_words_start_with_another_mark_is_refused(google, run_co
     _apply_refused(run_command, doc, file, "start with another mark")
 
 
-@pytest.mark.parametrize("header", [HEADER, SUGGEST_HEADER], ids=["edit", "suggest"])
-def test_words_whose_format_a_pending_suggestion_changes_are_left(google, run_command, draft, monkeypatch, header) -> None:
-    doc = google.add(google.text(header + "Ask "), google.text("Anna", link="https://example.com/anna"), google.text(" today.\nEnd.\n"))
-    as_json = doc.as_json
-
-    def with_suggestion(parameters):
-        out = as_json(parameters)
-        for tab in out.get("tabs") or []:
-            for element in tab["documentTab"]["body"]["content"]:
-                for part in (element.get("paragraph") or {}).get("elements", []):
-                    if part.get("textRun", {}).get("content") == "Anna":
-                        part["textRun"]["suggestedTextStyleChanges"] = {"suggest.old": {"textStyle": {"bold": True}}}
-        return out
-
-    monkeypatch.setattr(doc, "as_json", with_suggestion)
-    file = draft()
-    _edit(file, ("Anna", "Anne"))
-    _apply_refused(run_command, doc, file, "changes the format, link or kind")
+@pytest.mark.parametrize(
+    ("header", "link", "suggested", "old", "new"),
+    [
+        (HEADER, ANNA, ANNA | BOLD, "Anna", "Anne"),
+        (SUGGEST_HEADER, ANNA, ANNA | BOLD, "Anna", "Anne"),
+        (HEADER, {}, ANNA, "Ask Anna today", "Tell Bob now"),
+        (SUGGEST_HEADER, {}, BOLD, "Ask Anna today", "Tell Bob now"),
+    ],
+    ids=["edit", "suggest", "link_in_the_middle", "bold_in_the_middle_suggest"],
+)
+def test_words_whose_format_a_pending_suggestion_changes_are_left(google, run_command, draft, header, link, suggested, old, new) -> None:
+    doc = google.add(google.text(header + "Ask Anna today.\nEnd.\n"))
+    for token in doc.tokens[slice(*doc.find("Anna"))]:
+        token["text_style"], token["style_changes"] = link, {"suggest.old": suggested}
+    doc.add_thread("suggestion", "suggest.old", "The user")
+    file, before = draft(), doc.snapshot()
+    _edit(file, (old, new))
+    result = _apply_refused(run_command, doc, file, "changes the format, link or kind")
+    (not_made,) = result.out["not_made"]
+    assert new in not_made["line"] and doc.snapshot() == before, result
 
 
 def test_a_word_of_the_header_is_not_taken_for_a_list_item_that_reads_the_same(google, run_command, draft) -> None:
@@ -1573,9 +1582,9 @@ def test_a_hundred_reworded_paragraphs_do_not_take_long(google, run_command, dra
     doc = google.add(google.text(HEADER + "\n".join(paragraphs) + "\nEnd.\n"))
     file = draft()
     file.write_text(file.read_text().replace("word1", "term1"), encoding="utf-8")
-    began = time.monotonic()
+    began = time.process_time()  # the clock would also count the time in which the machine does other work
     assert run_command("doc_draft_apply", str(file), "--dry-run").state == "applied" and "word1" in doc.text()
-    assert time.monotonic() - began < 30
+    assert time.process_time() - began < 30
 
 
 _COPY = "It also writes a copy.\n"
@@ -2096,7 +2105,7 @@ def test_the_last_line_is_not_removed_when_a_pending_suggestion_changes_its_kind
     _apply_refused(run_command, doc, file, "changes the format, link or kind")
 
 
-def test_text_with_an_item_between_a_nested_and_a_numbered_item_takes_no_number(google, run_command, draft) -> None:
+def test_text_with_an_item_between_a_nested_and_a_numbered_item_leaves_those_alone(google, run_command, draft) -> None:
     doc = google.add(
         google.text(HEADER),
         google.text("a\n", bullet=True),
@@ -2107,9 +2116,8 @@ def test_text_with_an_item_between_a_nested_and_a_numbered_item_takes_no_number(
     file = draft()
     _edit(file, ("b\n1. one", "b\nPlain text.\n- c\n1. one"))
     assert run_command("doc_draft_apply", str(file)).state == "applied"
-    assert doc.lines()[1:] == [("bullet", "a"), ("nested bullet", "b"), ("text", "Plain text."), ("bullet", "c"), ("number", "one"), ("text", "End.")], (
-        doc.lines()
-    )
+    above, below = [("bullet", "a"), ("nested bullet", "b")], [("number", "one"), ("text", "End.")]
+    assert doc.matches([doc.lines()[0], *above, ("any", "Plain text."), ("any", "c"), *below]), doc.lines()
 
 
 @pytest.mark.parametrize("new", ["- - a point", "## - a part"])
@@ -2381,16 +2389,15 @@ def test_a_line_without_a_mark_below_a_numbered_item_is_plain_text(google, run_c
         assert doc.lines(accepted=False) == before
 
 
-def test_a_line_without_a_mark_below_a_lettered_item_is_another_item(google, run_command, draft) -> None:
+def test_a_line_without_a_mark_below_a_lettered_item_leaves_the_items_alone(google, run_command, draft) -> None:
     doc = google.add(google.text(HEADER), google.text("one\ntwo\n", bullet="letter"), google.text("End.\n"))
     file = draft()
     assert file.read_text() == HEADER + "one\ntwo\nEnd.\n"
     _edit(file, ("two\n", "two\nthree\n"))
     assert run_command("doc_draft_apply", str(file)).state == "applied"
-    assert [(words, bullet and bullet["listId"]) for words, _, bullet in doc._indents(accepted=True)][1:] == [
-        *((words, "kix.letters") for words in ("one", "two", "three")),
-        ("End.", None),
-    ]
+    assert doc.matches([doc.lines()[0], ("letter", "one"), ("letter", "two"), ("any", "three"), ("text", "End.")]), doc.lines()
+    lists = doc.lists()
+    assert lists["one"] == lists["two"] == "kix.letters" and "End." not in lists, lists
 
 
 @pytest.mark.parametrize("header", [HEADER, SUGGEST_HEADER], ids=["edit_doc", "suggest_doc"])

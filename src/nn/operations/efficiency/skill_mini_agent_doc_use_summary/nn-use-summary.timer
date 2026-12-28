@@ -1,0 +1,9 @@
+[Unit]
+Description=Every Monday, sum up the last week's use of NN's skills, mini-agents and docs
+
+[Timer]
+OnCalendar=Mon 06:30
+Persistent=true
+
+[Install]
+WantedBy=timers.target

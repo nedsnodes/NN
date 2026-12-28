@@ -92,7 +92,11 @@ def _match_comment_quote(snapshot: DocSnapshot, quote: str) -> tuple[str | None,
     return None, True
 
 
-def _diff_non_answer_lines(prev_lines: list[str], curr_lines: list[str]) -> list[str]:
+def _diff_non_answer_lines(prev_lines: list[str], curr_lines: list[str], overwritten_lines: list[str]) -> list[str]:
+    """The new and the gone lines, and those of ``overwritten_lines``, where an agent wrote over a person's change, that still hold.
+
+    The agent's own lines among them come last, so that the limit cuts off no line of a person for them.
+    """
     prev_counts = Counter(prev_lines)
     curr_counts = Counter(curr_lines)
     changed: list[str] = []
@@ -108,27 +112,10 @@ def _diff_non_answer_lines(prev_lines: list[str], curr_lines: list[str]) -> list
         if missing > 0 and seen_removed[ln] < missing:
             changed.append(f"- {ln}")
             seen_removed[ln] += 1
-    return changed[:20]
-
-
-def _apply_agent_line_delta(base_lines: list[str], prev_lines: list[str], curr_lines: list[str]) -> list[str]:
-    """Apply an agent's line additions/removals onto ``base_lines`` without disturbing pending human lines."""
-    prev_counts = Counter(prev_lines)
-    curr_counts = Counter(curr_lines)
-    to_remove = prev_counts - curr_counts
-    to_add = curr_counts - prev_counts
-
-    updated: list[str] = []
-    for ln in base_lines:
-        if to_remove[ln] > 0:
-            to_remove[ln] -= 1
-            continue
-        updated.append(ln)
-    for ln in curr_lines:
-        if to_add[ln] > 0:
-            updated.append(ln)
-            to_add[ln] -= 1
-    return updated
+    by_agents = [ln for ln in dict.fromkeys(overwritten_lines) if ln.startswith("+ ") and ln[2:] in curr_counts and f"- {ln[2:]}" not in changed]
+    changed = [ln for ln in changed if ln not in by_agents]
+    changed += [ln for ln in dict.fromkeys(overwritten_lines) if ln.startswith("- ") and ln not in changed and f"+ {ln[2:]}" not in changed]
+    return [*changed, *by_agents][:20]
 
 
 if __name__ == "__main__":

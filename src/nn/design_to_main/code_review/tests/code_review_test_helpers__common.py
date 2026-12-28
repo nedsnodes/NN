@@ -127,6 +127,7 @@ class FakeGitHub:
 
     login: str = "nn-codex"
     user_type: str = "User"
+    number: int = NUMBER
     head: str = HEAD
     base: str = "main"
     branch: str = "some_agent/a-task"
@@ -159,7 +160,7 @@ class FakeGitHub:
             return self.save_review(path, args)
         if re.fullmatch(rf"repos/[^/]+/[^/]+/tarball/{self.head}", path):
             return tarball(self.tree, self.links)
-        rest = re.fullmatch(rf"repos/[^/]+/[^/]+/pulls/{NUMBER}(/reviews|/files)?", path)
+        rest = re.fullmatch(rf"repos/[^/]+/[^/]+/pulls/{self.number}(/reviews|/files)?", path)
         if not rest:
             raise PullRequestReviewError("gh failed: HTTP 404: Not Found")
         if rest[1]:
@@ -168,7 +169,7 @@ class FakeGitHub:
             return json.dumps([items[i : i + self.page_size] for i in range(0, len(items), self.page_size)] or [[]]).encode()
         if any("application/vnd.github.diff" in arg for arg in args):
             return self.diff
-        pr = {"number": NUMBER, "state": self.state, "draft": self.draft, "title": self.title, "body": self.body}
+        pr = {"number": self.number, "state": self.state, "draft": self.draft, "title": self.title, "body": self.body}
         pr["mergeable"] = self.mergeable
         pr |= {"merged": self.merged, "merged_at": "2026-12-20T11:00:00Z" if self.merged else None}
         pr["user"] = {"login": self.opened_by, "type": "User"}
@@ -176,7 +177,7 @@ class FakeGitHub:
         return json.dumps(pr | {"head": {"sha": self.head, "ref": self.branch}, "base": {"ref": self.base}}).encode()
 
     def save_review(self, path: str, args: list[str]) -> bytes:
-        assert re.fullmatch(rf"repos/[^/]+/[^/]+/pulls/{NUMBER}/reviews", path)
+        assert re.fullmatch(rf"repos/[^/]+/[^/]+/pulls/{self.number}/reviews", path)
         post = dict(args[i + 1].split("=", 1) for i, arg in enumerate(args) if arg == "-f")
         self.posts.append(post)
         if self.post_problem != "refused":

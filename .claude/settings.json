@@ -23,6 +23,16 @@
         ]
       },
       {
+        "matcher": "Bash|mcp__nn-gdocs__.*",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "~/NN/.venv/bin/python ~/NN/src/nn/operations/maintenance/session_state_save/session_state_save_hook.py 2>/dev/null || true",
+            "timeout": 10
+          }
+        ]
+      },
+      {
         "matcher": "mcp__claude-in-chrome__.*",
         "hooks": [
           {
@@ -69,6 +79,15 @@
             "type": "command",
             "command": "python3 \"$CLAUDE_PROJECT_DIR/src/nn/agent_systems/named_agents/named_agent_shell_environment_hook.py\" 2>/dev/null || true",
             "timeout": 10
+          }
+        ]
+      },
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "~/NN/.venv/bin/python ~/NN/src/nn/operations/maintenance/session_state_save/session_state_save_hook.py 2>/dev/null || true",
+            "async": true
           }
         ]
       },

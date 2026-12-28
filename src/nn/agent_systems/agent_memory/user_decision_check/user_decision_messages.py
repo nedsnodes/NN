@@ -14,7 +14,7 @@ from itertools import accumulate
 from operator import itemgetter
 from pathlib import Path
 
-from nn.agent_systems.named_agents.named_agent_session_dialog import read_session_dialog, read_typed_text
+from nn.agent_systems.named_agents.named_agent_session_dialog import SessionDialog, Turn, read_session_dialog, read_typed_text
 from nn.agent_systems.named_agents.named_agent_session_record import was_started_by_program
 from nn.operations.maintenance.transcript_sweep.transcript_sweep import redact
 
@@ -44,17 +44,21 @@ def blank_secrets(text: str) -> str:
     return redact(PRIVATE_KEY_PATTERN.sub("[REDACTED]", text))
 
 
-def read_user_messages(transcript: Path) -> list[UserMessage]:
-    """The user's messages in the transcript, oldest first, also those that the session never read."""
-    dialog = read_session_dialog(transcript)
-    messages = []
-    last_text: str | None = None
-    last_long_text: str | None = None
+def list_turns_by_time(dialog: SessionDialog) -> list[tuple[str, Turn]]:
+    """Every turn with the time when it was sent, also those that the session never read."""
     # A message that the user sends while the agent works stands in the transcript after texts that the agent wrote later, so
     # go by the time. A turn without one gets the time of the turn before it.
     times = accumulate((turn.timestamp for turn in dialog.turns), lambda before, time: time or before)
     timed = [*zip(times, dialog.turns, strict=True), *((turn.timestamp, turn) for turn in dialog.unread)]
-    for _, turn in sorted(timed, key=itemgetter(0)):
+    return sorted(timed, key=itemgetter(0))
+
+
+def read_user_messages(transcript: Path) -> list[UserMessage]:
+    """The user's messages in the transcript, oldest first, also those that the session never read."""
+    messages = []
+    last_text: str | None = None
+    last_long_text: str | None = None
+    for _, turn in list_turns_by_time(read_session_dialog(transcript)):
         if turn.speaker == "AGENT":
             last_text = turn.text
             if len(turn.text) >= LONG_AGENT_TEXT_CHARACTERS:

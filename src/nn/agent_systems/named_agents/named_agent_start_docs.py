@@ -20,8 +20,8 @@ from pathlib import Path
 from nn.agent_systems.named_agents.named_agent_instructions_export import MARKDOWN_FENCE_PATTERN
 from nn.agent_systems.named_agents.named_agent_standing_text import MARKDOWN_HEADING_PATTERN, find_agent_kind
 from nn.agent_systems.named_agents.named_agent_start_context import Runner, run_named_agent_start_context_command
+from nn.agent_systems.named_agents.named_agent_start_inputs import read_is_agent_in_config_list
 from nn.common.atomic_file_write__common import write_file_atomically
-from nn.common.nn_agents_config__common import NnAgentsConfigError, read_nn_agents_config
 
 START_DOCS_AGENTS_KEY = "start_docs_agents"
 START_FILES_LIST = "src/nn/agent_systems/agent_instructions/agent_start_files.json"
@@ -63,17 +63,7 @@ class _DocSection:
 
 def read_gets_start_docs(name: str, config: Path) -> tuple[bool, str]:
     """(whether NAME gets the start docs, a warning if nobody does because the config is wrong)."""
-    if not config.exists():
-        return False, ""
-    try:
-        agents = read_nn_agents_config(config).get(START_DOCS_AGENTS_KEY, [])
-    except NnAgentsConfigError as error:
-        return False, f"nobody gets the start docs until this is corrected: {error}"
-    if agents == "all":
-        return True, ""
-    if isinstance(agents, list) and all(isinstance(agent, str) for agent in agents):
-        return name in agents, ""
-    return False, f'nobody gets the start docs, because {START_DOCS_AGENTS_KEY} in {config} is {agents!r}. Make it "all" or a list of agents\' names'
+    return read_is_agent_in_config_list(name, config, START_DOCS_AGENTS_KEY, "nobody gets the start docs")
 
 
 def build_start_docs_section(name: str, worktree: Path, folder: Path, run: Runner, environment: Mapping[str, str]) -> str:

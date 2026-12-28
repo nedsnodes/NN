@@ -3,5 +3,6 @@
   "model": "claude-sonnet-5-6",
   "files": ["src/nn/pinfo/glossaries/docs/NN_glossary.md"],
   "tools": [],
-  "timeout_s": 900
+  "timeout_s": 900,
+  "cache_ttl": "1h"
 }

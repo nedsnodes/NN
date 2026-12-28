@@ -15,7 +15,7 @@ from typing import Any
 import pytest
 
 SCRIPT = Path(__file__).parents[1] / "ask_docs.sh"
-SEARCH = "grep -ril --include='*.md' WORD ~/NN/*.md ~/NN/src/nn ~/NN/.agents/skills/merge"
+SEARCH = "grep -ril --include='*.md' -e WORD ~/NN/*.md ~/NN/src/nn ~/NN/.agents/skills/merge"
 MODULE = "src/nn/pinfo/docs_system/documentation_expert/documentation_expert_ask.py"
 
 HOSTNAME = """
@@ -152,6 +152,6 @@ def test_when_ssh_fails_the_asker_is_told_to_search_the_docs(machine: Machine) -
     output = json.loads(done.stdout)
     (reason,) = output["reasons"]
     assert (done.returncode, output["output_state"]) == (2, "error")
-    assert (output["passed_on"], output["refresh_started"]) == (None, None)
+    assert (output["passed_on"], output["refresh_action"]) == (None, None)
     assert "ssh to ned-box failed" in reason and "Search the docs yourself" in reason and SEARCH in reason
     assert f"ask_docs: {reason}" in done.stderr

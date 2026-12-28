@@ -1,6 +1,6 @@
 """Find a doc's header in its Markdown, and recognize a line of it that has no field, only tags, as in "#live · #suggest".
 
-nn_gdocs is a separate package, so it has its own copy: _DOC_TAGS and is_tag_line in nn_gdocs/doc_text_index.py. Change both together.
+nn_gdocs is a separate package, so it has its own copy: _DOC_TAGS and is_tag_line in nn_gdocs/doc_header_lines__common.py. Change both together.
 """
 
 from __future__ import annotations
@@ -25,7 +25,6 @@ DOC_TAGS = (
     "#zero_context",
     "#minimal_context",
     "#normal_context",
-    "#self_readable",
     "#writers_own_notes",
 )
 _FIELD_LINE_RE = re.compile(r"^\W*(?:Parent|Index|Owner|Exports To|Status|Related|Read to use|Read to change):", re.IGNORECASE)

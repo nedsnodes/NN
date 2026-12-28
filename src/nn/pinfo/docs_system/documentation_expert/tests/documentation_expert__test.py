@@ -11,9 +11,12 @@ import re
 import shutil
 import subprocess
 import sys
+import threading
+import time
 from collections.abc import Callable
 from dataclasses import replace
 from datetime import UTC, datetime
+from itertools import count
 from pathlib import Path
 from typing import Any
 
@@ -34,6 +37,7 @@ FILES = {
 OUTSIDE = {"src/unlisted.md": "# Never read by the expert\n"}
 REPO = next(folder for folder in Path(__file__).resolve().parents if (folder / "pyproject.toml").is_file())
 CLOCK = 1_800_000_000.0
+CACHE_LASTS = 55 * 60
 STDERR = "START" + "." * 473 + "claude is out of paper"  # exactly 500 characters
 COMPACTED = json.dumps({"type": "system", "subtype": "compact_boundary"})
 
@@ -60,7 +64,8 @@ class World:
         self.answer: Any = answer()
         self.asker: str | None = None
         self.agents = ["tools_manager", "docs_manager"]
-        self.sessions = 0
+        self.clock = CLOCK
+        self.sessions = count(1)
         self.prompts: list[str] = []
         self.commands: list[list[str]] = []
         self.environments: list[dict[str, str]] = []
@@ -70,7 +75,7 @@ class World:
         self.compact: str | None = None  # "build" or "copy"
         self.fails: str | None = None  # "build", "copy", or a program's name, which is then missing
         self.slow = False
-        self.during_build: Callable[[], None] | None = None
+        self.during_call: Callable[[], None] | None = None  # runs once, during the next call of claude
 
     def build_repos(self) -> None:
         subprocess.run(["git", "init", "-q", "--template=", "--bare", "-b", "main", str(self.origin)], check=True)
@@ -125,15 +130,14 @@ class World:
         self.commands.append(command)
         self.environments.append(options.get("env") or {})
         self.prompts.append(options["input"])
-        if self.during_build and kind == "build":
-            during, self.during_build = self.during_build, None
+        if self.during_call:
+            during, self.during_call = self.during_call, None
             during()
         if self.slow and kind == "copy":
             raise subprocess.TimeoutExpired(command, options["timeout"])
         if self.fails == kind:
             return subprocess.CompletedProcess(command, 1, "", f"CUT OFF{STDERR}")
-        self.sessions += 1
-        session = f"session-{self.sessions}"
+        session = f"session-{next(self.sessions)}"
         lines, usage = [], {"input_tokens": 0, "output_tokens": 0, "cache_read_input_tokens": 0, "cache_creation_input_tokens": self.build_tokens}
         if kind == "copy":
             assert "--fork-session" in command
@@ -159,7 +163,7 @@ class World:
         return code, output
 
     def refresh(self, *arguments: str) -> tuple[int, dict[str, Any]]:
-        code = documentation_expert_refresh.main(list(arguments), paths=self.paths, run=self.run, environment={}, clock=lambda: CLOCK)
+        code = documentation_expert_refresh.main(list(arguments), paths=self.paths, run=self.run, environment={}, clock=lambda: self.clock)
         return self.output(code)
 
     def ask(self, *arguments: str, stdin: str = "") -> tuple[int, dict[str, Any]]:
@@ -172,7 +176,7 @@ class World:
             environment={"TMUX_PANE": "%1"} if self.asker else {},
             spawn=self.spawn,
             stdin=lambda: stdin,
-            now=lambda: datetime(2026, 12, 24, tzinfo=UTC),
+            now=lambda: datetime.fromtimestamp(self.clock, UTC),
             agents_config=config,
         )
         code, output = self.output(code)
@@ -273,13 +277,24 @@ def test_it_fetches_main_unless_told_not_to(expert: World, tmp_path: Path) -> No
     other = tmp_path / "other"
     subprocess.run(["git", "clone", "-q", str(expert.origin), str(other)], check=True)
     (other / "AGENTS.md").write_text("# Agents, from elsewhere\n")
-    commit = ["-c", "user.email=t@example.com", "-c", "user.name=t", "commit", "-qam", "x"]
-    subprocess.run(["git", "-C", str(other), *commit], check=True)
-    subprocess.run(["git", "-C", str(other), "push", "-q"], check=True)
+    commit = ["git", "-C", str(other), "-c", "user.email=t@example.com", "-c", "user.name=t", "commit", "-qam", "x"]
+    push = ["git", "-C", str(other), "push", "-q"]
+    subprocess.run(commit, check=True)
+    subprocess.run(push, check=True)
     head, seen = expert.git("rev-parse", "HEAD"), expert.git("rev-parse", "origin/main")
     assert expert.ask("--no-refresh", "q")[1]["stale_files"] == [] and expert.git("rev-parse", "origin/main") == seen
     assert expert.refresh("--no-fetch")[1]["output_state"] == "current"
     assert expert.refresh()[1]["changed_files"] == ["M AGENTS.md"]
+    (other / "README.md").write_text("# Readme, from elsewhere\n")
+    subprocess.run(commit, check=True)
+    subprocess.run(push, check=True)
+    fetched = expert.git("rev-parse", "origin/main")
+    for arguments in (("--no-fetch",), ("--dry-run",)):
+        expert.refresh("--keep_warm", *arguments)
+        assert expert.git("rev-parse", "origin/main") == fetched
+    expert.refresh("--keep_warm")
+    assert expert.git("rev-parse", "origin/main") == expert.git("ls-remote", "origin", "refs/heads/main").split()[0] != fetched
+    assert expert.ask("--no-refresh", "q")[1]["stale_files"] == ["README.md"]
     assert (expert.git("rev-parse", "HEAD"), expert.git("status", "--porcelain")) == (head, "")
     assert (expert.repo / "AGENTS.md").read_text() == "# Agents\n"
 
@@ -313,6 +328,12 @@ def too_much_changed(world: World) -> tuple[str, ...]:
     return ()
 
 
+def expired_cache(world: World) -> tuple[str, ...]:
+    world.commit({"docs/rules.md": RULES + "More.\n"})
+    world.clock += CACHE_LASTS
+    return ()
+
+
 @pytest.mark.parametrize(
     "cause, words",
     [
@@ -321,6 +342,7 @@ def too_much_changed(world: World) -> tuple[str, ...]:
         (asked_to_rebuild, "--rebuild was given"),
         (compacted, "compacted"),
         (too_much_changed, "past 400000"),
+        (expired_cache, "cache of the warm session has expired"),
     ],
 )
 def test_each_cause_of_a_rebuild(expert: World, cause: Callable[[World], tuple[str, ...]], words: str) -> None:
@@ -446,26 +468,59 @@ def test_a_change_of_the_manifest_alone_needs_no_call_to_claude(expert: World) -
     (expert.repo / MANIFEST).write_text(json.dumps({**manifest, "new_field": 1}))
     expert.git("commit", "-qam", "x")
     expert.git("push", "-q", "origin", "main")
+    expert.clock += CACHE_LASTS  # even an expired cache is no reason for a call
     code, output = expert.refresh()
     assert (code, output["output_state"], output["action"], output["changed_files"], expert.commands) == (0, "refreshed", "diff", [], [])
     assert output["corpus_commit"] == expert.git("rev-parse", "HEAD")
     assert expert.refresh()[1]["output_state"] == "current"
 
 
-def test_claude_never_compacts_by_itself(expert: World) -> None:
+def test_claude_never_compacts_by_itself_and_has_no_tools(expert: World) -> None:
     expert.commit({"docs/rules.md": RULES + "More.\n"})
     expert.refresh()
     expert.ask("q")
-    assert [environment["DISABLE_AUTO_COMPACT"] for environment in expert.environments] == ["1", "1", "1"]
+    expert.clock += 45 * 60
+    expert.refresh("--keep_warm")
+    expert.refresh("--rebuild")
+    assert [environment["DISABLE_AUTO_COMPACT"] for environment in expert.environments] == ["1"] * 5
+    assert [("--strict-mcp-config" in command, command[command.index("--tools") + 1]) for command in expert.commands] == [(True, "")] * 4
 
 
-def test_two_refreshes_at_once_and_a_question_during_the_first_build(world: World) -> None:
+def test_of_two_refreshes_at_once_the_second_is_busy(world: World) -> None:
     seen = []
-    world.during_build = lambda: seen.extend([world.refresh(), world.ask("q")])
+    world.during_call = lambda: seen.append(world.refresh())
     assert world.refresh()[1]["output_state"] == "refreshed"
-    (second, output), (asked, refused) = seen
-    assert "ask again in a minute" in " ".join(refused["reasons"])
-    assert (second, output["output_state"], asked, len(world.commands)) == (1, "busy", 2, 1)
+    ((code, output),) = seen
+    assert (code, output["output_state"], len(world.commands)) == (1, "busy", 1)
+
+
+def test_keep_warm_calls_claude_only_for_two_hours_after_an_ask_and_never_refreshes(expert: World) -> None:
+    def keep_warm(minute: int, *arguments: str) -> tuple[str, bool]:
+        expert.clock = CLOCK + minute * 60
+        calls = len(expert.commands)
+        code, output = expert.refresh("--keep_warm", *arguments)
+        assert (code, output["output_state"]) == (0, "current")
+        return output["action"], len(expert.commands) > calls
+
+    def ask(minute: int) -> str | None:
+        expert.clock = CLOCK + minute * 60
+        return expert.ask("q")[1]["refresh_action"]
+
+    assert keep_warm(45) == ("none", False)  # nobody has asked yet
+    assert ask(50) is None
+    assert keep_warm(89) == ("none", False)
+    assert keep_warm(90, "--dry-run") == ("keep_warm", False)
+    expert.fails = "copy"
+    assert expert.refresh("--keep_warm")[0] == 2
+    expert.fails = None
+    assert keep_warm(90) == ("keep_warm", True)
+    assert expert.resumed() == "session-1" and [path.stem for path in expert.transcripts.iterdir()] == ["session-1"]
+    assert keep_warm(130) == ("keep_warm", True)
+    assert keep_warm(171) == ("none", False)  # the last question was at 50
+    assert ask(184) is None  # the call at 130 renewed the cache
+    expert.commit({"docs/rules.md": RULES + "More.\n"})
+    assert keep_warm(239) == ("none", False)  # too late: the cache has expired
+    assert ask(239) == "rebuild"
 
 
 @pytest.mark.parametrize("rebuild", [True, False])
@@ -501,6 +556,9 @@ def test_a_manifest_that_cannot_be_used_is_an_error(expert: World, manifest: str
 def test_a_failed_fetch_or_a_damaged_record_is_named(expert: World) -> None:
     expert.git("remote", "set-url", "origin", str(expert.folder / "nowhere"))
     assert "fetch" in " ".join(expert.refresh()[1]["reasons"])
+    expert.clock += CACHE_LASTS
+    code, output = expert.ask("q")  # goes on with the origin/main that the clone has
+    assert (code, output["refresh_action"]) == (0, "rebuild") and "fetch" in " ".join(output["warnings"])
     for damaged in ("{", "{}"):
         (expert.home / "state.json").write_text(damaged)
         code, output = expert.refresh("--no-fetch")
@@ -533,6 +591,7 @@ def no_answer(world: World) -> None:
 def compacted_session(world: World) -> None:
     world.refresh()
     compacted(world)
+    world.fails = "build"
 
 
 def compacted_copy(world: World) -> None:
@@ -565,7 +624,7 @@ def failed_git(world: World) -> None:
         (failed_question, STDERR),
         (slow_question, "no answer within 5s"),
         (no_answer, "no structured answer"),
-        (compacted_session, "compacted"),
+        (compacted_session, STDERR),  # why the rebuild failed
         (compacted_copy, "compacted"),
         (compacted_build, "compacted"),
         (damaged_record, "--rebuild"),
@@ -578,8 +637,8 @@ def test_every_error_says_why_and_to_search_the_files(world: World, cause: Calla
     cause(world)
     code, output = world.ask("--timeout", "5", "q")
     reasons = " ".join(output["reasons"])
-    assert (code, output["refresh_started"]) == (2, False)
-    assert "Search the docs yourself" in reasons and "grep -ril --include='*.md' WORD ~/NN/*.md ~/NN/src/nn ~/NN/.agents/skills/merge" in reasons
+    assert code == 2
+    assert "Search the docs yourself" in reasons and "grep -ril --include='*.md' -e WORD ~/NN/*.md ~/NN/src/nn ~/NN/.agents/skills/merge" in reasons
     assert words in reasons and f"F{STDERR}" not in reasons  # not a character more than 500
 
 
@@ -590,7 +649,7 @@ def test_each_kind_of_answer(expert: World, kind: str, code: int, state: str) ->
     assert (result, output["output_state"], output["answer"], output["question"]) == (code, state, "Only 0, 1 and 2.", "Which codes?")
     assert output.get("conflict") == ("One says 2, one says 3." if kind == "docs-conflict" else None)
     assert (output["corpus_commit"], output["model"], output["duration_ms"]) == (expert.git("rev-parse", "HEAD"), "claude-opus-5-6", 1200)
-    assert (output["fork_session_id"], output["refresh_started"], output["stale_files"]) == ("session-2", False, [])
+    assert (output["fork_session_id"], output["refresh_action"], output["stale_files"]) == ("session-2", None, [])
     assert expert.resumed() == "session-1"
 
 
@@ -661,19 +720,55 @@ def test_a_citation_of_a_file_that_is_no_md_file_needs_its_exact_words(expert: W
 def test_a_citation_is_checked_against_what_the_expert_read_not_against_newer_text(expert: World) -> None:
     expert.answer = answer("answered", cite(quote="No tool uses a code above 2"))
     expert.commit({"docs/rules.md": "# All new\n"})
-    assert expert.ask("q")[1]["citations"][0]["verified"] is True
+    assert expert.ask("--no-refresh", "q")[1]["citations"][0]["verified"] is True
 
 
-def test_changed_files_are_named_and_one_refresh_starts_behind_the_answer(expert: World) -> None:
+def test_an_ask_refreshes_first_and_if_that_fails_the_old_session_answers(expert: World) -> None:
     expert.commit({"docs/rules.md": RULES + "More.\n", "docs/glossary.md": None, "docs/new.md": "# New\n", "src/unlisted.md": "x\n"})
+    expert.clock += CACHE_LASTS  # so the refresh is a rebuild, which can fail without the question
+    expert.fails = "build"
+    for arguments, failed in (((), True), (("--no-refresh",), False)):
+        code, output = expert.ask(*arguments, "q")
+        assert (code, sorted(output["stale_files"]), expert.resumed()) == (0, ["docs/glossary.md", "docs/new.md", "docs/rules.md"], "session-1")
+        assert output["refresh_action"] is None and "refresh_cost_usd" not in output
+        assert any(STDERR in warning for warning in output["warnings"]) is failed
+    expert.fails = None
     code, output = expert.ask("q")
-    assert (code, sorted(output["stale_files"]), output["refresh_started"]) == (0, ["docs/glossary.md", "docs/new.md", "docs/rules.md"], True)
-    (warning,) = output["warnings"]
-    assert re.search(r"(?<!\w)3(?!\w)", warning) and "changed since" in warning  # a 3 in a commit's hash doesn't count
-    (command,) = expert.spawned
-    assert "documentation_expert_refresh" in " ".join(command)
-    code, output = expert.ask("--no-refresh", "q")
-    assert (code, len(output["stale_files"]), output["refresh_started"], len(expert.spawned)) == (0, 3, False, 1)
+    assert (code, output["stale_files"], output["warnings"], output["refresh_action"]) == (0, [], [], "diff")  # the questions renewed the cache
+    assert output["refresh_cost_usd"] > 0 and expert.resumed() != "session-1" and expert.spawned == []
+
+
+@pytest.mark.parametrize("cause, action", [("no session", "rebuild"), ("changed files", "diff"), ("expired cache", "rebuild")])
+def test_of_two_asks_at_once_only_one_refreshes_and_both_answer_from_the_new_session(world: World, cause: str, action: str) -> None:
+    if cause != "no session":
+        world.refresh()
+    if cause == "changed files":
+        world.commit({"docs/rules.md": RULES + "More.\n"})
+    if cause == "expired cache":
+        world.clock += CACHE_LASTS
+    world.commands.clear()
+
+    def ask() -> None:
+        documentation_expert_ask.main(
+            ["q"], paths=world.paths, run=world.run, environment={}, spawn=world.spawn, now=lambda: datetime.fromtimestamp(world.clock, UTC)
+        )
+
+    second = threading.Thread(target=ask)
+
+    def ask_again() -> None:
+        second.start()
+        time.sleep(0.5)  # time for the second ask to find that a refresh runs
+
+    world.during_call = ask_again  # the first call is the refresh of the first ask
+    ask()
+    second.join(timeout=30)
+    assert not second.is_alive()
+    logged = [json.loads(line) for line in (world.home / "asks.jsonl").read_text().splitlines()]
+    assert [line["output_state"] for line in logged] == ["answered", "answered"]
+    assert sorted(line["refresh_action"] or "" for line in logged) == ["", action]
+    _refresh, *questions = world.commands
+    new_session = "session-1" if cause == "no session" else "session-2"
+    assert [command[command.index("--resume") + 1] for command in questions] == [new_session] * 2
 
 
 @pytest.mark.parametrize("asker, agents", [("tools_manager", ["tools_manager"]), ("tools_manager", []), (None, ["tools_manager"])])
@@ -720,19 +815,28 @@ def test_an_answer_stands_when_it_cannot_be_passed_on(expert: World, error: Exce
 
 
 def test_an_ask_without_a_session_builds_one_first_and_says_so(world: World) -> None:
-    code, output = world.ask("q")
+    code, output = world.ask("--no-refresh", "q")
     assert (code, output["output_state"], len(world.commands), world.resumed()) == (0, "answered", 2, "session-1")
-    (warning,) = output["warnings"]
-    assert "built a new warm session first" in warning
-    assert world.ask("q")[1]["warnings"] == [] and len(world.commands) == 3
+    assert output["refresh_action"] == "rebuild"
+    assert world.ask("q")[1]["refresh_action"] is None and len(world.commands) == 3
 
 
-def test_an_ask_of_a_session_with_other_instructions_builds_a_new_one_first(expert: World) -> None:
+def test_an_ask_of_a_session_with_other_instructions_builds_a_new_one_first_on_the_default_model(expert: World) -> None:
+    expert.refresh("--model", "claude-sonnet-5-6")
     other_instructions(expert)
+    expert.commands.clear()
+    code, output = expert.ask("--no-refresh", "q")
+    assert (code, output["output_state"], len(expert.commands), expert.resumed()) == (0, "answered", 2, "session-3")
+    assert (output["refresh_action"], output["model"]) == ("rebuild", "claude-opus-5-6")
+
+
+def test_an_ask_rebuilds_on_the_new_default_model_when_the_default_changes(expert: World, monkeypatch: pytest.MonkeyPatch) -> None:
+    changed = replace(DOCUMENTATION_EXPERT_CONFIG, default_model="claude-sonnet-5-6")
+    for module in (documentation_expert_ask, documentation_expert_refresh):
+        monkeypatch.setattr(module, "DOCUMENTATION_EXPERT_CONFIG", changed)
     code, output = expert.ask("q")
-    assert (code, output["output_state"], len(expert.commands), expert.resumed()) == (0, "answered", 2, "session-2")
-    (warning,) = output["warnings"]
-    assert "built a new warm session first" in warning
+    assert (code, output["refresh_action"], output["model"], expert.resumed()) == (0, "rebuild", "claude-sonnet-5-6", "session-2")
+    assert expert.ask("q")[1]["refresh_action"] is None
 
 
 def test_ask_gives_its_own_timeout_to_the_question_and_600_seconds_to_a_build(world: World) -> None:
@@ -777,6 +881,8 @@ def test_a_compacted_session_or_copy_never_answers(expert: World) -> None:
     asked = len(expert.commands)
     code, output = expert.ask("q", "--no-refresh")
     assert code == 2 and "answer" not in output and len(expert.commands) == asked
+    code, output = expert.ask("q")
+    assert (code, output["refresh_action"]) == (0, "rebuild") and expert.resumed() != "session-1"
 
 
 def test_a_question_costs_only_itself_and_leaves_no_transcript(expert: World) -> None:

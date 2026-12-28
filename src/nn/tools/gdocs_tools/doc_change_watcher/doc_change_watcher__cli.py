@@ -13,9 +13,10 @@ from collections.abc import Callable, Iterator
 from contextlib import contextmanager, nullcontext
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any
+from typing import Any, NoReturn
 
 from nn.agent_systems.named_agents.send_named_agent_message import run_send_named_agent_message
+from nn.common.daemon_loop__common import LoadedCode, replace_this_program, tell_systemd_alive, with_sign_of_life
 from nn.pinfo.docs_system.docs_export.docs_export import resolve_nn_gdocs_bin
 from nn.tools.gdocs_tools.doc_change_watcher.doc_change_watcher import TOOL_NAME, CommandResult, CommandRunner, DocChangeWatcher, WatcherStateError
 
@@ -82,22 +83,36 @@ def run_doc_change_watcher_cli(
     now: Callable[[], datetime] = lambda: datetime.now(UTC),
     sleep: Callable[[float], None] = time.sleep,
     send_message: Callable[[str, str], None] = send_to_named_agent,
+    tell_alive: Callable[[], None] = tell_systemd_alive,
+    loaded_code: LoadedCode | None = None,
+    replace: Callable[[str], NoReturn] = replace_this_program,
 ) -> int:
     parser = build_doc_change_watcher_parser()
     args = parser.parse_args(argv)
     if not 1 <= args.interval_s <= 3600:
         parser.error("--interval_s must be from 1 to 3600")
+    loaded_code = loaded_code or LoadedCode()
     try:
         with nullcontext() if args.dry_run else hold_watcher_lock(args.state):
             nn_gdocs = [resolve_nn_gdocs_bin(args.nn_gdocs_bin), "--account", args.account]
             watcher = DocChangeWatcher(
-                nn_gdocs, args.account, args.state, run_command=run_command, now=now, send_message=send_message, report=print_json, dry_run=args.dry_run
+                nn_gdocs,
+                args.account,
+                args.state,
+                run_command=with_sign_of_life(run_command, tell_alive),
+                now=now,
+                send_message=with_sign_of_life(send_message, tell_alive),
+                report=print_json,
+                dry_run=args.dry_run,
             )
             try:
                 while True:
+                    tell_alive()
                     watcher.run_round()
                     if args.once or args.dry_run:
                         break
+                    if loaded_code.is_new_code_ready():
+                        replace(TOOL_NAME)  # run_round has saved the state
                     sleep(args.interval_s)
             except KeyboardInterrupt:  # Ctrl-C, or systemd's SIGTERM: a check that was running is stopped, and its docs are still due
                 watcher.save()

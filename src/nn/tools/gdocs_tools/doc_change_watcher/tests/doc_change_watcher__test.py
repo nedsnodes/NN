@@ -1,4 +1,4 @@
-"""tools__contract, section 10: doc_change_watcher runs three checks on each doc that changed, once it has been quiet for 2 minutes.
+"""tools__contract, section 10: doc_change_watcher runs two checks on each doc that changed, once it has been quiet for 2 minutes.
 
 The tests run the watcher in a small world of its own: a clock that only sleeping moves, docs that change, and fakes of nn-gdocs and the comment check.
 """
@@ -54,6 +54,10 @@ def stops(*_args) -> SimpleNamespace:
     raise KeyboardInterrupt
 
 
+class StartsAfresh(BaseException):
+    """What a fake raises where the real replace puts a fresh copy of the watcher in its place."""
+
+
 @dataclass
 class Doc:
     modified: datetime
@@ -91,6 +95,7 @@ class World:
     messages: list[tuple[datetime, str, str]] = field(default_factory=list)
     events: list[tuple[datetime, Callable[[], None]]] = field(default_factory=list)
     wrong: list[str] = field(default_factory=list)  # what the watcher may never do
+    log: list[str] = field(default_factory=list)  # each sign of life, program, message, sleep and fresh start, in order
     end: datetime = START
     # What the fakes answer. By default no check finds anything to do.
     list_changes: Callable[[], SimpleNamespace | None] = lambda: None  # None: the usual answer
@@ -98,6 +103,8 @@ class World:
     link: Callable[[str], SimpleNamespace] = lambda _doc_id: reply(changed=False, link_state="nothing_to_link")
     sweep: Callable[[str], SimpleNamespace] = lambda _doc_id: swept()
     message_error: Exception | None = None
+    is_new_code_ready: Callable[[], bool] = lambda: False
+    states_at_fresh_starts: list[bytes] | None = None  # None: the watcher may not start afresh
 
     def edit(self, doc_id: str, **changes) -> None:
         """Someone changes a doc, or makes it."""
@@ -119,7 +126,19 @@ class World:
     def clock(self) -> datetime:
         return self.now
 
+    def tell_alive(self) -> None:
+        self.log.append("alive")
+
+    def start_afresh(self, tool: str) -> None:
+        self.log.append(f"start {tool} afresh")
+        if self.states_at_fresh_starts is None:
+            self.wrong.append("a fresh start")
+        else:
+            self.states_at_fresh_starts.append(self.state.read_bytes())
+        raise StartsAfresh
+
     def sleep(self, seconds: float) -> None:
+        self.log.append("sleep")
         self.sleeps.append(seconds)
         if len(self.sleeps) > 30_000:
             raise KeyboardInterrupt
@@ -137,6 +156,7 @@ class World:
         self.now = until
 
     def send_message(self, recipient: str, text: str) -> None:
+        self.log.append("message")
         self.messages.append((self.now, recipient, text))
         if self.message_error:
             raise self.message_error
@@ -150,6 +170,7 @@ class World:
         if timeout_s != limit:
             self.wrong.append(f"{name} may take {timeout_s} s, not {limit}")
         is_dry = "--apply" not in command if name == "comment_check" else "--dry-run" in command
+        self.log.append(name)
         self.calls.append(Call(name, self.now, docs, command, is_dry))
         return answer()
 
@@ -201,6 +222,8 @@ class World:
 
     def cli(self, *argv: str) -> int:
         fakes = {"run_command": self.run_command, "now": self.clock, "sleep": self.sleep, "send_message": self.send_message}
+        fakes |= {"tell_alive": self.tell_alive, "replace": self.start_afresh}
+        fakes["loaded_code"] = SimpleNamespace(is_new_code_ready=lambda: self.is_new_code_ready())
         return run_doc_change_watcher_cli(["--state", str(self.state), "--nn-gdocs-bin", NN_GDOCS, *argv], **fakes)
 
     def run(self, time: timedelta = timedelta(), *argv: str) -> Result:
@@ -272,6 +295,7 @@ def world(new_world) -> World:
     """A world in which the watcher ran once, so that it has a state file, and has stopped."""
     new_world.run_ok(timedelta(), "--once")
     new_world.calls.clear()
+    new_world.log.clear()
     return new_world
 
 
@@ -397,7 +421,9 @@ from nn.tools.gdocs_tools.doc_change_watcher.doc_change_watcher__cli import run_
 def run_command(command, *, timeout_s):
     print(json.dumps(command))
     return SimpleNamespace(returncode=0, stdout=json.dumps({"output_state": "ok", "changes": [], "next_token": "1"}), stderr="")
-sys.exit(run_doc_change_watcher_cli(["--once"], run_command=run_command, now=lambda: datetime.now(UTC), sleep=print, send_message=print))
+fakes = {"now": lambda: datetime.now(UTC), "sleep": print, "send_message": print, "replace": sys.exit}
+fakes["loaded_code"] = SimpleNamespace(is_new_code_ready=lambda: False)
+sys.exit(run_doc_change_watcher_cli(["--once"], run_command=run_command, **fakes))
 """
     environment = {"HOME": str(tmp_path), "NN_GDOCS_BIN": NN_GDOCS, "PATH": "/usr/bin:/bin"}
     done = subprocess.run([sys.executable, "-c", program], env=environment, capture_output=True, text=True, timeout=60, check=False)
@@ -768,6 +794,84 @@ def test_a_second_watcher_on_the_same_state_file_stops_at_once(world) -> None:
     world.run_ok(5 * MINUTE)
     assert second[0].exit_code == 2 and second[0].stderr.strip(), second
     assert world.linked() == [A]  # the first one went on
+
+
+# New code, and the sign of life.
+
+
+def run_with_new_code_after_each_round(world: World, time: timedelta) -> list[dict]:
+    """Run the watcher for this long. After each round it starts afresh, from the state file as it was at the moment when it called replace.
+
+    It never comes to a sleep, so the clock moves here, by one interval for each start.
+    """
+    world.is_new_code_ready, world.states_at_fresh_starts = lambda: True, []
+    world.end = world.now + time
+    world.capsys.readouterr()
+    while world.now < world.end:
+        world.log.clear()
+        with pytest.raises(StartsAfresh):
+            world.cli()
+        steps = [step for step in world.log if step != "alive"]
+        assert steps[0] == "list-changes" and steps[-1] == "start doc_change_watcher afresh", steps
+        assert steps.count("list-changes") == 1 and "sleep" not in steps, steps
+        world.state.write_bytes(world.states_at_fresh_starts[-1])
+        world.advance(ROUND)
+    return [json.loads(line) for line in world.capsys.readouterr().out.splitlines()]
+
+
+@pytest.mark.parametrize(
+    ("case", "ready", "runs"),
+    [("all_succeed", 3 * MINUTE, 1), ("the_comment_check_fails", 3 * MINUTE, 3), ("google_is_out_of_reach", 5 * MINUTE, 1)],
+)
+def test_a_watcher_that_starts_afresh_after_each_round_loses_and_repeats_nothing(world, case, ready, runs) -> None:
+    if case == "the_comment_check_fails":
+        world.sweep = FAILURES["exit_2"]
+    if case == "google_is_out_of_reach":
+        world.list_changes = OUTAGES["exit_2"]
+        world.after(5 * MINUTE, lambda: setattr(world, "list_changes", World.list_changes))
+    world.after(MINUTE, lambda: world.edit(A))
+    reports = run_with_new_code_after_each_round(world, HOUR)
+    first, *later = [call.at for call in world.checks()]
+    assert is_soon(first - START - ready)
+    assert len(later) == runs - 1 and all(is_soon(after - before - 10 * MINUTE) for before, after in pairwise([first, *later]))
+    assert world.linked() == world.commented() == [A] * runs
+    assert [(report["docs"], len(report["results"])) for report in reports] == [([A], 2)] * runs, reports
+
+
+@pytest.mark.parametrize("option", ["--once", "--dry-run"])
+def test_a_watcher_for_one_round_never_starts_afresh(world, option) -> None:
+    asked = []
+    world.is_new_code_ready = lambda: asked.append(world.now) or True
+    world.edit(A)
+    world.now += QUIET
+    (report,) = world.run_ok(HOUR, option)
+    assert report["docs"] == world.linked() == world.commented() == [A] and "sleep" not in world.log and not asked, report
+
+
+CHECKED = {"list-changes", "probe-doc", "link_doc_names", "comment_check"}
+ROUNDS_WITH_SIGNS = {  # what the fakes answer, and what the watcher then runs or sends
+    "all_succeed": ({}, CHECKED),
+    "list_changes_takes_too_long": ({"list_changes": times_out}, {"list-changes", "message"}),
+    "probe_doc_takes_too_long": ({"probe": times_out}, {"list-changes", "probe-doc"}),
+    "link_doc_names_takes_too_long": ({"link": times_out}, CHECKED - {"comment_check"}),
+    "the_comment_check_takes_too_long": ({"sweep": times_out}, CHECKED),
+    "the_comment_check_fails": ({"sweep": FAILURES["exit_2"]}, CHECKED),
+    "google_is_out_of_reach": ({"list_changes": OUTAGES["exit_2"]}, {"list-changes", "message"}),
+    "the_message_can_not_be_delivered": ({"list_changes": OUTAGES["exit_2"], "message_error": RuntimeError("no such agent")}, {"list-changes", "message"}),
+}
+
+
+@pytest.mark.parametrize("case", ROUNDS_WITH_SIGNS)
+def test_it_gives_a_sign_of_life_right_before_and_after_each_program_and_message(world, case) -> None:
+    answers, expected = ROUNDS_WITH_SIGNS[case]
+    for name, answer in answers.items():
+        setattr(world, name, answer)
+    world.edit(A)
+    world.run_ok(HOUR + 5 * MINUTE)
+    assert set(world.log) - {"alive", "sleep"} == expected
+    steps = ["the start", *world.log, "the end"]
+    without_a_sign = [near for near in zip(steps, steps[1:], steps[2:], strict=False) if near[1] in expected and (near[0], near[2]) != ("alive", "alive")]
+    assert not without_a_sign, without_a_sign[:5]
 
 
 # --dry-run.

@@ -16,6 +16,7 @@ from nn.design_to_main.code_review.pull_request_codex_review.pull_request_codex_
     build_pull_request_codex_review_gh,
     run_pull_request_codex_review_cli,
 )
+from nn.design_to_main.code_review.pull_request_mini_agent_review.posted_review__common import build_description_line
 from nn.design_to_main.code_review.pull_request_review.pull_request_review import PullRequestReviewError, review_pull_request
 from nn.design_to_main.code_review.tests.code_review_test_helpers__common import (
     DIFF_LIMIT_BYTES,
@@ -43,6 +44,7 @@ from nn.design_to_main.code_review.tests.code_review_test_helpers__common import
 
 FIELDS = {"output_state", "repo", "number", "head_sha", "base_ref", "changed", "summary", "findings", "review_url", "body", "reasons", "dry_run"}
 TOKEN = "github_pat_made_up"
+DESCRIPTION_LINE = f"{build_description_line(FakeGitHub().body)}\n"
 
 
 @dataclass(frozen=True)
@@ -97,8 +99,8 @@ class Setting:
         assert set(result) >= FIELDS and set(self.built) <= {TOKEN}
         return code, result
 
-    def standing(self, state: str = "APPROVED", *, login=None, user_type="User", body=None, at="2026-12-11T10:00:00Z", **marker) -> dict:
-        return github_review(login or self.tool.login, user_type, state, body or f"Fine.\n\n{self.tool.marker(**marker)}", at)
+    def standing(self, state: str = "APPROVED", *, login=None, user_type="User", body=None, at="2026-12-11T10:00:00Z", read=DESCRIPTION_LINE, **marker) -> dict:
+        return github_review(login or self.tool.login, user_type, state, body or f"Fine.\n\n{read}{self.tool.marker(**marker)}", at)
 
 
 @pytest.fixture(params=[CODEX, AGY], ids=["codex", "agy"])
@@ -118,7 +120,8 @@ def test_the_verdict_depends_only_on_whether_a_finding_is_serious(setting, said,
     code, result = setting.run(github, setting.reviewers(answer(said, *findings)))
     assert (code, result["output_state"], result["changed"]) == (0 if verdict == "approve" else 1, verdict, True)
     assert [post["event"] for post in github.posts] == ["APPROVE" if verdict == "approve" else "COMMENT"]
-    assert github.posts[0]["commit_id"] == HEAD and github.posts[0]["body"].splitlines()[-1] == setting.tool.marker(verdict=verdict)
+    assert github.posts[0]["commit_id"] == HEAD
+    assert github.posts[0]["body"].splitlines()[-2:] == [DESCRIPTION_LINE.strip(), setting.tool.marker(verdict=verdict)]
     assert (result["repo"], result["number"], result["head_sha"], result["base_ref"], result["dry_run"]) == (REPO, NUMBER, HEAD, "main", False)
     assert result["summary"] == "Sets x to 1." and result["findings"] == findings and result["review_url"].startswith("https://github.com/")
 
@@ -266,6 +269,16 @@ def test_nothing_else_is_written_to_github(setting):
 @pytest.mark.parametrize("state", ["APPROVED", "COMMENTED", "CHANGES_REQUESTED"])
 def test_its_own_review_in_any_of_three_states_stands(setting, state):
     assert_posts_nothing(setting, setting.github(reviews=[setting.standing(state)]), 1, "already_reviewed", reviewed=False)
+
+
+@pytest.mark.parametrize("read", [f"{build_description_line('Another text.')}\n", ""], ids=["another description", "an older review"])
+@pytest.mark.parametrize("verdict", ["approve", "request_changes"])
+def test_a_head_is_reviewed_again_once_the_description_has_changed(setting, verdict, read):
+    github = setting.github(reviews=[setting.standing(verdict=verdict, read=read)])
+    code, result = setting.run(github)
+    assert (code, result["output_state"], result["changed"], len(github.posts)) == (0, "approve", True, 1)
+    code, result = setting.run(github)
+    assert (code, result["output_state"], result["changed"], len(github.posts)) == (1, "already_reviewed", False, 1)
 
 
 def test_a_standing_review_is_found_on_any_page_and_beside_others(setting):

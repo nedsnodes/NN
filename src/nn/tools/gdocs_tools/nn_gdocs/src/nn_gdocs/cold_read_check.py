@@ -17,8 +17,10 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
+from nn_gdocs.doc_body_elements__common import _flatten_tabs
 from nn_gdocs.doc_header_edit import is_below_paragraphs_only
-from nn_gdocs.doc_text_index import _build_char_index_map_with_links, _extract_header_elements, _first_horizontal_rule_index, _flatten_tabs, find_header_lines
+from nn_gdocs.doc_header_lines__common import _extract_header_elements, _first_horizontal_rule_index, find_header_lines
+from nn_gdocs.doc_text_index import _build_char_index_map_with_links
 from nn_gdocs.nn_agents_config import scratchpad_id
 
 RECORDS_FOLDER = Path.home() / ".local" / "state" / "nn-agents" / "cold_reads"
@@ -26,7 +28,7 @@ MAX_WORDS_CHANGED = 30
 # The doc kinds that need no cold read (prose_review__AA, step 2), by the last part of the title, and the header tags that exempt a doc:
 # docs_system__AA says a #placeholder doc needs no cold read yet.
 _EXEMPT_TITLE_RE = re.compile(r"__(?:candidate|cold_read)\s*$")
-_EXEMPT_TAG_RE = re.compile(r"(?<![\w-])#(?:placeholder|dynamic|self[-_]readable|writers_own_notes)(?![\w-])")
+_EXEMPT_TAG_RE = re.compile(r"(?<![\w-])#(?:placeholder|dynamic|writers_own_notes)(?![\w-])")
 _WHEN = "When you've finished editing, and before you ask the user to read it, cold-read it once with the cold-read skill."
 
 

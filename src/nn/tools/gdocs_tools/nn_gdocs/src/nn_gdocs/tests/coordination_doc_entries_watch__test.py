@@ -10,6 +10,7 @@ import pytest
 
 from nn_gdocs import coordination_doc_entries_watch as watch_module
 from nn_gdocs import nn_gdocs__cli as cli
+from nn_gdocs import run_watch_commands
 from nn_gdocs.coordination_doc_entries_watch import WatchState, dated_entries, default_state_file_path, new_entries, watch
 
 DOC_ID = "WatchedDoc_0123456789_abcdefghijklm"
@@ -240,7 +241,7 @@ def test_cli_watch_builds_a_fresh_client_per_read(monkeypatch: pytest.MonkeyPatc
         def read_doc(self, _doc: str, *, tab_id: str | None = None) -> dict[str, str]:
             return {"text": next(texts)}
 
-    monkeypatch.setattr(cli, "GoogleDocsClient", FakeClient)
+    monkeypatch.setattr(run_watch_commands, "GoogleDocsClient", FakeClient)
     code = cli.run_nn_gdocs_cli(["-a", "claude", "watch", DOC_ID, "--from", "agy", "--once", "--interval", "0"])
     assert code == 0
     assert created == ["claude", "claude", "claude"]
@@ -250,7 +251,7 @@ def test_cli_watch_returns_130_on_ctrl_c(monkeypatch: pytest.MonkeyPatch) -> Non
     def interrupted(*_a: object, **_kw: object) -> int:
         raise KeyboardInterrupt
 
-    monkeypatch.setattr(cli, "watch", interrupted)
+    monkeypatch.setattr(run_watch_commands, "watch", interrupted)
     assert cli.run_nn_gdocs_cli(["watch", DOC_ID]) == 130
 
 
@@ -430,7 +431,7 @@ def test_cli_watch_to_flag_filters_by_recipient_and_rejects_empty(monkeypatch: p
         def read_doc(self, _doc: str, *, tab_id: str | None = None) -> dict[str, str]:
             return {"text": next(texts)}
 
-    monkeypatch.setattr(cli, "GoogleDocsClient", FakeClient)
+    monkeypatch.setattr(run_watch_commands, "GoogleDocsClient", FakeClient)
     code = cli.run_nn_gdocs_cli(["-a", "agy", "watch", DOC_ID, "--to", "agy", "--once", "--interval", "0"])
     assert code == 0
     assert capsys.readouterr().out.splitlines() == [to_agy]
@@ -542,9 +543,9 @@ def test_cli_watch_resumes_from_the_default_state_file(monkeypatch: pytest.Monke
     one = f"{BASE}{TO_ME_1}\n"
     both = f"{one}{TO_ME_2}\n"
     argv = ["-a", "claude", "watch", "https://docs.google.com/document/d/DOC123/edit", "--to", "agy", "--once", "--interval", "0"]
-    monkeypatch.setattr(cli, "GoogleDocsClient", _fake_client([BASE, one, both]))
+    monkeypatch.setattr(run_watch_commands, "GoogleDocsClient", _fake_client([BASE, one, both]))
     assert cli.run_nn_gdocs_cli(argv) == 0
-    monkeypatch.setattr(cli, "GoogleDocsClient", _fake_client([both, both]))
+    monkeypatch.setattr(run_watch_commands, "GoogleDocsClient", _fake_client([both, both]))
     assert cli.run_nn_gdocs_cli(argv) == 0
     assert capsys.readouterr().out == TO_ME_1 + "\n" + TO_ME_2 + "\n"
     assert [p.name for p in _isolated_state_dir.iterdir()] == ["DOC123__tab-__from-__to-agy.json"]
@@ -554,7 +555,7 @@ def test_cli_watch_no_state_file_writes_nothing_and_both_flags_are_refused(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], _isolated_state_dir: Path
 ) -> None:
     text = f"{BASE}{TO_ME_1}\n"
-    monkeypatch.setattr(cli, "GoogleDocsClient", _fake_client([text, f"{text}{TO_ME_2}\n", f"{text}{TO_ME_2}\n"]))
+    monkeypatch.setattr(run_watch_commands, "GoogleDocsClient", _fake_client([text, f"{text}{TO_ME_2}\n", f"{text}{TO_ME_2}\n"]))
     assert cli.run_nn_gdocs_cli(["watch", DOC_ID, "--to", "agy", "--once", "--interval", "0", "--no-state-file"]) == 0
     assert not _isolated_state_dir.exists()
     capsys.readouterr()
@@ -566,7 +567,7 @@ def test_cli_watch_no_state_file_writes_nothing_and_both_flags_are_refused(
 def test_cli_watch_keeps_separate_state_for_url_tabs(monkeypatch: pytest.MonkeyPatch, _isolated_state_dir: Path) -> None:
     text = f"{BASE}{TO_ME_1}\n"
     for tab in ("t.a", "t.b"):
-        monkeypatch.setattr(cli, "GoogleDocsClient", _fake_client([text]))
+        monkeypatch.setattr(run_watch_commands, "GoogleDocsClient", _fake_client([text]))
         url = f"https://docs.google.com/document/d/DOC123/edit?tab={tab}"
         assert cli.run_nn_gdocs_cli(["watch", url, "--to", "agy", "--interval", "0", "--max-errors", "1"]) == 1
     names = sorted(p.name for p in _isolated_state_dir.iterdir())

@@ -6,6 +6,8 @@ A week goes from Monday to Sunday, UTC, as the log's files do. For each finished
 3. put its lines into one file, ~/.local/state/NN_logs/tools/program_runs/week_MONDAY.jsonl.gz, and delete the daily files.
 If a step fails, the daily files stay, and the next run does that week again. No line of the log is ever dropped.
 A run that is still going when its week ends gives its time to the week in which it ends.
+The Mac's runs have lists of their own. They come from copies of its daily files, which mac_files_push brings to ned-box. The summary only
+reads them, because the next push would bring back a deleted one.
 It fails if the log has no file of today, because its own run would be in it: otherwise a broken log would look like programs that nobody uses.
 """
 
@@ -18,7 +20,7 @@ import re
 import subprocess
 import sys
 from collections import Counter
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Iterator
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
@@ -53,6 +55,10 @@ class ProgramRunSummaryPaths:
     @property
     def runs(self) -> Path:
         return self.home / FOLDER
+
+    @property
+    def mac_runs(self) -> Path:
+        return self.home / ".local/state/nn-agents/mac-state/program_runs"
 
     @property
     def summaries(self) -> Path:
@@ -132,7 +138,7 @@ def sum_up_lines(lines: Iterable[str], open_runs: dict[str, dict[str, str]]) -> 
 
 def find_programs(source: Path) -> set[str]:
     """The programs of nn whose runs are in this log, by the module that python -m takes."""
-    logged_elsewhere = "".join(file.read_text(encoding="utf-8") for name in ("*.plist", "merge_gate_launch.py") for file in (source / "nn").rglob(name))
+    logged_elsewhere = "".join(file.read_text(encoding="utf-8") for file in (source / "nn").rglob("merge_gate_launch.py"))
     programs = set()
     for file in (source / "nn").rglob("*.py"):
         *folders, name = file.relative_to(source).with_suffix("").parts
@@ -162,20 +168,34 @@ def find_unused_programs(last_use: dict[str, str], log_began: str, limit: str, s
     return unused
 
 
+def list_uses(uses: dict[str, ProgramUse]) -> dict[str, Any]:
+    return {program: use.to_json() for program, use in sorted(uses.items(), key=lambda item: -item[1].cpu_seconds)}
+
+
+def read_lines(files: Iterable[Path]) -> Iterator[str]:
+    for file in files:
+        yield from file.read_text(encoding="utf-8", errors="replace").splitlines()
+
+
 def sum_up_week(monday: date, files: list[Path], paths: ProgramRunSummaryPaths) -> dict[str, Any]:
     earlier = [file for file in sorted(paths.summaries.glob("week_*.json")) if file.stem < f"week_{monday}"]
     before = json.loads(earlier[-1].read_text(encoding="utf-8")) if earlier else {"log_began": files[0].stem, "last_use": {}, "open_runs": {}}
     open_runs = before["open_runs"]
-    uses, unreadable = sum_up_lines((line for file in files for line in file.read_text(encoding="utf-8", errors="replace").splitlines()), open_runs)
-    last_use = before["last_use"] | {program: use.last_use for program, use in uses.items()}
+    uses, unreadable = sum_up_lines(read_lines(files), open_runs)
+    mac_files = [file for days in range(7) if (file := paths.mac_runs / f"{monday + timedelta(days=days)}.jsonl").exists()]
+    mac_uses, mac_unreadable = sum_up_lines(read_lines(mac_files), open_runs)
+    last_use = before["last_use"]
+    for program, use in [*uses.items(), *mac_uses.items()]:
+        last_use[program] = max(last_use.get(program, ""), use.last_use)
     end = monday + timedelta(days=7)
     limit = (end - timedelta(days=UNUSED_AFTER_DAYS)).isoformat()
     return {
         "week": f"{monday} to {end - timedelta(days=1)}",
         "log_began": before["log_began"],
-        "programs": {program: use.to_json() for program, use in sorted(uses.items(), key=lambda item: -item[1].cpu_seconds)},
+        "programs": list_uses(uses),
+        "mac_programs": list_uses(mac_uses),
         "unused": find_unused_programs(last_use, before["log_began"], limit, paths.source),
-        "unreadable_lines": unreadable,
+        "unreadable_lines": unreadable + mac_unreadable,
         "last_use": last_use,
         "open_runs": {run: start for run, start in open_runs.items() if start["at"] >= limit},  # the older ones were killed
     }
@@ -200,22 +220,29 @@ def list_top_programs(title: str, programs: dict[str, Any], key: str) -> list[st
     return lines
 
 
+def count_runs(programs: dict[str, Any]) -> str:
+    return f"{sum(use['runs'] for use in programs.values())} runs of {len(programs)} programs"
+
+
 def build_summary_message(summary: dict[str, Any], summary_file: Path) -> str:
-    programs = summary["programs"]
+    programs, mac_programs = summary["programs"], summary["mac_programs"]
     lines = [
-        f"The runs of NN's programs on this machine from {summary['week']} (UTC): {sum(use['runs'] for use in programs.values())} runs of {len(programs)} programs.",
+        f"The runs of NN's programs from {summary['week']} (UTC). On ned-box: {count_runs(programs)}. "
+        + (f"On the Mac: {count_runs(mac_programs)}." if mac_programs else "The copies of the Mac's log have none for this week."),
         f"All programs are in {summary_file}. What the log leaves out, such as shell scripts, is in program_run_log__HLD, section 2.",
         "CPU includes the programs that a program started, so some time counts twice.",
-        *list_top_programs("Most CPU:", programs, "cpu_seconds"),
-        *list_top_programs("Most time in all (a program that waits or runs as a service is here too):", programs, "seconds"),
-        *list_top_programs("Couldn't do their work most often (exit 2 or more):", programs, "exit_2_or_more"),
+        *list_top_programs("Most CPU on ned-box:", programs, "cpu_seconds"),
+        *list_top_programs("Most time in all on ned-box (a program that waits or runs as a service is here too):", programs, "seconds"),
+        *list_top_programs("Couldn't do their work most often on ned-box (exit 2 or more):", programs, "exit_2_or_more"),
+        *list_top_programs("Most CPU on the Mac:", mac_programs, "cpu_seconds"),
+        *list_top_programs("Couldn't do their work most often on the Mac (exit 2 or more):", mac_programs, "exit_2_or_more"),
     ]
     if summary["unused"]:
         lines += ["", f"No run for {UNUSED_AFTER_DAYS} days or more:"]
         lines += [f"- {program}: {'last run ' + used[:10] if used else 'no run in the log'}" for program, used in summary["unused"].items()]
     lines += [
         "",
-        "efficiency_manager: the first two lists show what is worth making faster.",
+        "efficiency_manager: the lists of CPU and time show what is worth making faster.",
         "maintenance_manager: look at the programs that fail often."
         + (" Ask the owners of the unused ones whether they are still needed; a tool that is seldom needed may stay." if summary["unused"] else ""),
         "No answer needed.",

@@ -22,6 +22,8 @@ from typing import Any
 from nn.agent_systems.named_agents.named_agent_worktree_refresh import did_worktree_commits_reach_main
 
 INSTRUCTION_PATHS = ("AGENTS.md", "CLAUDE.md", "GEMINI.md", ".agents/skills", ".claude/skills")
+# agy and codex work there only while Claude is out, and start by switching to the newest main (claude_down__runbook).
+STAND_IN_WORKTREES = frozenset({"agy", "codex"})
 GIT_TIMEOUT_S = 60
 BEHIND_GRACE = timedelta(hours=24)
 
@@ -64,7 +66,8 @@ def find_behind_worktrees(
     unchecked: list[str] = []
     errors: list[str] = []
     fetched: set[str] = set()
-    folders = sorted(path for path in worktrees_folder.iterdir() if path.is_dir()) if worktrees_folder.is_dir() else []
+    paths = worktrees_folder.iterdir() if worktrees_folder.is_dir() else []
+    folders = sorted(path for path in paths if path.is_dir() and path.name not in STAND_IN_WORKTREES)
     for worktree in folders:
         try:
             common_dir = _git(run, worktree, "rev-parse", "--path-format=absolute", "--git-common-dir").strip()

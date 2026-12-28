@@ -35,6 +35,7 @@ from datetime import datetime, timedelta
 from pathlib import Path
 
 from nn.agent_systems.mini_agents.mini_agent_start.mini_agent_start import (
+    CLAUDE_CACHE_TTL_VARIABLE,
     MINI_AGENT_EFFORTS,
     MINI_AGENT_PACK_DIR,
     MiniAgentContextPack,
@@ -42,24 +43,28 @@ from nn.agent_systems.mini_agents.mini_agent_start.mini_agent_start import (
 )
 from nn.common.command_frame__common import ToolArgumentParser, print_tool_output
 from nn.design_to_main.code_review.pull_request_mini_agent_review.pull_request_mini_agent_review import (
-    PULL_REQUEST_MINI_AGENT_REVIEW_CHECK_ROLE_PROMPT_PATH,
     PULL_REQUEST_MINI_AGENT_REVIEW_DIFF_MAX_BYTES,
     PULL_REQUEST_MINI_AGENT_REVIEW_NN_DIR,
+    parse_commit_sha,
+    read_claude_version,
+)
+from nn.design_to_main.code_review.pull_request_mini_agent_review.review_answer_check__common import (
+    drop_findings_without_evidence,
+    validate_pull_request_mini_agent_review_answer,
+)
+from nn.design_to_main.code_review.pull_request_mini_agent_review.review_job__common import (
+    PULL_REQUEST_MINI_AGENT_REVIEW_CHECK_ROLE_PROMPT_PATH,
     PULL_REQUEST_MINI_AGENT_REVIEW_PROMPT_FOLDER,
     PULL_REQUEST_MINI_AGENT_REVIEW_RULES_COMMIT,
     PullRequestMiniAgentReviewError,
     Runner,
     build_check_brief,
     build_review_job,
-    drop_findings_without_evidence,
-    parse_commit_sha,
-    read_claude_version,
     read_pull_request_diff,
     read_pull_request_mini_agent_review_prompt,
     run_check_pass,
     run_command,
     run_find_pass,
-    validate_pull_request_mini_agent_review_answer,
 )
 from nn.design_to_main.code_review.pull_request_needed_reviews.pull_request_needed_reviews import read_posted_reviews
 
@@ -68,8 +73,8 @@ COMMAND = f"uv run python -m nn.design_to_main.code_review.{TOOL_NAME}"
 EXIT_CODES = {"built": 0, "replayed": 0, "too_large": 1}
 # The merge gate's own log of nn-review1's reviews.
 REVIEW_LOG_PATH = Path("/var/lib/nn-merge-gate/code-review/pull_request_mini_agent_review.jsonl")
-# claude gets only these, so that the settings of a caller that is itself a Claude session don't change the review.
-CLAUDE_ENVIRONMENT = ("HOME", "PATH", "LANG", "USER", "LOGNAME", "TMPDIR")
+# claude gets only these, so that the settings of a caller that is itself a Claude session don't change the review. run_mini_agent_job sets the last one.
+CLAUDE_ENVIRONMENT = ("HOME", "PATH", "LANG", "USER", "LOGNAME", "TMPDIR", CLAUDE_CACHE_TTL_VARIABLE)
 DESCRIPTION_QUERY = """query($owner: String!, $name: String!, $number: Int!) { repository(owner: $owner, name: $name) {
   pullRequest(number: $number) { body userContentEdits(first: 100) { nodes { editedAt diff } } } } }"""
 
@@ -157,7 +162,8 @@ def replay_review(
     }
 
     def run_claude(command: list[str], **options) -> subprocess.CompletedProcess:
-        return runner(command, **{**options, "env": {name: os.environ[name] for name in CLAUDE_ENVIRONMENT if name in os.environ}})
+        environment = options.get("env", os.environ)  # claude --version is run without one
+        return runner(command, **{**options, "env": {name: environment[name] for name in CLAUDE_ENVIRONMENT if name in environment}})
 
     with tempfile.TemporaryDirectory(prefix="nn-review-replay-") as folder:
         job = build_review_job(

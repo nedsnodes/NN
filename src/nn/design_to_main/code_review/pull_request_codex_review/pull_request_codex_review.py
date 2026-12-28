@@ -8,7 +8,8 @@ needs. Steps 2 to 5 are pull_request_second_family_review__common's. It:
   1. Reads the nn-codex token (a fine-grained token of the GitHub user nn-codex) from --token-file, and does
      every GitHub call with it alone.
   2. Stops if the PR isn't open, or if nn-codex already has a standing review of this head against this base
-     branch (so a rerun after a failed post posts at most once, and a retargeted PR is reviewed again).
+     branch that read the PR's description as it is now (so a rerun after a failed post doesn't post twice, and a PR
+     with another base or description is reviewed again).
   3. Runs pull_request_review's codex reviewer on the head commit: codex exec in bwrap, with the home folder
      hidden, a private CODEX_HOME holding only a copy of auth.json, and GitHub's tarball of the head as its only
      tree. codex reviews in two passes: the first reports every problem it suspects, without the context pack or the

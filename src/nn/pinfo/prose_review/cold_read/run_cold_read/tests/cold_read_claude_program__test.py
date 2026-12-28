@@ -79,7 +79,7 @@ def test_each_reader_is_one_claude_with_no_tools_in_its_own_empty_directory(run)
         assert checkout_texts_in(call["context"] + call["input"]) == []
 
 
-@pytest.mark.parametrize(("argv", "programs"), [([], ["codex"]), (["--full"], ["claude", "codex"])])
+@pytest.mark.parametrize(("argv", "programs"), [([], ["codex"]), (["--full"], ["claude", "codex", "codex"])])
 def test_defect_hunt_runs_in_codex_and_fast_clarify_in_claude(tmp_path, capsys, monkeypatch, argv, programs):
     """With the real dispatch, and fake programs first on PATH that answer without a finding."""
     fakes, home = tmp_path / "bin", tmp_path / "codex"

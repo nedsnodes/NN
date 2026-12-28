@@ -18,6 +18,19 @@ from nn.pinfo.prose_review.cold_read.run_cold_read.run_cold_read import run_cold
 READ_AT = "2026-12-24T19:00:00+00:00"
 AGENT = "trial_manager"
 DOC1_URL = "https://docs.google.com/document/d/DOC1/edit"
+TITLES = {
+    "DOC1": "trial_page",
+    "DOC2": "other_page__AA",
+    "DOC3": "AGENTS",
+    "DOC4": "agent_page",
+    "DOC5": "agent_tasks__list",
+    "DOC6": "user_tasks__list",
+    "DOC7": "Trial page",
+    "DOC8": "trial",
+    "DOC9": "shared_page",
+    "DOC10": "shared_page",
+}
+TWO_REQUESTS = f"Please read [the plan]({DOC1_URL}).\nPlease open other_page__AA."  # a cold read and a missing link
 REPO_ROOT = next(folder for folder in Path(__file__).resolve().parents if (folder / "pyproject.toml").is_file())
 
 
@@ -26,7 +39,17 @@ def link(*docs):
 
 
 def due(state="never", revision="R1", **more):
-    return {"output_state": state, "title": "Some page", "revision_id": revision, "text": "Text now.", **more}
+    answer = {"output_state": state, "title": "Some page", "revision_id": revision, "text": "Text now.", **more}
+    return {"fingerprint": f"v1:{answer['text']}", **answer}
+
+
+def links_in(text):
+    """The Markdown links to Google Docs in a text for the agent, or none if the reply went through."""
+    return set(re.findall(r"\[([^\]]+)\]\(https://docs\.google\.com/document/d/([^/]+)/edit\)", text or ""))
+
+
+def asks_for_a_cold_read(text):
+    return "/cold-read" in text or "cold-read skill" in text
 
 
 class Home:
@@ -37,6 +60,7 @@ class Home:
         self.calls, self.timeouts = [], []
         self.snapshots = path / ".local/state/nn-agents/cold_reads"
         self.logs = path / ".local/state/nn-agents/cold_read_linked_docs_hook"
+        self.titles = path / ".local/state/nn-gdocs/doc-titles/FOLDER.json"
 
     def nn_gdocs(self, cmd, **kwargs):
         assert [str(word) for word in cmd[:4]] == [str(self.path / ".local/share/nn-gdocs-venv/bin/nn-gdocs"), "--account", "claude", "check_cold_read"]
@@ -63,8 +87,14 @@ class Home:
         assert set(answer) == {"decision", "reason"} and answer["decision"] == "block"
         return answer["reason"]
 
-    def save_snapshot(self, doc="DOC1", session="s1", read_at=READ_AT):
+    def save_titles(self, docs=TITLES, saved_at="2026-12-24T19:00:00Z"):
+        """The list of titles as nn-gdocs keeps it."""
+        self.titles.parent.mkdir(parents=True, exist_ok=True)
+        self.titles.write_text(json.dumps({"saved_at": saved_at, "docs": docs}), encoding="utf-8")
+
+    def save_snapshot(self, doc="DOC1", session="s1", read_at=READ_AT, **more):
         record = {"doc_id": doc, "title": "Some page", "read_at": read_at, "revision_id": "R0", "text": "Text as read.", "session_id": session}
+        record |= {"readers": ["defect-hunt"], "models": ["some-model"], "context": "minimal", **more}
         (self.snapshots / f"{doc}.json").write_text(json.dumps(record), encoding="utf-8")
         return record
 
@@ -75,8 +105,8 @@ class Home:
         log = self.logs / "errors.log"
         return log.read_text(encoding="utf-8") if log.exists() else ""
 
-    def blocks(self):
-        log = self.logs / "blocks.jsonl"
+    def blocks(self, name="blocks.jsonl"):
+        log = self.logs / name
         return [json.loads(line) for line in log.read_text(encoding="utf-8").split("\n") if line] if log.exists() else []
 
     def tree(self):
@@ -90,15 +120,25 @@ def home(tmp_path):
     return made
 
 
+@pytest.fixture
+def listed(home):
+    """A home with the list of titles, in which trial_page isn't due for a cold read."""
+    home.save_titles()
+    home.docs["DOC1"] = due("current", title="trial_page")
+    return home
+
+
 # When it stops a reply
 
 
-def test_without_the_snapshots_directory_it_does_nothing_and_logs_nothing(home):
+def test_without_the_snapshots_directory_it_only_gives_missing_links(home):
     home.snapshots.rmdir()
-    assert home.stop(link("DOC1")) is None and home.calls == []
-    home.docs["DOC1"] = OSError("Drive is down")
-    assert home.stop(link("DOC1")) is None
-    assert home.tree() == {} and not home.snapshots.exists() and not home.logs.exists()
+    assert home.stop(TWO_REQUESTS) is None
+    assert home.tree() == {}
+    home.save_titles()
+    assert links_in(home.stop(TWO_REQUESTS)) == {("other_page__AA", "DOC2")}
+    assert links_in(home.stop("Please read trial_page.")) == {("trial_page", "DOC1")}
+    assert home.calls == [] and home.errors() == "" and home.blocks() == [] and not home.snapshots.exists()
 
 
 @pytest.mark.parametrize(
@@ -136,8 +176,9 @@ def test_a_named_agents_reply_is_stopped(home, name, by_cwd):
 )
 def test_any_other_sessions_reply_goes_through_unchecked(home, project, by_cwd):
     home.save_snapshot()
+    home.save_titles()
     before = home.tree()
-    assert home.stop(link("DOC1"), project=project, by_cwd=by_cwd) is None
+    assert home.stop(TWO_REQUESTS, project=project, by_cwd=by_cwd) is None
     assert home.calls == [] and home.tree() == before
 
 
@@ -171,7 +212,8 @@ def test_the_project_directory_counts_before_cwd(home):
 
 
 def test_a_reply_after_a_stopped_one_goes_through(home):
-    assert home.stop(link("DOC1"), active=True) is None
+    home.save_titles()
+    assert home.stop(TWO_REQUESTS, active=True) is None
 
 
 @pytest.mark.parametrize(
@@ -231,7 +273,7 @@ def test_the_text_says_whether_the_doc_was_never_read_or_has_changed(home, state
 
 def test_the_text_asks_for_one_of_three_answers(home):
     text = home.stop(link("DOC1"))
-    assert "/cold-read" in text or "cold-read skill" in text
+    assert asks_for_a_cold_read(text)
     assert "isn't ready" in text and "no need to read" in text and "suggestion" in text
 
 
@@ -303,6 +345,153 @@ def test_only_the_docs_on_the_lines_that_ask_are_checked_and_named(home):
     text = home.stop(f"I updated {DOC1_URL}\n{link('DOC2')}")
     assert "DOC2" in text and "DOC1" not in text
     assert home.calls == [["DOC2"]] and home.errors() == ""
+
+
+# When it gives a missing link
+
+
+@pytest.mark.parametrize(
+    "reply",
+    [
+        "Please open trial_page.",
+        "**I've finished it.** Please open trial_page.",
+        "It is done.\n- Reread the start of trial_page",
+        "Please accept or reject the changes in trial_page.",
+        "Could you look at the end of trial_page today?",
+        "trial_page is waiting for you, as it was yesterday.",
+        "Your next page is trial_page.",
+        "The suggestions in trial_page wait for you.",
+        "trial_page has two suggestions for you to approve.",
+        "Your list: trial_page.",
+        "On your list: tools__HLD, trial_page.",
+        "Still open for you is the end of trial_page.",
+        f"Please open {'x' * 88} trial_page.",
+        "Please open trial_page, no need to read the rest.",
+        "This is linked only so that you can find it when you look, no need to read the rest, please open trial_page.",
+        "Please open `trial_page`.",
+        "Please open **trial_page**.",
+        'Please open "trial_page".',
+        r"Please open trial\_page.",
+    ],
+)
+def test_a_sentence_that_asks_for_a_doc_without_a_link_gets_the_link(listed, reply):
+    assert links_in(listed.stop(reply)) == {("trial_page", "DOC1")}
+
+
+@pytest.mark.parametrize(
+    "reply",
+    [
+        "That is how we open trial_page.",
+        "Please open this\ntrial_page",
+        "Please open this: trial_page",
+        f"Please open {'x' * 89} trial_page.",
+        "Please approve it in trial_page.",
+        "Approve by a comment in trial_page.",
+        "Please open docs/trial_page.",
+        "Please open trial_page.md.",
+        "Please open trial_page_2.",
+        "Please open trial_page(1).",
+        "```\nPlease open trial_page.\n```",
+        "> Please open trial_page.",
+        "trial_page still isn't ready to read, though the list says it is waiting for you.",
+        *(
+            f"trial_page is waiting for you, {words}."
+            for words in (
+                "but there is no need to hurry",
+                "but you don't need to hurry",
+                "but you needn't hurry",
+                "but there is nothing for you to decide",
+                "but it is not ready",
+                "but the others aren't yet ready",
+                "but don't read it yet",
+                "but don\u2019t read it yet",
+                "but do not yet open it",
+                "and I've changed it",
+                "and I have changed it",
+                "and I'll change it",
+                "and I will change it",
+                "and I'm on it",
+                "as I asked",
+                "and I read it",
+                "and I opened it",
+                "and you've read it",
+                "and you have accepted it",
+                "once you are back",
+                "after you are back",
+                "before you go",
+                "when you are back",
+                "if you want",
+                "if you like",
+                "and an agent waits too",
+                "and two agents wait too",
+            )
+        ),
+    ],
+)
+def test_a_sentence_that_does_not_ask_for_a_doc_gets_no_link(listed, reply):
+    assert listed.stop(reply) is None and listed.errors() == ""
+
+
+@pytest.mark.parametrize(
+    ("name", "doc"),
+    [
+        ("AGENTS", "DOC3"),
+        ("agent_page", "DOC4"),
+        ("agents", None),
+        ("Trial_page", None),
+        ("agent_tasks__list", None),
+        ("user_tasks__list", None),
+        ("Trial page", None),
+        ("trial", None),
+        ("shared_page", None),
+    ],
+)
+def test_which_titles_count_as_our_docs(listed, name, doc):
+    assert links_in(listed.stop(f"Please open {name}.")) == ({(name, doc)} if doc else set())
+
+
+def test_each_doc_without_a_link_gets_its_own_and_a_reply_that_did_not_ask_may_say_so(listed):
+    ask = "Please open trial_page and approve other_page__AA."
+    text = listed.stop(ask)
+    assert links_in(text) == {("trial_page", "DOC1"), ("other_page__AA", "DOC2")}
+    assert re.search("(n't|not) ask", text) and re.search("without (a|the) link|no link", text)
+    assert links_in(listed.stop(f"{ask}\nIt is [the new trial_page](https://example.com/a).")) == {("other_page__AA", "DOC2")}
+    assert links_in(listed.stop("Please open trial_page and other_page__AA.")) == {("trial_page", "DOC1")}  # one request for both
+    assert links_in(listed.stop("Please open [trial_page](https://example.com/a) and other_page__AA.")) == {("other_page__AA", "DOC2")}
+    assert listed.stop(f"{ask}\nIt is at {DOC1_URL}") is None
+
+
+def test_the_hook_keeps_a_copy_of_the_last_list_of_titles(home):
+    """nn-gdocs deletes its list when somebody creates, renames or trashes a doc."""
+    ask = "Please open trial_page and new_page."
+    assert home.stop(ask) is None
+    home.save_titles(saved_at="2020-01-01T00:00:00Z")
+    for _ in range(2):
+        assert links_in(home.stop(ask)) == {("trial_page", "DOC1")}
+        home.titles.unlink(missing_ok=True)
+    home.save_titles({"DOC9": "new_page"})
+    for _ in range(2):
+        assert links_in(home.stop(ask)) == {("new_page", "DOC9")}
+        home.titles.unlink(missing_ok=True)
+    assert home.calls == [] and home.errors() == ""
+
+
+@pytest.mark.parametrize("reply", ["Please read trial_page.", "Please open trial_page. It is ready."])
+def test_a_doc_that_is_due_and_not_linked_gets_one_text_for_both(listed, reply):
+    listed.docs["DOC1"] = due(title="trial_page")
+    text = listed.stop(reply)
+    assert links_in(text) == {("trial_page", "DOC1")} and asks_for_a_cold_read(text)
+    assert listed.calls == [["DOC1"]] and [block["docs"] for block in listed.blocks()] == [{"DOC1": "never"}]
+    listed.stop("It isn't ready.", active=True)
+    assert [line["event"] for line in listed.blocks()] == ["block", "ending"]
+    text = listed.stop(reply)  # the same version stops it for the link only
+    assert links_in(text) == {("trial_page", "DOC1")} and not asks_for_a_cold_read(text) and len(listed.blocks()) == 2
+
+
+def test_a_doc_that_cannot_be_checked_still_gets_its_link(listed):
+    listed.docs["DOC1"] = OSError("Drive is down")
+    assert links_in(listed.stop("Please read trial_page.")) == {("trial_page", "DOC1")}
+    assert "Drive is down" in listed.errors() and listed.blocks() == []
 
 
 # Once for each version of a doc
@@ -439,22 +628,50 @@ def test_a_second_read_in_the_session_gets_its_own_fixes(home):
     assert home.snapshot()["text"] == "Fixed again."
 
 
-def test_the_hook_updates_a_snapshot_that_run_cold_read_saved(home, monkeypatch, capsys):
-    monkeypatch.setenv("CLAUDE_CODE_SESSION_ID", "s1")
-    read = {"output_state": "never", "doc_id": "DOC1", "document_id": "DOC1", "title": "T", "revision_id": "R", "text": "Text as read."}
-    code = run_cold_read_cli(
-        ["--doc", "DOC1", "--doc_change_list_file", str(home.path / "cl.json")],
-        runner=lambda cmd, **kwargs: subprocess.CompletedProcess(cmd, 0, json.dumps(read), ""),
-        job_runner=lambda *args, **kwargs: {"output_state": "answered", "answer": {"findings": []}, "result": "r", "cost_usd": 0, "wall_s": 1},
-        nn_gdocs_bin=Path("/fake/nn-gdocs"),
-        pack_dir=home.path / "packs",
-        snapshots_dir=home.snapshots,
-    )
+@pytest.mark.parametrize(
+    ("reads", "full_read_text"),
+    [
+        ([("s1", ["--full"])], "Text now."),
+        ([("s1", ["--full"]), ("s1", [])], "Text now."),
+        ([("s1", ["--full"]), ("s2", [])], "Text as read."),
+        ([("s1", [])], "Text of an older full read."),
+    ],
+    ids=["a full read", "a full read and then a fast one", "a full read and then a fast one by another session", "a fast read"],
+)
+def test_the_hook_updates_a_snapshot_that_run_cold_read_saved(home, monkeypatch, capsys, reads, full_read_text):
+    """The fixes made from a full read also move full_read_text on, once, if the snapshot is still that session's."""
+    older = {"full_read_text": "Text of an older full read.", "full_read_fingerprint": "v1:Text of an older full read."}
+    home.save_snapshot(session="s0", **older, full_read_at=READ_AT, full_read_session_id="s0", fixes_included=True)
+    read = {
+        "output_state": "never",
+        "doc_id": "DOC1",
+        "document_id": "DOC1",
+        "title": "T",
+        "revision_id": "R",
+        "text": "Text as read.",
+        "fingerprint": "v1:Text as read.",
+    }
+    for session, argv in reads:
+        monkeypatch.setenv("CLAUDE_CODE_SESSION_ID", session)
+        code = run_cold_read_cli(
+            ["--doc", "DOC1", "--doc_change_list_file", str(home.path / "cl.json"), *argv],
+            runner=lambda cmd, **kwargs: subprocess.CompletedProcess(cmd, 0, json.dumps(read), ""),
+            job_runner=lambda *args, **kwargs: {"output_state": "answered", "answer": {"findings": []}, "result": "r", "cost_usd": 0, "wall_s": 1},
+            nn_gdocs_bin=Path("/fake/nn-gdocs"),
+            pack_dir=home.path / "packs",
+            snapshots_dir=home.snapshots,
+        )
+        assert code == 0
     before = home.snapshot()
-    home.docs["DOC1"] = due("changed")
-    home.stop("Fixed.")
-    assert code == 0 and "fixes_included" not in before
-    assert home.snapshot() == {**before, "text": "Text now.", "fixes_included": True}
+    assert "fixes_included" not in before and before["text"] == "Text as read."
+    for text in ("Text now.", "Later text."):
+        home.docs["DOC1"] = due("changed", text=text)
+        for session in dict(reads):
+            home.stop("Fixed.", session=session)
+        after = home.snapshot()
+        assert (after["text"], after["full_read_text"], after["fixes_included"]) == ("Text now.", full_read_text, True)
+        assert after["full_read_fingerprint"] == f"v1:{full_read_text}" and ("full_read_session_id" in after) == (full_read_text != "Text now.")
+    assert all(after[field] == before[field] for field in ("doc_id", "title", "read_at", "revision_id", "session_id", "readers", "models", "context"))
 
 
 # Log files
@@ -505,14 +722,30 @@ def test_only_the_stopped_session_logs_an_ending(home):
     assert [(line["event"], line["session_id"]) for line in home.blocks()] == [("block", "s1"), ("ending", "s1")]
 
 
-def test_it_writes_only_its_logs_and_its_sessions_snapshots(home):
+def test_a_stop_only_for_a_missing_link_has_its_own_log(listed):
+    listed.docs["DOC2"] = due(title="other_page__AA")
+    assert listed.stop(link("DOC2"))
+    assert listed.stop('It is new. Please open "trial_page" today.')
+    listed.stop("[trial_page](URL)", active=True)
+    assert [line["event"] for line in listed.blocks()] == ["block"] and listed.calls == [["DOC2"]]
+    [reminder] = listed.blocks("link_reminders.jsonl")
+    [sentence] = reminder.pop("sentences")
+    assert 'Please open "trial_page" today' in sentence and "It is new" not in sentence
+    assert datetime.fromisoformat(reminder.pop("at")).tzinfo is not None
+    assert reminder == {"session_id": "s1", "agent": AGENT, "docs": {"DOC1": "trial_page"}}
+    assert (listed.logs / "link_reminders.jsonl").stat().st_mode & 0o777 == 0o600
+
+
+def test_it_writes_only_its_logs_its_copy_of_the_titles_and_its_sessions_snapshots(home):
     home.save_snapshot("DOC2", session="s2")
+    home.save_titles()
     before = home.tree()
     home.docs["DOC3"] = OSError("Drive is down")
-    assert home.stop(link("DOC1", "DOC3"))
+    assert links_in(home.stop(f"{TWO_REQUESTS}\nPlease read [this]({DOC1_URL.replace('DOC1', 'DOC3')})."))
     after = home.tree()
-    logs = home.logs.relative_to(home.path)
-    assert set(after) - set(before) == {str(logs / "errors.log"), str(logs / "blocks.jsonl")}
+    written = [home.path / name for name in set(after) - set(before)]
+    assert {file.parent for file in written} == {home.logs} and len(written) == 4  # the copy's name isn't promised
+    assert {"errors.log", "blocks.jsonl", "link_reminders.jsonl"} < {file.name for file in written}
     assert {path: after[path] for path in before} == before
 
 

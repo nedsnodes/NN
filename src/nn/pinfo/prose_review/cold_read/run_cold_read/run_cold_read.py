@@ -18,14 +18,20 @@ from the text, occurs more than once or touches a pending suggestion are listed 
 writing-guide checks a doc whose title ends in __SUBTYPE against the guide for that kind of doc, WRITING_GUIDES_DIR/
 SUBTYPE_writing__runbook.md, and gets no context pack.
 
-Without --reader, the tool makes a fast cold read: defect-hunt runs. With --full it makes a full one: defect-hunt and
-fast-clarify run, which are models of two companies. In both, writing-guide runs too if the doc has a guide and
---zero_context isn't given. defect-hunt runs on a GPT model through codex (cold_read_codex__mini_agent_setup.json,
-codex_reader_run.py), and the other two on a Claude model (cold_read__mini_agent_setup.json). --model puts every reader on that model, so it can't go with --full.
+Without --reader, the tool makes a fast cold read: defect-hunt runs. With --full it makes a full one: defect-hunt runs
+twice, the second time under the name defect-hunt-2, and fast-clarify once, so that models of two companies read the
+doc. In both, writing-guide runs too if the doc has a guide and --zero_context isn't given. defect-hunt runs on a GPT
+model through codex (cold_read_codex__mini_agent_setup.json, codex_reader_run.py), and fast-clarify and writing-guide on a Claude model (cold_read__mini_agent_setup.json). --model puts every reader on that model, so it can't go with --full.
 A read takes about 5 minutes, and up to 12.
 
 If defect-hunt fails in a fast read, for example because codex has no credits left, fast-clarify reads the doc in its
-place, and stderr and the list warnings say so. No other read has a stand-in: a full read in which a reader failed is an error.
+place, and stderr and the list warnings say so. No other read has a stand-in. If only one of the two defect-hunt runs of a
+full read fails, the read still counts as full, and stderr and the list warnings name the run that failed. Any other
+reader that fails makes the read an error.
+
+A comment starts "Cold read: ", so that whoever sorts the findings doesn't see which reader gave one; the reports show it.
+Only writing-guide's comments name their reader, because they are checked against the guide: "Cold read (writing-guide): ".
+With --zero_context, the brackets hold "zero-context" too.
 
 Every brief opens the document with its metadata (cold_read_about_document__prompt.md): its title, what the subtype
 in the title means, its header line, and what each tag in that line means, both from NN_glossary. A file's title
@@ -39,19 +45,22 @@ agent with no other context, such as NN_glossary itself.
 
 Each reader's whole report is also written next to the doc_change_list, as OUT-STEM__READER__report.md, after the doc's
 text with the sentence ids the reader saw. Every finding is in the doc_change_list or under unplaced, so nobody needs to
-open the report.
+open the report, with one exception: a finding whose problem is empty is dropped, and a warning says to look for it there.
 
 Everything each reader was given (its context pack, then its brief) is written there too, as OUT-STEM__READER__brief.md.
 A full cold read gives that one file to another company's model, so that every reader gets the same context.
 
-For --doc, once every reader has answered and every file is written, the tool saves a cold_read_text_snapshot, unless
-writing-guide read alone, because it doesn't check whether the doc can be understood. The snapshot is
+For --doc, once every file is written, the tool saves a cold_read_text_snapshot if the read counts: every reader has
+answered, or the read can do without the one that failed. A read by writing-guide alone saves none, because writing-guide
+doesn't check whether the doc can be understood. The snapshot is
 COLD_READ_SNAPSHOTS_DIR/DOC-ID.json (the last read only): the text with every pending suggestion applied and the header
 left out, as nn-gdocs check_cold_read --with_text gives it. check_cold_read later compares the doc with it to say
 whether a new cold read is due. A doc it calls exempt gets no snapshot. The snapshot names the Claude session that ran
 the tool, so that cold_read_linked_docs_hook knows whose fixes the read covers; that hook later replaces the text with
-the doc's text after those fixes. Only a machine that has COLD_READ_SNAPSHOTS_DIR keeps snapshots, so that no machine
-starts a partial set of its own; without the folder the tool saves none.
+the doc's text after those fixes. It also holds the text of the doc's last full read, with that read's time, session and
+fingerprint (FULL_READ_FIELDS): a fast read takes them over from the snapshot that it replaces. Only a machine that has
+COLD_READ_SNAPSHOTS_DIR keeps snapshots, so that no machine starts a partial set of its own; without the folder the tool
+saves none.
 
 On such a machine each report, of a --file too, is also saved in the log of all cold reads, the folder cold_read_reports
 beside COLD_READ_SNAPSHOTS_DIR, as UTC-TIME__TITLE__READER.md. No later read replaces it. The reports hold the text of
@@ -59,7 +68,7 @@ docs that aren't public, so never put them in Git.
 
 The doc_change_list is raw: triage it (the cold-read skill, step 2) before applying it. Stdout is one JSON object.
 Exit 0 if the doc read clean (no findings), 1 if findings were written to the doc_change_list, 2 on any error,
-including a reader that failed (a lost answer is never a clean read).
+including a reader that failed (a lost answer is never a clean read), apart from the two exceptions above.
 """
 
 from __future__ import annotations
@@ -109,8 +118,9 @@ WRITING_GUIDE_READER = "writing-guide"
 COLD_READ_WRITING_GUIDE_FILE = COLD_READ_DIR / "cold_read_writing_guide__prompt.md"
 FAST_READER = "defect-hunt"
 FAST_READER_STAND_IN = "fast-clarify"
-FULL_READERS = (FAST_READER, "fast-clarify")  # models of two companies, as prose_review__AA asks
-CODEX_READERS = frozenset({"defect-hunt"})
+SECOND_FAST_READER = "defect-hunt-2"  # a second run of FAST_READER, with the same prompt, model and brief
+FULL_READERS = (FAST_READER, SECOND_FAST_READER, "fast-clarify")  # models of two companies, as prose_review__AA asks
+CODEX_READERS = frozenset({FAST_READER, SECOND_FAST_READER})
 COLD_READ_READERS = {
     "fast-clarify": COLD_READ_DIR / "cold_read_fast_clarify__prompt.md",
     "defect-hunt": COLD_READ_DIR / "cold_read_defect_hunt__prompt.md",
@@ -150,6 +160,9 @@ LINK_TARGET = re.compile(r"\]\([^)]*\)")
 TAG = re.compile(r"(?<![\w/#])#([A-Za-z][\w-]*)")
 HARM_LEVELS = ("wrong_action", "stuck", "lost_time")  # as cold_read_answer_format__prompt.md names them, worst first
 ANCHOR_TRIM = "\"'“”‘’`…. \n\t"
+# What a snapshot says of the doc's last full read, which may be an earlier read than the one that left it.
+FULL_READ_FIELDS = ("full_read_text", "full_read_at", "full_read_fingerprint", "full_read_session_id")
+COMMENT_START = re.compile(r"Cold read(?: \([^)\n]*\))?: ")  # what build_comment_start writes. No group, because re.split would return it too
 
 Runner = Callable[..., subprocess.CompletedProcess]
 JobRunner = Callable[..., dict]
@@ -327,6 +340,8 @@ def choose_readers(asked: Sequence[str] | None, about: ColdReadAbout, *, zero_co
 
 
 def build_cold_read_brief(reader: str, target: ColdReadTarget, about: ColdReadAbout, *, zero_context: bool = False) -> str:
+    if reader == SECOND_FAST_READER:
+        reader = FAST_READER
     if reader == WRITING_GUIDE_READER:
         guide = find_writing_guide(about)
         prompt = f"{read_prompt_file(COLD_READ_WRITING_GUIDE_FILE).rstrip()}\n\n===== WRITING GUIDE: {guide.stem} =====\n{guide.read_text(encoding='utf-8').rstrip()}\n===== END WRITING GUIDE ====="
@@ -375,6 +390,24 @@ def read_cold_read_text_snapshot(args: argparse.Namespace, target: ColdReadTarge
     }
 
 
+def find_last_full_read(snapshot: dict) -> dict:
+    """What a snapshot says of the doc's last full read (FULL_READ_FIELDS), or {} if it doesn't know one."""
+    if "full_read_text" in snapshot:
+        return {name: snapshot[name] for name in FULL_READ_FIELDS if name in snapshot}
+    # A snapshot from before these fields was left by a full read if models of both companies read the doc.
+    readers = set(snapshot.get("readers") or [])
+    if snapshot.get("context") == "minimal" and FAST_READER_STAND_IN in readers and readers & CODEX_READERS:
+        if snapshot.get("fixes_included"):  # then its fingerprint is of the text before the fixes
+            return {"full_read_text": snapshot["text"], "full_read_at": snapshot["read_at"], "full_read_fingerprint": None}
+        return build_full_read_fields(snapshot, snapshot.get("session_id"))
+    return {}
+
+
+def build_full_read_fields(snapshot: dict, session_id: str | None) -> dict:
+    """FULL_READ_FIELDS for the full read by this session that left this snapshot."""
+    return dict(zip(FULL_READ_FIELDS, (snapshot["text"], snapshot["read_at"], snapshot.get("fingerprint"), session_id), strict=True))
+
+
 def read_cold_read_target(args: argparse.Namespace, *, runner: Runner, nn_gdocs_bin: Path) -> ColdReadTarget:
     if args.file:
         text = args.file.read_text(encoding="utf-8")
@@ -416,7 +449,13 @@ def build_cold_read_report(reader: str, target: ColdReadTarget, reply: str) -> s
     return f"# Cold read ({reader}) of {target.title}\n\n## The doc as the reader saw it\n\n{shown.rstrip()}\n\n## The reader's report\n\n{reply.rstrip()}\n"
 
 
-def build_doc_change_list(findings_by_reader: dict[str, list[dict]], target: ColdReadTarget, *, label_suffix: str = "") -> tuple[list[dict], list[dict]]:
+def build_comment_start(reader: str, *, zero_context: bool) -> str:
+    """What stands before a finding in its comment. Only writing-guide is named, so that the owner judges the others' findings and not their model."""
+    labels = [*([reader] if reader == WRITING_GUIDE_READER else []), *(["zero-context"] if zero_context else [])]
+    return f"Cold read ({', '.join(labels)}): " if labels else "Cold read: "
+
+
+def build_doc_change_list(findings_by_reader: dict[str, list[dict]], target: ColdReadTarget, *, zero_context: bool = False) -> tuple[list[dict], list[dict]]:
     """Comment changes (overlapping spans merged) and the findings that could not be placed, both with the most harmful first."""
     placed, unplaced = [], []
     for reader, findings in findings_by_reader.items():
@@ -431,9 +470,9 @@ def build_doc_change_list(findings_by_reader: dict[str, list[dict]], target: Col
             if not isinstance(where, str) and touches_suggestion(*where, target):
                 where = "the quote holds text that is only suggested, or runs across a suggested deletion, and nn-gdocs can't place a comment there"
             if isinstance(where, str):
-                unplaced.append((rank, {"reader": reader, "anchor": f.get("anchor"), "problem": problem, "reason": where}))
+                unplaced.append((rank, {"from_writing_guide": reader == WRITING_GUIDE_READER, "anchor": f.get("anchor"), "problem": problem, "reason": where}))
                 continue
-            placed.append((where[0], where[1], rank, f"Cold read ({reader}{label_suffix}): {problem}"))
+            placed.append((where[0], where[1], rank, f"{build_comment_start(reader, zero_context=zero_context)}{problem}"))
     placed.sort()
     merged: list[list] = []
     for start, end, rank, comment in placed:
@@ -496,7 +535,8 @@ def build_run_cold_read_parser() -> ToolArgumentParser:
     which.add_argument(
         "--full",
         action="store_true",
-        help="make a full cold read: defect-hunt and fast-clarify, on models of two companies, and writing-guide as without this option",
+        help="make a full cold read: defect-hunt twice (the second run is called defect-hunt-2) and fast-clarify, on models of two companies, and writing-guide "
+        "as without this option. If only one of the two defect-hunt runs fails, the read still counts as full",
     )
     which.add_argument(
         "--reader",
@@ -569,16 +609,15 @@ def _run(
     with ThreadPoolExecutor(max_workers=len(readers)) as pool:
         records = dict(zip(readers, pool.map(run_reader, readers), strict=True))
     findings_by_reader, reader_rows, reasons = {}, [], []
-    replaced = None
-    if has_stand_in and (why := why_reader_failed(records[FAST_READER])):
+    excused, excuse, excused_failure, dropped = None, "", "", []  # a reader that failed, but without which the read counts, and what the warnings say
+    if has_stand_in and why_reader_failed(records[FAST_READER]):
         records[FAST_READER_STAND_IN] = run_reader(FAST_READER_STAND_IN)
         if why_reader_failed(records[FAST_READER_STAND_IN]) is None:
-            replaced = FAST_READER
-            warnings.append(
-                f"the {FAST_READER} reader failed ({why[0]}): {why[1].rstrip('.')}. {FAST_READER_STAND_IN} read the doc in its place, and finds fewer problems. "
-                "The read counts as a fast cold read, so don't run it again for this."
-            )
-            print(f"{RUN_COLD_READ_TOOL_NAME}: {' '.join(warnings[-1].split())}", file=sys.stderr)
+            excused, excuse = FAST_READER, f"{FAST_READER_STAND_IN} read the doc in its place, and finds fewer problems."
+    if args.full:
+        failed_runs = [reader for reader in (FAST_READER, SECOND_FAST_READER) if why_reader_failed(records[reader])]
+        if len(failed_runs) == 1:
+            excused, excuse = failed_runs[0], "The other one of the two defect-hunt runs answered."
     read_at = datetime.now(UTC)
     for reader, record in records.items():
         failure = why_reader_failed(record)
@@ -594,15 +633,16 @@ def _run(
             "brief_file": str(cold_read_brief_file(args.doc_change_list_file, reader)),
         }
         _write_mini_agent_file_atomically(cold_read_brief_file(args.doc_change_list_file, reader), f"{packs[reader].text.rstrip()}\n\n{briefs[reader]}")
-        reply = record.get("result")
+        reply, log_file = record.get("result"), cold_read_log_file(snapshots_dir, read_at, target.title, reader)
         if isinstance(reply, str) and reply.strip():
             report_file, report = cold_read_report_file(args.doc_change_list_file, reader), build_cold_read_report(reader, target, reply)
             _write_mini_agent_file_atomically(report_file, report)
             if snapshots_dir.is_dir():
-                _write_mini_agent_file_atomically(cold_read_log_file(snapshots_dir, read_at, target.title, reader), report)
+                _write_mini_agent_file_atomically(log_file, report)
             row["report_file"] = str(report_file)
         reader_rows.append(row)
-        if findings is None and reader == replaced:
+        if findings is None and reader == excused:
+            excused_failure = f"the {reader} reader failed ({output_state}): {why.rstrip('.')}. {excuse}"
             continue
         if findings is None:
             reasons.append(
@@ -612,10 +652,13 @@ def _run(
         else:
             findings_by_reader[reader] = findings
             if blank := len(record["answer"]["findings"]) - len(findings):
-                warnings.append(
-                    f"the {reader} reader gave {blank} of its {blank + len(findings)} findings with an empty problem. They were dropped. The read counts, so don't run it again for this."
+                # A caller such as changed_docs_cold_read deletes the report with its temporary folder, but not the log.
+                lasting_copy = f", or in its lasting copy, {log_file}" if log_file.exists() else ""
+                dropped.append(
+                    f"the {reader} reader gave {blank} of its {blank + len(findings)} findings with an empty problem, so they were dropped: "
+                    f"look for them in its report, {cold_read_report_file(args.doc_change_list_file, reader)}{lasting_copy}."
                 )
-    changes, unplaced = build_doc_change_list(findings_by_reader, target, label_suffix=", zero-context" if args.zero_context else "")
+    changes, unplaced = build_doc_change_list(findings_by_reader, target, zero_context=args.zero_context)
     _write_mini_agent_file_atomically(args.doc_change_list_file.resolve(), json.dumps(changes, indent=1, ensure_ascii=False) + "\n")
     result = {
         **base,
@@ -625,15 +668,27 @@ def _run(
         "doc_change_list_file": str(args.doc_change_list_file.resolve()),
     }
     if snapshot_file and not reasons:  # a read whose findings are lost doesn't count as one
+        session_id = os.environ.get("CLAUDE_CODE_SESSION_ID")
+        if args.full:
+            full_read = build_full_read_fields(cold_read_text_snapshot, session_id)
+        else:
+            full_read = find_last_full_read(json.loads(snapshot_file.read_text(encoding="utf-8"))) if snapshot_file.exists() else {}
         saved = {
             **cold_read_text_snapshot,
-            "session_id": os.environ.get("CLAUDE_CODE_SESSION_ID"),
+            **full_read,
+            "session_id": session_id,
             "readers": list(findings_by_reader),
             "models": sorted({setups[reader].model for reader in findings_by_reader}),
             "context": base["context"],
         }
         _write_mini_agent_file_atomically(snapshot_file, json.dumps(saved, indent=1, ensure_ascii=False) + "\n")
         result["snapshot_file"] = str(snapshot_file)
+    # Said only now, when nothing can fail any more: after an error, an agent that read this would skip a read that it needs.
+    it_counts = "" if reasons else " The read counts, so don't run it again for this."
+    if excused_failure:
+        warnings.append(excused_failure + it_counts)
+        print(f"{RUN_COLD_READ_TOOL_NAME}: {' '.join(warnings[-1].split())}", file=sys.stderr)
+    warnings += [warning + it_counts for warning in dropped]
     if reasons:
         return {**result, "output_state": "error", "reasons": reasons}
     finish = "If the undefined list names a tag or a subtype, replace it with one that NN_glossary defines, or ask pinfo_manager to define it."

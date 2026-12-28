@@ -13,7 +13,7 @@ from nn.tools.changed_files_check.rule_sets import RuleSet, RuleSetError, run_ru
 
 EXPORT_MAPS = (  # the paths of the files that are exported from Google Docs
     "src/nn/pinfo/docs_system/docs_export/docs_export_manifest.json",
-    "src/nn/pinfo/docs_system/plain_text_masters_export/plain_text_masters_export.py",
+    "src/nn/pinfo/docs_system/plain_text_masters_export/plain_text_masters_export_manifest.json",
 )
 KEPT_FILES_FOLDER = "src/nn/tools/changed_files_check/kept_files"
 

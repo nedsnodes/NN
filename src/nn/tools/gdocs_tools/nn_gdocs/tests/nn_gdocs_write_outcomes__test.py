@@ -800,6 +800,28 @@ def test_any_other_403_is_an_error_at_once(google, run_command, doc, argv, body)
     assert _requests(google, argv) == 1 and not google.waits and doc.snapshot() == before
 
 
+@pytest.mark.parametrize(
+    ("argv", "refused", "answer", "expected"),
+    [
+        (READ_DOC, "read", "NOT_SHARED", ("not_found", 1)),
+        (REPLACE_BETA, "read", "NOT_SHARED", ("not_found", 1)),
+        (READ_DOC, "read", _forbidden("ACCESS_TOKEN_SCOPE_INSUFFICIENT"), ("error", 2)),
+        (REPLACE_BETA, "read", _forbidden("SERVICE_DISABLED"), ("error", 2)),
+        (REPLACE_BETA, "write", "NOT_SHARED", ("error", 2)),
+    ],
+    ids=["read", "edit", "read_without_a_scope", "edit_with_the_api_switched_off", "edit_whose_write_is_refused"],
+)
+def test_only_a_doc_that_the_account_cannot_open_is_not_found(google, run_command, doc, argv, refused, answer, expected) -> None:
+    before = doc.snapshot()
+    if refused == "write":
+        google.write_failure = answer
+    else:
+        google.doc_failures[google.doc_id] = answer
+        google.properties_failure = 404 if answer == "NOT_SHARED" else None  # Drive's answer for such a doc
+    result = run_command(argv[0], google.doc_id, *argv[1:])
+    assert (result.state, result.exit_code) == expected and doc.snapshot() == before, result
+
+
 # A broken connection to Google.
 
 NOTHING_SENT = re.compile(r"\bnothing\b[^.]*\bsent\b", re.IGNORECASE)
@@ -916,8 +938,7 @@ def test_a_write_that_landed_without_an_answer_after_a_failed_connection_is_not_
 def test_a_read_that_google_refuses_or_that_is_malformed_is_not_sent_again(google, run_command, doc, failure) -> None:
     google.next_read_failures = [failure]
     result = run_command("read", google.doc_id)
-    assert result.exit_code != 0 and google.requests_received == 1 and not google.waits, result
-    assert result.state == "error" or failure == 403, result
+    assert (result.state, result.exit_code) == ("error", 2) and google.requests_received == 1 and not google.waits, result
 
 
 @pytest.mark.parametrize("failure", [httpx.UnsupportedProtocol, httpx.LocalProtocolError], ids=_name)

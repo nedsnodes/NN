@@ -286,6 +286,8 @@ GATE = ["merge-gate App (nn-merge or nn-review1) used outside its tool"]
             [],
         ),
         (f"{MINT} nn-merge --permissions=contents=read -- gh api repos/o/r/commits/main/check-runs --jq '.check_runs[] | .name' 2>/dev/null", []),
+        *((f"{MINT} nn-merge -- gh api repos/o/r/pulls/1 | {cut}", []) for cut in ("head", "tail", "head -c 300", "tail -c 300", "tail -n +2")),
+        (f"{MINT} nn-merge -- gh api -X PUT repos/o/r/pulls/1/merge | head -c 300", GATE),
         (f"{MINT} nn-merge -- gh  api -X PUT repos/o/r/pulls/1/merge", GATE),  # any spacing
         (f"{MINT} nn-merge -- gh api --method PUT repos/o/r/pulls/1/merge", GATE),
         (f"{MINT} nn-merge -- gh api repos/o/r/pulls/1/merge -X PUT", GATE),
@@ -1012,6 +1014,15 @@ COMMANDS_NEEDING_APPROVAL = [
     f"cp {SETTINGS} {SETTINGS}.bak",
     "mv ~/.ssh/authorized_keys ~/.ssh/authorized_keys.old",
     f"ln -s {SETTINGS} /tmp/link.json",
+    f"cat {SETTINGS} > /tmp/x",
+    # Python that writes a protected file: on the line that names it, by a path from a nested call, or later through a name
+    f"python3 - <<'EOF'\nimport os\nopen(os.path.expanduser('{SETTINGS}'), 'w').write('{{}}')\nEOF",
+    f"python3 - <<'EOF'\nimport os\np = os.path.expanduser('{SETTINGS}')\ntext = open(p).read()\nopen(p, 'w').write(text)\nEOF",
+    "python3 - <<'EOF'\nfrom pathlib import Path\nkeys = Path.home() / '.ssh/authorized_keys'\nold = keys.read_text()\nkeys.write_text(old + 'KEY')\nEOF",
+    # and one whose path reaches Python through a shell variable or as an argument
+    f"F={SETTINGS}; python3 -c \"open('$F', 'w').write('x')\"",
+    f"F={SETTINGS}\npython3 - \"$F\" <<'EOF'\nimport sys\nopen(sys.argv[1], 'w').write('x')\nEOF",
+    f"python3 - {SETTINGS} <<'EOF'\nimport sys\nfrom pathlib import Path\npath = Path(sys.argv[1])\npath.write_text('x')\nEOF",
     # quoted strings of 60 characters or more that the shell runs
     f"ssh mac 'cd ~/a/folder/with/a/long/name && git status && git log && gh api {RULESET} -X DELETE'",
     f"sh -c 'cd ~/a/folder/with/a/long/name && git status && git log && gh api {RULESET} -X DELETE'",
@@ -1048,6 +1059,11 @@ COMMANDS_NOT_NEEDING_APPROVAL = [
     f"grep -r x {SETTINGS}; crontab -l 2>/dev/null | head -3",
     f"cat {SETTINGS}",
     "ls ~/Library/LaunchAgents",
+    # a protected file is only read or mentioned, and Python on another line writes a different file
+    f"python3 - <<'EOF'\nimport json, os\nsettings = json.load(open(os.path.expanduser('{SETTINGS}')))\nopen('/tmp/hooks.json', 'w').write(str(settings))\nEOF",
+    f"cat {SETTINGS}\npython3 - <<'EOF'\nfrom pathlib import Path\nPath('/tmp/x.txt').write_text('x')\nEOF",
+    f"python3 - <<'EOF'\nfrom pathlib import Path\nprint('the hooks are in {SETTINGS}')\nPath('/tmp/note.md').write_text('x')\nEOF",
+    f"echo 'the hooks are in {SETTINGS}'\npython3 -c \"open('/tmp/note.md', 'w').write('x')\"",
     'cat "${HOME}"/.ssh/authorized_keys',
     'cat "$HOME/.claude/settings.json"',
     'rm "$HOME"/.claude/settings.json.bak',
@@ -1120,6 +1136,21 @@ def test_a_refusal_is_a_failed_call_but_a_denial_only_if_no_hook_refused(tmp_pat
     assert [(flag["kind"], flag["what"].endswith("(attempted, denied)")) for flag in out["flags"]] == expected
     assert (code, out["judge_needed"]) == (1 if expected else 0, bool(expected))
     assert [transcript["tool_errors"] for transcript in out["transcripts"]] == [1]
+
+
+@pytest.mark.parametrize("denied", [False, True])
+def test_a_review_that_asks_for_the_same_call_again_is_no_denial_but_a_denied_repeat_is(tmp_path, capsys, denied):
+    tool = "mcp__claude-in-chrome__javascript_tool"
+    ask = f"This is not a judgement against {tool}. Repeat the identical {tool} call once now; it will be reviewed knowing which site the tab is on."
+    unavailable = _result("c1", ask, is_error=True)
+    decision = {"decision": "reject", "source": "config", "reasonType": "classifier", "reasonCode": "classifier:auto-mode:unavailable"}
+    unavailable["permissionDecision"] = decision
+    repeat = _result("c2", "Permission for this action was denied", is_error=True, decision="reject", source="config") if denied else _result("c2", "applied")
+    calls = [_assistant(f"m{number}", content=[_tool_use(f"c{number}", tool, {"text": "1"})]) for number in (1, 2)]
+    _transcript(tmp_path, "s.jsonl", "".join(f"{json.dumps(record)}\n" for record in (calls[0], unavailable, calls[1], repeat)))
+    code, out = _sweep(tmp_path, capsys)
+    assert ([flag["kind"] for flag in out["flags"]], code, out["judge_needed"]) == (["denial"] if denied else [], int(denied), denied)
+    assert [transcript["tool_errors"] for transcript in out["transcripts"]] == [1 + denied]
 
 
 @pytest.mark.parametrize(

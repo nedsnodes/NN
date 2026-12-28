@@ -5,7 +5,7 @@ import re
 
 import pytest
 
-from nn.pinfo.prose_review.cold_read.run_cold_read.tests.repo_copy_run__common import GUIDE_MARK, run_on_copy
+from nn.pinfo.prose_review.cold_read.run_cold_read.tests.repo_copy_run__common import GUIDE_MARK, names, run_on_copy, says_not_to_run_again
 from nn.pinfo.prose_review.tests.live_glossary__common import LIVE_MEANINGS, UNUSED_MEANING, checkout_texts_in
 
 TEXT = "Alpha beta gamma.\nDelta epsilon zeta. Eta theta iota.\nKappa lambda.\n"
@@ -89,7 +89,8 @@ def tool(copy_with_guides, tmp_path):
         ("file", [], GUIDED, ["defect-hunt", "writing-guide"]),
         ("doc", [], GUIDED, ["defect-hunt", "writing-guide"]),
         ("doc", [], UNGUIDED, ["defect-hunt"]),
-        ("doc", ["--full"], GUIDED, ["defect-hunt", "fast-clarify", "writing-guide"]),
+        ("doc", ["--full"], GUIDED, ["defect-hunt", "defect-hunt-2", "fast-clarify", "writing-guide"]),
+        ("file", ["--full", "--zero_context"], GUIDED, ["defect-hunt", "defect-hunt-2", "fast-clarify"]),
         ("file", ["--zero_context"], GUIDED, ["defect-hunt"]),
         ("doc", ["--reader", "fast-clarify"], GUIDED, ["fast-clarify"]),
         ("file", ["--reader", "defect-hunt"], GUIDED, ["defect-hunt"]),
@@ -100,7 +101,7 @@ def tool(copy_with_guides, tmp_path):
 )
 def test_which_readers_run(tool, source, argv, title, readers):
     run = getattr(tool, source)(*argv, title=title)
-    assert run.code == 0 and run.started == readers == sorted(row["reader"] for row in run.result["readers"])
+    assert run.code == 0 and sorted(run.rows) == readers and run.started == [reader.removesuffix("-2") for reader in readers]
 
 
 def test_nothing_is_said_about_a_guide_that_is_not_there(tool):
@@ -225,9 +226,9 @@ def test_its_findings_row_and_files_are_like_the_others(tool):
     assert run.code == 1 and run.result["changes"] == 2
     merged, alone = tool.changes()
     assert merged["find"] == "Delta epsilon zeta"
-    assert sorted(merged["text"].split("\n\n")) == ["Cold read (defect-hunt): unclear", "Cold read (writing-guide): guided"]
+    assert sorted(merged["text"].split("\n\n")) == ["Cold read (writing-guide): guided", "Cold read: unclear"]
     assert (alone["find"], alone["text"]) == ("Kappa", "Cold read (writing-guide): alone")
-    assert [(item["reader"], item["problem"]) for item in run.result["unplaced"]] == [("writing-guide", "lost")]
+    assert [(item["from_writing_guide"], item["problem"]) for item in run.result["unplaced"]] == [(True, "lost")]
     row = run.rows["writing-guide"]
     assert (row["output_state"], row["findings"], row["cost_usd"]) == ("answered", 3, 0.1)
     assert [row[f"{kind}_file"] for kind in ("brief", "report")] == [str(tool.home / f"cl__writing-guide__{kind}.md") for kind in ("brief", "report")]
@@ -243,14 +244,29 @@ def test_its_comment_with_zero_context(tool):
     assert [change["text"] for change in tool.changes()] == ["Cold read (writing-guide, zero-context): why"]
 
 
-def test_when_it_fails_the_others_findings_are_kept_and_no_snapshot_is_saved(tool):
+@pytest.mark.parametrize(
+    ("argv", "answers", "warned_of"),
+    [
+        ([], {"defect-hunt": [finding("Kappa", "kept")]}, 0),
+        ([], {"defect-hunt": None, "fast-clarify": [finding("Kappa", "kept")]}, 2),
+        (["--full"], {"defect-hunt": [finding("Kappa", "kept")], "second defect-hunt": None}, 1),
+    ],
+    ids=["fast", "fast, and fast-clarify stands in for defect-hunt", "full, and a defect-hunt fails too"],
+)
+def test_when_it_fails_the_others_findings_are_kept_and_no_snapshot_is_saved(tool, argv, answers, warned_of):
+    """warned_of is how many readers the warning names: the failed defect-hunt, and the one that stood in for it."""
     tool.snapshot.parent.mkdir()
     tool.snapshot.write_text(EARLIER, encoding="utf-8")
-    run = tool.doc(answers={"writing-guide": None, "defect-hunt": [finding("Kappa", "kept")]})
+    run = tool.doc(*argv, answers={"writing-guide": None, **answers})
     assert run.code == 2 and "writing-guide" in " ".join(run.result["reasons"])
     assert (run.rows["writing-guide"]["output_state"], run.rows["writing-guide"]["findings"]) == ("error", None)
-    assert [change["text"] for change in tool.changes()] == ["Cold read (defect-hunt): kept"]
+    assert [change["text"] for change in tool.changes()] == ["Cold read: kept"]
     assert tool.snapshot.read_text(encoding="utf-8") == EARLIER
+    failed_hunts = [reader for reader, row in run.rows.items() if reader.startswith("defect-hunt") and row["output_state"] != "answered"]
+    warnings = run.result.get("warnings", [])
+    assert len(failed_hunts) == len(warnings) == bool(warned_of)
+    if warned_of:
+        assert all(names(reader, warnings[0]) for reader in [*failed_hunts, "fast-clarify"][:warned_of]) and not says_not_to_run_again(warnings[0])
 
 
 # Snapshots, and the fields that describe the setting

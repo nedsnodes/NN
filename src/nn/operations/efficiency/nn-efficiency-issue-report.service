@@ -1,0 +1,11 @@
+# Install on ned-box, after src/nn/operations/maintenance/NN_job.conf: copy this file and nn-efficiency-issue-report.timer to ~/.config/systemd/user/, then
+#   systemctl --user daemon-reload && systemctl --user enable --now nn-efficiency-issue-report.timer
+[Unit]
+Description=NN efficiency issues: report the new ones of the last finished day, and once a week all open ones
+OnFailure=nn-job-failure-alert@%N.service
+
+[Service]
+Type=oneshot
+ExecStart=%h/.local/bin/uv run --frozen --project %h/NN python -m nn.operations.efficiency.efficiency_issue_report --send
+TimeoutStartSec=30min
+Nice=10

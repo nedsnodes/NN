@@ -1,16 +1,20 @@
 # Install on ned-box, after src/nn/operations/maintenance/NN_job.conf: copy this file to ~/.config/systemd/user/, then
 #   systemctl --user daemon-reload && systemctl --user enable --now nn-named-agent-wake-daemon.service
-# After a merge that changes named_agent_wake_daemon or a module that it imports, and after a change to its config, nn-agents.json:
-# pull ~/NN, then systemctl --user restart nn-named-agent-wake-daemon.service. The starts it makes always run the code in ~/NN.
+# Only a change to this file needs that again, with restart instead of enable --now. The daemon itself sees when its code in ~/NN or its config changed.
 [Unit]
 Description=NN named_agent_wake_daemon: starts parked named agents on this machine when a message for them arrives
 
 [Service]
 Type=simple
 WorkingDirectory=%h/NN
-ExecStart=%h/.local/bin/uv run --project %h/NN python -m nn.agent_systems.named_agents.named_agent_wake_daemon
+ExecStartPre=%h/.local/bin/uv sync --frozen --project %h/NN
+# Python itself, not uv run: the watchdog is for the main process, which env becomes. The agents that the daemon starts inherit this PATH, the one that
+# uv run would give them. It can't be an Environment= line, because NN_job.conf would override it.
+ExecStart=/usr/bin/env PATH=%h/NN/.venv/bin:%h/.local/bin:/usr/local/bin:/usr/bin:/bin %h/NN/.venv/bin/python -m nn.agent_systems.named_agents.named_agent_wake_daemon
 Restart=on-failure
 RestartSec=30
+# Longer than the longest single thing it waits for: starting an agent may take 180 seconds.
+WatchdogSec=5min
 # Exit 2 means a bad config or a fatal error: it must stay stopped. It alerts a manager, unless the config was the problem.
 RestartPreventExitStatus=2
 # Stop only the daemon; the agents' tmux sessions it started must keep running.

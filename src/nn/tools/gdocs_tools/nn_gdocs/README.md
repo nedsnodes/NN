@@ -113,9 +113,15 @@ enabled = true
 NN_GDOCS_ACCOUNT = "codex"
 NN_GDOCS_DEFAULT_FOLDER = "<YOUR_SHARED_FOLDER_ID>"
 
-# Required for headless `codex exec` (`approval = "never"`). Approve only the
-# non-destructive read/comment/suggest tools so direct live edits stay gated. One edit isn't: if NN_AGENT_NAME
-# is set, a suggestion or a question also notes that agent in the doc's Drive properties:
+# Required for headless `codex exec` (`approval = "never"`). Approve the tools
+# that read, comment, suggest, and make direct edits. On a `#suggest` doc those
+# edit tools make suggestions by default, but still edit header lines directly,
+# and anything with mode="edit", which is only for `PAC`. If `NN_AGENT_NAME` is
+# set, a suggestion or a question also notes that agent in the doc's Drive
+# properties.
+# Creating, trashing and renaming docs, overwriting a whole body, replacing
+# everywhere, formatting tables, and accepting, rejecting or deleting
+# suggestions aren't approved:
 [mcp_servers.nn-gdocs.tools.gdocs_whoami]
 approval_mode = "approve"
 [mcp_servers.nn-gdocs.tools.gdocs_list_folder]
@@ -133,6 +139,16 @@ approval_mode = "approve"
 [mcp_servers.nn-gdocs.tools.gdocs_suggest_replace]
 approval_mode = "approve"
 [mcp_servers.nn-gdocs.tools.gdocs_suggest_insert]
+approval_mode = "approve"
+[mcp_servers.nn-gdocs.tools.gdocs_edit_replace]
+approval_mode = "approve"
+[mcp_servers.nn-gdocs.tools.gdocs_edit_insert]
+approval_mode = "approve"
+[mcp_servers.nn-gdocs.tools.gdocs_edit_append]
+approval_mode = "approve"
+[mcp_servers.nn-gdocs.tools.gdocs_edit_link]
+approval_mode = "approve"
+[mcp_servers.nn-gdocs.tools.gdocs_doc_change_list_apply]
 approval_mode = "approve"
 ```
 
@@ -157,6 +173,12 @@ nn-gdocs -a agy read <DOC_ID>
 
 # Print only the lines that hold some words (any case), as plain text, each below its heading, and a table's row also below the table's first row:
 nn-gdocs -a agy read <DOC_ID> --lines_with "rate limit" --lines_with 429
+
+# The same as JSON, with lines (the lines found) and text (what is printed without --format):
+nn-gdocs -a agy read <DOC_ID> --lines_with "rate limit" --lines_with 429 --format json
+
+# Print only the doc's text, or a part of it, in place of JSON:
+nn-gdocs -a agy read <DOC_ID> --section "Reviews" --format text
 
 # A trial: in half of the Claude sessions, the first read of a page whose title ends in __contract, __HLD, __AA or __runbook prints the guide for writing such a page
 # on stderr, below the result. writing_guide_print.py has the table of kinds, and ~/.local/state/NN_logs/tools/writing_guide_prints.jsonl a line for each such read, in both halves.
@@ -243,6 +265,10 @@ nn-gdocs -a agy edit-replace-all <DOC_ID> --from-md body.md --expected-revision-
 >
 > **Bullets and headings in new text:** a line that starts with `- ` becomes a real bullet, and one that starts with `# ` to `###### ` a real heading. Lines that start with `1. `, `2. ` and so on, right below each other, become a new numbered list, or items of the numbered list right above or below them; `warnings` says when lines stay as typed, with the reason, and when items get other numbers than the typed ones; of several such lines, it names the first and counts the rest. In docs whose title ends in `__prompt` or `__instructions`, only `edit-replace-all` makes a new numbered list. Table cells and code blocks keep all of these as typed. `# ` also stays as typed in docs whose title ends in `__prompt` or `__instructions`, which may hold a file's exact source (only `edit-replace-all` makes headings there). A line added after a heading is normal text.
 
+> **What an edit keeps, also for reviewers of this code:** [tools__contract](https://docs.google.com/document/d/10M7Rzv0U7HwVpImiCrDsOZBjltm7GkhUb44Kg8amnAo/edit), section 2, "What every edit keeps, and which looks are promised", is the rule.
+> - Except in the known gaps that the section names, an edit doesn't lose what is there, such as words, comments and links, unless it is meant to replace it, and the paragraphs outside the edit keep their looks, except for a list number, because Google counts. If a command can't promise this for a change, it writes nothing for that change. So any other loss is a bug.
+> - The looks of the lines that an edit writes, such as their font, bullet or level, are promised only for the commonest edits, which the section lists. After any other edit they may come out differently. That is no fault, and no test should expect a certain look there.
+
 > **Names of NN docs in new text:** the exact title of a Google Doc in the NN folder (section 3) becomes a link to it, if the title holds an underscore or starts with `NN `. Names in code, paths, web addresses and links stay plain, and so does a title that two docs share (the result's `warnings` say so). When linked text is replaced, its old link stays, unless the whole new text is one such name: then that name's link wins. To take the link off a name, replace it with the same text and `--no-preserve-link`; the doc change watcher links it again soon after. No name is linked by itself in docs whose title ends in `__prompt`, `__instructions` or `__handoff`, by `entry-post`, or in comments; `[[TITLE]]` (below) is, except in comments. `read` shows a link to an NN doc by its exact title as `[[TITLE]]`, without the address, and `[[TITLE]]` in new text or in text to find means that link; `create --from-md` keeps it as typed in code (without an NN folder, reads show addresses, and `[[TITLE]]` in new text stays as typed, with a warning); `read --link_addresses` (or `--include-links`, MCP `include_links`) gives the addresses. The titles are kept for an hour in `~/.local/state/nn-gdocs/doc-titles/`.
 
 > **Who hears what the user decides:** besides the doc's owner, `comment_thread_sweep` tells the agents that nn-gdocs notes for the doc when the user has decided on an agent's suggestion there or written a comment. After a write that made a suggestion, or posted a comment or reply that has a question mark or starts with Question, nn-gdocs notes the calling agent (`NN_AGENT_NAME`) in Drive's file properties, with the time, renewed at most once an hour; the owner and docs whose title starts with `NN Test` are left out. If it can't, `warnings` says so and the command's result stays as it was. Older docs also have names in their header, after `Notified of user edits:`; these count too, `export` leaves them out, and `human-edits-watch` ignores them. `read` lists all the names in `notified_agents`, or gives null if Drive didn't answer. `notified_agents_change DOC (--add AGENT | --remove AGENT | --remove_all) [--if_revision_id ID] [--dry-run]` changes them by hand; it has no MCP tool.
@@ -288,7 +314,7 @@ Each read uses a fresh client, so the one-hour OAuth access token refreshes duri
 
 Every non-streaming `nn-gdocs` subcommand (and every MCP tool) conforms to the NN tool output convention ([tool_and_meta_tool_writing__AA](../../tool_and_meta_tool_writing__AA.md), section 3):
 
-- **Stdout is one JSON object with `output_state`** (except `read --lines_with`, which prints only lines of the doc, and its errors only on stderr)**:** `"ok"` on success; `"unhealthy"` (`auth status`), `"not_found"`, `"conflict"` (the doc changed after it was read, so nothing was written), or `"refused"` (for example, text that occurs more than once without `--occurrence`, or a sole-editor or `overwrite=False` target-exists refusal) on exit `1`; `"error"` on exit `2` (with `"reasons": [...]`, which say so when a write got no clear answer and may have landed). `--help` prints text on stdout (exit `0`). `argparse` syntax/usage errors print nothing on stdout (exit `2`), while post-parse input validation errors (e.g. invalid handle, empty body, bad `--interval`) emit `{"output_state": "error", "reasons": [...]}` on stdout and exit `2`. `entry-post` prints compact single-line JSON. `watch` keeps its streaming form (multi-line entries separated by blank lines, single-line errors on stdout, exit `1` on read failure, exit `130` on `Ctrl-C`).
+- **Stdout is one JSON object with `output_state`** (except `read` with `--lines_with` or `--format text`, which prints only text of the doc, and its errors only on stderr; `--format json` gives JSON with `--lines_with` too)**:** `"ok"` on success; `"unhealthy"` (`auth status`), `"not_found"`, `"conflict"` (the doc changed after it was read, so nothing was written), or `"refused"` (for example, text that occurs more than once without `--occurrence`, or a sole-editor or `overwrite=False` target-exists refusal) on exit `1`; `"error"` on exit `2` (with `"reasons": [...]`, which say so when a write got no clear answer and may have landed). `--help` prints text on stdout (exit `0`). `argparse` syntax/usage errors print nothing on stdout (exit `2`), while post-parse input validation errors (e.g. invalid handle, empty body, bad `--interval`) emit `{"output_state": "error", "reasons": [...]}` on stdout and exit `2`. `entry-post` prints compact single-line JSON. `watch` keeps its streaming form (multi-line entries separated by blank lines, single-line errors on stdout, exit `1` on read failure, exit `130` on `Ctrl-C`).
 - **Tries again by itself:** a request that Google refuses for its rate limit (HTTP 429, or 403 with a rate limit as its reason) is sent again after 5, 15 and 25 seconds, each up to 2 seconds longer at random, and one that gets no connection to Google after 1 and 3 seconds. A read that gets no answer, or a broken one, is sent once more, after 1 second. The refresh of the sign-in is tried again after 1 and 3 seconds in all these cases of a broken connection. A write that may have reached Google is never sent again: the error says what to do first, for most commands to read the doc, for `create` to look for the title in the folder, and for `delete-dead-threads` to run the same command again.
 - **`--dry-run`:** every command that changes a doc takes it, except `create`, `comment`, `reply`, `reject-suggestion` and `delete-suggestion`.
 - **Exit codes:** `0` succeeded, `1` clean refusal / target not found / `auth status` unhealthy, `2` usage error, bad arguments, missing account/token, API failure, or unexpected error (caught by a top-level handler so raw Python tracebacks never leak).

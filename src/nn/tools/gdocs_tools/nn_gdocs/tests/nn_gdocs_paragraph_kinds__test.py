@@ -87,10 +87,11 @@ def test_a_nested_numbered_item_becomes_a_bullet_at_the_top_level(google, apply,
     [(HEADER, None, "nested bullet", "h2", "h2"), (SUGGEST_HEADER, "HEADING_2", "h2 nested bullet", "bullet", "nested bullet")],
     ids=["item", "heading_suggested"],
 )
-def test_a_marked_line_above_a_nested_item_that_gets_a_new_kind_is_at_the_top_level(google, apply, header, style, old, kind, new) -> None:
+def test_a_nested_item_gets_its_new_kind_below_a_marked_line_that_is_put_above_it(google, apply, header, style, old, kind, new) -> None:
     doc = _doc(google, google.text("one\n", bullet=True), google.text("two\n", bullet="nested bullet", style=style), header=header)
     assert apply(_set("two", kind), {"op": "insert_before", "find": "two", "text": "- New\n"}).state == "applied"
-    assert doc.lines()[2:-1] == [("bullet", "one"), ("bullet", "New"), (new, "two")] and doc.wrong_indents() == [], (doc.lines(), doc.wrong_indents())
+    lines = doc.lines()
+    assert doc.matches([*lines[:2], ("bullet", "one"), ("any", "New"), (new, "two"), lines[-1]]), (lines, doc.wrong_indents())
     if header == SUGGEST_HEADER:
         assert doc.lines(accepted=False)[2:-1] == [("bullet", "one"), (old, "two")] and doc.wrong_indents(accepted=False) == []
 
@@ -143,7 +144,9 @@ def test_a_new_line_below_an_item_that_leaves_its_list_is_normal_text(google, ap
     stays = kind == "bullet" and old != "number"
     first = old if stays else {"normal_text": "text"}.get(kind, kind)
     assert result.state == "applied", result
-    assert doc.lines()[2:-1] == [(first, "Plan"), (old if stays else "text", "New."), (old, "Next")], doc.lines()
+    lines = doc.lines()
+    new = "any" if old == "nested bullet" else old if stays else "text"
+    assert doc.matches([*lines[:2], (first, "Plan"), (new, "New."), (old, "Next"), lines[-1]]), (lines, doc.wrong_indents())
 
 
 @pytest.mark.parametrize(

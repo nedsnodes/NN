@@ -20,7 +20,6 @@ from nn_gdocs.coordination_doc_entry_post import post_entry
 from nn_gdocs.doc_change_list_apply import apply_doc_change_list
 from nn_gdocs.doc_read_trim import trim_doc_read
 from nn_gdocs.google_docs_client import (
-    DEFAULT_MIN_COL_PT,
     FOUND_BESIDE_FIELDS,
     FOUND_DOC_FIELDS,
     GoogleDocsClient,
@@ -45,6 +44,7 @@ from nn_gdocs.nn_gdocs_errors import (
     ThreadSettleRefusedError,
 )
 from nn_gdocs.notified_agents import note_calling_agent_after
+from nn_gdocs.plan_table_column_widths__common import DEFAULT_MIN_COL_PT
 from nn_gdocs.rename_docs import rename_doc_and_links
 
 INSTRUCTIONS_FILE = "nn_gdocs_mcp__instructions.md"

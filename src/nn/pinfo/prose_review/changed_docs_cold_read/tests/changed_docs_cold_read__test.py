@@ -1,9 +1,14 @@
 """Tests of changed_docs_cold_read. Google Docs, the readers and the messages are fakes; the records and snapshots are real files in a temporary home."""
 
+import difflib
+import hashlib
 import json
+import re
 import subprocess
+from collections.abc import Callable, Iterator
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -14,31 +19,92 @@ FIRST_READ = "2026-12-01T00:00:00+00:00"
 OLD_LINE = "An old line that stays."
 
 
+HUNTS = ["defect-hunt", "defect-hunt-2"]
+FULL = [*HUNTS, "fast-clarify"]
+FULL_LIMIT = 10  # full reads in 20 hours
+FAST_LIMIT = 10
+CLARIFY_AND_HUNT = {"readers": ["fast-clarify", "defect-hunt"], "context": "minimal"}
+
+
+def fingerprint(text: str) -> str:
+    return f"v1:{hashlib.sha256(text.encode()).hexdigest()[:16]}"
+
+
+def lines(label: str, words: int) -> str:
+    """Lines of four words each."""
+    return "\n".join(f"New line {label} {number}." for number in range(words // 4))
+
+
+def words_changed(old: str, new: str) -> int:
+    steps = difflib.SequenceMatcher(None, old.split(), new.split(), autojunk=False).get_opcodes()
+    return sum(max(old_end - old_start, new_end - new_start) for kind, old_start, old_end, new_start, new_end in steps if kind != "equal")
+
+
+def full_read_fields(snapshot: dict) -> dict:
+    return {field: value for field, value in snapshot.items() if field.startswith("full_read_")}
+
+
+def kind_said(notice: str, name: str) -> str:
+    """Whether the notice says that the doc's read was fast or full."""
+    (kind,) = {kind for line in notice.splitlines() if name in line for kind in re.findall(r"\b(fast|full)\b", line)}
+    return kind
+
+
 class World:
     def __init__(self, home: Path, capsys: pytest.CaptureFixture[str]) -> None:
         self.home, self.capsys, self.now = home, capsys, NOW
         self.texts: dict[str, str] = {}  # by name; a doc's ID is ID-NAME
-        self.owners: dict[str, str] = {}  # tools_manager for every other doc
+        self.owners: dict[str, str | None] = {}  # tools_manager for every other doc
+        self.folders: dict[str, str] = {}  # tools for every other doc
+        self.exempt_docs: set[str] = set()
+        self.drive: dict[str, dict[str, str | None]] = {}  # last_full_review in Drive: time and fingerprint
+        self.gives_fingerprint = True  # whether check_cold_read does
+        self.drive_problem: str | None = None
         self.findings: dict[str, tuple[list[dict], list[dict]]] = {}  # what the readers find: placed and unplaced
-        self.failing_docs: set[str] = set()
-        self.readers, self.failed_readers, self.cold_read_warnings = ["defect-hunt"], [], []
+        self.failing: dict[tuple[str, str], list[str]] = {}  # the readers that fail in the fast or full read of a doc, so that it doesn't count
+        self.readers = ["defect-hunt"]  # that answer in a fast read
+        self.failed_readers, self.cold_read_warnings = [], []  # of a read that counts
+        self.while_reading: dict[str, Callable[[], object]] = {}  # what happens during the next read of a doc
         self.send_problem: str | None = None
-        self.read_docs: list[str] = []
+        self.reads: list[tuple[str, str]] = []  # each doc, and fast or full
         self.notices: list[tuple[str, str]] = []
+        self.refused: list[list[str]] = []  # commands that the job must not give nn-gdocs
         self.snapshots = home / ".local/state/nn-agents/cold_reads"
         self.snapshots.mkdir(parents=True)
+        self.uses_folder = home / ".local/state/NN_logs/operations/skill_mini_agent_doc_uses"
+        self.uses_folder.mkdir(parents=True)
+        self.save_uses({})
         (home / ".config/nn-agents").mkdir(parents=True)
-        (home / ".config/nn-agents/nn-agents.json").write_text(json.dumps({"agents": {"tools_manager": {}, "docs_manager": {}}}))
+        agents = ["tools_manager", "docs_manager", "agent_systems_manager", "pinfo_manager", "nn-leader"]
+        (home / ".config/nn-agents/nn-agents.json").write_text(json.dumps({"agents": {agent: {} for agent in agents}}))
 
-    def add_doc(self, name: str, new_words: int) -> None:
-        self.save_snapshot(name, FIRST_READ, OLD_LINE)
-        self.texts[name] = "\n".join([OLD_LINE, *(f"New line {name} {number}." for number in range(new_words // 4))])
+    def add_doc(self, name: str, new_words: int, **snapshot: object) -> None:
+        """A doc that has got new_words since its last read."""
+        self.save_snapshot(name, FIRST_READ, OLD_LINE, **snapshot)
+        self.texts[name] = f"{OLD_LINE}\n{lines(name, new_words)}"
 
-    def save_snapshot(self, name: str, read_at: str, text: str) -> None:
-        (self.snapshots / f"ID-{name}.json").write_text(json.dumps({"doc_id": f"ID-{name}", "read_at": read_at, "text": text}))
+    def save_snapshot(self, name: str, read_at: str, text: str, **more: object) -> None:
+        record = {"doc_id": f"ID-{name}", "title": name, "read_at": read_at, "revision_id": "R", "text": text, "session_id": None}
+        record |= {"readers": ["defect-hunt"], "models": ["some-model"], "context": "minimal"}
+        if "full_read_text" in more:
+            record |= {"full_read_at": FIRST_READ, "full_read_fingerprint": fingerprint(str(more["full_read_text"])), "full_read_session_id": None}
+        record |= more
+        (self.snapshots / f"ID-{name}.json").write_text(json.dumps(record))
 
     def read_snapshot(self, name: str) -> dict:
         return json.loads((self.snapshots / f"ID-{name}.json").read_text())
+
+    def save_uses(self, uses: dict[str, int]) -> None:
+        """How often agents read each doc: every other doc in each of the two newest weeks, and other counts in the files that don't count."""
+        misleading = {name: 1000 - count for name, count in uses.items()}
+        files = {"2026-12-07_to_2026-12-14": dict([*uses.items()][::2]), "2026-12-14_to_2026-12-21": dict([*uses.items()][1::2])}
+        files |= {"2026-11-30_to_2026-12-07": misleading, "2026-12-14_to_2026-12-22": misleading}
+        for dates, counts in files.items():
+            summary = {"doc": {name: {"uses": count, "sessions": 1} for name, count in counts.items()}}
+            (self.uses_folder / f"{dates}.json").write_text(json.dumps({"summary": summary}))
+
+    def save_drive(self, name: str, time: str, text: str) -> None:
+        self.drive[name] = {"time": time, "fingerprint": fingerprint(text)}
 
     def runner(self, command: list[str], **_: object) -> subprocess.CompletedProcess:
         code, output = self._cold_read(command) if "--doc_change_list_file" in command else self._nn_gdocs(command[3:])
@@ -46,34 +112,77 @@ class World:
 
     def _nn_gdocs(self, words: list[str]) -> tuple[int, dict]:
         if words[0] == "list-folder":
-            return 0, {
-                "files": [{"id": f"ID-{name}", "name": name, "folder": "tools", "mimeType": "application/vnd.google-apps.document"} for name in self.texts]
-            }
-        if words[0] == "read":
-            return 0, {"owner": self.owners.get(words[1].removeprefix("ID-"), "tools_manager")}
-        name = words[-1].removeprefix("ID-")
+            return 0, {"output_state": "ok", "files": [self._listed(name, "--drive_values" in words) for name in self.texts]}
+        (name,) = (word.removeprefix("ID-") for word in words if word.startswith("ID-"))
         text = self.texts[name]
+        if words[0] == "read":
+            return 0, {"output_state": "ok", "title": name, "text": text, "owner": self.owners.get(name, "tools_manager")}
+        options = dict(zip(words[2::2], words[3::2], strict=False))
+        if words[0] == "doc_full_review_record" and {"--time"} <= set(options) <= {"--time", "--fingerprint"}:
+            assert re.fullmatch(r"[\d-]{10}T\d\d:\d\dZ", options["--time"])
+            if self.drive_problem:
+                return 2, {"output_state": "error", "reasons": [self.drive_problem]}
+            if name not in self.drive or datetime.fromisoformat(self.drive[name]["time"]) <= datetime.fromisoformat(options["--time"]):
+                self.drive[name] = {"time": options["--time"], "fingerprint": options.get("--fingerprint")}
+            return 0, {"output_state": "ok", "changed": True, "header_changes": []}
+        if words[0] != "check_cold_read":
+            self.refused.append(words)
+            return 2, {"output_state": "error", "reasons": ["not for this job"]}
+        answer = {"doc_id": f"ID-{name}", "title": name, "text": text, "words_changed": None, "read_at": None, "reasons": []}
+        answer["fingerprint"] = fingerprint(text) if self.gives_fingerprint else None
+        if name in self.exempt_docs:
+            return 0, {"output_state": "exempt", **answer}
         if not (self.snapshots / f"ID-{name}.json").exists():
-            return 1, {"output_state": "never", "read_at": None, "text": text, "reasons": []}
+            return 1, {"output_state": "never", **answer}
         snapshot = self.read_snapshot(name)
-        is_due = len(text.split()) - len(snapshot["text"].split()) > 30
-        return int(is_due), {"output_state": "changed" if is_due else "current", "read_at": snapshot["read_at"], "text": text, "reasons": []}
+        changed = words_changed(snapshot["text"], text)
+        answer |= {"read_at": snapshot["read_at"], "words_changed": min(changed, 31)}
+        return int(changed > 30), {"output_state": "changed" if changed > 30 else "current", **answer}
+
+    def _listed(self, name: str, drive_values: bool) -> dict:
+        file = {"id": f"ID-{name}", "name": name, "folder": self.folders.get(name, "tools"), "mimeType": "application/vnd.google-apps.document"}
+        if drive_values:
+            owner = self.owners.get(name, "tools_manager")
+            file["drive_values"] = {"owner": owner, "owner_is_chosen": False, "last_full_review": self.drive.get(name), "user_approval": None}
+        return file
 
     def _cold_read(self, command: list[str]) -> tuple[int, dict]:
         name = command[command.index("--doc") + 1].removeprefix("ID-")
-        self.read_docs.append(name)
-        if name in self.failing_docs:
-            return 2, {}
+        kind = "full" if "--full" in command else "fast"
+        self.reads.append((name, kind))
+        self.while_reading.pop(name, lambda: None)()
+        no_read = self.failing.get((name, kind), [])
+        failed = no_read or self.failed_readers
+        answered = [reader for reader in (FULL if kind == "full" else self.readers) if reader not in failed]
         changes, unplaced = self.findings.get(name, ([], []))
         Path(command[command.index("--doc_change_list_file") + 1]).write_text(json.dumps([{"op": "comment", "doc": name, **change} for change in changes]))
-        self.save_snapshot(name, self.now.isoformat(), self.texts[name])
-        return int(bool(changes)), {
+        output = {
             "unplaced": unplaced,
             "header": "Parent: tools__AA · Status: #raw",
-            "readers": [{"reader": reader, "output_state": "answered", "cost_usd": 0.2} for reader in self.readers]
-            + [{"reader": reader, "output_state": "error", "cost_usd": None} for reader in self.failed_readers],
-            "warnings": self.cold_read_warnings,
+            "readers": [{"reader": reader, "output_state": "answered", "cost_usd": 0.2} for reader in answered]
+            + [{"reader": reader, "output_state": "error", "cost_usd": None} for reader in failed],
         }
+        if no_read:
+            return 2, {"output_state": "error", "reasons": [f"the {reader} reader failed (error): it broke." for reader in no_read], **output}
+        self._save_read(name, kind, answered)
+        warnings = {"warnings": self.cold_read_warnings} if self.cold_read_warnings else {}
+        return int(bool(changes)), {"output_state": "findings_listed" if changes else "clean", **output, **warnings}
+
+    def _save_read(self, name: str, kind: str, readers: list[str]) -> None:
+        """The snapshot that run_cold_read saves (the contract, section 1)."""
+        path, more = self.snapshots / f"ID-{name}.json", {}
+        if kind == "full":
+            more = {"full_read_text": self.texts[name], "full_read_at": self.now.isoformat()}
+            if not self.gives_fingerprint:
+                more["full_read_fingerprint"] = None
+        elif path.exists():
+            earlier = self.read_snapshot(name)
+            by_full_read = "fast-clarify" in earlier["readers"] and set(HUNTS) & set(earlier["readers"]) and earlier["context"] == "minimal"
+            if by_full_read:
+                more = {"full_read_text": earlier["text"], "full_read_at": earlier["read_at"]}
+            if "full_read_text" in earlier:
+                more = full_read_fields(earlier)
+        self.save_snapshot(name, self.now.isoformat(), self.texts[name], readers=readers, **more)
 
     def send(self, owner: str, text: str) -> str | None:
         self.notices.append((owner, text))
@@ -85,103 +194,117 @@ class World:
 
     def run_next_day(self) -> tuple[int, dict]:
         self.now += timedelta(days=1)
-        self.read_docs, self.notices = [], []
+        self.reads, self.notices = [], []
         return self.command("run")
+
+    def docs_read(self, kind: str) -> list[str]:
+        return sorted(name for name, read in self.reads if read == kind)
+
+    def sent_findings(self) -> dict[str, list[str]]:
+        """The text of each finding in the files of findings, by doc."""
+        files = (self.home / ".local/state/changed_docs_cold_read/findings").iterdir()
+        found = [finding for file in files for finding in json.loads(file.read_text())]
+        return {name: [finding["text"] for finding in found if finding["doc"].removeprefix("ID-") == name] for name in self.texts}
 
 
 @pytest.fixture
-def world(tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch) -> World:
+def world(tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch) -> Iterator[World]:
     monkeypatch.setenv("NN_GDOCS_BIN", "nn-gdocs")
-    return World(tmp_path, capsys)
+    made = World(tmp_path, capsys)
+    yield made
+    assert made.refused == []
 
 
-def comment(quote: str, *problems: str, reader: str = "fast-clarify") -> dict:
-    return {"find": quote, "text": "\n\n".join(f"Cold read ({reader}): {problem}" for problem in problems)}
+def comment(quote: str, *problems: str, start: str = "Cold read: ") -> dict:
+    return {"find": quote, "text": "\n\n".join(f"{start}{problem}" for problem in problems)}
 
 
 def test_a_doc_that_is_due_for_a_day_is_read_and_its_owner_gets_the_findings_worth_a_look(world):
-    world.add_doc("a__HLD", 40)
-    world.add_doc("b__HLD", 80)
-    world.add_doc("current__HLD", 20)
+    world.add_doc("a__notes", 40)
+    world.add_doc("b__notes", 80)
+    world.add_doc("current__notes", 20)
     world.add_doc("tools__AA", 80)  # in changed_docs_cold_read_left_out.json
-    world.findings["a__HLD"] = (
+    world.findings["a__notes"] = (
         [
-            comment("New line a__HLD 1", "Who does this?", 'Bad name: "line".', "Why?"),
+            comment("New line a__notes 1", "Who does this?", 'Bad name: "line".', "Why?"),
             comment(f"3. {OLD_LINE}", "Which line?"),
             comment("Status: #raw", "What is raw?"),
-            comment("Parent: tools__AA", "Missing: the owner.", reader="writing-guide"),
-            comment(OLD_LINE, "Wrong reader: this is for testers.", reader="writing-guide"),
-            comment("New line a__HLD 2", "b__HLD has no link."),
-            comment(f"| {OLD_LINE} | New line a__HLD 0. |", "Which row?"),
+            comment("Parent: tools__AA", "Missing: the owner.", start="Cold read (writing-guide): "),
+            comment(OLD_LINE, "Wrong reader: this is for testers.", start="Cold read (writing-guide): "),
+            comment("New line a__notes 2", "b__notes has no link."),
+            comment(f"| {OLD_LINE} | New line a__notes 0. |", "Which row?"),
         ],
         [
-            {"reader": "fast-clarify", "anchor": "New line", "problem": "Where is it?", "reason": "occurs 10 times"},
-            {"reader": "fast-clarify", "anchor": None, "problem": "What is missing?", "reason": "the anchor is empty"},
+            {"from_writing_guide": False, "anchor": "New line", "problem": "Where is it?", "reason": "occurs 10 times"},
+            {"from_writing_guide": False, "anchor": None, "problem": "What is missing?", "reason": "the anchor is empty"},
+            {"from_writing_guide": False, "anchor": OLD_LINE, "problem": "Which old line?", "reason": "occurs 2 times"},
+            {"from_writing_guide": True, "anchor": OLD_LINE, "problem": "Missing: a heading.", "reason": "occurs 2 times"},
         ],
     )
-    assert world.command("run")[0] == 0 and world.read_docs == []
+    assert world.command("run")[0] == 0 and world.reads == []
 
     code, output = world.run_next_day()
 
-    assert code == 1 and output["sent"] == [{"doc": "a__HLD", "owner": "tools_manager", "findings": 7}]
-    assert sorted(world.read_docs) == ["a__HLD", "b__HLD"]
+    assert code == 1 and output["sent"] == [{"doc": "a__notes", "owner": "tools_manager", "findings": 8}]
+    assert sorted(world.reads) == [("a__notes", "fast"), ("b__notes", "fast")]
     [(owner, notice)] = world.notices
-    assert owner == "tools_manager" and "record_taken ID-a__HLD" in notice and "b__HLD" not in notice
+    assert owner == "tools_manager" and "record_taken ID-a__notes" in notice and "b__notes" not in notice
     [findings_file] = (world.home / ".local/state/changed_docs_cold_read/findings").iterdir()
     assert str(findings_file) in notice
     assert [finding["text"] for finding in json.loads(findings_file.read_text())] == [
-        "Cold read (fast-clarify): Who does this?\n\nCold read (fast-clarify): Why?",
+        "Cold read: Who does this?\n\nCold read: Why?",
         "Cold read (writing-guide): Missing: the owner.",
         "Cold read (writing-guide): Wrong reader: this is for testers.",
-        "Cold read (fast-clarify): Which row?",
+        "Cold read: Which row?",
         "Where is it?",
         "What is missing?",
+        "Missing: a heading.",
     ]
 
 
 def test_a_run_reads_the_ten_docs_that_changed_most(world):
     for number in range(12):
-        world.add_doc(f"doc_{number}__HLD", 40 + 4 * number)
-    (world.snapshots / "ID-doc_11__HLD.json").unlink()  # it never had a read
+        world.add_doc(f"doc_{number}__notes", 40 + 4 * number)
+    (world.snapshots / "ID-doc_11__notes.json").unlink()  # it never had a read
     world.command("run")
     world.run_next_day()
-    assert sorted(world.read_docs) == sorted(f"doc_{number}__HLD" for number in range(2, 12))
+    assert sorted(world.reads) == sorted((f"doc_{number}__notes", "fast") for number in range(2, 12))
 
 
 def test_a_doc_that_its_owner_had_read_in_between_waits_another_day(world):
-    world.add_doc("a__HLD", 40)
+    world.add_doc("a__notes", 40)
     world.command("run")
-    world.save_snapshot("a__HLD", world.now.isoformat(), OLD_LINE)
+    world.save_snapshot("a__notes", world.now.isoformat(), OLD_LINE)
     world.run_next_day()
-    assert world.read_docs == []
+    assert world.reads == []
     world.run_next_day()
-    assert world.read_docs == ["a__HLD"]
+    assert world.reads == [("a__notes", "fast")]
 
 
 def test_after_record_taken_the_fixes_do_not_make_the_doc_due_again(world):
-    world.add_doc("a__HLD", 40)
-    world.findings["a__HLD"] = ([comment("New line a__HLD 1", "Who does this?"), comment("New line a__HLD 2", "When?")], [])
+    world.add_doc("a__notes", 40)
+    world.findings["a__notes"] = ([comment("New line a__notes 1", "Who does this?"), comment("New line a__notes 2", "When?")], [])
     world.command("run")
     world.run_next_day()
-    world.texts["a__HLD"] += "\nfix" * 50
+    world.texts["a__notes"] += "\nfix" * 50
     world.run_next_day()
     world.run_next_day()
-    assert world.read_docs == []  # its owner hasn't recorded anything yet
+    assert world.reads == []  # its owner hasn't recorded anything yet
 
-    assert world.command("record_taken", "ID-a__HLD", "--taken", "1", "--real_faults", "2")[0] == 1
-    assert world.command("record_taken", "ID-a__HLD", "--taken", "2", "--real_faults", "1")[0] == 0
+    assert world.command("record_taken", "ID-a__notes", "--taken", "1", "--real_faults", "2")[0] == 1
+    assert world.command("record_taken", "ID-a__notes", "--taken", "2", "--real_faults", "1")[0] == 0
 
-    text_after_fixes = world.texts["a__HLD"]
-    assert world.read_snapshot("a__HLD")["text"] == text_after_fixes
-    world.texts["a__HLD"] += "\nlater" * 50
-    assert world.command("record_taken", "ID-a__HLD", "--taken", "2", "--real_faults", "1")[0] == 0
-    assert world.read_snapshot("a__HLD")["text"] == text_after_fixes
+    text_after_fixes = world.texts["a__notes"]
+    assert world.read_snapshot("a__notes")["text"] == text_after_fixes
+    world.texts["a__notes"] += "\nlater" * 50
+    assert world.command("record_taken", "ID-a__notes", "--taken", "2", "--real_faults", "1")[0] == 0
+    assert world.read_snapshot("a__notes")["text"] == text_after_fixes
     code, report = world.command("taken_report")
     assert code == 0 and [report[key] for key in ("docs_read", "findings_sent", "taken", "real_faults", "not_recorded_yet")] == [1, 2, 2, 1, []]
 
 
 def test_a_warning_without_a_failed_reader_is_no_failure(world):
-    world.add_doc("a__HLD", 40)
+    world.add_doc("a__notes", 40)
     world.cold_read_warnings = ["the live glossary couldn't be read."]
     world.command("run")
     code, output = world.run_next_day()
@@ -189,58 +312,386 @@ def test_a_warning_without_a_failed_reader_is_no_failure(world):
 
 
 def test_when_another_reader_stood_in_the_findings_are_sent_the_run_says_so_and_the_report_keeps_it_apart(world):
-    for name in ("a__HLD", "b__HLD"):
+    for name in ("a__notes", "b__notes"):
         world.add_doc(name, 40)
         world.findings[name] = ([comment(f"New line {name} 1", "Who does this?")], [])
-    world.owners["b__HLD"] = "docs_manager"
+    world.owners["b__notes"] = "docs_manager"
     world.command("run")
-    del world.texts["b__HLD"]
+    del world.texts["b__notes"]
     world.run_next_day()
-    world.add_doc("b__HLD", 40)
+    world.add_doc("b__notes", 40)
     world.readers, world.failed_readers, world.cold_read_warnings = ["fast-clarify"], ["defect-hunt"], ["the defect-hunt reader failed (error): no credits."]
     world.run_next_day()
     code, output = world.run_next_day()
-    assert code == 2 and [sent["doc"] for sent in output["sent"]] == ["b__HLD"]
+    assert code == 2 and [sent["doc"] for sent in output["sent"]] == ["b__notes"]
     (reason,) = output["reasons"]
-    assert "b__HLD" in reason and "no credits" in reason
-    world.command("record_taken", "ID-a__HLD", "--taken", "1", "--real_faults", "1")
-    world.command("record_taken", "ID-b__HLD", "--taken", "0", "--real_faults", "0")
+    assert "b__notes" in reason and "no credits" in reason
+    world.command("record_taken", "ID-a__notes", "--taken", "1", "--real_faults", "1")
+    world.command("record_taken", "ID-b__notes", "--taken", "0", "--real_faults", "0")
     teams = world.command("taken_report")[1]["by_readers"]
     assert {team: counts["taken"] for team, counts in teams.items()} == {"defect-hunt": 1, "fast-clarify": 0}
 
 
 def test_record_taken_leaves_a_newer_read_alone(world):
-    world.add_doc("a__HLD", 40)
-    world.findings["a__HLD"] = ([comment("New line a__HLD 1", "Who does this?")], [])
+    world.add_doc("a__notes", 40)
+    world.findings["a__notes"] = ([comment("New line a__notes 1", "Who does this?")], [])
     world.command("run")
     world.run_next_day()
-    world.save_snapshot("a__HLD", (world.now + timedelta(hours=1)).isoformat(), "What the newer read saw.")
-    assert world.command("record_taken", "ID-a__HLD", "--taken", "1", "--real_faults", "0")[0] == 0
-    assert world.read_snapshot("a__HLD")["text"] == "What the newer read saw."
+    world.save_snapshot("a__notes", (world.now + timedelta(hours=1)).isoformat(), "What the newer read saw.")
+    assert world.command("record_taken", "ID-a__notes", "--taken", "1", "--real_faults", "0")[0] == 0
+    assert world.read_snapshot("a__notes")["text"] == "What the newer read saw."
 
 
 def test_a_failed_read_or_notice_is_an_error_and_is_tried_again(world):
-    world.add_doc("a__HLD", 40)
-    world.add_doc("b__HLD", 40)
-    for name in ("a__HLD", "b__HLD"):
+    world.add_doc("a__notes", 40)
+    world.add_doc("b__notes", 40)
+    for name in ("a__notes", "b__notes"):
         world.findings[name] = ([comment(f"New line {name} 1", "Who does this?")], [])
-    world.owners["b__HLD"] = "docs_manager"
-    world.failing_docs, world.send_problem = {"a__HLD"}, "no session"
+    world.owners["b__notes"] = "docs_manager"
+    world.failing, world.send_problem = {("a__notes", "fast"): ["defect-hunt", "fast-clarify"]}, "no session"
     world.command("run")
+    world.add_doc("c__HLD", 48, full_read_text=OLD_LINE)
     code, output = world.run_next_day()
     assert code == 2 and len(output["reasons"]) == 2
 
-    world.failing_docs, world.send_problem = set(), None
+    world.failing, world.send_problem = {}, None
     world.now += timedelta(days=1)
-    world.read_docs, world.notices = [], []
+    world.reads, world.notices = [], []
+    world.add_doc("d__HLD", 40, full_read_text=OLD_LINE)  # the dry run is the first to see it
     files_before = {path: path.read_bytes() for path in world.home.rglob("*") if path.is_file()}
     code, plan = world.command("run", "--dry_run")
-    assert code == 1 and [doc["doc"] for doc in plan["to_read"]] == ["a__HLD"] and plan["to_send"] == ["b__HLD"]
-    assert world.notices == [] and {path: path.read_bytes() for path in world.home.rglob("*") if path.is_file()} == files_before
+    assert code == 1 and plan["to_send"] == ["b__notes"]
+    assert sorted((doc["doc"], doc["read"], doc["words_changed"]) for doc in plan["to_read"]) == [("a__notes", "fast", 40), ("c__HLD", "full", 48)]
+    assert world.reads == world.notices == []
+    assert {path: path.read_bytes() for path in world.home.rglob("*") if path.is_file()} == files_before
 
     code, output = world.command("run")
-    assert code == 1 and world.read_docs == ["a__HLD"]
+    assert code == 1 and sorted(world.reads) == [("a__notes", "fast"), ("c__HLD", "full")]
     notices = dict(world.notices)
-    assert len(world.notices) == 2 and "ID-a__HLD" in notices["tools_manager"] and "ID-b__HLD" in notices["docs_manager"]
-    assert "b__HLD" not in notices["tools_manager"] and "a__HLD" not in notices["docs_manager"]
-    assert sorted(sent["doc"] for sent in output["sent"]) == ["a__HLD", "b__HLD"]
+    assert len(world.notices) == 2 and "ID-a__notes" in notices["tools_manager"] and "ID-b__notes" in notices["docs_manager"]
+    assert "b__notes" not in notices["tools_manager"] and "a__notes" not in notices["docs_manager"]
+    assert sorted(sent["doc"] for sent in output["sent"]) == ["a__notes", "b__notes"]
+
+
+# Full reads
+
+PRESENT = f"{OLD_LINE}\n{lines('new', 40)}"
+NEARLY = f"{OLD_LINE}\n{lines('new', 28)}"  # 12 words less
+OTHER = "Another text."
+
+
+@pytest.mark.parametrize(
+    ("title", "snapshot", "text_in_drive", "read"),
+    [
+        ("both__HLD", {"text": OLD_LINE, "full_read_text": OLD_LINE}, None, "full"),
+        ("since_full__HLD", {"text": PRESENT, "full_read_text": OLD_LINE}, None, "full"),
+        ("little__HLD", {"text": NEARLY, "full_read_text": NEARLY}, OTHER, None),
+        ("by_full__HLD", {"text": NEARLY, **CLARIFY_AND_HUNT}, OTHER, None),
+        ("by_full_2__HLD", {"text": NEARLY, **CLARIFY_AND_HUNT, "readers": ["fast-clarify", "defect-hunt-2"]}, OTHER, None),
+        ("by_fast__HLD", {"text": NEARLY}, OTHER, "full"),
+        ("zero_context__HLD", {"text": NEARLY, **CLARIFY_AND_HUNT, "context": "zero"}, OTHER, "full"),
+        ("in_drive__HLD", {"text": PRESENT}, PRESENT, None),
+        ("both_but_in_drive__HLD", {"text": OLD_LINE, "full_read_text": OLD_LINE}, PRESENT, "fast"),
+        ("not_in_drive__HLD", {"text": PRESENT}, None, "full"),
+        ("never__HLD", None, None, "full"),
+        ("never_but_in_drive__HLD", None, PRESENT, "fast"),
+        ("some__notes", {"text": OLD_LINE}, None, "fast"),
+        ("some__instructions", None, None, None),
+        ("archived__notes", None, None, None),
+        ("exempt__notes", None, None, None),
+    ],
+)
+def test_which_read_a_settled_doc_gets(world, title: str, snapshot: dict[str, Any] | None, text_in_drive: str | None, read: str | None):
+    world.texts[title] = PRESENT
+    world.folders["archived__notes"], world.exempt_docs = "archived", {"exempt__notes"}
+    if snapshot:
+        world.save_snapshot(title, FIRST_READ, **snapshot)
+    if text_in_drive:
+        world.save_drive(title, FIRST_READ, text_in_drive)
+    assert world.command("run")[0] == 0 and world.reads == []
+    assert world.run_next_day()[0] == 0 and world.reads == ([(title, read)] if read else [])
+
+
+def test_a_doc_has_settled_once_it_has_kept_its_text_for_a_day_but_for_30_words(world):
+    world.add_doc("busy__HLD", 0, full_read_text=OLD_LINE)
+    world.add_doc("calm__HLD", 40, full_read_text=OLD_LINE)
+    reads = []
+    for day in range(4):
+        if day < 3:
+            world.texts["busy__HLD"] += f"\n{lines(f'day_{day}', 40)}"
+        if day == 1:
+            world.texts["calm__HLD"] += f"\n{lines('more', 12)}"
+        assert world.run_next_day()[0] == 0
+        reads.append(sorted(world.reads))
+    assert reads == [[], [("busy__HLD", "fast"), ("calm__HLD", "full")], [], [("busy__HLD", "full")]]
+
+
+def add_docs_due_for_both(world: World, count: int) -> list[str]:
+    """The later a doc, the more often agents read it, and the fewer of its words have changed."""
+    names = [f"both_{number:02}__HLD" for number in range(count)]
+    for number, name in enumerate(names):
+        world.add_doc(name, 40 + 4 * (count - number), full_read_text=OLD_LINE)
+    world.save_uses({name: number for number, name in enumerate(names)})
+    return names
+
+
+def add_doc_due_for_full_only(world: World) -> str:
+    """More of its words have changed than of the docs above."""
+    world.texts["only_full__HLD"] = text = f"{OLD_LINE}\n{lines('only_full', 200)}"
+    world.save_snapshot("only_full__HLD", FIRST_READ, text, full_read_text=OLD_LINE)
+    return "only_full__HLD"
+
+
+@pytest.mark.parametrize("uses", ["known", "no file", "not JSON"])
+def test_the_docs_that_agents_read_most_often_get_the_full_reads(world, uses: str):
+    """If nobody knows how often agents read them, the docs with the most changed words do."""
+    names = add_docs_due_for_both(world, FULL_LIMIT + 2)
+    only_full = add_doc_due_for_full_only(world)
+    # The third and the fourth are read equally often, and only one of them gets a full read: the one with more changed words.
+    world.save_uses({name: 2 if number == 3 else number for number, name in enumerate(names)} | {only_full: 99})
+    if uses == "no file":
+        for path in world.uses_folder.iterdir():
+            path.unlink()
+    elif uses == "not JSON":
+        (world.uses_folder / "2026-12-14_to_2026-12-21.json").write_text("not JSON")
+    left_out = [names[0], names[1], names[3]] if uses == "known" else names[-3:]
+    world.command("run")
+    code, output = world.run_next_day()
+    assert world.docs_read("full") == sorted({*names, only_full} - {*left_out}) and world.docs_read("fast") == left_out
+    assert code == 0 and bool(output.get("warnings")) == (uses != "known")
+    world.run_next_day()
+    assert world.docs_read("full") == left_out and world.docs_read("fast") == []
+
+
+def test_the_limits_of_fast_and_full_reads_are_counted_apart(world):
+    names = add_docs_due_for_both(world, FULL_LIMIT)
+    notes = [f"some_{number:02}__notes" for number in range(FAST_LIMIT + 1)]
+    for number, name in enumerate(notes):
+        world.add_doc(name, 40 + 4 * number)
+    world.command("run")
+    world.run_next_day()
+    assert world.docs_read("full") == names and world.docs_read("fast") == notes[1:]
+
+
+def test_a_failed_full_read_takes_a_place_and_its_doc_gets_the_fast_read(world):
+    names = add_docs_due_for_both(world, FULL_LIMIT + 1)
+    world.findings[names[3]] = ([comment(f"New line {names[3]} 1", "Who does this?")], [])
+    world.failing = {(names[-1], "full"): ["fast-clarify"]}
+    world.command("run")
+    code, output = world.run_next_day()
+    assert world.docs_read("full") == names[1:] and world.docs_read("fast") == [names[0], names[-1]]
+    assert code == 2 and names[-1] in " ".join(output["reasons"]) and [sent["doc"] for sent in output["sent"]] == [names[3]]
+
+
+def test_after_a_full_read_without_any_defect_hunt_the_run_starts_no_other(world):
+    """Codex is then probably out of credits."""
+    names = add_docs_due_for_both(world, 3)
+    only_full = add_doc_due_for_full_only(world)
+    world.failing = {(names[-1], "full"): HUNTS}
+    world.command("run")
+    assert world.run_next_day()[0] == 2 and world.docs_read("full") == names[-1:] and world.docs_read("fast") == names
+    world.failing = {}
+    assert world.run_next_day()[0] == 0 and world.docs_read("full") == [*names, only_full] and world.docs_read("fast") == []
+
+
+def test_a_full_read_without_one_of_its_defect_hunts_counts(world):
+    world.add_doc("a__HLD", 40, full_read_text=OLD_LINE)
+    world.findings["a__HLD"] = ([comment("New line a__HLD 1.", "Who does this?")], [])
+    world.failed_readers, world.cold_read_warnings = ["defect-hunt-2"], ["the defect-hunt-2 reader failed (error): no credits."]
+    world.command("run")
+    code, output = world.run_next_day()
+    assert code == 1 and world.reads == [("a__HLD", "full")] and output["reasons"] == [] and "no credits" in " ".join(output["warnings"])
+    [(_, notice)] = world.notices
+    assert kind_said(notice, "a__HLD") == "full" and world.sent_findings()["a__HLD"] == ["Cold read: Who does this?"]
+    assert record_taken(world, "a__HLD", 1) == 0
+    for _ in range(2):
+        assert world.run_next_day()[0] == 0 and world.reads == []
+
+
+def test_a_full_read_sends_the_findings_on_text_that_is_new_since_the_last_full_read(world):
+    middle = f"{OLD_LINE}\n{lines('middle', 40)}"
+    for name, more in (("a__HLD", {"full_read_text": OLD_LINE}), ("b__HLD", {})):
+        world.save_snapshot(name, FIRST_READ, middle, **more)
+        world.texts[name] = f"{middle}\n{lines('last', 8)}"
+    world.add_doc("c__notes", 40)
+    world.add_doc("leaders__notes", 40)
+    world.add_doc("strangers__notes", 40)
+    world.add_doc("nobodys__notes", 40)
+    world.owners |= {"leaders__notes": "nn-leader", "strangers__notes": "gone_manager", "nobodys__notes": None}
+    for name in ("a__HLD", "b__HLD"):
+        world.findings[name] = ([comment(OLD_LINE, "Old?"), comment("New line middle 1.", "Middle?"), comment("New line last 1.", "Last?")], [])
+    for name in ("c__notes", "leaders__notes", "strangers__notes", "nobodys__notes"):
+        world.findings[name] = ([comment(f"New line {name} 1.", "Who?")], [])
+    world.command("run")
+    assert world.run_next_day()[0] == 1 and world.docs_read("full") == ["a__HLD", "b__HLD"]
+    sent = world.sent_findings()
+    assert sorted(sent["a__HLD"]) == ["Cold read: Last?", "Cold read: Middle?"]
+    assert sorted(sent["b__HLD"]) == ["Cold read: Last?", "Cold read: Middle?", "Cold read: Old?"]
+    notices = dict(world.notices)
+    assert len(world.notices) == 3 and set(notices) == {"tools_manager", "agent_systems_manager", "pinfo_manager"}
+    assert "record_taken ID-leaders__notes" in notices["agent_systems_manager"]
+    assert all(f"record_taken ID-{name}" in notices["pinfo_manager"] for name in ("strangers__notes", "nobodys__notes"))
+    for name, kind in (("a__HLD", "full"), ("b__HLD", "full"), ("c__notes", "fast")):
+        assert f"record_taken ID-{name}" in notices["tools_manager"] and kind_said(notices["tools_manager"], name) == kind
+
+
+# record_taken after a full read
+
+
+def make_a_full_read(world: World) -> None:
+    """The job makes a full read of a__HLD, with one finding."""
+    world.add_doc("a__HLD", 40, full_read_text=OLD_LINE)
+    world.findings["a__HLD"] = ([comment("New line a__HLD 1.", "Who does this?")], [])
+    world.command("run")
+    assert world.run_next_day()[0] == 1 and world.reads == [("a__HLD", "full")] and world.drive == {}
+
+
+@pytest.fixture
+def fully_read(world):
+    make_a_full_read(world)
+    return world
+
+
+def record_taken(world: World, name: str, taken: int) -> int:
+    return world.command("record_taken", f"ID-{name}", "--taken", str(taken), "--real_faults", "0")[0]
+
+
+def state(world: World, name: str) -> tuple[str, str, str | None, datetime]:
+    """The snapshot's text and full_read_text, and the fingerprint and time in Drive."""
+    snapshot, review = world.read_snapshot(name), world.drive[name]
+    return snapshot["text"], snapshot["full_read_text"], review["fingerprint"], datetime.fromisoformat(review["time"])
+
+
+def test_after_a_fast_read_with_findings_the_full_one_waits_for_record_taken(world):
+    world.add_doc("a__HLD", 40, full_read_text=OLD_LINE)
+    world.findings["a__HLD"] = ([comment("New line a__HLD 1.", "Who does this?")], [])
+    world.command("run")
+    world.texts["a__HLD"] += f"\n{lines('more', 40)}"  # so it hasn't settled
+    assert world.run_next_day()[0] == 1 and world.reads == [("a__HLD", "fast")]
+    for _ in range(2):
+        assert world.run_next_day()[0] == 0 and world.reads == []
+    assert record_taken(world, "a__HLD", 1) == 0
+    world.run_next_day()
+    assert world.reads == [("a__HLD", "full")]
+
+
+def test_after_a_full_read_with_findings_every_read_waits_for_record_taken(fully_read):
+    world = fully_read
+    world.texts["a__HLD"] += f"\n{lines('more', 48)}"
+    for _ in range(2):
+        assert world.run_next_day()[0] == 0 and world.reads == []
+    assert record_taken(world, "a__HLD", 1) == 0
+    for _ in range(2):
+        assert world.run_next_day()[0] == 0 and world.reads == []
+
+
+def test_record_taken_refuses_a_doc_on_which_the_job_sent_nothing(world):
+    world.add_doc("a__HLD", 20)
+    world.save_snapshot("a__HLD", FIRST_READ, OLD_LINE, readers=FULL, full_read_text=OLD_LINE)
+    world.save_drive("a__HLD", FIRST_READ, OLD_LINE)
+    world.command("run")
+    snapshot, drive = world.read_snapshot("a__HLD"), dict(world.drive)
+    code, output = world.command("record_taken", "ID-a__HLD", "--taken", "1", "--real_faults", "0")
+    assert (code, output["output_state"]) == (1, "refused") and world.read_snapshot("a__HLD") == snapshot and world.drive == drive
+
+
+@pytest.mark.parametrize(
+    ("read_since", "taken", "text", "full_read_text", "gives_fingerprint"),
+    [
+        (None, 1, "now", "now", True),
+        (None, 0, "read", "read", True),
+        (None, 0, "read", "read", False),
+        ("fast", 1, "since", "now", True),
+        ("full", 1, "since", "since", True),
+    ],
+)
+def test_record_taken_after_a_full_read(world, read_since: str | None, taken: int, text: str, full_read_text: str, gives_fingerprint: bool):
+    """The doc changes twice after the read, by 40 words and by 48. read_since is a read that someone else makes between the two.
+
+    If check_cold_read gave no fingerprint at the read, Drive gets only its time.
+    """
+    world.gives_fingerprint = gives_fingerprint
+    make_a_full_read(world)
+    world.gives_fingerprint, read_at = True, world.now
+    texts = {"read": world.texts["a__HLD"]}
+    texts["since"] = f"{texts['read']}\n{lines('since', 40)}"
+    texts["now"] = f"{texts['since']}\n{lines('fix', 48)}"
+    world.now += timedelta(hours=1)
+    if read_since == "fast":
+        world.save_snapshot("a__HLD", world.now.isoformat(), texts["since"], **full_read_fields(world.read_snapshot("a__HLD")))
+    elif read_since == "full":
+        world.save_snapshot("a__HLD", world.now.isoformat(), texts["since"], readers=FULL, full_read_text=texts["since"], full_read_at=world.now.isoformat())
+        world.save_drive("a__HLD", world.now.isoformat(), texts["since"])
+        read_at = world.now
+    world.texts["a__HLD"] = texts["now"]
+    world.now += timedelta(hours=1)
+    expected = (texts[text], texts[full_read_text], fingerprint(texts[full_read_text]) if gives_fingerprint else None, read_at)
+    assert record_taken(world, "a__HLD", taken) == 0 and state(world, "a__HLD") == expected
+    world.texts["a__HLD"] += f"\n{lines('later', 48)}"
+    assert record_taken(world, "a__HLD", taken) == 0 and state(world, "a__HLD") == expected
+
+
+def test_a_recorded_doc_is_not_due_again_and_the_report_counts_full_and_fast_reads_apart(fully_read):
+    world = fully_read
+    world.add_doc("b__notes", 40, full_read_text=OLD_LINE)
+    world.save_drive("b__notes", FIRST_READ, OLD_LINE)
+    world.findings["b__notes"] = ([comment("New line b__notes 1.", "Who?"), comment("New line b__notes 2.", "When?")], [])
+    world.run_next_day()
+    world.run_next_day()
+    assert world.reads == [("b__notes", "fast")]
+    drive_before = world.drive["b__notes"]
+    for name in ("a__HLD", "b__notes"):
+        world.texts[name] += f"\n{lines('fix', 48)}"
+        assert record_taken(world, name, 1) == 0
+    assert world.read_snapshot("b__notes")["full_read_text"] == OLD_LINE and world.drive["b__notes"] == drive_before
+    for _ in range(3):
+        assert world.run_next_day()[0] == 0 and world.reads == []
+    by_read = world.command("taken_report")[1]["by_read"]
+    counts = ["docs_read", "docs_recorded", "findings_sent", "taken"]
+    assert {kind: [found[count] for count in counts] for kind, found in by_read.items()} == {"full": [1, 1, 1, 1], "fast": [1, 1, 2, 1]}
+
+
+def test_record_taken_that_cannot_write_drive_is_an_error_and_works_the_next_time(fully_read):
+    world, read_at = fully_read, fully_read.now
+    world.texts["a__HLD"] += f"\n{lines('fix', 48)}"
+    text = world.texts["a__HLD"]
+    world.drive_problem = "Drive is down"
+    assert record_taken(world, "a__HLD", 1) == 2 and world.drive == {}
+    world.drive_problem = None
+    world.texts["a__HLD"] += f"\n{lines('later', 48)}"
+    assert record_taken(world, "a__HLD", 1) == 0
+    assert state(world, "a__HLD") == (text, text, fingerprint(text), read_at)
+
+
+def test_record_taken_while_a_run_reads_another_doc_and_neither_loses_what_the_other_saves(fully_read):
+    world, read_at, codes = fully_read, fully_read.now, []
+    world.add_doc("b__HLD", 40, full_read_text=OLD_LINE)
+    world.findings["b__HLD"] = ([comment("New line b__HLD 1.", "Who?"), comment("New line b__HLD 2.", "When?")], [])
+    world.run_next_day()
+    world.texts["a__HLD"] += f"\n{lines('fix', 48)}"
+    text = world.texts["a__HLD"]
+    world.while_reading["b__HLD"] = lambda: codes.append(record_taken(world, "a__HLD", 1))
+    code, output = world.run_next_day()
+    assert codes == [0] and code == 1 and output["sent"] == [{"doc": "b__HLD", "owner": "tools_manager", "findings": 2}]
+    assert state(world, "a__HLD") == (text, text, fingerprint(text), read_at)
+    counts = ["docs_read", "docs_recorded", "findings_sent", "taken"]
+    report = world.command("taken_report")[1]
+    assert [report[key] for key in counts] == [2, 1, 1, 1]
+    assert record_taken(world, "b__HLD", 2) == 0
+    report = world.command("taken_report")[1]
+    assert [report[key] for key in counts] == [2, 2, 3, 3]
+
+
+@pytest.mark.parametrize("problem", [None, "Drive is down"])
+def test_the_run_itself_records_a_full_read_without_findings(world, problem: str | None):
+    world.add_doc("a__HLD", 40, full_read_text=OLD_LINE)
+    world.command("run")
+    world.drive_problem = problem
+    assert world.run_next_day()[0] == (2 if problem else 0) and world.reads == [("a__HLD", "full")]
+    read_at, text = world.now, world.texts["a__HLD"]
+    assert ("a__HLD" in world.drive) == (problem is None)
+    world.drive_problem = None
+    world.texts["a__HLD"] += f"\n{lines('later', 12)}"
+    for _ in range(2):
+        assert world.run_next_day()[0] == 0 and world.reads == []
+    assert state(world, "a__HLD") == (text, text, fingerprint(text), read_at)

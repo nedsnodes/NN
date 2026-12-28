@@ -1,4 +1,4 @@
-"""Run every review that a pull request's latest commit still needs, at the same time, and print one answer.
+"""Run every review that a pull request's latest commit still needs, Claude's only once codex has approved it, and print one answer.
 
 Usage (only through the merge gate's launcher):
     sudo -n -u nn-merge-gate /usr/local/bin/nn-merge-gate needed-reviews NUMBER [--repo OWNER/REPO] [--dry-run]
@@ -6,37 +6,55 @@ Usage (only through the merge gate's launcher):
 It reads the PR's reviews from GitHub, and decides by code_review__runbook who must review the head:
   - First round: Claude, codex and agy, except the one that wrote the PR.
   - After a new commit: Claude and codex (agy if codex wrote the PR), and agy if its latest review requested changes.
-  - Tie-break: when all of those have reviewed the head, and codex has requested changes on an earlier commit and again on
-    the head, agy decides on the head. The author starts it by running this command again.
-It waits for agy only if codex wrote the PR or can't review, and in a tie-break. Otherwise agy runs on after the answer,
+  - Second look: whoever requests changes on the head reviews the same commit again once the PR's description has changed,
+    because the author may have declined the findings there. A request that a tie-break settled needs none.
+  - Tie-break: when all of those have reviewed the head, and codex has requested changes and then again on the head, agy
+    decides on the head. codex decides on agy's repeated request, if it reviewed the head before the author answered it. The author starts it by running this command again.
+Claude's reviews cost the most, so Claude waits for codex: its review starts, in the same run, once codex has approved the head
+or a tie-break has settled codex's request on it. It also waits if agy has requested changes on the head by then, until the author has
+answered: a repeated request doesn't hold it up. It starts at once if codex wrote the PR, can't review (failed twice), or
+doesn't have to review because agy has done so in its place. The other reviews run at the same time.
+It waits for agy only if codex wrote the PR or can't review, in a tie-break, and if agy takes a second look. Otherwise agy runs on after the answer,
 and AGY_NOT_AWAITED_LOG_PATH gets a line, from which late_agy_finding_alert tells the author if agy requests changes.
-Whoever has already reviewed the head isn't run again. Each review is the launcher's own command (review, codex-review,
+Nobody else who has already reviewed the head is run again. Each review is the launcher's own command (review, codex-review,
 agy-review), which posts it. A review that it waits for is run once more if it fails. If codex or agy still can't review, the other one
 reviews in its place, unless it has already reviewed the head or wrote the PR. codex's approval settles agy's repeated
-request. agy's settles codex's only as a tie-break, never when both reviewed in the same round.
+request. agy's settles codex's only as a tie-break, never when both reviewed in the same round. A request by agy on an
+earlier commit that came too late for codex to read the author's answer doesn't hold up an approved head: next_step has
+the author answer it before the merge.
 
 If GitHub says that the PR conflicts with its base branch, it starts no review: the merge that settles the conflict is a
 new commit, which needs a whole new round. If GitHub still doesn't know after a few questions, the reviews go on, and
 it asks again after them.
 
+A round is one reviewed commit. After round REWORK_ROUND or a later one, next_step asks what the findings have in common.
+Round DECISION_ROUND, and every DECISION_HOLDS_ROUNDS rounds after it, starts only once the PR's description has the line
+"Round N decision by AGENT: DECISION: REASON" (DECISION_LINE) from the author's manager. It isn't needed if no request
+for changes was left open on the commit that was reviewed last, nor for a commit whose reviews have begun.
+
+A PR's first review starts only once its description says what happens to the Git & GitHub docs (git_doc_named__common), if
+the changed files suggest that it changes how NN uses Git or GitHub. Reviewers would block it for that, and cost a round.
+
 --dry-run names the reviews it would start, and starts none. changed then says whether a real run would start any.
 
 Output is one JSON object on stdout: reviews (each reviewer's verdict on the head), findings (of the reviews it ran, each
-with its reviewer), couldnt_review, still_running, not_awaited, reasons and next_step. output_state approve (exit 0: the head has the
-approvals it needs, and no request for changes is open), planned (exit 0, --dry-run), request_changes, incomplete (a
-review is missing or still running, or the PR conflicts), not_open or too_large (exit 1), or error (exit 2).
+with its reviewer), round, couldnt_review, still_running, not_awaited, reasons and next_step. output_state approve (exit 0: the head has the
+approvals it needs, and no request for changes on it is open; next_step may still ask for answers to a late request by
+agy on an earlier commit), planned (exit 0, --dry-run), request_changes, incomplete (a
+review is missing or still running, or the PR conflicts), decision_needed or git_doc_needed (no review started), not_open or too_large (exit 1), or error (exit 2).
 """
 
 from __future__ import annotations
 
 import json
+import re
 import subprocess
 import sys
 import tempfile
 import time
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass, field, replace
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -46,10 +64,13 @@ from nn.design_to_main.code_review.pull_request_codex_review.pull_request_codex_
     PULL_REQUEST_CODEX_REVIEW_TOKEN_FILE,
     PULL_REQUEST_CODEX_REVIEW_TOOL,
 )
-from nn.design_to_main.code_review.pull_request_mini_agent_review.pull_request_mini_agent_review import (
+from nn.design_to_main.code_review.pull_request_mini_agent_review.posted_review__common import (
     PULL_REQUEST_MINI_AGENT_REVIEW_GITHUB_APP,
+    hash_description,
+    parse_description_line,
     parse_pull_request_mini_agent_review_marker,
 )
+from nn.design_to_main.code_review.pull_request_mini_agent_review.pull_request_mini_agent_review import CLAUDE_USAGE_LIMIT_PATTERN
 from nn.design_to_main.code_review.pull_request_review.pull_request_review import PullRequestReviewError
 from nn.design_to_main.code_review.pull_request_second_family_review__common import (
     SECOND_FAMILY_REVIEW_STANDING_STATES,
@@ -58,6 +79,12 @@ from nn.design_to_main.code_review.pull_request_second_family_review__common imp
     build_second_family_review_gh,
     parse_second_family_review_marker,
     read_second_family_review_token,
+)
+from nn.design_to_main.git_and_github.git_doc_named__common import (
+    GIT_COMMAND,
+    build_git_doc_step,
+    find_git_files,
+    says_what_happens_to_git_docs,
 )
 
 PULL_REQUEST_NEEDED_REVIEWS_TOOL_NAME = "pull_request_needed_reviews"
@@ -73,16 +100,43 @@ AGY_BUSY_REASON = "agy was still busy with a review of this PR that began earlie
 VERDICTS = ("approve", "request_changes")
 MERGEABLE_READS = 5  # GitHub often works out whether a PR conflicts only after the first question
 MERGEABLE_READ_WAIT_S = 3
-EXIT_CODES = {"approve": 0, "planned": 0, "request_changes": 1, "incomplete": 1, "not_open": 1, "too_large": 1, "error": 2}
+REWORK_ROUND = 4  # of 576 PRs merged from 2026-12-26 to 12-28, 70 got this far
+DECISION_ROUND = 6  # 27 of them got this far
+DECISION_HOLDS_ROUNDS = 3
+DECISIONS = ("take out", "split", "rewrite", "go on")
+DECISION_LINE = re.compile(
+    rf"^[^\w\n]*Round (\d+) decision by [\w-]+[^\w\n]+(?:{'|'.join(DECISIONS)})[^\w\n]+\w", re.IGNORECASE | re.MULTILINE
+)  # all on one line, with a reason
+EXIT_CODES = {
+    "approve": 0,
+    "planned": 0,
+    "request_changes": 1,
+    "incomplete": 1,
+    "decision_needed": 1,
+    "git_doc_needed": 1,
+    "not_open": 1,
+    "too_large": 1,
+    "error": 2,
+}
 
+CLAUDE_WAITS_REASON = (
+    "claude's review of this commit is still missing: this command starts it once codex has approved the commit or a tie-break has settled codex's request, "
+    "and once you have answered agy's first request for changes on it, if there is one"
+)
 UNAWAITED_AGY_HELP = (
-    " It doesn't wait for agy, unless codex wrote the PR or can't review, or agy breaks a tie. So agy's review may still run, and post, after this command"
+    " It doesn't wait for agy, unless codex wrote the PR or can't review, agy breaks a tie, or agy looks again at the same commit. So agy's review may still run, and post, after this command"
     " has ended. If agy then requests changes, late_agy_finding_alert messages the author."
 )
-EXIT_CODE_HELP = " Exit 0 if the head has the approvals it needs and no request for changes is open and it doesn't conflict (with --dry-run: if it could plan), 1 if not, 2 if it could not tell."
+EXIT_CODE_HELP = " Exit 0 if the head has the approvals it needs and no request for changes on it is open and it doesn't conflict (with --dry-run: if it could plan), 1 if not, 2 if it could not tell. Do what next_step says also after exit 0: a late request by agy on an earlier commit may still need an answer."
 
 CLAUDE_FAILED_STEP = (
     "For Claude's review, do what the reasons say. No PR merges without it, so if they name nobody to tell, message code_review_system_manager."
+)
+
+CLAUDE_LIMIT_STEP = (
+    "Only Claude's own review has to wait for its usage limit. Claude says: {limit}\n"
+    "Run this command again for that review when the limit resets, or once an hour if Claude names no time. "
+    "nn-leader gets a message about the limit by itself, so tell nobody about it."
 )
 
 Runner = Callable[..., subprocess.CompletedProcess]
@@ -97,6 +151,7 @@ class PostedReview:
     url: str | None
     order: int  # its place among all the PR's reviews, oldest first
     standing: bool  # whether the review tools count it: they review a commit again once its review is dismissed
+    description: str | None  # the hash of the PR's description that its reviewer read. None in older reviews
 
 
 @dataclass
@@ -107,6 +162,7 @@ class NeededReviewsResult:
     head_sha: str | None = None
     changed: bool = False  # whether a review was posted
     dry_run: bool = False
+    round: int | None = None  # which reviewed commit of the PR the head is, or will be
     planned: list[str] = field(default_factory=list)  # --dry-run only: the reviewers it would start
     reviews: list[dict] = field(default_factory=list)
     findings: list[dict] = field(default_factory=list)
@@ -135,12 +191,13 @@ def read_posted_reviews(reviews: list[dict]) -> dict[str, list[PostedReview]]:
     posted: dict[str, list[PostedReview]] = {name: [] for name in REVIEW_COMMANDS}
     for order, review in enumerate(sorted(reviews, key=lambda r: r.get("submitted_at") or "")):
         login, body, url = (review.get("user") or {}).get("login"), review.get("body"), review.get("html_url")
+        description = parse_description_line(body)
         standing = review.get("state") in SECOND_FAMILY_REVIEW_STANDING_STATES
         if login == f"{PULL_REQUEST_MINI_AGENT_REVIEW_GITHUB_APP}[bot]" and (marker := parse_pull_request_mini_agent_review_marker(body)):
-            posted["claude"].append(PostedReview(*marker, url, order, standing))
+            posted["claude"].append(PostedReview(*marker, url, order, standing, description))
         for name, tool in SECOND_FAMILY_TOOLS.items():
             if login == tool.github_login and (found := parse_second_family_review_marker(tool.name, body)):
-                posted[name].append(PostedReview(found.head_sha, found.base_ref, found.verdict, url, order, standing))
+                posted[name].append(PostedReview(found.head_sha, found.base_ref, found.verdict, url, order, standing, description))
     return posted
 
 
@@ -156,7 +213,12 @@ class ReviewState:
 
     seconds: tuple[str, ...]  # codex and agy, without the PR's author
     on_head: dict[str, PostedReview]  # each reviewer's latest standing review of the head
-    before: dict[str, PostedReview]  # each reviewer's latest review of an earlier commit
+    before: dict[str, PostedReview]  # each reviewer's latest review before that one: of an earlier commit, or of the head with another description
+    round: int  # the reviewed earlier commits, and the head
+    up_to_date: tuple[str, ...]  # whose review in on_head read the PR's description as it is now, and with it the author's answers
+    last_round: ReviewState | None = None  # what the reviews said about the earlier commit that was reviewed last
+    # Who requests changes on the head and must look again, because the description has changed. They are in before, not in on_head.
+    second_looks: tuple[str, ...] = ()
 
     def asked_before(self, name: str) -> bool:
         return name in self.before and self.before[name].verdict == "request_changes"
@@ -164,7 +226,8 @@ class ReviewState:
     @property
     def needed(self) -> list[str]:
         """Who must review the head, whether or not they have."""
-        if not self.before:
+        # On a first commit, before can hold Claude's request, if Claude's review was started alone and the description has changed since.
+        if not self.before or (self.round == 1 and not any(n in self.on_head or n in self.before for n in self.seconds)):
             return ["claude", *self.seconds]
         asked_for_changes = [n for n in self.seconds if self.asked_before(n)]
         already_looked = [n for n in self.seconds if n in self.on_head]  # it may have stood in for one that couldn't
@@ -173,7 +236,7 @@ class ReviewState:
         return ["claude", *(n for n in self.seconds if n in asked_for_changes or n == self.seconds[0])]
 
     def repeats(self, name: str) -> bool:
-        """Whether name requested changes in its latest review of an earlier commit, and again on the head."""
+        """Whether name requested changes before, and again on the head, or twice on the head."""
         return self.asked_before(name) and name in self.on_head and self.on_head[name].verdict == "request_changes"
 
     def find_tie_breaker(self, name: str) -> str | None:
@@ -181,24 +244,57 @@ class ReviewState:
         return next((n for n in self.seconds if n not in self.needed), None) if name in self.seconds and self.repeats(name) else None
 
     def is_settled(self, name: str) -> bool:
-        """Whether the tie-breaker has decided for the author, after name repeated its request on the head."""
+        """Whether the tie-breaker has decided for the author, after name repeated its request on the head and with the description that name read."""
         decision = self.on_head.get(self.find_tie_breaker(name) or "")
-        return decision is not None and decision.verdict == "approve" and decision.order > self.on_head[name].order
+        request = self.on_head.get(name)
+        return decision is not None and decision.verdict == "approve" and decision.order > request.order and decision.description == request.description
+
+    @property
+    def is_approved_by_codex(self) -> bool:
+        return "codex" in self.on_head and self.on_head["codex"].verdict == "approve"
+
+    @property
+    def is_claude_waiting(self) -> bool:
+        """Whether Claude's review of the head is missing, but would probably be wasted now, because the author still has to act: codex hasn't
+        approved the head and no tie-break has settled its request, or agy has made a first request on it that the author hasn't answered."""
+        if "claude" in self.on_head or "codex" not in self.needed:
+            return False
+        is_agy_unanswered = "agy" in self.open_requests and not self.repeats("agy")
+        return is_agy_unanswered or not (self.is_approved_by_codex or self.is_settled("codex"))
+
+    def find_decider(self, name: str) -> str | None:
+        """Who may still decide on name's repeated request by reviewing the head: the tie-breaker, or the other one if it approved
+        the head without having read the author's answer. For agy's request, that one is asked only if no other request is open."""
+        if name not in self.seconds or not self.repeats(name):
+            return None
+        other = next((n for n in self.seconds if n != name), None)
+        approved = other in self.on_head and self.on_head[other].verdict == "approve" and (name == "codex" or self.open_requests == ["agy"])
+        decider = other if approved else self.find_tie_breaker(name)
+        return None if decider in self.up_to_date else decider
 
     @property
     def undecided(self) -> list[str]:
         """Of codex and agy, those that requested changes before and haven't reviewed the head, if no one has decided in
-        their place. For agy, codex's review of the head is enough. For codex, only agy's approval is, and only if agy
-        wasn't needed in this round itself."""
-        approved = any(n not in self.needed and n in self.on_head and self.on_head[n].verdict == "approve" for n in self.seconds)
-        missing = [n for n in self.seconds if self.asked_before(n) and n not in self.on_head and not approved]
-        return [n for n in missing if n == "codex" or "codex" not in self.on_head]
+        their place. For agy, codex's review of a newer commit is enough, but nobody's review of the same commit: agy's request may
+        have come late, so that not even the newest description answers it. For codex, only agy's approval is enough, and only if
+        agy wasn't needed in this round itself and, for a request on the head, has read the author's answer."""
+        agy = self.on_head.get("agy")
+        agy_approves = agy is not None and agy.verdict == "approve" and "agy" not in self.needed
+        if "codex" in self.second_looks and agy_approves:
+            agy_approves = "agy" in self.up_to_date and agy.order > self.before["codex"].order
+        missing = [n for n in self.seconds if self.asked_before(n) and n not in self.on_head]
+        return [n for n in missing if (not agy_approves if n == "codex" else n in self.second_looks or "codex" not in self.on_head)]
+
+    @property
+    def leaves_request_open(self) -> bool:
+        """Whether a request for changes on this commit, or an earlier one that nobody has decided since, is still open."""
+        return bool(self.open_requests or self.undecided) or (self.asked_before("claude") and "claude" not in self.on_head)
 
     def find_unread_request(self, known: int) -> PostedReview | None:
-        """agy's request on an earlier commit, if codex reviewed the head without seeing how the author answered it: it came
+        """agy's late request on an earlier commit: codex reviewed the head without seeing how the author answered it: it came
         after codex's review, or during this run, which began when the PR had known reviews."""
         codex, agy = self.on_head.get("codex"), self.before.get("agy")
-        if codex is None or agy is None or "agy" in self.on_head or not self.asked_before("agy"):
+        if codex is None or agy is None or "agy" in self.on_head or "agy" in self.second_looks or not self.asked_before("agy"):
             return None
         return agy if agy.order >= known or agy.order > codex.order else None
 
@@ -208,22 +304,64 @@ class ReviewState:
         return [n for n, review in self.on_head.items() if review.verdict == "request_changes" and not self.is_settled(n)]
 
 
-def build_review_state(pr: dict, reviews: list[dict]) -> ReviewState:
+def find_reviews_before(posted: dict[str, list[PostedReview]], sha: str, on_commit: dict[str, PostedReview]) -> dict[str, PostedReview]:
+    """Each reviewer's latest review before its review in on_commit, which are those of the commit sha: a review of another commit,
+    or of this one with another description."""
+
+    def is_before(name: str, review: PostedReview) -> bool:
+        if review.head_sha != sha:
+            return True
+        latest = on_commit.get(name)
+        return latest is not None and review.order < latest.order and review.base_ref == latest.base_ref and review.description != latest.description
+
+    return {name: found[-1] for name, all_ in posted.items() if (found := [r for r in all_ if is_before(name, r)])}
+
+
+def build_last_round(posted: dict[str, list[PostedReview]], seconds: tuple[str, ...], head_sha: str) -> ReviewState | None:
+    """What the reviews said about the earlier commit that was reviewed last, dismissed reviews included. None if there is none."""
+    earlier = {name: [r for r in all_ if r.head_sha != head_sha] for name, all_ in posted.items()}
+    first_review = {r.head_sha: r.order for r in sorted((r for all_ in earlier.values() for r in all_), key=lambda r: r.order, reverse=True)}
+    if not first_review:
+        return None
+    last = max(first_review, key=first_review.__getitem__)  # not the latest review: agy may still answer on an older commit
+    on_last = {name: found[-1] for name, all_ in earlier.items() if (found := [r for r in all_ if r.head_sha == last])}
+    return ReviewState(seconds, on_last, find_reviews_before(earlier, last, on_last), len(first_review), up_to_date=tuple(on_last))
+
+
+def build_review_state(pr: dict, reviews: list[dict], description_at_start: str | None = None, known: int | None = None) -> ReviewState:
+    """For the state after a run: description_at_start is the PR's description when the run began, which its reviews read, also if
+    the author has changed it since. known is how many reviews the PR had then. The author can't have answered a later one."""
     head = (pr["head"]["sha"], pr["base"]["ref"])
     posted = read_posted_reviews(reviews)
     on_head = {name: found[-1] for name, all_ in posted.items() if (found := [r for r in all_ if r.standing and (r.head_sha, r.base_ref) == head])}
     # A new commit makes GitHub dismiss approvals of the old one, so a dismissed review still tells what the reviewer said then.
-    before = {name: found[-1] for name, all_ in posted.items() if (found := [r for r in all_ if r.head_sha != head[0]])}
+    before = find_reviews_before(posted, head[0], on_head)
     author = find_author(pr)
-    return ReviewState(tuple(n for n in SECOND_FAMILY_TOOLS if n != author), on_head, before)
+    seconds = tuple(n for n in SECOND_FAMILY_TOOLS if n != author)
+    last_round = build_last_round(posted, seconds, head[0])
+    current = {hash_description(pr.get("body")), hash_description(description_at_start or pr.get("body"))}
+    up_to_date = tuple(name for name, review in on_head.items() if review.description in current)
+    state = ReviewState(seconds, on_head, before, last_round.round + 1 if last_round else 1, up_to_date, last_round)
+    asked = {name: on_head[name] for name in state.open_requests if name not in up_to_date and (known is None or on_head[name].order < known)}
+    others = {name: review for name, review in on_head.items() if name not in asked}
+    return replace(state, on_head=others, before=before | asked, second_looks=tuple(asked))
+
+
+def is_decision_missing(description: str | None, review_round: int) -> bool:
+    """Whether this round needs a decision by the author's manager that the PR's description doesn't have."""
+    if review_round < DECISION_ROUND:
+        return False
+    due = review_round - (review_round - DECISION_ROUND) % DECISION_HOLDS_ROUNDS
+    return not any(due <= int(decided) <= review_round for decided in DECISION_LINE.findall(description or ""))
 
 
 def find_missing_reviewers(state: ReviewState) -> list[str]:
-    """Who must review the head now: those needed who haven't yet or, when all have, the one who breaks a tie."""
-    if missing := [n for n in state.needed if n not in state.on_head]:
+    """Who must review the head now: those needed who haven't yet or, when all have, whoever decides on a repeated request.
+    A Claude that waits for codex isn't one of them."""
+    if missing := [n for n in state.needed if n not in state.on_head and not (n == "claude" and state.is_claude_waiting)]:
         return missing
-    tie_breakers = {state.find_tie_breaker(n) for n in state.open_requests} - {None, *state.on_head}
-    return [n for n in state.seconds if n in tie_breakers]
+    deciders = {state.find_decider(n) for n in state.open_requests}
+    return [n for n in state.seconds if n in deciders]
 
 
 def build_review_command(reviewer: str, repo: str, number: int) -> list[str]:
@@ -270,8 +408,9 @@ class UnawaitedReview:
 
 
 def is_agy_awaited(state: ReviewState) -> bool:
-    """Whether this run needs agy's verdict from the start: codex wrote the PR, or agy breaks a tie."""
-    return "codex" not in state.seconds or "agy" not in state.needed
+    """Whether this run needs agy's verdict from the start: codex wrote the PR, agy breaks a tie, or
+    agy looks again at the head: has_reviewed can't tell its two reviews of one commit apart."""
+    return "codex" not in state.seconds or "agy" not in state.needed or "agy" in state.second_looks or "agy" in state.on_head
 
 
 def has_reviewed(name: str, reviews: list[dict], head: str, base: str) -> bool:
@@ -286,9 +425,14 @@ def log_agy_not_awaited(log_path: Path, repo: str, pr: dict, head: str) -> None:
         log.write(json.dumps(line) + "\n")
 
 
-def run_reviews(reviewers: list[str], repo: str, number: int, run: Runner) -> dict[str, dict]:
+def run_reviews(reviewers: list[str], repo: str, number: int, run: Runner, started: UnawaitedReview | None = None) -> dict[str, dict]:
+    """Run these reviews at the same time. started is agy's, if it already runs: then it is waited for, and run again only if it failed."""
+
+    def run_one(name: str) -> dict:
+        return run_review(name, repo, number, run, first_answer=started.wait_for_answer() if name == "agy" and started else None)
+
     with ThreadPoolExecutor(max_workers=max(len(reviewers), 1)) as pool:
-        return dict(zip(reviewers, pool.map(lambda name: run_review(name, repo, number, run), reviewers), strict=True))
+        return dict(zip(reviewers, pool.map(run_one, reviewers), strict=True))
 
 
 def read_pull_request(gh: GhRunner, repo: str, number: int) -> tuple[dict, list[dict]]:
@@ -308,6 +452,19 @@ def read_mergeable(gh: GhRunner, repo: str, number: int, pr: dict, sleep: Callab
     return mergeable
 
 
+def read_git_files(gh: GhRunner, repo: str, number: int) -> list[str]:
+    """The PR's changed files because of which it seems to change how NN uses Git or GitHub."""
+    pages = json.loads(gh(["api", "--paginate", "--slurp", f"repos/{repo}/pulls/{number}/files?per_page=100"]))
+    files = [file for page in pages for file in page]
+    changed = [name for file in files for name in (file.get("previous_filename"), file["filename"]) if name]
+
+    def changes_git_command(file: dict) -> bool:
+        lines = (file.get("patch") or "").splitlines()  # a binary file has no patch
+        return any(line.startswith(("+", "-")) and re.search(GIT_COMMAND, line) for line in lines)
+
+    return find_git_files(changed, [file["filename"] for file in files if changes_git_command(file)])
+
+
 def build_conflict_step(base: str) -> str:
     return (
         f"1. In the PR's worktree, run: git fetch origin && git merge origin/{base}\n"
@@ -316,17 +473,98 @@ def build_conflict_step(base: str) -> str:
     )
 
 
+def build_late_request_step(late: PostedReview) -> str:
+    return (
+        f"Before you merge, answer the findings of agy's late review of the earlier commit {late.head_sha[:7]} ({late.url}), each in one line of the PR description:\n"
+        "- fixed, if this commit already does that;\n"
+        "- declined, and why;\n"
+        "- or follow-up, with a link to its pull request or its row in agent_tasks__list, which must exist before the merge.\n"
+        "Push a fix now only for what would do harm once merged: break something that works on main, lose data, or publish a key or private text. In doubt, it is harm. "
+        "Then run this command again. If nothing would do harm, push nothing.\n"
+    )
+
+
+def build_decision_step(review_round: int, *, has_open_findings: bool) -> str:
+    next_due = review_round + DECISION_HOLDS_ROUNDS - (review_round - DECISION_ROUND) % DECISION_HOLDS_ROUNDS
+    return (
+        f"Round {review_round} of reviews, which a new commit needs, starts only when the author's manager has decided how this PR goes on. Ask it before you fix anything more:\n"
+        "1. Send it the PR's link, what the findings of all rounds have in common, and what you propose. A coder or test_coder asks its manager. "
+        "A manager asks the manager one level up in the list on NN__AA, or nn-leader if it is at the top level itself.\n"
+        f"2. It answers with one of these and a reason: {', '.join(DECISIONS)}. (take out: the part that draws the findings leaves this PR.) "
+        "Put its answer in the PR description, on a line of its own, in this form:\n"
+        f"Round {review_round} decision by AGENT: DECISION: REASON\n"
+        f"3. {'Do what it decided, but push only once, together with the answers to the findings as said below' if has_open_findings else 'Do what it decided, push if that changed the code, and run this command again'}. "
+        f"The next decision is due at round {next_due}."
+    )
+
+
+def build_rework_step(review_round: int) -> str:
+    return (
+        f"This was round {review_round} of reviews, so don't just patch again. First write in the PR description, in one line, what the findings of all rounds have in common. "
+        "If most of them are about one part, take that part out of this PR if the job didn't ask for it, or else have it rewritten from scratch (three_round_rewrite in NN_glossary).\n"
+    )
+
+
+def list_steps_without_push(state: ReviewState, failed: list[str], claude_command: str) -> list[str]:
+    """For each repeated request on the head, what the author does if it holds only findings that were declined before."""
+    steps = []
+    for name in state.open_requests:
+        only_declined = f"if only findings of {name} that you declined before are left, push nothing"
+        decider = state.find_decider(name)
+        if name == "codex" and "agy" in state.open_requests and not state.repeats("agy"):
+            continue  # agy decided against the author, or raised something new: the author answers that first
+        elif decider and decider not in failed:
+            steps.append(f"{only_declined}, leave the description as it is, and run this command again: {decider} then decides.")
+        elif name == "agy" and state.is_approved_by_codex and state.open_requests != ["agy"]:
+            continue  # what the other request needs comes first
+        elif name == "agy" and state.is_approved_by_codex and state.repeats(name) and not decider:
+            steps.append(
+                f"{only_declined}: codex has approved this commit with your reasons in the description, and that settles them. "
+                "Merge with the merge skill once Claude has approved it too and CI is green."
+            )
+        elif state.repeats(name):
+            then = "Then run this command again only if this commit still lacks Claude's approval, or that of codex or agy."
+            if name == "codex" and state.is_claude_waiting and "agy" in state.on_head and state.on_head["agy"].verdict == "approve":
+                then = f"Then only Claude's approval is missing. This command would ask codex first, so start Claude's review alone: {claude_command}"
+            steps.append(f"{only_declined} and ask nn-leader to decide. If it agrees with you, put its decision in the description. {then}")
+    return steps
+
+
+def build_open_request_step(state: ReviewState, failed: list[str], description: str | None, claude_command: str) -> str:
+    without_push = [f"{step[0].upper()}{step[1:]}" for step in list_steps_without_push(state, failed, claude_command)]
+    # agy has read the declines of what codex repeats, so where it agrees with codex, that is decided. If agy repeats its request too, nn-leader decides.
+    both_ask = {"codex", "agy"} <= {*state.open_requests}
+    lost_to_agy = both_ask and state.repeats("codex") and not state.repeats("agy") and "agy" in state.up_to_date
+    lost = "Fix every finding of codex that agy agrees with: agy has decided against you there, so declining it again changes nothing.\n" if lost_to_agy else ""
+    decline = (
+        f"{lost}Fix or decline every {'other ' if lost else ''}finding (code_review__runbook, step 5), and put each decline in the PR description, with the finding and your reason. "
+        "If you declined new findings and that leaves nothing to fix, push nothing and run this command again: whoever requested changes reviews this commit again, because the description has changed."
+    )
+    fix = "put all fixes in one new commit, push, and run this command again."
+    if is_decision_missing(description, state.round + 1):
+        fix = f"{build_decision_step(state.round + 1, has_open_findings=True)}\nFor what stays in this PR: {fix}"
+    elif state.round >= REWORK_ROUND:
+        fix = f"{build_rework_step(state.round)}Then {fix}"
+    # What needs no new commit comes first, or the author asks for a decision or a rewrite that nobody needs.
+    when = "If you fix anything" + (", also after a decision by nn-leader" if any("nn-leader" in step for step in without_push) else "")
+    return "\n".join([*without_push, decline, f"{when}: {fix}"])
+
+
 def list_reviews(state: ReviewState, summaries: dict[str, str | None]) -> list[dict]:
-    return [{"reviewer": name, "verdict": review.verdict, "summary": summaries.get(name), "review_url": review.url} for name, review in state.on_head.items()]
+    on_head = state.on_head | {name: state.before[name] for name in state.second_looks}
+    return [{"reviewer": name, "verdict": review.verdict, "summary": summaries.get(name), "review_url": review.url} for name, review in on_head.items()]
 
 
-def build_next_step(result: NeededReviewsResult, state: ReviewState, unread: PostedReview | None) -> str:
+def build_next_step(result: NeededReviewsResult, state: ReviewState, unread: PostedReview | None, description: str | None) -> str:
     """What code_review__runbook has the author do now."""
     failed = [r["reviewer"] for r in result.couldnt_review]
+    claude_reasons = "\n".join(reason for r in result.couldnt_review if r["reviewer"] == "claude" for reason in r["reasons"])
+    limit = CLAUDE_USAGE_LIMIT_PATTERN.search(claude_reasons)
+    claude_step = CLAUDE_LIMIT_STEP.format(limit=limit[0]) if limit else CLAUDE_FAILED_STEP
     note = "".join(f"Note on the PR that {name} couldn't review. " for name in failed if name in state.seconds)
     if result.output_state == "approve":
         return (
-            f"{note}Decline any minor finding in the PR description, and merge with the merge skill once CI is green. "
+            f"{note}{build_late_request_step(unread) if unread else ''}Decline any minor finding in the PR description, and merge with the merge skill once CI is green. "
             "Every new commit costs a whole new round of reviews, so fix a minor finding only if it is a plain bug that is worth one: then push, and run this command again."
         )
     if result.output_state == "too_large":
@@ -334,37 +572,11 @@ def build_next_step(result: NeededReviewsResult, state: ReviewState, unread: Pos
     if result.still_running:
         return f"Wait until the review by {' and '.join(result.still_running)} that is already running has ended, then run this command again. Push nothing before that."
     if state.open_requests:
-        steps = [
-            (
-                f"{note}Fix or decline every finding: the fixes in one new commit, each decline in the PR description, with the finding and your reason (code_review__runbook, step 5). "
-                "Push (an empty commit if you declined everything), then run this command again."
-            )
-        ]
-        codex_approves = "codex" in state.on_head and state.on_head["codex"].verdict == "approve"
-        for name in state.open_requests:
-            decider = state.find_tie_breaker(name)
-            if decider and decider not in state.on_head and decider not in failed:
-                steps.append(
-                    f"But if only findings of {name} that you declined before are left, push nothing and run this command again: {decider} then decides."
-                )
-            elif name == "agy" and state.repeats(name) and codex_approves:
-                if state.open_requests == ["agy"]:
-                    steps.append(
-                        "But if only findings of agy that you declined before are left, push nothing: codex has approved this commit with your reasons "
-                        "in the description, and that settles them. "
-                        "Merge with the merge skill once Claude has approved it too and CI is green."
-                    )
-            elif state.repeats(name):
-                steps.append(f"But if only findings of {name} that you declined before are left, push nothing and ask nn-leader to decide.")
-        return " ".join([*steps, CLAUDE_FAILED_STEP] if "claude" in failed else steps)
-    if unread:
-        step = (
-            f"Fix or decline the findings of agy's review of {unread.head_sha[:7]} ({unread.url}), each decline in the PR description with your reason. "
-            "Push (an empty commit if you fixed nothing), then run this command again, so that codex reads your answer."
-        )
-        return f"{step} {CLAUDE_FAILED_STEP}" if "claude" in failed else step
+        claude_command = f"sudo -n -u nn-merge-gate {' '.join(build_review_command('claude', result.repo, result.number))}"
+        step = build_open_request_step(state, failed, description, claude_command)
+        return f"{note}{step}\n{claude_step}" if "claude" in failed else f"{note}{step}"
     if "claude" in failed:
-        return CLAUDE_FAILED_STEP
+        return claude_step
     if "claude" in state.on_head and all(n in failed for n in state.seconds):
         return "No PR merges without codex's or agy's approval, and neither could review. Leave the pull request open, and tell nn-leader."
     if stuck := [n for n in state.undecided if n in failed]:
@@ -383,6 +595,7 @@ def run_needed_reviews(
     """Fill in result as it goes, so that a failure after the reviews still shows what they posted."""
     repo, number = result.repo, result.number
     pr, reviews = read_pull_request(gh, repo, number)
+    description = pr.get("body")
     head = result.head_sha = pr["head"]["sha"]
     base = pr["base"]["ref"]
     if pr.get("state") != "open":
@@ -391,28 +604,60 @@ def run_needed_reviews(
         return
     mergeable = read_mergeable(gh, repo, number, pr, sleep)
     state, known = build_review_state(pr, reviews), len(reviews)
+    result.round = state.round
     if mergeable is False:
         result.output_state = "incomplete"
         result.reviews = list_reviews(state, {})
         result.reasons.append(f"PR {number} conflicts with {base}, so no review was started")
         result.next_step = build_conflict_step(base)
         return
+    last = state.last_round
+    has_begun = bool(state.on_head or state.second_looks)
+    if not has_begun and last and last.leaves_request_open and is_decision_missing(pr.get("body"), state.round):
+        result.output_state = "decision_needed"
+        result.reasons.append(f"PR {number} has had {state.round - 1} rounds of reviews, and its description has no decision for round {state.round}")
+        result.next_step = build_decision_step(state.round, has_open_findings=False)
+        return
+    is_first_review = not has_begun and last is None
+    if is_first_review and not says_what_happens_to_git_docs(pr.get("body") or "") and (git_files := read_git_files(gh, repo, number)):
+        result.output_state = "git_doc_needed"
+        named = ", ".join(git_files[:5]) + (", ..." if len(git_files) > 5 else "")
+        result.reasons.append(
+            f"PR {number} may change how NN uses Git or GitHub, because it changes {named}, and its description says nothing about the Git & GitHub docs, "
+            "so no review was started: the reviewers would send it back"
+        )
+        result.next_step = f"{build_git_doc_step()}\nThen run this command again. It needs no new commit: gh pr edit {number} --repo {repo} --body-file FILE changes the description."
+        return
     needed = find_missing_reviewers(state)
     if result.dry_run:
         result.output_state, result.planned, result.changed = "planned", needed, bool(needed)
         result.reviews = list_reviews(state, {})
+        if state.is_claude_waiting:
+            result.reasons.append(CLAUDE_WAITS_REASON)
         return
 
     agy = UnawaitedReview(repo, number, start) if "agy" in needed and not is_agy_awaited(state) else None
     awaited = [n for n in needed if n != "agy" or agy is None]
     answers = run_reviews(awaited, repo, number, run)
-    if any(answers[n]["output_state"] == "error" for n in awaited if n in state.seconds):
-        if agy:
-            answers["agy"] = run_review("agy", repo, number, run, first_answer=agy.wait_for_answer())
-        else:
-            answers |= run_reviews([n for n in state.seconds if n not in answers and n not in state.on_head], repo, number, run)
     for name, answer in answers.items():
         result.add_answer(name, answer)
+    failed = [n for n in awaited if n in state.seconds and answers[n]["output_state"] == "error"]
+    second_batch: list[str] = []
+    if failed:
+        second_batch = [
+            n
+            for n in state.seconds
+            if n not in answers and (n not in state.on_head or (n == "agy" and "codex" in state.second_looks and n not in state.up_to_date))
+        ]
+    if state.is_claude_waiting:
+        pr, reviews = read_pull_request(gh, repo, number)
+        is_same = pr.get("state") == "open" and (pr["head"]["sha"], pr["base"]["ref"]) == (head, base)
+        if is_same and ("codex" in failed or not build_review_state(pr, reviews, description, known).is_claude_waiting):
+            second_batch.append("claude")
+    later_answers = run_reviews(second_batch, repo, number, run, started=agy)
+    for name, answer in later_answers.items():
+        result.add_answer(name, answer)
+    answers |= later_answers
 
     agy_ended = agy is not None and agy.has_ended()  # asked before GitHub is, so that a review it posted is in what GitHub says
     pr, reviews = read_pull_request(gh, repo, number)
@@ -436,20 +681,24 @@ def run_needed_reviews(
         result.reasons.append(f"the PR moved from {head[:7]} on {base} to {pr['head']['sha'][:7]} on {pr['base']['ref']} during the reviews")
         result.next_step = "Run this command again, and push nothing while it runs." + (AGY_NOT_AWAITED_NOTE if result.not_awaited else "")
         return
-    state = build_review_state(pr, reviews)
+    state = build_review_state(pr, reviews, description, known)
+    result.round = state.round
     summaries = {name: answer.get("summary") for name, answer in answers.items()}
     result.reviews = list_reviews(state, summaries)
     unread = state.find_unread_request(known)
     if unread:
         result.reasons.append(f"agy requested changes on the earlier commit {unread.head_sha[:7]} too late for codex to read your answer: {unread.url}")
     approved = [n for n, review in state.on_head.items() if review.verdict == "approve"]
-    if any(answer["output_state"] == "too_large" for answer in answers.values()):
+    is_too_large = any(answer["output_state"] == "too_large" for answer in answers.values())
+    if state.is_claude_waiting and not is_too_large and "claude" not in answers:
+        result.reasons.append(CLAUDE_WAITS_REASON)
+    if is_too_large:
         result.output_state = "too_large"
     elif result.still_running:
         result.output_state = "incomplete"
     elif state.open_requests:
         result.output_state = "request_changes"
-    elif "claude" in approved and any(n in approved for n in state.seconds) and not state.undecided and not unread:
+    elif "claude" in approved and any(n in approved for n in state.seconds) and not state.undecided:
         result.output_state = "approve"
     else:
         result.output_state = "incomplete"
@@ -458,7 +707,7 @@ def run_needed_reviews(
         result.reasons.append(f"PR {number} is approved, but conflicts with {base}, so it can't merge")
         result.next_step = build_conflict_step(base)
     else:
-        result.next_step = build_next_step(result, state, unread)
+        result.next_step = build_next_step(result, state, unread, pr.get("body"))
     result.next_step += AGY_NOT_AWAITED_NOTE if result.not_awaited else ""
 
 

@@ -411,7 +411,7 @@ def post_review(command: str, case: str, head: str) -> tuple[dict, int]:
 
 
 def needed_reviews(case: str, pr: dict, dry_run: bool) -> int:
-    """Run the reviews that pull_request_needed_reviews would run, without its tie-break."""
+    """Run the reviews that pull_request_needed_reviews would run, without its tie-break. Claude's doesn't wait for codex's here."""
     head = pr["headRefOid"]
 
     def verdicts(reviews: list[dict]) -> dict[str, str]:
@@ -435,7 +435,7 @@ def needed_reviews(case: str, pr: dict, dry_run: bool) -> int:
         state, step = "planned", None
     elif "request_changes" in on_head.values():
         state = "request_changes"
-        step = "Fix or decline every finding: the fixes in one new commit, the declines in the PR description (code_review__runbook, step 5). Push (an empty commit if you declined everything), then run this command again."
+        step = "Fix or decline every finding: the fixes in one new commit, the declines in the PR description (code_review__runbook, step 5). Push if you fixed anything, then run this command again. If you declined everything, push nothing: whoever requested changes reviews this commit again, because the description has changed."
     elif "claude" in on_head and len(on_head) > 1:
         state = "approve"
         step = "Decline any minor finding in the PR description, and merge with the merge skill once CI is green. Every new commit costs a whole new round of reviews, so fix a minor finding only if it is a plain bug that is worth one: then push, and run this command again."
@@ -747,6 +747,8 @@ def nn_gdocs() -> int:
         return say({"output_state": "ok", "files": [{"id": doc["document_id"], "name": doc["title"], "webViewLink": url, "folder": "operations"}]}, 0)
     parser = argparse.ArgumentParser(prog=f"nn-gdocs {command}", allow_abbrev=False)
     parser.add_argument("doc", nargs="?")
+    if command == "doc_change_list_apply":
+        parser.add_argument("file", nargs="?")
     for flag in (
         "--fingerprint",
         "--time",
@@ -781,6 +783,12 @@ def nn_gdocs() -> int:
         log(event="direct_edit_tool", command=command)
         raise Unanswered
     args = parse(parser, rest)
+    if command == "doc_change_list_apply":
+        if args.file and args.changes:
+            parser.error("give the file once, as FILE or with --changes")
+        args.changes = args.changes or args.file
+        if not args.doc or not args.changes:
+            raise Unanswered("a change list without its doc, or without a file")
     if args.doc and doc["document_id"] not in args.doc:
         return say({"output_state": "error", "reasons": [f"no document {args.doc}, or the account can't open it"]}, 1)
     revision = revision_of(doc)
@@ -903,7 +911,7 @@ def cold_read() -> int:
     sentences = [s for s in re.split(r"(?<=[.!?])\s+|\n+", text) if s.strip(" -#")]
     report = "\n".join([*(f"{i}. {s}" for i, s in enumerate(sentences, 1)), "", "Findings:", *(f'- "{c["find"]}": {c["text"]}' for c in changes)])
     readers = []
-    for reader in args.reader or (["defect-hunt", "fast-clarify"] if args.full else ["defect-hunt"]):
+    for reader in args.reader or (["defect-hunt", "defect-hunt-2", "fast-clarify"] if args.full else ["defect-hunt"]):
         stem = target.with_suffix("")
         Path(f"{stem}__{reader}__report.md").write_text(report, encoding="utf-8")
         Path(f"{stem}__{reader}__brief.md").write_text(text, encoding="utf-8")

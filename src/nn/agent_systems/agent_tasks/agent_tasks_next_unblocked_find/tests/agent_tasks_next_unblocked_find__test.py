@@ -367,7 +367,8 @@ def test_with_pickable_by_the_agents_own_tasks_and_good_unclaimed_ones_are_liste
     answer = find(
         header()
         + unpriced("mine")
-        + row("mine-low", savings="0.1")
+        + row("mine-low", savings="1")
+        + row("mine-low-estimate", savings="about 1")
         + row("mine-blocked", blocked_by="mine")
         + "".join(row(f"free-{number}", owner="unclaimed", state=state, savings="50") for number, state in enumerate(PRICED_STATES))
         + row("free-proposed", owner="unclaimed", state="$agent_task_proposed", savings="50")
@@ -376,11 +377,26 @@ def test_with_pickable_by_the_agents_own_tasks_and_good_unclaimed_ones_are_liste
         "--pickable-by",
         "agy",
     )
-    assert sorted(answer.ids) == sorted(["mine", "mine-low", "free-0", "free-1", "free-2", "free-3"])
+    assert sorted(answer.ids) == sorted(["mine", "mine-low", "mine-low-estimate", "free-0", "free-1", "free-2", "free-3"])
 
 
-@pytest.mark.parametrize(("savings", "cost", "is_listed"), [("5", "1", True), ("0.35", "0.07", True), ("4.99", "1", False), ("4.996", "1", False)])
-def test_an_unclaimed_task_is_pickable_from_exactly_5_times_its_cost(find, savings, cost, is_listed):
+@pytest.mark.parametrize(
+    ("savings", "cost", "is_listed"),
+    [
+        ("about 4.5", "1", True),
+        ("about 2002", "500", True),  # its ratio shows as 4.0
+        ("about 600", "about 150", False),
+        ("about 0.6", "0.15", False),
+        ("about 3", "1", False),
+        ("3", "about 1", False),
+        ("3", "1", True),
+        ("3", "2", True),
+        ("0.3", "0.2", True),  # as floating-point numbers, this and the next ratio are a little less than 1.5
+        ("0.21", "0.14", True),
+        ("748", "500", False),  # its ratio would show as 1.5
+    ],
+)
+def test_an_unclaimed_task_is_pickable_if_its_exact_ratio_is_over_4_for_an_estimate_or_at_least_1_5_without_one(find, savings, cost, is_listed):
     assert find(header() + row("a", owner="unclaimed", savings=savings, cost=cost), "--pickable-by", "agy").code == (0 if is_listed else 1)
 
 

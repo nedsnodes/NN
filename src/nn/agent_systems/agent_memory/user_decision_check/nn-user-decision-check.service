@@ -7,6 +7,6 @@ OnFailure=nn-job-failure-alert@%N.service
 [Service]
 Type=oneshot
 ExecStart=%h/.local/bin/uv run --project %h/NN python -m nn.agent_systems.agent_memory.user_decision_check
-# The first run that checks an agent reads every NN doc, and each check may take 25 minutes.
+# The first run reads every NN doc, and each check may take 25 minutes.
 TimeoutStartSec=3h
 Nice=10

@@ -22,8 +22,12 @@ path that is only known when the command runs, or a command sent over ssh.
 Once per session, when an agent first changes a script (.py, .sh or .mjs) in an NN checkout, it also reminds the agent to read
 tool_and_meta_tool_writing__AA, unless the session has already read it. Claude Code and Codex get the text beside the call's result.
 Antigravity can't add text to a call that goes ahead, so there the first such call is refused once. For shell commands, what changes a
-script is a rough match, because a reminder too many costs one line. The sessions it has dealt with are in
-~/.local/state/agent_tool_call_check/.
+script is a rough match, because a reminder too many costs one line.
+
+Also once per session, when an agent in Claude Code first searches past sessions' transcripts by hand with grep or rg, it names
+transcript_search beside the call's result. It never does so in Codex or Antigravity.
+
+The sessions that have had a reminder, or needed none, are in ~/.local/state/agent_tool_call_check/.
 
 It stops slips that agents have really made, not every way to write a command: add a form only when an agent has run it.
 
@@ -61,6 +65,13 @@ TOOL_WRITING_REMINDER = (
 SCRIPT_PATH = r"[\w./~+-]+\.(?:py|sh|mjs)\b"
 WRITES_NAMED_SCRIPT = re.compile(rf"(?:>\s*|\btee\s+(?:-a\s+)?)[\"']?({SCRIPT_PATH})")  # a redirect or tee, straight into the script
 WRITES_SOME_FILE = re.compile(r"\b(?:sed|perl)\s+(?:-\S+\s+)*(?:-(?![MmI])[a-zA-Z0-9]*i|--in-place)|\bwrite_text\(|\bopen\([^)\n]*,\s*(?:mode=)?[\"'][wa]")
+
+TRANSCRIPT_SEARCH = 'uv run --project ~/NN python -m nn.operations.maintenance.transcript_search "WORDS" --days 3 --agent NAME'
+TRANSCRIPT_FOLDER = re.compile(r"\.claude/projects|mac-transcripts")
+SEARCH_PROGRAMS = {"grep", "egrep", "rg", "zgrep"}
+RUNS_ANOTHER_PROGRAM = {"nice", "timeout", "xargs"}
+COUNTS_OR_LISTS = re.compile(r"-[a-zA-Z]*c[a-zA-Z]*|--count|--files")
+SEARCHES_JSON_STRUCTURE = re.compile(r"""\\*"\w+\\*"(?:\s*:|\W*$)|compact_boundary|Exit code|tool_use|isMeta""")  # "KEY":, or "VALUE" at the end
 
 
 class Checkouts:
@@ -323,6 +334,55 @@ class ShellCheck:
         return verb in ("commit", "push", "merge", "am", "pull", "rebase") and "--no-verify" in options
 
 
+class TranscriptSearchCheck:
+    """Whether a shell command searches past sessions' transcripts for words with grep or rg.
+
+    It reads the words as written, so it knows a path such as ~/.claude/projects/$FOLDER/*.jsonl without knowing the variable."""
+
+    def __init__(self, command: str, tree: dict):
+        self.text = command.encode()  # shfmt counts in bytes
+        self.variables: set[str] = set()  # those that hold a path to transcripts
+        self.in_transcripts = False  # after a cd into their folder
+        self.found = self.walk(tree)
+
+    def walk(self, node) -> bool:
+        if isinstance(node, list):
+            return any(self.walk(item) for item in node)
+        if not isinstance(node, dict):
+            return False
+        if node.get("Type") == "CallExpr" and node.get("Args") and self.is_search([self.source(word) for word in node["Args"]]):
+            return True
+        if node.get("Name") and node.get("Value") and self.is_transcripts(self.source(node["Value"])):  # NAME=PATH
+            self.variables.add(node["Name"]["Value"])
+        return self.walk(list(node.values()))
+
+    def source(self, word: dict) -> str:
+        """The word as written, without quotes around the whole of it."""
+        text = self.text[word["Pos"]["Offset"] : word["End"]["Offset"]].decode()
+        return text[1:-1] if len(text) > 1 and text[0] == text[-1] and text[0] in "\"'" else text
+
+    def is_transcripts(self, word: str) -> bool:
+        """Whether this word names transcripts: a .jsonl file, a wildcard or a folder. Saved tool results and other files there don't count."""
+        path = word.replace('"', "").replace("'", "")
+        named = TRANSCRIPT_FOLDER.search(path) or any(re.search(rf"\$\{{?{name}\b", path) for name in self.variables)
+        return bool(named) and "/tool-results" not in path and os.path.splitext(path)[1] in ("", ".jsonl", ".*")
+
+    def is_search(self, words: list[str]) -> bool:
+        if words[0] == "cd":
+            self.in_transcripts = len(words) > 1 and self.is_transcripts(words[1])
+        if words[0] in RUNS_ANOTHER_PROGRAM:
+            words = words[next((index for index, word in enumerate(words) if word in SEARCH_PROGRAMS), 0) :]
+        if words[0] not in SEARCH_PROGRAMS:
+            return False
+        if any(COUNTS_OR_LISTS.fullmatch(word) or SEARCHES_JSON_STRUCTURE.search(word) for word in words):
+            return False
+        plain = [word for word in words[1:] if not word.startswith("-")]
+        files = plain if {"-e", "-f"} & set(words) else plain[1:]  # without -e or -f, the first is the pattern
+        if self.in_transcripts and (any(".jsonl" in word for word in words) or {".", "./"} & set(files)):
+            return True
+        return any(self.is_transcripts(word) for word in files)
+
+
 def call_parts(call: dict) -> tuple[str | None, dict, str]:
     """The tool's name, its arguments and the folder it runs in, from the hook input of any of the three CLIs."""
     antigravity = call.get("toolCall")
@@ -357,9 +417,13 @@ def check_call(call: dict, home: Path, environ, shfmt: str | None, hook_folder: 
     return next((refusal for refusal in map(checkouts.file_refusal, resolved) if refusal), None)
 
 
+def is_claude_code_shell_call(call: dict, environ) -> bool:
+    return "toolCall" not in call and call.get("tool_name") == "Bash" and bool(environ.get("CLAUDE_PROJECT_DIR"))  # only Claude Code sets it
+
+
 def correct_call(call: dict, home: Path, environ, shfmt: str | None, hook_folder: str = "") -> tuple[dict, str] | None:
     """For a refused call: the tool's input with every unguarded rm corrected, and what to tell the agent. None if the call must stay refused."""
-    if "toolCall" in call or call.get("tool_name") != "Bash" or not environ.get("CLAUDE_PROJECT_DIR") or shfmt is None:  # only Claude Code sets it
+    if not is_claude_code_shell_call(call, environ) or shfmt is None:
         return None
     shell_check = ShellCheck(Checkouts(home, None, []), shfmt, SHFMT_TIME_LIMIT_S)
     command, names = shell_check.guarded_rm_command(call["tool_input"]["command"])
@@ -396,21 +460,51 @@ def has_read_page(transcript: str | None, page: Path) -> bool:
     return heading.encode() in Path(transcript).read_bytes()
 
 
-def reminder_or_none(call: dict, home: Path, hook_folder: str = "") -> str | None:
-    """The reminder for a session's first change to a script, or None; records the session. A subagent counts as a session of its own."""
+def session_marker(call: dict, home: Path, ending: str = "") -> Path | None:
+    """The file that records that this session has had a reminder, or None without a session ID. A subagent counts as a session of its own."""
     session = "__".join(filter(None, (call.get("session_id") or call.get("conversationId"), call.get("agent_id"))))
-    marker = home / ".local" / "state" / "agent_tool_call_check" / session
-    if not session or marker.exists() or not changes_script(call, home, hook_folder):
+    return home / ".local" / "state" / "agent_tool_call_check" / f"{session}{ending}" if session else None
+
+
+def record_session(marker: Path) -> bool:
+    """Whether this call is the first to record the session: another call of the same turn may have come first."""
+    marker.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        marker.touch(exist_ok=False)
+    except FileExistsError:
+        return False
+    return True
+
+
+def reminder_or_none(call: dict, home: Path, hook_folder: str = "") -> str | None:
+    """The reminder for a session's first change to a script, or None; records the session."""
+    marker = session_marker(call, home)
+    if not marker or marker.exists() or not changes_script(call, home, hook_folder):
         return None
     # In Claude Code, a subagent's input names its parent's transcript, which doesn't show what the subagent has read.
     transcript = None if call.get("agent_id") else call.get("transcript_path") or call.get("transcriptPath")
     has_read = has_read_page(transcript, home / "NN" / TOOL_WRITING_PAGE)
-    marker.parent.mkdir(parents=True, exist_ok=True)
-    try:
-        marker.touch(exist_ok=False)
-    except FileExistsError:  # another call of the same turn came first
+    return TOOL_WRITING_REMINDER if record_session(marker) and not has_read else None
+
+
+def transcript_search_reminder_or_none(call: dict, home: Path, environ, shfmt: str | None, platform: str = sys.platform) -> str | None:
+    """The reminder for a session's first search of transcripts by hand, or None; records the session. Only in Claude Code."""
+    if not is_claude_code_shell_call(call, environ) or shfmt is None:
         return None
-    return None if has_read else TOOL_WRITING_REMINDER
+    command = call["tool_input"].get("command") or ""
+    marker = session_marker(call, home, "__transcript_search")
+    if not TRANSCRIPT_FOLDER.search(command) or "transcript_search" in command or not marker or marker.exists():
+        return None
+    tree = ShellCheck(Checkouts(home, None, []), shfmt, SHFMT_TIME_LIMIT_S).parse(command)
+    if not TranscriptSearchCheck(command, tree).found or not record_session(marker):
+        return None
+    run = f"ssh nedlern@ned-box '{TRANSCRIPT_SEARCH}'" if platform == "darwin" else TRANSCRIPT_SEARCH
+    return (
+        f"transcript_search finds words in past sessions in one call, also in the copies of the Mac's sessions: {run} "
+        "(raise --days for older sessions; leave out --agent to search all agents; for a pattern, add --regex and write it in place of WORDS). "
+        "To read what stands around a hit, or a time window of one session, use nn.operations.maintenance.transcript_part_read (see its --help). "
+        "If you need counts or raw records, go on by hand."
+    )
 
 
 def write_log(home: Path, entry: dict) -> None:
@@ -447,7 +541,7 @@ def log_failure(home: Path, error: Exception) -> None:
 def main() -> int:
     home = Path.home()
     call = {}
-    refusal = correction = None
+    refusal = correction = shfmt = None
     try:
         call = json.load(sys.stdin)
         local_shfmt = home / ".local" / "bin" / "shfmt"
@@ -467,19 +561,28 @@ def main() -> int:
         log_failure(home, error)
     if refusal and not correction:
         return 0
-    output = {"updatedInput": correction[0], "additionalContext": correction[1]} if correction else {}
+    reminders = []
     try:  # on its own, so that a command shfmt can't parse still gets its reminder
         reminder = reminder_or_none(call, home, os.getcwd())
-        if reminder and "toolCall" in call:
-            refuse(call, f"NN's agent_tool_call_check stops this call once, and nothing was run. {reminder} Then run it again: it will go through.")
-        elif reminder:
-            output["additionalContext"] = (f"{correction[1]}\n" if correction else "NN's agent_tool_call_check didn't stop this call. ") + reminder
         if reminder:
+            reminders.append(reminder)
             write_log(home, log_entry("reminded", call, TOOL_WRITING_PAGE))
     except Exception as error:  # noqa: BLE001 - fail open, as above
         log_failure(home, error)
-    if output:
-        write_answer({"hookSpecificOutput": {"hookEventName": "PreToolUse", **output}})
+    if reminders and "toolCall" in call:
+        refuse(call, f"NN's agent_tool_call_check stops this call once, and nothing was run. {reminders[0]} Then run it again: it will go through.")
+        return 0
+    try:
+        reminder = transcript_search_reminder_or_none(call, home, os.environ, shfmt)
+        if reminder:
+            reminders.append(reminder)
+            write_log(home, log_entry("reminded", call, "transcript_search"))
+    except Exception as error:  # noqa: BLE001 - fail open, as above
+        log_failure(home, error)
+    if correction or reminders:
+        changed = {"updatedInput": correction[0]} if correction else {}
+        opening = f"{correction[1]}\n" if correction else "NN's agent_tool_call_check didn't stop this call. "
+        write_answer({"hookSpecificOutput": {"hookEventName": "PreToolUse", **changed, "additionalContext": opening + "\n".join(reminders)}})
     return 0
 
 
