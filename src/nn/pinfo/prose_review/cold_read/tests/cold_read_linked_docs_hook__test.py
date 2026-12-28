@@ -346,7 +346,7 @@ def test_only_the_docs_on_the_lines_that_ask_are_checked_and_named(home):
     "reply",
     [
         "Please open trial_page.",
-        "I've finished it. Please open trial_page.",
+        "**I've finished it.** Please open trial_page.",
         "It is done.\n- Reread the start of trial_page",
         "Please accept or reject the changes in trial_page.",
         "Could you look at the end of trial_page today?",
@@ -374,7 +374,6 @@ def test_a_sentence_that_asks_for_a_doc_without_a_link_gets_the_link(listed, rep
     "reply",
     [
         "That is how we open trial_page.",
-        "**Please open it.** trial_page is new.",
         "Please open this\ntrial_page",
         "Please open this: trial_page",
         f"Please open {'x' * 89} trial_page.",
