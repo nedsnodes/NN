@@ -173,7 +173,7 @@ PRIVATE_TEXTS = {
     "copied words": COPIED_WORDS.upper(),
     "copied words joined by _": COPIED_WORDS.replace(" ", "_"),
     "copied words broken into lines": COPIED_WORDS.replace(" ", ",\n", 3),
-    "copied words with numbers between them": COPIED_WORDS.replace("every", "12 every 3"),
+    "copied words with numbers between them": COPIED_WORDS.replace("every", "12 every3"),
     "words in a file that Git ignores": IGNORED_WORDS,
     "words in an uncommitted file of NN": UNCOMMITTED_WORDS,
     "long identifier": f"call {LONG_IDENTIFIER}()",
@@ -361,10 +361,12 @@ def test_a_bad_line_is_an_error(machine: Machine, line: str):
     assert (code, answer["output_state"]) == (2, "error")
 
 
-def test_without_NN_a_finding_is_an_error(machine: Machine):
+def test_without_NN_a_finding_is_an_error_and_stops_gh(machine: Machine):
     shutil.rmtree(machine.home / "NN")
     code, answer = machine.check({"place": "a", "text": COPIED_WORDS})
     assert (code, answer["output_state"]) == (2, "error")
+    assert machine.gh("issue", "create", "--title", COPIED_WORDS).returncode == 1
+    assert machine.gh_calls() == []
 
 
 def test_without_a_list_nothing_is_checked(machine: Machine):
