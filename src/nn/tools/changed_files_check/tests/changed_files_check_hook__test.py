@@ -1134,3 +1134,31 @@ def test_a_long_program_file_is_named_once_a_session_and_only_if_the_branch_chan
     session.id = "a-later-session"
     note = session.call()
     assert grows in note and old not in note
+
+
+def test_a_reason_for_a_long_file_does_not_excuse_its_wrong_name(session: Session, capsys: pytest.CaptureFixture[str]) -> None:
+    file = session.write(f"{TOOLS}/sort-lines.py", "x\n" * 801)
+    _git(session.worktree, "add", ".")
+
+    def check_names() -> list[str]:
+        capsys.readouterr()
+        exit_code = run_command(["check_changes", "--staged"], session.worktree, session.home)
+        rules = [finding["rule"] for finding in json.loads(capsys.readouterr().out)["findings"]]
+        assert exit_code == bool(rules)
+        return rules
+
+    length_rule = "program_file_length.program_file_length"
+    assert run_command(["keep_file", str(file), "--reason", "Its parts share one table.", "--rule", length_rule], session.home, session.home) == 0
+    _git(session.worktree, "add", ".")
+    assert check_names() == ["path_rules.file_name"]
+    assert _keep(session, file) == 0  # without --rule: only the rules about the path, and the first reason stays
+    _git(session.worktree, "add", ".")
+    assert check_names() == [] and session.call() == ""
+
+    other = session.write(f"{TOOLS}/join-lines.py", "x\n" * 801)
+    _git(session.worktree, "add", ".")
+    assert _keep(session, other) == 0
+    session.call()
+    session.id = "a-later-session"
+    note = session.call()
+    assert "join-lines.py" in note and "801" in note and "sort-lines.py" not in note  # and a reason for the name doesn't silence the length
