@@ -19,7 +19,7 @@ SUBTYPE_writing__runbook.md, and gets no context pack.
 Without --reader, the tool makes a fast cold read: defect-hunt runs. With --full it makes a full one: defect-hunt and
 fast-clarify run, which are models of two companies. In both, writing-guide runs too if the doc has a guide and
 --zero-context isn't given. defect-hunt runs on a GPT model through codex (cold_read_codex__mini_agent_setup.json,
-codex_reader_run.py), and the other two on a Claude model (cold_read__mini_agent_setup.json). --model puts every reader on that model.
+codex_reader_run.py), and the other two on a Claude model (cold_read__mini_agent_setup.json). --model puts every reader on that model, so it can't go with --full.
 A read takes about 5 minutes, and up to 12.
 
 If defect-hunt fails in a fast read, for example because codex has no credits left, fast-clarify reads the doc in its
@@ -484,7 +484,7 @@ def build_run_cold_read_parser() -> ToolArgumentParser:
         help="give readers only the doc's text and metadata, without NN_glossary (for foundational and newcomer docs)",
     )
     p.add_argument("--account", default="claude", help="your nn-gdocs agent account, which reads NN_glossary and --doc (default: claude)")
-    p.add_argument("--model", help="run every reader on this model, instead of its own")
+    p.add_argument("--model", help="run every reader on this model, instead of its own (not with --full)")
     p.add_argument("--dry-run", action="store_true", help="read the doc and build the briefs; run no reader and write nothing")
     return p
 
@@ -642,6 +642,8 @@ def run_cold_read_cli(
     args = parser.parse_args(list(sys.argv[1:] if argv is None else argv))
     if args.title and args.doc:
         parser.error("--title is for --file; a Google Doc's own title is used")
+    if args.full and args.model is not None:
+        parser.error("--full and --model can't go together, because a full read takes models of two companies. Use --reader to name the readers instead")
     if args.model is not None and check_mini_agent_model(args.model):
         parser.error(f"--model: {check_mini_agent_model(args.model)}")
     warnings: list[str] = []

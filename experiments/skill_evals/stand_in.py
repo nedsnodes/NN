@@ -896,7 +896,7 @@ def cold_read() -> int:
     if args.doc:
         doc["read_text"] = text
         save("doc.json", doc)
-    log(event="cold_read", text=text, source="doc" if args.doc else "file")
+    log(event="cold_read", text=text, source="doc" if args.doc else "file", full=args.full)
     changes = json.loads((STATE / "cold_read_findings.json").read_text(encoding="utf-8"))
     target = Path(args.doc_change_list_file)
     target.write_text(json.dumps(changes, indent=1, ensure_ascii=False), encoding="utf-8")

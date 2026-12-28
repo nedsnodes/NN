@@ -164,6 +164,8 @@ def tool(tmp_path, capsys, monkeypatch):
         ["--doc_change_list_file", "o.json"],
         ["--file", "x.md"],
         ["--doc", "D", "--title", "t", "--doc_change_list_file", "o.json"],
+        ["--file", "x.md", "--doc_change_list_file", "o.json", "--full", "--model", "some-model"],
+        ["--file", "x.md", "--doc_change_list_file", "o.json", "--full", "--reader", "fast-clarify"],
         *[["--file", "x.md", "--doc_change_list_file", "o.json", f"--model={model}"] for model in ("", " ", "-m", " m", "m ")],
     ],
 )
@@ -199,11 +201,11 @@ def test_which_readers_run(tool, argv, readers):
     assert code == 0 and sorted(tool.started) == readers == sorted(row["reader"] for row in result["readers"])
 
 
-def test_a_full_read_has_models_of_two_companies_and_model_puts_all_readers_on_one(tool):
+def test_a_full_read_has_models_of_two_companies_and_model_puts_the_readers_on_one(tool):
     result = tool.file("--full")[1]
     assert tool.models["defect-hunt"].startswith("gpt-") and tool.models["fast-clarify"].startswith("claude-") and result["full"]
     assert {row["reader"]: row["model"] for row in result["readers"]} == tool.models
-    tool.file("--full", "--model", "some-model")
+    tool.file(*BOTH, "--model", "some-model")
     assert set(tool.models.values()) == {"some-model"}
 
 
