@@ -177,7 +177,9 @@
       "applied_suggestion_ids": []
     },
     "src/nn/pinfo/pinfo__AA.md": {
-      "applied_suggestion_ids": []
+      "applied_suggestion_ids": [
+        "suggest.db1yinppbmug"
+      ]
     },
     "src/nn/pinfo/prose_review/cold_read/docs/cold_read__HLD.md": {
       "applied_suggestion_ids": []

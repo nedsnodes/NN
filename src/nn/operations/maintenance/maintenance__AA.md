@@ -94,7 +94,7 @@ All of NN's scheduled jobs on the Mac. This list is complete, except that root's
 
 What is backed up: Timeshift copies ned-box's system and nedlern's home folder to /mnt/backup, a USB disk attached to ned-box. Root's cron starts it every full hour (/etc/cron.d/timeshift-hourly). A run usually takes 30 to 60 minutes. If one is still running at the next full hour, that hour gets no snapshot, so the newest finished snapshot can be more than 3 hours old.
 
-How long copies are kept: 24 hourly, 7 daily, 5 weekly and 12 monthly snapshots (/etc/timeshift/timeshift.json). The oldest is from 2026-08-14. A file that was made and deleted between two snapshots is in none of them.
+How long copies are kept: 72 hourly, 30 daily, 5 weekly and 12 monthly snapshots (/etc/timeshift/timeshift.json). The oldest is from 2026-08-14. A file that was made and deleted between two snapshots is in none of them.
 
 What isn't backed up:
 
@@ -115,7 +115,7 @@ To restore a file or folder on ned-box (only root can open the snapshots, and na
 
 - List the snapshots: sudo ls /mnt/backup/timeshift/snapshots. Each is named by its start time. Use only one that has an info.json file; one without it is still being made, or its run failed.
 - Find the file under SNAPSHOT/localhost, followed by its normal full path.
-- Copy it to a new place, never straight over the current file: sudo cp -a /mnt/backup/timeshift/snapshots/SNAPSHOT/localhost/FULL\_PATH NEW\_PLACE. Check the copy with sudo cmp, or a folder with sudo diff -r, compare it with the current file if there is one, and only then put it in place.
+- Copy it to a new place, never straight over the current file: sudo cp -a /mnt/backup/timeshift/snapshots/SNAPSHOT/localhost/FULL\_PATH NEW\_PLACE. Check the copy with sudo cmp, or a folder with sudo diff -r --no-dereference, compare it with the current file if there is one, and only then put it in place.
 - Never change or delete anything in /mnt/backup.
 
 To restore a file on the Mac:
