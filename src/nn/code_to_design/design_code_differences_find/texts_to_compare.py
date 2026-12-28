@@ -293,7 +293,8 @@ def find_quote_place(quote: str, texts: dict[str, str]) -> tuple[str, int, int] 
 
 def find_heading_above(text: str, line: int) -> str | None:
     """The nearest heading at or above the line, without its marks."""
-    headings = [shown for shown in text.splitlines()[:line] if re.match(r"#{1,6} ", shown)]
+    # Not splitlines: that also splits at a soft line break of a Google Doc, and find_quote_place doesn't count those.
+    headings = [shown for shown in text.split("\n")[:line] if re.match(r"#{1,6} ", shown)]
     return headings[-1].lstrip("#").strip() if headings else None
 
 

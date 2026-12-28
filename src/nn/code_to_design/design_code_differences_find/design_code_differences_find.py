@@ -61,13 +61,14 @@ ANSWERS = ("code", "design", "declined")
 CASE_HAPPENED = ("yes", "no", "not_checked")
 GIT_TIMEOUT_S = 60
 LOCK_WAIT_S = 30
-WHAT_TO_DO = (
-    "First look for an open pull request that changes one of the compared files: a contract is changed before its code, so a difference can be a change under way. "
-    "The program's manager decides each finding: change the code, or change the contract, or decline. Change a sentence of the contract only if it is wrong about "
-    "what the program should do, never just because the code does something else. Don't show the findings to a test_manager or test_coder, and don't put them "
-    "into a pull request: they quote the code, and the contract, which isn't public. If the contract changes, tell the test_manager which sentences. "
-    f"Then record each decision: uv run python -m {MODULE} record_answer ID {{{','.join(ANSWERS)}}} --case_happened {{{','.join(CASE_HAPPENED)}}} --reason TEXT"
-)
+WHAT_TO_DO = """\
+Before you decide, look for an open pull request that changes one of the compared files: a contract is changed before its code, so a difference can be a change under way.
+If you aren't the program's manager, give it the findings: it decides each one, by changing the code, changing the contract, or declining.
+If the contract differs from the code, change its sentence only if it is wrong about what the program should do, never just because the code does something else.
+If you change the contract, tell the test_manager which sentences changed.
+Never show the findings to a test_manager or test_coder, because they tell what the code does.
+Never put them into a pull request or the repo, because contracts aren't public.
+Once a finding is decided, record it. ANSWER is code, design or declined, and HAPPENED is yes, no or not_checked:"""
 
 Runner = Callable[..., subprocess.CompletedProcess]
 Finding = dict[str, Any]
@@ -187,16 +188,20 @@ def ask_model(paths: DesignCodeDifferencesPaths, brief: str, run: Runner) -> tup
     cost_usd = record.get("cost_usd") or 0.0
     if record.get("output_state") != "answered":
         raise CompareError(f"the model failed ({record.get('output_state')}): {'; '.join(record.get('reasons') or []) or 'no reason given'}", cost_usd)
-    differences = (record.get("answer") or {}).get("differences")
-    if not isinstance(differences, list) or not all(map(is_difference, differences)):
-        raise CompareError("the model's answer has the wrong form: it isn't a list of differences with title, design, code, difference and case", cost_usd)
+    answer = record.get("answer") or {}
+    differences = answer.get("differences")
+    if answer.get("output_state") != "compared" or not isinstance(differences, list) or not all(map(is_difference, differences)):
+        raise CompareError(
+            "the model's answer has the wrong form: it isn't output_state compared and a list of differences with title, design, code, difference and case",
+            cost_usd,
+        )
     return differences, cost_usd
 
 
 def is_difference(item: object) -> bool:
     if not isinstance(item, dict) or not all(isinstance(item.get(key), str) for key in ("title", "difference", "case")):
         return False
-    return all(item.get(key) is None or isinstance(item[key], str) for key in ("design", "code"))
+    return all(key in item and (item[key] is None or isinstance(item[key], str)) for key in ("design", "code"))
 
 
 def find_last_change(repo: Path, file: str, first: int, last: int, run: Runner) -> str | None:
@@ -255,6 +260,12 @@ def save_findings(paths: DesignCodeDifferencesPaths, texts: TextsToCompare, find
     return numbered
 
 
+def build_what_to_do(findings: list[Finding]) -> str:
+    """One instruction on each line, and then the command for each finding."""
+    commands = [f'uv run python -m {MODULE} record_answer {finding["id"]} ANSWER --case_happened HAPPENED --reason "REASON"' for finding in findings]
+    return "\n".join([WHAT_TO_DO, *commands])
+
+
 def compare(paths: DesignCodeDifferencesPaths, options: argparse.Namespace, now: datetime, run: Runner, output: dict[str, Any]) -> None:
     """Make the comparison, or plan it, and fill in output."""
     if options.files:
@@ -278,7 +289,7 @@ def compare(paths: DesignCodeDifferencesPaths, options: argparse.Namespace, now:
     output["changed"] = bool(found)
     output["output_state"] = "found" if found else "none_found"
     if found:
-        output["what_to_do"] = WHAT_TO_DO
+        output["what_to_do"] = build_what_to_do(output["findings"])
 
 
 def run_compare(paths: DesignCodeDifferencesPaths, options: argparse.Namespace, run: Runner) -> dict[str, Any]:
