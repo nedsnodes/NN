@@ -118,7 +118,9 @@ def _watcher(tmp_path: Path, capsys: pytest.CaptureFixture[str], *, doc_ids: lis
 
     def run_once(option: str = "--once") -> str:
         argv = ["--state", str(tmp_path / "state.json"), "--nn-gdocs-bin", "/made-up/nn-gdocs", option]
-        assert run_doc_change_watcher_cli(argv, run_command=run_command, now=lambda: NOW, sleep=print, send_message=print) == 0
+        fakes = {"now": lambda: NOW, "sleep": print, "send_message": print, "replace": pytest.fail}
+        fakes["loaded_code"] = SimpleNamespace(is_new_code_ready=lambda: False)
+        assert run_doc_change_watcher_cli(argv, run_command=run_command, **fakes) == 0
         return capsys.readouterr().out
 
     assert run_once() == ""
