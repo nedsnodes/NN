@@ -15,7 +15,7 @@ from pathlib import Path
 from nn.agent_systems.named_agents.named_agent_context_handoff_hook import find_session_handoff_note, find_session_record
 from nn.agent_systems.named_agents.named_agent_github_app import NAMED_AGENT_GITHUB_APP_STATE_FOLDER
 from nn.agent_systems.named_agents.named_agent_start_context import Runner
-from nn.common.nn_agents_config__common import NN_AGENTS_CONFIG_FILE_NAME
+from nn.common.nn_agents_config__common import NN_AGENTS_CONFIG_FILE_NAME, NnAgentsConfigError, read_nn_agents_config
 from nn.common.prompt_file__common import PromptFileError, read_prompt_file
 from nn.identity_and_security.github_token_mint.github_token_mint import GITHUB_APP_FOLDER
 
@@ -174,6 +174,21 @@ def check_named_agent_can_start(name: str, account: str, paths: NamedAgentStartP
 
 def print_named_agent_start_note(note: str) -> None:
     print(f"{NAMED_AGENT_START_TOOL_NAME}: {note}", file=sys.stderr)
+
+
+def read_is_agent_in_config_list(name: str, config: Path, key: str, nobody: str) -> tuple[bool, str]:
+    """(whether key in the config is "all" or a list with NAME, a warning that begins with nobody if the config is wrong, so that no agent counts)."""
+    if not config.exists():
+        return False, ""
+    try:
+        agents = read_nn_agents_config(config).get(key, [])
+    except NnAgentsConfigError as error:
+        return False, f"{nobody} until this is corrected: {error}"
+    if agents == "all":
+        return True, ""
+    if isinstance(agents, list) and all(isinstance(agent, str) for agent in agents):
+        return name in agents, ""
+    return False, f'{nobody}, because {key} in {config} is {agents!r}. Make it "all" or a list of agents\' names'
 
 
 if __name__ == "__main__":
