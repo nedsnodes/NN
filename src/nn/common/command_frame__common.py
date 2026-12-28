@@ -34,11 +34,14 @@ class ToolArgumentParser(argparse.ArgumentParser):
         self.exit(COULD_NOT_ANSWER_EXIT_CODE, f"{self.tool_name}: error: {message}\n")
 
 
-def print_tool_output(tool_name: str, output: Mapping[str, Any], exit_codes: Mapping[str, int], *, state_field: str = "output_state") -> int:
+def print_tool_output(
+    tool_name: str, output: Mapping[str, Any], exit_codes: Mapping[str, int], *, state_field: str = "output_state", one_line: bool = False
+) -> int:
     """Print output as JSON on stdout and, unless its state's exit code is 0, that state and the reasons as one line on stderr; return the exit code.
 
     exit_codes: the exit code of each state; a state that isn't in it, such as "error", gives 2.
     state_field: the field that decides the exit code. A wrapper of an outside program passes "state".
+    one_line: print the JSON on one line, for a log that gets one line for each run.
     """
     state = output[state_field]
     exit_code = exit_codes.get(state, COULD_NOT_ANSWER_EXIT_CODE)
@@ -46,5 +49,5 @@ def print_tool_output(tool_name: str, output: Mapping[str, Any], exit_codes: Map
         summary = ": ".join(part for part in (state, "; ".join(output.get("reasons") or [])) if part)
         print(f"{tool_name}: {' '.join(summary.split())}", file=sys.stderr)
     # A lone surrogate, as in a file name that isn't UTF-8, can't be printed; backslashreplace makes it a JSON escape.
-    print(json.dumps(output, indent=2, ensure_ascii=False).encode("utf-8", "backslashreplace").decode("utf-8"))
+    print(json.dumps(output, indent=None if one_line else 2, ensure_ascii=False).encode("utf-8", "backslashreplace").decode("utf-8"))
     return exit_code
