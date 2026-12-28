@@ -525,8 +525,7 @@ MODULE = "python -m nn.operations.maintenance.transcript_search"
             True,
         ),
         (
-            "usage: sudo -n -u nn-merge-gate /usr/local/bin/nn-merge-gate merge\n       [-h] [--dry-run] number\n"
-            "merge_gate_launch: error: argument number: invalid int value: 'abc'",
+            "usage: sudo -n -u nn-merge-gate /usr/local/bin/nn-merge-gate merge\n       [-h] [--dry-run] number\nmerge_gate_launch: error: argument number: invalid int value: 'abc'",
             True,
         ),
         ("transcript_search: error: NnGdocsError: the server answered 503", False),
