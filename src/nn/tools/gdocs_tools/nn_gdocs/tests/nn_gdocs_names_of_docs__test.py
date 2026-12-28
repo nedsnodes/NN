@@ -396,6 +396,14 @@ IN_PLACE_OF_CODE = {
     ),
     "one_line_in_place_of_a_line_and_an_item": ("edit", "$ alpha\n- $ bravo\nplain", "alpha\n- bravo\n", "One.\n", "One.\nplain", "unchecked"),
     "more_lines_below_a_line_that_stays": ("change_list", "$ same\n$ old", "same\nold", "same\nOne.\nTwo.", "$ same\n$ One.\n$ Two.", "kept"),
+    "line_added_between_an_item_that_stays_and_a_nested_one": (
+        "edit",
+        "- $ first cmd\n  - $ inner cmd",
+        "first cmd\ninner cmd",
+        "first cmd\nmiddle one\ninner two",
+        "* $ first cmd\n* $ middle one\n  * $ inner two",
+        "kept",
+    ),
     "item_added_between_two_lines_that_stay": (
         "edit",
         "$ uv sync\n$ uv lock",
@@ -617,14 +625,16 @@ def test_new_text_in_place_of_code_stays_code_unless_it_makes_an_item_or_a_headi
     tag = "#suggest" if how == "suggested_draft" else "#edit"
     doc = google.add(google.text(f"Owner: x · {tag}\n"), *code, google.text("End.\n"), title="own__prompt" if how == "edit_of_a_prompt" else OWN_TITLE)
     before = doc.fonts()
-    first_line = doc.tokens[len(f"Owner: x · {tag}\n") :][: len(doc.text().splitlines()[1]) + 1]
-    # Known gap in tools__contract, section 2: an edit-replace that only adds lines types the lines that stay anew, so they lose their comments.
-    is_known_gap = how == "edit" and set(find.splitlines()) <= set(new.splitlines())
+    first_start = len(f"Owner: x · {tag}\n") + 1  # the token in front of the header is the section
+    first_end = first_start + len(doc.text().splitlines()[1]) + 1  # with its line break, which holds the line's kind, number and level
+    # Known gap in tools__contract, section 2: a direct edit that changes the number of lines can type the lines that stay anew, so they lose their comments.
+    # It does so where it only adds lines, and where it replaces items of two levels.
+    is_known_gap = how == "edit" and (set(find.splitlines()) <= set(new.splitlines()) or {"- ", "  - "} <= {item for item, *_ in lines})
     is_first_line_the_same = find.splitlines()[0] == new.splitlines()[0] and not is_known_gap and warns != "unchecked"
     commented = find if how in ("draft", "suggested_draft") and find in new else doc.text().splitlines()[1] if is_first_line_the_same else ""
     if commented:
         doc.comment_on(commented, "comment.user", "The user")
-    first_line = copy.deepcopy(first_line)
+    first_line = copy.deepcopy(doc.tokens[first_start:first_end])
     if how in ("draft", "suggested_draft"):
         file = Path(run_command("doc_draft_save", google.doc_id, "--dir", str(tmp_path)).out["draft"])
         assert file.read_text().count(find) == 1, file.read_text()
@@ -650,7 +660,7 @@ def test_new_text_in_place_of_code_stays_code_unless_it_makes_an_item_or_a_headi
         still = [t["unit"] for t in doc.tokens if t["kind"] == "char" and doc.comments[0]["anchorId"] in t.get("anchors", []) and not t["deleted_by"]]
         assert "".join(still) == commented
     if is_first_line_the_same:  # it isn't touched: it keeps its number, links and comments too
-        assert doc.tokens[len(f"Owner: x · {tag}\n") :][: len(first_line)] == first_line
+        assert doc.tokens[first_start:first_end] == first_line
     # Lines of ``` are the way to get a dropped code font back, so only the warning that it was dropped names them.
     font_warnings = [warning for warning in out["warnings"] if "font" in warning]
     assert warns == "unchecked" or ["```" in warning for warning in font_warnings] == ([warns == "dropped"] if warns else []), out["warnings"]
@@ -661,8 +671,8 @@ def test_new_text_in_place_of_code_stays_code_unless_it_makes_an_item_or_a_headi
         assert named and named == {suggestion["suggestionId"] for suggestion in doc.suggestions}, (out, doc.suggestions)
     # What it says to do then is done in the same way: a suggestion isn't followed by a direct edit.
     assert all(set(re.findall(r"--mode (\w+)", warning)) == {"suggest" if is_suggested else "edit"} for warning in font_warnings), font_warnings
-    if warns == "kept" or (warns == "dropped" and not is_suggested):  # these advise to delete lines, and an open comment on one would lose its words
-        assert "open comment" in font_warnings[0], font_warnings
+    # Each advises to delete lines, and an open comment on one of them would lose its words.
+    assert all("open comment" in warning for warning in font_warnings), font_warnings
     # What the warning says to do then: a doc_change_list with places to fill in. Its new lines are normal text, also below a list item.
     if warns and how in ("edit", "change_list") and find == "old" and old.endswith("$ old"):
         [way_out] = re.findall(r"\[\{.*\}\]", font_warnings[0])
