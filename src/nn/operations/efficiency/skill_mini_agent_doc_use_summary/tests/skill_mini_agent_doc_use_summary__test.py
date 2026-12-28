@@ -219,12 +219,12 @@ def compaction() -> JSONObject:
     return {"type": "system", "subtype": "compact_boundary", "timestamp": IN_WEEK, "entrypoint": "cli"}
 
 
-def price_of_text(tokens: int) -> float:
-    return price_turn(MODEL, {"cache_creation_input_tokens": tokens})
+def price_of_text(tokens: int, model: str = MODEL) -> float:
+    return price_turn(model, {"cache_creation_input_tokens": tokens})
 
 
-def later_price_of_text(tokens: int, later_requests: int) -> float:
-    return later_requests * price_turn(MODEL, {"cache_read_input_tokens": tokens})
+def later_price_of_text(tokens: int, later_requests: int, model: str = MODEL) -> float:
+    return later_requests * price_turn(model, {"cache_read_input_tokens": tokens})
 
 
 def mini_agent_run(kind: str, program: str) -> JSONObject:
@@ -318,9 +318,9 @@ def test_send_messages_only_efficiency_manager_and_reports_a_failure(
     exit_code: int,
     output_state: str,
 ) -> None:
-    machine.add_transcript("tools_manager", "s1", [*read_doc("costly__AA", "x" * 4_000_000), *requests("later", 3)])
+    machine.add_transcript("tools_manager", "s1", [*read_doc("cheap__AA"), *read_doc("costly__AA", "x" * 4_000_000), *requests("later", 3)])
     machine.add_mini_agent_runs(mini_agent_run("cold_reader", "run_cold_read"))
-    run = FakeRun(["costly__AA", "unused__AA"], send_exit_code=send_exit_code)
+    run = FakeRun(["cheap__AA", "costly__AA", "unused__AA"], send_exit_code=send_exit_code)
 
     assert machine.summarize(run, "--send") == exit_code
 
@@ -334,7 +334,11 @@ def test_send_messages_only_efficiency_manager_and_reports_a_failure(
     [line] = [line for line in text.splitlines() if "costly__AA" in line]
     for part in (f"{costly['price']:.2f}", f"{costly['later_price']:.2f}", "1,000,000"):
         assert part in line
+    assert text.index("costly__AA") < text.index("cheap__AA")
+    [line] = [line for line in text.splitlines() if "cold_reader" in line]
+    assert "tokens unknown" in line
     assert printed["warnings"]
+    assert json.loads((machine.home / SUMMARY_FILE).read_text())["warnings"] == printed["warnings"]
     for part in ("2026-12-14", "2026-12-21", str(machine.home / SUMMARY_FILE), "unused__AA", *printed["warnings"]):
         assert part in text
 
@@ -381,6 +385,7 @@ def test_a_typed_skill_counts_under_its_own_name_and_a_call_repeated_after_a_res
                 user_message(typed.replace("typed", "typed_long_ago")),
                 skill_text("typed_long_ago"),
                 *skill_call("called", "called"),
+                *tool_call("without_text", "Skill", {"skill": "without_text"}),
             ]
         )
     ]
@@ -430,10 +435,12 @@ def test_a_line_still_being_written_is_skipped_and_counted(machine: Machine, cap
     assert json.loads(capsys.readouterr().out)["unreadable_lines"] == 1
 
 
-@pytest.mark.parametrize("missing", ["nn-agents.json", "nn-gdocs sign-in"])
-def test_without_the_list_of_docs_it_exits_2_and_sends_nothing(machine: Machine, missing: str) -> None:
+@pytest.mark.parametrize("missing", ["nn-agents.json", "nn-gdocs sign-in", "transcripts"])
+def test_without_the_list_of_docs_or_the_transcripts_it_exits_2_and_sends_nothing(machine: Machine, missing: str) -> None:
     if missing == "nn-agents.json":
         (machine.home / ".config/nn-agents/nn-agents.json").unlink()
+    if missing != "transcripts":
+        machine.add_transcript("tools_manager", "s1", requests("other", 1))
     run = FakeRun([], list_exit_code=2 if missing == "nn-gdocs sign-in" else 0)
 
     assert machine.summarize(run, "--send") == 2
@@ -515,6 +522,7 @@ def test_the_logs_of_reviews_and_of_documentation_expert_count_with_their_tokens
 
 def test_a_text_costs_its_loading_and_each_later_request_until_a_compaction(machine: Machine) -> None:
     [call, result, text_line] = skill_call("skill", "merge")
+    first_model = call["message"]["model"] = "claude-haiku-5-5"
     skill_words = text_line["message"]["content"][0]["text"].ljust(4_000_000, "x")
     text_line["message"]["content"][0]["text"] = skill_words
     loaded = {
@@ -550,13 +558,13 @@ def test_a_text_costs_its_loading_and_each_later_request_until_a_compaction(mach
     summary = machine.summary()
     merge = summary["skill"]["merge"]
     assert merge["tokens_each"] == 1_000_000
-    assert merge["price"] == round(price_of_text(1_000_000), 2)
-    assert merge["later_price"] == round(later_price_of_text(1_000_000, 2), 2)
+    assert merge["price"] == round(price_of_text(1_000_000, first_model), 2)
+    assert merge["later_price"] == round(later_price_of_text(1_000_000, 2, first_model), 2)
     at_start = summary["loaded_doc"]["loaded__AA"]
-    assert at_start["price"] == round(price_of_text(500_000), 2)
-    assert at_start["later_price"] == round(later_price_of_text(500_000, 3), 2)
+    assert at_start["price"] == round(price_of_text(500_000, first_model), 2)
+    assert at_start["later_price"] == round(later_price_of_text(500_000, 3, first_model), 2)
     [skill_list] = summary["loaded_skill"].values()
-    assert skill_list["price"] == round(price_of_text(300_000), 2)
+    assert skill_list["price"] == round(price_of_text(300_000, first_model), 2)
     # The doc that costs most to load comes second, because the other one stays in the context.
     assert list(summary["doc"]) == ["kept_long", "read_just_before_a_compaction"]
     assert summary["doc"]["kept_long"]["later_price"] == round(later_price_of_text(1_000_000, 10), 2)
@@ -585,7 +593,9 @@ def test_a_forked_subagent_has_only_the_tokens_and_the_price_of_its_own_requests
 
 
 def test_led_by_names_what_stood_last_in_the_turn_when_the_agent_made_the_call(machine: Machine) -> None:
-    machine.add_skill("merge")
+    for skill in ("merge", "audit"):
+        machine.add_skill(skill)
+    queued = {"type": "queued_command", "prompt": "Read queued__AA too.", "origin": {"kind": "peer"}}
     first_call, first_result = read_doc("first__AA", r"See second__AA and third\_\_AA.")
     second_call, second_result = read_doc("second__AA")
     both = {**first_call["message"], "content": first_call["message"]["content"] + second_call["message"]["content"]}
@@ -594,32 +604,39 @@ def test_led_by_names_what_stood_last_in_the_turn_when_the_agent_made_the_call(m
         "tools_manager",
         "s1",
         [
-            user_message("Use the merge skill. Read first__AA, then after_a_reminder__AA. Leave named_earlier__AA."),
+            user_message("Use the merge skill. Read first__AA, then after_a_reminder__AA. Leave named_earlier__AA and counterpart__AA. Then audit it."),
             {**first_call, "message": both},
             first_result,
             second_result,
             *read_doc("third__AA"),
+            {"type": "attachment", "timestamp": IN_WEEK, "entrypoint": "cli", "attachment": queued},
+            *read_doc("queued__AA"),
             *read_doc("after_a_reminder__AA"),
+            *read_doc("part__AA"),
             *skill_call("skill", "merge"),
+            *skill_call("bare_word", "audit"),
             user_message("Go on.", origin=""),
             *read_doc("named_earlier__AA"),
             user_message("Read from_an_agent__AA.", origin="peer"),
             *read_doc("from_an_agent__AA"),
         ],
     )
-    titles = ["first__AA", "second__AA", "third__AA", "after_a_reminder__AA", "named_earlier__AA", "from_an_agent__AA"]
+    led_by = {
+        "first__AA": "user",
+        "second__AA": "own choice",
+        "third__AA": "page first__AA",
+        "queued__AA": "message from an agent",
+        "after_a_reminder__AA": "user",
+        "part__AA": "own choice",
+        "named_earlier__AA": "own choice",
+        "from_an_agent__AA": "message from an agent",
+    }
 
-    assert machine.summarize(FakeRun(titles)) == 0
+    assert machine.summarize(FakeRun(list(led_by))) == 0
 
     summary = machine.summary()
     assert summary["skill"]["merge"]["led_by"] == {"user": 1}
-    assert {title: list(entry["led_by"]) for title, entry in summary["doc"].items()} == {
-        "first__AA": ["user"],
-        "second__AA": ["own choice"],
-        "third__AA": ["page first__AA"],
-        "after_a_reminder__AA": ["user"],
-        "named_earlier__AA": ["own choice"],
-        "from_an_agent__AA": ["message from an agent"],
-    }
+    assert summary["skill"]["audit"]["led_by"] == {"own choice": 1}
+    assert {title: entry["led_by"] for title, entry in summary["doc"].items()} == {title: {leader: 1} for title, leader in led_by.items()}
     assert summary["doc"]["after_a_reminder__AA"]["turn_started_by"] == {"user": 1}
     assert summary["doc"]["named_earlier__AA"]["turn_started_by"] == {"program": 1}
