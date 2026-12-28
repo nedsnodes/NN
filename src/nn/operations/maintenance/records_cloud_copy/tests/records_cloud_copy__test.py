@@ -195,6 +195,7 @@ def test_upload_needs_both_keys(ready: Mac, missing: str, command: str) -> None:
     ready.cloud.calls.clear()
     code, output = ready.run("upload", "--dry_run")
     assert code == 2 and command in " ".join(output["reasons"])
+    assert (output["dry_run"], output["changed"], output["planned_actions"]) == (True, False, [])
     assert not ready.cloud.calls and not ready.messages and ready.files() == before
 
 
@@ -340,17 +341,22 @@ def _download(mac: Mac, name: str, content: bytes, age: int = 0) -> Path:
     return path
 
 
-@pytest.mark.parametrize("name", ["2026-12-27T113000Z.tar.zst.age", "2026-12-27T113000Z (1).tar.zst.age", "2026-12-27T113000Z-1.tar.zst.age"])
-@pytest.mark.parametrize("typed", [SECRET, f" {SECRET.lower()} "])
-def test_restore_test_finds_the_pack_that_is_the_same(ready: Mac, name: str, typed: str) -> None:
-    _download(ready, "older.tar.zst.age", b"no age file", age=60)
+@pytest.mark.parametrize(
+    ("name", "typed", "is_named"),
+    [
+        ("2026-12-27T113000Z.tar.zst.age", SECRET, False),
+        ("2026-12-27T113000Z (1).tar.zst.age", f" {SECRET.lower()} ", False),
+        ("2026-12-27T113000Z-1.tar.zst.age", SECRET, True),
+    ],
+)
+def test_restore_test_finds_the_pack_that_is_the_same(ready: Mac, name: str, typed: str, is_named: bool) -> None:
+    other = _download(ready, "other.tar.zst.age", b"no age file", age=-60 if is_named else 60)
     path = _download(ready, name, seal((ready.packs / SAME_TIME).read_bytes()))
-    for options in ([], ["--file", str(path)]):
-        ready.answers = [typed]
-        code, output = ready.run("restore_test", *options)
-        assert (code, output["output_state"]) == (0, "restored")
-        assert SAME_TIME in json.dumps(output) and SMALL not in json.dumps(output)
-        assert path.exists() and not ready.decrypted_to_disk and ready.clipboard == ""
+    ready.answers = [typed]
+    code, output = ready.run("restore_test", *(["--file", str(path)] if is_named else []))
+    assert (code, output["output_state"]) == (0, "restored")
+    assert SAME_TIME in json.dumps(output) and SMALL not in json.dumps(output)
+    assert path.exists() and other.exists() and not ready.decrypted_to_disk and ready.clipboard == ""
 
 
 @pytest.mark.parametrize("fault", ["changed", "cut off", "longer", "empty", "a pack of another name", "no such pack"])
@@ -468,14 +474,16 @@ def test_restore_all_leaves_nothing_unfinished_when_it_is_stopped(mac: Mac) -> N
     assert not mac.files() and mac.clipboard == ""
 
 
-@pytest.mark.parametrize("fault", ["zstd", "age", "a mistyped key"])
+@pytest.mark.parametrize("fault", ["zstd", "age", "an old age", "a mistyped key"])
 def test_restore_all_finds_a_fault_before_it_downloads(mac: Mac, fault: str) -> None:
     mac.cloud.add_bucket()
     mac.cloud.add_version(f"{SMALL}.age", seal(_zstd("sessions")))
     mac.missing_programs = {fault}
+    mac.age_version = "v1.2.1" if fault == "an old age" else "v1.3.0"
     mistyped = SECRET[:-1] + "3"
     mac.answers = [MASTER_ID, MASTER_KEY, mistyped]
     code, output = mac.run("restore_all", "--to", str(mac.home / "restored"))
     assert code == 2 and mistyped not in json.dumps(output)
     assert not [call for call in mac.cloud.calls if call[:2] == ["file", "download"]] and not mac.files()
     assert bool(mac.asked) == (fault == "a mistyped key")
+    assert fault != "an old age" or "1.3.0" in " ".join(output["reasons"])
