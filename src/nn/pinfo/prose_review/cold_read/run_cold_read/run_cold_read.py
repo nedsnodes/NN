@@ -263,7 +263,9 @@ def add_sentence_ids(text: str) -> str:
             starts += [end.end() for end in SENTENCE_END.finditer(block) if not (end[0][0] == "." and NO_SENTENCE_END.search(block[: end.start()]))]
         return "".join(f"[s{next(ids)}] {block[start:stop]}" for start, stop in itertools.pairwise([*starts, len(block)]))
 
-    return FENCED_BLOCK_OR_LINE.sub(tag, "\n".join(text.splitlines())) + "\n"
+    # nn-gdocs read gives a line break in a table cell as \x0b, which splitlines splits at too, so a row is kept whole.
+    lines = [part for line in text.split("\n") for part in ([line] if TABLE_ROW.fullmatch(line) else line.splitlines() or [""])]
+    return FENCED_BLOCK_OR_LINE.sub(tag, "\n".join(lines)) + "\n"
 
 
 def clean_anchor(anchor: object) -> str:
@@ -457,12 +459,21 @@ def usable_findings(answer: dict) -> list[dict] | None:
     return findings if all(isinstance(f, dict) and isinstance(f.get("problem"), str) and f["problem"].strip() for f in findings) else None
 
 
+def kept_findings(answer: dict) -> list[dict] | None:
+    """usable_findings after dropping each finding whose problem is a blank text, or None too if all are blank, because then the answer is lost."""
+    findings = answer.get("findings")
+    if not isinstance(findings, list):
+        return None
+    with_problem = [f for f in findings if not (isinstance(f, dict) and isinstance(f.get("problem"), str) and not f["problem"].strip())]
+    return usable_findings({"findings": with_problem or findings})
+
+
 def why_reader_failed(record: dict) -> tuple[str, str] | None:
     """The state and the reason of a reader that gave no usable findings, or None if it gave some or found nothing."""
     output_state = record.get("output_state")
     if output_state != "answered":
         return str(output_state), "; ".join(record.get("reasons") or []) or "it gave no answer"
-    if usable_findings(record["answer"]) is None:
+    if kept_findings(record["answer"]) is None:
         return "unparsed_answer", "its answer has no list of findings that each have a problem"
     return None
 
@@ -572,7 +583,7 @@ def _run(
     for reader, record in records.items():
         failure = why_reader_failed(record)
         output_state, why = failure or ("answered", "")
-        findings = None if failure else usable_findings(record["answer"])
+        findings = None if failure else kept_findings(record["answer"])
         row = {
             "reader": reader,
             "model": setups[reader].model,
@@ -600,6 +611,10 @@ def _run(
             )
         else:
             findings_by_reader[reader] = findings
+            if blank := len(record["answer"]["findings"]) - len(findings):
+                warnings.append(
+                    f"the {reader} reader gave {blank} of its {blank + len(findings)} findings with an empty problem. They were dropped. The read counts, so don't run it again for this."
+                )
     changes, unplaced = build_doc_change_list(findings_by_reader, target, label_suffix=", zero-context" if args.zero_context else "")
     _write_mini_agent_file_atomically(args.doc_change_list_file.resolve(), json.dumps(changes, indent=1, ensure_ascii=False) + "\n")
     result = {

@@ -24,8 +24,9 @@ from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
+from nn_gdocs.build_thread_requests__common import build_reply_comment_requests
 from nn_gdocs.comment_text_gone import comments_with_text_gone
-from nn_gdocs.google_docs_client import GoogleDocsClient, agent_account_matcher, build_reply_comment_requests
+from nn_gdocs.google_docs_client import GoogleDocsClient, agent_account_matcher
 from nn_gdocs.nn_gdocs_errors import RevisionConflictError
 
 MIN_AGE = timedelta(hours=48)

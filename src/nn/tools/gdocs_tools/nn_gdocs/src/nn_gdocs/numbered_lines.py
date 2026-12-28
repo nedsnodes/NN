@@ -13,21 +13,10 @@ from collections.abc import Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any
 
-from nn_gdocs.doc_text_index import (
-    _HEADING_LINE_RE,
-    _LIST_LINE_RE,
-    TextRange,
-    _has_deletion_marker,
-    _has_insertion_marker,
-    _keeps_marks_as_typed,
-    fence_after,
-    has_plain_numbers,
-    is_item_with_mark,
-    numbered_items,
-    paragraph_at,
-    select_tab,
-    split_at_line_breaks,
-)
+from nn_gdocs.doc_body_elements__common import TextRange, _has_deletion_marker, _has_insertion_marker, select_tab
+from nn_gdocs.doc_paragraph_marks__common import _HEADING_LINE_RE, _LIST_LINE_RE, fence_after, has_plain_numbers, numbered_items
+from nn_gdocs.doc_paragraph_place__common import _keeps_marks_as_typed, paragraph_at
+from nn_gdocs.doc_text_index import is_item_with_mark, split_at_line_breaks
 
 NUMBERED_LINE_RE = re.compile(r"^([1-9]\d{0,2})\. (?=\S)")
 ITEM_LINE_RE = re.compile(r"^([1-9]\d{0,2})\. (?=.*\S)")  # in the place of an item's words, which can start with a space or a tab
