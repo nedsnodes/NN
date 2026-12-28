@@ -37,6 +37,7 @@ TRIAL_AGENT = re.compile(r"trial|tmp|temp|zz|drill|pilot|test-")  # worktrees th
 _GDOCS_READ = re.compile(r"""\sread(?:\s+--[\w-]+(?:[ =](?:"[^"]*"|'[^']*'|(?!-)\S+))?)*\s+("[^"]+"|'[^']+'|[^\s|;&"'-][^\s|;&]*)""")
 _PROGRAM = re.compile(r"-m (?:\w+\.)*(\w+)")
 _FILE_READ = re.compile(r"(?:^|[|;&\n(]\s*)(?:cat|sed|head|tail|less|awk|git show)\b([^|;&\n>]*)(?=$|[|;&\n])")
+_ERROR_REDIRECT = re.compile(r"\s*2>>?\s*(?:&1|[^\s|;&)]+)")  # the text still goes to the agent
 _MARKDOWN = re.compile(r"""[^\s"'=:]+\.md\b""")
 _HERE_DOCUMENT = re.compile(r"<<-?\s*['\"]?(\w+).*?\n\s*\1\b", re.DOTALL)
 _DRIVE_ID = re.compile(r"[-\w]{25,}")  # those seen so far have 28 to 44 characters
@@ -266,7 +267,7 @@ def _list_docs_read(tool: str, given: dict[str, Any], docs: DocNames) -> Iterato
     if tool == "Read" and str(given.get("file_path")).endswith(".md"):
         yield str(given["file_path"])
     elif tool == "Bash":
-        command = _HERE_DOCUMENT.sub("", str(given.get("command") or ""))
+        command = _ERROR_REDIRECT.sub("", _HERE_DOCUMENT.sub("", str(given.get("command") or "")))
         if "nn-gdocs" in command:
             yield from (name for name in _GDOCS_READ.findall(command) if "$" in name or docs.find(name) != UNNAMED_DOC)
         for arguments in _FILE_READ.findall(command):

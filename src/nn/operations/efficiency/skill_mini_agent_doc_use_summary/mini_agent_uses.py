@@ -83,7 +83,7 @@ def list_mini_agent_uses(home: Path, gate_logs: Path = GATE_LOGS) -> Iterator[Us
                 state=str(run.get("output_state") or ""),
             )
     for name in ("pull_request_mini_agent_review.jsonl", "pull_request_review.jsonl"):
-        for review in read_log(gate_logs / name):
+        for number, review in enumerate(read_log(gate_logs / name)):
             family, usage = review.get("family"), review.get("usage") or {}
             if family == "claude":  # the first log has these with their price
                 continue
@@ -91,7 +91,7 @@ def list_mini_agent_uses(home: Path, gate_logs: Path = GATE_LOGS) -> Iterator[Us
             yield Use(
                 kind="mini_agent",
                 name=f"code-review by {family or 'claude'}",
-                id=f"{at}/{review.get('number')}/{family or 'claude'}",  # two reviewers can start at once
+                id=f"{name}/{number}",
                 at=at,
                 agent="",
                 session="",
