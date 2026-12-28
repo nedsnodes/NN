@@ -35,7 +35,6 @@ from typing import Any, Self
 from nn_gdocs.cold_read_check import cold_read_line
 from nn_gdocs.doc_header_edit import HEADER_DIRECT_REASON, is_calling_agent_settled, is_header_only, may_edit_header_directly
 from nn_gdocs.doc_name_links import CodeFontVerdict, DocNameLinker, NameFinder, find_no_names
-from nn_gdocs.doc_read_render import not_in_rendered_cell, render_table_cell
 from nn_gdocs.doc_text_index import (
     _HEADING_STYLES,
     CHECK_FOR_PAC,
@@ -94,6 +93,7 @@ from nn_gdocs.google_docs_client import (
 from nn_gdocs.nn_gdocs_errors import ApiNotFoundError, RevisionConflictError, WriteUnconfirmedError
 from nn_gdocs.notified_agents import asks_something, note_calling_agent
 from nn_gdocs.numbered_lines import ListItem, SettledText, list_items, settle_insertion
+from nn_gdocs.render_doc_read__common import not_in_rendered_cell, render_table_cell
 
 INLINE_CONTENT = ("textRun", "inlineObjectElement", *CHIP_WORDS)
 WAITS_FOR_USER = "waits_for_user"  # in a doc's result only until apply_doc_change_list has seen it

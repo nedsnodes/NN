@@ -40,7 +40,6 @@ from nn_gdocs.doc_header_edit import (
     notified_agents,
     suggestion_is_header_only,
 )
-from nn_gdocs.doc_markdown_export import render_accepted_markdown
 from nn_gdocs.doc_name_links import (
     CodeFontVerdict,
     DocNameLinker,
@@ -52,7 +51,6 @@ from nn_gdocs.doc_name_links import (
     load_doc_titles,
     load_glossary_terms,
 )
-from nn_gdocs.doc_read_render import collect_tab_suggestion_ids, render_document_markdown
 from nn_gdocs.doc_read_trim import threads_awaiting_agent
 from nn_gdocs.doc_text_index import (
     GREEN_TERM_STYLE,
@@ -84,9 +82,9 @@ from nn_gdocs.doc_text_index import (
     utf16_len,
     without_outer_lines,
 )
+from nn_gdocs.export_doc_markdown import render_accepted_markdown
 from nn_gdocs.human_edits_watch import IgnoredAccounts, resolve_ignored_accounts
 from nn_gdocs.junk_doc_check import junk_refusals
-from nn_gdocs.markdown_line_render import encode_markdown_url
 from nn_gdocs.nn_agents_config import green_glossary_id, nn_folder, website_docs
 from nn_gdocs.nn_gdocs_errors import (
     ApiNotFoundError,
@@ -120,6 +118,8 @@ from nn_gdocs.numbered_lines import (
     settle_whole_text,
     split_number_marks,
 )
+from nn_gdocs.render_doc_read__common import collect_tab_suggestion_ids, render_document_markdown
+from nn_gdocs.render_markdown_line__common import encode_markdown_url
 from nn_gdocs.table_column_widths_fit import CellText, fit_column_widths_with_fewest_splits, measure_cell
 
 DOCS_API = "https://docs.googleapis.com/v1/documents"

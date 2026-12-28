@@ -8,7 +8,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from nn_gdocs.doc_text_index import CODE_BLOCK_EDGE, _flatten_tabs, _is_monospace_font, _is_numbered, select_tab, shown_list_marks
-from nn_gdocs.markdown_line_render import _escape_line_start, _render_styled_runs, _split_runs_whitespace, encode_markdown_url
+from nn_gdocs.render_markdown_line__common import _escape_line_start, _render_styled_runs, _split_runs_whitespace, encode_markdown_url
 
 _HEADING_PREFIX_MAP = {
     "TITLE": "# ",

@@ -25,7 +25,6 @@ from nn_gdocs.cold_read_check import cold_read_line
 from nn_gdocs.doc_change_list_apply import ChangeMode, apply_doc_change_list
 from nn_gdocs.doc_header_edit import is_header_only
 from nn_gdocs.doc_name_links import CodeFontVerdict, DocNameLinker
-from nn_gdocs.doc_read_render import IsShortLink
 from nn_gdocs.doc_text_index import (
     CODE_BLOCK_EDGE,
     LIST_MARKER,
@@ -48,6 +47,7 @@ from nn_gdocs.doc_text_index import (
 from nn_gdocs.google_docs_client import GoogleDocsClient, doc_name_linker, doc_url, how_to_change
 from nn_gdocs.nn_gdocs_errors import ExportTargetExistsError, RevisionConflictError, WriteUnconfirmedError
 from nn_gdocs.numbered_lines import ITEM_LINE_RE, NUMBERED_LINE_RE, SettledText, settle_insertion, split_number_marks
+from nn_gdocs.render_doc_read__common import IsShortLink
 
 _HEADING_MARKS = {"TITLE": "# ", **{f"HEADING_{n}": "#" * n + " " for n in range(1, 7)}}
 _ADDRESS = r"\(https?://(?:[^()\s]|\([^()\s]*\))+\)"
