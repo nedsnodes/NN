@@ -29,6 +29,7 @@ DEFAULT_LIMIT = 30
 SHOWN_OF_USER = 3000  # characters
 SHOWN_OF_AGENT = 300
 SHOWN_OF_QUESTION = 1000
+SHOWN_BEFORE_QUOTE = 100
 SHORT_ANSWER = 60  # A reply this short, such as "Yes", gets its topic from the question that it answers.
 NOT_SEARCHED = "It doesn't see what the user answered to the question tool or when they refused a tool call: use transcript_search for these."
 WORKERS = 8  # half of ned-box's processors
@@ -36,7 +37,8 @@ LAUNCH_OPENING = "Start up as "  # Launch texts from before 2026-12-10 don't say
 PARAGRAPH_BREAK = re.compile(r"\n\s*\n|\n(?=\s*(?:[-*]|\d+\.)\s)")
 # "asked the user" and the like introduce the agent's own question.
 USER_QUOTE = re.compile(
-    r"""(?<!asked )(?<!told )(?<!to )\bthe user\b[^"“”]{0,200}(?:[:,]|\b(?:said|says|wrote|answered))\s*(?:"(?P<straight>[^"]+)"|“(?P<curly>[^”]+)”)""",
+    r"(?<!asked )(?<!told )(?<!to )\b(?P<before>the user\b[^\"“”]{0,200}(?:[:,]|\b(?:said|says|wrote|answered)))\s*"
+    r"(?:\"(?P<straight>[^\"]+)\"|“(?P<curly>[^”]+)”)",
     re.IGNORECASE,
 )
 
@@ -114,7 +116,7 @@ def find_exchanges(dialog: SessionDialog, agent: str, session: str, pattern: re.
         lines = [f"AGENT: {text}" for text in agent_texts]
         lines.append(f"USER: {shorten(own_words, pattern, SHOWN_OF_USER)}")
         lines += [f"PASTED BY THE USER, maybe someone else's words: {shorten(text, pattern, SHOWN_OF_AGENT)}" for text in pasted]
-        answer = reports.get(turn.agent_turn)
+        answer = reports.get(turn.agent_turn) if turn.agent_turn else None  # 0: never read
         if answer and answer.timestamp >= timestamp:
             lines.append(f"AGENT: {shorten(answer.text, pattern, SHOWN_OF_AGENT)}")
         yield Exchange(to_pacific(timestamp), agent, session, tuple(lines), own_words)
@@ -126,9 +128,14 @@ def find_passed_on_quotes(dialog: SessionDialog, agent: str, session: str, patte
         if turn.speaker != f"MESSAGE FROM {LEADER}":
             continue
         for match in USER_QUOTE.finditer(turn.text):
+            if match["before"].rstrip(" :,").endswith("I asked"):
+                continue
             quote = hide_secrets(match["straight"] or match["curly"])
+            introduction = " ".join(hide_secrets(match["before"]).split())[-SHOWN_BEFORE_QUOTE:]  # so that a reader sees whose words they are
             if pattern.search(quote):
-                yield Exchange(to_pacific(timestamp), agent, session, (f"{LEADER} QUOTED THE USER: {shorten(quote, pattern, SHOWN_OF_USER)}",), quote)
+                yield Exchange(
+                    to_pacific(timestamp), agent, session, (f'{LEADER} QUOTED THE USER: …{introduction} "{shorten(quote, pattern, SHOWN_OF_USER)}"',), quote
+                )
 
 
 def search_session(record: Path, agent: str, pattern: re.Pattern[str]) -> tuple[list[Exchange], list[Exchange], str]:
