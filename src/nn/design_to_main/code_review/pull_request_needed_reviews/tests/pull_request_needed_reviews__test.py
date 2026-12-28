@@ -14,7 +14,7 @@ import pytest
 from nn.design_to_main.code_review.pull_request_agy_review.pull_request_agy_review import run_pull_request_agy_review_cli
 from nn.design_to_main.code_review.pull_request_codex_review.pull_request_codex_review import run_pull_request_codex_review_cli
 from nn.design_to_main.code_review.pull_request_mini_agent_review.pull_request_mini_agent_review import build_description_line
-from nn.design_to_main.code_review.pull_request_mini_agent_review.tests.review_tool_test_helpers__common import World
+from nn.design_to_main.code_review.pull_request_mini_agent_review.tests.review_tool_test_helpers__common import ClaudeError, World
 from nn.design_to_main.code_review.pull_request_needed_reviews.pull_request_needed_reviews import run_pull_request_needed_reviews_cli
 from nn.design_to_main.code_review.pull_request_review.pull_request_review import review_pull_request
 from nn.design_to_main.code_review.tests.code_review_test_helpers__common import (
@@ -117,7 +117,7 @@ class StartedAgy:
 class FakeLauncher:
     """The merge gate's launcher, given as run, and its start as start. Each reviewer does the same in every run, or a list with one thing for each run.
 
-    A thing to do is one of the words above, or the exit code, the result and the review on GitHub of a real tool's run.
+    A thing to do is one of the words above, or the exit code, the result and the review on GitHub, if there is one, of a real tool's run.
     during(reviewer) runs while the review does. agy_works says when an agy that was started with start does its work.
     """
 
@@ -172,10 +172,11 @@ class FakeLauncher:
         with self.lock:
             add_reviews(self.github, review)
 
-    def review(self, reviewer: str, does: str | tuple[int, dict, dict]) -> tuple[int, dict | None]:
+    def review(self, reviewer: str, does: str | tuple) -> tuple[int, dict | None]:
         if isinstance(does, tuple):
-            code, result, review = does
-            self.post(review)
+            code, result, *reviews = does
+            for review in reviews:
+                self.post(review)
             return code, result
         if does == NO_JSON:
             return 1, None
@@ -589,6 +590,16 @@ def test_when_both_codex_and_agy_fail_the_result_is_incomplete(run):
 def test_nobody_replaces_claude(run):
     code, result, launcher = run(claude=FAILS)
     assert (code, result["output_state"]) == (1, "incomplete") and sorted(launcher.ran) == ["agy", "claude", "claude", "codex"]
+
+
+@pytest.mark.parametrize(("branch", "agy", "state"), [("some_agent/a-task", YES, "incomplete"), ("codex/a-task", NO, NO)], ids=["alone", "beside a request"])
+def test_when_claude_has_hit_a_usage_limit_the_author_waits_for_the_reset_and_tells_nobody(run, tmp_path, capsys, branch, agy, state):
+    world = World(tmp_path, capsys)
+    world.claude = ClaudeError("You've hit your 5-hour limit · resets 7am (America/Los_Angeles)")  # a real message of headless claude
+    code, result, _ = run(github=FakeGitHub(branch=branch), claude=world.run(), agy=agy)
+    assert (code, result["output_state"]) == (1, state)
+    assert_says(result, "resets", "run this command again", "tell nobody")
+    assert not says(result, "code_review_system_manager")
 
 
 def test_the_author_does_not_replace_a_reviewer_that_fails_twice(run):
