@@ -28,7 +28,7 @@ MAX_WORDS_CHANGED = 30
 # The doc kinds that need no cold read (prose_review__AA, step 2), by the last part of the title, and the header tags that exempt a doc:
 # docs_system__AA says a #placeholder doc needs no cold read yet.
 _EXEMPT_TITLE_RE = re.compile(r"__(?:candidate|cold_read)\s*$")
-_EXEMPT_TAG_RE = re.compile(r"(?<![\w-])#(?:placeholder|dynamic|self[-_]readable|writers_own_notes)(?![\w-])")
+_EXEMPT_TAG_RE = re.compile(r"(?<![\w-])#(?:placeholder|dynamic|writers_own_notes)(?![\w-])")
 _WHEN = "When you've finished editing, and before you ask the user to read it, cold-read it once with the cold-read skill."
 
 

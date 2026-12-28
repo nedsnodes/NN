@@ -88,7 +88,6 @@ _DOC_TAGS = (
     "#zero_context",
     "#minimal_context",
     "#normal_context",
-    "#self_readable",
     "#writers_own_notes",
 )
 _DATED_TAG = r"#last[-_][a-z_-]+:[ \t]*(?:pending|\d{4}-\d{2}-\d{2}(?:T\d{2}:\d{2}Z)?)"

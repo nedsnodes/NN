@@ -1333,8 +1333,9 @@ def _masked(value: Any, mask: dict[str, Any]) -> Any:
     return {name: _masked(part, mask[name]) for name, part in value.items() if name in mask}
 
 
-def _error(status: int, message: str, name: str) -> httpx.Response:
-    return httpx.Response(status, json={"error": {"code": status, "message": message, "status": name}})
+def _error(status: int, message: str, name: str, *, details: list[dict[str, Any]] | None = None) -> httpx.Response:
+    error = {"code": status, "message": message, "status": name} | ({"details": details} if details else {})
+    return httpx.Response(status, json={"error": error})
 
 
 class FakeGoogle:
@@ -1360,8 +1361,9 @@ class FakeGoogle:
         self.before_write: Callable[[], None] | None = None
         self.after_write: Callable[[], None] | None = None
         self.after_read: Callable[[], None] | None = None  # the same, just after a read of a doc's text was answered
-        # How Google answers writes: an HTTP status, "FULL" for its answer when a doc is full, "NOT_SAVED" for HTTP 200 with comments or
-        # suggestions that weren't saved, or an exception for no answer.
+        # How Google answers writes: an HTTP status (403 as for an API that is switched off), "NOT_SHARED" for the Docs API's 403 when the doc
+        # isn't shared with the account, "FULL" for its answer when a doc is full, "NOT_SAVED" for HTTP 200 with comments or suggestions
+        # that weren't saved, or an exception for no answer.
         # With write_lands, it carries the write out first.
         self.write_failure: int | str | type[httpx.TransportError] | None = None
         self.write_lands = False
@@ -1376,7 +1378,7 @@ class FakeGoogle:
         self.read_failure: int | type[httpx.TransportError] | None = None
         self.properties_failure: int | type[httpx.TransportError] | None = None  # how each read of a doc's Drive properties alone fails
         self.list_failure: int | type[httpx.TransportError] | None = None
-        self.doc_failures: dict[str, int | type[httpx.TransportError]] = {}  # a doc's ID -> how reads of that doc alone fail
+        self.doc_failures: dict[str, int | str | bytes | type[httpx.TransportError]] = {}  # a doc's ID -> how reads of that doc alone fail
         # A doc's ID and what is asked of Drive about it (file, export, revisions, old_version or comments), or "changes" and a page's token -> how that alone fails.
         self.drive_failures: dict[tuple[str, str], int | type[httpx.TransportError]] = {}
         self.changes: list[dict[str, Any]] = []  # Drive's list of changes. A token is the number of changes that come before it
@@ -1452,13 +1454,16 @@ class FakeGoogle:
     def _fail(self, failure: int | str | bytes | type[httpx.TransportError], request: httpx.Request) -> httpx.Response:
         if isinstance(failure, bytes):
             return httpx.Response(403, content=failure)
+        if failure == "NOT_SHARED":
+            return _error(403, "The caller does not have permission", "PERMISSION_DENIED")
         if failure == "FULL":
             return _error(400, "Precondition check failed.", "FAILED_PRECONDITION")
         if failure == "NOT_SAVED":
             return httpx.Response(200, json={"replies": [{}], "commentUpdateState": "ALL_FAILED_UNKNOWN_REASON"})
         if isinstance(failure, int):
             names = {400: "INVALID_ARGUMENT", 403: "PERMISSION_DENIED", 404: "NOT_FOUND", 429: "RESOURCE_EXHAUSTED", 500: "INTERNAL", 503: "UNAVAILABLE"}
-            return _error(failure, "Something about the request.", names[failure])
+            info = {"@type": "type.googleapis.com/google.rpc.ErrorInfo", "reason": "SERVICE_DISABLED", "domain": "googleapis.com"}
+            return _error(failure, "Something about the request.", names[failure], details=[info] if failure == 403 else None)
         raise failure("the fake Google gave no answer", request=request)
 
     def _folder(self, folder_id: str) -> dict[str, Any]:
@@ -1705,10 +1710,11 @@ def run_command(google: FakeGoogle, _tool_modules: tuple[Path, dict[str, Any]], 
         exit_code = _tool_modules[1]["nn_gdocs.nn_gdocs__cli"].run_nn_gdocs_cli([*(["--account", account] if account else []), *argv])
         captured = capsys.readouterr()
         result = CommandResult(exit_code, json.loads(captured.out), captured.err)
-        if result.state in ("not_found", "conflict", "refused", "error") and "changes" not in result.out and "docs" not in result.out:
-            assert exit_code == (2 if result.state == "error" else 1), result
-            assert result.out["reasons"] and all(isinstance(reason, str) for reason in result.out["reasons"]), result
+        if result.state in ("not_found", "conflict", "refused", "error"):
             assert any(line.startswith("nn-gdocs: ") for line in captured.err.splitlines()), result
+            if "changes" not in result.out and "docs" not in result.out:
+                assert exit_code == (2 if result.state == "error" else 1), result
+                assert result.out["reasons"] and all(isinstance(reason, str) for reason in result.out["reasons"]), result
         elif result.state == "ok":
             assert exit_code == 0, result
         return result
