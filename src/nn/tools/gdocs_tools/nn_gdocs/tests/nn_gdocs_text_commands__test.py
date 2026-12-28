@@ -883,9 +883,11 @@ def test_overwriting_needs_the_live_version_and_no_other_editor(google, overwrit
     before = doc.snapshot()
     out = overwrite("NEW", "rev-4")
     assert out.get("output_state") == "conflict", out
-    doc.editors.append("user@example.com")
-    out = overwrite("NEW", "rev-5")
-    assert out.get("output_state") == "refused" and doc.snapshot() == before, out
+    (account,) = doc.editors
+    for editors in ([account, "user@example.com"], ["user@example.com", account]):  # oldest edit first
+        doc.editors = editors
+        out = overwrite("NEW", "rev-5")
+        assert out.get("output_state") == "refused" and doc.snapshot() == before, out
 
 
 def test_overwriting_needs_the_version_that_was_read(google, run_command, run_mcp_tool) -> None:
@@ -1003,6 +1005,15 @@ def test_a_refused_change_does_not_stop_the_others(google, run_command, tmp_path
     assert [statuses[1], *statuses[3:]] == ["not_found", "invalid", "invalid", "applied"], result
     assert [(c["index"], c["op"]) for c in result.out["changes"]][:4] == [(i, "replace") for i in range(4)]
     assert "four 5 six" in doc.view()
+
+
+@pytest.mark.parametrize(("elsewhere", "view"), [("one", "ONE TWO four five"), ("five", "one TWO four FIVE")], ids=["above", "below"])
+def test_a_change_that_overlaps_one_before_the_last_is_refused(google, run_mcp_tool, elsewhere, view) -> None:
+    doc = google.add(google.text(HEADER + "one two three four five\n"))
+    changes = [("two three", "TWO"), (elsewhere, elsewhere.upper()), ("three four", "FOUR")]
+    out = _apply(run_mcp_tool, google, *({"op": "replace", "find": find, "text": text} for find, text in changes))
+    assert [c["status"] for c in out["changes"]] == ["applied", "applied", "overlaps_other_change"] and out["output_state"] == "partly_applied", out
+    assert doc.view() == f"{HEADER}{view}\n"
 
 
 AFTER_ONE = {"op": "insert_after", "find": "one"}
