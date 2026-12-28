@@ -1092,3 +1092,43 @@ def test_a_line_of_the_log_that_cannot_be_read_stops_no_command(session: Session
     [rule] = [rule for rule in output["rules"] if rule["rule"] == "path_rules.file_name"]
     assert output["unreadable_lines"] == 1
     assert (rule["kept"], rule["false_alarm"]) == (1, 1)
+
+
+def test_a_long_program_file_is_named_once_a_session_and_only_if_the_branch_changes_it(session: Session, capsys: pytest.CaptureFixture[str]) -> None:
+    def commit() -> None:
+        _git(session.worktree, "add", ".")
+        _git(session.worktree, "commit", "--quiet", "--message", "x")
+
+    old, of_others, moved, grows = (f"{TOOLS}/{name}" for name in ("cut_lines.py", "join_lines.sh", "count_lines.py", "sort_lines.mjs"))
+    for path in (old, of_others, moved):
+        session.write(path, f"{path}\n" * 900)
+    commit()
+    session.write(of_others, "x\n" * 950)
+    commit()
+    _git(session.worktree, "update-ref", "refs/remotes/origin/main", "HEAD")
+    _git(session.worktree, "reset", "--quiet", "--hard", "HEAD~1")  # main is ahead of the branch
+    _git(session.worktree, "mv", moved, f"{TOOLS}/number_lines.py")
+    commit()
+    session.write(grows, "x\n" * 800)
+    session.write(f"{TOOLS}/tests/sort_lines__test.py", "x\n" * 900)
+    assert session.call() == ""
+
+    session.write(old, "x\n" * 901)
+    commit()
+    session.write(grows, "x\n" * 801)
+    before = _files(session.worktree)
+    note = session.call()
+    assert all(text in note for text in (old, "901", grows, "801", "tool_and_meta_tool_writing__AA", "keep_file"))
+    assert re.search("before[^.]* merge", note) and "the manager who owns the file" in note  # when to split a new file, and who splits one of main's
+    assert not any(text in note for text in (of_others, moved, "number_lines.py", "sort_lines__test.py"))
+    assert session.call() == "" and _files(session.worktree) == before
+
+    session.write(grows, "x\n" * 802)
+    _git(session.worktree, "add", ".")
+    for command in (["check_changes", "--staged"], ["check_changes", "--base", "origin/main"], ["check_path", grows]):
+        assert run_command(command, session.worktree, session.home) == 0
+        assert "length" not in capsys.readouterr().out
+    assert _keep(session, session.worktree / old, "Its parts share one table.") == 0
+    session.id = "a-later-session"
+    note = session.call()
+    assert grows in note and old not in note
