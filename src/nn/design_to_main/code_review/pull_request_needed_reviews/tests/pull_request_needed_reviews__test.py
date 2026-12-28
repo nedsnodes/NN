@@ -949,7 +949,13 @@ def post_during(github: FakeGitHub, starts: str, *reviews: dict) -> Callable[[st
 
 @pytest.mark.parametrize(
     ("looks_again", "verdict", "had_approved", "read"),
-    [("codex", YES, "claude", BEFORE), ("claude", YES, "codex", BEFORE), ("codex", YES, "claude", TODAYS), ("codex", NO, "claude", BEFORE)],
+    [
+        ("codex", YES, "claude", BEFORE),
+        ("claude", YES, "codex", BEFORE),
+        ("codex", YES, "claude", TODAYS),
+        ("codex", NO, "claude", BEFORE),
+        ("codex", NO, "claude", TODAYS),
+    ],
 )
 def test_a_first_request_by_agy_that_comes_during_a_second_look_stays_open(run, looks_again, verdict, had_approved, read):
     github = FakeGitHub()
@@ -959,7 +965,7 @@ def test_a_first_request_by_agy_that_comes_during_a_second_look_stays_open(run, 
     assert {review["reviewer"]: review["verdict"] for review in result["reviews"]} == {looks_again: verdict, had_approved: YES, "agy": NO}
     assert_says(result, "push", "decline", "description", "run this command again")  # the author answers agy first, also if codex repeats its request
     assert not says(result, "leave the description as it is") and not says(result, "nn-leader")
-    assert not says(result, AGY_AGREES)  # agy hasn't read why the author declined codex's findings
+    assert says(result, AGY_AGREES) == (verdict == NO and read == TODAYS)  # only then has agy read why the author declined what codex repeats
 
 
 DISMISSED_BY_A_PUSH = [posted("claude", YES, OLD, state="DISMISSED"), posted("codex", YES, OLD, state="DISMISSED")]
