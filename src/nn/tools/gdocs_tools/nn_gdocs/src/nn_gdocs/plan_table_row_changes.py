@@ -226,14 +226,14 @@ def _plan_table_row_insert(
         for r, row in enumerate(rows):
             if not row["startIndex"] <= at_index < row["endIndex"]:
                 continue
-            width = len(row.get("tableCells") or [])
-            if len(cells) != width:
-                raise ValueError(f"the table has {width} columns but cells has {len(cells)} entries")
             # Google makes the new row like the one that the request names. So a header row's new row goes in above the first ordinary row.
             is_header = (row.get("tableRowStyle") or {}).get("tableHeader")
             ordinary = next((n for n in range(r + 1, len(rows)) if not (rows[n].get("tableRowStyle") or {}).get("tableHeader")), None) if is_header else None
             like = r if ordinary is None else ordinary
             new_row = row["endIndex"] if ordinary is None else rows[ordinary]["startIndex"]
+            width = len(rows[like].get("tableCells") or [])
+            if len(cells) != width:
+                raise ValueError(f"the table has {width} columns but cells has {len(cells)} entries")
             table_loc: dict[str, Any] = {"index": el["startIndex"], **({"tabId": tab} if tab else {})}
             reqs: list[dict[str, Any]] = [
                 {
