@@ -34,6 +34,10 @@ NUMBERS = "10482 20593 30614 40725 50836 60947 71058 81169"
 SHORT_WORDS = "we go up to it as he is"
 LONG_IDENTIFIER = "qz7_Lantern-Tally_Xw"
 SHORT_IDENTIFIER = "qz8_Lantern-Tally_X"
+NN_IDENTIFIER = "vk3_Ferry-Timetable_Quarterly"
+FALSE_ALARM_IDENTIFIER = "hj5_Install-Package_Example"
+NN_COORDINATES = "52.11111, 13.22222"
+FALSE_ALARM_COORDINATES = "61.33333, 24.44444"
 CONTENT_200 = b"k" * 199 + b"\n"
 CONTENT_199 = b"m" * 198 + b"\n"
 NN_CONTENT = b"p" * 300 + b"\n"
@@ -78,9 +82,10 @@ class Machine:
         folders = [".local/bin", ".local/state/shims", "real_bin", "tools"]
         return {"HOME": str(self.home), "PATH": ":".join(str(self.home / folder) for folder in folders), "LANG": "C.UTF-8", "KEPT": "as it was"}
 
-    def run(self, command: list[str | Path], stdin: bytes) -> subprocess.CompletedProcess[bytes]:
+    def run(self, command: list[str | Path], stdin: bytes, folder: str = ".", GH_REPO: str | None = None) -> subprocess.CompletedProcess[bytes]:
+        environment = self.environment() | ({"GH_REPO": GH_REPO} if GH_REPO else {})
         before = list_files(self.home)
-        done = subprocess.run(command, input=stdin, capture_output=True, check=False, env=self.environment(), cwd=self.home, timeout=60)
+        done = subprocess.run(command, input=stdin, capture_output=True, check=False, env=environment, cwd=self.home / folder, timeout=60)
         after = {path: state for path, state in list_files(self.home).items() if not path.startswith(str(self.log))}
         before.pop(str(self.cache), None)
         if after.pop(str(self.cache), None):
@@ -93,10 +98,10 @@ class Machine:
         done = self.run([self.python, CHECK, *options], stdin.encode())
         return done.returncode, json.loads(done.stdout)
 
-    def gh(self, *arguments: str, stdin: bytes = b"") -> subprocess.CompletedProcess[bytes]:
+    def gh(self, *arguments: str, stdin: bytes = b"", folder: str = ".", GH_REPO: str | None = None) -> subprocess.CompletedProcess[bytes]:
         shutil.rmtree(self.log, ignore_errors=True)
         self.log.mkdir()
-        return self.run([self.home / ".local/bin/gh", *arguments], stdin)
+        return self.run([self.home / ".local/bin/gh", *arguments], stdin, folder, GH_REPO)
 
     def gh_calls(self) -> list[str]:
         return sorted(path.name for path in self.log.iterdir())
@@ -109,8 +114,9 @@ def machine_template(tmp_path_factory: pytest.TempPathFactory) -> Path:
         home / "Projects/first",
         {
             "deep/er/notes.txt": f"The {COPIED_WORDS} tonight.\n\n{SPLIT_WORDS}\n\n{UNCOMMITTED_WORDS}\n\n{SHORT_WORDS}\n\n{NUMBERS}\n",
-            "code.py": f"{LONG_IDENTIFIER} = 1\n{SHORT_IDENTIFIER} = 2\nwm4_Kettle-Drumming_Quayside_9 = 3\n",
-            "place.txt": "camp at 41.23456, -151.65432 by the rock\nboat at 35.63750, -122.00253 by the reef\n",
+            "code.py": f"{LONG_IDENTIFIER} = 1\n{SHORT_IDENTIFIER} = 2\nwm4_Kettle-Drumming_Quayside_9 = 3\n{NN_IDENTIFIER} = 4\n{FALSE_ALARM_IDENTIFIER} = 5\n",
+            "place.txt": f"camp at 41.23456, -151.65432 by the rock\nboat at 35.63750, -122.00253 by the reef\npier at {NN_COORDINATES} by the mill\n",
+            "barn.txt": f"barn at {FALSE_ALARM_COORDINATES} by the lake\n",
             ".gitignore": "ignored.txt\n",
             "ignored.txt": IGNORED_WORDS,
             "shared.txt": f"{NN_WORDS}\n\n{FALSE_ALARM_WORDS}\n",
@@ -134,7 +140,7 @@ def machine_template(tmp_path_factory: pytest.TempPathFactory) -> Path:
     )
     write_files(home, {"outside.txt": LINKED_WORDS})
     (home / "Projects/first/link.txt").symlink_to("../../outside.txt")
-    write_files(home / "NN", {"docs/public_timetable_of_ferries.txt": f"{NN_WORDS}\n{NAME}\n", "p.dat": NN_CONTENT})
+    write_files(home / "NN", {"docs/public_timetable_of_ferries.txt": f"{NN_WORDS}\n{NAME}\n{NN_IDENTIFIER}\n{NN_COORDINATES}\n", "p.dat": NN_CONTENT})
     git = ["git", "-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false", "-c", "core.hooksPath=/dev/null"]
     for arguments in (["init", "-q"], ["add", "."], ["commit", "-q", "-m", "start"]):
         subprocess.run([*git, *arguments], cwd=home / "NN", check=True, env={**os.environ, "HOME": str(home)})
@@ -159,7 +165,8 @@ def machine(machine_template: Path, tmp_path: Path) -> Machine:
     shutil.copytree(machine_template, home, symlinks=True)
     result = Machine(home)
     result.list_path.parent.mkdir(parents=True)
-    project = {"names": [NAME], "folders": ["~/Projects/first", str(result.second_folder)], "false_alarms": [FALSE_ALARM_TEXT, f"a {NAME}"]}
+    false_alarms = [FALSE_ALARM_TEXT, f"a {NAME}", f"call {FALSE_ALARM_IDENTIFIER}()", f"at {FALSE_ALARM_COORDINATES}"]
+    project = {"names": [NAME], "folders": ["~/Projects/first", str(result.second_folder)], "false_alarms": false_alarms}
     result.write_list({"projects": [project]})
     return result
 
@@ -201,6 +208,10 @@ HARMLESS_TEXTS = {
     "eight numbers": NUMBERS,
     "words in NN": NN_WORDS,
     "false alarm": FALSE_ALARM_WORDS,
+    "long identifier in NN": NN_IDENTIFIER,
+    "long identifier in a false alarm": FALSE_ALARM_IDENTIFIER,
+    "coordinates in NN": NN_COORDINATES,
+    "coordinates in a false alarm": FALSE_ALARM_COORDINATES,
     "words behind a link": LINKED_WORDS,
     "words in node_modules": MODULE_WORDS,
     "words in a lock file": LOCK_WORDS,
@@ -474,3 +485,123 @@ def test_without_a_real_gh_the_exit_is_127(machine: Machine, arguments: list[str
     done = machine.gh(*arguments)
     assert (done.returncode, machine.gh_calls()) == (127, [])
     assert done.stderr
+
+
+OWN, OWN_2, OTHER = "OwnOrg/Lantern", "OwnOrg/Quay.site", "someone/public"
+REMOTES = {
+    "own": [f"git@github.com:{OWN}.git"],
+    "two_own": [f"https://github.com/{OWN}.git", f"https://github.com/{OWN_2}"],
+    "other": [f"https://github.com/{OTHER}.git"],
+    "own_and_other": [f"https://github.com/{OWN}.git", f"git@github.com:{OTHER}.git"],
+    "no_remote": [],
+}
+
+
+@pytest.fixture(scope="session")
+def clones_template(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    """One Git repo for each entry of REMOTES, with those remotes."""
+    clones = tmp_path_factory.mktemp("clones")
+    for name, urls in REMOTES.items():
+        subprocess.run(["git", "init", "-q", "--template=", str(clones / name)], check=True)
+        for number, url in enumerate(urls):
+            subprocess.run(["git", "remote", "add", f"remote_{number}", url], cwd=clones / name, check=True)
+    return clones
+
+
+@pytest.fixture
+def machine_with_own_repos(machine: Machine, clones_template: Path) -> Machine:
+    shutil.copytree(clones_template, machine.home / "clones")
+    content = machine.read_list()
+    content["projects"][0]["repos"] = [OWN]
+    content["projects"].append({"names": ["Quibble Marsh"], "folders": [], "false_alarms": [], "repos": [OWN_2]})
+    machine.write_list(content)
+    return machine
+
+
+# Each call also gets a private title. The second value is the folder: "." isn't in a Git repo. The third is GH_REPO.
+CALLS_TO_OWN_REPOS = [
+    (["issue", "create", "--repo", OWN], "clones/other", OTHER),
+    (["issue", "create", f"--repo={OWN.lower()}"], "clones/other", None),
+    (["pr", "create", "-R", OWN], "clones/other", None),
+    (["pr", "create", f"-R{OWN}"], "clones/other", None),
+    (["pr", "create", f"-R={OWN}"], "clones/other", None),
+    (["pr", "create", "-dR", OWN], "clones/other", None),
+    (["pr", "create", f"-dR{OWN}"], "clones/other", None),
+    (["release", "create", "v1", "--repo", f"https://github.com/{OWN}"], ".", None),
+    (["label", "create", "a", "--repo", f"github.com/{OWN}"], ".", None),
+    (["workflow", "run", "w", "--repo", OWN_2], ".", None),
+    (["run", "rerun", "5", "--repo", OWN], ".", None),
+    (["issue", "comment", f"https://github.com/{OWN_2}/issues/5"], "clones/own", None),
+    (["issue", "comment", f"https://github.com/{OWN_2}/issues/5", "--repo", OWN], ".", None),
+    (["api", f"repos/{OWN}/issues"], "clones/other", None),
+    (["api", f"/repos/{OWN.upper()}/issues/5/comments"], "clones/other", None),
+    (["api", "-X", "PATCH", f"repos/{OWN}"], "clones/other", None),
+    (["pr", "create"], "clones/other", OWN),
+    (["pr", "create"], "clones/own", None),
+    (["pr", "create"], "clones/two_own", None),
+]
+
+
+@pytest.mark.parametrize(("arguments", "folder", "GH_REPO"), CALLS_TO_OWN_REPOS, ids=str)
+def test_a_call_to_the_projects_own_repos_runs_unchecked(machine_with_own_repos: Machine, arguments: list[str], folder: str, GH_REPO: str | None):
+    machine = machine_with_own_repos
+    call = [*arguments, "-f" if arguments[0] == "api" else "--title", f"title={NAME}"]
+    assert machine.gh(*call, folder=folder, GH_REPO=GH_REPO).returncode == 7
+    assert (machine.log / "arguments").read_bytes() == b"".join(argument.encode() + b"\0" for argument in call)
+
+
+# Most run in a clone of an own repo, so that a target that the wrapper overlooks lets the call through and fails the test.
+CALLS_THAT_MAY_GO_ELSEWHERE = [
+    (["issue", "create", "--repo", OTHER], "clones/own", OWN),
+    (["issue", "create", f"--repo={OTHER}"], "clones/own", None),
+    (["issue", "create", "--repo", f"https://github.com/{OTHER}"], "clones/own", None),
+    (["issue", "create", "--repo", f"{OWN}-public"], "clones/own", None),
+    (["issue", "create", "--repo", f"someone/{OWN.split('/')[1]}"], "clones/own", None),
+    (["issue", "--repo", OTHER, "create"], "clones/own", None),
+    (["pr", "create", "-R", OTHER], "clones/own", None),
+    (["pr", "create", f"-R{OTHER}"], "clones/own", None),
+    (["pr", "create", f"-R={OTHER}"], "clones/own", None),
+    (["pr", "create", "-dR", OTHER], "clones/own", None),
+    (["pr", "create", f"-dR{OTHER}"], "clones/own", None),
+    (["pr", "create", "--repo", OWN, "-R", OTHER], "clones/own", None),
+    (["pr", "create", "--repo", OTHER, "-R", OWN], "clones/own", None),
+    (["issue", "comment", f"https://github.com/{OTHER}/issues/5", "--repo", OWN], "clones/own", None),
+    (["pr", "comment", f"http://github.com/{OTHER}/pull/5#issuecomment-1"], "clones/own", OWN),
+    (["issue", "comment", f"https://github.com/{OWN}/issues/5", f"https://github.com/{OTHER}/issues/5"], "clones/own", None),
+    (["issue", "transfer", "5", OTHER, "--repo", OWN], "clones/own", None),
+    (["issue", "--repo", OWN, "transfer", "5", OTHER], "clones/own", None),
+    (["issue", "transfer", "5", OWN_2, "--repo", OWN], "clones/own", None),
+    (["gist", "create", "a.txt"], "clones/own", OWN),
+    (["repo", "edit", OWN], "clones/own", OWN),
+    (["project", "item-create", "1"], "clones/own", OWN),
+    (["secret", "set", "a", "--repo", OWN], "clones/own", OWN),
+    (["api", "gists"], "clones/own", OWN),
+    (["api", "graphql"], "clones/own", OWN),
+    (["api", f"repos/{OTHER}/issues"], "clones/own", OWN),
+    (["api", f"repos/{OWN}-public/issues"], "clones/own", None),
+    (["api", f"https://api.github.com/repos/{OTHER}/issues"], "clones/own", OWN),
+    (["api", f"repos/{OWN}/issues", f"/repos/{OTHER}/issues"], "clones/own", None),
+    (["pr", "create"], "clones/own", OTHER),
+    (["pr", "create"], "clones/other", None),
+    (["pr", "create"], "clones/own_and_other", None),
+    (["pr", "create"], "clones/no_remote", None),
+    (["pr", "create"], ".", None),
+    (["issue", "create", "--body", f"https://github.com/{OWN}/issues/3"], "clones/other", None),
+    (["issue", "create", "--body", f"https://github.com/{OWN}/issues/3"], ".", OTHER),
+    (["issue", "comment", f"https://github.com/{OWN}/issues/5"], "clones/no_remote", None),
+]
+
+
+@pytest.mark.parametrize(("arguments", "folder", "GH_REPO"), CALLS_THAT_MAY_GO_ELSEWHERE, ids=str)
+def test_a_call_that_may_go_to_another_repo_is_checked(machine_with_own_repos: Machine, arguments: list[str], folder: str, GH_REPO: str | None):
+    machine = machine_with_own_repos
+    done = machine.gh(*arguments, "-f" if arguments[0] == "api" else "--title", f"title={NAME}", folder=folder, GH_REPO=GH_REPO)
+    assert (done.returncode, machine.gh_calls()) == (1, [])
+
+
+@pytest.mark.parametrize("problem", ["not JSON", "unreadable"])
+def test_with_an_unreadable_list_no_repo_is_exempt(machine_with_own_repos: Machine, problem: str):
+    machine = machine_with_own_repos
+    break_list(machine, problem)
+    assert machine.gh("issue", "create", "--repo", OWN, "--title", "harmless").returncode == 1
+    assert machine.gh_calls() == []
