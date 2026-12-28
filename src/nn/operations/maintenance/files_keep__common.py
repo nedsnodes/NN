@@ -47,7 +47,10 @@ def list_files_to_keep(folder: Path, max_bytes: int, changed_since: float = 0.0,
                 continue
             if not stat.S_ISREG(status.st_mode) or status.st_size > max_bytes or status.st_ctime < changed_since or _SIGN_IN_FILE.fullmatch(file):
                 continue
-            (to_keep if os.access(path, os.R_OK) else unreadable).append(path)
+            if os.access(path, os.R_OK):
+                to_keep.append(path)
+            elif os.path.lexists(path):  # not one that has gone since lstat
+                unreadable.append(path)
     return sorted(to_keep), sorted(unreadable)
 
 

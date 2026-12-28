@@ -106,7 +106,8 @@ _VARIABLE = [
     (re.compile(r"\s+"), " "),
 ]
 _WRAPPERS = frozenset({"timeout", "env", "time", "nice", "sudo", "bash", "sh", "then", "do", "else", "!"})
-_SHELL_SYNTAX = frozenset({"cd", "echo", "true", "false", "done", "fi", "for", "while", "if", "export", "set", "sleep", "printf", "test", "["})
+_SHELL_SYNTAX = frozenset({"true", "false", "done", "fi", "for", "while", "if", "export", "set", "sleep"})
+_PRINTERS = frozenset({"cd", "echo", "printf", "test", "["})
 _READERS = frozenset({"tail", "head", "grep", "jq", "sed", "awk", "wc", "sort", "uniq", "cat", "tr", "cut", "xargs"})
 _VALUE_FLAGS = frozenset({"--account", "--repo", "-R", "-C", "--project", "--directory"})
 # The start of a hook's refusal before its reason. It would take most of a signature, so that refusals for different reasons look alike.
@@ -115,6 +116,9 @@ _HOOK_REFUSAL_START = re.compile(
     r"^(?:PreToolUse:\S+ hook error: (?:Refused by NN's agent_tool_call_check, and nothing was run: )?|Message not sent\. [\w-]+ )"
 )
 _QUOTED = re.compile(r"\"(?:[^\"\\]|\\.)*\"|'[^']*'", re.DOTALL)
+# NAME=PROGRAM, NAME="PROGRAM OPTIONS" or NAME='PROGRAM OPTIONS', as in G="$HOME/bin/nn-gdocs --account claude".
+_VARIABLE_SET = re.compile(r"(?:^|[;&|\s])(\w+)=(?:\"([^\"\n]*)\"|'([^'\n]*)'|([^\s;&|\"']+))")
+_VARIABLE_USED = re.compile(r"\$(?:(\w+)|\{(\w+)\})(?=\s|$)")
 
 
 @dataclass
@@ -140,23 +144,28 @@ def normalize(text: str) -> str:
 
 
 def name_command(tool: str, tool_input: str) -> str:
-    """The tool name, or for Bash the program (and NN module or subcommand) the last && / ; / | step ran."""
+    """The tool name, or for Bash the first python -m module, else the program (and subcommand) of the last step that does more than read or print."""
     if tool != "Bash":
         return tool
-    script = _QUOTED.sub("''", strip_heredocs(tool_input))
+    script = strip_heredocs(tool_input)
+    values = {name: double or single or bare for name, double, single, bare in _VARIABLE_SET.findall(script)}
+    script = _VARIABLE_USED.sub(lambda m: values.get(m.group(1) or m.group(2), m.group()), _QUOTED.sub("''", script))
     if match := re.search(r"python3?\s+-m\s+([\w.]+)", script):
         return f"python -m {match.group(1)}"
     steps = [step.split() for step in re.split(r"&&|\|\||;|\||\n", script) if step.split()]
     if not steps:
         return "Bash"
+    reader = ""  # the last step that only reads or prints, which names a command without any other step
     for words in reversed(steps):
         words = [w for w in words if w not in _WRAPPERS and not re.fullmatch(r"\w+=\S*|\d+|[(){}]", w)]
         while words and words[0].startswith("-"):
             words = words[1:]
-        if words and words[0] not in _SHELL_SYNTAX and words[0] not in _READERS and re.fullmatch(r"[\w./~-]+", words[0]):
+        if words and words[0] in _READERS | _PRINTERS:
+            reader = reader or words[0]
+        elif words and words[0] not in _SHELL_SYNTAX and re.fullmatch(r"(?!\$\w+$)[$\w./~-]+", words[0]):
             program = words[0].rsplit("/", 1)[-1]
             args = [w for i, w in enumerate(words[1:]) if not w.startswith("-") and not (i and words[i] in _VALUE_FLAGS)]
-            subs = [w for w in args if re.fullmatch(r"[a-z][a-z-]+", w)]
+            subs = [w for w in args if re.fullmatch(r"[a-z][a-z_-]+", w)]
             if program in ("nn-gdocs", "gh", "git", "systemctl", "tmux") and subs:
                 return f"{program} {subs[0]}"
             if program == "uv" and len(subs) >= 2:
@@ -164,7 +173,7 @@ def name_command(tool: str, tool_input: str) -> str:
             if program.startswith("python") and "-c" in words:
                 return "python -c"
             return program
-    return "shell"
+    return reader or "shell"
 
 
 def classify(tool: str, error: str) -> tuple[str, str]:
