@@ -223,8 +223,8 @@ AGENT_TAKES_OUT = _agent_replaces("Bravo two.\nCharlie", "Charlie")
         ([AGENT_TAKES_OUT, _person(("Bravo two.\n", "Charlie")), AGENT_TAKES_OUT], ["- Bravo two."], ["+ Bravo two."]),
         (
             [_person(("Alpha one.\n", "")), AGENT_TAKES_OUT, _person(("Bravo two.\n", "Charlie")), AGENT_TAKES_OUT],
-            ["- Alpha one.", "- Bravo two."],
-            ["+ Bravo two."],
+            ["- Alpha one."],
+            ["- Bravo two.", "+ Bravo two."],
         ),
         (
             [
