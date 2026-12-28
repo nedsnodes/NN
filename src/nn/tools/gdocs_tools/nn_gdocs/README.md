@@ -158,6 +158,9 @@ nn-gdocs -a agy read <DOC_ID>
 # Print only the lines that hold some words (any case), as plain text, each below its heading, and a table's row also below the table's first row:
 nn-gdocs -a agy read <DOC_ID> --lines_with "rate limit" --lines_with 429
 
+# A trial: in half of the Claude sessions, the first read of a page whose title ends in __contract, __HLD, __AA or __runbook prints the guide for writing such a page
+# on stderr, below the result. writing_guide_print.py has the table of kinds, and ~/.local/state/NN_logs/tools/writing_guide_prints.jsonl a line for each such read, in both halves.
+
 # Delete finished threads that this account started, for good (closed ones, and open comments whose text is gone and that end in an agent's Done).
 # Google keeps no copy, so first save all threads, and pass the newest createTime or updateTime in that copy as --not-newer-than, which refuses a thread with anything newer.
 # Look at the dry run, then run it again without --dry-run:
