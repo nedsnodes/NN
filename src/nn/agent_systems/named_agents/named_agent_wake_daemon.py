@@ -32,7 +32,7 @@ from pathlib import Path
 from typing import Any, NoReturn, TextIO
 
 from nn.agent_systems.named_agents.named_agent_message_wake_hook import DAEMON_PID_FILE_NAME, PARK_SESSION_SUFFIX, wake_requests_folder
-from nn.agent_systems.named_agents.named_agent_start import (
+from nn.agent_systems.named_agents.named_agent_start_inputs import (
     NAMED_AGENT_START_COMMAND,
     NAMED_AGENT_START_MODULE,
     NamedAgentAlreadyRunningError,

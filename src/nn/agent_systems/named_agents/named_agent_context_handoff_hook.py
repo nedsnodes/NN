@@ -150,7 +150,7 @@ def is_own_session(session_id: object, session_record: Path) -> bool:
 
 @dataclass(frozen=True)
 class ParkStatePaths:
-    """What build_park_waits_reminder uses of named_agent_start's NamedAgentStartPaths, which this file can't import."""
+    """What build_park_waits_reminder uses of named_agent_start_inputs' NamedAgentStartPaths, which this file can't import."""
 
     state_folder: Path
 

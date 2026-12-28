@@ -20,7 +20,7 @@ from pathlib import Path
 from typing import Any
 
 from nn.agent_systems.named_agents.named_agent_context_handoff_hook import SESSION_RECORD_FILE_NAME, find_session_record
-from nn.agent_systems.named_agents.named_agent_start import check_named_agent_start_argument
+from nn.agent_systems.named_agents.named_agent_start_inputs import check_named_agent_start_argument
 from nn.common.nn_agents_config__common import read_nn_agents_config
 from nn.tools.meta_tools.rename_or_move_everywhere.journal import Journal
 from nn.tools.meta_tools.rename_or_move_everywhere.name_matching import AGENT, NameMatcher
