@@ -296,6 +296,12 @@ DECISIONS = {
     "a review of the head stands": (6, [*before_round(6), posted("claude", YES)], {}, False),
     "claude requested changes last": (6, before_round(6, posted("claude", NO, ROUND_5_COMMIT)), {}, True),
     "claude and codex approved last": (6, [*before_round(6, posted("codex", YES, ROUND_5_COMMIT)), posted("claude", YES, ROUND_5_COMMIT)], {}, False),
+    "claude and codex approved last, and the push dismissed both": (
+        6,
+        [*before_round(5), *(posted(name, YES, ROUND_5_COMMIT, state="DISMISSED") for name in ("claude", "codex"))],
+        {},
+        False,
+    ),
     "only agy requested changes last": (
         6,
         [*before_round(6, posted("codex", YES, ROUND_5_COMMIT)), posted("agy", NO, ROUND_5_COMMIT)],
