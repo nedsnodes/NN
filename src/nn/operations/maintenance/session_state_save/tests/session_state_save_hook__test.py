@@ -29,7 +29,7 @@ START: Line = {"hook_event_name": "SessionStart", "source": "startup"}
 
 
 class Session:
-    """A temporary home folder with an agent's worktree, a real Git repository, and its temporary folder.
+    """A temporary home folder with an agent's worktree, a real Git repository, and its two temporary folders.
 
     The hook gets the real time unless a test sets another, because a file's status-change time is always real.
     """
@@ -40,6 +40,7 @@ class Session:
         self.state = home / ".local/state/nn-agents"
         self.temp = self.state / "claude_tmp/one"
         self.worktree = home / "NN-worktrees/one"
+        self.worktree_temp = self.worktree / "temp"
         self.errors = self.state / "maintenance_manager/session_state_save_errors.log"
         self.environment = {"CLAUDE_CODE_TMPDIR": str(self.temp), "CLAUDE_PROJECT_DIR": str(self.worktree)}
         self.clock: datetime | None = None
@@ -48,11 +49,11 @@ class Session:
         for name, value in {"GIT_CONFIG_GLOBAL": "/dev/null", "GIT_CONFIG_NOSYSTEM": "1"}.items():
             monkeypatch.setenv(name, value)
         self.temp.mkdir(parents=True)
-        # What makes a folder count as a copy of the NN repo, which is left out of the temporary folder but not of the worktree.
+        # What makes a folder count as a copy of the NN repo, which is left out of a temporary folder, but the worktree isn't.
         self.write(self.worktree / "pyproject.toml", b"[project]")
         self.write(self.worktree / "src/nn/a.py", b"a")
         self.write(self.worktree / "src/nn/b.py", b"b")
-        self.write(self.worktree / ".gitignore", b".venv\n")
+        self.write(self.worktree / ".gitignore", b".venv\n/temp/\n")
         self.git("init", "--quiet", "--initial-branch=task")
         self.commit()
 
@@ -125,7 +126,8 @@ class Session:
 
     def temporary(self) -> Files:
         """The temporary files that a moment should have now, in a test whose files are all kept unless they are too large."""
-        return self.files(*(path for path in self.temp.rglob("*") if path.is_file() and path.stat().st_size <= 1_000_000))
+        paths = [*self.temp.rglob("*"), *self.worktree_temp.rglob("*")]
+        return self.files(*(path for path in paths if path.is_file() and path.stat().st_size <= 1_000_000))
 
     def files(self, *paths: Path) -> Files:
         """What a tar file should hold of these files."""
@@ -139,7 +141,9 @@ class Session:
             for name in earlier["temp_gone"]:
                 temporary.pop(name, None)
             if earlier["saved_new"]:
-                temporary |= {name: entry for name, entry in self.saved(earlier["tar"]).items() if (self.home / name).is_relative_to(self.temp)}
+                for name, entry in self.saved(earlier["tar"]).items():
+                    if any((self.home / name).is_relative_to(folder) for folder in (self.temp, self.worktree_temp)):
+                        temporary[name] = entry
         inside_home = self.worktree.relative_to(self.home)
         uncommitted = {
             name: tar_name if tar_name in ("deleted", "left_out") else self.saved(tar_name)[str(inside_home / name)][1]
@@ -170,6 +174,8 @@ MOMENTS = [
     "nn-gdocs --account=claude edit-replace DOC --find a --replace b",
     "uv run python -m nn.design_to_main.git_and_github.task_to_pull_request open --title x --body-file f",
     "uv run python -m nn.design_to_main.git_and_github.pull_request_workflow_push x",
+    "uv run python -m nn.tools.meta_tools.rename_or_move_everywhere apply_titles names.json --docs all --journal j.jsonl",
+    "uv run python -m nn.tools.meta_tools.rename_or_move_everywhere apply_text names.json --docs all --journal j.jsonl",
     *(f"sudo -n -u nn-merge-gate /usr/local/bin/nn-merge-gate {verb} 7" for verb in ("merge", "needed-reviews", "review", "codex-review", "agy-review")),
     'GATE="/usr/local/bin/nn-merge-gate"; sudo -n -u nn-merge-gate "$GATE" review 7',
     "nn-gdocs -a claude edit-replace DOC --find a --replace b",
@@ -185,6 +191,7 @@ OTHER_COMMANDS = [
     "gh pr checks 7",
     "gh api repos/o/r/pulls/1",
     "uv run python -m nn.design_to_main.git_and_github.task_to_pull_request start x",
+    "uv run python -m nn.tools.meta_tools.rename_or_move_everywhere plan names.json --docs_file docs.json --plan_file plan.json",
     "~/.local/share/nn-gdocs-venv/bin/nn-gdocs --account claude read DOC",
     "nn-gdocs -a claude read DOC",
     "sudo -n -u nn-merge-gate /usr/local/bin/nn-merge-gate validate-app-keys",
@@ -240,14 +247,17 @@ def test_first_moment_saves_every_file_except_those_left_out(session: Session) -
         session.write(worktree / "new/.cache/x", b"a folder that is left out only of the temporary folder"),
         session.write(worktree / "staged.md", b"staged"),
     ]
+    ignored = session.write(session.worktree_temp / "folder/script.py", b"ignored by Git, but temporary")
     os.utime(kept[0], (1_000_000_000, 1_000_000_000))
     session.git("add", "staged.md")
     (worktree / "src/nn/b.py").unlink()
     secret = session.write(session.home / "secret", b"outside")
     for name in ("auth.json", "claude.json.backup", "a.key", ".git/config", "node_modules/a", "copy/pyproject.toml", "copy/src/nn/a.py"):
         session.write(temp / name, b"no")
-    session.write(temp / "too large", os.urandom(1_000_001))
-    (temp / "link").symlink_to(secret)
+        session.write(session.worktree_temp / name, b"no")
+    for folder in (temp, session.worktree_temp):
+        session.write(folder / "too large", os.urandom(1_000_001))
+        (folder / "link").symlink_to(secret)
     left_out = ["large.bin", "link", "nn.pem", ".credentials.json", "unreadable", "another repo"]
     session.write(worktree / "large.bin", os.urandom(1_000_001))
     (worktree / "link").symlink_to(secret)
@@ -264,7 +274,7 @@ def test_first_moment_saves_every_file_except_those_left_out(session: Session) -
         os.umask(before)
     assert line["tar"] == f"{session.called_at.astimezone(UTC):%Y-%m-%dT%H%M%SZ}.tar.gz"
     assert line["branch"] == "task"
-    assert session.saved(line["tar"]) == session.files(*kept)
+    assert session.saved(line["tar"]) == session.files(*kept, ignored)
     uncommitted = {str(path.relative_to(worktree)): line["tar"] for path in kept[3:]}
     assert {os.path.normpath(name): where for name, where in line["uncommitted"].items()} == uncommitted | dict.fromkeys(left_out, "left_out") | {
         "src/nn/b.py": "deleted"
@@ -295,8 +305,14 @@ def test_each_moment_can_be_reopened_after_later_ones(session: Session) -> None:
     moment([draft])
     (temp / "folder").rename(temp / "renamed")  # its file didn't change, but is at a new path
     moment([temp / "renamed/notes"])
-    (temp / "renamed/notes").unlink()
+    in_worktree = session.worktree_temp / "folder/notes"
+    in_worktree.parent.mkdir(parents=True)
+    (temp / "renamed/notes").rename(in_worktree)  # to the other temporary folder
     session.write(draft, bytes(1_000_001))  # too large now
+    moment([in_worktree])
+    session.write(in_worktree, b"n2")
+    moment([in_worktree])
+    in_worktree.unlink()
     moment([])
     session.write(draft, b"3")
     moment([draft])
