@@ -248,6 +248,8 @@ def plan(start):
         assert "results" not in out
         something = out["test_files"] or out["nn_gdocs_tests"]
         assert out["output_state"] == ("planned" if something else "nothing_to_run"), out
+        if something:
+            assert out["would_run"] == [*out["test_files"], *(["nn_gdocs"] if out["nn_gdocs_tests"] else [])]
         return out
 
     return _plan
@@ -1010,6 +1012,26 @@ def test_a_run_that_did_not_pass_adds_nothing_and_takes_nothing_away(worktree, o
     assert worktree.run()[1] == []
 
 
+@pytest.mark.parametrize("arguments", [["--passed_too"], ["--then-others"]])
+def test_a_failed_run_of_passed_tests_forgets_their_passes_and_no_others(worktree, arguments):
+    worktree.write(WHOLE)
+    worktree.commit()
+    worktree.write(BOTH)
+    worktree.commit()
+    worktree.run()
+    # Counted from the last commit, whole__test.py isn't affected.
+    worktree.run("--base", "HEAD^", *arguments, fake=FakeRun(5))
+    assert worktree.run()[1] == []
+    worktree.run("--base", "HEAD^", *arguments, fake=FakeRun(1))
+    fake = FakeRun()
+    assert worktree.run(fake=fake)[1] == _names("named")
+    assert fake.started == ["nn"]
+    worktree.run("--base", "HEAD^", *arguments, fake=FakeRun(gdocs=1))
+    fake = FakeRun()
+    worktree.run(fake=fake)
+    assert fake.started == ["gdocs"]
+
+
 @pytest.mark.parametrize(("name", "again"), [(WHOLE, _names("whole")), ("src/nn/zoo_new/zoo_newer.py", _names("inside", "whole"))], ids=["edited", "added"])
 def test_a_pass_does_not_count_for_what_changed_while_the_tests_ran(worktree, name, again):
     class _EditingRun(FakeRun):
@@ -1080,15 +1102,18 @@ def test_only_the_same_linked_worktree_remembers(repo, start, worktree, tmp_path
 
 def test_a_dry_run_is_planned_and_leaves_the_memory_as_it_was(worktree):
     worktree.write(WHOLE)
+    worktree.write(BOTH)
     assert worktree.run("--dry-run")[0]["output_state"] == "planned" and not worktree.memory().exists()
     worktree.run()
     before = worktree.memory().read_bytes()
-    for arguments, count in ([], 1), (["--passed_too"], 0), (["--then-others"], 0), (["--", "-k", "zoo"], 0):
+    every = [*_names("named", "whole"), "nn_gdocs"]
+    for arguments, count, would_run in ([], 2, []), (["--passed_too"], 0, every), (["--then-others"], 0, every), (["--", "-k", "zoo"], 0, every):
         out, _ = worktree.run("--dry-run", *arguments)
-        assert (out["output_state"], out["test_files"], out["passed_before_count"]) == ("planned", _names("whole"), count)
+        assert (out["output_state"], out["test_files"]) == ("planned", _names("named", "whole"))
+        assert (out["passed_before_count"], out["would_run"]) == (count, would_run)
     assert worktree.memory().read_bytes() == before
     worktree.memory().unlink()
-    assert worktree.run()[1] == _names("whole")
+    assert worktree.run()[1] == _names("named", "whole")
 
 
 # Errors.
