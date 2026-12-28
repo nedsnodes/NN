@@ -1012,7 +1012,7 @@ def test_a_run_that_did_not_pass_adds_nothing_and_takes_nothing_away(worktree, o
     assert worktree.run()[1] == []
 
 
-@pytest.mark.parametrize("arguments", [["--passed_too"], ["--then-others"]])
+@pytest.mark.parametrize("arguments", [["--passed_too"], ["--then-others"], ["--", "-k", "zoo"]])
 def test_a_failed_run_of_passed_tests_forgets_their_passes_and_no_others(worktree, arguments):
     worktree.write(WHOLE)
     worktree.commit()
