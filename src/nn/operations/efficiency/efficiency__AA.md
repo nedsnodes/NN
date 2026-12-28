@@ -75,7 +75,6 @@ Any change that adds to what agents load or carry (AGENTS.md, CLAUDE.md, a skill
 
 - Warm-start choices per harness (system-prompt file, fork, stateless).
 - Advisor consults (/advisor-consult) and cold-read tiers.
-- The bare-citation rewrite as a hook: what its output adds to context per call.
 - How long an idea waits before its author starts on it, and how long test writing takes by itself.
 
 ## 7. Running the Tools
