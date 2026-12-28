@@ -30,6 +30,7 @@ FAR = "src/nn/zoo_far/"
 START = "src/nn/zoo_start/"
 GDOCS = "src/nn/tools/gdocs_tools/nn_gdocs/"
 BOTH = GDOCS + "zoo_gdocs.py"  # NN's named__test.py names it, so a change to it starts both pytest runs.
+SKILL = ".agents/skills/zoo/SKILL.md"  # zoo_reader.py, which prompt__test.py imports, holds this whole path.
 
 TEST_FILES = {
     TESTS + "whole__test.py": "import nn.zoo.zoo_whole\n",
@@ -78,7 +79,7 @@ OTHER_FILES = {
     ZOO + "zoo_relative.py": "from . import zoo_sibling\nfrom .zoo_cousin import x\n",
     ZOO + "zoo_sibling.py": "",
     ZOO + "zoo_cousin.py": "x = 1\n",
-    ZOO + "zoo_reader.py": 'PROMPT = "zoo_rules__prompt.md"\nPAGES = "README.md SKILL.md"\n',
+    ZOO + "zoo_reader.py": 'PROMPT = "zoo_rules__prompt.md"\nPAGES = "README.md SKILL.md"\n' + f'PATH = "{SKILL}"\n',
     ZOO + "zoo_left.py": "import nn.zoo.zoo_right\n",
     ZOO + "zoo_right.py": "import nn.zoo.zoo_left\n",
     ZOO + "zoo_fixture.py": "",
@@ -97,6 +98,7 @@ OTHER_FILES = {
     FAR + "zoo_alone.md": "",
     FAR + "README.md": "",
     FAR + "SKILL.md": "",
+    SKILL: "",
     FAR + "zoo_alone__outside_dependency_test.py": "",
     FAR + "zoo_linked.service": "",
     FAR + "zoo_linked.timer": "",
@@ -387,6 +389,7 @@ def test_all_tests_run_and_reasons_name_each_cause(repo, plan, changed):
         FAR + "zoo_alone.md",
         FAR + "README.md",  # A test and a module that a test leads to name it, and SKILL.md too.
         FAR + "SKILL.md",
+        SKILL,
         FAR + "zoo_alone__outside_dependency_test.py",
         "experiments/zoo_trial.py",
         FAR + "zoo_alone.service",
@@ -420,10 +423,11 @@ def _add_and_edit_later(repo: Repo) -> None:
     [
         lambda repo: _delete(repo, PROMPT),
         lambda repo: _delete(repo, ZOO + "zoo_unlinked.py"),
+        lambda repo: _delete(repo, FAR + "SKILL.md"),
         lambda repo: repo.write("src/nn/zoo_new/zoo_newer.py"),
         _add_and_edit_later,
     ],
-    ids=["prompt deleted", "module deleted", "module added", "added, and edited in a later commit"],
+    ids=["prompt deleted", "module deleted", "page deleted that no file names by its whole path", "module added", "added, and edited in a later commit"],
 )
 def test_an_added_or_deleted_file_without_a_test_runs_nothing(repo, plan, change):
     change(repo)
@@ -475,11 +479,12 @@ def test_an_unchanged_file_that_names_an_added_or_deleted_one_leads_to_its_tests
     assert out["changed_file_count"] == (2 if repo.git("status", "--porcelain").startswith("R") else 1)
 
 
-def test_a_deleted_file_runs_its_own_tests_and_those_of_the_file_that_names_it(repo, plan):
+@pytest.mark.parametrize(("deleted", "tests"), [(PROMPT, _names("index", "straight")), (SKILL, _names("prompt"))])
+def test_a_deleted_file_runs_its_own_tests_and_those_of_the_file_that_names_it(repo, plan, deleted, tests):
     repo.commit_on_main({TESTS + "straight__test.py": 'NAME = "zoo_alone__prompt.md"\n', FAR + "zoo_index.json": "zoo_alone__prompt.md"})
-    _delete(repo, PROMPT)
+    _delete(repo, deleted)
     out = plan()
-    assert (out["test_files"], out["all_tests"]) == (_names("index", "straight"), False)
+    assert (out["test_files"], out["all_tests"]) == (tests, False)
 
 
 @pytest.mark.parametrize("naming", [FAR + "zoo_orphan.json", FAR + "zoo_orphan__prompt.md", ".github/workflows/zoo.yml"])
