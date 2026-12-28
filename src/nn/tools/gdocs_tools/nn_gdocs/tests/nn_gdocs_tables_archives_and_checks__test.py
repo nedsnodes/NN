@@ -101,6 +101,17 @@ def test_a_cell_is_ambiguous_when_two_tables_have_its_row(google, run_mcp_tool) 
     assert (out["output_state"], out["changes"][0]["status"]) == ("refused", "ambiguous") and doc.snapshot() == before, out
 
 
+@pytest.mark.parametrize("pending", ["inserted_by", "deleted_by"])
+def test_a_cell_that_holds_a_pending_suggestion_is_not_set(google, run_mcp_tool, pending) -> None:
+    doc = google.add(google.text(HEADER), google.table(["Name", "State"], ["one", "CELL"]), google.text("End.\n"))
+    doc.tokens[slice(*doc.find("CELL"))] = [*google.text("some "), *google.text("more ", **{pending: "suggest.a"}), *google.text("words")]
+    doc.add_thread("suggestion", "suggest.a", "The user")
+    before = doc.snapshot()
+    out = _apply(run_mcp_tool, google, {"op": "table_cell_set", "row_key": "one", "column": "State", "text": "new"})
+    assert out["output_state"] == "refused" and out["changes"][0]["status"] in ("overlaps_pending_suggestion", "invalid"), out
+    assert doc.snapshot() == before
+
+
 def test_a_cell_of_a_first_row_with_the_same_key_stays(google, run_mcp_tool) -> None:
     doc = google.add(google.text(HEADER), google.table(["one", "State"], ["one", "old"]), google.text("End.\n"))
     out = _apply(run_mcp_tool, google, {"op": "table_cell_set", "row_key": "one", "column": "State", "text": "new"})
