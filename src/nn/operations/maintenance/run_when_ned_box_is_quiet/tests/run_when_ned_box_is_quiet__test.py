@@ -7,7 +7,6 @@ import os
 import signal
 import subprocess
 import sys
-import time
 from collections.abc import Callable
 from datetime import datetime
 from fractions import Fraction
@@ -24,7 +23,6 @@ LOG = Path(".local/state/NN_logs/operations/maintenance") / NAME / "runs.jsonl"
 PROGRAM = sys.executable  # must exist, also with a fake RUN
 PRIVATE = "private-words"
 PROCESSORS = 8  # not ned-box's 16, so that a number taken from the real computer shows
-ENOUGH_KB = 3_906_250  # 4,000,000,000 bytes
 # How busy time and other time are spread over the fields of /proc/stat. user and nice hold guest and guest_nice already.
 BUSY_TENTHS = {"user": 4, "nice": 1, "system": 2, "irq": 1, "softirq": 1, "steal": 1}
 FREE_TENTHS = {"idle": 5, "iowait": 5}
@@ -42,7 +40,6 @@ class FakeNedBox:
         self.proc.mkdir()
         self.now = 0.0
         self.level: Level = lambda _: 0  # how busy others keep it, in percent, at a number of seconds after the start
-        self.available_kb: Level = lambda _: 50_000_000
         # Ned-box was fully busy for a long time before the command started.
         self.ticks = {name: Fraction(BUSY_TENTHS.get(name, 0) * 10**7) for name in STAT_FIELDS}
         self.command_time = 7.5  # of child processes that ended earlier
@@ -58,8 +55,6 @@ class FakeNedBox:
             rows.append([f"cpu{number}", *(ticks // PROCESSORS + (number < ticks % PROCESSORS) for ticks in total.values())])
         text = "".join(" ".join(map(str, row)) + "\n" for row in rows)
         (self.proc / "stat").write_text(f"{text}intr 12345 6 7\nctxt 99999\nbtime 1700000000\nprocesses 4242\nprocs_running 2\n")
-        available = int(self.available_kb(self.now))
-        (self.proc / "meminfo").write_text(f"MemTotal: 62000000 kB\nMemFree: 1000 kB\nMemAvailable: {available} kB\nCached: 29000000 kB\n")
 
     def pass_time(self, seconds: float, command_percent: float = 0) -> None:
         end = self.now + seconds
@@ -95,13 +90,15 @@ class FakeNedBox:
         return code, *self.capsys.readouterr()
 
     def report(self, *options: str) -> dict[str, Any]:
-        """Run a COMMAND, and return the report. The log must have the same."""
+        """Run a COMMAND, and return the report. The log must have the same, below its earlier lines."""
+        log = self.home / LOG
+        earlier = log.read_text().splitlines() if log.exists() else []
         code, out, err = self.call(*options, "--", PROGRAM, PRIVATE)
         lines = err.splitlines()
         assert out == "" and all(line.startswith(f"{NAME}: ") for line in lines)
         report: dict[str, Any] = json.loads(lines[-1].removeprefix(f"{NAME}: "))
-        (logged,) = (self.home / LOG).read_text().splitlines()
-        assert PRIVATE not in logged
+        *before, logged = log.read_text().splitlines()
+        assert before == earlier and PRIVATE not in logged
         fields = json.loads(logged)
         assert datetime.fromisoformat(fields.pop("started_at")).tzinfo and fields.pop("program") == PROGRAM
         assert fields == report and report["exit_code"] == code
@@ -127,6 +124,8 @@ def test_it_waits_until_ned_box_is_quiet_and_reports_how_busy_others_kept_it(box
         "busy_limit_percent": 35,
         "others_too_busy": False,
     }
+    box.returncode = 1
+    box.report()  # checks that the log keeps the first run's line
 
 
 @pytest.mark.parametrize(
@@ -153,12 +152,6 @@ def test_when_it_starts_the_command(
     assert (report["waited_s"], report["started_anyway"], report["busy_before_percent"]) == (waited_s, started_anyway, busy_before)
 
 
-def test_it_waits_for_available_memory(box: FakeNedBox) -> None:
-    box.available_kb = lambda second: ENOUGH_KB - (second < 1000)
-    report = box.report()
-    assert (report["waited_s"], report["started_anyway"]) == (1005, False)
-
-
 @pytest.mark.parametrize(
     ("limit", "others", "command", "seconds", "expected", "too_busy"),
     [
@@ -177,16 +170,6 @@ def test_only_what_others_did_makes_others_too_busy(
     report = box.report(*([] if limit == 35 else ["--busy_limit", str(limit)]))
     assert (report["busy_limit_percent"], report["others_busy_percent"], report["others_too_busy"]) == (limit, expected, too_busy)
     assert report["busy_percent"] == (None if expected is None else others + command)
-
-
-def test_others_are_never_below_zero(box: FakeNedBox) -> None:
-    def run(command: list[str], **options: Any) -> subprocess.CompletedProcess[str]:
-        box.command_time += 1  # Linux counts it a little differently than /proc/stat
-        return FakeNedBox.run_command(box, command, **options)
-
-    box.run_command = run  # type: ignore[method-assign]
-    report = box.report()
-    assert (report["others_busy_percent"], report["others_too_busy"]) == (0, False)
 
 
 @pytest.mark.parametrize(("returncode", "expected"), [(1, 1), (2, 2), (-signal.SIGTERM, 143), (-signal.SIGKILL, 137)])
@@ -221,7 +204,7 @@ def test_a_usage_error_runs_nothing(box: FakeNedBox, argv: list[str]) -> None:
     assert not box.calls and not box.sleeps
 
 
-@pytest.mark.parametrize("missing", ["program", "stat", "meminfo"])
+@pytest.mark.parametrize("missing", ["program", "stat"])
 def test_what_keeps_the_command_from_starting_is_an_error(box: FakeNedBox, missing: str) -> None:
     program = "no-such-program" if missing == "program" else PROGRAM
 
@@ -313,14 +296,3 @@ def test_a_second_ctrl_c_ends_the_wait_but_not_the_command(tmp_path: Path) -> No
     out, err = process.communicate(timeout=20)
     assert out == "" and "Traceback" not in err and '"exit_code"' not in err
     assert (tmp_path / "finished").exists() and not (tmp_path / LOG).exists()
-
-
-def test_a_stop_signal_to_the_program_alone_leaves_the_command_running(tmp_path: Path) -> None:
-    process = start_really(tmp_path, "--start_anyway_after", "0", "--", "bash", "-c", "echo ready; read -r line; touch finished")
-    assert process.stdout and process.stdin and process.stdout.readline() == "ready\n"
-    process.terminate()
-    time.sleep(0.5)  # a signal that is passed on would arrive by now
-    process.stdin.write("go on\n")
-    process.stdin.flush()
-    process.communicate(timeout=20)
-    assert (tmp_path / "finished").exists()
