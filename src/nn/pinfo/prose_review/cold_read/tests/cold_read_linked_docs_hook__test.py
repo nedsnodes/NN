@@ -346,6 +346,7 @@ def test_only_the_docs_on_the_lines_that_ask_are_checked_and_named(home):
     "reply",
     [
         "Please open trial_page.",
+        "I've finished it. Please open trial_page.",
         "It is done.\n- Reread the start of trial_page",
         "Please accept or reject the changes in trial_page.",
         "Could you look at the end of trial_page today?",
@@ -358,6 +359,7 @@ def test_only_the_docs_on_the_lines_that_ask_are_checked_and_named(home):
         "Still open for you is the end of trial_page.",
         f"Please open {'x' * 88} trial_page.",
         "Please open trial_page, no need to read the rest.",
+        "This is linked only so that you can find it when you look, no need to read the rest, please open trial_page.",
         "Please open `trial_page`.",
         "Please open **trial_page**.",
         'Please open "trial_page".',
@@ -446,16 +448,9 @@ def test_each_doc_without_a_link_gets_its_own_and_a_reply_that_did_not_ask_may_s
     assert links_in(text) == {("trial_page", "DOC1"), ("other_page__AA", "DOC2")}
     assert re.search("(n't|not) ask", text) and re.search("without (a|the) link|no link", text)
     assert links_in(listed.stop(f"{ask}\nIt is [the new trial_page](https://example.com/a).")) == {("other_page__AA", "DOC2")}
+    assert links_in(listed.stop("Please open trial_page and other_page__AA.")) == {("trial_page", "DOC1")}  # one request for both
+    assert links_in(listed.stop("Please open [trial_page](https://example.com/a) and other_page__AA.")) == {("other_page__AA", "DOC2")}
     assert listed.stop(f"{ask}\nIt is at {DOC1_URL}") is None
-
-
-@pytest.mark.parametrize(
-    ("first", "given"),
-    [("trial_page", ("trial_page", "DOC1")), ("[trial_page](https://example.com/a)", ("other_page__AA", "DOC2"))],
-    ids=["not linked", "linked"],
-)
-def test_of_several_docs_in_one_request_the_first_without_a_link_gets_it(listed, first, given):
-    assert links_in(listed.stop(f"Please open {first} and other_page__AA.")) == {given}
 
 
 def test_the_hook_keeps_a_copy_of_the_last_list_of_titles(home):
