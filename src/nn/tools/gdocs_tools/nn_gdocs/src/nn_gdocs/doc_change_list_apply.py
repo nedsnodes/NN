@@ -72,6 +72,7 @@ from nn_gdocs.google_docs_client import (
     WriteMode,
     _build_inline_link_style_requests,
     build_append_requests,
+    build_font_clear_requests,
     build_insert_comment_requests,
     build_insertion,
     build_paragraph_kind_requests,
@@ -139,7 +140,7 @@ class _Located:
     build_at: Callable[[ParagraphPlace], list[dict[str, Any]]] | None = (
         None  # the requests of an insertion at a paragraph's start, or of a replacement up to there, for another kind of paragraph
     )
-    build_in_kind: Callable[[str], list[dict[str, Any]]] | None = None  # the requests of a change of words in one line, if its paragraph gets this kind
+    build_in_kind: Callable[[str], list[dict[str, Any]]] | None = None  # the requests of a change of words, if their paragraph gets this kind
     build_off_list: Callable[[], list[dict[str, Any]]] | None = (
         None  # for new lines that would be items of the list they go into: the requests that make them normal text instead
     )
@@ -449,6 +450,7 @@ def plan_doc_changes(
     plan = ChangesPlan(write_mode, mode_reason, raw.get("revisionId"), full_text, results=[])
     replies: list[dict[str, Any]] = []
     appends: list[tuple[int, str]] = []
+    losing_font: dict[int, tuple[tuple[int, int, bool], ...]] = {}  # by the start of a line: see CodeFontVerdict
 
     for i, change in enumerate(changes):
         op = str(change.get("op", ""))
@@ -631,6 +633,8 @@ def plan_doc_changes(
             other = index_map[clash.indices[0]] if index_map else clash.indices[0]
             plan.results.append(_refuse(i, op, "overlaps_other_change", f"overlaps change {other} in this batch; merge the two into one change"))
             continue
+        if op in ("replace", "insert_after", "insert_before") and verdict and verdict.staying:
+            losing_font[verdict.line_start] = verdict.staying
         plan.located.append(loc)
         plan.results.append({"index": i, "op": op, "status": "would_apply", **({} if loc.cells is None else {"cells": loc.cells})})
 
@@ -644,12 +648,12 @@ def plan_doc_changes(
     for heading in (o for o in plan.located if o.kind and o.makes_heading):  # a number in one is ordinary text, so nobody has to be told
         for words in (o for o in plan.located if o.settled and "\n" not in o.new_text and heading.start <= o.start < heading.paragraph_end):
             words.settled = None
-    for kind_set in (o for o in plan.located if o.leaves_list):
-        for new_lines in (o for o in plan.located if o.build_off_list and kind_set.start < o.start < kind_set.paragraph_end):
-            new_lines.requests = new_lines.build_off_list()
     for kind_set in (o for o in plan.located if o.kind and o.requests):  # in a heading, glossary terms aren't green
         for words in (o for o in plan.located if o.build_in_kind and (kind_set.sets_kind_at or 0) <= o.start < kind_set.paragraph_end):
             words.requests = words.build_in_kind(kind_set.kind)
+    for kind_set in (o for o in plan.located if o.leaves_list):
+        for new_lines in (o for o in plan.located if o.build_off_list and kind_set.start < o.start < kind_set.paragraph_end):
+            new_lines.requests = new_lines.build_off_list()
     for new_lines in (o for o in plan.located if o.build_at):
         # They are written after the new kinds of the paragraph above and of the one they go in front of.
         above = next((o for o in plan.located if o.leaves_list and o.paragraph_end == new_lines.end), None)
@@ -687,7 +691,19 @@ def plan_doc_changes(
     # Rows stacked below one row go in last first: each lands directly below the anchor row, above the ones before it.
     # A paragraph's kind is set after every change from its first character on, and before anything is put in front of that.
     key = lambda o: (o.start, o.start + 0.5 if o.kind else o.end, bool(appended & set(o.indices)), o.row_insert and o.indices[0])
-    for loc in sorted(plan.located, key=key, reverse=True):
+    ordered = sorted(plan.located, key=key, reverse=True)
+    for line_start, staying in sorted(losing_font.items(), reverse=True):  # after the changes of that line, and of lines put in at its start
+        made = next((n for n, loc in enumerate(ordered) if loc.start < line_start), len(ordered))
+        after = [request for loc in ordered[:made] for request in loc.requests]
+        clears = [
+            request
+            for start, end, is_link in sorted(staying, reverse=True)
+            for request in build_font_clear_requests(
+                raw, start, end, is_link=is_link, after=after, write_mode=plan.write_mode, tab_id=tab_id, tab_id_only=tab_id_only
+            )
+        ]
+        ordered.insert(made, _Located([], line_start, line_start, clears))
+    for loc in ordered:
         plan.requests.extend(loc.requests)
     plan.requests.extend(replies)
     return plan
@@ -713,13 +729,23 @@ def _locate_insertion(
     place = paragraph_at(raw, at, tab_id=tab_id, tab_id_only=tab_id_only)
     ends_list = ends_list or place.paragraph_start in without_items
     settled = settle_insertion(raw, at, text, tab_id=tab_id, tab_id_only=tab_id_only, without_items=without_items)
+    kinds: list[str] = []  # the one that the paragraph above the new lines gets by another change
+
+    def find_names(index: int) -> NameFinder:
+        found = find_names_at(index, index)
+        return _find_names_below_words(found, is_heading=kinds[-1][0] == "h") if kinds and index == at else found
+
+    def build_in_kind(kind: str) -> list[dict[str, Any]]:
+        kinds.append(kind)
+        return build(place)
+
     build = partial(
         _insert_requests,
         raw,
         settled,
         target,
         write_mode=write_mode,
-        find_names_at=lambda index: find_names_at(index, index),
+        find_names_at=find_names,
         ends_list=ends_list,
         replaces_code=font is not None,
         tab_id=tab_id,
@@ -745,6 +771,8 @@ def _locate_insertion(
         )
     if "\n" not in new.plain:
         loc.build_in_kind = lambda kind: build(place_of_kind(place, kind))
+    elif not place.at_start:
+        loc.build_in_kind = build_in_kind
     if place.bulleted and "\n" in new.plain and not (new.marked_lines or ends_list):
         loc.build_off_list = partial(build, place, ends_list=True)
     if place.below and "\n" in new.plain:
@@ -972,6 +1000,11 @@ def _find_names_in_cell(find_names: NameFinder, cell: dict[str, Any]) -> NameFin
     """The finder for text whose every line takes the cell's paragraph style, which may be a heading's."""
     is_heading = (cell["content"][0].get("paragraph", {}).get("paragraphStyle") or {}).get("namedStyleType") in _HEADING_STYLES
     return lambda text, links, _in_headings: find_names(text, links, range(text.count("\n") + 1) if is_heading else ())
+
+
+def _find_names_below_words(find_names: NameFinder, *, is_heading: bool) -> NameFinder:
+    """The finder for lines whose first goes on with a paragraph that another change makes a heading, or no heading any more."""
+    return lambda text, links, in_headings: find_names(text, links, {*in_headings, 0} if is_heading else {*in_headings} - {0})
 
 
 def _reads_as(typed: str, read: str) -> bool:

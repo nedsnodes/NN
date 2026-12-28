@@ -1094,8 +1094,7 @@ class Replacement:
             return None  # all that is new joins the list below
         lines = self.plain_text.split("\n")
         changed = range(len(words)) if self._replaced_lines is None else self._replaced_lines
-        replaced = [words[n] for n in changed]
-        unfenced = [w for w in replaced if not self._place_at(w.start_index).fence]
+        replaced, unfenced = [words[n] for n in changed], [words[n] for n in changed if not self._stays_in_fence(n, lines)]
         if not unfenced:
             return None
         is_whole_start = 0 not in changed or first.at_start or (first.at_text_end and not words[0].text)
@@ -1104,11 +1103,11 @@ class Replacement:
         landings = replaced if len(lines) == len(words) else words[-1:] if len(lines) == 1 else [words[0], words[-1]]
         if not (is_whole_start and is_whole_end and any(self._is_code(w) for w in landings if w in unfenced)):
             return None
-        places = [self._place_at(w.start_index) for w in replaced if w.text]
         items, headings = self.list_lines | self.numbers.items | self.numbers.new_lists, set(self.headings)
         if len(lines) == len(words):
-            were_code = {n for n in changed if self._is_code(words[n])}  # an item in place of ordinary text says nothing about the code beside it
-            items, headings = items & were_code, headings & were_code
+            were_code = {n for n in changed if self._is_code(words[n])}  # ordinary text says nothing about the code beside it
+            items, headings, replaced = items & were_code, headings & were_code, [words[n] for n in sorted(were_code)]
+        places = [self._place_at(w.start_index) for w in replaced if w.text]
         if (items and not any(p.bulleted for p in places)) or (headings and not any(p.in_heading for p in places)):
             return "dropped"
         fence, is_all_fenced = first.fence, True
@@ -1127,6 +1126,15 @@ class Replacement:
         """With as many new lines as paragraphs, and more than one: the numbers of those that aren't the same as before."""
         lines = _normalize_docs_text(self.text, keeps_number_marks=True).split("\n")
         return self._lines_that_change(self._words, lines, self._fences(lines)).keys() if 1 < len(lines) == len(self._words) else None
+
+    def _stays_in_fence(self, n: int, lines: list[str]) -> bool:
+        """Whether paragraph n of the old text is in or on a code fence that stays. One that starts in the old text goes with it."""
+        if len(lines) == len(self._words):
+            return bool(self._place_at(self._words[n].start_index).fence and self._fences(lines)[n])
+        fence = self.first.fence
+        for words in self._words[:n]:
+            fence = fence and fence_after(words.text, fence)
+        return bool(fence)
 
     def _paragraph_stays(self, text: str, place: ParagraphPlace) -> bool:
         """Whether this new text, without the lines that join the list below, leaves the one paragraph that it replaces as it is."""
@@ -1402,6 +1410,18 @@ class Replacement:
         return self.names is not None and self.names.takes_code_font(text_around(_tab_body(self.raw, self.tab_id, self.tab_id_only), start, end))
 
 
+def build_font_clear_requests(
+    raw: dict[str, Any], start: int, end: int, *, is_link: bool, after: Sequence[dict[str, Any]], write_mode: WriteMode, tab_id: str | None, tab_id_only: bool
+) -> list[dict[str, Any]]:
+    """Give words of the doc, in one paragraph, its ordinary font and color once the requests ``after`` have run. A link keeps its color."""
+    index = _index_after(after, start, write_mode)
+    size = _index_after(after, end - 1, write_mode) + 1 - index
+    place = paragraph_at(raw, end, tab_id=tab_id, tab_id_only=tab_id_only)
+    text = "x" * size + ("" if place.at_text_end else "x")  # only its length counts, and whether a line break comes behind it
+    _, tab = select_tab(raw, tab_id=tab_id, id_only=tab_id_only)
+    return _text_style_requests(index, text, [(0, size, {})], "weightedFontFamily" if is_link else "foregroundColor,weightedFontFamily", tab)
+
+
 def _index_after(requests: Iterable[dict[str, Any]], index: int, write_mode: WriteMode) -> int:
     """Where the character at ``index`` stands after ``requests``. Text whose deletion is only suggested stays, but not text that the requests put in themselves."""
     new: list[tuple[int, int]] = []  # where that text stands
@@ -1508,8 +1528,9 @@ def plan_replacement(
     if not is_same and found.endswith("\n") and text.endswith("\n") and text.strip() and planned.last_break_is_of_code:
         shorter = without_last_break(raw, target, tab_id=tab_id, tab_id_only=tab_id_only)
         options = {"preserve_link": preserve_link, "names": names, "tab_id": tab_id, "tab_id_only": tab_id_only, "without_items": without_items}
+        old, new = (words[:-1].removesuffix("\r") for words in (found, typed))
         if shorter:
-            planned = replace(planned, without_last_break=plan_replacement(raw, shorter, find=found[:-1], text=typed[:-1], verdict=verdict, **options))
+            planned = replace(planned, without_last_break=plan_replacement(raw, shorter, find=old, text=new, verdict=verdict, **options))
     if not names or is_same:
         return planned
     around = planned._around(target.start_index, target.end_index, first.fence)

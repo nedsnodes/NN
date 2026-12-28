@@ -16,7 +16,7 @@ import json
 import re
 import shlex
 import sys
-from collections.abc import Callable, Collection, Mapping, Sequence
+from collections.abc import Callable, Collection, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any, Self
@@ -531,6 +531,7 @@ class _NewLine:
     text: str
     mark: str  # what makes it a list item or a heading, or "" if there is none or it is only typed there
     is_fenced: bool
+    has_old_line: bool = False  # it is matched with a line of the doc
 
     @property
     def is_code(self) -> bool:
@@ -539,24 +540,31 @@ class _NewLine:
 
 @dataclass
 class _ChangedRun:
-    """Lines of the doc whose words change or go, and what comes in their place, with no other line between them but ones that only get another mark."""
+    """Lines of the doc whose words change or go, and what comes in their place, with no other line between them but ones that only get another mark.
+
+    An ordinary line that is matched with a new one says nothing about the code beside it, so it ends a run and is in none.
+    """
 
     numbers: list[int] = field(default_factory=list)  # of these lines
     added_above: list[int] = field(default_factory=list)  # the numbers of the lines that new ones come above
     old: list[DraftLine] = field(default_factory=list)
+    old_code: list[DraftLine] = field(default_factory=list)  # those of old that are code outside a code fence
     new: list[_NewLine] = field(default_factory=list)
-    changes_code: bool = False
 
     @property
     def verdict(self) -> CodeFontVerdict | None:
         old, new = [line for line in self.old if line.text.strip()], [line for line in self.new if line.text.strip()]
-        if not self.changes_code or not new:
+        if not self.old_code or not new:
             return None
         text = "\n".join(_words(line.text) for line in new)
-        headings, items = (any(line.mark.startswith("#") is is_heading for line in new if line.mark) for is_heading in (True, False))
-        had_heading = any((line.mark or line.hidden_mark).startswith("#") for line in old)
-        if headings and not had_heading or items and not any(line.is_item for line in old):
-            return CodeFontVerdict("dropped", text)
+        for line in (line for line in new if line.mark):
+            before = self.old_code if line.has_old_line else old
+            if line.mark.startswith("#"):
+                is_new_kind = not any((was.mark or was.hidden_mark).startswith("#") for was in before)
+            else:
+                is_new_kind = not any(was.is_item for was in before)
+            if is_new_kind:
+                return CodeFontVerdict("dropped", text)
         is_in_doubt = len(new) != len(old) and not all(line.is_code for line in new)
         return CodeFontVerdict("kept", text) if is_in_doubt else None
 
@@ -664,16 +672,19 @@ class _ChangeFinder:
             if line is None or n not in to.now or line.cells or line.newline_at is None:
                 runs.append(_ChangedRun())
             elif now is None or _words(line.text) not in (_words(now), _TYPED_NUMBER_RE.sub("", now)):
-                runs[-1].numbers.append(n)
-                runs[-1].old.append(line)
-                was_code = self.fences[n] is None and not self._is_code(line.newline_at) and self._has_code_font(line)
-                if was_code:
-                    runs[-1].changes_code = True
+                is_outside = self.fences[n] is None and not self._is_code(line.newline_at)
+                was_code = is_outside and self._has_code_font(line)
+                if is_outside and not was_code and now is not None:
+                    runs.append(_ChangedRun())
+                else:
+                    runs[-1].numbers.append(n)
+                    runs[-1].old.append(line)
+                    if was_code:
+                        runs[-1].old_code.append(line)
                     if now is not None:
-                        self.reworded_code.add(n)
-                if now is not None:
-                    # That ordinary text becomes an item or a heading says nothing about the code beside it.
-                    runs[-1].new.append(_NewLine(now, self._mark_of(now, line, is_fenced=fenced[at]) if was_code else "", fenced[at]))
+                        mark = self._mark_of(now, line, is_fenced=fenced[at]) if was_code else ""
+                        runs[-1].new.append(_NewLine(now, mark, fenced[at], has_old_line=True))
+                        self.reworded_code |= {n} if was_code else set()
             at += now is not None
         judged = [(run, verdict) for run in runs if (verdict := run.verdict)]
         self.verdicts = {n: verdict for run, verdict in judged for n in run.numbers}
@@ -838,9 +849,8 @@ class _ChangeFinder:
         parts: list[list[int]] = []
         found = _changed_parts(tokens, new_tokens)
         verdict = self._verdict.get("code_font_verdict")
-        leaves_code = bool(verdict and verdict.code_font == "dropped") and self._has_code_font(old)  # words that stay would keep the font of code
-        is_rewritten = not old.chips and (leaves_code or _is_rewritten(old.text, new))
-        if is_rewritten and (leaves_code and found or any(a1 < a2 for a1, a2, _, _ in found)):  # all of it at once, but for a mark that is typed in both
+        is_rewritten = not old.chips and _is_rewritten(old.text, new)
+        if is_rewritten and any(a1 < a2 for a1, a2, _, _ in found):  # all of it at once, but for a mark that is typed in both
             typed = 2 if (mark := _MARK_RE.match(old.text)) and new.startswith(mark[0]) and tokens[:2] == new_tokens[:2] else 0
             found = [(typed, len(tokens), typed, len(new_tokens))]
         for part in found:
@@ -851,16 +861,30 @@ class _ChangeFinder:
                 parts[-1][1], parts[-1][3] = part[1], part[3]
             else:
                 parts.append(list(part))
-        kept = self._verdict if verdict and verdict.code_font == "kept" else {}  # to warn of it, also when only some words change
+        given = {}  # to warn of the font, also when only some words change
+        if verdict and verdict.code_font == "kept":
+            given = self._verdict
+        elif verdict and self._has_code_font(old):
+            ends = [0, *(offsets[a2] for _, a2, _, _ in parts)]
+            starts = [*(offsets[a1] for a1, *_ in parts), len(old.at)]
+            staying = tuple(words for start, end in zip(ends, starts, strict=True) for words in self._words_by_link(old.at[start:end]))
+            given = {"code_font_verdict": replace(verdict, line_start=old.start, staying=staying)}
         for a1, a2, b1, b2 in parts:
             text = "".join(new_tokens[b1:b2])
             if a1 == a2:  # right behind the character before it, or in front of the first one
                 before = next((n for n in reversed(range(offsets[a1])) if old.at[n] != _NO_MARK), None)
-                self._insert(old.start if before is None else old.at[before] + utf16_len(old.text[before]), text, line, **kept)
+                self._insert(old.start if before is None else old.at[before] + utf16_len(old.text[before]), text, line, **given)
                 continue
             had_link = any(_LINK_TOKEN_RE.fullmatch(t) for t in tokens[a1:a2])
-            more = {**({"preserve_link": False} if had_link else {}), **(self._verdict if is_rewritten else kept)}
+            more = {**({"preserve_link": False} if had_link else {}), **(given or (self._verdict if is_rewritten else {}))}
             self._replace(old.at[offsets[a1] : offsets[a2]], text, line, **more)
+
+    def _words_by_link(self, at: Sequence[int]) -> Iterator[tuple[int, int, bool]]:
+        """The doc ranges of these characters of one line, split where a link starts or ends, and whether each has a link."""
+        places = [self.position_of[index] for index in at if index in self.position_of]
+        for is_link, group in itertools.groupby(places, key=lambda pos: bool(self.links[pos])):
+            positions = list(group)
+            yield self.starts[positions[0]], self._end_before(positions[-1] + 1), is_link
 
     # Whole lines
 
@@ -1054,8 +1078,11 @@ class _ChangeFinder:
 
     def _insert(self, index: int, text: str, line: str, **more: Any) -> None:
         insert = self.inserts.setdefault(index, {"text": "", "line": line})
-        first = {key: insert[key] for key in ("code_font_verdict",) if key in insert}  # its code fence is the one above all of the text
-        insert |= {"text": insert["text"] + text, **more, **first}
+        verdicts = [v for v in (insert.get("code_font_verdict"), more.get("code_font_verdict")) if v]
+        if verdicts:  # the code fence is the one above all of the text
+            words = max(verdicts, key=lambda v: len(v.staying))
+            more["code_font_verdict"] = replace(verdicts[0], line_start=words.line_start, staying=words.staying)
+        insert |= {"text": insert["text"] + text, **more}
 
     def _make_insert(self, index: int, insert: dict[str, Any]) -> None:
         line, more = insert["line"], {k: v for k, v in insert.items() if k != "line"}

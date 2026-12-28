@@ -467,12 +467,13 @@ def has_words_in_code_font(body: list[dict[str, Any]], old: TextRange) -> bool:
 
 
 def code_look_at(body: list[dict[str, Any]], index: int) -> dict[str, Any]:
-    """The monospaced font, and the color, of the character at ``index``. Empty if its font isn't monospaced."""
+    """The monospaced font, and the color, of the character at ``index``. Empty if its font isn't monospaced. The color of a link is the link's own."""
     runs = (element for paragraph in _iter_paragraph_elements(body) for element in paragraph["paragraph"].get("elements") or [])
     run: dict[str, Any] = next((r for r in runs if r.get("startIndex", 0) <= index < r.get("endIndex", 0)), {})
     style = (run.get("textRun") or {}).get("textStyle") or {}
     is_code = _is_monospace_font((style.get("weightedFontFamily") or {}).get("fontFamily"))
-    return {field: style[field] for field in ("foregroundColor", "weightedFontFamily") if field in style} if is_code else {}
+    fields = ("weightedFontFamily",) if style.get("link") else ("foregroundColor", "weightedFontFamily")
+    return {field: style[field] for field in fields if field in style} if is_code else {}
 
 
 def _word_styles(body: list[dict[str, Any]], old: TextRange) -> list[dict[str, Any]]:
