@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import re
 import sys
+from argparse import Namespace
 from collections.abc import Iterator
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
@@ -28,6 +29,7 @@ from nn.common.transcript_read__common import (
 from nn.operations.maintenance.transcript_search.transcript_search import hide_credentials
 
 TOOL_NAME = "transcript_part_read"
+COMMAND = f"uv run --project ~/NN python -m nn.operations.maintenance.{TOOL_NAME}"
 DEFAULT_BESIDE = 10
 DEFAULT_EVENT_CHARACTERS = 2000
 DEFAULT_CHARACTERS = 25_000  # Claude Code shows an agent up to 30,000 characters of a command's output
@@ -48,16 +50,20 @@ class PlacedEvent:
     event: TranscriptEvent
 
 
+def parse_time(text: str) -> datetime:
+    when = datetime.fromisoformat(text)
+    return when if when.tzinfo else when.replace(tzinfo=PACIFIC)  # the times in transcripts and in the failed-calls digest end in Z
+
+
 def read_time(text: str, now: datetime) -> datetime:
     """A time, Pacific unless it has an offset, with or without the year: without it, the last such time up to a day from now, because an end may be later today."""
     if not TIME_WITHOUT_YEAR.match(text):
-        when = datetime.fromisoformat(text)
-        return when if when.tzinfo else when.replace(tzinfo=PACIFIC)  # a transcript's own times end in Z
+        return parse_time(text)
     latest = now + timedelta(days=1)
     last_year = latest.astimezone(PACIFIC).year
     for year in range(last_year, last_year - 9, -1):  # 02-29 may be 8 years back
         try:
-            when = datetime.fromisoformat(f"{year}-{text}").replace(tzinfo=PACIFIC)
+            when = parse_time(f"{year}-{text}")
         except ValueError:
             continue
         if when <= latest:
@@ -104,22 +110,28 @@ def show_event(placed: PlacedEvent, session: str, longest: int) -> str:
     return f"\n== {when:%m-%d %H:%M:%S} {event.kind}{f' ({who})' if who else ''} [{session}:{placed.line}]\n{text}\n"
 
 
-def show_events(events: list[PlacedEvent], session: str, longest_event: int, longest: int) -> Iterator[str]:
+def show_events(events: list[PlacedEvent], session: str, longest_event: int, longest: int, options: str) -> Iterator[str]:
     """The events of one line stay together, so that the rest starts at a line of its own."""
     shown = 0
     for line, of_line in groupby(events, key=lambda placed: placed.line):
         text = "".join(show_event(placed, session, longest_event) for placed in of_line)
         if shown and shown + len(text) > longest:
-            yield f"\nStopped at {longest} characters (--characters). The rest is {session}:{line}-{events[-1].line}\n"
+            yield f"\nStopped at {longest} characters (--characters). For the rest, run: {COMMAND} {session}:{line}-{events[-1].line}{options}\n"
             return
         shown += len(text)
         yield text
 
 
+def list_changed_options(parser: ToolArgumentParser, args: Namespace) -> str:
+    """The options that a call for the rest needs too: those that aren't as by default."""
+    names = ("kinds", "event_characters", "characters")
+    return "".join(f" --{name} {getattr(args, name)}" for name in names if getattr(args, name) != parser.get_default(name))
+
+
 def run_transcript_part_read_cli(argv: list[str] | None = None, home: Path | None = None, now: datetime | None = None) -> int:
     parser = ToolArgumentParser(
         tool_name=TOOL_NAME,
-        prog=f"uv run --project ~/NN python -m nn.operations.maintenance.{TOOL_NAME}",
+        prog=COMMAND,
         description=(
             "Run this on ned-box. It prints one part of the transcript of one of NN's Claude sessions, there or in its copies of the Mac's: what stands around a "
             "hit of transcript_search, or what happened in a time window. It prints text, not JSON, with credentials hidden. "
@@ -172,8 +184,9 @@ def run_transcript_part_read_cli(argv: list[str] | None = None, home: Path | Non
         if not events:
             raise NothingToPrint(f"{path} has no event of these kinds in that part")
         short_id = shorten_session_id(path)
-        text = f"{label}, session {short_id}, {path}\n{''.join(show_events(events, short_id, args.event_characters, args.characters))}"
-        sys.stdout.write(text.encode("utf-8", "backslashreplace").decode("utf-8"))  # a lone surrogate can't be printed
+        shown = "".join(show_events(events, short_id, args.event_characters, args.characters, list_changed_options(parser, args)))
+        # root_cause_signs knows by the tool's name in the first line that this quotes old events.
+        sys.stdout.write(f"{TOOL_NAME}: {label}, session {short_id}, {path}\n{shown}")
     except NothingToPrint as nothing:
         sys.stderr.write(f"{TOOL_NAME}: {nothing}\n")
         return 1
@@ -184,5 +197,5 @@ def run_transcript_part_read_cli(argv: list[str] | None = None, home: Path | Non
 
 
 if __name__ == "__main__":
-    sys.stderr.write(f"{TOOL_NAME}: Run the package instead: uv run --project ~/NN python -m nn.operations.maintenance.{TOOL_NAME}\n")
+    sys.stderr.write(f"{TOOL_NAME}: Run the package instead: {COMMAND}\n")
     sys.exit(2)
