@@ -21,6 +21,7 @@ import tempfile
 import time
 from collections.abc import Callable, Iterator, Sequence
 from contextlib import contextmanager
+from copy import deepcopy
 from dataclasses import asdict, dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
@@ -119,15 +120,17 @@ def read_findings(paths: DesignCodeDifferencesPaths) -> list[Finding]:
 
 @contextmanager
 def change_findings(paths: DesignCodeDifferencesPaths) -> Iterator[list[Finding]]:
-    """Yield all findings to change in place, and save them, while no other run changes them."""
+    """Yield all findings to change in place, and save them if they did change, while no other run changes them."""
     paths.state_folder.mkdir(mode=0o700, parents=True, exist_ok=True)
     give_up_at = time.monotonic() + LOCK_WAIT_S
     while True:
         with hold_lock(paths.state_folder / "lock") as is_held:
             if is_held:
                 findings = read_findings(paths)
+                before = deepcopy(findings)
                 yield findings
-                replace_private_file(paths.findings_file, "".join(json.dumps(finding, ensure_ascii=False) + "\n" for finding in findings))
+                if findings != before:
+                    replace_private_file(paths.findings_file, "".join(json.dumps(finding, ensure_ascii=False) + "\n" for finding in findings))
                 return
         if time.monotonic() > give_up_at:
             raise CompareError(f"another run has held {paths.state_folder / 'lock'} for {LOCK_WAIT_S} seconds, so nothing was saved; run the command again")
@@ -307,8 +310,10 @@ def record_answer(paths: DesignCodeDifferencesPaths, options: argparse.Namespace
         if not any(finding["id"] == options.id for finding in read_findings(paths)):
             raise CompareInputError(f"no finding has the id {options.id}")
         with change_findings(paths) as findings:
-            next(finding for finding in findings if finding["id"] == options.id).update(answer)
-        output |= {"output_state": "recorded", "changed": True}
+            finding = next(finding for finding in findings if finding["id"] == options.id)
+            is_new = {key: finding.get(key) for key in answer} != answer
+            finding.update(answer)
+        output |= {"output_state": "recorded", "changed": is_new}
     except Exception as error:  # noqa: BLE001
         output["reasons"] = [str(error) if isinstance(error, CompareError | CompareInputError) else f"{type(error).__name__}: {error}"]
     return output

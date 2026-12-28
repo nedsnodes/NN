@@ -7,11 +7,15 @@ from __future__ import annotations
 
 import ast
 import re
+import sys
 from collections.abc import Iterable, Iterator
 from dataclasses import dataclass
 from pathlib import Path
 
 CODE_FOLDER = Path("src/nn")
+CODE_SUFFIXES = (".py", ".sh")
+# Where the modules of each package are; nn_gdocs is a uv project of its own.
+PACKAGE_FOLDERS = {"nn": Path("src/nn"), "nn_gdocs": Path("src/nn/tools/gdocs_tools/nn_gdocs/src/nn_gdocs")}
 MAX_WORDS_OF_ONE_MODULE = 4000  # of an imported module: what the program uses of it
 MAX_WORDS_OF_ALL_MODULES = 10_000
 MAX_WORDS_OF_REFERRED_SECTION = 5000
@@ -53,9 +57,9 @@ def is_test(path: Path) -> bool:
 
 
 def find_code_files(repo: Path) -> list[Path]:
-    """All .py files of NN's code but the tests, as paths from the repo's top."""
-    found = [path.relative_to(repo) for path in sorted((repo / CODE_FOLDER).rglob("*.py")) if path.is_file()]
-    return [path for path in found if not is_test(path) and "__pycache__" not in path.parts]
+    """All Python and shell files of NN's code but the tests, as paths from the repo's top. A virtual environment there isn't NN's code."""
+    found = [path.relative_to(repo) for path in sorted((repo / CODE_FOLDER).rglob("*")) if path.suffix in CODE_SUFFIXES and path.is_file()]
+    return [path for path in found if not is_test(path) and not {"__pycache__", ".venv"} & set(path.parts)]
 
 
 def find_program_files(program: str, code_files: list[Path]) -> list[Path]:
@@ -157,15 +161,29 @@ def extract_definitions(text: str, wanted: list[str]) -> tuple[str, int]:
     return "\n\n".join(source_of(node, lines) for node in sorted(taken, key=lambda node: node.lineno)), words_skipped
 
 
-def find_imports(texts: Iterable[str]) -> dict[Path, list[str]]:
-    """The names that the texts import from each NN module."""
+def find_imports(texts: Iterable[str], code_files: Iterable[Path]) -> dict[Path, list[str]]:
+    """The names that the Python texts use of each NN module: those that they import, and of a module imported whole, those that they take from it."""
+    known = set(code_files)
     wanted: dict[Path, list[str]] = {}
     for text in texts:
-        for node in ast.walk(ast.parse(text)):
-            if isinstance(node, ast.ImportFrom) and (node.module or "").startswith("nn."):
-                module = Path("src", *(node.module or "").split(".")).with_suffix(".py")
-                wanted.setdefault(module, []).extend(alias.name for alias in node.names)
-    return wanted
+        tree = ast.parse(text)
+        for node in ast.walk(tree):
+            package, *rest = (node.module or "").split(".") if isinstance(node, ast.ImportFrom) else [""]
+            if package not in PACKAGE_FOLDERS:
+                continue
+            place = PACKAGE_FOLDERS[package].joinpath(*rest)
+            for alias in node.names:
+                whole = place / f"{alias.name}.py"
+                if whole in known:
+                    wanted.setdefault(whole, []).extend(find_names_taken(tree, alias.asname or alias.name))
+                elif rest:
+                    wanted.setdefault(place.with_suffix(".py"), []).append(alias.name)
+    return {module: names for module, names in wanted.items() if module in known}
+
+
+def find_names_taken(tree: ast.AST, module: str) -> list[str]:
+    """The names X in each module.X of the code."""
+    return [node.attr for node in ast.walk(tree) if isinstance(node, ast.Attribute) and isinstance(node.value, ast.Name) and node.value.id == module]
 
 
 def find_folder_names(tree: ast.AST) -> Iterator[str]:
@@ -231,11 +249,11 @@ def build_code_text(repo: Path, files: list[Path], code_files: list[Path]) -> tu
     texts = {path: text for path, text in texts.items() if text.strip()}
     shown = [format_part(f"CODE: {path}", text) for path, text in texts.items()]
     sources = {str(path): text for path, text in texts.items()}
-    parts = list(texts.values())
+    parts = [text for path, text in texts.items() if path.suffix == ".py"]
     left_out: list[LeftOut] = []
     words = 0
-    for module, names in find_imports(texts.values()).items():
-        if module in files or module not in code_files:
+    for module, names in find_imports(parts, code_files).items():
+        if module in files:
             continue
         text = (repo / module).read_text(encoding="utf-8")
         used, words_skipped = extract_definitions(text, names)
@@ -250,7 +268,7 @@ def build_code_text(repo: Path, files: list[Path], code_files: list[Path]) -> tu
             sources[str(module)] = text
             shown.append(format_part(f"CODE: parts of {module}, which it uses", used))
     if folders := find_own_folders(parts):
-        others = {path: (repo / path).read_text(encoding="utf-8") for path in code_files if path not in files}
+        others = {path: (repo / path).read_text(encoding="utf-8") for path in code_files if path.suffix == ".py" and path not in files}
         folder_uses, too_many = find_folder_uses(folders, others)
         left_out += too_many
         for path, uses in folder_uses.items():
@@ -260,13 +278,16 @@ def build_code_text(repo: Path, files: list[Path], code_files: list[Path]) -> tu
 
 
 def find_quote_place(quote: str, texts: dict[str, str]) -> tuple[str, int, int] | None:
-    """Where the quote stands, whatever its spaces and line breaks: the text's name, and the first and last line. None if it is nowhere."""
+    """Where the quote stands, whatever its spaces and line breaks: the text's name, and the first and last line. None if it is nowhere.
+
+    A place where the quote is whole lines comes first: "x = 1" is no quote of "x = 1 if y else 0" when it also stands alone."""
     if not quote.split():
         return None
-    pattern = re.compile(r"\s+".join(map(re.escape, quote.split())))
-    for name, text in texts.items():
-        if match := pattern.search(text):
-            return name, text.count("\n", 0, match.start()) + 1, text.count("\n", 0, match.end()) + 1
+    words = r"\s+".join(map(re.escape, quote.split()))
+    for pattern in (re.compile(rf"^[ \t]*(?P<quote>{words})[ \t]*$", re.MULTILINE), re.compile(rf"(?P<quote>{words})")):
+        for name, text in texts.items():
+            if match := pattern.search(text):
+                return name, text.count("\n", 0, match.start("quote")) + 1, text.count("\n", 0, match.end("quote")) + 1
     return None
 
 
@@ -274,3 +295,8 @@ def find_heading_above(text: str, line: int) -> str | None:
     """The nearest heading at or above the line, without its marks."""
     headings = [shown for shown in text.splitlines()[:line] if re.match(r"#{1,6} ", shown)]
     return headings[-1].lstrip("#").strip() if headings else None
+
+
+if __name__ == "__main__":
+    print("texts_to_compare isn't a command: run uv run python -m nn.code_to_design.design_code_differences_find", file=sys.stderr)
+    sys.exit(2)
