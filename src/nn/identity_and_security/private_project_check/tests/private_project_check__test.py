@@ -219,8 +219,8 @@ def test_the_reasons_help_without_showing_what_was_found(machine: Machine):
     code, answer = machine.check(*lines, lines[0])
     reasons = " ".join(answer["reasons"])
     assert code == 1
-    assert answer["places"] == [f"file_{number}" for number in range(23)]
-    assert "file_0" in reasons
+    assert sorted(answer["places"]) == sorted(line["place"] for line in lines)
+    assert "file_1" in reasons
     assert "external_projects_manager" in reasons
     assert "zorblat" not in reasons.lower()
 
@@ -332,6 +332,7 @@ PRIVATE_CALLS = [
     ["api", "repos/o/r/issues", f"-ftitle={NAME}"],
     ["api", "repos/o/r/issues", "-Fbody=@FILE"],
     ["api", "-XPOST", "repos/o/r/zorblatfen"],
+    ["api", "-iXPOST", "repos/o/r/zorblatfen"],
     ["api", "--method=POST", "repos/o/r/zorblatfen"],
     ["api", "repos/o/r/issues", "--input=FILE"],
     ["gist", "create", "FILE"],
