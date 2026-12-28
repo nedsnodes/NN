@@ -186,6 +186,18 @@ def test_first_run_saves_everything_and_a_run_without_changes_nothing(records: R
     assert _files(records.target) == saved
 
 
+def test_state_of_every_tool_is_saved_whole_also_when_the_folders_inside_it_have_newer_packs(records: Records) -> None:
+    state = ".local/state"
+    records.fetch()
+    assert records.packs(NN_LOGS) and records.packs(AGENTS)
+    kept = ("a_tool/deep/checks.jsonl", "nn-agents-notes/a")
+    for name in kept:
+        records.write(f"{state}/{name}", "older than the packs of NN_logs and nn-agents")
+    records.clock += timedelta(days=1)
+    records.fetch()
+    assert records.unpack(state, _pack_name(records.clock)).keys() == set(kept)
+
+
 def test_later_pack_has_only_what_changed_since_an_hour_before_the_newest_pack(records: Records) -> None:
     for name in ("renamed", "rights", "deleted", "folder/inside"):
         records.write(f"{SESSIONS}/{name}", name)
