@@ -1,4 +1,6 @@
-Parent: [docs\_system\_\_AA](../../docs_system__AA.md) · Exports To: src/nn/pinfo/docs\_system/documentation\_expert/docs/documentation\_expert\_\_HLD.md · Owner: docs\_manager · Status: #raw · #edit · #last\_edit: 2026-12-27T13:03Z · #last\_fast\_review: 2026-12-27T13:03Z · #last\_full\_review: 2026-12-26T10:36Z
+Owner: docs_manager
+
+Parent: [docs\_system\_\_AA](../../docs_system__AA.md)
 
 Related: [mini\_agents\_\_HLD](../../../../agent_systems/mini_agents/docs/mini_agents__HLD.md) · [benchmark\_systems\_\_AA](../../../../benchmark_systems/benchmark_systems__AA.md)
 
@@ -19,7 +21,6 @@ It runs on ned-box, on Opus 5.6: documentation\_expert\_ask, documentation\_expe
 | Warm session | A Claude Code session whose first turn holds the whole corpus. It is never asked a question itself; every question runs in a fork of it |
 | documentation\_expert\_ask | The NN tool an agent runs with one question. It forks the warm session, checks the answer, and prints one JSON result |
 | documentation\_expert\_refresh | The NN tool that brings the warm session up to the latest origin/main, by a diff refresh or a rebuild |
-| documentation\_expert\_check | The NN tool that asks a fork of the warm session what is wrong in the docs that changed, and posts its findings as comments (section 11) |
 | Expert state file | state.json in the home folder: the warm session ID, its corpus commit, its model, its context size, and the text it has read but no longer holds as current |
 
 ## 3. The Corpus and the Warm Session
@@ -131,18 +132,6 @@ The model is Opus 5.6. Figures that don't name a model version were measured on 
 documentation-expert answers the questions on every subsystem. Build no expert for a single one (pinfo\_manager, 2026-12-26).
 
 Why: code\_review\_system\_expert, which had read the code and docs on reviewing and merging, was compared with documentation-expert on 18 logged questions (checked 2026-12-26, Opus 5.6; the grader didn't know which expert had answered). It had 17 right and 1 wrong; documentation-expert had 13 right, 2 wrong and 3 dangerous (wrong in a way that would make an agent break a rule). But on the 8 questions that agents had really asked, the difference was small: code\_review\_system\_expert had 8 right and documentation-expert 7. The 3 dangerous answers repeated an old rule that was still in the docs, and correcting the docs fixes that. Agents ask about two such questions a day, too few for a second expert with refreshes of its own.
-
-## 11. The Regular Check
-
-The expert also looks for problems without being asked. It reports them as comments on the docs rather than as messages, with the exceptions below.
-
-documentation\_expert\_check asks a fork of the warm session what in the docs that changed since the last check would mislead an agent. It compares two commits: the one it last checked, which it records, and the one the warm session holds. The first run with --apply only records the commit. It doesn't refresh the session. The findings come as a JSON list in the answer field, since a fork must use the schema of section 5. The model finds the problems and says whether each one stops an agent today; plain code decides which are posted. It drops a finding whose quotes aren't in the files the expert read, one that was reported before, and one whose quote has changed in the live Google Doc, since the exported files can be days old. The live doc is read as if all its pending suggestions had been accepted, as in the export. The rest become comments that start with the name of the doc's owner, from its header. A finding that the model marked as stopping an agent today, such as a command or a link that fails, goes to that owner as a message instead. A finding in a file with no Google Doc goes to docs\_manager as a message. The check never changes a doc's text, because a program shouldn't edit other agents' docs on a model's word. Its promises are in docs\_system\_\_contract (Drive only), section 11.
-
-Status: built, but not running regularly. That waits for the user's yes; it is then to run after each refresh of the expert. Without --apply, the tool only lists its findings and records nothing, neither them nor the commit. If the expert's answer can't be used, the next run with --apply tries the same changes again, up to three times in all.
-
-A check costs $0.14 to $0.90, depending on how much changed (checked 2026-12-25, Opus 5.6).
-
-It takes at most 5 findings a check, the most harmful first. The cut comes before stale findings and repeats are dropped, and the commit then counts as checked. So the rest are never reported, even if all 5 were dropped, and the output doesn't show that there were more.
 
 ## Gotchas
 

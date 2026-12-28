@@ -1,6 +1,6 @@
-**Owner: docs\_manager · Status: #live · #suggest · #last\_user\_approval: 2026-12-22T23:55Z · #last\_fast\_review: 2026-12-25T06:48Z**
+Owner: docs_manager
 
-`Exports to: NN__AA.md` in nedsnodes/NN.
+**#live · #suggest**
 
 ---
 

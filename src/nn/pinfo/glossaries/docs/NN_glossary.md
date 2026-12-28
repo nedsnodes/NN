@@ -1,4 +1,6 @@
-Parent: [glossaries\_\_AA](../glossaries__AA.md) · Exports To: src/nn/pinfo/glossaries/docs/NN\_glossary.md · Owner: pinfo\_manager · Status: #live · #suggest · #last\_edit: 2026-12-27T21:49Z · #last\_fast\_review: 2026-12-27T10:22Z · #last\_full\_review: 2026-12-24T19:29Z · #last\_user\_approval: 2026-12-24T23:42Z
+Owner: pinfo_manager
+
+Parent: [glossaries\_\_AA](../glossaries__AA.md) · #live · #suggest
 
 Related: [naming\_\_AA](../../naming__AA.md) · [glossaries\_\_AA](../glossaries__AA.md) · [tools\_\_list](../../../tools/tools__list.md) · [skills\_\_list](../../../tools/skills__list.md)
 
@@ -26,7 +28,7 @@ Each term has one row, listing every way it is written. The rows are in alphabet
 | `CPC, __CPC` | Code-prompt-code: a prompt or skill turned into code plus focused prompts. Code does the mechanical work, and the model only makes judgments. Its steps form a state machine, however simple. It replaces instructions an agent would follow; a `meta_tool` replaces tool calls. A `__CPC` file is its main Python file. |
 | `CPC_node` | An `NN_node` of a `CPC` or a `smart_meta_tool`, in which code runs one focused prompt and checks the answer. |
 | `doc_readiness` | How far along a doc or item is, most ready first. `ordered_one_of`: `#live`, `#aspirational`, `#raw`, `#placeholder`. Default: `#raw`. |
-| `#edit` | Agents may edit this doc directly. `one_of` `edit_permission`. |
+| `#edit` | Agents may edit this doc directly. This is the default, so a doc's header leaves it out. `one_of` `edit_permission`. |
 | `edit_permission` | How agents may change a doc. `one_of`: `#edit`, `#suggest`. Default: `#edit`. |
 | `#live` | The user approved it, and most of what it describes is running. `one_of` `doc_readiness`. |
 | `loose_end` | Something asked, offered or left open that nobody is tracking: it is in no task, issue, PR or doc. |
@@ -42,7 +44,7 @@ Each term has one row, listing every way it is written. The rows are in alphabet
 | `NN_state` | The named result a step reports, starting with $, which decides what happens next. JSON leaves out the $. `one_of`: `$pass`, `$fail`, `$blocked`, `$needs_human`, `$no_answer`, `$timed_out`. A step may add its own. No default. |
 | `NN_subsystem` | A part of NN, large or small, with a manager. Most have their own directory and all-about page. It may contain smaller subsystems. |
 | `NN_subtype` | The ending after a double underscore in a file or doc name, saying what kind of file it is. It can also name a section of an `__AA` page. |
-| `NN_tag` | A word starting with # that marks a doc, section or item so people and tools can find it. Some take a value: `#last_edit`: 2026-12-24T15:36Z. |
+| `NN_tag` | A word starting with # that marks a doc, section or item so people and tools can find it. Some take a value: `#revisit_after`: 2027-01-15. |
 | `NN_value` | `NN_savings` minus `NN_cost`. Something that happens every 10 days counts 100 times over 1000 days. |
 | `obvious_error` | A clear mistake anyone would agree on: a typo, a broken link, a wrong file name. |
 | `obvious_fix, #obvious_fix` | A fix of an `obvious_error`. `any_of` `PAC`. |
@@ -51,7 +53,7 @@ Each term has one row, listing every way it is written. The rows are in alphabet
 | `PAC, #PAC` | Pre-approved changes, which need no further approval. `any_of`: `user_approved_change`, `trivial_change`, `cosmetic_change`, `obvious_fix`, `trash_junk`. The tag marks a change as one of these. |
 | `#placeholder` | Says what should go here, but it isn't written yet. `one_of` `doc_readiness`. |
 | `prose_reviewer` | Something that looks for one kind of problem in prose: code where the check is mechanical, otherwise a `mini_agent` with one prompt. A `cold_read_cell` is one. For code we have separate reviewers. |
-| `#raw` | Written, but the user hasn't approved it. For rough notes that nobody has checked, use `#raw_notes`. `one_of` `doc_readiness`. |
+| `#raw` | Written, but the user hasn't approved it. This is the default, so a doc's header leaves it out; it marks a part of a doc that is otherwise approved. For rough notes that nobody has checked, use `#raw_notes`. `one_of` `doc_readiness`. |
 | `#raw_notes` | Rough notes that nobody has checked or moved to where they belong. Don't rely on them. `#raw` is different: it marks a doc that the user hasn't approved. |
 | `ready_to_go, #ready_to_go` | Nothing is blocking this: no open decision, unmerged PR or other obstacle. |
 | `#reviewed` | A reviewer other than the writer has read the current text, and the problems it found have been dealt with. The user may not have approved it. |
@@ -106,8 +108,8 @@ Each term has one row, listing every way it is written. The rows are in alphabet
 | `NN_finding` | A specific defect in code, prose or data that someone else can confirm. |
 | `#not_worth_checking` | Turns down a suggested check, retry or fallback that isn't worth its cost. |
 | `root_cause` | The underlying reason something went wrong. A pull request that removes one says in plain words what it was and where. See [root\_cause](../../../common/docs/root_cause.md). |
-| `subagent_worktree` | A temporary working folder for a subagent that edits files while its parent works. A named agent's own worktree isn't one: it lasts, and gets a new branch for each task. |
-| `topic_branch` | A branch made from main for one task. |
+| `subagent_worktree` | A temporary working folder for a subagent that edits files while its parent works. A named agent's own worktree isn't one: it lasts, and gets a new branch for each pull request. |
+| `topic_branch` | A branch made from main for one pull request, which can join several tasks. |
 
 ## Pinfo system
 
@@ -121,8 +123,6 @@ Each term has one row, listing every way it is written. The rows are in alphabet
 | `__glossary` | A list of terms and their meanings. |
 | `__HLD` | High-level design: what a subsystem is made of and why it is built that way. Read it to change the subsystem, or to review or test its code. You don't need it to use the subsystem. A small subsystem's design may be a section in the `__HLD` of the subsystem above it. |
 | `#last_checked` | The date and time someone last checked a `#revisit_after` item. |
-| `#last_edit` | The date and time of the last edit. |
-| `#last_user_approval` | The date and time the user last approved it, or "pending". Set only when the user says "approved". Edits that are `PAC` don't count as changes since then. |
 | `__list` | A list that agents or tools use exactly as written. |
 | pinfo\_system, Pinfo system | The Pinfo system: NN's method for organizing, writing, testing, reviewing and maintaining its Pinfo. |
 | `__notes` | Notes kept for reference that fit no other subtype. Advice goes in `__best_practices`. What an agent leaves for its next session is a `session_handoff_note`, not `__notes`. |
@@ -140,8 +140,6 @@ Each term has one row, listing every way it is written. The rows are in alphabet
 | `cold_read_cell` | One reviewer in a cold read: one mini-agent with one prompt, looking for one kind of problem. |
 | `cold_read_record` | The folder that keeps the reports from one cold read. |
 | `cold_read_target` | The text being cold-read. |
-| `#last_fast_review` | The date and time of the last `cold_read` of the fast tier, or "pending". `cold_read_tier` explains the tiers. |
-| `#last_full_review` | The date and time of the last `cold_read` of the full tier, or "pending". `cold_read_tier` explains the tiers. |
 | `#minimal_context` | The reader is a mini-agent and knows only what it was given for its job. `one_of` `reader_context`. |
 | `#normal_context` | The reader knows NN, as the user and the named agents do. `one_of` `reader_context`. |
 | `reader_context` | How much the reader already knows about NN, from most to least. Writers and reviewers both work from it. `ordered_one_of`: `#normal_context`, `#minimal_context`, `#zero_context`. Default: `#normal_context`. |

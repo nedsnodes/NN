@@ -1,4 +1,6 @@
-Parent: [docs\_system\_\_AA](../docs_system__AA.md) · Exports To: src/nn/pinfo/docs\_system/docs/HLD\_writing\_\_runbook.md · Owner: pinfo\_manager · Status: #raw · #edit · #last\_fast\_review: 2026-12-27T20:17Z
+Owner: pinfo_manager
+
+Parent: [docs\_system\_\_AA](../docs_system__AA.md)
 
 Read to use: [pinfo\_\_runbook](../../docs/pinfo__runbook.md) · [AA\_writing\_\_runbook](./AA_writing__runbook.md) · [runbook\_writing\_\_runbook](./runbook_writing__runbook.md)
 

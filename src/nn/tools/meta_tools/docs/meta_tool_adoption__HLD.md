@@ -1,4 +1,6 @@
-Parent: [meta\_tools\_\_AA](../meta_tools__AA.md) · Exports To: src/nn/tools/meta\_tools/docs/meta\_tool\_adoption\_\_HLD.md · Related: [meta\_tools\_\_HLD](./meta_tools__HLD.md) · Owner: meta\_tools\_manager · Status: #raw · #edit · #last\_edit: 2026-12-26T16:17Z · #last\_fast\_review: 2026-12-26T16:12Z · #last\_full\_review: 2026-12-26T04:39Z
+Owner: meta_tools_manager
+
+Parent: [meta\_tools\_\_AA](../meta_tools__AA.md) Related: [meta\_tools\_\_HLD](./meta_tools__HLD.md)
 
 ---
 
@@ -6,8 +8,8 @@ Scope: how an agent comes to use a meta-tool at the moment of need: code or a ho
 
 ## 1. The Rules
 
-- Have code start every sequence that it can. Where code can't start it, give the meta-tool a skill ([meta\_tools\_\_HLD](./meta_tools__HLD.md) §4.1), because agents don't reliably pick a saved meta-tool by its name alone.
-- Keep a plan that an agent has just written read-only. A saved, tested meta-tool may write.
+- Have code start every sequence that it can. Where code can't start it, use the first of the other ways in §3 that fits, because agents don't reliably pick a saved meta-tool by its name alone ([meta\_tools\_\_HLD](./meta_tools__HLD.md) §4.1). If that way isn't a skill, a job on agent\_jobs\_\_list (Drive only) gets a skill as well.
+- Keep a plan that an agent has just written read-only, because a wrong step that writes costs far more than one that reads (§3). A saved, tested meta-tool may write.
 - For a few read-only steps, a plan pays even when it is usually wrong (§3).
 - Don't build meta-tools from mined chains of tool calls, because most sequences of tools never come back. Start from jobs that repeat (agent\_jobs\_\_list (Drive only)).
 
@@ -30,7 +32,7 @@ Four ways to get a meta-tool used, the most reliable first:
 
 ## 4. What Not to Build
 
-- No interpreter for now, which means a runner for plans that agents have just written. The shell already does that job: it runs everywhere, NN's hooks check it, and it can call nn-gdocs, gh and git. It can't call tools that exist only as MCP tools or inside Claude Code, and nothing makes it read-only, so the agent has to keep to the rule in §1 itself.
+- No interpreter for now, which means a runner for plans that agents have just written. The shell already does that job: it runs everywhere, NN's hooks check it, and it can call nn-gdocs, gh and git. It can't call tools that exist only as MCP tools or inside Claude Code, and nothing makes it read-only, so the agent itself has to keep its plan read-only (§1).
 - No compiler that saves agents' plans, and no standing trace miner. The commands that agents write hardly ever repeat.
 - No meta-tool for exploration ([meta\_tools\_\_HLD](./meta_tools__HLD.md) §2.1).
 - No meta-tool that writes without a guard.
