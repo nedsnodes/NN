@@ -1,0 +1,130 @@
+"""tools__contract, sections 8 and 9: doc_versions_list and doc_version_read, which list and read the old versions that Google keeps of a doc."""
+
+from __future__ import annotations
+
+import pytest
+
+OLDEST, MIDDLE, NEWEST = "2026-12-26T09:00:00.100Z", "2026-12-26T15:30:00.500Z", "2026-12-26T23:00:00.250Z"
+
+
+def _run(words: str, *, tag: str = "w:t") -> str:
+    return f'<w:r><w:rPr><w:rtl w:val="0"/></w:rPr><{tag} xml:space="preserve">{words}</{tag}></w:r>'
+
+
+def _suggested(kind: str, inside: str = "") -> str:
+    """Text or the line break of a paragraph that a pending suggestion inserts (kind ins) or deletes (del)."""
+    return f'<w:{kind} w:author="Ann" w:id="1" w:date="2026-12-26T08:00:00Z">{inside}</w:{kind}>'
+
+
+def _paragraph(*runs: str, style: str = "", line_break: str = "") -> str:
+    return f"<w:p><w:pPr>{style}<w:rPr>{line_break}</w:rPr></w:pPr>{''.join(runs)}</w:p>"
+
+
+def _item(words: str, list_id: int) -> str:
+    return _paragraph(_run(words), style=f'<w:numPr><w:ilvl w:val="0"/><w:numId w:val="{list_id}"/></w:numPr>')
+
+
+def _inserted(words: str) -> str:
+    return _suggested("ins", _run(words))
+
+
+def _deleted(words: str) -> str:
+    return _suggested("del", _run(words, tag="w:delText"))
+
+
+# In the form of a real export of Google's.
+FULL_BODY = "".join(
+    [
+        _paragraph(_run("Part one"), style='<w:pStyle w:val="Heading2"/>'),
+        _paragraph(
+            *(_run("Plain "), '<w:commentRangeStart w:id="0"/>', _run("text"), '<w:commentRangeEnd w:id="0"/>', '<w:r><w:commentReference w:id="0"/></w:r>'),
+            *(_run(", see "), f'<w:hyperlink r:id="rId6">{_run("Anna")}</w:hyperlink>', _run(".")),
+        ),
+        _item("A bullet", 3),
+        _item("A number", 2),
+        _paragraph('<w:r><w:t xml:space="preserve">One</w:t><w:br w:type="textWrapping"/><w:t xml:space="preserve">two</w:t></w:r>'),
+        _paragraph(_run("Keep "), _deleted("old "), _inserted("new "), _run("words.")),
+        _paragraph(_inserted("Added paragraph."), line_break=_suggested("ins")),
+        _paragraph(_run("After it.")),
+        _paragraph(_deleted("Gone paragraph."), line_break=_suggested("del")),
+        _paragraph(_run("Semi"), line_break=_suggested("ins")),
+        _paragraph(_run("colon")),
+        f"<w:tbl><w:tr><w:tc>{_paragraph(_run('Name'))}</w:tc><w:tc>{_paragraph(_run('para'))}{_paragraph()}{_item('item', 1)}</w:tc></w:tr></w:tbl>",
+        _paragraph(_run("Last.")),
+    ]
+)
+START, END = ["## Part one", "Plain text, see Anna.", "- A bullet", "- A number", "One two"], ["Name | para - item", "Last."]
+WITHOUT_SUGGESTIONS = [*START, "Keep old words.", "After it.", "Gone paragraph.", "Semicolon", *END]
+WITH_ALL_ACCEPTED = [*START, "Keep new words.", "Added paragraph.", "After it.", "Semi", "colon", *END]
+
+
+@pytest.fixture
+def doc(google):
+    """A doc with three old versions, which Google lists on two pages."""
+    doc = google.add(google.text("Owner: x · #edit\nThe text now.\n"))
+    doc.old_versions = [(version, time, _paragraph(_run(f"Version {version}."))) for version, time in (("1", OLDEST), ("20", MIDDLE), ("34", NEWEST))]
+    google.page_limit = 2
+    return doc
+
+
+def test_the_list_has_the_versions_of_all_pages_with_their_exact_times(google, doc, run_command) -> None:
+    result = run_command("doc_versions_list", google.doc_id)
+    versions = [(version["version_id"], version["time"]) for version in result.out["versions"]]
+    assert result.state == "ok" and versions == [("1", OLDEST), ("20", MIDDLE), ("34", NEWEST)], result
+    assert isinstance(result.out["about_the_list"], str) and result.out["about_the_list"], result
+
+
+# The last three before the end are one moment. With its zone mixed up, each of them would read another version.
+@pytest.mark.parametrize(
+    ("as_of", "version", "time", "next_time"),
+    [
+        (MIDDLE, "20", MIDDLE, NEWEST),
+        ("2026-12-26T12:00:00Z", "1", OLDEST, MIDDLE),
+        ("2026-12-26T08:00", "20", MIDDLE, NEWEST),
+        ("2026-12-26T16:00Z", "20", MIDDLE, NEWEST),
+        ("2026-12-27T01:00+09:00", "20", MIDDLE, NEWEST),
+        ("2027-01-01T00:00Z", "34", NEWEST, None),
+    ],
+    ids=["time_from_the_list", "between_two", "pacific", "utc", "other_offset", "after_the_newest"],
+)
+def test_as_of_reads_the_newest_version_that_is_not_after_it(google, doc, run_command, as_of, version, time, next_time) -> None:
+    out = run_command("doc_version_read", google.doc_id, "--as_of", as_of).out
+    assert (out["output_state"], out["version_id"], out["time"], out["next_version_time"]) == ("ok", version, time, next_time), out
+    assert out["text"].splitlines() == [f"Version {version}."] and out["has_pending_suggestions"] is False, out
+
+
+def test_a_time_before_the_oldest_version_is_not_found(google, doc, run_command) -> None:
+    result = run_command("doc_version_read", google.doc_id, "--as_of", "2026-12-26T08:59Z")
+    assert (result.state, result.exit_code) == ("not_found", 1) and OLDEST in result.reasons, result
+
+
+def test_a_date_without_a_time_is_wrong_usage(google, doc, run_command, capsys) -> None:
+    with pytest.raises(SystemExit) as wrong_usage:
+        run_command("doc_version_read", google.doc_id, "--as_of", "2026-12-26")
+    assert wrong_usage.value.code == 2 and capsys.readouterr().out == ""
+
+
+@pytest.mark.parametrize(
+    ("options", "expected"), [([], WITHOUT_SUGGESTIONS), (["--pending_suggestions", "apply"], WITH_ALL_ACCEPTED)], ids=["rejected", "accepted"]
+)
+def test_the_text_of_a_version(google, doc, run_command, options, expected) -> None:
+    doc.old_versions = [("1", OLDEST, FULL_BODY)]
+    out = run_command("doc_version_read", google.doc_id, "--as_of", OLDEST, *options).out
+    assert out["text"].splitlines() == expected and out["has_pending_suggestions"] is True, out
+
+
+def test_output_writes_the_text_to_a_new_file_only(google, doc, run_command, tmp_path) -> None:
+    def save(name: str):
+        return run_command("doc_version_read", google.doc_id, "--as_of", MIDDLE, "--output", str(tmp_path / name))
+
+    result = save("new.txt")
+    assert result.state == "ok" and result.out["output_path"] == str(tmp_path / "new.txt") and "text" not in result.out, result
+    assert (tmp_path / "new.txt").read_text().splitlines() == ["Version 20."]
+
+    (tmp_path / "old.txt").write_text("Mine.")
+    result = save("old.txt")
+    assert (result.state, result.exit_code) == ("refused", 1) and (tmp_path / "old.txt").read_text() == "Mine.", result
+
+    google.drive_failures[google.doc_id, "old_version"] = 403
+    result = save("too_large.txt")
+    assert (result.state, result.exit_code) == ("error", 2) and "403" in result.reasons and not (tmp_path / "too_large.txt").exists(), result
