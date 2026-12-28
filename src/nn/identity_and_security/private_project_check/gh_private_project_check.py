@@ -12,12 +12,15 @@ where it is), and for a call that only reads, it runs the real gh at once. Any c
 checks every argument, every file that an argument names, and stdin where an argument says to read it. If it finds something, or can't check,
 it runs nothing, says why on stderr, and exits 1. Otherwise the real gh runs in its place, with the same arguments and the same stdin.
 
+A call that writes only to a project's own repo on GitHub, which the list names in "repos", isn't checked either.
+
 The tools that merge and post reviews run as another Unix user, with a PATH of their own, and don't come through here.
 It is stdlib only and runs on the Mac's own python3 (3.9).
 """
 
 from __future__ import annotations
 
+import json
 import os
 import re
 import subprocess
@@ -28,6 +31,9 @@ from private_project_check import PRIVATE_PROJECTS_FILE, PrivateProjectCheckErro
 
 READING_COMMANDS = {"auth", "browse", "completion", "config", "help", "search", "status", "version", "--help", "--version"}
 READING_VERBS = {"checkout", "checks", "clone", "diff", "download", "list", "status", "view", "watch"}
+COMMANDS_FOR_ONE_REPO = {"issue", "label", "pr", "release", "run", "workflow"}
+REPO_ON_GITHUB = re.compile(r"(?:https?://|ssh://)?(?:[^@/\s]+@)?github\.com[:/]([\w.-]+/[\w.-]+?)(?:\.git)?(?:/.*)?")  # in a link or a remote's URL
+REPO_IN_API_PATH = re.compile(r"/?repos/([\w.-]+/[\w.-]+)(?:/.*)?")
 WRITING_API_OPTION = re.compile(r"-i*[XfF]|--(?:method|raw-field|field|input)\b")  # also joined, as in -XPOST, -iXPOST and --input=FILE
 
 
@@ -49,6 +55,44 @@ def find_real_gh() -> str | None:
         if gh.is_file() and os.access(gh, os.X_OK) and gh.resolve() != Path(__file__).resolve():
             return str(gh.absolute())
     return None
+
+
+def read_own_repos() -> set[str]:
+    """The private projects' own repos, OWNER/REPO in lower case. Empty if the list is damaged: then the check itself says so."""
+    try:
+        projects = json.loads((Path.home() / PRIVATE_PROJECTS_FILE).read_text(encoding="utf-8"))["projects"]
+        return {repo.lower() for project in projects for repo in project.get("repos", [])}
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        return set()
+
+
+def folder_repos() -> list[str]:
+    """What the Git remotes of the current folder point to, all of them, because gh may use any."""
+    remotes = subprocess.run(["git", "remote", "-v"], capture_output=True, text=True, check=False).stdout.splitlines()
+    urls = [line.split()[1] for line in remotes]
+    return [match[1] if (match := REPO_ON_GITHUB.fullmatch(url)) else url for url in urls]
+
+
+def target_repos(arguments: list[str]) -> list[str]:
+    """Every repo that this call may write to, OWNER/REPO. Empty if that can't be told."""
+    if arguments[0] == "api":
+        return [match[1] for argument in arguments[1:] if (match := REPO_IN_API_PATH.fullmatch(argument))]
+    if arguments[0] not in COMMANDS_FOR_ONE_REPO or "transfer" in arguments:  # gh issue transfer names a second repo
+        return []
+    named = []
+    for argument, following in zip(arguments, [*arguments[1:], ""]):
+        if match := re.fullmatch(r"(?:--repo|-[A-Za-z]*?R)=?(.*)", argument):  # -dR REPO too; a value that only looks so makes the call checked
+            named.append(match[1] or following)
+    named = [match[1] if (match := REPO_ON_GITHUB.fullmatch(repo)) else repo for repo in named]
+    linked = [match[1] for argument in arguments if (match := REPO_ON_GITHUB.fullmatch(argument))]  # gh pr comment LINK writes to the link's repo
+    from_environment = [os.environ["GH_REPO"]] if os.environ.get("GH_REPO") else []
+    return named + linked or from_environment or folder_repos()
+
+
+def writes_only_to_own_repo(arguments: list[str]) -> bool:
+    own = read_own_repos()
+    targets = target_repos(arguments) if own else []
+    return bool(targets) and all(repo.lower() in own for repo in targets)
 
 
 def named_inputs(argument: str) -> list[str]:
@@ -81,7 +125,7 @@ def main() -> int:
     if real_gh is None:
         sys.stderr.write("gh_private_project_check: the real gh isn't on PATH. Install the GitHub CLI.\n")
         return 127
-    if only_reads(arguments) or not (Path.home() / PRIVATE_PROJECTS_FILE).exists():
+    if only_reads(arguments) or not (Path.home() / PRIVATE_PROJECTS_FILE).exists() or writes_only_to_own_repo(arguments):
         os.execv(real_gh, [real_gh, *arguments])
     stdin = sys.stdin.buffer.read() if any("-" in named_inputs(argument) for argument in arguments) else None
     try:

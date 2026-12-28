@@ -2,6 +2,7 @@
 
 The private projects of a machine are listed in ~/.config/nn-agents/private_projects.json, which external_projects_manager keeps:
     {"projects": [{"names": ["EXAMPLE"], "folders": ["~/Projects/EXAMPLE"], "false_alarms": ["a text that says nothing about the project"]}]}
+A project may also have "repos": ["OWNER/REPO"], its own repos on GitHub, to which gh may write unchecked (gh_private_project_check.py).
 A machine without that file has no private projects, and there nothing is found. The file, the names and the projects' text never go into this repo.
 
 What counts, compared without regard to case, spaces and punctuation:
