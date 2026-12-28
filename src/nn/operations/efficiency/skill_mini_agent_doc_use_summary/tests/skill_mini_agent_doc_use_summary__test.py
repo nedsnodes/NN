@@ -291,6 +291,9 @@ def test_an_ordinary_run_sums_up_the_last_finished_week_and_changes_no_input(mac
             {"id": "archived", "name": "archived__AA", "folder": "archived/docs"},
             {"id": "temp", "name": "temp__AA", "folder": "temp"},
             {"id": "trial", "name": "trial_page", "folder": "tools/docs"},
+            {"id": "test", "name": "NN Test — page"},
+            {"id": "prompt", "name": "reader__prompt"},
+            {"id": "instructions", "name": "agent__instructions"},
         ],
     )
 
@@ -309,7 +312,18 @@ def test_an_ordinary_run_sums_up_the_last_finished_week_and_changes_no_input(mac
     no_use_found = json.dumps(summary["no_use_found"])
     for name in ("unused_skill", "unused_kind", "unused__AA"):
         assert f'"{name}"' in no_use_found
-    for name in ("merge", "cold_reader", "used__AA", "a_picture", "archived__AA", "temp__AA", "trial_page"):
+    for name in (
+        "merge",
+        "cold_reader",
+        "used__AA",
+        "a_picture",
+        "archived__AA",
+        "temp__AA",
+        "trial_page",
+        "NN Test — page",
+        "reader__prompt",
+        "agent__instructions",
+    ):
         assert f'"{name}"' not in no_use_found
     assert run.sent == []
     assert machine.inputs() == before
@@ -363,23 +377,28 @@ def test_every_way_of_reading_a_doc_counts_and_a_failed_read_does_not(machine: M
         "by_less": f"less {path}/by_less.md",
         "by_awk": f"awk '/rule/' {path}/by_awk.md",
         "by_git_show": "git show origin/main:src/nn/x/docs/by_git_show.md",
+        "without_errors": f"cat {path}/without_errors.md 2>/dev/null",
+        "errors_in_a_pipe": f"sed -n 1,40p {path}/errors_in_a_pipe.md 2>&1 | head",
         "mac_claude__instructions": "cat /Users/someone/.claude/CLAUDE.md",
         "ned_box_claude__instructions": "cat /home/someone/.claude/CLAUDE.md",
     }
     lines = [line for name, command in commands.items() for line in bash_call(name, command)]
     lines += tool_call("read", "Read", {"file_path": f"{path}/by_read.md"})
     lines += tool_call("mcp", "mcp__nn-gdocs__gdocs_read", {"doc_id_or_url": doc_id("by_nn_gdocs_mcp")})
+    lines += bash_call("copied", f"cat {path}/copied_elsewhere.md > /tmp/copy.md")
     lines += bash_call("failed", f"cat {path}/failed_read.md", is_error=True)
     refused_call, refused_result = read_doc("refused_read")
     lines += [refused_call, {**refused_result, "permissionDecision": {"decision": "deny"}}]
     machine.add_transcript("tools_manager", "s1", lines)
+    refusal = json.dumps({"output_state": "blocked"})
+    lines += tool_call("mcp_refused", "mcp__nn-gdocs__gdocs_read", {"doc_id_or_url": doc_id("refused_by_nn_gdocs")}, text=refusal)
     names = [*commands, "by_read", "by_nn_gdocs_mcp"]
 
-    assert machine.summarize(FakeRun([*names, "failed_read", "refused_read"])) == 0
+    assert machine.summarize(FakeRun([*names, "copied_elsewhere", "failed_read", "refused_read", "refused_by_nn_gdocs"])) == 0
 
     summary = machine.summary()
     assert uses(summary, "doc") == dict.fromkeys(names, 1)
-    assert sorted(summary["no_use_found"]["doc"]) == ["failed_read", "refused_read"]
+    assert sorted(summary["no_use_found"]["doc"]) == ["copied_elsewhere", "failed_read", "refused_by_nn_gdocs", "refused_read"]
 
 
 def test_a_typed_skill_counts_under_its_own_name_and_a_call_repeated_after_a_resume_counts_once(
@@ -478,7 +497,7 @@ def test_the_logs_of_reviews_and_of_documentation_expert_count_with_their_tokens
     machine.write_log(
         machine.gate_logs / "pull_request_mini_agent_review.jsonl",
         {**claude_review, "cost_usd": 1.5, "verdict": "approve"},
-        {**claude_review, "time": "2026-12-16T02:00:00+00:00", "cost_usd": 1.0, "verdict": None, "mini_agent_output_state": "error"},
+        {**claude_review, "cost_usd": 1.0, "verdict": None, "mini_agent_output_state": "error"},
         {**claude_review, "time": "2026-12-16T03:00:00+00:00", "cost_usd": 0.25, "verdict": None},
     )
     other_review = {
