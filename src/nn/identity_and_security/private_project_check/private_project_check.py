@@ -51,7 +51,7 @@ LOCK_FILE = re.compile(r"package-lock\.json|npm-shrinkwrap\.json|pnpm-lock\.yaml
 WORD = re.compile(r"[^\W_]+")
 LETTERS = re.compile(r"[^\W\d_]+")  # without digits, or each point of a track would be new words
 LONG_WORD = re.compile(rf"(?<![\w-])[\w-]{{{LONG_WORD_CHARACTERS},}}(?![\w-])")
-COORDINATE = re.compile(r"(?<![\w.])-?\d{1,3}\.\d{3,}(?![\w.])")
+COORDINATE = re.compile(r"(?<![\w.])-?\d{1,3}\.\d{3,}(?!\w|\.\d)")  # a full stop may follow
 MAX_FINDINGS_SHOWN = 20
 
 
