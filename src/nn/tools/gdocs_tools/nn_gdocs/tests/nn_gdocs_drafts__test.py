@@ -322,6 +322,36 @@ def test_a_draft_is_applied_once_and_never_overwritten(google, run_command, draf
     assert again.exit_code == 2 and "was sent already" in again.reasons and doc.snapshot() == before, again
 
 
+def test_a_draft_can_be_saved_to_a_file_that_is_named(google, run_command, capsys, tmp_path, monkeypatch) -> None:
+    """tools__contract, section 1, Guessed arguments."""
+    doc = _doc(google)
+    folder = tmp_path / "drafts"
+    folder.mkdir()
+    monkeypatch.chdir(folder)
+    none = folder / "none"
+    for arguments in ([none / "notes.txt"], [none / "notes.md", "--dir", none], [none / "notes.md", "-o", none / "other.md"], []):
+        with pytest.raises(SystemExit) as wrong_usage:
+            run_command("doc_draft_save", google.doc_id, *map(str, arguments))
+        assert wrong_usage.value.code == 2 and capsys.readouterr().out == "" and not list(folder.iterdir()), arguments
+
+    for option in ("-o", "--output", "--file"):
+        named = folder / f"with{option}.md"
+        assert run_command("doc_draft_save", google.doc_id, option, str(named)).out["draft"] == str(named) and "One two" in named.read_text()
+
+    file = folder / "new" / "notes.v2.md"
+    saved = run_command("doc_draft_save", google.doc_id, str(file))
+    assert saved.state == "ok" and sorted(path.name for path in file.parent.iterdir()) == [
+        f"notes.v2.{ending}" for ending in ("base.json", "md", "threads.json")
+    ]
+    assert (saved.out["draft"], saved.out["threads"]) == (str(file), str(file.with_name("notes.v2.threads.json"))), saved
+    _edit(file, ("nine", "9"))
+    refused = run_command("doc_draft_save", google.doc_id, str(file))
+    assert (refused.state, refused.exit_code) == ("refused", 1) and "Seven eight 9 ten." in file.read_text(), refused
+    doc.someone_inserts("Before the table", "Theirs. ")
+    assert run_command("doc_draft_apply", str(file)).state == "applied"
+    assert "Seven eight 9 ten.\n" in doc.text() and "Theirs. Before the table.\n" in doc.text(), doc.text()
+
+
 def test_a_line_that_someone_removed_does_not_come_back_among_lines_like_it(google, run_command, draft) -> None:
     doc = google.add(google.text(HEADER + "Also: the page on tools, by Ann.\nAlso: the page on names, by Bob.\nAlso: the page on tests, by Cy.\nEnd.\n"))
     file = draft()

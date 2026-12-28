@@ -65,10 +65,12 @@ def test_a_dry_run_writes_nothing_and_foretells_the_real_run(google, run_command
     "argv",
     [
         ["reject-suggestion", "DOC", "--suggestion-id", "suggest.a", "--suggestion-id", "suggest.b"],
+        ["reject-suggestion", "DOC", "suggest.a", "suggest.b"],
+        ["delete-suggestion", "DOC", "suggest.a", "--id", "suggest.b"],
         ["edit-replace", "DOC", "--find", "beta", "--replace", "NEW", "--replace", "OTHER"],
         ["--account", "claude", "reject-suggestion", "DOC", "--suggestion-id", "suggest.a"],
     ],
-    ids=["suggestion_id", "replace", "account"],
+    ids=["suggestion_id", "two_plain_ids", "a_plain_id_and_an_option", "replace", "account"],
 )
 def test_an_option_for_one_value_that_is_given_twice_is_wrong_usage(google, run_command, capsys, argv) -> None:
     pending = [google.text(f" {name}", inserted_by=f"suggest.{name}") for name in "ab"]
@@ -86,7 +88,6 @@ def test_a_change_list_and_a_new_docs_title_need_no_option_but_come_once(google,
     changes = tmp_path / "changes.json"
     changes.write_text(json.dumps([{"op": "replace", "find": "beta", "text": "NEW"}]))
     for argv in (
-        ["doc_change_list_apply", google.doc_id],
         ["doc_change_list_apply", google.doc_id, str(changes), "--changes", str(changes)],
         ["create"],
         ["create", "Fresh", "--title", "Fresh"],
@@ -94,9 +95,40 @@ def test_a_change_list_and_a_new_docs_title_need_no_option_but_come_once(google,
         with pytest.raises(SystemExit) as wrong_usage:
             run_command(*argv)
         assert wrong_usage.value.code == 2 and capsys.readouterr().out == "" and google.writes_received == 0, argv
+    before = doc.snapshot()
+    alone = run_command("doc_change_list_apply", google.doc_id)  # a single argument is the file with the changes
+    assert (alone.state, alone.exit_code) == ("error", 2) and doc.snapshot() == before, alone
     assert run_command("doc_change_list_apply", google.doc_id, str(changes)).state == "applied" and doc.view() == HEADER + "One NEW.\n"
     created = run_command("create", "Fresh page")
     assert created.state == "ok" and google.docs[created.out["document_id"]].title == "Fresh page", created
+
+
+def test_a_change_list_that_names_its_docs_needs_no_doc_and_its_option_has_other_names(google, run_command, monkeypatch, tmp_path) -> None:
+    """Section 1, Guessed arguments."""
+    ids = [google.doc_id, "SecondDoc_abcdefghijklmnopqrstuvwxyz"]
+    change = {"op": "replace", "find": "beta", "text": "NEW"}
+    files = {"named": [{**change, "doc": doc_id} for doc_id in ids], "half_named": [{**change, "doc": ids[0]}, change], "unnamed": [change]}
+    for name, changes in files.items():
+        (tmp_path / name).write_text(json.dumps(changes))
+
+    def run(*argv: str):
+        docs = [google.add(google.text(HEADER + "A beta.\n"), doc_id=doc_id) for doc_id in ids]
+        before = [doc.snapshot() for doc in docs]
+        monkeypatch.setattr(sys, "stdin", io.TextIOWrapper(io.BytesIO((tmp_path / "named").read_bytes())))
+        result = run_command("doc_change_list_apply", *argv)
+        return result, [doc.view() == HEADER + "A NEW.\n" for doc in docs], [doc.snapshot() for doc in docs] == before
+
+    for argument in (str(tmp_path / "named"), "-"):
+        dry, _, is_unchanged = run(argument, "--dry-run")
+        assert (dry.state, dry.exit_code) == ("applied", 0) and is_unchanged and google.writes_received == 0, dry
+        real, are_new, _ = run(argument)
+        assert (real.state, real.exit_code, are_new) == ("applied", 0, [True, True]), real
+        google.writes_received = 0
+    result, _, is_unchanged = run(str(tmp_path / "half_named"))
+    assert (result.state, result.exit_code) == ("error", 2) and is_unchanged, result
+    for option in ("--file", "--changes_file", "--changes-file"):
+        result, are_new, _ = run(google.doc_id, option, str(tmp_path / "unnamed"))
+        assert (result.state, are_new) == ("applied", [True, False]), (option, result)
 
 
 GUESSED_TABLE_OPS = {

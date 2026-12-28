@@ -14,17 +14,16 @@ HEADER = "Owner: x · #edit\n"
 URL = "https://example.com/"
 PAGE = "PageDoc_0123456789_abcdefghijklmnopqrstuvw"
 PAGE_URL = f"https://docs.google.com/document/d/{PAGE}/edit"
-NOT_FOR_TEXT = ("--outline-only", "--include-closed", "--include-comments", "--include-suggestions", "--include-links")
+NOT_FOR_TEXT = ("--include-closed", "--include-comments", "--include-suggestions", "--include-links")
 
 
 @pytest.fixture
-def read(google, capsys):
-    """Run read --lines_with for each of the words. Gives the exit code, stdout and stderr."""
+def read_as_typed(google, capsys):
+    """Run read with these arguments. Gives the exit code, stdout and stderr."""
 
-    def run(*words: str, options: tuple[str, ...] = (), doc_id: str = google.doc_id) -> tuple[int, str, str]:
+    def run(*arguments: str) -> tuple[int, str, str]:
         capsys.readouterr()
-        flags = [part for word in words for part in ("--lines_with", word)]
-        exit_code = sys.modules["nn_gdocs.nn_gdocs__cli"].run_nn_gdocs_cli(["--account", "claude", "read", doc_id, *flags, *options])
+        exit_code = sys.modules["nn_gdocs.nn_gdocs__cli"].run_nn_gdocs_cli(["--account", "claude", "read", *arguments])
         assert google.writes_received == 0
         return exit_code, *capsys.readouterr()
 
@@ -32,15 +31,24 @@ def read(google, capsys):
 
 
 @pytest.fixture
-def lines(read):
-    """The printed lines. The contract doesn't say whether there are empty lines, or the dashes that read shows below a table's first row."""
+def read(google, read_as_typed):
+    """Run read --lines_with for each of the words. Gives the exit code, stdout and stderr."""
 
-    def run(*words: str, options: tuple[str, ...] = ()) -> list[str]:
-        exit_code, out, err = read(*words, options=options)
-        assert exit_code == 0, (out, err)
-        return [line for line in out.splitlines() if line and not re.fullmatch(r"\|( *:?-+:? *\|)+", line)]
+    def run(*words: str, options: tuple[str, ...] = (), doc_id: str = google.doc_id) -> tuple[int, str, str]:
+        return read_as_typed(doc_id, *(part for word in words for part in ("--lines_with", word)), *options)
 
     return run
+
+
+def _lines(exit_code: int, out: str, err: str) -> list[str]:
+    """The printed lines. The contract doesn't say whether there are empty lines, or the dashes that read shows below a table's first row."""
+    assert exit_code == 0, (out, err)
+    return [line for line in out.splitlines() if line and not re.fullmatch(r"\|( *:?-+:? *\|)+", line)]
+
+
+@pytest.fixture
+def lines(read):
+    return lambda *words, options=(): _lines(*read(*words, options=options))
 
 
 @pytest.fixture
@@ -190,10 +198,10 @@ def test_only_the_given_section_or_tab_is_searched(google, lines) -> None:
         ([""], ()),
         (["beta", " \t"], ()),
         (["beta"], ("--tail-chars", "5")),
-        *((["beta"], (option,)) for option in NOT_FOR_TEXT),
+        *((["beta"], (option,)) for option in ("--outline-only", *NOT_FOR_TEXT)),
         *(([], ("--format", "text", option)) for option in NOT_FOR_TEXT),
     ],
-    ids=["empty", "one_only_whitespace", "tail_chars", *NOT_FOR_TEXT, *(f"format_text{option}" for option in NOT_FOR_TEXT)],
+    ids=["empty", "one_only_whitespace", "tail_chars", "--outline-only", *NOT_FOR_TEXT, *(f"format_text{option}" for option in NOT_FOR_TEXT)],
 )
 def test_wrong_usage_asks_google_nothing(google, read, capsys, words, options) -> None:
     google.add(google.text(HEADER + "Some beta.\n"))
@@ -201,6 +209,37 @@ def test_wrong_usage_asks_google_nothing(google, read, capsys, words, options) -
         read(*words, options=options)
     out, err = capsys.readouterr()
     assert wrong_usage.value.code == 2 and out == "" and "usage:" in err and google.requests_received == 0, (out, err)
+
+
+ALL_WITH_ALPHA = ["# One", "An alpha.", "# Two", "More alpha."]
+GUESSED = {  # what is typed after read -> the lines that it prints, or None for wrong usage
+    "DOC --lines_with --format": ["# One", "Use --format."],
+    "DOC --lines_with -i alpha": ALL_WITH_ALPHA,
+    "DOC --lines_with -i": ["# One", "Use -i.", "# Two", "More -i."],
+    "DOC --lines_with -i --section Two": ["# Two", "More -i."],
+    "DOC --lines_with alpha beta --section One": ["# One", "An alpha.", "A beta."],
+    "DOC --lines_with alpha beta --lines_with gamma": ["# One", "An alpha.", "A beta.", "A gamma.", "# Two", "More alpha."],
+    "--section One DOC --lines_with alpha beta": ["# One", "An alpha.", "A beta."],
+    "--lines_with alpha DOC": ALL_WITH_ALPHA,
+    "--lines_with -i alpha DOC": ALL_WITH_ALPHA,
+    "--section One --lines_with alpha DOC": ["# One", "An alpha."],
+    "--lines_with alpha beta DOC": None,
+    "DOC --lines_with": None,
+}
+
+
+@pytest.mark.parametrize("typed", GUESSED)
+def test_the_words_of_lines_with_can_be_typed_as_agents_guess(google, read_as_typed, capsys, typed) -> None:
+    """tools__contract, section 1, Guessed arguments."""
+    one = [_heading(google, "One"), google.text("An alpha.\nA beta.\nA gamma.\nUse --format.\nUse -i.\n")]
+    google.add(google.text(HEADER), *one, _heading(google, "Two"), google.text("More alpha.\nMore -i.\nUse --section.\n"))
+    arguments = [google.doc_id if part == "DOC" else part for part in typed.split()]
+    if GUESSED[typed] is not None:
+        assert _lines(*read_as_typed(*arguments)) == GUESSED[typed]
+        return
+    with pytest.raises(SystemExit) as wrong_usage:
+        read_as_typed(*arguments)
+    assert wrong_usage.value.code == 2 and capsys.readouterr().out == ""
 
 
 def test_nothing_found_and_a_doc_tab_or_section_that_is_not_there_are_told_apart_on_stderr(google, read) -> None:
@@ -305,11 +344,14 @@ def test_format_json_gives_the_lines_that_were_found(google, plan, read, run_com
     assert read_as_json(google.doc_id).state == "error"
 
 
-@pytest.mark.parametrize("options", [(), ("--section", "Part one"), ("--tail-chars", "5")], ids=["whole_doc", "section", "tail_chars"])
-def test_format_text_prints_the_text_and_one_line_break(google, plan, read, run_command, options) -> None:
+@pytest.mark.parametrize(
+    "options", [(), ("--section", "Part one"), ("--tail-chars", "5"), ("--outline-only",)], ids=["whole_doc", "section", "tail_chars", "outline"]
+)
+def test_format_text_prints_the_text_or_the_outline_and_one_line_break(google, plan, read, run_command, options) -> None:
     for end in ("", "\n"):
         plan.tokens.extend(google.text(end))
-        text = run_command("read", google.doc_id, *options).out["text"]
+        shown = run_command("read", google.doc_id, *options).out
+        text = "\n".join(shown["outline"]) if "--outline-only" in options else shown["text"]
         exit_code, out, err = read(options=("--format", "text", *options))
         assert (exit_code, out) == (0, f"{text}\n"), (out, err)
         (line,) = err.splitlines()
@@ -324,6 +366,8 @@ def test_format_text_says_on_stderr_what_stdout_leaves_out(google, read, run_com
     assert exit_code == 0 and warnings and all(warning in err for warning in warnings), (warnings, err)
     (line,) = [line for line in err.splitlines() if "#edit" in line]
     assert not re.search(r"\d", line), err
+    exit_code, out, err = read(options=("--format", "text", "--outline-only"))
+    assert (exit_code, out) == (0, "") and "#edit" in err, (out, err)  # the doc has no headings
     exit_code, out, err = read(options=("--format", "text", "--section", "Missing part"))
     assert (exit_code, out) == (1, "") and "Missing part" in err, (out, err)
     google.read_failure = 403
