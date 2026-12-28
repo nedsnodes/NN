@@ -48,6 +48,8 @@ _ADDRESS_REST = r"""(?:[^\s)\]>`"*|]*[^\s)\]>`"*|.,;:!?'\\])"""
 # A browser signed in to several accounts adds /u/N/ to a doc's address; a Workspace domain adds /a/DOMAIN/.
 DOC_URL_RE = re.compile(rf"https?://docs\.google\.com/(?:a/[^/\s]+/)?document/(?:u/\d+/)?d/([A-Za-z0-9_-]+)(?:/{_ADDRESS_REST}?)?")
 GOOGLE_REDIRECT_RE = re.compile(rf"https://www\.google\.com/url\?{_ADDRESS_REST}")
+# In ordinary text, nn-gdocs writes the _ of an address as \_, as it does everywhere.
+_ESCAPED_GOOGLE_ADDRESS_RE = re.compile(r"https?://(?:docs|drive|www)\.google\.com/[^\s)\]>`]*\\_[^\s)\]>`]*")
 REF_DEF_RE = re.compile(r"^\[([^\]]+)\]:\s*<?([^>\s]+)>?\s*$", re.MULTILINE)
 # A link's text may hold escaped brackets, and pairs of brackets one level deep. It ends at a blank line at the latest,
 # or a long text full of escaped brackets would take seconds to search.
@@ -60,7 +62,7 @@ REF_LINK_MD_RE = re.compile(r"^\[([^\]]+)\]:\s*<?([^>\s#]+?\.md)(?:#[^>\s]+)?>?\
 # Any Google Docs or Drive address. One that isn't a Google Doc (an image, folder or sheet) is never exported.
 DRIVE_URL_RE = re.compile(r"https?://(?:docs|drive)\.google\.com/")
 # Whatever the address's form, a run of 15 or more ID characters in it is taken as a Drive ID.
-REAL_DRIVE_URL_RE = re.compile(r"(?:docs|drive)\.google\.com/[^\s)\]>`]*?[A-Za-z0-9_-]{15,}")
+REAL_DRIVE_URL_RE = re.compile(r"(?:docs|drive)\.google\.com/[^\s)\]>`]*?(?:[A-Za-z0-9_-]|\\_){15,}")
 # A real account or volume name starts with a word character, so placeholders such as `/Users/...` pass.
 PRIVATE_PATH_RE = re.compile(r"/(?:Users|Volumes|home)/\w[\w.-]*", re.IGNORECASE)
 # Claude Code names transcript folders after the path with / as -, so -Users-NAME-NN leaks the account name too.
@@ -180,7 +182,8 @@ def rewrite_links(
     to it, so the caller can warn: such a doc may be a public doc missing from ``doc_export_map``.
     """
     redir = redirect_map or {}
-    md = GOOGLE_REDIRECT_RE.sub(lambda m: unwrap_google_redirect(m.group(0)), markdown)
+    md = _ESCAPED_GOOGLE_ADDRESS_RE.sub(lambda m: m.group(0).replace("\\_", "_"), markdown)
+    md = GOOGLE_REDIRECT_RE.sub(lambda m: unwrap_google_redirect(m.group(0)), md)
 
     def _export_target(did: str, *, record_unlisted: bool = True) -> str | None:
         if did in drive_only_ids:

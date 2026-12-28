@@ -134,7 +134,7 @@ def master_file_text(title: str, doc: dict[str, Any]) -> str:
     if doc.get("suggestions"):  # a read with the suggestions applied lists none
         raise PlainTextMastersError(
             f"{title} has pending suggestions, and anyone with its link may be able to open it, so someone outside NN could have made them. "
-            "The user can accept or reject them, or stop sharing the doc by link; only the user may do either. Then export again"
+            "Only the user may accept them or stop sharing the doc by link; an agent can reject its own. Then export again"
         )
     header, text = doc.get("header_before_first_hr") or "", doc.get("text") or ""
     if not header or not text.startswith(header):
