@@ -132,7 +132,7 @@ class Machine:
         recipients = [message.recipient for message in result.attempts]
         assert len(recipients) == len(set(recipients)), "a recipient got two messages in a run"
         assert output["dry_run"] is dry_run and ("planned_actions" in output) <= dry_run
-        assert (output["output_state"] == "error") == (output["exit_code"] == 2) == bool(output["reasons"])
+        assert (output["output_state"] == "error") == (output["exit_code"] == 2) and (output["reasons"] or output["exit_code"] == 0)
         if not dry_run:
             assert output["changed"] is bool(output["told"] or output["cleared"])
             assert output["output_state"] == "error" or result.state == (("told" if output["changed"] else "nothing_to_do"), 0)
@@ -221,7 +221,10 @@ def test_the_message_says_whether_the_pull_request_was_merged_or_closed_without_
         (tmp_path / state).mkdir()
         machine = Machine(tmp_path / state, pulls={700: state})
         machine.add(Row("waiting", "PR-700"))
-        [message] = machine.check().sent
+        result = machine.check()
+        assert result.state == ("told", 0) and result.output["due"] == result.output["told"] == result.output["cleared"] == ["waiting"]
+        [message] = result.sent
+        assert message.recipient == "trial"
         said[state] = " ".join(line for line in message.text.splitlines() if names(line, "PR-700"))
     assert "merged" in said["merged"] and "closed" not in said["merged"] and "closed" in said["closed"]
 
@@ -328,9 +331,9 @@ def test_a_cell_that_somebody_changes_after_it_could_not_be_set_is_never_overwri
     machine.set_failure = None
     machine.change_cell("waiting", new_text)
     results = [machine.check(after(minutes=minutes)) for minutes in (5, 10)]  # the fake fails the test if the cell is set without a new message
-    assert all(result.output["exit_code"] == 0 for result in results)
-    told, cleared = ([task_id for result in results for task_id in result.output[key]] for key in ("told", "cleared"))
-    assert told == cleared == (["waiting"] if is_due else [])
+    assert all(result.output["exit_code"] == 0 for result in results)  # check() compares output_state with told and cleared
+    due, told, cleared = ([task_id for result in results for task_id in result.output[key]] for key in ("due", "told", "cleared"))
+    assert due == told == cleared == (["waiting"] if is_due else [])
     assert len(machine.sent) == (2 if is_due else 1) and machine.cell("waiting") == ("none" if is_due else new_text)
 
 
