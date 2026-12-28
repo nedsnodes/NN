@@ -551,7 +551,8 @@ def test_what_stands_around_a_bare_address_stays(around: str, ending: str) -> No
 
 def test_an_address_in_the_text_of_a_link_changes_too() -> None:
     address = f"{DOC_URL}{A}/edit"
-    out = rewrite(f"See [{address}]({address}).\n")
+    address_as_text = address.replace("_", "\\_")  # as nn-gdocs writes it
+    out = rewrite(f"See [{address_as_text}]({address}).\n")
     text = out.removeprefix("See [").partition("](")[0]
     assert os.path.normpath(os.path.join("src/nn/x", text)) == "src/nn/x/near.md"
     assert link_goes_to(out) == "src/nn/x/near.md"
@@ -569,10 +570,17 @@ def test_an_address_through_google_becomes_the_address_it_leads_to(around: str, 
     assert rewrite(around.replace("URL", f"https://www.google.com/url?{query}")) == around.replace("URL", page)
 
 
-def test_a_bare_private_address_reaches_the_file_and_the_gate_rejects_it(setup: Setup) -> None:
+ESCAPED_PRIVATE = PRIVATE.replace("_", "\\_")  # as nn-gdocs writes an ID in text
+
+
+@pytest.mark.parametrize("markdown", [f"See {DOC_URL}{PRIVATE}/edit now.\n", f"See [{DOC_URL}{ESCAPED_PRIVATE}/edit]({DOC_URL}{PRIVATE}/edit) now.\n"])
+def test_a_private_address_that_can_be_read_reaches_the_file_and_the_gate_rejects_it(setup: Setup, markdown: str) -> None:
     setup.configure({A: "src/nn/a.md"}, drive_only_ids=[PRIVATE])
-    setup.docs({A: {"markdown": f"See {DOC_URL}{PRIVATE}/edit now.\n"}})
-    assert setup.run("--export")[0] == 1
+    setup.docs({A: {"markdown": markdown}})
+    code, output = setup.run("--export")
+    assert (code, output["output_state"]) == (1, "gate_failed")
+    assert any("src/nn/a.md" in error for error in output["gate"]["errors"])
+    assert "PRIVATE" not in setup.printed
 
 
 def test_all_other_text_stays_the_same() -> None:
@@ -592,8 +600,6 @@ OWNED = {  # the text of a doc whose owner in Drive is docs_manager, and that of
     "a mention of a tag": ("Use #live here.\n", f"{OWNER_LINE}Use #live here.\n"),
     "another Owner": ("Parent: x · Owner: old_manager · #raw\n\n---\n\nText.\n", "Parent: x · Owner: docs_manager · #raw\n\n---\n\nText.\n"),
     "the right Owner": ("Owner: docs_manager · #raw\n\nText.\n", "Owner: docs_manager · #raw\n\nText.\n"),
-    "another Owner with escaped underscores": ("Parent: x · Owner: old\\_manager\n\nText.\n", "Parent: x · Owner: docs_manager\n\nText.\n"),
-    "the right Owner with escaped underscores": ("Owner: docs\\_manager\n\nText.\n", "Owner: docs_manager\n\nText.\n"),
     "a bold Owner": ("Parent: x\n**Owner:** old-manager\n\n---\n\nText.\n", "Parent: x\n**Owner:** docs_manager\n\n---\n\nText.\n"),
     "an Owner only in the text": ("Parent: x\n\n---\n\nOwner: old_manager\n", f"{OWNER_LINE}Parent: x\n\n---\n\nOwner: old_manager\n"),
     "an Owner in both": ("Owner: old_manager\n\n---\n\nOwner: old_manager\n", "Owner: docs_manager\n\n---\n\nOwner: old_manager\n"),

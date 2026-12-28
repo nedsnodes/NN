@@ -417,13 +417,18 @@ def test_the_parent_is_the_page_of_the_nearest_subsystem_folder(sweep: Sweep) ->
         ("inside__HLD", "pinfo/naming/vetting/docs", "deep__HLD"),
         ("in_tests__list", "pinfo/naming/tests", "pinfo__AA"),
         ("page_above__AA", "pinfo/naming/page_above", "pinfo__AA"),
+        ("steps__runbook", "pinfo", "pinfo__AA"),
+        ("below_a_runbook__AA", "pinfo/below_a_runbook", "steps__runbook"),
     ]:
         sweep.drive.add(title, page("pinfo_manager", parent=parent), folder)
     sweep.drive.add("none__HLD", page("pinfo_manager").partition(" · ")[2], "pinfo/docs")
     code, output = sweep.run("--field", "parent")
     found = {entry["doc"]: (entry["kind"], entry["should_be"]) for entry in output["differences"]}
-    naming = ("fix", "naming__AA")
-    assert (code, found) == (1, {"wrong__HLD": naming, "in_tests__list": naming, "page_above__AA": naming, "none__HLD": ("fix", "pinfo__AA")})
+    naming, pinfo = ("fix", "naming__AA"), ("fix", "pinfo__AA")
+    assert (code, found) == (
+        1,
+        {"wrong__HLD": naming, "in_tests__list": naming, "page_above__AA": naming, "below_a_runbook__AA": pinfo, "none__HLD": pinfo},
+    )
 
 
 def test_an_escaped_underscore_in_the_parents_name_is_the_same_name(sweep: Sweep) -> None:
