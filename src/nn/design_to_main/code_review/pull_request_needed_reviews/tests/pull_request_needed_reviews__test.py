@@ -785,14 +785,23 @@ def test_when_codex_cannot_decide_on_the_request_that_agy_repeated_nn_leader_doe
     assert not says(result, "codex has approved")
 
 
-@pytest.mark.parametrize(("agy_works", "code", "state"), [(LATE, 0, YES), (AFTER_CODEX, 1, NO), (POSTS_AFTER_CODEX, 1, NO)])
-def test_agys_old_request_is_not_its_answer_when_codex_looks_again_too(run, not_awaited_log, agy_works, code, state):
+@pytest.mark.parametrize(("verdict", "code"), [(YES, 0), (NO, 1)])
+def test_it_waits_for_agys_second_look_when_codex_looks_again_too(run, not_awaited_log, verdict, code):
     reviews = [was("claude", YES), was("codex", NO), was("agy", NO)]
-    exit_code, result, launcher = run(*reviews, agy_works=agy_works, agy=NO)
-    assert (exit_code, result["output_state"], len(launcher.started)) == (code, state, 1) and sorted(launcher.ran) == ["agy", "codex"]
-    is_late = agy_works == LATE
-    assert result["not_awaited"] == (["agy"] if is_late else []) and not_awaited_log.exists() is is_late
-    assert [found["reviewer"] for found in result["findings"]] == ([] if is_late else ["agy"])
+    exit_code, result, launcher = run(*reviews, agy_works=LATE, agy=verdict)
+    assert (exit_code, result["output_state"], result["not_awaited"]) == (code, verdict, [])
+    assert sorted(launcher.ran) == ["agy", "codex"] and launcher.started == [] and not not_awaited_log.exists()
+    assert [found["reviewer"] for found in result["findings"]] == (["agy"] if verdict == NO else [])
+
+
+def test_codex_does_not_decide_on_agys_repeated_request_beside_one_by_claude(run):
+    code, result, launcher = run(was("codex", YES), was("claude", NO), was("agy", NO), claude=NO, agy=NO)
+    assert (code, result["output_state"]) == (1, NO) and sorted(launcher.ran) == ["agy", "claude"]
+    assert_says(result, "push nothing", "nn-leader")
+    assert not says(result, "codex")
+    repeated = [was("codex", YES), was("claude", NO), was("agy", NO), posted("claude", NO), posted("agy", NO)]
+    code, result, launcher = run(*repeated)
+    assert (code, result["output_state"], launcher.ran) == (1, NO, [])
 
 
 def test_the_reviews_hold_a_request_whose_second_look_is_missing(run):
@@ -843,6 +852,13 @@ SECOND_LOOK_FAILS = {
         ["codex", "codex", "agy", "agy"],
     ),
     "agy, on codex's PR": ([was("claude", YES), was("agy", NO)], "codex/a-task", {"agy": FAILS}, "incomplete", ["agy", "agy"]),
+    "codex on a new commit, and agy, which had to review it too, approved it before claude's second look": (
+        [posted("codex", NO, OLD), posted("agy", NO, OLD), was("agy", YES), was("claude", NO)],
+        "",
+        {"codex": FAILS},
+        "incomplete",
+        ["claude", "codex", "codex"],
+    ),
     "claude, for whom nobody stands in": (first_round("claude"), "", {"claude": FAILS}, "incomplete", ["claude", "claude"]),
     "codex, and claude repeats its request": (
         [was("agy", YES), was("claude", NO), was("codex", NO)],
