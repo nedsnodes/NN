@@ -274,6 +274,10 @@ WHO_MUST_REVIEW = {
         [was("claude", YES), was("agy", YES), was("codex", NO), posted("codex", NO)],
         ["agy"],
     ),
+    "codex repeats its request on the same head, and agy, which had to review it too, approved before": (
+        [posted("agy", NO, OLD), was("claude", YES), was("agy", YES), was("codex", NO), posted("codex", NO)],
+        ["agy"],
+    ),
     "codex repeats its request on the same head, and agy approved what codex read": (
         [was("claude", YES), was("codex", NO), posted("agy", YES), posted("codex", NO)],
         [],
@@ -289,6 +293,10 @@ WHO_MUST_REVIEW = {
     "the description changed after a tie-break that requested changes": (
         [posted("codex", NO, OLD), was("claude", YES), was("codex", NO), was("agy", NO)],
         ["codex", "agy"],
+    ),
+    "agy repeats its request on the same head, codex read another description, and claude's first request is open": (
+        [was("codex", YES), was("agy", NO), posted("agy", NO), posted("claude", NO)],
+        [],
     ),
     "tie-break done": ([posted("codex", NO, OLD), posted("claude", YES), posted("codex", NO), posted("agy", YES)], []),
 }
@@ -925,6 +933,8 @@ def test_when_a_second_look_fails_only_an_approval_from_after_the_request_settle
     assert sorted(launcher.ran) == sorted(ran)
     failed = {reviewer for reviewer, what in does.items() if what == FAILS}
     assert {each["reviewer"] for each in result["couldnt_review"]} == failed
+    if state == "incomplete" and "claude" not in failed:
+        assert_says(result, "nn-leader", *failed)
 
 
 def post_during(github: FakeGitHub, starts: str, *reviews: dict) -> Callable[[str], None]:
@@ -937,10 +947,10 @@ def post_during(github: FakeGitHub, starts: str, *reviews: dict) -> Callable[[st
     return post
 
 
-@pytest.mark.parametrize(("looks_again", "had_approved"), [("codex", "claude"), ("claude", "codex")])
-def test_a_first_request_by_agy_that_comes_during_a_second_look_stays_open(run, looks_again, had_approved):
+@pytest.mark.parametrize(("looks_again", "had_approved", "read"), [("codex", "claude", BEFORE), ("claude", "codex", BEFORE), ("codex", "claude", TODAYS)])
+def test_a_first_request_by_agy_that_comes_during_a_second_look_stays_open(run, looks_again, had_approved, read):
     github = FakeGitHub()
-    late_request = post_during(github, looks_again, was("agy", NO))  # agy began before the description changed
+    late_request = post_during(github, looks_again, posted("agy", NO, read=read))
     code, result, launcher = run(was(had_approved, YES), was(looks_again, NO), github=github, during=late_request)
     assert (code, result["output_state"], launcher.ran) == (1, NO, [looks_again])
     assert {review["reviewer"]: review["verdict"] for review in result["reviews"]} == {looks_again: YES, had_approved: YES, "agy": NO}
