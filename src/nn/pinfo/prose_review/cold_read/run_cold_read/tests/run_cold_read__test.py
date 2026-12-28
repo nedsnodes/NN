@@ -128,7 +128,8 @@ class Tool:
         assert ("warnings" in result) == bool(self.glossary_failure or self.expects_warnings)
         if code == 2:
             assert result["reasons"] and all(isinstance(reason, str) and reason for reason in result["reasons"])
-            assert len(shown.err.splitlines()) == 1 + self.expects_warnings
+            lines = shown.err.splitlines()
+            assert any(result["reasons"][0] in line for line in lines) and len(lines) <= 1 + self.expects_warnings
         return code, result
 
     def file(self, *argv, text=TEXT, name="doc.md", records=None):
@@ -315,6 +316,9 @@ def test_no_other_read_counts_without_a_reader_or_has_a_stand_in(tool, argv, fai
     records = {reader: FAILED if reader in failing else answered(finding(*found)) for reader, found in findings.items()}
     code, result = tool.doc(*argv, records=records)
     assert code == 2 and all(names(reader, " ".join(result["reasons"])) for reader in named)
+    if tool.expects_warnings:
+        (failed,) = (row["reader"] for row in result["readers"] if row["reader"] in FULL[:2] and row["output_state"] != "answered")
+        assert names(failed, " ".join(result["warnings"]))
     assert tool.snapshot.read_text(encoding="utf-8") == "an earlier one"
     assert sorted(change["text"] for change in tool.changes()) == [f"Cold read: {problem}" for problem in kept]
     assert tool.started.count("fast-clarify") == ("--full" in argv)
