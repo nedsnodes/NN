@@ -1,5 +1,6 @@
 import json
 import os
+import shutil
 import subprocess
 from datetime import UTC, datetime, timedelta
 from itertools import pairwise
@@ -261,8 +262,8 @@ def test_tool_level_masters_compare_their_mapped_copies(tmp_path, capsys):
     assert code == 1 and {call[4] for call in fake.calls if call[3] == "export"} == {"nb", "g"}
     assert [(f["kind"], f["machine"]) for f in out["findings"]] == [("content_drift", "ned-box")]
     assert ned_box_claude.read_text() == CLEAN_TEXT and out["fixed"] == [str(ned_box_claude)]
-    # the Mac CLAUDE.md copy hasn't been pushed yet: listed, not exported, not a finding
-    assert out["unchecked"] == [str(paths.mac_folder / "claude-CLAUDE.md")]
+    # agy's worktree has no copy, and the Mac CLAUDE.md copy hasn't been pushed yet: listed, not exported, not a finding
+    assert sorted(out["unchecked"]) == sorted(map(str, (tmp_path / "NN-worktrees/agy/GEMINI.md", paths.mac_folder / "claude-CLAUDE.md")))
     assert all(call[4] != "mc" for call in fake.calls if call[3] == "export")
 
 
@@ -934,6 +935,22 @@ def _behind(tmp_path, capsys, now, run=None):
     return sorted(Path(finding["file"]).name for finding in out["findings"])
 
 
+def test_the_worktrees_of_agy_and_codex_are_never_looked_at(tmp_path, capsys):
+    paths = _paths(tmp_path)
+    folder = _worktrees(tmp_path)
+    shutil.copytree(folder / "detached", folder / "agy")  # behind main
+    (folder / "codex").mkdir()
+    (folder / "codex" / ".git").write_text("gitdir: /nowhere/.git/worktrees/codex\n")  # git fails there
+    now = MAIN_CHANGED + timedelta(hours=1)
+    assert _behind(tmp_path, capsys, now) == ["detached"]
+    shutil.rmtree(folder / "agy" / ".git")  # not a git worktree
+    code = run_instructions_export_drift_check_cli(
+        [], paths=paths, run=_NnGdocs([], {}), hostname=lambda: "ned-box", masters_check=_clean_masters, now=lambda: now
+    )
+    (unchecked,) = read_command_output("instructions_export_drift_check", code, *capsys.readouterr())["unchecked"]
+    assert code == 1 and "not-a-repo" in unchecked
+
+
 def _push_to_main(tmp_path, file, text, when):
     seed = tmp_path / "seed"
     (seed / file).parent.mkdir(parents=True, exist_ok=True)
@@ -1050,6 +1067,7 @@ def test_an_agents_doc_with_its_old_title_is_not_its_doc(tmp_path, capsys, title
 def test_every_tool_level_doc_maps_to_its_copies(tmp_path, capsys, machine):
     paths = _paths(tmp_path)
     own = {"codex__instructions": ".codex/AGENTS.md", "ned_box_claude__instructions": ".claude/CLAUDE.md"}
+    own["agy__instructions"] = "NN-worktrees/agy/GEMINI.md"
     if machine == "mac":
         own = {"codex__instructions": ".codex/AGENTS.md", "mac_claude__instructions": ".claude/CLAUDE.md", "agy__instructions": ".gemini/config/GEMINI.md"}
     pushed = {"agy__instructions": "gemini-GEMINI.md", "mac_claude__instructions": "claude-CLAUDE.md", "codex__instructions": "codex-AGENTS.md"}
