@@ -1,3 +1,5 @@
+Owner: coordination_manager
+
 Parent: [coordination\_\_AA](../../coordination__AA.md)
 
 Read to use: [coordination\_\_AA](../../coordination__AA.md)
@@ -71,4 +73,4 @@ Remote Control is Claude Code's link from a session to other machines, the web a
 - Giving a sender on the Mac the session's address when its name is refused was only simulated.
 - Whether send\_named\_agent\_message could reach nn-leader, now that the hook can open it, isn't recorded. Until somebody tests that, the detour through a manager stays (section 5).
 - What a dropped network link does to bridgeSessionId hasn't been tested.
-- Proposed: a program that wakes an agent at a time, or when a pull request is merged, from the agent's row in agent\_tasks\_\_list (Drive only) (agent\_waits\_\_HLD (Drive only)). Until then agents set one-time systemd timers with the command on [coordination\_\_AA](../../coordination__AA.md), which a restart of ned-box deletes. No such timer has been seen to start a parked agent yet.
+- No one-time systemd timer set with the command on [coordination\_\_AA](../../coordination__AA.md) has been seen to start a parked agent yet. For a wait that has a row in agent\_tasks\_\_list (Drive only), agent\_task\_waits\_check does that instead (agent\_waits\_\_HLD (Drive only)).
