@@ -80,6 +80,10 @@ def build_warning_message(measured: dict[str, Any], new_warning: dict[str, Any])
         lines.append("Its largest folders couldn't be listed; use du to find them.")
     lines.append("")
     lines.append("Find out whose the large folders are and ask each owner to clear what is no longer needed. Nothing was deleted.")
+    lines.append(
+        "Deleted files free their space only when no snapshot holds them any more, up to 48 hours later. To free it at once, delete the oldest snapshots first: "
+        "sudo ls /.snapshots lists them, and sudo btrfs subvolume delete /.snapshots/NAME deletes one (maintenance__AA, section 7)."
+    )
     top_level = WARNING_LEVELS[-1]
     at_top_level = f"at {top_level}%, or " if new_warning["level"] < top_level else ""
     lines.append(f"You'll hear about this disk again only {at_top_level}once it drops below {WARNING_LEVELS[0]}% and fills up again.")
