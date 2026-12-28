@@ -928,16 +928,22 @@ class GoogleDocsClient:
         control = req_wc if isinstance(req_wc, dict) else {}
         required = control.get("requiredRevisionId")
         before = read_before_watched_edit(read_doc, doc_id, required) if write_mode == "EDIT" else None
-        note_agent_write(doc_id)
-        if before and not required:  # such as a plain append, which may land on any revision
-            try:
-                resp = send({**payload, "writeControl": {**control, "requiredRevisionId": before["revisionId"]}})
-            except RevisionConflictError:
+        note_agent_write(doc_id, is_direct_edit=write_mode == "EDIT")
+        resp = None
+        if not required:  # such as a plain append, which may land on any revision
+            for _ in range(2):
+                if before is None:
+                    break
+                try:
+                    resp = send({**payload, "writeControl": {**control, "requiredRevisionId": before["revisionId"]}})
+                    break
+                except RevisionConflictError:
+                    before = read_before_watched_edit(read_doc, doc_id, None)
+            else:
                 before = None
-                resp = send(payload)
-        else:
+        if resp is None:
             resp = send(payload)
-        note_agent_write(doc_id)
+        note_agent_write(doc_id, is_direct_edit=write_mode == "EDIT")
         comment_state = resp.get("commentUpdateState")
         if comment_state == "ALL_FAILED_UNKNOWN_REASON":
             raise WriteUnconfirmedError(

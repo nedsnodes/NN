@@ -302,7 +302,7 @@ nn-gdocs -a claude human-edits-watch <DOC_ID> --print-state
 
 A `reply` event has `comment_id` for a reply on a comment, or `suggestion_id` for one on a suggestion; `quote` is then the suggested change. A reply on a suggestion shows up only when Drive raises the doc's `version`, usually within about a minute. A watch that restarts with its state file reports from its first read the replies posted meanwhile.
 
-When Drive's `version` coalesces a human `Answer:` edit with a nearby ignored-agent edit (so `lastModifyingUser` reports the agent), `human-edits-watch` still emits the answer event tagged with `"coalesced_with_agent_edit": true` so downstream consumers know an agent edited the doc in the same window.
+Drive can put a person's `Answer:` edit and an agent's edit within about a minute of it into one `version` that names only the agent. So `human-edits-watch` tags an answer event with `"coalesced_with_agent_edit": true` if Drive names an ignored agent for that version, or if `nn-gdocs` on this machine changed the doc's text directly within the last minute (a comment, a reply or a suggestion doesn't count). A restart with the state file keeps the tag.
 
 Each read uses a fresh client, so the one-hour OAuth access token refreshes during long watches. If the first read fails (wrong doc ID, account or login), `watch` prints an error line and exits 1 at once; after that, it exits 1 with an error line once `--max-errors` reads in a row fail (default 5), so a dead watcher never looks like a quiet doc. Error lines go to stdout so watch-line harnesses see them.
 

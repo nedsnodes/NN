@@ -30,7 +30,7 @@ from typing import Any, TextIO
 
 import httpx
 
-from nn_gdocs.agent_written_lines__common import forget_agent_edits, last_agent_write_time, load_agent_edits, take_over_agent_lines, take_over_changes_between
+from nn_gdocs.agent_written_lines__common import AgentWriteWindow, forget_agent_edits, load_agent_edits, take_over_agent_lines, take_over_changes_between
 from nn_gdocs.compare_human_edits import (
     PendingAnswer,
     _author_label,
@@ -129,8 +129,8 @@ def watch_human_edits(
     prose_dirty = False
     last_human_change_at: float | None = None
     last_human_author: str | None = None
-    agent_write_time = last_agent_write_time(state_file)
-    agent_write_seen_at = now() if agent_write_time and time.time() - agent_write_time <= DRIVE_MERGES_EDITS_S else None
+    agent_writes = AgentWriteWindow(state_file, DRIVE_MERGES_EDITS_S, now)
+    agent_direct_edits = AgentWriteWindow(state_file, DRIVE_MERGES_EDITS_S, now, direct_edits_only=True)
     emitted_on_startup = False
 
     def _process_comments(delta_comments: list[dict[str, Any]], snapshot_for_anchor: DocSnapshot) -> bool:
@@ -395,6 +395,7 @@ def watch_human_edits(
         # Reconcile answers present in the live doc against persisted emitted_answers so
         # answers typed before a restart / --once exit are never silently swallowed.
         live_keys = {a.key for a in init_snapshot.answers}
+        saved_pending = saved.get("pending_answers") or {}
         for stale_key in [k for k in emitted_answers if k not in live_keys]:
             emitted_answers.pop(stale_key, None)
         for ans in init_snapshot.answers:
@@ -403,6 +404,7 @@ def watch_human_edits(
                 continue
             prev_emitted = emitted_answers.get(ans.key, "")
             if ans.text != prev_emitted:
+                known = saved_pending.get(ans.key) or {}
                 pending_answers[ans.key] = PendingAnswer(
                     key=ans.key,
                     item_title=ans.item_title,
@@ -412,6 +414,9 @@ def watch_human_edits(
                     last_changed_at=startup_now,
                     updated=bool(prev_emitted),
                     previous_answer=prev_emitted or None,
+                    coalesced_with_agent_edit=bool(known["coalesced_with_agent_edit"])
+                    if known.get("text") == ans.text
+                    else agent_direct_edits.is_open(startup_now),
                 )
                 last_human_change_at = startup_now
 
@@ -432,6 +437,7 @@ def watch_human_edits(
         emitted_baseline=emitted_baseline,
         known_suggestion_replies=known_suggestion_replies,
         overwritten_lines=overwritten_lines,
+        pending_answers=pending_answers,
     )
     forget_agent_edits(agent_edits)
     if emitted_on_startup and once:
@@ -478,9 +484,8 @@ def watch_human_edits(
         curr_version = meta.get("version")
         modifier = meta.get("last_modifying_user") if isinstance(meta.get("last_modifying_user"), dict) else {}
         is_new_version = curr_version is not None and curr_version != last_version
-        if (written := last_agent_write_time(state_file)) != agent_write_time:
-            agent_write_time, agent_write_seen_at = written, tick_now
-        is_near_agent_write = agent_write_seen_at is not None and tick_now - agent_write_seen_at <= DRIVE_MERGES_EDITS_S
+        is_near_agent_write = agent_writes.is_open(tick_now)
+        is_near_agent_direct_edit = agent_direct_edits.is_open(tick_now)
         # An agent's version may hold a person's edit too. Around a write by nn-gdocs it doesn't count as the agent's alone, because the kept edits say
         # what the agent's part is.
         candidate_clean_agent = (
@@ -608,7 +613,7 @@ def watch_human_edits(
                 # Human edit, or multi-edit / concurrent window where a human may have edited.
                 # Without a new version, Drive still names the editor of the last one, who needn't have made this change.
                 is_mixed_agent_modifier = not is_new_version or ignored_accounts.matches(modifier)
-                is_answer_near_agent_edit = is_mixed_agent_modifier or is_near_agent_write  # Drive may name the agent only later
+                is_answer_near_agent_edit = is_mixed_agent_modifier or is_near_agent_direct_edit  # Drive may name the agent only later
                 if agent_edits or current.text_sha != last_read.text_sha or current.suggestions_sha != last_read.suggestions_sha:
                     last_human_change_at = tick_now
                 # A text event names an editor only if they alone changed the text it reports: filling in an Answer: line
@@ -781,6 +786,7 @@ def watch_human_edits(
                 emitted_baseline=emitted_baseline,
                 known_suggestion_replies=known_suggestion_replies,
                 overwritten_lines=overwritten_lines,
+                pending_answers=pending_answers,
             )
             forget_agent_edits(agent_edits)
 
