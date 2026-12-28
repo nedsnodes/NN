@@ -9,7 +9,7 @@ What counts, compared without regard to case, spaces and punctuation:
   - file name: a longer file name of the project, with its extension, or without it if it has four words or more;
   - copied words: WINDOW_WORDS words in a row from one of its files, WINDOW_CHARACTERS characters or more;
   - long identifier: an unbroken word of LONG_WORD_CHARACTERS characters or more, such as a key;
-  - coordinates: two in a row, within about 100 m of a point of one of its tracks;
+  - coordinates: two in a row, each from 10 to 180 without its sign, within about 100 m of a point of one of its tracks;
   - copied file: an exact copy of one of its files.
 Lock files aren't read, because they name only other people's packages. Except for the names, nothing counts that is already on NN's main (~/NN),
 because that is public, or that a text in false_alarms holds. The check can't see the project's facts in someone's own words, code that was
@@ -98,9 +98,10 @@ class TextStream:
 
     def coordinate_pairs(self, line: str) -> Iterator[tuple[float, float]]:
         for number in map(float, COORDINATE.findall(line)):
-            if self.coordinate is not None:
+            is_coordinate = 10 <= abs(number) <= 180  # ordinary decimals are mostly smaller, and no place in the US is
+            if is_coordinate and self.coordinate is not None:
                 yield self.coordinate, number
-            self.coordinate = number
+            self.coordinate = number if is_coordinate else None
 
 
 class PrivateText:
