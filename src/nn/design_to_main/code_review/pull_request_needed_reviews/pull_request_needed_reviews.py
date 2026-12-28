@@ -461,7 +461,7 @@ def read_git_files(gh: GhRunner, repo: str, number: int) -> list[str]:
 def build_conflict_step(base: str) -> str:
     return (
         f"1. In the PR's worktree, run: git fetch origin && git merge origin/{base}\n"
-        "2. Resolve the conflict, and fix or decline any finding that is still open.\n"
+        "2. Resolve the conflict, and fix or decline any finding that is still open (code_review__runbook, step 5): each decline goes in the PR description, with your reason.\n"
         "3. Commit, push, and run this command again."
     )
 
@@ -694,10 +694,10 @@ def run_needed_reviews(
         result.output_state = "approve"
     else:
         result.output_state = "incomplete"
-    is_held_by_conflict = result.output_state == "incomplete" and not result.still_running and "claude" not in {*state.on_head, *answers}
-    if (result.output_state == "approve" or is_held_by_conflict) and pr.get("mergeable") is False:
-        result.output_state = "incomplete"
-        result.reasons.append(f"PR {number} conflicts with {base}, so it can't merge" + (", and claude's review wasn't started" if is_held_by_conflict else ""))
+    if pr.get("mergeable") is False and not is_too_large and not result.still_running:
+        # The merge that settles it is a new commit, which every approval and every second look would have to follow anyway.
+        result.output_state = "incomplete" if result.output_state == "approve" else result.output_state
+        result.reasons.append(f"PR {number} conflicts with {base}, so it can't merge, and needs new reviews once that is settled")
         result.next_step = build_conflict_step(base)
     else:
         result.next_step = build_next_step(result, state, unread, pr.get("body"))
