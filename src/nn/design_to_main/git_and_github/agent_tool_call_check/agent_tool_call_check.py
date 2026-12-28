@@ -502,7 +502,8 @@ def transcript_search_reminder_or_none(call: dict, home: Path, environ, shfmt: s
     return (
         f"transcript_search finds words in past sessions in one call, also in the copies of the Mac's sessions: {run} "
         "(raise --days for older sessions; leave out --agent to search all agents; for a pattern, add --regex and write it in place of WORDS). "
-        "If you need counts, whole records or a time window, go on by hand."
+        "To read what stands around a hit, or a time window of one session, use nn.operations.maintenance.transcript_part_read (see its --help). "
+        "If you need counts or raw records, go on by hand."
     )
 
 

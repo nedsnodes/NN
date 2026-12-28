@@ -30,7 +30,8 @@ A block with no ending was interrupted. link_reminders.jsonl, beside it, gets a 
 One cold read covers the fixes made from it before the agent next stops. Each snapshot in
 ~/.local/state/nn-agents/cold_reads/ names the session that ran the read. At that session's first stop after the read,
 the hook replaces the snapshot's text with the doc's text as it is then (if it can't be fetched, the text that was read
-stays), and sets fixes_included. From then on
+stays), and sets fixes_included. If the doc's last full read was that session's too, its text, full_read_text, moves on
+with it, once: the hook then removes full_read_session_id. From then on
 check_cold_read counts every change, whoever makes it. So fixes made after a stop can call for one more cold read, and a
 read run outside a named agent's Claude session has no fixes included. That is on purpose: an extra read costs a few
 cents, and a longer allowance would let an unread rewrite through as a fix.
@@ -193,8 +194,14 @@ def include_fixes_in_snapshots(session_id: str, snapshots_folder: Path, check: C
             continue
         result = check(snapshot["doc_id"], ("--with_text",))
         # If the check failed (it is logged), the text that was read stands, so no later change is taken for a fix.
-        text = result["text"] if result["output_state"] in ("current", "changed") else snapshot["text"]
-        replace_private_file(snapshot_file, json.dumps({**snapshot, "text": text, "fixes_included": True}, indent=1, ensure_ascii=False) + "\n")
+        has_text = result["output_state"] in ("current", "changed")
+        if has_text:
+            snapshot["text"] = result["text"]
+        if snapshot.get("full_read_session_id") == session_id:
+            del snapshot["full_read_session_id"]
+            if has_text:
+                snapshot |= {"full_read_text": result["text"], "full_read_fingerprint": result.get("fingerprint")}
+        replace_private_file(snapshot_file, json.dumps({**snapshot, "fixes_included": True}, indent=1, ensure_ascii=False) + "\n")
 
 
 def asks_to_read(line: str) -> bool:
