@@ -606,7 +606,8 @@ def watch_human_edits(
                             last_human_change_at = tick_now
             else:
                 # Human edit, or multi-edit / concurrent window where a human may have edited.
-                is_mixed_agent_modifier = ignored_accounts.matches(modifier)
+                # Without a new version, Drive still names the editor of the last one, who needn't have made this change.
+                is_mixed_agent_modifier = not is_new_version or ignored_accounts.matches(modifier)
                 is_answer_near_agent_edit = is_mixed_agent_modifier or is_near_agent_write  # Drive may name the agent only later
                 if agent_edits or current.text_sha != last_read.text_sha or current.suggestions_sha != last_read.suggestions_sha:
                     last_human_change_at = tick_now
