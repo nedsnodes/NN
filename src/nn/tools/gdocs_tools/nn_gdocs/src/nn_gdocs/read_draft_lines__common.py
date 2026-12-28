@@ -20,7 +20,10 @@ _MARK_RE = re.compile(rf"^(?:#{{1,6}} |- |{_NUMBER})")
 _RULE_LINE = "---"  # as nn-gdocs read shows a horizontal line
 _HIDDEN_LINE = "<!-- something that the draft can't show -->"  # a line with only a picture or a suggested insertion
 _MERGED_CELL = "A cell of the row above reaches over several rows, so a new row can't be put here. Ask tools_manager to add it, and leave it out of the draft."
-_PINNED_ROW = "The row above is a pinned header, and a new row right below it would become one too. Put it below another row."
+_PINNED_ROW = (
+    "The row above is a pinned header, and doc_draft_apply adds no row right below one. Leave the row out of the draft, and add it with "
+    'doc_change_list_apply: {"op": "table_row_insert", "find": TEXT_IN_THE_HEADER_ROW, "cells": [CELL, ...]}. It goes below the last header row.'
+)
 _NO_MARK = -1
 
 

@@ -297,13 +297,21 @@ def table_of_contents(*lines: list[Token]) -> list[Token]:
     return [{"kind": "contents"}, *(token for line in lines for token in line), {"kind": "contents_end"}]
 
 
-def table(*rows: list[str], inserted_by: str | None = None) -> list[Token]:
+GREY = {"color": {"rgbColor": {"red": 0.9, "green": 0.9, "blue": 0.9}}}
+
+
+def table(*rows: list[str], inserted_by: str | None = None, header_rows: int = 0) -> list[Token]:
+    """The first ``header_rows`` rows are header rows, with bold words and a background."""
     by = {"inserted_by": [inserted_by]} if inserted_by else {}
     tokens: list[Token] = [{"kind": "table", "columns": [{"widthType": "EVENLY_DISTRIBUTED"} for _ in rows[0]], **by}]
-    for row in rows:
-        tokens.append({"kind": "row", **by})
+    for number, row in enumerate(rows):
+        is_header = number < header_rows
+        tokens.append({"kind": "row", "style": {"tableHeader": True} if is_header else {}, **by})
         for cell in row:
-            tokens += [{"kind": "cell", **by}, *text(f"{cell}\n", inserted_by=inserted_by)]
+            words = text(f"{cell}\n", inserted_by=inserted_by)
+            tokens += [{"kind": "cell", "style": {"backgroundColor": copy.deepcopy(GREY)} if is_header else {}, **by}, *words]
+            for token in words if is_header else []:
+                token["text_style"]["bold"] = True
     return [*tokens, {"kind": "table_end", **by}]
 
 
@@ -461,11 +469,10 @@ class FakeTab:
             while self.tokens[position]["kind"] == "cell":
                 cell_start = position
                 content, position = self._content_from(position + 1)
-                cells.append(
-                    {"startIndex": cell_start, "endIndex": position, "content": content, "tableCellStyle": dict(self.tokens[cell_start].get("spans", {}))}
-                    | self._pending(cell_start)
-                )
-            rows.append({"startIndex": row_start, "endIndex": position, "tableCells": cells, "tableRowStyle": {}} | self._pending(row_start))
+                look = copy.deepcopy(self.tokens[cell_start].get("spans", {}) | self.tokens[cell_start].get("style", {}))
+                cells.append({"startIndex": cell_start, "endIndex": position, "content": content, "tableCellStyle": look} | self._pending(cell_start))
+            look = copy.deepcopy(self.tokens[row_start].get("style", {}))
+            rows.append({"startIndex": row_start, "endIndex": position, "tableCells": cells, "tableRowStyle": look} | self._pending(row_start))
         columns = copy.deepcopy(self.tokens[start]["columns"])
         # Google can keep widths for columns that were removed, so the cells say how many columns there are.
         body = {"rows": len(rows), "columns": len(rows[0]["tableCells"]), "tableRows": rows, "tableStyle": {"tableColumnProperties": columns}}
@@ -997,12 +1004,14 @@ class FakeDoc:
         cells = [i for i in range(beside, _part_end(tokens, beside)) if tokens[i]["kind"] == "cell"]
         if cell.get("columnIndex", 0) >= len(cells):
             raise BadRequest("No such table cell.")
-        new = [{"kind": "row", **by}]
+        # The new row takes the header mark and the cells' background of the row that the request names, also when it goes above that row.
+        new = [{"kind": "row", "style": copy.deepcopy(tokens[beside].get("style", {})), **by}]
         for old in cells:  # not one for each width, because Google can keep widths for columns that were removed
             held = [t for t in tokens[old : _part_end(tokens, old)] if t["kind"] == "char"]
             # A new cell takes the text style, but no link, of the first character of the cell beside it.
             style = {name: value for name, value in held[0]["text_style"].items() if name != "link"}
-            new += [{"kind": "cell", **copy.deepcopy(by)}, _char("\n", text_style=style, inserted_by=suggestion)]
+            look = copy.deepcopy(tokens[old].get("style", {}))
+            new += [{"kind": "cell", "style": look, **copy.deepcopy(by)}, _char("\n", text_style=style, inserted_by=suggestion)]
         tokens[position:position] = new
 
     def _do_deleteTableRow(self, arguments: dict[str, Any], suggestion: str | None) -> None:
