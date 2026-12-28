@@ -494,11 +494,8 @@ def _run(
         return {**base, "output_state": "clean", "dry_run": True, "changed": True, "planned_actions": planned, "pack_sha256": pack.sha256}
 
     def run_reader(reader: str) -> dict:
-        try:
-            with tempfile.TemporaryDirectory(prefix="nn_cold_read_") as empty:
-                return job_runner(setup, packs[reader], briefs[reader], cwd=Path(empty), pack_dir=pack_dir)
-        except OSError as error:  # such as a full /tmp; the other readers' findings must not be lost with this one's
-            return {"output_state": "error", "reasons": [f"{type(error).__name__}: {error}"]}
+        with tempfile.TemporaryDirectory(prefix="nn_cold_read_") as empty:
+            return job_runner(setup, packs[reader], briefs[reader], cwd=Path(empty), pack_dir=pack_dir)
 
     with ThreadPoolExecutor(max_workers=len(readers)) as pool:
         records = dict(zip(readers, pool.map(run_reader, readers), strict=True))
