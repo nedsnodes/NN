@@ -11,7 +11,7 @@ from pathlib import Path
 
 from nn.agent_systems.mini_agents.mini_agent_start.mini_agent_start import MiniAgentSetup, build_claude_command
 from nn.agent_systems.named_agents.named_agent_session_record import SessionPlan
-from nn.agent_systems.named_agents.named_agent_start import build_named_agent_claude_command
+from nn.agent_systems.named_agents.named_agent_start_inside_tmux import build_named_agent_claude_command
 from nn.test_systems.outside_dependency_tests.outside_dependency_test__common import (
     OUTSIDE_DEPENDENCY_CLAUDE_MODEL,
     validate_claude_flags_accepted,

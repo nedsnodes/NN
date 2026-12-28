@@ -1,14 +1,15 @@
-"""Tell the owner of each task in agent_tasks__list when the date or pull request that it waited for has come.
+"""Tell the owner of each task in agent_tasks__list when the date, pull request or other task that it waited for is over.
 
 Usage:
     uv run --project ~/NN python -m nn.agent_systems.agent_tasks.agent_task_waits_check [--dry-run]
 
 The timer nn-agent-task-waits-check runs it every five minutes on ned-box. It uses no model. A row is due when all the dates
-in its #blocked_by have come, all its pull requests are merged or closed, and nothing else there blocks it. Its owner then gets
-a message, which starts a parked agent, and after that the program sets the cell to none. An entry that can't be right is
-reported to the owner once. The promises are in agent_systems__contract, section 16, and the design in agent_waits__HLD.
+in its #blocked_by have come, all its pull requests are merged or closed, all its tasks are done, dropped or no longer in the
+table, and nothing else there blocks it. Its owner then gets a message, which starts a parked agent, and after that the program
+sets the cell to none. An entry that can't be right is reported to the owner once. The promises are in agent_systems__contract,
+section 16, and the design in agent_waits__HLD.
 
-~/.local/state/nn-agents/agent_task_waits_check/state.json holds what one run must tell the next: see WaitsState.
+~/.local/state/agent_task_waits_check/state.json holds what one run must tell the next: see WaitsState.
 """
 
 from __future__ import annotations
@@ -25,11 +26,11 @@ from typing import Any
 
 from nn.agent_systems.agent_tasks.agent_tasks_next_unblocked_find.agent_tasks_next_unblocked_find import (
     AGENT_TASK_CLOSED_STATES,
+    AGENT_TASK_UNCLAIMED_OWNER,
     AGENT_TASKS_CONFIG_KEY,
     AgentTask,
     AgentTasksTable,
     find_open_blockers,
-    names_pull_request_or_date,
     read_agent_tasks_table,
     read_date_blocker,
     read_pull_request_blocker,
@@ -47,6 +48,11 @@ FALLBACK_RECIPIENT = "agent_systems_manager"  # for a row whose owner no program
 REPOSITORY = "nedsnodes/NN"
 GH_TIMEOUT_S = 30
 WAIT_AFTER_FAILED_MESSAGE = timedelta(hours=1)
+ROW_IS_GONE = "its row is gone"
+CELL_OVERTAKEN = {  # by nn-gdocs's status: what somebody did between this run's read and its write
+    "expect_mismatch": "somebody changed #blocked_by first, so it was left alone",
+    "not_found": "somebody deleted the row first, so there was no #blocked_by to set",
+}
 
 Runner = Callable[..., subprocess.CompletedProcess]
 
@@ -54,7 +60,7 @@ Runner = Callable[..., subprocess.CompletedProcess]
 @dataclass(frozen=True)
 class AgentTaskWaitsCheckPaths:
     config: Path = field(default_factory=nn_agents_config_path)
-    state_folder: Path = Path.home() / ".local" / "state" / "nn-agents" / TOOL_NAME
+    state_folder: Path = Path.home() / ".local" / "state" / TOOL_NAME
 
     @property
     def state_file(self) -> Path:
@@ -77,11 +83,6 @@ def read_state(file: Path) -> WaitsState:
         raise ValueError(f"{file}, which says who was told already, can't be read: {type(error).__name__}: {error}") from error
 
 
-def find_waits(task: AgentTask) -> list[str]:
-    """The dates and pull requests in the task's #blocked_by, each once."""
-    return [blocker for blocker in dict.fromkeys(task.blocked_by) if names_pull_request_or_date(blocker)]
-
-
 def ask_pull_request_state(number: int, run: Runner) -> str:
     """open, merged, "closed without a merge" or unknown; raise ValueError if GitHub doesn't say."""
     try:
@@ -99,8 +100,9 @@ def ask_pull_request_state(number: int, run: Runner) -> str:
         raise ValueError(f"gh's answer can't be read: {type(error).__name__}: {error}") from error
 
 
-def build_message(recipient: str, due: list[AgentTask], wrong: dict[str, list[str]], owners: dict[str, str], pull_requests: dict[int, str]) -> str:
-    """wrong: for each row with an entry that can't be right, its ID and errors. owners: of every row named here."""
+def build_message(recipient: str, due: dict[str, dict[str, str]], wrong: dict[str, list[str]], rows: dict[str, AgentTask]) -> str:
+    """due: for each due row, its ID and how each wait ended. wrong: for each row with an entry that can't be right, its ID and errors. rows: by ID."""
+    owners = {task_id: rows[task_id].owner for task_id in [*due, *wrong]}
 
     def mark_owner(task_id: str) -> str:
         return "" if owners[task_id] == recipient else f" (owner: {owners[task_id]})"
@@ -111,15 +113,21 @@ def build_message(recipient: str, due: list[AgentTask], wrong: dict[str, list[st
             "What these rows of agent_tasks__list waited for has come, and nothing else blocks them, so go on with their next steps. "
             f"{TOOL_NAME} sets their #blocked_by to none: you don't have to."
         )
-        for task in due:
-            numbers = {wait: read_pull_request_blocker(wait) for wait in find_waits(task)}
-            come = ", ".join(f"{wait} ({'has come' if number is None else pull_requests[number]})" for wait, number in numbers.items())
-            lines += [f"- {task.task_id}{mark_owner(task.task_id)}: {task.title}", f"  Waited for: {come}", f"  Next step: {task.next_step}"]
+        for task_id, waits in due.items():
+            ended = ", ".join(f"{wait} ({how})" for wait, how in waits.items())
+            lines += [f"- {task_id}{mark_owner(task_id)}: {rows[task_id].title}", f"  Waited for: {ended}", f"  Next step: {rows[task_id].next_step}"]
+        if any(ROW_IS_GONE in waits.values() for waits in due.values()):
+            lines.append(
+                f'A task marked "{ROW_IS_GONE}" may be finished, dropped or renamed, or its ID was mistyped. Find out which before you go on. '
+                "If it is still open, put its ID in #blocked_by again."
+            )
     if wrong:
         lines += ["In these rows of agent_tasks__list, #blocked_by can't be right, so nobody is told when the wait is over. Correct the cell:"]
         lines += [f"- {error}{mark_owner(task_id)}" for task_id, errors in wrong.items() for error in errors]
-    if any(owners[task_id] != recipient for task_id in [*(task.task_id for task in due), *wrong]):
-        lines += ["No program can message the owners named above: pass their rows on to them. If the owner is unclaimed, see to the row yourself."]
+    if unreachable := sorted({*owners.values()} - {recipient, AGENT_TASK_UNCLAIMED_OWNER}):
+        lines += [f"No program can message {' or '.join(unreachable)}: pass on what stands above about their rows."]
+    if AGENT_TASK_UNCLAIMED_OWNER in owners.values():
+        lines += ["You don't have to do an unclaimed task or give it to anyone: agents pick it by the rules of agent_tasks__HLD, section 4."]
     return "\n".join(lines)
 
 
@@ -146,6 +154,7 @@ class WaitsCheck:
         self.open_rows = [task for task in self.rows if task.state not in AGENT_TASK_CLOSED_STATES]
         told_as_wrong = {error for task in self.open_rows for error in task.blocker_errors}
         self.output["warnings"] += [error for error in self.table.errors if error not in told_as_wrong]
+        self.by_id = {task.task_id: task for task in self.table.tasks}
 
     def forget_what_is_over(self) -> None:
         """Drop the state of rows that are gone or whose cell was changed, and of messages that failed long enough ago."""
@@ -176,13 +185,24 @@ class WaitsCheck:
         return states
 
     def is_due(self, task: AgentTask, pull_requests: dict[int, str]) -> bool:
-        def has_come(wait: str) -> bool:
-            date = read_date_blocker(wait)
-            return date <= self.now if date else pull_requests[read_pull_request_blocker(wait)] != "open"
+        def has_come(blocker: str) -> bool:
+            """False for user, event and an open task."""
+            date, number = read_date_blocker(blocker), read_pull_request_blocker(blocker)
+            return date <= self.now if date else number is not None and pull_requests[number] != "open"
 
-        waits = find_waits(task)
-        by_id = {other.task_id: other for other in self.table.tasks}
-        return bool(waits) and all(map(has_come, waits)) and set(find_open_blockers(task, by_id, self.table.bad_ids)) == set(waits)
+        return bool(task.blocked_by) and all(map(has_come, find_open_blockers(task, self.by_id, self.table.bad_ids)))
+
+    def describe_ended_waits(self, task: AgentTask, pull_requests: dict[int, str]) -> dict[str, str]:
+        """How each wait of a due row ended."""
+
+        def describe(blocker: str) -> str:
+            if read_date_blocker(blocker):
+                return "has come"
+            if number := read_pull_request_blocker(blocker):
+                return pull_requests[number]
+            return self.by_id[blocker].state.removeprefix("agent_task_") if blocker in self.by_id else ROW_IS_GONE
+
+        return {blocker: describe(blocker) for blocker in task.blocked_by}
 
     def check(self) -> None:
         self.forget_what_is_over()
@@ -226,15 +246,15 @@ class WaitsCheck:
             self.output["changed"] = True
             self.output["planned_actions"] += [f"message {recipient} about {', '.join(task_ids)}", *map(plan_cell_clear, due)]
             return
-        by_id = {task.task_id: task for task in self.rows}
-        text = build_message(recipient, due, wrong, {task_id: by_id[task_id].owner for task_id in task_ids}, pull_requests)
+        rows = {task.task_id: task for task in self.rows}
+        text = build_message(recipient, {task.task_id: self.describe_ended_waits(task, pull_requests) for task in due}, wrong, rows)
         if problem := run_send_named_agent_message(TOOL_NAME, recipient, text, self.run).problem:
             self.state.failed_messages[recipient] = self.now.isoformat()
             self.output["reasons"].append(f"{recipient} may not have been told about {', '.join(task_ids)}: {problem}")
         else:
             self.state.cells_to_clear |= {task.task_id: task.blocked_by_cell for task in due}
             for task_id in wrong:
-                self.state.cells_told_wrong.setdefault(task_id, []).append(by_id[task_id].blocked_by_cell)
+                self.state.cells_told_wrong.setdefault(task_id, []).append(rows[task_id].blocked_by_cell)
             self.output["told"] += task_ids
             self.output["changed"] = True
         self.save_state()
@@ -252,8 +272,9 @@ class WaitsCheck:
                 self.set_cell_to_none(task.task_id, cell)
             except NnGdocsError as error:
                 changes = (error.output or {}).get("changes") or [{}]
-                if error.exit_code == 1 and changes[0].get("status") == "expect_mismatch":
-                    self.output["warnings"].append(f"{task.task_id}: somebody changed #blocked_by first, so it was left alone")
+                overtaken = CELL_OVERTAKEN.get(changes[0].get("status")) if error.exit_code == 1 else None
+                if overtaken:  # the next run forgets the row, when it reads the table without that cell
+                    self.output["warnings"].append(f"{task.task_id}: {overtaken}")
                 else:
                     self.output["reasons"].append(f"#blocked_by of {task.task_id} couldn't be set to none, which the next run tries again: {error}")
             else:
@@ -300,8 +321,9 @@ def main(arguments: Sequence[str] | None = None, paths: AgentTaskWaitsCheckPaths
     parser = ToolArgumentParser(
         tool_name=TOOL_NAME,
         prog=f"uv run --project ~/NN python -m nn.agent_systems.agent_tasks.{TOOL_NAME}",
-        description="Tell the owner of each row of agent_tasks__list whose wait for a date or a pull request is over, and set its #blocked_by to none. "
-        "Exit 0 if every such owner was told, or there was none; 2 if something failed: see reasons.",
+        description="Tell the owner of each row of agent_tasks__list whose wait for a date, a pull request or another task is over, and set its #blocked_by to none. "
+        "Exit 0 if every such owner was told, or there was none, or a row only waits out the hour after a message that failed in an earlier run (see warnings); "
+        "2 if something failed in this run: see reasons.",
     )
     parser.add_argument("--dry-run", action="store_true", help="only show what is due and what would be done; send and write nothing")
     options = parser.parse_args(arguments)

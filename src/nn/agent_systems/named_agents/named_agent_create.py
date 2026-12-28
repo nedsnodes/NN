@@ -60,11 +60,11 @@ from nn.agent_systems.named_agents.named_agent_instructions_export import (
 from nn.agent_systems.named_agents.named_agent_message_wake_hook import PARK_SESSION_SUFFIX
 from nn.agent_systems.named_agents.named_agent_park import NamedAgentParkPaths, absolute_path, with_config
 from nn.agent_systems.named_agents.named_agent_park_helper_start import NamedAgentParkError, read_named_agent_park_config
-from nn.agent_systems.named_agents.named_agent_start import (
+from nn.agent_systems.named_agents.named_agent_start import start_named_agent
+from nn.agent_systems.named_agents.named_agent_start_inputs import (
     NamedAgentAlreadyRunningError,
     NamedAgentStartError,
     check_named_agent_start_argument,
-    start_named_agent,
 )
 from nn.agent_systems.named_agents.named_agent_worktree_git_author_write import (
     NamedAgentWorktreeGitAuthorError,

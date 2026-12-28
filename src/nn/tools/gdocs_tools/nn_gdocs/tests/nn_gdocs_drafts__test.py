@@ -143,16 +143,6 @@ def test_a_line_that_both_changed_is_a_conflict_also_when_the_words_differ(googl
     assert "Not Seven eight nine" in conflict["is_now"] and "Seven eight 9" in conflict["yours"]
 
 
-def test_the_stamp_that_every_write_sets_is_no_conflict(google, run_command, draft) -> None:
-    doc = google.add(google.text("Owner: x · #edit · #last_edit: 2026-01-02T03:04Z · #last_fast_review: pending\nOne two.\n"))
-    file = draft()
-    _edit(file, ("review: pending", "review: 2026-01-05T12:00Z"), ("#last_edit: 2026-01-02T03:04Z", "#last_edit: 2026-01-05T12:00Z"), ("two", "2"))
-    doc.someone_inserts("2026-01-02T03:04Z", "2026-01-04T00:00Z")
-    doc.someone_deletes("2026-01-02T03:04Z")
-    assert run_command("doc_draft_apply", str(file)).state == "applied"
-    assert "#last_fast_review: 2026-01-05T12:00Z\nOne 2." in doc.text() and "2026-01-02" not in doc.text(), doc.text()
-
-
 def test_what_someone_types_during_the_write_stays(google, run_command, draft) -> None:
     doc = _doc(google)
     file = draft()

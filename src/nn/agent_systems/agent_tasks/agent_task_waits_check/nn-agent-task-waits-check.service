@@ -1,7 +1,7 @@
 # Install on ned-box, after src/nn/operations/maintenance/NN_job.conf: copy this file, nn-agent-task-waits-check.timer and src/nn/operations/maintenance/job_failure_alert/nn-job-failure-alert@.service to ~/.config/systemd/user/, then
 #   systemctl --user daemon-reload && systemctl --user enable --now nn-agent-task-waits-check.timer
 [Unit]
-Description=Tell the owner of each task in agent_tasks__list when the date or pull request that it waited for has come
+Description=Tell the owner of each task in agent_tasks__list when the date, pull request or other task that it waited for is over
 OnFailure=nn-job-failure-alert@%N.service
 
 [Service]

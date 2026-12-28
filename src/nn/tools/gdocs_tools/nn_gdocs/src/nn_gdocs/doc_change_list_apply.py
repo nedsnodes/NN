@@ -36,7 +36,6 @@ from nn_gdocs.cold_read_check import cold_read_line
 from nn_gdocs.doc_header_edit import HEADER_DIRECT_REASON, is_calling_agent_settled, is_header_only, may_edit_header_directly
 from nn_gdocs.doc_name_links import CodeFontVerdict, DocNameLinker, NameFinder, find_no_names
 from nn_gdocs.doc_text_index import (
-    _HEADER_LAST_EDIT_RE,
     _HEADING_STYLES,
     CHECK_FOR_PAC,
     CHIP_IN_FIND,
@@ -69,7 +68,6 @@ from nn_gdocs.doc_text_index import (
 from nn_gdocs.google_docs_client import (
     PARAGRAPH_KINDS,
     GoogleDocsClient,
-    LastEditStamp,
     Replacement,
     WriteMode,
     _build_inline_link_style_requests,
@@ -87,7 +85,6 @@ from nn_gdocs.google_docs_client import (
     parse_inline_links,
     parse_new_text,
     place_of_kind,
-    plan_last_edit_stamp,
     plan_replacement,
     split_append,
     thread_settle_refusals,
@@ -120,7 +117,7 @@ _PARAGRAPH_CLIP = 240
 class _Located:
     """One planned write: its doc index span (for ordering and overlap) and its edit in visible-text space."""
 
-    indices: list[int]  # caller's change indices this write carries (several for merged appends; [] for the stamp)
+    indices: list[int]  # caller's change indices this write carries (several for merged appends)
     start: int
     end: int
     requests: list[dict[str, Any]]
@@ -166,7 +163,6 @@ class ChangesPlan:
     visible_text: str
     results: list[dict[str, Any]]
     located: list[_Located] = field(default_factory=list)
-    last_edit: LastEditStamp | None = None
     requests: list[dict[str, Any]] = field(default_factory=list)
     items_gone: list[ListItem] = field(default_factory=list)  # that the write takes off their lists
 
@@ -419,7 +415,6 @@ def plan_doc_changes(
     mode: ChangeMode = "auto",
     tab_id: str | None = None,
     tab_id_only: bool = False,
-    dry_run: bool = False,
     header_only: bool = False,
     index_map: list[int] | None = None,
     resolve_refusals: dict[str, str] | None = None,
@@ -685,20 +680,6 @@ def plan_doc_changes(
         dropped = {i for o in text_changes for i in o.indices}
         plan.results = [_refuse(r["index"], r["op"], "refused", reason) if r["index"] in dropped else r for r in plan.results]
         plan.located = [o for o in plan.located if o.text_pos is None]
-        text_changes = []
-    if is_edit and any(o.requests for o in text_changes):
-        stamp, stamp_range, stamp_reqs = plan_last_edit_stamp(raw, tab_id=tab_id, tab_id_only=tab_id_only, dry_run=dry_run)
-        if stamp_range is not None and stamp.action in ("stamp", "would_stamp"):
-            if any(_overlaps((stamp_range.start_index, stamp_range.end_index), (o.start, o.end)) for o in text_changes if not o.kind):
-                stamp, stamp_reqs = stamp.model_copy(update={"action": "skipped_overlap", "stamped": False}), []
-            elif all(not o.kind and is_header_only(body, o.start, o.end, o.new_text) for o in text_changes if o.requests):
-                stamp, stamp_reqs = stamp.model_copy(update={"action": "skipped_header_only", "stamped": False}), []
-            else:
-                m = _HEADER_LAST_EDIT_RE.search(full_text)
-                value_pos = m.start("value") if m else None
-                old_len = len(m.group("value")) if m else 0
-                plan.located.append(_Located([], stamp_range.start_index, stamp_range.end_index, stamp_reqs, value_pos, old_len, stamp.date))
-        plan.last_edit = stamp
 
     # Highest index first, so each write leaves every lower index still valid; on a tie the wider span goes first, and the
     # append goes before an insert_after at the same index, so the appended text still ends up last.
@@ -1313,7 +1294,6 @@ def _apply_in_one_mode(
             mode=mode,
             tab_id=tab_id,
             tab_id_only=tab_id_only,
-            dry_run=dry_run,
             header_only=header_only,
             index_map=index_map,
             resolve_refusals=resolve_refusals,
@@ -1441,7 +1421,6 @@ def _apply_in_one_mode(
         "mode_reason": plan.mode_reason,
         "read_revision_id": plan.revision_id,
         "revision_id": new_revision,
-        "last_edit": plan.last_edit.model_dump() if plan.last_edit else None,
         "changes": plan.results,
         "reasons": reasons,
         "warnings": warnings,
@@ -1461,7 +1440,7 @@ def _header_edit_indices(raw: dict[str, Any], changes: list[dict[str, Any]], tab
         if change.get("op") not in ("replace", "insert_after", "insert_before", "comment"):
             continue
         as_edit = plan_doc_changes(raw, [change], mode="edit", tab_id=tab_id, tab_id_only=tab_id_only, header_only=True)
-        spot = [(o.start, o.end) for o in as_edit.located if o.indices]
+        spot = [(o.start, o.end) for o in as_edit.located]
         if not spot or not is_header_only(body, *spot[0], ""):
             continue
         as_suggestion = plan_doc_changes(raw, [change], mode="suggest", tab_id=tab_id, tab_id_only=tab_id_only)
@@ -1565,7 +1544,7 @@ def apply_doc_changes(
         conflict = isinstance(exc, RevisionConflictError)
         why = "the doc kept changing under the write" if conflict else f"{type(exc).__name__}: {' '.join(str(exc).split())}"
         failed = [{"index": index_map[i], "op": changes[i]["op"], "status": status, "reason": why} for i in direct]
-        edited = {"changed": False, "changes": failed, "warnings": [], "last_edit": None}
+        edited = {"changed": False, "changes": failed, "warnings": []}
         failure = f"The header edits failed after the rest of the list was written ({why}). Never send the whole list again: send only the header edits"
         failure += ", after reading the doc to see whether they landed." if status == "unverified" else "."
         failure += " Read or search the doc again first, because their occurrence numbers may have changed." if expected_revision_id is not None else ""
@@ -1586,7 +1565,6 @@ def apply_doc_changes(
         "write_mode": "MIXED",
         "mode_reason": f"the doc's header carries #suggest, so changes to its text are suggestions and changes to its header alone are direct edits. {CHECK_FOR_PAC}",
         "revision_id": edited.get("revision_id", suggested["revision_id"]),
-        "last_edit": edited["last_edit"] or suggested["last_edit"],
         "changes": results,
         "reasons": reasons,
         "warnings": [*suggested["warnings"], *edited["warnings"]],

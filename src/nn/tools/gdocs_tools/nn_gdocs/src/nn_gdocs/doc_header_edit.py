@@ -16,7 +16,6 @@ from bisect import bisect_left
 from typing import Any
 
 from nn_gdocs.doc_text_index import (
-    _HEADER_LAST_EDIT_RE,
     _build_char_index_map_with_links,
     find_header_lines,
     is_field_line,
@@ -413,13 +412,12 @@ def drop_notified_entry(raw: dict[str, Any]) -> None:
                     run["content"] = "".join(kept)
 
 
-def without_upkeep(line: str) -> str:
-    """The text of a header line without what nn-gdocs keeps up to date there: the entry Notified of user edits, and the time in #last_edit."""
+def without_notified_entry(line: str) -> str:
+    """The text of a header line without the entry Notified of user edits, which nn-gdocs changes by itself."""
     if entry := _NOTIFIED_RE.search(line):
         start, end = _entry_span(line, entry)
         line = line[:start] + line[end:]
-    stamp = _HEADER_LAST_EDIT_RE.search(line)
-    return line[: stamp.start("value")] + line[stamp.end("value") :] if stamp else line
+    return line
 
 
 if __name__ == "__main__":

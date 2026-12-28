@@ -777,12 +777,9 @@ def test_format_tables_fits_the_tables_and_then_has_nothing_to_do(google, run_co
     widths = [c["width"]["magnitude"] for t in doc.tokens if t["kind"] == "table" for c in t["columns"]]
     assert sum(widths) <= 468 and doc.view() == words
     assert doc.tabs[0].document_style["documentFormat"]["documentMode"] == "PAGELESS"
-    after_tag = doc.find("#edit")[1]
-    doc.tokens[after_tag:after_tag] = google.text(" · #last_edit: 2020-01-01")
     before, writes = doc.snapshot(), google.writes_received
     again = run_command("format-tables", google.doc_id).out
     assert again["changed"] is False and doc.snapshot() == before and google.writes_received == writes, again
-    assert (again["last_edit"]["action"], again["last_edit"]["stamped"]) == ("skipped_no_changes", False), again
 
 
 @pytest.mark.parametrize(("options", "limit"), [([], 648), (["--max-width", "300"], 300)], ids=["default", "max_width"])

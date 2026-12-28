@@ -15,7 +15,6 @@ import pytest
 
 HEADER = "Owner: x · #edit\n"
 SUGGEST_HEADER = "Owner: x · #suggest\n"
-TIME_HEADER = "Owner: x · #edit · #last_edit: 2020-01-01\n"
 URL = "https://example.com/"
 RESULT_FIELDS = {"output_state", "changed", "dry_run", "document_id", "url", "write_mode", "revision_id"}
 
@@ -535,7 +534,7 @@ def test_edit_link_gives_the_address_to_its_text_alone(google, run_command, head
 
 @pytest.mark.parametrize(
     ("header", "find"),
-    [(TIME_HEADER, "zebra_crossing page"), (TIME_HEADER, "crossing"), (SUGGEST_HEADER, "zebra_crossing page"), (SUGGEST_HEADER, "zebra")],
+    [(HEADER, "zebra_crossing page"), (HEADER, "crossing"), (SUGGEST_HEADER, "zebra_crossing page"), (SUGGEST_HEADER, "zebra")],
     ids=["whole_link", "some_letters", "suggested_whole_link", "suggested_some_letters"],
 )
 def test_edit_link_writes_nothing_when_all_its_text_has_the_address_already(google, run_command, header, find) -> None:
@@ -549,7 +548,7 @@ def test_edit_link_writes_nothing_when_all_its_text_has_the_address_already(goog
 
 def test_edit_link_writes_nothing_when_the_lines_of_its_text_all_have_the_address(google, run_command) -> None:
     linked = [google.text("One line", link=PAGE), google.text("\n"), google.text("two lines", link=PAGE)]  # a line break can't have a link
-    doc = google.add(google.text(TIME_HEADER), *linked, google.text("\n"))
+    doc = google.add(google.text(HEADER), *linked, google.text("\n"))
     before = doc.snapshot()
     result = run_command("edit-link", google.doc_id, "--text", "One line\ntwo", "--url", PAGE)
     assert result.state == "ok" and result.out["changed"] is False, result
@@ -613,13 +612,13 @@ def test_a_dry_run_on_a_doc_that_is_not_there_is_not_found(google, run_command, 
 
 
 @pytest.mark.parametrize(
-    ("name", "header"),
-    [("edit-append", HEADER), ("edit-append", TIME_HEADER), ("entry-post", TIME_HEADER)],
-    ids=["edit_append", "edit_append_with_a_time", "entry_post_with_a_time"],
+    ("name", "text", "ends_in_an_item"),
+    [("edit-append", "NEW", False), ("entry-post", f"[NEW]({URL})", False), ("entry-post", "NEW", True)],
+    ids=["edit_append", "entry_with_a_link", "entry_below_a_list_item"],
 )
 @pytest.mark.parametrize("others", [1, 2, 3])
-def test_an_append_tries_three_times_at_the_new_end(google, run_command, name, others, header) -> None:
-    doc = google.add(google.text(header + "Start.\n"))
+def test_an_append_tries_three_times_at_the_new_end(google, run_command, name, text, ends_in_an_item, others) -> None:
+    doc = google.add(google.text(HEADER), google.text("Start.\n", bullet=ends_in_an_item))
 
     def another_agent_appends() -> None:
         if google.writes_received <= others:
@@ -628,12 +627,12 @@ def test_an_append_tries_three_times_at_the_new_end(google, run_command, name, o
             doc.revision += 1
 
     google.before_write = another_agent_appends
-    result = run_command(name, google.doc_id, *COMMANDS[name])
+    result = run_command(name, google.doc_id, *COMMANDS[name][:-1], text)
     if others < 3:
-        assert result.state == "ok" and doc.view().endswith("NEW\n") and doc.view().count("NEW") == 1, (result, doc.view())
-        assert f"Other{others}." in doc.view()
+        assert result.state == "ok" and doc.text().endswith("NEW\n") and doc.text().count("NEW") == 1, (result, doc.view())
+        assert f"Other{others}." in doc.text() and (text == "NEW" or f"[NEW]({URL})\n" in doc.view()), doc.view()
     else:
-        assert (result.state, result.exit_code) == ("conflict", 1) and "NEW" not in doc.view(), result
+        assert (result.state, result.exit_code) == ("conflict", 1) and "NEW" not in doc.text(), result
 
 
 @pytest.mark.parametrize("others", [1, 3])
@@ -803,13 +802,13 @@ LATE_HEADER = "One\nTwo\nThree\nFour\nFive\nOwner: y · #raw\nNEW"
 @pytest.mark.parametrize(
     ("header", "text", "options"),
     [
-        (TIME_HEADER, "NEW", {}),
-        (TIME_HEADER, "Status: done\nNEW", {"dry_run": True}),
-        (TIME_HEADER, "Owner: y\nNEW", {"mode": "edit"}),
-        (TIME_HEADER, LATE_HEADER, {"tab_id": "t.second"}),
+        (HEADER, "NEW", {}),
+        (HEADER, "Status: done\nNEW", {"dry_run": True}),
+        (HEADER, "Owner: y\nNEW", {"mode": "edit"}),
+        (HEADER, LATE_HEADER, {"tab_id": "t.second"}),
         (SUGGEST_HEADER, "NEW", {"mode": "edit"}),
         (LOW_TAG_HEADER, "NEW", {}),
-        (TIME_HEADER, "Owner: y\nSome text with a #tag.", {}),
+        (HEADER, "Owner: y\nSome text with a #tag.", {}),
         ("Parent: x\n", "NEW", {}),
         ("#live · #suggest\n", "NEW", {"mode": "edit"}),
         ("#live · #suggest\n", "Parent: x\nNEW", {"mode": "edit"}),

@@ -5,7 +5,6 @@ NnGdocsAnswers.write_program makes the program that the tool runs in its place: 
 A tab is a list of runs, [TEXT, STATE, ADDRESS]: STATE is plain, deleted (pending deletion) or inserted (only suggested), and ADDRESS is a link's, or null.
 Of the rules on links it has those that decide where a changed name leads: a new text that is the exact title of another doc leads to that doc,
 and any other keeps the link of the words that it replaces, unless preserve_link is false.
-A write also sets the doc's #last_edit, if its first tab has one, to the time LAST_EDIT.
 """
 
 from __future__ import annotations
@@ -24,7 +23,6 @@ from typing import Any
 Json = dict[str, Any]
 
 GOOGLE_DOC = "application/vnd.google-apps.document"
-LAST_EDIT = "2026-12-27T07:00Z"
 
 
 class NnGdocsError(Exception):
@@ -110,12 +108,6 @@ class FakeNnGdocs:
     def revision(self, doc: Json) -> str:
         """Another one whenever the doc holds something else."""
         return hashlib.sha256(json.dumps(doc["tabs"]).encode()).hexdigest()[:20]
-
-    def stamp(self, doc: Json, tab_id: str, runs: list[Any]) -> None:
-        """Put the text of a tab in place, and the time of this edit into the header."""
-        doc["tabs"][tab_id] = runs
-        first = next(iter(doc["tabs"]))
-        doc["tabs"][first] = [[re.sub(r"(?<=#last_edit: )(pending|[\d-]+(T[\d:]+Z)?)", LAST_EDIT, run[0]), *run[1:]] for run in doc["tabs"][first]]
 
     def list_folder(self) -> Json:
         return {
@@ -236,7 +228,7 @@ class FakeNnGdocs:
             moved = sum(len(other["text"]) - (other_end - other_start) for other_start, other_end, other, _ in planned if other_start < start)
             result["paragraph"] = after.paragraph(start + moved)[1]
         changed = after.runs() != Tab(doc["tabs"][tab_id]).runs()
-        if changed and not dry_run and not self.write(doc_id, words, lambda: self.stamp(doc, tab_id, after.runs())):
+        if changed and not dry_run and not self.write(doc_id, words, lambda: doc["tabs"].update({tab_id: after.runs()})):
             for *_, result in planned:
                 result["status"] = "unverified"
         statuses = {result["status"] for result in results}

@@ -35,7 +35,6 @@ from nn_gdocs.doc_header_edit import (
     HEADER_DIRECT_REASON,
     drop_notified_entry,
     is_calling_agent_settled,
-    is_header_only,
     may_accept_in_header,
     may_edit_header_directly,
     notified_agents,
@@ -67,7 +66,6 @@ from nn_gdocs.doc_text_index import (
     collect_tab_suggestion_ids,
     encode_markdown_url,
     fence_after,
-    find_header_last_edit_range,
     find_text_range,
     has_code_font,
     has_words_in_code_font,
@@ -300,24 +298,6 @@ def _not_found_message(operation: str, resp: httpx.Response, url: str, account: 
     )
 
 
-LastEditAction = Literal[
-    "stamp",
-    "would_stamp",
-    "unchanged",
-    "missing",
-    "skipped_overlap",
-    "skipped_no_changes",
-    "skipped_header_only",
-]
-
-
-class LastEditStamp(BaseModel):
-    action: LastEditAction
-    previous: str | None = None
-    date: str
-    stamped: bool = False
-
-
 def _pick_write_mode(raw: dict[str, Any], requested: RequestedWriteMode, tab_id: str | None, tab_id_only: bool) -> tuple[WriteMode, str | None]:
     """Return the write mode to use and, for AUTO, why: AUTO follows the doc's #edit/#suggest header tag."""
     if requested != "AUTO":
@@ -367,113 +347,11 @@ class WriteResult(BaseModel):
     revision_id: str | None = None
     comment_update_state: str | None = None
     replies: list[dict[str, Any]] = []
-    last_edit: LastEditStamp | None = None
     cold_read: str | None = None  # a reminder, when the doc needs a cold read as it stood just before this write
     mode_reason: str | None = None  # set when the mode was picked from the doc's tag (AUTO)
     warnings: list[str] = []
     how_to_change: str | None = Field(default=None, exclude=True)  # only the command prints it, so model_dump leaves it out
     is_agent_settled: bool = Field(default=False, exclude=True)  # by the read before this write, notified_agents.py needn't note the calling agent
-
-
-def _current_UTC_minute() -> str:
-    """Return the current UTC time to the minute, as NN's time tags write it: ``YYYY-MM-DDTHH:MMZ``."""
-    return datetime.now(UTC).strftime("%Y-%m-%dT%H:%MZ")
-
-
-def plan_last_edit_stamp(
-    raw_doc: dict[str, Any],
-    *,
-    tab_id: str | None = None,
-    tab_id_only: bool = False,
-    main_range: tuple[int, int] | None = None,
-    has_doc_changes: bool = True,
-    header_only: bool = False,
-    dry_run: bool = False,
-) -> tuple[LastEditStamp, TextRange | None, list[dict[str, Any]]]:
-    """Plan an atomic header ``#last_edit`` time stamp for a direct-edit write.
-
-    Never adds ``#last_edit`` when missing. Skips stamping when the header
-    already has the current minute, when ``has_doc_changes`` is False, when
-    ``main_range`` overlaps the ``#last_edit`` value span, or when the write is
-    ``header_only``: the time says when the doc's text last changed.
-    """
-    now = _current_UTC_minute()
-    found = find_header_last_edit_range(raw_doc, tab_id=tab_id, tab_id_only=tab_id_only)
-    if found is None:
-        return LastEditStamp(action="missing", previous=None, date=now, stamped=False), None, []
-
-    stamp_range, previous = found
-    if previous == now:
-        return (
-            LastEditStamp(action="unchanged", previous=previous, date=now, stamped=False),
-            stamp_range,
-            [],
-        )
-    if not has_doc_changes:
-        return (
-            LastEditStamp(action="skipped_no_changes", previous=previous, date=now, stamped=False),
-            stamp_range,
-            [],
-        )
-    if main_range is not None:
-        main_start, main_end = main_range
-        if main_start == main_end:
-            # Point insertion (insert_after): safe unless strictly inside or at the start of the value span.
-            overlaps = stamp_range.start_index <= main_start < stamp_range.end_index
-        else:
-            overlaps = not (main_start >= stamp_range.end_index or main_end <= stamp_range.start_index)
-        if overlaps:
-            return (
-                LastEditStamp(action="skipped_overlap", previous=previous, date=now, stamped=False),
-                stamp_range,
-                [],
-            )
-
-    if header_only:
-        return LastEditStamp(action="skipped_header_only", previous=previous, date=now, stamped=False), stamp_range, []
-
-    if dry_run:
-        return (
-            LastEditStamp(action="would_stamp", previous=previous, date=now, stamped=False),
-            stamp_range,
-            [],
-        )
-
-    stamp_requests = build_replace_requests(
-        stamp_range,
-        now,
-        write_mode="EDIT",
-        preserve_link=False,
-    )["requests"]
-    return (
-        LastEditStamp(action="stamp", previous=previous, date=now, stamped=True),
-        stamp_range,
-        stamp_requests,
-    )
-
-
-def merge_last_edit_stamp_requests(
-    main_requests: list[dict[str, Any]],
-    stamp_requests: list[dict[str, Any]],
-    *,
-    stamp_range: TextRange | None,
-    main_range: tuple[int, int] | None,
-) -> list[dict[str, Any]]:
-    """Combine main-edit and header-stamp requests in an index-safe order.
-
-    Google Docs executes ``batchUpdate`` requests sequentially. Running the
-    higher-index mutation first ensures lower-index UTF-16 positions never shift
-    even when the replacement length differs (e.g. ``pending`` -> a time).
-    """
-    if not stamp_requests or stamp_range is None:
-        return list(main_requests)
-    if main_range is not None:
-        main_start, main_end = main_range
-        # Main edit is strictly before the header stamp: stamp first (higher indices), then main.
-        if (main_start == main_end and main_start < stamp_range.start_index) or (main_start != main_end and main_end <= stamp_range.start_index):
-            return [*stamp_requests, *main_requests]
-    # Main edit is at/after the header stamp (or non-shifting style/append): main first, then stamp.
-    return [*main_requests, *stamp_requests]
 
 
 def _validate_not_protected_boundary(target: TextRange, *, operation: str) -> None:
@@ -3367,23 +3245,6 @@ class GoogleDocsClient:
                 warnings=replacement.number_warnings(write_mode),
                 how_to_change=how,
             )
-        stamp_info: LastEditStamp | None = None
-        if write_mode == "EDIT":
-            main_range = (target.start_index, target.end_index)
-            stamp_info, stamp_range, stamp_reqs = plan_last_edit_stamp(
-                raw,
-                tab_id=effective_tab,
-                tab_id_only=tab_id_only,
-                main_range=main_range,
-                header_only=is_header_only(_tab_body(raw, effective_tab, tab_id_only), *main_range, replacement.text),
-                dry_run=dry_run,
-            )
-            requests = merge_last_edit_stamp_requests(
-                requests,
-                stamp_reqs,
-                stamp_range=stamp_range,
-                main_range=main_range,
-            )
         if dry_run:
             return WriteResult(
                 changed=True,
@@ -3392,7 +3253,6 @@ class GoogleDocsClient:
                 url=doc_url(doc_id),
                 write_mode=write_mode,
                 revision_id=raw.get("revisionId"),
-                last_edit=stamp_info,
                 mode_reason=mode_reason,
                 warnings=warnings,
                 how_to_change=how,
@@ -3402,7 +3262,6 @@ class GoogleDocsClient:
             update={
                 "how_to_change": how,
                 "is_agent_settled": is_calling_agent_settled(raw),
-                "last_edit": stamp_info,
                 "mode_reason": mode_reason,
                 "cold_read": cold_read_line(raw),
                 "warnings": warnings,
@@ -3461,23 +3320,6 @@ class GoogleDocsClient:
             "writeControl": {"writeMode": write_mode, "requiredRevisionId": raw.get("revisionId")},
         }
         warnings = [*names.warnings, *settled.warnings()]
-        stamp_info: LastEditStamp | None = None
-        if write_mode == "EDIT":
-            main_range = (anchor.end_index, anchor.end_index)
-            stamp_info, stamp_range, stamp_reqs = plan_last_edit_stamp(
-                raw,
-                tab_id=effective_tab,
-                tab_id_only=tab_id_only,
-                main_range=main_range,
-                header_only=is_header_only(_tab_body(raw, effective_tab, tab_id_only), *main_range, text),
-                dry_run=dry_run,
-            )
-            payload["requests"] = merge_last_edit_stamp_requests(
-                payload["requests"],
-                stamp_reqs,
-                stamp_range=stamp_range,
-                main_range=main_range,
-            )
         if dry_run:
             return WriteResult(
                 changed=True,
@@ -3486,7 +3328,6 @@ class GoogleDocsClient:
                 url=doc_url(doc_id),
                 write_mode=write_mode,
                 revision_id=raw.get("revisionId"),
-                last_edit=stamp_info,
                 mode_reason=mode_reason,
                 warnings=warnings,
                 how_to_change=how,
@@ -3496,7 +3337,6 @@ class GoogleDocsClient:
             update={
                 "how_to_change": how,
                 "is_agent_settled": is_calling_agent_settled(raw),
-                "last_edit": stamp_info,
                 "mode_reason": mode_reason,
                 "cold_read": cold_read_line(raw),
                 "warnings": warnings,
@@ -3511,11 +3351,10 @@ class GoogleDocsClient:
         write_mode: WriteMode,
         effective_tab: str | None,
         tab_id_only: bool,
-        dry_run: bool,
         names: DocNameLinker,
         link_names: bool,
-    ) -> tuple[dict[str, Any], LastEditStamp | None, list[str]]:
-        """The write, the stamp of its time, and why numbered lines stay typed or get other numbers."""
+    ) -> tuple[dict[str, Any], list[str]]:
+        """The write, and why numbered lines stay typed or get other numbers."""
         end_idx, _ = body_end_index(raw, tab_id=effective_tab, tab_id_only=tab_id_only)
         place = paragraph_at(raw, end_idx, tab_id=effective_tab, tab_id_only=tab_id_only)
         at_start, ends_in_list_item = place.at_start, place.bulleted
@@ -3557,25 +3396,7 @@ class GoogleDocsClient:
         else:
             _, resolved_tab = select_tab(raw, tab_id=effective_tab, id_only=tab_id_only)
             payload = build_append_requests(text, write_mode=write_mode, tab_id=resolved_tab, at_paragraph_start=at_start, place=place)
-        stamp_info: LastEditStamp | None = None
-        if write_mode == "EDIT":
-            stamp_info, stamp_range, stamp_reqs = plan_last_edit_stamp(
-                raw,
-                tab_id=effective_tab,
-                tab_id_only=tab_id_only,
-                main_range=None,
-                dry_run=dry_run,
-            )
-            if stamp_reqs:
-                payload["requests"] = merge_last_edit_stamp_requests(
-                    payload["requests"],
-                    stamp_reqs,
-                    stamp_range=stamp_range,
-                    main_range=None,
-                )
-                if raw.get("revisionId"):
-                    payload.setdefault("writeControl", {})["requiredRevisionId"] = raw["revisionId"]
-        return payload, stamp_info, settled.warnings()
+        return payload, settled.warnings()
 
     def append_text(
         self,
@@ -3593,27 +3414,26 @@ class GoogleDocsClient:
         number_warnings: list[str] = []
         names: DocNameLinker | None = None  # kept for the retries, so that they load the titles once
 
-        def read_and_plan() -> tuple[dict[str, Any], WriteMode, str | None, dict[str, Any], LastEditStamp | None]:
+        def read_and_plan() -> tuple[dict[str, Any], WriteMode, str | None, dict[str, Any]]:
             nonlocal names, number_warnings
             raw = self.get_raw_doc(doc_id, include_comments=False)
             if names is None:
                 names = doc_name_linker(self, doc_id=doc_id, doc_title=str(raw.get("title") or ""))
             mode, reason = _pick_write_mode(raw, requested, effective_tab, tab_id_only)
-            payload, stamp, number_warnings = self._build_append_payload(
+            payload, number_warnings = self._build_append_payload(
                 raw,
                 text=text,
                 write_mode=mode,
                 effective_tab=effective_tab,
                 tab_id_only=tab_id_only,
-                dry_run=dry_run,
                 names=names,
                 link_names=link_names,
             )
             if requested == "AUTO" and raw.get("revisionId"):  # the tag that chose the mode must still be there when the write lands
                 payload.setdefault("writeControl", {})["requiredRevisionId"] = raw["revisionId"]
-            return raw, mode, reason, payload, stamp
+            return raw, mode, reason, payload
 
-        raw, write_mode, mode_reason, payload, stamp_info = read_and_plan()
+        raw, write_mode, mode_reason, payload = read_and_plan()
         if dry_run:
             return WriteResult(
                 changed=True,
@@ -3622,13 +3442,12 @@ class GoogleDocsClient:
                 url=doc_url(doc_id),
                 write_mode=write_mode,
                 revision_id=raw.get("revisionId"),
-                last_edit=stamp_info,
                 mode_reason=mode_reason,
                 warnings=[*(names.warnings if names else []), *number_warnings],
                 how_to_change=how_to_change(raw, effective_tab, tab_id_only),
             )
         # An append pins requiredRevisionId whenever it follows the doc's tag or needs indices (links, list lines, headings, a
-        # last list item or heading, the #last_edit stamp). Appends from several agents must not block
+        # last list item or heading). Appends from several agents must not block
         # one another, so a revision conflict re-reads, picks the mode again, rebuilds at the new end and retries.
         for attempt in range(APPEND_REVISION_CONFLICT_ATTEMPTS):
             try:
@@ -3645,12 +3464,11 @@ class GoogleDocsClient:
             except RevisionConflictError:
                 if attempt == APPEND_REVISION_CONFLICT_ATTEMPTS - 1:
                     raise
-                raw, write_mode, mode_reason, payload, stamp_info = read_and_plan()
+                raw, write_mode, mode_reason, payload = read_and_plan()
         return result.model_copy(
             update={
                 "how_to_change": how_to_change(raw, effective_tab, tab_id_only),
                 "is_agent_settled": is_calling_agent_settled(raw),
-                "last_edit": stamp_info,
                 "mode_reason": mode_reason,
                 "cold_read": cold_read_line(raw),
                 "warnings": [*(names.warnings if names else []), *number_warnings],
@@ -4024,20 +3842,6 @@ class GoogleDocsClient:
                 "parts of the text, use doc_change_list_apply (MCP: gdocs_doc_change_list_apply). To replace the whole text, start the new text with the "
                 "page's header lines, with any #tags in them, as a read shows them."
             )
-        main_range = (start_idx, end_idx)
-        stamp_info, stamp_range, stamp_reqs = plan_last_edit_stamp(
-            raw,
-            tab_id=effective_tab,
-            tab_id_only=tab_id_only,
-            main_range=main_range,
-            dry_run=dry_run,
-        )
-        payload["requests"] = merge_last_edit_stamp_requests(
-            payload["requests"],
-            stamp_reqs,
-            stamp_range=stamp_range,
-            main_range=main_range,
-        )
         if dry_run:
             return WriteResult(
                 changed=True,
@@ -4046,12 +3850,11 @@ class GoogleDocsClient:
                 url=doc_url(doc_id),
                 write_mode="EDIT",
                 revision_id=current_rev,
-                last_edit=stamp_info,
                 warnings=warnings,
                 how_to_change=how,
             )
         result = self.batch_update(doc_id, payload)
-        return result.model_copy(update={"how_to_change": how, "last_edit": stamp_info, "cold_read": cold_read_line(raw), "warnings": warnings})
+        return result.model_copy(update={"how_to_change": how, "cold_read": cold_read_line(raw), "warnings": warnings})
 
     def accept_suggestions(
         self,
@@ -4065,7 +3868,7 @@ class GoogleDocsClient:
 
         Refuses (``SuggestionAcceptRefusedError``) when any ID isn't pending or its author fails ``is_agent``. On a
         #suggest doc it also refuses any suggestion not wholly inside the header, or that would change the edit-mode tag:
-        only the user accepts those. Stamps #last_edit unless only the header changes. Pinned to the read's revision.
+        only the user accepts those. Pinned to the read's revision.
         """
         sids = list(dict.fromkeys(s.strip() for s in suggestion_ids))
         if not sids or "" in sids:
@@ -4097,10 +3900,6 @@ class GoogleDocsClient:
                     f"Refusing to accept suggestions on {doc_id}: together they would change its #suggest tag or its header lines, which only the user does."
                 )
             reason = HEADER_DIRECT_REASON
-        # The date stamped is the first tab's, so only text accepted in that tab counts.
-        first_tab_ids = collect_tab_suggestion_ids(raw)
-        header_only = not any(sid in first_tab_ids for sid in in_text)
-        stamp_info, _stamp_range, stamp_reqs = plan_last_edit_stamp(raw, header_only=header_only, dry_run=dry_run)
         if dry_run:
             return WriteResult(
                 changed=True,
@@ -4109,16 +3908,14 @@ class GoogleDocsClient:
                 url=doc_url(doc_id),
                 write_mode="EDIT",
                 revision_id=raw.get("revisionId"),
-                last_edit=stamp_info,
                 mode_reason=reason,
             )
         payload = {
-            # The stamp's positions come from the read, so it goes in before an accept can move them.
-            "requests": [*stamp_reqs, *({"acceptSuggestion": {"suggestionId": sid}} for sid in sids)],
+            "requests": [{"acceptSuggestion": {"suggestionId": sid}} for sid in sids],
             "writeControl": {"requiredRevisionId": raw.get("revisionId")},
         }
         result = self.batch_update(doc_id, payload)
-        return result.model_copy(update={"last_edit": stamp_info, "mode_reason": reason, "cold_read": cold_read_line(raw)})
+        return result.model_copy(update={"mode_reason": reason, "cold_read": cold_read_line(raw)})
 
     def reject_suggestion(self, doc_id_or_url: str, *, suggestion_id: str) -> WriteResult:
         """Reject an agent's pending suggestion via Google Docs API v1 ``rejectSuggestion``.
@@ -4177,22 +3974,6 @@ class GoogleDocsClient:
                 how_to_change=how,
             )
         payload = build_link_requests(target, url, write_mode=write_mode, required_revision_id=raw.get("revisionId"))
-        stamp_info: LastEditStamp | None = None
-        if write_mode == "EDIT":
-            stamp_info, stamp_range, stamp_reqs = plan_last_edit_stamp(
-                raw,
-                tab_id=effective_tab,
-                tab_id_only=tab_id_only,
-                main_range=main_range,
-                header_only=is_header_only(body, *main_range, ""),
-                dry_run=dry_run,
-            )
-            payload["requests"] = merge_last_edit_stamp_requests(
-                payload["requests"],
-                stamp_reqs,
-                stamp_range=stamp_range,
-                main_range=main_range,
-            )
         if dry_run:
             return WriteResult(
                 changed=True,
@@ -4201,7 +3982,6 @@ class GoogleDocsClient:
                 url=doc_url(doc_id),
                 write_mode=write_mode,
                 revision_id=raw.get("revisionId"),
-                last_edit=stamp_info,
                 mode_reason=mode_reason,
                 how_to_change=how,
             )
@@ -4210,7 +3990,6 @@ class GoogleDocsClient:
             update={
                 "how_to_change": how,
                 "is_agent_settled": is_calling_agent_settled(raw),
-                "last_edit": stamp_info,
                 "mode_reason": mode_reason,
                 "cold_read": cold_read_line(raw),
             }
@@ -4332,30 +4111,12 @@ class GoogleDocsClient:
         requests.extend(plan["requests"])
 
         changed = bool(requests)
-        stamp_info, stamp_range, stamp_reqs = plan_last_edit_stamp(
-            raw,
-            tab_id=effective_tab,
-            tab_id_only=tab_id_only,
-            main_range=None,
-            has_doc_changes=changed,
-            dry_run=dry_run,
-        )
-        if stamp_reqs:
-            requests = merge_last_edit_stamp_requests(
-                requests,
-                stamp_reqs,
-                stamp_range=stamp_range,
-                main_range=None,
-            )
-
         if requests:
             _refuse_direct_on_suggest(raw, write_mode, f"change the layout of {doc_id}", tab_id=effective_tab, tab_id_only=tab_id_only)
         if not dry_run and requests:
             if not isinstance(revision_id, str) or not revision_id.strip():
                 raise ValueError(f"Refusing format_tables on {doc_id}: document response missing revisionId.")
             write_control: dict[str, Any] = {"requiredRevisionId": revision_id}
-            if stamp_reqs:
-                write_control["writeMode"] = "EDIT"
             payload: dict[str, Any] = {
                 "requests": requests,
                 "writeControl": write_control,
@@ -4377,7 +4138,6 @@ class GoogleDocsClient:
             "tables_formatted": len(plan["tables"]),
             "tables": plan["tables"],
             "warnings": plan["warnings"],
-            "last_edit": stamp_info.model_dump(),
             "revision_id": revision_id,
         }
 

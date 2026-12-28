@@ -36,6 +36,7 @@ from nn.agent_systems.named_agents.named_agent_start_context import (
     run_named_agent_start_context_command,
     run_named_agent_start_context_nn_gdocs,
 )
+from nn.agent_systems.named_agents.named_agent_start_inputs import NamedAgentStartPaths
 from nn.common.prompt_file__common import read_prompt_file
 
 RESUMED_PROMPT_FILE = Path(__file__).with_name("named_agent_start_context_resumed__prompt.md")
@@ -74,26 +75,22 @@ def find_last_session_transcript(session_list: Path, claude_projects_folder: Pat
 def build_session_handoff_note_first_prompt(
     name: str,
     account: str,
-    *,
+    paths: NamedAgentStartPaths,
     session: SessionPlan,
-    worktree: Path,
-    note_file: Path | None,
-    dialog_file: Path,
-    config: Path,
-    nn_gdocs: Path,
     environment: Mapping[str, str],
+    run: Runner,
+    *,
+    note_file: Path | None,
     opening: str,
     at_the_start: str,
-    instructions: Path,
     provenance: str,
-    run: Runner,
-    open_session_environment: Mapping[str, str] | None = None,
-    token_file: Path | None = None,
-    start_docs: str = "",
+    start_docs: str,
+    open_session_environment: Mapping[str, str] | None,
 ) -> str:
-    """open_session_environment: for a session that is already open, and so doesn't get environment. Its own sign-in is checked, and token_file is account's.
+    """open_session_environment: for a session that is already open, and so doesn't get environment. Its own sign-in is checked, against account's token.
     start_docs: the part that names a new session's start docs (named_agent_start_docs.py).
     """
+    config, nn_gdocs = paths.nn_agents_config, paths.nn_gdocs_program
     snapshot = datetime.now(PACIFIC).strftime("%Y-%m-%d %H:%M %Z")
     if session.was_parked:
         when_no_work = build_when_no_work_is_left(name, session, config)
@@ -107,8 +104,9 @@ def build_session_handoff_note_first_prompt(
         except Exception as error:  # noqa: BLE001 - a failed lookup must never stop an agent from starting
             return f"Not read ({type(error).__name__}: {error}). Look it up yourself."
 
+    token_file = paths.github_token(account) if open_session_environment is not None else None
     note, note_remark = read_session_handoff_note(note_file)
-    last_message, dialog_prompt = write_dialog_and_read_last_message(session.previous_transcript, dialog_file, has_note=bool(note))
+    last_message, dialog_prompt = write_dialog_and_read_last_message(session.previous_transcript, paths.previous_dialog(name), has_note=bool(note))
     crashed = session.crashed_transcript
     parts = [
         opening,
@@ -119,12 +117,12 @@ def build_session_handoff_note_first_prompt(
         "## Identities\n" + "\n".join(describe_named_agent_start_identities(account, nn_gdocs, run, open_session_environment or environment, token_file)),
         build_session_handoff_note_section(note, note_remark, last_message),
         "## Your worktree (git status)\n"
-        + look_up(lambda: run_named_agent_start_context_command(["git", "-C", str(worktree), "status", "--short", "--branch"], run, environment)),
+        + look_up(lambda: run_named_agent_start_context_command(["git", "-C", str(paths.worktree(name)), "status", "--short", "--branch"], run, environment)),
         "## Your open pull requests\n" + look_up(lambda: find_open_pull_requests(name, run, environment)),
         "## Your open rows in agent_tasks__list\n" + look_up(lambda: find_open_task_rows(name, config, nn_gdocs, run, environment)),
         provenance,
     ]
-    return join_first_prompt(parts, at_the_start, instructions)
+    return join_first_prompt(parts, at_the_start, paths.instructions(name))
 
 
 def build_when_no_work_is_left(name: str, session: SessionPlan, config: Path) -> str:
@@ -163,8 +161,10 @@ def build_session_handoff_note_fallback_prompt(
 ) -> str:
     """The first prompt when build_session_handoff_note_first_prompt failed; its text is here because a broken prompt file may be the cause."""
     keep_files = (
-        "Your scratch folder is emptied 90 minutes after your session closes. "
-        "Put scripts and drafts there too. Commit what belongs in the repo. "
+        "Put scripts, drafts and other files that you won't need later in your scratch folder: "
+        "it is emptied 90 minutes after your session closes. "
+        "If you will need one later, move it to your worktree's temp/ folder, which Git ignores, and name it in your session handoff note or in a task row. "
+        "Commit what belongs in the repo. "
         f"Keep any other file, in your worktree or in ~/.local/state/nn-agents/{name}, only if it is a log or a result, "
         "or if a task row, your session handoff note, a doc or a program names it."
     )

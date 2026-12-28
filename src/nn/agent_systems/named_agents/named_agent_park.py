@@ -96,14 +96,14 @@ from nn.agent_systems.named_agents.named_agent_park_helper_start import (
 from nn.agent_systems.named_agents.named_agent_session_dialog import Turn, read_session_dialog
 from nn.agent_systems.named_agents.named_agent_session_handoff_note import add_session_list_line, find_open_pull_requests
 from nn.agent_systems.named_agents.named_agent_session_record import find_session_transcript, write_parked_session_record
-from nn.agent_systems.named_agents.named_agent_start import (
+from nn.agent_systems.named_agents.named_agent_start import start_named_agent
+from nn.agent_systems.named_agents.named_agent_start_inputs import (
     NamedAgentAlreadyRunningError,
     NamedAgentStartError,
     NamedAgentStartPaths,
     build_argparse_type,
     check_named_agent_start_argument,
     check_named_agent_start_inputs,
-    start_named_agent,
 )
 from nn.agent_systems.named_agents.send_named_agent_alert import ALERTS_LOG_NAME, start_named_agent_alert
 from nn.agent_systems.named_agents.send_named_agent_message import run_send_named_agent_message

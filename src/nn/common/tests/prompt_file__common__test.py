@@ -8,7 +8,7 @@ from nn.agent_systems.named_agents import (
     named_agent_park,
     named_agent_session_handoff_note,
     named_agent_standing_text,
-    named_agent_start,
+    named_agent_start_inputs,
 )
 from nn.common.prompt_file__common import PromptFileError, read_prompt_file
 from nn.design_to_main.code_review.pull_request_mini_agent_review import pull_request_mini_agent_review
@@ -21,8 +21,8 @@ from nn.tools.browser_use import browser_use_runbook_hook
 REPO_ROOT = Path(__file__).resolve().parents[4]
 # Each prompt file a tool loads with read_prompt_file, and the fields that tool fills in.
 REAL_PROMPT_FILES = {
-    named_agent_start.NAMED_AGENT_FIRST_PROMPT_OPENING_FILE: {"name": "trial-manager"},
-    named_agent_start.NAMED_AGENT_FIRST_PROMPT_PROVENANCE_FILE: {},
+    named_agent_start_inputs.NAMED_AGENT_FIRST_PROMPT_OPENING_FILE: {"name": "trial-manager"},
+    named_agent_start_inputs.NAMED_AGENT_FIRST_PROMPT_PROVENANCE_FILE: {},
     named_agent_session_handoff_note.SESSION_HANDOFF_NOTE_PROMPT_FILE: {"snapshot": "2026-12-10 15:54 PST", "name": "trial-manager"},
     named_agent_session_handoff_note.SESSION_HANDOFF_NOTE_REOPENED_PROMPT_FILE: {
         "snapshot": "2026-12-10 15:54 PST",

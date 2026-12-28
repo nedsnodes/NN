@@ -137,17 +137,15 @@ def test_a_direct_edit_across_a_pending_insertion_is_invalid(google, run_command
     assert google.writes_received == 0 and doc.snapshot() == before
 
 
-@pytest.mark.parametrize(
-    ("other", "sets_the_time"),
-    [(None, False), ({"find": "Owner: x", "text": "Owner: y"}, False), ({"find": "end", "text": "start"}, True)],
-    ids=["alone", "with_a_header_change", "with_a_change_below"],
-)
-def test_a_replacement_with_the_same_text_gives_its_paragraph_and_never_sets_the_time(google, run_mcp_tool, other, sets_the_time) -> None:
+@pytest.mark.parametrize("other", [None, {"find": "Owner: x", "text": "Owner: y"}, {"find": "end", "text": "start"}], ids=["alone", "header_too", "text_too"])
+def test_a_replacement_with_the_same_text_gives_its_paragraph(google, run_mcp_tool, other) -> None:
+    """The time in the header, which older versions of nn-gdocs set at each direct edit, stays as well."""
     doc = google.add(google.text(HEADER + "one two three.\nThe end.\n"))
+    wanted = doc.text().replace(other["find"], other["text"]) if other else doc.text()
     out = _apply(run_mcp_tool, google, SAME, *([{"op": "replace"} | other] if other else []))
     assert out["output_state"] == "applied" and {c["status"] for c in out["changes"]} == {"applied"}, out
     assert out["changes"][0]["paragraph"].startswith("one two"), out
-    assert out["changed"] is bool(other) and ("#last_edit: 2020-01-01\n" not in doc.text()) == sets_the_time, (out, doc.text())
+    assert out["changed"] is bool(other) and doc.text() == wanted, (out, doc.text())
 
 
 @pytest.mark.parametrize("in_a_list", [False, True], ids=["single", "doc_change_list"])
