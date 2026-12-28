@@ -962,7 +962,23 @@
         "elements": [
          {
           "textRun": {
-           "content": "At Sony Worldwide Studios from 2003 to 2017, Lerner led engineers building tools for Sony’s own studios and eventually for PlayStation developers more broadly. Bill Budge led work on the Authoring Tools Framework (ATF), which supplied reusable components for level editors, animation tools, state machine editors and dozens of other tools. Naughty Dog turned its LevelEditor sample into Charter, used for Uncharted and The Last of Us. ",
+           "content": "At Sony Worldwide Studios from 2003 to 2017, Lerner led engineers building tools for Sony’s own studios and eventually for PlayStation developers more broadly. Bill Budge led work on the ",
+           "textStyle": {}
+          }
+         },
+         {
+          "textRun": {
+           "content": "Authoring Tools Framework (ATF)",
+           "textStyle": {
+            "link": {
+             "url": "https://github.com/SonyWWS/ATF"
+            }
+           }
+          }
+         },
+         {
+          "textRun": {
+           "content": ", which supplied reusable components for level editors, animation tools, state machine editors and dozens of other tools. Naughty Dog turned its LevelEditor sample into Charter, used for Uncharted and The Last of Us. ",
            "textStyle": {}
           }
          },
