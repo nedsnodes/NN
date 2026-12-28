@@ -83,6 +83,7 @@ from nn_gdocs.nn_gdocs_errors import (
 )
 from nn_gdocs.notified_agents import note_calling_agent_after
 from nn_gdocs.rename_docs import rename_doc_and_links, rename_docs
+from nn_gdocs.writing_guide_print import print_writing_guide
 
 _TOOL_NAME = "nn-gdocs"
 
@@ -1552,6 +1553,7 @@ def _dispatch(args: argparse.Namespace, parser: argparse.ArgumentParser) -> int:
                     words = " or ".join(map(repr, args.lines_with))
                     raise TargetNotFoundError(f"No line of {in_section}{result['title']!r} (tab {result['tab_id']}) holds {words}.")
                 print("\n".join(lines))
+                print_writing_guide(args, result)
                 return 0
             result = add_threads_awaiting_agent(result)
             trim_args = {
@@ -1570,6 +1572,7 @@ def _dispatch(args: argparse.Namespace, parser: argparse.ArgumentParser) -> int:
             if how:
                 result = {"output_state": "ok", "how_to_change": how, **result}
             _print_json(_with_output_state(result))
+            print_writing_guide(args, result)
         elif args.command in ("doc_versions_list", "doc_version_read"):
             _print_json(run_version_command(client, args))
         elif args.command == "check_cold_read":
