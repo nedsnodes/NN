@@ -318,7 +318,8 @@ def test_a_name_that_replaces_monospaced_text_stays_plain(google, titles, run_ok
 
 # New text in place of code. "$ " marks a line in a monospaced font, in the old and in the wanted text. Each has: how the change is made, the old lines, the
 # text to find in them, the new text, the lines after it, and what a warning says of the font: that it was kept or dropped, or None without one.
-# Where a case is about which lines are list items, "* ", "  * " and "1* " mark each item, nested item and numbered item in the lines after it.
+# "unchecked" instead checks only the words and the kinds of the lines.
+# Where a case is about the kinds of the lines, "* ", "  * ", "1* " and "# " mark each item, nested item, numbered item and heading in the lines after it.
 IN_PLACE_OF_CODE = {
     "item": ("edit", "$ old", "old", "- tools__contract", "<tools__contract>", "dropped"),
     "heading": ("suggest", "$ old", "old", "# tools__contract", "<tools__contract>", "dropped"),
@@ -377,6 +378,24 @@ IN_PLACE_OF_CODE = {
     ),
     "item_in_place_of_a_whole_block": ("edit", "$ ```\n$ code\n$ ```", "```\ncode\n```", "- it tools__contract", "* it <tools__contract>", "dropped"),
     "item_in_place_of_a_line_and_an_empty_one": ("edit", "$ old\n$ ", "old\n", "- see tools__contract", "* see <tools__contract>", "dropped"),
+    "line_and_item_in_place_of_a_line_and_an_empty_one": (
+        "edit",
+        "$ old\n$ ",
+        "old\n",
+        "new\n- see tools__contract",
+        "new\n* see <tools__contract>",
+        "dropped",
+    ),
+    "more_lines_in_place_of_a_heading_below_a_line_that_stays": (
+        "edit",
+        "plain\n# $ alpha",
+        "plain\nalpha",
+        "plain\nOne.\nTwo.",
+        "plain\nOne.\n# Two.",
+        "unchecked",
+    ),
+    "one_line_in_place_of_a_line_and_an_item": ("edit", "$ alpha\n- $ bravo\nplain", "alpha\n- bravo\n", "One.\n", "One.\nplain", "unchecked"),
+    "more_lines_below_a_line_that_stays": ("change_list", "$ same\n$ old", "same\nold", "same\nOne.\nTwo.", "$ same\n$ One.\n$ Two.", "kept"),
     "item_added_between_two_lines_that_stay": (
         "edit",
         "$ uv sync\n$ uv lock",
@@ -601,7 +620,7 @@ def test_new_text_in_place_of_code_stays_code_unless_it_makes_an_item_or_a_headi
     first_line = doc.tokens[len(f"Owner: x · {tag}\n") :][: len(doc.text().splitlines()[1]) + 1]
     # Known gap in tools__contract, section 2: an edit-replace that only adds lines types the lines that stay anew, so they lose their comments.
     is_known_gap = how == "edit" and set(find.splitlines()) <= set(new.splitlines())
-    is_first_line_the_same = find.splitlines()[0] == new.splitlines()[0] and not is_known_gap
+    is_first_line_the_same = find.splitlines()[0] == new.splitlines()[0] and not is_known_gap and warns != "unchecked"
     commented = find if how in ("draft", "suggested_draft") and find in new else doc.text().splitlines()[1] if is_first_line_the_same else ""
     if commented:
         doc.comment_on(commented, "comment.user", "The user")
@@ -615,16 +634,18 @@ def test_new_text_in_place_of_code_stays_code_unless_it_makes_an_item_or_a_headi
         out = run_mcp_tool("gdocs_doc_change_list_apply", doc_id_or_url=google.doc_id, changes=[{"op": "replace", "find": find, "text": new}])
     else:
         out = run_command("suggest-replace" if how == "suggest" else "edit-replace", google.doc_id, "--find", find, "--replace", new).out
-    assert out["output_state"] in {"ok", "applied"}, out
-    marks, after_lines = zip(*[re.fullmatch(r"( *\* |1\* )?(.*)", line).groups() for line in after.splitlines()], strict=True)
+    assert out["output_state"] in {"ok", "applied"} and {change["status"] for change in out.get("changes", [])} <= {"applied"}, out
+    marks, after_lines = zip(*[re.fullmatch(r"( *\* |1\* |# )?(.*)", line).groups() for line in after.splitlines()], strict=True)
     assert doc.view().splitlines()[1:-1] == [real(line.removeprefix("$ ")) for line in after_lines]
-    if any(marks):
-        assert [kind for kind, _ in doc.lines()[1:-1]] == [{None: "text", "* ": "bullet", "  * ": "nested bullet", "1* ": "number"}[mark] for mark in marks], (
-            doc.lines()
-        )
+    if any(marks) or warns == "unchecked":
+        assert [kind for kind, _ in doc.lines()[1:-1]] == [
+            {None: "text", "* ": "bullet", "  * ": "nested bullet", "1* ": "number", "# ": "h1"}[mark] for mark in marks
+        ], doc.lines()
     if any(item for item, *_ in lines):
         assert len(set(doc.lists().values())) <= 1, doc.lists()  # a new item beside an old one is in its list
-    assert doc.fonts()[1:-1] == [{"Courier New"} if line.startswith("$ ") else {None} if line else set() for line in after_lines], doc.fonts()
+    assert warns == "unchecked" or doc.fonts()[1:-1] == [{"Courier New"} if line.startswith("$ ") else {None} if line else set() for line in after_lines], (
+        doc.fonts()
+    )
     if commented:  # a comment on a line that stays, or on words that stay in a draft, is still on them
         still = [t["unit"] for t in doc.tokens if t["kind"] == "char" and doc.comments[0]["anchorId"] in t.get("anchors", []) and not t["deleted_by"]]
         assert "".join(still) == commented
@@ -632,7 +653,7 @@ def test_new_text_in_place_of_code_stays_code_unless_it_makes_an_item_or_a_headi
         assert doc.tokens[len(f"Owner: x · {tag}\n") :][: len(first_line)] == first_line
     # Lines of ``` are the way to get a dropped code font back, so only the warning that it was dropped names them.
     font_warnings = [warning for warning in out["warnings"] if "font" in warning]
-    assert ["```" in warning for warning in font_warnings] == ([warns == "dropped"] if warns else []), out["warnings"]
+    assert warns == "unchecked" or ["```" in warning for warning in font_warnings] == ([warns == "dropped"] if warns else []), out["warnings"]
     is_suggested = how.startswith("suggest")
     assert not is_suggested or doc.fonts(accepted=False) == before
     if how == "suggested_draft":  # the IDs name every pending suggestion, those of the font too, so accepting them leaves nothing pending
