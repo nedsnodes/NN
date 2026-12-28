@@ -107,7 +107,7 @@ class NedBox:
         return {str(path) for path in self.kept.rglob("*") if path.is_file()}
 
     def tar_file(self, name: str, minutes: float) -> Path:
-        """Where a run at this minute keeps the small files of this agent."""
+        """Where a run at this minute keeps the files of this agent."""
         return self.kept / name / f"{self.at(minutes).astimezone(UTC):%Y-%m-%dT%H%M%SZ}.tar.zst"
 
     def unpack(self, tar_file: Path) -> dict[str, tuple[int, bytes]]:
@@ -385,10 +385,10 @@ def test_folder_with_another_kind_of_name_is_left_alone(box: NedBox) -> None:
     assert all((box.claude_tmp / name / "work/file").exists() for name in OTHER_NAMES)
 
 
-# The small files that are kept, and for how long
+# The files that are kept, and for how long
 
 
-def test_small_files_of_a_deleted_folder_are_kept(box: NedBox) -> None:
+def test_files_of_a_deleted_folder_are_kept(box: NedBox) -> None:
     secret = box.outside / "secret"
     secret.parent.mkdir()
     secret.write_text("not in the folder")
@@ -397,18 +397,50 @@ def test_small_files_of_a_deleted_folder_are_kept(box: NedBox) -> None:
         "top": b"top",
         "work/file": b"x",
         "work/empty": b"",
-        "work/just small": os.urandom(199_999),
+        "work/just small enough": os.urandom(10_000_000),
         """work/it's a "log" $HOME;\n1""": b"odd",
         "-dash/.hidden": b"hidden",
-        "node_modules_notes/a": b"a longer name",
+        # Names that are only like those left out
+        "node_modules_notes/a": b"kept",
         "work/.git": b"a file, as in a Git worktree",
+        "keys/my_auth.json": b"kept",
+        "keys/a.pem.txt": b"kept",
+        # Folders with only a part of what tells one that can be made again
+        ".venv/notes": b"without pyvenv.cfg",
+        "half-git/HEAD": b"kept",
+        "half-git/objects/a": b"kept",
+        "project/pyproject.toml": b"kept",
+        "project/src/other/a.py": b"kept",
+        "part/src/nn/a.py": b"kept",
     }
+    large = os.urandom(10_000_001)
     left_out = {
-        "work/large": os.urandom(200_000),
-        "repo/.git/config": b"no",
-        "repo/.venv/lib/a.py": b"no",
-        "repo/node_modules/deep/er/a.js": b"no",
-        "__pycache__/a.pyc": b"no",
+        "work/large": large,
+        **{
+            f"{folder}/deep/er/a": b"no"
+            for folder in (
+                "repo/.git",
+                "repo/node_modules",
+                "__pycache__",
+                "work/.cache",
+                "work/.pytest_cache",
+                "work/.ruff_cache",
+                "work/pytest-of-nedlern",
+                "work/environment",
+                "work/bare",
+                "work/copy",
+            )
+        },
+        "work/environment/pyvenv.cfg": b"no",
+        "work/bare/HEAD": b"no",
+        "work/bare/objects/a": b"no",
+        "work/bare/refs/a": b"no",
+        "work/copy/pyproject.toml": b"no",
+        "work/copy/src/nn/a.py": b"no",
+        **{
+            f"keys/{name}": b"secret"
+            for name in (".credentials.json", "auth.json", "claude.json", "claude.json.backup", ".claude.json", ".claude.json.backup", "a.pem", "a.key")
+        },
     }
     for name, content in {**kept, **left_out}.items():
         (folder / name).parent.mkdir(parents=True, exist_ok=True)
@@ -416,14 +448,14 @@ def test_small_files_of_a_deleted_folder_are_kept(box: NedBox) -> None:
     (folder / "work/link").symlink_to(secret)
     (folder / "work/folder-link").symlink_to(secret.parent)
     _set_changed(folder, box.at(0))
-    (box.folder("nothing-small") / "work/file").write_bytes(left_out["work/large"])
-    _set_changed(box.claude_tmp / "nothing-small", box.at(0))
-    box.closed("one", "nothing-small")
+    (box.folder("nothing-kept") / "work/file").write_bytes(large)
+    _set_changed(box.claude_tmp / "nothing-kept", box.at(0))
+    box.closed("one", "nothing-kept")
     box.snapshot(30)
 
     before = os.umask(0o022)
     try:
-        assert box.deleted(100) == ["nothing-small", "one"]
+        assert box.deleted(100) == ["nothing-kept", "one"]
     finally:
         os.umask(before)
     tar_file = box.tar_file("one", 100)
@@ -432,7 +464,7 @@ def test_small_files_of_a_deleted_folder_are_kept(box: NedBox) -> None:
     assert tar_file.stat().st_mode & 0o077 == 0
 
 
-def test_small_files_that_cannot_be_kept_are_an_error_and_the_folder_is_still_deleted(box: NedBox) -> None:
+def test_tar_file_that_cannot_be_written_is_an_error_and_the_folder_is_still_deleted(box: NedBox) -> None:
     box.due("one", "two")
     for number in range(5):
         (box.claude_tmp / f"two/work/{number}").write_bytes(os.urandom(150_000))
@@ -448,26 +480,38 @@ def test_small_files_that_cannot_be_kept_are_an_error_and_the_folder_is_still_de
     assert box.tar_files() == {str(box.tar_file("one", 100))}
 
 
+@pytest.mark.skipif(os.geteuid() == 0, reason="root can read any file")
+def test_file_that_cannot_be_read_is_named_and_the_others_are_kept(box: NedBox) -> None:
+    box.due("one")
+    (box.claude_tmp / "one/a unreadable").write_text("no")
+    (box.claude_tmp / "one/a unreadable").chmod(0)
+    _set_changed(box.claude_tmp / "one", box.at(0))
+    code, output = box.check(100)
+    box.assert_error(code, output, "a unreadable")
+    assert (output["deleted"], box.left()) == (["one"], [])
+    assert box.unpack(box.tar_file("one", 100)).keys() == {"work/file"}
+
+
 @pytest.mark.parametrize("backups", ["running", "stopped"])
-def test_kept_files_are_deleted_after_14_days(box: NedBox, backups: str) -> None:
+def test_kept_files_are_deleted_after_90_days(box: NedBox, backups: str) -> None:
     old, fresh = box.tar_file("gone", -1 / 60), box.tar_file("one", 0)
     for path in (old, fresh):
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_bytes(b"kept")
     os.utime(fresh, (1, 1))  # only the time in the name counts
-    box.folder("one", changed=14 * 24 * 60 - 10)
+    box.folder("one", changed=90 * 24 * 60 - 10)
     if backups == "running":
-        box.snapshot(14 * 24 * 60 - 60)
+        box.snapshot(90 * 24 * 60 - 60)
     before = _fingerprint(box.home)
-    dry_code, dry = box.check(14 * 24 * 60, "--dry-run")
+    dry_code, dry = box.check(90 * 24 * 60, "--dry-run")
     assert _fingerprint(box.home) == before
-    code, output = box.check(14 * 24 * 60)
+    code, output = box.check(90 * 24 * 60)
     if backups == "running":
         assert (code, output["output_state"]) == (0, "deleted")
     else:
         box.assert_error(code, output)
     assert (dry_code, dry["output_state"], dry["changed"]) == (code, output["output_state"], True)
-    assert (output["deleted"], output["expired"]) == ([], [str(old)])
+    assert (output["deleted"], output["expired"], dry["expired"]) == ([], [str(old)], [str(old)])
     assert box.tar_files() == {str(fresh)}
     assert box.left() == ["one"]
 
