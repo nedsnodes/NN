@@ -204,11 +204,6 @@ class ReviewState:
         decision = self.on_head.get(self.find_tie_breaker(name) or "")
         return decision is not None and decision.verdict == "approve" and decision.order > self.on_head[name].order
 
-    def has_lost_tie(self, name: str) -> bool:
-        """Whether the tie-breaker has requested changes too, after name repeated its request on the head."""
-        decision = self.on_head.get(self.find_tie_breaker(name) or "")
-        return decision is not None and decision.verdict == "request_changes" and decision.order > self.on_head[name].order
-
     @property
     def undecided(self) -> list[str]:
         """Of codex and agy, those that requested changes before and haven't reviewed the head, if no one has decided in
@@ -399,11 +394,9 @@ def build_rework_step(review_round: int) -> str:
     )
 
 
-def list_steps_without_push(state: ReviewState, failed: list[str], *, nn_leader_may_decide: bool) -> list[str]:
+def list_steps_without_push(state: ReviewState, failed: list[str]) -> list[str]:
     """For each case in which the author of a head with an open request needs no new commit, what to do then."""
     steps = []
-    if nn_leader_may_decide:
-        steps.append("if agy, which has broken the tie, has only new findings and you decline them all, push nothing and ask nn-leader to decide.")
     codex_approves = "codex" in state.on_head and state.on_head["codex"].verdict == "approve"
     for name in state.open_requests:
         only_declined = f"if only findings of {name} that you declined before are left, push nothing"
@@ -416,19 +409,16 @@ def list_steps_without_push(state: ReviewState, failed: list[str], *, nn_leader_
                     f"{only_declined}: codex has approved this commit with your reasons in the description, and that settles them. "
                     "Merge with the merge skill once Claude has approved it too and CI is green."
                 )
-        elif state.repeats(name) and not state.has_lost_tie(name):
+        elif state.repeats(name):
             steps.append(f"{only_declined} and ask nn-leader to decide.")
     return steps
 
 
 def build_open_request_step(state: ReviewState, failed: list[str], description: str | None) -> str:
-    is_tie_broken = any(state.has_lost_tie(name) for name in state.open_requests)
-    nn_leader_may_decide = is_tie_broken and "claude" not in state.open_requests  # Claude's request needs a new commit in any case
-    without_push = list_steps_without_push(state, failed, nn_leader_may_decide=nn_leader_may_decide)
+    without_push = list_steps_without_push(state, failed)
     fix = (
         "Fix or decline every finding: the fixes in one new commit, each decline in the PR description, with the finding and your reason (code_review__runbook, step 5). "
-        f"{'Fix what agy agrees with codex on. ' if is_tie_broken else ''}Push{'' if nn_leader_may_decide else ' (an empty commit if you declined everything)'}, "
-        "then run this command again."
+        "Push (an empty commit if you declined everything), then run this command again."
     )
     if is_decision_missing(description, state.round + 1):
         fix = f"{build_decision_step(state.round + 1, has_open_findings=True)}\nFor what stays in this PR: {fix}"
@@ -437,7 +427,12 @@ def build_open_request_step(state: ReviewState, failed: list[str], description: 
     else:
         return " ".join([fix, *(f"But {step}" for step in without_push)])
     # What needs no new commit comes first, or the author asks for a decision or a rewrite that nobody needs.
-    return "\n".join([*(f"{step[0].upper()}{step[1:]}" for step in without_push), f"Otherwise: {fix}" if without_push else fix])
+    return "\n".join(
+        [
+            *(f"{step[0].upper()}{step[1:]}" for step in without_push),
+            f"If you need a new commit, also after a decision by nn-leader: {fix}" if without_push else fix,
+        ]
+    )
 
 
 def list_reviews(state: ReviewState, summaries: dict[str, str | None]) -> list[dict]:
