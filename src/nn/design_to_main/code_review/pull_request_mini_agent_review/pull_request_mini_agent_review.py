@@ -123,7 +123,7 @@ CLAUDE_SIGN_IN_FAILURE_PATTERN = re.compile(r"Please run /login|Failed to authen
 # What claude says when its account has used up its share, such as "You've hit your weekly limit · resets Jan 2, 2027, 3am (America/Los_Angeles)".
 # It doesn't always name a time. The other wordings stand in claude's program.
 CLAUDE_USAGE_LIMIT_PATTERN = re.compile(
-    r"(?:You've hit your [^\n]*?limit|You're out of (?:extra usage|usage credits)|(?:Claude (?:AI )?)?usage limit reached)[^\n]*"
+    r"(?i)(?:You've hit your [^\n]*?limit|You're out of (?:extra usage|usage credits)|(?:Claude (?:AI )?)?usage limit reached)[^\n]*"
 )
 
 # What a review's two passes add up to; logged once per review.

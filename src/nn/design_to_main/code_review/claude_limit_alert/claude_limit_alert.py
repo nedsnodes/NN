@@ -52,6 +52,9 @@ def find_open_limits(review_log: Path) -> dict[str, dict]:
 
 def alert_claude_limits(paths: AlertPaths, run: Runner, *, dry_run: bool) -> dict:
     output: dict = {"output_state": "nothing_new", "dry_run": dry_run, "changed": False, "sent": [], "reasons": []}
+    if not paths.review_log.exists():
+        reason = f"{paths.review_log} is missing, so no usage limit can be seen. The review tool writes it on ned-box: tell code_review_system_manager"
+        return output | {"output_state": "error", "reasons": [reason]}
     # The limits that nn-leader knows about, each with the time of its first line in the log.
     reported: dict[str, str] = json.loads(paths.state_file.read_text(encoding="utf-8")) if paths.state_file.exists() else {}
     for text, entry in find_open_limits(paths.review_log).items():
