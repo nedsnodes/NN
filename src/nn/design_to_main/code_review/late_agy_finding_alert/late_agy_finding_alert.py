@@ -83,11 +83,10 @@ def alert_late_agy_findings(paths: AlertPaths, run: Runner, now: datetime, *, dr
     waiting = {find_commit(c): c for c in recent if find_commit(c) not in done}
     if not waiting:
         return output
-    answers = {
-        find_commit(review): review
-        for review in read_log(paths.review_log)
-        if review["family"] == "gemini" and review["output_state"] in ("approve", "request_changes")
-    }
+    answers: dict[str, dict] = {}
+    for review in read_log(paths.review_log):
+        if review["family"] == "gemini" and review["output_state"] in ("approve", "request_changes"):
+            answers.setdefault(find_commit(review), review)  # its first review of a commit: needed-reviews waits for a second look
     for key in waiting.keys() & answers.keys():
         commit, findings = waiting[key], [f for f in answers[key]["findings"] if f["severity"] in SERIOUS]
         if findings:

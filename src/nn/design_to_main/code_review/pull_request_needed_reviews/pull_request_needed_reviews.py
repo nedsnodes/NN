@@ -200,10 +200,10 @@ class ReviewState:
     on_head: dict[str, PostedReview]  # each reviewer's latest standing review of the head
     before: dict[str, PostedReview]  # each reviewer's latest review before that one: of an earlier commit, or of the head with another description
     round: int  # the reviewed earlier commits, and the head
+    up_to_date: tuple[str, ...]  # whose review in on_head read the PR's description as it is now, and with it the author's answers
     last_round: ReviewState | None = None  # what the reviews said about the earlier commit that was reviewed last
-    second_looks: tuple[
-        str, ...
-    ] = ()  # who requests changes on the head and must look again, for the description has changed. They are in before, not in on_head
+    # Who requests changes on the head and must look again, because the description has changed. They are in before, not in on_head.
+    second_looks: tuple[str, ...] = ()
 
     def asked_before(self, name: str) -> bool:
         return name in self.before and self.before[name].verdict == "request_changes"
@@ -224,16 +224,8 @@ class ReviewState:
         return self.asked_before(name) and name in self.on_head and self.on_head[name].verdict == "request_changes"
 
     def find_tie_breaker(self, name: str) -> str | None:
-        """The other of codex and agy, if it may decide on name's repeated request: it wasn't needed in this round itself, or it
-        approved the head before name read another description and repeated its request."""
-        if name not in self.seconds or not self.repeats(name):
-            return None
-        request = self.on_head[name]
-
-        def approved_before(review: PostedReview | None) -> bool:
-            return review is not None and review.verdict == "approve" and review.order < request.order and review.description != request.description
-
-        return next((n for n in self.seconds if n != name and (n not in self.needed or (name == "codex" and approved_before(self.on_head.get(n))))), None)
+        """The other of codex and agy, if it may decide on name's repeated request: it wasn't needed in this round itself."""
+        return next((n for n in self.seconds if n not in self.needed), None) if name in self.seconds and self.repeats(name) else None
 
     def is_settled(self, name: str) -> bool:
         """Whether the tie-breaker has decided for the author, after name repeated its request on the head and with the description that name read."""
@@ -246,20 +238,21 @@ class ReviewState:
         return "codex" in self.on_head and self.on_head["codex"].verdict == "approve"
 
     def find_decider(self, name: str) -> str | None:
-        """Who may still decide on name's repeated request by reviewing the head: the tie-breaker or, if only agy's is open, codex.
-        Not one that has already reviewed the head with the description that name read."""
-        codex_decides = self.open_requests == ["agy"] and self.repeats(name) and self.is_approved_by_codex
-        decider = "codex" if codex_decides else self.find_tie_breaker(name)
-        has_read_it = decider in self.on_head and self.on_head[decider].description == self.on_head[name].description
-        return None if has_read_it else decider
+        """Who may still decide on name's repeated request by reviewing the head: the tie-breaker, or the other one if it approved
+        the head without having read the author's answer. For agy's request, that one is asked only if no other request is open."""
+        if name not in self.seconds or not self.repeats(name):
+            return None
+        other = next((n for n in self.seconds if n != name), None)
+        approved = other in self.on_head and self.on_head[other].verdict == "approve" and (name == "codex" or self.open_requests == ["agy"])
+        decider = other if approved else self.find_tie_breaker(name)
+        return None if decider in self.up_to_date else decider
 
     def has_looked_since(self, other: str, name: str) -> bool:
-        """Whether other has reviewed the head and, if name's open request is on the head too, did so after that request and with
-        another description: in one round, the slower reviewer posts later without having read the author's answer."""
-        if other not in self.on_head or name not in self.second_looks:
+        """Whether other has reviewed the head and, if name's open request is on the head too, has read the author's answer to it: it
+        read the description as it is now, after that request had come."""
+        if name not in self.second_looks:
             return other in self.on_head
-        review, request = self.on_head[other], self.before[name]
-        return review.order > request.order and review.description != request.description
+        return other in self.up_to_date and self.on_head[other].order > self.before[name].order
 
     @property
     def undecided(self) -> list[str]:
@@ -313,11 +306,12 @@ def build_last_round(posted: dict[str, list[PostedReview]], seconds: tuple[str, 
         return None
     last = max(first_review, key=first_review.__getitem__)  # not the latest review: agy may still answer on an older commit
     on_last = {name: found[-1] for name, all_ in earlier.items() if (found := [r for r in all_ if r.head_sha == last])}
-    return ReviewState(seconds, on_last, find_reviews_before(earlier, last, on_last), len(first_review))
+    return ReviewState(seconds, on_last, find_reviews_before(earlier, last, on_last), len(first_review), up_to_date=tuple(on_last))
 
 
-def build_review_state(pr: dict, reviews: list[dict], known: int | None = None) -> ReviewState:
-    """known is how many reviews the PR had when this run began. Those since have read the description of this run."""
+def build_review_state(pr: dict, reviews: list[dict], description_at_start: str | None = None) -> ReviewState:
+    """description_at_start is the one that the PR had when this run began, for the state after it. The reviews of this run read
+    that one, also if the author has changed it since."""
     head = (pr["head"]["sha"], pr["base"]["ref"])
     posted = read_posted_reviews(reviews)
     on_head = {name: found[-1] for name, all_ in posted.items() if (found := [r for r in all_ if r.standing and (r.head_sha, r.base_ref) == head])}
@@ -326,9 +320,10 @@ def build_review_state(pr: dict, reviews: list[dict], known: int | None = None) 
     author = find_author(pr)
     seconds = tuple(n for n in SECOND_FAMILY_TOOLS if n != author)
     last_round = build_last_round(posted, seconds, head[0])
-    state = ReviewState(seconds, on_head, before, last_round.round + 1 if last_round else 1, last_round)
-    description = hash_description(pr.get("body"))
-    asked = {n: on_head[n] for n in state.open_requests if on_head[n].description != description and (known is None or on_head[n].order < known)}
+    current = {hash_description(pr.get("body")), hash_description(description_at_start or pr.get("body"))}
+    up_to_date = tuple(name for name, review in on_head.items() if review.description in current)
+    state = ReviewState(seconds, on_head, before, last_round.round + 1 if last_round else 1, up_to_date, last_round)
+    asked = {name: on_head[name] for name in state.open_requests if name not in up_to_date}
     others = {name: review for name, review in on_head.items() if name not in asked}
     return replace(state, on_head=others, before=before | asked, second_looks=tuple(asked))
 
@@ -394,8 +389,8 @@ class UnawaitedReview:
 
 def is_agy_awaited(state: ReviewState) -> bool:
     """Whether this run needs agy's verdict from the start: codex wrote the PR, agy breaks a tie, or
-    agy looks again at the head: late_agy_finding_alert can't tell its two reviews of one commit apart."""
-    return "codex" not in state.seconds or "agy" not in state.needed or "agy" in state.second_looks
+    agy looks again at the head: has_reviewed can't tell its two reviews of one commit apart."""
+    return "codex" not in state.seconds or "agy" not in state.needed or "agy" in state.second_looks or "agy" in state.on_head
 
 
 def has_reviewed(name: str, reviews: list[dict], head: str, base: str) -> bool:
@@ -565,6 +560,7 @@ def run_needed_reviews(
     """Fill in result as it goes, so that a failure after the reviews still shows what they posted."""
     repo, number = result.repo, result.number
     pr, reviews = read_pull_request(gh, repo, number)
+    description = pr.get("body")
     head = result.head_sha = pr["head"]["sha"]
     base = pr["base"]["ref"]
     if pr.get("state") != "open":
@@ -612,7 +608,14 @@ def run_needed_reviews(
             answers["agy"] = run_review("agy", repo, number, run, first_answer=agy.wait_for_answer())
         else:
             answers |= run_reviews(
-                [n for n in state.seconds if n not in answers and not all(state.has_looked_since(n, name) for name in failed)], repo, number, run
+                [
+                    n
+                    for n in state.seconds
+                    if n not in answers and (n not in state.on_head or (n not in state.up_to_date and set(failed) & set(state.second_looks)))
+                ],
+                repo,
+                number,
+                run,
             )
     for name, answer in answers.items():
         result.add_answer(name, answer)
@@ -639,7 +642,7 @@ def run_needed_reviews(
         result.reasons.append(f"the PR moved from {head[:7]} on {base} to {pr['head']['sha'][:7]} on {pr['base']['ref']} during the reviews")
         result.next_step = "Run this command again, and push nothing while it runs." + (AGY_NOT_AWAITED_NOTE if result.not_awaited else "")
         return
-    state = build_review_state(pr, reviews, known)
+    state = build_review_state(pr, reviews, description)
     result.round = state.round
     summaries = {name: answer.get("summary") for name, answer in answers.items()}
     result.reviews = list_reviews(state, summaries)
