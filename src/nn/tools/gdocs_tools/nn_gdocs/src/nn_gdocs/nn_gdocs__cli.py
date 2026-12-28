@@ -35,6 +35,7 @@ from nn_gdocs.coordination_doc_entry_post import (
     validate_sender,
 )
 from nn_gdocs.dead_threads_delete import delete_dead_threads
+from nn_gdocs.doc_and_folder_ids__common import extract_doc_and_tab
 from nn_gdocs.doc_change_list_apply import apply_doc_change_list
 from nn_gdocs.doc_draft import apply_draft, save_draft
 from nn_gdocs.doc_drive_values_change import CHANGES_LOG, change_notified_agents, record_approval, record_full_review, set_doc_owner
@@ -44,16 +45,12 @@ from nn_gdocs.docs_text_find import find_text_in_docs, is_text_to_find
 from nn_gdocs.docs_text_save import save_docs_text
 from nn_gdocs.drive_changes import list_drive_changes
 from nn_gdocs.google_docs_client import (
-    DEFAULT_MAX_TABLE_WIDTH_PT,
-    DEFAULT_MIN_COL_PT,
     FOUND_BESIDE_FIELDS,
     FOUND_DOC_FIELDS,
-    WIDE_MAX_TABLE_WIDTH_PT,
     GoogleDocsClient,
     WriteResult,
     add_threads_awaiting_agent,
     agent_account_matcher,
-    extract_doc_and_tab,
     find_doc_id_of_title,
     found_by_title,
 )
@@ -78,6 +75,7 @@ from nn_gdocs.nn_gdocs_errors import (
     ThreadSettleRefusedError,
 )
 from nn_gdocs.notified_agents import note_calling_agent_after
+from nn_gdocs.plan_table_column_widths__common import DEFAULT_MAX_TABLE_WIDTH_PT, DEFAULT_MIN_COL_PT, WIDE_MAX_TABLE_WIDTH_PT
 from nn_gdocs.rename_docs import rename_doc_and_links, rename_docs
 from nn_gdocs.writing_guide_print import print_writing_guide
 

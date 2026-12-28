@@ -10,7 +10,9 @@ from collections.abc import Iterator
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
+from nn_gdocs.build_text_requests__common import _api_range
 from nn_gdocs.cold_read_check import cold_read_line
+from nn_gdocs.doc_and_folder_ids__common import doc_url, extract_folder_id
 from nn_gdocs.doc_name_links import DocNameLinker, InlineLinkSpan, delete_kept_titles
 from nn_gdocs.doc_text_index import (
     _HEADING_STYLES,
@@ -27,7 +29,7 @@ from nn_gdocs.doc_text_index import (
     text_snippet,
     utf16_len,
 )
-from nn_gdocs.google_docs_client import WriteResult, _api_range, doc_name_linker, doc_url, extract_folder_id
+from nn_gdocs.google_docs_client import WriteResult, doc_name_linker
 from nn_gdocs.nn_agents_config import nn_folder, scratchpad_id, website_docs
 from nn_gdocs.nn_gdocs_errors import SuggestTagRefusedError
 

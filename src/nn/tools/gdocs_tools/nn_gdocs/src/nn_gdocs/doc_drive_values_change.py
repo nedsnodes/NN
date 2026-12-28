@@ -20,6 +20,7 @@ from typing import Any
 
 import httpx
 
+from nn_gdocs.doc_and_folder_ids__common import doc_url, extract_doc_id
 from nn_gdocs.doc_drive_values import (
     FAST_REVIEW,
     FINGERPRINT_PATTERN,
@@ -47,7 +48,7 @@ from nn_gdocs.doc_header_edit import (
     plan_status_tag,
 )
 from nn_gdocs.doc_text_index import TextRange, select_tab
-from nn_gdocs.google_docs_client import GoogleDocsClient, build_insert_after_requests, doc_url, extract_doc_id
+from nn_gdocs.google_docs_client import GoogleDocsClient, build_insert_after_requests
 from nn_gdocs.nn_agents_config import find_agent, is_same_agent
 from nn_gdocs.nn_gdocs_errors import RevisionConflictError, WriteUnconfirmedError
 
