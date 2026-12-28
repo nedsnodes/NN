@@ -233,9 +233,9 @@ class ReviewState:
         return decision is not None and decision.verdict == "approve" and decision.order > self.on_head[name].order
 
     def find_decider(self, name: str) -> str | None:
-        """Who may still decide on name's repeated request by reviewing the head: the tie-breaker or, on agy's request, codex.
+        """Who may still decide on name's repeated request by reviewing the head: the tie-breaker or, if only agy's is open, codex.
         Not one that has already reviewed the head with the description that name read."""
-        codex_decides = name == "agy" and self.repeats(name) and "codex" in self.on_head and self.on_head["codex"].verdict == "approve"
+        codex_decides = self.open_requests == ["agy"] and self.repeats(name) and "codex" in self.on_head and self.on_head["codex"].verdict == "approve"
         decider = "codex" if codex_decides else self.find_tie_breaker(name)
         has_read_it = decider in self.on_head and self.on_head[decider].description == self.on_head[name].description
         return None if has_read_it else decider
