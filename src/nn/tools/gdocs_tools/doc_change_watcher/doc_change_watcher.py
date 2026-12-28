@@ -19,12 +19,11 @@ from nn.common.atomic_file_write__common import write_file_atomically
 
 TOOL_NAME = "doc_change_watcher"
 MESSAGES_RECIPIENT = "tools_manager"
-HEADER_CHECK = "doc_header_sweep"
 LINK_CHECK = "link_doc_names"
 COMMENT_CHECK = "comment_thread_sweep"
 QUIET_TIME = timedelta(minutes=2)
 TIME_BETWEEN_RUNS = timedelta(minutes=1)
-MAX_DOCS_PER_RUN = 20  # doc_header_sweep writes no more docs than this in one call
+MAX_DOCS_PER_RUN = 20
 RETRY_AFTER = timedelta(minutes=10)
 MAX_FAILURES = 3
 UNREACHABLE_FOR = timedelta(hours=1)
@@ -242,15 +241,14 @@ class DocChangeWatcher:
 
     def _run_checks(self, docs: list[str]) -> None:
         self._last_run = self._now()
-        header = self._check_headers(docs) if docs else CheckResult(HEADER_CHECK, 0)
-        results = [header] if docs else []
-        failed, changed_meanwhile = set(header.failed), set()
+        results: list[CheckResult] = []
+        failed: set[str] = set()
+        changed_meanwhile: set[str] = set()
         for doc_id in docs:
-            if doc_id not in failed:
-                link = self._link_names(doc_id)
-                failed |= link.failed
-                changed_meanwhile |= link.changed_meanwhile
-                results.append(link)
+            link = self._link_names(doc_id)
+            failed |= link.failed
+            changed_meanwhile |= link.changed_meanwhile
+            results.append(link)
             if doc_id not in failed | changed_meanwhile:
                 comments = self._check_comments(doc_id)
                 failed |= comments.failed
@@ -271,27 +269,6 @@ class DocChangeWatcher:
                 ],
             }
         )
-
-    def _check_headers(self, docs: list[str]) -> CheckResult:
-        command = [sys.executable, "-m", "nn.pinfo.docs_system.doc_header_sweep", "--apply", "--field", "owner", "--field", "last_edit"]
-        for doc_id in docs:
-            command += ["--doc", doc_id]
-        if self._dry_run:
-            command.append("--dry_run")
-        try:
-            result = self._run_command(command, timeout_s=CHECK_TIMEOUT_S)
-            output = _read_json(result)
-            written = [row["doc_id"] for row in output.get("written", [])]
-        except subprocess.TimeoutExpired:
-            return CheckResult(HEADER_CHECK, None, failed=set(docs), reasons=[f"stopped after {CHECK_TIMEOUT_S:.0f} seconds"])
-        except (OSError, ValueError, KeyError, TypeError) as error:
-            return CheckResult(HEADER_CHECK, 2, failed=set(docs), reasons=[f"no usable output ({type(error).__name__}: {error})"])
-        reasons = output.get("reasons") or []
-        failed: set[str] = set()
-        if result.returncode not in (0, 1):
-            named = {doc_id for doc_id in docs if any(doc_id in reason for reason in reasons)}
-            failed = named or set(docs)
-        return CheckResult(HEADER_CHECK, result.returncode, written, failed=failed, reasons=reasons)
 
     def _link_names(self, doc_id: str) -> CheckResult:
         command = [*self._nn_gdocs, "link_doc_names", doc_id, "--unattended", *(["--dry-run"] if self._dry_run else [])]

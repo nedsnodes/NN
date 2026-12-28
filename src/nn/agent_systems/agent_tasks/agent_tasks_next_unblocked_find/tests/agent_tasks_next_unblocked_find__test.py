@@ -198,7 +198,7 @@ def test_links_asterisks_and_a_hash_before_an_id_are_read_as_nn_gdocs_renders_th
 ABOVE = "Index: x\n\n" + header() + row("fine")  # 5 lines, so that a row added to it is line 6
 
 
-@pytest.mark.parametrize("task_id", ["Bad", "a_b", "a--b", "-a", "a-", "a b", "á", ""])
+@pytest.mark.parametrize("task_id", ["Bad", "a_b", "a--b", "-a", "a-", "a b", "á", "", "pr-700", "2027-01-02", "700"])
 def test_an_unusable_id_is_an_error_that_names_the_line(find, task_id):
     answer = find(ABOVE + row(task_id))
     assert answer.code == 2 and re.search(r"\bline 6\b", answer.reason, re.IGNORECASE)
@@ -222,6 +222,7 @@ def test_an_id_that_is_used_twice_is_an_error_that_names_it(find):
 
 
 PRICE = ("NN_savings", "NN_cost")
+BAD_BLOCKERS = ("the-task", "fine; user", "pr-700", "PR-0", "PR-0700", "2027-02-30", "2027-01-02T25:00", "700", "#700", "2027-1-2")
 
 
 @pytest.mark.parametrize(
@@ -229,7 +230,7 @@ PRICE = ("NN_savings", "NN_cost")
     [
         (["Owner"], {"owner": ""}),
         *((["$task_progress"], {"state": state}) for state in ("$agent_task_started", "agent_task_priced", "$priced", "")),
-        *((["#blocked_by"], {"blocked_by": blocked_by}) for blocked_by in ("the-task", "fine; user")),
+        *((["#blocked_by"], {"blocked_by": blocked_by}) for blocked_by in BAD_BLOCKERS),
         *((["NN_savings"], {"savings": savings}) for savings in ("lots", "1,000", "-1", "$5", "about $5")),
         *((["NN_cost"], {"cost": cost}) for cost in ("0", "-1", "1,000", "roughly 1", "$5", "about $5")),
         *((PRICE, {"savings": "", "cost": "", "state": state}) for state in PRICED_STATES),
@@ -242,6 +243,8 @@ def test_a_row_that_breaks_a_rule_is_an_error_that_names_the_task_and_the_column
     for options in ([], ["--owner", "codex"]):
         answer = find(text, *options)
         assert answer.code == 2 and "the-task" in answer.reason and any(column in answer.reason for column in columns)
+    with pytest.raises(AgentTasksError):
+        parse_agent_tasks_table(text)
 
 
 @pytest.mark.parametrize("price", [("8", 8, False), ("about 8", 8, True), ("about 0.5", 0.5, True), ("1.25", 1.25, False)], ids=str)
@@ -258,6 +261,15 @@ def test_no_blockers(find, blocked_by):
 
 
 # --- open and blocked
+
+
+@pytest.mark.parametrize("entry", ["PR-700", "#PR-700", "2027-01-02", "#2027-01-02", "2027-01-02T14:00", "#2027-01-02T14:00", "2020-01-02"])
+def test_a_pull_request_or_a_date_blocks_even_when_it_has_passed_and_gives_no_warning(find, entry):
+    text, shown = header() + row("waiting-5", blocked_by=entry), entry.removeprefix("#")
+    answer = find(text)
+    assert answer.code == 1 and "waiting-5" in answer.reason and shown in answer.reason and answer.output["warnings"] == []
+    assert find(text + row("free")).ids == ["free"]
+    assert [task.blocked_by for task in parse_agent_tasks_table(text)] == [(shown,)]
 
 
 @pytest.mark.parametrize("state", ["$agent_task_proposed", *PRICED_STATES])

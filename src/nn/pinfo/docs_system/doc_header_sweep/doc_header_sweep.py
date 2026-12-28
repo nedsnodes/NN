@@ -1,7 +1,7 @@
 """Compare the header of every Google Doc in the NN Drive folder with what its place in the tree says it should be.
 
-Plain code, no model. This module only reads; doc_header_write.py, run by --apply, writes. For each doc it lists each header field that differs from
-the value below, and whether a pending suggestion already corrects it (suggestion_pending). It leaves out archived/,
+Plain code, no model. This module only reads; doc_owners_write.py, run by --apply, writes the owners to Drive. For each doc it lists each field that differs
+from the value below, and whether a pending suggestion already corrects it (suggestion_pending). It leaves out archived/,
 "NN Test —" and trial_ docs, the scratchpad (many agents write to it at once), and docs whose export docs_export never overwrites (the manifesto).
   - Parent: the __AA page of the nearest system folder (for that page itself, the one above it). A named agent's handoff
     and instructions belong to the roster, which they may name without a link. A parent below that __AA page's folder that isn't an __AA page is
@@ -10,27 +10,22 @@ the value below, and whether a pending suggestion already corrects it (suggestio
     if neither is live, the manager whose roster row names that folder's __AA page, if only one does;
     for a __test_plan, first the same with _test_manager, if live.
     A handoff belongs to its agent, and an agent's instructions to nn-leader, as does common/. In a folder of no system, any live agent.
-    A doc named in doc_header_sweep_settled_owners.json has the owner given there, whatever its folder says.
-    The owner in Drive's file properties counts before the header's. A live one that was set on purpose is right, whatever the folder or that file says.
-  - Exports To: the doc's path in docs_export's doc_export_map.
-  - tag spelling: snake_case (#last_full_review, not #last-full-review), for the #last tags.
-  - Status, #edit or #suggest, and the approval date a #live or #aspirational doc needs: only reported when missing.
+    The owner in Drive's file properties counts before the header's. A live one that was set on purpose is right, whatever the folder says.
+  - The user's approval: #live or #aspirational in the header and an approval in Drive, or neither.
 
 Each difference has a kind:
   - "fix": the right value is certain.
   - "decide": a person or the doc's owner must choose; best_guess is the tool's suggestion.
-  - "missing": a value only a person sets.
 
 Run via:
     uv run python -m nn.pinfo.docs_system.doc_header_sweep [--field FIELD ...]
-    uv run python -m nn.pinfo.docs_system.doc_header_sweep --apply --field owner --field last_edit [--dry_run]
+    uv run python -m nn.pinfo.docs_system.doc_header_sweep --apply [--dry_run]
 
 IDs come from ~/.config/nn-agents/nn-agents.json (folder_id, agents_roster_id, scratchpad_id, agents) and ~/.config/nedsnodes/docs-export.json.
 """
 
 from __future__ import annotations
 
-import json
 import re
 import sys
 from collections import Counter
@@ -41,7 +36,7 @@ from pathlib import Path
 from typing import Any
 
 from nn.common.nn_agents_config__common import NnAgentsConfigError, read_nn_agents_config
-from nn.pinfo.doc_header__common import is_tag_line
+from nn.pinfo.doc_header__common import find_header_lines, remove_marks
 from nn.pinfo.docs_system.docs_export.docs_export import (
     DOC_URL_RE,
     DocsExportError,
@@ -53,23 +48,18 @@ from nn.pinfo.docs_system.docs_export.docs_export import (
 GdocsRunner = Callable[[list[str]], dict[str, Any]]
 
 TOOL_NAME = "doc_header_sweep"
-SETTLED_OWNERS_PATH = Path(__file__).with_name("doc_header_sweep_settled_owners.json")
 GOOGLE_DOC_MIME_TYPE = "application/vnd.google-apps.document"
 # Every agent on the account shares Google Docs' per-minute read quota, so go slowly and wait when it runs out.
 PARALLEL_READS = 2
 QUOTA_WAITS_S = (20, 40)
-HEADER_FIELDS = ("parent", "owner", "exports_to", "tag_spelling", "status", "edit_mode", "last_user_approval")
+HEADER_FIELDS = ("parent", "owner", "user_approval")
 LEADER = "nn-leader"
 TEST_DOC_PREFIXES = ("NN Test —", "trial_")
 COMMON_FOLDER = "common"  # nn-leader owns it (directory_structure__AA)
 FOLDERS_OF_NO_SYSTEM = ("", "agents", "temp")  # a doc in or below one may belong to any system
 SPECIAL_SUBTYPES = ("handoff", "instructions", "prompt")
 
-_FIELD_LINE_RE = re.compile(r"^\W*(?:Parent|Index|Owner|Exports To|Status|Related|Read to use|Read to change):", re.IGNORECASE)
-_MAX_LINES_BEFORE_RULE = 8
-_MAX_LINES_BEFORE_TAG_LINE = 4  # further down, a line of only tags may belong to a part of the doc
 HEADER_SEARCH_CHARS = 1500  # a pending suggestion this near the top may add or change a header line
-_MARKDOWN_ESCAPE_RE = re.compile(r"\\([^\w\s])|\\(_)")
 _PARENT_PATTERN = r"{label}:[ \t]*(?:\[(?P<title>[^\]]*)\]\((?P<url>[^)]*)\)|(?P<plain>[^·\n(#]+))"
 _PARENT_RE, _INDEX_RE = (re.compile(_PARENT_PATTERN.replace("{label}", label)) for label in ("Parent", "Index"))
 _INDEX_LINE_RE = re.compile(r"Index:[^·\n]*")
@@ -77,9 +67,7 @@ _INDEX_LINK_RE = re.compile(r"\[(?P<title>[^\]]*)\]\((?P<url>[^)]*)\)(?P<plain>)
 OWNER_RE = re.compile(r"Owner:[ \t]*([\w-]+)")
 _EXPORTS_RE = re.compile(r"(?:this doc )?exports to:?[ \t\[]*([\w./-]*\w)", re.IGNORECASE)
 _STATUS_RE = re.compile(r"Status:[ \t]*#?([a-z]+)")
-_EDIT_MODE_RE = re.compile(r"(?<![\w-])#(edit|suggest)(?![\w-])")
-_HYPHEN_TAG_RE = re.compile(r"(?<![\w-])#(last(?:-[a-z]+)+)")
-_APPROVAL_RE = re.compile(r"#last[_-]user[_-]approval:\s*\d{4}-\d{2}-\d{2}")
+_APPROVAL_TAG_RE = re.compile(r"(?<![\w-])#(live|aspirational)(?![\w-])")
 _ROSTER_ROW_RE = re.compile(r"^\|\s*([\w-]+)\s*\|(.*)\|\s*yes\s*\|\s*$", re.MULTILINE)
 _MAIN_PAGE_RE = re.compile(r"\b\w+__AA\b")
 
@@ -97,8 +85,7 @@ class Doc:
     # What Drive's file properties hold (tools__contract, section 17). They count before the header.
     drive_owner: str = ""
     owner_is_chosen: bool = False  # drive_owner was set on purpose, so the folder has no say
-    drive_approval_time: str = ""  # like the next one, a UTC time or only a day
-    drive_full_review_time: str = ""
+    drive_approval_time: str = ""  # a UTC time or only a day
 
     @property
     def subtype(self) -> str:
@@ -118,10 +105,7 @@ class DocHeader:
     parent_is_link: bool = False  # a link without a parent_id leads somewhere other than a Google Doc
     owner: str = ""
     exports_to: str = ""
-    status: str = ""
-    edit_mode: str = ""
-    has_user_approval: bool = False
-    hyphen_tags: tuple[str, ...] = ()
+    approval_tag: str = ""  # "#live" or "#aspirational"; a header with neither is of a doc that the user hasn't approved
 
 
 @dataclass(frozen=True)
@@ -130,19 +114,16 @@ class DocHeaderSweepConfig:
     roster_id: str
     scratchpad_id: str
     export: ExportConfig
-    settled_owners: dict[str, str]  # doc name -> owner
     named_agents: frozenset[str]  # the agents that can be sent a message
 
 
 @dataclass
 class DocTree:
-    """What the Drive folder, the roster and the export map say, against which each header is compared."""
+    """What the Drive folder and the roster say, against which each header is compared."""
 
     docs: dict[str, Doc]
     live_agents: frozenset[str]
     roster_id: str
-    export_paths: dict[str, str]
-    settled_owners: dict[str, str]
     page_managers: dict[str, str]  # an __AA page's title -> the one live manager whose roster row names it
     main_pages: dict[str, Doc] = field(init=False)  # folder -> its __AA page
     unclear_folders: dict[str, list[str]] = field(init=False)  # folder -> its __AA pages, when none is the main one
@@ -168,7 +149,7 @@ class DocTree:
         """The named agent whose handoff or instructions this doc is, or "". Old names use hyphens."""
         if doc.subtype not in ("handoff", "instructions"):
             return ""
-        if doc.subtype == "instructions" and doc.name in self.settled_owners:
+        if doc.subtype == "instructions" and doc.owner_is_chosen:
             return ""  # a tool-level file such as codex__instructions, whose title looks like an agent's
         name = doc.name.rpartition("__")[0]
         agent = normalize_agent_name(name)
@@ -191,8 +172,6 @@ class DocTree:
 
     def find_expected_owner(self, doc: Doc) -> str:
         """ "" when no live agent is named after a folder the doc is in."""
-        if doc.name in self.settled_owners:
-            return self.settled_owners[doc.name]
         agent = self.agent_of_doc(doc)
         if agent:
             return agent if doc.subtype == "handoff" else LEADER
@@ -227,34 +206,10 @@ def normalize_agent_name(name: str) -> str:
     return LEADER if name.replace("_", "-").lower() == LEADER else name.replace("-", "_").lower()
 
 
-def is_header_line(line: str) -> bool:
-    return _FIELD_LINE_RE.match(line) is not None or is_tag_line(line.strip())
-
-
-def split_doc_header(markdown: str) -> tuple[str, str]:
-    """The header and the text below it, without blank lines, backslash escapes, bold, italics or code marks.
-
-    The header is the lines above the first horizontal line when it comes early, else the first run of lines that start with a header field
-    or hold only tags. Without a field, that run must start near the top.
-    """
-    plain = re.sub(r"[*`]|</?(?:strong|em)>", "", _MARKDOWN_ESCAPE_RE.sub(lambda m: m[1] or m[2], markdown))
-    lines = [line for line in plain.splitlines() if line.strip()]
-    for index, line in enumerate(lines[: _MAX_LINES_BEFORE_RULE + 1]):
-        if line.strip() == "---":
-            return "\n".join(lines[:index]), "\n".join(lines[index + 1 :])
-    start = next((index for index, line in enumerate(lines[: _MAX_LINES_BEFORE_RULE + 1]) if _FIELD_LINE_RE.match(line)), None)
-    if start is None:
-        start = next((index for index, line in enumerate(lines[: _MAX_LINES_BEFORE_TAG_LINE + 1]) if is_tag_line(line.strip())), None)
-    if start is None:
-        return "", "\n".join(lines)
-    while start > 0 and is_header_line(lines[start - 1]):
-        start -= 1
-    end = next((index for index in range(start, len(lines)) if not is_header_line(lines[index])), len(lines))
-    return "\n".join(lines[start:end]), "\n".join(lines[:start] + lines[end:])
-
-
 def extract_header_text(markdown: str) -> str:
-    return split_doc_header(markdown)[0]
+    """Without blank lines, backslash escapes, bold, italics or code marks."""
+    lines = remove_marks(markdown).splitlines()
+    return "\n".join(lines[index] for index in find_header_lines(markdown))
 
 
 def parse_doc_header(markdown: str) -> DocHeader:
@@ -264,19 +219,17 @@ def parse_doc_header(markdown: str) -> DocHeader:
         index = _INDEX_LINE_RE.search(text)
         links = list(_INDEX_LINK_RE.finditer(index[0])) if index else []
         parent = links[-1] if links else _INDEX_RE.search(text)
-    owner, exports, status, mode = (pattern.search(text) for pattern in (OWNER_RE, _EXPORTS_RE, _STATUS_RE, _EDIT_MODE_RE))
+    owner, exports, status = (pattern.search(text) for pattern in (OWNER_RE, _EXPORTS_RE, _STATUS_RE))
     parent_url = (parent["url"] or "") if parent else ""
     parent_id = DOC_URL_RE.match(unwrap_google_redirect(parent_url))  # match: another site's address may hold a doc's address
+    tag = _APPROVAL_TAG_RE.search(f"#{status[1]}" if status else text)
     return DocHeader(
         parent_id=parent_id[1] if parent_id else "",
         parent_title=(parent["title"] or parent["plain"] or "").strip() if parent else "",
         parent_is_link=bool(parent_url),
         owner=owner[1] if owner else "",
         exports_to=exports[1] if exports else "",
-        status=status[1] if status else "",
-        edit_mode=mode[1] if mode else "",
-        has_user_approval=bool(_APPROVAL_RE.search(text)),
-        hyphen_tags=tuple(dict.fromkeys(_HYPHEN_TAG_RE.findall(text))),
+        approval_tag=f"#{tag[1]}" if tag else "",
     )
 
 
@@ -315,8 +268,6 @@ def compare_owner(doc: Doc, header: DocHeader, tree: DocTree) -> dict[str, str] 
         return {"kind": "decide", "now": now, "best_guess": expected, "why": f"its owner was set on purpose, but {now} is not a live agent on the roster"}
     if now and now == expected:
         return None
-    if doc.name in tree.settled_owners:
-        return {"kind": "fix", "now": now, "should_be": expected}
     respelled = normalize_agent_name(now)
     if not expected and respelled in tree.live_agents:  # its folder says nothing, so any live agent may own it
         return {"kind": "fix", "now": now, "should_be": respelled} if now != respelled else None
@@ -336,41 +287,39 @@ def compare_owner(doc: Doc, header: DocHeader, tree: DocTree) -> dict[str, str] 
     return {"kind": "decide", "now": now, "best_guess": respelled, "why": f"its folder says {expected}"}
 
 
+def find_approval_problem(doc: Doc, approval_tag: str) -> str:
+    """Whether the header's tag and the approval in Drive contradict each other: "tag_without_approval", "approval_without_tag" or ""."""
+    if bool(approval_tag) == bool(doc.drive_approval_time):
+        return ""
+    return "tag_without_approval" if approval_tag else "approval_without_tag"
+
+
+def compare_user_approval(doc: Doc, header: DocHeader) -> dict[str, str] | None:
+    problem = find_approval_problem(doc, header.approval_tag)
+    if not problem:
+        return None
+    why = {
+        "tag_without_approval": f"its header says {header.approval_tag}, but there is no approval in Drive",
+        "approval_without_tag": f"Drive has the user's approval of {doc.drive_approval_time}, but its header has no #live or #aspirational",
+    }[problem]
+    return {"kind": "decide", "now": header.approval_tag, "best_guess": "", "why": why}
+
+
 def compare_doc_header(doc: Doc, header: DocHeader, tree: DocTree) -> dict[str, dict[str, str]]:
     """Every field that differs, by field name."""
-    differences = {"parent": compare_parent(doc, header, tree), "owner": compare_owner(doc, header, tree)}
-
-    export_path = tree.export_paths.get(doc.doc_id, "")
-    if export_path and header.exports_to != export_path:
-        differences["exports_to"] = {"kind": "fix", "now": header.exports_to, "should_be": export_path}
-    elif header.exports_to.endswith(".md") and not export_path:
-        differences["exports_to"] = {
-            "kind": "decide",
-            "now": header.exports_to,
-            "best_guess": "",
-            "why": "docs_export doesn't export it: remove the path, or add the doc to doc_export_map. Never add a prompt, skill or instructions master, which plain_text_masters_export exports",
-        }
-    if header.hyphen_tags:
-        now = " ".join(f"#{tag}" for tag in header.hyphen_tags)
-        differences["tag_spelling"] = {"kind": "fix", "now": now, "should_be": now.replace("-", "_")}
-    if not header.status and doc.subtype != "handoff":  # a handoff's Status is the agent's, on its own line
-        differences["status"] = {"kind": "missing", "now": ""}
-    if not header.edit_mode:
-        differences["edit_mode"] = {"kind": "missing", "now": ""}
-    if header.status in ("live", "aspirational") and not (header.has_user_approval or doc.drive_approval_time):
-        differences["last_user_approval"] = {"kind": "missing", "now": "", "why": f"only the user's approval makes a doc #{header.status}"}
+    differences = {
+        "parent": compare_parent(doc, header, tree),
+        "owner": compare_owner(doc, header, tree),
+        "user_approval": compare_user_approval(doc, header),
+    }
     return {name: found for name, found in differences.items() if found}
 
 
-def load_doc_header_sweep_config(agents_path: Path, export_path: Path, settled_owners_path: Path) -> DocHeaderSweepConfig:
+def load_doc_header_sweep_config(agents_path: Path, export_path: Path) -> DocHeaderSweepConfig:
     try:
         agents = read_nn_agents_config(agents_path)
     except NnAgentsConfigError as error:
         raise DocHeaderSweepError(str(error)) from error
-    try:
-        settled = json.loads(settled_owners_path.read_text(encoding="utf-8"))
-    except (OSError, UnicodeDecodeError, json.JSONDecodeError) as error:
-        raise DocHeaderSweepError(f"can't read {settled_owners_path}: {error}") from error
     ids = [agents.get(key) for key in ("folder_id", "agents_roster_id", "scratchpad_id")]
     if not all(isinstance(value, str) and value for value in ids):
         raise DocHeaderSweepError(f"{agents_path} must hold folder_id, agents_roster_id and scratchpad_id, each a non-empty string")
@@ -379,7 +328,6 @@ def load_doc_header_sweep_config(agents_path: Path, export_path: Path, settled_o
     return DocHeaderSweepConfig(
         *ids,
         export=load_export_config(export_path),
-        settled_owners={name: entry["owner"] for name, entry in settled.items()},
         named_agents=frozenset(agents["agents"]),
     )
 
@@ -426,7 +374,6 @@ def build_doc(file: dict[str, Any]) -> Doc:
         drive_owner=values.get("owner") or "",
         owner_is_chosen=bool(values.get("owner_is_chosen")),
         drive_approval_time=(values.get("user_approval") or {}).get("time") or "",
-        drive_full_review_time=(values.get("last_full_review") or {}).get("time") or "",
     )
 
 
@@ -450,7 +397,7 @@ def read_doc_tree(run: GdocsRunner, config: DocHeaderSweepConfig) -> DocTree:
     live_agents = frozenset(name for name, _ in rows)
     if LEADER not in live_agents:
         raise DocHeaderSweepError(f"found no live {LEADER} row in the roster, so its table can't be trusted: its columns must be name, area, Live?")
-    return DocTree(docs, live_agents, roster_id, export_paths, config.settled_owners, find_page_managers(rows))
+    return DocTree(docs, live_agents, roster_id, find_page_managers(rows))
 
 
 def sweep_doc_headers(run: GdocsRunner, config: DocHeaderSweepConfig, fields: tuple[str, ...] = HEADER_FIELDS) -> dict[str, Any]:

@@ -1,0 +1,44 @@
+{
+ "until_its_system_is_rewritten": [
+  "bad_names__list",
+  "citation_check__HLD",
+  "code_to_design__AA",
+  "cold_read__HLD",
+  "cold_read_pack_and_cache_tests__HLD",
+  "directory_structure__AA",
+  "docs_system__AA",
+  "efficiency__AA",
+  "git_and_github__AA",
+  "github_accounts_and_tokens__HLD",
+  "maintenance__AA",
+  "meta_tools__AA",
+  "pinfo__AA",
+  "prose_code_data__HLD",
+  "python_tooling__HLD",
+  "setup__AA",
+  "tools__AA",
+  "tools__list"
+ ],
+ "goes_away": [
+  "agent_memory_to_docs__HLD",
+  "agent_reincarnation__runbook",
+  "agent_session_continuity__HLD",
+  "testing_questions__list"
+ ],
+ "changes_all_the_time": [
+  "agent_jobs__list",
+  "agent_tasks__list",
+  "agents_roster",
+  "user_tasks__list"
+ ],
+ "waits_for_the_user_or_has_its_own_check": [
+  "AGENTS",
+  "NN_glossary",
+  "NN_principles",
+  "naming__AA",
+  "full_cold_read__HLD",
+  "full_cold_read_details__HLD",
+  "ned_lerner_biography",
+  "ned_lerner_biography__notes"
+ ]
+}
