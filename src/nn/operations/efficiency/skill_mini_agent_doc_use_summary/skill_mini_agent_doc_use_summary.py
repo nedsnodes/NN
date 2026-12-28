@@ -30,7 +30,7 @@ from nn.common.nn_agents_config__common import nn_agents_config_path, read_nn_ag
 from nn.common.nn_gdocs_run__common import run_nn_gdocs
 from nn.common.transcript_read__common import default_roots, list_transcripts
 from nn.operations.efficiency.skill_mini_agent_doc_use_summary.mini_agent_uses import GATE_LOGS, list_mini_agent_uses
-from nn.operations.efficiency.skill_mini_agent_doc_use_summary.transcript_uses import SKILL_LIST, DocNames, Use, read_transcript_uses
+from nn.operations.efficiency.skill_mini_agent_doc_use_summary.transcript_uses import SKILL_LIST, UNNAMED_DOC, DocNames, Use, read_transcript_uses
 
 TOOL_NAME = "skill_mini_agent_doc_use_summary"
 SENDER = "use-summary"
@@ -59,19 +59,22 @@ def list_mini_agent_kinds(checkout: Path) -> set[str]:
     return {json.loads(path.read_text(encoding="utf-8"))["kind"] for path in (checkout / "src/nn").rglob("*__mini_agent_setup.json")}
 
 
-def collect_uses(home: Path, start: datetime, end: datetime, docs: DocNames, skills: frozenset[str], gate_logs: Path) -> tuple[list[Use], float]:
-    """Each use from start until before end, once, and the price of all that the agents did in the transcripts that have been changed since start."""
+def collect_uses(home: Path, start: datetime, end: datetime, docs: DocNames, skills: frozenset[str], gate_logs: Path) -> tuple[list[Use], float, int]:
+    """Each use from start until before end, once, the price of all that the agents did in the transcripts that have been changed since start, and how many lines
+    of those couldn't be read."""
     transcripts = sorted(list_transcripts(default_roots(home), start), key=lambda found: ("subagents" in found[0].parts, -found[0].stat().st_size))
     uses: dict[str, Use] = {}
     prices: dict[str, float] = {}
+    unreadable = 0
     with ProcessPoolExecutor(WORKERS) as pool:
         paths, labels = [path for path, _ in transcripts], [label for _, label in transcripts]
-        for found, requests in pool.map(read_transcript_uses, paths, labels, [docs] * len(paths), [skills] * len(paths), chunksize=2):
-            prices = requests | prices
-            for use in found:
+        for found in pool.map(read_transcript_uses, paths, labels, [docs] * len(paths), [skills] * len(paths), chunksize=2):
+            prices = found.prices | prices
+            unreadable += found.unreadable_lines
+            for use in found.uses:
                 uses.setdefault(f"{use.kind}/{use.id}", use)
     uses |= {f"{use.kind}/{use.id}/{use.name}": use for use in list_mini_agent_uses(home, gate_logs)}
-    return [use for use in uses.values() if use.at and start <= datetime.fromisoformat(use.at) < end], sum(prices.values())
+    return [use for use in uses.values() if use.at and start <= datetime.fromisoformat(use.at) < end], sum(prices.values()), unreadable
 
 
 def sum_up_group(uses: list[Use]) -> dict[str, Any]:
@@ -86,7 +89,6 @@ def sum_up_group(uses: list[Use]) -> dict[str, Any]:
         "uses": len(uses),
         "sessions": len(sessions),
         "agents": len({use.agent for use in uses if use.agent}),
-        "again_in_same_session": len([use for use in uses if use.session]) - len(sessions),
         "tokens_each": sum(use.tokens for use in uses) // len(uses),
         "price": round(sum(use.price for use in uses), 2),
         "later_price": round(sum(use.later_price for use in uses), 2),
@@ -96,8 +98,6 @@ def sum_up_group(uses: list[Use]) -> dict[str, Any]:
         "led_by": count(use.led_by for use in uses),
         "turn_started_by": count(use.turn_started_by for use in uses),
         "states": count(use.state for use in uses),
-        "versions": count(use.version for use in uses),
-        "models": count(use.model for use in uses),
     }
 
 
@@ -110,7 +110,7 @@ def sum_up_uses(uses: list[Use], docs: DocNames, skills: frozenset[str], mini_ag
         totals = {name: sum_up_group(found) for name, found in by_name.items()}
         summary[kind] = dict(sorted(totals.items(), key=lambda item: -(item[1]["price"] + item[1]["later_price"])))
     code_reviewers = any(name.startswith("code-review") for name in groups["mini_agent"])
-    summary["not_used"] = {
+    summary["no_use_found"] = {
         "skill": sorted(skills - set(groups["skill"])),
         "mini_agent": sorted(mini_agents - set(groups["mini_agent"]) - ({"code-review"} if code_reviewers else set())),
         "doc": sorted(docs.titles - set(groups["doc"]) - set(groups["loaded_doc"])),
@@ -147,10 +147,11 @@ def build_message(output: dict[str, Any]) -> str:
                 f"- {name}: {group['uses']} uses by {group['agents']} agents, {group['tokens_each']:,} tokens each, ${group['price']:.2f} + ${group['later_price']:.2f}"
                 + (f"; led by: {why}" if why else "")
             )
-    lines += ["", "Not used at all:"]
+    unnamed = summary["doc"].get(UNNAMED_DOC, {}).get("uses", 0)
+    lines += ["", f"No use found (but {unnamed} reads of docs couldn't be named, and codex's and agy's sessions aren't read):"]
     lines += [
         f"- {kind}s: {', '.join(names[:LISTED])}{f' and {len(names) - LISTED} more' if len(names) > LISTED else ''}"
-        for kind, names in summary["not_used"].items()
+        for kind, names in summary["no_use_found"].items()
         if names
     ]
     lines += output.get("warnings", [])
@@ -192,15 +193,15 @@ def run_use_summary_cli(
     try:
         docs, skills = read_doc_names(home, run), list_skills(checkout)
         start, end = (datetime.combine(day, time(), UTC) for day in (since, until))
-        uses, price = collect_uses(home, start, end, docs, skills, gate_logs)
+        uses, price, unreadable = collect_uses(home, start, end, docs, skills, gate_logs)
         summary = sum_up_uses(uses, docs, skills, list_mini_agent_kinds(checkout))
         summary_file = home / SUMMARIES_FOLDER / f"{since}_to_{until}.json"
-        output |= {"uses": len(uses), "summary_file": str(summary_file), "price_of_sessions_changed_since": round(price, 2)}
+        output |= {"uses": len(uses), "summary_file": str(summary_file), "price_of_sessions_changed_since": round(price, 2), "unreadable_lines": unreadable}
         summary_file.parent.mkdir(parents=True, exist_ok=True)
         write_file_atomically(summary_file, json.dumps(output | {"summary": summary}, indent=1, ensure_ascii=False) + "\n", 0o600)
         output["changed"] = True
         if (log_began := find_log_start(home)) is None or log_began > since:
-            output["warnings"] = [f"The log of mini-agents began on {log_began or 'no day yet'}, so not_used may name some that ran before."]
+            output["warnings"] = [f"The log of mini-agents began on {log_began or 'no day yet'}, so no_use_found may name some that ran before."]
         if arguments.uses_file:
             lines = "".join(json.dumps(asdict(use), ensure_ascii=False) + "\n" for use in sorted(uses, key=lambda use: use.at))
             write_file_atomically(arguments.uses_file, lines, 0o600)

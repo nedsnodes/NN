@@ -87,6 +87,13 @@ class Use:
 
 
 @dataclass
+class TranscriptUses:
+    uses: list[Use] = field(default_factory=list)
+    prices: dict[str, float] = field(default_factory=dict)  # of each request, by its ID
+    unreadable_lines: int = 0  # such as the last line of a session that is writing it
+
+
+@dataclass
 class _Session:
     """What is known while one transcript is read."""
 
@@ -104,13 +111,14 @@ class _Session:
     entrypoints: set[str] = field(default_factory=set)
 
 
-def read_transcript_uses(path: Path, label: str, docs: DocNames, skills: frozenset[str]) -> tuple[list[Use], dict[str, float]]:
-    """The uses in one transcript, and the price of each of its requests by ID. Nothing for a trial or a session that claude -p started."""
+def read_transcript_uses(path: Path, label: str, docs: DocNames, skills: frozenset[str]) -> TranscriptUses:
+    """The uses in one transcript. Nothing for a trial or a session that claude -p started."""
     agent = label.partition(":")[2].partition(" subagent")[0]
     if TRIAL_AGENT.search(agent):
-        return [], {}
+        return TranscriptUses()
     in_subagent = "subagents" in path.parts
     session = _Session(agent, path.parts[-3] if in_subagent else path.stem, in_subagent, docs, skills)
+    unreadable = 0
     with path.open(encoding="utf-8", errors="replace") as lines:
         for line in lines:
             if line.startswith(('{"type":"api-request-shape"', '{"type":"call-started"')):  # large copies of what other records say
@@ -118,16 +126,17 @@ def read_transcript_uses(path: Path, label: str, docs: DocNames, skills: frozens
             try:
                 record = json.loads(line)
             except ValueError:
+                unreadable += 1
                 continue
             if isinstance(record, dict):
                 _read_record(record, session)
     if session.entrypoints == {"sdk-cli"}:
-        return [], {}
+        return TranscriptUses()
     prices = {request: price_turn(model, usage) for request, (model, usage, _) in session.requests.items()}
     uses = [_price_text(use, before, characters, session) for before, characters, use in session.uses]
     if in_subagent and session.requests:
         uses.append(_describe_subagent(path, session, sum(prices.values())))
-    return uses, prices
+    return TranscriptUses(uses, prices, unreadable)
 
 
 def _read_record(record: dict[str, Any], session: _Session) -> None:
