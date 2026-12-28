@@ -366,6 +366,20 @@ def _transient_units(machine: Machine, job: Job, matcher: NameMatcher) -> list[s
     ]
 
 
+def wake_daemon_warning(job: Job) -> list[str]:
+    """For a run that ended before its last step."""
+    if not any(rename.kind == AGENT for rename in job.renames):
+        return []
+    return [
+        (f"{WAKE_DAEMON} may be stopped, so that no parked agent on ned-box can be woken. Don't start it by hand, because it could start an agent whose files "
+        "aren't ready. It starts when this command, or undo, has run to its end.")
+    ]
+
+
+def is_unfinished(machine: Machine) -> bool:
+    return any(step["kind"] == SERVICES and step["state"] == "started" for step in machine.journal.steps.values())
+
+
 def rename_machine(machine: Machine, job: Job) -> dict[str, Any]:
     """Make every change on this machine: nn-agents.json first, so that a message to an old name starts nobody in the middle.
 
