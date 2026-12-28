@@ -68,6 +68,7 @@ class SendOutcome:
 
     sent: tuple[str, ...]  # the recipients that have the message
     problem: str | None  # why each of the others doesn't
+    refused: bool = False  # the others surely don't have it; False with a problem: for at least one of them nobody can tell
 
     @property
     def reached(self) -> bool:
@@ -90,7 +91,7 @@ def run_send_named_agent_message(sender: str, recipients: str, text: str, run: R
         sent, missed = (), {}
     # Each reason is cut on its own, so that a long one can't hide the next recipient's.
     reasons = "; ".join(f"{name}: {reason[:300]}" for name, reason in missed.items()) or " ".join(done.stderr.split())[:300]
-    return SendOutcome(sent, f"{TOOL_NAME} exit {done.returncode}: {reasons}")
+    return SendOutcome(sent, f"{TOOL_NAME} exit {done.returncode}: {reasons}", refused=done.returncode == 1)
 
 
 class SendResultUnknownError(Exception):

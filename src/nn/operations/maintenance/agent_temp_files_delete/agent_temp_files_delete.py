@@ -8,7 +8,7 @@ Before it deletes a folder, it saves the folder's files in ~/.local/state/nn-age
 tar file, except what can be made again, sign-in files and files over 10 MB. Tests that reopen old sessions need the files that those
 sessions had made. It deletes each tar file after 90 days.
 
-With no snapshot from the last 6 hours, it deletes no agent's folder and exits 2.
+With no finished snapshot that started in the last 12 hours, it deletes no agent's folder and exits 2.
 ~/.local/state/nn-agents/maintenance_manager/agent-temp-files-closed.json keeps when a run first found each session closed.
 """
 
@@ -34,7 +34,7 @@ _TOOL_NAME = "agent_temp_files_delete"
 # The last one is what tmux says when no server has run since the last boot, so its socket doesn't exist.
 TMUX_NO_SESSION_ERRORS = ("can't find session", "no server running", "(No such file or directory)")
 CLOSED_FOR = timedelta(minutes=90)
-NEWEST_SNAPSHOT_MAX_AGE = timedelta(hours=6)  # one starts every full hour and takes up to 80 minutes
+NEWEST_SNAPSHOT_MAX_AGE = timedelta(hours=12)  # enough for one every 8 hours that takes over 3
 KEPT_FOR = timedelta(days=90)
 ONLY_IN_SNAPSHOT = "only a Timeshift snapshot holds them (to get one back: maintenance__AA, section 7)"
 KEPT_FILE_MAX_BYTES = 10_000_000

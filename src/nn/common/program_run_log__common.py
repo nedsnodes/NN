@@ -3,6 +3,7 @@
 src/nn/__init__.py and nn_gdocs/__init__.py start it, so every program that runs as python -m nn.X, imports nn, or is nn-gdocs is logged without
 doing anything. A run is two lines in ~/.local/state/NN_logs/tools/program_runs/DATE.jsonl, joined by run: one at the start, one at the end.
 A run without a second line was killed, replaced itself with another program, or is still going.
+session is the Claude Code session whose agent ran the program, and started_by_run is the run of the program that started this one.
 
 It uses only what Python has loaded or loads in no time, because it runs in every program, and it never stops or changes one: its callers and
 log_end drop any error. nn_gdocs can't import nn, so it has a link to this file.
@@ -19,6 +20,8 @@ from _json import encode_basestring_ascii as to_json  # json itself takes 9 ms t
 FOLDER = ".local/state/NN_logs/tools/program_runs"
 # For option names too. Shorter than every token shape in git_hook_check, so that no whole token can be in the log. Longer values are mostly texts and IDs.
 LONGEST_VALUE = 30
+SESSION_VARIABLE = "CLAUDE_CODE_SESSION_ID"  # Claude Code sets it for each command that an agent runs
+RUN_VARIABLE = "NN_PROGRAM_RUN"  # "RUN SESSION" of the program that runs, for the programs that it starts
 
 
 def split_command_line(command_line: list[str]) -> tuple[str, list[str]] | None:
@@ -75,6 +78,13 @@ def checkout_of_the_code() -> str:
     return __file__.partition("/src/")[0]
 
 
+def find_starting_run(session: str) -> str:
+    """The run of the program that started this one, or "". A program can leave an agent running, whose programs inherit the variable but have
+    another session, so a run of another session doesn't count."""
+    run, _, its_session = os.environ.get(RUN_VARIABLE, "").partition(" ")
+    return run if its_session == session else ""
+
+
 def write_line(fields: str) -> None:
     """Append one line in one write, so that the lines of programs that run at the same time don't mix."""
     now = time.time()
@@ -101,11 +111,13 @@ def log_this_run() -> None:
     name, arguments = program
     began = time.time()
     run = f"{int(began * 1000)}-{os.getpid()}"
+    session = os.environ.get(SESSION_VARIABLE, "")
     shown = ", ".join(to_json(shown_argument(argument)) for argument in arguments)
     write_line(
         f'"run": "{run}", "program": {to_json(name)}, "arguments": [{shown}], "started_by": {to_json(who_started_it())}, '
-        f'"checkout": {to_json(checkout_of_the_code())}'
+        f'"checkout": {to_json(checkout_of_the_code())}, "session": {to_json(session)}, "started_by_run": {to_json(find_starting_run(session))}'
     )
+    os.environ[RUN_VARIABLE] = f"{run} {session}"
     plain_exit = sys.exit
     codes: list[object] = []
 

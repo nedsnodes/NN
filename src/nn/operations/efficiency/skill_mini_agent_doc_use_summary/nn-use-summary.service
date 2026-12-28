@@ -1,0 +1,11 @@
+# Install on ned-box, after src/nn/operations/maintenance/NN_job.conf: copy this file and nn-use-summary.timer to ~/.config/systemd/user/, then
+#   systemctl --user daemon-reload && systemctl --user enable --now nn-use-summary.timer
+[Unit]
+Description=NN skills, mini-agents and docs: sum up their use in the last week and send the summary
+OnFailure=nn-job-failure-alert@%N.service
+
+[Service]
+Type=oneshot
+ExecStart=%h/.local/bin/uv run --frozen --project %h/NN python -m nn.operations.efficiency.skill_mini_agent_doc_use_summary --send
+TimeoutStartSec=30min
+Nice=10
