@@ -354,13 +354,18 @@ def plan_doc_changes(
     appended = {i for i, _ in appends}
     # Rows stacked below one row go in last first: each lands directly below the anchor row, above the ones before it.
     # A paragraph's kind is set after every change from its first character on, and before anything is put in front of that.
-    # A new row goes in above an ordinary one before that one is deleted, since it is made like it.
-    for deletion in (o for o in plan.located if o.cells is not None):
-        rows_above = sum(o.goes_above_row and o.start == deletion.row_start for o in plan.located)
-        deletion.requests[0]["deleteTableRow"]["tableCellLocation"]["rowIndex"] += rows_above
+    # New rows that go in above one ordinary row go in empty first, before that one is deleted, so that each is made like it. Then the last is filled first.
+    for start in {o.start for o in plan.located if o.fill_above_row}:
+        new_rows = sorted((o for o in plan.located if o.fill_above_row and o.start == start), key=lambda o: o.indices[0])
+        inserts = [o.requests[0] for o in new_rows]
+        for n, (loc, insert) in enumerate(zip(new_rows, inserts, strict=True)):
+            insert["insertTableRow"]["tableCellLocation"]["rowIndex"] += n
+            loc.requests = [*(inserts if n == len(new_rows) - 1 else []), *loc.fill_above_row(n)]
+        for deletion in (o for o in plan.located if o.cells is not None and o.row_start == start):
+            deletion.requests[0]["deleteTableRow"]["tableCellLocation"]["rowIndex"] += len(new_rows)
     key = lambda o: (
         o.start,
-        o.start + 0.5 if o.kind else math.inf if o.goes_above_row else o.end,
+        o.start + 0.5 if o.kind else math.inf if o.fill_above_row else o.end,
         bool(appended & set(o.indices)),
         o.row_insert and o.indices[0],
     )
