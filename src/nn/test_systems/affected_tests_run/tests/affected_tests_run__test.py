@@ -900,6 +900,7 @@ def test_a_mini_agent_setup_file_links_to_the_files_it_names(repo, plan, changed
 # The memory of passed tests, which only a linked worktree has.
 
 AFFECTED = sorted([*_names("whole", "inside", "relative", "circle", "prompt"), "src/nn/zoo_den/tests/den__test.py"])
+SHORTCUT = "src/nn/zoo_shortcut"  # A symlink to a folder.
 
 
 class Worktree(Repo):
@@ -953,10 +954,7 @@ def worktree(repo, start, tmp_path) -> Worktree:
         (lambda tree: tree.write(FAR + "zoo_alone.md"), []),
         (lambda tree: tree.write("zoo_ignored/zoo_new.py"), []),
         (lambda tree: tree.write(WHOLE, "# changed again\n"), _names("whole")),
-        (
-            lambda tree: tree.git("checkout", "--quiet", WHOLE) or tree.write(TESTS + "whole__test.py", TEST_FILES[TESTS + "whole__test.py"] + "#\n"),
-            _names("whole"),
-        ),
+        (lambda tree: tree.write(TESTS + "whole__test.py", TEST_FILES[TESTS + "whole__test.py"] + "#\n"), _names("whole")),
         (lambda tree: (tree.top / WHOLE).chmod(0o755), _names("whole")),
         (lambda tree: tree.write(ZOO + "zoo_right.py", "import nn.zoo.zoo_left  # changed\n"), _names("circle")),
         (lambda tree: tree.write(FAR + "zoo_rules__prompt.md", "changed again\n"), _names("prompt")),
@@ -965,6 +963,9 @@ def worktree(repo, start, tmp_path) -> Worktree:
         (_add_run_and_edit, AFFECTED),
         (lambda tree: _delete(tree, ZOO + "zoo_unlinked.py"), AFFECTED),
         (lambda tree: tree.git("mv", FAR + "zoo_alone.md", FAR + "zoo_moved.md"), AFFECTED),
+        (lambda tree: (tree.top / "src/nn/zoo_new_shortcut").symlink_to("zoo_far"), AFFECTED),
+        (lambda tree: (tree.top / SHORTCUT).unlink(), AFFECTED),
+        (lambda tree: (tree.top / SHORTCUT).unlink() or (tree.top / SHORTCUT).symlink_to("zoo_start"), AFFECTED),
         (lambda tree: tree.merge_main_with("uv.lock"), AFFECTED),
         (lambda tree: tree.merge_main_with(PROMPT), AFFECTED),
     ],
@@ -974,7 +975,7 @@ def worktree(repo, start, tmp_path) -> Worktree:
         "a page",
         "an ignored file",
         "a linked file",
-        "the test file, and the linked file taken back",
+        "only the test file",
         "may be run as a program",
         "the end of a chain",
         "a prompt",
@@ -983,11 +984,16 @@ def worktree(repo, start, tmp_path) -> Worktree:
         "a new file that no test leads to, edited after a pass",
         "a file deleted",
         "a file renamed",
+        "a symlink to a folder added",
+        "a symlink to a folder deleted",
+        "a symlink to a folder pointed elsewhere",
         "uv.lock, by a merge of main",
         "a file that no test leads to, by a merge of main",
     ],
 )
 def test_a_passed_test_runs_again_only_when_something_it_depends_on_changed(worktree, change, again):
+    (worktree.top / SHORTCUT).symlink_to("zoo_far")
+    worktree.commit()
     for name in (WHOLE, ZOO + "zoo_inside.py", ZOO + "zoo_sibling.py", FAR + "zoo_rules__prompt.md"):
         worktree.write(name)
     worktree.write(ZOO + "zoo_left.py", "import nn.zoo.zoo_right  # changed\n")
