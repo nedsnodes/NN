@@ -117,13 +117,15 @@ def test_a_doc_that_is_due_for_a_day_is_read_and_its_owner_gets_the_findings_wor
         [
             {"from_writing_guide": False, "anchor": "New line", "problem": "Where is it?", "reason": "occurs 10 times"},
             {"from_writing_guide": False, "anchor": None, "problem": "What is missing?", "reason": "the anchor is empty"},
+            {"from_writing_guide": False, "anchor": OLD_LINE, "problem": "Which old line?", "reason": "occurs 2 times"},
+            {"from_writing_guide": True, "anchor": OLD_LINE, "problem": "Missing: a heading.", "reason": "occurs 2 times"},
         ],
     )
     assert world.command("run")[0] == 0 and world.read_docs == []
 
     code, output = world.run_next_day()
 
-    assert code == 1 and output["sent"] == [{"doc": "a__HLD", "owner": "tools_manager", "findings": 7}]
+    assert code == 1 and output["sent"] == [{"doc": "a__HLD", "owner": "tools_manager", "findings": 8}]
     assert sorted(world.read_docs) == ["a__HLD", "b__HLD"]
     [(owner, notice)] = world.notices
     assert owner == "tools_manager" and "record_taken ID-a__HLD" in notice and "b__HLD" not in notice
@@ -136,6 +138,7 @@ def test_a_doc_that_is_due_for_a_day_is_read_and_its_owner_gets_the_findings_wor
         "Cold read: Which row?",
         "Where is it?",
         "What is missing?",
+        "Missing: a heading.",
     ]
 
 
