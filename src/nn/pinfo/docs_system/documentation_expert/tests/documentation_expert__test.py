@@ -830,6 +830,15 @@ def test_an_ask_of_a_session_with_other_instructions_builds_a_new_one_first_on_t
     assert (output["refresh_action"], output["model"]) == ("rebuild", "claude-opus-5-6")
 
 
+def test_an_ask_rebuilds_on_the_new_default_model_when_the_default_changes(expert: World, monkeypatch: pytest.MonkeyPatch) -> None:
+    changed = replace(DOCUMENTATION_EXPERT_CONFIG, default_model="claude-sonnet-5-6")
+    for module in (documentation_expert_ask, documentation_expert_refresh):
+        monkeypatch.setattr(module, "DOCUMENTATION_EXPERT_CONFIG", changed)
+    code, output = expert.ask("q")
+    assert (code, output["refresh_action"], output["model"], expert.resumed()) == (0, "rebuild", "claude-sonnet-5-6", "session-2")
+    assert expert.ask("q")[1]["refresh_action"] is None
+
+
 def test_ask_gives_its_own_timeout_to_the_question_and_600_seconds_to_a_build(world: World) -> None:
     limits = []
     run = world.run
