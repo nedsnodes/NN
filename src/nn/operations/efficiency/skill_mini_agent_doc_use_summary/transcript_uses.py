@@ -281,7 +281,7 @@ def _note_names(record: dict[str, Any], session: _Session) -> None:
     if record.get("isCompactSummary"):  # Claude Code writes it in the middle of a turn
         return
     events = list_record_events(record)
-    is_peer = any(event.kind is EventKind.PEER for event in events)  # has isMeta too, like a skill's text or a reminder
+    is_peer = (record.get("origin") or {}).get("kind") == "peer"  # another agent or a subagent's report; has isMeta too, like a skill's text
     has_result = any(event.kind in (EventKind.RESULT, EventKind.FAILED) for event in events)
     starts_turn = (
         record.get("type") == "user" and (is_peer or not record.get("isMeta")) and not has_result
