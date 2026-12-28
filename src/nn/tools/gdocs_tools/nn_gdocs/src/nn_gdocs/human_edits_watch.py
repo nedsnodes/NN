@@ -770,6 +770,13 @@ def _save_watch_state(
     os.replace(tmp_path, state_file)
 
 
+def print_first_human_edits_read_error(exc: Exception, out: TextIO, err: TextIO) -> None:
+    """The error event and the log line for a failed first read, or for a failed lookup of the doc's title before it."""
+    msg = f"first read failed: {_one_line(exc)}"
+    print(f"nn-gdocs: human-edits-watch {msg}", file=err, flush=True)
+    print(json.dumps({"kind": "error", "output_state": "error", "reasons": [msg]}, ensure_ascii=False), file=out, flush=True)
+
+
 def watch_human_edits(
     *,
     probe_version: Callable[[], dict[str, Any]],
@@ -819,9 +826,7 @@ def watch_human_edits(
         init_raw = read_raw_doc()
         init_snapshot = parse_doc_snapshot(init_raw, comments=init_comments, tab_id=tab_id, tab_id_only=tab_id_only)
     except READ_ERRORS as exc:
-        msg = f"first read failed: {_one_line(exc)}"
-        _log_err(f"human-edits-watch {msg}")
-        _emit({"kind": "error", "output_state": "error", "reasons": [msg]})
+        print_first_human_edits_read_error(exc, out, err)
         return 1
 
     doc_id = str(init_meta.get("document_id") or init_snapshot.document_id)

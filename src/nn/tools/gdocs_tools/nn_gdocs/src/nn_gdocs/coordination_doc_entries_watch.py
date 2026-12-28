@@ -203,6 +203,11 @@ def _one_line(message: object) -> str:
     return " ".join(str(message).split())
 
 
+def print_first_read_error(exc: Exception, out: TextIO) -> None:
+    """The line for a failed first read, or for a failed lookup of the doc's title before it."""
+    print(f"nn-gdocs watch: ERROR: first read failed: {_one_line(exc)}", file=out, flush=True)
+
+
 def watch(
     read_text: Callable[[], str],
     *,
@@ -246,11 +251,7 @@ def watch(
             if baseline is None:
                 # The first read failing means a wrong doc ID, account or login,
                 # not a blip: report it now instead of after max_errors polls.
-                print(
-                    f"nn-gdocs watch: ERROR: first read failed: {_one_line(exc)}",
-                    file=out,
-                    flush=True,
-                )
+                print_first_read_error(exc, out)
                 return 1
             failures += 1
             if failures >= max_errors:

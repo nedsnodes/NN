@@ -12,6 +12,7 @@ from nn_gdocs import coordination_doc_entries_watch as watch_module
 from nn_gdocs import nn_gdocs__cli as cli
 from nn_gdocs.coordination_doc_entries_watch import WatchState, dated_entries, default_state_file_path, new_entries, watch
 
+DOC_ID = "WatchedDoc_0123456789_abcdefghijklm"
 AGY_1 = "[2026-12-04 17:41 PST — agy] Sharp catches."
 CLAUDE_1 = "[2026-12-04 17:58 PST — claude] PASS 2 COMPLETE."
 AGY_2 = "[2026-12-04 20:26 PST — agy] ACTION COMPLETE."
@@ -24,6 +25,12 @@ def _isolated_state_dir(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path
     state_dir = tmp_path / "watch-state"
     monkeypatch.setattr(watch_module, "DEFAULT_STATE_DIR", state_dir)
     return state_dir
+
+
+@pytest.fixture(autouse=True)
+def _made_up_nn_folder(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Without this variable, nn-gdocs looks for the folder's ID in this machine's own settings."""
+    monkeypatch.setenv("NN_GDOCS_DEFAULT_FOLDER", "FolderForTests_abcdefghijklmnopqrstuvw")
 
 
 class Stop(Exception):
@@ -208,7 +215,7 @@ def test_multi_line_errors_print_as_one_line() -> None:
     ],
 )
 def test_cli_watch_rejects_bad_interval_and_max_errors(flags: list[str], message: str, capsys: pytest.CaptureFixture[str]) -> None:
-    assert cli.run_nn_gdocs_cli(["watch", "DOC", *flags]) == 2
+    assert cli.run_nn_gdocs_cli(["watch", DOC_ID, *flags]) == 2
     captured = capsys.readouterr()
     assert captured.err.startswith("nn-gdocs: ")
     assert message in captured.err
@@ -234,7 +241,7 @@ def test_cli_watch_builds_a_fresh_client_per_read(monkeypatch: pytest.MonkeyPatc
             return {"text": next(texts)}
 
     monkeypatch.setattr(cli, "GoogleDocsClient", FakeClient)
-    code = cli.run_nn_gdocs_cli(["-a", "claude", "watch", "DOC", "--from", "agy", "--once", "--interval", "0"])
+    code = cli.run_nn_gdocs_cli(["-a", "claude", "watch", DOC_ID, "--from", "agy", "--once", "--interval", "0"])
     assert code == 0
     assert created == ["claude", "claude", "claude"]
 
@@ -244,7 +251,7 @@ def test_cli_watch_returns_130_on_ctrl_c(monkeypatch: pytest.MonkeyPatch) -> Non
         raise KeyboardInterrupt
 
     monkeypatch.setattr(cli, "watch", interrupted)
-    assert cli.run_nn_gdocs_cli(["watch", "DOC"]) == 130
+    assert cli.run_nn_gdocs_cli(["watch", DOC_ID]) == 130
 
 
 def test_addressed_headers_unicode_and_ascii_arrows_and_multiple_recipients() -> None:
@@ -400,7 +407,7 @@ def test_watch_with_recipient_wakes_only_on_directly_addressed_entries() -> None
 
 
 def test_cli_watch_to_flag_filters_by_recipient_and_rejects_empty(monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
-    assert cli.run_nn_gdocs_cli(["watch", "DOC", "--to", "   "]) == 2
+    assert cli.run_nn_gdocs_cli(["watch", DOC_ID, "--to", "   "]) == 2
     captured = capsys.readouterr()
     assert "--to must not be empty" in captured.err
     assert json.loads(captured.out)["output_state"] == "error"
@@ -424,7 +431,7 @@ def test_cli_watch_to_flag_filters_by_recipient_and_rejects_empty(monkeypatch: p
             return {"text": next(texts)}
 
     monkeypatch.setattr(cli, "GoogleDocsClient", FakeClient)
-    code = cli.run_nn_gdocs_cli(["-a", "agy", "watch", "DOC", "--to", "agy", "--once", "--interval", "0"])
+    code = cli.run_nn_gdocs_cli(["-a", "agy", "watch", DOC_ID, "--to", "agy", "--once", "--interval", "0"])
     assert code == 0
     assert capsys.readouterr().out.splitlines() == [to_agy]
 
@@ -548,10 +555,10 @@ def test_cli_watch_no_state_file_writes_nothing_and_both_flags_are_refused(
 ) -> None:
     text = f"{BASE}{TO_ME_1}\n"
     monkeypatch.setattr(cli, "GoogleDocsClient", _fake_client([text, f"{text}{TO_ME_2}\n", f"{text}{TO_ME_2}\n"]))
-    assert cli.run_nn_gdocs_cli(["watch", "DOC", "--to", "agy", "--once", "--interval", "0", "--no-state-file"]) == 0
+    assert cli.run_nn_gdocs_cli(["watch", DOC_ID, "--to", "agy", "--once", "--interval", "0", "--no-state-file"]) == 0
     assert not _isolated_state_dir.exists()
     capsys.readouterr()
-    code = cli.run_nn_gdocs_cli(["watch", "DOC", "--state-file", "x.json", "--no-state-file"])
+    code = cli.run_nn_gdocs_cli(["watch", DOC_ID, "--state-file", "x.json", "--no-state-file"])
     assert code == 2
     assert "Cannot pass both" in capsys.readouterr().out
 
