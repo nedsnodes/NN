@@ -91,7 +91,7 @@ def list_mini_agent_uses(home: Path, gate_logs: Path = GATE_LOGS) -> Iterator[Us
             yield Use(
                 kind="mini_agent",
                 name=f"code-review by {family or 'claude'}",
-                id=f"{at}/{review.get('number')}",
+                id=f"{at}/{review.get('number')}/{family or 'claude'}",  # two reviewers can start at once
                 at=at,
                 agent="",
                 session="",
