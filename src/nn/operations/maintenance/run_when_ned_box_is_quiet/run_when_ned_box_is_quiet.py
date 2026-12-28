@@ -22,7 +22,7 @@ from typing import Any
 from nn.common.command_frame__common import COULD_NOT_ANSWER_EXIT_CODE, ToolArgumentParser, print_tool_output
 
 TOOL_NAME = "run_when_ned_box_is_quiet"
-LOG_FILE = Path(".local/state/NN_logs/operations") / TOOL_NAME / "runs.jsonl"
+LOG_FILE = Path(".local/state/NN_logs/operations/maintenance") / TOOL_NAME / "runs.jsonl"
 LOOK_EVERY_S = 15
 QUIET_FOR_S = 5 * 60
 NEEDED_MEMORY_BYTES = 4_000_000_000
@@ -70,6 +70,16 @@ def busy_percent(before: ProcessorTime, after: ProcessorTime, command_s: float =
     if total_s <= 0:
         return None
     return max(0.0, 100 * (after.busy_s - before.busy_s - command_s) / total_s)
+
+
+def run_command(command: list[str]) -> subprocess.CompletedProcess[Any]:
+    """Run it to its end. subprocess.run would kill it a quarter of a second after Ctrl-C, before it has cleaned up."""
+    process = subprocess.Popen(command)
+    try:
+        return subprocess.CompletedProcess(command, process.wait())
+    except KeyboardInterrupt:
+        process.wait()  # Ctrl-C reached the command too; a second one ends this wait
+        raise
 
 
 def wait_until_quiet(proc: Path, busy_limit: float, start_anyway_after_s: float, clock: Callable[[], float], sleep: Callable[[float], None]) -> Wait:
@@ -122,7 +132,8 @@ def _build_parser() -> ToolArgumentParser:
             "--start_anyway_after, so run it in the background. The last line on stderr is the report, as JSON after the name: if "
             "others_too_busy is true, other programs may have spoiled a measurement, so measure again. If busy_percent, which counts "
             "COMMAND too, is near 100, others took time from COMMAND even if others_too_busy is false: go by others_busy_percent then. "
-            "The exit code and stdout are COMMAND's. Exit 2 with JSON on stdout: COMMAND couldn't be started."
+            "The exit code and stdout are COMMAND's. If COMMAND couldn't be started, the exit code is 2, and a line on stderr says that it "
+            "wasn't run. To cancel, stop the whole process group: COMMAND goes on if only this program is killed."
         ),
     )
     parser.add_argument(
@@ -149,7 +160,7 @@ def run_when_ned_box_is_quiet_cli(
     proc: Path = Path("/proc"),
     clock: Callable[[], float] = time.monotonic,
     sleep: Callable[[float], None] = time.sleep,
-    run: Callable[[list[str]], subprocess.CompletedProcess[Any]] = subprocess.run,
+    run: Callable[[list[str]], subprocess.CompletedProcess[Any]] = run_command,
     read_command_time: Callable[[], float] = read_ended_children_s,
 ) -> int:
     arguments = sys.argv[1:] if argv is None else argv
