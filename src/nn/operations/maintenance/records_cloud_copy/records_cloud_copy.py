@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import json
 import os
 import subprocess
 import sys
@@ -105,12 +104,7 @@ def run_records_cloud_copy_cli(
     except Exception as exc:  # noqa: BLE001
         result = {"output_state": "error", "reasons": [str(exc) if isinstance(exc, CommandFailed) else f"{type(exc).__name__}: {exc}"]}
     result["time"] = started.isoformat(timespec="seconds")
-    if args.command == "upload" and not args.dry_run:  # one line for each run in the log
-        if "reasons" in result:
-            sys.stderr.write(f"{_TOOL_NAME}: {' '.join('; '.join(result['reasons']).split())}\n")
-        print(json.dumps(result, ensure_ascii=False))
-        return EXIT_CODES.get(result["output_state"], 2)
-    exit_code = print_tool_output(_TOOL_NAME, result, EXIT_CODES)
+    exit_code = print_tool_output(_TOOL_NAME, result, EXIT_CODES, one_line=args.command == "upload" and not args.dry_run)
     if result["output_state"] in LAST_WORDS:
         terminal.show(LAST_WORDS[result["output_state"]])
     return exit_code
