@@ -40,7 +40,7 @@ MANY_FAILURES = 50  # reported whatever their share: each costs an agent about t
 LEAST_CPU_SECONDS = 3600
 LEAST_PRICE = 10
 WORSE, MUCH_MORE = 1.5, 3  # times the figure, and times the day's total, when it was last reported
-MIXED_NAMES = (f"doc/{UNNAMED_DOC}", "subagent/unknown type")  # many unrelated things, which nobody could settle as one issue
+MIXED_NAMES = (f"doc/{UNNAMED_DOC}", f"loaded_doc/{UNNAMED_DOC}", "subagent/unknown type")  # many unrelated things, which nobody could settle as one issue
 FIXED_SHOWN_DAYS = 7
 
 
@@ -222,6 +222,9 @@ def check_days(home: Path, checkout: Path, gate_logs: Path, run: Runner, today: 
     if not days:
         output["output_state"] = "nothing_due"
         return
+    if send and kept.checked_until is None:  # else, if this very first run fails, tomorrow's would begin a day later
+        write_issue_list(path, IssueList(day))
+        output["changed"] = True
     reported = note_findings(kept.issues, find_issues(home, checkout, gate_logs, days, run))
     message = build_message(kept.issues, reported, list_open_issues(kept.issues, today) if is_first_of_week else [], today)
     output |= {"days": [str(day) for day in days], "reported": reported, "message": message}
@@ -232,9 +235,6 @@ def check_days(home: Path, checkout: Path, gate_logs: Path, run: Runner, today: 
         if outcome.refused:
             output["output_state"] = "not_sent"
             output["reasons"].append(f"{RECIPIENT} didn't get the message ({outcome.problem}). No issue was saved, so the next run sends it again.")
-            if kept.checked_until is None:  # else tomorrow's run would begin a day later
-                write_issue_list(path, IssueList(day))
-                output["changed"] = True
             return
         if outcome.problem:
             output["output_state"] = "send_unknown"
