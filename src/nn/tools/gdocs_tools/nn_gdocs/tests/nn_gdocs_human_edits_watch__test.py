@@ -424,6 +424,12 @@ CASES: dict[str, tuple[list[Step], list[str], list[str]]] = {
     "accepts_a_suggestion": ([_agent("suggest-replace", "--find", "four", "--replace", "4"), _person_accepts], ["+ Delta 4."], ["- Delta four."]),
     "an_agent_on_another_machine": ([_agent_on_another_machine], ["+ Delta 4."], ["- Delta four."]),
 }
+# Who the event names, by the case and whether the watcher runs: nobody if it lists a new line of the agent beside the person's.
+AUTHORS = {
+    ("a_line_that_the_agent_takes_out_with_new_words_beside_it", True): "unknown",
+    ("a_line_that_the_agent_takes_out_with_new_words_beside_it", False): "unknown",
+    ("words_in_a_line_that_the_agent_then_takes_out", True): PERSON,
+}
 ONLY_WHILE_RUNNING = {name for name in CASES if name.startswith("a_line_in_a_version_of_the_agent")}
 
 
@@ -440,6 +446,8 @@ def test_what_a_person_does_beside_an_agents_edit_is_listed(world, name, while_r
     steps, listed, may_be_listed = CASES[name]
     (events,) = _watch(world, [steps], while_running=while_running)
     assert [[line for line in lines if line not in may_be_listed] for lines in events] == [sorted(listed)], events
+    authors = [event["author"] for event in world.events if event["kind"] == "text"]
+    assert authors == [AUTHORS.get((name, while_running), *authors)], authors
 
 
 @WHEN
