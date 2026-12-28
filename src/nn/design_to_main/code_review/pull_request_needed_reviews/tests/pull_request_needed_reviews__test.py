@@ -377,6 +377,12 @@ def test_a_review_that_is_still_going_is_not_run_again_or_replaced(run, reviewer
     assert_says(result, "wait", reviewer, "push nothing", "run this command again")
 
 
+def test_a_dry_run_shows_the_reviews_that_the_head_already_has(run):
+    _, result, _ = run(posted("claude", YES), posted("codex", YES, OLD), argv=("--dry-run",))
+    (review,) = result["reviews"]
+    assert (review["reviewer"], review["verdict"], review["summary"]) == ("claude", YES, None) and review["review_url"]
+
+
 # An agy that isn't awaited
 
 

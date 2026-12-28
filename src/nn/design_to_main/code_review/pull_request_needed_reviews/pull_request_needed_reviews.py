@@ -400,6 +400,7 @@ def run_needed_reviews(
     needed = find_missing_reviewers(state)
     if result.dry_run:
         result.output_state, result.planned, result.changed = "planned", needed, bool(needed)
+        result.reviews = list_reviews(state, {})
         return
 
     agy = UnawaitedReview(repo, number, start) if "agy" in needed and not is_agy_awaited(state) else None
