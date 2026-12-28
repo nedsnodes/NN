@@ -167,7 +167,7 @@ class ShellCheck:
         if kind == "DblQuoted":
             texts = [self.part(inner, state) for inner in part.get("Parts") or []]
             return None if None in texts else "".join(texts)
-        if self.is_variable(part):
+        if self.is_variable(part) or self.is_guarded_variable(part):
             return state["variables"].get(part["Param"]["Value"])
         return None
 
@@ -175,6 +175,11 @@ class ShellCheck:
     def is_variable(part: dict) -> bool:
         """Whether this is $VAR or ${VAR}, with nothing else in the braces."""
         return part.get("Type") == "ParamExp" and set(part) <= {"Type", "Pos", "End", "Dollar", "Rbrace", "Short", "Param"}
+
+    def is_guarded_variable(self, part: dict) -> bool:
+        """Whether this is ${VAR:?} or ${VAR:?MESSAGE}. If the shell goes on, its value is VAR's."""
+        plain = {key: value for key, value in part.items() if key != "Exp"}
+        return (part.get("Exp") or {}).get("Op") == ":?" and self.is_variable(plain)
 
     def guarded_rm_command(self, command: str) -> tuple[str, list[str]]:
         """The command with :? in each variable that makes unguarded_rm_refusal refuse an rm, and the names of those variables."""
