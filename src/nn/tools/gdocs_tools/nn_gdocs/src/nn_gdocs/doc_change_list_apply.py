@@ -574,7 +574,7 @@ def plan_doc_changes(
                     if place.at_start:  # text put at the start of a paragraph would take on a link that begins there
                         target = replace(target, ends_in_link=True)
                     around, drops_font = text_around(body, *span), verdict is not None and verdict.code_font == "dropped"
-                    tells_font = verdict and names and names.takes_code_font(around)
+                    lands_in_code = verdict and names and names.takes_code_font(around)
                     if names:
                         text = names.write_out_short_links(
                             text, around=names.without_code_font(replace(around, fence=verdict.fence)) if verdict and drops_font else around
@@ -590,7 +590,7 @@ def plan_doc_changes(
                         ends_list=change.get("ends_list") is True,
                         tab_id=tab_id,
                         tab_id_only=tab_id_only,
-                        font=verdict if tells_font else None,
+                        font=verdict if lands_in_code else None,
                     )
                 elif op == "replace":
                     span = (target.start_index, target.end_index)
@@ -752,7 +752,8 @@ def _locate_insertion(
         tab_id_only=tab_id_only,
     )
     new = parse_new_text(settled.text, place, at_start=place.at_start)
-    loc = _Located(indices, at, at, build(place), text_pos=text_pos, new_text=new.plain, starts_line=place.at_start, settled=settled, font=font)
+    loc = _Located(indices, at, at, build(place), text_pos=text_pos, new_text=new.plain, starts_line=place.at_start, settled=settled)
+    loc.font = font if font and font.in_doubt else None
     loc.makes_heading = bool(new.headings)
     if settled.items_beside or settled.items_filled:
         loc.settle_again = lambda starts: _locate_insertion(
@@ -1432,7 +1433,12 @@ def _apply_in_one_mode(
             if loc.cells is None:  # where a row was deleted, the next row's text would be taken for it
                 res["paragraph"] = _paragraph_at(after_text, found + len(loc.new_text) - len(loc.new_text.lstrip("\n")))
             if suggestions and loc.requests and found < len(char_starts) and not loc.kind:
-                res["suggestion_ids"] = sorted(suggestions.ids_of(loc, found, char_starts, char_ends))
+                ids = suggestions.ids_of(loc, found, char_starts, char_ends)
+                verdict = changes[local].get("code_font_verdict")
+                if isinstance(verdict, CodeFontVerdict) and verdict.staying:  # right behind the new text, also if that is a whole line above
+                    line = paragraph_at(latest, char_starts[min(found + len(loc.new_text), len(char_starts) - 1)], tab_id=tab_id, tab_id_only=tab_id_only)
+                    ids |= _ids_in(suggestions.text_styles, [(line.paragraph_start, line.paragraph_end)])
+                res["suggestion_ids"] = sorted(ids)
         else:
             res["status"] = "unverified"
             is_as_planned = False

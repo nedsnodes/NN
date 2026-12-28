@@ -566,7 +566,7 @@ class _ChangedRun:
             if is_new_kind:
                 return CodeFontVerdict("dropped", text)
         is_in_doubt = len(new) != len(old) and not all(line.is_code for line in new)
-        return CodeFontVerdict("kept", text) if is_in_doubt else None
+        return CodeFontVerdict("kept", text, in_doubt=is_in_doubt)
 
 
 def _has_other_words(line: DraftLine, now: str) -> bool:
@@ -660,7 +660,8 @@ class _ChangeFinder:
     def _judge_code_font(self, new: Sequence[str], fenced: Sequence[bool], to: LineChanges) -> None:
         """Find what new lines do with the code font of whole lines that they replace.
 
-        Lines that change, go or come right after each other are judged as if one change replaced them all: see Replacement.code_font.
+        Lines that change, go or come right after each other are judged as if one change replaced them all: see Replacement.code_font. Those in
+        one of Google's code blocks stay code, and separate what is above them from what is below.
         """
         self.reworded_code = {n for n, now in to.now.items() if now is not None and self._was_code(n) and _has_other_words(self.lines[n], now)}
         new = [line if is_fenced else _WIDE_ITEM_RE.sub(LIST_MARKER, line) for line, is_fenced in zip(new, fenced, strict=True)]
@@ -676,9 +677,12 @@ class _ChangeFinder:
                 here = slice(at, at + added)
                 runs[-1].new += map(_NewLine, new[here], self._marks_of_added(n, new[here], fenced[here], gone, settle_at), fenced[here])
                 at += added
+                if self._go_into_block(n, gone):
+                    runs.append(_ChangedRun())
             line = self.lines[n] if n < len(self.lines) else None
             now = None if line is None or (n in to.now and to.now[n] is None) else new[at]
-            if line is None or n not in to.now or line.cells or line.newline_at is None or now is not None and self._is_ordinary(n):
+            is_judged = line is not None and n in to.now and not line.cells and line.newline_at is not None and not self._is_code(line.newline_at)
+            if not is_judged or now is not None and self._is_ordinary(n):
                 runs.append(_ChangedRun())
             elif now is None or _has_other_words(line, now):
                 was_code = self._was_code(n)
@@ -691,7 +695,7 @@ class _ChangeFinder:
                     runs[-1].new.append(_NewLine(now, mark, fenced[at], has_old_line=True))
             at += now is not None
         judged = [(run, verdict) for run in runs if (verdict := run.verdict)]
-        self.verdicts = {n: verdict for run, verdict in judged for n in run.numbers}
+        self.verdicts = {n: verdict for run, verdict in judged for n in run.numbers if verdict.in_doubt}
         self.verdicts_above = {n: verdict for run, verdict in judged for n in run.added_above}
 
     def _was_code(self, n: int) -> bool:
@@ -721,6 +725,12 @@ class _ChangeFinder:
         There they have the font of code, which a dropped verdict takes off those outside a code fence.
         """
         return n in self.reworded_code and self.lines[n].start in self.position_of and self._starts_with_text(self.lines[n])
+
+    def _go_into_block(self, n: int, gone: Collection[int]) -> bool:
+        """Whether new lines above line n go in at the end of a line in one of Google's code blocks: see _add_lines."""
+        above = self._line_above(n, gone)
+        newline_at = self.lines[above].newline_at if above >= 0 else None
+        return newline_at is not None and self._is_code(newline_at) and not (n < len(self.lines) and self._starts_with_reworded_code(n))
 
     def _line_above(self, n: int, gone: Collection[int]) -> int:
         """The number of the line that new lines above line n come right below, or -1."""

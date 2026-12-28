@@ -87,6 +87,7 @@ class CodeFontVerdict:
     new_text: str
     fence: str | None = None  # the code fence of the new text that is open where a change puts its part of it
     line_start: int = 0  # the doc index of the line whose words these are:
+    in_doubt: bool = True  # whether the caller has to know that the font is kept
     staying: tuple[tuple[int, int, bool], ...] = ()  # the doc ranges of the words of that line that stay and lose the font, and whether they have a link
 
     def warning(self, account: str, doc_id: str, tab_id: str | None, write_mode: str, *, dry_run: bool) -> str:

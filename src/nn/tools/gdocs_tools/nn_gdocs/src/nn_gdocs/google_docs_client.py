@@ -1114,7 +1114,7 @@ class Replacement:
         is_whole_end = len(words) - 1 not in changed or last.at_text_end or (last.at_start and not words[-1].text)
         # The paragraphs whose font new lines take: see build_requests.
         landings = replaced if len(lines) == len(words) else words[-1:] if len(lines) == 1 else [words[0], words[-1]]
-        in_code = [w for w in landings if w in unfenced and self._is_code(w)]
+        in_code = [w for w in landings if w in unfenced and (self._is_code(w) if w.text else self._is_empty_code_line(w))]
         if not (is_whole_start and is_whole_end and in_code):
             return None
         items, headings = self.list_lines | self.numbers.items | self.numbers.new_lists, set(self.headings)
@@ -1171,6 +1171,10 @@ class Replacement:
         body = _tab_body(self.raw, self.tab_id, self.tab_id_only)
         is_term = self.names is not None and self.names.takes_green(text_around(body, words.start_index, words.end_index))  # it has the font of code
         return has_code_font(body, words) and not is_term
+
+    def _is_empty_code_line(self, words: TextRange) -> bool:
+        place = self._place_at(words.start_index)
+        return place.at_start and place.at_text_end and self._lands_in_code(words.start_index, words.end_index)
 
     @property
     def font_to_tell(self) -> CodeFontVerdict | None:
