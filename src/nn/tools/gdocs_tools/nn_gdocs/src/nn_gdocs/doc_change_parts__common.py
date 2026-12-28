@@ -7,11 +7,11 @@ from collections.abc import Callable, Collection
 from dataclasses import dataclass
 from typing import Any
 
+from nn_gdocs.build_insertion__common import build_insertion
 from nn_gdocs.doc_body_elements__common import TextRange
 from nn_gdocs.doc_chips__common import CHIP_WORDS
 from nn_gdocs.doc_name_links import CodeFontVerdict
 from nn_gdocs.doc_paragraph_place__common import ParagraphPlace
-from nn_gdocs.google_docs_client import build_insertion
 from nn_gdocs.numbered_lines import ListItem, SettledText
 
 INLINE_CONTENT = ("textRun", "inlineObjectElement", *CHIP_WORDS)

@@ -88,6 +88,11 @@ def select_tab(
     return doc, None
 
 
+def _tab_body(raw: dict[str, Any], tab_id: str | None, tab_id_only: bool) -> list[dict[str, Any]]:
+    body: list[dict[str, Any]] = select_tab(raw, tab_id=tab_id, id_only=tab_id_only)[0].get("body", {}).get("content", [])
+    return body
+
+
 def _flatten_tabs(tabs: list[dict[str, Any]]) -> list[dict[str, Any]]:
     result: list[dict[str, Any]] = []
     for tab in tabs:

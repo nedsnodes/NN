@@ -9,6 +9,7 @@ from dataclasses import dataclass, field, replace
 from functools import partial
 from typing import Any
 
+from nn_gdocs.build_insertion__common import build_append_requests, split_append
 from nn_gdocs.build_text_requests__common import PARAGRAPH_KINDS, build_font_clear_requests, build_paragraph_kind_requests, place_of_kind
 from nn_gdocs.build_thread_requests__common import build_insert_comment_requests, build_reply_comment_requests, what_reply_lacks
 from nn_gdocs.doc_body_elements__common import TextRange, select_tab
@@ -29,9 +30,9 @@ from nn_gdocs.doc_text_index import (
     text_snippet,
 )
 from nn_gdocs.find_new_suggestions__common import _style_suggestions, _suggestion_spans
-from nn_gdocs.google_docs_client import Replacement, build_append_requests, plan_replacement, split_append
 from nn_gdocs.numbered_lines import ListItem, list_items, settle_insertion
 from nn_gdocs.parse_new_text__common import parse_new_text
+from nn_gdocs.plan_replacement__common import Replacement, plan_replacement
 from nn_gdocs.plan_table_row_changes import _plan_table_cell_set, _plan_table_row_delete, _plan_table_row_insert
 from nn_gdocs.write_mode__common import WriteMode
 

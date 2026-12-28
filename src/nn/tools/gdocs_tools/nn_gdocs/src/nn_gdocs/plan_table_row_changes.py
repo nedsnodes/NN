@@ -15,8 +15,9 @@ from nn_gdocs.doc_name_links import DocNameLinker, NameFinder, find_no_names
 from nn_gdocs.doc_paragraph_marks__common import _HEADING_STYLES
 from nn_gdocs.doc_paragraph_place__common import TextAround, text_around
 from nn_gdocs.doc_text_index import _build_char_index_map_with_links, build_char_index_map, short_links_as_words
-from nn_gdocs.google_docs_client import build_replace_requests, threads_of_people_refusals
+from nn_gdocs.google_docs_client import threads_of_people_refusals
 from nn_gdocs.parse_new_text__common import parse_inline_links
+from nn_gdocs.plan_replacement__common import build_replace_requests
 from nn_gdocs.render_doc_read__common import not_in_rendered_cell, render_table_cell
 
 
