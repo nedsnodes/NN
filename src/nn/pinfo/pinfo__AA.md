@@ -1,4 +1,6 @@
-Parent: [NN\_\_AA](../../../NN__AA.md) · Exports To: src/nn/pinfo/pinfo\_\_AA.md · Owner: pinfo\_manager · Status: `#aspirational` · `#suggest` · `#last_edit`: 2026-12-27T10:01Z · `#last_fast_review`: 2026-12-25T05:31Z · `#last_full_review`: 2026-12-24T18:46Z · `#last_user_approval`: 2026-12-24T07:09Z
+Owner: pinfo_manager
+
+Parent: [NN\_\_AA](../../../NN__AA.md) · `#aspirational` · `#suggest`
 
 The Pinfo system: what it is, what it’s for and why
 

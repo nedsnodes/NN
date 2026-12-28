@@ -1,4 +1,6 @@
-Parent: [pinfo\_\_AA](../pinfo__AA.md) · Exports To: src/nn/pinfo/docs/pinfo\_\_runbook.md · Owner: pinfo\_manager · `Status: #live` · `#edit` · `#last_edit`: 2026-12-27T21:48Z · #last\_fast\_review: 2026-12-27T10:14Z · `#last_full_review`: 2026-12-24T23:24Z · `#last_user_approval`: 2026-12-25T00:10Z
+Owner: pinfo_manager
+
+Parent: [pinfo\_\_AA](../pinfo__AA.md) `· #live`
 
 Pinfo system runbook: what a subsystem's page contains, how to find something, and where to put it
 
@@ -74,7 +76,7 @@ If something isn't where you expected it, tell the manager of the subsystem wher
 | What NN values and how it decides | [NN\_principles](../../common/docs/NN_principles.md) |
 | What every named agent needs to know for all its work | [AGENTS](../../../../AGENTS.md) |
 | The meaning of a word | [NN\_glossary](../glossaries/docs/NN_glossary.md). A project that NN builds may need a glossary of its own |
-| A decision the user made | We don't store decisions, because each one depends on its context, time and situation. Change the text it affects, so that it says how things work now, and leave out the story behind it. If the user tells you something that contradicts a doc, follow the user. Unless it is a one-time exception, change the doc too, in the way that its `#edit` or `#suggest` tag allows |
+| A decision the user made | We don't store decisions, because each one depends on its context, time and situation. Change the text it affects, so that it says how things work now, and leave out the story behind it. If the user tells you something that contradicts a doc, follow the user in the work in front of you. Later work follows the doc. So, unless it is a one-time exception, change the doc too, in the way that its `#edit` or `#suggest` tag allows |
 | Something the user needs to answer or do (a `user_task`) | A comment in the doc it is about, on the text it concerns. It also needs an item on user\_tasks\_\_list (Drive only): add it yourself, as [user\_tasks\_list\_updating\_\_runbook](../../user_experience/docs/user_tasks_list_updating__runbook.md) says. If no doc fits, put the question or job itself in the item |
 | Work for a named agent to do later (an `agent_task`) | agent\_tasks\_\_list (Drive only) |
 | A job to make repeatable, when you don't know whether it should be a tool, skill, runbook or something else | [technique\_choice\_\_runbook](../../tools/docs/technique_choice__runbook.md) helps you choose |
@@ -83,7 +85,7 @@ If something isn't where you expected it, tell the manager of the subsystem wher
 | Raw notes | The Notes section of the subsystem's page. They are worthless within weeks, so whoever wrote them processes them before their session ends: move each useful point to its place, worded for someone who wasn't there, and delete the rest |
 | A fact about something that others own and can change, such as an API, a tool, a model, a price or a limit | The page it is about, followed by when it was checked and on which version: (checked DATE, VERSION), or (checked DATE) if it has no version. Don't guess a missing date or version: whoever next checks the fact adds it. If one of our outside\_dependency\_tests checks the fact every day, name that test instead |
 | Settings files, keys and other secrets | Never copied into a doc. The subsystem's page says only where they are and who looks after them. The "Outside the repo" section of [directory\_structure\_\_AA](../directory_structure/directory_structure__AA.md) says which folders they go in |
-| A list that changes every day, such as user\_tasks\_\_list (Drive only) | A doc in the folder of the subsystem it belongs to. Whoever keeps the list removes finished items. On agent\_tasks\_\_list (Drive only), take a task out of the other tasks' `#blocked_by` before you remove it |
+| A list that changes every day, such as user\_tasks\_\_list (Drive only) | A doc in the folder of the subsystem it belongs to. Whoever keeps the list removes finished items. On agent\_tasks\_\_list (Drive only), leave a finished task's ID in the other tasks' `#blocked_by`: a program tells their owners |
 | What some research found | Only a rule, a setting or a fact that we go by from now on, written as such on the page it is about. Delete the rest |
 | What a test found | Only a rule, a setting or a fact that we go by from now on, written as such on the page it is about. The rest stays in the logs |
 | Logs, raw test results and session records | Outside the repo and Drive, kept for good. [directory\_structure\_\_AA](../directory_structure/directory_structure__AA.md) says where |

@@ -1,4 +1,6 @@
-Parent: [git\_and\_github\_\_AA](./git_and_github__AA.md) · Exports To: src/nn/design\_to\_main/git\_and\_github/git\_and\_github\_rules.md · Owner: git\_and\_github\_manager · Status: #raw · #edit · #last\_edit: 2026-12-28T07:41Z · #last\_fast\_review: 2026-12-27T19:59Z · #last\_full\_review: 2026-12-25T22:51Z
+Owner: git_and_github_manager
+
+Parent: [git\_and\_github\_\_AA](./git_and_github__AA.md)
 
 Related: [github\_accounts\_and\_tokens\_\_HLD](../../identity_and_security/docs/github_accounts_and_tokens__HLD.md) · [merge\_\_HLD](../merge/docs/merge__HLD.md) · [prose\_code\_data\_\_HLD](../../pinfo/docs_system/docs/prose_code_data__HLD.md) · [code\_review\_\_runbook](../code_review/docs/code_review__runbook.md) · [named\_agent\_lifecycle\_\_HLD](../../agent_systems/named_agents/docs/named_agent_lifecycle__HLD.md)
 

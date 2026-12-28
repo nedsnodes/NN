@@ -1,4 +1,6 @@
-Parent: [pinfo\_\_AA](../pinfo__AA.md) · Exports To: src/nn/pinfo/glossaries/glossaries\_\_AA.md · Owner: glossaries\_manager · Status: #raw · #edit · #last\_edit: 2026-12-27T21:35Z · #last\_fast\_review: 2026-12-27T20:11Z · #last\_full\_review: 2026-12-26T04:43Z
+Owner: glossaries_manager
+
+Parent: [pinfo\_\_AA](../pinfo__AA.md)
 
 Builds: [NN\_glossary](./docs/NN_glossary.md) · [skills\_\_list](../../tools/skills__list.md) · [tools\_\_list](../../tools/tools__list.md)
 

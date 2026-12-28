@@ -1,4 +1,6 @@
-Parent: [maintenance\_\_AA](../maintenance__AA.md) · Exports To: src/nn/operations/maintenance/docs/maintenance\_\_HLD.md · Owner: maintenance\_manager · Status: #raw · #edit · #last\_edit: 2026-12-27T21:36Z · #last\_fast\_review: 2026-12-27T06:24Z · #last\_full\_review: pending
+Owner: maintenance_manager
+
+Parent: [maintenance\_\_AA](../maintenance__AA.md)
 
 Related: maintenance\_\_contract (Drive only) · [root\_cause](../../../common/docs/root_cause.md) · [tool\_and\_meta\_tool\_writing\_\_AA](../../../tools/tool_and_meta_tool_writing__AA.md)
 

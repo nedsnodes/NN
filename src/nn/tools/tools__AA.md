@@ -1,4 +1,6 @@
-Parent: [NN\_\_AA](../../../NN__AA.md) · Exports To: src/nn/tools/tools\_\_AA.md · Owner: tools\_manager · Status: #raw · #edit · #last\_edit: 2026-12-27T08:34Z · #last\_fast\_review: 2026-12-26T16:53Z · #last\_full\_review: 2026-12-26T04:41Z
+Owner: tools_manager
+
+Parent: [NN\_\_AA](../../../NN__AA.md)
 
 ---
 

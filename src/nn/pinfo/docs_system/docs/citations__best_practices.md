@@ -1,4 +1,6 @@
-Parent: [docs\_system\_\_AA](../docs_system__AA.md) · Exports To: src/nn/pinfo/docs\_system/docs/citations\_\_best\_practices.md · Owner: docs\_manager · Status: #raw · #edit · #last\_edit: 2026-12-27T13:03Z · #last\_fast\_review: 2026-12-27T13:03Z · #last\_full\_review: 2026-12-26T06:44Z
+Owner: docs_manager
+
+Parent: [docs\_system\_\_AA](../docs_system__AA.md)
 
 Related: [NN\_glossary](../../glossaries/docs/NN_glossary.md) · [naming\_\_AA](../../naming__AA.md) · citation\_check\_\_HLD (Drive only)
 

@@ -1,6 +1,6 @@
-Parent: [pinfo\_\_AA](../pinfo__AA.md) · #suggest #stable
+Owner: directory_structure_manager
 
-Owner: directory\_structure\_manager · Status: #live · #last\_edit: 2026-12-27T20:20Z · #last\_fast\_review: 2026-12-27T05:21Z · #last\_full\_review: 2026-12-27T05:24Z · #last\_user\_approval: 2026-12-25T20:00Z
+Parent: [pinfo\_\_AA](../pinfo__AA.md) · #live · #suggest #stable
 
 Related: [naming\_\_AA](../naming__AA.md) · [docs\_system\_\_AA](../docs_system/docs_system__AA.md) · [named\_agent\_lifecycle\_\_HLD](../../agent_systems/named_agents/docs/named_agent_lifecycle__HLD.md) · [agents\_roster](../../agent_systems/named_agents/agents_roster.md) · [setup\_\_AA](../../operations/setup/setup__AA.md) · [python\_tooling\_\_HLD](../../tools/python_tooling/docs/python_tooling__HLD.md) · [path\_rules\_\_HLD](./docs/path_rules__HLD.md)
 
@@ -8,7 +8,7 @@ Related: [naming\_\_AA](../naming__AA.md) · [docs\_system\_\_AA](../docs_system
 
 NN's directory structure: where files and docs go, and who owns them
 
-Google Drive and the repo use one tree, with the same directories and names. Drive holds the source Google Docs. The repo holds code, tests, data and a Markdown export of many of the docs, which is never edited there. The `NN` folder in Drive matches src/nn/ in the repo: pinfo/docs\_system/ in Drive is src/nn/pinfo/docs\_system/ in the repo. Two docs are at the very top of both: [NN\_\_AA](../../../../NN__AA.md) and AGENTS. [docs\_system\_\_AA](../docs_system/docs_system__AA.md) says which texts are written in Drive and which in the repo.
+Google Drive and the repo use one tree, with the same directories and names. Drive holds the source Google Docs. The repo holds code, tests, data and a Markdown export of many of the docs, which is never edited there. The `NN` folder in Drive matches src/nn/ in the repo: pinfo/docs\_system/ in Drive is src/nn/pinfo/docs\_system/ in the repo. Two docs are at the top of the `NN` folder in Drive and at the top of the repo: [NN\_\_AA](../../../../NN__AA.md) and AGENTS. [docs\_system\_\_AA](../docs_system/docs_system__AA.md) says which texts are written in Drive and which in the repo.
 
 ## Where does a file go?
 
@@ -19,7 +19,9 @@ Ask what the file is part of, not who uses it. If we deleted a subsystem and the
 - Part of several top-level subsystems: in src/nn/common/. A test that spans several top-level subsystems goes in src/nn/common/tests/.
 - Part of no subsystem, such as pyproject.toml: at the top of the repo, or of the `NN` folder in Drive. misc\_manager says whether it belongs there.
 
-In that directory, code, data and four kinds of prose (prompts, skills, instructions and lists) sit at the top, beside the subsystem's \_\_AA page. All other prose, such as designs, contracts and runbooks, goes in docs/. Tests go in tests/, and a module's tests are MODULE\_\_test.py, or MODULE\_\_outside\_dependency\_test.py if they check that a real outside program or online service still behaves as our code expects. A tool with several files gets a directory of its own, named after the tool, with its own tests/. It is still part of its subsystem. Python code that is part of several subsystems has the \_\_common subtype.
+In that directory, code, data and four kinds of prose (prompts, skills, instructions and lists) sit at the top, beside the subsystem's \_\_AA page. All other prose, such as designs, contracts and runbooks, goes in docs/. Tests go in tests/, and a module's tests are MODULE\_\_test.py, or MODULE\_\_outside\_dependency\_test.py if they check that a real outside program or online service still behaves as our code expects. A tool with several files gets a directory of its own, named after the tool, with its own tests/. It is still part of its subsystem. A Python file of code that several files use has the \_\_common subtype.
+
+To check a path before you make the file, run this in your worktree, with a PATH that starts with src/nn/: uv run python -m nn.tools.changed\_files\_check check\_path PATH. It names each rule that the path breaks, and the right path if only one is possible. It can't tell whether you chose the right subsystem. If a rule seems wrong for your file, tell directory\_structure\_manager.
 
 ## Who owns a file?
 
@@ -43,4 +45,4 @@ What belongs to one machine isn't in Git. On ned-box it goes in these folders:
 - Scratch files go in the temporary folder that your session's instructions name, not in /tmp. Delete each one as soon as it isn't needed, even after a failure. The folder is emptied after your session closes.
 - Working files that you need after the session go in your worktree. Commit what belongs in the repo, and put the rest in the worktree's temp/, which Git ignores. What must outlive the worktree goes in \~/.local/state/nn-agents/NAME.
 - A text that only agents read, and only while a task lasts, is a Markdown file, not a Google Doc. Don't commit it: keep it in your session's temporary folder, your worktree's temp/ or \~/.local/state/nn-agents/NAME, by the same rules.
-- A Google Doc for one task goes in Drive's temp/, in the same folders as the tree, such as temp/pinfo/docs\_system/. When the task ends, the owner named in the doc's header puts it in the Drive trash. Drive's temp/ also holds the shared scratchpad with its archives, which stays.
+- A Google Doc for one task goes in Drive's temp/, in the same folders as the tree, such as temp/pinfo/docs\_system/. When the task ends, the owner named in the doc's header puts it in the Drive trash. Drive's temp/ also holds `NN_scratchpad` and its archives, which stay as a record.

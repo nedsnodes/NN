@@ -1,4 +1,6 @@
-Parent: [tools\_\_AA](../tools__AA.md) · Exports To: src/nn/tools/meta\_tools/meta\_tools\_\_AA.md · Owner: meta\_tools\_manager · Status: #raw · #edit · #last\_edit: 2026-12-26T20:54Z · #last\_fast\_review: 2026-12-26T12:05Z · #last\_full\_review: 2026-12-26T04:39Z
+Owner: meta_tools_manager
+
+Parent: [tools\_\_AA](../tools__AA.md)
 
 Related: [meta\_tool\_adoption\_\_HLD](./docs/meta_tool_adoption__HLD.md) · [mini\_agents\_\_HLD](../../agent_systems/mini_agents/docs/mini_agents__HLD.md) · [NN\_glossary](../../pinfo/glossaries/docs/NN_glossary.md) · [technique\_choice\_\_runbook](../docs/technique_choice__runbook.md)
 

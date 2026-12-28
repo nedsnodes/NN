@@ -1,4 +1,6 @@
-Parent: [design\_to\_main\_\_AA](../design_to_main__AA.md) · Owner: git\_and\_github\_manager · Status: `#raw` · `#edit` · Exports To: src/nn/design\_to\_main/git\_and\_github/git\_and\_github\_\_AA.md · `#last_edit`: 2026-12-27T21:45Z · #last\_fast\_review: 2026-12-27T19:59Z · `#last_full_review`: 2026-12-26T04:36Z
+Owner: git_and_github_manager
+
+Parent: [design\_to\_main\_\_AA](../design_to_main__AA.md)
 
 Children: [merge\_\_HLD](../merge/docs/merge__HLD.md) · [git\_and\_github\_rules](./git_and_github_rules.md) (best practices for Git and GitHub) · git\_and\_github\_\_contract (Drive only) (what its tools promise) · git\_and\_github\_\_test\_plan (Drive only) (how the testers test them) · git\_and\_github\_risky\_cases\_\_list (Drive only) (the cases most likely to go wrong; testers read it only after working out their own) · the merge skill (.agents/skills/merge/SKILL.md, the git\_and\_github subsystem's runbook)
 
@@ -20,7 +22,7 @@ Owners: git\_and\_github\_manager owns branches, worktrees, commits and opening 
 
 ## 3. Rules for Git and GitHub ([git\_and\_github\_rules](./git_and_github_rules.md))
 
-The day-to-day rules: read-only reference checkouts, one worktree and branch per task, forward-only branches, syncing with main only on conflict, how worktrees stay current with main, subagent and stacked-PR handling, HTTPS remotes, and the one way onto main. It also lists the mechanisms worth porting from nedsnodes v1, NN's predecessor.
+The day-to-day rules: read-only reference checkouts, one worktree per agent and one branch per pull request, which can join several tasks, forward-only branches, syncing with main only on conflict, how worktrees stay current with main, subagent and stacked-PR handling, HTTPS remotes, and the one way onto main. It also lists the mechanisms worth porting from nedsnodes v1, NN's predecessor.
 
 ## 4. How Merging Works ([merge\_\_HLD](../merge/docs/merge__HLD.md))
 
