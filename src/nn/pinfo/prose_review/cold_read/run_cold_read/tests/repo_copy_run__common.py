@@ -1,11 +1,13 @@
 """Runs run_cold_read from a copy of the repo, in a process of its own, with fakes for nn-gdocs and the claude program.
 
 A test calls run_on_copy. The process runs main, which imports the tool from the copy.
+names and says_not_to_run_again are checks of a warning, for every test of run_cold_read.
 """
 
 import functools
 import json
 import os
+import re
 import subprocess
 import sys
 import threading
@@ -17,6 +19,15 @@ from nn.pinfo.prose_review.tests.live_glossary__common import GLOSSARY_CALL, liv
 
 MODULE = "nn.pinfo.prose_review.cold_read.run_cold_read.tests.repo_copy_run__common"
 GUIDE_MARK = "zebra-crossing-rule"  # Every made-up guide holds it, so that the fake claude knows the reader that has a guide.
+
+
+def names(reader, text):
+    """Whether the text names this reader, and not only defect-hunt-2 where defect-hunt is meant."""
+    return re.search(rf"{reader}(?![\w-])", text) is not None
+
+
+def says_not_to_run_again(text):
+    return re.search(r"(n't|not|no need to)\b[^.]*\bagain", text) is not None
 
 
 @dataclass

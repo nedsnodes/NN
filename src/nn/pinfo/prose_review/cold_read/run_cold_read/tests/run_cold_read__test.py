@@ -15,6 +15,7 @@ from pathlib import Path
 import pytest
 
 from nn.pinfo.prose_review.cold_read.run_cold_read.run_cold_read import run_cold_read_cli
+from nn.pinfo.prose_review.cold_read.run_cold_read.tests.repo_copy_run__common import names, says_not_to_run_again
 from nn.pinfo.prose_review.tests.live_glossary__common import (
     DELETED_ROW,
     GLOSSARY_CALL,
@@ -40,11 +41,6 @@ def finding(anchor, problem="p", confidence="sure", **harm):
 
 def answered(*findings, result="the whole reply"):
     return {"output_state": "answered", "answer": {"findings": list(findings)}, "result": result, "cost_usd": 0.1, "wall_s": 60}
-
-
-def names(reader, text):
-    """Whether the text names this reader, and not only defect-hunt-2 where defect-hunt is meant."""
-    return re.search(rf"{reader}(?![\w-])", text) is not None
 
 
 MARKER = re.compile(r"\[[+-]SUGGESTED_(INS|DEL|LINK):(?:\[([^]]*)\]\(.*?\)|([^]]*))\](\n?)")
@@ -254,7 +250,7 @@ def test_in_a_fast_read_fast_clarify_stands_in_for_defect_hunt_and_the_output_sa
     assert code == 1 and [change["text"] for change in tool.changes()] == ["Cold read: kept"]
     assert {row["reader"]: row["findings"] for row in result["readers"]} == {"defect-hunt": None, "fast-clarify": 1}
     (warning,) = result["warnings"]
-    assert "defect-hunt" in warning and "fast-clarify" in warning and "defect-hunt" in tool.err
+    assert all(names(reader, said) and says_not_to_run_again(said) for reader in ("defect-hunt", "fast-clarify") for said in (warning, tool.err))
     snapshot = json.loads(tool.snapshot.read_text(encoding="utf-8"))
     assert snapshot["readers"] == ["fast-clarify"] and snapshot["models"] == [tool.models["fast-clarify"]]
 
@@ -292,7 +288,7 @@ def test_a_full_read_counts_without_one_of_its_defect_hunts_and_the_output_says_
     assert failed in FULL[:2] and (row["output_state"], row["findings"]) == (state, None)
     (warning,) = result["warnings"]
     for said in (warning, tool.err):
-        assert names(failed, said) and re.search(r"(n't|not|no need to)\b[^.]*\bagain", said) and all(cause in said for cause in record.get("reasons", []))
+        assert names(failed, said) and says_not_to_run_again(said) and all(cause in said for cause in record.get("reasons", []))
     assert sorted(json.loads(tool.snapshot.read_text(encoding="utf-8"))["readers"]) == [reader for reader in FULL if reader != failed]
     assert "doc_full_review_record DOC9 " in result["next"]
 
@@ -318,7 +314,8 @@ def test_no_other_read_counts_without_a_reader_or_has_a_stand_in(tool, argv, fai
     assert code == 2 and all(names(reader, " ".join(result["reasons"])) for reader in named)
     if tool.expects_warnings:
         (failed,) = (row["reader"] for row in result["readers"] if row["reader"] in FULL[:2] and row["output_state"] != "answered")
-        assert names(failed, " ".join(result["warnings"]))
+        (warning,) = result["warnings"]
+        assert names(failed, warning) and not says_not_to_run_again(warning)
     assert tool.snapshot.read_text(encoding="utf-8") == "an earlier one"
     assert sorted(change["text"] for change in tool.changes()) == [f"Cold read: {problem}" for problem in kept]
     assert tool.started.count("fast-clarify") == ("--full" in argv)
