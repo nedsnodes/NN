@@ -25,7 +25,7 @@ from nn.operations.efficiency.tests.use_summary_fakes__common import (
     tool_call,
 )
 
-ISSUES_FILE = ".local/state/NN_logs/operations/efficiency_issues.json"
+ISSUES_FILE = ".local/state/efficiency_issue_report/issues.json"
 PROGRAM_RUNS = ".local/state/NN_logs/tools/program_runs"
 MINI_AGENT_RUNS = ".local/state/NN_logs/agent_systems/mini_agent_runs"
 MONDAY, TUESDAY, WEDNESDAY, THURSDAY, FRIDAY, SATURDAY, SUNDAY = (date(2026, 12, day) for day in range(7, 14))
@@ -206,18 +206,23 @@ def test_without_send_it_shows_the_message_but_sends_and_saves_nothing(machine: 
         assert machine.send(today) == [name]
 
 
-def test_after_a_send_that_surely_failed_the_next_run_reports_the_same_issues(machine: IssueMachine) -> None:
+def test_after_a_send_that_surely_failed_the_next_run_checks_the_same_days_again_also_after_the_very_first_run(machine: IssueMachine) -> None:
     machine.add_failures(MONDAY, BROKEN, 10, 100)
     machine.add_failures(TUESDAY, "fails/also_broken", 10, 100)
+    machine.run.send_exit_code = 1
 
-    for today, name in ((TUESDAY, BROKEN), (WEDNESDAY, "fails/also_broken")):
-        saved = machine.issues_file.read_bytes() if machine.issues_file.exists() else None
-        machine.run.send_exit_code = 1
-        exit_code, printed = machine.report(today, "--send")
-        assert (exit_code, printed["output_state"]) == (1, "not_sent")
-        assert (machine.issues_file.read_bytes() if machine.issues_file.exists() else None) == saved
-        machine.run.send_exit_code = 0
-        assert machine.send(today) == [name]
+    exit_code, printed = machine.report(TUESDAY, "--send")
+    assert (exit_code, printed["output_state"]) == (1, "not_sent")
+    assert machine.issues() == {}
+    saved = machine.issues_file.read_bytes()
+    exit_code, printed = machine.report(WEDNESDAY, "--send")
+    assert (exit_code, printed["output_state"]) == (1, "not_sent")
+    assert machine.issues_file.read_bytes() == saved
+
+    machine.run.send_exit_code = 0
+    exit_code, printed = machine.report(WEDNESDAY, "--send")
+    assert (exit_code, printed["days"]) == (0, [str(MONDAY), str(TUESDAY)])
+    assert sorted(printed["reported"]) == ["fails/also_broken", BROKEN]
 
 
 def test_a_message_that_may_have_arrived_is_not_sent_again(machine: IssueMachine) -> None:
@@ -328,7 +333,7 @@ def test_an_empty_weekly_list_is_not_sent_and_is_not_due_again_until_the_next_mo
     assert BROKEN in machine.run.sent[-1][1]
 
 
-def test_every_missed_day_is_checked_once_also_after_its_log_was_compressed(machine: IssueMachine) -> None:
+def test_every_missed_day_is_checked_once_also_when_its_log_was_compressed_and_a_daily_file_is_left_over(machine: IssueMachine) -> None:
     also_broken = "fails/also_broken"
     machine.add_failures(FRIDAY, BROKEN, 10, 100)
     assert machine.send(SATURDAY) == [BROKEN]
@@ -340,7 +345,8 @@ def test_every_missed_day_is_checked_once_also_after_its_log_was_compressed(mach
     with gzip.open(folder / f"week_{MONDAY}.jsonl.gz", "wb") as compressed:
         for file in daily_files:
             compressed.write(file.read_bytes())
-            file.unlink()
+    for file in daily_files[:-1]:  # the last one is left over, as after a compression that was interrupted
+        file.unlink()
 
     exit_code, printed = machine.report(NEXT_TUESDAY, "--send")
 
@@ -349,6 +355,7 @@ def test_every_missed_day_is_checked_once_also_after_its_log_was_compressed(mach
     assert len(machine.run.sent) == 2
     issue = machine.issues()[also_broken]
     assert (issue["last_day"], issue["noted_total"], issue["latest_total"]) == (str(SUNDAY), 10, 10)
+    assert issue["noted"] == pytest.approx(0.1)
 
 
 @pytest.mark.parametrize("missing", ["log of program runs", "list of docs"])
@@ -386,6 +393,9 @@ def test_set_changes_one_issue_and_checks_no_day(machine: IssueMachine) -> None:
     assert len(machine.run.sent) == 1
 
     saved = machine.issues_file.read_bytes()
+    exit_code, printed = machine.report(THURSDAY, "--set", BROKEN, "in_work", "--reason", "row-of-the-task")
+    assert (exit_code, printed["output_state"], printed["changed"]) == (0, "set", False)
+    assert machine.issues_file.read_bytes() == saved
     exit_code, printed = machine.report(WEDNESDAY, "--set", "fails/nobody_knows_it", "fixed")
     assert (exit_code, printed["output_state"]) == (1, "unknown_issue")
     assert machine.issues_file.read_bytes() == saved
