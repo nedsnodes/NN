@@ -216,6 +216,7 @@ def prepare_warm_session(
                 raise
             output["warnings"].append(f"the refresh before this ask failed, so the expert answers from what it read earlier: {error}")
             return state
+        output["warnings"].extend(refresh_output["warnings"])
         output.update(refresh_action=refresh_output.get("action"), refresh_cost_usd=refresh_output.get("cost_usd"))
     new_state = read_state(paths, config)
     if new_state is None:

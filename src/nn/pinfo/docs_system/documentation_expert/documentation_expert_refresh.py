@@ -24,7 +24,7 @@ With --keep_warm, which the timer uses, it doesn't refresh. It fetches origin ma
 in the last two hours and the cache is about to expire, it also sends the warm session one short prompt, which renews the cache.
 
 Output is one JSON object on stdout: output_state "refreshed" (exit 0), "current" (exit 0, nothing to refresh),
-"busy" (exit 1, another refresh is running) or "error" (exit 2).
+"busy" (exit 1, another run or an ask is refreshing) or "error" (exit 2).
 """
 
 from __future__ import annotations
@@ -248,10 +248,16 @@ def refresh_documentation_expert(
     """Fill output and return its output_state; the caller holds the refresh lock.
 
     for_ask: a question comes next, so rebuild a current session too if its cache has expired. That costs what the question
-    would otherwise pay, and the new session holds no old versions of docs.
+    would otherwise pay, and the new session holds no old versions of docs. A failed fetch then gives only a warning, because two
+    fetches in ~/NN at the same time can fail, and the timer fetches every 10 minutes.
     """
     if fetch:
-        run_git(paths, ["fetch", "--quiet", "origin", "main"], run)
+        try:
+            run_git(paths, ["fetch", "--quiet", "origin", "main"], run)
+        except DocumentationExpertError as error:
+            if not for_ask:
+                raise
+            output["warnings"].append(f"the fetch before the refresh failed, so the newest docs may be missing: {error}")
     target = find_latest_corpus_commit(paths, config, run)
     try:
         state = read_state(paths, config)
@@ -311,7 +317,7 @@ def keep_expert_warm(
     clock: Callable[[], float],
 ) -> str:
     """Renew the provider's cache if it is about to expire while the expert is in use; the caller holds the refresh lock."""
-    if fetch:
+    if fetch and not dry_run:
         run_git(paths, ["fetch", "--quiet", "origin", "main"], run)
     state = read_state(paths, config)
     last, started = read_last_use(paths), clock()
@@ -370,7 +376,8 @@ def build_documentation_expert_refresh_parser() -> argparse.ArgumentParser:
         allow_abbrev=False,
         description=(
             "Exit 0 if the expert now holds the newest corpus on origin/main, 1 if another refresh is running, "
-            "2 if it could not refresh. Rebuilds the warm session or feeds it the changed docs."
+            "2 if it could not refresh. Rebuilds the warm session or feeds it the changed docs. "
+            "With --keep_warm, exit 0 means only that the cache was renewed or needed no renewal, not that the corpus is the newest."
         ),
     )
     mode = parser.add_mutually_exclusive_group()
@@ -419,7 +426,9 @@ def main(
         with hold_refresh_lock(paths) as held:
             if not held:
                 output["output_state"] = "busy"
-                output["reasons"].append(f"another refresh holds {paths.lock_file}; nothing to do, it will finish the job")
+                output["reasons"].append(
+                    f"another run of this command, or a refresh by an ask, holds {paths.lock_file}. Run the command again in a minute if you still need it"
+                )
                 return print_refresh_output(output)
             try:
                 shared = {"fetch": not args.no_fetch, "dry_run": args.dry_run, "run": run, "environment": environment, "clock": clock}
