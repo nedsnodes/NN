@@ -312,19 +312,30 @@ def test_every_way_of_reading_a_doc_counts_and_a_failed_read_does_not(machine: M
     assert '"failed_read"' in json.dumps(summary["no_use_found"])
 
 
-def test_a_typed_skill_counts_and_a_call_repeated_after_a_resume_counts_once(
+def test_a_typed_skill_counts_under_its_own_name_and_a_call_repeated_after_a_resume_counts_once(
     machine: Machine,
 ) -> None:
     typed = "<command-message>typed</command-message>\n<command-name>/typed</command-name>"
-    first = [{**line, "uuid": f"kept-{number}"} for number, line in enumerate([user_message(typed), skill_text("typed"), *skill_call("called", "called")])]
-    for skill in ("typed", "called"):
+    first = [
+        {**line, "uuid": f"kept-{number}"}
+        for number, line in enumerate(
+            [
+                user_message(typed),
+                {**skill_text("synced"), "invokedSkill": {"name": "typed"}},
+                user_message(typed.replace("typed", "typed_long_ago")),
+                skill_text("typed_long_ago"),
+                *skill_call("called", "called"),
+            ]
+        )
+    ]
+    for skill in ("typed", "typed_long_ago", "called"):
         machine.add_skill(skill)
     machine.add_transcript("tools_manager", "s1", first)
     machine.add_transcript("tools_manager", "s2", [*first, *skill_call("again", "called")])
 
     assert machine.summarize(FakeRun([])) == 0
 
-    assert uses(machine.summary(), "skill") == {"typed": 1, "called": 2}
+    assert uses(machine.summary(), "skill") == {"typed": 1, "typed_long_ago": 1, "called": 2}
 
 
 def test_trials_and_claude_p_and_replays_are_left_out_but_test_agents_are_not(
