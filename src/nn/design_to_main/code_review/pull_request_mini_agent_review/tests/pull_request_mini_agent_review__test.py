@@ -242,7 +242,7 @@ def test_when_claude_has_hit_a_usage_limit_the_log_and_reasons_hold_its_words(wo
     code, result = world.run()
     assert (code, result["output_state"], result["changed"], world.github.posts, len(world.reviews)) == (2, "error", False, [], which)
     assert_reasons_say(result, USAGE_LIMIT, "nothing was posted", "don't run it again before", "nobody needs to be told")
-    assert "run this again once" not in " ".join(result["reasons"]).lower()
+    assert not any(words in " ".join(result["reasons"]).lower() for words in ("run this again once", "code_review_system_manager"))
     (line,) = world.logged()
     assert (line["verdict"], line["usage_limit"]) == (None, USAGE_LIMIT)
 
