@@ -42,7 +42,6 @@ GIT_SKILLS = (".agents/skills/merge", ".agents/skills/git-and-github")  # a pull
 GIT_PATHS = (
     ".github",
     ".gitignore",
-    ".agents/skills/git-and-github",
     "src/nn/design_to_main",
     "src/nn/identity_and_security/github_*",
     "src/nn/identity_and_security/docs/github_*",
