@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import shlex
 import sys
 from pathlib import Path
 from typing import Any
@@ -291,7 +292,9 @@ def _dispatch(args: argparse.Namespace, parser: argparse.ArgumentParser) -> int:
         elif args.command == "doc_change_list_apply":
             file = args.file if args.changes is None else args.changes
             if not args.doc and file != "-" and not Path(file).exists():
-                raise FileNotFoundError(f"There is no file {file!r}. If that is the doc, give the changes too: {_TOOL_NAME} doc_change_list_apply DOC FILE")
+                raise FileNotFoundError(
+                    f"There is no file {file!r}. If that is the doc, give the changes too: {_TOOL_NAME} doc_change_list_apply {shlex.quote(file)} FILE"
+                )
             changes = _load_json_list(file)
             out = apply_doc_change_list(
                 client, changes, default_doc=args.doc, mode=args.mode, tab_id=args.tab, dry_run=args.dry_run, expected_revision_id=args.expected_revision_id
@@ -301,7 +304,16 @@ def _dispatch(args: argparse.Namespace, parser: argparse.ArgumentParser) -> int:
                 print(f"{_TOOL_NAME}: {_one_line('; '.join(out['reasons']))}", file=sys.stderr)
             return {"applied": 0, "error": 2}.get(out["output_state"], 1)
         elif args.command == "doc_draft_save":
-            _print_json(save_draft(client, args.doc, folder=args.dir, file=args.file, tab_id=args.tab, with_text=args.with_text))
+            _print_json(
+                save_draft(
+                    client,
+                    args.doc,
+                    folder=args.file.parent if args.file else args.dir,
+                    file_name=args.file.name if args.file else None,
+                    tab_id=args.tab,
+                    with_text=args.with_text,
+                )
+            )
         elif args.command == "doc_draft_apply":
             out = apply_draft(client, args.draft, mode=args.mode, dry_run=args.dry_run)
             _print_json(out)
