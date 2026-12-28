@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import os
+import resource
 import shutil
 import subprocess
 import time
@@ -21,7 +22,7 @@ NO_SESSION = [
     "no server running on /tmp/tmux-1000/default",
     "error connecting to /tmp/tmux-1000/default (No such file or directory)",
 ]
-OUTPUT_FIELDS = {"output_state", "dry_run", "changed", "newest_snapshot_start", "deleted", "waiting", "running"}
+OUTPUT_FIELDS = {"output_state", "dry_run", "changed", "newest_snapshot_start", "deleted", "kept", "expired", "waiting", "running"}
 
 
 def _fingerprint(top: Path) -> dict[str, tuple[int, object]]:
@@ -49,6 +50,7 @@ class NedBox:
         self.outside = tmp_path / "outside"
         self.claude_tmp = self.home / ".local/state/nn-agents/claude_tmp"
         self.state_file = self.home / ".local/state/nn-agents/maintenance_manager/agent-temp-files-closed.json"
+        self.kept = self.home / ".local/state/nn-agents/agent_temp_files_kept"
         self.claude_tmp.mkdir(parents=True)
         self.logs.mkdir()
         self.base = datetime.now(UTC).replace(microsecond=0) + timedelta(hours=10)
@@ -99,7 +101,24 @@ class NedBox:
         raise FileNotFoundError(command[0])
 
     def _paths(self) -> set[str]:
-        return {os.path.join(folder, name) for folder, inner, files in os.walk(self.claude_tmp) for name in inner + files}
+        return {os.path.join(folder, name) for top in (self.claude_tmp, self.kept) for folder, inner, files in os.walk(top) for name in inner + files}
+
+    def tar_files(self) -> set[str]:
+        return {str(path) for path in self.kept.rglob("*") if path.is_file()}
+
+    def tar_file(self, name: str, minutes: float) -> Path:
+        """Where a run at this minute keeps the small files of this agent."""
+        return self.kept / name / f"{self.at(minutes).astimezone(UTC):%Y-%m-%dT%H%M%SZ}.tar.zst"
+
+    def unpack(self, tar_file: Path) -> dict[str, tuple[int, bytes]]:
+        """The modification time and content of each file in a tar file. Anything in it but files and folders fails the test."""
+        unpacked = self.home.parent / "unpacked"
+        shutil.rmtree(unpacked, ignore_errors=True)
+        unpacked.mkdir()
+        subprocess.run(["tar", "--zstd", "-xf", str(tar_file), "-C", str(unpacked)], check=True, timeout=60)
+        paths = [path for path in unpacked.rglob("*") if path.is_symlink() or not path.is_dir()]
+        assert not any(path.is_symlink() for path in paths)
+        return {str(path.relative_to(unpacked)): (int(path.stat().st_mtime), path.read_bytes()) for path in paths}
 
     def closed_since(self) -> dict[str, datetime]:
         return {name: datetime.fromisoformat(at) for name, at in json.loads(self.state_file.read_text()).items()}
@@ -107,7 +126,7 @@ class NedBox:
     def check(self, minutes: float, *arguments: str) -> tuple[int, dict[str, Any]]:
         """Run the command at this minute, and return its exit code and its JSON. After a real run, changed must be true to the facts."""
         paths = AgentTempFilesPaths(home=self.home, timeshift_logs=self.logs)
-        files, state = self._paths(), self.state_file.read_bytes() if self.state_file.exists() else None
+        files, tar_files, state = self._paths(), self.tar_files(), self.state_file.read_bytes() if self.state_file.exists() else None
         code = run_agent_temp_files_delete_cli(list(arguments), paths=paths, run=self._run, now=lambda: self.at(minutes))
         printed = self.capsys.readouterr()
         self.stderr = printed.err
@@ -117,6 +136,10 @@ class NedBox:
             if not arguments:
                 state_changed = state != (self.state_file.read_bytes() if self.state_file.exists() else None)
                 assert output["changed"] is (bool(files - self._paths()) or state_changed)
+                assert sorted(output["kept"]) == sorted(self.tar_files() - tar_files)
+                assert sorted(output["expired"]) == sorted(tar_files - self.tar_files())
+            else:
+                assert output["kept"] == []
         return code, output
 
     def deleted(self, minutes: float) -> list[str]:
@@ -159,6 +182,7 @@ def test_closed_session_is_deleted_and_the_others_are_kept(box: NedBox) -> None:
     assert (code, output["output_state"], output["dry_run"]) == (0, "deleted", False)
     assert output["changed"] is True
     assert (output["deleted"], list(output["waiting"]), output["running"]) == (["done"], ["fresh_2"], ["Busy-1"])
+    assert output["kept"] == [str(box.tar_file("done", 100))]
     assert box.left() == ["Busy-1", "fresh_2"]
     assert (box.claude_tmp / "Busy-1/work/file").exists() and (box.claude_tmp / "fresh_2/work/file").exists()
 
@@ -361,6 +385,93 @@ def test_folder_with_another_kind_of_name_is_left_alone(box: NedBox) -> None:
     assert all((box.claude_tmp / name / "work/file").exists() for name in OTHER_NAMES)
 
 
+# The small files that are kept, and for how long
+
+
+def test_small_files_of_a_deleted_folder_are_kept(box: NedBox) -> None:
+    secret = box.outside / "secret"
+    secret.parent.mkdir()
+    secret.write_text("not in the folder")
+    folder = box.folder("one")
+    kept = {
+        "top": b"top",
+        "work/file": b"x",
+        "work/empty": b"",
+        "work/just small": os.urandom(199_999),
+        """work/it's a "log" $HOME;\n1""": b"odd",
+        "-dash/.hidden": b"hidden",
+        "node_modules_notes/a": b"a longer name",
+        "work/.git": b"a file, as in a Git worktree",
+    }
+    left_out = {
+        "work/large": os.urandom(200_000),
+        "repo/.git/config": b"no",
+        "repo/.venv/lib/a.py": b"no",
+        "repo/node_modules/deep/er/a.js": b"no",
+        "__pycache__/a.pyc": b"no",
+    }
+    for name, content in {**kept, **left_out}.items():
+        (folder / name).parent.mkdir(parents=True, exist_ok=True)
+        (folder / name).write_bytes(content)
+    (folder / "work/link").symlink_to(secret)
+    (folder / "work/folder-link").symlink_to(secret.parent)
+    _set_changed(folder, box.at(0))
+    (box.folder("nothing-small") / "work/file").write_bytes(left_out["work/large"])
+    _set_changed(box.claude_tmp / "nothing-small", box.at(0))
+    box.closed("one", "nothing-small")
+    box.snapshot(30)
+
+    before = os.umask(0o022)
+    try:
+        assert box.deleted(100) == ["nothing-small", "one"]
+    finally:
+        os.umask(before)
+    tar_file = box.tar_file("one", 100)
+    assert box.tar_files() == {str(tar_file)}
+    assert box.unpack(tar_file) == {name: (int(box.base.timestamp()), content) for name, content in kept.items()}
+    assert tar_file.stat().st_mode & 0o077 == 0
+
+
+def test_small_files_that_cannot_be_kept_are_an_error_and_the_folder_is_still_deleted(box: NedBox) -> None:
+    box.due("one", "two")
+    for number in range(5):
+        (box.claude_tmp / f"two/work/{number}").write_bytes(os.urandom(150_000))
+    _set_changed(box.claude_tmp / "two", box.at(0))
+    limits = resource.getrlimit(resource.RLIMIT_FSIZE)
+    resource.setrlimit(resource.RLIMIT_FSIZE, (300_000, limits[1]))  # a larger file fails partway, as on a full disk
+    try:
+        code, output = box.check(100)
+    finally:
+        resource.setrlimit(resource.RLIMIT_FSIZE, limits)
+    box.assert_error(code, output, "two")
+    assert (sorted(output["deleted"]), box.left()) == (["one", "two"], [])
+    assert box.tar_files() == {str(box.tar_file("one", 100))}
+
+
+@pytest.mark.parametrize("backups", ["running", "stopped"])
+def test_kept_files_are_deleted_after_14_days(box: NedBox, backups: str) -> None:
+    old, fresh = box.tar_file("gone", -1 / 60), box.tar_file("one", 0)
+    for path in (old, fresh):
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(b"kept")
+    os.utime(fresh, (1, 1))  # only the time in the name counts
+    box.folder("one", changed=14 * 24 * 60 - 10)
+    if backups == "running":
+        box.snapshot(14 * 24 * 60 - 60)
+    before = _fingerprint(box.home)
+    dry_code, dry = box.check(14 * 24 * 60, "--dry-run")
+    assert _fingerprint(box.home) == before
+    code, output = box.check(14 * 24 * 60)
+    if backups == "running":
+        assert (code, output["output_state"]) == (0, "deleted")
+    else:
+        box.assert_error(code, output)
+    assert (dry_code, dry["output_state"], dry["changed"]) == (code, output["output_state"], True)
+    assert (output["deleted"], output["expired"]) == ([], [str(old)])
+    assert box.tar_files() == {str(fresh)}
+    assert box.left() == ["one"]
+
+
 # Deletions that fail, and the next session
 
 
@@ -390,6 +501,8 @@ def test_folder_that_cannot_be_deleted_is_an_error_and_the_next_run_tries_again(
     assert (sorted(output["deleted"]), box.left()) == (["one", "three"], ["two"])
     assert box.check(160)[0] == 0
     assert box.left() == []
+    # What the first run kept stays, whatever the second one adds.
+    assert "work/file" in box.unpack(box.tar_file("two", 100))
 
 
 # --dry-run and usage
