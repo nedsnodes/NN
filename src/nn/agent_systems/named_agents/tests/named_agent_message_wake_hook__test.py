@@ -217,6 +217,17 @@ def test_a_dead_socket_or_an_unreadable_file_is_no_session(sender):
     assert sender.wake().refusal and sender.box.now >= 180
 
 
+def test_a_session_that_was_renamed_still_receives_messages_for_its_agent(sender):
+    path = sender.box.start_session("Start up as trial (Branch)", formerNames=[{"name": NAME, "until": 1}])
+    assert sender.decide(mode="bypassPermissions")["updatedInput"]["to"] == f"uds:{path}"
+
+
+def test_a_session_that_has_the_name_now_comes_before_one_that_had_it(sender):
+    sender.box.start_session("another", formerNames=[{"name": NAME, "until": 1}])
+    path = sender.box.start_session()
+    assert sender.wake().session["messagingSocketPath"] == path
+
+
 def test_the_daemons_refusal_ends_the_wait_with_its_reason(sender):
     sender.run_daemon()
 

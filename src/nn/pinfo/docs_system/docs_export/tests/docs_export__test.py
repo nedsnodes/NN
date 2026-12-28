@@ -31,8 +31,9 @@ import json, pathlib, sys
 here = pathlib.Path(__file__).parent
 with open(here / "calls.jsonl", "a") as calls:
     calls.write(json.dumps(sys.argv[1:]) + "\\n")
-command, doc_id, *options = sys.argv[3:]
-doc = json.loads((here / "docs.json").read_text())[doc_id]
+command, *options = sys.argv[3:]
+docs = json.loads((here / "docs.json").read_text())
+doc = docs.get("list-folder", {{}}) if command == "list-folder" else docs[options.pop(0)]
 if command in doc.get("fails", []):
     print("no access", file=sys.stderr)
     sys.exit(2)
@@ -42,7 +43,12 @@ if "refuses" in doc:
     sys.exit(1)
 if "prints" in doc:
     sys.exit(print(doc["prints"]))
-if options == ["--pending-suggestions", "apply"]:
+if command == "list-folder" and options == ["--open_to_anyone"]:
+    listed = [doc_id for doc_id, doc in docs.items() if doc.get("listed", True)]
+    print(json.dumps({{"files": [{{"id": doc_id, "name": "T", "open_to_anyone": docs[doc_id].get("open_to_anyone", False)}} for doc_id in listed]}}))
+elif options == ["--pending-suggestions", "exclude"]:
+    print(json.dumps({{"markdown": doc.get("accepted_markdown", doc["markdown"])}}))
+elif options == ["--pending-suggestions", "apply"]:
     print(json.dumps({{"markdown": doc["markdown"], "applied_suggestion_ids": doc.get("ids", [])}}))
 else:
     sys.exit("a call that the contract does not name")
@@ -278,17 +284,50 @@ def test_export_writes_the_docs_and_the_manifest_and_nothing_else(setup: Setup) 
 
 def test_export_asks_only_for_reads_with_the_account_first(setup: Setup) -> None:
     setup.run("--export")
-    calls = calls_to(setup.fake)
-    for doc_id in (A, B):
-        assert ["--account", "claude", "export", doc_id, "--pending-suggestions", "apply"] in calls
-    assert {(call[0], call[1]) for call in calls} == {("--account", "claude")}
-    assert {call[2] for call in calls} == {"export"}
+    listing, *exports = calls_to(setup.fake)
+    assert listing == ["--account", "claude", "list-folder", "--open_to_anyone"]
+    assert sorted(exports) == [["--account", "claude", "export", doc_id, "--pending-suggestions", "apply"] for doc_id in (A, B)]
 
 
-@pytest.mark.parametrize("problem", [{"fails": ["export"]}, {"markdown": None}, {"prints": "{bad"}, {"prints": "[1, 2]"}], ids=str)
-def test_when_the_last_doc_cannot_be_read_nothing_has_changed(setup: Setup, problem: dict[str, Any]) -> None:
+def test_suggestions_are_left_out_unless_drive_says_that_the_doc_is_not_open_to_anyone(setup: Setup) -> None:
+    unknown, unlisted, no_suggestions = "DOC_UNKNOWN_1234567", "DOC_UNLISTED_123456", "DOC_PLAIN_123456789"
+    setup.configure({unlisted: "src/nn/e.md", A: "src/nn/a.md", B: "src/nn/d.md", unknown: "src/nn/b.md", no_suggestions: "src/nn/c.md"})
+    pending = {"markdown": "# Suggested\n", "accepted_markdown": f"[A]({DOC_URL}{A}/edit)\n", "ids": ["suggest.1"]}
+    setup.docs(
+        {
+            A: {**pending, "open_to_anyone": False},
+            B: {**pending, "open_to_anyone": True},
+            unknown: {**pending, "open_to_anyone": None},
+            unlisted: {**pending, "listed": False},
+            no_suggestions: {"markdown": "# Plain\n", "open_to_anyone": True},
+        }
+    )
+    code, output = setup.run("--export")
+    assert code == 0
+    left_out = ["src/nn/b.md", "src/nn/c.md", "src/nn/d.md", "src/nn/e.md"]
+    texts = {path: setup.file(path) for path in ["src/nn/a.md", *left_out]}
+    assert texts.pop("src/nn/a.md") == "# Suggested\n"
+    assert texts.pop("src/nn/c.md") == "# Plain\n"
+    assert all(link_goes_to(text, path) == "src/nn/a.md" for path, text in texts.items())
+    ids = {path: entry["applied_suggestion_ids"] for path, entry in json.loads(setup.file(MANIFEST))["files"].items()}
+    assert ids == {"src/nn/a.md": ["suggest.1"], **{path: [] for path in left_out}}
+    export = output["export"]
+    assert export["exported_without_suggestions"] == left_out
+    assert (export["exported_count"], export["docs_with_applied_suggestions"], export["total_applied_suggestion_ids"]) == (5, 1, 1)
+
+
+@pytest.mark.parametrize(
+    "failing, problem",
+    [
+        *((B, problem) for problem in ({"fails": ["export"]}, {"markdown": None}, {"prints": "{bad"}, {"prints": "[1, 2]"})),
+        *(("list-folder", problem) for problem in ({"fails": ["list-folder"]}, {"prints": "{bad"}, {"prints": "[1, 2]"})),
+    ],
+    ids=str,
+)
+def test_when_the_folder_or_the_last_doc_cannot_be_read_nothing_has_changed(setup: Setup, failing: str, problem: dict[str, Any]) -> None:
     setup.configure({A: "src/nn/a.md", B: "src/nn/sub/b.md"}, retired_files=["src/nn/old.md"])
-    setup.docs({A: {"markdown": "# New\n"}, B: {"markdown": "# B\n", **problem}})
+    docs = {A: {"markdown": "# New\n"}, B: {"markdown": "# B\n"}}
+    setup.docs({**docs, failing: {**docs.get(failing, {}), **problem}})
     write(setup.repo / "src/nn/a.md", "# Old\n")
     write(setup.repo / "src/nn/old.md", "# Retired\n")
     setup.manifest("src/nn/a.md")
@@ -376,6 +415,7 @@ def test_the_gate_alone_changes_nothing(setup: Setup) -> None:
     before = snapshot(setup.repo)
     assert setup.run("--verify-gate")[0] == 1
     assert snapshot(setup.repo) == before
+    assert calls_to(setup.fake) == []
 
 
 # The Markdown it writes (1.3)
@@ -749,18 +789,24 @@ def test_the_functions_do_the_same_with_a_runner_in_place_of_nn_gdocs(setup: Set
 
     def runner(arguments: list[str]) -> dict[str, Any]:
         calls.append(arguments)
+        if arguments[0] == "list-folder":
+            return {"files": [{"id": A, "name": "T", "open_to_anyone": False}, {"id": B, "name": "T", "open_to_anyone": True}]}
         return {"markdown": "# T\n", "applied_suggestion_ids": []}
 
     export = export_docs(repo_root=setup.repo, config=config, runner=runner)
     assert (export["exported_count"], setup.file("src/nn/a.md")) == (2, "# T\n")
-    assert sorted(calls) == [["export", doc_id, "--pending-suggestions", "apply"] for doc_id in (A, B)]
+    assert calls[0] == ["list-folder", "--open_to_anyone"]
+    assert sorted(calls[1:]) == [["export", A, "--pending-suggestions", "apply"], ["export", B, "--pending-suggestions", "exclude"]]
     assert verify_export_gate(repo_root=setup.repo, config=config)["ok"] is True
 
 
-def test_a_failed_call_from_a_runner_stops_the_export_before_it_writes(setup: Setup) -> None:
+@pytest.mark.parametrize("failing", ["list-folder", B])
+def test_a_failed_call_from_a_runner_stops_the_export_before_it_writes(setup: Setup, failing: str) -> None:
     def runner(arguments: list[str]) -> dict[str, Any]:
-        if arguments[1] == B:
+        if failing in arguments:
             raise DocsExportError("no access")
+        if arguments[0] == "list-folder":
+            return {"files": [{"id": doc_id, "name": "T", "open_to_anyone": False} for doc_id in (A, B)]}
         return {"markdown": "# New\n", "applied_suggestion_ids": []}
 
     before = snapshot(setup.repo)
