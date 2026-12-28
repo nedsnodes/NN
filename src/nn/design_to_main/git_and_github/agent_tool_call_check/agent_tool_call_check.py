@@ -364,8 +364,9 @@ def correct_call(call: dict, home: Path, environ, shfmt: str | None, hook_folder
     guards = " and ".join(f"${{{name}:?}} instead of ${name}" for name in names)
     return corrected, (
         f"NN's agent_tool_call_check corrected this command and didn't stop it: its rm now has {guards}. "
-        "If such a variable is empty, the shell now stops there with an error, where the rm could have deleted from /.\n"
-        "You needn't do anything about this command. From now on, write the :? yourself."
+        "The corrected command is the one that ran, although your call still shows your own text.\n"
+        "If such a variable is empty, the shell stopped there with an error, where the rm could have deleted from /: set the variable before you run it again.\n"
+        "From now on, write the :? yourself."
     )
 
 
