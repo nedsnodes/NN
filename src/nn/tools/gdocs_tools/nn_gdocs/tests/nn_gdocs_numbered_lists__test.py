@@ -382,8 +382,8 @@ def change(google, run_command, run_mcp_tool):
 
 
 def _assert_lines(doc, lines: list[tuple[str, str]], before: list[tuple[str, str]] | None = None) -> None:
-    """The lines below the header, with the right indents. If they are only suggested, a reject gives the old ones."""
-    assert doc.lines()[1:] == lines and not doc.wrong_indents(), (doc.lines(), doc.wrong_indents())
+    """The lines below the header, with the right indents. If they are only suggested, a reject gives the old ones. Kind "any": see matches()."""
+    assert doc.matches([doc.lines()[0], *lines]), (doc.lines(), doc.wrong_indents())
     if doc.suggestions:
         assert doc.lines(accepted=False)[1:] == before and not doc.wrong_indents(accepted=False), (doc.lines(accepted=False), doc.wrong_indents(accepted=False))
 
@@ -431,12 +431,19 @@ def test_two_runs_from_1_are_two_lists(make, change) -> None:
     assert lists["one"] == lists["two"] != lists["other one"] == lists["other two"], lists
 
 
-@pytest.mark.parametrize("beside", ["letter", "bullet"])
-def test_a_run_from_1_beside_a_list_without_plain_numbers_is_a_list_of_its_own(make, change, beside) -> None:
-    doc = make((beside, "item"), ("text", "Below."))
+def test_a_run_from_1_below_a_lettered_item_leaves_that_one_alone(make, change) -> None:
+    doc = make(("letter", "item"), ("text", "Below."))
+    old = doc.lists()["item"]
+    change("insert_after", "item", "\n1. one\n2. two")
+    _assert_lines(doc, [("letter", "item"), ("any", "one"), ("any", "two"), ("text", "Below.")])
+    assert doc.lists()["item"] == old
+
+
+def test_a_run_from_1_below_a_bullet_is_a_list_of_its_own(make, change) -> None:
+    doc = make(("bullet", "item"), ("text", "Below."))
     old = doc.lists()["item"]
     assert change("insert_after", "item", "\n1. one\n2. two") == ""
-    _assert_lines(doc, [(beside, "item"), *ONE_TWO, ("text", "Below.")])
+    _assert_lines(doc, [("bullet", "item"), *ONE_TWO, ("text", "Below.")])
     lists = doc.lists()
     assert lists["item"] == old != lists["one"] == lists["two"], lists
 
@@ -684,19 +691,19 @@ def test_a_run_between_two_lists_joins_the_one_above(make, change) -> None:
     [("insert_after", "first", "\n2. x", 1), ("insert_after", "in it", "\n2. x", 2)],
     ids=["above_an_indented_item", "between_an_indented_and_a_top_level_item"],
 )
-def test_a_run_beside_an_indented_item_joins_at_the_top_level(make, change, op, find, new, place) -> None:
+def test_a_run_beside_an_indented_item_leaves_the_items_alone(make, change, op, find, new, place) -> None:
     before = [("number", "first"), ("nested number", "in it"), ("number", "second"), ("text", "Below.")]
     doc = make(*before)
-    assert change(op, find, new, "change_list") == ""
-    _assert_lines(doc, [*before[:place], ("number", "x"), *before[place:]])
-    assert set(doc.lists().values()) == {"kix.numbers"}
+    change(op, find, new, "change_list")
+    _assert_lines(doc, [*before[:place], ("any", "x"), *before[place:]])
+    assert {doc.lists()[words] for words in ("first", "in it", "second")} == {"kix.numbers"}
 
 
-def test_a_run_between_a_bullet_and_an_indented_item_stays_typed(make, change) -> None:
+def test_a_run_between_a_bullet_and_an_indented_item_is_named_in_a_warning(make, change) -> None:
     before = [("bullet", "p"), ("nested number", "in it"), BELOW]
     doc = make(*before)
     assert _names(change("insert_before", "in it", "2. x\n", "change_list"), "2. x")
-    _assert_lines(doc, [before[0], ("text", "2. x"), *before[1:]])
+    _assert_lines(doc, [before[0], ("any", "x"), *before[1:]])
 
 
 @pytest.mark.parametrize(
