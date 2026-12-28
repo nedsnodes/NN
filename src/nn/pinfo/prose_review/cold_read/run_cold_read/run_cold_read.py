@@ -50,14 +50,17 @@ open the report, with one exception: a finding whose problem is empty is dropped
 Everything each reader was given (its context pack, then its brief) is written there too, as OUT-STEM__READER__brief.md.
 A full cold read gives that one file to another company's model, so that every reader gets the same context.
 
-For --doc, once every reader has answered and every file is written, the tool saves a cold_read_text_snapshot, unless
-writing-guide read alone, because it doesn't check whether the doc can be understood. The snapshot is
+For --doc, once every file is written, the tool saves a cold_read_text_snapshot if the read counts: every reader has
+answered, or the read can do without the one that failed. A read by writing-guide alone saves none, because writing-guide
+doesn't check whether the doc can be understood. The snapshot is
 COLD_READ_SNAPSHOTS_DIR/DOC-ID.json (the last read only): the text with every pending suggestion applied and the header
 left out, as nn-gdocs check_cold_read --with_text gives it. check_cold_read later compares the doc with it to say
 whether a new cold read is due. A doc it calls exempt gets no snapshot. The snapshot names the Claude session that ran
 the tool, so that cold_read_linked_docs_hook knows whose fixes the read covers; that hook later replaces the text with
-the doc's text after those fixes. Only a machine that has COLD_READ_SNAPSHOTS_DIR keeps snapshots, so that no machine
-starts a partial set of its own; without the folder the tool saves none.
+the doc's text after those fixes. It also holds the text of the doc's last full read, with that read's time, session and
+fingerprint (FULL_READ_FIELDS): a fast read takes them over from the snapshot that it replaces. Only a machine that has
+COLD_READ_SNAPSHOTS_DIR keeps snapshots, so that no machine starts a partial set of its own; without the folder the tool
+saves none.
 
 On such a machine each report, of a --file too, is also saved in the log of all cold reads, the folder cold_read_reports
 beside COLD_READ_SNAPSHOTS_DIR, as UTC-TIME__TITLE__READER.md. No later read replaces it. The reports hold the text of
@@ -157,6 +160,8 @@ LINK_TARGET = re.compile(r"\]\([^)]*\)")
 TAG = re.compile(r"(?<![\w/#])#([A-Za-z][\w-]*)")
 HARM_LEVELS = ("wrong_action", "stuck", "lost_time")  # as cold_read_answer_format__prompt.md names them, worst first
 ANCHOR_TRIM = "\"'“”‘’`…. \n\t"
+# What a snapshot says of the doc's last full read, which may be an earlier read than the one that left it.
+FULL_READ_FIELDS = ("full_read_text", "full_read_at", "full_read_fingerprint", "full_read_session_id")
 COMMENT_START = re.compile(r"Cold read(?: \([^)\n]*\))?: ")  # what build_comment_start writes. No group, because re.split would return it too
 
 Runner = Callable[..., subprocess.CompletedProcess]
@@ -373,16 +378,33 @@ def read_cold_read_text_snapshot(args: argparse.Namespace, target: ColdReadTarge
         raise RunColdReadError(
             f"nn-gdocs check_cold_read {args.doc} --with_text gave no doc_id or text ({data['output_state']}: {'; '.join(data.get('reasons') or [])}); check that `nn-gdocs --account {args.account} auth status` is ok, then run the tool again once; if it fails the same way, report it to tools_manager"
         )
-    # Someone may have edited the doc between the two calls: then the fingerprint isn't that of the text the readers get.
-    fingerprint = data.get("fingerprint") if data.get("revision_id") == target.revision_id else None
     return {
         "doc_id": data["doc_id"],
         "title": target.title,
         "read_at": read_at,
         "revision_id": target.revision_id,
         "text": data["text"],
-        "fingerprint": fingerprint,
+        "text_revision_id": data.get("revision_id"),  # not saved
+        "fingerprint": data.get("fingerprint"),
     }
+
+
+def find_last_full_read(snapshot: dict) -> dict:
+    """What a snapshot says of the doc's last full read (FULL_READ_FIELDS), or {} if it doesn't know one."""
+    if "full_read_text" in snapshot:
+        return {name: snapshot[name] for name in FULL_READ_FIELDS if name in snapshot}
+    # A snapshot from before these fields was left by a full read if models of both companies read the doc.
+    readers = set(snapshot.get("readers") or [])
+    if snapshot.get("context") == "minimal" and FAST_READER_STAND_IN in readers and readers & CODEX_READERS:
+        if snapshot.get("fixes_included"):  # then its fingerprint is of the text before the fixes
+            return {"full_read_text": snapshot["text"], "full_read_at": snapshot["read_at"], "full_read_fingerprint": None}
+        return build_full_read_fields(snapshot, snapshot.get("session_id"))
+    return {}
+
+
+def build_full_read_fields(snapshot: dict, session_id: str | None) -> dict:
+    """FULL_READ_FIELDS for the full read by this session that left this snapshot."""
+    return dict(zip(FULL_READ_FIELDS, (snapshot["text"], snapshot["read_at"], snapshot.get("fingerprint"), session_id), strict=True))
 
 
 def read_cold_read_target(args: argparse.Namespace, *, runner: Runner, nn_gdocs_bin: Path) -> ColdReadTarget:
@@ -568,6 +590,8 @@ def _run(
         read_cold_read_text_snapshot(args, target, runner=runner, nn_gdocs_bin=nn_gdocs_bin) if keeps_snapshot or (args.full and target.doc) else None
     )
     snapshot_file = snapshots_dir / f"{cold_read_text_snapshot['doc_id']}.json" if keeps_snapshot and cold_read_text_snapshot else None
+    # Someone may have edited the doc between the two calls: then the fingerprint isn't that of the text the readers get.
+    is_read_text = cold_read_text_snapshot is not None and cold_read_text_snapshot.pop("text_revision_id") == target.revision_id
     if args.dry_run:
         planned = [f"run the {r} reader ({len(briefs[r])} characters of brief)" for r in readers]
         planned += [f"write the {r} reader's brief to {cold_read_brief_file(args.doc_change_list_file, r)}" for r in readers]
@@ -645,9 +669,15 @@ def _run(
         "doc_change_list_file": str(args.doc_change_list_file.resolve()),
     }
     if snapshot_file and not reasons:  # a read whose findings are lost doesn't count as one
+        session_id = os.environ.get("CLAUDE_CODE_SESSION_ID")
+        if args.full:
+            full_read = build_full_read_fields(cold_read_text_snapshot, session_id)
+        else:
+            full_read = find_last_full_read(json.loads(snapshot_file.read_text(encoding="utf-8"))) if snapshot_file.exists() else {}
         saved = {
             **cold_read_text_snapshot,
-            "session_id": os.environ.get("CLAUDE_CODE_SESSION_ID"),
+            **full_read,
+            "session_id": session_id,
             "readers": list(findings_by_reader),
             "models": sorted({setups[reader].model for reader in findings_by_reader}),
             "context": base["context"],
@@ -672,7 +702,7 @@ def _run(
                 f" Then record it, if the doc has several tabs only once each tab that needs it has had a full read: nn-gdocs --account {args.account} "
                 f"doc_full_review_record {target.doc_id or target.doc} --fingerprint FINGERPRINT. "
             )
-            read_fingerprint = (cold_read_text_snapshot or {}).get("fingerprint")
+            read_fingerprint = cold_read_text_snapshot["fingerprint"] if is_read_text else None
             if read_fingerprint:
                 finish += f"If the read led to no fix, FINGERPRINT is {read_fingerprint}, which stands for the text that the readers saw. After fixes, it is what {check} prints then."
             else:
