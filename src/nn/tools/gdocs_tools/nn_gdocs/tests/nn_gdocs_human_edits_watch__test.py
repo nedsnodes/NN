@@ -30,7 +30,7 @@ class _Stop(Exception):
 
 @pytest.fixture
 def world(google, run_command, tmp_path) -> SimpleNamespace:
-    doc = google.add(google.text(HEADER + LINES))
+    doc = google.add(google.text(HEADER), google.table(["Key", "State"], ["disk", "old"]), google.text(LINES))
     world = SimpleNamespace(google=google, doc=doc, run_command=run_command, folder=tmp_path, last_editor=AGENT, version_less=0, clock=0.0)
     world.while_drive_waits = None  # what happens before Drive answers the watcher's next question for the version
     return world
@@ -136,6 +136,13 @@ def _agent_makes_two_changes(world: SimpleNamespace) -> None:
     file = world.folder / "changes.json"
     file.write_text(json.dumps([{"op": "replace", "find": "Bravo two.\n", "text": ""}, {"op": "replace", "find": "four", "text": "4"}]))
     _agent("doc_change_list_apply", str(file))(world)
+
+
+def _agent_suggests_a_table_row(world: SimpleNamespace) -> None:
+    file = world.folder / "changes.json"
+    file.write_text(json.dumps([{"op": "table_row_insert", "find": "disk", "cells": ["lamp", "new"]}]))
+    _agent("doc_change_list_apply", str(file), "--mode", "suggest")(world)
+    assert world.doc.suggestions
 
 
 def _agent_applies_a_draft(world: SimpleNamespace) -> None:
@@ -280,6 +287,7 @@ WHEN = pytest.mark.parametrize("while_running", [True, False], ids=["while_it_ru
         [_agent_applies_a_draft],
         [_agent_replaces("four", "4"), _agent_replaces("Delta 4", "Delta 5")],
         [_agent("suggest-insert", "--after", "Delta", "--text", " and more.\nIn all,")],
+        [_agent_suggests_a_table_row],
     ],
     ids=[
         "edit-replace",
@@ -290,6 +298,7 @@ WHEN = pytest.mark.parametrize("while_running", [True, False], ids=["while_it_ru
         "doc_draft_apply",
         "the_same_line_twice",
         "suggestion_with_a_line_break",
+        "suggested_table_row",
     ],
 )
 def test_an_agents_own_edits_give_no_text_event(world, edits, while_running) -> None:
