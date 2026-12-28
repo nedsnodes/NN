@@ -21,6 +21,7 @@ Line = dict[str, Any]
 PACIFIC = timezone(timedelta(hours=-8))
 LINE_FIELDS = {"time", "session_id", "tool_use_id", "saved_new", "tar", "worktree", "head", "branch", "uncommitted", "temp_gone"}
 REPO = Path(__file__).parents[6]
+runs_the_process = pytest.mark.skipif(sys.platform != "linux", reason="on the Mac the hook ends without saving, on purpose")
 
 
 # What Claude Code gives the hook on stdin, besides the session's ID
@@ -171,17 +172,11 @@ MOMENTS = [
     "git push; ls",
     "(git push)",
     "gh pr \\\n  comment 7 --body hi",
-    "nn-gdocs --account=claude edit-replace DOC --find a --replace b",
-    "uv run python -m nn.design_to_main.git_and_github.task_to_pull_request open --title x --body-file f",
-    "uv run python -m nn.design_to_main.git_and_github.pull_request_workflow_push x",
-    "uv run python -m nn.tools.meta_tools.rename_or_move_everywhere apply_titles names.json --docs all --journal j.jsonl",
-    "uv run python -m nn.tools.meta_tools.rename_or_move_everywhere apply_text names.json --docs all --journal j.jsonl",
-    "uv run python -m nn.tools.meta_tools.rename_or_move_everywhere undo names.json --journal j.jsonl --account claude",
-    *(f"sudo -n -u nn-merge-gate /usr/local/bin/nn-merge-gate {verb} 7" for verb in ("merge", "needed-reviews", "review", "codex-review", "agy-review")),
+    # Any run of an NN module, the merge gate or nn-gdocs, also one that only reads
+    "uv run python -m nn.tools.meta_tools.rename_or_move_everywhere plan names.json --docs_file docs.json --plan_file plan.json",
+    "sudo -n -u nn-merge-gate /usr/local/bin/nn-merge-gate validate-app-keys",
     'GATE="/usr/local/bin/nn-merge-gate"; sudo -n -u nn-merge-gate "$GATE" review 7',
-    "nn-gdocs -a claude edit-replace DOC --find a --replace b",
-    'G=~/bin/nn-gdocs; "$G" -a claude edit-replace DOC --find a --replace b',
-    "~/.local/share/nn-gdocs-venv/bin/nn-gdocs --account claude edit-replace DOC --find a --replace b",
+    "~/.local/share/nn-gdocs-venv/bin/nn-gdocs --account claude read DOC",
     'G="$HOME/.local/share/nn-gdocs-venv/bin/nn-gdocs --account claude"; $G doc_change_list_apply DOC --changes f',
 ]
 OTHER_COMMANDS = [
@@ -191,17 +186,12 @@ OTHER_COMMANDS = [
     "gh pr view 7",
     "gh pr checks 7",
     "gh api repos/o/r/pulls/1",
-    "uv run python -m nn.design_to_main.git_and_github.task_to_pull_request start x",
-    "uv run python -m nn.tools.meta_tools.rename_or_move_everywhere plan names.json --docs_file docs.json --plan_file plan.json",
-    "~/.local/share/nn-gdocs-venv/bin/nn-gdocs --account claude read DOC",
-    "nn-gdocs -a claude read DOC",
-    "sudo -n -u nn-merge-gate /usr/local/bin/nn-merge-gate validate-app-keys",
-    'G="$HOME/.local/share/nn-gdocs-venv/bin/nn-gdocs --account claude"; $G list-folder F',
+    "uv run python -m pytest",
 ]
 
 
 @pytest.mark.parametrize("command", MOMENTS)
-def test_command_that_changes_what_others_see_is_a_moment(session: Session, command: str) -> None:
+def test_command_that_may_change_what_others_see_is_a_moment(session: Session, command: str) -> None:
     session.call(command)
     assert [line["tool_use_id"] for line in session.lines()] == ["call-1"]
 
@@ -214,13 +204,10 @@ def test_other_command_does_nothing(session: Session, command: str) -> None:
     assert set(session.home.rglob("*")) == before
 
 
-def test_every_nn_gdocs_tool_but_those_that_only_read_is_a_moment(session: Session) -> None:
-    for name in ("read", "whoami", "list_folder", "probe_doc", "export_md"):
+def test_every_nn_gdocs_tool_is_a_moment(session: Session) -> None:
+    for name in ("read", "edit_replace"):
         session.call(tool=f"mcp__nn-gdocs__gdocs_{name}", tool_input={"doc": "D"})
-    assert session.lines() == []
-    for name in ("edit_replace", "a_tool_of_tomorrow"):
-        session.call(tool=f"mcp__nn-gdocs__gdocs_{name}", tool_input={"doc": "D"})
-    assert [line["tool_use_id"] for line in session.lines()] == ["call-6", "call-7"]
+    assert [line["tool_use_id"] for line in session.lines()] == ["call-1", "call-2"]
 
 
 @pytest.mark.parametrize("folder", [None, "/tmp", "HOME/.local/state/nn-agents/claude_tmp", "HOME/elsewhere/claude_tmp/one"])
@@ -426,6 +413,7 @@ def test_settings_run_the_hook_before_the_calls_that_can_be_moments_and_in_the_b
     assert hook["async"] is True
 
 
+@runs_the_process
 def test_a_start_and_calls_at_the_same_time_each_get_a_line_and_a_whole_tar_file(session: Session) -> None:
     drafts = [session.write(session.temp / f"draft {number}", os.urandom(200_000)) for number in range(5)]
     source = session.write(session.worktree / "src/nn/a.py", b"changed")
@@ -444,6 +432,7 @@ def test_a_start_and_calls_at_the_same_time_each_get_a_line_and_a_whole_tar_file
         assert session.reopened(line) == (session.files(*drafts), {"src/nn/a.py": source.read_bytes()})
 
 
+@runs_the_process
 def test_hook_that_is_ended_while_it_saves_leaves_no_unfinished_tar_file(session: Session) -> None:
     drafts = [session.write(session.temp / f"draft {number}", os.urandom(1_000_000)) for number in range(40)]
     process = _signal_while_it_saves(session, signal.SIGKILL)
@@ -452,6 +441,7 @@ def test_hook_that_is_ended_while_it_saves_leaves_no_unfinished_tar_file(session
     assert session.saved(session.moment()["tar"]) == session.files(*drafts)
 
 
+@runs_the_process
 def test_files_that_vanish_while_the_hook_saves_are_not_named_as_saved(session: Session) -> None:
     drafts = [session.write(session.temp / f"draft {number}", os.urandom(1_000_000)) for number in range(20)]
     sources = [session.write(session.worktree / f"new{number}.py", os.urandom(1_000_000)) for number in range(20)]
