@@ -428,6 +428,7 @@ def test_restore_all_saves_the_oldest_whole_version(mac: Mac) -> None:
     mac.cloud.add_version(f"{SMALL}.age", seal(_zstd("a thief's own bytes")))
     mac.cloud.add_version(f"{SMALL}.age", b"", "hide")
     mac.cloud.add_version(f"{LARGE}.age", seal(large))
+    mac.cloud.add_version(SMALL, seal(_zstd("planted where the real pack goes")))  # no .age, so it is no pack
     folder = mac.home / "restored"
 
     mac.cloud.failing[f"file download --no-progress b2id://{mac.cloud.versions[7]['fileId']}"] = "connection lost"
