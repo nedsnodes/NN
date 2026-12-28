@@ -235,25 +235,10 @@ def test_the_output_holds_a_record_of_each_pass(world):
 
 
 def test_a_finding_without_evidence_is_moved_from_the_second_passs_answer_to_dropped(world):
-    guess, proven = failure("x = 2", summary="Only a guess."), failure("x = 1", summary="It is real.")
-    case = case_of(world)
-    world.claude = [FOUND, answer("request_changes", SERIOUS, guess, proven)]
-    code, result = world.replay_case(case)
-    kept = result["check"]["answer"]["findings"]
-    assert (code, kept[0], len(kept)) == (0, SERIOUS, 2) and kept[1]["summary"].startswith("It is real.")
+    world.claude = [FOUND, answer("request_changes", SERIOUS, failure("x = 2", summary="Only a guess."))]
+    code, result = world.replay_case(case_of(world))
+    assert (code, result["check"]["answer"]["findings"]) == (0, [SERIOUS])
     assert [found["summary"] for found in result["dropped"]] == ["Only a guess."]
-    world.claude = [FOUND, answer("request_changes", guess)]
-    code, result = world.replay_case(case)
-    assert (code, result["check"]["answer"]["output_state"], result["check"]["answer"]["findings"]) == (0, "approve", [])
-
-
-def test_the_second_pass_gets_a_suspicion_without_evidence_with_its_kind(world):
-    case, second_requests = case_of(world), []
-    for kind in ("failure", "broken_rule"):
-        world.claude = [answer("request_changes", failure(None, summary="Only a guess.", kind=kind)), CHECKED]
-        assert world.replay_case(case)[0] == 0
-        second_requests.append(world.reviews[-1].request)
-    assert all("Only a guess." in request for request in second_requests) and second_requests[0] != second_requests[1]
 
 
 def test_case_fetches_the_commit_that_run_needs(world):

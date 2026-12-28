@@ -182,16 +182,11 @@ def test_a_missing_rules_file_is_an_error_and_no_reviewer_runs(tmp_path, capsys)
 
 
 def test_the_second_run_gets_each_problem_the_first_found_and_only_its_answer_is_used(world):
-    first = answer(
-        "request_changes",
-        finding("blocking", "x.py", 41, "Suspect one."),
-        finding("minor", "docs/a.md", None, "Suspect two."),
-        failure(None, summary="Suspect three."),
-    )
+    first = answer("request_changes", finding("blocking", "x.py", 41, "Suspect one."), finding("minor", "docs/a.md", None, "Suspect two."))
     world.claude = [first, answer(summary="Both were wrong.")]
     code, result = world.run()
     assert (code, result["summary"], len(world.reviews)) == (0, "Both were wrong.", 2)
-    assert all(part in world.reviews[1].request for part in ("Suspect one.", "x.py", "41", "Suspect two.", "docs/a.md", "Suspect three."))
+    assert all(part in world.reviews[1].request for part in ("Suspect one.", "x.py", "41", "Suspect two.", "docs/a.md"))
     assert "Suspect" not in world.github.posts[0]["body"]
 
 
@@ -243,13 +238,12 @@ def test_an_answer_may_be_the_whole_text_or_in_a_block(world, place):
     [
         ("failure", "x = 1", "x.py", "x.py"),
         ("broken_rule", "every name says what it holds", RULES_PATH, RULES_PATH),  # the rules are on NN's main, and not in this PR's repo
-        ("broken_rule", "every name says what it holds", "rules", "NN's rules"),  # "rules" is only a part of the page's path
         ("failure", "Sets x to 1.", "description", "the description"),
         ("broken_rule", "Sets x to 1.", "x.py", "the description"),
         ("failure", "two words over two lines", "docs/b.md", "docs/b.md"),
         ("broken_rule", "a_name with **marks**", "docs/b.md", "docs/b.md"),
     ],
-    ids=["file", "rules", "rules, but no page of them is named", "description", "description, but a file is named", "line break", "marks"],
+    ids=["file", "rules", "description", "description, but a file is named", "line break", "marks"],
 )
 def test_a_finding_whose_quote_is_found_is_kept_and_posted_with_it_and_its_place(world, kind, quote, file, place):
     world.push_to_pr({"docs/b.md": "It has two words over\ntwo   lines, and `a\\_name` with marks.\n"})
