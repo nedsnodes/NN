@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import json
 import subprocess
-from datetime import datetime
+from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
@@ -16,6 +16,7 @@ from nn.agent_systems.mini_agents.mini_agent_start.mini_agent_start import (
     build_mini_agent_start_parser,
     parse_mini_agent_answer,
     read_mini_agent_setup,
+    run_mini_agent_job,
     run_mini_agent_start_cli,
 )
 from nn.common.tests.claude_output__common import claude_output
@@ -385,3 +386,64 @@ def test_a_broken_pack_prompt_file_is_a_start_error_naming_it(tmp_path: Path, mo
     monkeypatch.setattr(mas, "MINI_AGENT_START_PROMPT_FILE", tmp_path / "missing__prompt.md")
     with pytest.raises(MiniAgentStartError, match="missing__prompt.md"):
         build_mini_agent_context_pack(setup, tmp_path)
+
+
+RUN_LOG_FOLDER = Path(".local/state/NN_logs/agent_systems/mini_agent_runs")
+RUN_LOG_COSTS = {"cost_usd", "input_tokens", "cache_read_input_tokens", "cache_creation_input_tokens", "output_tokens"}
+RUN_LOG_FIELDS = RUN_LOG_COSTS | {
+    *("at", "kind", "model", "pack_sha256", "effort", "seconds", "output_state", "program", "run", "session", "started_by", "checkout")
+}
+
+
+@pytest.fixture
+def run_log_home(tmp_path: Path, monkeypatch) -> Path:
+    """An empty HOME, with the log of the runs turned on."""
+    home = tmp_path / "home"
+    home.mkdir()
+    monkeypatch.setenv("HOME", str(home))
+    monkeypatch.delenv("PYTEST_VERSION", raising=False)
+    return home
+
+
+def _run_job(tmp_path: Path, runner: FakeRunner) -> dict:
+    setup = read_mini_agent_setup(_setup(tmp_path))
+    pack = build_mini_agent_context_pack(setup, tmp_path)
+    return run_mini_agent_job(setup, pack, "Review this.", cwd=tmp_path, pack_dir=tmp_path / "packs", runner=runner)
+
+
+def test_each_run_appends_a_line_to_the_log_of_its_UTC_day(tmp_path: Path, run_log_home: Path) -> None:
+    runners = [
+        FakeRunner(stdout=claude_output('{"output_state": "approve"}')),
+        FakeRunner(stdout="not json", returncode=1, stderr="boom"),
+        FakeRunner(raises=subprocess.TimeoutExpired("claude", 60)),
+    ]
+    first_day = datetime.now(UTC).date()
+    results = [_run_job(tmp_path, runner) for runner in runners]
+    last_day = datetime.now(UTC).date()
+    assert [(result["state"], result["output_state"]) for result in results] == [("pass", "answered"), ("no_answer", "error"), ("timed_out", "error")]
+
+    files = sorted((run_log_home / RUN_LOG_FOLDER).iterdir())
+    assert {file.name for file in files} <= {f"{first_day}.jsonl", f"{last_day}.jsonl"}  # two files only if midnight passes
+    lines = [json.loads(line) for file in files for line in file.read_text(encoding="utf-8").splitlines()]
+    assert len(lines) == len(results)
+    for line, result in zip(lines, results, strict=True):
+        assert RUN_LOG_FIELDS <= set(line)
+        assert (line["kind"], line["model"], line["output_state"]) == ("code-review", "claude-sonnet-5-5", result["output_state"])
+        assert [name for name in RUN_LOG_COSTS if result.get(name) is None and line[name] is not None] == []
+
+
+@pytest.mark.parametrize("log", ["a file is in the folder's place", "PYTEST_VERSION is set"])
+def test_a_run_without_a_log_line_returns_the_same_result(tmp_path: Path, run_log_home: Path, monkeypatch, capsys, log: str) -> None:
+    runner = FakeRunner(stdout=claude_output('{"output_state": "approve", "findings": []}'))
+    if log == "PYTEST_VERSION is set":
+        monkeypatch.setenv("PYTEST_VERSION", "9")
+        stderr_lines = 0
+    else:
+        (run_log_home / RUN_LOG_FOLDER).parent.mkdir(parents=True)
+        (run_log_home / RUN_LOG_FOLDER).write_text("", encoding="utf-8")
+        stderr_lines = 1
+    result = _run_job(tmp_path, runner)
+    assert (result["state"], result["output_state"], result["answer"]) == ("pass", "answered", {"output_state": "approve", "findings": []})
+    assert len(capsys.readouterr().err.splitlines()) == stderr_lines
+    if log == "PYTEST_VERSION is set":
+        assert list(run_log_home.iterdir()) == []
