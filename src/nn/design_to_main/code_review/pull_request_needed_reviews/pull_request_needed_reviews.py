@@ -249,8 +249,12 @@ class ReviewState:
         return None if has_read_it else decider
 
     def has_looked_since(self, other: str, name: str) -> bool:
-        """Whether other has reviewed the head and, if name's open request is on the head too, did so after that request."""
-        return other in self.on_head and (name not in self.second_looks or self.on_head[other].order > self.before[name].order)
+        """Whether other has reviewed the head and, if name's open request is on the head too, did so after that request and with
+        another description: in one round, the slower reviewer posts later without having read the author's answer."""
+        if other not in self.on_head or name not in self.second_looks:
+            return other in self.on_head
+        review, request = self.on_head[other], self.before[name]
+        return review.order > request.order and review.description != request.description
 
     @property
     def undecided(self) -> list[str]:
