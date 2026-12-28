@@ -1126,6 +1126,8 @@ def test_a_long_program_file_is_named_once_a_session_and_only_if_the_branch_chan
     session.write(grows, "x\n" * 802)
     _git(session.worktree, "add", ".")
     for command in (["check_changes", "--staged"], ["check_changes", "--base", "origin/main"], ["check_path", grows]):
+        if "--base" in command:
+            commit()  # the merge gate judges what is committed: now a long file that main doesn't have
         assert run_command(command, session.worktree, session.home) == 0
         assert "length" not in capsys.readouterr().out
     assert _keep(session, session.worktree / old, "Its parts share one table.") == 0
