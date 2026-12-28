@@ -340,6 +340,7 @@ IN_PLACE_OF_CODE = {
         "dropped",
     ),
     "draft_only_a_mark": ("draft", "$ old", "old", "- old", "$ old", None),
+    "draft_only_a_heading_mark": ("draft", "$ old", "old", "# old", "$ old", None),
     "draft_only_a_mark_above": ("draft", "$ old\n$ low", "old\nlow", "- old\nlow NN Glossary", "$ old\n$ low NN Glossary", None),
     "draft_item_added": ("draft", "$ old", "old", "old\n- new", "$ old\n$ new", None),
     "draft_number_added": ("draft", "$ old", "old", "1. old", "$ 1. old", None),
