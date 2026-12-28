@@ -11,22 +11,13 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
 from nn_gdocs.cold_read_check import cold_read_line
+from nn_gdocs.doc_body_elements__common import CODE_BLOCK_EDGE, _has_deletion_marker, _has_insertion_marker, select_tab, utf16_len
+from nn_gdocs.doc_header_lines__common import resolve_write_mode
 from nn_gdocs.doc_name_links import DocNameLinker, InlineLinkSpan, delete_kept_titles
-from nn_gdocs.doc_text_index import (
-    _HEADING_STYLES,
-    CODE_BLOCK_EDGE,
-    TextAround,
-    _code_block_ranges,
-    _has_deletion_marker,
-    _has_insertion_marker,
-    _is_monospace_font,
-    _paragraph_text,
-    fence_after,
-    resolve_write_mode,
-    select_tab,
-    text_snippet,
-    utf16_len,
-)
+from nn_gdocs.doc_paragraph_marks__common import _HEADING_STYLES, fence_after
+from nn_gdocs.doc_paragraph_place__common import TextAround, _code_block_ranges, _paragraph_text
+from nn_gdocs.doc_text_index import text_snippet
+from nn_gdocs.doc_text_styles__common import _is_monospace_font
 from nn_gdocs.google_docs_client import WriteResult, _api_range, doc_name_linker, doc_url, extract_folder_id
 from nn_gdocs.nn_agents_config import nn_folder, scratchpad_id, website_docs
 from nn_gdocs.nn_gdocs_errors import SuggestTagRefusedError

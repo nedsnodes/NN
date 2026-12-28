@@ -21,7 +21,8 @@ import sys
 from collections.abc import Callable, Sequence
 from typing import Any
 
-from nn_gdocs.doc_text_index import fence_after, short_links_as_words
+from nn_gdocs.doc_paragraph_marks__common import fence_after
+from nn_gdocs.doc_text_index import short_links_as_words
 from nn_gdocs.nn_gdocs_errors import TargetNotFoundError
 
 MAX_ON_CHARS = 200  # A comment can be anchored on a whole table; this is enough to find the place.

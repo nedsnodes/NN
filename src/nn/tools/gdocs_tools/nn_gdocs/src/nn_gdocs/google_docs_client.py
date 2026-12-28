@@ -31,6 +31,7 @@ from pydantic import BaseModel, Field
 from nn_gdocs.agent_oauth_tokens import load_credentials, resolve_account
 from nn_gdocs.cold_read_check import check_cold_read, cold_read_line, cold_read_text
 from nn_gdocs.comment_text_gone import comments_with_text_gone
+from nn_gdocs.doc_body_elements__common import TextRange, select_tab, utf16_len
 from nn_gdocs.doc_drive_values import DriveValues, parse_drive_values, shown_doc_values, text_fingerprint
 from nn_gdocs.doc_header_edit import (
     HEADER_DIRECT_REASON,
@@ -41,6 +42,7 @@ from nn_gdocs.doc_header_edit import (
     notified_agents,
     suggestion_is_header_only,
 )
+from nn_gdocs.doc_header_lines__common import _first_horizontal_rule_index, loses_header_lines, resolve_write_mode
 from nn_gdocs.doc_name_links import (
     CodeFontVerdict,
     DocNameLinker,
@@ -52,37 +54,20 @@ from nn_gdocs.doc_name_links import (
     load_doc_titles,
     load_glossary_terms,
 )
+from nn_gdocs.doc_paragraph_marks__common import LIST_MARKER, fence_after, split_heading_marks, split_list_markers
+from nn_gdocs.doc_paragraph_place__common import ParagraphPlace, TextAround, paragraph_at, text_around
 from nn_gdocs.doc_read_trim import threads_awaiting_agent
 from nn_gdocs.doc_text_index import (
-    GREEN_TERM_STYLE,
-    LIST_MARKER,
-    ParagraphPlace,
-    TextAround,
-    TextRange,
-    _first_horizontal_rule_index,
     body_end_index,
     body_ends_in_link,
     build_char_index_map,
-    code_look_at,
-    fence_after,
     find_text_range,
-    has_code_font,
-    has_words_in_code_font,
     is_item_with_mark,
-    loses_header_lines,
-    paragraph_at,
-    resolve_write_mode,
-    select_tab,
     short_links_as_words,
     split_at_line_breaks,
-    split_heading_marks,
-    split_list_markers,
-    styles_not_to_take,
-    styles_taken_at,
-    text_around,
-    utf16_len,
     without_outer_lines,
 )
+from nn_gdocs.doc_text_styles__common import GREEN_TERM_STYLE, code_look_at, has_code_font, has_words_in_code_font, styles_not_to_take, styles_taken_at
 from nn_gdocs.export_doc_markdown import render_accepted_markdown
 from nn_gdocs.ignored_accounts__common import IgnoredAccounts, resolve_ignored_accounts
 from nn_gdocs.junk_doc_check import junk_refusals
