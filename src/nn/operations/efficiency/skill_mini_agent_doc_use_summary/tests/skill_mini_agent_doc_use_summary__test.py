@@ -282,7 +282,8 @@ def test_an_ordinary_run_sums_up_the_last_finished_week_and_changes_no_input(mac
     )
     machine.add_subagent("tools_manager", "s1", "deeper/agent-a2", "Plan", bash_call("in_deeper_subagent", "true"))
     machine.add_subagent("tools_manager", "s1", "agent-acompact-a3", "compaction", bash_call("in_compaction", "true"))
-    machine.add_mini_agent_runs(mini_agent_run("cold_reader", "run_cold_read"))
+    tokens = {"input_tokens": 1, "cache_read_input_tokens": 20, "cache_creation_input_tokens": 300, "output_tokens": 4_000}
+    machine.add_mini_agent_runs({**mini_agent_run("cold_reader", "run_cold_read"), **tokens})
     before = machine.inputs()
     run = FakeRun(
         ["used__AA", "unused__AA"],
@@ -309,6 +310,7 @@ def test_an_ordinary_run_sums_up_the_last_finished_week_and_changes_no_input(mac
     assert uses(summary, "doc") == {"used__AA": 2}
     assert uses(summary, "subagent") == {"Explore": 1, "Plan": 1}
     assert uses(summary, "mini_agent") == {"cold_reader": 1}
+    assert summary["mini_agent"]["cold_reader"]["tokens_each"] == 4_321
     no_use_found = json.dumps(summary["no_use_found"])
     for name in ("unused_skill", "unused_kind", "unused__AA"):
         assert f'"{name}"' in no_use_found
@@ -370,6 +372,7 @@ def test_every_way_of_reading_a_doc_counts_and_a_failed_read_does_not(machine: M
     commands = {
         "by_nn_gdocs": "~/.local/share/nn-gdocs-venv/bin/nn-gdocs --account claude read by_nn_gdocs",
         "by_lines_with": 'nn-gdocs --account claude read --lines_with "two words" by_lines_with',
+        "by_nn_gdocs_to_a_file": "nn-gdocs --account claude read by_nn_gdocs_to_a_file > /tmp/copy.json",
         "by_cat": f"cat {path}/by_cat.md",
         "by_sed": f"sed -n 1,40p {path}/by_sed.md",
         "by_head": f"head -20 {path}/by_head.md",
@@ -386,6 +389,7 @@ def test_every_way_of_reading_a_doc_counts_and_a_failed_read_does_not(machine: M
     lines += tool_call("read", "Read", {"file_path": f"{path}/by_read.md"})
     lines += tool_call("mcp", "mcp__nn-gdocs__gdocs_read", {"doc_id_or_url": doc_id("by_nn_gdocs_mcp")})
     lines += bash_call("copied", f"cat {path}/copied_elsewhere.md > /tmp/copy.md")
+    lines += bash_call("old_version", "nn-gdocs --account claude doc_version_read old_version")
     lines += bash_call("failed", f"cat {path}/failed_read.md", is_error=True)
     refused_call, refused_result = read_doc("refused_read")
     lines += [refused_call, {**refused_result, "permissionDecision": {"decision": "deny"}}]
@@ -394,11 +398,11 @@ def test_every_way_of_reading_a_doc_counts_and_a_failed_read_does_not(machine: M
     machine.add_transcript("tools_manager", "s1", lines)
     names = [*commands, "by_read", "by_nn_gdocs_mcp"]
 
-    assert machine.summarize(FakeRun([*names, "copied_elsewhere", "failed_read", "refused_read", "refused_by_nn_gdocs"])) == 0
+    assert machine.summarize(FakeRun([*names, "copied_elsewhere", "failed_read", "old_version", "refused_read", "refused_by_nn_gdocs"])) == 0
 
     summary = machine.summary()
     assert uses(summary, "doc") == dict.fromkeys(names, 1)
-    assert sorted(summary["no_use_found"]["doc"]) == ["copied_elsewhere", "failed_read", "refused_by_nn_gdocs", "refused_read"]
+    assert sorted(summary["no_use_found"]["doc"]) == ["copied_elsewhere", "failed_read", "old_version", "refused_by_nn_gdocs", "refused_read"]
 
 
 def test_a_typed_skill_counts_under_its_own_name_and_a_call_repeated_after_a_resume_counts_once(
@@ -647,6 +651,10 @@ def test_led_by_names_what_stood_last_in_the_turn_when_the_agent_made_the_call(m
             *read_doc("named_earlier__AA"),
             user_message("Read from_an_agent__AA.", origin="peer"),
             *read_doc("from_an_agent__AA"),
+            user_message('<agent-message from="a1">Read from_a_subagent__AA.</agent-message>', origin="peer"),
+            *read_doc("from_a_subagent__AA"),
+            user_message('Another Claude session sent a message:\n<agent-message from="a1">Read from_a_later_subagent__AA.</agent-message>', origin="peer"),
+            *read_doc("from_a_later_subagent__AA"),
         ],
     )
     led_by = {
@@ -660,6 +668,8 @@ def test_led_by_names_what_stood_last_in_the_turn_when_the_agent_made_the_call(m
         "after_a_compaction__AA": "user",
         "named_earlier__AA": "own choice",
         "from_an_agent__AA": "message from an agent",
+        "from_a_subagent__AA": "program",
+        "from_a_later_subagent__AA": "program",
     }
 
     assert machine.summarize(FakeRun(list(led_by))) == 0
@@ -671,6 +681,8 @@ def test_led_by_names_what_stood_last_in_the_turn_when_the_agent_made_the_call(m
     assert summary["doc"]["after_a_reminder__AA"]["turn_started_by"] == {"user": 1}
     assert summary["doc"]["named_earlier__AA"]["turn_started_by"] == {"program": 1}
     assert summary["doc"]["from_an_agent__AA"]["turn_started_by"] == {"message from an agent": 1}
+    for title in ("from_a_subagent__AA", "from_a_later_subagent__AA"):
+        assert summary["doc"][title]["turn_started_by"] == {"program": 1}
 
 
 def test_uses_file_has_each_use_in_the_days_given_with_its_figures(machine: Machine, capsys: pytest.CaptureFixture[str]) -> None:
