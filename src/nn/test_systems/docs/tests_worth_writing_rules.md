@@ -1,4 +1,6 @@
-Parent: [test\_systems\_\_AA](../test_systems__AA.md) · Exports To: src/nn/test\_systems/docs/tests\_worth\_writing\_rules.md · Owner: test\_systems\_manager · Status: #raw · #edit · #last\_edit: 2026-12-27T16:01Z · #last\_fast\_review: 2026-12-27T15:49Z · #last\_full\_review: pending
+Owner: test_systems_manager
+
+Parent: [test\_systems\_\_AA](../test_systems__AA.md)
 
 Read to use: [test\_systems\_\_AA](../test_systems__AA.md)
 

@@ -1,4 +1,6 @@
-Parent: [operations\_\_AA](../operations__AA.md) · Exports To: src/nn/operations/docs/ned\_box\_restart\_\_runbook.md · Owner: operations\_manager · Status: #raw · #edit · #last\_edit: 2026-12-27T12:54Z · #last\_fast\_review: 2026-12-26T23:35Z · #last\_full\_review: 2026-12-26T06:41Z
+Owner: operations_manager
+
+Parent: [operations\_\_AA](../operations__AA.md)
 
 Related: [named\_agent\_lifecycle\_\_HLD](../../agent_systems/named_agents/docs/named_agent_lifecycle__HLD.md) · [setup\_\_AA](../setup/setup__AA.md)
 
