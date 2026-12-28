@@ -224,6 +224,10 @@ def _apply_repo(args: argparse.Namespace, job: Job) -> dict[str, Any]:
     }
 
 
+def _warning_if_unfinished(machine: machine_rename.Machine, job: Job) -> list[str]:
+    return machine_rename.wake_daemon_warning(job) if machine_rename.is_unfinished(machine) else []
+
+
 def _apply_machine(args: argparse.Namespace, job: Job, machine: machine_rename.Machine) -> dict[str, Any]:
     apply = machine_rename.rename_export_config if args.action == EXPORT_CONFIG else machine_rename.rename_machine
     before = len(machine.journal.steps)
@@ -237,7 +241,7 @@ def _apply_machine(args: argparse.Namespace, job: Job, machine: machine_rename.M
             "changed": bool(made),
             "steps": made,
             "by_hand": machine.by_hand,
-            "reasons": [str(refusal)],
+            "reasons": [str(refusal), *_warning_if_unfinished(machine, job)],
             "warnings": machine.warnings,
         }
     return {"output_state": "applied", **report, "reasons": [], "warnings": machine.warnings}
@@ -249,7 +253,7 @@ def undo(docs: docs_rename.Docs, machine: machine_rename.Machine, job: Job) -> d
     try:
         machine_rename.refuse_wrong_undo(machine, job)
     except machine_rename.RenameRefusedError as refusal:
-        return {"output_state": "refused", "changed": False, "reasons": [str(refusal)], "warnings": machine.warnings}
+        return {"output_state": "refused", "changed": False, "reasons": [str(refusal), *_warning_if_unfinished(machine, job)], "warnings": machine.warnings}
     docs_changed, left = docs_rename.undo_doc_steps(docs, [step for step in steps if step["kind"] == docs_rename.DOC_TEXT])
     waits = False
     entries = machine.journal.entries
@@ -263,12 +267,15 @@ def undo(docs: docs_rename.Docs, machine: machine_rename.Machine, job: Job) -> d
         left.append(machine_rename.WAITS_FOR_MOVE)
     if not waits and machine_rename.renamed_agents(machine, steps):
         machine.warnings += machine_rename.files_of_new_names(machine, job)
+    reasons = [f"{len(left)} places were left as they are; they are under left. undo tries them again"] if left else []
+    if waits:  # then undo stopped before the services step, which restarts the daemon
+        reasons += _warning_if_unfinished(machine, job)
     return {
         "output_state": "partly_undone" if left else "undone",
         "changed": True if machine.journal.entries > entries else docs_changed,
         "steps": len(steps),
         "left": left,
-        "reasons": [f"{len(left)} places were left as they are; they are under left. undo tries them again"] if left else [],
+        "reasons": reasons,
         "warnings": machine.warnings,
     }
 
@@ -304,7 +311,7 @@ def _run(args: argparse.Namespace, job: Job) -> dict[str, Any]:
     return _apply_docs(args, job, journal) if args.action in (TITLES, TEXT) else _apply_machine(args, job, machine)
 
 
-def _how_to_go_on(args: argparse.Namespace) -> list[str]:
+def _how_to_go_on(args: argparse.Namespace, job: Job) -> list[str]:
     if args.action == REPO_FILES:
         return [
             "Some files may be changed already: git status shows them, and the same command goes on from there.",
@@ -312,7 +319,8 @@ def _how_to_go_on(args: argparse.Namespace) -> list[str]:
         ]
     if not args.journal.exists():
         return []
-    return [f"What was done until then is in {args.journal}. Once the cause is gone, the same command goes on from there; undo takes it back."]
+    done = f"What was done until then is in {args.journal}. Once the cause is gone, the same command goes on from there; undo takes it back."
+    return [done, *(machine_rename.wake_daemon_warning(job) if args.action in (MACHINE, UNDO) else [])]
 
 
 def run_rename_or_move_everywhere_cli(argv: Sequence[str] | None = None) -> int:
@@ -325,7 +333,7 @@ def run_rename_or_move_everywhere_cli(argv: Sequence[str] | None = None) -> int:
         output = _run(args, job)
     except Exception as error:  # noqa: BLE001
         may_have_changed = job is not None and not isinstance(error, DecisionsClashError) and args.action not in (PLAN, CHECK) and not args.dry_run
-        reasons = [f"{type(error).__name__}: {error}", *(_how_to_go_on(args) if may_have_changed else [])]
+        reasons = [f"{type(error).__name__}: {error}", *(_how_to_go_on(args, job) if job is not None and may_have_changed else [])]
         output = {"output_state": "error", "changed": None if may_have_changed else False, "reasons": reasons, "warnings": []}
     return print_tool_output(TOOL_NAME, output, EXIT_CODES)
 
