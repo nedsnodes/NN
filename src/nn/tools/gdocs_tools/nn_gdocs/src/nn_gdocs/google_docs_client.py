@@ -1141,10 +1141,7 @@ class Replacement:
             return None
         words = split_at_line_breaks(self.raw, self.target, tab_id=self.tab_id, tab_id_only=self.tab_id_only)
         lines = self.plain_text.split("\n")
-        changed: Collection[int] = range(len(words))  # the numbers of the old paragraphs that the new text replaces
-        if 1 < len(lines) == len(words):
-            marked = _normalize_docs_text(self.text, keeps_number_marks=True).split("\n")
-            changed = self._lines_that_change(words, marked, self._fences(marked)).keys()
+        changed = range(len(words)) if self._replaced_lines is None else self._replaced_lines
         replaced = [words[n] for n in changed]
         is_whole_start = 0 not in changed or first.at_start or (first.at_text_end and not words[0].text)
         is_whole_end = len(words) - 1 not in changed or last.at_text_end or (last.at_start and not words[-1].text)
@@ -1164,6 +1161,13 @@ class Replacement:
             is_all_fenced &= bool(was_open or fence or not line.strip())
         return "kept" if len(lines) != len(words) and not is_all_fenced else None
 
+    @functools.cached_property
+    def _replaced_lines(self) -> Collection[int] | None:
+        """With as many new lines as paragraphs, and more than one: the numbers of those that aren't the same as before."""
+        words = split_at_line_breaks(self.raw, self.target, tab_id=self.tab_id, tab_id_only=self.tab_id_only)
+        lines = _normalize_docs_text(self.text, keeps_number_marks=True).split("\n")
+        return self._lines_that_change(words, lines, self._fences(lines)).keys() if 1 < len(lines) == len(words) else None
+
     def _is_code(self, words: TextRange) -> bool:
         body = _tab_body(self.raw, self.tab_id, self.tab_id_only)
         is_term = self.names is not None and self.names.takes_green(text_around(body, words.start_index, words.end_index))  # it has the font of code
@@ -1174,7 +1178,8 @@ class Replacement:
         """What to tell the caller about the font. With a verdict, only if the text lands in code."""
         if not self.code_font or self.verdict and not self._lands_in_code(self.target.start_index, self.target.end_index):
             return None
-        return self.verdict or CodeFontVerdict(self.code_font, self.plain_text)
+        text = "\n".join(line for n, line in enumerate(self.plain_text.split("\n")) if self._replaced_lines is None or n in self._replaced_lines)
+        return self.verdict or CodeFontVerdict(self.code_font, text)
 
     @property
     def restyles_last_paragraph(self) -> bool:

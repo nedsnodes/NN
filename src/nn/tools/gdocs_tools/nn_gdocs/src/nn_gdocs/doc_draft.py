@@ -16,7 +16,7 @@ import json
 import re
 import shlex
 import sys
-from collections.abc import Collection, Mapping, Sequence
+from collections.abc import Callable, Collection, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any, Self
@@ -24,7 +24,7 @@ from typing import Any, Self
 from nn_gdocs.cold_read_check import cold_read_line
 from nn_gdocs.doc_change_list_apply import ChangeMode, apply_doc_change_list
 from nn_gdocs.doc_header_edit import is_header_only
-from nn_gdocs.doc_name_links import CodeFontVerdict
+from nn_gdocs.doc_name_links import CodeFontVerdict, DocNameLinker
 from nn_gdocs.doc_text_index import (
     CODE_BLOCK_EDGE,
     LIST_MARKER,
@@ -42,11 +42,12 @@ from nn_gdocs.doc_text_index import (
     select_tab,
     short_links_as_words,
     shown_list_marks,
+    text_around,
     utf16_len,
 )
 from nn_gdocs.google_docs_client import GoogleDocsClient, doc_name_linker, doc_url, how_to_change
 from nn_gdocs.nn_gdocs_errors import ExportTargetExistsError, RevisionConflictError, WriteUnconfirmedError
-from nn_gdocs.numbered_lines import ITEM_LINE_RE, NUMBERED_LINE_RE
+from nn_gdocs.numbered_lines import ITEM_LINE_RE, NUMBERED_LINE_RE, SettledText, settle_insertion, split_number_marks
 
 _HEADING_MARKS = {"TITLE": "# ", **{f"HEADING_{n}": "#" * n + " " for n in range(1, 7)}}
 _ADDRESS = r"\(https?://(?:[^()\s]|\([^()\s]*\))+\)"
@@ -570,7 +571,17 @@ class _ChangeFinder:
     New text is collected by its doc index first, because several changes can add some at one place.
     """
 
-    def __init__(self, raw: dict[str, Any], lines: list[DraftLine], *, is_edit: bool, edits_header: bool, tab_id: str | None, tab_id_only: bool) -> None:
+    def __init__(
+        self,
+        raw: dict[str, Any],
+        lines: list[DraftLine],
+        *,
+        names: DocNameLinker,
+        is_edit: bool,
+        edits_header: bool,
+        tab_id: str | None,
+        tab_id_only: bool,
+    ) -> None:
         doc_tab, _ = select_tab(raw, tab_id=tab_id, id_only=tab_id_only)
         body = doc_tab.get("body", {}).get("content", [])
         self.text, self.starts, *_, self.links = _build_char_index_map_with_links(body, skip_suggested_insertions=is_edit)
@@ -578,6 +589,8 @@ class _ChangeFinder:
         self.body = body
         self.list_marks = shown_list_marks(body, doc_tab.get("lists") or {})
         self.place_at = lambda index: paragraph_at(raw, index, tab_id=tab_id, tab_id_only=tab_id_only)
+        self.settle_at = functools.partial(settle_insertion, raw, tab_id=tab_id, tab_id_only=tab_id_only)
+        self.names = names
         self.is_edit = is_edit
         self.chips = {at for line in lines for part in (line, *line.cells) for at in part.chips}
         self.types_indented = _keeps_marks_as_typed(raw)  # the lines of a file's exact text
@@ -592,6 +605,7 @@ class _ChangeFinder:
         for line in lines:
             self.fences.append(fence_after(line.text, self.fences[-1]))
         self.added: dict[int, list[str]] = {}
+        self.changed: set[int] = set()  # the numbers of the lines that get other text
         self.inserts: dict[int, dict[str, Any]] = {}  # doc index -> the text to add there, and the options of its change
         self.restyled: set[int] = set()  # the numbers of the lines that get another kind
         self.found = DraftChanges()
@@ -601,6 +615,7 @@ class _ChangeFinder:
         """The changes that make new of the doc's lines. to says which lines change."""
         originals = [line.original for line in new]
         self.added = to.added
+        self.changed = {n for n, now in to.now.items() if now is not None}
         gone = {n for n, now in to.now.items() if now is None}
         fenced = _fenced_lines(new)
         fences: list[str | None] = [None]  # the code fence that is open above each new line
@@ -638,11 +653,15 @@ class _ChangeFinder:
         Lines that change, go or come right after each other are judged as if one change replaced them all: see Replacement.code_font.
         """
         runs = [_ChangedRun()]
+        gone = {n for n, now in to.now.items() if now is None}
+        off_list = {self.lines[n].start for n, now in to.now.items() if self.lines[n].number and now is not None and not _TYPED_NUMBER_RE.match(now)}
+        settle_at = functools.partial(self.settle_at, without_items=off_list)
         at = 0  # the number of the new line
         for n in range(len(self.lines) + 1):
             if added := len(to.added.get(n, [])):
                 runs[-1].numbers.append(n)
-                runs[-1].new += [_NewLine(new[k], self._mark_of_added(new[k], is_fenced=fenced[k]), fenced[k]) for k in range(at, at + added)]
+                here = slice(at, at + added)
+                runs[-1].new += map(_NewLine, new[here], self._marks_of_added(n, new[here], fenced[here], gone, settle_at), fenced[here])
                 at += added
             line = self.lines[n] if n < len(self.lines) else None
             now = None if line is None or (n in to.now and to.now[n] is None) else new[at]
@@ -660,7 +679,16 @@ class _ChangeFinder:
         return {n: verdict for run in runs if (verdict := run.verdict) for n in run.numbers}
 
     def _has_code_font(self, line: DraftLine) -> bool:
-        return line.newline_at is not None and has_code_font(self.body, TextRange(line.start, line.newline_at))
+        """Whether it is code. A green glossary term has the same font."""
+        if line.newline_at is None or not has_code_font(self.body, TextRange(line.start, line.newline_at)):
+            return False
+        return not self.names.takes_green(text_around(self.body, line.start, line.newline_at))
+
+    def _keeps_font_of(self, n: int) -> bool:
+        """Whether line n is code whose words change, and the new lines in hand, right above it, are to have its font."""
+        line, verdict = self.lines[n], self._verdict.get("code_font_verdict")
+        is_kept = verdict is not None and verdict.code_font == "kept" and n in self.changed
+        return is_kept and line.start in self.position_of and self._has_code_font(line) and self._starts_with_text(line)
 
     # One line
 
@@ -754,11 +782,28 @@ class _ChangeFinder:
         is_typed = is_fenced or place.in_code_block or not old.mark and old.text.startswith(mark) or mark != LIST_MARKER and not place.takes_headings
         return "" if is_typed else mark
 
-    def _mark_of_added(self, new: str, *, is_fenced: bool) -> str:
-        """The same for a line that is added. A new list of numbers starts at 1."""
-        found = _MARK_RE.match(new)
-        mark = found[0] if found else "1. " if new.startswith("1. ") else ""
-        return "" if is_fenced or mark != LIST_MARKER and self.types_indented else mark
+    def _marks_of_added(
+        self, n: int, new: Sequence[str], fenced: Sequence[bool], gone: Collection[int], settle_at: Callable[[int, str], SettledText]
+    ) -> list[str]:
+        """The same for lines that are added above line n of the doc, where a number can also join the list beside it."""
+        above = n - 1
+        while above in gone:
+            above -= 1
+        newline_at = self.lines[above].newline_at if above >= 0 else None
+        text = "\n".join(new)
+        if newline_at is not None:
+            settled, first = settle_at(newline_at, "\n" + text), 1
+        elif n < len(self.lines):
+            settled, first = settle_at(self.lines[n].start, text + "\n"), 0
+        else:
+            return ["" for _ in new]
+        numbers = split_number_marks(settled.text)[1]
+        marks = []
+        for k, (line, is_fenced) in enumerate(zip(new, fenced, strict=True)):
+            found = _MARK_RE.match(line)
+            mark = "1. " if first + k in numbers.items | numbers.new_lists else found[0] if found and line[found.end() :].strip() else ""
+            marks.append("" if is_fenced or mark.startswith("#") and self.types_indented else mark)
+        return marks
 
     def _change_row(self, old: DraftLine, new: str) -> None:
         cells = _row_cells(new)
@@ -860,6 +905,9 @@ class _ChangeFinder:
                 return
             # The empty line that Google keeps at the end takes the new text, below any that was added above it.
             self._insert_lines(newline_at, "\n" + text if newline_at in self.inserts else text, new[0])
+            return
+        if below and n == place and self._keeps_font_of(n):  # behind the line above they would take its font
+            self._insert_lines(below.start, text + "\n", new[0], **ends_list)
             return
         if newline_at is not None and not self._follows_block(above):
             is_typed_item = self.lines[above].is_item and any(map(_INDENTED_ITEM_RE.match, new))
@@ -1234,7 +1282,7 @@ def apply_draft(client: GoogleDocsClient, draft: Path, *, mode: ChangeMode = "au
             )
             return {**nothing, "output_state": "refused", "conflicts": conflicts, "reasons": reasons, "warnings": names.warnings}
         is_edit = resolve_write_mode(raw, mode, tab, tab_id_only)[0] == "EDIT"
-        finder = _ChangeFinder(raw, lines, is_edit=is_edit, edits_header=mode == "auto", tab_id=tab, tab_id_only=tab_id_only)
+        finder = _ChangeFinder(raw, lines, names=names, is_edit=is_edit, edits_header=mode == "auto", tab_id=tab, tab_id_only=tab_id_only)
         found = finder.find(merged, to)
         is_changed = before != [line.text for line in lines]
         is_renumbered = items != [line.shown for line in lines if line.number]

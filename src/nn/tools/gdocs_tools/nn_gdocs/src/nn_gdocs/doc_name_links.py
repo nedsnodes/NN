@@ -91,7 +91,7 @@ class CodeFontVerdict:
         start = next((line for line in self.new_text.split("\n") if line.strip()), "")
         start = f"{start[:40]}..." if len(start) > 40 else start
         command, tab = f"nn-gdocs --account {account}", f" --tab {tab_id}" if tab_id else ""
-        take_back = f"take back each of its suggestions, whose IDs read shows: {command} reject-suggestion {doc_id} --suggestion-id SUGGESTION-ID"
+        take_back = f"take back each of its suggestions, whose IDs read shows: {command} delete-suggestion {doc_id} --suggestion-id SUGGESTION-ID"
         lines = "\\nNEW-LINES" if self.code_font == "kept" else "\\n```\\nNEW-LINES\\n```"
         write_anew = (
             f"run {command} doc_change_list_apply {doc_id}{tab} --changes - with this list as its input: "
