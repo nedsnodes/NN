@@ -26,13 +26,16 @@ Round DECISION_ROUND, and every DECISION_HOLDS_ROUNDS rounds after it, starts on
 "Round N decision by AGENT: DECISION: REASON" (DECISION_LINE) from the author's manager. It isn't needed if no request
 for changes was left open on the commit that was reviewed last, nor for a commit whose reviews have begun.
 
+A PR's first review starts only once its description says what happens to the Git & GitHub docs (git_doc_named__common), if
+the changed files suggest that it changes how NN uses Git or GitHub. Reviewers would block it for that, and cost a round.
+
 --dry-run names the reviews it would start, and starts none. changed then says whether a real run would start any.
 
 Output is one JSON object on stdout: reviews (each reviewer's verdict on the head), findings (of the reviews it ran, each
 with its reviewer), round, couldnt_review, still_running, not_awaited, reasons and next_step. output_state approve (exit 0: the head has the
 approvals it needs, and no request for changes on it is open; next_step may still ask for answers to a late request by
 agy on an earlier commit), planned (exit 0, --dry-run), request_changes, incomplete (a
-review is missing or still running, or the PR conflicts), decision_needed (no review started), not_open or too_large (exit 1), or error (exit 2).
+review is missing or still running, or the PR conflicts), decision_needed or git_doc_needed (no review started), not_open or too_large (exit 1), or error (exit 2).
 """
 
 from __future__ import annotations
@@ -68,6 +71,12 @@ from nn.design_to_main.code_review.pull_request_second_family_review__common imp
     parse_second_family_review_marker,
     read_second_family_review_token,
 )
+from nn.design_to_main.git_and_github.git_doc_named__common import (
+    GIT_COMMAND,
+    build_git_doc_step,
+    find_git_files,
+    says_what_happens_to_git_docs,
+)
 
 PULL_REQUEST_NEEDED_REVIEWS_TOOL_NAME = "pull_request_needed_reviews"
 MERGE_GATE_LAUNCHER = "/usr/local/bin/nn-merge-gate"
@@ -89,7 +98,17 @@ DECISIONS = ("take out", "split", "rewrite", "go on")
 DECISION_LINE = re.compile(
     rf"^[^\w\n]*Round (\d+) decision by [\w-]+[^\w\n]+(?:{'|'.join(DECISIONS)})[^\w\n]+\w", re.IGNORECASE | re.MULTILINE
 )  # all on one line, with a reason
-EXIT_CODES = {"approve": 0, "planned": 0, "request_changes": 1, "incomplete": 1, "decision_needed": 1, "not_open": 1, "too_large": 1, "error": 2}
+EXIT_CODES = {
+    "approve": 0,
+    "planned": 0,
+    "request_changes": 1,
+    "incomplete": 1,
+    "decision_needed": 1,
+    "git_doc_needed": 1,
+    "not_open": 1,
+    "too_large": 1,
+    "error": 2,
+}
 
 UNAWAITED_AGY_HELP = (
     " It doesn't wait for agy, unless codex wrote the PR or can't review, or agy breaks a tie. So agy's review may still run, and post, after this command"
@@ -354,6 +373,19 @@ def read_mergeable(gh: GhRunner, repo: str, number: int, pr: dict, sleep: Callab
     return mergeable
 
 
+def read_git_files(gh: GhRunner, repo: str, number: int) -> list[str]:
+    """The PR's changed files because of which it seems to change how NN uses Git or GitHub."""
+    pages = json.loads(gh(["api", "--paginate", "--slurp", f"repos/{repo}/pulls/{number}/files?per_page=100"]))
+    files = [file for page in pages for file in page]
+    changed = [name for file in files for name in (file.get("previous_filename"), file["filename"]) if name]
+
+    def changes_git_command(file: dict) -> bool:
+        lines = (file.get("patch") or "").splitlines()  # a binary file has no patch
+        return any(line.startswith(("+", "-")) and re.search(GIT_COMMAND, line) for line in lines)
+
+    return find_git_files(changed, [file["filename"] for file in files if changes_git_command(file)])
+
+
 def build_conflict_step(base: str) -> str:
     return (
         f"1. In the PR's worktree, run: git fetch origin && git merge origin/{base}\n"
@@ -495,6 +527,16 @@ def run_needed_reviews(
         result.output_state = "decision_needed"
         result.reasons.append(f"PR {number} has had {state.round - 1} rounds of reviews, and its description has no decision for round {state.round}")
         result.next_step = build_decision_step(state.round, has_open_findings=False)
+        return
+    is_first_review = not state.on_head and last is None
+    if is_first_review and not says_what_happens_to_git_docs(pr.get("body") or "") and (git_files := read_git_files(gh, repo, number)):
+        result.output_state = "git_doc_needed"
+        named = ", ".join(git_files[:5]) + (", ..." if len(git_files) > 5 else "")
+        result.reasons.append(
+            f"PR {number} may change how NN uses Git or GitHub, because it changes {named}, and its description says nothing about the Git & GitHub docs, "
+            "so no review was started: the reviewers would send it back"
+        )
+        result.next_step = f"{build_git_doc_step()}\nThen run this command again. It needs no new commit: gh pr edit {number} --repo {repo} --body-file FILE changes the description."
         return
     needed = find_missing_reviewers(state)
     if result.dry_run:
