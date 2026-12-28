@@ -41,7 +41,9 @@ _NN_PROGRAM = re.compile(
 )
 _MCP_TOOL_START = "mcp__nn-gdocs__"
 # These print what other programs told agents: this one, and those that search the transcripts.
-_MESSAGE_QUOTER = re.compile(r"-m\s+nn\.(?:\w+\.)*(?:tool_message_cold_read|transcript_search|transcript_sweep|root_cause_signs|failed_calls_digest)\b")
+_MESSAGE_QUOTER = re.compile(
+    r"-m\s+nn\.(?:\w+\.)*(?:tool_message_cold_read|transcript_search|user_dialog_search|transcript_sweep|root_cause_signs|failed_calls_digest)\b"
+)
 _HELP_OR_TEST = re.compile(r"(?<!\S)--help\b|\bpytest\b|\baffected_tests_run\b|-m\s+nn\.test_systems\.|__test\.py\b")
 _GIT_HISTORY = re.compile(r"\bgit\s+(?:-\S+\s+(?:[^\s-]\S*\s+)?)*(?:show|diff|log|grep|blame)\b|\bgh\s+pr\s+diff\b")
 _COMMAND_START = re.compile(r"(?:(?:do|then|else|time|sudo|!|\{|\w+=\S*)\s+)*")
