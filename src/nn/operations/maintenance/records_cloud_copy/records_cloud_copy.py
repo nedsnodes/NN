@@ -86,6 +86,7 @@ def run_records_cloud_copy_cli(
         if args.command == "upload":
             job = CloudCopyUpload(files, run, started, public_key_file)
             if args.dry_run:
+                job.check_keys()
                 planned = [f"upload {job.name_in_bucket(pack)}" for pack in job.find_new_packs()]
                 return {"output_state": "uploaded", "dry_run": True, "changed": bool(planned), "planned_actions": planned}
             return job.upload()

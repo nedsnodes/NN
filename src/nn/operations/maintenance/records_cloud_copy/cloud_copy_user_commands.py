@@ -236,6 +236,8 @@ def restore_pack(master: Backblaze, run: Runner, secret: str, versions: list[dic
 
 def restore_all(run: Runner, terminal: UserTerminal, target: Path, on_mac: bool) -> dict[str, Any]:
     """Save every pack of the bucket in target. It works on any computer, also when nothing of the Mac is left."""
+    for program in ("zstd", "age"):  # a new computer may not have them, and without them every download would be for nothing
+        run_command(run, [program, "--version"])
     try:
         master_id = terminal.ask("keyID of the master key: ").strip()
         master = Backblaze(run, master_id, terminal.ask_hidden("applicationKey of the master key (it stays invisible): ").strip())
@@ -245,6 +247,10 @@ def restore_all(run: Runner, terminal: UserTerminal, target: Path, on_mac: bool)
             empty_clipboard(run)
     if not secret:
         raise CommandFailed("no secret encryption key was given")
+    try:
+        run_command(run, ["age-keygen", "-y"], input=f"{secret}\n")  # a mistyped key has a wrong checksum
+    except CommandFailed as error:
+        raise CommandFailed(f"this isn't a secret encryption key: {str(error).replace(secret, 'THE_KEY')}. Nothing was downloaded") from None
     buckets = [bucket["bucketName"] for bucket in json.loads(master.call("bucket", "list", "--json"))]
     by_name: dict[str, list[dict[str, Any]]] = {}
     for bucket in buckets:

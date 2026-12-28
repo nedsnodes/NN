@@ -131,13 +131,16 @@ class CloudCopyUpload:
             self.can_tell = False
         return self.can_tell
 
-    def upload_and_compare(self) -> None:
+    def check_keys(self) -> None:
         if not self.files.storage_key.exists():
             raise CommandFailed(f"there is no storage key. The user makes it with: {COMMAND} storage_set_up")
         if not self.public_key_file.exists():
             raise CommandFailed(
                 f"there is no public key in the repo. The user makes it with: {COMMAND} encryption_key_make. Then an agent copies it into the repo"
             )
+
+    def upload_and_compare(self) -> None:
+        self.check_keys()
         key = json.loads(self.files.storage_key.read_text(encoding="utf-8"))
         self.bucket = key["bucket"]
         self.storage = Backblaze(self.run, key["key_id"], key["key"])
