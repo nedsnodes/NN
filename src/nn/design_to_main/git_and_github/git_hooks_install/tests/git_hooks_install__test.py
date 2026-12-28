@@ -1075,12 +1075,13 @@ def test_a_commit_that_holds_something_private_is_refused_also_when_a_later_one_
         assert not private_machine.remote(ref)
 
 
-def test_a_private_file_that_a_commit_only_renames_is_refused(private_machine):
+def test_a_private_file_that_a_commit_only_renames_or_puts_in_the_place_of_another_is_refused(private_machine):
     commit_files(private_machine, old__bin=PRIVATE_FILE)
     private_machine.push("--no-verify", f"{ME}/task")
     private_machine.git(private_machine.worktree, "mv", "old.bin", "new.bin")
     commit = commit_files(private_machine)
-    assert refused_as_private(private_machine.push(f"{ME}/task", check=False), commit[:7], "new.bin")
+    changed = commit_files(private_machine, f=PRIVATE_FILE)
+    assert refused_as_private(private_machine.push(f"{ME}/task", check=False), commit[:7], "new.bin", changed[:7])
 
 
 def test_the_steps_of_the_refusal_take_everything_private_out(private_machine):
