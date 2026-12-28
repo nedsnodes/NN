@@ -980,9 +980,9 @@ def test_a_state_file_from_before_suggestion_replies_does_not_send_the_old_ones(
     assert events == []
 
 
-def _header(owner: str = "nn-leader", names: str = "", last_edit: str = "2026-12-08T22:00Z") -> str:
+def _header(owner: str = "nn-leader", names: str = "") -> str:
     entry = f" · Notified of user edits: {names}" if names else ""
-    return f"Index: NN Working Docs · Owner: {owner}{entry} · Status: #placeholder · #edit · #last_edit: {last_edit}"
+    return f"Index: NN Working Docs · Owner: {owner}{entry} · Status: #placeholder · #edit"
 
 
 @pytest.mark.parametrize(
@@ -991,12 +991,11 @@ def _header(owner: str = "nn-leader", names: str = "", last_edit: str = "2026-12
         (_header(), _header(names="tester_one")),
         (_header(names="tester_one"), _header(names="tester_one, tester_two")),
         (_header(names="tester_one"), _header()),
-        (_header(), _header(last_edit="2026-12-08T23:00Z")),
     ],
-    ids=["entry_added", "entry_changed", "entry_removed", "last_edit"],
+    ids=["entry_added", "entry_changed", "entry_removed"],
 )
 @pytest.mark.parametrize("owner", ["nn-leader", "misc_manager"], ids=["owner_kept", "owner_changed"])
-def test_the_entry_of_notified_agents_and_the_last_edit_time_raise_no_alert(before: str, after: str, owner: str) -> None:
+def test_the_entry_of_notified_agents_raises_no_alert(before: str, after: str, owner: str) -> None:
     """tools__contract, section 12. A change of the Owner in the same line and interval is still reported."""
     changed = _user_tasks_doc(header=after.replace("nn-leader", owner))
     steps = [{"at": 10.0, "version": "2", "user": _human_user(), "doc": changed}, {"at": 80.0}, {"at": 300.0}]
@@ -1005,28 +1004,13 @@ def test_the_entry_of_notified_agents_and_the_last_edit_time_raise_no_alert(befo
     assert owner == "nn-leader" or "misc_manager" in json.dumps(events[0]["changed_lines"])
 
 
-def test_the_last_edit_time_in_a_header_of_only_tags_raises_no_alert() -> None:
-    before, after, by_a_person = (f"{tag} · #edit · #last_edit: 2026-12-08T{time}Z" for tag, time in (("#raw", "10:00"), ("#raw", "23:00"), ("#live", "23:00")))
-    for header, kinds in ((after, []), (by_a_person, ["text"])):
-        steps = [{"at": 10.0, "version": "2", "user": _human_user(), "doc": _user_tasks_doc(header=header)}, {"at": 80.0}, {"at": 300.0}]
-        rc, events, _ = _run_timeline(steps, init_doc=_user_tasks_doc(header=before))
-        assert rc == 0 and [event["kind"] for event in events] == kinds, events
-
-
 def test_a_line_of_only_tags_does_not_hide_the_header_line_below_it() -> None:
     assert header_lines_in_text(["#raw", "Words.", "Owner: x · #edit"]) == range(2, 3)
     assert header_lines_in_text(["#raw", "---", "Owner: x · #edit"]) == range(1)
 
 
-@pytest.mark.parametrize(
-    ("before", "after"),
-    [
-        ("Write #last_edit: 2026-01-01", "Write #last_edit: 2026-01-02"),
-        ("Owner: x · Notified of user edits: tester_one", "Owner: x · Notified of user edits: tester_two"),
-    ],
-    ids=["last_edit", "entry"],
-)
-def test_the_same_words_below_the_header_do_raise_an_alert(before: str, after: str) -> None:
+def test_the_same_words_below_the_header_do_raise_an_alert() -> None:
+    before, after = (f"Owner: x · Notified of user edits: tester_{number}" for number in ("one", "two"))
     changed = _user_tasks_doc(header=_header(), extra_prose=after)
     steps = [{"at": 10.0, "version": "2", "user": _human_user(), "doc": changed}, {"at": 80.0}, {"at": 300.0}]
     _, events, _ = _run_timeline(steps, init_doc=_user_tasks_doc(header=_header(), extra_prose=before))

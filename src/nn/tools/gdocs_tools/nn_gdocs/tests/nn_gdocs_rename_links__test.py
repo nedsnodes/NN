@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import io
 import json
-import re
 import sys
 from pathlib import Path
 
@@ -83,7 +82,7 @@ def test_links_with_the_old_title_change_everywhere_in_an_edit_doc(google, add, 
     header, body = doc.view().split("\n", 1)
     assert body == (f"Text {new}, {new}, [{NEW}]({URL}?usp=sharing)\n{new} in a heading\n{new}\n{OLD}, [the old page]({URL}), [{OLD}]({address(OTHER_PAGE)})\n")
     assert doc.text(1) == f"{NEW}\n" and doc.tabs[1].tokens[1]["text_style"]["link"]["url"] == URL
-    assert re.search(r"#last_edit: \d{4}-\d\d-\d\dT\d\d:\d\dZ$", header) and OLD_TIME not in header
+    assert f"{header}\n" == EDIT_HEADER
     assert changed_docs(result.out) == [(PAGE, "a page", address(PAGE), 6)]
     assert result.out["links_left"] == [] and result.out["docs_failed"] == []
 

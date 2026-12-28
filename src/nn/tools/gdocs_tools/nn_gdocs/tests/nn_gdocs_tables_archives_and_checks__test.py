@@ -187,7 +187,7 @@ def _text_around_the_tables(doc) -> str:
     ids=["middle_row", "last_row_mcp", "second_table_mcp", "second_table_last_row"],
 )
 def test_a_row_is_deleted_by_its_first_cell(google, run_command, run_mcp_tool, tmp_path, row, through_mcp) -> None:
-    doc = _two_tables(google, "Owner: x · #edit · #last_edit: 2020-01-01\n")
+    doc = _two_tables(google, HEADER)
     before = doc.snapshot()
     path = tmp_path / "changes.json"
     path.write_text(json.dumps([_delete(row[0])]))
@@ -203,7 +203,6 @@ def test_a_row_is_deleted_by_its_first_cell(google, run_command, run_mcp_tool, t
     out = run(dry_run=False)
     assert (out["output_state"], out["changes"][0]["status"], out["changes"][0]["cells"]) == ("applied", "applied", row), out
     assert _rows(doc) == _all_but(row[0]) and _text_around_the_tables(doc) == "Start.\nBetween.\nEnd.\n"
-    assert "#last_edit: 2020-01-01" not in doc.text()
 
 
 def test_a_key_in_two_tables_and_a_tables_only_row_are_refused(google, run_mcp_tool) -> None:
