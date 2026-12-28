@@ -1013,6 +1013,22 @@ def test_claude_gets_the_options_for_a_coder_or_a_resumed_session_and_one_compac
     assert [part for part in command[:-1] if part.startswith("--system-prompt-snapshot")] == ["--system-prompt-snapshot=off"] * has_no_snapshot
 
 
+def read_claude_ai_sync(command):
+    """For each --settings before the first prompt, whether it lets Claude Code load the plugins and the skills of the user's claude.ai account."""
+    settings = [json.loads(command[place + 1]) for place, part in enumerate(command[:-1]) if part.startswith("--settings")]
+    return [(each["syncClaudeAiPlugins"], each["syncClaudeAiSkills"]) for each in settings]
+
+
+@pytest.mark.parametrize("is_resume", [False, True], ids=["new", "resumed"])
+@pytest.mark.parametrize("agent_name", [NAME, "trial_coder"])
+def test_only_the_agents_that_the_config_names_get_the_claude_ai_plugins(box, launch, is_resume):
+    found = {}
+    for case, agents in {"no key": None, "another agent": ["other"], "all": "all", "this agent": ["other", box.name]}.items():
+        box.write_config(claude_ai_plugins_agents=agents)  # None leaves the key out
+        found[case] = read_claude_ai_sync(launch(session=SessionPlan(NEW_ID, is_resume=is_resume))[0])
+    assert found == {"no key": [(False, False)], "another agent": [(False, False)], "all": [], "this agent": []}
+
+
 def test_claude_gets_the_token_and_drive_folder_in_its_environment_only(launch):
     command, environment = launch()
     assert environment["GH_TOKEN"] == TOKEN and environment["NN_GDOCS_DEFAULT_FOLDER"] == "FOLDER" and environment["KEPT"] == "yes"
@@ -2841,14 +2857,17 @@ def test_only_the_agents_that_the_config_names_get_the_start_docs(box, start_and
         assert not re.search(r"\bstart.docs?\b", text, re.IGNORECASE) and not box.start_docs.exists()
 
 
-@pytest.mark.parametrize("case", ["resumed", "--dry-run", FIRST_PROMPT_ONLY])
-def test_an_unusable_start_docs_agents_is_a_warning_at_every_start(opened, start, case):
+@pytest.mark.parametrize("case", ["new", "resumed", "--dry-run", FIRST_PROMPT_ONLY])
+def test_an_unusable_list_of_agents_in_the_config_is_a_warning_at_every_start(opened, start, read_command, case):
     if case == "resumed":
         crash(opened)
-    opened.give_start_docs_to(5)
-    code, output, _ = start(*([] if case == "resumed" else [case]))
+    opened.write_config(start_docs_agents=5, claude_ai_plugins_agents=5)
+    code, output, _ = start(*([case] if case.startswith("--") else []))
     assert code == 0 and output.get("resumed", False) is (case == "resumed")
-    assert any("start_docs_agents" in warning for warning in output["warnings"])
+    for key in ("start_docs_agents", "claude_ai_plugins_agents"):
+        assert any(key in warning for warning in output["warnings"])
+    if not case.startswith("--"):
+        assert read_claude_ai_sync(read_command(output["tmux_command"])) == [(False, False)]
 
 
 @pytest.mark.parametrize(
