@@ -138,7 +138,7 @@ class NedBox:
             assert set(output) >= OUTPUT_FIELDS and output["dry_run"] is ("--dry-run" in arguments)
             if not arguments:
                 state_changed = state != (self.state_file.read_bytes() if self.state_file.exists() else None)
-                assert output["changed"] is (bool(files - self._paths()) or state_changed)
+                assert output["changed"] is (bool(files - self._paths()) or state_changed or bool(self.tar_files() - tar_files))
                 assert sorted(output["kept"]) == sorted(self.tar_files() - tar_files)
                 assert sorted(output["expired"]) == sorted(tar_files - self.tar_files())
             else:
