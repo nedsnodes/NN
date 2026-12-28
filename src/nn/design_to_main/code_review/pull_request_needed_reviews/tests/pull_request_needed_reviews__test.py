@@ -853,6 +853,13 @@ SECOND_LOOK_FAILS = {
         "incomplete",
         ["codex", "codex", "agy", "agy"],
     ),
+    "codex, which had repeated its request, and agy approves now": (
+        [was("claude", YES), was("codex", NO), posted("codex", NO, read=BETWEEN)],
+        "",
+        {"codex": FAILS},
+        YES,
+        ["codex", "codex", "agy"],
+    ),
     "codex, which had repeated its request, and agy approved after that but read the first description": (
         [was("claude", YES), was("codex", NO), posted("codex", NO, read=BETWEEN), was("agy", YES)],
         "",
