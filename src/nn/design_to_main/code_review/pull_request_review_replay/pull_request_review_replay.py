@@ -48,11 +48,11 @@ from nn.design_to_main.code_review.pull_request_mini_agent_review.pull_request_m
     parse_commit_sha,
     read_claude_version,
 )
-from nn.design_to_main.code_review.pull_request_mini_agent_review.review_answer_check import (
+from nn.design_to_main.code_review.pull_request_mini_agent_review.review_answer_check__common import (
     drop_findings_without_evidence,
     validate_pull_request_mini_agent_review_answer,
 )
-from nn.design_to_main.code_review.pull_request_mini_agent_review.review_job import (
+from nn.design_to_main.code_review.pull_request_mini_agent_review.review_job__common import (
     PULL_REQUEST_MINI_AGENT_REVIEW_CHECK_ROLE_PROMPT_PATH,
     PULL_REQUEST_MINI_AGENT_REVIEW_PROMPT_FOLDER,
     PULL_REQUEST_MINI_AGENT_REVIEW_RULES_COMMIT,

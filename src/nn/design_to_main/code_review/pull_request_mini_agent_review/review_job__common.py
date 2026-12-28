@@ -20,10 +20,10 @@ from nn.agent_systems.mini_agents.mini_agent_start.mini_agent_start import (
     read_mini_agent_setup,
 )
 from nn.common.prompt_file__common import PromptFileError, read_prompt_file
-from nn.design_to_main.code_review.pull_request_mini_agent_review.posted_review import (
+from nn.design_to_main.code_review.pull_request_mini_agent_review.posted_review__common import (
     build_code_fence,
 )
-from nn.design_to_main.code_review.pull_request_mini_agent_review.review_answer_check import (
+from nn.design_to_main.code_review.pull_request_mini_agent_review.review_answer_check__common import (
     REVIEW_FINDING_KEYS,
     validate_pull_request_mini_agent_review_answer,
 )

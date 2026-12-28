@@ -64,7 +64,7 @@ from nn.design_to_main.code_review.pull_request_codex_review.pull_request_codex_
     PULL_REQUEST_CODEX_REVIEW_TOKEN_FILE,
     PULL_REQUEST_CODEX_REVIEW_TOOL,
 )
-from nn.design_to_main.code_review.pull_request_mini_agent_review.posted_review import (
+from nn.design_to_main.code_review.pull_request_mini_agent_review.posted_review__common import (
     PULL_REQUEST_MINI_AGENT_REVIEW_GITHUB_APP,
     hash_description,
     parse_description_line,

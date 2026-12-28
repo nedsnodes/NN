@@ -16,7 +16,7 @@ from nn.design_to_main.code_review.pull_request_codex_review.pull_request_codex_
     build_pull_request_codex_review_gh,
     run_pull_request_codex_review_cli,
 )
-from nn.design_to_main.code_review.pull_request_mini_agent_review.posted_review import build_description_line
+from nn.design_to_main.code_review.pull_request_mini_agent_review.posted_review__common import build_description_line
 from nn.design_to_main.code_review.pull_request_review.pull_request_review import PullRequestReviewError, review_pull_request
 from nn.design_to_main.code_review.tests.code_review_test_helpers__common import (
     DIFF_LIMIT_BYTES,

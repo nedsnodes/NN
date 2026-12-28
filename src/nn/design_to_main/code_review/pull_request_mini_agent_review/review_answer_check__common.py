@@ -6,7 +6,7 @@ import re
 import sys
 from pathlib import Path
 
-from nn.design_to_main.code_review.pull_request_mini_agent_review.posted_review import (
+from nn.design_to_main.code_review.pull_request_mini_agent_review.posted_review__common import (
     PULL_REQUEST_MINI_AGENT_REVIEW_SEVERITIES,
     build_code_fence,
 )

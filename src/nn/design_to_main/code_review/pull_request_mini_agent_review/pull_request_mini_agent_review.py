@@ -62,18 +62,18 @@ from nn.agent_systems.mini_agents.mini_agent_start.mini_agent_start import (
     run_mini_agent_job,
 )
 from nn.common.command_frame__common import ToolArgumentParser, print_tool_output
-from nn.design_to_main.code_review.pull_request_mini_agent_review.posted_review import (
+from nn.design_to_main.code_review.pull_request_mini_agent_review.posted_review__common import (
     PULL_REQUEST_MINI_AGENT_REVIEW_GITHUB_APP,
     PULL_REQUEST_MINI_AGENT_REVIEW_SEVERITIES,
     build_pull_request_mini_agent_review_body,
     find_pull_request_mini_agent_review_verdict,
 )
-from nn.design_to_main.code_review.pull_request_mini_agent_review.review_answer_check import (
+from nn.design_to_main.code_review.pull_request_mini_agent_review.review_answer_check__common import (
     REVIEW_FINDING_KEYS,
     drop_findings_without_evidence,
     validate_pull_request_mini_agent_review_answer,
 )
-from nn.design_to_main.code_review.pull_request_mini_agent_review.review_job import (
+from nn.design_to_main.code_review.pull_request_mini_agent_review.review_job__common import (
     PASS_TOTAL_KEYS,
     PULL_REQUEST_MINI_AGENT_REVIEW_RULES_COMMIT,
     PullRequestMiniAgentReviewError,

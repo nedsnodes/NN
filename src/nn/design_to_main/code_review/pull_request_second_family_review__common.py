@@ -26,7 +26,7 @@ from collections.abc import Callable
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
-from nn.design_to_main.code_review.pull_request_mini_agent_review.posted_review import (
+from nn.design_to_main.code_review.pull_request_mini_agent_review.posted_review__common import (
     PULL_REQUEST_MINI_AGENT_REVIEW_SEVERITIES,
     build_code_fence,
     build_description_line,
@@ -34,7 +34,7 @@ from nn.design_to_main.code_review.pull_request_mini_agent_review.posted_review 
     parse_description_line,
     remove_email_addresses,
 )
-from nn.design_to_main.code_review.pull_request_mini_agent_review.review_answer_check import validate_pull_request_mini_agent_review_answer
+from nn.design_to_main.code_review.pull_request_mini_agent_review.review_answer_check__common import validate_pull_request_mini_agent_review_answer
 from nn.design_to_main.code_review.pull_request_review.pull_request_review import (
     PullRequestReviewError,
     PullRequestReviewResult,
