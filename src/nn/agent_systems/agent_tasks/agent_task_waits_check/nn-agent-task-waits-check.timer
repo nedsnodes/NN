@@ -1,5 +1,5 @@
 [Unit]
-Description=Every five minutes, look for tasks whose wait for a date or a pull request is over
+Description=Every five minutes, look for tasks whose wait for a date, a pull request or another task is over
 
 [Timer]
 OnCalendar=*:0/5

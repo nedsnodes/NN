@@ -3,9 +3,9 @@
 Plain code, no model. It reads the Drive doc agent_tasks__list with `nn-gdocs read`, parses its one task
 table, and prints one JSON object listing the tasks that are open (not $agent_task_done or
 $agent_task_dropped) and unblocked (every #blocked_by task is done or dropped, or no longer in the table,
-because the rows of finished tasks are deleted; a warning names such an ID; the reserved blocker
-IDs user, meaning "waits on the user's answer", and event, meaning "waits on what the row's next step names",
-always block, and so do a date and a pull request, which agent_task_waits_check takes out), optionally only those of
+because the rows of finished tasks are deleted). The reserved blocker IDs user, meaning "waits on the user's answer",
+and event, meaning "waits on what the row's next step names", always block. So do a date and a pull request: once nothing
+in the cell blocks any more, agent_task_waits_check sets it to none. It lists the tasks of every owner, only those of
 one --owner, or only those --pickable-by one named agent may take (agent_tasks__HLD §4: its
 own rows, plus unclaimed rows at $agent_task_priced or later whose ratio is at least
 AGENT_TASK_PICK_MIN_RATIO). Blockers are resolved against the whole table before the owner filter, so a task blocked by
@@ -357,13 +357,6 @@ def find_agent_tasks_next_unblocked(
         result.warnings.append(
             f"Not yet priced, listed last: {', '.join(t.task_id for t in unpriced)}. Pricing one is its next step, unless it is a small job that was only waiting."
         )
-    for task in candidates:
-        gone = [b for b in task.blocked_by if b not in by_id and b not in AGENT_TASK_RESERVED_BLOCKERS and not names_pull_request_or_date(b)]
-        if gone:
-            result.warnings.append(
-                f"Task {task.task_id}: #blocked_by names {', '.join(gone)}, not in the table, so counted as finished. "
-                "Take it out of #blocked_by, or correct it if it is misspelled."
-            )
     if not result.tasks:
         whose = f"owner {owner}" if owner else f"{pickable_by} to take" if pickable_by else "any owner"
         park = "end your turn." if pickable_by == NEVER_PARKS else f"park: {PARK_COMMAND} {pickable_by} {github_account or 'GITHUB-ACCOUNT'}"
