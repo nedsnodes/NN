@@ -12,7 +12,7 @@ changed_docs_cold_read_left_out.json names the docs that it never reads. It also
 folders temp and archived, tests' docs, and each doc whose owner hasn't recorded yet what they took of its last findings.
 
 The owner gets only findings that are worth a look: none on text that hasn't changed since the last read (except from
-writing-guide, which looks at the page as a whole), no "Bad name" findings, and none that say a link is missing, because
+writing-guide, which looks at the page as a whole), none on its header (with the same exception), no "Bad name" findings, and none that say a link is missing, because
 readers see a doc's text without its links. After the fixes the owner runs record_taken. If it took any, that also makes the doc's text as it is then the text
 that later changes are counted from, so that the fixes don't make the doc due again.
 """
@@ -52,7 +52,7 @@ SNAPSHOTS_FOLDER = Path(".local/state/nn-agents/cold_reads")  # run_cold_read ke
 MAX_DOCS = 10  # a day: about $2.50
 DUE_FOR = timedelta(hours=20)  # under a day, because a run can start a little earlier than the one before
 READS_AT_ONCE = 2  # of Google Docs, whose quota all Claude agents share
-READ_TIMEOUT_S = 1500
+READ_TIMEOUT_S = 1800  # more than run_cold_read needs if its first reader times out and another one stands in
 EXIT_CODES = {"nothing_sent": 0, "planned": 0, "recorded": 0, "reported": 0, "findings_sent": 1, "findings_to_send": 1, "refused": 1}
 _LEFT_OUT_FOLDER = re.compile(r"(?:temp|archived)(?:/|$)")
 _LEFT_OUT_NAME = re.compile(r"trial_.*|.*__(?:prompt|instructions|handoff)|.*\W.*", re.DOTALL)  # NN's own docs have no spaces in their names
@@ -79,6 +79,11 @@ class DocRead:
     notice_sent: bool = False  # a read without findings to send needs no notice
     taken: int | None = None  # null until the owner records it
     real_faults: int | None = None
+    readers: list[str] = field(default_factory=list)  # those that gave findings, or found nothing
+
+    @property
+    def team(self) -> str:
+        return " + ".join(sorted(self.readers)) or "not recorded"
 
     @property
     def is_open(self) -> bool:
@@ -216,7 +221,7 @@ def choose_findings(changes: Sequence[dict[str, Any]], unplaced: Sequence[dict[s
 
     def is_wanted(quote: str, finding: str, from_writing_guide: bool) -> bool:
         place = _normalize(quote)
-        if place and place not in whole_text and place in _normalize(header):  # changes of the header don't make a doc due
+        if not from_writing_guide and place and place not in whole_text and place in _normalize(header):  # changes of the header don't make a doc due
             return False
         if finding.startswith("Bad name") or (_MISSES_LINK.search(finding) and "__" in quote + finding):
             return False
@@ -234,7 +239,8 @@ def choose_findings(changes: Sequence[dict[str, Any]], unplaced: Sequence[dict[s
     return chosen
 
 
-def read_doc(outside: Outside, doc: DueDoc) -> DocRead:
+def read_doc(outside: Outside, doc: DueDoc) -> tuple[DocRead, bool, list[str]]:
+    """The read, whether another reader stood in for one that failed, and the warnings of run_cold_read."""
     # First, because a failure after the read would lose its findings.
     owner = outside.nn_gdocs("read", doc.doc_id)
     if owner.get("drive_values_error"):
@@ -242,8 +248,6 @@ def read_doc(outside: Outside, doc: DueDoc) -> DocRead:
     with tempfile.TemporaryDirectory() as folder:
         changes_file = Path(folder) / "changes.json"
         command = [sys.executable, "-m", "nn.pinfo.prose_review.cold_read.run_cold_read", "--doc", doc.doc_id, "--account", ACCOUNT]
-        if doc.name.endswith("__contract"):  # prose_review__AA, step 2
-            command += ["--reader", "fast-clarify", "--reader", "defect-hunt"]
         done = outside.runner([*command, "--doc_change_list_file", str(changes_file)], capture_output=True, text=True, timeout=READ_TIMEOUT_S)
         if done.returncode not in (0, 1):
             raise ChangedDocsColdReadError(f"run_cold_read exited {done.returncode}: {done.stderr.strip()[-300:]}")
@@ -254,7 +258,7 @@ def read_doc(outside: Outside, doc: DueDoc) -> DocRead:
     findings_file = outside.home / STATE_FOLDER / "findings" / f"{now:%Y-%m-%d}__{doc.name}__{doc.doc_id}.json"
     if findings:
         write_file_atomically(findings_file, json.dumps(findings, indent=1, ensure_ascii=False) + "\n", 0o600)
-    return DocRead(
+    read = DocRead(
         doc_id=doc.doc_id,
         name=doc.name,
         owner=owner["owner"] or "",
@@ -264,7 +268,9 @@ def read_doc(outside: Outside, doc: DueDoc) -> DocRead:
         sent=count_findings(findings),
         cost_usd=round(sum(reader.get("cost_usd") or 0 for reader in output["readers"]), 4),
         findings_file=str(findings_file) if findings else None,
+        readers=[reader["reader"] for reader in output["readers"] if reader["output_state"] == "answered"],
     )
+    return read, len(read.readers) < len(output["readers"]), output.get("warnings") or []
 
 
 # --- Telling the owners ---
@@ -297,7 +303,7 @@ def send_notices(outside: Outside, records: Records, output: dict[str, Any]) -> 
 
 
 def run_reads(outside: Outside, dry_run: bool) -> dict[str, Any]:
-    output: dict[str, Any] = {"output_state": "error", "changed": False, "reasons": [], "docs_read": [], "sent": [], "cost_usd": 0.0}
+    output: dict[str, Any] = {"output_state": "error", "changed": False, "reasons": [], "warnings": [], "docs_read": [], "sent": [], "cost_usd": 0.0}
     records, now = outside.read_records(), outside.now()
     before = copy.deepcopy(records)
     due, unchecked = [], set()
@@ -324,10 +330,11 @@ def run_reads(outside: Outside, dry_run: bool) -> dict[str, Any]:
         for future in as_completed(docs_by_future):
             doc = docs_by_future[future]
             try:
-                read = future.result()
+                read, has_stand_in, warnings = future.result()
             except Exception as error:  # noqa: BLE001 - one failed read doesn't lose the others
                 output["reasons"].append(f"{doc.name} wasn't read: {type(error).__name__}: {error}. The next run tries it again if it is still due.")
                 continue
+            output["reasons" if has_stand_in else "warnings"] += [f"{doc.name} was read, but {warning}" for warning in warnings]
             records.reads.append(read)
             records.due_since.pop(doc.doc_id, None)
             outside.save_records(records)
@@ -369,19 +376,27 @@ def record_taken(outside: Outside, doc_id: str, taken: int, real_faults: int) ->
     return {"output_state": "recorded", "changed": changed}
 
 
+def count_taken(reads: Sequence[DocRead]) -> dict[str, int]:
+    return {
+        "docs_recorded": len(reads),
+        "findings_sent": sum(read.sent for read in reads),
+        "taken": sum(read.taken or 0 for read in reads),
+        "real_faults": sum(read.real_faults or 0 for read in reads),
+    }
+
+
 def report_taken(outside: Outside, days: int) -> dict[str, Any]:
     since = outside.now() - timedelta(days=days)
     all_reads = outside.read_records().reads
     reads = [read for read in all_reads if datetime.fromisoformat(read.at) >= since]
     recorded = [read for read in reads if read.taken is not None]
+    teams = sorted({read.team for read in recorded})
     return {
         "output_state": "reported",
         "docs_read": len(reads),
         "cost_usd": round(sum(read.cost_usd for read in reads), 2),
-        "docs_recorded": len(recorded),
-        "findings_sent": sum(read.sent for read in recorded),
-        "taken": sum(read.taken or 0 for read in recorded),
-        "real_faults": sum(read.real_faults or 0 for read in recorded),
+        **count_taken(recorded),
+        "by_readers": {readers: count_taken([read for read in recorded if read.team == readers]) for readers in teams},
         "not_recorded_yet": [
             {"doc": read.name, "doc_id": read.doc_id, "owner": read.owner, "findings": read.sent, "read_at": read.at} for read in all_reads if read.is_open
         ],
@@ -418,7 +433,7 @@ def build_parser() -> ToolArgumentParser:
     report = commands.add_parser(
         "taken_report",
         help="count what the owners took",
-        description="Exit 0 with the counts of the docs read in the last days, or 2 on an error. findings_sent, taken and real_faults count only docs whose owner has recorded them. not_recorded_yet lists the others, however old.",
+        description="Exit 0 with the counts of the docs read in the last days, or 2 on an error. findings_sent, taken and real_faults count only docs whose owner has recorded them. by_readers gives the same counts for each team of readers. not_recorded_yet lists the others, however old.",
     )
     report.add_argument("--days", type=int, default=14, metavar="N", help="how many days back (default 14)")
     return parser

@@ -14,7 +14,7 @@ from nn.pinfo.prose_review.cold_read.run_cold_read.run_cold_read import run_cold
 from nn.pinfo.prose_review.tests.live_glossary__common import GLOSSARY_CALL, LIVE_MEANINGS, checkout_texts_in, live_glossary, nn_gdocs_result
 
 REPO = next(parent for parent in Path(__file__).resolve().parents if (parent / "pyproject.toml").exists())
-SETUP = json.loads((REPO / "src/nn/pinfo/prose_review/cold_read/cold_read__mini_agent_setup.json").read_text(encoding="utf-8"))
+SETUPS = [json.loads(path.read_text(encoding="utf-8")) for path in (REPO / "src/nn/pinfo/prose_review/cold_read").glob("*__mini_agent_setup.json")]
 GOOD = {"anchor": "Alpha beta", "problem": "unclear", "confidence": "sure"}
 
 
@@ -50,6 +50,7 @@ def nn_gdocs(cmd, **kwargs):
 @pytest.fixture
 def run(tmp_path, capsys):
     def run(claude, *argv):
+        argv = argv if "--reader" in argv else (*argv, "--reader", "fast-clarify")
         doc = tmp_path / "doc.md"
         doc.write_text("Alpha beta gamma.\n", encoding="utf-8")
         code = run_cold_read_cli(
@@ -70,11 +71,43 @@ def test_each_reader_is_one_claude_with_no_tools_in_its_own_empty_directory(run)
     code, _, _ = run(claude, "--reader", "fast-clarify", "--reader", "defect-hunt")
     one, two = claude.calls
     assert code == 0 and one["cwd"] != two["cwd"]
+    assert sorted(call["timeout"] for call in claude.calls) == sorted(setup["timeout_s"] for setup in SETUPS)
     for call in claude.calls:
         assert call["cmd"][0] == "claude" and call["cmd"][call["cmd"].index("--tools") + 1] == ""
-        assert call["in_cwd"] == [] and call["timeout"] == SETUP["timeout_s"]
+        assert call["in_cwd"] == []
         assert "Alpha beta gamma." in call["input"] and all(meaning in call["context"] for meaning in LIVE_MEANINGS.values())
         assert checkout_texts_in(call["context"] + call["input"]) == []
+
+
+@pytest.mark.parametrize(("argv", "programs"), [([], ["codex"]), (["--full"], ["claude", "codex"])])
+def test_defect_hunt_runs_in_codex_and_fast_clarify_in_claude(tmp_path, capsys, monkeypatch, argv, programs):
+    """With the real dispatch, and fake programs first on PATH that answer without a finding."""
+    fakes, home = tmp_path / "bin", tmp_path / "codex"
+    for folder in (fakes, home):
+        folder.mkdir()
+    (home / "auth.json").write_text("{}", encoding="utf-8")
+    (tmp_path / "codex_reply").write_text(reply([]), encoding="utf-8")
+    (tmp_path / "claude_reply").write_text(claude_output(reply([]), total_cost_usd=0.1), encoding="utf-8")
+    scripts = {
+        "codex": f'while [ "$1" != "-o" ]; do shift; done; cp {tmp_path}/codex_reply "$2"',
+        "claude": f"cat {tmp_path}/claude_reply",
+    }
+    for name, script in scripts.items():
+        (fakes / name).write_text(f"#!/bin/sh\necho {name} >> {tmp_path}/started\ncat > /dev/null\n{script}\n", encoding="utf-8")
+        (fakes / name).chmod(0o755)
+    monkeypatch.setenv("PATH", f"{fakes}:/usr/bin:/bin")
+    monkeypatch.setenv("CODEX_HOME", str(home))
+    doc = tmp_path / "doc.md"
+    doc.write_text("Alpha beta gamma.\n", encoding="utf-8")
+    code = run_cold_read_cli(
+        ["--file", str(doc), "--doc_change_list_file", str(tmp_path / "cl.json"), *argv],
+        runner=nn_gdocs,
+        nn_gdocs_bin=Path("/fake/nn-gdocs"),
+        pack_dir=tmp_path / "packs",
+        snapshots_dir=tmp_path / "snapshots",
+    )
+    assert code == 0, capsys.readouterr().out
+    assert sorted((tmp_path / "started").read_text(encoding="utf-8").split()) == programs
 
 
 def test_with_zero_context_claude_gets_no_context_file(run):
