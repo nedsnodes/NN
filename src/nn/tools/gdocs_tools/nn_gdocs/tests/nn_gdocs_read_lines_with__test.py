@@ -284,7 +284,7 @@ def test_the_plain_form_names_the_way_to_json_before_its_first_line(google, plan
     assert (exit_code, out) == (2, "") and "--format json" not in err, err
 
 
-def test_format_json_gives_the_lines_that_were_found(google, plan, run_command) -> None:
+def test_format_json_gives_the_lines_that_were_found(google, plan, read, run_command) -> None:
     def read_as_json(doc: str, *options: str):
         return run_command("read", doc, "--lines_with", "beta", "--format", "json", *options)
 
@@ -293,7 +293,7 @@ def test_format_json_gives_the_lines_that_were_found(google, plan, run_command) 
     assert (result.state, result.exit_code, result.out.keys()) == ("ok", 0, fields), result
     assert (result.out["document_id"], result.out["title"], result.out["tab_id"]) == (google.doc_id, "some_plan", "t.0")
     assert result.out["lines"] == ["Some beta.", "| row beta | x |", "# Beta part", "| Beta | State |", "| beta | y |"]
-    assert "--format json" not in result.stderr, result
+    assert f"{result.out['text']}\n" == read("beta")[1] and "--format json" not in result.stderr, result
 
     result = read_as_json("some_plan", "--section", "Part one")
     assert result.exit_code == 0 and result.out.keys() == fields | {"section", "resolved_from_title"}, result
