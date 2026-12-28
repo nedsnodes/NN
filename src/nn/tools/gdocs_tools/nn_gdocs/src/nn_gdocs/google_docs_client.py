@@ -24,7 +24,7 @@ import httpx
 from pydantic import BaseModel, Field
 
 from nn_gdocs.agent_oauth_tokens import load_credentials, resolve_account
-from nn_gdocs.agent_written_lines__common import keep_agent_edit, read_before_watched_edit
+from nn_gdocs.agent_written_lines__common import keep_agent_edit, note_agent_write, read_before_watched_edit
 from nn_gdocs.build_insertion__common import _body_start_after_first_hr, build_append_requests, build_insertion, build_replace_all_requests, split_append
 from nn_gdocs.build_text_requests__common import build_link_requests, build_list_restyle_requests, build_list_spacing_requests
 from nn_gdocs.build_thread_requests__common import (
@@ -928,6 +928,7 @@ class GoogleDocsClient:
         control = req_wc if isinstance(req_wc, dict) else {}
         required = control.get("requiredRevisionId")
         before = read_before_watched_edit(read_doc, doc_id, required) if write_mode == "EDIT" else None
+        note_agent_write(doc_id)
         if before and not required:  # such as a plain append, which may land on any revision
             try:
                 resp = send({**payload, "writeControl": {**control, "requiredRevisionId": before["revisionId"]}})
@@ -936,6 +937,7 @@ class GoogleDocsClient:
                 resp = send(payload)
         else:
             resp = send(payload)
+        note_agent_write(doc_id)
         comment_state = resp.get("commentUpdateState")
         if comment_state == "ALL_FAILED_UNKNOWN_REASON":
             raise WriteUnconfirmedError(

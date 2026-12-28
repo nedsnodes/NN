@@ -1,6 +1,6 @@
 """Keep which lines each direct edit of nn-gdocs changed in a doc that has a watcher, so that human-edits-watch doesn't report them as a person's.
 
-Each write leaves one small file in a folder beside the watcher's state file. The watcher takes the files over, in order, into the lines that it compares
+Each such edit leaves one small file in a folder beside the watcher's state file. The watcher takes the files over, in order, into the lines that it compares
 the doc with. A person's edit must never be taken for an agent's. So the lines are kept only if nobody else can have written between the two reads that
 they are taken from, and only those are taken over that read, right before the edit, as the watcher expects. Where the edit wrote over
 a person's change so that the comparison no longer shows it, the watcher gets the lines to report.
@@ -24,9 +24,27 @@ from nn_gdocs.doc_body_elements__common import _flatten_tabs
 from nn_gdocs.human_edits_doc_snapshot__common import parse_doc_snapshot
 from nn_gdocs.human_edits_watch_state__common import default_state_file_path
 
+_LAST_WRITE = "last_write"  # an empty file, whose time counts
+
 
 def _folder(state_file: Path) -> Path:
     return state_file.with_suffix(".agent_writes")
+
+
+def note_agent_write(doc_id: str) -> None:
+    """Note the time of a write to a doc that has a watcher, right before and right after it, so that the watcher knows of it whatever comes between."""
+    state_file = default_state_file_path(doc_id)
+    if state_file.exists():
+        with contextlib.suppress(OSError):  # the write doesn't depend on this
+            _folder(state_file).mkdir(exist_ok=True)
+            (_folder(state_file) / _LAST_WRITE).touch()
+
+
+def last_agent_write_time(state_file: Path | None) -> float | None:
+    """When nn-gdocs last wrote to the doc, by the clock of time.time()."""
+    with contextlib.suppress(FileNotFoundError):
+        return (_folder(state_file) / _LAST_WRITE).stat().st_mtime if state_file else None
+    return None
 
 
 def _hash(line: str) -> str:
@@ -61,25 +79,18 @@ def read_before_watched_edit(read_doc: Callable[[], dict[str, Any]], doc_id: str
 
 
 def keep_agent_edit(read_doc: Callable[[], dict[str, Any]], doc_id: str, before: dict[str, Any] | None, revision_after: str | None) -> None:
-    """Keep that a write by an agent landed in a doc that has a watcher and, for a direct edit, which lines it changed.
-
-    The lines are kept only if nobody has written between ``before`` and the write, or since. Without them the watcher still learns that a new
-    version may hold a person's edit beside the agent's.
-    """
-    state_file = default_state_file_path(doc_id)
-    if not state_file.exists():
+    """Keep which lines a direct edit changed, if nobody has written between ``before`` and the edit, or since."""
+    if not before or not revision_after:
         return
-    tabs: dict[str, Any] = {}
-    with contextlib.suppress(Exception):  # the write has landed, and its result must reach the caller; so too below
-        if before and revision_after and (after := read_doc()).get("revisionId") == revision_after:
-            lines_after = _lines_by_tab(after)
-            for tab_id, old in _lines_by_tab(before).items():
-                new = lines_after.get(tab_id, [])
-                if old != new:
-                    tabs[tab_id] = _changes_between(old, new)
-    with contextlib.suppress(OSError):
-        folder = _folder(state_file)
-        folder.mkdir(exist_ok=True)
+    with contextlib.suppress(Exception):  # the edit has landed, and its result must reach the caller
+        after = read_doc()
+        if after.get("revisionId") != revision_after:
+            return
+        lines_after = _lines_by_tab(after)
+        tabs = {tab_id: _changes_between(old, new) for tab_id, old in _lines_by_tab(before).items() if old != (new := lines_after.get(tab_id, []))}
+        if not tabs:
+            return
+        folder = _folder(default_state_file_path(doc_id))
         path = folder / f"{time.time_ns()}_{os.getpid()}.json"
         unfinished = path.with_suffix(".tmp")
         unfinished.write_text(json.dumps({"revision_after": revision_after, "tabs": tabs}, ensure_ascii=False), encoding="utf-8")

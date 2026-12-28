@@ -30,7 +30,7 @@ from typing import Any, TextIO
 
 import httpx
 
-from nn_gdocs.agent_written_lines__common import forget_agent_edits, load_agent_edits, take_over_agent_lines, take_over_changes_between
+from nn_gdocs.agent_written_lines__common import forget_agent_edits, last_agent_write_time, load_agent_edits, take_over_agent_lines, take_over_changes_between
 from nn_gdocs.compare_human_edits import (
     PendingAnswer,
     _author_label,
@@ -129,8 +129,8 @@ def watch_human_edits(
     prose_dirty = False
     last_human_change_at: float | None = None
     last_human_author: str | None = None
-    last_agent_edit_at = now() if agent_edits else None  # of those that nn-gdocs kept
-    version_waited_for: str | None = None
+    agent_write_time = last_agent_write_time(state_file)
+    agent_write_seen_at = now() if agent_write_time and time.time() - agent_write_time <= DRIVE_MERGES_EDITS_S else None
     emitted_on_startup = False
 
     def _process_comments(delta_comments: list[dict[str, Any]], snapshot_for_anchor: DocSnapshot) -> bool:
@@ -478,19 +478,15 @@ def watch_human_edits(
         curr_version = meta.get("version")
         modifier = meta.get("last_modifying_user") if isinstance(meta.get("last_modifying_user"), dict) else {}
         is_new_version = curr_version is not None and curr_version != last_version
-        if agent_edits:
-            last_agent_edit_at = tick_now
-        # An agent's version may hold a person's edit too. So it counts as the agent's alone only if nn-gdocs kept no edit around that time, which
-        # says what the agent's part is.
+        if (written := last_agent_write_time(state_file)) != agent_write_time:
+            agent_write_time, agent_write_seen_at = written, tick_now
+        is_near_agent_write = agent_write_seen_at is not None and tick_now - agent_write_seen_at <= DRIVE_MERGES_EDITS_S
+        # An agent's version may hold a person's edit too. Around a write by nn-gdocs it doesn't count as the agent's alone, because the kept edits say
+        # what the agent's part is.
         candidate_clean_agent = (
-            is_new_version
-            and ignored_accounts.matches(modifier)
-            and _version_delta(last_version, curr_version) == 1
-            and (last_agent_edit_at is None or tick_now - last_agent_edit_at > DRIVE_MERGES_EDITS_S)
+            is_new_version and ignored_accounts.matches(modifier) and _version_delta(last_version, curr_version) == 1 and not is_near_agent_write
         )
-        if candidate_clean_agent and state_file is not None and version_waited_for != curr_version:
-            version_waited_for = curr_version  # nn-gdocs keeps an edit a moment after it lands, so look for it once more in the next round
-        elif is_new_version or agent_edits:
+        if is_new_version or agent_edits:
             try:
                 raw_doc = read_raw_doc()
                 is_clean_agent = False
@@ -611,6 +607,7 @@ def watch_human_edits(
             else:
                 # Human edit, or multi-edit / concurrent window where a human may have edited.
                 is_mixed_agent_modifier = ignored_accounts.matches(modifier)
+                is_answer_near_agent_edit = is_mixed_agent_modifier or is_near_agent_write  # Drive may name the agent only later
                 if agent_edits or current.text_sha != last_read.text_sha or current.suggestions_sha != last_read.suggestions_sha:
                     last_human_change_at = tick_now
                 # A text event names an editor only if they alone changed the text it reports: filling in an Answer: line
@@ -646,7 +643,7 @@ def watch_human_edits(
                             last_changed_at=tick_now,
                             updated=bool(prev_emitted),
                             previous_answer=prev_emitted or None,
-                            coalesced_with_agent_edit=is_mixed_agent_modifier,
+                            coalesced_with_agent_edit=is_answer_near_agent_edit,
                         )
                     else:
                         existing.index = ans.index
@@ -654,7 +651,7 @@ def watch_human_edits(
                         if existing.text != ans.text:
                             existing.text = ans.text
                             existing.last_changed_at = tick_now
-                            if is_mixed_agent_modifier:
+                            if is_answer_near_agent_edit:
                                 existing.coalesced_with_agent_edit = True
 
                 if current.non_answer_text_sha != emitted_baseline.non_answer_text_sha or current.suggestions_sha != emitted_baseline.suggestions_sha:
