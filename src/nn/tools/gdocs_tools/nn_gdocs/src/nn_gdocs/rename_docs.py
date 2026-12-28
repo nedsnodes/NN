@@ -200,7 +200,9 @@ def rename_doc_and_links(
     )
     if unfinished:
         old = result["old_title"] if result["changed"] else expect_title
-        unfinished.append(f"Links in these docs may still show the old title. To finish them, run this rename again with --expect-title {old!r}.")
+        unfinished.append(
+            f"Links in these docs may still show the old title. To finish them, run this rename again, but name the doc by its ID, {result['document_id']}, and add --expect-title {old!r}."
+        )
         result = {**result, "output_state": "error" if report.not_listed else "unfinished"}
     elif report.changed:
         result = {**result, "output_state": "would_rename" if dry_run else "renamed"}

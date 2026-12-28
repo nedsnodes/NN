@@ -35,7 +35,6 @@ def _check(path: str):
         "src/nn/tools/sort_lines/tests/sort_lines__test.py",
         "src/nn/tools/sort_lines/tests/sort_lines__common__test.py",
         "src/nn/tools/sort_lines/tests/conftest.py",
-        "src/nn/test_systems/outside_dependency_tests/codex_cli__outside_dependency_test.py",
         "src/nn/tools/docs/sort_lines__HLD.md",
         "src/nn/tools/docs/sort_lines__contract.md",
         "src/nn/tools/docs/sort_lines__runbook.md",
@@ -63,6 +62,10 @@ def test_a_right_path_gets_no_problem(path: str) -> None:
         ("src/nn/tools/sort.v2__test.py", "src/nn/tools/tests/sort.v2__test.py"),
         ("src/nn/tools/sort_lines__test.py", "src/nn/tools/tests/sort_lines__test.py"),
         ("src/nn/tools/sort_lines__outside_dependency_test.py", "src/nn/tools/tests/sort_lines__outside_dependency_test.py"),
+        (
+            "src/nn/test_systems/outside_dependency_tests/codex_cli__outside_dependency_test.py",
+            "src/nn/test_systems/outside_dependency_tests/tests/codex_cli__outside_dependency_test.py",
+        ),
         ("src/nn/tools/sort_lines__judge__prompt.md", "src/nn/tools/sort_lines_judge__prompt.md"),
         (
             "src/nn/test_systems/outside_dependency_tests/runner/runner__test.py",

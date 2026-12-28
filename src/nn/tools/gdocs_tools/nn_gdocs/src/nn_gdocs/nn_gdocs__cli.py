@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import contextvars
 import datetime as dt
 import json
 import math
@@ -23,7 +24,7 @@ from nn_gdocs.agent_oauth_tokens import (
 )
 from nn_gdocs.check_table_widths import check_table_widths
 from nn_gdocs.cold_read_check import MAX_WORDS_CHANGED, RECORDS_FOLDER
-from nn_gdocs.coordination_doc_entries_watch import WatchState, watch
+from nn_gdocs.coordination_doc_entries_watch import READ_ERRORS, WatchState, print_first_read_error, watch
 from nn_gdocs.coordination_doc_entries_watch import default_state_file_path as default_watch_state_file_path
 from nn_gdocs.coordination_doc_entry_post import (
     check_recipient_count,
@@ -43,17 +44,21 @@ from nn_gdocs.drive_changes import list_drive_changes
 from nn_gdocs.google_docs_client import (
     DEFAULT_MAX_TABLE_WIDTH_PT,
     DEFAULT_MIN_COL_PT,
+    FOUND_BESIDE_FIELDS,
+    FOUND_DOC_FIELDS,
     WIDE_MAX_TABLE_WIDTH_PT,
     GoogleDocsClient,
     WriteResult,
     add_threads_awaiting_agent,
     agent_account_matcher,
     extract_doc_and_tab,
+    find_doc_id_of_title,
 )
 from nn_gdocs.human_edits_watch import (
     build_state_snapshot,
     default_state_file_path,
     parse_doc_snapshot,
+    print_first_human_edits_read_error,
     resolve_ignored_accounts,
     watch_human_edits,
 )
@@ -83,7 +88,15 @@ def _one_line(exc: BaseException) -> str:
     return " ".join(str(exc).split()) or type(exc).__name__
 
 
+DOC_HELP = "Document ID or URL, or the doc's exact title in the NN folder, such as NN_glossary."
+
+# The doc that this run found by its title, as fields for its result.
+_found_by_title: contextvars.ContextVar[dict[str, str]] = contextvars.ContextVar("_found_by_title")
+
+
 def _print_json(data: dict[str, Any], *, compact: bool = False) -> None:
+    if found := _found_by_title.get({}):
+        data = {"output_state": data["output_state"], **found, **data} if "output_state" in data else {**found, **data}
     if compact:
         print(json.dumps(data, ensure_ascii=False))
     else:
@@ -112,6 +125,21 @@ EDIT_MODE_HELP = (
 def _edit_write_mode(mode: str) -> str:
     """Map an edit command's --mode to the client's write mode: auto follows the doc's tag, edit forces EDIT."""
     return "AUTO" if mode == "auto" else "EDIT"
+
+
+def _replace_titles_by_ids(args: argparse.Namespace) -> None:
+    """Put the doc's ID in place of its exact title in the arguments, and note both for the result, so that a wrong doc shows at once."""
+    found: dict[str, str] = {}
+    for argument, fields in (("doc", FOUND_DOC_FIELDS), ("beside", FOUND_BESIDE_FIELDS)):
+        if doc_ref := getattr(args, argument, None):
+            doc_id, title = find_doc_id_of_title(doc_ref, lambda: GoogleDocsClient(account=args.account))
+            if title:
+                setattr(args, argument, doc_id)
+                found |= zip(fields, (title, doc_id), strict=True)
+    _found_by_title.set(found)
+    if found and (args.command in {"watch", "human-edits-watch"} or getattr(args, "lines_with", None)):  # their stdout has a form of its own
+        print(f"{_TOOL_NAME}: {found['resolved_from_title']!r} is the doc {found['document_id']}", file=sys.stderr)
+        _found_by_title.set({})
 
 
 def _default_folder(explicit: str | None) -> str | None:
@@ -265,6 +293,11 @@ def _run_watch(args: argparse.Namespace) -> int:
         raise ValueError("Cannot pass both --state-file and --no-state-file.")
     sender = args.sender.strip() if args.sender is not None else None
     recipient = args.recipient.strip() if args.recipient is not None else None
+    try:
+        _replace_titles_by_ids(args)
+    except READ_ERRORS as exc:
+        print_first_read_error(exc, sys.stdout)
+        return 1
     state = None
     if not args.no_state_file:
         # The tab a read uses: --tab, else a ?tab= in the URL, so watches on two tabs never share state.
@@ -308,6 +341,13 @@ def _run_human_edits_watch(args: argparse.Namespace) -> int:
     if args.no_state_file and args.state_file is not None:
         raise ValueError("Cannot pass both --state-file and --no-state-file.")
 
+    try:
+        _replace_titles_by_ids(args)
+    except READ_ERRORS as exc:
+        if args.print_state:
+            raise
+        print_first_human_edits_read_error(exc, sys.stdout, sys.stderr)
+        return 1
     doc_id, url_tab = extract_doc_and_tab(args.doc)
     effective_tab = args.tab.strip() if args.tab is not None else url_tab
     tab_id_only = args.tab is None and url_tab is not None
@@ -384,6 +424,7 @@ def _run_entry_post(args: argparse.Namespace) -> int:
     else:
         raw_body = args.text
     body = normalize_entry_body(raw_body)
+    _replace_titles_by_ids(args)
     with GoogleDocsClient(account=args.account) as client:
         result = post_entry(
             client,
@@ -500,7 +541,7 @@ def build_parser() -> argparse.ArgumentParser:
     lf = sub.add_parser(
         "list-folder",
         help="List files in a shared Google Drive folder and the folders below it.",
-        description='List files in a shared Drive folder and every folder below it (each file names its folder path) as {"output_state": "ok", "files": [...], "folders": [...]}; folders has the ID and path of each folder below. To read a doc in the NN folder you need no ID: read also takes its exact title. Exit 0 if listed, 1 if folder not found, 2 on error.',
+        description='List files in a shared Drive folder and every folder below it (each file names its folder path) as {"output_state": "ok", "files": [...], "folders": [...]}; folders has the ID and path of each folder below. For a doc in the NN folder you need no ID: every command that takes one doc also takes its exact title. Exit 0 if listed, 1 if folder not found, 2 on error.',
     )
     lf.add_argument("folder", nargs="?", help="Folder ID or URL (defaults to the NN folder).")
     lf.add_argument(
@@ -546,7 +587,7 @@ def build_parser() -> argparse.ArgumentParser:
             "Exit 0 if current or exempt, 1 if changed or never (or the doc isn't found), 2 if unknown or on error."
         ),
     )
-    crc.add_argument("doc", help="Document ID or URL.")
+    crc.add_argument("doc", help=DOC_HELP)
     crc.add_argument("--with_text", action="store_true", help="Add text: what a cold read covers, with suggestions applied and the header left out.")
 
     # read
@@ -560,7 +601,7 @@ def build_parser() -> argparse.ArgumentParser:
         "to the NN doc with that title, also in text that you write. <chip: WORDS> is a smart chip (a date, person, file or dropdown), which can't be found or changed as text. With --lines_with, stdout is plain text, and empty if nothing is found or on an error. "
         "Exit 0 if read, 1 if the doc, the tab or a line with WORDS isn't found, or the doc kept changing during a read with --pending_suggestions apply (conflict), 2 on error.",
     )
-    rd.add_argument("doc", help="Document ID or URL, or a doc's exact title in the NN folder, such as 'NN Glossary'.")
+    rd.add_argument("doc", help=DOC_HELP)
     rd.add_argument("--tab", help="Optional tab ID or title.")
     rd.add_argument(
         "--include-closed",
@@ -606,7 +647,7 @@ def build_parser() -> argparse.ArgumentParser:
         help="Lightweight Drive probe returning version, modified_time, last_modifying_user, and optional comments.",
         description="Probe a Google Doc's Drive metadata without fetching the full doc body. Exit 0 if probed, 1 if not found, 2 on error.",
     )
-    pd.add_argument("doc", help="Document ID or URL.")
+    pd.add_argument("doc", help=DOC_HELP)
     pd.add_argument("--since-modified-time", help="Optional RFC 3339 UTC timestamp; when set, includes comments modified since then.")
     pd.add_argument("--include-comments", action="store_true", help="Include all comments even without --since-modified-time.")
 
@@ -630,7 +671,7 @@ def build_parser() -> argparse.ArgumentParser:
             "Exit 0 after emitting with --once, 1 after read failure(s), 2 on invalid arguments, 130 on Ctrl-C."
         ),
     )
-    wt.add_argument("doc", help="Document ID or URL.")
+    wt.add_argument("doc", help=DOC_HELP)
     wt.add_argument("--tab", help="Optional tab ID or title.")
     wt.add_argument(
         "--from",
@@ -680,7 +721,7 @@ def build_parser() -> argparse.ArgumentParser:
             "Exit 0 after emitting with --once or --print-state, 1 after read failure(s), 2 on invalid arguments, 130 on Ctrl-C."
         ),
     )
-    wh.add_argument("doc", help="Document ID or URL.")
+    wh.add_argument("doc", help=DOC_HELP)
     wh.add_argument("--tab", help="Optional tab ID or title.")
     wh.add_argument(
         "--ignore-accounts",
@@ -753,7 +794,7 @@ def build_parser() -> argparse.ArgumentParser:
             "2 on usage, invalid handle/body, auth, or API error."
         ),
     )
-    ep.add_argument("doc", help="Document ID or URL.")
+    ep.add_argument("doc", help=DOC_HELP)
     ep.add_argument(
         "text",
         nargs="?",
@@ -797,7 +838,7 @@ def build_parser() -> argparse.ArgumentParser:
             "Exit 0 if exported, 1 if doc/tab not found or target exists without overwrite, 2 on error."
         ),
     )
-    ex.add_argument("doc", help="Document ID or URL.")
+    ex.add_argument("doc", help=DOC_HELP)
     ex.add_argument("-o", "--output", type=Path, help="Optional destination .md file path.")
     ex.add_argument("--tab", help="Optional tab ID or title.")
     ex.add_argument(
@@ -822,7 +863,7 @@ def build_parser() -> argparse.ArgumentParser:
     cr_title.add_argument("--title", dest="title_option", metavar="TITLE", help="The same as TITLE without the option.")
     cr_place = cr.add_mutually_exclusive_group()
     cr_place.add_argument("--folder", help="Folder ID or URL (defaults to the NN folder).")
-    cr_place.add_argument("--beside", metavar="DOC", help="Put the new doc in the same folder as this one (document ID or URL).")
+    cr_place.add_argument("--beside", metavar="DOC", help="Put the new doc in the same folder as this one (document ID, URL or exact title).")
     cr.add_argument("--from-md", type=Path, help="Optional Markdown file to import with formatting & links.")
     cr.add_argument(
         "--no-pageless",
@@ -840,7 +881,7 @@ def build_parser() -> argparse.ArgumentParser:
             help=mode_desc,
             description=f"{mode_desc} Exit 0 if applied, 1 if doc/tab/text not found, the text occurs more than once, or the doc changed, 2 on error.",
         )
-        rp.add_argument("doc", help="Document ID or URL.")
+        rp.add_argument("doc", help=DOC_HELP)
         rp.add_argument("--find", required=True, help="Exact substring to replace.")
         rp.add_argument("--replace", required=True, help="Replacement text.")
         rp.add_argument("--occurrence", type=int, help=OCCURRENCE_HELP)
@@ -876,7 +917,7 @@ def build_parser() -> argparse.ArgumentParser:
             help=mode_desc,
             description=f"{mode_desc} Exit 0 if applied, 1 if doc/tab/anchor not found, the anchor occurs more than once, or the doc changed, 2 on error.",
         )
-        ins.add_argument("doc", help="Document ID or URL.")
+        ins.add_argument("doc", help=DOC_HELP)
         ins.add_argument("--after", required=True, help="Exact substring to insert after.")
         ins.add_argument("--text", required=True, help="Text to insert.")
         ins.add_argument("--occurrence", type=int, help=OCCURRENCE_HELP)
@@ -900,7 +941,7 @@ def build_parser() -> argparse.ArgumentParser:
         help="Append text to the end of a doc/tab.",
         description="Append text to a doc/tab. Exit 0 if appended, 1 if doc/tab not found, 2 on error.",
     )
-    ap.add_argument("doc", help="Document ID or URL.")
+    ap.add_argument("doc", help=DOC_HELP)
     ap.add_argument("--text", required=True, help="Text to append.")
     ap.add_argument("--suggest", action="store_true", help="Append as a Suggested Edit instead of live edit.")
     ap.add_argument("--tab", help="Optional tab ID or title.")
@@ -929,7 +970,7 @@ def build_parser() -> argparse.ArgumentParser:
             "Exit 0 if replaced, 1 if refused or revision/target conflict, 2 on error."
         ),
     )
-    ra.add_argument("doc", help="Document ID or URL.")
+    ra.add_argument("doc", help=DOC_HELP)
     ra_src = ra.add_mutually_exclusive_group(required=True)
     ra_src.add_argument("--text", help="Full replacement text.")
     ra_src.add_argument(
@@ -967,7 +1008,7 @@ def build_parser() -> argparse.ArgumentParser:
             "The text leaves pending suggestions out. Then run doc_draft_apply. Exit 0 if saved, 1 if the doc isn't found or the file is already there, 2 on error."
         ),
     )
-    ds.add_argument("doc", help="Document ID or URL.")
+    ds.add_argument("doc", help=DOC_HELP)
     ds.add_argument("--dir", required=True, type=Path, help="Folder for the files, outside any Git checkout; made if it isn't there.")
     ds.add_argument("--tab", help="Optional tab ID or title.")
     ds.add_argument("--with_text", action="store_true", help="Print the text too, so that you needn't read the file.")
@@ -1020,7 +1061,7 @@ def build_parser() -> argparse.ArgumentParser:
             "so send it in the next call, after its suggestion; one that starts with Deferred must link where the work is tracked."
         ),
     )
-    ca.add_argument("doc", nargs="?", help='Document ID or URL for every change that has no "doc" field of its own.')
+    ca.add_argument("doc", nargs="?", help='Document ID, URL or exact title for every change that has no "doc" field of its own.')
     ca_file = ca.add_mutually_exclusive_group(required=True)
     ca_file.add_argument(
         "file",
@@ -1058,7 +1099,7 @@ def build_parser() -> argparse.ArgumentParser:
         help="Turn an existing text span into a clickable hyperlink.",
         description="Turn an existing text span into a hyperlink. Words of an old link outside it keep theirs. Exit 0 if linked (changed is false if it was already), 1 if doc/tab/text not found, the text occurs more than once, or the doc changed, 2 on error.",
     )
-    lk.add_argument("doc", help="Document ID or URL.")
+    lk.add_argument("doc", help=DOC_HELP)
     lk.add_argument("--text", required=True, help="Exact text to hyperlink.")
     lk.add_argument("--url", required=True, help="Target URL.")
     lk.add_argument("--occurrence", type=int, help=OCCURRENCE_HELP)
@@ -1085,7 +1126,7 @@ def build_parser() -> argparse.ArgumentParser:
             "Exit 0 if done (or nothing to link), 1 if doc/tab not found, the doc is a #suggest doc or it changed, 2 on error."
         ),
     )
-    ln.add_argument("doc", help="Document ID or URL.")
+    ln.add_argument("doc", help=DOC_HELP)
     ln.add_argument("--tab", help="Optional tab ID or title.")
     ln.add_argument("--dry-run", action="store_true", help="List the names that would be linked, without modifying the doc.")
     ln.add_argument(
@@ -1104,7 +1145,7 @@ def build_parser() -> argparse.ArgumentParser:
             "Exit 0 if formatted (or unchanged / dry-run), 1 if doc/tab not found, revision conflict or refused, 2 on error."
         ),
     )
-    ft.add_argument("doc", help="Document ID or URL.")
+    ft.add_argument("doc", help=DOC_HELP)
     ft.add_argument("--tab", help="Optional tab ID or title (defaults to the first tab).")
     ft.add_argument(
         "--mode",
@@ -1145,7 +1186,7 @@ def build_parser() -> argparse.ArgumentParser:
         help="Add a native text-anchored inline comment.",
         description="Add a native text-anchored inline comment. Exit 0 if added, 1 if doc/tab/quote not found, the quote occurs more than once, or the doc changed, 2 on error.",
     )
-    cm.add_argument("doc", help="Document ID or URL.")
+    cm.add_argument("doc", help=DOC_HELP)
     cm.add_argument("--quote", required=True, help="Exact text in doc to highlight and anchor to.")
     cm.add_argument("--text", required=True, help="Comment body.")
     cm.add_argument("--occurrence", type=int, help=OCCURRENCE_HELP)
@@ -1159,7 +1200,7 @@ def build_parser() -> argparse.ArgumentParser:
         "In a person's thread, a reply that starts with Suggested must name each suggestion's ID, such as suggest.abc123, and one that starts with "
         "Deferred must link the agent_tasks__list row or GitHub issue that tracks the work.",
     )
-    ry.add_argument("doc", help="Document ID or URL.")
+    ry.add_argument("doc", help=DOC_HELP)
     thread_group = ry.add_mutually_exclusive_group(required=True)
     thread_group.add_argument("--comment-id", help="Comment thread ID.")
     thread_group.add_argument("--suggestion-id", help="Suggestion thread ID.")
@@ -1210,7 +1251,7 @@ def build_parser() -> argparse.ArgumentParser:
         "in the header can't be removed directly), conflict (exit 1: the doc changed), not_found (exit 1: no such doc) or error (exit 2, such as an unknown "
         "agent). After an error, part of the work may be done; the reason says how to finish it. notified_agents has the names afterwards; it is missing if they aren't known.",
     )
-    na.add_argument("doc", help="Document ID or URL.")
+    na.add_argument("doc", help=DOC_HELP)
     na_what = na.add_mutually_exclusive_group(required=True)
     na_what.add_argument("--add", type=_non_empty, metavar="AGENT", help="Add this agent, one of the agents in nn-agents.json.")
     na_what.add_argument("--remove", type=_non_empty, metavar="AGENT", help="Remove this agent.")
@@ -1229,7 +1270,7 @@ def build_parser() -> argparse.ArgumentParser:
         help="Set the agent that looks after a doc.",
         description=f"Set a doc's owner in Drive, where read and other programs find it. Owner in the doc's header {old_field}. {how_values_end}",
     )
-    do.add_argument("doc", help="Document ID or URL.")
+    do.add_argument("doc", help=DOC_HELP)
     do_what = do.add_mutually_exclusive_group(required=True)
     do_what.add_argument("--owner", type=_non_empty, metavar="AGENT", help="Set this owner on purpose, so that doc_header_sweep leaves it alone.")
     do_what.add_argument(
@@ -1248,7 +1289,7 @@ def build_parser() -> argparse.ArgumentParser:
         help="Record a doc's full review: its time, and which text was read.",
         description=f"Record in Drive when a doc had its last full review, and of which text. #last_full_review {old_field}. {how_values_end}",
     )
-    dr.add_argument("doc", help="Document ID or URL.")
+    dr.add_argument("doc", help=DOC_HELP)
     dr.add_argument(
         "--fingerprint", metavar="F", help="The fingerprint that check_cold_read gave for the text that was read. Without it, only the time is recorded."
     )
@@ -1262,7 +1303,7 @@ def build_parser() -> argparse.ArgumentParser:
         description="Record the user's approval of a doc, only after the user gave it: put #live or #aspirational in the header, in place of #raw or the like, and the time and "
         f"a fingerprint of the text (without pending suggestions) in Drive. #last_user_approval {old_field}. {how_values_end}",
     )
-    da.add_argument("doc", help="Document ID or URL.")
+    da.add_argument("doc", help=DOC_HELP)
     da_what = da.add_mutually_exclusive_group(required=True)
     da_what.add_argument("--tag", choices=("live", "aspirational"), help="What the approved doc is, as NN_glossary defines the two tags.")
     da_what.add_argument("--withdraw", action="store_true", help="Take the tag and the approval away, as for a doc that nobody uses any more.")
@@ -1292,11 +1333,11 @@ def build_parser() -> argparse.ArgumentParser:
             "they are in the text of a #suggest doc or a pending suggestion touches them; docs_failed names the docs that couldn't be read or written. "
             "Links that are only in a pending suggestion are neither changed nor listed. This takes about half a minute. With --expect-title, refuses "
             "unless the current title is exactly OLD. For a doc already titled NEW, only links that still show OLD are changed, so the same command "
-            "with --expect-title OLD finishes an interrupted run. Refuses a trashed file or one Drive says you cannot rename. Exit 0 if renamed (or would be, with --dry-run), "
+            "with the doc's ID and --expect-title OLD finishes an interrupted run. Refuses a trashed file or one Drive says you cannot rename. Exit 0 if renamed (or would be, with --dry-run), "
             "1 if refused, not found or unfinished (a rename in the list or a doc's links failed), 2 on error."
         ),
     )
-    rn.add_argument("doc", nargs="?", help="Document ID or URL; leave it out with --changes.")
+    rn.add_argument("doc", nargs="?", help=f"{DOC_HELP} Leave it out with --changes.")
     rn.add_argument("--title", metavar="NEW", help="The new title; required without --changes.")
     rn.add_argument("--expect-title", metavar="OLD", help="The doc's exact current title; refuse if it differs.")
     rn.add_argument(
@@ -1320,7 +1361,7 @@ def build_parser() -> argparse.ArgumentParser:
             "Exit 0 if trashed (or would be, with --dry-run), 1 if refused or not found, 2 on error."
         ),
     )
-    tr.add_argument("doc", help="Document ID or URL.")
+    tr.add_argument("doc", help=DOC_HELP)
     tr.add_argument("--dry-run", action="store_true", help="Run every check and report, without trashing.")
     why_trash = tr.add_mutually_exclusive_group()
     why_trash.add_argument(
@@ -1360,7 +1401,7 @@ def build_parser() -> argparse.ArgumentParser:
             "(ignore_display_names, ignore_user_ids, ...) if present, else every locally configured nn-gdocs account."
         ),
     )
-    acc.add_argument("doc", help="Document ID or URL.")
+    acc.add_argument("doc", help=DOC_HELP)
     acc.add_argument("--suggestion-id", required=True, action="append", dest="suggestion_ids", help="Suggestion ID (e.g. suggest.abc123); repeat for several.")
     acc.add_argument("--dry-run", action="store_true", help="Run every check without accepting.")
 
@@ -1374,7 +1415,7 @@ def build_parser() -> argparse.ArgumentParser:
             help=desc,
             description=f"{desc} Exit 0 if applied, 1 if doc/suggestion not found or refused, 2 on error.",
         )
-        sp.add_argument("doc", help="Document ID or URL.")
+        sp.add_argument("doc", help=DOC_HELP)
         sp.add_argument("--suggestion-id", required=True, help="Suggestion ID (e.g. suggest.abc123).")
 
     # delete-dead-threads
@@ -1389,7 +1430,7 @@ def build_parser() -> argparse.ArgumentParser:
             "Exit 0 if all were deleted (or would be, with --dry-run), 1 if any was refused or not found, 2 on error."
         ),
     )
-    ddt.add_argument("doc", help="Document ID or URL.")
+    ddt.add_argument("doc", help=DOC_HELP)
     ddt.add_argument("--comment-id", action="append", default=[], dest="comment_ids", metavar="ID", help="A comment thread; repeat for several.")
     ddt.add_argument("--suggestion-id", action="append", default=[], dest="suggestion_ids", metavar="ID", help="A suggestion; repeat for several.")
     ddt.add_argument(
@@ -1458,6 +1499,7 @@ def _dispatch(args: argparse.Namespace, parser: argparse.ArgumentParser) -> int:
     if args.command == "read" and args.pending_suggestions == "apply" and args.include_suggestions:
         parser.error("--include-suggestions lists the marked suggestions, and --pending_suggestions apply leaves no marks. Use one of them.")
 
+    _replace_titles_by_ids(args)
     with GoogleDocsClient(account=args.account) as client:
         if args.command == "list-folder":
             folder = _default_folder(args.folder)
@@ -1473,10 +1515,9 @@ def _dispatch(args: argparse.Namespace, parser: argparse.ArgumentParser) -> int:
             _print_json({"folder_id": folder, **report})
             return 0 if report["output_state"] == "ok" else 1
         elif args.command == "read":
-            doc_ref, from_title = client.resolve_doc_title(args.doc, _default_folder(None))
             short_links = not (args.link_addresses or args.include_links)
             result = client.read_doc(
-                doc_ref, tab_id=args.tab, short_links=short_links, drive_values=not args.lines_with, pending_suggestions=args.pending_suggestions
+                args.doc, tab_id=args.tab, short_links=short_links, drive_values=not args.lines_with, pending_suggestions=args.pending_suggestions
             )
             if args.lines_with:
                 lines = lines_with_words(result["text"], args.lines_with, section=args.section, code_blocks=result["code_blocks"])
@@ -1500,8 +1541,6 @@ def _dispatch(args: argparse.Namespace, parser: argparse.ArgumentParser) -> int:
                 result = trim_doc_read(result, include_closed=args.include_closed, **trim_args)
             else:
                 result = drop_closed_threads(result, include_closed=args.include_closed)
-            if from_title:
-                result = {**result, "resolved_from_title": from_title}
             if how:
                 result = {"output_state": "ok", "how_to_change": how, **result}
             _print_json(_with_output_state(result))
@@ -1764,6 +1803,7 @@ def run_nn_gdocs_cli(argv: list[str] | None = None) -> int:
     # Let argparse SystemExit (--help -> 0, usage errors -> 2 with empty stdout) pass through.
     args = parser.parse_args(argv)
     compact = args.command in {"entry-post", "human-edits-watch"}
+    _found_by_title.set({})
 
     def fail(state: str, exc: Exception, exit_code: int, **more: bool) -> int:
         msg = _one_line(exc)

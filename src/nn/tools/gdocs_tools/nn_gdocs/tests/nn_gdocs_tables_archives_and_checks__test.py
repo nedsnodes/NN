@@ -814,19 +814,6 @@ def test_list_folder_looks_into_every_one_of_many_folders(folder, run_command) -
     assert sorted(name for name in listed if name.startswith("Doc in")) == sorted(f"Doc in {name}" for name in names), listed
 
 
-def test_read_takes_an_exact_title_and_never_guesses(folder, run_command, monkeypatch) -> None:
-    assert "Text of Deep doc." in run_command("read", "Deep doc").out["text"]
-    result = run_command("read", "Deep")
-    assert (result.state, result.exit_code) == ("not_found", 1), result
-    ids = [doc.doc_id for doc in folder.docs.values() if doc.title != "Gone doc"]
-    for doc_id in ids:
-        folder.docs[doc_id].title = "Same title"
-    result = run_command("read", "Same title")
-    assert (result.state, result.exit_code) == ("error", 2) and all(doc_id in result.reasons for doc_id in ids), result
-    monkeypatch.delenv("NN_GDOCS_DEFAULT_FOLDER")
-    assert run_command("read", "Same title").exit_code != 0
-
-
 def _add_by_title(google, title: str, doc_id: str = "FolderDoc9_abcdefghijklmnopqrstuvwx") -> None:
     google.add(google.text(HEADER + "Found by title.\n"), doc_id=doc_id, title=title).drive = {"parents": [google.nn_folder_id]}
 
