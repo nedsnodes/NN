@@ -148,5 +148,5 @@ The scrubbed file lands through a PR and is reviewed like code. To make it, expo
 - NN\_\_AA.md is at the repo's root, so git add src misses it.
 - To rename an exported page, change its path in doc\_export\_map and add the old path to retired\_files, both in \~/.config/nedsnodes/docs-export.json on ned-box.
 - Anyone who has the link can open the Google Doc What is NedsNodes (NN), so keep its ID out of Git.
-- Don't rely on the old revisions that Drive keeps of a Google Doc to see what it said before: they mix in pending suggestions and merge edits made close together.
+- To see what a Google Doc said before, use nn-gdocs doc\_version\_read ([gdocs\_tools\_\_runbook](../../tools/gdocs_tools/docs/gdocs_tools__runbook.md)), not the old revisions that Drive shows, which mix in pending suggestions. Google joins edits made close together, so it doesn't keep every earlier text.
 - On ned-box, two git fetches into \~/NN at the same time can fail. So when you add a systemd timer whose job fetches there, set it some minutes apart from the others.

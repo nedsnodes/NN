@@ -1,3 +1,5 @@
+Owner: external_projects_manager
+
 Parent: [NN\_\_AA](../../../NN__AA.md)
 
 ---
@@ -41,7 +43,7 @@ Give no agent, app or person new access to the project without the user's yes.
 
 `NN`'s repo is public, and no program checks yet whether something of a private project gets into it. So:
 
-- Keep all notes, designs, findings and reports about the project in its private folders on ned-box. external\_projects\_manager tells you which, and whether a design also goes into the project's repo.
+- Keep all notes, designs, findings and reports that you write about the project in its private folders on ned-box. external\_projects\_manager tells you which, and whether a design also goes into the project's repo. Session transcripts and the cold read's log are saved elsewhere, outside every repo: copy nothing from them into `NN`.
 - Put nothing of it, not even its name, in `NN`'s repo, branches, commit messages, pull requests, issues or Google Docs.
 - An `NN` issue or pull request that the work leads to describes the general case only, with an example made up for it. Don't say that it came from a project.
 - Send nothing of it to a model that the user hasn't allowed. A usual cold read (run\_cold\_read) uses a GPT model. For Claude only, run it with --reader fast-clarify and without --full.
