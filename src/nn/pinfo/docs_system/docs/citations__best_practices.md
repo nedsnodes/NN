@@ -24,7 +24,7 @@ The table shows how to name each kind of source. When the citation is about what
 | definition | the term, linked to its glossary | `NN_cost` in [NN\_glossary](../../glossaries/docs/NN_glossary.md) |
 | file | repo-relative path | src/nn/pinfo/naming\_\_AA.md › 4. A name is good, plain English: "starts with its verb" |
 | `GHI` | `GHI` + linked title | `GHI` \<linked issue title\> |
-| Google Doc | linked doc title | [NN\_principles](../../../common/docs/NN_principles.md) › 5. Keep everything minimal, simple and said once: "Clean up as part of the work that made the mess" |
+| Google Doc | linked doc title | [NN\_principles](../../../common/docs/NN_principles.md) › 5. Keep everything small and simple, and prune it: "Clean up right away, as part of the work that made the mess" |
 | PR | PR + linked title | PR \<linked PR title\> |
 | session | the agent's name + session ID | pinfo\_manager, session SESSION\_ID: "QUOTE" |
 | skill | the skill name with its leading slash | /cold-read |
