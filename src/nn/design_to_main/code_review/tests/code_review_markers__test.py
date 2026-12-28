@@ -6,10 +6,7 @@ import re
 
 import pytest
 
-from nn.design_to_main.code_review.pull_request_mini_agent_review.pull_request_mini_agent_review import (
-    build_description_line,
-    parse_pull_request_mini_agent_review_marker,
-)
+from nn.design_to_main.code_review.pull_request_mini_agent_review.posted_review import build_description_line, parse_pull_request_mini_agent_review_marker
 from nn.design_to_main.code_review.pull_request_second_family_review__common import SecondFamilyReviewMarker, parse_second_family_review_marker
 
 SHA = "0123456789abcdef0123456789abcdef01234567"

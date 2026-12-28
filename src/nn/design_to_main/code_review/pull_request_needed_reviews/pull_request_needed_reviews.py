@@ -64,13 +64,13 @@ from nn.design_to_main.code_review.pull_request_codex_review.pull_request_codex_
     PULL_REQUEST_CODEX_REVIEW_TOKEN_FILE,
     PULL_REQUEST_CODEX_REVIEW_TOOL,
 )
-from nn.design_to_main.code_review.pull_request_mini_agent_review.pull_request_mini_agent_review import (
-    CLAUDE_USAGE_LIMIT_PATTERN,
+from nn.design_to_main.code_review.pull_request_mini_agent_review.posted_review import (
     PULL_REQUEST_MINI_AGENT_REVIEW_GITHUB_APP,
     hash_description,
     parse_description_line,
     parse_pull_request_mini_agent_review_marker,
 )
+from nn.design_to_main.code_review.pull_request_mini_agent_review.pull_request_mini_agent_review import CLAUDE_USAGE_LIMIT_PATTERN
 from nn.design_to_main.code_review.pull_request_review.pull_request_review import PullRequestReviewError
 from nn.design_to_main.code_review.pull_request_second_family_review__common import (
     SECOND_FAMILY_REVIEW_STANDING_STATES,
