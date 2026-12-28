@@ -134,7 +134,7 @@ CLAUDE_FAILED_STEP = (
 )
 
 CLAUDE_LIMIT_STEP = (
-    "Claude's review has to wait until the usage limit that the reasons name resets. Then run this command again, and not before. "
+    "Claude's review has to wait until the usage limit that the reasons name resets. Then run this command again, and not before. If they name no time, run it again once an hour. "
     "nn-leader gets a message about it by itself, so tell nobody."
 )
 

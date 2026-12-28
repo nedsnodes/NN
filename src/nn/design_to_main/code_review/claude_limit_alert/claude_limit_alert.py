@@ -3,7 +3,8 @@
 Usage: uv run --project ~/NN python -m nn.design_to_main.code_review.claude_limit_alert [--dry-run]
 
 pull_request_mini_agent_review writes claude's words into its log, in usage_limit, when a review fails because of the limit. This tool reads that
-log and sends one message for each limit, not one for each review. It asks no model. A systemd timer on ned-box starts it every 2 minutes.
+log and sends one message for each limit, not one for each review. It uses no model until there is something to send. A systemd timer on
+ned-box starts it every 2 minutes.
 """
 
 from __future__ import annotations
@@ -40,8 +41,6 @@ class AlertPaths:
 def find_open_limits(review_log: Path) -> dict[str, dict]:
     """The first log line of each different usage limit since the last review that got a verdict, which shows that the limit before it was over."""
     limits: dict[str, dict] = {}
-    if not review_log.exists():
-        return limits
     for line in review_log.read_text(encoding="utf-8").splitlines():
         entry = json.loads(line)
         if entry.get("verdict"):

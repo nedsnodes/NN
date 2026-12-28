@@ -121,7 +121,10 @@ REVIEW_FINDING_KEYS = ("severity", "kind", "file", "line", "summary", "evidence_
 # What claude says when its sign-in is missing, expired or revoked. No field of its JSON output marks all of these.
 CLAUDE_SIGN_IN_FAILURE_PATTERN = re.compile(r"Please run /login|Failed to authenticate")
 # What claude says when its account has used up its share, such as "You've hit your weekly limit · resets Jan 2, 2027, 3am (America/Los_Angeles)".
-CLAUDE_USAGE_LIMIT_PATTERN = re.compile(r"You've hit your [^\n]*?limit[^\n]*")
+# It doesn't always name a time. The other wordings stand in claude's program.
+CLAUDE_USAGE_LIMIT_PATTERN = re.compile(
+    r"(?:You've hit your [^\n]*?limit|You're out of (?:extra usage|usage credits)|(?:Claude (?:AI )?)?usage limit reached)[^\n]*"
+)
 
 # What a review's two passes add up to; logged once per review.
 PASS_TOTAL_KEYS = (
@@ -653,7 +656,7 @@ def review_pull_request_with_mini_agent(
             if limit:
                 raise PullRequestMiniAgentReviewError(
                     f"the merge gate's Claude account has hit its usage limit, so nn-review1 can't review any PR, and nothing was posted. Claude says: {limit[0]}. "
-                    "Wait for that time, and don't run it again before. claude_limit_alert tells nn-leader, so nobody needs to be told"
+                    "Wait for the time that it names, and don't run it again before. If it names none, run it again once an hour. claude_limit_alert tells nn-leader, so nobody needs to be told"
                 )
             if record["output_state"] == "error" and CLAUDE_SIGN_IN_FAILURE_PATTERN.search(what_failed):
                 raise PullRequestMiniAgentReviewError(
