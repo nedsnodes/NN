@@ -45,6 +45,7 @@ OLD, OLDER = OTHER_SHA, "c" * 40
 YES, NO = "approve", "request_changes"
 TODAYS = "the line of the PR's description, as it is when the review is posted"
 BEFORE = "The description before the author declined the findings."
+BETWEEN = "The description after the author had declined the first findings, but not the later ones."
 FAILS = "fails"  # exit 2
 NO_JSON = "no JSON"  # exit 1, and nothing on stdout
 STILL_GOING = "still going"  # exit 2, because another run of the same review holds the lock
@@ -767,7 +768,8 @@ def test_a_request_that_is_repeated_on_the_same_head_stays_open_and_the_next_ste
 @pytest.mark.parametrize(("verdict", "code"), [(YES, 0), (NO, 1)])
 def test_agy_decides_when_codex_repeated_its_request_on_the_same_head(run, verdict, code):
     slow_agy = [was("claude", YES), was("codex", NO), posted("codex", NO), was("agy", YES)]  # its approval of the old description comes last
-    for reviews in ([*first_round("codex"), posted("codex", NO)], slow_agy):
+    agy_had_to_review = [posted("agy", NO, OLD), *slow_agy]
+    for reviews in ([*first_round("codex"), posted("codex", NO)], slow_agy, agy_had_to_review):
         exit_code, result, launcher = run(*reviews, agy=verdict, agy_works=LATE)
         assert (exit_code, result["output_state"], launcher.ran, launcher.started) == (code, verdict, ["agy"], [])
 
@@ -850,6 +852,27 @@ SECOND_LOOK_FAILS = {
         {"codex": FAILS, "agy": FAILS},
         "incomplete",
         ["codex", "codex", "agy", "agy"],
+    ),
+    "codex, which had repeated its request, and agy approved after that but read the first description": (
+        [was("claude", YES), was("codex", NO), posted("codex", NO, read=BETWEEN), was("agy", YES)],
+        "",
+        {"codex": FAILS, "agy": FAILS},
+        "incomplete",
+        ["codex", "codex", "agy", "agy"],
+    ),
+    "codex on a new commit, and agy, which had to review it too, approved the same description": (
+        [posted("codex", NO, OLD), posted("agy", NO, OLD), was("claude", YES), was("codex", NO), was("agy", YES)],
+        "",
+        {"codex": FAILS, "agy": FAILS},
+        "incomplete",
+        ["codex", "codex", "agy", "agy"],
+    ),
+    "agy, and codex approved today's description before agy's request on the old one came": (
+        [was("claude", YES), posted("codex", YES), was("agy", NO)],
+        "",
+        {"agy": FAILS},
+        "incomplete",
+        ["agy", "agy"],
     ),
     "agy, on codex's PR": ([was("claude", YES), was("agy", NO)], "codex/a-task", {"agy": FAILS}, "incomplete", ["agy", "agy"]),
     "codex on a new commit, and agy, which had to review it too, approved it before claude's second look": (

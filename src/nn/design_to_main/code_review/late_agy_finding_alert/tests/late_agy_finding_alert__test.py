@@ -153,6 +153,16 @@ def test_an_answer_without_a_serious_finding_is_done_without_a_message(setting, 
     setting.assert_nothing_new()
 
 
+def test_the_first_answer_counts_even_if_a_later_one_on_the_same_commit_approves(setting):
+    setting.answer_without_agy()
+    setting.review(answer("request_changes", IMPORTANT))
+    setting.review(answer())
+    assert len(setting.review_log.read_text().splitlines()) == 2
+    setting.assert_sends("some_agent")
+    assert IMPORTANT["summary"] in setting.sent[0][1]
+    setting.assert_nothing_new()
+
+
 def test_a_commit_waits_for_agys_own_answer_about_it(setting):
     setting.answer_without_agy()
     setting.assert_nothing_new()
