@@ -398,7 +398,14 @@ IN_PLACE_OF_CODE = {
         "$ ```\n$ uv sync --all\n$ ```\nThen uv run nn-gdocs read DOC with <tools__contract>",
         "dropped",
     ),
-    "draft_fences_above_a_heading": ("draft", "$ run a", "run a", "```\nuv sync\n```\n# runs ab", "$ ```\n$ uv sync\n$ ```\nruns ab", "dropped"),
+    "draft_fences_above_a_heading": (
+        "draft",
+        "$ run a",
+        "run a",
+        "```\nuv sync\n\nuv lock\n```\n# runs ab",
+        "$ ```\n$ uv sync\n\n$ uv lock\n$ ```\nruns ab",
+        "dropped",
+    ),
     "draft_fences_around_a_changed_line": ("draft", "p\n$ run a\nz", "run a", "```\nrun a b\nmore\n```", "p\n$ ```\n$ run a b\n$ more\n$ ```\nz", None),
     "draft_number_put_on_a_line_below_an_item": (
         "draft",
@@ -440,7 +447,7 @@ def test_new_text_in_place_of_code_stays_code_unless_it_makes_an_item_or_a_headi
     assert out["output_state"] in {"ok", "applied"}, out
     assert doc.view().splitlines()[1:-1] == real(after.replace("$ ", "")).splitlines()
     assert len(set(doc.lists().values())) <= 1, doc.lists()  # a new item beside an old one is in its list
-    assert doc.fonts()[1:-1] == [{"Courier New"} if line.startswith("$ ") else {None} for line in after.splitlines()], doc.fonts()
+    assert doc.fonts()[1:-1] == [{"Courier New"} if line.startswith("$ ") else {None} if line else set() for line in after.splitlines()], doc.fonts()
     # Lines of ``` are the way to get a dropped code font back, so only the warning that it was dropped names them.
     font_warnings = [warning for warning in out["warnings"] if "font" in warning]
     assert ["```" in warning for warning in font_warnings] == ([warns == "dropped"] if warns else []), out["warnings"]

@@ -741,7 +741,9 @@ class FakeDoc:
             raise BadRequest("The insertion index must be inside the bounds of an existing paragraph.")
         left, right = tab.tokens[index - 1], tab.tokens[index]
         neighbor = left if left["kind"] == "char" and left["unit"] != "\n" else right
-        style = dict(neighbor.get("text_style") or {})
+        style = dict(neighbor.get("style_changes", {}).get(suggestion) or neighbor.get("text_style") or {}) | {
+            "link": neighbor.get("text_style", {}).get("link")
+        }
         link = _link if suggestion else _link_as_suggested
         if self.just_deleted and self.just_deleted[0] is tab and self.just_deleted[1] == index:
             # As the real Google does it: this text has the look of the text that was deleted here, but not its link.
@@ -906,10 +908,24 @@ class FakeDoc:
             return {"paragraph_style": {"namedStyleType": "NORMAL_TEXT"} | kept | {n: v for n, v in new.items() if n in fields or "*" in fields}}
 
         for token in self._paragraph_ends(arguments["range"]):
+            if fields & {"namedStyleType", "*"}:
+                self._clear_shared_formats(self._tab(arguments["range"]), token, suggestion)
             if suggestion and suggestion not in token["inserted_by"] and fields & {"namedStyleType", "*"}:
                 self._suggest_named_style(self._tab(arguments["range"]), token, suggestion, change)
             else:
                 self._change_paragraph(token, suggestion, change)
+
+    def _clear_shared_formats(self, tab: FakeTab, paragraph_end: Token, suggestion: str | None) -> None:
+        """As the real Google does it: a paragraph that gets a named style, also the one that it has, loses each format that all its words have, but not a link."""
+        end = next(i for i, token in enumerate(tab.tokens) if token is paragraph_end)
+        start = end
+        while tab.tokens[start - 1]["kind"] in ("char", "line", "picture", "chip") and tab.tokens[start - 1].get("unit") != "\n":
+            start -= 1
+        looks = [token["style_changes"].get(suggestion, token["text_style"]) for token in tab.tokens[start:end] or [paragraph_end] if token["kind"] == "char"]
+        shared = [name for name in (looks[0] if looks else {}) if name != "link" and all(look.get(name) == looks[0][name] for look in looks)]
+        if shared:
+            place = {"startIndex": start, "endIndex": max(end, start + 1), "tabId": tab.tab_id}
+            self._do_updateTextStyle({"range": place, "textStyle": {}, "fields": ",".join(shared)}, suggestion)
 
     def _item_above(self, tab: FakeTab, paragraph_end: Token, suggestion: str | None) -> dict[str, Any] | None:
         """The bullet of the paragraph right above this one, or None."""
