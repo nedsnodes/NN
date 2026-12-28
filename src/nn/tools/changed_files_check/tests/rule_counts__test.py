@@ -46,22 +46,23 @@ def _count(worktree: Path, home: Path, capsys: pytest.CaptureFixture[str]) -> di
 @pytest.mark.parametrize("branch", ["tools_manager/task", "tools_manager/gone"])
 def test_each_finding_is_counted_once_by_how_it_ended(worktree: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str], branch: str) -> None:
     on_disk = branch == "tools_manager/task"
-    for name in ("open-one.py", "kept-one.py", "right_by_hand.py", "right_by_check.py"):
+    for name in ("open-one.py", "kept-one.py", "right_by_hand.py", "joinedname.py", "right_by_check.py"):
         (worktree / TOOLS / name).write_text("x\n")
     if not on_disk:  # its branch was merged and deleted, so main tells
         for arguments in (["add", "."], ["-c", "user.name=x", "-c", "user.email=x@example.com", "commit", "--quiet", "--message", "x"]):
             subprocess.run(["git", "-C", str(worktree), *arguments], check=True, capture_output=True)
         subprocess.run(["git", "-C", str(worktree), "update-ref", "refs/remotes/origin/main", "HEAD"], check=True)
-        for name in ("open-one.py", "right_by_hand.py"):
+        for name in ("open-one.py", "right_by_hand.py", "joinedname.py"):
             (worktree / TOOLS / name).unlink()
     _log(tmp_path, "open-one.py", branch=branch)
     _log(tmp_path, "open-one.py", branch=branch)  # the commit check found it too
     _log(tmp_path, "kept-one.py", branch=branch)
     _log(tmp_path, "kept-one.py", "kept", branch=branch, reason="A tool needs it.")
     _log(tmp_path, "right-by-hand.py", branch=branch)
+    _log(tmp_path, "Joined-name.py", branch=branch)  # its maker left the hyphen out
     _log(tmp_path, "right-by-check.py", "moved", branch=branch, to=f"{TOOLS}/right_by_check.py")
     _log(tmp_path, "deleted-one.py", branch=branch)
-    expected = {"open": 1, "kept": 1, "put_right_by_the_maker": 1, "put_right_by_the_check": 1, "gone": 1}
+    expected = {"open": 1, "kept": 1, "put_right_by_the_maker": 2, "put_right_by_the_check": 1, "gone": 1}
     assert _count(worktree, tmp_path, capsys) == expected
 
 

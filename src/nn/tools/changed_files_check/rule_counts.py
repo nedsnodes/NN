@@ -64,13 +64,13 @@ def find_ending(lines: list[dict], still_wrong: Collection[tuple[str, str]], fil
     moved_to = [line["to"] for line in lines if line["action"] == "moved"]
     if any(files.exists(place) for place in moved_to):
         return "put_right_by_the_check"
-    # A file with the same words in its name was moved or renamed by its maker; otherwise nothing is left of it.
-    words = _get_words(path)
-    return "put_right_by_the_maker" if any(_get_words(name) == words for name in names) else "gone"
+    # A file with the same name, apart from separators and capitals, was moved or renamed by its maker; otherwise nothing is left of it.
+    name_letters = _get_name_letters(path)
+    return "put_right_by_the_maker" if any(_get_name_letters(name) == name_letters for name in names) else "gone"
 
 
-def _get_words(path: str) -> list[str]:
-    return re.split(r"[-_ ]+", path.rpartition("/")[2].lower())
+def _get_name_letters(path: str) -> str:
+    return re.sub(r"[-_ ]+", "", path.rpartition("/")[2].lower())
 
 
 def count_rules(home: Path, repo: Path, rule_sets: tuple[RuleSet, ...] = RULE_SETS) -> list[dict]:
