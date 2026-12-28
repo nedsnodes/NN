@@ -72,6 +72,7 @@ def test_a_cell_is_set_by_its_rows_first_cell_and_its_columns_heading(google, ru
         ({"op": "table_cell_set", "row_key": "one", "column": "Absent", "text": "x"}, "not_found"),
         ({"op": "table_cell_set", "row_key": "same", "column": "State", "text": "x"}, "ambiguous"),
         ({"op": "table_cell_set", "row_key": "one", "column": "State", "text": "x", "expect": "other"}, "expect_mismatch"),
+        ({"op": "table_cell_set", "row_key": "one", "column": "State", "text": "x", "expect": ""}, "expect_mismatch"),
         ({"op": "table_row_delete", "row_key": "absent"}, "not_found"),
         ({"op": "table_row_delete", "row_key": "old"}, "not_found"),
         ({"op": "table_row_delete", "row_key": "End."}, "not_found"),
@@ -80,7 +81,7 @@ def test_a_cell_is_set_by_its_rows_first_cell_and_its_columns_heading(google, ru
         ({"op": "table_row_delete", "row_key": "Name"}, "refused"),
     ],
     ids=[
-        *("cells_missing", "no_row", "outside_a_table", "first_row", "no_key", "no_column", "two_rows", "expect"),
+        *("cells_missing", "no_row", "outside_a_table", "first_row", "no_key", "no_column", "two_rows", "expect", "expect_empty"),
         *("delete_no_key", "delete_by_second_column", "delete_by_text_outside", "delete_two_rows", "delete_without_key", "delete_first_row"),
     ],
 )
@@ -90,6 +91,14 @@ def test_a_table_change_that_has_no_safe_place_is_refused(google, run_mcp_tool, 
     assert out["output_state"] == "refused" and out["changes"][0]["status"] == status, out
     assert status != "expect_mismatch" or out["changes"][0]["current"] == "old"
     assert table_doc.snapshot() == before
+
+
+def test_a_cell_is_ambiguous_when_two_tables_have_its_row(google, run_mcp_tool) -> None:
+    tables = [google.table(["Name", "State"], ["one", old]) for old in ("old", "other")]
+    doc = google.add(google.text(HEADER), tables[0], google.text("Between.\n"), tables[1], google.text("End.\n"))
+    before = doc.snapshot()
+    out = _apply(run_mcp_tool, google, {"op": "table_cell_set", "row_key": "one", "column": "State", "text": "new"})
+    assert (out["output_state"], out["changes"][0]["status"]) == ("refused", "ambiguous") and doc.snapshot() == before, out
 
 
 def test_a_cell_of_a_first_row_with_the_same_key_stays(google, run_mcp_tool) -> None:

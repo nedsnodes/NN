@@ -347,6 +347,7 @@ def test_the_sweep_replies_and_closes_in_one_write(google, run_sweep_resolve, do
         [],
         [{"author": USER}],
         [{"hours_ago": 47}],
+        [{"hours_ago": 72, "post_id": "post.first"}, {"hours_ago": 1}],
         [{"content": "Question: which?"}],
         [{"content": "Donec"}],
         [{"post_id": "post.other"}],
@@ -362,6 +363,7 @@ def test_the_sweep_replies_and_closes_in_one_write(google, run_sweep_resolve, do
         "no_reply",
         "user_wrote_it",
         "too_young",
+        "too_young_after_an_old_done",
         "question",
         "other_word",
         "other_id",
@@ -430,13 +432,14 @@ def test_on_a_suggest_doc_only_a_header_suggestion_is_accepted(google, run_comma
     for name in ("header", "tag", "use", "change", "line", "body"):
         doc.add_thread("suggestion", f"suggest.{name}", AGENT)
 
-    def accept(suggestion: str) -> str:
+    def accept(*suggestions: str) -> str:
         if through_mcp:
-            return run_mcp_tool("gdocs_accept_suggestion", doc_id_or_url=google.doc_id, suggestion_ids=[suggestion])["output_state"]
-        return run_command("accept-suggestion", google.doc_id, "--suggestion-id", suggestion).state
+            return run_mcp_tool("gdocs_accept_suggestion", doc_id_or_url=google.doc_id, suggestion_ids=list(suggestions))["output_state"]
+        return run_command("accept-suggestion", google.doc_id, *(part for one in suggestions for part in ("--suggestion-id", one))).state
 
     before = doc.snapshot()
     assert [accept(f"suggest.{name}") for name in ("tag", "line", "body")] == ["refused"] * 3 and doc.snapshot() == before
+    assert accept("suggest.header", "suggest.body") == accept("suggest.body", "suggest.header") == "refused" and doc.snapshot() == before
     assert [accept(f"suggest.{name}") for name in ("header", "use", "change")] == ["ok"] * 3
     header = "Owner: x[ and y](https://example.com/) · #suggest · #last_edit: 2020-01-01\nRead to use: a and b\nRead to change: c and d\n"
     assert doc.view(accepted=False) == header + "Body.\n"
@@ -598,6 +601,10 @@ def test_trash_is_refused_after_another_editor_or_without_the_folder_setting(goo
     own_doc.editors.append("user@example.com")
     assert run_command("trash", google.doc_id).state == "refused"
     own_doc.editors.pop()
+    own_edit, unknown = own_doc.drive_revisions()[0], {"displayName": "Someone", "me": False}  # Drive can leave out an editor's address
+    own_doc.revisions = [own_edit | {"lastModifyingUser": unknown}, own_edit | {"id": "1"}]
+    assert run_command("trash", google.doc_id).state == "refused" and not own_doc.drive
+    own_doc.revisions = None
     monkeypatch.delenv("NN_GDOCS_DEFAULT_FOLDER")
     assert run_command("trash", google.doc_id).state == "refused" and not own_doc.drive
 
