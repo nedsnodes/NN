@@ -222,17 +222,19 @@ def test_a_quote_and_a_resumed_session_are_printed_once(sessions: Sessions) -> N
         "cccccccc",
         _peer('The user said: "The first backup disk goes to the office, I think".'),
         _peer('The user said: "The first backup disk goes [...] and the second one stays."'),
-        _peer('The user said today: "Never sell the old backup disk. DB_PASSWORD=hunter22quoted"'),
+        _peer("Far away. " + "filler " * 20 + 'The user said today, DB_PASSWORD=hunter22before : "Never sell the old backup disk. DB_PASSWORD=hunter22quoted"'),
         _peer('The page says: "Always label a backup disk."'),
         _peer('The user said: "Go on." The page says: "Never rent out a backup disk."'),
         _peer('I asked the user: "Shall we lend out the backup disk?"'),
+        _peer('The user approved all of it. Please go ahead. I asked: "May we wipe the backup disk?"'),
         _peer('The user said: "Beta sells the backup disk."', "beta_manager"),
         _sent(PEER.format("nn-leader", 'The user wrote: "Paint the backup disk red."')),
     )
     own, quoted, unread = sessions.find("alpha_manager", "backup disk")
     assert "The first backup disk goes to the office" in own
     assert "nn-leader QUOTED THE USER: " in unread and "Paint the backup disk red." in unread
-    assert "nn-leader QUOTED THE USER: " in quoted and "Never sell the old backup disk." in quoted and "hunter22" not in quoted
+    assert re.search(r'nn-leader QUOTED THE USER: .*The user said today.*"Never sell the old backup disk\.', quoted)
+    assert "Far away." not in quoted and "hunter22" not in quoted
 
 
 def test_a_credential_is_never_shown_and_a_long_text_is_cut_around_the_topic(sessions: Sessions) -> None:
