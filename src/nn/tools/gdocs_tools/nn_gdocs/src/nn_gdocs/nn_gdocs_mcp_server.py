@@ -19,7 +19,15 @@ from mcp.server.mcpserver.exceptions import ToolError
 from nn_gdocs.coordination_doc_entry_post import post_entry
 from nn_gdocs.doc_change_list_apply import apply_doc_change_list
 from nn_gdocs.doc_read_trim import trim_doc_read
-from nn_gdocs.google_docs_client import DEFAULT_MIN_COL_PT, GoogleDocsClient, add_threads_awaiting_agent, agent_account_matcher, find_doc_id_of_title
+from nn_gdocs.google_docs_client import (
+    DEFAULT_MIN_COL_PT,
+    FOUND_BESIDE_FIELDS,
+    FOUND_DOC_FIELDS,
+    GoogleDocsClient,
+    add_threads_awaiting_agent,
+    agent_account_matcher,
+    find_doc_id_of_title,
+)
 from nn_gdocs.nn_agents_config import nn_folder
 from nn_gdocs.nn_gdocs_errors import (
     AmbiguousTextError,
@@ -81,7 +89,7 @@ _REFUSALS: tuple[tuple[tuple[type[Exception], ...], str], ...] = (
 def _agent_facing(fn: Callable[..., dict[str, Any]]) -> Callable[..., dict[str, Any]]:
     """Take a doc's exact title in place of its ID; return a refusal as {"output_state", "reasons"}, and raise any other error as a ToolError that keeps its text.
 
-    A result names the doc that was found by its title.
+    A result or error names the doc that was found by its title.
 
     The MCP server hides the text of every exception that isn't a ToolError, so without this an agent sees only
     "Error executing tool X" and spends turns guessing why.
@@ -90,13 +98,15 @@ def _agent_facing(fn: Callable[..., dict[str, Any]]) -> Callable[..., dict[str, 
     @functools.wraps(fn)
     def wrapper(*args: Any, **kwargs: Any) -> dict[str, Any]:
         found: dict[str, str] = {}
+        which_doc = ""
         try:
-            for parameter, prefix in (("doc_id_or_url", ""), ("beside", "beside_")):
+            for parameter, fields in (("doc_id_or_url", FOUND_DOC_FIELDS), ("beside", FOUND_BESIDE_FIELDS)):
                 if doc_ref := kwargs.get(parameter):
                     doc_id, title = find_doc_id_of_title(doc_ref, _client)
                     if title:
                         kwargs[parameter] = doc_id
-                        found |= {f"{prefix}resolved_from_title": title, f"{prefix}document_id": doc_id}
+                        found |= zip(fields, (title, doc_id), strict=True)
+                        which_doc = f" ({title!r} is the doc {doc_id}.)"
             return {**found, **fn(*args, **kwargs)}
         except ToolError:
             raise
@@ -105,7 +115,7 @@ def _agent_facing(fn: Callable[..., dict[str, Any]]) -> Callable[..., dict[str, 
             for kinds, state in _REFUSALS:
                 if isinstance(exc, kinds):
                     return {**found, "output_state": state, "reasons": [msg]}
-            raise ToolError(msg) from exc
+            raise ToolError(msg + which_doc) from exc
 
     return wrapper
 
@@ -584,7 +594,7 @@ def gdocs_rename(
 
     links_left lists those that stay: in the text of a #suggest doc, or touched by a pending suggestion. Links that are only in
     a pending suggestion aren't listed. output_state unfinished: docs_failed names docs whose links may still show the old
-    title; rename again with expect_title OLD to finish them.
+    title; to finish them, rename again with the doc's ID and expect_title OLD.
     expect_title (the exact current title) refuses the rename if the title differs, unless the doc is
     titled `title` already. Refused for a trashed file or one Drive says you cannot
     rename. dry_run runs every check without renaming.

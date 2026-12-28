@@ -2330,6 +2330,11 @@ def is_doc_title(doc_ref: str, folder_id_or_url: str | None) -> bool:
     return bool(folder_id_or_url) and "/" not in doc_ref and not _looks_like_drive_id(doc_ref.strip())
 
 
+# In a result, the title that a doc was found by, and the doc's ID: of the doc itself, and of the doc that a new one goes beside.
+FOUND_DOC_FIELDS = ("resolved_from_title", "document_id")
+FOUND_BESIDE_FIELDS = ("beside_resolved_from_title", "beside_document_id")
+
+
 def find_doc_id_of_title(doc_ref: str, open_client: Callable[[], GoogleDocsClient]) -> tuple[str, str | None]:
     """``(doc ID or URL, title it was found by)``; a client is opened only for a title."""
     if not is_doc_title(doc_ref, nn_folder()):
@@ -3620,7 +3625,7 @@ class GoogleDocsClient:
                     operation="drive.files.update(name)",
                     params={"supportsAllDrives": "true", "fields": "id,name"},
                     json={"name": title},
-                    if_unconfirmed=f"{READ_BEFORE_RETRY} Then run the same rename with the old title, {old!r}, as the expected title: that also finishes the links, unless it has --titles_only.",
+                    if_unconfirmed=f"{READ_BEFORE_RETRY} Then run the same rename again, but name the doc by its ID, {doc_id}, and give its old title, {old!r}, as the expected title: that also finishes the links, unless it has --titles_only.",
                 )
         return result
 

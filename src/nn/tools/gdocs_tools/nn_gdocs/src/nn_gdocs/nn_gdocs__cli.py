@@ -24,7 +24,7 @@ from nn_gdocs.agent_oauth_tokens import (
 )
 from nn_gdocs.check_table_widths import check_table_widths
 from nn_gdocs.cold_read_check import MAX_WORDS_CHANGED, RECORDS_FOLDER
-from nn_gdocs.coordination_doc_entries_watch import WatchState, watch
+from nn_gdocs.coordination_doc_entries_watch import READ_ERRORS, WatchState, print_first_read_error, watch
 from nn_gdocs.coordination_doc_entries_watch import default_state_file_path as default_watch_state_file_path
 from nn_gdocs.coordination_doc_entry_post import (
     check_recipient_count,
@@ -44,6 +44,8 @@ from nn_gdocs.drive_changes import list_drive_changes
 from nn_gdocs.google_docs_client import (
     DEFAULT_MAX_TABLE_WIDTH_PT,
     DEFAULT_MIN_COL_PT,
+    FOUND_BESIDE_FIELDS,
+    FOUND_DOC_FIELDS,
     WIDE_MAX_TABLE_WIDTH_PT,
     GoogleDocsClient,
     WriteResult,
@@ -56,6 +58,7 @@ from nn_gdocs.human_edits_watch import (
     build_state_snapshot,
     default_state_file_path,
     parse_doc_snapshot,
+    print_first_human_edits_read_error,
     resolve_ignored_accounts,
     watch_human_edits,
 )
@@ -127,12 +130,12 @@ def _edit_write_mode(mode: str) -> str:
 def _replace_titles_by_ids(args: argparse.Namespace) -> None:
     """Put the doc's ID in place of its exact title in the arguments, and note both for the result, so that a wrong doc shows at once."""
     found: dict[str, str] = {}
-    for argument, prefix in (("doc", ""), ("beside", "beside_")):
+    for argument, fields in (("doc", FOUND_DOC_FIELDS), ("beside", FOUND_BESIDE_FIELDS)):
         if doc_ref := getattr(args, argument, None):
             doc_id, title = find_doc_id_of_title(doc_ref, lambda: GoogleDocsClient(account=args.account))
             if title:
                 setattr(args, argument, doc_id)
-                found |= {f"{prefix}resolved_from_title": title, f"{prefix}document_id": doc_id}
+                found |= zip(fields, (title, doc_id), strict=True)
     _found_by_title.set(found)
     if found and (args.command in {"watch", "human-edits-watch"} or getattr(args, "lines_with", None)):  # their stdout has a form of its own
         print(f"{_TOOL_NAME}: {found['resolved_from_title']!r} is the doc {found['document_id']}", file=sys.stderr)
@@ -290,7 +293,11 @@ def _run_watch(args: argparse.Namespace) -> int:
         raise ValueError("Cannot pass both --state-file and --no-state-file.")
     sender = args.sender.strip() if args.sender is not None else None
     recipient = args.recipient.strip() if args.recipient is not None else None
-    _replace_titles_by_ids(args)
+    try:
+        _replace_titles_by_ids(args)
+    except READ_ERRORS as exc:
+        print_first_read_error(exc, sys.stdout)
+        return 1
     state = None
     if not args.no_state_file:
         # The tab a read uses: --tab, else a ?tab= in the URL, so watches on two tabs never share state.
@@ -334,7 +341,13 @@ def _run_human_edits_watch(args: argparse.Namespace) -> int:
     if args.no_state_file and args.state_file is not None:
         raise ValueError("Cannot pass both --state-file and --no-state-file.")
 
-    _replace_titles_by_ids(args)
+    try:
+        _replace_titles_by_ids(args)
+    except READ_ERRORS as exc:
+        if args.print_state:
+            raise
+        print_first_human_edits_read_error(exc, sys.stdout, sys.stderr)
+        return 1
     doc_id, url_tab = extract_doc_and_tab(args.doc)
     effective_tab = args.tab.strip() if args.tab is not None else url_tab
     tab_id_only = args.tab is None and url_tab is not None
@@ -528,7 +541,7 @@ def build_parser() -> argparse.ArgumentParser:
     lf = sub.add_parser(
         "list-folder",
         help="List files in a shared Google Drive folder and the folders below it.",
-        description='List files in a shared Drive folder and every folder below it (each file names its folder path) as {"output_state": "ok", "files": [...], "folders": [...]}; folders has the ID and path of each folder below. To read a doc in the NN folder you need no ID: read also takes its exact title. Exit 0 if listed, 1 if folder not found, 2 on error.',
+        description='List files in a shared Drive folder and every folder below it (each file names its folder path) as {"output_state": "ok", "files": [...], "folders": [...]}; folders has the ID and path of each folder below. For a doc in the NN folder you need no ID: every command that takes one doc also takes its exact title. Exit 0 if listed, 1 if folder not found, 2 on error.',
     )
     lf.add_argument("folder", nargs="?", help="Folder ID or URL (defaults to the NN folder).")
     lf.add_argument(
@@ -1320,7 +1333,7 @@ def build_parser() -> argparse.ArgumentParser:
             "they are in the text of a #suggest doc or a pending suggestion touches them; docs_failed names the docs that couldn't be read or written. "
             "Links that are only in a pending suggestion are neither changed nor listed. This takes about half a minute. With --expect-title, refuses "
             "unless the current title is exactly OLD. For a doc already titled NEW, only links that still show OLD are changed, so the same command "
-            "with --expect-title OLD finishes an interrupted run. Refuses a trashed file or one Drive says you cannot rename. Exit 0 if renamed (or would be, with --dry-run), "
+            "with the doc's ID and --expect-title OLD finishes an interrupted run. Refuses a trashed file or one Drive says you cannot rename. Exit 0 if renamed (or would be, with --dry-run), "
             "1 if refused, not found or unfinished (a rename in the list or a doc's links failed), 2 on error."
         ),
     )
