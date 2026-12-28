@@ -460,15 +460,23 @@ def test_a_file_deleted_and_made_again_with_other_text_counts_as_edited(repo, pl
         lambda repo: repo.write(ADDED),
         lambda repo: repo.git("mv", PROMPT, ADDED),
         _add_and_edit_later,
+        lambda repo: repo.write(FAR + "zoo_new/README.md"),
     ],
-    ids=["deleted", "renamed from the name", "added", "renamed to the name", "added, and edited in a later commit"],
+    ids=[
+        "deleted",
+        "renamed from the name",
+        "added",
+        "renamed to the name",
+        "added, and edited in a later commit",
+        "page added that is named by its whole path",
+    ],
 )
 def test_an_unchanged_file_that_names_an_added_or_deleted_one_leads_to_its_tests(repo, plan, change):
     (repo.top / FAR / "zoo_picture.png").write_bytes(b"\x89PNG\xff\xfe\x00")  # Not text, so it can't be read as text.
     repo.commit_on_main(
         {
             PROMPT: "a prompt that is long enough for git to see a rename\n",
-            FAR + "zoo_index.json": '["zoo_alone__prompt.md", "zoo_né.json"]',
+            FAR + "zoo_index.json": f'["zoo_alone__prompt.md", "zoo_né.json", "{FAR}zoo_new/README.md"]',
             # It names a file that only counts as changed, and the others without their endings.
             FAR + "zoo_catalog.toml": 'names = "zoo_index.json zoo_alone__prompt zoo_né"\n',
         }
