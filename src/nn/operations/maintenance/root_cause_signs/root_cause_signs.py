@@ -278,7 +278,11 @@ def run_root_cause_signs_cli(argv: list[str] | None = None, paths: SignPaths | N
         ),
     )
     what = parser.add_mutually_exclusive_group()
-    what.add_argument("--check", metavar="ID", help="check that a sign, or with 'all' every sign, finds its known case; do it before you add one")
+    what.add_argument(
+        "--check",
+        metavar="ID",
+        help="check that a sign, or with 'all' every sign, finds its known case; do it once a new sign is in root_cause_signs.json, before you commit it",
+    )
     what.add_argument("--judged", nargs=2, metavar=("ID", "JUDGMENT"), help="record that a sign's hits were 'right' or a 'false_alarm'")
     parser.add_argument("--hours", type=int, default=24, help="how far back to search (default 24)")
     args = parser.parse_args(argv)

@@ -181,14 +181,13 @@
     "problem": "Agents ran pkill -f with a pattern that also matched their own shell, so the command killed itself with exit 144 before the rest ran.",
     "report": "failed_calls_digest",
     "owner": "agent_instructions_manager",
-    "fixed": null,
+    "fixed": "2026-12-27T11:41:00Z",
     "kinds": [
       "FAIL"
     ],
     "pattern": "^Exit code 144\\b",
     "but_not": "",
-    "known_case": "2026-12-10T00:21:06",
-    "fix_cost": 5
+    "known_case": "2026-12-10T00:21:06"
   },
   {
     "id": "gdocs_wrong_argument_name",
