@@ -81,11 +81,9 @@ class Home:
         return answer["reason"]
 
     def save_titles(self, docs=TITLES, saved_at="2026-12-24T19:00:00Z"):
-        """The list of titles as nn-gdocs keeps it, and the setting that names NN's folder."""
-        settings = self.path / ".config/nn-agents/nn-agents.json"
-        for file, content in ((settings, {"folder_id": "FOLDER"}), (self.titles, {"saved_at": saved_at, "docs": docs})):
-            file.parent.mkdir(parents=True, exist_ok=True)
-            file.write_text(json.dumps(content), encoding="utf-8")
+        """The list of titles as nn-gdocs keeps it."""
+        self.titles.parent.mkdir(parents=True, exist_ok=True)
+        self.titles.write_text(json.dumps({"saved_at": saved_at, "docs": docs}), encoding="utf-8")
 
     def save_snapshot(self, doc="DOC1", session="s1", read_at=READ_AT):
         record = {"doc_id": doc, "title": "Some page", "read_at": read_at, "revision_id": "R0", "text": "Text as read.", "session_id": session}
