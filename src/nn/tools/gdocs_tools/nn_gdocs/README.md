@@ -113,9 +113,13 @@ enabled = true
 NN_GDOCS_ACCOUNT = "codex"
 NN_GDOCS_DEFAULT_FOLDER = "<YOUR_SHARED_FOLDER_ID>"
 
-# Required for headless `codex exec` (`approval = "never"`). Approve only the
-# non-destructive read/comment/suggest tools so direct live edits stay gated. One edit isn't: if NN_AGENT_NAME
-# is set, a suggestion or a question also notes that agent in the doc's Drive properties:
+# Required for headless `codex exec` (`approval = "never"`). Approve the tools
+# that read, comment, suggest, and make direct edits (on a `#suggest` doc those
+# edit tools make suggestions by themselves; if `NN_AGENT_NAME` is set, a
+# suggestion or a question also notes that agent in the doc's Drive properties).
+# Creating, trashing and renaming docs, overwriting a whole body, replacing
+# everywhere, formatting tables, and accepting, rejecting or deleting
+# suggestions aren't approved:
 [mcp_servers.nn-gdocs.tools.gdocs_whoami]
 approval_mode = "approve"
 [mcp_servers.nn-gdocs.tools.gdocs_list_folder]
@@ -133,6 +137,16 @@ approval_mode = "approve"
 [mcp_servers.nn-gdocs.tools.gdocs_suggest_replace]
 approval_mode = "approve"
 [mcp_servers.nn-gdocs.tools.gdocs_suggest_insert]
+approval_mode = "approve"
+[mcp_servers.nn-gdocs.tools.gdocs_edit_replace]
+approval_mode = "approve"
+[mcp_servers.nn-gdocs.tools.gdocs_edit_insert]
+approval_mode = "approve"
+[mcp_servers.nn-gdocs.tools.gdocs_edit_append]
+approval_mode = "approve"
+[mcp_servers.nn-gdocs.tools.gdocs_edit_link]
+approval_mode = "approve"
+[mcp_servers.nn-gdocs.tools.gdocs_doc_change_list_apply]
 approval_mode = "approve"
 ```
 
