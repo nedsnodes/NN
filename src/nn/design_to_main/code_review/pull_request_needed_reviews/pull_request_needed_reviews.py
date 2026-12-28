@@ -177,6 +177,12 @@ class ReviewState:
         return name in self.before and self.before[name].verdict == "request_changes"
 
     @property
+    def lacks_approval(self) -> bool:
+        """Whether Claude or codex (agy if codex wrote the PR) requested changes in its latest review of any commit."""
+        latest = [self.on_head.get(n) or self.before.get(n) for n in ("claude", *self.seconds[:1])]
+        return any(review is not None and review.verdict == "request_changes" for review in latest)
+
+    @property
     def needed(self) -> list[str]:
         """Who must review the head, whether or not they have."""
         if not self.before:
@@ -393,7 +399,7 @@ def build_next_step(result: NeededReviewsResult, state: ReviewState, unread: Pos
         is_tie_broken = "claude" not in state.open_requests and any(state.find_tie_breaker(name) in state.on_head for name in state.open_requests)
         push = "Push" if is_tie_broken else "Push (an empty commit if you declined everything)"
         first = ""
-        if is_decision_missing(description, state.round + 1):
+        if state.lacks_approval and is_decision_missing(description, state.round + 1):
             first = f"{build_decision_step(state.round + 1)}\nFor what stays in this PR: "
         elif state.round >= REWORK_ROUND:
             first = build_rework_step(state.round)
@@ -460,8 +466,7 @@ def run_needed_reviews(
         result.reasons.append(f"PR {number} conflicts with {base}, so no review was started")
         result.next_step = build_conflict_step(base)
         return
-    asked_for_changes = any(state.asked_before(n) for n in ("claude", *state.seconds[:1]))  # those whose approval the last commit lacked
-    if not state.on_head and asked_for_changes and is_decision_missing(pr.get("body"), state.round):
+    if not state.on_head and state.lacks_approval and is_decision_missing(pr.get("body"), state.round):
         result.output_state = "decision_needed"
         result.reasons.append(f"PR {number} has had {state.round - 1} rounds of reviews, and its description has no decision for round {state.round}")
         result.next_step = build_decision_step(state.round)
