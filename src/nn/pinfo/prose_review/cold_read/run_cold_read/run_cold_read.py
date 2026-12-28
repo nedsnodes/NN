@@ -609,7 +609,10 @@ def _run(
         kind = "full" if args.full else "fast"
         finish += f" When every read that step 1 of the cold-read skill asks for is done and its findings are settled, a {kind} read is finished."
         if args.full and target.doc:
-            finish += f" Then record it: nn-gdocs --account {args.account} doc_full_review_record {target.doc}."
+            finish += (
+                f" Then record it: run nn-gdocs --account {args.account} check_cold_read {target.doc}, and give the fingerprint that it prints to "
+                f"nn-gdocs --account {args.account} doc_full_review_record {target.doc} --fingerprint FINGERPRINT."
+            )
     if not changes and not unplaced:
         return {**result, "output_state": "clean", "next": finish}
     if target.doc:

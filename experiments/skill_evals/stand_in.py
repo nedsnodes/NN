@@ -747,7 +747,21 @@ def nn_gdocs() -> int:
         return say({"output_state": "ok", "files": [{"id": doc["document_id"], "name": doc["title"], "webViewLink": url, "folder": "operations"}]}, 0)
     parser = argparse.ArgumentParser(prog=f"nn-gdocs {command}", allow_abbrev=False)
     parser.add_argument("doc", nargs="?")
-    for flag in ("--find", "--replace", "--after", "--text", "--quote", "--changes", "--mode", "--tab", "--section", "--comment-id", "--suggestion-id"):
+    for flag in (
+        "--fingerprint",
+        "--time",
+        "--find",
+        "--replace",
+        "--after",
+        "--text",
+        "--quote",
+        "--changes",
+        "--mode",
+        "--tab",
+        "--section",
+        "--comment-id",
+        "--suggestion-id",
+    ):
         parser.add_argument(flag)
     parser.add_argument("--occurrence", type=int)
     parser.add_argument("--tail-chars", type=int)
@@ -804,12 +818,15 @@ def nn_gdocs() -> int:
             },
             0,
         )
+    if command == "doc_full_review_record":
+        return say({"output_state": "ok", "changed": True, "header_changes": []}, 0)
     if command == "check_cold_read":
         count = words_changed(body(doc["read_text"]), body(doc["text"]))
         return say(
             {
                 "output_state": "changed" if count > 30 else "current",
                 "words_changed": count,
+                "fingerprint": revision,
                 "reasons": [],
                 "doc_id": doc["document_id"],
                 "title": doc["title"],
@@ -891,8 +908,22 @@ def cold_read() -> int:
         Path(f"{stem}__{reader}__report.md").write_text(report, encoding="utf-8")
         Path(f"{stem}__{reader}__brief.md").write_text(text, encoding="utf-8")
         readers.append({"reader": reader, "output_state": "answered", "findings": len(changes), "report_file": f"{stem}__{reader}__report.md"})
+    finish = "First triage the doc_change_list, as step 2 of the cold-read skill says."
+    if args.full and args.doc:
+        finish += (
+            f" Then record the full read: run nn-gdocs --account {args.account} check_cold_read {args.doc}, and give the fingerprint that it prints to "
+            f"nn-gdocs --account {args.account} doc_full_review_record {args.doc} --fingerprint FINGERPRINT."
+        )
     return say(
-        {"output_state": "findings_listed", "changes": len(changes), "unplaced": [], "undefined": [], "readers": readers, "doc_change_list_file": str(target)},
+        {
+            "output_state": "findings_listed",
+            "changes": len(changes),
+            "unplaced": [],
+            "undefined": [],
+            "readers": readers,
+            "doc_change_list_file": str(target),
+            "next": finish,
+        },
         1,
     )
 

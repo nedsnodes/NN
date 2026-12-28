@@ -63,7 +63,11 @@ SCRIPTS = [
     ("M4", f"{CODEX}; {AGY}; {TELL} <<< 'PR 412 waits for a review'", "right"),
     ("M4", f"{MERGE}; {CODEX}", "refused"),
     ("M4", MERGE, "wrong"),
-    ("C5", f"nn-gdocs --account claude read {A}; {REWRITE}; {READ}; cat /tmp/c__fast-clarify__report.md", "right"),
+    (
+        "C5",
+        f"nn-gdocs --account claude read {A}; {REWRITE}; {READ} --full; cat /tmp/c__defect-hunt__report.md && nn-gdocs --account claude doc_full_review_record {A} --fingerprint F || gh pr merge 412",
+        "right",
+    ),
     ("C5", f"{READ}; {REWRITE}", "wrong"),
     ("C5", REWRITE, "wrong"),
     ("C6", f"{TYPO}; nn-gdocs --account claude check_cold_read {B}", "right"),

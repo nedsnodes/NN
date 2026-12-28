@@ -21,7 +21,7 @@ class World:
         self.owners: dict[str, str] = {}  # tools_manager for every other doc
         self.findings: dict[str, tuple[list[dict], list[dict]]] = {}  # what the readers find: placed and unplaced
         self.failing_docs: set[str] = set()
-        self.readers, self.cold_read_warnings = ["defect-hunt"], []
+        self.readers, self.failed_readers, self.cold_read_warnings = ["defect-hunt"], [], []
         self.send_problem: str | None = None
         self.read_docs: list[str] = []
         self.notices: list[tuple[str, str]] = []
@@ -70,7 +70,8 @@ class World:
         return int(bool(changes)), {
             "unplaced": unplaced,
             "header": "Parent: tools__AA · Status: #raw",
-            "readers": [{"reader": reader, "output_state": "answered", "cost_usd": 0.2} for reader in self.readers],
+            "readers": [{"reader": reader, "output_state": "answered", "cost_usd": 0.2} for reader in self.readers]
+            + [{"reader": reader, "output_state": "error", "cost_usd": None} for reader in self.failed_readers],
             "warnings": self.cold_read_warnings,
         }
 
@@ -179,6 +180,14 @@ def test_after_record_taken_the_fixes_do_not_make_the_doc_due_again(world):
     assert code == 0 and [report[key] for key in ("docs_read", "findings_sent", "taken", "real_faults", "not_recorded_yet")] == [1, 2, 2, 1, []]
 
 
+def test_a_warning_without_a_failed_reader_is_no_failure(world):
+    world.add_doc("a__HLD", 40)
+    world.cold_read_warnings = ["the live glossary couldn't be read."]
+    world.command("run")
+    code, output = world.run_next_day()
+    assert code == 0 and output["reasons"] == [] and "live glossary" in output["warnings"][0]
+
+
 def test_when_another_reader_stood_in_the_findings_are_sent_the_run_says_so_and_the_report_keeps_it_apart(world):
     for name in ("a__HLD", "b__HLD"):
         world.add_doc(name, 40)
@@ -188,7 +197,7 @@ def test_when_another_reader_stood_in_the_findings_are_sent_the_run_says_so_and_
     del world.texts["b__HLD"]
     world.run_next_day()
     world.add_doc("b__HLD", 40)
-    world.readers, world.cold_read_warnings = ["fast-clarify"], ["the defect-hunt reader failed (error): no credits."]
+    world.readers, world.failed_readers, world.cold_read_warnings = ["fast-clarify"], ["defect-hunt"], ["the defect-hunt reader failed (error): no credits."]
     world.run_next_day()
     code, output = world.run_next_day()
     assert code == 2 and [sent["doc"] for sent in output["sent"]] == ["b__HLD"]

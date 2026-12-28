@@ -22,16 +22,29 @@ def events(*items):
 
 class Codex:
     def __init__(self, code=0, reply=REPLY, stdout=None, stderr=""):
-        self.code, self.reply, self.stderr = code, reply, stderr
+        self.code, self.reply, self.stderr, self.new_login = code, reply, stderr, None
         self.stdout = events("reasoning", "agent_message") if stdout is None else stdout
 
     def __call__(self, command, text, env, cwd, timeout_s):
         self.command, self.text, self.env, self.cwd, self.timeout_s = command, text, env, cwd, timeout_s
+        self.home = Path(env["CODEX_HOME"])
+        self.home_files = {path.name: path.read_text(encoding="utf-8") for path in self.home.iterdir()}
+        if self.new_login:
+            (self.home / "auth.json").write_text(self.new_login, encoding="utf-8")
         if isinstance(self.code, Exception):
             raise self.code
         if self.reply is not None:
             Path(command[command.index("-o") + 1]).write_text(self.reply, encoding="utf-8")
         return self.code, self.stdout, self.stderr
+
+
+@pytest.fixture(autouse=True)
+def login(tmp_path_factory, monkeypatch):
+    home = tmp_path_factory.mktemp("codex")
+    (home / "auth.json").write_text('{"token": "old"}', encoding="utf-8")
+    (home / "AGENTS.md").write_text("Instructions for every session.", encoding="utf-8")
+    monkeypatch.setenv("CODEX_HOME", str(home))
+    return home / "auth.json"
 
 
 def read(codex, tmp_path):
@@ -47,6 +60,19 @@ def test_codex_gets_the_pack_and_the_brief_and_no_tools_settings_or_github_token
     assert codex.command[:2] == ["codex", "exec"] and codex.command[-1] == "-"
     assert {"--ephemeral", "--ignore-user-config", "--ignore-rules", "shell_tool", 'web_search="disabled"', SETUP.model} <= set(codex.command)
     assert f'model_reasoning_effort="{SETUP.effort}"' in codex.command
+
+
+def test_codex_sees_no_home_instructions_and_a_login_that_it_refreshed_is_saved(tmp_path, login):
+    codex = Codex()
+    codex.new_login = '{"token": "new"}'
+    assert read(codex, tmp_path)["output_state"] == "answered"
+    assert codex.home_files == {"auth.json": '{"token": "old"}'} and not codex.home.exists()
+    assert login.read_text(encoding="utf-8") == '{"token": "new"}'
+
+
+def test_without_a_login_the_reader_failed(tmp_path, login):
+    login.unlink()
+    assert "signed in" in read(Codex(), tmp_path)["reasons"][0]
 
 
 def test_the_cost_is_the_list_price_of_the_tokens(tmp_path):

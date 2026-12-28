@@ -2,7 +2,8 @@
 
 run_codex_reader takes what run_mini_agent_job takes for a Claude model, and returns a record with the same fields. The
 context pack and the brief go to codex as one message. codex gets no tools, no web search, no settings of the user and no
-GitHub tokens, and starts in an empty folder. A reader that used a tool all the same has failed, because it may have read
+GitHub tokens, and starts in an empty folder. Its CODEX_HOME is a temporary folder that holds only a copy of the login,
+because codex reads the AGENTS.md of its home whatever its options say. A login that codex refreshed is saved back. A reader that used a tool all the same has failed, because it may have read
 more than the document. codex runs on a flat-rate plan, so cost_usd is what its tokens would cost at list prices.
 """
 
@@ -10,6 +11,7 @@ from __future__ import annotations
 
 import json
 import os
+import shutil
 import sys
 import tempfile
 import time
@@ -17,7 +19,12 @@ from collections.abc import Callable
 from pathlib import Path
 
 from nn.agent_systems.mini_agents.mini_agent_start.mini_agent_start import MiniAgentContextPack, MiniAgentSetup, build_mini_agent_env, parse_mini_agent_answer
-from nn.design_to_main.code_review.pull_request_review.pull_request_review import parse_codex_usage, run_reviewer
+from nn.design_to_main.code_review.pull_request_review.pull_request_review import (
+    find_codex_auth_file,
+    parse_codex_usage,
+    run_reviewer,
+    save_refreshed_codex_login,
+)
 
 CODEX_MODEL_START = "gpt-"
 _TOOLS_OFF = (
@@ -104,13 +111,20 @@ def run_codex_reader(
         return {**record, "output_state": "error", "wall_s": round(clock() - started, 1), "reasons": [reason], **fields}
 
     with tempfile.TemporaryDirectory(prefix="nn_codex_reader_") as folder:
-        answer_file = Path(folder) / "answer.txt"
+        answer_file, codex_home, auth_file = Path(folder) / "answer.txt", Path(folder) / "codex_home", find_codex_auth_file(dict(os.environ))
         try:
-            code, stdout, stderr = process_runner(
-                build_codex_command(setup, answer_file), f"{pack.text}\n\n{brief}", build_mini_agent_env(dict(os.environ)), cwd, setup.timeout_s
-            )
+            codex_home.mkdir(mode=0o700)
+            shutil.copy2(auth_file, codex_home / "auth.json")
+            login = (codex_home / "auth.json").read_bytes()
+        except OSError as error:
+            return fail(f"codex isn't signed in: {error}")
+        env = {**build_mini_agent_env(dict(os.environ)), "CODEX_HOME": str(codex_home)}
+        try:
+            code, stdout, stderr = process_runner(build_codex_command(setup, answer_file), f"{pack.text}\n\n{brief}", env, cwd, setup.timeout_s)
         except OSError as error:
             return fail(f"could not start codex: {error}; check that codex is on PATH")
+        finally:
+            save_refreshed_codex_login(login, codex_home / "auth.json", auth_file)
         reply = answer_file.read_text(encoding="utf-8") if answer_file.exists() else ""
     record["cost_usd"] = price_codex_usage(setup.model, parse_codex_usage(stdout))
     if code is None:

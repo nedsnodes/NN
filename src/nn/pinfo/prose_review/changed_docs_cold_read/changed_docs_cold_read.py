@@ -235,8 +235,8 @@ def choose_findings(changes: Sequence[dict[str, Any]], unplaced: Sequence[dict[s
     return chosen
 
 
-def read_doc(outside: Outside, doc: DueDoc) -> tuple[DocRead, list[str]]:
-    """The read, and the warnings of run_cold_read, such as that another reader stood in."""
+def read_doc(outside: Outside, doc: DueDoc) -> tuple[DocRead, bool, list[str]]:
+    """The read, whether another reader stood in for one that failed, and the warnings of run_cold_read."""
     # First, because a failure after the read would lose its findings.
     owner = outside.nn_gdocs("read", doc.doc_id)
     if owner.get("drive_values_error"):
@@ -266,7 +266,7 @@ def read_doc(outside: Outside, doc: DueDoc) -> tuple[DocRead, list[str]]:
         findings_file=str(findings_file) if findings else None,
         readers=[reader["reader"] for reader in output["readers"] if reader["output_state"] == "answered"],
     )
-    return read, output.get("warnings") or []
+    return read, len(read.readers) < len(output["readers"]), output.get("warnings") or []
 
 
 # --- Telling the owners ---
@@ -299,7 +299,7 @@ def send_notices(outside: Outside, records: Records, output: dict[str, Any]) -> 
 
 
 def run_reads(outside: Outside, dry_run: bool) -> dict[str, Any]:
-    output: dict[str, Any] = {"output_state": "error", "changed": False, "reasons": [], "docs_read": [], "sent": [], "cost_usd": 0.0}
+    output: dict[str, Any] = {"output_state": "error", "changed": False, "reasons": [], "warnings": [], "docs_read": [], "sent": [], "cost_usd": 0.0}
     records, now = outside.read_records(), outside.now()
     before = copy.deepcopy(records)
     due, unchecked = [], set()
@@ -326,11 +326,11 @@ def run_reads(outside: Outside, dry_run: bool) -> dict[str, Any]:
         for future in as_completed(docs_by_future):
             doc = docs_by_future[future]
             try:
-                read, warnings = future.result()
+                read, has_stand_in, warnings = future.result()
             except Exception as error:  # noqa: BLE001 - one failed read doesn't lose the others
                 output["reasons"].append(f"{doc.name} wasn't read: {type(error).__name__}: {error}. The next run tries it again if it is still due.")
                 continue
-            output["reasons"] += [f"{doc.name} was read, but {warning}" for warning in warnings]
+            output["reasons" if has_stand_in else "warnings"] += [f"{doc.name} was read, but {warning}" for warning in warnings]
             records.reads.append(read)
             records.due_since.pop(doc.doc_id, None)
             outside.save_records(records)
