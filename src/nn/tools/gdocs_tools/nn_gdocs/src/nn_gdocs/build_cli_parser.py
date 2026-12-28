@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import datetime as dt
 import difflib
+import functools
 import sys
 from collections.abc import Iterator
 from pathlib import Path
@@ -83,6 +84,7 @@ def _nearest_commands(typed: str, commands: argparse._SubParsersAction[Any]) -> 
     return near[:1] if near and nearness(near[0]) == 1 else near
 
 
+@functools.cache  # tests run hundreds of commands in one process, and building it takes longer than most commands
 def build_parser() -> argparse.ArgumentParser:
     parser = NnGdocsParser(
         prog="nn-gdocs",

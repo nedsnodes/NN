@@ -69,6 +69,20 @@ def _build_char_index_map_with_links(
         raw_link_obj = tr.get("textStyle", {}).get("link")
         run_link_obj = dict(raw_link_obj) if isinstance(raw_link_obj, dict) and raw_link_obj else None
         cursor = int(pe["startIndex"])
+        if CODE_BLOCK_EDGE not in text and max(text) <= "\uffff":  # nearly every run: each character is one unit wide, so whole lists can be added at once
+            end = cursor + len(text)
+            first = len(chars)
+            chars.extend(text)
+            starts.extend(range(cursor, end))
+            ends.extend(range(cursor + 1, end + 1))
+            containers.extend([container_id] * len(text))
+            seg_ends.extend([seg_end] * len(text))
+            protected_flags.extend([False] * len(text))
+            for protected in protected_ends:
+                if cursor < protected <= end:
+                    protected_flags[first + protected - cursor - 1] = True
+            link_objs.extend([run_link_obj] * len(text))
+            continue
         for ch in text:
             width = utf16_len(ch)
             end_pos = cursor + width
