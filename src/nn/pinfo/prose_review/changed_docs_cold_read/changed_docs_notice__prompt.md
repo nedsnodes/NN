@@ -1,0 +1,8 @@
+{docs}
+
+1. Triage and fix as steps 2 and 3 of the cold-read skill say, without running the readers again. Nobody has checked the findings, and about half are minor or wrong. Keep one only if a reader could do the wrong thing, get stuck or have to guess. Each file is a doc_change_list, and one comment in it can hold several findings, each starting with "Cold read". An entry with not_placed_because can't be applied as it is: give it a find text that is in the doc exactly once, and take that field out.
+2. Then run the doc's command below, also if you took nothing. N of --taken is how many findings you took. N of --real_faults is how many of those were real faults, where the text was wrong, contradicted itself or would have made a reader do the wrong thing, and not just clearer wording:
+{commands}
+Run it after your fixes, because later changes are counted from the doc's text at that time. Until you run it, this job doesn't read the doc again.
+
+From now on, cold-read a doc yourself when you have changed more than 30 words of it: then this job leaves it alone.

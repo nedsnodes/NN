@@ -13,7 +13,7 @@ folders temp and archived, tests' docs, and each doc whose owner hasn't recorded
 
 The owner gets only findings that are worth a look: none on text that hasn't changed since the last read (except from
 writing-guide, which looks at the page as a whole), no "Bad name" findings, and none that say a link is missing, because
-readers see a doc's text without its links. After the fixes the owner runs record_taken. It also makes the doc's text as it is then the text
+readers see a doc's text without its links. After the fixes the owner runs record_taken. If it took any, that also makes the doc's text as it is then the text
 that later changes are counted from, so that the fixes don't make the doc due again.
 """
 
@@ -27,7 +27,7 @@ import subprocess
 import sys
 import tempfile
 from collections.abc import Callable, Sequence
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import asdict, dataclass, field
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -36,20 +36,23 @@ from typing import Any
 from nn.agent_systems.named_agents.send_named_agent_message import run_send_named_agent_message
 from nn.common.atomic_file_write__common import write_file_atomically
 from nn.common.command_frame__common import ToolArgumentParser, print_tool_output
+from nn.common.nn_agents_config__common import nn_agents_config_path, read_nn_agents_config
 from nn.common.nn_gdocs_run__common import NnGdocsError, run_nn_gdocs
+from nn.common.prompt_file__common import read_prompt_file
+from nn.pinfo.docs_system.comment_thread_sweep.unanswered_comments import find_recipient
 from nn.pinfo.docs_system.documentation_expert.documentation_expert_shared import hold_lock
 
 TOOL_NAME = "changed_docs_cold_read"
 COMMAND = f"uv run --project ~/NN python -m nn.pinfo.prose_review.{TOOL_NAME}"
 ACCOUNT = "claude"
 LEFT_OUT_FILE = Path(__file__).with_name(f"{TOOL_NAME}_left_out.json")
+NOTICE_FILE = Path(__file__).with_name("changed_docs_notice__prompt.md")
 STATE_FOLDER = Path(".local/state") / TOOL_NAME  # in the home folder, like the next one
 SNAPSHOTS_FOLDER = Path(".local/state/nn-agents/cold_reads")  # run_cold_read keeps each doc's text there as last read
 MAX_DOCS = 10  # a day: about $2.50
 DUE_FOR = timedelta(hours=20)  # under a day, because a run can start a little earlier than the one before
 READS_AT_ONCE = 2  # of Google Docs, whose quota all Claude agents share
 READ_TIMEOUT_S = 1500
-DEFAULT_OWNER = "prose_review_system_manager"
 EXIT_CODES = {"nothing_sent": 0, "planned": 0, "recorded": 0, "reported": 0, "findings_sent": 1, "findings_to_send": 1, "refused": 1}
 _LEFT_OUT_FOLDER = re.compile(r"(?:temp|archived)(?:/|$)")
 _LEFT_OUT_NAME = re.compile(r"trial_.*|.*__(?:prompt|instructions|handoff)|.*\W.*", re.DOTALL)  # NN's own docs have no spaces in their names
@@ -128,7 +131,7 @@ class Outside:
         try:
             return run_nn_gdocs(arguments, account=ACCOUNT, run=self.runner)
         except NnGdocsError as error:
-            if error.exit_code == 1 and error.output:  # an answer too: check_cold_read gives it for a doc that is due
+            if error.exit_code == 1 and error.output and error.output.get("output_state") in ("changed", "never"):  # check_cold_read's answer for a due doc
                 return error.output
             raise
 
@@ -194,17 +197,26 @@ def count_findings(changes: Sequence[dict[str, Any]]) -> int:
     return sum(len(split_comment(change["text"])) for change in changes)
 
 
-def choose_findings(changes: Sequence[dict[str, Any]], unplaced: Sequence[dict[str, Any]], doc: DueDoc) -> list[dict[str, Any]]:
+def choose_findings(changes: Sequence[dict[str, Any]], unplaced: Sequence[dict[str, Any]], header: str, doc: DueDoc) -> list[dict[str, Any]]:
     """The findings to send: comments for a doc_change_list, then those whose quote has no single place in the doc, with why."""
     old_lines = {_normalize(line) for line in doc.old_text.split("\n")}
-    changed_text = _normalize(" ".join(line for line in doc.text.split("\n") if _normalize(line) not in old_lines))
-    whole_text = _normalize(doc.text)
+    whole_text, changed_spans = "", []
+    for line in filter(None, map(_normalize, doc.text.split("\n"))):
+        if line not in old_lines:
+            changed_spans.append((len(whole_text), len(whole_text) + len(line)))
+        whole_text += line + " "
+
+    def is_on_changed_text(quote: str) -> bool:
+        """Whether the quote touches a changed line, or can't be found. A quote can run over several lines: here each cell of a table is one."""
+        starts = [match.start() for match in re.finditer(re.escape(_normalize(quote)), whole_text)]
+        return not starts or any(start < span_end and span_start < start + len(_normalize(quote)) for start in starts for span_start, span_end in changed_spans)
 
     def is_wanted(quote: str, finding: str, from_writing_guide: bool) -> bool:
+        if _normalize(quote) in _normalize(header):  # changes of the header don't make a doc due
+            return False
         if finding.startswith("Bad name") or (_MISSES_LINK.search(finding) and "__" in quote + finding):
             return False
-        place = _normalize(quote)
-        return from_writing_guide or place in changed_text or place not in whole_text
+        return from_writing_guide or is_on_changed_text(quote)
 
     chosen = []
     for change in changes:
@@ -233,7 +245,7 @@ def read_doc(outside: Outside, doc: DueDoc) -> DocRead:
             raise ChangedDocsColdReadError(f"run_cold_read exited {done.returncode}: {done.stderr.strip()[-300:]}")
         output = json.loads(done.stdout)
         changes = json.loads(changes_file.read_text(encoding="utf-8"))
-    findings = choose_findings(changes, output["unplaced"], doc)
+    findings = choose_findings(changes, output["unplaced"], output["header"] or "", doc)
     now = outside.now()
     findings_file = outside.home / STATE_FOLDER / "findings" / f"{now:%Y-%m-%d}__{doc.name}__{doc.doc_id}.json"
     if findings:
@@ -241,7 +253,7 @@ def read_doc(outside: Outside, doc: DueDoc) -> DocRead:
     return DocRead(
         doc_id=doc.doc_id,
         name=doc.name,
-        owner=owner["owner"] or DEFAULT_OWNER,
+        owner=owner["owner"] or "",
         at=now.isoformat(),
         snapshot_read_at=json.loads(outside.snapshot_file(doc.doc_id).read_text(encoding="utf-8"))["read_at"],
         found=count_findings(changes) + len(output["unplaced"]),
@@ -255,25 +267,18 @@ def read_doc(outside: Outside, doc: DueDoc) -> DocRead:
 
 
 def build_notice(reads: Sequence[DocRead]) -> str:
-    docs = "\n".join(
-        f"- {read.name}: {read.sent} finding(s), read at {datetime.fromisoformat(read.at):%Y-%m-%dT%H:%MZ}, in {read.findings_file}" for read in reads
-    )
+    docs = "\n".join(f"- {read.name}: {read.sent} finding(s) in {read.findings_file}" for read in reads)
     commands = "\n".join(f"- {read.name}: {COMMAND} record_taken {read.doc_id} --taken N --real_faults N" for read in reads)
-    return f"""AI readers have cold-read these docs of yours, because each had never been cold-read, or had changed by more than 30 words since, and nobody had it read within a day. The findings are yours to take or drop. The files are on ned-box:
-{docs}
-
-1. Triage and fix as steps 2 to 4 of the cold-read skill say, without running the readers again. Nobody has checked the findings, and about half are minor or wrong. Keep one only if a reader could do the wrong thing, get stuck or have to guess. Each file is a doc_change_list, and one comment in it can hold several findings, each starting with "Cold read". An entry with not_placed_because can't be applied as it is: give it a find text that is in the doc exactly once, and take that field out.
-2. Then run this for each doc, also if you took nothing. N of --taken is how many findings you took, and N of --real_faults how many of those were real faults, where the text was wrong, contradicted itself or would have made a reader do the wrong thing, and not just clearer wording:
-{commands}
-Run it after your fixes, because later changes are counted from the doc's text at that time. Until you run it, this job doesn't read the doc again.
-
-If a doc isn't yours, send this message to its owner. From now on, cold-read a doc yourself when you have changed more than 30 words of it: then this job leaves it alone."""
+    return read_prompt_file(NOTICE_FILE, docs=docs, commands=commands)
 
 
 def send_notices(outside: Outside, records: Records, output: dict[str, Any]) -> None:
-    waiting = [read for read in records.reads if read.is_open and not read.notice_sent]
-    for owner in dict.fromkeys(read.owner for read in waiting):
-        reads = [read for read in waiting if read.owner == owner]
+    agents = read_nn_agents_config(nn_agents_config_path(outside.home))["agents"]
+    by_recipient: dict[str, list[DocRead]] = {}
+    for read in records.reads:
+        if read.is_open and not read.notice_sent:
+            by_recipient.setdefault(find_recipient(read.owner, agents), []).append(read)
+    for owner, reads in by_recipient.items():
         if problem := outside.send(owner, build_notice(reads)):
             names = ", ".join(read.name for read in reads)
             output["reasons"].append(f"the notice to {owner} about {names} may not have arrived: {problem}. The next run sends it again, which can repeat it.")
@@ -311,7 +316,9 @@ def run_reads(outside: Outside, dry_run: bool) -> dict[str, Any]:
         return {"output_state": state, "dry_run": True, "changed": changed, "reasons": output["reasons"], "due": len(due), "to_read": docs, "to_send": waiting}
     outside.save_records(records)
     with ThreadPoolExecutor(READS_AT_ONCE) as pool:
-        for doc, future in [(doc, pool.submit(read_doc, outside, doc)) for doc in chosen]:
+        docs_by_future = {pool.submit(read_doc, outside, doc): doc for doc in chosen}
+        for future in as_completed(docs_by_future):
+            doc = docs_by_future[future]
             try:
                 read = future.result()
             except Exception as error:  # noqa: BLE001 - one failed read doesn't lose the others
@@ -341,12 +348,19 @@ def record_taken(outside: Outside, doc_id: str, taken: int, real_faults: int) ->
         reason = "--real_faults counts some of the findings in --taken, so it can't be larger, and neither can be negative. Nothing was saved."
         return {"output_state": "refused", "changed": False, "reasons": [reason]}
     is_first = read.taken is None
-    if is_first:  # a later call only corrects the numbers: the doc may have changed again since the fixes
+    if (
+        is_first and taken
+    ):  # without fixes, the text that was read still counts; a later call only corrects the numbers: the doc may have changed again since the fixes
         snapshot_file = outside.snapshot_file(read.doc_id)
         snapshot = json.loads(snapshot_file.read_text(encoding="utf-8"))
         if snapshot["read_at"] == read.snapshot_read_at:  # else someone has cold-read the doc since
-            text = outside.nn_gdocs("check_cold_read", "--with_text", read.doc_id)["text"]
-            write_file_atomically(snapshot_file, json.dumps({**snapshot, "text": text}, indent=1, ensure_ascii=False) + "\n", 0o600)
+            try:
+                text = outside.nn_gdocs("check_cold_read", "--with_text", read.doc_id)["text"]
+            except NnGdocsError as error:
+                if error.exit_code != 1:  # 1: the doc is gone, so its text no longer matters
+                    raise
+            else:
+                write_file_atomically(snapshot_file, json.dumps({**snapshot, "text": text}, indent=1, ensure_ascii=False) + "\n", 0o600)
     changed = (read.taken, read.real_faults) != (taken, real_faults)
     read.taken, read.real_faults = taken, real_faults
     outside.save_records(records)
@@ -355,7 +369,8 @@ def record_taken(outside: Outside, doc_id: str, taken: int, real_faults: int) ->
 
 def report_taken(outside: Outside, days: int) -> dict[str, Any]:
     since = outside.now() - timedelta(days=days)
-    reads = [read for read in outside.read_records().reads if datetime.fromisoformat(read.at) >= since]
+    all_reads = outside.read_records().reads
+    reads = [read for read in all_reads if datetime.fromisoformat(read.at) >= since]
     recorded = [read for read in reads if read.taken is not None]
     return {
         "output_state": "reported",
@@ -366,7 +381,7 @@ def report_taken(outside: Outside, days: int) -> dict[str, Any]:
         "taken": sum(read.taken or 0 for read in recorded),
         "real_faults": sum(read.real_faults or 0 for read in recorded),
         "not_recorded_yet": [
-            {"doc": read.name, "doc_id": read.doc_id, "owner": read.owner, "findings": read.sent, "read_at": read.at} for read in reads if read.is_open
+            {"doc": read.name, "doc_id": read.doc_id, "owner": read.owner, "findings": read.sent, "read_at": read.at} for read in all_reads if read.is_open
         ],
     }
 
@@ -401,7 +416,7 @@ def build_parser() -> ToolArgumentParser:
     report = commands.add_parser(
         "taken_report",
         help="count what the owners took",
-        description="Exit 0 with the counts of the docs read in the last days, or 2 on an error. findings_sent, taken and real_faults count only docs whose owner has recorded them.",
+        description="Exit 0 with the counts of the docs read in the last days, or 2 on an error. findings_sent, taken and real_faults count only docs whose owner has recorded them. not_recorded_yet lists the others, however old.",
     )
     report.add_argument("--days", type=int, default=14, metavar="N", help="how many days back (default 14)")
     return parser

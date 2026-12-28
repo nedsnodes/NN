@@ -26,6 +26,8 @@ class World:
         self.notices: list[tuple[str, str]] = []
         self.snapshots = home / ".local/state/nn-agents/cold_reads"
         self.snapshots.mkdir(parents=True)
+        (home / ".config/nn-agents").mkdir(parents=True)
+        (home / ".config/nn-agents/nn-agents.json").write_text(json.dumps({"agents": {"tools_manager": {}, "docs_manager": {}}}))
 
     def add_doc(self, name: str, new_words: int) -> None:
         self.save_snapshot(name, FIRST_READ, OLD_LINE)
@@ -49,7 +51,10 @@ class World:
         if words[0] == "read":
             return 0, {"owner": self.owners.get(words[1].removeprefix("ID-"), "tools_manager")}
         name = words[-1].removeprefix("ID-")
-        snapshot, text = self.read_snapshot(name), self.texts[name]
+        text = self.texts[name]
+        if not (self.snapshots / f"ID-{name}.json").exists():
+            return 1, {"output_state": "never", "read_at": None, "text": text, "reasons": []}
+        snapshot = self.read_snapshot(name)
         is_due = len(text.split()) - len(snapshot["text"].split()) > 30
         return int(is_due), {"output_state": "changed" if is_due else "current", "read_at": snapshot["read_at"], "text": text, "reasons": []}
 
@@ -61,7 +66,11 @@ class World:
         changes, unplaced = self.findings.get(name, ([], []))
         Path(command[command.index("--doc_change_list_file") + 1]).write_text(json.dumps([{"op": "comment", "doc": name, **change} for change in changes]))
         self.save_snapshot(name, self.now.isoformat(), self.texts[name])
-        return int(bool(changes)), {"unplaced": unplaced, "readers": [{"reader": "fast-clarify", "cost_usd": 0.2}]}
+        return int(bool(changes)), {
+            "unplaced": unplaced,
+            "header": "Parent: tools__AA · Status: #raw",
+            "readers": [{"reader": "fast-clarify", "cost_usd": 0.2}],
+        }
 
     def send(self, owner: str, text: str) -> str | None:
         self.notices.append((owner, text))
@@ -96,8 +105,10 @@ def test_a_doc_that_is_due_for_a_day_is_read_and_its_owner_gets_the_findings_wor
         [
             comment("New line a__HLD 1", "Who does this?", 'Bad name: "line".', "Why?"),
             comment(OLD_LINE, "Which line?"),
+            comment("Status: #raw", "What is raw?"),
             comment(OLD_LINE, "Wrong reader: this is for testers.", reader="writing-guide"),
             comment("New line a__HLD 2", "b__HLD has no link."),
+            comment(f"| {OLD_LINE} | New line a__HLD 0. |", "Which row?"),
         ],
         [{"reader": "fast-clarify", "anchor": "New line", "problem": "Where is it?", "reason": "occurs 10 times"}],
     )
@@ -105,7 +116,7 @@ def test_a_doc_that_is_due_for_a_day_is_read_and_its_owner_gets_the_findings_wor
 
     code, output = world.run_next_day()
 
-    assert code == 1 and output["sent"] == [{"doc": "a__HLD", "owner": "tools_manager", "findings": 4}]
+    assert code == 1 and output["sent"] == [{"doc": "a__HLD", "owner": "tools_manager", "findings": 5}]
     assert sorted(world.read_docs) == ["a__HLD", "b__HLD"]
     [(owner, notice)] = world.notices
     assert owner == "tools_manager" and "record_taken ID-a__HLD" in notice and "b__HLD" not in notice
@@ -114,6 +125,7 @@ def test_a_doc_that_is_due_for_a_day_is_read_and_its_owner_gets_the_findings_wor
     assert [finding["text"] for finding in json.loads(findings_file.read_text())] == [
         "Cold read (fast-clarify): Who does this?\n\nCold read (fast-clarify): Why?",
         "Cold read (writing-guide): Wrong reader: this is for testers.",
+        "Cold read (fast-clarify): Which row?",
         "Where is it?",
     ]
 
@@ -121,6 +133,7 @@ def test_a_doc_that_is_due_for_a_day_is_read_and_its_owner_gets_the_findings_wor
 def test_a_run_reads_the_ten_docs_that_changed_most(world):
     for number in range(12):
         world.add_doc(f"doc_{number}__HLD", 40 + 4 * number)
+    (world.snapshots / "ID-doc_11__HLD.json").unlink()  # it never had a read
     world.command("run")
     world.run_next_day()
     assert sorted(world.read_docs) == sorted(f"doc_{number}__HLD" for number in range(2, 12))
@@ -149,7 +162,11 @@ def test_after_record_taken_the_fixes_do_not_make_the_doc_due_again(world):
     assert world.command("record_taken", "ID-a__HLD", "--taken", "1", "--real_faults", "2")[0] == 1
     assert world.command("record_taken", "ID-a__HLD", "--taken", "2", "--real_faults", "1")[0] == 0
 
-    assert world.read_snapshot("a__HLD")["text"] == world.texts["a__HLD"]
+    text_after_fixes = world.texts["a__HLD"]
+    assert world.read_snapshot("a__HLD")["text"] == text_after_fixes
+    world.texts["a__HLD"] += "\nlater" * 50
+    assert world.command("record_taken", "ID-a__HLD", "--taken", "2", "--real_faults", "1")[0] == 0
+    assert world.read_snapshot("a__HLD")["text"] == text_after_fixes
     code, report = world.command("taken_report")
     assert code == 0 and [report[key] for key in ("docs_read", "findings_sent", "taken", "real_faults", "not_recorded_yet")] == [1, 2, 2, 1, []]
 

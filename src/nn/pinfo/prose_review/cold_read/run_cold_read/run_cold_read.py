@@ -555,8 +555,8 @@ def _run(
     finish = "If the undefined list names a tag or a subtype, replace it with one that NN_glossary defines, or ask pinfo_manager to define it."
     if is_cold_read:
         finish += (
-            " When every read that step 1 of the cold-read skill asks for is done and its findings are settled, stamp #last_fast_review in the doc's header, "
-            "as step 4 says."
+            " When every read that step 1 of the cold-read skill asks for is done and its findings are settled, a fast read is finished. "
+            "Record a full read with nn-gdocs doc_full_review_record, as step 5 of prose_review__AA says."
         )
     if not changes and not unplaced:
         return {**result, "output_state": "clean", "next": finish}

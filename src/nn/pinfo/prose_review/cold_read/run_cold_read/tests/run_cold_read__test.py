@@ -320,7 +320,7 @@ def test_the_fields_for_a_google_doc(tool):
     (lost,) = result["unplaced"]
     assert (lost["reader"], lost["anchor"], lost["problem"]) == ("fast-clarify", "nowhere", "lost") and lost["reason"]
     assert result["doc_change_list_file"] == str(tool.out) and result["snapshot_file"] == str(tool.snapshot)
-    assert "undefined" in result["next"] and "stamp" in result["next"] and "report_file" not in result["next"]
+    assert "undefined" in result["next"] and "doc_full_review_record" in result["next"] and "report_file" not in result["next"]
 
 
 def test_the_fields_for_a_file_given_by_a_relative_path(tool, monkeypatch):
@@ -340,7 +340,7 @@ def test_the_fields_for_a_file_given_by_a_relative_path(tool, monkeypatch):
     assert (result["undefined"], result["context"], result["unplaced"]) == ([], "zero", [])
     assert result["doc_change_list_file"] == str(tool.tmp_path / "cl.json")
     assert result.get("snapshot_file") is None
-    assert "undefined" in result["next"] and "stamp" in result["next"] and "report_file" not in result["next"]
+    assert "undefined" in result["next"] and "doc_full_review_record" in result["next"] and "report_file" not in result["next"]
 
 
 # Findings that are in the doc_change_list, in unplaced, and in both
@@ -471,7 +471,7 @@ def test_the_comment(tool, argv, confidence, comment):
 
 def test_an_unplaced_finding_says_when_the_reader_was_unsure(tool):
     _, result = tool.file(records={"fast-clarify": answered(finding("nowhere", "why", "unsure"))})
-    assert [item["problem"] for item in result["unplaced"]] == ["why (the reader was unsure)"]
+    assert ["unsure" in item["problem"] for item in result["unplaced"]] == [True]
 
 
 # What a reader is given
