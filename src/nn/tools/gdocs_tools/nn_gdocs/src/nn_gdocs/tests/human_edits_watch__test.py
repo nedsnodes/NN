@@ -24,6 +24,12 @@ from nn_gdocs.human_edits_watch import (
 DOC_ID = "WatchedDoc_0123456789_abcdefghijklm"
 
 
+@pytest.fixture(autouse=True)
+def _made_up_nn_folder(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Without this variable, nn-gdocs looks for the folder's ID in this machine's own settings."""
+    monkeypatch.setenv("NN_GDOCS_DEFAULT_FOLDER", "FolderForTests_abcdefghijklmnopqrstuvw")
+
+
 def _para(text: str, *, bold: bool = False, style: str = "NORMAL_TEXT", ins_id: str | None = None, del_id: str | None = None) -> dict[str, Any]:
     run: dict[str, Any] = {"content": text + "\n"}
     if bold:

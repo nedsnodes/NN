@@ -27,6 +27,12 @@ def _isolated_state_dir(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path
     return state_dir
 
 
+@pytest.fixture(autouse=True)
+def _made_up_nn_folder(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Without this variable, nn-gdocs looks for the folder's ID in this machine's own settings."""
+    monkeypatch.setenv("NN_GDOCS_DEFAULT_FOLDER", "FolderForTests_abcdefghijklmnopqrstuvw")
+
+
 class Stop(Exception):
     """Raised by the fake sleep to end a streaming watch after its scripted reads."""
 

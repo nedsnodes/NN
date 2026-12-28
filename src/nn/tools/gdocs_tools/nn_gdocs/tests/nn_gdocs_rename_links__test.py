@@ -225,6 +225,23 @@ def test_when_the_rename_may_have_landed_the_reason_gives_the_old_title(google, 
     assert (result.state, result.exit_code, target.title) == ("error", 2, NEW) and OLD in result.reasons, result
 
 
+@pytest.mark.parametrize("failure", ["unfinished", "no_clear_answer"])
+def test_after_a_rename_by_title_the_advice_names_the_doc_by_its_id(google, target, page, run_command, failure) -> None:
+    """The doc no longer has the title that the command named it by."""
+    if failure == "unfinished":
+        google.doc_failures[PAGE] = 403
+    else:
+        google.write_failure, google.write_lands = 503, True
+    result = run_command("rename", OLD, "--title", NEW)
+    assert result.state == ("unfinished" if failure == "unfinished" else "error") and target.title == NEW, result
+    assert TARGET in result.reasons and OLD in result.reasons and f"See [{OLD}]({URL})." in page.view(), result
+
+    google.doc_failures.clear()
+    google.write_failure = None
+    result = run_command("rename", TARGET, "--title", NEW, "--expect-title", OLD)  # what the advice says
+    assert (result.state, result.exit_code) == ("renamed", 0) and f"See [{NEW}]({URL})." in page.view(), result
+
+
 @pytest.mark.parametrize("how", ["one", "changes"])
 def test_a_dry_run_says_what_would_change_and_writes_nothing(google, target, page, run_command, tmp_path, how) -> None:
     before = [target.snapshot(), page.snapshot()]
