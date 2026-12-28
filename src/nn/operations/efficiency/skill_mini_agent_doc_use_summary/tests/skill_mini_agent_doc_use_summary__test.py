@@ -79,7 +79,7 @@ class Machine:
         self.write_transcript(f"{self.project_folder(agent)}/{session}.jsonl", session, lines)
 
     def add_subagent(self, agent: str, session: str, subagent: str, agent_type: str, lines: list[JSONObject]) -> None:
-        file = f"{self.project_folder(agent)}/{session}/subagents/agent-{subagent}"
+        file = f"{self.project_folder(agent)}/{session}/subagents/{subagent}"
         self.write(self.home / f".claude/projects/{file}.meta.json", json.dumps({"agentType": agent_type}))
         self.write_transcript(f"{file}.jsonl", session, lines)
 
@@ -236,10 +236,12 @@ def test_an_ordinary_run_sums_up_the_last_finished_week_and_changes_no_input(mac
     machine.add_subagent(
         "tools_manager",
         "s1",
-        "a1",
+        "agent-a1",
         "Explore",
         [user_message("Look."), *bash_call("in_subagent", "cat /repo/src/nn/x/docs/used__AA.md")],
     )
+    machine.add_subagent("tools_manager", "s1", "deeper/agent-a2", "Plan", bash_call("in_deeper_subagent", "true"))
+    machine.add_subagent("tools_manager", "s1", "agent-acompact-a3", "compaction", bash_call("in_compaction", "true"))
     machine.add_mini_agent_runs(mini_agent_run("cold_reader", "run_cold_read"))
     before = machine.inputs()
     run = FakeRun(["used__AA", "unused__AA"])
@@ -250,11 +252,11 @@ def test_an_ordinary_run_sums_up_the_last_finished_week_and_changes_no_input(mac
     assert printed["output_state"] == "summed_up"
     assert (printed["since"], printed["until"]) == ("2026-12-14", "2026-12-21")
     assert Path(printed["summary_file"]) == machine.home / SUMMARY_FILE
-    assert printed["uses"] == 6
+    assert printed["uses"] == 7
     summary = machine.summary()
     assert uses(summary, "skill") == {"merge": 2}
     assert uses(summary, "doc") == {"used__AA": 2}
-    assert uses(summary, "subagent") == {"Explore": 1}
+    assert uses(summary, "subagent") == {"Explore": 1, "Plan": 1}
     assert uses(summary, "mini_agent") == {"cold_reader": 1}
     no_use_found = json.dumps(summary["no_use_found"])
     for name in ("unused_skill", "unused_kind", "unused__AA"):
@@ -265,12 +267,16 @@ def test_an_ordinary_run_sums_up_the_last_finished_week_and_changes_no_input(mac
     assert machine.inputs() == before
 
 
-@pytest.mark.parametrize(("send_exit_code", "exit_code"), [(0, 0), (1, 1)])
+@pytest.mark.parametrize(
+    ("send_exit_code", "exit_code", "output_state"),
+    [(0, 0, "summed_up"), (1, 1, "not_sent"), (2, 2, "send_unknown")],
+)
 def test_send_messages_only_efficiency_manager_and_reports_a_failure(
     machine: Machine,
     capsys: pytest.CaptureFixture[str],
     send_exit_code: int,
     exit_code: int,
+    output_state: str,
 ) -> None:
     machine.add_transcript("tools_manager", "s1", bash_call("loop", 'cat "$f"'))
     run = FakeRun(["used__AA"], send_exit_code=send_exit_code)
@@ -281,8 +287,7 @@ def test_send_messages_only_efficiency_manager_and_reports_a_failure(
     assert command[command.index("--to") + 1] == "efficiency_manager"
     assert command[command.index("--from") + 1] == "use-summary"
     assert text.strip()
-    state = json.loads(capsys.readouterr().out)["output_state"]
-    assert state == ("not_sent" if exit_code else "summed_up")
+    assert json.loads(capsys.readouterr().out)["output_state"] == output_state
     assert machine.summary()
 
 
@@ -344,7 +349,11 @@ def test_trials_and_claude_p_and_replays_are_left_out_but_test_agents_are_not(
     machine.add_transcript("efficiency_test_manager", "s1", skill_call("a", "by_test_manager"))
     machine.add_transcript("test_systems_manager", "s2", skill_call("b", "by_test_systems"))
     machine.add_transcript("nn_create_trial", "s3", skill_call("c", "by_trial"))
-    machine.add_transcript("tools_manager", "s4", skill_call("d", "by_claude_p", entrypoint="sdk-cli"))
+    machine.add_transcript(
+        "tools_manager",
+        "s4",
+        [*skill_call("d", "by_claude_p", entrypoint="sdk-cli"), *skill_call("e", "by_claude_p_resumed")],
+    )
     machine.add_mini_agent_runs(
         mini_agent_run("counted", "run_cold_read"),
         mini_agent_run("evaluated", "agent_eval_run"),
