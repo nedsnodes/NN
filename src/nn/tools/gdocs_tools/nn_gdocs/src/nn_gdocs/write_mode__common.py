@@ -1,0 +1,63 @@
+"""Pick whether a write is a direct edit or a suggestion, and say what an agent may do to a doc."""
+
+from __future__ import annotations
+
+import sys
+from typing import Any, Literal
+
+from nn_gdocs.doc_header_edit import notified_agents
+from nn_gdocs.doc_header_lines__common import resolve_write_mode
+from nn_gdocs.nn_gdocs_errors import SuggestTagRefusedError
+
+WriteMode = Literal["EDIT", "SUGGEST"]
+# "AUTO" reads the doc's header tag on the write's own read: #suggest gives SUGGEST, anything else EDIT.
+RequestedWriteMode = Literal["EDIT", "SUGGEST", "AUTO"]
+DirectWriteMode = Literal["EDIT", "AUTO"]  # for a write that can't be a suggestion: AUTO refuses it on a #suggest doc
+
+
+def _pick_write_mode(raw: dict[str, Any], requested: RequestedWriteMode, tab_id: str | None, tab_id_only: bool) -> tuple[WriteMode, str | None]:
+    """Return the write mode to use and, for AUTO, why: AUTO follows the doc's #edit/#suggest header tag."""
+    if requested != "AUTO":
+        return requested, None
+    mode, reason = resolve_write_mode(raw, "auto", tab_id, tab_id_only)
+    return ("SUGGEST" if mode == "SUGGEST" else "EDIT"), reason
+
+
+def _refuse_direct_on_suggest(raw: dict[str, Any], requested: DirectWriteMode, action: str, *, tab_id: str | None, tab_id_only: bool) -> None:
+    """Raise SuggestTagRefusedError if AUTO is asked for a write that can't be a suggestion, on a #suggest doc."""
+    if _pick_write_mode(raw, requested, tab_id, tab_id_only)[0] == "SUGGEST":
+        raise SuggestTagRefusedError(
+            f"Refusing to {action}: the doc's header carries #suggest, and this can't be made as a suggestion. Suggest targeted changes "
+            'or comment instead; pass mode "edit" only if all of it is PAC (NN_glossary).'
+        )
+
+
+NOTIFIED_HOW = 'nn-gdocs keeps the header entry "Notified of user edits", and a program sends its agents the messages: don\'t edit it by hand, or message them because of it.'
+
+
+def how_to_change(raw: dict[str, Any], tab_id: str | None, tab_id_only: bool) -> str:
+    """What an agent may do to the doc in ``raw``, by the tag that holds for this tab, whatever mode a write was asked for.
+
+    The command prints it with a read, and with each write that places a change in a doc's text, for agents that haven't
+    read the doc. The MCP tools leave it out, because their server's instructions say the same.
+    """
+    is_suggest = resolve_write_mode(raw, "auto", tab_id, tab_id_only)[0] == "SUGGEST"
+    tag = (
+        "#suggest doc: first sort your changes. PAC (NN_glossary), such as a new name, a link, a typo or another one-line change that alters no rule, "
+        "needs no approval: make it directly, with --mode edit, in a call apart from the others. With the edit commands and doc_change_list_apply, "
+        "every other change becomes a suggestion by itself, except one inside a header line. A change that alters a rule is PAC there only if the user approved it. In the doc AGENTS, only suggest "
+        "changes, even PAC, without --mode edit; a suggestion there needs no yes first. edit-replace-all and format-tables can't make suggestions, so they are refused without --mode edit, which is only for PAC."
+        if is_suggest
+        else "#edit doc: edit it directly, but use edit-replace-all only if no one else edits or comments on it."
+    )
+    return (
+        f"{tag} Only the user changes the #edit or #suggest tag. Send several changes as one doc_change_list_apply (its --help gives the format). "
+        "Reply on every thread you act on, starting with Done, Suggested (then name the suggestion IDs), Question, Deferred or Answered, and never resolve the user's threads. "
+        "Before you create, trash or export a doc, change tables, links or layout, or make a change that these lines don't cover, read gdocs_tools__runbook."
+        f"{'' if notified_agents(raw) is None else f' {NOTIFIED_HOW}'}"
+    )
+
+
+if __name__ == "__main__":
+    sys.stderr.write("nn-gdocs: Run the CLI instead: nn-gdocs --help\n")
+    sys.exit(2)

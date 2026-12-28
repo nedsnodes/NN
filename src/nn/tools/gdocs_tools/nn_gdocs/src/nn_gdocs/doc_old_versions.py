@@ -18,7 +18,8 @@ from typing import Any
 from xml.etree import ElementTree
 from zoneinfo import ZoneInfo
 
-from nn_gdocs.google_docs_client import GoogleDocsClient, doc_url, extract_doc_and_tab
+from nn_gdocs.doc_and_folder_ids__common import doc_url, extract_doc_and_tab
+from nn_gdocs.google_docs_client import GoogleDocsClient
 from nn_gdocs.nn_gdocs_errors import ExportTargetExistsError, TargetNotFoundError
 
 ABOUT_THE_LIST = (

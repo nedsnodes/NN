@@ -15,12 +15,12 @@ from urllib.parse import parse_qs, unquote, urlsplit
 
 import httpx
 
+from nn_gdocs.doc_and_folder_ids__common import doc_url
 from nn_gdocs.doc_body_elements__common import _flatten_tabs, _iter_container_elements
 from nn_gdocs.doc_change_list_apply import _overlaps, _suggestion_spans
 from nn_gdocs.doc_header_lines__common import resolve_write_mode
 from nn_gdocs.doc_paragraph_marks__common import shown_list_marks
 from nn_gdocs.doc_text_index import _build_char_index_map_with_links, _is_contiguous_span, find_needle_positions
-from nn_gdocs.google_docs_client import doc_url
 from nn_gdocs.junk_doc_check import EXPORTS_AT_ONCE, docs_to_search
 from nn_gdocs.nn_agents_config import nn_folder
 from nn_gdocs.nn_gdocs_errors import ApiNotFoundError

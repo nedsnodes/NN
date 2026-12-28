@@ -32,7 +32,16 @@ from dataclasses import dataclass, field, replace
 from functools import partial
 from typing import Any, Self
 
+from nn_gdocs.build_text_requests__common import (
+    PARAGRAPH_KINDS,
+    _build_inline_link_style_requests,
+    build_font_clear_requests,
+    build_paragraph_kind_requests,
+    place_of_kind,
+)
+from nn_gdocs.build_thread_requests__common import build_insert_comment_requests, build_reply_comment_requests, what_reply_lacks
 from nn_gdocs.cold_read_check import cold_read_line
+from nn_gdocs.doc_and_folder_ids__common import doc_url, extract_doc_and_tab, is_doc_title
 from nn_gdocs.doc_body_elements__common import TextRange, select_tab, utf16_len
 from nn_gdocs.doc_chips__common import CHIP_WORDS, chips_as_text
 from nn_gdocs.doc_header_edit import HEADER_DIRECT_REASON, is_calling_agent_settled, is_header_only, may_edit_header_directly
@@ -55,39 +64,26 @@ from nn_gdocs.doc_text_index import (
 )
 from nn_gdocs.google_docs_client import (
     FOUND_DOC_FIELDS,
-    PARAGRAPH_KINDS,
     GoogleDocsClient,
     Replacement,
-    WriteMode,
-    _build_inline_link_style_requests,
     build_append_requests,
-    build_font_clear_requests,
-    build_insert_comment_requests,
     build_insertion,
-    build_paragraph_kind_requests,
     build_replace_requests,
-    build_reply_comment_requests,
     doc_name_linker,
-    doc_url,
-    extract_doc_and_tab,
     found_by_title,
-    how_to_change,
-    is_doc_title,
     is_thread_of_a_person,
-    parse_inline_links,
-    parse_new_text,
-    place_of_kind,
     plan_replacement,
     split_append,
     thread_settle_refusals,
     threads_of_people_refusals,
-    what_reply_lacks,
 )
 from nn_gdocs.nn_agents_config import nn_folder
 from nn_gdocs.nn_gdocs_errors import ApiNotFoundError, RevisionConflictError, TargetNotFoundError, WriteUnconfirmedError
 from nn_gdocs.notified_agents import asks_something, note_calling_agent
 from nn_gdocs.numbered_lines import ListItem, SettledText, list_items, settle_insertion
+from nn_gdocs.parse_new_text__common import parse_inline_links, parse_new_text
 from nn_gdocs.render_doc_read__common import not_in_rendered_cell, render_table_cell
+from nn_gdocs.write_mode__common import WriteMode, how_to_change
 
 INLINE_CONTENT = ("textRun", "inlineObjectElement", *CHIP_WORDS)
 WAITS_FOR_USER = "waits_for_user"  # in a doc's result only until apply_doc_change_list has seen it
