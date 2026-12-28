@@ -186,6 +186,17 @@ def test_first_run_saves_everything_and_a_run_without_changes_nothing(records: R
     assert _files(records.target) == saved
 
 
+def test_state_of_every_tool_is_saved_without_what_has_an_entry_of_its_own_or_is_bulky(records: Records) -> None:
+    state = ".local/state"
+    kept = ("a_tool/deep/checks.jsonl", "nn-tests/agent_eval.jsonl", "nn-agents-notes/a")
+    for name in kept:
+        records.write(f"{state}/{name}", "kept")
+    for name in ("nn-benchmark-systems/a", "nn-tests/skill_evals/deep/a"):
+        records.write(f"{state}/{name}", SECRET)
+    records.fetch()
+    assert records.unpack(state, _pack_name(records.clock)).keys() == set(kept)
+
+
 def test_later_pack_has_only_what_changed_since_an_hour_before_the_newest_pack(records: Records) -> None:
     for name in ("renamed", "rights", "deleted", "folder/inside"):
         records.write(f"{SESSIONS}/{name}", name)
