@@ -11,7 +11,8 @@ from dataclasses import dataclass
 from typing import Any
 
 from nn_gdocs.doc_header_edit import without_notified_entry
-from nn_gdocs.doc_text_index import header_lines_in_text, render_document_markdown, select_tab
+from nn_gdocs.doc_text_index import header_lines_in_text, select_tab
+from nn_gdocs.render_doc_read__common import render_document_markdown
 
 _ITEM_TITLE_PREFIX_RE = re.compile(r"^(?:Task|Question|Suggestion)\s*:", re.IGNORECASE)
 _ALL_YES_PREFIX_RE = re.compile(r"^(?:All yes\s*:|To accept every recommendation below)", re.IGNORECASE)

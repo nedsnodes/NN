@@ -64,8 +64,6 @@ from nn_gdocs.doc_text_index import (
     body_ends_in_link,
     build_char_index_map,
     code_look_at,
-    collect_tab_suggestion_ids,
-    encode_markdown_url,
     fence_after,
     find_text_range,
     has_code_font,
@@ -73,8 +71,6 @@ from nn_gdocs.doc_text_index import (
     is_item_with_mark,
     loses_header_lines,
     paragraph_at,
-    render_accepted_markdown,
-    render_document_markdown,
     resolve_write_mode,
     select_tab,
     short_links_as_words,
@@ -87,6 +83,7 @@ from nn_gdocs.doc_text_index import (
     utf16_len,
     without_outer_lines,
 )
+from nn_gdocs.export_doc_markdown import render_accepted_markdown
 from nn_gdocs.ignored_accounts__common import IgnoredAccounts, resolve_ignored_accounts
 from nn_gdocs.junk_doc_check import junk_refusals
 from nn_gdocs.nn_agents_config import green_glossary_id, nn_folder, website_docs
@@ -122,6 +119,8 @@ from nn_gdocs.numbered_lines import (
     settle_whole_text,
     split_number_marks,
 )
+from nn_gdocs.render_doc_read__common import collect_tab_suggestion_ids, render_document_markdown
+from nn_gdocs.render_markdown_line__common import encode_markdown_url
 from nn_gdocs.table_column_widths_fit import CellText, fit_column_widths_with_fewest_splits, measure_cell
 
 DOCS_API = "https://docs.googleapis.com/v1/documents"

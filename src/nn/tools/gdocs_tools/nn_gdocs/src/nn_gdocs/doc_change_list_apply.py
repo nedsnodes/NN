@@ -54,9 +54,7 @@ from nn_gdocs.doc_text_index import (
     find_text_range,
     heading_hides_suggest_tag,
     needs_chip,
-    not_in_rendered_cell,
     paragraph_at,
-    render_table_cell,
     resolve_write_mode,
     select_tab,
     short_links_as_words,
@@ -99,6 +97,7 @@ from nn_gdocs.nn_agents_config import nn_folder
 from nn_gdocs.nn_gdocs_errors import ApiNotFoundError, RevisionConflictError, TargetNotFoundError, WriteUnconfirmedError
 from nn_gdocs.notified_agents import asks_something, note_calling_agent
 from nn_gdocs.numbered_lines import ListItem, SettledText, list_items, settle_insertion
+from nn_gdocs.render_doc_read__common import not_in_rendered_cell, render_table_cell
 
 INLINE_CONTENT = ("textRun", "inlineObjectElement", *CHIP_WORDS)
 WAITS_FOR_USER = "waits_for_user"  # in a doc's result only until apply_doc_change_list has seen it
