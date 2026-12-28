@@ -15,7 +15,7 @@ Writes an up-to-date design from code that exists. It is a lasting part of `NN`,
 
 ## Get a Design
 
-No tool for it exists yet, and no rule asks you to use it before a feature. If you want a design of existing code, message code\_to\_design\_manager, who makes it by hand. Say:
+No tool writes a design yet, and no rule asks you to use it before a feature. If you want a design of existing code, message code\_to\_design\_manager, who makes it by hand. Say:
 
 - where the code is
 - whether it is for a new feature or a rewrite, and which feature, or what the rewrite should make better
@@ -29,6 +29,16 @@ You get links to a set of docs that say what the project does, with every public
 - For a feature, add it to the design. Then go on with [design\_to\_main\_\_AA](../design_to_main/design_to_main__AA.md).
 - If the design turns out to be wrong, or misses something that you need, tell code\_to\_design\_manager, and don't build that part until it is corrected.
 
-## How Far to Trust It
+## Compare a Program with Its Contract
 
-We have tested it once, on one small and easy program of `NN`, on 2026-12-27. Three agents rebuilt the program from its design alone, and the copies passed 345, 350 and 350 of its 352 tests. But the design left out a reason that stood in the program's docs, and agents who later changed the program with this design got one of three changes wrong. So before you change something that looks odd, search its docs, commits and pull requests for the reason yourself.
+design\_code\_differences\_find lists where the code of an `NN` program and its contract disagree, with the words of each side and a case in which it matters. It doesn't say which side is right: the program's manager decides that. [design\_to\_main\_\_AA](../design_to_main/design_to_main__AA.md) says when to run it. Run it on ned-box, from the top of the `NN` worktree that has the code. PROGRAM is the name of its folder or file, such as docs\_export:
+
+uv run python -m nn.code\_to\_design.design\_code\_differences\_find compare PROGRAM
+
+- One run costs about $0.20 to $1.
+- It takes only the sections of the contract whose heading names the program, and compared in its output lists them. If other sections are about the program too, run it with --sections and the numbers of all sections about it, the listed ones too. If it finds no section, it says so and is an error, not a clean result.
+- Its output says what to do with the findings, and who must not see them. code\_to\_design\_\_contract (Drive only) has the rest.
+
+## How Far to Trust a Design
+
+We have tested the way to get a design once, on one small and easy program of `NN`, on 2026-12-27. Three agents rebuilt the program from its design alone, and the copies passed 345, 350 and 350 of its 352 tests. But the design left out a reason that stood in the program's docs, and agents who later changed the program with this design got one of three changes wrong. So before you change something that looks odd, search its docs, commits and pull requests for the reason yourself.

@@ -13,11 +13,11 @@ A subsystem has two main docs, one for each thing that a reader may be about to 
 - SUBSYSTEM\_\_AA, where SUBSYSTEM is its name: read it to use the subsystem. Every subsystem listed on [NN\_\_AA](../../../../NN__AA.md) has one.
 - SUBSYSTEM\_\_HLD: read it to change the subsystem, or to review or test its code. Every subsystem has a design. A small one's may be a section in the `__HLD` of the subsystem above it, until it passes about 500 words.
 
-An agent that only uses the subsystem is never sent to the `__HLD`. The `__AA` links to it only in its header, after "Read to change:". Many `__AA` pages still hold both. When you change text on such a page that belongs in the `__HLD`, move that text there, and make the `__HLD` if it is missing.
+An agent that only uses the subsystem is never sent to the `__HLD`. The `__AA` links to it only in its header, after "Read to change:". Many `__AA` pages still hold both. When you change text on such a page that belongs in the `__HLD`, move that text there, and make the `__HLD` if it is missing, as [HLD\_writing\_\_runbook](../docs_system/docs/HLD_writing__runbook.md) says.
 
 The sections come in this order, so that a reader always knows where to look: Summary to Subsystems in the `__AA`, and Design to Notes in the `__HLD`. Leave out any that would be empty.
 
-| **Section** | **What a reader finds there** | **Its own doc, if it outgrows the page** |
+| **Section** | **What a reader finds there** | **Its own doc, if the section is split off** |
 | --- | --- | --- |
 | Summary | What the subsystem is for, what it doesn't do, and its limits | None: shorten it instead |
 | Runbook | How to do each job in using it, step by step | SUBSYSTEM\_\_runbook |
@@ -30,11 +30,15 @@ The sections come in this order, so that a reader always knows where to look: Su
 | Deferred | What we chose to leave for later, and why | SUBSYSTEM\_\_deferred |
 | Notes | Raw notes that haven't been processed yet. Agents love to make notes, and this keeps them out of the other sections. Don't rely on them | None: process them instead |
 
-When a doc passes about 4,000 words, move the longest section that the table gives a doc for. Leave a link and a short summary in its place. Repeat until the doc is under 4,000 words, or nothing more can be moved.
+Split a doc when many sessions read all of it but need only a part. Length alone is no reason, apart from the 500 words for a small design above, because agents read most of our long docs section by section. If you can't tell how a doc is read, ask pinfo\_manager, who can count it. To split a doc, move each section that most of its readers don't need to a doc of its own, the child, named as the table says. The doc that the section comes from is the parent.
+
+The child holds the full text. In the parent, leave one paragraph in place of the section: a short summary that ends with "Full text: " and a link to the child. End no other paragraph that way, because these words mark the pair. Then have the instructions of the agents that need the child name it, because agents seldom open a doc that is only linked.
+
+Whoever changes the summary or the child reads the other one too, and changes both at once if they no longer agree. If they already disagree, go by the child.
 
 A small subsystem that [NN\_\_AA](../../../../NN__AA.md) doesn't list needs no `__AA`, only its row in the Subsystems section. When a row isn't enough, give it a directory and an `__AA` page of its own.
 
-The first line of every doc links to its parent, the doc above it, and the parent links back to it. Instructions and prompts need no link back. Nor do a subsystem's SUBSYSTEM\_\_test\_plan and SUBSYSTEM\_risky\_cases\_\_list, which its test\_manager's instructions name instead. Docs in the Drive folder temp/ hold only work in progress: they need no link back either, and only the handoffs, in temp/handoffs/, need a parent. Only the home page, [NN\_\_AA](../../../../NN__AA.md), has no parent.
+The first line of every doc links to its parent, the doc above it, and the parent links back to it. Instructions and prompts need no link back. Nor do a subsystem's SUBSYSTEM\_\_test\_plan and SUBSYSTEM\_risky\_cases\_\_list, which its test\_manager's instructions name instead. Docs in the Drive folder temp/ hold only work in progress: they need no link back either, and only the handoffs, in temp/handoffs/, need a parent. Outside temp/, only the home page, [NN\_\_AA](../../../../NN__AA.md), has no parent.
 
 ## Get Agents to Follow a Rule
 
@@ -46,7 +50,7 @@ Agents forget most of what they read once on a page. So before you write a rule 
 
 3\. The command's --help says it.
 
-4\. A page says it: the `__AA` of its subsystem, or AGENTS.md if every named agent needs the rule for all its work.
+4\. A page says it: the `__AA` of its subsystem, the `__HLD` if the rule is only for those who change the subsystem, or AGENTS.md if every named agent needs the rule for all its work.
 
 A message that code sends to agents needs as much care as a page. When more than 30 words of it are new or changed since its last cold read, cold-read it. For a smaller change, check that an agent who hasn't seen the code would know what to do next. Keep a message that is longer than a line or two in a file of its own, not inside the code. Test the messages that matter most, and any that an agent has misunderstood: give a fresh agent only the message and the situation, not the design, and see whether it does the right thing.
 
@@ -82,7 +86,7 @@ If something isn't where you expected it, tell the manager of the subsystem wher
 | A job to make repeatable, when you don't know whether it should be a tool, skill, runbook or something else | [technique\_choice\_\_runbook](../../tools/docs/technique_choice__runbook.md) helps you choose |
 | What a named agent must remember between sessions | What it is in the middle of, and the next step: its `session_handoff_note`, a file it writes when it parks or hands off. Its other open jobs: agent\_tasks\_\_list (Drive only) |
 | A rewrite of a page that the user must approve first | A second doc next to that page, with the same name plus `__candidate`. Once approved, its text replaces the page's |
-| Raw notes | The Notes section of the subsystem's page. They are worthless within weeks, so whoever wrote them processes them before their session ends: move each useful point to its place, worded for someone who wasn't there, and delete the rest |
+| Raw notes | The Notes section of the subsystem's `__HLD`. They are worthless within weeks, so whoever wrote them processes them before their session ends: move each useful point to its place, worded for someone who wasn't there, and delete the rest |
 | A fact about something that others own and can change, such as an API, a tool, a model, a price or a limit | The page it is about, followed by when it was checked and on which version: (checked DATE, VERSION), or (checked DATE) if it has no version. Don't guess a missing date or version: whoever next checks the fact adds it. If one of our outside\_dependency\_tests checks the fact every day, name that test instead |
 | Settings files, keys and other secrets | Never copied into a doc. The subsystem's page says only where they are and who looks after them. The "Outside the repo" section of [directory\_structure\_\_AA](../directory_structure/directory_structure__AA.md) says which folders they go in |
 | A list that changes every day, such as user\_tasks\_\_list (Drive only) | A doc in the folder of the subsystem it belongs to. Whoever keeps the list removes finished items. On agent\_tasks\_\_list (Drive only), leave a finished task's ID in the other tasks' `#blocked_by`: a program tells their owners |

@@ -135,12 +135,7 @@
       "applied_suggestion_ids": []
     },
     "src/nn/pinfo/directory_structure/directory_structure__AA.md": {
-      "applied_suggestion_ids": [
-        "suggest.cxgerz5zp8l0",
-        "suggest.f3we4ynqwgel",
-        "suggest.sepwmiullfmz",
-        "suggest.zdbur58woza3"
-      ]
+      "applied_suggestion_ids": []
     },
     "src/nn/pinfo/directory_structure/docs/path_rules__HLD.md": {
       "applied_suggestion_ids": []
@@ -173,15 +168,7 @@
       "applied_suggestion_ids": []
     },
     "src/nn/pinfo/glossaries/docs/NN_glossary.md": {
-      "applied_suggestion_ids": [
-        "suggest.46vk3nkf9jds",
-        "suggest.88iq5pjg09m4",
-        "suggest.ero3fmirf0t",
-        "suggest.pw5wclm5uh5",
-        "suggest.rx64wzhzrhrn",
-        "suggest.sn5cg34xagow",
-        "suggest.vlyja5ci7zxn"
-      ]
+      "applied_suggestion_ids": []
     },
     "src/nn/pinfo/glossaries/glossaries__AA.md": {
       "applied_suggestion_ids": []
@@ -204,10 +191,16 @@
     "src/nn/test_systems/docs/agent_eval_writing__runbook.md": {
       "applied_suggestion_ids": []
     },
+    "src/nn/test_systems/docs/contract_writing__runbook.md": {
+      "applied_suggestion_ids": []
+    },
     "src/nn/test_systems/docs/end_to_end_test__HLD.md": {
       "applied_suggestion_ids": []
     },
     "src/nn/test_systems/docs/fast_test_runs__HLD.md": {
+      "applied_suggestion_ids": []
+    },
+    "src/nn/test_systems/docs/test_deciding__runbook.md": {
       "applied_suggestion_ids": []
     },
     "src/nn/test_systems/docs/test_systems__HLD.md": {
@@ -217,6 +210,9 @@
       "applied_suggestion_ids": []
     },
     "src/nn/test_systems/docs/test_systems_manager__runbook.md": {
+      "applied_suggestion_ids": []
+    },
+    "src/nn/test_systems/docs/test_writing__runbook.md": {
       "applied_suggestion_ids": []
     },
     "src/nn/test_systems/docs/tests_worth_writing_rules.md": {
