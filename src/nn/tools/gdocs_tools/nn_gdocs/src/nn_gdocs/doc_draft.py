@@ -675,8 +675,9 @@ class _ChangeFinder:
             if added := len(to.added.get(n, [])):
                 runs[-1].added_above.append(n)
                 here = slice(at, at + added)
-                runs[-1].new += map(_NewLine, new[here], self._marks_of_added(n, new[here], fenced[here], gone, settle_at), fenced[here])
                 at += added
+                below = new[at] if to.now.get(n) is not None and not fenced[at] else ""
+                runs[-1].new += map(_NewLine, new[here], self._marks_of_added(n, new[here], fenced[here], gone, settle_at, below=below), fenced[here])
                 if self._go_into_block(n, gone):
                     runs.append(_ChangedRun())
             line = self.lines[n] if n < len(self.lines) else None
@@ -834,16 +835,16 @@ class _ChangeFinder:
         return "" if is_typed else mark
 
     def _marks_of_added(
-        self, n: int, new: Sequence[str], fenced: Sequence[bool], gone: Collection[int], settle_at: Callable[[int, str], SettledText]
+        self, n: int, new: Sequence[str], fenced: Sequence[bool], gone: Collection[int], settle_at: Callable[[int, str], SettledText], *, below: str
     ) -> list[str]:
-        """The same for lines that are added above line n of the doc, where a number can also join the list beside it."""
+        """The same for lines that are added above line n of the doc, which becomes below. A number there can also join the list beside it."""
         above = self._line_above(n, gone)
         newline_at = self.lines[above].newline_at if above >= 0 else None
         text = "\n".join(new)
         if newline_at is not None and not (n < len(self.lines) and self._starts_with_reworded_code(n)):  # see _add_lines
             settled, first = settle_at(newline_at, "\n" + text), 1
         elif n < len(self.lines):
-            settled, first = settle_at(self.lines[n].start, text + "\n"), 0
+            settled, first = settle_at(self.lines[n].start, f"{text}\n{self._typed_with_number(self.lines[n], below)}"), 0
         else:
             return ["" for _ in new]
         numbers = split_number_marks(settled.text)[1]
@@ -853,6 +854,15 @@ class _ChangeFinder:
             mark = "1. " if first + k in numbers.items | numbers.new_lists else found[0] if found and line[found.end() :].strip() else ""
             marks.append("" if is_fenced or mark.startswith("#") and self.types_indented else mark)
         return marks
+
+    def _typed_with_number(self, old: DraftLine, new: str) -> str:
+        """The number that _change_line types in front of a plain line's words, with the new words that go in there too. Or ""."""
+        number = NUMBERED_LINE_RE.match(new)
+        if not number or NUMBERED_LINE_RE.match(old.text):
+            return ""
+        words = new[number.end() :]
+        parts, _ = self._parts_to_change(old, words)
+        return number[0] + ("".join(_TOKEN_RE.findall(words)[: parts[0][3]]) if parts and parts[0][:3] == [0, 0, 0] else "")
 
     def _change_row(self, old: DraftLine, new: str) -> None:
         cells = _row_cells(new)
@@ -867,16 +877,12 @@ class _ChangeFinder:
             else:
                 self._change_words(cell, text, new)
 
-    def _change_words(self, old: DraftLine, new: str, line: str, in_front: Sequence[int] = ()) -> None:
-        """Change only the words that differ, so that links, formatting and comments on the others stay.
-
-        ``in_front`` has the doc indexes of what stays in front of old in the same line.
-        """
+    def _parts_to_change(self, old: DraftLine, new: str) -> tuple[list[list[int]], bool]:
+        """The parts that differ, each as the numbers of its first token and the one behind it, in old and in new. And whether all words are written anew."""
         tokens, new_tokens = _TOKEN_RE.findall(old.text), _TOKEN_RE.findall(new)
         offsets = [0, *itertools.accumulate(map(len, tokens))]
         parts: list[list[int]] = []
         found = _changed_parts(tokens, new_tokens)
-        verdict = self._verdict.get("code_font_verdict")
         is_rewritten = not old.chips and _is_rewritten(old.text, new)
         if is_rewritten and any(a1 < a2 for a1, a2, _, _ in found):  # all of it at once, but for a mark that is typed in both
             typed = 2 if (mark := _MARK_RE.match(old.text)) and new.startswith(mark[0]) and tokens[:2] == new_tokens[:2] else 0
@@ -889,6 +895,17 @@ class _ChangeFinder:
                 parts[-1][1], parts[-1][3] = part[1], part[3]
             else:
                 parts.append(list(part))
+        return parts, is_rewritten
+
+    def _change_words(self, old: DraftLine, new: str, line: str, in_front: Sequence[int] = ()) -> None:
+        """Change only the words that differ, so that links, formatting and comments on the others stay.
+
+        ``in_front`` has the doc indexes of what stays in front of old in the same line.
+        """
+        tokens, new_tokens = _TOKEN_RE.findall(old.text), _TOKEN_RE.findall(new)
+        offsets = [0, *itertools.accumulate(map(len, tokens))]
+        parts, is_rewritten = self._parts_to_change(old, new)
+        verdict = self._verdict.get("code_font_verdict")
         given = {}  # to warn of the font, also when only some words change
         if verdict and verdict.code_font == "kept":
             given = self._verdict

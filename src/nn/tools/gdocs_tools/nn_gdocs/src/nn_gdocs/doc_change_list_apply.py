@@ -1435,9 +1435,10 @@ def _apply_in_one_mode(
             if suggestions and loc.requests and found < len(char_starts) and not loc.kind:
                 ids = suggestions.ids_of(loc, found, char_starts, char_ends)
                 verdict = changes[local].get("code_font_verdict")
-                if isinstance(verdict, CodeFontVerdict) and verdict.staying:  # right behind the new text, also if that is a whole line above
-                    line = paragraph_at(latest, char_starts[min(found + len(loc.new_text), len(char_starts) - 1)], tab_id=tab_id, tab_id_only=tab_id_only)
-                    ids |= _ids_in(suggestions.text_styles, [(line.paragraph_start, line.paragraph_end)])
+                if isinstance(verdict, CodeFontVerdict) and verdict.staying:  # the words that stay are in front of the new text or behind it
+                    ends = (char_starts[found], char_starts[min(found + len(loc.new_text), len(char_starts) - 1)])
+                    first, last = (paragraph_at(latest, at, tab_id=tab_id, tab_id_only=tab_id_only) for at in ends)
+                    ids |= _ids_in(suggestions.text_styles, [(first.paragraph_start, last.paragraph_end)])
                 res["suggestion_ids"] = sorted(ids)
         else:
             res["status"] = "unverified"
