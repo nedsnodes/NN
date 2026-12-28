@@ -95,9 +95,12 @@ def list_events(path: Path, kinds: frozenset[str], start: datetime, end: datetim
 
 
 def choose_beside(events: list[PlacedEvent], line: int, beside: int) -> list[PlacedEvent]:
-    before = [event for event in events if event.line < line]
-    after = [event for event in events if event.line > line]
-    return [*before[max(0, len(before) - beside) :], *(event for event in events if event.line == line), *after[:beside]]
+    """The events of the line and that many on each side, and what else stands on their lines: a call for the rest can only name whole lines."""
+    before = [event.line for event in events if event.line < line]
+    after = [event.line for event in events if event.line > line]
+    first = before[max(0, len(before) - beside)] if before and beside else line
+    last = after[min(beside, len(after)) - 1] if after and beside else line
+    return [event for event in events if first <= event.line <= last]
 
 
 def show_event(placed: PlacedEvent, session: str, longest: int) -> str:
