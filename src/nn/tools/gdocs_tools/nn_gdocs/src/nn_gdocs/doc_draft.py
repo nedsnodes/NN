@@ -705,7 +705,7 @@ class _ChangeFinder:
     def _go_on_with_list(self, new: Sequence[str], fenced: Sequence[bool], above: int) -> bool:
         """Whether new lines without a mark come below a list item that FILE shows without one, a nested or lettered one: they join its list."""
         item = self.lines[above] if above >= 0 else None
-        has_marks = any(is_fenced or _MARK_RE.match(line) or NUMBERED_LINE_RE.match(line) for line, is_fenced in zip(new, fenced, strict=True))
+        has_marks = any(_MARK_RE.match(line) or NUMBERED_LINE_RE.match(line) or fence_after(line, None) for line in new) or any(fenced)
         return item is not None and item.is_item and not {item.mark, item.hidden_mark} & {*_LIST_MARKS} and not has_marks
 
     def _was_code(self, n: int) -> bool:
