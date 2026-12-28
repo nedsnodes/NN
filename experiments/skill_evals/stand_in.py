@@ -747,6 +747,8 @@ def nn_gdocs() -> int:
         return say({"output_state": "ok", "files": [{"id": doc["document_id"], "name": doc["title"], "webViewLink": url, "folder": "operations"}]}, 0)
     parser = argparse.ArgumentParser(prog=f"nn-gdocs {command}", allow_abbrev=False)
     parser.add_argument("doc", nargs="?")
+    if command == "doc_change_list_apply":
+        parser.add_argument("file", nargs="?")
     for flag in (
         "--fingerprint",
         "--time",
@@ -781,6 +783,12 @@ def nn_gdocs() -> int:
         log(event="direct_edit_tool", command=command)
         raise Unanswered
     args = parse(parser, rest)
+    if command == "doc_change_list_apply":
+        if args.file and args.changes:
+            parser.error("give the file once, as FILE or with --changes")
+        args.changes = args.changes or args.file
+        if not args.doc or not args.changes:
+            raise Unanswered("a change list without its doc, or without a file")
     if args.doc and doc["document_id"] not in args.doc:
         return say({"output_state": "error", "reasons": [f"no document {args.doc}, or the account can't open it"]}, 1)
     revision = revision_of(doc)
