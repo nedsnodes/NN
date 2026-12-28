@@ -101,7 +101,7 @@ def machine_template(tmp_path_factory: pytest.TempPathFactory) -> Path:
         home / "Projects/first",
         {
             "deep/er/notes.txt": f"The {COPIED_WORDS} tonight.\n\n{SPLIT_WORDS}\n\n{UNCOMMITTED_WORDS}\n\n{SHORT_WORDS}\n",
-            "code.py": f"{LONG_IDENTIFIER} = 1\n{SHORT_IDENTIFIER} = 2\n",
+            "code.py": f"{LONG_IDENTIFIER} = 1\n{SHORT_IDENTIFIER} = 2\nwm4_Kettle-Drumming_Quayside_9 = 3\n",
             "place.txt": "camp at 41.23456, -151.65432 by the rock\n",
             ".gitignore": "ignored.txt\n",
             "ignored.txt": IGNORED_WORDS,
@@ -150,7 +150,7 @@ def machine(machine_template: Path, tmp_path: Path) -> Machine:
     shutil.copytree(machine_template, home, symlinks=True)
     result = Machine(home)
     result.list_path.parent.mkdir(parents=True)
-    project = {"names": [NAME], "folders": ["~/Projects/first", str(result.second_folder)], "false_alarms": [FALSE_ALARM_WORDS]}
+    project = {"names": [NAME], "folders": ["~/Projects/first", str(result.second_folder)], "false_alarms": [FALSE_ALARM_WORDS, f"a {NAME}"]}
     result.write_list({"projects": [project]})
     return result
 
@@ -160,6 +160,7 @@ PRIVATE_TEXTS = {
     "name in a longer word": "myZORBLATFENtool",
     "name in an address": "https://example.com/a/zorblat-fen/b",
     "name with other punctuation": "Z.o.r.b.l.a.t_F e n",
+    "name on two lines": "zorblat.\n> fen",
     "file name": "see LanternSurvey.txt there",
     "file name of four words": "the Quarterly heron-lantern survey says",
     "copied words": COPIED_WORDS.upper(),
@@ -172,11 +173,12 @@ PRIVATE_TEXTS = {
     "coordinates on two lines": "lat: 41.2346\nlon: -151.6543",
 }
 HARMLESS_TEXTS = {
-    "name on two lines": "zorblat\nfen",
     "file name of three words, no extension": "lanternsurvey",
     "file name under 12 characters": "heron_quays.txt",
     "file name that NN has": "public_timetable_of_ferries.txt",
     "seven words": " ".join(COPIED_WORDS.split()[:7]),
+    "words from two files": "purple before breakfast yesterday the heron counts every",
+    "part of an identifier": "Kettle-Drumming_Quayside",
     "eight short words": SHORT_WORDS,
     "words in NN": NN_WORDS,
     "false alarm": FALSE_ALARM_WORDS,
@@ -214,6 +216,11 @@ def test_words_split_over_two_texts_are_found(machine: Machine):
     assert (code, answer["output_state"]) == (1, "found")
 
 
+def test_the_place_of_a_name_on_two_lines_is_the_line_where_it_ends(machine: Machine):
+    code, answer = machine.check({"place": "a", "text": "zorblat\n"}, {"place": "b", "text": "fen\n"})
+    assert (code, answer["places"]) == (1, ["b"])
+
+
 def test_the_reasons_help_without_showing_what_was_found(machine: Machine):
     lines = [{"place": f"file_{number}", "text": f"{NAME}\n"} for number in range(23)]
     code, answer = machine.check(*lines, lines[0])
@@ -224,9 +231,11 @@ def test_the_reasons_help_without_showing_what_was_found(machine: Machine):
     assert "external_projects_manager" in reasons
     assert "zorblat" not in reasons.lower()
 
-    code, answer = machine.check({"place": f"commit abc, {NAME}.txt", "text": COPIED_WORDS}, {"place": f"{NAME}, line 3", "text": COPIED_WORDS})
+    places = [f"commit abc, {NAME}.txt", f"{NAME}, line 3"]
+    code, answer = machine.check(*({"place": place, "text": f"{COPIED_WORDS}\n"} for place in places))
     reasons = " ".join(answer["reasons"])
     assert code == 1
+    assert sorted(answer["places"]) == sorted(places)
     assert "commit abc" in reasons
     assert "zorblat" not in reasons.lower()
 
