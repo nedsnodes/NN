@@ -22,6 +22,7 @@ from nn.operations.maintenance.records_cloud_copy.tests.cloud_copy_fakes__common
     PUBLIC_KEYS,
     RIGHTS,
     SECRET,
+    ZSTD_END,
     ZSTD_MAGIC,
     Mac,
     seal,
@@ -72,6 +73,7 @@ def test_each_pack_is_uploaded_once_encrypted(ready: Mac) -> None:
     assert not ready.cloud.calls and ready.files() == before
     ready.new_public_key_file.write_text(PUBLIC_KEYS[OTHER_SECRET])  # upload uses only the one in the repo
 
+    ready.at_a_terminal = False  # launchd gives it none
     code, output = ready.run("upload")
     assert (code, output["output_state"], output["changed"]) == (0, "uploaded", True)
     names = [f"{name}.age" for name in (SMALL, SAME_TIME, LARGE)]
@@ -189,15 +191,21 @@ def test_upload_needs_both_keys(ready: Mac, missing: str, command: str) -> None:
     assert code == 2 and command in " ".join(output["reasons"])
     assert not ready.cloud.uploads() and not ready.list_file.exists() and ready.messages
 
+    before = ready.files()
+    ready.cloud.calls.clear()
+    code, output = ready.run("upload", "--dry_run")
+    assert code == 2 and command in " ".join(output["reasons"])
+    assert not ready.cloud.calls and not ready.messages and ready.files() == before
+
 
 # Where the commands run
 
 
-@pytest.mark.parametrize("command", ["upload", *KEY_COMMANDS])
-@pytest.mark.parametrize("place", ["linux", "no terminal"])
+@pytest.mark.parametrize(
+    ("command", "place"),
+    [(command, "no terminal") for command in KEY_COMMANDS] + [(command, "linux") for command in ("upload", *KEY_COMMANDS) if command != "restore_all"],
+)
 def test_no_command_runs_in_the_wrong_place(mac: Mac, command: str, place: str) -> None:
-    if (command, place) in (("restore_all", "linux"), ("upload", "no terminal")):
-        return  # these two may run there
     mac.platform = "linux" if place == "linux" else "darwin"
     mac.at_a_terminal = place == "linux"
     assert _run(mac, command, *(["--to", str(mac.home / "restored")] if command == "restore_all" else [])) == ERROR
@@ -399,7 +407,7 @@ def test_ctrl_c_empties_the_clipboard(mac: Mac, command: str, answers: list[str 
 
 
 def _zstd(content: str) -> bytes:
-    return subprocess.run(["zstd", "-q", "-c"], input=content.encode(), capture_output=True, check=True, timeout=60).stdout
+    return ZSTD_MAGIC + content.encode() + ZSTD_END
 
 
 def _restored(folder: Path) -> dict[str, bytes]:
@@ -457,3 +465,16 @@ def test_restore_all_leaves_nothing_unfinished_when_it_is_stopped(mac: Mac) -> N
     mac.answers = [MASTER_ID, MASTER_KEY, SECRET]
     mac.stop_with_ctrl_c("restore_all", "--to", str(mac.home / "restored"))
     assert not mac.files() and mac.clipboard == ""
+
+
+@pytest.mark.parametrize("fault", ["zstd", "age", "a mistyped key"])
+def test_restore_all_finds_a_fault_before_it_downloads(mac: Mac, fault: str) -> None:
+    mac.cloud.add_bucket()
+    mac.cloud.add_version(f"{SMALL}.age", seal(_zstd("sessions")))
+    mac.missing_programs = {fault}
+    mistyped = SECRET[:-1] + "3"
+    mac.answers = [MASTER_ID, MASTER_KEY, mistyped]
+    code, output = mac.run("restore_all", "--to", str(mac.home / "restored"))
+    assert code == 2 and mistyped not in json.dumps(output)
+    assert not [call for call in mac.cloud.calls if call[:2] == ["file", "download"]] and not mac.files()
+    assert bool(mac.asked) == (fault == "a mistyped key")

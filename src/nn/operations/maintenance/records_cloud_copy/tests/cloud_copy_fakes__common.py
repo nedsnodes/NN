@@ -23,6 +23,7 @@ SECRET = "AGE-SECRET-KEY-PQ-1" + "QPZRY9X8GF2TVDW0S3JN54KHCE6MUA7L" + "QPZRY9X8G
 OTHER_SECRET = SECRET[:-1] + "Q"
 PUBLIC_KEYS = {secret: "age1pq1" + hashlib.sha256(secret.encode()).hexdigest() * 30 for secret in (SECRET, OTHER_SECRET)}
 ZSTD_MAGIC = b"\x28\xb5\x2f\xfd"
+ZSTD_END = b"the made-up end of a whole zstd file"
 AGE_MAGIC = b"age-encryption.org/v1\n"
 RIGHTS = ["listBuckets", "listFiles", "writeFiles"]
 COMPLIANCE = {"mode": "compliance", "period": {"duration": 90, "unit": "days"}}
@@ -208,6 +209,7 @@ class Mac:
         self.age_version = "v1.3.0"
         self.age_fails_for = b""  # age fails halfway through data that has this
         self.programs: list[str] = []
+        self.missing_programs: set[str] = set()
         self.decrypted_to_disk = False
         self.violations: list[str] = []  # wrong calls: the command may catch the AssertionError and only exit 2
 
@@ -280,6 +282,8 @@ class Mac:
             assert not any(key in part for key in (MASTER_KEY, *storage_keys)) and SECRET.lower()[:30] not in part.lower(), "a key is in a program's arguments"
         self._check_that_no_file_has_a_key()
         code, out, err = 0, b"", b""
+        if command[0] in self.missing_programs:
+            raise FileNotFoundError(command[0])
         try:
             match command[0]:
                 case "age":
@@ -288,7 +292,7 @@ class Mac:
                 case "age-keygen":
                     out, err = self._age_keygen(command[1:], self._input(options)), b"Public key: " + PUBLIC_KEYS[SECRET].encode()
                 case "pbcopy":
-                    assert self._input(options) == b""
+                    assert self._input(options) == b"", "pbcopy with something in it"
                     self.clipboard = ""
                 case "uvx":
                     environment = options["env"]
@@ -299,12 +303,13 @@ class Mac:
                         assert len(self.encrypted_files()) == (0 if "set_up_test/" in arguments[-1] else 1), "an encrypted file stays only while it is uploaded"
                     out = self.cloud.answer(arguments, key_id, key).encode()
                 case "ssh":
+                    assert "ned-box" in command and "--to maintenance_manager" in " ".join(command), "a message to somebody else"
                     if self.ned_box_is_off:
                         code, err = 255, b"ssh: connect to host ned-box: Operation timed out"
                     else:
                         self.messages.append(" ".join(command) + self._input(options).decode())
                 case "zstd":
-                    return subprocess.run(command, check=False, **options)
+                    self._zstd(command[1:], self._input(options))
                 case _:
                     raise AssertionError(f"the contract names no such program: {command}")
         except Refused as refusal:
@@ -368,11 +373,24 @@ class Mac:
             return b"", failed
         return result or b"", failed
 
+    @staticmethod
+    def _zstd(arguments: list[str], given: bytes) -> None:
+        if arguments == ["--version"]:
+            return
+        assert any(argument in ("-t", "-tq", "-qt", "--test") for argument in arguments), f"the contract names no such call of zstd: {arguments}"
+        paths = [argument for argument in arguments if not argument.startswith("-")]
+        data = Path(paths[0]).read_bytes() if paths else given
+        if not (data.startswith(ZSTD_MAGIC) and data.endswith(ZSTD_END)):
+            raise Refused("zstd: premature end")
+
     def _age_keygen(self, arguments: list[str], given: bytes) -> bytes:
         if arguments == ["--version"]:
             return f"{self.age_version}\n".encode()
         if "-y" in arguments:
-            return PUBLIC_KEYS[given.decode().strip().splitlines()[-1]].encode() + b"\n"
+            secret = given.decode().strip()
+            if secret not in PUBLIC_KEYS:
+                raise Refused(f"age-keygen: error: malformed secret key: {secret}")
+            return PUBLIC_KEYS[secret].encode() + b"\n"
         assert arguments == ["-pq"], "a post-quantum key, which goes to no file"
         return f"# created: 2026-12-29T05:00:00Z\n# public key: {PUBLIC_KEYS[SECRET]}\n{SECRET}\n".encode()
 
@@ -426,7 +444,7 @@ class Mac:
         return code, output
 
     def _check_what_is_left(self, packs: dict[str, bytes]) -> None:
-        assert not self.violations
+        assert not self.violations, self.violations
         self._check_that_no_file_has_a_key()
         assert not self.encrypted_files(), "an encrypted file was left"
         assert packs.items() <= self.files().items(), "a pack was changed or deleted"
