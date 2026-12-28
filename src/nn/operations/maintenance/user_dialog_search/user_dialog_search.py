@@ -83,7 +83,7 @@ def find_question(text: str) -> str:
 
 
 def choose_agent_texts(before: list[str], is_short: bool, pattern: re.Pattern[str]) -> list[str] | None:
-    """Of the reports that the agent had written, what the user may answer: the newest and, if that asks nothing, the newest question.
+    """Of the agent's reports since the user's last message, what the user may answer: the newest and, if that asks nothing, the newest question.
     For a short answer, the question that holds a topic, or None if there is none."""
     asking = next((text for text in reversed(before) if QUESTION_PATTERN.search(text)), "")
     if is_short:
@@ -106,11 +106,12 @@ def find_exchanges(dialog: SessionDialog, agent: str, session: str, pattern: re.
         typed = hide_secrets(read_typed_text(turn.text)) if turn.speaker == "USER" and not turn.text.startswith(LAUNCH_OPENING) else ""
         if not typed:
             continue
+        may_answer, before = before, []  # a question that the user has answered isn't what the next message answers
         own_words, pasted = PASTED_RE.sub(" [PASTED TEXT] ", typed), [match[0] for match in PASTED_RE.finditer(typed) if pattern.search(match[0])]
         is_found = bool(pasted or pattern.search(own_words))
         if not is_found and len(typed) >= SHORT_ANSWER:
             continue
-        agent_texts = choose_agent_texts(before, not is_found, pattern)
+        agent_texts = choose_agent_texts(may_answer, not is_found, pattern)
         if agent_texts is None:
             continue
         lines = [f"AGENT: {text}" for text in agent_texts]
@@ -182,6 +183,23 @@ def search_user_dialogs(home: Path, agent: str, topics: list[str], unread: list[
     return sorted(exchanges.values())
 
 
+def print_user_dialogs(home: Path, agent: str, topics: list[str], limit: int) -> int:
+    """Returns the exit code."""
+    unread: list[str] = []
+    exchanges = search_user_dialogs(home, agent, topics, unread)
+    for part in unread:
+        print(f"{TOOL_NAME}: not searched: {part}", file=sys.stderr)
+    if not exchanges:
+        found_nothing = f"the user typed nothing about this to {agent} or {LEADER} in the sessions that were searched. Try other words. {NOT_SEARCHED}"
+        print(f"{TOOL_NAME}: {'error' if unread else 'not_found'}: {found_nothing}", file=sys.stderr)
+        return 2 if unread else 1
+    shown = exchanges[-limit:]
+    count = f"{len(exchanges)} found" + (f"; only the newest {len(shown)} are shown, --limit N shows more" if len(shown) < len(exchanges) else "")
+    text = "\n\n".join([f"{HEADER}\n{count}.", *(exchange.to_text() for exchange in shown)])
+    print(text.encode("utf-8", "backslashreplace").decode("utf-8"))
+    return 0
+
+
 def run_user_dialog_search_cli(argv: list[str] | None = None, home: Path | None = None) -> int:
     parser = ToolArgumentParser(
         tool_name=TOOL_NAME,
@@ -205,23 +223,11 @@ def run_user_dialog_search_cli(argv: list[str] | None = None, home: Path | None 
         parser.error("a TOPIC is empty")
     if args.limit <= 0:
         parser.error("--limit must be above 0")
-    unread: list[str] = []
     try:
-        exchanges = search_user_dialogs(home or Path.home(), args.agent, args.topics, unread)
+        return print_user_dialogs(home or Path.home(), args.agent, args.topics, args.limit)
     except Exception as error:  # noqa: BLE001 - the required top-level catch
         print(f"{TOOL_NAME}: error: {' '.join(str(error).split()) or type(error).__name__}", file=sys.stderr)
         return 2
-    for part in unread:
-        print(f"{TOOL_NAME}: not searched: {part}", file=sys.stderr)
-    if not exchanges:
-        found_nothing = f"the user typed nothing about this to {args.agent} or {LEADER} in the sessions that were searched. Try other words. {NOT_SEARCHED}"
-        print(f"{TOOL_NAME}: {'error' if unread else 'not_found'}: {found_nothing}", file=sys.stderr)
-        return 2 if unread else 1
-    shown = exchanges[-args.limit :]
-    count = f"{len(exchanges)} found" + (f"; only the newest {len(shown)} are shown, --limit N shows more" if len(shown) < len(exchanges) else "")
-    text = "\n\n".join([f"{HEADER}\n{count}.", *(exchange.to_text() for exchange in shown)])
-    print(text.encode("utf-8", "backslashreplace").decode("utf-8"))
-    return 0
 
 
 if __name__ == "__main__":

@@ -136,7 +136,7 @@ def read_session_dialog(transcript: Path) -> SessionDialog:
             try:
                 record = json.loads(line)
             except ValueError:
-                dialog.unreadable_lines += 1
+                dialog.unreadable_lines += line.endswith("\n")  # without one, the session is writing the line now
                 continue
             if not isinstance(record, dict) or record.get("isSidechain") or record.get("isCompactSummary"):
                 continue
