@@ -1147,8 +1147,9 @@ def test_a_reason_for_a_long_file_does_not_excuse_its_wrong_name(session: Sessio
         assert exit_code == bool(rules)
         return rules
 
-    length_rule = "program_file_length.program_file_length"
-    assert run_command(["keep_file", str(file), "--reason", "Its parts share one table.", "--rule", length_rule], session.home, session.home) == 0
+    assert "should be" in session.call()  # the name comes first, and the length at the next call
+    [command] = re.findall(r"nn\.tools\.changed_files_check (keep_file .+)", session.call())
+    assert run_command(shlex.split(command.replace('"..."', '"Its parts share one table."')), session.home, session.home) == 0
     _git(session.worktree, "add", ".")
     assert check_names() == ["path_rules.file_name"]
     assert _keep(session, file) == 0  # without --rule: only the rules about the path, and the first reason stays
