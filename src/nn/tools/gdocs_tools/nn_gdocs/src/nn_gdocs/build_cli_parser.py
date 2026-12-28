@@ -6,6 +6,8 @@ import argparse
 import datetime as dt
 import difflib
 import functools
+import json
+import re
 import sys
 from collections.abc import Iterator
 from pathlib import Path
@@ -14,6 +16,7 @@ from typing import Any
 from nn_gdocs.cold_read_check import MAX_WORDS_CHANGED, RECORDS_FOLDER
 from nn_gdocs.doc_drive_values_change import CHANGES_LOG
 from nn_gdocs.doc_old_versions import add_version_commands
+from nn_gdocs.plan_doc_changes__common import CHANGE_OPS
 from nn_gdocs.plan_table_column_widths__common import DEFAULT_MAX_TABLE_WIDTH_PT, DEFAULT_MIN_COL_PT, WIDE_MAX_TABLE_WIDTH_PT
 from nn_gdocs.print_cli_result__common import _TOOL_NAME
 
@@ -24,6 +27,13 @@ EDIT_MODE_HELP = (
     "direct, unless it touches the #edit or #suggest tag, and any other is a Suggested Edit. edit: always direct; on a #suggest doc, "
     "only for PAC (NN_glossary)."
 )
+
+_CHANGE_LIST_COMMAND = "doc_change_list_apply"
+_OPS_WITHOUT_COMMAND = ("table_row_insert", "table_row_delete", "table_cell_set", "insert_before", "paragraph_kind_set")
+_IN_ALL_DOCS = "read DOC --lines_with WORDS (one doc) or docs_text_find TEXT (all docs)"
+_FIXED_ANSWERS = {"list_comments": "read DOC --include-comments", "find": _IN_ALL_DOCS, "search": _IN_ALL_DOCS}
+_LEAST_NEARNESS = 0.6
+_SAME_WORDS = {"add": "insert", "remove": "delete"}
 
 
 def _time_with_zone(value: str) -> dt.datetime:
@@ -60,11 +70,22 @@ class NnGdocsParser(argparse.ArgumentParser):
         super().__init__(*args, **kwargs)
         self.register("action", None, StoreOnce)
 
+    def _get_values(self, action: argparse.Action, arg_strings: list[str]) -> Any:
+        """argparse calls this for the words of each argument. A command's name may have - for _, _ for - and other capitals."""
+        if isinstance(action, argparse._SubParsersAction) and arg_strings:
+            name = next((name for name in action.choices if _plain(name) == _plain(arg_strings[0])), arg_strings[0])
+            arg_strings = [name, *arg_strings[1:]]
+        return super()._get_values(action, arg_strings)
+
     def _check_value(self, action: argparse.Action, value: Any) -> None:
-        """argparse calls this for each value that has to be one of a few. For an unknown command, name the nearest ones above the usage."""
-        if isinstance(action, argparse._SubParsersAction) and value not in action.choices and (near := _nearest_commands(value, action)):
-            print(f"{_TOOL_NAME}: {value!r} is no command. Nearest: {' or '.join(near)}.", file=sys.stderr)
+        """argparse calls this for each value that has to be one of a few. For an unknown command, say above the usage what to run instead."""
+        if isinstance(action, argparse._SubParsersAction) and value not in action.choices and (answer := _what_to_run(value, action)):
+            print(f"{_TOOL_NAME}: {value!r} is {answer}", file=sys.stderr)
         super()._check_value(action, value)
+
+
+def _plain(name: str) -> str:
+    return name.lower().replace("-", "_")
 
 
 def _command_names(commands: argparse._SubParsersAction[Any]) -> Iterator[str]:
@@ -73,15 +94,45 @@ def _command_names(commands: argparse._SubParsersAction[Any]) -> Iterator[str]:
         yield from _command_names(below) if below else [parser.prog.removeprefix(f"{_TOOL_NAME} ")]
 
 
-def _nearest_commands(typed: str, commands: argparse._SubParsersAction[Any]) -> list[str]:
+def _nearness(typed: str, name: str) -> float:
+    return difflib.SequenceMatcher(None, _plain(typed), _plain(name)).ratio()
+
+
+def _nearest_commands(typed: str, commands: argparse._SubParsersAction[Any]) -> list[tuple[float, str]]:
     """The one or two commands whose names are nearest to what was typed, best first. Of a name of two words, the second alone counts too."""
+    all_of_them = [(max(_nearness(typed, name), _nearness(typed, name.split()[-1])), name) for name in _command_names(commands)]
+    near = sorted((found for found in all_of_them if found[0] >= _LEAST_NEARNESS), key=lambda found: found[0], reverse=True)[:2]
+    return near[:1] if near and near[0][0] == 1 else near
 
-    def nearness(name: str) -> float:
-        plain = [text.lower().replace("-", "_") for text in (typed, name, name.split()[-1])]
-        return max(difflib.SequenceMatcher(None, plain[0], other).ratio() for other in plain[1:])
 
-    near = sorted((name for name in _command_names(commands) if nearness(name) >= 0.6), key=nearness, reverse=True)[:2]
-    return near[:1] if near and nearness(near[0]) == 1 else near
+def _nearest_op(typed: str) -> tuple[float, str]:
+    """The op of a doc_change_list whose name is nearest to what was typed, in whatever order its words are."""
+
+    def in_order(name: str) -> str:
+        return "_".join(sorted(_SAME_WORDS.get(word, word) for word in _plain(name).split("_")))
+
+    return max((_nearness(in_order(typed), in_order(op)), op) for op in CHANGE_OPS)
+
+
+def _what_to_run(typed: str, commands: argparse._SubParsersAction[Any]) -> str:
+    """What the unknown command is, and what to run instead; "" if nothing is near."""
+    if answer := _FIXED_ANSWERS.get(_plain(typed)):
+        return f"no command. Run {answer}."
+    near = _nearest_commands(typed, commands)
+    nearness, op = _nearest_op(typed)
+    if _CHANGE_LIST_COMMAND in commands.choices and nearness >= _LEAST_NEARNESS and nearness > (near[0][0] if near else 0):
+        if op in _OPS_WITHOUT_COMMAND:
+            change = json.dumps([_example_change(op, commands.choices[_CHANGE_LIST_COMMAND].description or "")])
+            return f"no command, but {op} is an op of {_CHANGE_LIST_COMMAND}. Run: echo '{change}' | {_TOOL_NAME} {_CHANGE_LIST_COMMAND} DOC -"
+        near = _nearest_commands(op.partition("_")[0], commands)  # insert_after is edit-insert as a command
+    return f"no command. Nearest: {' or '.join(name for _, name in near)}." if near else ""
+
+
+def _example_change(op: str, help_text: str) -> dict[str, Any]:
+    """A change with this op and each field that it needs, read off the op's form in the help of doc_change_list_apply. A form marks an optional value with ?."""
+    form = re.search(rf'\{{"op": "{op}", (.*?)\}}', help_text)
+    fields = re.findall(r'"(\w+)": (.*?)(?=, "\w+":|$)', form[1] if form else "")
+    return {"op": op} | {field: ["CELL", "CELL"] if value.startswith("[") else field.upper() for field, value in fields if not value.endswith("?")}
 
 
 @functools.cache  # tests run hundreds of commands in one process, and building it takes longer than most commands
@@ -671,7 +722,7 @@ def build_parser() -> argparse.ArgumentParser:
             '{"op": "comment", "find": T, "text": COMMENT}, {"op": "reply", "comment_id" or "suggestion_id": ID, "text": REPLY, "resolve": true?}, '
             '{"op": "table_row_insert", "find": TEXT_IN_A_ROW, "cells": [CELL, ...]}, '
             '{"op": "table_row_delete", "row_key": FIRST_CELL} (refused for a table\'s first row and for a row with a person\'s open comment or suggestion; the result has its cells), '
-            '{"op": "table_cell_set", "row_key": FIRST_CELL, "column": HEADER, "text": NEW, "expect": OLD} (refused unless the cell reads OLD). '
+            '{"op": "table_cell_set", "row_key": FIRST_CELL, "column": HEADER, "text": NEW, "expect": OLD?} (with expect, refused unless the cell reads OLD). '
             'In NEW, a line that starts with "- " becomes a bullet, and one that starts with one to six # and a space a heading. Lines that start with 1. , 2. and so on, right below '
             "each other, become a numbered list, or items of the one right above or below them; warnings names those that stay as typed, and why. In table cells and code blocks all of them "
             "stay as typed, and so do # and new numbered lists in a doc whose title ends in __prompt or __instructions. For a paragraph that is there already, use paragraph_kind_set. "

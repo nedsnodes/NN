@@ -99,6 +99,56 @@ def test_a_change_list_and_a_new_docs_title_need_no_option_but_come_once(google,
     assert created.state == "ok" and google.docs[created.out["document_id"]].title == "Fresh page", created
 
 
+GUESSED_TABLE_OPS = {
+    "table-row-delete": ("table_row_delete", {"row_key"}),
+    "Table-Row-Delete": ("table_row_delete", {"row_key"}),
+    "delete-table-row": ("table_row_delete", {"row_key"}),
+    "table_row_delete": ("table_row_delete", {"row_key"}),
+    "table-row-insert": ("table_row_insert", {"find", "cells"}),
+    "table-insert-row": ("table_row_insert", {"find", "cells"}),
+    "table-row-add": ("table_row_insert", {"find", "cells"}),
+    "table-cell-set": ("table_cell_set", {"row_key", "column", "text"}),
+}
+GUESSED_COMMANDS = {
+    "replace-all": ["edit-replace"],  # edit-replace-all has it too, and either will do
+    "suggest-append": ["edit-append"],
+    "insert-after": ["edit-insert"],
+    "list-comments": ["read", "--include-comments"],
+    "find": ["read", "--lines_with", "docs_text_find"],
+    "search": ["read", "--lines_with", "docs_text_find"],
+}
+
+
+@pytest.mark.parametrize("name", [*GUESSED_TABLE_OPS, *GUESSED_COMMANDS])
+def test_a_guessed_command_name_gets_the_command_that_does_the_job(google, run_command, capsys, name) -> None:
+    doc = google.add(google.text(HEADER + "One beta.\n"))
+    before = doc.snapshot()
+    with pytest.raises(SystemExit) as wrong_usage:
+        run_command(name, google.doc_id)
+    out, err = capsys.readouterr()
+    assert wrong_usage.value.code == 2 and out == "" and doc.snapshot() == before, (out, err)
+    first_line = err.splitlines()[0]
+    if name in GUESSED_COMMANDS:
+        assert all(re.search(rf"(?<![\w-]){word}\b", first_line) for word in GUESSED_COMMANDS[name]), first_line
+        assert "doc_change_list_apply" not in first_line
+        return
+    change_list = re.search(r"\[\s*\{.*", first_line)
+    assert "doc_change_list_apply" in first_line and change_list, first_line
+    changes, _ = json.JSONDecoder().raw_decode(change_list.group())
+    op, fields = GUESSED_TABLE_OPS[name]
+    assert [(change["op"], change.keys() - {"op"}) for change in changes] == [(op, fields)], first_line
+
+
+def test_a_command_runs_with_other_capitals_and_with_underscores_for_hyphens(google, run_command, tmp_path) -> None:
+    doc = google.add(google.text(HEADER + "One beta.\n"))
+    assert run_command("edit_replace", google.doc_id, "--find", "beta", "--replace", "gamma").state == "ok"
+    assert "One gamma." in doc.view()
+    changes = tmp_path / "changes.json"
+    changes.write_text(json.dumps([{"op": "replace", "find": "gamma", "text": "delta"}]))
+    assert run_command("Doc-Change-List-Apply", google.doc_id, "--changes", str(changes)).state == "applied"
+    assert "One delta." in doc.view()
+
+
 # Finding text (section 2).
 
 
