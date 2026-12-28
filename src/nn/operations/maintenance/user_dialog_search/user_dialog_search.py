@@ -7,6 +7,7 @@ The promises are in maintenance__contract, section 21.
 from __future__ import annotations
 
 import re
+import shlex
 import sys
 from collections.abc import Iterator
 from concurrent.futures import ProcessPoolExecutor
@@ -31,7 +32,8 @@ SHOWN_OF_AGENT = 300
 SHOWN_OF_QUESTION = 1000
 SHOWN_BEFORE_QUOTE = 100
 SHORT_ANSWER = 60  # A reply this short, such as "Yes", gets its topic from the question that it answers.
-NOT_SEARCHED = 'It doesn\'t see what the user answered to the question tool or when they refused a tool call: use this for these: uv run --project ~/NN python -m nn.operations.maintenance.transcript_search "TOPIC" --kinds result,failed --agent AGENT --days 30'
+NOT_SEARCHED = "It doesn't see what the user answered to the question tool or when they refused a tool call."
+SEARCH_THESE = "uv run --project ~/NN python -m nn.operations.maintenance.transcript_search {} --regex --kinds result,failed --days 30 --agent {}"
 WORKERS = 8  # half of ned-box's processors
 LAUNCH_OPENING = "Start up as "  # Launch texts from before 2026-12-10 don't say that the user didn't type them.
 PARAGRAPH_BREAK = re.compile(r"\n\s*\n|\n(?=\s*(?:[-*]|\d+\.)\s)")
@@ -94,6 +96,8 @@ def choose_agent_texts(before: list[str], is_short: bool, pattern: re.Pattern[st
     question = shorten(find_question(asking), pattern, SHOWN_OF_QUESTION)
     if question in "".join(texts):
         return texts
+    if " ".join(newest.split()).startswith(question):  # the report is that question
+        return [question]
     return [*texts, question] if asking == newest else [question, *texts]  # as they were written
 
 
@@ -109,7 +113,7 @@ def find_exchanges(dialog: SessionDialog, agent: str, session: str, pattern: re.
         if not typed:
             continue
         may_answer, before = before, []  # a question that the user has answered isn't what the next message answers
-        own_words, pasted = PASTED_RE.sub(" [PASTED TEXT] ", typed), [match[0] for match in PASTED_RE.finditer(typed) if pattern.search(match[0])]
+        own_words, pasted = PASTED_RE.sub(" [PASTED TEXT] ", typed), [match["inside"] for match in PASTED_RE.finditer(typed) if pattern.search(match["inside"])]
         is_found = bool(pasted or pattern.search(PASTED_RE.sub(" ", typed)))  # not in the mark for pasted text
         if not is_found and len(typed) >= SHORT_ANSWER:
             continue
@@ -192,7 +196,8 @@ def print_user_dialogs(home: Path, agent: str, topics: list[str], limit: int) ->
     for part in unread:
         print(f"{TOOL_NAME}: not searched: {part}", file=sys.stderr)
     if not exchanges:
-        found_nothing = f"the user typed nothing about this to {agent} or {LEADER} in the sessions that were searched. Try other words. {NOT_SEARCHED}"
+        commands = "; ".join(SEARCH_THESE.format(shlex.quote(build_pattern(topics).pattern), name) for name in dict.fromkeys([agent, LEADER]))
+        found_nothing = f"the user typed nothing about this to {agent} or {LEADER} in the sessions that were searched. Try other words. {NOT_SEARCHED} To search these: {commands}"
         print(f"{TOOL_NAME}: {'error' if unread else 'not_found'}: {found_nothing}", file=sys.stderr)
         return 2 if unread else 1
     shown = exchanges[-limit:]
@@ -214,7 +219,7 @@ def run_user_dialog_search_cli(argv: list[str] | None = None, home: Path | None 
         epilog=(
             f'Example: uv run --project ~/NN python -m nn.operations.maintenance.{TOOL_NAME} maintenance_manager backup "cloud copy" "time machine". An exchange is found if the user\'s words hold one of the topics, or if the user '
             "answered in a few words, such as Yes, a question that holds one. Long texts are cut; to read on, search the session, whose ID starts with the 8 characters "
-            f"in brackets. {NOT_SEARCHED}"
+            f"in brackets. {NOT_SEARCHED} To search these: {SEARCH_THESE.format('TOPIC', 'AGENT')}"
         ),
     )
     parser.add_argument("agent", metavar="AGENT", help="the agent's name now, such as tools_manager")

@@ -25,7 +25,7 @@ from nn.pinfo.docs_system.citation_check.quote_match import find_quote
 
 SESSION_ID_RE = re.compile(r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}")
 AGENT_NAME_RE = re.compile(r"[A-Za-z0-9_-]+")
-PASTED_RE = re.compile(r"<pasted_content(?P<id>[^>]*)>.*?</pasted_content(?P=id)>", re.DOTALL)  # a paste can hold another
+PASTED_RE = re.compile(r"<pasted_content(?P<id>[^>]*)>(?P<inside>.*?)</pasted_content(?P=id)>", re.DOTALL)  # a paste can hold another
 _MESSAGE_MARKS = (b'"type":"user"', b'"type":"assistant"', b'"queued_command"')
 
 
