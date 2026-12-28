@@ -8,7 +8,7 @@ Its verdict gates merging: pull_request_merge needs this tool's approval, posted
 GitHub App nn-review1, besides codex's or agy's (the user, 2026-12-10; NN GitHub Accounts and Tokens__hld). Steps, all code
 except the review itself:
   1. Read the PR from GitHub (gh, as the GitHub App nn-review1, with a token minted for this run). A PR that is closed, or whose head commit already
-     carries this tool's review, ends here: nothing is run or posted.
+     carries this tool's review of the description as it is now, ends here: nothing is run or posted.
   2. Fetch the PR head and its base into --repo-dir (a clone of the repo), and diff base...head. A diff over
      PULL_REQUEST_MINI_AGENT_REVIEW_DIFF_MAX_BYTES is not reviewed (output_state too_large): split it, since
      pull_request_merge needs this tool's approval.
@@ -201,8 +201,26 @@ def parse_pull_request_mini_agent_review_marker(body: str | None) -> tuple[str, 
     return (match[1], match[2], match[3]) if match else None
 
 
-def find_pull_request_mini_agent_review_verdict(reviews: list[dict], head_sha: str, base_ref: str) -> str | None:
-    """The verdict of this tool's latest standing review of head_sha against base_ref, or None if there is none.
+def hash_description(description: str | None) -> str:
+    """What a review's description line holds, to tell whether the PR's description has changed since."""
+    return hashlib.sha256("\n".join((description or "").split()).encode()).hexdigest()[:16]
+
+
+def build_description_line(description: str | None) -> str:
+    """The line above the marker of every posted review: which description its reviewer read."""
+    return f"<!-- reviewed_description {hash_description(description)} -->"
+
+
+def parse_description_line(body: str | None) -> str | None:
+    """The hash on the line above the marker of a review's body, or None if there is none, as in older reviews."""
+    lines = (body or "").rstrip().splitlines()
+    match = re.fullmatch(r"<!-- reviewed_description ([0-9a-f]{16}) -->", lines[-2].strip()) if len(lines) > 1 else None
+    return match[1] if match else None
+
+
+def find_pull_request_mini_agent_review_verdict(reviews: list[dict], head_sha: str, base_ref: str, description: str | None) -> str | None:
+    """The verdict of this tool's latest standing review of head_sha against base_ref, or None if there is none, or if the
+    description has changed since that review.
 
     Only nn-review1[bot]'s approvals and change requests count: a marker in anyone else's review, in a comment, or in a
     dismissed review would otherwise stop the tool from posting the approval pull_request_merge needs."""
@@ -215,7 +233,7 @@ def find_pull_request_mini_agent_review_verdict(reviews: list[dict], head_sha: s
             continue
         marker = parse_pull_request_mini_agent_review_marker(review.get("body"))
         if marker and marker[:2] == (head_sha, base_ref):
-            verdict = marker[2]
+            verdict = marker[2] if parse_description_line(review.get("body")) == hash_description(description) else None
     return verdict
 
 
@@ -300,7 +318,7 @@ def remove_email_addresses(text: str) -> str:
     return EMAIL_PATTERN.sub("(email removed)", text)
 
 
-def build_pull_request_mini_agent_review_body(answer: dict, head_sha: str, base_ref: str, *, model: str, scrub: list[str]) -> str:
+def build_pull_request_mini_agent_review_body(answer: dict, head_sha: str, base_ref: str, description: str | None, *, model: str, scrub: list[str]) -> str:
     """The GitHub review body, from the answer's checked fields only, with each scrub path (the temp folders) and every
     email address removed."""
     scrub = sorted(set(scrub), key=len, reverse=True)  # longest first, so /private/var/x is removed before /var/x
@@ -325,6 +343,7 @@ def build_pull_request_mini_agent_review_body(answer: dict, head_sha: str, base_
         f"_Read-only review by the code_review mini-agent ({model}) on {head_sha[:7]}; it read the code but ran nothing. "
         f"Posted as {PULL_REQUEST_MINI_AGENT_REVIEW_GITHUB_APP}, whose approval of the head commit every merge needs, besides nn-codex's or nn-agy's._"
     )
+    lines.append(build_description_line(description))
     lines.append(f"{PULL_REQUEST_MINI_AGENT_REVIEW_MARKER_PREFIX}{head_sha} base={base_ref} verdict={answer['output_state']} -->")
     return "\n".join(lines)
 
@@ -540,10 +559,12 @@ def review_pull_request_with_mini_agent(
         result.reasons.append(f"PR {number} in {repo} is {pr['state']}, so it was not reviewed; nothing to do")
         return result
     pages = json.loads(run_command(runner, ["gh", "api", "--paginate", "--slurp", f"repos/{repo}/pulls/{number}/reviews"], env=github_env).stdout)
-    prior = find_pull_request_mini_agent_review_verdict([r for page in pages for r in page], head_sha, base_ref)
+    prior = find_pull_request_mini_agent_review_verdict([r for page in pages for r in page], head_sha, base_ref, pr.get("body"))
     if prior and not past_commit:
         result.output_state = prior
-        result.reasons.append(f"head {head_sha[:7]} on {base_ref} already has this tool's review ({prior}); push a new commit to review again")
+        result.reasons.append(
+            f"head {head_sha[:7]} on {base_ref} already has this tool's review ({prior}) of the same description; change the description or push a new commit to review again"
+        )
         return result
 
     base = f"origin/{base_ref}"
@@ -640,7 +661,7 @@ def review_pull_request_with_mini_agent(
         warning = append_pull_request_mini_agent_review_log(log_path, log_entry)
         result.warnings += [warning] if warning else []
         body = build_pull_request_mini_agent_review_body(
-            answer, head_sha, base_ref, model=setup.model, scrub=[str(head_dir), str(head_dir.resolve()), tmp, str(Path(tmp).resolve())]
+            answer, head_sha, base_ref, pr.get("body"), model=setup.model, scrub=[str(head_dir), str(head_dir.resolve()), tmp, str(Path(tmp).resolve())]
         )
 
     result.changed = None  # from here a failure may come after GitHub saved the review
