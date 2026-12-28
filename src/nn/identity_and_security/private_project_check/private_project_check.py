@@ -5,7 +5,7 @@ The private projects of a machine are listed in ~/.config/nn-agents/private_proj
 A machine without that file has no private projects, and there nothing is found. The file, the names and the projects' text never go into this repo.
 
 What counts, compared without regard to case, spaces and punctuation:
-  - name: one of the project's names, also inside a longer word or a web address;
+  - name: one of the project's names, also inside a longer word or a web address, or broken over two lines;
   - file name: a longer file name of the project, with its extension, or without it if it has four words or more;
   - copied words: WINDOW_WORDS words in a row from one of its files, WINDOW_CHARACTERS characters or more;
   - long identifier: an unbroken word of LONG_WORD_CHARACTERS characters or more, such as a key;
@@ -155,11 +155,13 @@ class PrivateText:
         """Everything private in these (place, text) lines, in order."""
         lengths = sorted({len(words) for words in self.file_names})
         stream = TextStream()
+        joined = ""  # without spaces and punctuation; it starts with the end of the lines before, where a name may begin
         for place, line in lines:
             words = words_of(line)
-            joined = "".join(words)
+            before = joined[-max(map(len, self.names), default=1) :]
+            joined = before + "".join(words)
             for name, source in self.names.items():
-                if name in joined:
+                if joined.find(name, max(0, len(before) - len(name) + 1)) >= 0:  # it ends in this line
                     yield Finding("name", name, place, source)
             for start in range(len(words)):
                 for length in lengths:
@@ -251,6 +253,19 @@ class PrivateProjects:
         )
 
 
+def read_record(line: str) -> dict[str, str]:
+    record = json.loads(line)
+    if (
+        not isinstance(record, dict)
+        or set(record) not in ({"place", "text"}, {"place", "blob"})
+        or not all(isinstance(value, str) for value in record.values())
+    ):
+        raise PrivateProjectCheckError(
+            'a line on stdin isn\'t {"place": PLACE, "text": TEXT} or {"place": PLACE, "blob": ID}, so nothing was checked. Correct it.'
+        )
+    return record
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description="Exit 0 if the records on stdin hold nothing private, 1 if they do, 2 if it could not tell.")
     parser.add_argument("--show_sources", action="store_true", help="also say where in the private project each one stands; never publish that")
@@ -259,7 +274,7 @@ def main() -> int:
     try:
         home = Path.home()
         if (home / PRIVATE_PROJECTS_FILE).exists():
-            records = [json.loads(line) for line in sys.stdin]
+            records = [read_record(line) for line in sys.stdin]
             projects = PrivateProjects(home)
             findings = projects.find(
                 ((record["place"], record["text"]) for record in records if "text" in record),
