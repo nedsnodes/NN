@@ -20,7 +20,7 @@ from nn.operations.maintenance.run_when_ned_box_is_quiet.run_when_ned_box_is_qui
 from nn.operations.maintenance.tests.command_output__common import read_command_output
 
 NAME = "run_when_ned_box_is_quiet"
-LOG = Path(".local/state/NN_logs/operations") / NAME / "runs.jsonl"
+LOG = Path(".local/state/NN_logs/operations/maintenance") / NAME / "runs.jsonl"
 PROGRAM = sys.executable  # must exist, also with a fake RUN
 PRIVATE = "private-words"
 PROCESSORS = 8  # not ned-box's 16, so that a number taken from the real computer shows
@@ -160,16 +160,22 @@ def test_it_waits_for_available_memory(box: FakeNedBox) -> None:
 
 
 @pytest.mark.parametrize(
-    ("others", "command", "seconds", "expected", "too_busy"),
-    [(34.9, 60, 100, 34.9, False), (35, 60, 100, 35, True), (90, 0, 100, 90, True), (0, 0, 0, None, None)],
+    ("limit", "others", "command", "seconds", "expected", "too_busy"),
+    [
+        (35, 34.9, 60, 100, 34.9, False),
+        (35, 35, 60, 100, 35, True),
+        (35, 90, 0, 100, 90, True),
+        (35, 0, 0, 0, None, None),
+        (12.5, 20, 60, 100, 20, True),
+    ],
 )
 def test_only_what_others_did_makes_others_too_busy(
-    box: FakeNedBox, others: float, command: float, seconds: float, expected: float | None, too_busy: bool | None
+    box: FakeNedBox, limit: float, others: float, command: float, seconds: float, expected: float | None, too_busy: bool | None
 ) -> None:
     box.level = lambda second: 0 if second < 300 else others
     box.command_percent, box.command_s = command, seconds
-    report = box.report()
-    assert (report["others_busy_percent"], report["others_too_busy"]) == (expected, too_busy)
+    report = box.report(*([] if limit == 35 else ["--busy_limit", str(limit)]))
+    assert (report["busy_limit_percent"], report["others_busy_percent"], report["others_too_busy"]) == (limit, expected, too_busy)
     assert report["busy_percent"] == (None if expected is None else others + command)
 
 
@@ -280,7 +286,7 @@ def test_the_real_command_shares_its_streams_folder_and_environment(tmp_path: Pa
 
 @pytest.mark.parametrize("command_runs", [False, True])
 def test_ctrl_c_stops_both(tmp_path: Path, command_runs: bool) -> None:
-    script = "trap 'touch stopped; exit 3' INT; touch started; echo ready; for _ in {1..150}; do sleep 0.1; done; touch finished"
+    script = "trap 'sleep 1; echo cleaned up; exit 3' INT; touch started; echo ready; for _ in {1..150}; do sleep 0.1; done; touch finished"
     options = ["--start_anyway_after", "0"] if command_runs else []
     process = start_really(tmp_path, *options, "--", "bash", "-c", script)
     assert process.stdout and process.stderr
@@ -288,9 +294,25 @@ def test_ctrl_c_stops_both(tmp_path: Path, command_runs: bool) -> None:
     assert first_line
     os.killpg(process.pid, signal.SIGINT)
     out, err = process.communicate(timeout=20)
-    assert (process.returncode, out) == (130, "") and "Traceback" not in err and '"exit_code"' not in err
-    assert {path.name for path in tmp_path.iterdir() if path.is_file()} == ({"started", "stopped"} if command_runs else set())
+    assert (process.returncode, out) == (130, "cleaned up\n" if command_runs else "") and "Traceback" not in err and '"exit_code"' not in err
+    assert {path.name for path in tmp_path.iterdir() if path.is_file()} == ({"started"} if command_runs else set())
     assert not (tmp_path / LOG).exists()
+
+
+def test_a_second_ctrl_c_ends_the_wait_but_not_the_command(tmp_path: Path) -> None:
+    script = "trap '' INT; echo ready; read -r line; touch finished"
+    process = start_really(tmp_path, "--start_anyway_after", "0", "--", "bash", "-c", script)
+    assert process.stdout and process.stdin and process.stdout.readline() == "ready\n"
+    os.killpg(process.pid, signal.SIGINT)
+    with pytest.raises(subprocess.TimeoutExpired):
+        process.wait(timeout=1)
+    os.killpg(process.pid, signal.SIGINT)
+    assert process.wait(timeout=10) == 130
+    process.stdin.write("go on\n")
+    process.stdin.flush()
+    out, err = process.communicate(timeout=20)
+    assert out == "" and "Traceback" not in err and '"exit_code"' not in err
+    assert (tmp_path / "finished").exists() and not (tmp_path / LOG).exists()
 
 
 def test_a_stop_signal_to_the_program_alone_leaves_the_command_running(tmp_path: Path) -> None:
