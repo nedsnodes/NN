@@ -13,7 +13,7 @@ from pathlib import Path
 import pytest
 
 from nn.design_to_main.git_and_github.agent_tool_call_check import agent_tool_call_check
-from nn.design_to_main.git_and_github.agent_tool_call_check.agent_tool_call_check import check_call, reminder_or_none
+from nn.design_to_main.git_and_github.agent_tool_call_check.agent_tool_call_check import check_call, reminder_or_none, transcript_search_reminder_or_none
 
 ME = "tools_manager"
 OTHER = "pinfo_manager"
@@ -578,6 +578,8 @@ def test_an_rm_is_still_refused_for_another_rule_too_and_in_the_other_programs(r
 PAGE = "src/nn/tools/tool_and_meta_tool_writing__AA.md"
 HEADING = "## 1. The first heading"
 PROGRAMS = ["Claude Code", "codex", "agy"]
+SEARCH = "grep -rl 'some words' ~/.claude/projects --include=*.jsonl"
+SEARCH_TOOL = 'uv run --project ~/NN python -m nn.operations.maintenance.transcript_search "WORDS" --days 3 --agent NAME'
 
 
 @pytest.fixture
@@ -630,13 +632,17 @@ def test_a_refused_script_change_gets_the_refusal_only_and_the_next_one_the_remi
     assert reminds(run_command(script_call(home, program)), program)
 
 
-def test_a_corrected_call_can_bring_the_reminder_too_after_the_correction(run_in_claude_code, home, page):
-    answer = run_in_claude_code(bash(home, "rm -f $S/*; echo x > a.py") | {"session_id": "s1"})
-    assert reminds(answer, "Claude Code")
-    output = answer["hookSpecificOutput"]
-    assert output["updatedInput"]["command"] == "rm -f ${S:?}/*; echo x > a.py"
-    assert 0 <= output["additionalContext"].find(":?") < output["additionalContext"].index(PAGE)
-    assert sorted(line["event"] for line in log_lines(home)) == ["corrected", "reminded"]
+@pytest.mark.parametrize(
+    ("command", "reminders"),
+    [("echo x > a.py", [PAGE]), (SEARCH, [SEARCH_TOOL]), (f"echo x > a.py; {SEARCH}", [PAGE, SEARCH_TOOL])],
+)
+def test_a_corrected_call_can_bring_the_reminders_too_after_the_correction(run_in_claude_code, home, page, command, reminders):
+    output = run_in_claude_code(bash(home, f"rm -f $S/*; {command}") | {"session_id": "s1"})["hookSpecificOutput"]
+    assert output["updatedInput"]["command"] == f"rm -f ${{S:?}}/*; {command}" and "permissionDecision" not in output
+    context = output["additionalContext"]
+    assert [reminder for reminder in (PAGE, SEARCH_TOOL) if reminder in context] == reminders
+    assert 0 <= context.find(":?") < min(context.index(reminder) for reminder in reminders)
+    assert sorted(line["event"] for line in log_lines(home)) == ["corrected"] + ["reminded"] * len(reminders)
 
 
 @pytest.mark.parametrize("program", ["Claude Code", "codex"])
@@ -722,10 +728,11 @@ def test_writing_a_whole_script_brings_the_reminder(home, page, tool):
 
 @pytest.mark.parametrize("failure", ["no shfmt", "failing shfmt", "unparsable command"])
 def test_the_reminder_still_comes_when_the_command_cannot_be_read_and_the_failure_is_logged(run_command, home, shfmt, page, failure):
-    command = "echo x > a.py" + ("; if then (" if failure == "unparsable command" else "")
+    command = f"echo x > a.py; {SEARCH}" + ("; if then (" if failure == "unparsable command" else "")
     program = {"no shfmt": None, "failing shfmt": stand_in(home, "exit 1"), "unparsable command": shfmt}[failure]
-    assert reminds(run_command(bash(home, command) | {"session_id": "s1"}, program), "Claude Code")
-    assert sorted(line["event"] for line in log_lines(home)) == ["failed", "reminded"]
+    answer = run_command(bash(home, command) | {"session_id": "s1"}, program, environ={"CLAUDE_PROJECT_DIR": str(home / MINE)})
+    assert reminds(answer, "Claude Code") and SEARCH_TOOL not in json.dumps(answer)
+    assert {line["event"] for line in log_lines(home)} == {"failed", "reminded"}
 
 
 def test_agys_shell_command_brings_the_reminder_too(run_command, home, page):
@@ -743,3 +750,34 @@ def test_a_reminder_adds_one_line_to_the_log(run_command, home, page):
     assert (line["event"], line["agent"], line["cwd"]) == ("reminded", ME, str(home / MINE))
     assert line["reason"].endswith(PAGE)
     assert "secret-word" not in json.dumps(line)
+
+
+# The reminder that names transcript_search
+
+
+def test_claude_codes_first_search_of_past_transcripts_brings_the_tools_command_and_no_search_is_stopped(run_command, run_in_claude_code, home, shfmt, page):
+    def call(command: str, session: str = "s1") -> dict:
+        return bash(home, command) | {"session_id": session}
+
+    assert run_command(call(SEARCH)) is None  # codex
+    agy = {"conversationId": "s1", "toolCall": {"name": "run_command", "args": {"CommandLine": SEARCH, "Cwd": str(home / MINE)}}}
+    assert run_in_claude_code(agy) is None
+    assert run_in_claude_code(call("grep word ~/.claude/projects/p/s/tool-results/a.txt")) is None
+    output = run_in_claude_code(call(SEARCH))["hookSpecificOutput"]
+    assert output["hookEventName"] == "PreToolUse" and SEARCH_TOOL in output["additionalContext"]
+    assert "permissionDecision" not in output and "updatedInput" not in output
+    assert run_in_claude_code(call(SEARCH)) is None
+    [line] = log_lines(home)
+    assert (line["event"], line["agent"], line["cwd"], line["reason"]) == ("reminded", ME, str(home / MINE), "transcript_search")
+
+    both = run_in_claude_code(call(f"echo x > a.py; {SEARCH}", "s2"))
+    assert reminds(both, "Claude Code") and SEARCH_TOOL in both["hookSpecificOutput"]["additionalContext"]
+    refused = run_in_claude_code(call(f"rm ~/NN/f; {SEARCH}", "s3"))
+    assert refused["hookSpecificOutput"]["permissionDecision"] == "deny"
+
+    def text(platform: str) -> str | None:
+        return transcript_search_reminder_or_none(call(SEARCH, platform), home, {"CLAUDE_PROJECT_DIR": str(home / MINE)}, shfmt, platform=platform)
+
+    assert f"ssh nedlern@ned-box '{SEARCH_TOOL}'" in text("darwin")
+    on_ned_box = text("linux")
+    assert SEARCH_TOOL in on_ned_box and "ssh" not in on_ned_box
