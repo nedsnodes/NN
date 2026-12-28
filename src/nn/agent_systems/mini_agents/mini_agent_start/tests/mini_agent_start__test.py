@@ -167,16 +167,26 @@ def test_parse_answer_skips_trailing_non_json_blocks_and_blank_states() -> None:
     assert parse_mini_agent_answer('```json\n{"output_state": ""}\n```') is None
 
 
-@pytest.mark.parametrize("files", [["AGENTS.md"], [], None], ids=["a file", "an empty list", "no files key"])
-def test_answered_writes_answer_file_and_feeds_brief_on_stdin(tmp_path: Path, capsys, files: list[str] | None) -> None:
+@pytest.mark.parametrize(
+    ("files", "cache_ttl", "callers_cache_ttl"),
+    [(["AGENTS.md"], None, None), ([], None, None), (None, None, None), (["AGENTS.md"], None, "1h"), (["AGENTS.md"], "1h", "5m")],
+    ids=["a file", "an empty list", "no files key", "the default cache_ttl", "a cache_ttl of 1h"],
+)
+def test_answered_writes_answer_file_and_feeds_brief_on_stdin(
+    tmp_path: Path, capsys, monkeypatch, files: list[str] | None, cache_ttl: str | None, callers_cache_ttl: str | None
+) -> None:
+    monkeypatch.delenv("CLAUDE_CODE_PROMPT_CACHE_TTL", raising=False)
+    if callers_cache_ttl:
+        monkeypatch.setenv("CLAUDE_CODE_PROMPT_CACHE_TTL", callers_cache_ttl)
     runner = FakeRunner(stdout=claude_output('{"output_state": "approve", "findings": []}'))
-    code, out = _run(tmp_path, runner, capsys, setup=_setup(tmp_path, files=files))
+    code, out = _run(tmp_path, runner, capsys, setup=_setup(tmp_path, files=files, cache_ttl=cache_ttl))
     assert (code, out["state"], out["output_state"]) == (0, "pass", "answered") and out["answer"]["output_state"] == "approve"
     saved = json.loads((tmp_path / "answer.json").read_text(encoding="utf-8"))
     assert (saved["state"], saved["output_state"]) == ("pass", "answered")
     assert saved["pack_sha256"] == out["pack_sha256"] and saved["cache_read_input_tokens"] == 900
     [(cmd, kwargs)] = runner.calls  # it runs nothing beside claude, so it posts nothing
     assert cmd[0] == "claude" and kwargs["input"].startswith("Review this.")
+    assert kwargs["env"]["CLAUDE_CODE_PROMPT_CACHE_TTL"] == (cache_ttl or "5m")
     pack_file = Path(cmd[cmd.index("--system-prompt-file") + 1])
     pack = pack_file.read_text(encoding="utf-8")
     assert pack.startswith("You are a mini-agent of kind code-review.") and ("Always use worktrees." in pack) is bool(files)
