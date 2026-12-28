@@ -82,6 +82,10 @@ class DocRead:
     readers: list[str] = field(default_factory=list)  # those that gave findings, or found nothing
 
     @property
+    def team(self) -> str:
+        return " + ".join(sorted(self.readers)) or "not recorded"
+
+    @property
     def is_open(self) -> bool:
         return self.sent > 0 and self.taken is None
 
@@ -386,13 +390,13 @@ def report_taken(outside: Outside, days: int) -> dict[str, Any]:
     all_reads = outside.read_records().reads
     reads = [read for read in all_reads if datetime.fromisoformat(read.at) >= since]
     recorded = [read for read in reads if read.taken is not None]
-    teams = sorted({" + ".join(sorted(read.readers)) for read in recorded})
+    teams = sorted({read.team for read in recorded})
     return {
         "output_state": "reported",
         "docs_read": len(reads),
         "cost_usd": round(sum(read.cost_usd for read in reads), 2),
         **count_taken(recorded),
-        "by_readers": {readers: count_taken([read for read in recorded if " + ".join(sorted(read.readers)) == readers]) for readers in teams},
+        "by_readers": {readers: count_taken([read for read in recorded if read.team == readers]) for readers in teams},
         "not_recorded_yet": [
             {"doc": read.name, "doc_id": read.doc_id, "owner": read.owner, "findings": read.sent, "read_at": read.at} for read in all_reads if read.is_open
         ],

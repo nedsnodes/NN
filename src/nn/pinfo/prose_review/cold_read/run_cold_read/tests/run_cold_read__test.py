@@ -63,7 +63,7 @@ class Tool:
         self.snapshot = self.snapshots / "DOC9.json"
         self.logs = tmp_path / "cold_read_reports"
         self.read = {"text": TEXT, "title": "a__nonsuch", "document_id": "DOC9", "revision_id": "REV", "header_before_first_hr": None}
-        self.check = {"output_state": "never", "doc_id": "DOC9", "revision_id": "REV", "text": TEXT}
+        self.check = {"output_state": "never", "doc_id": "DOC9", "revision_id": "REV", "text": TEXT, "fingerprint": "v1:abc"}
         self.check_exit = 1
         self.glossary_failure = None  # or how the read of the live glossary fails
         self.err = ""
@@ -397,6 +397,10 @@ def test_the_fields_for_a_file_given_by_a_relative_path(tool, monkeypatch):
 
 def test_only_after_a_full_read_of_a_google_doc_next_says_to_record_it(tool):
     assert "doc_full_review_record DOC9" in tool.doc("--full")[1]["next"]
+    tool.snapshots.mkdir()
+    tool.while_reading = lambda: tool.check.update(fingerprint="v1:later")
+    after = tool.doc("--full")[1]["next"]
+    assert "v1:abc" in after and "check_cold_read DOC9" in after  # what the readers saw, and how to get it after fixes
     assert "doc_full_review_record" not in tool.file("--full")[1]["next"]
 
 
@@ -968,6 +972,7 @@ def test_a_snapshot_records_the_read_and_replaces_the_earlier_one(tool, monkeypa
         "session_id": session,
         "models": ["some-model"],
         "context": "zero",
+        "fingerprint": "v1:abc",
     }
 
 

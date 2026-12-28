@@ -358,7 +358,14 @@ def read_cold_read_text_snapshot(args: argparse.Namespace, target: ColdReadTarge
         raise RunColdReadError(
             f"nn-gdocs check_cold_read {args.doc} --with_text gave no doc_id or text ({data['output_state']}: {'; '.join(data.get('reasons') or [])}); check that `nn-gdocs --account {args.account} auth status` is ok, then run the tool again once; if it fails the same way, report it to tools_manager"
         )
-    return {"doc_id": data["doc_id"], "title": target.title, "read_at": read_at, "revision_id": target.revision_id, "text": data["text"]}
+    return {
+        "doc_id": data["doc_id"],
+        "title": target.title,
+        "read_at": read_at,
+        "revision_id": target.revision_id,
+        "text": data["text"],
+        "fingerprint": data.get("fingerprint"),
+    }
 
 
 def read_cold_read_target(args: argparse.Namespace, *, runner: Runner, nn_gdocs_bin: Path) -> ColdReadTarget:
@@ -610,9 +617,12 @@ def _run(
         finish += f" When every read that step 1 of the cold-read skill asks for is done and its findings are settled, a {kind} read is finished."
         if args.full and target.doc:
             finish += (
-                f" Then record it, if the doc has several tabs only once each tab that needs it has had a full read: run nn-gdocs --account {args.account} check_cold_read {target.doc}, and give the fingerprint that it prints to "
-                f"nn-gdocs --account {args.account} doc_full_review_record {target.doc} --fingerprint FINGERPRINT."
+                f" Then record it, if the doc has several tabs only once each tab that needs it has had a full read: nn-gdocs --account {args.account} "
+                f"doc_full_review_record {target.doc} --fingerprint FINGERPRINT. After fixes from this read, FINGERPRINT is what nn-gdocs --account {args.account} "
+                f"check_cold_read {target.doc} prints then."
             )
+            if read_fingerprint := (cold_read_text_snapshot or {}).get("fingerprint"):
+                finish += f" If the read led to no fix, it is {read_fingerprint}, which stands for the text that the readers saw."
     if not changes and not unplaced:
         return {**result, "output_state": "clean", "next": finish}
     if target.doc:
