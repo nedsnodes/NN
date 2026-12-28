@@ -1,0 +1,99 @@
+"""Keep an encrypted copy, at Backblaze B2, of the packs of ned-box's records on the Mac. records_cloud_copy__HLD has the design."""
+
+from __future__ import annotations
+
+import json
+import os
+import subprocess
+import sys
+from collections.abc import Callable
+from datetime import datetime
+from pathlib import Path
+from typing import Any
+
+from nn.common.command_frame__common import ToolArgumentParser, print_tool_output
+from nn.operations.maintenance.records_cloud_copy.backblaze__common import COMMAND, CommandFailed, RecordsFiles, Runner
+from nn.operations.maintenance.records_cloud_copy.cloud_copy_upload import CloudCopyUpload
+from nn.operations.maintenance.records_cloud_copy.cloud_copy_user_commands import UserTerminal, encryption_key_make, restore_test, storage_set_up
+
+_TOOL_NAME = "records_cloud_copy"
+PUBLIC_KEY_FILE = Path(__file__).with_name("records_cloud_copy_public_key.txt")
+EXIT_CODES = {"uploaded": 0, "set_up": 0, "saved": 0, "restored": 0, "differences": 1, "unsafe": 1, "exists": 1, "not_saved": 1, "different": 1}
+LAST_WORDS = {
+    "set_up": "Storage is set up",
+    "saved": "The encryption key is saved",
+    "not_saved": "The encryption key is not saved",
+    "restored": "The restore works",
+}
+
+
+def build_parser() -> ToolArgumentParser:
+    parser = ToolArgumentParser(
+        tool_name=_TOOL_NAME,
+        prog=COMMAND,
+        description=(
+            "On the Mac, keep an encrypted copy of the packs in ~/NN_records_from_ned-box at Backblaze B2. "
+            "Exit 0 if the command did all of its work, 1 if it found something wrong or refused, 2 if it couldn't finish."
+        ),
+    )
+    commands = parser.add_subparsers(dest="command", required=True)
+    upload = commands.add_parser("upload", help="upload each new pack, and compare the bucket with the list of uploads (launchd runs it every night)")
+    upload.add_argument("--dry_run", action="store_true", help="only list the packs that aren't uploaded yet; ask Backblaze nothing")
+    commands.add_parser("storage_set_up", help="only for the user, in Terminal: make and test the bucket and the storage key")
+    commands.add_parser("encryption_key_make", help="only for the user, in Terminal: make the encryption key")
+    restore = commands.add_parser("restore_test", help="only for the user, in Terminal: decrypt a downloaded pack and compare it with the Mac's")
+    restore.add_argument("--file", type=Path, metavar="PATH", help="the downloaded file (default: the newest .age file in ~/Downloads)")
+    return parser
+
+
+def run_records_cloud_copy_cli(
+    argv: list[str] | None = None,
+    home: Path | None = None,
+    run: Runner = subprocess.run,
+    now: Callable[[], datetime] = lambda: datetime.now().astimezone(),
+    platform: Callable[[], str] = lambda: sys.platform,
+    terminal: UserTerminal | None = None,
+    public_key_file: Path = PUBLIC_KEY_FILE,
+) -> int:
+    args = build_parser().parse_args(argv)
+    files = RecordsFiles(home or Path.home())
+    terminal = terminal or UserTerminal()
+    started = now()
+    os.umask(0o077)  # the keys, the list and the encrypted packs are private
+
+    def run_chosen_command() -> dict[str, Any]:
+        if platform() != "darwin":
+            raise CommandFailed("this runs only on the Mac, which has the packs. Nothing was done")
+        if args.command == "upload":
+            job = CloudCopyUpload(files, run, started, public_key_file)
+            if args.dry_run:
+                planned = [f"upload {job.name_in_bucket(pack)}" for pack in job.find_new_packs()]
+                return {"output_state": "uploaded", "dry_run": True, "changed": bool(planned), "planned_actions": planned}
+            return job.upload()
+        if not terminal.is_terminal():
+            raise CommandFailed("only the user runs this, in the Mac's own Terminal. Nothing was done")
+        if args.command == "storage_set_up":
+            return storage_set_up(files, run, terminal, started)
+        if args.command == "encryption_key_make":
+            return encryption_key_make(files, run, terminal, public_key_file)
+        return restore_test(files, run, terminal, args.file)
+
+    try:
+        result = run_chosen_command()
+    except Exception as exc:  # noqa: BLE001
+        result = {"output_state": "error", "reasons": [str(exc) if isinstance(exc, CommandFailed) else f"{type(exc).__name__}: {exc}"]}
+    result["time"] = started.isoformat(timespec="seconds")
+    if args.command == "upload" and not args.dry_run:  # one line for each run in the log
+        if "reasons" in result:
+            sys.stderr.write(f"{_TOOL_NAME}: {' '.join('; '.join(result['reasons']).split())}\n")
+        print(json.dumps(result, ensure_ascii=False))
+        return EXIT_CODES.get(result["output_state"], 2)
+    exit_code = print_tool_output(_TOOL_NAME, result, EXIT_CODES)
+    if result["output_state"] in LAST_WORDS:
+        terminal.show(LAST_WORDS[result["output_state"]])
+    return exit_code
+
+
+if __name__ == "__main__":
+    sys.stderr.write(f"{_TOOL_NAME}: Run the package instead: {COMMAND}\n")
+    sys.exit(2)

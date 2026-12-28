@@ -1,0 +1,218 @@
+"""The three commands that only the user runs, in the Mac's Terminal: they ask for keys that no agent may see."""
+
+from __future__ import annotations
+
+import getpass
+import hashlib
+import json
+import re
+import secrets
+import sys
+import tempfile
+from datetime import datetime
+from pathlib import Path
+from typing import Any
+
+from nn.common.atomic_file_write__common import write_file_atomically
+from nn.operations.maintenance.records_cloud_copy.backblaze__common import (
+    COMMAND,
+    PACK_ENDING,
+    SET_UP_TEST_FOLDER,
+    Backblaze,
+    CommandFailed,
+    RecordsFiles,
+    Runner,
+    run_command,
+)
+
+BUCKET_PREFIX = "nn-records-"  # A bucket's name must be unique in all of Backblaze, so random letters follow.
+STORAGE_KEY_NAME = "nn-records-upload"
+STORAGE_KEY_RIGHTS = {"listBuckets", "listFiles", "writeFiles"}
+LOCK = {"mode": "compliance", "period": {"duration": 90, "unit": "days"}}
+DAY_MS = 24 * 3600 * 1000
+OLDEST_AGE_VERSION = (1, 3)
+TRIES = 5
+
+
+class UserTerminal:
+    def is_terminal(self) -> bool:
+        return sys.stdin.isatty()
+
+    def ask(self, prompt: str) -> str:
+        return input(prompt)
+
+    def ask_hidden(self, prompt: str) -> str:
+        return getpass.getpass(prompt)
+
+    def show(self, text: str) -> None:
+        print(text, file=sys.stderr, flush=True)
+
+    def clear(self) -> None:
+        print("\033[H\033[2J\033[3J", end="", file=sys.stderr, flush=True)  # 3J also clears what was scrolled away
+
+
+class Unsafe(Exception):
+    """The bucket or the storage key isn't as it must be."""
+
+
+def empty_clipboard(run: Runner) -> None:
+    run_command(run, ["pbcopy"], input="")
+
+
+def was_refused(backblaze: Backblaze, *arguments: str) -> bool:
+    """True if Backblaze refused the command, False if it did it. Any other failure is raised, because it shows nothing."""
+    try:
+        backblaze.call(*arguments)
+    except CommandFailed as error:
+        if any(words in str(error).lower() for words in ("unauthorized", "access_denied", "not allowed for this auth token")):
+            return True
+        raise
+    return False
+
+
+def prepare_bucket(master: Backblaze) -> str:
+    """Make the bucket, or take the one that an earlier run made, and check its settings."""
+
+    def find() -> dict[str, Any] | None:
+        buckets = [bucket for bucket in json.loads(master.call("bucket", "list", "--json")) if bucket["bucketName"].startswith(BUCKET_PREFIX)]
+        if len(buckets) > 1:
+            raise CommandFailed(f"the account has several buckets whose names start with {BUCKET_PREFIX}. Tell nn-leader")
+        return buckets[0] if buckets else None
+
+    bucket = find()
+    if bucket is None:
+        master.call("bucket", "create", "--file-lock-enabled", BUCKET_PREFIX + secrets.token_hex(6), "allPrivate")
+        bucket = find()
+        if bucket is None:
+            raise CommandFailed("Backblaze doesn't list the bucket that it just made")
+    name = bucket["bucketName"]
+    if bucket["defaultRetention"].get("mode") is None:  # also when an earlier run stopped just before this
+        master.call("bucket", "update", "--default-retention-mode", "compliance", "--default-retention-period", "90 days", name, "allPrivate")
+        bucket = find()
+    wanted = {"bucketType": "allPrivate", "isFileLockEnabled": True, "defaultRetention": LOCK, "lifecycleRules": []}
+    wrong = [f"{setting} is {bucket.get(setting)}" for setting, value in wanted.items() if bucket.get(setting) != value]
+    if wrong:
+        raise Unsafe(f"the bucket {name} has wrong settings: {'; '.join(wrong)}")
+    return name
+
+
+def check_storage_key(master: Backblaze, storage: Backblaze, bucket: str, now: datetime) -> None:
+    allowed = json.loads(storage.call("account", "get"))["allowed"]
+    if set(allowed["capabilities"]) != STORAGE_KEY_RIGHTS or [item["name"] for item in allowed["buckets"] or []] != [bucket]:
+        raise Unsafe("the storage key has other rights than it should")
+    with tempfile.TemporaryDirectory() as folder:
+        made_up = Path(folder) / "made_up.txt"
+        made_up.write_text(f"A made-up file, to try the lock and the storage key. {now.isoformat()}\n", encoding="utf-8")
+        name = f"{SET_UP_TEST_FOLDER}{now:%Y-%m-%dT%H%M%S}.txt"
+        file_id = storage.upload(bucket, made_up, name, get_file_sha1(made_up))["fileId"]
+        if not was_refused(storage, "file", "download", "--no-progress", f"b2id://{file_id}", str(Path(folder) / "downloaded.txt")):
+            raise Unsafe("the storage key can download files")
+    version = json.loads(master.call("file", "info", f"b2id://{file_id}"))
+    lock = version["fileRetention"]
+    days = ((lock.get("retainUntilTimestamp") or 0) - version["uploadTimestamp"]) / DAY_MS
+    if lock.get("mode") != "compliance" or not 89 <= days <= 91:
+        raise Unsafe("an upload isn't locked for 90 days")
+    for backblaze, key_name in ((storage, "storage key"), (master, "master key")):
+        if not was_refused(backblaze, "delete-file-version", name, file_id):
+            raise Unsafe(f"the {key_name} can delete a locked file")
+
+
+def get_file_sha1(path: Path) -> str:
+    return hashlib.sha1(path.read_bytes()).hexdigest()
+
+
+def storage_set_up(files: RecordsFiles, run: Runner, terminal: UserTerminal, now: datetime) -> dict[str, Any]:
+    if files.storage_key.exists():
+        return {"output_state": "exists", "changed": False, "reasons": [f"there is a storage key already, in {files.storage_key}. Nothing was changed"]}
+    try:
+        master_id = terminal.ask("keyID of the master key: ").strip()
+        master = Backblaze(run, master_id, terminal.ask_hidden("applicationKey of the master key (it stays invisible): ").strip())
+        terminal.show("Setting up and testing. This takes a minute or two.")
+        bucket = prepare_bucket(master)
+        rights = ",".join(sorted(STORAGE_KEY_RIGHTS))
+        key_id, key = master.call("key", "create", "--bucket", bucket, STORAGE_KEY_NAME, rights).split()
+        try:
+            check_storage_key(master, Backblaze(run, key_id, key), bucket, now)
+            write_file_atomically(files.storage_key, json.dumps({"bucket": bucket, "key_id": key_id, "key": key}) + "\n", 0o600)
+        except BaseException as error:  # also when the user stops it: an unchecked key must not stay
+            try:
+                master.call("key", "delete", key_id)
+            except CommandFailed:
+                message = f"{error}. The storage key {key_id} couldn't be deleted: delete it on Backblaze's page Application Keys"
+                raise (Unsafe if isinstance(error, Unsafe) else CommandFailed)(message) from error
+            raise
+    except Unsafe as error:
+        return {"output_state": "unsafe", "changed": True, "reasons": [f"{error}. No storage key was saved. Tell nn-leader"]}
+    finally:
+        empty_clipboard(run)
+    return {"output_state": "set_up", "changed": True, "bucket": bucket}
+
+
+def make_key_pair(run: Runner) -> tuple[str, str]:
+    """The secret and the public key."""
+    version = re.search(r"(\d+)\.(\d+)", run_command(run, ["age", "--version"]))
+    if version is None or tuple(map(int, version.groups())) < OLDEST_AGE_VERSION:
+        raise CommandFailed("age is older than 1.3.0. Tell nn-leader")
+    output = run_command(run, ["age-keygen", "-pq"])
+    secret = re.search(r"^AGE-SECRET-KEY-PQ-1\w+$", output, re.MULTILINE)
+    public = re.search(r"^# public key: (age1\w+)$", output, re.MULTILINE)
+    if secret is None or public is None:
+        raise CommandFailed("age-keygen printed no key pair in the form that this command knows. Tell nn-leader")
+    return secret[0], public[1]
+
+
+def ask_until_right(terminal: UserTerminal, prompt: str, secret: str) -> bool:
+    for _ in range(TRIES):
+        if "".join(terminal.ask_hidden(prompt).split()).upper() == secret:
+            return True
+        terminal.show("That isn't the key. Correct your copy, and try again.")
+    return False
+
+
+def encryption_key_make(files: RecordsFiles, run: Runner, terminal: UserTerminal, public_key_file: Path) -> dict[str, Any]:
+    for path in (files.new_public_key, public_key_file):
+        if path.exists():
+            return {"output_state": "exists", "changed": False, "reasons": [f"there is a public key already, in {path}. Nothing was changed"]}
+    try:
+        secret, public = make_key_pair(run)
+        terminal.show(f"The secret encryption key:\n\n{secret}\n\nSave it in the password manager, and write it on paper.")
+        terminal.ask("Press Return when you have both. The window is then cleared. ")
+        terminal.clear()
+        for prompt in ("Paste the key from the password manager (it stays invisible): ", "Type the key from the paper (it stays invisible): "):
+            if not ask_until_right(terminal, prompt, secret):
+                return {"output_state": "not_saved", "changed": False, "reasons": ["the answer was wrong five times, so this key isn't used. Start again"]}
+        write_file_atomically(files.new_public_key, public + "\n", 0o600)
+    finally:
+        terminal.clear()
+        empty_clipboard(run)
+    return {"output_state": "saved", "changed": True, "public_key_file": str(files.new_public_key)}
+
+
+def restore_test(files: RecordsFiles, run: Runner, terminal: UserTerminal, path: Path | None) -> dict[str, Any]:
+    if path is None:
+        downloads = sorted((files.home / "Downloads").glob("*.age"), key=lambda file: file.stat().st_mtime)
+        if not downloads:
+            raise CommandFailed("there is no file whose name ends in .age in the Downloads folder")
+        path = downloads[-1]
+    if not path.is_file():
+        raise CommandFailed(f"there is no file {path}")
+    terminal.show(f"Testing {path.name}")
+    try:
+        secret = "".join(terminal.ask_hidden("The secret encryption key (it stays invisible): ").split()).upper()
+        # The key goes in on stdin, and the decrypted pack stays in memory.
+        done = run(["age", "-d", "-i", "-", str(path)], input=f"{secret}\n".encode(), capture_output=True)
+    finally:
+        empty_clipboard(run)
+    if done.returncode:
+        cause = " ".join(done.stderr.decode(errors="replace").replace(secret, "THE_KEY").split()) if secret else "no key was given"
+        raise CommandFailed(f"{path.name} can't be decrypted with this key: {cause}")
+    # A browser may add the folder or a number to the name, so the time or the item in a pack's name must be somewhere in it.
+    for pack in files.list_packs():
+        if pack.name.removesuffix(PACK_ENDING) in path.name and pack.stat().st_size == len(done.stdout) and pack.read_bytes() == done.stdout:
+            return {"output_state": "restored", "changed": False, "pack": str(pack)}
+    return {"output_state": "different", "changed": False, "reasons": [f"{path.name} was decrypted, but equals no pack of that name on this Mac"]}
+
+
+if __name__ == "__main__":
+    sys.stderr.write(f"cloud_copy_user_commands: Run the package instead: {COMMAND}\n")
+    sys.exit(2)
