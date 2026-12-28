@@ -177,7 +177,7 @@ PRIVATE_TEXTS = {
     "words in a file that Git ignores": IGNORED_WORDS,
     "words in an uncommitted file of NN": UNCOMMITTED_WORDS,
     "long identifier": f"call {LONG_IDENTIFIER}()",
-    "coordinates": "41.23456, -151.65432",
+    "coordinates at the end of a sentence": "They camped at 41.23456, -151.65432.",
     "coordinates in the other order, close by": "-151.6545 41.2347",
     "coordinates on two lines": "lat: 41.2346\nlon: -151.6543",
 }
