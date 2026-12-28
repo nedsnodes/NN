@@ -7,6 +7,7 @@ import re
 import shlex
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 from datetime import UTC, datetime, timedelta
@@ -258,6 +259,25 @@ def test_a_failed_reader_is_an_error_and_the_other_readers_findings_are_kept(too
         assert "the whole reply" in Path(rows["fast-clarify"]["report_file"]).read_text(encoding="utf-8")
 
 
+def test_a_reader_whose_temporary_folder_cannot_be_made_failed_and_the_other_readers_findings_are_kept(tool, monkeypatch):
+    make_folder, asked = tempfile.TemporaryDirectory, itertools.count()
+
+    def full_disk_once(*args, **kwargs):
+        # In a reader's thread: the main thread makes a folder too, to read the glossary.
+        if threading.current_thread() is not threading.main_thread() and next(asked) == 0:
+            raise OSError(28, "No space left on device")
+        return make_folder(*args, **kwargs)
+
+    monkeypatch.setattr(tempfile, "TemporaryDirectory", full_disk_once)
+    kept = answered(finding("Kappa lambda", "kept"))
+    code, result = tool.file(*BOTH, records={"fast-clarify": kept, "defect-hunt": kept})
+    (reader,) = tool.started
+    assert code == 2 and [change["text"] for change in tool.changes()] == [f"Cold read ({reader}): kept"]
+    assert {row["reader"]: row["output_state"] for row in result["readers"]} == {"fast-clarify": "error", "defect-hunt": "error"} | {reader: "answered"}
+    (reason,) = result["reasons"]
+    assert "No space left on device" in reason and "again" in reason
+
+
 @pytest.mark.parametrize(
     "answer",
     [
@@ -467,6 +487,12 @@ def test_findings_with_overlapping_quotes_become_one_change_that_keeps_every_com
 def test_the_comment(tool, argv, confidence, comment):
     tool.file(*argv, records={"fast-clarify": answered({"anchor": "Alpha", "problem": "why", **confidence})})
     assert [change["text"] for change in tool.changes()] == [comment]
+
+
+@pytest.mark.parametrize(("confidence", "problem"), [("unsure", "why (the reader was unsure)"), ("sure", "why")])
+def test_an_unplaced_finding_says_when_the_reader_was_unsure(tool, confidence, problem):
+    _, result = tool.file(records={"fast-clarify": answered(finding("nowhere", "why", confidence))})
+    assert [item["problem"] for item in result["unplaced"]] == [problem]
 
 
 # What a reader is given

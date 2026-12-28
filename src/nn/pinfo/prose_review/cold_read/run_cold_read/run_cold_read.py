@@ -148,7 +148,7 @@ class ColdReadTarget:
     title: str
     revision_id: str | None
     doc_id: str | None = None  # the bare ID, when doc is a URL or a title
-    before_rule: str | None = None  # a Google Doc's text above its first horizontal rule, as nn-gdocs gave it: the text doesn't show the rule
+    before_rule: str | None = None  # what stands above a Google Doc's first horizontal rule, as nn-gdocs gave it. text has this part too, but not the rule
     suggested: tuple[tuple[int, int], ...] = ()  # where text is only suggested, as (start, end); empty where a deletion is suggested
 
 
@@ -386,15 +386,15 @@ def build_doc_change_list(findings_by_reader: dict[str, list[dict]], target: Col
     for reader, findings in findings_by_reader.items():
         for f in findings:
             anchor = clean_anchor(f.get("anchor"))
-            problem = f["problem"].strip()
+            unsure = " (the reader was unsure)" if f.get("confidence") == "unsure" else ""
+            problem = f"{f['problem'].strip()}{unsure}"
             where = locate_anchor(anchor, target.text)
             if not isinstance(where, str) and touches_suggestion(*where, target):
                 where = "the quote holds text that is only suggested, or runs across a suggested deletion, and nn-gdocs can't place a comment there"
             if isinstance(where, str):
                 unplaced.append({"reader": reader, "anchor": f.get("anchor"), "problem": problem, "reason": where})
                 continue
-            unsure = " (the reader was unsure)" if f.get("confidence") == "unsure" else ""
-            placed.append((where[0], where[1], f"Cold read ({reader}{label_suffix}): {problem}{unsure}"))
+            placed.append((where[0], where[1], f"Cold read ({reader}{label_suffix}): {problem}"))
     placed.sort()
     merged: list[list] = []
     for start, end, comment in placed:
@@ -494,8 +494,11 @@ def _run(
         return {**base, "output_state": "clean", "dry_run": True, "changed": True, "planned_actions": planned, "pack_sha256": pack.sha256}
 
     def run_reader(reader: str) -> dict:
-        with tempfile.TemporaryDirectory(prefix="nn_cold_read_") as empty:
-            return job_runner(setup, packs[reader], briefs[reader], cwd=Path(empty), pack_dir=pack_dir)
+        try:
+            with tempfile.TemporaryDirectory(prefix="nn_cold_read_") as empty:
+                return job_runner(setup, packs[reader], briefs[reader], cwd=Path(empty), pack_dir=pack_dir)
+        except OSError as error:  # such as a full /tmp; the other readers' findings must not be lost with this one's
+            return {"output_state": "error", "reasons": [f"{type(error).__name__}: {error}"]}
 
     with ThreadPoolExecutor(max_workers=len(readers)) as pool:
         records = dict(zip(readers, pool.map(run_reader, readers), strict=True))
