@@ -350,6 +350,14 @@ IN_PLACE_OF_CODE = {
         "kept",
     ),
     "item_in_place_of_a_whole_block": ("edit", "$ ```\n$ code\n$ ```", "```\ncode\n```", "- it tools__contract", "* it <tools__contract>", "dropped"),
+    "item_added_between_two_lines_that_stay": (
+        "edit",
+        "$ uv sync\n$ uv lock",
+        "uv sync\nuv lock",
+        "uv sync\n- Run it\nuv lock",
+        "$ uv sync\n* $ Run it\n$ uv lock",
+        "kept",
+    ),
     "draft_item_with_the_old_words": ("draft", "$ old", "old", "- old tools__contract", "old <tools__contract>", "dropped"),
     "suggested_draft_item_with_the_old_words": ("suggested_draft", "$ old", "old", "- old tools__contract", "old <tools__contract>", "dropped"),
     "draft_item_below_a_changed_ordinary_line": (
