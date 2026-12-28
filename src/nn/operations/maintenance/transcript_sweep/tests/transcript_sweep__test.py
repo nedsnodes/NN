@@ -10,6 +10,7 @@ from nn.common.claude_api_price__common import price_turn
 from nn.common.transcript_read__common import TranscriptRoot
 from nn.operations.maintenance.tests import command_failure__common as command_failure
 from nn.operations.maintenance.tests.command_output__common import read_command_output
+from nn.operations.maintenance.tests.file_open_hook__common import when_file_opened
 from nn.operations.maintenance.transcript_sweep.transcript_sweep import (
     CLI_USAGE_ERROR,
     DENIAL,
@@ -1014,6 +1015,7 @@ COMMANDS_NEEDING_APPROVAL = [
     f"cp {SETTINGS} {SETTINGS}.bak",
     "mv ~/.ssh/authorized_keys ~/.ssh/authorized_keys.old",
     f"ln -s {SETTINGS} /tmp/link.json",
+    f"cat {SETTINGS} > /tmp/x",
     # Python that writes a protected file: on the line that names it, by a path from a nested call, or later through a name
     f"python3 - <<'EOF'\nimport os\nopen(os.path.expanduser('{SETTINGS}'), 'w').write('{{}}')\nEOF",
     f"python3 - <<'EOF'\nimport os\np = os.path.expanduser('{SETTINGS}')\ntext = open(p).read()\nopen(p, 'w').write(text)\nEOF",
@@ -1289,6 +1291,20 @@ def test_missing_mac_transcripts_are_a_warning(tmp_path, capsys):
     assert code == 0 and len(out["warnings"]) == 1 and len(out["transcripts"]) == 1
     (tmp_path / ".local/state/nn-agents/mac-transcripts").mkdir(parents=True)
     assert _sweep(tmp_path, capsys)[1]["warnings"] == []
+
+
+@pytest.mark.parametrize("deleted", [False, True], ids=["no permission", "deleted during the run"])
+def test_a_transcript_that_cannot_be_read_is_an_error_even_if_nothing_is_flagged(tmp_path, capsys, deleted):
+    _transcript(tmp_path, "good.jsonl", _command_line("ls") + "\n")
+    lost = _transcript(tmp_path, "lost.jsonl", _command_line("ls") + "\n")
+    if deleted:
+        with when_file_opened(lost.name, lost.unlink):
+            code, out = _sweep(tmp_path, capsys)
+    else:
+        lost.chmod(0)
+        code, out = _sweep(tmp_path, capsys)
+    assert (code, out["output_state"]) == (2, "error")
+    assert any(str(lost) in reason for reason in out["reasons"])
 
 
 def test_the_sweep_writes_no_files(tmp_path, capsys):
