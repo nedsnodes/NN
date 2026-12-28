@@ -101,18 +101,23 @@ def test_without_an_agent_the_unit_of_the_process_started_it(trial: LogTrial) ->
     [("red_session", "red_session", True), ("red_session", "blue_session", False), ("", "", True)],
     ids=["same_session", "another_session", "no_session"],
 )
-def test_a_run_names_the_run_that_started_it_in_the_same_session(trial: LogTrial, session: str, session_of_the_second: str, is_told: bool) -> None:
+def test_a_run_names_the_nearest_run_above_it_in_the_same_session(trial: LogTrial, session: str, session_of_the_second: str, is_told: bool) -> None:
     second = {"CLAUDE_CODE_SESSION_ID": session_of_the_second} if session_of_the_second else {}
     body = f"""
 import subprocess
+def start(name, **variables):
+    subprocess.run(["bash", "-c", '"$@"; exit $?', "bash", sys.executable, __file__, name], env=dict(os.environ) | variables, check=True)
 if len(sys.argv) == 1:
-    subprocess.run([sys.executable, __file__, "second"], env=dict(os.environ) | {second}, check=True)"""
+    start("second", **{second})
+elif sys.argv[1] == "second":
+    start("third")"""
     code, _, errors = trial.run(body, **({"CLAUDE_CODE_SESSION_ID": session} if session else {}))
     assert (code, errors) == (0, "")
-    first_run, second_run = [line for line in trial.lines if "program" in line]
-    assert second_run["arguments"] == ["second"]
+    first_run, second_run, third_run = [line for line in trial.lines if "program" in line]
+    assert (second_run["arguments"], third_run["arguments"]) == (["second"], ["third"])
     assert (first_run["session"], first_run["started_by_run"]) == (session, "")
     assert (second_run["session"], second_run["started_by_run"]) == (session_of_the_second, first_run["run"] if is_told else "")
+    assert (third_run["session"], third_run["started_by_run"]) == (session_of_the_second, second_run["run"])
 
 
 # Python's own options and the module or script, with the program and the arguments of the line.
