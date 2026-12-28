@@ -1,0 +1,242 @@
+"""The texts that design_code_differences_find gives its model: a program's code with what it uses, and its contract's sections with its HLD.
+
+Everything here only reads: the worktree's files as they are, also those that aren't committed, and texts that the caller passes in.
+"""
+
+from __future__ import annotations
+
+import ast
+import re
+from collections.abc import Iterable, Iterator
+from dataclasses import dataclass
+from pathlib import Path
+
+CODE_FOLDER = Path("src/nn")
+MAX_WORDS_OF_ONE_MODULE = 2500  # of an imported module: what the program uses of it
+MAX_WORDS_OF_ALL_MODULES = 6000
+MAX_WORDS_OF_REFERRED_SECTION = 1500
+MAX_WORDS_OF_FOLDER_USES = 1000
+STATE_FOLDER = ".local/state/"  # where NN's programs keep their files
+MIN_PARTS_OF_OWN_FOLDER = 4  # .local/state/nn-agents, with three parts, is shared by many programs
+HEADING_FOR_ALL_COMMANDS_RE = re.compile(r"\b(All|Both|Share[ds]?|Every)\b|Results and errors")
+KNOWN_GAPS_RE = re.compile("known gaps", re.IGNORECASE)
+SECTION_NUMBERS_RE = re.compile(r"\bsections? (\d+(?:(?:, | and | or )\d+)*)")
+
+Definition = ast.FunctionDef | ast.AsyncFunctionDef | ast.ClassDef | ast.Assign | ast.AnnAssign
+
+
+class CompareInputError(ValueError):
+    """The program, its files or its contract's sections can't be found; the message says what to pass instead."""
+
+
+@dataclass(frozen=True)
+class ContractSection:
+    heading: str
+    number: str  # "" if the heading has none
+    text: str
+
+
+def count_words(text: str) -> int:
+    return len(text.split())
+
+
+def is_test(path: Path) -> bool:
+    return "tests" in path.parts or path.stem.endswith("__test") or path.name == "conftest.py"
+
+
+def find_code_files(repo: Path) -> list[Path]:
+    """All .py files of NN's code but the tests, as paths from the repo's top."""
+    found = [path.relative_to(repo) for path in sorted((repo / CODE_FOLDER).rglob("*.py")) if path.is_file()]
+    return [path for path in found if not is_test(path) and "__pycache__" not in path.parts]
+
+
+def find_program_files(program: str, code_files: list[Path]) -> list[Path]:
+    """The files of the program's folder, or else its one file."""
+    folders = {parent for path in code_files for parent in path.parents if parent.name == program}
+    folders = {folder for folder in folders if not any(folder != other and other in folder.parents for other in folders)}
+    single = {path for path in code_files if path.stem == program and not any(folder in path.parents for folder in folders)}
+    places = sorted([*folders, *single])
+    if not places:
+        raise CompareInputError(f"no folder or file below {CODE_FOLDER} is named {program}; name the code with --files")
+    if len(places) > 1:
+        raise CompareInputError(f"{program} is the name of several places: {', '.join(map(str, places))}; name the code with --files")
+    return [path for path in code_files if path == places[0] or places[0] in path.parents]
+
+
+def find_contract_title(files: list[Path], titles: Iterable[str]) -> str:
+    """The contract named for the nearest folder above all the files."""
+    known = set(titles)
+    for folder in files[0].parents:
+        if f"{folder.name}__contract" in known and all(folder in file.parents for file in files):
+            return f"{folder.name}__contract"
+    raise CompareInputError(f"no folder above {files[0]} has a contract in the NN folder; name the doc with --contract")
+
+
+def split_contract(text: str) -> tuple[str, list[ContractSection]]:
+    """The passage before the first ## heading, without its table of sections, and the sections."""
+    opening, *parts = re.split(r"^(?=## )", text, flags=re.MULTILINE)
+    sections = []
+    for part in parts:
+        heading = part.split("\n", 1)[0].removeprefix("## ").strip()
+        number = re.match(r"(\d+)\.", heading)
+        sections.append(ContractSection(heading, number[1] if number else "", part.strip()))
+    return opening.split("| Section |")[0].strip(), sections
+
+
+def pick_sections(program: str, sections: list[ContractSection], numbers: list[str] | None) -> list[ContractSection]:
+    """The sections about the program: those with these numbers, or else those whose heading names it."""
+    headings = "; ".join(section.heading for section in sections)
+    if numbers is None:
+        own = [section for section in sections if re.search(rf"\b{re.escape(program)}\b", section.heading)]
+        if not own:
+            raise CompareInputError(f"no heading of the contract names {program}; give the numbers of its sections with --sections. The headings: {headings}")
+        return own
+    if missing := [number for number in numbers if number not in {section.number for section in sections}]:
+        raise CompareInputError(f"the contract has no section {', '.join(missing)}. The headings: {headings}")
+    return [section for section in sections if section.number in numbers]
+
+
+def build_design_text(opening: str, sections: list[ContractSection], own: list[ContractSection]) -> str:
+    """The opening, the program's sections, and what they rest on, in the contract's order."""
+    referred = {number for section in own for match in SECTION_NUMBERS_RE.finditer(section.text) for number in re.findall(r"\d+", match[1])}
+
+    def is_needed(place: int, section: ContractSection) -> bool:
+        if section in own or KNOWN_GAPS_RE.search(section.heading):
+            return True
+        if place == 0 and HEADING_FOR_ALL_COMMANDS_RE.search(section.heading):
+            return True
+        return section.number in referred and count_words(section.text) <= MAX_WORDS_OF_REFERRED_SECTION
+
+    return "\n\n".join([opening, *(section.text for place, section in enumerate(sections) if is_needed(place, section))])
+
+
+def names_defined(node: ast.stmt) -> list[str]:
+    if isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef | ast.ClassDef):
+        return [node.name]
+    if isinstance(node, ast.Assign):
+        return [name.id for target in node.targets for name in ast.walk(target) if isinstance(name, ast.Name)]
+    return [node.target.id] if isinstance(node, ast.AnnAssign) and isinstance(node.target, ast.Name) else []
+
+
+def source_of(node: ast.stmt, lines: list[str]) -> str:
+    first = min([node.lineno, *(decorator.lineno for decorator in getattr(node, "decorator_list", []))])
+    return "\n".join(lines[first - 1 : node.end_lineno])
+
+
+def extract_definitions(text: str, wanted: list[str]) -> str:
+    """The wanted functions, classes and values of a module, and those of the same module that they use, up to a number of words."""
+    defined = {name: node for node in ast.parse(text).body for name in names_defined(node)}
+    lines = text.splitlines()
+    waiting = [name for name in wanted if name in defined]
+    taken: list[ast.stmt] = []
+    words = 0
+    while waiting:
+        node = defined[waiting.pop(0)]
+        size = count_words(source_of(node, lines))
+        if node in taken or words + size > MAX_WORDS_OF_ONE_MODULE:
+            continue
+        words += size
+        taken.append(node)
+        waiting += [name.id for name in ast.walk(node) if isinstance(name, ast.Name) and name.id in defined]
+    return "\n\n".join(source_of(node, lines) for node in sorted(taken, key=lambda node: node.lineno))
+
+
+def find_imports(texts: Iterable[str]) -> dict[Path, list[str]]:
+    """The names that the texts import from each NN module."""
+    wanted: dict[Path, list[str]] = {}
+    for text in texts:
+        for node in ast.walk(ast.parse(text)):
+            if isinstance(node, ast.ImportFrom) and (node.module or "").startswith("nn."):
+                module = Path("src", *(node.module or "").split(".")).with_suffix(".py")
+                wanted.setdefault(module, []).extend(alias.name for alias in node.names)
+    return wanted
+
+
+def find_folder_names(tree: ast.AST) -> Iterator[str]:
+    """Each path that the code spells out, such as .local/state/x: in one text, or in several joined with /."""
+    inner: set[int] = set()
+    for node in ast.walk(tree):  # an outer / comes before those inside it
+        if isinstance(node, ast.BinOp) and isinstance(node.op, ast.Div) and id(node) not in inner:
+            parts: list[str] = []
+            left: ast.expr = node
+            while isinstance(left, ast.BinOp) and isinstance(left.op, ast.Div):
+                inner.add(id(left))
+                parts.insert(0, left.right.value if isinstance(left.right, ast.Constant) and isinstance(left.right.value, str) else "*")
+                left = left.left
+            yield "/".join(parts).strip("/")
+        elif isinstance(node, ast.Constant) and isinstance(node.value, str) and "/" in node.value and not re.search(r"\s", node.value):
+            yield node.value.removeprefix("~").strip("/")
+
+
+def find_own_folders(texts: Iterable[str]) -> set[str]:
+    """The folders below ~/.local/state that the code spells out, without the names of files in them."""
+    folders = set()
+    for text in texts:
+        for name in find_folder_names(ast.parse(text)):
+            parts = name.split("/")
+            if "." in parts[-1][1:] or parts[-1] == "*":
+                parts = parts[:-1]
+            if name.startswith(STATE_FOLDER) and len(parts) >= MIN_PARTS_OF_OWN_FOLDER and "*" not in parts:
+                folders.add("/".join(parts))
+    return folders
+
+
+def find_folder_uses(folders: set[str], others: dict[Path, str]) -> dict[Path, str]:
+    """The statements of other modules that name one of these folders itself, such as an installer that puts it somewhere else. The shortest come first."""
+    found: list[tuple[int, Path, str]] = []
+    for path, text in others.items():
+        if not any(folder.rsplit("/", 1)[-1] in text for folder in folders):
+            continue
+        lines = text.splitlines()
+        for node in ast.parse(text).body:
+            if isinstance(node, Definition) and folders & set(find_folder_names(node)):
+                source = source_of(node, lines)
+                found.append((count_words(source), path, source))
+    uses: dict[Path, str] = {}
+    words = 0
+    for size, path, source in sorted(found, key=lambda use: (use[0], str(use[1]))):
+        words += size
+        if words > MAX_WORDS_OF_FOLDER_USES:
+            break
+        uses[path] = f"{uses[path]}\n\n{source}" if path in uses else source
+    return uses
+
+
+def format_part(title: str, text: str) -> str:
+    return f"===== {title} =====\n{text.strip()}\n===== END {title} =====\n\n"
+
+
+def build_code_text(repo: Path, files: list[Path], code_files: list[Path]) -> tuple[str, dict[str, str]]:
+    """The program's code with what it uses of other modules, as the model gets it, and the whole text of each file in it."""
+    texts = {path: (repo / path).read_text(encoding="utf-8") for path in files}
+    texts = {path: text for path, text in texts.items() if text.strip()}
+    shown = [format_part(f"CODE: {path}", text) for path, text in texts.items()]
+    sources = {str(path): text for path, text in texts.items()}
+    parts = list(texts.values())
+    words = 0
+    for module, names in find_imports(texts.values()).items():
+        if module in files or module not in code_files or words > MAX_WORDS_OF_ALL_MODULES:
+            continue
+        text = (repo / module).read_text(encoding="utf-8")
+        if used := extract_definitions(text, names):
+            words += count_words(used)
+            parts.append(used)
+            sources[str(module)] = text
+            shown.append(format_part(f"CODE: parts of {module}, which it uses", used))
+    if folders := find_own_folders(parts):
+        others = {path: (repo / path).read_text(encoding="utf-8") for path in code_files if path not in files}
+        for path, uses in find_folder_uses(folders, others).items():
+            sources[str(path)] = others[path]
+            shown.append(format_part(f"CODE: parts of {path}, which name the same folder", uses))
+    return "".join(shown), sources
+
+
+def find_quote_place(quote: str, texts: dict[str, str]) -> tuple[str, int, int] | None:
+    """Where the quote stands, whatever its spaces and line breaks: the text's name, and the first and last line. None if it is nowhere."""
+    if not quote.split():
+        return None
+    pattern = re.compile(r"\s+".join(map(re.escape, quote.split())))
+    for name, text in texts.items():
+        if match := pattern.search(text):
+            return name, text.count("\n", 0, match.start()) + 1, text.count("\n", 0, match.end()) + 1
+    return None
