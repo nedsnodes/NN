@@ -127,7 +127,8 @@ def build_message(output: dict[str, Any]) -> str:
     summary = output["summary"]
     lines = [
         f"The use of NN's skills, mini-agents and docs from {output['since']} until before {output['until']} (UTC). All of it is in {output['summary_file']}.",
-        "$ is the list price: first for loading or running it, then for keeping its text in the context of the later requests.",
+        "$ is what the tokens would cost at list prices, not money paid: NN's plans have flat rates.",
+        "The first $ is for loading or running it, the second for keeping its text in the context of the later requests.",
     ]
     titles = {
         "skill": "Skills:",
