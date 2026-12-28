@@ -81,6 +81,10 @@ REAL_PROMPT_FILES = {
         "command": "uv run python -m nn.tools.a",
         "ids": "12ab 34cd",
     },
+    REPO_ROOT / "src/nn/pinfo/prose_review/changed_docs_cold_read/changed_docs_notice__prompt.md": {
+        "docs": "- a__HLD: 2 finding(s) in /a.json",
+        "commands": "- a__HLD: uv run a",
+    },
     REPO_ROOT / "src/nn/pinfo/prose_review/cold_read/cold_read_writing_guide__prompt.md": {},
 }
 
