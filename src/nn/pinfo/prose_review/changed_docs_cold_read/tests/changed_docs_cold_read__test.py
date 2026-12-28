@@ -110,13 +110,16 @@ def test_a_doc_that_is_due_for_a_day_is_read_and_its_owner_gets_the_findings_wor
             comment("New line a__HLD 2", "b__HLD has no link."),
             comment(f"| {OLD_LINE} | New line a__HLD 0. |", "Which row?"),
         ],
-        [{"reader": "fast-clarify", "anchor": "New line", "problem": "Where is it?", "reason": "occurs 10 times"}],
+        [
+            {"reader": "fast-clarify", "anchor": "New line", "problem": "Where is it?", "reason": "occurs 10 times"},
+            {"reader": "fast-clarify", "anchor": None, "problem": "What is missing?", "reason": "the anchor is empty"},
+        ],
     )
     assert world.command("run")[0] == 0 and world.read_docs == []
 
     code, output = world.run_next_day()
 
-    assert code == 1 and output["sent"] == [{"doc": "a__HLD", "owner": "tools_manager", "findings": 5}]
+    assert code == 1 and output["sent"] == [{"doc": "a__HLD", "owner": "tools_manager", "findings": 6}]
     assert sorted(world.read_docs) == ["a__HLD", "b__HLD"]
     [(owner, notice)] = world.notices
     assert owner == "tools_manager" and "record_taken ID-a__HLD" in notice and "b__HLD" not in notice
@@ -127,6 +130,7 @@ def test_a_doc_that_is_due_for_a_day_is_read_and_its_owner_gets_the_findings_wor
         "Cold read (writing-guide): Wrong reader: this is for testers.",
         "Cold read (fast-clarify): Which row?",
         "Where is it?",
+        "What is missing?",
     ]
 
 

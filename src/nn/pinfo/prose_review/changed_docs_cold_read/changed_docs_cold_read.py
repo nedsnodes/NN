@@ -208,11 +208,13 @@ def choose_findings(changes: Sequence[dict[str, Any]], unplaced: Sequence[dict[s
 
     def is_on_changed_text(quote: str) -> bool:
         """Whether the quote touches a changed line, or can't be found. A quote can run over several lines: here each cell of a table is one."""
-        starts = [match.start() for match in re.finditer(re.escape(_normalize(quote)), whole_text)]
-        return not starts or any(start < span_end and span_start < start + len(_normalize(quote)) for start in starts for span_start, span_end in changed_spans)
+        place = _normalize(quote)
+        starts = [match.start() for match in re.finditer(re.escape(place), whole_text)] if place else []
+        return not starts or any(start < span_end and span_start < start + len(place) for start in starts for span_start, span_end in changed_spans)
 
     def is_wanted(quote: str, finding: str, from_writing_guide: bool) -> bool:
-        if _normalize(quote) in _normalize(header):  # changes of the header don't make a doc due
+        place = _normalize(quote)
+        if place and place not in whole_text and place in _normalize(header):  # changes of the header don't make a doc due
             return False
         if finding.startswith("Bad name") or (_MISSES_LINK.search(finding) and "__" in quote + finding):
             return False
@@ -225,7 +227,7 @@ def choose_findings(changes: Sequence[dict[str, Any]], unplaced: Sequence[dict[s
         if kept:
             chosen.append({**change, "text": "\n\n".join(kept)})
     for finding in unplaced:
-        if is_wanted(str(finding["anchor"]), finding["problem"], finding["reader"] == "writing-guide"):
+        if is_wanted(finding["anchor"] if isinstance(finding["anchor"], str) else "", finding["problem"], finding["reader"] == "writing-guide"):
             chosen.append({"op": "comment", "doc": doc.doc_id, "find": finding["anchor"], "text": finding["problem"], "not_placed_because": finding["reason"]})
     return chosen
 
@@ -347,10 +349,8 @@ def record_taken(outside: Outside, doc_id: str, taken: int, real_faults: int) ->
     if not 0 <= real_faults <= taken:
         reason = "--real_faults counts some of the findings in --taken, so it can't be larger, and neither can be negative. Nothing was saved."
         return {"output_state": "refused", "changed": False, "reasons": [reason]}
-    is_first = read.taken is None
-    if (
-        is_first and taken
-    ):  # without fixes, the text that was read still counts; a later call only corrects the numbers: the doc may have changed again since the fixes
+    # Without fixes, the text that was read still counts. A later call only corrects the numbers: the doc may have changed again since the fixes.
+    if read.taken is None and taken:
         snapshot_file = outside.snapshot_file(read.doc_id)
         snapshot = json.loads(snapshot_file.read_text(encoding="utf-8"))
         if snapshot["read_at"] == read.snapshot_read_at:  # else someone has cold-read the doc since
