@@ -75,16 +75,17 @@ def blob_id(content: bytes) -> str:
     return hashlib.sha1(b"blob %d\0" % len(content) + content, usedforsecurity=False).hexdigest()
 
 
-def coordinate_cell(first: float, second: float) -> tuple[float, float]:
-    return round(first, 3), round(second, 3)  # about 100 m
+def coordinate_cell(first: float, second: float) -> tuple[int, int]:
+    return round(first * 1000), round(second * 1000)  # thousandths of a degree, about 100 m
 
 
-def nearby_cells(first: float, second: float) -> Iterator[tuple[float, float]]:
+def nearby_cells(first: float, second: float) -> Iterator[tuple[int, int]]:
     """The cells of a pair and its neighbors, in either order, since GPX writes latitude first and GeoJSON longitude."""
-    for a, b in ((first, second), (second, first)):
-        for up in (0, -0.001, 0.001):
-            for right in (0, -0.001, 0.001):
-                yield coordinate_cell(a + up, b + right)
+    a, b = coordinate_cell(first, second)
+    for up in (0, -1, 1):
+        for right in (0, -1, 1):
+            yield a + up, b + right
+            yield b + right, a + up
 
 
 class TextStream:
@@ -116,7 +117,7 @@ class FileText(NamedTuple):
     blob: str
     windows: set[str]
     long_words: set[str]
-    cells: set[tuple[float, float]]
+    cells: set[tuple[int, int]]
 
 
 def read_file_text(path: Path) -> FileText:
@@ -189,7 +190,7 @@ class PrivateText:
         self.file_names: dict[tuple[str, ...], str] = {}
         self.windows: dict[str, str] = {}
         self.long_words: dict[str, str] = {}
-        self.cells: dict[tuple[float, float], str] = {}
+        self.cells: dict[tuple[int, int], str] = {}
         self.blobs: dict[str, str] = {}
 
     def add_file_name(self, path: Path) -> None:
@@ -269,7 +270,7 @@ class PublicText:
         return f" {' '.join(WORD.findall(self.text))} "
 
     @cached_property
-    def cells(self) -> set[tuple[float, float]]:
+    def cells(self) -> set[tuple[int, int]]:
         return {cell for pair in TextStream().coordinate_pairs(self.text) for cell in nearby_cells(*pair)}
 
     def holds(self, finding: Finding) -> bool:
