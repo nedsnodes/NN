@@ -527,6 +527,17 @@ def split_at_line_breaks(
     return ranges
 
 
+def without_last_break(doc: dict[str, Any], target: TextRange, *, tab_id: str | None = None, tab_id_only: bool = False) -> TextRange | None:
+    """``target``, whose text ends with a line break, up to there. None if suggested text in it keeps its place from being found this way."""
+    doc_tab, _ = select_tab(doc, tab_id=tab_id, id_only=tab_id_only)
+    body = doc_tab.get("body", {}).get("content", [])
+    full_text, starts, ends, _, *char_facts = _build_char_index_map_with_links(body)
+    pos, size = starts.index(target.start_index), len(target.text) - 1
+    if size < 1 or full_text[pos : pos + size + 1] != target.text:
+        return None
+    return _text_range_at(body, pos, size, full_text, starts, ends, *char_facts, tab_id=target.tab_id)
+
+
 LIST_MARKER = "- "
 _LIST_LINE_RE = re.compile(r"^- (?=\S)")
 _SHOWN_MARK_RE = re.compile(r"^(?:- (?=\S)|\d+\. (?=.*\S))")  # an item's own words can start with a space or a tab

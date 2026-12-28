@@ -97,7 +97,8 @@ class CodeFontVerdict:
             f"take back each of its suggestions, whose IDs read shows: {command} delete-suggestion {doc_id} --suggestion-id SUGGESTION-ID. "
             "But if any of them also holds other changes, leave them all as they are, and stop here"
         )
-        lines = "\\nNEW-LINES" if self.code_font == "kept" else "\\n```\\nNEW-LINES\\n```"
+        fence = "~~~" if "```" in self.new_text else "```"  # one that no line of the new text closes
+        lines = "\\nNEW-LINES" if self.code_font == "kept" else f"\\n{fence}\\nNEW-LINES\\n{fence}"
         write_anew = (
             f"run {command} {apply} --changes - with this list as its input: "
             f'[{{"op": "replace", "find": "OLD-LINES\\n", "text": ""}}, {{"op": "insert_after", "find": "WORDS-ABOVE", "text": "{lines}", "ends_list": true}}]. '
@@ -115,7 +116,7 @@ class CodeFontVerdict:
                 f"{first}- If it isn't code, give it the ordinary font: {write_anew}"
             )
         way_back = (
-            f"- If it is code, {take_back}. Then replace the old lines by the new text with a line of ``` above and below it, with "
+            f"- If it is code, {take_back}. Then replace the old lines by the new text with a line of {fence} above and below it, with "
             f"{command} {apply} and not in a draft: it keeps the font.\n"
             if is_suggested
             else "- If it is code, the font is gone, and nn-gdocs can't set one. To have at least its - and # stay as typed and no name in it "

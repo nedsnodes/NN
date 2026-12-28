@@ -814,12 +814,14 @@ def _locate_replacement(
     write_mode: WriteMode,
     without_items: Collection[int] = (),
 ) -> _Located:
-    planned = plan_it(without_items=without_items)
+    asked = plan_it(without_items=without_items)
+    planned = asked.without_last_break or asked
     target, first, last, headings = planned.target, planned.first, planned.last, planned.headings
     leaves_list = "\n" in planned.plain_text and first.paragraph_start in without_items
     reqs = planned.build_requests(write_mode, leaves_list=leaves_list)  # none if nothing changes, but the change is still placed, so that every check sees it
     new_text = planned.text_in_doc(write_mode)
-    loc = _Located(indices, target.start_index, target.end_index, reqs, text_pos=text_pos, old_len=old_len, new_text=new_text)
+    whole = asked.target
+    loc = _Located(indices, whole.start_index, whole.end_index, reqs, text_pos=text_pos, old_len=old_len, new_text=asked.text_in_doc(write_mode))
     loc.starts_line, loc.settled, loc.next_char = first.at_start, planned.settled, next_char
     loc.makes_heading = bool(headings)
     loc.items_gone = planned.items_gone
