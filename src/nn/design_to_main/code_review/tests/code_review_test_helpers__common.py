@@ -201,10 +201,13 @@ def github_review(login: str, user_type: str, state: str, body: str, submitted_a
 
 @dataclass
 class Raw:
-    """What a reviewer returns as text: codex's answer file, claude's result, or the whole stdout of agy."""
+    """What a reviewer returns as text: codex's answer file, claude's result, or the whole stdout of agy.
 
-    text: str
-    exit_code: int = 0
+    No text: codex writes no file. No exit code: codex or agy ran out of time.
+    """
+
+    text: str | None
+    exit_code: int | None = 0
 
 
 @dataclass
@@ -251,11 +254,12 @@ class FakeReviewers:
             self.during(call)
         if family == "gpt":
             raw = given if isinstance(given, Raw) else Raw(json.dumps(given))
-            Path(argv[argv.index("-o") + 1]).write_text(raw.text)
+            if raw.text is not None:
+                Path(argv[argv.index("-o") + 1]).write_text(raw.text)
             turn = json.dumps({"type": "turn.completed", "usage": {"input_tokens": 100, "output_tokens": 7}})
             return raw.exit_code, f'{{"type": "turn.started"}}\n{turn}\n{turn}\n', ""
         if isinstance(given, Raw):
-            return given.exit_code, given.text, ""
+            return given.exit_code, given.text or "", ""
         return 0, "Starting.\n" + json.dumps({"structured_output": given, "usage": {"total_tokens": 9}}) + "\n", ""
 
 

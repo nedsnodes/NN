@@ -91,12 +91,24 @@ def test_the_token_counts_are_what_the_program_reported(setting):
     assert setting.outcome("gemini", answer()).usage == {"total_tokens": 9}
 
 
-@pytest.mark.parametrize("given", [Raw("words"), Raw("words", 1), Raw("", 1)], ids=str)
+@pytest.mark.parametrize(
+    "given",
+    [Raw("words"), Raw("words", 1), Raw("", 1), [answer("request_changes", finding("blocking")), Raw(None)]],
+    ids=["words", "words, and it failed", "nothing, and it failed", "nothing in the second run"],
+)
 def test_no_usable_answer_is_an_error_with_its_problems_and_is_logged(setting, family, given):
     result = setting.run(family, FakeReviewers(**{family: given}))
     (outcome,) = result.reviewers
     assert (result.output_state, outcome.output_state, outcome.summary, outcome.findings) == ("error", "error", None, [])
     assert outcome.problems and [line["output_state"] for line in setting.logged()] == ["error"]
+
+
+def test_an_answer_that_was_written_before_the_time_ran_out_does_not_count(setting, family):
+    approval = answer(summary="Not finished.")
+    text = json.dumps(approval if family == "gpt" else {"structured_output": approval})
+    assert setting.outcome(family, Raw(text)).output_state == "approve"
+    outcome = setting.outcome(family, Raw(text, exit_code=None))
+    assert (outcome.output_state, outcome.summary, outcome.findings) == ("timeout", None, []) and outcome.problems
 
 
 def test_an_empty_response_from_agy_is_no_answer_even_with_status_success(setting):
@@ -347,6 +359,9 @@ def test_agy_can_only_read_and_starts_above_the_prs_files(setting):
     setting.run("gemini", reviewers, FakeGitHub(tree={"x.py": "x = 1\n", ".agents/hooks.json": "{}"}))
     assert len(reviewers.calls) == 2
     for call in reviewers.calls:
+        _, start = find_reviewer(call.argv)
+        started_in = values_after(call.argv[:start], "--chdir")  # without it, bwrap starts agy in its own folder, call.cwd
+        assert [Path(folder) for folder in started_in] in ([], [call.cwd])
         assert {"-p", "--sandbox", "--json-schema"} <= set(call.argv) and values_after(call.argv, "--output-format") == ["json"]
         assert values_after(call.argv, "--model") and "--dangerously-skip-permissions" not in call.argv
         permissions = json.loads(values_after(call.argv, "--settings")[0])["permissions"]
