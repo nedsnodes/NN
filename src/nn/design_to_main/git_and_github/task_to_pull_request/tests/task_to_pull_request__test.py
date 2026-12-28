@@ -561,7 +561,6 @@ def test_a_branch_with_an_open_pull_request_gets_no_reminder(started):
     "name",
     [
         ".github/CODEOWNERS",
-        ".agents/skills/git-and-github/SKILL.md",
         "src/nn/design_to_main/code_review/docs/code_review__HLD.md",
         "src/nn/identity_and_security/github_app_token.py",
         "src/nn/identity_and_security/github_tokens/mint.py",
@@ -624,9 +623,10 @@ def test_only_the_top_experiments_folder_is_left_out(started):
     assert_reminder(warnings_after(started, "src/nn/experiments/x.py", "git push"), "src/nn/experiments/x.py")
 
 
-def test_a_change_to_the_merge_skill_ends_the_reminder(started):
+@pytest.mark.parametrize("skill", ["merge", "git-and-github"])
+def test_a_change_to_one_of_the_two_git_skills_ends_the_reminder(started, skill):
     started.commit(started.worktree, WORKFLOW, "x")
-    assert warnings_after(started, ".agents/skills/merge/SKILL.md") == []
+    assert warnings_after(started, f".agents/skills/{skill}/SKILL.md") == []
 
 
 def test_only_added_and_removed_lines_count(machine):

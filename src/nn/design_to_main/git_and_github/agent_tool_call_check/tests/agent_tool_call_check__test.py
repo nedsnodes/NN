@@ -392,13 +392,13 @@ def test_every_programs_settings_run_the_check(settings):
 def run_command(home, shfmt, tmp_path):
     """Run the check as an agent's program does: a process of its own, with the call on stdin."""
 
-    def run(call: dict | str, shfmt_program: str | None = shfmt, agent: str | None = ME) -> dict | None:
+    def run(call: dict | str, shfmt_program: str | None = shfmt, agent: str | None = ME, environ: dict | None = None) -> dict | None:
         programs = home / "programs"
         shutil.rmtree(programs, ignore_errors=True)
         programs.mkdir()
         if shfmt_program:
             (programs / "shfmt").symlink_to(shfmt_program)
-        environment = {"HOME": str(home), "PATH": str(programs)} | ({SESSION_NAME: agent} if agent else {})
+        environment = {"HOME": str(home), "PATH": str(programs)} | ({SESSION_NAME: agent} if agent else {}) | (environ or {})
         text = call if isinstance(call, str) else json.dumps(call)
         done = subprocess.run([sys.executable, str(SCRIPT)], input=text, cwd=home, env=environment, capture_output=True, text=True, check=False)
         assert done.returncode == 0
@@ -503,6 +503,67 @@ def test_a_log_that_cannot_be_written_changes_no_answer(run_command, home):
     assert run_command("not json") is None
 
 
+# An rm that is corrected instead of refused
+
+
+@pytest.fixture
+def run_in_claude_code(run_command, home):
+    """Run the check as Claude Code does, which alone sets CLAUDE_PROJECT_DIR."""
+    return lambda call: run_command(call, environ={"CLAUDE_PROJECT_DIR": str(home / MINE)})
+
+
+@pytest.mark.parametrize(
+    ("command", "corrected", "variables"),
+    [
+        ("rm -f $S/*", "rm -f ${S:?}/*", ["S"]),
+        ('rm -f "${S}"/*', 'rm -f "${S:?}"/*', ["S"]),
+        ('rm -f "$S/"*', 'rm -f "${S:?}/"*', ["S"]),
+        ("rm -r $S/{a,b}", "rm -r ${S:?}/{a,b}", ["S"]),
+        ('rm "$S/$n"', 'rm "${S:?}/${n:?}"', ["S", "n"]),
+        ("rm $W/$E/tests/a.py", "rm ${W:?}/${E:?}/tests/a.py", ["W", "E"]),
+        ("for n in a b; do rm -rf $S/$n; done", "for n in a b; do rm -rf ${S:?}/${n:?}; done", ["S", "n"]),
+        # Every such rm is corrected, and nothing else, also after characters of more than one byte.
+        (
+            "echo '→ “é” $S/*'\nls $S/* $S/$n\nrm $S/* $S/live/$n /tmp/a $T/$n\nrm $S/*.txt",
+            "echo '→ “é” $S/*'\nls $S/* $S/$n\nrm ${S:?}/* $S/live/$n /tmp/a ${T:?}/${n:?}\nrm ${S:?}/*.txt",
+            ["S", "T", "n"],
+        ),
+    ],
+)
+def test_claude_code_gets_the_rm_corrected_and_nothing_else_changed(run_in_claude_code, home, shfmt, command, corrected, variables):
+    call = bash(home, command)
+    call["tool_input"] |= {"description": "clean up", "timeout": 5000}
+    output = run_in_claude_code(call)["hookSpecificOutput"]
+    assert output["hookEventName"] == "PreToolUse" and "permissionDecision" not in output
+    assert output["updatedInput"] == call["tool_input"] | {"command": corrected}
+    assert all(re.search(rf"\b{name}\b", output["additionalContext"]) for name in variables)
+    reason = check_call(call, home, {SESSION_NAME: ME}, shfmt)
+    [line] = log_lines(home)
+    assert_utc(line["at"])
+    assert (line["event"], line["agent"], line["cwd"], line["reason"]) == ("corrected", ME, str(home / MINE), reason.splitlines()[0])
+    assert command not in json.dumps(line, ensure_ascii=False)
+
+
+@pytest.mark.parametrize(
+    ("program", "command"),
+    [
+        ("Claude Code", "rm -f $S/* ~/NN/f"),
+        ("Claude Code", "rm -f $S/*; git commit --no-verify -m x"),
+        ("codex", "rm -f $S/*"),
+        ("agy", "rm -f $S/*"),
+    ],
+)
+def test_an_rm_is_still_refused_for_another_rule_too_and_in_the_other_programs(run_command, run_in_claude_code, home, program, command):
+    if program == "agy":
+        # The toolCall alone shows that this is agy, even where CLAUDE_PROJECT_DIR is set
+        answer = run_in_claude_code({"toolCall": {"name": "run_command", "args": {"CommandLine": command, "Cwd": str(home / MINE)}}})
+        assert answer["decision"] == "deny" and "updatedInput" not in json.dumps(answer)
+    else:
+        output = (run_in_claude_code if program == "Claude Code" else run_command)(bash(home, command))["hookSpecificOutput"]
+        assert output["permissionDecision"] == "deny" and "updatedInput" not in output
+    assert [line["event"] for line in log_lines(home)] == ["refused"]
+
+
 # The reminder to read the page on writing tools
 
 PAGE = "src/nn/tools/tool_and_meta_tool_writing__AA.md"
@@ -558,6 +619,15 @@ def test_a_refused_script_change_gets_the_refusal_only_and_the_next_one_the_remi
     assert refusal["decision" if program == "agy" else "permissionDecision"] == "deny"
     assert PAGE not in json.dumps(answer)
     assert reminds(run_command(script_call(home, program)), program)
+
+
+def test_a_corrected_call_can_bring_the_reminder_too_after_the_correction(run_in_claude_code, home, page):
+    answer = run_in_claude_code(bash(home, "rm -f $S/*; echo x > a.py") | {"session_id": "s1"})
+    assert reminds(answer, "Claude Code")
+    output = answer["hookSpecificOutput"]
+    assert output["updatedInput"]["command"] == "rm -f ${S:?}/*; echo x > a.py"
+    assert 0 <= output["additionalContext"].find(":?") < output["additionalContext"].index(PAGE)
+    assert sorted(line["event"] for line in log_lines(home)) == ["corrected", "reminded"]
 
 
 @pytest.mark.parametrize("program", ["Claude Code", "codex"])

@@ -38,11 +38,10 @@ AGENT_NAME_VARIABLE = "NN_AGENT_NAME"  # named_agent_start sets it
 TASK_NAME = re.compile(r"[a-z0-9][a-z0-9_-]*")
 COMMAND_TIMEOUT_S = 300
 GIT_DOCS = ("git_and_github_rules", "merge__HLD", "github_accounts_and_tokens__HLD", "code_review__HLD")  # those that the reviewers accept
-MERGE_SKILL = ".agents/skills/merge"  # a pull request that updates it needs to name no doc
+GIT_SKILLS = (".agents/skills/merge", ".agents/skills/git-and-github")  # a pull request that updates one of them needs to name no doc
 GIT_PATHS = (
     ".github",
     ".gitignore",
-    ".agents/skills/git-and-github",
     "src/nn/design_to_main",
     "src/nn/identity_and_security/github_*",
     "src/nn/identity_and_security/docs/github_*",
@@ -178,7 +177,7 @@ class Task:
         by_path = changed(branch_changes, "--", *GIT_PATHS)
         by_command = changed("-G", GIT_COMMAND, branch_changes, "--", ":!*.md", ":!*.json", ":!experiments")
         files = list(dict.fromkeys(by_path + by_command))
-        if not files or changed(branch_changes, "--", MERGE_SKILL):
+        if not files or changed(branch_changes, "--", *GIT_SKILLS):
             return []
         warning = (
             f"this pull request may change how NN uses Git or GitHub, because it changes {first_five(files)}, "
