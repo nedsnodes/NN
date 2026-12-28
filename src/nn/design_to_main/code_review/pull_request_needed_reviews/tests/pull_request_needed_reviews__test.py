@@ -285,7 +285,7 @@ DECISIONS = {
     "rewrite": (6, before_round(6), {"body": decided(6, "rewrite")}, False),
     "go on": (6, before_round(6), {"body": decided(6)}, False),
     "another decision": (6, before_round(6), {"body": decided(6, "wait")}, True),
-    "without a reason": (6, before_round(6), {"body": "Round 6 decision by some_manager: go on"}, True),
+    "without a reason": (6, before_round(6), {"body": "Round 6 decision by some_manager: go on\n\nThe design: code_review__HLD"}, True),
     "in capitals, behind a list mark": (6, before_round(6), {"body": "- ROUND 6 DECISION BY some_manager: GO ON: It is nearly done."}, False),
     "behind a quote mark": (6, before_round(6), {"body": "> Round 6 decision by some_manager: go on: It is nearly done."}, False),
     "made in round 5": (6, before_round(6), {"body": decided(5)}, True),
@@ -688,7 +688,7 @@ def test_a_request_by_agy_on_an_earlier_commit_can_be_settled(run, case):
 def test_an_open_request_on_the_head_comes_before_agys_on_an_earlier_commit(run):
     github = FakeGitHub()
     code, result, _ = run(github=github, during=post_during(github, "codex", posted("agy", NO, OLD)), claude=NO, agy=STILL_GOING)
-    assert (code, result["output_state"]) == (1, NO)
+    assert (code, result["output_state"], result["round"]) == (1, NO, 2)  # agy's review of the earlier commit came during the run
     assert_reasons_say(result, OLD[:7])
     assert_says(result, "push", "run this command again")
 
