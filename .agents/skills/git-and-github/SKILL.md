@@ -5,9 +5,14 @@ description: Start a task's branch and open its pull request in NN. Use before y
 
 # Branch, Push and Open a Pull Request in NN
 
-Work in your own worktree, ~/NN-worktrees/AGENT, on a new branch for each task or group of related tasks. ~/NN is shared: it stays on main and nobody edits it.
+Work in your own worktree, ~/NN-worktrees/AGENT, on a new branch for each pull request. ~/NN is shared: it stays on main and nobody edits it.
 
-Put related changes on one branch and in one pull request, even if they were assigned as separate tasks: changes to the same subsystem or files that are ready at about the same time. Open a separate one for an urgent fix, a risky change that may have to be reverted alone, or changes that together are too much to review well. Don't hold a finished change for hours to wait for another.
+Put several changes in one pull request, because the reviews of even the smallest one cost a lot. Aim for 400 to 1,600 changed lines, tests included, by joining changes, not by padding one. Changed lines are the insertions plus the deletions that `git diff --shortstat origin/main...HEAD` prints (on a stacked branch, put the branch it is based on in place of main). A diff over 200,000 bytes (`git diff origin/main...HEAD | wc -c`) can't be reviewed: split it into pull requests that each work without the later ones.
+- **Together:** your changes to one subsystem, even if they are unrelated or were assigned as separate tasks. Name each one in the description. Changes to different subsystems go in separate pull requests, unless one needs the other.
+- **Alone:** an urgent fix, a risky change that may have to be reverted alone, and a change that waits on the user's decision.
+- **Once the branch has 60 changed lines or more:** open the pull request when its changes are finished, even below 400 lines, unless you already have another change to make that belongs in it. Don't wait for work that you don't have yet.
+- **While the branch has under 60 changed lines:** commit the finished change there, and wait for your next change to the same subsystem, up to 3 hours after the first one was finished. Make the next change on the same branch: `start` with the same TASK keeps the branch and lists the open pull requests again. As soon as you begin to wait, run `sleep 10800` (3 hours) in the background, so that you are woken, and don't park while it runs. When it ends, open the pull request, after finishing any change that you have begun. If you open it sooner, stop the sleep. Don't wait if you are due to hand off, if the change belongs alone, if another agent waits for it, if the branch is stacked on another pull request's branch (which may be deleted meanwhile), or if a background command can't wake you.
+- **If you are a coder or test_coder:** open one pull request for each job, at its start, and never hold it for another job. Your manager joins small changes into one job.
 
 1. **Start.** In your worktree:
    `uv run python -m nn.design_to_main.git_and_github.task_to_pull_request start TASK`
