@@ -602,12 +602,16 @@ def record_taken(outside: Outside, doc_id: str, taken: int, real_faults: int) ->
     return {"output_state": "recorded", "changed": changed}
 
 
-def count_taken(reads: Sequence[DocRead]) -> dict[str, int]:
+def count_reads(reads: Sequence[DocRead]) -> dict[str, float]:
+    """The counts of these reads. What the owners took is known only of those that they have recorded, so findings_sent leaves out the others too."""
+    recorded = [read for read in reads if read.taken is not None]
     return {
-        "docs_recorded": len(reads),
-        "findings_sent": sum(read.sent for read in reads),
-        "taken": sum(read.taken or 0 for read in reads),
-        "real_faults": sum(read.real_faults or 0 for read in reads),
+        "docs_read": len(reads),
+        "cost_usd": round(sum(read.cost_usd for read in reads), 2),
+        "docs_recorded": len(recorded),
+        "findings_sent": sum(read.sent for read in recorded),
+        "taken": sum(read.taken or 0 for read in recorded),
+        "real_faults": sum(read.real_faults or 0 for read in recorded),
     }
 
 
@@ -615,15 +619,12 @@ def report_taken(outside: Outside, days: int) -> dict[str, Any]:
     since = outside.now() - timedelta(days=days)
     all_reads = outside.read_records().reads
     reads = [read for read in all_reads if datetime.fromisoformat(read.at) >= since]
-    recorded = [read for read in reads if read.taken is not None]
-    teams = sorted({read.team for read in recorded})
+    teams = sorted({read.team for read in reads})
     return {
         "output_state": "reported",
-        "docs_read": len(reads),
-        "cost_usd": round(sum(read.cost_usd for read in reads), 2),
-        **count_taken(recorded),
-        "by_readers": {readers: count_taken([read for read in recorded if read.team == readers]) for readers in teams},
-        "by_read": {kind: count_taken([read for read in recorded if read.kind == kind]) for kind in MAX_READS},
+        **count_reads(reads),
+        "by_readers": {team: count_reads([read for read in reads if read.team == team]) for team in teams},
+        "by_read": {kind: count_reads([read for read in reads if read.kind == kind]) for kind in MAX_READS},
         "not_recorded_yet": [
             {"doc": read.name, "doc_id": read.doc_id, "owner": read.owner, "findings": read.sent, "read_at": read.at} for read in all_reads if read.is_open
         ],
