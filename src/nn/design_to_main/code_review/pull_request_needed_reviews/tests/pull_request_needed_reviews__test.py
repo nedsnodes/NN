@@ -766,14 +766,40 @@ def test_a_request_that_is_repeated_on_the_same_head_stays_open_and_the_next_ste
 
 @pytest.mark.parametrize(("verdict", "code"), [(YES, 0), (NO, 1)])
 def test_agy_decides_when_codex_repeated_its_request_on_the_same_head(run, verdict, code):
-    exit_code, result, launcher = run(*first_round("codex"), posted("codex", NO), agy=verdict, agy_works=LATE)
-    assert (exit_code, result["output_state"], launcher.ran, launcher.started) == (code, verdict, ["agy"], [])
+    slow_agy = [was("claude", YES), was("codex", NO), posted("codex", NO), was("agy", YES)]  # its approval of the old description comes last
+    for reviews in ([*first_round("codex"), posted("codex", NO)], slow_agy):
+        exit_code, result, launcher = run(*reviews, agy=verdict, agy_works=LATE)
+        assert (exit_code, result["output_state"], launcher.ran, launcher.started) == (code, verdict, ["agy"], [])
 
 
 def test_codex_looks_again_when_agy_repeated_its_request_on_the_same_head_and_the_author_settles_it(run):
     code, result, launcher = run(*first_round("agy"), posted("agy", NO))
     assert (code, result["output_state"], launcher.ran) == (1, NO, ["codex"]) and not says(result, "nn-leader")
     assert_says(result, "decline", "push nothing", "codex has approved", "merge", "once claude has approved")
+
+
+def test_when_codex_cannot_decide_on_the_request_that_agy_repeated_nn_leader_does(run):
+    code, result, launcher = run(*first_round("agy"), posted("agy", NO), codex=FAILS)
+    assert (code, result["output_state"], launcher.ran) == (1, NO, ["codex", "codex"])
+    assert_says(result, "push nothing", "nn-leader", "couldn't review", "codex")
+    assert not says(result, "codex has approved")
+
+
+@pytest.mark.parametrize(("agy_works", "code", "state"), [(LATE, 0, YES), (AFTER_CODEX, 1, NO), (POSTS_AFTER_CODEX, 1, NO)])
+def test_agys_old_request_is_not_its_answer_when_codex_looks_again_too(run, not_awaited_log, agy_works, code, state):
+    reviews = [was("claude", YES), was("codex", NO), was("agy", NO)]
+    exit_code, result, launcher = run(*reviews, agy_works=agy_works, agy=NO)
+    assert (exit_code, result["output_state"], len(launcher.started)) == (code, state, 1) and sorted(launcher.ran) == ["agy", "codex"]
+    is_late = agy_works == LATE
+    assert result["not_awaited"] == (["agy"] if is_late else []) and not_awaited_log.exists() is is_late
+    assert [found["reviewer"] for found in result["findings"]] == ([] if is_late else ["agy"])
+
+
+def test_the_reviews_hold_a_request_whose_second_look_is_missing(run):
+    for asks, options in (("codex", {"argv": ("--dry-run",)}), ("claude", {"claude": FAILS})):
+        _, result, _ = run(*first_round(asks), **options)
+        verdicts = {review["reviewer"]: review["verdict"] for review in result["reviews"]}
+        assert verdicts == {reviewer: NO if reviewer == asks else YES for reviewer in ACCOUNTS} and len(result["reviews"]) == 3
 
 
 # The reviews before the run, the PR's branch, what the reviewers do, the state after it and who ran
@@ -1068,7 +1094,8 @@ def test_after_a_first_request_the_next_step_is_a_push_without_nn_leader(run, ca
     earlier, does = FIRST_REQUESTS[case]
     _, result, _ = run(*earlier, **does)
     assert result["output_state"] == NO and not says(result, "nn-leader") and not says(result, "codex has approved")
-    assert_says(result, "push", "run this command again")
+    assert_says(result, "push", "run this command again", "decline", "description")
+    assert not says(result, "empty commit")
 
 
 STEP_BACK = ["in common", "take that part out", "rewritten"]

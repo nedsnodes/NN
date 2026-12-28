@@ -120,6 +120,8 @@ def test_the_author_gets_one_message_with_the_serious_findings(setting, said):
     assert f"https://github.com/{REPO}/pull/{NUMBER}" in text and HEAD[:7] in text and "some_agent/a-task" in text
     said = " ".join(text.lower().split())
     assert all(words in said for words in WHAT_TO_DO), text
+    # once for a PR whose newer commit is approved, and once for an author who declines everything
+    assert said.count("push nothing") >= 2 and "empty commit" not in said, text
     for found in (IMPORTANT, BLOCKING):
         assert all(str(found[name]) in text for name in ("severity", "file", "line", "summary"))
     assert MINOR["summary"] not in text and MINOR["file"] not in text
