@@ -285,6 +285,19 @@ def test_message_says_when_the_next_one_comes(box: NedBox, percent: float, next_
     assert all(re.search(rf"\b{level}\s?%", about_next) for level in next_levels)
 
 
+def test_message_says_how_to_free_the_space_that_snapshots_hold(box: NedBox) -> None:
+    box.set(84.6)
+    box.check()
+    message = _message(box)
+    assert re.search(r"\b48 hours\b", message)
+    assert re.search(r"\bsudo (ls|btrfs subvolume list)( -\S+)* /\.snapshots(?![\w/])", message)
+    assert re.search(r"\b(delete|remove)\b[^.]*\boldest\b[^.]*\bfirst\b", message)
+    deletions = re.findall(r"\bsubvolume delete((?: -\S+)*(?: /\S+)*)", message)
+    assert deletions and all(re.fullmatch(r" /\.snapshots/[\w.<>-]*\w[\w.<>-]*[`'\",;:)]*", paths) for paths in deletions)  # one snapshot, never all
+    (before_another,) = [sentence for sentence in re.split(r"(?<=[.;])\s", message) if re.search(r"\bbefore\b.*\banother\b", sentence)]
+    assert re.search(r"\bsudo btrfs subvolume sync /(?![\w.])", before_another) and re.search(r"\bdf\b", before_another)
+
+
 def test_message_says_to_find_the_folders_with_du_if_they_could_not_be_listed(box: NedBox) -> None:
     box.du_answer = ""
     box.set(84.6)
