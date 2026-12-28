@@ -113,7 +113,7 @@ We test with the closed loop of [pinfo\_\_HLD](../../pinfo/docs/pinfo__HLD.md): 
 - **code\_to\_design\_manager may have read the tests,** to choose the project. Then it writes no part of the design and fixes nothing in it: the agent that wrote the design gets the reviewers' findings, and fixes or declines them.
 - **The rebuild makes none of the proposed changes.** The project's tests expect the old behavior, so a rebuild that made them would lose points for following the design.
 
-The first run, by hand, on 2026-12-27, was on bare\_citation\_rewrite, a small and easy program. Three rebuilds from the same design passed 345, 350 and 350 of its 352 tests.
+The first run, by hand, on 2026-12-27, was on bare\_citation\_rewrite, a small and easy program (in Git at commit a8f1f71f). Three rebuilds from the same design passed 345, 350 and 350 of its 352 tests.
 
 ## Decisions
 

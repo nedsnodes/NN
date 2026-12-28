@@ -53,7 +53,7 @@ mini\_agent\_start puts the answer in a file, with its own output\_state: answer
 
 ## 5. How We'll Know It Works
 
-The A/B harness (src/nn/operations/efficiency/) compares a job done by the big agent itself with the same job done by a mini-agent: quality, tokens spent, and context added to the big agent's session. The first candidates are the cold read, and one step of bare\_citation\_rewrite ([tools\_\_list](../../../tools/tools__list.md)), the tool that turns "PR 12" into a title with a link: deciding what a bare "#12" means when code can't tell.
+The A/B harness (src/nn/operations/efficiency/) compares a job done by the big agent itself with the same job done by a mini-agent: quality, tokens spent, and context added to the big agent's session. The first candidate is the cold read.
 
 When an owner changes what a pack holds, the current pack and the new one are compared on real tasks before the change is used. The steps, with the check for each kind, are in [agent\_systems\_\_runbook](../../docs/agent_systems__runbook.md). A new kind has no current pack, so it only gets the cold read of section 2. If a new pack fails, the change isn't merged, and the failure is recorded here. A smaller pack that passes may be used, but fewer tokens never make up for a failed check.
 
