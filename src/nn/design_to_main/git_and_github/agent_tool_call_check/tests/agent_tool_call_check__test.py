@@ -106,6 +106,8 @@ def test_the_same_command_in_a_worktree_or_outside_nn_goes_through(refusal, comm
         "if true; then rm ~/NN/f; fi",
         "for i in 1 2; do rm ~/NN/f; done",
         "cat ~/NN/f; rm ~/NN/f",
+        "D=~/NN; rm -rf ${D:?}/*",
+        'cd ~/NN; D=src; rm -rf "${D:?is not set}"/*',
     ],
 )
 def test_a_write_is_found_however_the_shell_reaches_it(refusal, command):
@@ -234,6 +236,7 @@ def test_rm_with_a_wildcard_or_a_variable_right_after_a_variable_is_refused_in_a
         "rm -f $S/a.json",
         'rm -f "${S:?}"/*',
         "rm -f ${S:?}/*",
+        "S=/tmp/x; rm -f ${S:?}/*",
         "rm -f ${S:-/tmp/y}/*",
         "rm -f ${S:-}/*",
         "rm -f /tmp/x/*",
@@ -522,6 +525,7 @@ def run_in_claude_code(run_command, home):
         ('rm "$S/$n"', 'rm "${S:?}/${n:?}"', ["S", "n"]),
         ("rm $W/$E/tests/a.py", "rm ${W:?}/${E:?}/tests/a.py", ["W", "E"]),
         ("for n in a b; do rm -rf $S/$n; done", "for n in a b; do rm -rf ${S:?}/${n:?}; done", ["S", "n"]),
+        ("D=src; rm -rf $D/*", "D=src; rm -rf ${D:?}/*", ["D"]),
         # Every such rm is corrected, and nothing else, also after characters of more than one byte.
         (
             "echo '→ “é” $S/*'\nls $S/* $S/$n\nrm $S/* $S/live/$n /tmp/a $T/$n\nrm $S/*.txt",
@@ -549,6 +553,11 @@ def test_claude_code_gets_the_rm_corrected_and_nothing_else_changed(run_in_claud
     [
         ("Claude Code", "rm -f $S/* ~/NN/f"),
         ("Claude Code", "rm -f $S/*; git commit --no-verify -m x"),
+        # The corrected rm would change the shared checkout
+        ("Claude Code", "D=~/NN; rm -rf $D/*"),
+        ("Claude Code", "N=NN; rm -rf $HOME/$N"),
+        ("Claude Code", "cd ~/NN; D=src; rm -rf $D/*"),
+        ("Claude Code", "rm -f $S/*; D=~/NN; rm -rf $D/*"),
         ("codex", "rm -f $S/*"),
         ("agy", "rm -f $S/*"),
     ],
