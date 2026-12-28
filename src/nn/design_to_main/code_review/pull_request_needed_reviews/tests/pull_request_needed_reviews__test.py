@@ -896,6 +896,9 @@ def test_after_a_repeated_request_the_next_step_names_who_decides(run, repeats, 
     earlier = [posted("claude", YES, OLD), posted(repeats, NO, OLD)]
     if repeats == "codex":
         assert_says(run(*earlier, codex=NO)[1], "push nothing", "run this command again", "agy")
+        code, result, _ = run(*before_round(5), codex=NO)  # the next round needs a decision too
+        assert (code, result["output_state"], result["round"]) == (1, NO, 5)
+        assert_says(result, "push nothing", "run this command again", "agy", "round 6 decision by", *THE_DECISIONS, "manager")
     by_the_other = FakeGitHub(branch=f"{other}/a-task")
     assert_says(run(*earlier, github=by_the_other, **{repeats: NO})[1], "push nothing", "run this command again", "nn-leader")
 
@@ -915,25 +918,11 @@ def test_when_the_other_does_not_approve_after_a_repeated_request_nn_leader_deci
     code, result, launcher = run(posted(repeats, NO, OLD), posted("claude", YES), posted(repeats, NO), **{other: does})
     assert (code, result["output_state"]) == (1, NO) and launcher.ran == [other] * (2 if does == FAILS else 1)
     assert_says(result, "push nothing", "nn-leader", *(["couldn't review", other] if does == FAILS else []))
-    if (other, does) == ("agy", NO):  # nn-leader decides even if the author declines everything
-        assert_says(result, "broken the tie", "fix what agy agrees with codex on")
-        assert not says(result, "empty commit")
 
 
-def test_after_a_tie_break_against_the_author_an_open_request_by_claude_still_needs_a_push(run):
-    code, result, launcher = run(posted("claude", YES, OLD), posted("codex", NO, OLD), posted("claude", NO), posted("codex", NO), agy=NO)
-    assert (code, result["output_state"], launcher.ran) == (1, NO, ["agy"])
-    assert_says(result, "fix what agy agrees with codex on", "push", "empty commit", "run this command again")
-    assert not says(result, "nn-leader") and not says(result, "push nothing")
-
-
-@pytest.mark.parametrize("agys", [YES, NO])
-def test_an_agy_that_stood_in_for_codex_has_not_broken_the_tie_when_codex_then_repeats_its_request(run, agys):
-    earlier = [posted("claude", YES, OLD), posted("codex", NO, OLD)]
-    _, result, launcher = run(*earlier, claude=FAILS, codex=FAILS, agy=agys)
-    assert result["output_state"] == ("incomplete" if agys == YES else NO) and "agy" in launcher.ran
-    code, result, _ = run(*earlier, posted("agy", agys), codex=NO)
-    assert (code, result["output_state"]) == (1, NO) and not says(result, "broken the tie")
+def test_an_approval_that_agy_gave_in_codexs_place_does_not_close_the_request_that_codex_then_repeats(run):
+    code, result, _ = run(posted("claude", YES, OLD), posted("codex", NO, OLD), posted("agy", YES), codex=NO)
+    assert (code, result["output_state"]) == (1, NO)
     assert_says(result, "push nothing", "nn-leader")
 
 
