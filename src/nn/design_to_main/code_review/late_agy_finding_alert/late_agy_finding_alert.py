@@ -39,7 +39,7 @@ Judge each finding by code_review__runbook, step 5. If needed-reviews is running
 - If the pull request is still open, and Claude and codex approve a newer commit than this one, push nothing, unless a finding would do harm once merged: break something that works on main, lose data, or publish a key or private text. In doubt, it is harm.
   Answer each finding in one line of the description before you merge: fixed, declined and why, or follow-up, with a link to its pull request or its row in agent_tasks__list, which must exist before the merge.
 - Otherwise, if the pull request is still open, fix or decline them together with the other reviewers' findings. Skip what a newer commit has already fixed.
-  If you decline all of them, and codex hasn't yet approved a commit after you declined them, put each finding and your reason in the description, push an empty commit and run needed-reviews again: codex's approval settles them only if it could read your reasons.
+  If you decline all of them, put each finding and your reason in the description, push nothing, and run needed-reviews again: it has a reviewer read your reasons, if none has yet.
 - If it is merged, fix a real bug in a new pull request, and leave the rest.
 If the branch is named for another agent, pass this on to that agent. Nobody waits for an answer."""
 
