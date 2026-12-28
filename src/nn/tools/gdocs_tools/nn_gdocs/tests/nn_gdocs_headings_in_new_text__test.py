@@ -761,29 +761,35 @@ def test_as_many_lines_as_before_keep_each_paragraphs_kind_level_and_list(google
 
 
 @pytest.mark.parametrize(
-    ("write", "above", "link", "preserve_link"),
+    ("write", "above", "below", "link", "preserve_link"),
     [
-        ("edit", "Part\n", "Anna", True),
-        ("suggest", "Part\n", "Anna", True),
-        ("edit", "Part\n", f"[Anna]({URL})", True),
-        ("suggest", "Part\n", f"[Anna]({URL})", True),
-        ("suggest", "Part\n", f"[Anna]({URL})", False),
-        ("edit", "", "Anna", True),
-        ("suggest", "", "Anna", True),
+        ("edit", "Part\n", "\nLast", "Anna", True),
+        ("suggest", "Part\n", "\nLast", "Anna", True),
+        ("edit", "Part\n", "\nLast", f"[Anna]({URL})", True),
+        ("suggest", "Part\n", "\nLast", f"[Anna]({URL})", True),
+        ("suggest", "Part\n", "\nLast", f"[Anna]({URL})", False),
+        ("edit", "", "\nLast", "Anna", True),
+        ("suggest", "", "\nLast", "Anna", True),
+        ("edit", "Part\n", "", f"[Anna]({URL})", True),
     ],
-    ids=["direct", "suggested", "link_repeated", "link_repeated_suggested", "link_repeated_and_not_preserved", "first_line", "first_line_suggested"],
+    ids=[
+        *("direct", "suggested", "link_repeated", "link_repeated_suggested", "link_repeated_and_not_preserved"),
+        *("first_line", "first_line_suggested", "last_line_link_repeated"),
+    ],
     indirect=["write"],
 )
-def test_a_line_that_stays_the_same_keeps_its_comment_link_and_font(google, write, above, link, preserve_link) -> None:
+def test_a_line_that_stays_the_same_keeps_its_comment_link_and_font(google, write, above, below, link, preserve_link) -> None:
     kind = {"bullet": True} if above else {"style": "HEADING_1"}  # the line that stays is an item, or without a line above it in the text a heading
-    item = [google.text("See ", **kind), google.text("Anna", link=URL), google.text(" or "), google.text("x_y", font="Roboto Mono")]
+    item = [google.text("See 😀 ", **kind), google.text("Anna", link=URL), google.text(" or "), google.text("x_y", font="Roboto Mono")]
     doc = google.add(paragraph(google, "h2", "Part"), *item, google.text("\n", **kind), paragraph(google, "text", "Last"), google.text("End.\n"))
-    doc.comment_on("Anna or", "c1", "Ned")
-    start, end = doc.find("See Anna or x_y\n")
+    doc.comment_on("Anna", "c1", "Ned", up_to=" or") if below else doc.comment_on("or", "c1", "Ned")
+    start, end = doc.find("See 😀 Anna or x_y\n")
     before = copy.deepcopy(doc.tokens[start:end])
-    write("replace", f"{above}See Anna or x_y\nLast", f"{above.replace('Part', 'New')}See {link} or x_y\nNew last", preserve_link=preserve_link)
-    assert doc.lines() == [("h2", "New" if above else "Part"), ("bullet" if above else "h1", "See Anna or x_y"), ("text", "New last"), ("text", "End.")]
-    start, end = doc.find("See Anna or x_y\n")
+    old, new = f"{above}See 😀 Anna or x_y{below}", f"{above.replace('Part', 'New')}See 😀 {link} or x_y{below.replace('Last', 'New last')}"
+    write("replace", old, new, preserve_link=preserve_link)
+    stays, last = ("bullet" if above else "h1", "See 😀 Anna or x_y"), ("text", "New last" if below else "Last")
+    assert doc.lines() == [("h2", "New" if above else "Part"), stays, last, ("text", "End.")]
+    start, end = doc.find("See 😀 Anna or x_y\n")
     assert doc.tokens[start:end] == before
 
 

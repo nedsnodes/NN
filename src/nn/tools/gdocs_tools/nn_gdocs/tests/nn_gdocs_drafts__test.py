@@ -11,6 +11,7 @@ import pytest
 
 HEADER = "Owner: x · #edit\n"
 SUGGEST_HEADER = "Owner: x · #suggest\n"
+ANNA, BOLD = {"link": {"url": "https://example.com/anna"}}, {"bold": True}  # text styles
 
 
 @pytest.fixture
@@ -96,12 +97,15 @@ def test_ordinary_edits_of_every_kind_are_made(google, run_command, draft) -> No
 
 def test_only_the_changed_words_are_written(google, run_command, draft) -> None:
     doc = _doc(google, SUGGEST_HEADER)
+    doc.tokens.extend(google.text("Hi 😀 the old word stays.\n"))
+    before = doc.text()
     file = draft()
-    _edit(file, ("two", "2"), ("nine", "9"))
+    _edit(file, ("two", "2"), ("nine", "9"), ("old", "newer"))
     result = run_command("doc_draft_apply", str(file))
     assert result.state == "applied" and result.out["write_mode"] == "SUGGEST", result
-    assert "One two three" in doc.text(accepted=False) and "One 2 three" in doc.text(accepted=True)
-    assert [c["op"] for c in result.out["changes"]] == ["replace", "replace"] and all(c["suggestion_ids"] for c in result.out["changes"])
+    assert doc.text(accepted=False) == before
+    assert doc.text(accepted=True) == before.replace("two", "2").replace("nine", "9").replace("old", "newer")
+    assert [c["op"] for c in result.out["changes"]] == ["replace"] * 3 and all(c["suggestion_ids"] for c in result.out["changes"])
 
 
 def test_what_someone_typed_after_the_draft_was_saved_stays(google, run_command, draft) -> None:
@@ -716,6 +720,15 @@ def test_lines_that_a_table_was_to_replace_stay_when_someone_types_between_them(
     doc.someone_inserts("Bravo", "Xylophone.\n")
     result = run_command("doc_draft_apply", str(file))
     assert result.out["not_made"] and "Alpha one.\nXylophone.\nBravo two.\n" in doc.text(), (result, doc.text())
+
+
+def test_a_header_word_right_behind_a_link_changes_alone(google, run_command, draft) -> None:
+    doc = google.add(google.text("Parent: "), google.text("Some page", link="https://example.com/a"), google.text(" old · #suggest\nThe old text.\n"))
+    file = draft()
+    _edit(file, (" old · ", " new · "))
+    result = run_command("doc_draft_apply", str(file))
+    assert result.state == "applied" and not doc.suggestions, result
+    assert doc.view() == "Parent: [Some page](https://example.com/a) new · #suggest\nThe old text.\n"
 
 
 def test_a_link_on_a_second_header_line_that_someone_changes_between_the_writes_stays(google, run_command, draft) -> None:
@@ -1482,24 +1495,26 @@ def test_a_heading_whose_words_start_with_another_mark_is_refused(google, run_co
     _apply_refused(run_command, doc, file, "start with another mark")
 
 
-@pytest.mark.parametrize("header", [HEADER, SUGGEST_HEADER], ids=["edit", "suggest"])
-def test_words_whose_format_a_pending_suggestion_changes_are_left(google, run_command, draft, monkeypatch, header) -> None:
-    doc = google.add(google.text(header + "Ask "), google.text("Anna", link="https://example.com/anna"), google.text(" today.\nEnd.\n"))
-    as_json = doc.as_json
-
-    def with_suggestion(parameters):
-        out = as_json(parameters)
-        for tab in out.get("tabs") or []:
-            for element in tab["documentTab"]["body"]["content"]:
-                for part in (element.get("paragraph") or {}).get("elements", []):
-                    if part.get("textRun", {}).get("content") == "Anna":
-                        part["textRun"]["suggestedTextStyleChanges"] = {"suggest.old": {"textStyle": {"bold": True}}}
-        return out
-
-    monkeypatch.setattr(doc, "as_json", with_suggestion)
-    file = draft()
-    _edit(file, ("Anna", "Anne"))
-    _apply_refused(run_command, doc, file, "changes the format, link or kind")
+@pytest.mark.parametrize(
+    ("header", "link", "suggested", "old", "new"),
+    [
+        (HEADER, ANNA, ANNA | BOLD, "Anna", "Anne"),
+        (SUGGEST_HEADER, ANNA, ANNA | BOLD, "Anna", "Anne"),
+        (HEADER, {}, ANNA, "Ask Anna today", "Tell Bob now"),
+        (SUGGEST_HEADER, {}, BOLD, "Ask Anna today", "Tell Bob now"),
+    ],
+    ids=["edit", "suggest", "link_in_the_middle", "bold_in_the_middle_suggest"],
+)
+def test_words_whose_format_a_pending_suggestion_changes_are_left(google, run_command, draft, header, link, suggested, old, new) -> None:
+    doc = google.add(google.text(header + "Ask Anna today.\nEnd.\n"))
+    for token in doc.tokens[slice(*doc.find("Anna"))]:
+        token["text_style"], token["style_changes"] = link, {"suggest.old": suggested}
+    doc.add_thread("suggestion", "suggest.old", "The user")
+    file, before = draft(), doc.snapshot()
+    _edit(file, (old, new))
+    result = _apply_refused(run_command, doc, file, "changes the format, link or kind")
+    (not_made,) = result.out["not_made"]
+    assert new in not_made["line"] and doc.snapshot() == before, result
 
 
 def test_a_word_of_the_header_is_not_taken_for_a_list_item_that_reads_the_same(google, run_command, draft) -> None:
@@ -1573,9 +1588,9 @@ def test_a_hundred_reworded_paragraphs_do_not_take_long(google, run_command, dra
     doc = google.add(google.text(HEADER + "\n".join(paragraphs) + "\nEnd.\n"))
     file = draft()
     file.write_text(file.read_text().replace("word1", "term1"), encoding="utf-8")
-    began = time.monotonic()
+    began = time.process_time()  # the clock would also count the time in which the machine does other work
     assert run_command("doc_draft_apply", str(file), "--dry-run").state == "applied" and "word1" in doc.text()
-    assert time.monotonic() - began < 30
+    assert time.process_time() - began < 30
 
 
 _COPY = "It also writes a copy.\n"
