@@ -36,7 +36,8 @@ def tell_systemd_alive() -> None:
     if not address:
         return
     try:
-        with socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM | socket.SOCK_NONBLOCK) as notify:
+        with socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM) as notify:
+            notify.setblocking(False)
             notify.sendto(b"WATCHDOG=1", "\0" + address[1:] if address.startswith("@") else address)
     except OSError as error:
         print(f"daemon_loop: couldn't tell systemd that this program is alive: {error}", file=sys.stderr, flush=True)
