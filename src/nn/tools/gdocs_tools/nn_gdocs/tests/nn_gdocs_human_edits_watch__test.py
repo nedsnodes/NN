@@ -182,13 +182,19 @@ WHEN = pytest.mark.parametrize("while_running", [True, False], ids=["while_it_ru
 
 @WHEN
 @pytest.mark.parametrize(
-    "edit",
-    [_agent_replaces("four", "4"), _agent("edit-append", "--text", "\nThe last line."), _agent_makes_two_changes, _agent_applies_a_draft],
-    ids=["edit-replace", "edit-append", "doc_change_list_apply", "doc_draft_apply"],
+    "edits",
+    [
+        [_agent_replaces("four", "4")],
+        [_agent("edit-append", "--text", "\nThe last line.")],
+        [_agent_makes_two_changes],
+        [_agent_applies_a_draft],
+        [_agent_replaces("four", "4"), _agent_replaces("Delta 4", "Delta 5")],
+    ],
+    ids=["edit-replace", "edit-append", "doc_change_list_apply", "doc_draft_apply", "the_same_line_twice"],
 )
-def test_an_agents_own_edits_give_no_text_event(world, edit, while_running) -> None:
+def test_an_agents_own_edits_give_no_text_event(world, edits, while_running) -> None:
     before = world.doc.text()
-    found = _watch(world, [[edit], [_person(("or so ", "five."))], [_agent_replaces("or so", "about")]], while_running=while_running)
+    found = _watch(world, [edits, [_person(("or so ", "five."))], [_agent_replaces("or so", "about")]], while_running=while_running)
     assert found == [[], [["+ Echo or so five.", "- Echo five."]], []] and "Echo about five." in world.doc.text() != before, found
 
 
@@ -216,7 +222,7 @@ AGENT_TAKES_OUT = _agent_replaces("Bravo two.\nCharlie", "Charlie")
         ),
         ([AGENT_TAKES_OUT, _person(("Bravo two.\n", "Charlie")), AGENT_TAKES_OUT], ["- Bravo two."], ["+ Bravo two."]),
         ([_agent("edit-append", "--text", "\nDone."), _person(("Done.\n", "Bravo"))], ["+ Done."], []),
-        ([_person_types_while_the_command_runs], [NEW, "+ Delta 4."], ["- Delta four."]),
+        ([_person_types_while_the_command_runs], [NEW], ["- Delta four.", "+ Delta 4."]),
         ([_agent("suggest-replace", "--find", "four", "--replace", "4"), _person_accepts], ["+ Delta 4."], ["- Delta four."]),
         ([_agent_on_another_machine], ["+ Delta 4."], ["- Delta four."]),
     ],
