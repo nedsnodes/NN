@@ -4,12 +4,13 @@ Usage:
     uv run python -m nn.agent_systems.mini_agents.mini_agent_start SETUP --brief-file BRIEF --answer-file ANSWER
         [--base-dir DIR] [--cwd DIR] [--model MODEL] [--detach] [--dry-run]
 
-A setup (NODE__mini_agent_setup.json) is a JSON object with exactly these keys (tools, timeout_s and effort are optional):
+A setup (NODE__mini_agent_setup.json) is a JSON object with exactly these keys (files, tools, timeout_s and effort are optional):
     {"kind": "code-review", "model": "claude-sonnet-5-6", "files": ["AGENTS.md", "src/nn/pinfo/naming__AA.md"],
      "tools": ["Read", "Grep", "Glob"], "timeout_s": 900, "effort": "high"}
 Its files are relative paths inside --base-dir (default: the current folder), read in the listed order and joined
 into the context pack, whose sha256 names it. Byte-identical packs let the provider's cache serve the pack cheaply
-on every start after the first (NN Mini-Agent__hld). Without effort, how hard the model works is up to the claude version and login.
+on every start after the first (NN Mini-Agent__hld). Without files, the pack only names the kind, and the brief is all
+the mini-agent gets. Without effort, how hard the model works is up to the claude version and login.
 
 The pack becomes claude's system prompt (--system-prompt-file) and the brief goes on stdin. The mini-agent is
 read-only and isolated: claude runs with --safe-mode and --restricted, so no CLAUDE.md, hooks, skills, plugins or
@@ -70,6 +71,8 @@ MINI_AGENT_EFFORTS = get_args(MiniAgentEffort)
 MINI_AGENT_TMUX_TIMEOUT_S = 30
 # The pack's opening line, with {kind}; its master is in NN Agent Instructions. It is part of the pack's sha256.
 MINI_AGENT_START_PROMPT_FILE = Path(__file__).with_name("mini_agent_start__prompt.md")
+# The whole pack of a setup without files.
+MINI_AGENT_PACK_WITHOUT_FILES = "You are a mini-agent of kind {kind}. Your task brief follows as the user message.\n"
 # Not used here: run_cold_read imports it.
 NN_GDOCS_DEFAULT_BIN = Path.home() / ".local" / "share" / "nn-gdocs-venv" / "bin" / "nn-gdocs"
 # A mini-agent only reads (NN Mini-Agent__hld): claude's tools that run commands, write, or reach the web are refused.
@@ -105,7 +108,7 @@ class MiniAgentStartError(ValueError):
 class MiniAgentSetup:
     kind: str
     model: str
-    files: tuple[str, ...]
+    files: tuple[str, ...] = ()
     tools: tuple[str, ...] = ()
     timeout_s: int = MINI_AGENT_DEFAULT_TIMEOUT_S
     effort: MiniAgentEffort | None = None  # None: whatever claude defaults to
@@ -179,8 +182,8 @@ def read_mini_agent_setup(path: Path) -> MiniAgentSetup:
     model_problem = check_mini_agent_model(setup.model)
     if model_problem:
         raise MiniAgentStartError(f"setup {path}: {model_problem}")
-    if not setup.files or not all(setup.files):
-        raise MiniAgentStartError(f"setup {path}: files must be a non-empty list of paths")
+    if not all(name.strip() for name in setup.files):
+        raise MiniAgentStartError(f"setup {path}: files has a blank name; write a path there or remove it")
     for name in setup.files:
         file_problem = check_mini_agent_setup_file_path(name)
         if file_problem:
@@ -208,12 +211,14 @@ def build_mini_agent_context_pack(setup: MiniAgentSetup, base_dir: Path) -> Mini
         if not content.strip():
             raise MiniAgentStartError(f"context-pack file {path} is empty; fill it or remove it from the setup")
         parts.append(f"===== FILE: {name} =====\n{content.rstrip()}\n")
-    body = "\n".join(parts)
-    try:
-        header = read_prompt_file(MINI_AGENT_START_PROMPT_FILE, kind=setup.kind) + "\n\n"
-    except PromptFileError as exc:
-        raise MiniAgentStartError(str(exc)) from exc
-    text = header + body
+    if parts:
+        try:
+            header = read_prompt_file(MINI_AGENT_START_PROMPT_FILE, kind=setup.kind) + "\n\n"
+        except PromptFileError as exc:
+            raise MiniAgentStartError(str(exc)) from exc
+        text = header + "\n".join(parts)
+    else:
+        text = MINI_AGENT_PACK_WITHOUT_FILES.format(kind=setup.kind)
     return MiniAgentContextPack(text=text, sha256=hashlib.sha256(text.encode("utf-8")).hexdigest())
 
 

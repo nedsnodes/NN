@@ -22,10 +22,11 @@ from nn.common.tests.claude_output__common import claude_output
 
 
 def _setup(tmp_path: Path, **over) -> Path:
+    """over replaces values. None leaves the key out."""
     (tmp_path / "AGENTS.md").write_text("Always use worktrees.\n", encoding="utf-8")
     data = {"kind": "code-review", "model": "claude-sonnet-5-5", "files": ["AGENTS.md"], "tools": ["Read", "Grep"], "timeout_s": 60} | over
     path = tmp_path / "x__mini_agent_setup.json"
-    path.write_text(json.dumps(data), encoding="utf-8")
+    path.write_text(json.dumps({key: value for key, value in data.items() if value is not None}), encoding="utf-8")
     return path
 
 
@@ -88,7 +89,7 @@ def test_pack_is_byte_stable_and_changes_with_its_files(tmp_path: Path) -> None:
     [
         ({"kind": "Code Review"}, "kind must be"),
         ({"model": ""}, "model must be"),
-        ({"files": []}, "files must be"),
+        ({"files": ["AGENTS.md", " "]}, "files"),
         ({"model": "--dangerously-skip-permissions"}, "must not start with '-'"),
         ({"tools": ["mcp__x__y"]}, "only reads"),
         ({"tools": ["Read", "Bash"]}, r"tools \['Bash'\] are refused"),
@@ -166,9 +167,10 @@ def test_parse_answer_skips_trailing_non_json_blocks_and_blank_states() -> None:
     assert parse_mini_agent_answer('```json\n{"output_state": ""}\n```') is None
 
 
-def test_answered_writes_answer_file_and_feeds_brief_on_stdin(tmp_path: Path, capsys) -> None:
+@pytest.mark.parametrize("files", [["AGENTS.md"], [], None], ids=["a file", "an empty list", "no files key"])
+def test_answered_writes_answer_file_and_feeds_brief_on_stdin(tmp_path: Path, capsys, files: list[str] | None) -> None:
     runner = FakeRunner(stdout=claude_output('{"output_state": "approve", "findings": []}'))
-    code, out = _run(tmp_path, runner, capsys)
+    code, out = _run(tmp_path, runner, capsys, setup=_setup(tmp_path, files=files))
     assert (code, out["state"], out["output_state"]) == (0, "pass", "answered") and out["answer"]["output_state"] == "approve"
     saved = json.loads((tmp_path / "answer.json").read_text(encoding="utf-8"))
     assert (saved["state"], saved["output_state"]) == ("pass", "answered")
@@ -176,7 +178,8 @@ def test_answered_writes_answer_file_and_feeds_brief_on_stdin(tmp_path: Path, ca
     [(cmd, kwargs)] = runner.calls  # it runs nothing beside claude, so it posts nothing
     assert cmd[0] == "claude" and kwargs["input"].startswith("Review this.")
     pack_file = Path(cmd[cmd.index("--system-prompt-file") + 1])
-    assert pack_file.read_text(encoding="utf-8").startswith("You are a mini-agent of kind code-review.")
+    pack = pack_file.read_text(encoding="utf-8")
+    assert pack.startswith("You are a mini-agent of kind code-review.") and ("Always use worktrees." in pack) is bool(files)
 
 
 def test_answered_keeps_the_reply_text_before_the_json_block(tmp_path: Path, capsys) -> None:
