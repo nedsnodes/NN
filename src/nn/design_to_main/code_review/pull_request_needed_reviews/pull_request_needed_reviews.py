@@ -61,6 +61,7 @@ from nn.design_to_main.code_review.pull_request_codex_review.pull_request_codex_
     PULL_REQUEST_CODEX_REVIEW_TOOL,
 )
 from nn.design_to_main.code_review.pull_request_mini_agent_review.pull_request_mini_agent_review import (
+    CLAUDE_USAGE_LIMIT_PATTERN,
     PULL_REQUEST_MINI_AGENT_REVIEW_GITHUB_APP,
     hash_description,
     parse_description_line,
@@ -121,7 +122,12 @@ UNAWAITED_AGY_HELP = (
 EXIT_CODE_HELP = " Exit 0 if the head has the approvals it needs and no request for changes on it is open and it doesn't conflict (with --dry-run: if it could plan), 1 if not, 2 if it could not tell. Do what next_step says also after exit 0: a late request by agy on an earlier commit may still need an answer."
 
 CLAUDE_FAILED_STEP = (
-    "For Claude's review, do what the reasons say. No PR merges without it, so if they neither name somebody to tell nor say that nobody needs to be told, message code_review_system_manager."
+    "For Claude's review, do what the reasons say. No PR merges without it, so if they name nobody to tell, message code_review_system_manager."
+)
+
+CLAUDE_LIMIT_STEP = (
+    "Claude's review has to wait until the usage limit that the reasons name resets. Then run this command again, and not before. "
+    "nn-leader gets a message about it by itself, so tell nobody."
 )
 
 Runner = Callable[..., subprocess.CompletedProcess]
@@ -528,6 +534,8 @@ def list_reviews(state: ReviewState, summaries: dict[str, str | None]) -> list[d
 def build_next_step(result: NeededReviewsResult, state: ReviewState, unread: PostedReview | None, description: str | None) -> str:
     """What code_review__runbook has the author do now."""
     failed = [r["reviewer"] for r in result.couldnt_review]
+    claude_reasons = " ".join(reason for r in result.couldnt_review if r["reviewer"] == "claude" for reason in r["reasons"])
+    claude_step = CLAUDE_LIMIT_STEP if CLAUDE_USAGE_LIMIT_PATTERN.search(claude_reasons) else CLAUDE_FAILED_STEP
     note = "".join(f"Note on the PR that {name} couldn't review. " for name in failed if name in state.seconds)
     if result.output_state == "approve":
         return (
@@ -540,9 +548,9 @@ def build_next_step(result: NeededReviewsResult, state: ReviewState, unread: Pos
         return f"Wait until the review by {' and '.join(result.still_running)} that is already running has ended, then run this command again. Push nothing before that."
     if state.open_requests:
         step = build_open_request_step(state, failed, description)
-        return f"{note}{step} {CLAUDE_FAILED_STEP}" if "claude" in failed else f"{note}{step}"
+        return f"{note}{step} {claude_step}" if "claude" in failed else f"{note}{step}"
     if "claude" in failed:
-        return CLAUDE_FAILED_STEP
+        return claude_step
     if "claude" in state.on_head and all(n in failed for n in state.seconds):
         return "No PR merges without codex's or agy's approval, and neither could review. Leave the pull request open, and tell nn-leader."
     if stuck := [n for n in state.undecided if n in failed]:
