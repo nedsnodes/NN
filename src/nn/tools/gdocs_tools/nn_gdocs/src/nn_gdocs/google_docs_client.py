@@ -1575,13 +1575,13 @@ def plan_replacement(
             options = {"preserve_link": preserve_link, "names": names, "tab_id": tab_id, "tab_id_only": tab_id_only, "without_items": without_items}
             narrowed = plan_replacement(raw, inner, find="\n".join(old), text="\n".join(new), verdict=verdict, **options)
             left_out = {*range(above), *range(len(new_lines) - below, len(new_lines))}
-            # Not if a mark in one of them says that new lines without one are normal text, or if a numbered line joins a list only beside one of them.
-            # Nor if the doc has such a mark as typed text, which becomes a real one.
+            # Not if a mark in one of them makes new lines without one normal text in place of items or headings, or if a numbered line joins a list
+            # only beside one of them. Nor if the doc has such a mark as typed text, which becomes a real one.
             stay = all(planned._outer_line_stays(n, old_lines, new_lines) for n in left_out & planned.marked_lines)
             has_same_numbers = {n + above for n in narrowed.numbers.lines} == planned.numbers.lines - left_out
             # New lines without a mark join a list only if the whole change, with the lines that are left out, is inside it.
             joins_list = len(new) > 1 and narrowed._continues_list and not planned._continues_list
-            is_same_kind = narrowed.is_marked or not left_out & planned.marked_lines
+            is_same_kind = narrowed.is_marked or not left_out & planned.marked_lines or narrowed.first.kind == narrowed.last.kind == "normal_text"
             if stay and has_same_numbers and is_same_kind and not (joins_list and last.bulleted):
                 return replace(planned, narrowed=replace(narrowed, ends_list=joins_list), lines_above=above, lines_below=below)
     if not names or is_same:
