@@ -70,6 +70,7 @@ from nn_gdocs.doc_text_index import (
     find_header_last_edit_range,
     find_text_range,
     has_code_font,
+    has_words_in_code_font,
     is_item_with_mark,
     loses_header_lines,
     paragraph_at,
@@ -829,6 +830,46 @@ def _named_style_requests(rng: dict[str, Any], named_style: str) -> list[dict[st
     return [{"updateParagraphStyle": {"range": rng, "paragraphStyle": {"namedStyleType": named_style}, "fields": "namedStyleType"}}]
 
 
+def _keep_look_of_paragraph(requests: list[dict[str, Any]], start: int, tab_id: str | None) -> list[dict[str, Any]]:
+    """These requests, which give the paragraph that starts at ``start`` a named style, without the loss of its look.
+
+    With a named style, Google takes away each look that all words of the paragraph share, such as bold, a color or a font, but not a link.
+    So a plain spare character stands in front of them meanwhile. Text that is put in where one was deleted gets the look of that one, so
+    another spare character, with the look of the words, stands in front and goes last.
+    """
+
+    def spare(at: int) -> dict[str, Any]:
+        return {"insertText": {"location": {"index": at, **({"tabId": tab_id} if tab_id else {})}, "text": "."}}
+
+    first, plain = _api_range(start, start + 1, tab_id), _api_range(start + 1, start + 2, tab_id)
+    return [
+        spare(start),
+        spare(start + 1),
+        {"updateTextStyle": {"range": plain, "textStyle": {}, "fields": "*"}},
+        *requests,
+        {"deleteContentRange": {"range": plain}},
+        {"deleteContentRange": {"range": first}},
+    ]
+
+
+def _code_look_requests(
+    requests: list[dict[str, Any]], base_index: int, plain_text: str, names: NamesFound, look: dict[str, Any] | None, tab_id: str | None
+) -> list[dict[str, Any]]:
+    """Give new text at ``base_index`` the font and color of code back that ``requests`` clear, themselves or by a named style.
+
+    Not where ``names`` clears them. See ``_keep_look_of_paragraph``.
+    """
+    clears_look = any(
+        "namedStyleType" in r.get("updateParagraphStyle", {}).get("fields", "") or r.get("updateTextStyle", {}).get("fields") == "*" for r in requests
+    )
+    if not look or not clears_look:
+        return []
+    text = plain_text.rstrip("\n")
+    code = names.keeps_font if names.clears_font else [(len(text) - len(text.lstrip("\n")), utf16_len(text))]
+    styles = [(start, end, look) for start, end in code if start < end]  # Google refuses the empty range of an empty line
+    return _text_style_requests(base_index, plain_text, styles, "foregroundColor,weightedFontFamily", tab_id)
+
+
 def _bullet_requests(rng: dict[str, Any], *, starts_list: bool) -> list[dict[str, Any]]:
     """Make a paragraph a list item. With ``starts_list`` it is at the top level even right below a nested item.
 
@@ -1015,6 +1056,7 @@ def build_replace_requests(
     continues_list: bool = False,
     clears_styles: Collection[str] = (),
     makes_numbered_lists: bool = True,
+    code_look: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Build an atomic batchUpdate payload that works cleanly in both EDIT and SUGGEST mode.
 
@@ -1027,7 +1069,7 @@ def build_replace_requests(
     ``Replacement`` splits them first. With ``leaves_list``, the list item that ``target`` is in stops being one in the same
     write, so new lines without a mark are normal text, not more items. ``continues_list``: see ``build_list_paragraph_requests``.
     ``clears_styles`` names what the new text must not take over from the text beside it, such as bold.
-    ``makes_numbered_lists``: see ``build_list_paragraph_requests``.
+    ``makes_numbered_lists``: see ``build_list_paragraph_requests``. ``code_look`` is the font and color of ``target``, if it is code.
     """
     _validate_not_protected_boundary(target, operation="replace")
     new = parse_new_text(replacement, place, at_start=at_paragraph_start, lists=lists)
@@ -1036,6 +1078,10 @@ def build_replace_requests(
         raise ValueError("Replacement text must not become empty after normalizing stripped characters; pass an empty string explicitly to delete.")
     requests: list[dict[str, Any]] = []
     if plain_replacement:
+        in_headings = heading_lines_after_write(
+            plain_replacement, list_lines=list_lines | numbers.lines, headings=headings, place=place, last_line_ends_paragraph=at_paragraph_end
+        )
+        names = find_names(plain_replacement, inline_links, in_headings)
         text_styles: list[dict[str, Any]] = []
         if clears_styles:
             text_styles += _text_style_requests(
@@ -1052,13 +1098,7 @@ def build_replace_requests(
             preserve_link=preserve_link,
             is_suggestion=write_mode == "SUGGEST",
             link_goes_on=target.link_goes_on,
-            names=find_names(
-                plain_replacement,
-                inline_links,
-                heading_lines_after_write(
-                    plain_replacement, list_lines=list_lines | numbers.lines, headings=headings, place=place, last_line_ends_paragraph=at_paragraph_end
-                ),
-            ),
+            names=names,
         )
         # The old words are deleted last, so that the indexes of the new text are the same in EDIT and SUGGEST modes.
         requests = _build_text_requests(
@@ -1076,6 +1116,7 @@ def build_replace_requests(
             makes_numbered_lists=makes_numbered_lists,
             tab_id=target.tab_id,
         )
+        requests += _code_look_requests(requests, target.end_index, plain_replacement, names, code_look, target.tab_id)
     # A bullet for the first new line goes on the paragraph that the old words still start. Google would delete their tabs, and so move every index.
     tabbed = target.text.rpartition("\n")[2][:60]
     makes_first_item = 0 in numbers.new_lists or any(
@@ -1139,14 +1180,18 @@ class Replacement:
         if self.verdict:
             return self.verdict.code_font
         first, last = self.first, self.last
-        if self.is_same or not self.plain_text.strip() or first.fence or first.in_code_block or last.in_code_block:
+        if self.is_same or not self.plain_text.strip() or first.in_code_block or last.in_code_block:
             return None
-        words = split_at_line_breaks(self.raw, self.target, tab_id=self.tab_id, tab_id_only=self.tab_id_only)
+        if not has_words_in_code_font(_tab_body(self.raw, self.tab_id, self.tab_id_only), self.target):
+            return None  # nearly always, and the rest takes time in a long doc
+        words = self._words
         if len(words) == 1 and self.settled.tail and self._paragraph_stays(self.settled.rest_of(self.settled.text.split("\n")), self.last):
             return None  # all that is new joins the list below
         lines = self.plain_text.split("\n")
         changed = range(len(words)) if self._replaced_lines is None else self._replaced_lines
         replaced = [words[n] for n in changed]
+        if not replaced or self._place_at(replaced[0].start_index).fence:
+            return None
         is_whole_start = 0 not in changed or first.at_start or (first.at_text_end and not words[0].text)
         is_whole_end = len(words) - 1 not in changed or last.at_text_end or (last.at_start and not words[-1].text)
         # The paragraphs whose font new lines take: see build_requests.
@@ -1166,11 +1211,15 @@ class Replacement:
         return "kept" if len(lines) != len(words) and not is_all_fenced else None
 
     @functools.cached_property
+    def _words(self) -> list[TextRange]:
+        """The words that go in each paragraph."""
+        return split_at_line_breaks(self.raw, self.target, tab_id=self.tab_id, tab_id_only=self.tab_id_only)
+
+    @functools.cached_property
     def _replaced_lines(self) -> Collection[int] | None:
         """With as many new lines as paragraphs, and more than one: the numbers of those that aren't the same as before."""
-        words = split_at_line_breaks(self.raw, self.target, tab_id=self.tab_id, tab_id_only=self.tab_id_only)
         lines = _normalize_docs_text(self.text, keeps_number_marks=True).split("\n")
-        return self._lines_that_change(words, lines, self._fences(lines)).keys() if 1 < len(lines) == len(words) else None
+        return self._lines_that_change(self._words, lines, self._fences(lines)).keys() if 1 < len(lines) == len(self._words) else None
 
     def _paragraph_stays(self, text: str, place: ParagraphPlace) -> bool:
         """Whether this new text, without the lines that join the list below, leaves the one paragraph that it replaces as it is."""
@@ -1185,10 +1234,12 @@ class Replacement:
     @property
     def font_to_tell(self) -> CodeFontVerdict | None:
         """What to tell the caller about the font. With a verdict, only if the text lands in code."""
-        if not self.code_font or self.verdict and not self._lands_in_code(self.target.start_index, self.target.end_index):
+        if self.verdict:
+            return self.verdict if self._lands_in_code(self.target.start_index, self.target.end_index) else None
+        if not self.code_font:
             return None
         text = "\n".join(line for n, line in enumerate(self.plain_text.split("\n")) if self._replaced_lines is None or n in self._replaced_lines)
-        return self.verdict or CodeFontVerdict(self.code_font, text)
+        return CodeFontVerdict(self.code_font, text)
 
     @property
     def restyles_last_paragraph(self) -> bool:
@@ -1397,6 +1448,9 @@ class Replacement:
         the last are whole lines above the paragraph. Without ``keeps_styles``, the text doesn't take over bold or
         italic that only some of the old words have.
         """
+        body = _tab_body(self.raw, self.tab_id, self.tab_id_only)
+        code_look = code_look_at(body, words.end_index - 1)
+        code_look = code_look if code_look and self._is_code(words) else None
         return build_replace_requests(
             words,
             text,
@@ -1408,8 +1462,9 @@ class Replacement:
             find_names=self._find_names_at(words.start_index, words.end_index, place.fence, only_link=only_link),
             leaves_list=leaves_list,
             continues_list=continues_list,
-            clears_styles=() if keeps_styles else styles_not_to_take(_tab_body(self.raw, self.tab_id, self.tab_id_only), self.target, words.end_index),
+            clears_styles=() if keeps_styles else styles_not_to_take(body, self.target, words.end_index),
             makes_numbered_lists=makes_numbered_lists,
+            code_look=code_look,
         )["requests"]
 
     def _find_names_at(self, start: int, end: int, fence: str | None, *, only_link: bool = False) -> NameFinder:
@@ -1420,8 +1475,9 @@ class Replacement:
 
     def _around(self, start: int, end: int, fence: str | None) -> TextAround:
         """What new text for that range lands in. Text that drops the font of code there counts as ordinary text."""
+        fence = self.verdict.fence if self.verdict else fence  # the other changes can add or take away the lines of one
         around = replace(text_around(_tab_body(self.raw, self.tab_id, self.tab_id_only), start, end), fence=fence)
-        return self.names.without_code_font(around, self.verdict and self.verdict.fence) if self.names and self.code_font == "dropped" else around
+        return self.names.without_code_font(around) if self.names and self.code_font == "dropped" else around
 
     def _lands_in_code(self, start: int, end: int) -> bool:
         return self.names is not None and self.names.takes_code_font(text_around(_tab_body(self.raw, self.tab_id, self.tab_id_only), start, end))
@@ -1543,7 +1599,7 @@ def build_paragraph_kind_requests(place: ParagraphPlace, kind: str, *, start: in
     new = place_of_kind(place, kind)
     rng = _api_range(start, start + 1, tab_id)
     keeps_bullet = kind == "bullet" and place.bulleted and not place.numbered  # its nesting would go with it
-    return _paragraph_requests(
+    requests = _paragraph_requests(
         rng,
         named_style=new.named_style if new.named_style != place.named_style else None,
         leaves_list=place.bulleted and not keeps_bullet,  # new bullets on a numbered item would keep its numbers
@@ -1551,6 +1607,7 @@ def build_paragraph_kind_requests(place: ParagraphPlace, kind: str, *, start: in
         is_item=kind == "bullet",
         bullets=_bullet_requests(rng, starts_list=place.below_nested) if kind == "bullet" and not keeps_bullet else [],
     )
+    return _keep_look_of_paragraph(requests, start, tab_id) if new.named_style != place.named_style else requests
 
 
 def place_of_kind(place: ParagraphPlace, kind: str) -> ParagraphPlace:
@@ -1588,7 +1645,7 @@ def build_insert_after_requests(
     ``anchor.end_index`` starts a paragraph and ``at_paragraph_end`` that it is that
     paragraph's closing newline. ``place`` is ``anchor.end_index`` in the doc; without it, ``# `` lines stay as typed.
     With ``ends_list``, new lines without a mark below a list item are normal text, not more items.
-    ``code_look`` is the font and color to give the text where ``find_names`` doesn't clear them.
+    ``code_look`` is the font and color of the code that the text belongs to, if there is any.
     """
     if not text:
         raise ValueError("Inserted text must not be empty.")
@@ -1624,10 +1681,7 @@ def build_insert_after_requests(
         ends_list=ends_list,
         tab_id=anchor.tab_id,
     )
-    if code_look:
-        code = names.keeps_font if names.clears_font else [(0, utf16_len(plain_text.rstrip("\n")))]
-        styles = [(start, end, code_look) for start, end in code if start < end]  # Google refuses the empty range of an empty line
-        requests += _text_style_requests(anchor.end_index, plain_text, styles, "foregroundColor,weightedFontFamily", anchor.tab_id)
+    requests += _code_look_requests(requests, anchor.end_index, plain_text, names, code_look, anchor.tab_id)
     write_control: dict[str, Any] = {"writeMode": write_mode}
     if required_revision_id:
         write_control["requiredRevisionId"] = required_revision_id
@@ -1646,19 +1700,21 @@ def build_insertion(
     find_names_at: Callable[[int], NameFinder],
     ends_list: bool = False,
     place: ParagraphPlace | None = None,
+    replaces_code: bool = False,
     tab_id: str | None = None,
     tab_id_only: bool = False,
 ) -> list[dict[str, Any]]:
     """The requests that insert ``settled`` text after ``anchor``, and those of its lines that join a list beside it at that list's item.
 
-    ``place`` is the anchor's end, if another change gives that paragraph another kind."""
+    ``place`` is the anchor's end, if another change gives that paragraph another kind. With ``replaces_code``, the text and other changes
+    replace the code there together."""
     requests: list[dict[str, Any]] = []
     for index, text in settled.pieces(anchor.end_index):
         is_moved = index != anchor.end_index
         old = paragraph_at(raw, index, tab_id=tab_id, tab_id_only=tab_id_only)
         here = old if is_moved or place is None else place
-        # Google takes the font off code that becomes a heading, so lines put above it can't take it from there.
-        code_look = code_look_at(_tab_body(raw, tab_id, tab_id_only), index) if here.at_start and here.in_heading and not old.in_heading else None
+        is_code = replaces_code or here.at_start and not old.in_heading  # what is only added beside a heading in the font of code is ordinary text
+        code_look = code_look_at(_tab_body(raw, tab_id, tab_id_only), index if here.at_start else index - 1) if is_code else None
         requests += build_insert_after_requests(
             TextRange(index, index, tab_id=anchor.tab_id, ends_in_link=True) if is_moved else anchor,
             text,

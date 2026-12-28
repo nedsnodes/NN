@@ -438,7 +438,7 @@ def plan_doc_changes(
         return names.at(text_around(body, start, end)) if names else find_no_names
 
     def find_names_off_code_at(fence: str | None, start: int, end: int) -> NameFinder:
-        return names.at(names.without_code_font(text_around(body, start, end), fence)) if names else find_no_names
+        return names.at(names.without_code_font(replace(text_around(body, start, end), fence=fence))) if names else find_no_names
 
     write_mode, mode_reason = resolve_write_mode(raw, mode, tab_id, tab_id_only)
     if header_only:
@@ -578,7 +578,9 @@ def plan_doc_changes(
                     around, drops_font = text_around(body, *span), verdict is not None and verdict.code_font == "dropped"
                     tells_font = verdict and names and names.takes_code_font(around)
                     if names:
-                        text = names.write_out_short_links(text, around=names.without_code_font(around, verdict.fence) if verdict and drops_font else around)
+                        text = names.write_out_short_links(
+                            text, around=names.without_code_font(replace(around, fence=verdict.fence)) if verdict and drops_font else around
+                        )
                     loc = _locate_insertion(
                         raw,
                         target,
@@ -734,6 +736,7 @@ def _locate_insertion(
         write_mode=write_mode,
         find_names_at=lambda index: find_names_at(index, index),
         ends_list=ends_list,
+        replaces_code=font is not None,
         tab_id=tab_id,
         tab_id_only=tab_id_only,
     )

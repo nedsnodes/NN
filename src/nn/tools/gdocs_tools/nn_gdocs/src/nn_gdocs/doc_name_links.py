@@ -461,9 +461,9 @@ class DocNameLinker:
         """Whether text there would take the font of code, or stands in one of Google's code blocks."""
         return around.is_code and not self.takes_green(around)
 
-    def without_code_font(self, around: TextAround, fence: str | None = None) -> TextAround:
+    def without_code_font(self, around: TextAround) -> TextAround:
         """The same place, for text that counts as ordinary text and must not take the font of code there, but for its lines in a code fence."""
-        return replace(around, is_code=False, drops_font=True, fence=around.fence or fence) if self.takes_code_font(around) else around
+        return replace(around, is_code=False, drops_font=True) if self.takes_code_font(around) else around
 
     def only_font_at(self, around: TextAround) -> NameFinder:
         """The NameFinder for text whose names and terms stay plain, but that mustn't take the font of a green term before it."""

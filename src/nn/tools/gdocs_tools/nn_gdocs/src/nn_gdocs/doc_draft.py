@@ -873,7 +873,8 @@ class _ChangeFinder:
         self._take_verdict(self.verdicts_above.get(n), at)
         above = self._line_above(n, gone)
         gone.discard(above)
-        place = above + 1
+        is_with_code = n < len(self.lines) and self._starts_with_reworded_code(n)
+        place = n if is_with_code else above + 1
         table = above - 1 if above > 0 and self.lines[above].newline_at is None and not self.lines[above].cells else above  # over the row of dashes
         rows = 0
         if above >= 0 and self.lines[table].cells:
@@ -921,7 +922,7 @@ class _ChangeFinder:
             # The empty line that Google keeps at the end takes the new text, below any that was added above it.
             self._insert_lines(newline_at, "\n" + text if newline_at in self.inserts else text, new[0])
             return
-        if below and n == place and self._starts_with_reworded_code(n):
+        if below and is_with_code:
             self._insert_lines(below.start, text + "\n", new[0], **ends_list)
             return
         if newline_at is not None and not self._follows_block(above):
