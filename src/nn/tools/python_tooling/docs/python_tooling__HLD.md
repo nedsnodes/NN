@@ -1,6 +1,8 @@
 # NN Python Tooling & Pre-Tool Hooks
 
-**Parent:** [**tools\_\_AA**](../../tools__AA.md) *· Exports To: src/nn/tools/python\_tooling/docs/python\_tooling\_\_HLD.md* · `Owner: tools_manager` · `Status: #raw · #suggest` · #last\_fast\_review: 2026-12-05T01:03Z · #last\_full\_review: 2026-12-05T01:03Z Related: [NN AGENTS.md](../../../../../AGENTS.md) · [github\_accounts\_and\_tokens\_\_HLD](../../../identity_and_security/docs/github_accounts_and_tokens__HLD.md) · [directory\_structure\_\_AA](../../../pinfo/directory_structure/directory_structure__AA.md) · [setup\_\_AA](../../../operations/setup/setup__AA.md) · [NN\_glossary](../../../pinfo/glossaries/docs/NN_glossary.md)
+Owner: tools_manager
+
+**Parent:** [**tools\_\_AA**](../../tools__AA.md) `· #suggest` Related: [NN AGENTS.md](../../../../../AGENTS.md) · [github\_accounts\_and\_tokens\_\_HLD](../../../identity_and_security/docs/github_accounts_and_tokens__HLD.md) · [directory\_structure\_\_AA](../../../pinfo/directory_structure/directory_structure__AA.md) · [setup\_\_AA](../../../operations/setup/setup__AA.md) · [NN\_glossary](../../../pinfo/glossaries/docs/NN_glossary.md)
 
 ---
 

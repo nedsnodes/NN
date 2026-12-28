@@ -1,4 +1,6 @@
-Parent: [NN\_\_AA](../../../../NN__AA.md) · Exports To: src/nn/common/docs/root\_cause.md · Owner: code\_review\_system\_manager · Status: #raw · #edit · #last\_edit: 2026-12-27T21:48Z · #last\_fast\_review: 2026-12-27T07:29Z · #last\_full\_review: 2026-12-25T22:55Z
+Owner: code_review_system_manager
+
+Parent: [NN\_\_AA](../../../../NN__AA.md)
 
 Related: [NN\_glossary](../../pinfo/glossaries/docs/NN_glossary.md) · [code\_review\_\_runbook](../../design_to_main/code_review/docs/code_review__runbook.md)
 
@@ -26,7 +28,7 @@ What to do depends on where the cause is. You don't need to say which of these r
 | **Where the cause is** | **What to do** |
 | --- | --- |
 | Something we can change: code, tools, docs, instructions, data, settings, or a decision nobody has made | Fix it there. If only the user can (a payment, a sign-in, an account), tell nn-leader at once, and look for a change that makes it unnecessary next time |
-| Something we can't change: an outside tool, API, model, hardware or network that doesn't work as we expected | Make our side cope with it or stop depending on it (this counts as the root-cause fix), add a test that notices when it changes (`outside_dependency_test` in [NN\_glossary](../../pinfo/glossaries/docs/NN_glossary.md)), and, if it is a defect, report it to its owner |
+| Something we can't change: an outside tool, API, model, hardware or network that doesn't work as we expected | Make our side cope with it or stop depending on it (this counts as the root-cause fix), add a test that notices when it changes (`outside_dependency_test` in [NN\_glossary](../../pinfo/glossaries/docs/NN_glossary.md)), and, if it is a defect, report it to its owner once the user has approved the message (AGENTS) |
 | Something outside that is down for now, such as GitHub or a service whose credits ran out | Tell the user through nn-leader, and do other work until it is over. Cope with it in our code only if it keeps happening |
 
 ## 3. How to Find a Root Cause

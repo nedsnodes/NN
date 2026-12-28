@@ -1,6 +1,8 @@
 # naming\_\_AA
 
-Parent: [pinfo\_\_AA](./pinfo__AA.md) *· Exports To: src/nn/pinfo/naming\_\_AA.md* · Owner: pinfo\_manager · Status: #live · #suggest · #last\_fast\_review: 2026-12-27T14:49Z · #last\_full\_review: 2026-12-24T19:15Z · #last\_user\_approval: 2026-12-24T19:15Z
+Owner: pinfo_manager
+
+Parent: [pinfo\_\_AA](./pinfo__AA.md) · #live · #suggest
 
 **Related:** [directory\_structure\_\_AA](./directory_structure/directory_structure__AA.md) · [NN\_glossary](./glossaries/docs/NN_glossary.md)
 

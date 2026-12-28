@@ -1,4 +1,6 @@
-Parent: [NN\_\_AA](../../../../NN__AA.md) · Exports To: src/nn/common/docs/NN\_principles.md · Owner: pinfo\_manager · Status: #live · #suggest · #last\_edit: 2026-12-27T21:49Z · #last\_fast\_review: 2026-12-26T23:00Z · #last\_full\_review: pending · #last\_user\_approval: 2026-12-23T00:33Z
+Owner: pinfo_manager
+
+Parent: [NN\_\_AA](../../../../NN__AA.md) · #live · #suggest
 
 Related: [NN\_glossary](../../pinfo/glossaries/docs/NN_glossary.md), which defines the terms used here · [naming\_\_AA](../../pinfo/naming__AA.md)
 

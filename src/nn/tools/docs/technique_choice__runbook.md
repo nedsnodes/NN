@@ -1,4 +1,6 @@
-Parent: [tools\_\_AA](../tools__AA.md) · Exports To: src/nn/tools/docs/technique\_choice\_\_runbook.md · Owner: meta\_tools\_manager · Status: #raw · #edit · #last\_edit: 2026-12-27T10:02Z · #last\_fast\_review: 2026-12-26T05:26Z · #last\_full\_review: 2026-12-26T05:26Z
+Owner: meta_tools_manager
+
+Parent: [tools\_\_AA](../tools__AA.md)
 
 Related: [tool\_and\_meta\_tool\_writing\_\_AA](../tool_and_meta_tool_writing__AA.md) · [efficiency\_\_AA](../../operations/efficiency/efficiency__AA.md) · [agent\_instructions\_\_AA](../../agent_systems/agent_instructions/agent_instructions__AA.md) · [agent\_context\_loading\_\_best\_practices](../../agent_systems/agent_instructions/docs/agent_context_loading__best_practices.md) · [runbook\_writing\_\_runbook](../../pinfo/docs_system/docs/runbook_writing__runbook.md) · [meta\_tools\_\_HLD](../meta_tools/docs/meta_tools__HLD.md)
 

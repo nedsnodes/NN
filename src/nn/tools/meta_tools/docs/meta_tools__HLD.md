@@ -1,4 +1,6 @@
-Parent: [meta\_tools\_\_AA](../meta_tools__AA.md) · Exports To: src/nn/tools/meta\_tools/docs/meta\_tools\_\_HLD.md · Owner: meta\_tools\_manager · Status: #raw · #edit · #last\_edit: 2026-12-27T21:34Z · #last\_fast\_review: 2026-12-26T16:40Z · #last\_full\_review: 2026-12-26T04:39Z
+Owner: meta_tools_manager
+
+Parent: [meta\_tools\_\_AA](../meta_tools__AA.md)
 
 Related: [tools\_\_list](../../tools__list.md) · [NN\_glossary](../../../pinfo/glossaries/docs/NN_glossary.md) · [tool\_and\_meta\_tool\_writing\_\_AA](../../tool_and_meta_tool_writing__AA.md) · [mini\_agents\_\_HLD](../../../agent_systems/mini_agents/docs/mini_agents__HLD.md) · [benchmark\_systems\_\_AA](../../../benchmark_systems/benchmark_systems__AA.md) · [agent\_tasks\_\_HLD](../../../agent_systems/agent_tasks/docs/agent_tasks__HLD.md) · [efficiency\_\_AA](../../../operations/efficiency/efficiency__AA.md) · [meta\_tools\_\_AA](../meta_tools__AA.md)
 
@@ -90,12 +92,12 @@ Don't build these, because each would save too little:
 
 ### 4.1 The Job, Its Skill and Its Meta-Tool
 
-A job on agent\_jobs\_\_list (Drive only) that has a meta-tool also gets a skill, and the skill starts the meta-tool. Agents are then likelier to use the meta-tool, because the skill's description is loaded in every session and says when to use it.
+A job on agent\_jobs\_\_list (Drive only) that has a meta-tool also gets a skill, and the skill starts the meta-tool. Agents are then likelier to use the meta-tool, because the skill's description is loaded in every session and says when to use it. The exception is a meta-tool that code always starts: it needs no skill.
 
 - The job, the skill and the meta-tool share one name, such as rename\_or\_move\_everywhere (with hyphens in the skill's name). The skill's body is little more than the command to run and what to do with the result.
 - The job list will get a column that names the skill and the meta-tool that cover each job today, if any.
 - A job gets a skill only when it has a meta-tool, or fixed steps that agents get wrong. Jobs such as think\_with\_user get none. Each description adds about 90 tokens to every session.
-- When a candidate is built, its skill is part of it. Its trial also counts how often agents use it without being told to.
+- When a candidate is built, its skill, if it needs one, is part of it. Its trial also counts how often agents use it without being told to.
 
 ## 5. State Machine Language
 
