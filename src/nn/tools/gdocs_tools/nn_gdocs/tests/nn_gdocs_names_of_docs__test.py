@@ -331,6 +331,8 @@ IN_PLACE_OF_CODE = {
     "between_new_fences": ("suggest", "$ old", "old", "```\n- tools__contract\n```", "$ ```\n$ - tools__contract\n$ ```", None),
     "more_plain_lines": ("change_list", "$ old", "old", "cat tools__contract\nls", "$ cat tools__contract\n$ ls", "kept"),
     "more_plain_lines_below_an_item": ("edit", "- first\n$ old", "old", "cat tools__contract\nls", "first\n$ cat tools__contract\n$ ls", "kept"),
+    "lines_that_end_with_the_line_break": ("edit", "$ old\nplain", "old\n", "a\nb\n", "$ a\n$ b\nplain", "kept"),
+    "new_fences_between_an_item_and_a_heading": ("edit", "$ old", "old", "- x\n```\n- code\n```\n# y", "x\n$ ```\n$ - code\n$ ```\ny", "dropped"),
     "draft_item_with_the_old_words": ("draft", "$ old", "old", "- old tools__contract", "old <tools__contract>", "dropped"),
     "draft_neighbors": ("draft", "$ old\n$ low", "old\nlow", "- tools__contract\nlow NN Glossary", "<tools__contract>\nlow <NN Glossary>", "dropped"),
     "draft_same_line_between": (
@@ -527,7 +529,8 @@ def test_new_text_in_place_of_code_stays_code_unless_it_makes_an_item_or_a_headi
         for name, words in {"OLD-LINES": "\n".join(replaced), "NEW-LINES": new, "WORDS-ABOVE": above[-1].split()[-1]}.items():
             way_out = way_out.replace(name, json.dumps(words)[1:-1])
         run_mcp_tool("gdocs_doc_change_list_apply", doc_id_or_url=google.doc_id, changes=json.loads(way_out))
-        wanted = f"```\n{new}\n```" if warns == "dropped" else real(new.replace("tools__contract", "<tools__contract>"))
+        fence = doc.view().splitlines()[len(above)]  # lines of ``` or ~~~, whichever leaves the new text as it is typed
+        wanted = f"{fence}\n{new}\n{fence}" if warns == "dropped" else real(new.replace("tools__contract", "<tools__contract>"))
         assert doc.view().splitlines() == [*above, *wanted.splitlines(), "End."] and set().union(*doc.fonts()) == {None}, doc.fonts()
         assert {kind for kind, _ in doc.lines()[len(above) :]} == {"text"}, doc.lines()
 
