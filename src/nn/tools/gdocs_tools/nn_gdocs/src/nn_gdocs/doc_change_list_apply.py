@@ -843,18 +843,20 @@ def _locate_replacement(
     without_items: Collection[int] = (),
 ) -> _Located:
     asked = plan_it(without_items=without_items)
-    planned = asked.narrowed or asked
+    planned, pos, size, follows = asked.narrowed or asked, text_pos, old_len, next_char
+    if asked.narrowed:
+        pos += sum(len(line) + 1 for line in asked.target.text.split("\n")[: asked.lines_above])
+        size, follows = len(planned.target.text), "\n" if asked.lines_below else next_char
     target, first, last, headings = planned.target, planned.first, planned.last, planned.headings
     leaves_list = "\n" in planned.plain_text and first.paragraph_start in without_items
     reqs = planned.build_requests(write_mode, leaves_list=leaves_list)  # none if nothing changes, but the change is still placed, so that every check sees it
     new_text = planned.text_in_doc(write_mode)
-    whole = asked.target
-    loc = _Located(indices, whole.start_index, whole.end_index, reqs, text_pos=text_pos, old_len=old_len, new_text=asked.text_in_doc(write_mode))
-    loc.starts_line, loc.settled, loc.next_char = asked.first.at_start, asked.settled, next_char
+    loc = _Located(indices, target.start_index, target.end_index, reqs, text_pos=pos, old_len=size, new_text=new_text)
+    loc.starts_line, loc.settled, loc.next_char = first.at_start, planned.settled, follows
     loc.makes_heading = bool(headings)
     loc.items_gone = planned.items_gone
     loc.font = planned.font_to_tell if reqs else None
-    if asked.settled.items_beside or asked.settled.items_filled:
+    if planned.settled.items_beside or planned.settled.items_filled:
         loc.settle_again = lambda starts: _locate_replacement(plan_it, indices, text_pos, old_len, next_char, write_mode, starts)
     if reqs and first.bulleted and "\n" in new_text and not planned.is_marked:
         loc.build_off_list = partial(planned.build_requests, write_mode, leaves_list=True)

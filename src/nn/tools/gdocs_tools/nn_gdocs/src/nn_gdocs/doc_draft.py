@@ -569,6 +569,11 @@ class _ChangedRun:
         return CodeFontVerdict("kept", text) if is_in_doubt else None
 
 
+def _has_other_words(line: DraftLine, now: str) -> bool:
+    """Whether the new line differs in more than its mark."""
+    return _words(line.text) not in (_words(now), _TYPED_NUMBER_RE.sub("", now))
+
+
 class _ChangeFinder:
     """Finds the changes that turn a doc's lines into the new ones, as a doc_change_list, and the lines that can't be made this way, with the reason.
 
@@ -656,6 +661,7 @@ class _ChangeFinder:
 
         Lines that change, go or come right after each other are judged as if one change replaced them all: see Replacement.code_font.
         """
+        self.reworded_code = {n for n, now in to.now.items() if now is not None and self._was_code(n) and _has_other_words(self.lines[n], now)}
         runs = [_ChangedRun()]
         gone = {n for n, now in to.now.items() if now is None}
         off_list = {self.lines[n].start for n, now in to.now.items() if self.lines[n].number and now is not None and not _TYPED_NUMBER_RE.match(now)}
@@ -669,26 +675,32 @@ class _ChangeFinder:
                 at += added
             line = self.lines[n] if n < len(self.lines) else None
             now = None if line is None or (n in to.now and to.now[n] is None) else new[at]
-            if line is None or n not in to.now or line.cells or line.newline_at is None:
+            if line is None or n not in to.now or line.cells or line.newline_at is None or now is not None and self._is_ordinary(n):
                 runs.append(_ChangedRun())
-            elif now is None or _words(line.text) not in (_words(now), _TYPED_NUMBER_RE.sub("", now)):
-                is_outside = self.fences[n] is None and not self._is_code(line.newline_at)
-                was_code = is_outside and self._has_code_font(line)
-                if is_outside and not was_code and now is not None:
-                    runs.append(_ChangedRun())
-                else:
-                    runs[-1].numbers.append(n)
-                    runs[-1].old.append(line)
-                    if was_code:
-                        runs[-1].old_code.append(line)
-                    if now is not None:
-                        mark = self._mark_of(now, line, is_fenced=fenced[at]) if was_code else ""
-                        runs[-1].new.append(_NewLine(now, mark, fenced[at], has_old_line=True))
-                        self.reworded_code |= {n} if was_code else set()
+            elif now is None or _has_other_words(line, now):
+                was_code = self._was_code(n)
+                runs[-1].numbers.append(n)
+                runs[-1].old.append(line)
+                if was_code:
+                    runs[-1].old_code.append(line)
+                if now is not None:
+                    mark = self._mark_of(now, line, is_fenced=fenced[at]) if was_code else ""
+                    runs[-1].new.append(_NewLine(now, mark, fenced[at], has_old_line=True))
             at += now is not None
         judged = [(run, verdict) for run in runs if (verdict := run.verdict)]
         self.verdicts = {n: verdict for run, verdict in judged for n in run.numbers}
         self.verdicts_above = {n: verdict for run, verdict in judged for n in run.added_above}
+
+    def _was_code(self, n: int) -> bool:
+        """Whether line n of the doc is a line of code, and neither in a code fence nor in one of Google's code blocks."""
+        return self._is_outside_code(n) and self._has_code_font(self.lines[n])
+
+    def _is_ordinary(self, n: int) -> bool:
+        return self._is_outside_code(n) and not self._has_code_font(self.lines[n])
+
+    def _is_outside_code(self, n: int) -> bool:
+        newline_at = self.lines[n].newline_at
+        return self.fences[n] is None and newline_at is not None and not self._is_code(newline_at)
 
     def _has_code_font(self, line: DraftLine) -> bool:
         """Whether it is code. A green glossary term has the same font."""
@@ -778,7 +790,7 @@ class _ChangeFinder:
                 cut_new += number.end()
                 if not mark:
                     self.found.typed_numbers.append(new)
-        self._change_words(DraftLine(old.text[cut:], old.at[cut:], old.newline_at), new[cut_new:], new)
+        self._change_words(DraftLine(old.text[cut:], old.at[cut:], old.newline_at), new[cut_new:], new, in_front=old.at[:cut])
         insert = self.inserts.get(old.start)
         if mark == _NUMBER and insert and ITEM_LINE_RE.match(insert["text"][lines_above:]):
             insert["text"] = (
@@ -815,7 +827,7 @@ class _ChangeFinder:
         above = self._line_above(n, gone)
         newline_at = self.lines[above].newline_at if above >= 0 else None
         text = "\n".join(new)
-        if newline_at is not None:
+        if newline_at is not None and not (n < len(self.lines) and self._starts_with_reworded_code(n)):  # see _add_lines
             settled, first = settle_at(newline_at, "\n" + text), 1
         elif n < len(self.lines):
             settled, first = settle_at(self.lines[n].start, text + "\n"), 0
@@ -842,8 +854,11 @@ class _ChangeFinder:
             else:
                 self._change_words(cell, text, new)
 
-    def _change_words(self, old: DraftLine, new: str, line: str) -> None:
-        """Change only the words that differ, so that links, formatting and comments on the others stay."""
+    def _change_words(self, old: DraftLine, new: str, line: str, in_front: Sequence[int] = ()) -> None:
+        """Change only the words that differ, so that links, formatting and comments on the others stay.
+
+        ``in_front`` has the doc indexes of what stays in front of old in the same line.
+        """
         tokens, new_tokens = _TOKEN_RE.findall(old.text), _TOKEN_RE.findall(new)
         offsets = [0, *itertools.accumulate(map(len, tokens))]
         parts: list[list[int]] = []
@@ -867,8 +882,11 @@ class _ChangeFinder:
         elif verdict and self._has_code_font(old):
             ends = [0, *(offsets[a2] for _, a2, _, _ in parts)]
             starts = [*(offsets[a1] for a1, *_ in parts), len(old.at)]
-            staying = tuple(words for start, end in zip(ends, starts, strict=True) for words in self._words_by_link(old.at[start:end]))
-            given = {"code_font_verdict": replace(verdict, line_start=old.start, staying=staying)}
+            kept = [in_front, *(old.at[start:end] for start, end in zip(ends, starts, strict=True))]  # apart, because new words may go in between
+            line_start = min((index for index in (*in_front, *old.at) if index != _NO_MARK), default=old.start)
+            given = {"code_font_verdict": replace(verdict, line_start=line_start, staying=tuple(words for part in kept for words in self._words_by_link(part)))}
+            if not parts and line_start in self.inserts:  # only a typed number is new
+                self._insert(line_start, "", line, **given)
         for a1, a2, b1, b2 in parts:
             text = "".join(new_tokens[b1:b2])
             if a1 == a2:  # right behind the character before it, or in front of the first one

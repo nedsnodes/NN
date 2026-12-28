@@ -1064,6 +1064,8 @@ class Replacement:
     settled: SettledText
     verdict: CodeFontVerdict | None = None  # on the font, if this is one of several changes that replace lines of code together
     narrowed: Replacement | None = None  # the same change without the lines that it leaves as they are, to make instead: see plan_replacement
+    lines_above: int = 0  # how many of those stand above narrowed,
+    lines_below: int = 0  # and below it
     added_lines: range | None = None  # with a line of code in the target, if all of its lines that have text stay: the numbers of the new ones
     only_takes_lines: bool = False  # with a line of code in the target, and all new lines were there before
 
@@ -1273,6 +1275,8 @@ class Replacement:
         return [*gone, *(item for item in items if item.start in changed and item not in gone)]
 
     def number_warnings(self, write_mode: WriteMode) -> list[str]:
+        if self.narrowed:
+            return self.narrowed.number_warnings(write_mode)
         items = list_items(self.raw, tab_id=self.tab_id, tab_id_only=self.tab_id_only) if self.settled.counted and write_mode == "EDIT" else []
         return self.settled.warnings(gone=self.items_gone(items))
 
@@ -1542,7 +1546,8 @@ def plan_replacement(
         inner = without_outer_lines(raw, target, above, below, tab_id=tab_id, tab_id_only=tab_id_only) if old and new and above + below else None
         if inner:
             options = {"preserve_link": preserve_link, "names": names, "tab_id": tab_id, "tab_id_only": tab_id_only, "without_items": without_items}
-            planned = replace(planned, narrowed=plan_replacement(raw, inner, find="\n".join(old), text="\n".join(new), verdict=verdict, **options))
+            narrowed = plan_replacement(raw, inner, find="\n".join(old), text="\n".join(new), verdict=verdict, **options)
+            return replace(planned, narrowed=narrowed, lines_above=above, lines_below=below)
     if not names or is_same:
         return planned
     around = planned._around(target.start_index, target.end_index, first.fence)
