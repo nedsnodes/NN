@@ -8,7 +8,9 @@ import signal
 import subprocess
 import threading
 import time
+from itertools import pairwise
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -20,12 +22,16 @@ from nn.agent_systems.named_agents.named_agent_wake_daemon import (
     run_named_agent_wake_daemon_cli,
 )
 
-ACCOUNT = "test-account"
+ACCOUNT, OTHER_ACCOUNT = "test-account", "other-account"
 AGENTS = ("a", "b")
 EPOCH = 1_800_000_000  # the daemon's clock when the test's clock says 0
 START_MODULE = "nn.agent_systems.named_agents.named_agent_start"
 ALERT_MODULE = "nn.agent_systems.named_agents.send_named_agent_alert"
 RUN_HOME = Path.home()  # a temporary folder for the whole test run, and the home that the daemon's module saw when it was imported
+
+
+class ReplacedError(Exception):
+    """Stands for the end of the old copy: the real replace never returns."""
 
 
 class Daemon:
@@ -34,7 +40,11 @@ class Daemon:
     def __init__(self, box) -> None:
         self.box = box
         self.failing: set[str] = set()  # the agents that can't be started
+        self.accounts: dict[str, str] = {}  # with which account an agent has to be started, if it isn't ACCOUNT
         self.starts: list[tuple[float, str]] = []
+        self.is_new_code_ready = lambda: False
+        self.replaced: list[tuple[float, str, str]] = []  # (when, the daemon's name, what daemon.pid held)
+        self.tell_alive = lambda: None
         self.events: list[dict] = []
         self.state_file = box.folder / "daemon" / "state.json"
         self.state_file.parent.mkdir()
@@ -44,9 +54,27 @@ class Daemon:
     def write_config(self, **changes) -> None:
         self.box.write_config(**{"agents": {name: {"github_account": ACCOUNT} for name in AGENTS}, **changes})
 
+    def change_config(self, moment, agents) -> None:
+        """The config has these agents and accounts from this moment on. A text instead of agents is the whole file, and None deletes it."""
+
+        def change():
+            if agents is None:
+                return self.box.config.unlink()
+            if isinstance(agents, str):
+                self.box.config.write_text(agents)
+            else:
+                self.write_config(agents={name: {"github_account": account} for name, account in agents.items()})
+            os.utime(self.box.config, (EPOCH + moment, EPOCH + moment))  # each change has a time of its own
+
+        self.box.at(moment, change)
+
+    def replace(self, name):
+        self.replaced.append((self.box.now, name, (self.requests / "daemon.pid").read_text().strip()))
+        raise ReplacedError
+
     def start(self, name, account):
         """A test that sets this to None lets the daemon run named_agent_start through run."""
-        assert account == ACCOUNT
+        assert account == self.accounts.get(name, ACCOUNT)
         if name in self.box.tmux:
             raise NamedAgentAlreadyRunningError(f"{name} is running")
         if name in self.failing:
@@ -63,8 +91,9 @@ class Daemon:
         out = io.StringIO()
         try:
             run_named_agent_wake_daemon(
-                config=load_named_agent_wake_daemon_config(self.box.config), start=self.start, run=self.box.run, state_file=self.state_file,
-                out=out, err=io.StringIO(), sleep=self.box.sleep, wall_time=lambda: EPOCH + self.box.now,
+                config=load_named_agent_wake_daemon_config(self.box.config), config_file=self.box.config, start=self.start, run=self.box.run,
+                state_file=self.state_file, out=out, err=io.StringIO(), sleep=self.box.sleep, wall_time=lambda: EPOCH + self.box.now,
+                tell_alive=self.tell_alive, loaded_code=SimpleNamespace(is_new_code_ready=lambda: self.is_new_code_ready()), replace=self.replace,
             )  # fmt: skip
         except KeyboardInterrupt:
             pass
@@ -256,7 +285,7 @@ def test_a_request_for_an_agent_that_is_not_in_the_daemons_config_is_refused_at_
     daemon.ask(5, name)
     daemon.box.at(8, lambda: setattr(daemon, "answered", daemon.reason()))
     daemon.run(50)
-    assert "restart" in daemon.answered and daemon.starts == [] and daemon.told() == [refused(name)]
+    assert "agent_systems_manager" in daemon.answered and daemon.starts == [] and daemon.told() == [refused(name)]
     assert not [command for command in daemon.box.commands if {name, f"={name}"} & set(command)]
 
 
@@ -420,6 +449,136 @@ def test_what_the_state_file_holds_does_not_matter(daemon, content):
     assert daemon.names() == ["a"]
 
 
+# --- what changes while the daemon runs
+
+
+UNUSABLE_CONFIGS = {  # what the file holds, and what becomes of the alert
+    "not JSON": ("{", None),
+    "no agents": ({}, {"returncode": 2}),
+    "gone": (None, {"error": subprocess.TimeoutExpired("python", 30)}),
+    "not JSON, and an alert that can't be run": ("{", {"error": FileNotFoundError("python")}),
+}
+
+
+@pytest.mark.parametrize(("unusable", "alert_failure"), UNUSABLE_CONFIGS.values(), ids=UNUSABLE_CONFIGS)
+def test_a_changed_config_counts_from_the_next_look_and_one_that_cannot_be_used_only_alerts(daemon, unusable, alert_failure):
+    alerts = []  # (sender, the config that the alert names, the agents in it)
+
+    def respond(command):
+        if ALERT_MODULE not in command:
+            return None
+        config = Path(command[command.index("--config") + 1])
+        agents = json.loads(config.read_text())["agents"]
+        alerts.append((command[command.index("--from") + 1], config, {name: agent["github_account"] for name, agent in agents.items()}))
+        if alert_failure and "error" in alert_failure:
+            raise alert_failure["error"]
+        return subprocess.CompletedProcess(command, alert_failure["returncode"], "", "failed") if alert_failure else None
+
+    daemon.box.answers.append(respond)
+    daemon.accounts = {"b": OTHER_ACCOUNT}
+    known = {"b": OTHER_ACCOUNT, "c": ACCOUNT}  # b's account is another one, c is new, and a is gone
+    daemon.change_config(5, known)
+    for request, name in {"r1": "a", "r2": "b", "r3": "c"}.items():
+        daemon.ask(6, name, request)
+        daemon.withdraw(12, request)
+    daemon.park(15, "b")
+    daemon.change_config(20, unusable)
+    daemon.ask(21, "b", "r4")
+    daemon.change_config(40, {**known, "d": ACCOUNT})
+    daemon.ask(41, "d", "r5")
+    daemon.run(60)
+    assert sorted(daemon.told()[:3]) == [refused("a"), woke("b"), woke("c")] and daemon.told()[3:] == [woke("b"), woke("d")]
+    assert daemon.starts[2][0] <= 23 and daemon.starts[3][0] <= 43
+    assert alerts == [("named_agent_wake_daemon", daemon.state_file.with_name("state_alert_agents.json"), known)]
+
+
+def wait_for_a_helper(daemon):
+    """The request can be served from 20 on, and its sender got through at 30."""
+    daemon.box.tmux.add("a-park")
+    daemon.park(20, "a-park")
+    daemon.ask(1, "a")
+    daemon.withdraw(30)
+
+
+def keep_a_refused_request(daemon):
+    daemon.failing.add("a")
+    daemon.ask(1, "a")
+    daemon.withdraw(30)
+
+
+def break_the_config(daemon):
+    daemon.change_config(1, "{")
+    daemon.change_config(30, dict.fromkeys(AGENTS, ACCOUNT))
+
+
+@pytest.mark.parametrize(
+    ("hold_up", "ready_until", "replaced_at"),
+    [
+        (lambda daemon: None, 60, 5),
+        (wait_for_a_helper, 60, 30),
+        (wait_for_a_helper, 25, None),
+        (keep_a_refused_request, 60, 30),
+        (keep_a_refused_request, 25, None),
+        (break_the_config, 60, 30),
+        (break_the_config, 25, None),
+    ],
+    ids=[
+        "nothing holds it up",
+        *("a helper", "a helper, and not ready any more"),
+        *("a refused request", "a refused request, and not ready any more"),
+        *("the config", "the config, and not ready any more"),
+    ],
+)
+def test_new_code_replaces_the_daemon_only_when_no_request_is_there_and_its_config_can_be_used(daemon, hold_up, ready_until, replaced_at):
+    """New code is ready from 5 on. If it isn't any more when nothing holds the daemon up, it isn't remembered."""
+    hold_up(daemon)
+    daemon.is_new_code_ready = lambda: 5 <= daemon.box.now < ready_until
+    if replaced_at is None:
+        daemon.run(60)
+        assert daemon.replaced == []
+    else:
+        with pytest.raises(ReplacedError):
+            daemon.run(60)
+        [(moment, name, process_id)] = daemon.replaced
+        assert replaced_at <= moment <= replaced_at + 2 and (name, process_id) == ("named_agent_wake_daemon", str(os.getpid()))
+    assert not (daemon.requests / "daemon.pid").exists()
+    assert daemon.names() == (["a"] if hold_up is wait_for_a_helper else [])
+
+
+def test_the_daemon_gives_a_sign_of_life_between_two_sleeps_and_around_each_command(daemon, monkeypatch):
+    done = []
+
+    def note(what, function):
+        def noted(*arguments, **options):
+            done.append(what or " ".join(map(str, arguments[0])))
+            return function(*arguments, **options)
+
+        return noted
+
+    def respond(command):
+        if START_MODULE in command:
+            if command[3] == "b":
+                raise subprocess.TimeoutExpired("python", 180)
+            daemon.box.tmux.add(command[3])
+            return start_process("started", 0)
+        return subprocess.CompletedProcess(command, 2, "", "failed") if ALERT_MODULE in command else None
+
+    daemon.box.answers.append(respond)
+    daemon.start, daemon.tell_alive = None, note("alive", lambda: None)
+    monkeypatch.setattr(daemon.box, "sleep", note("sleep", daemon.box.sleep))
+    monkeypatch.setattr(daemon.box, "run", note("", daemon.box.run))
+    daemon.ask(5, "a", "r1")
+    daemon.ask(10, "b", "r2")
+    daemon.change_config(15, "{")
+    daemon.run(25)
+    commands = [place for place, what in enumerate(done) if what not in ("alive", "sleep")]
+    for program in ("tmux ", f"{START_MODULE} a ", f"{START_MODULE} b ", ALERT_MODULE):
+        assert any(program in done[place] for place in commands), program
+    assert [done[place] for place in commands if (done[place - 1], done[place + 1]) != ("alive", "alive")] == []
+    sleeps = [place for place, what in enumerate(done) if what == "sleep"]
+    assert len(sleeps) > 10 and all("alive" in done[first:second] for first, second in pairwise(sleeps))
+
+
 # --- the command
 
 
@@ -528,7 +687,8 @@ def test_an_alert_that_fails_changes_neither_the_exit_nor_the_event(daemon, cli,
 
 @pytest.mark.parametrize("by_default", [False, True], ids=["paths given", "default paths"])
 def test_the_command_starts_agents_in_new_processes_until_ctrl_c(daemon, cli, monkeypatch, request, by_default):
-    """Ctrl-C comes during the second start."""
+    """Ctrl-C comes during the second start. With the paths given, the second agent comes into the config only while the daemon starts the first one."""
+    accounts = {"a": ACCOUNT, "b": ACCOUNT if by_default else OTHER_ACCOUNT}
     if by_default:  # the wake hook's tests check that it uses the same folder for requests by default
         monkeypatch.setenv("HOME", str(RUN_HOME))
         config, state_file = RUN_HOME / ".config/nn-agents/nn-agents.json", RUN_HOME / ".local/state/nn-agents/named_agent_wake_daemon_state.json"
@@ -538,7 +698,17 @@ def test_the_command_starts_agents_in_new_processes_until_ctrl_c(daemon, cli, mo
             request.addfinalizer(lambda file=file: file.unlink(missing_ok=True))
         request.addfinalizer(lambda: shutil.rmtree(daemon.requests))
         config.write_text(daemon.box.config.read_text())
+    else:
+        daemon.write_config(agents={"a": {"github_account": ACCOUNT}})
     processes = []
+
+    def ask_for(name):
+        daemon.write_request(name, time.time() + 180, request=f"for_{name}")
+
+    def add_the_second_agent():
+        daemon.write_config(agents={name: {"github_account": account} for name, account in accounts.items()})
+        os.utime(daemon.box.config, (EPOCH, EPOCH))  # surely another time than before
+        ask_for("b")
 
     def respond(command):
         if START_MODULE in command:
@@ -546,13 +716,15 @@ def test_the_command_starts_agents_in_new_processes_until_ctrl_c(daemon, cli, mo
             if len(processes) == 2:
                 raise KeyboardInterrupt
             daemon.box.tmux.add(command[3])
+            if not by_default:
+                add_the_second_agent()
             return start_process("started", 0)
 
     daemon.box.answers.append(respond)
-    for name in AGENTS:
-        daemon.write_request(name, time.time() + 180, request=f"for_{name}")
+    for name in AGENTS if by_default else ["a"]:
+        ask_for(name)
     code, events, _ = cli(by_default=by_default)
-    assert code == 130 and sorted(processes) == [["-m", START_MODULE, name, ACCOUNT] for name in AGENTS]
+    assert code == 130 and sorted(processes) == [["-m", START_MODULE, name, account] for name, account in accounts.items()]
     assert [(event["kind"], event["agent"]) for event in events] == [("woke", processes[0][2])]
 
 

@@ -15,6 +15,7 @@ CLAUDE = {"github_account": "nn-claude", "harness": "claude"}
 NO_NETWORK = "echo no network >&2; exit 1"
 HALF_SYNCED = "mkdir -p .venv/bin; echo \"VIRTUAL_ENV='$PWD/.venv'\" > .venv/bin/activate; exit 1"
 RESTART = "restart nn-named-agent-wake-daemon.service"
+STOP = "stop nn-named-agent-wake-daemon.service"
 
 
 @pytest.fixture
@@ -542,8 +543,9 @@ def test_a_searched_folder_and_a_file_in_it_both_get_new_names(machine: RenameTr
 
 
 def test_a_restart_that_failed_is_made_by_the_next_run(machine: RenameTrial) -> None:
-    machine.on_systemctl.write_text("exit 1\n")
+    machine.on_systemctl.write_text('case "$*" in *restart*) exit 1;; esac\n')
     assert machine.run("apply_machine", exit_code=2, home_option=False)["output_state"] == "error"
+    assert RESTART in machine.calls.read_text()
     machine.on_systemctl.unlink()
     machine.calls.write_text("")
     result = machine.run("apply_machine", home_option=False)
@@ -867,6 +869,85 @@ def test_the_real_home_restarts_the_wake_daemon_and_names_timers(machine: Rename
     assert "systemctl" not in machine.calls.read_text()
 
 
+def _service_calls(trial: RenameTrial) -> list[tuple[str, str]]:
+    """Each systemctl call since the last look, and whether nn-agents.json had the old or the new name of the agent then."""
+    calls = trial.calls.read_text().splitlines()
+    trial.calls.write_text("")
+    return [
+        (call.removeprefix("systemctl --user "), calls[number + 1].removeprefix("names: "))
+        for number, call in enumerate(calls)
+        if call.startswith("systemctl ")
+    ]
+
+
+def test_the_wake_daemon_is_stopped_while_agents_are_renamed(machine: RenameTrial) -> None:
+    """It reads nn-agents.json as soon as that changes, and could then start an agent whose files aren't ready."""
+    look = f"if grep -q '\"{OLD}\"' '{machine.agents_file}'; then echo 'names: old'; else echo 'names: new'; fi >> '{machine.calls}'\n"
+    machine.on_systemctl.write_text(look)
+    machine.uv_does(NO_NETWORK)
+    machine.run("apply_machine", exit_code=2, home_option=False)
+    assert _service_calls(machine) == [(STOP, "old")]  # it stays stopped until the rename is finished
+    machine.on_uv.unlink()
+    machine.run("apply_machine", home_option=False)
+    assert _service_calls(machine) == [(STOP, "new"), ("daemon-reload", "new"), (RESTART, "new")]
+    machine.run("undo", home_option=False)
+    assert _service_calls(machine) == [("daemon-reload", "old"), (RESTART, "old")]
+
+
+def test_undoing_a_rename_that_failed_starts_the_wake_daemon_again(machine: RenameTrial) -> None:
+    machine.uv_does(NO_NETWORK)
+    machine.run("apply_machine", exit_code=2, home_option=False)
+    calls = machine.calls.read_text()
+    assert STOP in calls
+    assert RESTART not in calls
+    machine.on_uv.unlink()
+    assert machine.run("undo", home_option=False)["output_state"] == "undone"
+    assert machine.calls.read_text().count(RESTART) == 1
+
+
+def _warns(result: Json) -> bool:
+    """Whether the last reason says that the wake daemon may be stopped, not to start it by hand, and that undo starts it too. No other line may."""
+    *others, last = result["reasons"] or [""]
+    assert "by hand" not in " ".join(others)
+    return all(words in last for words in ("nn-named-agent-wake-daemon.service", "by hand", "undo"))
+
+
+def test_a_run_that_leaves_the_wake_daemon_stopped_says_so(machine: RenameTrial) -> None:
+    _session(machine)
+    assert not _warns(machine.run("apply_machine", exit_code=1, home_option=False))  # nothing is stopped yet
+    machine.sessions.write_text("")
+    machine.uv_does(NO_NETWORK)
+    assert _warns(machine.run("apply_machine", exit_code=2, home_option=False))
+    machine.on_uv.unlink()
+    _session(machine, agent=NEW)
+    for action in ("apply_machine", "undo"):
+        result = machine.run(action, exit_code=1, home_option=False)
+        assert (result["output_state"], _warns(result)) == ("refused", True)
+    machine.sessions.write_text("")
+    taken = put(machine.home / "NN-worktrees" / OLD / "notes.txt", "another\n")
+    result = machine.run("undo", exit_code=1, home_option=False)
+    assert (result["output_state"], _warns(result)) == ("partly_undone", True)
+    assert RESTART not in machine.calls.read_text()
+    taken.unlink()
+    taken.parent.rmdir()
+    assert machine.run("undo", home_option=False)["reasons"] == []
+    assert machine.calls.read_text().count(RESTART) == 1
+    _session(machine)
+    assert not _warns(machine.run("apply_machine", exit_code=1, home_option=False))
+
+
+@pytest.mark.parametrize("agents", [True, False], ids=["with_agents", "only_a_name"])
+def test_only_a_rename_of_agents_warns_of_the_wake_daemon_after_an_error(machine: RenameTrial, *, agents: bool) -> None:
+    if not agents:
+        machine.write_names([{"old": "old_shed", "new": "new_shed", "kind": "name"}])
+        put(machine.home / ".config/systemd/user/car.service", "[Service]\nExecStart=/bin/echo old_shed\n")
+    for action in ("apply_machine", "undo"):
+        machine.on_systemctl.write_text('case "$*" in *restart*) exit 1;; esac\n')
+        assert _warns(machine.run(action, exit_code=2, home_option=False)) is agents
+        machine.on_systemctl.unlink()
+        machine.run(action, home_option=False)
+
+
 @pytest.mark.parametrize("agents", [True, False], ids=["with_agents", "only_a_name"])
 def test_systemd_reads_a_unit_again_that_a_later_undo_puts_back(machine: RenameTrial, *, agents: bool) -> None:
     if not agents:
@@ -876,6 +957,7 @@ def test_systemd_reads_a_unit_again_that_a_later_undo_puts_back(machine: RenameT
     machine.run("apply_machine", home_option=False)
     renamed = unit.read_text()
     assert renamed != before
+    assert (STOP in machine.calls.read_text()) is agents  # without agents, the daemon needs only its restart
     unit.write_text("[Service]\nExecStart=/bin/true\n")
     assert machine.run("undo", exit_code=1, home_option=False)["output_state"] == "partly_undone"
     unit.write_text(renamed)
