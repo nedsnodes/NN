@@ -1,5 +1,5 @@
 [Unit]
-Description=Refresh documentation-expert every 10 minutes
+Description=Every 10 minutes, keep documentation-expert's cache warm if it is in use
 
 [Timer]
 OnCalendar=*:2/10

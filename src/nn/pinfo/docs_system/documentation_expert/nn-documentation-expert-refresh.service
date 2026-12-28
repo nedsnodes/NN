@@ -1,7 +1,7 @@
 # Install on ned-box, after src/nn/operations/maintenance/NN_job.conf: copy this file, nn-documentation-expert-refresh.timer and src/nn/operations/maintenance/job_failure_alert/nn-job-failure-alert@.service to ~/.config/systemd/user/, then
 #   systemctl --user daemon-reload && systemctl --user enable --now nn-documentation-expert-refresh.timer
 [Unit]
-Description=Bring documentation-expert up to the newest NN docs on origin/main
+Description=Keep the provider's cache of documentation-expert warm while agents use it
 OnFailure=nn-job-failure-alert@%N.service
 
 [Service]
@@ -9,5 +9,5 @@ Type=oneshot
 WorkingDirectory=%h/NN
 # Python exits 1 when it can't import the command, and here exit 1 counts as a normal run. So load it first.
 ExecStartPre=/bin/sh -c '%h/.local/bin/uv run --project %h/NN python -m nn.pinfo.docs_system.documentation_expert.documentation_expert_refresh --help >/dev/null || exit 2'
-ExecStart=/bin/bash -lc 'uv run --project %h/NN python -m nn.pinfo.docs_system.documentation_expert.documentation_expert_refresh --model claude-opus-5-6 >> %h/.local/state/nn-agents/documentation-expert/refresh.log 2>&1; code=$?; [ $code -le 1 ]'
+ExecStart=/bin/bash -lc 'mkdir -p %h/.local/state/nn-agents/documentation-expert || exit 2; uv run --project %h/NN python -m nn.pinfo.docs_system.documentation_expert.documentation_expert_refresh --keep_warm >> %h/.local/state/nn-agents/documentation-expert/refresh.log 2>&1; code=$?; [ $code -le 1 ]'
 TimeoutStartSec=900
