@@ -1,14 +1,19 @@
 # Install on ned-box, after src/nn/operations/maintenance/NN_job.conf: copy this file, nn-dead-thread-sweep.timer and src/nn/operations/maintenance/job_failure_alert/nn-job-failure-alert@.service to ~/.config/systemd/user/, then
 #   systemctl --user daemon-reload && systemctl --user enable --now nn-dead-thread-sweep.timer
 [Unit]
-Description=NN docs: delete the finished comment threads and suggestion records that the claude account started
+Description=NN docs: delete the finished comment threads and suggestion records that the agent accounts started
 OnFailure=nn-job-failure-alert@%N.service
 
 [Service]
 Type=oneshot
-ExecStart=%h/.local/bin/uv run --project %h/NN python -m nn.pinfo.docs_system.dead_thread_sweep --apply --account claude --min-age-hours 24 --max-delete 100
+# 48 hours, because comment_thread_sweep --tell_decisions reads the user's decisions of the last 2 days from the docs and may still have to tell an agent.
+# Google lets only the account that started a thread delete it, so each agent account has its own run, one after another.
+ExecStart=%h/.local/bin/uv run --project %h/NN python -m nn.pinfo.docs_system.dead_thread_sweep --apply --account claude --min-age-hours 48 --max-delete 400
+ExecStart=%h/.local/bin/uv run --project %h/NN python -m nn.pinfo.docs_system.dead_thread_sweep --apply --account codex --min-age-hours 48 --max-delete 400
+ExecStart=%h/.local/bin/uv run --project %h/NN python -m nn.pinfo.docs_system.dead_thread_sweep --apply --account agy --min-age-hours 48 --max-delete 400
 # Exit 1: nn-gdocs refused a thread, for example because someone changed the doc at that moment. The next run tries it again.
 SuccessExitStatus=1
-TimeoutStartSec=30min
+# About 4 seconds for each thread, so 400 take under half an hour. The limit is for each run.
+TimeoutStartSec=45min
 Nice=10
 IOSchedulingClass=idle
