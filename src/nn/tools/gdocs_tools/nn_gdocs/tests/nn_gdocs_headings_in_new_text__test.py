@@ -657,10 +657,16 @@ def test_a_marked_line_put_into_the_middle_of_a_nested_item_is_at_the_top_level(
     _assert_lines(doc, [before[0], *added, *before[2:]], before)
 
 
-@pytest.mark.parametrize("item", ["bullet", "nested bullet", "h2"])
-def test_a_marked_line_suggested_in_a_paragraphs_place_has_all_its_suggestions_in_suggestion_ids(google, apply, item) -> None:
-    doc = _add(google, [("text", "Owner: x · #suggest"), ("bullet", "a"), (item, "old"), ("text", "End.")])
-    out = apply({"op": "replace", "find": "old", "text": "- new"})
+@pytest.mark.parametrize(
+    ("item", "old", "font", "new"),
+    [("bullet", "old", None, "- new"), ("nested bullet", "old", None, "- new"), ("h2", "old", None, "- new"), ("h2", "Q", "Courier New", "# W\nmore")],
+    ids=["bullet", "nested bullet", "heading", "one_letter_heading_of_code"],
+)
+def test_a_marked_line_suggested_in_a_paragraphs_place_has_all_its_suggestions_in_suggestion_ids(google, apply, item, old, font, new) -> None:
+    doc = _add(google, [("text", "Owner: x · #suggest"), ("bullet", "a"), (item, old), ("text", "End.")])
+    for token in doc.tokens[doc.find(old)[0] : doc.find(old)[1]]:
+        token["text_style"] = {"weightedFontFamily": {"fontFamily": font, "weight": 400}} if font else {}
+    out = apply({"op": "replace", "find": old, "text": new})
     assert set(out["changes"][0]["suggestion_ids"]) == {suggestion["suggestionId"] for suggestion in doc.suggestions}, (out, doc.suggestions)
 
 

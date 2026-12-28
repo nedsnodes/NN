@@ -6,6 +6,7 @@ In the expected text of these tests, <TITLE> stands for a link to the doc with t
 
 from __future__ import annotations
 
+import copy
 import dataclasses
 import json
 import re
@@ -357,6 +358,15 @@ IN_PLACE_OF_CODE = {
         "* $ One.\n$ Two.\n* $ bravo",
         "kept",
     ),
+    "line_break_included_in_place_of_an_item": ("edit", "- $ run a\nplain", "run a\n", "run b\nPlain\n", "* $ run b\n$ Plain\nplain", "kept"),
+    "same_linked_item_above_a_heading": (
+        "edit",
+        "1. $ uv <tools__contract>\n$ uv lock",
+        "1. uv tools__contract\nuv lock",
+        "1. uv tools__contract\n# Next\nSome text",
+        "$ uv <tools__contract>\nNext\nSome text",
+        "dropped",
+    ),
     "item_in_place_of_a_whole_block": ("edit", "$ ```\n$ code\n$ ```", "```\ncode\n```", "- it tools__contract", "* it <tools__contract>", "dropped"),
     "item_added_between_two_lines_that_stay": (
         "edit",
@@ -542,15 +552,26 @@ def test_new_text_in_place_of_code_stays_code_unless_it_makes_an_item_or_a_headi
     lines = [re.fullmatch(r"(- |  - |1\. )?(# )?(\$ )?(.*)", line).groups() for line in old.splitlines()]
     kinds = {None: False, "- ": True, "  - ": "nested bullet", "1. ": "number"}
     code = [
-        google.text(f"{words}\n", bullet=kinds[item], style="HEADING_1" if heading else None, font="Courier New" if font else None)
+        google.text(
+            piece.strip("<>"),
+            link=re.search(r"\]\((.+)\)|$", real(piece))[1],
+            bullet=kinds[item],
+            style="HEADING_1" if heading else None,
+            font="Courier New" if font else None,
+        )
         for item, heading, font, words in lines
+        for piece in re.split(r"(<.+?>)", f"{words}\n")
     ]
     tag = "#suggest" if how == "suggested_draft" else "#edit"
     doc = google.add(google.text(f"Owner: x · {tag}\n"), *code, google.text("End.\n"), title="own__prompt" if how == "edit_of_a_prompt" else OWN_TITLE)
     before = doc.fonts()
-    keeps_words = how in ("draft", "suggested_draft") and find in new
-    if keeps_words:
-        doc.comment_on(find, "comment.user", "The user")
+    first_line = doc.tokens[len(f"Owner: x · {tag}\n") :][: len(doc.text().splitlines()[1]) + 1]
+    # Where code that keeps its font gets more lines, the contract doesn't clearly say what becomes of the comments on the lines that stay.
+    is_first_line_the_same = find.splitlines()[0] == new.splitlines()[0] and warns != "kept"
+    commented = find if how in ("draft", "suggested_draft") and find in new else doc.text().splitlines()[1] if is_first_line_the_same else ""
+    if commented:
+        doc.comment_on(commented, "comment.user", "The user")
+    first_line = copy.deepcopy(first_line)
     if how in ("draft", "suggested_draft"):
         file = Path(run_command("doc_draft_save", google.doc_id, "--dir", str(tmp_path)).out["draft"])
         assert file.read_text().count(find) == 1, file.read_text()
@@ -568,9 +589,11 @@ def test_new_text_in_place_of_code_stays_code_unless_it_makes_an_item_or_a_headi
     if any(item for item, *_ in lines):
         assert len(set(doc.lists().values())) <= 1, doc.lists()  # a new item beside an old one is in its list
     assert doc.fonts()[1:-1] == [{"Courier New"} if line.startswith("$ ") else {None} if line else set() for line in after_lines], doc.fonts()
-    if keeps_words:  # a comment on words that stay in a draft is still on them
-        commented = [t["unit"] for t in doc.tokens if t["kind"] == "char" and doc.comments[0]["anchorId"] in t.get("anchors", []) and not t["deleted_by"]]
-        assert "".join(commented) == find
+    if commented:  # a comment on a line that stays, or on words that stay in a draft, is still on them
+        still = [t["unit"] for t in doc.tokens if t["kind"] == "char" and doc.comments[0]["anchorId"] in t.get("anchors", []) and not t["deleted_by"]]
+        assert "".join(still) == commented
+    if is_first_line_the_same:  # it isn't touched: it keeps its number, links and comments too
+        assert doc.tokens[len(f"Owner: x · {tag}\n") :][: len(first_line)] == first_line
     # Lines of ``` are the way to get a dropped code font back, so only the warning that it was dropped names them.
     font_warnings = [warning for warning in out["warnings"] if "font" in warning]
     assert ["```" in warning for warning in font_warnings] == ([warns == "dropped"] if warns else []), out["warnings"]
