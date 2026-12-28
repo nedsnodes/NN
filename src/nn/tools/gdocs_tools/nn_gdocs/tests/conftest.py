@@ -644,6 +644,7 @@ class FakeDoc:
         if required and required != self.revision_id:
             raise BadRequest(f"The required revision ID '{required}' does not match the latest revision.")
         before = copy.deepcopy((self.tabs, self.comments, self.suggestions))
+        self.just_deleted: tuple[FakeTab, int, Token] | None = None  # where the last text change of this batch deleted text, and its first character
         self.items_ended = {}  # the line breaks of paragraphs whose bullet this batch has taken off, by id()
         suggestion = self.new_id("suggest") if control.get("writeMode") == "SUGGEST" else None
         try:
@@ -742,7 +743,11 @@ class FakeDoc:
         neighbor = left if left["kind"] == "char" and left["unit"] != "\n" else right
         style = dict(neighbor.get("text_style") or {})
         link = _link if suggestion else _link_as_suggested
-        if link(left) != link(right):  # only text put inside a link gets the link
+        if self.just_deleted and self.just_deleted[0] is tab and self.just_deleted[1] == index:
+            # As the real Google does it: this text has the look of the text that was deleted here, but not its link.
+            style = {**self.just_deleted[2]["text_style"], "link": style.get("link")}
+        self.just_deleted = None
+        if link(left) != link(right) or not style.get("link"):  # only text put inside a link gets the link
             style.pop("link", None)
         paragraph_end = next(t for t in tab.tokens[index:] if t.get("unit") == "\n")
         # As the real Google does it: what is suggested in the middle of text that the same write suggests to delete is itself deleted too.
@@ -765,6 +770,8 @@ class FakeDoc:
             raise BadRequest("The range cannot be deleted.")
         if not suggestion:
             self._join_paragraphs(tab, start, end)
+            first = tab.tokens[start]
+            self.just_deleted = (tab, start, first) if first["kind"] == "char" and first["unit"] != "\n" else None
             del tab.tokens[start:end]
             return
         kept = [t for t in tab.tokens[start:end] if suggestion not in t.get("inserted_by", [])]

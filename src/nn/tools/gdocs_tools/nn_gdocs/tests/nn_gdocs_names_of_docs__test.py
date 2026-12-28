@@ -382,6 +382,34 @@ IN_PLACE_OF_CODE = {
     "draft_item_that_joins_a_list": ("draft", "$ old\n1. it\n1. that", "old", "w\n5. tools__contract", "w\n<tools__contract>\nit\nthat", "dropped"),
     "draft_numbers_that_stay_typed": ("draft", "$ old", "old", "w\n1. tools__contract\n3. y", "$ w\n$ 1. tools__contract\n$ 3. y", "kept"),
     "draft_line_in_two_parts": ("draft", "p\n$ run a\nz", "run a", "first words\nruns ab", "p\n$ first words\n$ runs ab\nz", "kept"),
+    "draft_fences_between_an_item_and_text": (
+        "draft",
+        "p\n$ run a\nz",
+        "run a",
+        "- Do this:\n```\nuv sync --all\n```\nruns ab",
+        "p\nDo this:\n$ ```\n$ uv sync --all\n$ ```\nruns ab\nz",
+        "dropped",
+    ),
+    "draft_fences_above_an_item": (
+        "draft",
+        "$ uv sync\n$ uv run nn-gdocs read DOC",
+        "uv sync\nuv run nn-gdocs read DOC",
+        "```\nuv sync --all\n```\n- Then uv run nn-gdocs read DOC with tools__contract",
+        "$ ```\n$ uv sync --all\n$ ```\nThen uv run nn-gdocs read DOC with <tools__contract>",
+        "dropped",
+    ),
+    "draft_fences_above_a_heading": ("draft", "$ run a", "run a", "```\nuv sync\n```\n# runs ab", "$ ```\n$ uv sync\n$ ```\nruns ab", "dropped"),
+    "draft_fences_around_a_changed_line": ("draft", "p\n$ run a\nz", "run a", "```\nrun a b\nmore\n```", "p\n$ ```\n$ run a b\n$ more\n$ ```\nz", None),
+    "draft_number_put_on_a_line_below_an_item": (
+        "draft",
+        "$ old\n$ low",
+        "old\nlow",
+        "- new\nextra prose\n1. low",
+        "new\nextra prose\n$ 1. low",
+        "dropped",
+    ),
+    "draft_fewer_lines": ("draft", "$ run the tool now\n$ old line", "run the tool now\nold line", "run the tool later", "$ run the tool later", "kept"),
+    "same_line_above_an_item_that_joins_a_list": ("change_list", "$ old\n1. it\n1. that", "old", "old\n1. step", "$ old\nstep\nit\nthat", None),
     "in_googles_code_block": ("change_list", "$ \ue907old\n$ \ue907", "old", "- tools__contract\nls", "$ \ue907- tools__contract\n$ ls\n$ \ue907", None),
     "in_a_prompt": ("edit_of_a_prompt", "$ old", "old", "# new", "$ # new", None),
 }
@@ -416,7 +444,10 @@ def test_new_text_in_place_of_code_stays_code_unless_it_makes_an_item_or_a_headi
     # Lines of ``` are the way to get a dropped code font back, so only the warning that it was dropped names them.
     font_warnings = [warning for warning in out["warnings"] if "font" in warning]
     assert ["```" in warning for warning in font_warnings] == ([warns == "dropped"] if warns else []), out["warnings"]
-    assert not how.startswith("suggest") or doc.fonts(accepted=False) == before
+    is_suggested = how.startswith("suggest")
+    assert not is_suggested or doc.fonts(accepted=False) == before
+    # What it says to do then is done in the same way: a suggestion isn't followed by a direct edit.
+    assert all(set(re.findall(r"--mode (\w+)", warning)) == {"suggest" if is_suggested else "edit"} for warning in font_warnings), font_warnings
     if warns and how in ("edit", "change_list") and old == "$ old":  # what the warning says to do then: a doc_change_list with places to fill in
         [way_out] = re.findall(r"\[\{.*\}\]", font_warnings[0])
         for name, words in {"OLD-LINES": "\n".join(doc.text().splitlines()[1:-1]), "NEW-LINES": new, "WORDS-ABOVE": "#edit"}.items():
