@@ -1,6 +1,6 @@
 """tools__contract, section 10: doc_change_watcher runs three checks on each doc that changed, once it has been quiet for 2 minutes.
 
-The tests run the watcher in a small world of its own: a clock that only sleeping moves, docs that change, and fakes of nn-gdocs, the header check and the comment check.
+The tests run the watcher in a small world of its own: a clock that only sleeping moves, docs that change, and fakes of nn-gdocs and the comment check.
 """
 
 from __future__ import annotations
@@ -9,7 +9,7 @@ import json
 import subprocess
 import sys
 from collections.abc import Callable, Iterator
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta
 from itertools import pairwise
 from pathlib import Path
@@ -22,7 +22,6 @@ from nn.tools.gdocs_tools.doc_change_watcher.doc_change_watcher__cli import run_
 START = datetime(2026, 12, 26, 12, 0, tzinfo=UTC)
 NN_GDOCS = "/made-up/nn-gdocs"
 DOC = "application/vnd.google-apps.document"
-HEADER_CHECK = ["-m", "nn.pinfo.docs_system.doc_header_sweep", "--apply", "--field", "owner", "--field", "last_edit"]
 COMMENT_CHECK = ["-m", "nn.pinfo.docs_system.comment_thread_sweep"]
 SECOND, MINUTE, HOUR = timedelta(seconds=1), timedelta(minutes=1), timedelta(hours=1)
 QUIET = 2 * MINUTE
@@ -96,7 +95,6 @@ class World:
     # What the fakes answer. By default no check finds anything to do.
     list_changes: Callable[[], SimpleNamespace | None] = lambda: None  # None: the usual answer
     probe: Callable[[str], SimpleNamespace | None] = lambda _doc_id: None
-    header_check: Callable[[list[str]], SimpleNamespace] = lambda _ids: reply(output_state="done", written=[], reasons=[])
     link: Callable[[str], SimpleNamespace] = lambda _doc_id: reply(changed=False, link_state="nothing_to_link")
     sweep: Callable[[str], SimpleNamespace] = lambda _doc_id: swept()
     message_error: Exception | None = None
@@ -151,7 +149,7 @@ class World:
             raise
         if timeout_s != limit:
             self.wrong.append(f"{name} may take {timeout_s} s, not {limit}")
-        is_dry = "--apply" not in command if name == "comment_check" else "--dry_run" in command or "--dry-run" in command
+        is_dry = "--apply" not in command if name == "comment_check" else "--dry-run" in command
         self.calls.append(Call(name, self.now, docs, command, is_dry))
         return answer()
 
@@ -162,13 +160,6 @@ class World:
                 raise ValueError("not the comment check's options")
             doc_id = options[options.index("--doc") + 1]
             return "comment_check", [doc_id], 600, lambda: self.sweep(doc_id)
-        if command[0] == sys.executable:
-            command = [word for word in command if word != "--dry_run"]
-            options = command[1 + len(HEADER_CHECK) :]
-            if command[1 : 1 + len(HEADER_CHECK)] != HEADER_CHECK or set(options[::2]) != {"--doc"}:
-                raise ValueError("not the header check")
-            docs = options[1::2]
-            return "header_check", docs, 600, lambda: self.header_check(docs)
         if command[1] != "--account":
             raise ValueError("no account")
         name, *arguments = command[3:]
@@ -236,9 +227,15 @@ class World:
             reports += self.run_ok(min(part, end - self.now), *argv)
         return reports
 
-    def checks(self, doc_id: str | None = None) -> list[Call]:
-        """The runs of the checks, or only those with this doc, each as its call of the header check."""
-        return [call for call in self.calls if call.name == "header_check" and (doc_id is None or doc_id in call.docs)]
+    def checks(self) -> list[Call]:
+        """The runs of the checks. Each is its first call of link_doc_names, with the docs of all its calls."""
+        runs: list[Call | None] = [None]
+        for call in self.calls:
+            if call.name == "list-changes":
+                runs.append(None)
+            elif call.name == "link_doc_names":
+                runs[-1] = replace(call, docs=[*(runs[-1].docs if runs[-1] else []), *call.docs])
+        return [run for run in runs if run]
 
     def linked(self) -> list[str]:
         return [call.docs[0] for call in self.calls if call.name == "link_doc_names"]
@@ -252,7 +249,7 @@ class World:
         return [call.command[-1] if "--since" in call.command else None for call in self.calls if call.name == "list-changes"]
 
 
-CHECKS = ["header_check", "link", "sweep"]  # what gives each check's answer in a World, in the order in which they run
+CHECKS = ["link", "sweep"]  # what gives each check's answer in a World, in the order in which they run
 
 
 def drive_time(time: datetime) -> str:
@@ -301,13 +298,13 @@ def test_a_changed_doc_gets_each_check_once_and_one_line_of_output(world) -> Non
     edited = world.now
     (report,) = world.run_ok(20 * MINUTE)
     names = [call.name for call in world.calls if call.name != "list-changes"]
-    assert names[-4:] == ["probe-doc", "header_check", "link_doc_names", "comment_check"]
-    assert all(names.count(check) == 1 for check in names[-3:]) and not any(call.is_dry for call in world.calls)
+    assert names[-3:] == ["probe-doc", "link_doc_names", "comment_check"]
+    assert all(names.count(check) == 1 for check in names[-2:]) and not any(call.is_dry for call in world.calls)
     (check,) = world.checks()
     assert is_soon(check.at - edited - QUIET)
     at = datetime.fromisoformat(report["at"])
     assert at.utcoffset() == timedelta() and abs(at - check.at) <= SECOND, report
-    assert report["docs"] == [A] and [result["check"] for result in report["results"]] == ["doc_header_sweep", "link_doc_names", "comment_thread_sweep"], report
+    assert report["docs"] == [A] and [result["check"] for result in report["results"]] == ["link_doc_names", "comment_thread_sweep"], report
     for result in report["results"]:
         assert (result["exit_code"], result["written"], result["failed"], result["reasons"]) == (0, [], [], []), report
     assert world.messages == []
@@ -317,9 +314,8 @@ def test_a_changed_doc_gets_each_check_once_and_one_line_of_output(world) -> Non
 def test_nn_gdocs_and_the_comment_check_are_called_with_the_account(world, options, account) -> None:
     world.edit(A)
     world.run_ok(3 * MINUTE, *options)
-    calls = [call for call in world.calls if call.name != "header_check"]
-    assert {call.name for call in calls} == {"list-changes", "probe-doc", "link_doc_names", "comment_check"}
-    for call in calls:
+    assert {call.name for call in world.calls} == {"list-changes", "probe-doc", "link_doc_names", "comment_check"}
+    for call in world.calls:
         assert call.command[call.command.index("--account") + 1] == account, call
         assert call.name == "comment_check" or call.command[:2] == [NN_GDOCS, "--account"], call
 
@@ -327,14 +323,12 @@ def test_nn_gdocs_and_the_comment_check_are_called_with_the_account(world, optio
 def test_the_output_says_what_was_written_and_what_failed(world) -> None:
     for doc_id in (A, B, C):
         world.edit(doc_id)
-    world.header_check = lambda ids: reply(2, written=[{"doc": "x", "doc_id": B}], reasons=[f"Not read: NN Page ({A}): HTTP 500."])
-    world.link = lambda doc_id: reply(changed=True, link_state="linked") if doc_id == B else reply(2, reasons=["Google failed."])
+    world.link = {A: reply(changed=False), B: reply(changed=True, link_state="linked"), C: reply(2, reasons=["Google failed."])}.get
     (report,) = world.run_ok(3 * MINUTE)
-    header, *others = report["results"]
-    links = [result for result in others if result["check"] == "link_doc_names"]
-    assert (header["exit_code"], header["written"], header["failed"]) == (2, [B], [A]) and A in "\n".join(header["reasons"]), report
-    assert [(link["exit_code"], link["written"], link["failed"]) for link in links] == [(0, [B], []), (2, [], [C])], report
-    assert "Google failed." in "\n".join(links[1]["reasons"])
+    links = [result for result in report["results"] if result["check"] == "link_doc_names"]
+    found = [(link["exit_code"], link["written"], link["failed"]) for link in links]
+    assert found == [(0, [], []), (0, [B], []), (2, [], [C])], report
+    assert "Google failed." in "\n".join(links[2]["reasons"])
 
 
 def test_the_output_says_in_which_docs_the_comment_check_closed_a_thread_and_its_errors(world) -> None:
@@ -500,7 +494,7 @@ def test_a_due_doc_that_probe_doc_does_not_find_is_no_longer_due(world) -> None:
     assert world.messages == []
 
 
-def test_docs_that_changed_first_come_first_in_one_call_of_the_header_check(world) -> None:
+def test_docs_that_changed_first_come_first_and_each_gets_both_checks(world) -> None:
     for doc_id in (C, A, B):
         world.edit(doc_id)
         world.now += SECOND
@@ -508,9 +502,8 @@ def test_docs_that_changed_first_come_first_in_one_call_of_the_header_check(worl
     world.now += QUIET
     world.run_ok(timedelta(), "--once")
     assert [call.docs for call in world.checks()] == [[C, A, B]]
-    # The comment check comes right after link_doc_names for the same doc.
-    after_the_header = [(call.name, call.docs[0]) for call in world.calls if call.name in ("link_doc_names", "comment_check")]
-    assert after_the_header == [(name, doc_id) for doc_id in (C, A, B) for name in ("link_doc_names", "comment_check")]
+    checks = [(call.name, call.docs[0]) for call in world.calls if call.name in ("link_doc_names", "comment_check")]
+    assert checks == [(name, doc_id) for doc_id in (C, A, B) for name in ("link_doc_names", "comment_check")]
 
 
 def test_a_run_takes_the_20_ready_docs_that_changed_first_and_the_next_run_the_others(world) -> None:
@@ -518,7 +511,6 @@ def test_a_run_takes_the_20_ready_docs_that_changed_first_and_the_next_run_the_o
     for doc_id in many:
         world.edit(doc_id)
         world.now += timedelta(milliseconds=10)
-    world.header_check = lambda ids: reply(written=[{"doc": "NN Some page", "doc_id": doc_id} for doc_id in ids], reasons=[])
     world.run_ok(10 * MINUTE)
     first, second = world.checks()
     assert (first.docs, second.docs) == (many[:20], many[20:]) and is_soon(second.at - first.at - MINUTE)
@@ -554,15 +546,15 @@ def test_a_doc_that_changes_during_its_checks_is_checked_again(world, moment) ->
 def test_a_doc_that_a_check_wrote_in_is_checked_once_more(world) -> None:
     writes = []
 
-    def write_once(ids: list[str]) -> SimpleNamespace:
-        written = [] if writes else [{"doc": "NN Some page", "doc_id": A}]
-        if written:
-            world.now += SECOND
-            world.edit(A)
-            writes.append(world.now)
-        return reply(output_state="done", written=written, reasons=[])
+    def link_once(doc_id: str) -> SimpleNamespace:
+        if writes:
+            return World.link(doc_id)
+        world.now += SECOND
+        world.edit(A)
+        writes.append(world.now)
+        return reply(changed=True, link_state="linked")
 
-    world.header_check = write_once
+    world.link = link_once
     world.edit(A)
     world.run_ok(HOUR)
     assert len(world.checks()) == 2 and world.messages == []
@@ -591,7 +583,7 @@ def test_a_failed_check_is_tried_again_10_minutes_later_and_three_times_at_most(
     first, second, third = world.checks()
     assert is_soon(second.at - first.at - 10 * MINUTE) and is_soon(third.at - second.at - 10 * MINUTE)
     runs = CHECKS.index(check)
-    assert world.linked() == [A] * 3 * (runs >= 1) and world.commented() == [A] * 3 * (runs >= 2)
+    assert world.linked() == [A] * 3 and world.commented() == [A] * 3 * runs
     for report in reports:
         assert len(report["results"]) == runs + 1, report
         failed = report["results"][runs]
@@ -609,17 +601,6 @@ def test_a_change_starts_the_count_of_failures_anew(world) -> None:
     world.run_in_parts(3 * HOUR, 5 * MINUTE)
     assert len([check for check in world.checks() if check.at < START + 15 * MINUTE]) == 2
     assert len(world.checks()) == 5
-
-
-def test_only_the_docs_whose_ids_the_header_checks_reasons_hold_have_failed(world) -> None:
-    world.edit(A, title="NN Plan")
-    world.edit(B, title="NN Plan Old")
-    world.header_check = lambda ids: reply(2, written=[], reasons=[f"Not read: NN Plan Old ({B}): HTTP 500. The next run tries again."])
-    world.run_ok(3 * MINUTE)
-    assert [call.docs for call in world.checks()] == [[A, B]] and world.linked() == [A]
-    world.header_check = World.header_check
-    world.run_ok(20 * MINUTE)
-    assert [call.docs for call in world.checks()] == [[A, B], [B]] and world.linked() == [A, B]
 
 
 def probes(world: World, doc_id: str) -> list[datetime]:
@@ -643,17 +624,9 @@ def test_an_error_of_probe_doc_is_a_failure_of_that_doc_and_the_others_go_on(wor
     assert len(probes(world, A)) == 6
 
 
-def test_when_the_reasons_hold_no_id_of_the_call_all_its_docs_have_failed(world) -> None:
-    world.edit(A)
-    world.edit(B)
-    world.header_check = lambda ids: reply(2, written=[], reasons=["The config is damaged."])
-    world.run_ok(20 * MINUTE)
-    assert [call.docs for call in world.checks()] == [[A, B], [A, B]] and world.linked() == []
-
-
 @pytest.mark.parametrize("check", CHECKS)
 def test_exit_1_is_no_failure(world, check) -> None:
-    answers = {"header_check": {"written": []}, "link": {"link_state": "left_alone"}, "sweep": {"output_state": "not_found"}}
+    answers = {"link": {"link_state": "left_alone"}, "sweep": {"output_state": "not_found"}}
     setattr(world, check, lambda *_args: reply(1, **answers[check]))
     world.edit(A)
     (report,) = world.run_ok(HOUR)
@@ -817,19 +790,18 @@ def run_dry(world):
         assert world.state.read_bytes() == state and world.messages == messages and world.sleeps == []
         made = world.calls[calls:]
         assert [call.name for call in made].count("list-changes") == 1
-        assert all(call.is_dry for call in made if call.name in ("header_check", "link_doc_names", "comment_check")), made
+        assert all(call.is_dry for call in made if call.name in ("link_doc_names", "comment_check")), made
         return report
 
     return run
 
 
 @pytest.mark.parametrize(
-    ("by_header", "by_link", "by_sweep", "told"),
-    [([], [], [], []), ([A], [B], [], []), ([], [], [B], []), ([], [], [], ["some_agent"])],
-    ids=["nothing", "header_and_link", "comments", "only_a_message"],
+    ("by_link", "by_sweep", "told"),
+    [([], [], []), ([B], [], []), ([], [B], []), ([], [], ["some_agent"])],
+    ids=["nothing", "link", "comments", "only_a_message"],
 )
-def test_a_dry_run_says_what_would_be_written_or_told_and_does_neither(world, run_dry, by_header, by_link, by_sweep, told) -> None:
-    world.header_check = lambda ids: reply(output_state="done", written=[{"doc": "x", "doc_id": doc_id} for doc_id in by_header], reasons=[])
+def test_a_dry_run_says_what_would_be_written_or_told_and_does_neither(world, run_dry, by_link, by_sweep, told) -> None:
     world.link = lambda doc_id: reply(changed=doc_id in by_link, link_state="linked" if doc_id in by_link else "nothing_to_link")
     world.sweep = lambda doc_id: swept(candidates=int(doc_id in by_sweep), told=told if doc_id == B else [])
     world.edit(A)
@@ -837,9 +809,9 @@ def test_a_dry_run_says_what_would_be_written_or_told_and_does_neither(world, ru
     world.now += QUIET
     for _ in range(2):
         report = run_dry()
-        assert report["dry_run"] is True and report["changed"] is bool(by_header or by_link or by_sweep or told), report
-        written = [written_by(report, check) for check in ("doc_header_sweep", "link_doc_names", "comment_thread_sweep")]
-        assert written == [by_header, by_link, by_sweep], report
+        assert report["dry_run"] is True and report["changed"] is bool(by_link or by_sweep or told), report
+        written = [written_by(report, check) for check in ("link_doc_names", "comment_thread_sweep")]
+        assert written == [by_link, by_sweep], report
         assert [result["told"] for result in report["results"] if result["check"] == "comment_thread_sweep"] == [[], told], report
     world.calls.clear()
     world.run_ok(timedelta(), "--once")  # the docs are still due
