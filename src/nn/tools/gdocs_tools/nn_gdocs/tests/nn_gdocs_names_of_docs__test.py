@@ -480,8 +480,8 @@ IN_PLACE_OF_CODE = {
     "same_line_above_an_item_in_place_of_text": ("change_list", "$ same\nold", "same\nold", "same\n- tools__contract", "$ same\n<tools__contract>", None),
     "same_item_above_an_item": ("change_list", "- same\n$ old", "same\nold", "same\n- tools__contract", "same\n<tools__contract>", "dropped"),
     "item_that_joins_a_list_of_code": ("change_list", "$ old\n1. $ low", "old", "new\n1. tools__contract", "new\n<tools__contract>\n$ low", "dropped"),
-    "draft_more_plain_lines": (
-        "draft",
+    "suggested_draft_more_plain_lines": (
+        "suggested_draft",
         "$ uv run nn-gdocs read DOC",
         "uv run nn-gdocs read DOC",
         "Read the doc first.\nThen change it as you like.",
@@ -661,6 +661,8 @@ def test_new_text_in_place_of_code_stays_code_unless_it_makes_an_item_or_a_headi
         assert named and named == {suggestion["suggestionId"] for suggestion in doc.suggestions}, (out, doc.suggestions)
     # What it says to do then is done in the same way: a suggestion isn't followed by a direct edit.
     assert all(set(re.findall(r"--mode (\w+)", warning)) == {"suggest" if is_suggested else "edit"} for warning in font_warnings), font_warnings
+    if warns == "kept" or (warns == "dropped" and not is_suggested):  # these advise to delete lines, and an open comment on one would lose its words
+        assert "open comment" in font_warnings[0], font_warnings
     # What the warning says to do then: a doc_change_list with places to fill in. Its new lines are normal text, also below a list item.
     if warns and how in ("edit", "change_list") and find == "old" and old.endswith("$ old"):
         [way_out] = re.findall(r"\[\{.*\}\]", font_warnings[0])
