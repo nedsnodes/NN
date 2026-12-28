@@ -176,6 +176,7 @@ MOMENTS = [
     "uv run python -m nn.design_to_main.git_and_github.pull_request_workflow_push x",
     "uv run python -m nn.tools.meta_tools.rename_or_move_everywhere apply_titles names.json --docs all --journal j.jsonl",
     "uv run python -m nn.tools.meta_tools.rename_or_move_everywhere apply_text names.json --docs all --journal j.jsonl",
+    "uv run python -m nn.tools.meta_tools.rename_or_move_everywhere undo names.json --journal j.jsonl --account claude",
     *(f"sudo -n -u nn-merge-gate /usr/local/bin/nn-merge-gate {verb} 7" for verb in ("merge", "needed-reviews", "review", "codex-review", "agy-review")),
     'GATE="/usr/local/bin/nn-merge-gate"; sudo -n -u nn-merge-gate "$GATE" review 7',
     "nn-gdocs -a claude edit-replace DOC --find a --replace b",
