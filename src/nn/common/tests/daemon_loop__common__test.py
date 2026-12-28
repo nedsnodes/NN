@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import json
 import os
 import socket
+import subprocess
 import sys
 from pathlib import Path
 
@@ -144,3 +146,36 @@ def test_the_replacement_runs_the_same_command_with_this_python() -> None:
     assert list(command) == [sys.executable, "-m", "nn.a_daemon", "--option", "a b"]
     assert new_environment == {"PATH": "/bin", "NOTIFY_SOCKET": "/run/x"}
     assert environment["NN_PROGRAM_RUN"] == "7"
+
+
+SMALL_DAEMON = """
+import fcntl, json, os, sys
+from pathlib import Path
+
+second_life = Path("replaced").exists()
+Path("replaced").touch()
+print(json.dumps([os.getpid(), sys.argv[1:], "NN_PROGRAM_RUN" in os.environ]), flush=True)
+lock = open("lock", "w")
+fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)  # fails if the first life still holds it
+if not second_life:
+    from nn.common.daemon_loop__common import replace_this_program
+    try:
+        replace_this_program("small_daemon")
+    finally:
+        print("a finally block ran", flush=True)
+"""
+
+
+def test_a_program_replaces_itself_and_can_take_its_lock_again(tmp_path: Path) -> None:
+    (tmp_path / "small_daemon.py").write_text(SMALL_DAEMON)
+    command = [sys.executable, "-m", "small_daemon", "--option", "a b"]
+    with subprocess.Popen(
+        command, cwd=tmp_path, env={**os.environ, "NN_PROGRAM_RUN": "7"}, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True
+    ) as daemon:
+        try:
+            out, err = daemon.communicate(timeout=30)
+        finally:
+            daemon.kill()
+    assert daemon.returncode == 0, err
+    assert [json.loads(line) for line in out.splitlines()] == [[daemon.pid, ["--option", "a b"], had_run] for had_run in (True, False)]
+    assert err.splitlines() == ["small_daemon: its code changed, so it starts afresh"]
