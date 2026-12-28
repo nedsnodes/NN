@@ -1089,6 +1089,14 @@ def test_each_kind_of_problem_and_what_is_none(sweep: Sweep, folder: str, values
     for message in sweep.messages:
         assert "[b__HLD](https://docs.google.com/document/d/id-b__HLD" in message
         assert "owner_not_live" not in kinds or "old_manager" in message
+        commands = [line.partition("nn-gdocs ")[2] for line in message.splitlines() if "nn-gdocs " in line]
+        owner_commands = [command for command in commands if command.startswith("doc_owner_set id-b__HLD --owner ")]
+        approval_commands = [command for command in commands if command.startswith("doc_approval_record id-b__HLD ")]
+        assert len(owner_commands) == len(kinds & {"no_owner", "owner_not_live"})
+        assert ["--tag " in command for command in approval_commands] == [True, False] * len(kinds & {"tag_without_approval", "approval_without_tag"})
+        assert ["--withdraw " in command for command in approval_commands] == [False, True] * (len(approval_commands) // 2)
+        assert all("--approved_by_user " in command and "--said_in " in command for command in approval_commands)
+        assert "approval_without_tag" not in kinds or f"--time {APPROVED['time']} " in approval_commands[0]
 
 
 def test_a_handoff_has_no_such_problem(sweep: Sweep) -> None:
