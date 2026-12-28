@@ -111,26 +111,6 @@ def _diff_non_answer_lines(prev_lines: list[str], curr_lines: list[str]) -> list
     return changed[:20]
 
 
-def _apply_agent_line_delta(base_lines: list[str], prev_lines: list[str], curr_lines: list[str]) -> list[str]:
-    """Apply an agent's line additions/removals onto ``base_lines`` without disturbing pending human lines."""
-    prev_counts = Counter(prev_lines)
-    curr_counts = Counter(curr_lines)
-    to_remove = prev_counts - curr_counts
-    to_add = curr_counts - prev_counts
-
-    updated: list[str] = []
-    for ln in base_lines:
-        if to_remove[ln] > 0:
-            to_remove[ln] -= 1
-            continue
-        updated.append(ln)
-    for ln in curr_lines:
-        if to_add[ln] > 0:
-            updated.append(ln)
-            to_add[ln] -= 1
-    return updated
-
-
 if __name__ == "__main__":
     sys.stderr.write("nn-gdocs: Run the CLI instead: nn-gdocs human-edits-watch --help\n")
     sys.exit(2)

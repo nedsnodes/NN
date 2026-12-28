@@ -7,7 +7,9 @@ Claude Code's ``Monitor`` spend zero model tokens and print nothing when quiet.
 On every Drive version change the watcher reads ``SUGGESTIONS_INLINE`` so each
 ``Answer:`` line gets its own change timestamp. When Drive merges a person's edit into an
 agent's version, answers, comments and suggestions are still reported, but the person's
-other text is not, since nothing tells it from the agent's. Drive's comments leave out the
+other text is not, since nothing tells it from the agent's, unless nn-gdocs made the
+agent's edit on this machine: then the edit left its lines in a file for this watcher
+(``agent_written_lines__common``), and only those lines are the agent's. Drive's comments leave out the
 replies on a suggestion, but such a reply raises the version within about a minute, so they
 come from the same read of the doc. Comments and replies emit immediately (settled at once);
 ``Answer:`` edits follow the user's settled rule: an answer settles once a later
@@ -28,15 +30,16 @@ from typing import Any, TextIO
 
 import httpx
 
+from nn_gdocs.agent_written_lines__common import forget_agent_edits, load_agent_edits, take_over_agent_lines, take_over_changes_between
 from nn_gdocs.compare_human_edits import (
     PendingAnswer,
-    _apply_agent_line_delta,
     _author_label,
     _diff_non_answer_lines,
     _match_comment_quote,
     _reconcile_title_renames,
     _version_delta,
 )
+from nn_gdocs.doc_body_elements__common import select_tab
 from nn_gdocs.doc_header_edit import without_notified_entry
 from nn_gdocs.human_edits_doc_snapshot__common import DocSnapshot, SuggestionSnapshot, _sha256_canonical, compute_comments_sha, parse_doc_snapshot
 from nn_gdocs.human_edits_watch_state__common import _load_watch_state, _save_watch_state, _seed_tracked_comments, _TrackedComment, _utc_now_iso
@@ -102,12 +105,14 @@ def watch_human_edits(
     try:
         init_meta = probe_version()
         init_comments = list_comments(None)
+        agent_edits = load_agent_edits(state_file)  # before the read, so that the doc read holds them all
         init_raw = read_raw_doc()
         init_snapshot = parse_doc_snapshot(init_raw, comments=init_comments, tab_id=tab_id, tab_id_only=tab_id_only)
     except READ_ERRORS as exc:
         print_first_human_edits_read_error(exc, out, err)
         return 1
 
+    watched_tab_id = select_tab(init_raw, tab_id, id_only=tab_id_only)[1]
     doc_id = str(init_meta.get("document_id") or init_snapshot.document_id)
     last_version = init_meta.get("version")
     all_known_comments: dict[str, dict[str, Any]] = {str(c["id"]): c for c in init_comments if isinstance(c, dict) and c.get("id") and not c.get("deleted")}
@@ -351,6 +356,7 @@ def watch_human_edits(
             # A state file from before 2026-12-27 has the header line as it stood.
             known_lines = set(init_snapshot.non_answer_lines)
             saved_lines = [str(x) if x in known_lines else without_notified_entry(str(x)) for x in saved_lines]
+            saved_lines = take_over_agent_lines(saved_lines, agent_edits, watched_tab_id)
             restored_sugs = {
                 str(sid): SuggestionSnapshot(
                     suggestion_id=str(sid),
@@ -415,6 +421,7 @@ def watch_human_edits(
         emitted_baseline=emitted_baseline,
         known_suggestion_replies=known_suggestion_replies,
     )
+    forget_agent_edits(agent_edits)
     if emitted_on_startup and once:
         return 0
 
@@ -441,6 +448,7 @@ def watch_human_edits(
         try:
             meta = probe_version()
             delta_comments = list_comments(comment_watermark)
+            agent_edits = load_agent_edits(state_file)
         except READ_ERRORS as exc:
             rc = _handle_tick_error(exc, "probe")
             if rc is not None:
@@ -457,9 +465,10 @@ def watch_human_edits(
         # gets its own change timestamp and no concurrent human+agent edit can be lost.
         curr_version = meta.get("version")
         modifier = meta.get("last_modifying_user") if isinstance(meta.get("last_modifying_user"), dict) else {}
-        if curr_version is not None and curr_version != last_version:
+        # An agent's edit is kept a moment after it lands, so kept edits need a read without a new version too.
+        if (curr_version is not None and curr_version != last_version) or agent_edits:
             delta = _version_delta(last_version, curr_version)
-            candidate_clean_agent = ignored_accounts.matches(modifier) and delta == 1
+            candidate_clean_agent = ignored_accounts.matches(modifier) and delta == 1 and not agent_edits
             try:
                 raw_doc = read_raw_doc()
                 is_clean_agent = False
@@ -491,6 +500,13 @@ def watch_human_edits(
                 emitted_this_tick = True
             _reconcile_title_renames(answer_body_shas, current.answers, emitted_answers, pending_answers, recent_human_answer_activity)
             prev_read_answers = {a.key: a.text for a in last_read.answers}
+            if agent_edits:
+                baseline_lines = take_over_agent_lines(emitted_baseline.non_answer_lines, agent_edits, watched_tab_id)
+                emitted_baseline = replace(emitted_baseline, non_answer_lines=baseline_lines, non_answer_text_sha=_sha256_canonical(baseline_lines))
+                # Without a change by anyone else, the edits are a clean agent bump, whatever number of versions they made.
+                is_clean_agent = take_over_agent_lines(
+                    last_read.non_answer_lines, agent_edits, watched_tab_id
+                ) == current.non_answer_lines and prev_read_answers == {a.key: a.text for a in current.answers}
 
             if is_clean_agent:
                 # Agent-attributed bump: silently absorb non-answer prose, item additions/deletions,
@@ -506,7 +522,9 @@ def watch_human_edits(
                 if not prose_dirty:
                     emitted_baseline = current
                 else:
-                    adjusted_lines = _apply_agent_line_delta(emitted_baseline.non_answer_lines, last_read.non_answer_lines, current.non_answer_lines)
+                    adjusted_lines = emitted_baseline.non_answer_lines  # with kept edits, these are taken over already
+                    if not agent_edits:
+                        adjusted_lines = take_over_changes_between(adjusted_lines, last_read.non_answer_lines, current.non_answer_lines)
                     adjusted_sugs = dict(emitted_baseline.suggestions_by_id)
                     for sid, sug in current.suggestions_by_id.items():
                         if ignored_accounts.matches(sug.author):
@@ -560,7 +578,7 @@ def watch_human_edits(
             else:
                 # Human edit, or multi-edit / concurrent window where a human may have edited.
                 is_mixed_agent_modifier = ignored_accounts.matches(modifier)
-                if current.text_sha != last_read.text_sha or current.suggestions_sha != last_read.suggestions_sha:
+                if agent_edits or current.text_sha != last_read.text_sha or current.suggestions_sha != last_read.suggestions_sha:
                     last_human_change_at = tick_now
                 # A text event names an editor only if they alone changed the text it reports: filling in an Answer: line
                 # claims no other lines, and lines an agent may have written have no known author.
@@ -731,6 +749,7 @@ def watch_human_edits(
                 emitted_baseline=emitted_baseline,
                 known_suggestion_replies=known_suggestion_replies,
             )
+            forget_agent_edits(agent_edits)
 
         if emitted_this_tick and once:
             return 0
