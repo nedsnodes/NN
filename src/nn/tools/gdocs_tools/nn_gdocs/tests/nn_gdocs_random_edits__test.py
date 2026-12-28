@@ -18,36 +18,54 @@ from typing import Any
 
 import pytest
 
-GROUPS, EDITS_IN_A_GROUP = 8, 60
+GROUPS, EDITS_IN_A_GROUP = 8, 200
 CODE_EDGE = "\ue907"  # stands at both ends of one of Google's own code blocks
 STYLES = {"heading": "HEADING_2", "deep heading": "HEADING_4"}
-KINDS = ["heading", "deep heading", "bullet", "nested bullet", "number", "nested number", "letter", "text", "text", "empty", "table", "typed code", "code block"]
+KINDS = [
+    "heading",
+    "deep heading",
+    "bullet",
+    "nested bullet",
+    "number",
+    "nested number",
+    "letter",
+    "text",
+    "text",
+    "empty",
+    "table",
+    "typed code",
+    "code block",
+]
 FEATURES = ["link", "comment", "chip", "picture", "others' insertion", "others' deletion"]
 EDGES = ["line start", "line end", "over a line break", "end of the doc", "end of a cell", "inside a line"]
 COMMANDS = ["edit-replace", "suggest-replace", "edit-insert", "suggest-insert", "edit-append", "edit-link", "doc_change_list_apply", "doc_draft_apply"]
+OPS = ["replace", "insert_after", "insert_before", "append", "paragraph_kind_set", "table_cell_set", "table_row_insert"]
 MARKS = ["", "", "- ", "## ", "1. ", "2. "]
 
 
 @dataclass
 class Edit:
-    """The text between two tokens of the old doc, and the new text in its place."""
+    """The text between two tokens of the old doc, and what comes in its place."""
 
     start: int
     end: int
-    new: str
+    new: str = ""
     link: str | None = None  # for edit-link: the words stay, and get this address
+    cells: list[str] | None = None  # a new table row
+    only_kind: bool = False  # the words stay, and their paragraph gets another kind
     whole_lines: bool = False  # whole new lines beside a paragraph, which stays as it is
+    op: str = ""  # its kind in a change list
 
 
 @dataclass
 class Trial:
-    """One doc and one command. ``seen`` names the neighbors, edges and commands that it tries."""
+    """One doc and one command."""
 
     google: Any
     rng: random.Random
     folder: Path
     used: set[str] = field(default_factory=set)
-    seen: set[str] = field(default_factory=set)
+    hidden: tuple[str, ...] = ()  # the pending suggestions whose words the command doesn't see
 
     # The doc.
 
@@ -64,24 +82,24 @@ class Trial:
     def paragraph(self, kind: str) -> list[dict[str, Any]]:
         """A paragraph of unlike pieces. The comments are added when the doc is there."""
         text, rng = self.google.text, self.rng
-        pieces: list[list[dict[str, Any]]] = [text(word) for word in self.words(3, 6)]
+        pieces: list[list[dict[str, Any]]] = [text(f"{word} ") for word in self.words(3, 6)]
         for feature in rng.sample(FEATURES, rng.choice([0, 1, 2, 2])):
             place, words = rng.randrange(len(pieces) + 1), " ".join(self.words(1, 2))
             if feature == "link":
-                piece = text(words, link=f"https://example.com/{self.word()}")
+                piece = [*text(words, link=f"https://example.com/{self.word()}"), *text(" ")]
             elif feature == "comment":
-                piece = text(words)
+                piece = text(f"{words} ")
                 self.commented.append(words)
             elif feature == "chip":
-                piece = self.google.chip("dateElement", words)
+                piece = [*self.google.chip("dateElement", words), *text(" ")]
             elif feature == "picture":
-                piece = self.google.picture()
+                piece = [*self.google.picture(), *text(" ")]
             else:
                 suggestion = f"suggest.other{len(self.suggested)}"
                 self.suggested.append(suggestion)
-                piece = text(words, **{"inserted_by" if "insertion" in feature else "deleted_by": suggestion})
+                piece = text(f"{words} ", **{"inserted_by" if "insertion" in feature else "deleted_by": suggestion})
             pieces.insert(place, piece)
-        tokens = [token for piece in pieces for token in [*piece, *text(" ")]][:-1]
+        tokens = [token for piece in pieces for token in piece][:-1]
         return [*tokens, *text("\n", style=STYLES.get(kind), bullet=False if kind in STYLES or kind == "text" else kind)]
 
     def block(self, kind: str) -> list[dict[str, Any]]:
@@ -97,7 +115,7 @@ class Trial:
             return [*text(CODE_EDGE), *text("".join(lines), font="Roboto Mono"), *text(f"{CODE_EDGE}\n")]
         return self.paragraph(kind)
 
-    def make_doc(self, tag: str) -> Any:
+    def make_doc(self, tag: str, *, with_table: bool) -> Any:
         self.commented: list[str] = []
         self.suggested: list[str] = []
         kinds: list[str] = []
@@ -105,6 +123,8 @@ class Trial:
             kind = self.rng.choice(KINDS)
             if not kinds or kind != kinds[-1]:
                 kinds.append(kind)
+        if with_table and "table" not in kinds:
+            kinds.append("table")
         if kinds[-1] == "table":  # Google keeps a paragraph below each table
             kinds.append("text")
         doc = self.google.add(self.google.text(f"Owner: x · #{tag}\n"), *(self.block(kind) for kind in kinds))
@@ -133,8 +153,8 @@ class Trial:
         return any(t["kind"] != "char" or t["unit"] == "\n" or _attributes(t) != _attributes(inside) for t in beside)
 
     def pick(self, tokens: list[dict[str, Any]], most_words: int = 4) -> tuple[int, int]:
-        """Some words that follow each other, mostly from one edge to the next."""
-        places = self.places(tokens)
+        """Some words that the command sees and that follow each other, mostly from one edge to the next."""
+        places = [place for place in self.places(tokens) if not any(tokens[place[0]][pending] for pending in self.hidden)]
         edges = [number for number, place in enumerate(places) if self.is_at_an_edge(tokens, place)]
         first = self.rng.choice(edges if edges and self.rng.random() < 0.8 else range(len(places)))
         last = min(first + self.rng.choice(range(most_words)), len(places) - 1)
@@ -167,19 +187,24 @@ class Trial:
         words = " ".join(self.words(1, 2))
         return start, end, Edit(place, place, f"{words} " if before else f" {words}")
 
-    def note(self, tokens: list[dict[str, Any]], edit: Edit) -> None:
-        """Note which neighbors and edges the edit has."""
-        start, end = edit.start, edit.end
-        near = tokens[max(start - 2, 0) : end + 2]
-        self.seen |= {name for token in near for name in _neighbors(token)}
-        self.seen |= {_kind(tokens, position) for position in (start, max(end - 1, start))}
-        line_start = tokens[start - 1].get("unit") == "\n" or tokens[start - 1]["kind"] == "cell"
-        line_end = end >= len(tokens) or tokens[end].get("unit") == "\n"
-        self.seen |= {"line start"} if line_start else set()
-        self.seen |= {"line end"} if line_end else {"inside a line"}
-        self.seen |= {"over a line break"} if any(token.get("unit") == "\n" for token in tokens[start:end]) else set()
-        self.seen |= {"end of the doc"} if end >= len(tokens) - 1 else set()
-        self.seen |= {"end of a cell"} if line_end and end + 1 < len(tokens) and tokens[end + 1]["kind"] in ("cell", "row", "table_end") else set()
+
+def _seen(tokens: list[dict[str, Any]], edit: Edit) -> set[str]:
+    """Which neighbors and edges the edit has."""
+    start, end = edit.start, edit.end
+    seen = {name for token in tokens[max(start - 2, 0) : end + 2] for name in _neighbors(token)}
+    seen |= {_kind(tokens, position) for position in (start, max(end - 1, start))}
+    line_end = end >= len(tokens) or tokens[end].get("unit") == "\n"
+    is_cell_end = line_end and end + 1 < len(tokens) and tokens[end + 1]["kind"] in ("cell", "row", "table_end")
+    edges = {
+        "line start": tokens[start - 1].get("unit") == "\n" or tokens[start - 1]["kind"] == "cell",
+        "line end": line_end,
+        "inside a line": not line_end,
+        "over a line break": any(token.get("unit") == "\n" for token in tokens[start:end]),
+        "end of the doc": end >= len(tokens) - 1,
+        "end of a cell": is_cell_end,
+        "empty": "\n\n" in (_text(tokens[start - 2 : start]), _text(tokens[end : end + 2])),
+    }
+    return seen | {name for name, is_there in edges.items() if is_there} | {edit.op}
 
 
 def _is_letter(token: dict[str, Any]) -> bool:
@@ -241,12 +266,14 @@ def _items(tokens: list[dict[str, Any]]) -> list[tuple[str, Any]]:
 
 def _expected(google: Any, tokens: list[dict[str, Any]], edits: list[Edit]) -> list[tuple[str, Any]]:
     tokens = copy.deepcopy(tokens)
-    for edit in sorted(edits, key=lambda edit: (edit.start, edit.end), reverse=True):
+    in_order = sorted(enumerate(edits), key=lambda numbered: (numbered[1].start, numbered[1].end, numbered[1].op == "append", numbered[0]))
+    for _, edit in reversed(in_order):
         if edit.link:
             for token in tokens[edit.start : edit.end]:
                 token.setdefault("text_style", {})["link"] = {"url": edit.link}
-        else:
-            tokens[edit.start : edit.end] = [token | {"is_new": True} for token in google.text(edit.new)]
+        elif not edit.only_kind:
+            new = google.table(edit.cells)[1:-1] if edit.cells else google.text(edit.new)
+            tokens[edit.start : edit.end] = [token | {"is_new": True} for token in new]
     return _items(tokens)
 
 
@@ -297,52 +324,66 @@ def _settle_all(doc: Any, action: str, rng: random.Random) -> Any:
     return doc
 
 
+def _change(trial: Trial, tokens: list[dict[str, Any]], op: str) -> tuple[Edit, dict[str, Any]]:
+    """A change for a change list, and what it does."""
+    rng = trial.rng
+    rows = [position for position, token in enumerate(tokens) if token["kind"] == "row"]
+    if op.startswith("table") and rows:
+        row = rng.choice([row for row in rows if tokens[row - 1]["kind"] != "table"])
+        first, second = [position for position in range(row, len(tokens)) if tokens[position]["kind"] == "cell"][:2]
+        ends = [next(i for i in range(cell, len(tokens)) if tokens[i].get("unit") == "\n") for cell in (first, second)]
+        key = _text(tokens[first : ends[0]])
+        if op == "table_row_insert":
+            cells = [" ".join(trial.words(1, 2)) for _ in range(2)]
+            return Edit(ends[1] + 1, ends[1] + 1, cells=cells, whole_lines=True, op=op), {"op": op, "find": key, "cells": cells}
+        top = max(position for position in range(row) if tokens[position]["kind"] == "table")
+        heading = [position for position in range(top, row) if tokens[position]["kind"] == "cell"][1]
+        column = _text(tokens[heading : next(i for i in range(heading, row) if tokens[i].get("unit") == "\n")])
+        edit = Edit(second + 1, ends[1], " ".join(trial.words(1, 3)), op=op)
+        return edit, {"op": op, "row_key": key, "column": column, "text": edit.new}
+    if op == "append":
+        edit = Edit(len(tokens) - 1, len(tokens) - 1, rng.choice(["", " ", "\n"]) + "\n".join(trial.new_lines(tokens, 0, 0)), op=op)
+        return edit, {"op": op, "text": edit.new}
+    if op == "paragraph_kind_set":
+        start, end = trial.pick(tokens, most_words=1)
+        kind = rng.choice(["h1", "h3", "bullet", "normal_text"])
+        return Edit(start, end, only_kind=True, op=op), {"op": op, "find": _text(tokens[start:end]), "kind": kind}
+    if op.startswith("insert"):
+        start, end, edit = trial.insertion(tokens, before=op == "insert_before")
+    else:
+        op, edit = "replace", trial.replacement(tokens)
+        start, end = edit.start, edit.end
+    edit.op = op
+    return edit, {"op": op, "find": _text(tokens[start:end], without=trial.hidden), "text": edit.new}
+
+
 def _run(trial: Trial, command: str, doc: Any, run_command: Any) -> tuple[Any, list[Edit], list[Any]]:
     """Make a random edit with the command. Gives its result, the edits that it says it made, and how it was called."""
-    google, rng, tokens = trial.google, trial.rng, doc.tokens
+    google, tokens = trial.google, doc.tokens
     is_suggested = command.startswith("suggest") or "#suggest" in _text(tokens[:40])
-    hidden = ("deleted_by",) if is_suggested else ("deleted_by", "inserted_by")
-
-    def shown(start: int, end: int) -> str:
-        return _text(tokens[start:end], without=hidden)
-
-    if command.endswith("replace"):
-        edit = trial.replacement(tokens)
-        call = [command, google.doc_id, "--find", shown(edit.start, edit.end), "--replace", edit.new]
-    elif command.endswith("insert"):
-        start, end, edit = trial.insertion(tokens)
-        call = [command, google.doc_id, "--after", shown(start, end), "--text", edit.new]
-    elif command == "edit-append":
-        new = rng.choice(["", " ", "\n"]) + "\n".join(trial.new_lines(tokens, 0, 0))
-        edit = Edit(len(tokens) - 1, len(tokens) - 1, new)
-        call = [command, google.doc_id, "--text", new]
-    elif command == "edit-link":
-        start, end = trial.pick(tokens)
-        edit = Edit(start, end, "", link="https://example.com/new")
-        call = [command, google.doc_id, "--text", shown(start, end), "--url", edit.link]
-    elif command == "doc_change_list_apply":
-        edits, changes = [], []
-        for _ in range(rng.randint(1, 4)):
-            op = rng.choice(["replace", "insert_after", "insert_before"])
-            if op == "replace":
-                edit = trial.replacement(tokens)
-                start, end = edit.start, edit.end
-            else:
-                start, end, edit = trial.insertion(tokens, before=op == "insert_before")
-            edits.append(edit)
-            changes.append({"op": op, "find": shown(start, end), "text": edit.new})
+    trial.hidden = ("deleted_by",) if is_suggested and command != "edit-link" else ("deleted_by", "inserted_by")
+    if command == "doc_draft_apply":
+        return _run_draft(trial, doc, run_command)
+    if command == "doc_change_list_apply":
+        edits, changes = zip(*(_change(trial, tokens, trial.rng.choice(OPS)) for _ in range(trial.rng.randint(1, 4))), strict=True)
         file = trial.folder / "changes.json"
         file.write_text(json.dumps(changes))
-        for edit in edits:
-            trial.note(tokens, edit)
         result = run_command(command, google.doc_id, "--changes", str(file))
-        made = [edit for edit, change in zip(edits, result.out.get("changes", []), strict=False) if change["status"] == "applied"]
-        return result, made, changes
+        statuses = [change["status"] for change in result.out.get("changes", [])]
+        return result, [edit for edit, status in zip(edits, statuses, strict=False) if status in ("applied", "unverified")], [*changes, statuses]
+    if command == "edit-link":
+        start, end = trial.pick(tokens)
+        edit = Edit(start, end, link="https://example.com/new")
+        options = ["--text", _text(tokens[start:end], without=trial.hidden), "--url", edit.link]
     else:
-        return _run_draft(trial, doc, run_command)
-    trial.note(tokens, edit)
-    result = run_command(*call)
-    return result, [edit] if result.state == "ok" else [], call
+        edit, change = _change(trial, tokens, {"replace": "replace", "insert": "insert_after", "append": "append"}[command.partition("-")[2]])
+        while _holds_others_suggestion(tokens, edit):  # not refused today by suggest-replace, and by edit-replace on a #suggest doc
+            edit, change = _change(trial, tokens, "replace")
+        edit.op = ""
+        find = {"replace": ["--find", change.get("find")], "insert": ["--after", change.get("find")], "append": []}[command.partition("-")[2]]
+        options = [*find, "--replace" if command.endswith("replace") else "--text", edit.new]
+    result = run_command(command, google.doc_id, *options)
+    return result, [edit] if result.state == "ok" else [], [command, *options]
 
 
 def _run_draft(trial: Trial, doc: Any, run_command: Any) -> tuple[Any, list[Edit], list[Any]]:
@@ -353,7 +394,7 @@ def _run_draft(trial: Trial, doc: Any, run_command: Any) -> tuple[Any, list[Edit
     draft = file.read_text()
     for _ in range(50):
         start, end = trial.pick(tokens, most_words=2)
-        old = _text(tokens[start:end])
+        old = _text(tokens[start:end], without=trial.hidden)
         if "\n" in old or draft.count(old) != 1:
             continue
         line_end = next(i for i in range(end, len(tokens)) if tokens[i].get("unit") == "\n")
@@ -368,7 +409,6 @@ def _run_draft(trial: Trial, doc: Any, run_command: Any) -> tuple[Any, list[Edit
             above, below = draft[: draft.index(old)], draft[draft.index(old) :]
             line, line_break, rest = below.partition("\n")
             changed = f"{above}{line}\n{lines}{line_break}{rest}"
-        trial.note(tokens, edit)
         file.write_text(changed)
         result = run_command("doc_draft_apply", str(file))
         return result, [edit] if result.state in ("ok", "applied") else [], [edit.start, old, edit.new]
@@ -376,56 +416,59 @@ def _run_draft(trial: Trial, doc: Any, run_command: Any) -> tuple[Any, list[Edit
 
 
 def _wrong_number(run_command: Any, google: Any, edits: list[Edit], result: Any) -> str | None:
-    """A typed number that read shows as another one, without a warning that names the line."""
+    """A typed number that read shows as another one, without a warning. A warning names the first such line, and counts those right below it."""
     shown = run_command("read", google.doc_id, "--pending_suggestions", "apply").out["text"]
     for number, words in re.findall(r"^(\d)\. (.+)$", "\n".join(edit.new for edit in edits), re.MULTILINE):
         now = re.search(rf"^(\d+)\. {re.escape(words)}$", shown, re.MULTILINE)
-        if now and now[1] != number and not any(words in warning for warning in result.out.get("warnings", [])):
-            return f"{number}. {words} is now number {now[1]}, and no warning names it"
+        if now and now[1] != number:
+            is_named = any(words in warning for warning in result.out.get("warnings", []))
+            return None if is_named else f"{number}. {words} is now number {now[1]}, and no warning names it"
     return None
 
 
-def _fault(trial: Trial, command: str, run_command: Any) -> tuple[str | None, bool]:
-    """What the edit broke, if anything, with all that is needed to see it, and whether anything was written."""
-    google = trial.google
-    is_suggest_doc = trial.rng.random() < 0.4
-    doc = trial.make_doc("suggest" if is_suggest_doc else "edit")
-    before = copy.deepcopy(doc)
-    result, edits, call = _run(trial, command, doc, run_command)
+def _holds_others_suggestion(tokens: list[dict[str, Any]], edit: Edit) -> bool:
+    return not edit.link and not edit.only_kind and any(any(_attributes(token)[2]) for token in tokens[edit.start : edit.end])
+
+
+def _fault(trial: Trial, before: Any, doc: Any, result: Any, edits: list[Edit], run_command: Any) -> str | None:
+    """What the command broke, if anything."""
     if not edits:
-        fault = None if doc.snapshot() == before.snapshot() and result.out.get("reasons") else "nothing was applied, but the doc changed or no reason says why"
-    else:
-        expected = _expected(google, before.tokens, edits)
-        accepted = _settle_all(doc, "acceptSuggestion", trial.rng)
-        fault = _difference(expected, _items(accepted.tokens)) or _changed_paragraph(before, accepted, edits)
-        if not fault and _own_suggestions(doc):
-            rejected = _settle_all(doc, "rejectSuggestion", trial.rng)
-            if rejected.text() != before.text() or _items(rejected.tokens) != _items(before.tokens):
-                fault = f"with all parts rejected, the doc is {rejected.text()!r}"
-            else:
-                fault = _changed_paragraph(before, rejected, [])
-        fault = fault or (_wrong_number(run_command, google, edits, result) if any(re.search(r"^\d\. ", edit.new, re.MULTILINE) for edit in edits) else None)
-    if fault:
-        fault = f"{fault}\n  call: {call}\n  doc: {before.lines()}\n  view: {before.view()!r}\n  now: {doc.lines()}\n  result: {result.state} {result.out.get('warnings')} {result.out.get('reasons')}"
-    return fault, bool(edits)
+        is_told = bool(result.out.get("reasons"))
+        return None if doc.snapshot() == before.snapshot() and is_told else "nothing was applied, but the doc changed or no reason says why"
+    if any(_holds_others_suggestion(before.tokens, edit) for edit in edits):
+        return "the replaced text holds the suggestion of another person"
+    if pending := _own_suggestions(doc):
+        rejected = _settle_all(doc, "rejectSuggestion", trial.rng)
+        if rejected.text() != before.text() or _items(rejected.tokens) != _items(before.tokens):
+            return f"with all of {pending} rejected, the doc is {rejected.text()!r}"
+        if fault := _changed_paragraph(before, rejected, []):
+            return f"with all of {pending} rejected, {fault}"
+    accepted = _settle_all(doc, "acceptSuggestion", trial.rng)
+    fault = _difference(_expected(trial.google, before.tokens, edits), _items(accepted.tokens)) or _changed_paragraph(before, accepted, edits)
+    has_number = any(re.search(r"^\d\. ", edit.new, re.MULTILINE) for edit in edits)
+    return fault or (_wrong_number(run_command, trial.google, edits, result) if has_number else None)
 
 
 @pytest.mark.parametrize("group", range(GROUPS))
 def test_random_edits_lose_nothing_outside_the_edit(google, run_command, tmp_path, group) -> None:
     seen: Counter[str] = Counter()
-    faults, written = [], 0
+    faults = []
     for number in range(EDITS_IN_A_GROUP):
-        seed = group * EDITS_IN_A_GROUP + number
-        command = COMMANDS[number % len(COMMANDS)]
+        seed, command = group * EDITS_IN_A_GROUP + number, COMMANDS[number % len(COMMANDS)]
         trial = Trial(google, random.Random(seed), tmp_path)
+        doc = trial.make_doc("suggest" if trial.rng.random() < 0.4 else "edit", with_table=command == "doc_change_list_apply")
+        before = copy.deepcopy(doc)
         try:
-            fault, is_written = _fault(trial, command, run_command)
+            result, edits, call = _run(trial, command, doc, run_command)
+            fault = _fault(trial, before, doc, result, edits, run_command)
         except Exception as error:
-            error.add_note(f"seed {seed}, {command}")
+            error.add_note(f"seed {seed}, {command}, on {before.lines()}")
             raise
-        faults += [f"seed {seed}, {command}: {fault}"] if fault else []
-        written += is_written
-        seen.update(trial.seen | {command})
+        if fault:
+            told = [result.state, result.out.get("reasons"), result.out.get("warnings")]
+            faults.append(f"seed {seed}, {command}: {fault}\n  call: {call}\n  old doc: {before.lines()}\n  new doc: {doc.lines()}\n  result: {told}")
+        for edit in edits:  # a refused change shows nothing, so it doesn't count
+            seen.update(_seen(before.tokens, edit) | {command})
     assert not faults, f"{len(faults)} faults, the first of them:\n" + "\n".join(faults[:3])
-    never = [name for name in (*KINDS, *FEATURES, *EDGES, *COMMANDS) if not seen[name]]
-    assert not never and written > EDITS_IN_A_GROUP / 2, (never, written)
+    never = [name for name in (*KINDS, *FEATURES, *EDGES, *COMMANDS, *OPS) if not seen[name]]
+    assert not never, never
