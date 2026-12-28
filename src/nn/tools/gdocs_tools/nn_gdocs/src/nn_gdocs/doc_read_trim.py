@@ -26,7 +26,7 @@ from nn_gdocs.nn_gdocs_errors import TargetNotFoundError
 
 MAX_ON_CHARS = 200  # A comment can be anchored on a whole table; this is enough to find the place.
 
-DRIVE_VALUE_KEYS = ("owner", "owner_from", "last_full_review", "user_approval", "drive_values_error")
+DRIVE_VALUE_KEYS = ("owner", "owner_from", "last_full_review", "user_approval", "notified_agents", "drive_values_error")
 _THREAD_KEYS = ("comments", "suggestion_threads")
 
 HEADING = re.compile(r"^(?P<marks>#{1,6})\s+(?P<title>.*\S)\s*$")
@@ -111,7 +111,7 @@ def trim_doc_read(
         "output_state": str(result.get("output_state") or "ok"),
         **{
             key: result[key]
-            for key in ("document_id", "title", "revision_id", "tab_id", "tabs", "url", "cold_read", "notified_agents", *DRIVE_VALUE_KEYS)
+            for key in ("document_id", "title", "revision_id", "tab_id", "tabs", "url", "cold_read", "applied_suggestion_ids", "warnings", *DRIVE_VALUE_KEYS)
             if key in result
         },
     }

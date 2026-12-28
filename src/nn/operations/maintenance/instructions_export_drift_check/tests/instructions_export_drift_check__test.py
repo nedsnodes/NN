@@ -404,7 +404,7 @@ def test_the_default_masters_check_reads_the_masters_through_nn_gdocs(tmp_path):
     paths.config.write_text(json.dumps({"folder_id": "F"}))
     with pytest.raises(PlainTextMastersError, match="no doc titled"):
         check_plain_text_masters(tmp_path / "NN", paths, "claude", run)
-    assert calls[0][3:] == ["list-folder", "F"]
+    assert calls[0][3:5] == ["list-folder", "F"]
 
 
 def test_the_default_masters_check_never_writes_into_the_main_checkout(tmp_path):

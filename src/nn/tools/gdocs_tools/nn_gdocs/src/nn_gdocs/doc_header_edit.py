@@ -303,6 +303,10 @@ def plan_status_tag(raw: dict[str, Any], tag: str | None) -> list[HeaderEdit]:
             return []
         line, m = found[0]
         first, last = _entry_span(m.string, m)
+        _text, starts, ends = _accepted_chars(line)
+        # A smart chip between the tag and the end of its span stays, with what is beyond it.
+        first = next((i for i in range(m.start(), first, -1) if ends[i - 1] != starts[i]), first)
+        last = next((i for i in range(m.end(), last) if ends[i - 1] != starts[i]), last)
         is_needed = "Status:" in m.string or not (m.string[:first] + m.string[last:]).strip()
         return [_edit_in_line(line, *m.span(), "#raw") if is_needed else _edit_in_line(line, first, last, "")]
     if found:
@@ -321,16 +325,20 @@ def plan_status_tag(raw: dict[str, Any], tag: str | None) -> list[HeaderEdit]:
     return [(at, at, f" · #{tag}")]
 
 
-def check_header_edits(raw: dict[str, Any], edits: list[HeaderEdit]) -> None:
-    """Raise HeaderEntryError unless these edits may all be made directly."""
+def check_header_edits(raw: dict[str, Any], edits: list[HeaderEdit], *, may_have_breaks: bool = False) -> None:
+    """Raise HeaderEntryError unless these edits may all be made directly. may_have_breaks allows a line with a soft line break in it."""
     if edits and not raw.get("revisionId"):
         raise HeaderEntryError("Google gave no revision ID, as for an account that may not edit the doc")
-    if edits and resolve_write_mode(raw, "auto", None, False)[0] == "SUGGEST" and not may_edit_header_directly(_first_tab_body(raw), edits):
+    is_suggest = resolve_write_mode(raw, "auto", None, False)[0] == "SUGGEST"
+    if edits and is_suggest and not may_edit_header_directly(_first_tab_body(raw), edits, may_have_breaks=may_have_breaks):
         raise HeaderEntryError("on this #suggest doc, the change can't be made directly in the header")
 
 
 def is_calling_agent_settled(raw: dict[str, Any]) -> bool:
-    """Whether the agent that NN_AGENT_NAME names needn't be added to the entry: there is none, it hears of decisions already, or raw is a test doc."""
+    """Whether the agent that NN_AGENT_NAME names needn't be noted in Drive: there is none, by the header it hears of decisions already, or raw is a test doc.
+
+    An Owner in the header is the one in Drive, because the command that sets it there changes both.
+    """
     name = os.environ.get("NN_AGENT_NAME", "").strip()
     told = [*(notified_agents(raw) or []), doc_owner(raw) or ""]
     return not name or str(raw.get("title") or "").startswith("NN Test") or any(is_same_agent(name, other) for other in told)
@@ -344,54 +352,43 @@ def _entry_span(text: str, entry: re.Match[str]) -> tuple[int, int]:
     return entry.start(), entry.end() + (after.end() if after else 0)
 
 
-def plan_notified_agents(raw: dict[str, Any], *, add: str = "", remove: str = "", remove_all: bool = False) -> tuple[list[HeaderEdit], list[str]]:
-    """Return the edits of the first tab that add or remove an agent, or remove the whole entry, and the names in it afterwards.
+def plan_notified_removal(raw: dict[str, Any], *, remove: str = "") -> list[HeaderEdit]:
+    """The edits of the first tab that take this agent, or without a name the whole entry, out of the entry Notified of user edits.
 
-    There are no edits when nothing has to change, as for the doc's Owner, who gets the messages anyway. Raises HeaderEntryError when
-    the entry can't be changed directly.
+    There are none when it isn't there. Raises HeaderEntryError when the entry can't be changed directly.
     """
     names = notified_agents(raw)
-    now = names or []
-    is_there = any(is_same_agent(name, add or remove) for name in now)
-    if (add and (is_there or is_same_agent(doc_owner(raw) or "", add))) or (remove and not is_there) or (remove_all and names is None):
-        return [], now
+    if names is None or (remove and not any(is_same_agent(name, remove) for name in names)):
+        return []
     body = _first_tab_body(raw)
     if sum(len(_NOTIFIED_RE.findall(text)) for text, _ in find_header_lines(body)) > 1:
         raise HeaderEntryError("the header has the entry twice; make one of the two first")
-    if not raw.get("revisionId"):
-        raise HeaderEntryError("Google gave no revision ID, as for an account that may not edit the doc")
-    pattern = OWNER_RE if names is None else _NOTIFIED_RE
-    found = next(((line, m) for line in header_lines(body) if (m := pattern.search(_accepted_chars(line)[0])) and (names is not None or m["names"])), None)
+    found = next(((line, m) for line in header_lines(body) if (m := _NOTIFIED_RE.search(_accepted_chars(line)[0]))), None)
     if found is None:
-        raise HeaderEntryError("the doc has no header line with an Owner and a #tag that can be edited directly, or a pending suggestion splits that line")
+        raise HeaderEntryError("the entry isn't in a header line that can be edited directly, or a pending suggestion splits that line")
     line, entry = found
     text, starts, ends = _accepted_chars(line)
 
-    def at(first: int, last: int, new_text: str = "") -> HeaderEdit:
+    def cut(first: int, last: int) -> HeaderEdit:
         if ends[first : last - 1] != starts[first + 1 : last]:
             raise HeaderEntryError("a smart chip or a picture stands in the part to remove; move it out of the entry first")
-        return (starts[first], ends[last - 1], new_text)
+        return (starts[first], ends[last - 1], "")
 
     end = ends[entry.end() - 1]
-    # A suggested insertion directly behind the entry, or the Owner's, may be a part of it.
-    if _inserted_at(line, end) or (names is not None and _touches_pending(line, starts[entry.start()], end)):
-        raise HeaderEntryError("a pending suggestion touches the entry, or adds text directly behind the Owner; settle it first")
-    if names is None:
-        edits, after = [(end, end, f" · {NOTIFIED_LABEL} {add}")], [add]
-    elif add:
-        edits, after = [(end, end, f", {add}" if names else f" {add}")], [*names, add]
-    elif after := [name for name in names if remove and not is_same_agent(name, remove)]:
+    if _inserted_at(line, end) or _touches_pending(line, starts[entry.start()], end):
+        raise HeaderEntryError("a pending suggestion touches the entry; settle it first")
+    if remove and any(not is_same_agent(name, remove) for name in names):
         spans = [m.span() for m in re.finditer(r"[^,\s](?:[^,]*[^,\s])?", entry["names"])]
         offset = entry.start("names")
         keeps = [not is_same_agent(entry["names"][s:e], remove) for s, e in spans]
         first = keeps.index(True)
-        edits = [at(offset + spans[0][0], offset + spans[first][0])] if first else []
-        edits += [at(offset + spans[k - 1][1], offset + spans[k][1]) for k in range(first + 1, len(spans)) if not keeps[k]]
+        edits = [cut(offset + spans[0][0], offset + spans[first][0])] if first else []
+        edits += [cut(offset + spans[k - 1][1], offset + spans[k][1]) for k in range(first + 1, len(spans)) if not keeps[k]]
     else:
-        edits = [at(*_entry_span(text, entry))]
+        edits = [cut(*_entry_span(text, entry))]
     if not may_edit_header_directly(body, edits, may_have_breaks=True):
         raise HeaderEntryError("the change isn't wholly inside a header line, or a pending suggestion touches the place")
-    return edits, after
+    return edits
 
 
 def _inserted_at(line: dict[str, Any], index: int) -> bool:

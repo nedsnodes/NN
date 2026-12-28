@@ -27,8 +27,8 @@ Apply mode resolves each thread with nn_gdocs.comment_thread_sweep_resolve, whic
 status or last reply no longer fits (it doesn't look for later edits of other posts), posts an audit reply stamped with the local time, and caps closes per run at --max-close (default 20).
 
 The result also lists the user's threads that nobody has answered (unanswered_comments.py). ``--tell_owners`` sends them to the docs' owners, and starts an owner that is parked; without --apply it only lists who would be told.
-``--tell_decisions`` tells the owners, and the agents that a doc's header names under "Notified of user edits", what the user decided on agents'
-suggestions and what they wrote (user_edits.py), and removes that header entry when no agent waits any more (notified_agents_entry.py).
+``--tell_decisions`` tells the owners, and the agents that nn-gdocs notes for a doc because they suggested or asked something there, what the user decided on agents'
+suggestions and what they wrote (user_edits.py), and removes those notes when no agent waits any more (notified_agents_entry.py).
 
 Run via:
     uv run python -m nn.pinfo.docs_system.comment_thread_sweep
@@ -497,16 +497,17 @@ def _sorted_open_comments(doc: dict[str, Any]) -> list[dict[str, Any]]:
 
 
 def examine_user_edits(doc: dict[str, Any], doc_id: str, doc_title: str, config: SweepConfig, now: datetime) -> tuple[dict | None, dict | None]:
-    """What the user decided and wrote in a doc, or None; and, if its header has the entry Notified of user edits, whether an agent still waits, or None."""
+    """What the user decided and wrote in a doc, or None; and, if agents besides its owner hear about it, whether an agent still waits, or None."""
     _, pending = _index_doc_suggestions(doc)
     user_edits = find_user_edits(doc, doc_id, doc_title, config.human_user_ids, config.agent_user_ids, pending, now)
-    notified_agents = doc.get("notified_agents") or []
+    notified_agents = doc["notified_agents"]
     if not notified_agents:
         return user_edits, None
     return user_edits, {
         "doc_id": doc_id,
         "doc_title": doc_title,
         "notified_agents": notified_agents,
+        "revision_id": doc.get("revision_id"),
         "has_open_item": has_open_item_by_agent(doc, config.agent_user_ids),
         "has_pending_item": has_open_item_by_agent(doc, config.agent_user_ids, pending),
         "user_edits": user_edits,
@@ -570,6 +571,12 @@ def sweep_comment_threads(
         effective_title = str(doc.get("title") or doc_title).strip() or doc_title
         if _is_skipped_doc(doc_id, effective_title, config):
             skipped_docs.append({"doc_id": doc_id, "doc_title": effective_title, "reason": "protected_doc"})
+            continue
+
+        if doc.get("notified_agents") is None:
+            # Taken for nobody, those agents would never hear of what the user did there. The next run reads the doc again.
+            why = doc.get("drive_values_error") or "nn-gdocs read gave no notified_agents"
+            errors.append({"doc_id": doc_id, "doc_title": effective_title, "error": f"{effective_title} ({doc_id}) was left out of this run: {why}"})
             continue
 
         docs_scanned += 1
@@ -740,8 +747,8 @@ def _build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--tell_decisions",
         action="store_true",
-        help="Message the owner of each doc, and the agents that its header names under Notified of user edits, once about the agents' suggestions "
-        "in it that the user accepted or rejected and about the user's new comments, both of the last 2 days. Then remove that header entry "
+        help="Message the owner of each doc, and the agents that suggested or asked something there, once about the agents' suggestions "
+        "in it that the user accepted or rejected and about the user's new comments, both of the last 2 days. Then empty the doc's list of these agents "
         "if no agent waits any more. "
         "Without --apply, only list who would be told.",
     )
@@ -755,7 +762,7 @@ def _build_parser() -> argparse.ArgumentParser:
         "--notified_state",
         type=Path,
         default=DEFAULT_NOTIFIED_STATE_PATH,
-        help="With --tell_decisions and without --doc: the JSON file that remembers since when no agent has waited in each doc with that header entry "
+        help="With --tell_decisions and without --doc: the JSON file that remembers since when no agent has waited in each doc with such agents "
         f"(default: {DEFAULT_NOTIFIED_STATE_PATH}).",
     )
     parser.add_argument(

@@ -35,7 +35,7 @@ from nn_gdocs.coordination_doc_entry_post import (
 from nn_gdocs.dead_threads_delete import delete_dead_threads
 from nn_gdocs.doc_change_list_apply import apply_doc_change_list
 from nn_gdocs.doc_draft import apply_draft, save_draft
-from nn_gdocs.doc_drive_values_change import CHANGES_LOG, record_approval, record_full_review, set_doc_owner
+from nn_gdocs.doc_drive_values_change import CHANGES_LOG, change_notified_agents, record_approval, record_full_review, set_doc_owner
 from nn_gdocs.doc_read_trim import drop_closed_threads, lines_with_words, trim_doc_read
 from nn_gdocs.docs_text_find import find_text_in_docs, is_text_to_find
 from nn_gdocs.docs_text_save import save_docs_text
@@ -73,7 +73,7 @@ from nn_gdocs.nn_gdocs_errors import (
     TargetNotFoundError,
     ThreadSettleRefusedError,
 )
-from nn_gdocs.notified_agents import add_calling_agent_after, change_notified_agents
+from nn_gdocs.notified_agents import note_calling_agent_after
 from nn_gdocs.rename_docs import rename_doc_and_links, rename_docs
 
 _TOOL_NAME = "nn-gdocs"
@@ -508,6 +508,11 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="Give each Google Doc drive_values: owner, owner_is_chosen, last_full_review and user_approval (each with time and fingerprint), as Drive holds them. null: Drive has none, but the doc's header may.",
     )
+    lf.add_argument(
+        "--open_to_anyone",
+        action="store_true",
+        help="Give each file open_to_anyone: true if anyone with its link can open it, without signing in as someone it is shared with; else false. null: Drive doesn't say, as for a file that this account can't edit.",
+    )
 
     # check-table-widths
     twc = sub.add_parser(
@@ -553,7 +558,7 @@ def build_parser() -> argparse.ArgumentParser:
         "suggestions that the output leaves out. owner is the agent that looks after the doc. last_full_review and user_approval have time, and text_changed: whether "
         "the text below the header has changed since, or null if that isn't known. If Drive doesn't give these, drive_values_error says why. how_to_change says what the doc's #edit or #suggest tag allows. [[TITLE]] in the text is a link "
         "to the NN doc with that title, also in text that you write. <chip: WORDS> is a smart chip (a date, person, file or dropdown), which can't be found or changed as text. With --lines_with, stdout is plain text, and empty if nothing is found or on an error. "
-        "Exit 0 if read, 1 if the doc, the tab or a line with WORDS isn't found, 2 on error.",
+        "Exit 0 if read, 1 if the doc, the tab or a line with WORDS isn't found, or the doc kept changing during a read with --pending_suggestions apply (conflict), 2 on error.",
     )
     rd.add_argument("doc", help="Document ID or URL, or a doc's exact title in the NN folder, such as 'NN Glossary'.")
     rd.add_argument("--tab", help="Optional tab ID or title.")
@@ -573,6 +578,14 @@ def build_parser() -> argparse.ArgumentParser:
         action="append",
         help="Print only the lines that hold WORDS (any case, with or without the [[ and ]] around a doc's name), as plain text: each below its heading, a table's row also below the table's first row. "
         "Give it again for other WORDS: a line needs only one of them. With --section, only that section is searched.",
+    )
+    rd.add_argument(
+        "--pending_suggestions",
+        choices=["mark", "apply"],
+        default="mark",
+        help="'mark' (default) shows pending suggestions in the text as [+SUGGESTED_INS:...] and [-SUGGESTED_DEL:...]. 'apply' gives the text, header and links as if all were accepted, "
+        "without marks, and lists their IDs in applied_suggestion_ids. It doesn't go with --include-suggestions. "
+        "Agents follow a page with its pending suggestions in it, unless anyone with its link can open it (list-folder --open_to_anyone).",
     )
     trim = rd.add_argument_group(
         "trimmed read",
@@ -1189,21 +1202,21 @@ def build_parser() -> argparse.ArgumentParser:
     # notified_agents_change
     na = sub.add_parser(
         "notified_agents_change",
-        help='Change the header entry "Notified of user edits", which names the agents, besides the Owner, that hear what the user decides there.',
-        description='Change the header entry "Notified of user edits: AGENT, AGENT". The agents in it, and the doc\'s Owner, get a message when the user '
-        "has decided on an agent's suggestion in the doc or written a comment there. nn-gdocs adds the calling agent by itself after it made a suggestion "
-        "or asked something, and the entry is removed when nobody waits any more, so you rarely need this. It is always a direct edit of the first "
-        "tab's header and leaves #last_edit as it is. output_state: ok (exit 0; changed is false if nothing had to change), refused (exit 1: the "
-        "entry can't be edited directly), conflict (exit 1: the doc changed), not_found (exit 1: no such doc) or error (exit 2, such as an unknown "
-        "agent). notified_agents has the names in the entry afterwards; it is missing after not_found or an error, or if they aren't known.",
+        help="Change which agents, besides the owner, hear what the user decides in a doc.",
+        description="Change the list of agents that, besides the doc's owner, get a message when the user has decided on an agent's suggestion in the doc or "
+        "written a comment there. The list is in Drive; an older doc may also have names in its header, after Notified of user edits. nn-gdocs adds the "
+        "calling agent by itself after it made a suggestion or asked something, and a program empties the list when nobody waits any more, so you rarely "
+        f"need this. Each change is a line in {CHANGES_LOG}. output_state: ok (exit 0; changed is false if nothing had to change), refused (exit 1: a name "
+        "in the header can't be removed directly), conflict (exit 1: the doc changed), not_found (exit 1: no such doc) or error (exit 2, such as an unknown "
+        "agent). After an error, part of the work may be done; the reason says how to finish it. notified_agents has the names afterwards; it is missing if they aren't known.",
     )
     na.add_argument("doc", help="Document ID or URL.")
     na_what = na.add_mutually_exclusive_group(required=True)
     na_what.add_argument("--add", type=_non_empty, metavar="AGENT", help="Add this agent, one of the agents in nn-agents.json.")
-    na_what.add_argument("--remove", type=_non_empty, metavar="AGENT", help="Remove this agent, and with the last one the whole entry.")
-    na_what.add_argument("--remove_all", action="store_true", help="Remove the whole entry.")
+    na_what.add_argument("--remove", type=_non_empty, metavar="AGENT", help="Remove this agent.")
+    na_what.add_argument("--remove_all", action="store_true", help="Remove all of them.")
     na.add_argument("--if_revision_id", metavar="ID", type=_non_empty, help="Write only if the doc still has this revision_id, from a read.")
-    na.add_argument("--dry-run", action="store_true", help="Say what the entry would be, and write nothing.")
+    na.add_argument("--dry-run", action="store_true", help="Say what the list would be, and write nothing.")
 
     # doc_owner_set
     how_values_end = (
@@ -1440,14 +1453,17 @@ def _dispatch(args: argparse.Namespace, parser: argparse.ArgumentParser) -> int:
         if not all(words.strip() for words in args.lines_with):
             parser.error("--lines_with needs WORDS that aren't empty.")
         if args.tail_chars is not None or any((args.outline_only, args.include_closed, args.include_comments, args.include_suggestions, args.include_links)):
-            parser.error("--lines_with goes only with --section, --tab and --link_addresses.")
+            parser.error("--lines_with goes only with --section, --tab, --link_addresses and --pending_suggestions.")
+
+    if args.command == "read" and args.pending_suggestions == "apply" and args.include_suggestions:
+        parser.error("--include-suggestions lists the marked suggestions, and --pending_suggestions apply leaves no marks. Use one of them.")
 
     with GoogleDocsClient(account=args.account) as client:
         if args.command == "list-folder":
             folder = _default_folder(args.folder)
             if not folder:
                 parser.error("Pass a folder ID/URL or set NN_GDOCS_DEFAULT_FOLDER.")
-            files, paths = client.list_folder_tree(folder, drive_values=args.drive_values)
+            files, paths = client.list_folder_tree(folder, drive_values=args.drive_values, open_to_anyone=args.open_to_anyone)
             _print_json({"output_state": "ok", "folder_id": folder, "files": files, "folders": [{"id": key, "folder": path} for key, path in paths.items()]})
         elif args.command == "check-table-widths":
             folder = _default_folder(args.folder)
@@ -1459,7 +1475,9 @@ def _dispatch(args: argparse.Namespace, parser: argparse.ArgumentParser) -> int:
         elif args.command == "read":
             doc_ref, from_title = client.resolve_doc_title(args.doc, _default_folder(None))
             short_links = not (args.link_addresses or args.include_links)
-            result = client.read_doc(doc_ref, tab_id=args.tab, short_links=short_links, drive_values=not args.lines_with)
+            result = client.read_doc(
+                doc_ref, tab_id=args.tab, short_links=short_links, drive_values=not args.lines_with, pending_suggestions=args.pending_suggestions
+            )
             if args.lines_with:
                 lines = lines_with_words(result["text"], args.lines_with, section=args.section, code_blocks=result["code_blocks"])
                 if not lines:
@@ -1539,7 +1557,7 @@ def _dispatch(args: argparse.Namespace, parser: argparse.ArgumentParser) -> int:
                 preserve_link=not args.no_preserve_link,
                 dry_run=args.dry_run,
             )
-            _print_json(_with_how_to_change(add_calling_agent_after(client, res)))
+            _print_json(_with_how_to_change(note_calling_agent_after(client, res)))
         elif args.command in ("suggest-insert", "edit-insert"):
             mode = "SUGGEST" if args.command == "suggest-insert" else _edit_write_mode(args.mode)
             res = client.insert_after(
@@ -1551,7 +1569,7 @@ def _dispatch(args: argparse.Namespace, parser: argparse.ArgumentParser) -> int:
                 tab_id=args.tab,
                 dry_run=args.dry_run,
             )
-            _print_json(_with_how_to_change(add_calling_agent_after(client, res)))
+            _print_json(_with_how_to_change(note_calling_agent_after(client, res)))
         elif args.command == "edit-append":
             res = client.append_text(
                 args.doc,
@@ -1560,7 +1578,7 @@ def _dispatch(args: argparse.Namespace, parser: argparse.ArgumentParser) -> int:
                 tab_id=args.tab,
                 dry_run=args.dry_run,
             )
-            _print_json(_with_how_to_change(add_calling_agent_after(client, res)))
+            _print_json(_with_how_to_change(note_calling_agent_after(client, res)))
         elif args.command == "edit-replace-all":
             new_text = args.from_md.read_text(encoding="utf-8") if args.from_md else args.text
             res = client.replace_all(
@@ -1597,7 +1615,7 @@ def _dispatch(args: argparse.Namespace, parser: argparse.ArgumentParser) -> int:
                 write_mode=_edit_write_mode(args.mode),
                 dry_run=args.dry_run,
             )
-            _print_json(_with_how_to_change(add_calling_agent_after(client, res)))
+            _print_json(_with_how_to_change(note_calling_agent_after(client, res)))
         elif args.command == "link_doc_names":
             if args.unattended and args.tab is not None:
                 parser.error("--unattended works on the first tab, so it can't go with --tab.")
@@ -1631,7 +1649,7 @@ def _dispatch(args: argparse.Namespace, parser: argparse.ArgumentParser) -> int:
                 occurrence=args.occurrence,
                 tab_id=args.tab,
             )
-            _print_json(_with_how_to_change(add_calling_agent_after(client, res, post=args.text)))
+            _print_json(_with_how_to_change(note_calling_agent_after(client, res, post=args.text)))
         elif args.command == "reply":
             res = client.reply(
                 args.doc,
@@ -1641,7 +1659,7 @@ def _dispatch(args: argparse.Namespace, parser: argparse.ArgumentParser) -> int:
                 resolve=args.resolve,
                 reopen=args.reopen,
             )
-            _print_json(_with_output_state(add_calling_agent_after(client, res, post=args.text).model_dump()))
+            _print_json(_with_output_state(note_calling_agent_after(client, res, post=args.text).model_dump()))
         elif args.command == "notified_agents_change":
             named = change_notified_agents(
                 client,
