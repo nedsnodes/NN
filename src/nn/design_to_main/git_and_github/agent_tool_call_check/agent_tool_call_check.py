@@ -378,7 +378,9 @@ class TranscriptSearchCheck:
             return False
         plain = [word for word in words[1:] if not word.startswith("-")]
         files = plain if {"-e", "-f"} & set(words) else plain[1:]  # without -e or -f, the first is the pattern
-        return any(self.is_transcripts(word) for word in files) or (self.in_transcripts and any(".jsonl" in word for word in words))
+        if self.in_transcripts and (any(".jsonl" in word for word in words) or {".", "./"} & set(files)):
+            return True
+        return any(self.is_transcripts(word) for word in files)
 
 
 def call_parts(call: dict) -> tuple[str | None, dict, str]:
