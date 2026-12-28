@@ -316,60 +316,60 @@ def test_a_name_that_replaces_monospaced_text_stays_plain(google, titles, run_ok
 
 
 # New text in place of code. "$ " marks a line in a monospaced font, in the old and in the wanted text. Each has: how the change is made, the old lines, the
-# text to find in them, the new text, the lines after it, and whether a warning speaks of the font.
+# text to find in them, the new text, the lines after it, and what a warning says of the font: that it was kept or dropped, or None without one.
 IN_PLACE_OF_CODE = {
-    "item": ("edit", "$ old", "old", "- tools__contract", "<tools__contract>", True),
-    "heading": ("suggest", "$ old", "old", "# tools__contract", "<tools__contract>", True),
-    "numbered_item": ("change_list", "$ old", "old", "1. tools__contract", "<tools__contract>", True),
-    "plain_line_above_an_item": ("change_list", "$ old\n$ low", "old\nlow", "NN Glossary\n- tools__contract", "<NN Glossary>\n<tools__contract>", True),
-    "same_line_above_an_item": ("suggest", "$ same\n$ old", "same\nold", "same\n- tools__contract", "$ same\n<tools__contract>", True),
-    "plain_line": ("edit", "$ old", "old", "cat tools__contract", "$ cat tools__contract", False),
-    "item_in_place_of_an_item": ("suggest", "- $ old", "old", "- tools__contract", "$ tools__contract", False),
-    "heading_in_place_of_a_heading": ("change_list", "# $ old", "old", "## tools__contract", "$ tools__contract", False),
-    "between_old_fences": ("edit", "$ ```\n$ old\n$ ```", "old", "- tools__contract", "$ ```\n$ - tools__contract\n$ ```", False),
-    "between_new_fences": ("suggest", "$ old", "old", "```\n- tools__contract\n```", "$ ```\n$ - tools__contract\n$ ```", False),
-    "more_plain_lines": ("change_list", "$ old", "old", "cat tools__contract\nls", "$ cat tools__contract\n$ ls", True),
-    "draft_item_with_the_old_words": ("draft", "$ old", "old", "- old tools__contract", "old <tools__contract>", True),
-    "draft_neighbors": ("draft", "$ old\n$ low", "old\nlow", "- tools__contract\nlow NN Glossary", "<tools__contract>\nlow <NN Glossary>", True),
+    "item": ("edit", "$ old", "old", "- tools__contract", "<tools__contract>", "dropped"),
+    "heading": ("suggest", "$ old", "old", "# tools__contract", "<tools__contract>", "dropped"),
+    "numbered_item": ("change_list", "$ old", "old", "1. tools__contract", "<tools__contract>", "dropped"),
+    "plain_line_above_an_item": ("change_list", "$ old\n$ low", "old\nlow", "NN Glossary\n- tools__contract", "<NN Glossary>\n<tools__contract>", "dropped"),
+    "same_line_above_an_item": ("suggest", "$ same\n$ old", "same\nold", "same\n- tools__contract", "$ same\n<tools__contract>", "dropped"),
+    "plain_line": ("edit", "$ old", "old", "cat tools__contract", "$ cat tools__contract", None),
+    "item_in_place_of_an_item": ("suggest", "- $ old", "old", "- tools__contract", "$ tools__contract", None),
+    "heading_in_place_of_a_heading": ("change_list", "# $ old", "old", "## tools__contract", "$ tools__contract", None),
+    "between_old_fences": ("edit", "$ ```\n$ old\n$ ```", "old", "- tools__contract", "$ ```\n$ - tools__contract\n$ ```", None),
+    "between_new_fences": ("suggest", "$ old", "old", "```\n- tools__contract\n```", "$ ```\n$ - tools__contract\n$ ```", None),
+    "more_plain_lines": ("change_list", "$ old", "old", "cat tools__contract\nls", "$ cat tools__contract\n$ ls", "kept"),
+    "draft_item_with_the_old_words": ("draft", "$ old", "old", "- old tools__contract", "old <tools__contract>", "dropped"),
+    "draft_neighbors": ("draft", "$ old\n$ low", "old\nlow", "- tools__contract\nlow NN Glossary", "<tools__contract>\nlow <NN Glossary>", "dropped"),
     "draft_same_line_between": (
         "draft",
         "$ old\n$ same\n$ low",
         "old\nsame\nlow",
         "- tools__contract\nsame\nlow NN Glossary",
         "<tools__contract>\n$ same\n$ low NN Glossary",
-        True,
+        "dropped",
     ),
-    "draft_only_a_mark": ("draft", "$ old", "old", "- old", "$ old", False),
-    "draft_only_a_mark_above": ("draft", "$ old\n$ low", "old\nlow", "- old\nlow NN Glossary", "$ old\n$ low NN Glossary", False),
-    "draft_item_added": ("draft", "$ old", "old", "old\n- new", "$ old\n$ new", False),
-    "draft_number_added": ("draft", "$ old", "old", "1. old", "$ 1. old", False),
+    "draft_only_a_mark": ("draft", "$ old", "old", "- old", "$ old", None),
+    "draft_only_a_mark_above": ("draft", "$ old\n$ low", "old\nlow", "- old\nlow NN Glossary", "$ old\n$ low NN Glossary", None),
+    "draft_item_added": ("draft", "$ old", "old", "old\n- new", "$ old\n$ new", None),
+    "draft_number_added": ("draft", "$ old", "old", "1. old", "$ 1. old", None),
     "draft_more_lines_with_items": (
         "draft",
         "$ old",
         "old",
         "Some words.\n- tools__contract\n- more",
         "Some words.\n<tools__contract>\nmore",
-        True,
+        "dropped",
     ),
-    "draft_typed_mark": ("draft", "$ # old", "# old", "# new tools__contract", "$ # new tools__contract", False),
+    "draft_typed_mark": ("draft", "$ # old", "# old", "# new tools__contract", "$ # new tools__contract", None),
     "suggested_draft_item_above_a_typed_number": (
         "suggested_draft",
         "$ old\n$ low",
         "old\nlow",
         "- new\n1. tools__contract",
         "new\n1. <tools__contract>",
-        True,
+        "dropped",
     ),
-    "same_line_above_an_item_in_place_of_text": ("change_list", "$ same\nold", "same\nold", "same\n- tools__contract", "$ same\n<tools__contract>", False),
-    "same_item_above_an_item": ("change_list", "- same\n$ old", "same\nold", "same\n- tools__contract", "same\n<tools__contract>", True),
-    "item_that_joins_a_list_of_code": ("change_list", "$ old\n1. $ low", "old", "new\n1. tools__contract", "new\n<tools__contract>\n$ low", True),
+    "same_line_above_an_item_in_place_of_text": ("change_list", "$ same\nold", "same\nold", "same\n- tools__contract", "$ same\n<tools__contract>", None),
+    "same_item_above_an_item": ("change_list", "- same\n$ old", "same\nold", "same\n- tools__contract", "same\n<tools__contract>", "dropped"),
+    "item_that_joins_a_list_of_code": ("change_list", "$ old\n1. $ low", "old", "new\n1. tools__contract", "new\n<tools__contract>\n$ low", "dropped"),
     "draft_more_plain_lines": (
         "draft",
         "$ uv run nn-gdocs read DOC",
         "uv run nn-gdocs read DOC",
         "Read the doc first.\nThen change it as you like.",
         "$ Read the doc first.\n$ Then change it as you like.",
-        True,
+        "kept",
     ),
     "item_above_new_fences": (
         "change_list",
@@ -377,8 +377,13 @@ IN_PLACE_OF_CODE = {
         "uv sync",
         "- Run this:\n```\nuv sync tools__contract\n```\nafter tools__contract",
         "Run this:\n$ ```\n$ uv sync tools__contract\n$ ```\nafter <tools__contract>",
-        True,
+        "dropped",
     ),
+    "draft_item_that_joins_a_list": ("draft", "$ old\n1. it\n1. that", "old", "w\n5. tools__contract", "w\n<tools__contract>\nit\nthat", "dropped"),
+    "draft_numbers_that_stay_typed": ("draft", "$ old", "old", "w\n1. tools__contract\n3. y", "$ w\n$ 1. tools__contract\n$ 3. y", "kept"),
+    "draft_line_in_two_parts": ("draft", "p\n$ run a\nz", "run a", "first words\nruns ab", "p\n$ first words\n$ runs ab\nz", "kept"),
+    "in_googles_code_block": ("change_list", "$ \ue907old\n$ \ue907", "old", "- tools__contract\nls", "$ \ue907- tools__contract\n$ ls\n$ \ue907", None),
+    "in_a_prompt": ("edit_of_a_prompt", "$ old", "old", "# new", "$ # new", None),
 }
 
 
@@ -393,7 +398,7 @@ def test_new_text_in_place_of_code_stays_code_unless_it_makes_an_item_or_a_headi
         for item, heading, font, words in lines
     ]
     tag = "#suggest" if how == "suggested_draft" else "#edit"
-    doc = google.add(google.text(f"Owner: x · {tag}\n"), *code, google.text("End.\n"), title=OWN_TITLE)
+    doc = google.add(google.text(f"Owner: x · {tag}\n"), *code, google.text("End.\n"), title="own__prompt" if how == "edit_of_a_prompt" else OWN_TITLE)
     before = doc.fonts()
     if how in ("draft", "suggested_draft"):
         file = Path(run_command("doc_draft_save", google.doc_id, "--dir", str(tmp_path)).out["draft"])
@@ -403,22 +408,21 @@ def test_new_text_in_place_of_code_stays_code_unless_it_makes_an_item_or_a_headi
     elif how == "change_list":
         out = run_mcp_tool("gdocs_doc_change_list_apply", doc_id_or_url=google.doc_id, changes=[{"op": "replace", "find": find, "text": new}])
     else:
-        out = run_command(f"{how}-replace", google.doc_id, "--find", find, "--replace", new).out
+        out = run_command("suggest-replace" if how == "suggest" else "edit-replace", google.doc_id, "--find", find, "--replace", new).out
     assert out["output_state"] in {"ok", "applied"}, out
     assert doc.view().splitlines()[1:-1] == real(after.replace("$ ", "")).splitlines()
     assert len(set(doc.lists().values())) <= 1, doc.lists()  # a new item beside an old one is in its list
     assert doc.fonts()[1:-1] == [{"Courier New"} if line.startswith("$ ") else {None} for line in after.splitlines()], doc.fonts()
     # Lines of ``` are the way to get a dropped code font back, so only the warning that it was dropped names them.
-    dropped = not all(line.startswith("$ ") for line in after.splitlines())
     font_warnings = [warning for warning in out["warnings"] if "font" in warning]
-    assert ["```" in warning for warning in font_warnings] == ([dropped] if warns else []), out["warnings"]
+    assert ["```" in warning for warning in font_warnings] == ([warns == "dropped"] if warns else []), out["warnings"]
     assert not how.startswith("suggest") or doc.fonts(accepted=False) == before
     if warns and how in ("edit", "change_list") and old == "$ old":  # what the warning says to do then: a doc_change_list with places to fill in
         [way_out] = re.findall(r"\[\{.*\}\]", font_warnings[0])
         for name, words in {"OLD-LINES": "\n".join(doc.text().splitlines()[1:-1]), "NEW-LINES": new, "WORDS-ABOVE": "#edit"}.items():
             way_out = way_out.replace(name, json.dumps(words)[1:-1])
         run_mcp_tool("gdocs_doc_change_list_apply", doc_id_or_url=google.doc_id, changes=json.loads(way_out))
-        wanted = f"```\n{new}\n```" if dropped else real(new.replace("tools__contract", "<tools__contract>"))
+        wanted = f"```\n{new}\n```" if warns == "dropped" else real(new.replace("tools__contract", "<tools__contract>"))
         assert doc.view() == f"Owner: x · #edit\n{wanted}\nEnd.\n" and set().union(*doc.fonts()) == {None}, doc.fonts()
 
 
