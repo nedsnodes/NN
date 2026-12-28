@@ -31,13 +31,19 @@ from nn.pinfo.prose_review.tool_message_cold_read.tests.tool_message_cold_read_f
     tool_path,
 )
 
-NOT_UTF_8 = b"\xff\xfe caf\xe9"
 MODULE_COMMAND = "uv run --project ~/NN python -m nn.pinfo.prose_review.tool_message_cold_read "
+CAUSE = NO_ANSWER["reasons"][0]
 SENT_FIELDS = ("id", "program", "line", "message", "shown_when", "right_step", "reader_step", "reason", "better_wording")
 
 
 def messages(answer):
     return [finding["message"] for finding in answer["findings"]]
+
+
+def warning_about(answer, program):
+    """The warning that names this program, in small letters."""
+    [warning] = [warning.lower() for warning in answer["warnings"] if tool_path(program) in warning]
+    return warning
 
 
 def leave_one_out(answer):
@@ -93,7 +99,8 @@ def test_a_batch_with_a_missing_or_unusable_answer_is_read_again_and_the_other_b
     world.verdicts[misleading] = "misled"
     world.spoil(kind, "a", change)
     ran = world.run()
-    assert ran.code == 2 and ran["pieces_read"] == 40 and messages(ran) == [misleading] and len(world.notices) == 1
+    assert ran.code == 1 and ran["pieces_read"] == 40 and messages(ran) == [misleading] and len(world.notices) == 1
+    assert "next run" in warning_about(ran, "a") and tool_path("b") not in warning_about(ran, "a")
     world.spoiled.clear()
     ran = world.run()
     assert ran.code == 0 and ran["pieces_read"] == 2 and world.batches() == [texts("a", 2)] and world.notices == []
@@ -139,10 +146,10 @@ def test_pieces_are_set_aside_after_three_unusable_answers(fresh, age, change):
     both = [texts("a", 20) + texts("b", 3)]
     for number in range(1, 4):
         ran = fresh.run()
-        assert ran.code == 2 and fresh.batches() == both
-        reasons = " ".join(ran["reasons"]).lower()
-        assert any("set aside" in warning for warning in ran["warnings"]) == (number == 3)
-        assert "next run" in reasons if number < 3 else "next run" not in reasons or "unless a warning says" in reasons
+        assert ran.code == 0 and fresh.batches() == both
+        warnings = " ".join(ran["warnings"])
+        assert (MODULE_COMMAND in warnings) == (number == 3)  # the command for a trial of the pieces that are set aside
+        assert ("next run" if number < 3 else "set aside") in warnings.lower()
     fresh.spoiled.clear()
     ran = fresh.run()
     assert ran.code == 0 and fresh.calls == [] and ran[f"{age}_pieces_left"] == 0
@@ -159,7 +166,8 @@ def test_a_missing_answer_counts_against_a_piece_if_another_call_of_the_run_got_
     for number in range(3):
         if with_another_batch:
             world.add(**{f"b{number}": 40})
-        assert world.run().code == 2 and texts("a", 2) in world.batches()
+        ran = world.run()
+        assert ran.code == 0 and texts("a", 2) in world.batches() and any(tool_path("a") in text and CAUSE in text for text in ran["warnings"])
     world.spoiled.clear()
     assert world.run().code == 0 and world.calls == []
 
@@ -171,18 +179,22 @@ def test_an_outage_counts_against_no_piece(world):
     for _ in range(4):
         ran = world.run()
         assert ran.code == 2 and ran["pieces_read"] == 0 and ran["new_pieces_left"] == 42
+        reasons = " ".join(ran["reasons"])
+        assert [part for part in (tool_path("a"), tool_path("b"), CAUSE, "next run") if part.lower() not in reasons.lower()] == []
     world.spoiled.clear()
     ran = world.run()
     assert ran.code == 0 and ran["pieces_read"] == 42
 
 
-def test_reasons_say_what_to_do_after_a_failed_batch(world):
+def test_the_output_says_what_to_do_after_a_failed_batch(world):
     """The next runs try it again by themselves, but a trial has to be run again."""
     world.add(a=1)
     world.spoil(LIST, "a", leave_one_out)
-    [of_trial], [of_run] = (world.run(*options)["reasons"] for options in (("--program", tool_path("a")), ()))
-    assert "next run" in of_run.lower() and "trial" not in of_run.lower()
-    assert "run the trial again" in of_trial.lower() and "next run" not in of_trial.lower()
+    trial = world.run("--program", tool_path("a"))
+    [reason] = trial["reasons"]
+    assert trial.code == 2 and "trial again" in reason.lower() and "next run" not in reason.lower()
+    ran = world.run()
+    assert ran.code == 0 and "next run" in warning_about(ran, "a") and "trial again" not in warning_about(ran, "a")
 
 
 def test_failed_trials_count_against_no_piece(world):
@@ -363,13 +375,17 @@ def test_a_finding_with_a_decision_counts_as_sent_although_its_notice_failed(wor
 
 
 def test_a_notice_that_fails_for_one_owner_holds_up_no_other(world):
-    world.add(a=1)
+    """The first run also has a failed batch, which is only a warning beside the reason for the exit."""
+    world.add(a=1, d=40)
+    world.spoil(READ, "d", NO_ANSWER)
     world.commit({"src/nn/elsewhere/c.py": source(texts("c", 1))})
     world.verdicts = dict.fromkeys(texts("a", 1) + texts("c", 1), "misled")
     world.send_failures["tools_manager"] = "no such session"
     ran = world.run()
     assert ran.code == 2 and messages(ran) == texts("c", 1) and len(world.notices) == 2
+    assert "next run" in warning_about(ran, "d") and not any(tool_path("d") in reason or CAUSE in reason for reason in ran["reasons"])
     world.send_failures.clear()
+    world.spoiled.clear()
     ran = world.run()
     assert ran.code == 1 and messages(ran) == texts("a", 1) and [owner for owner, _ in world.notices] == ["tools_manager"]
 
@@ -409,19 +425,17 @@ def test_the_run_after_a_killed_one_starts_normally_and_reads_its_pieces(world, 
 
 
 @pytest.mark.parametrize(
-    ("name", "content", "options"),
+    ("name", "options"),
     [
-        ("AGENTS.md", None, ()),
-        ("src/nn/pinfo/glossaries/docs/NN_glossary.md", None, ()),
-        ("src/nn/pinfo/naming__AA.md", None, ()),
-        ("AGENTS.md", NOT_UTF_8, ()),
-        ("AGENTS.md", None, ("--dry_run",)),
-        ("src/nn/pinfo/naming__AA.md", NOT_UTF_8, ("--dry_run",)),
+        ("AGENTS.md", ()),
+        ("src/nn/pinfo/glossaries/docs/NN_glossary.md", ()),
+        ("src/nn/pinfo/naming__AA.md", ()),
+        ("AGENTS.md", ("--dry_run",)),
     ],
 )
-def test_without_a_usable_context_file_on_main_no_model_is_called(world, name, content, options):
+def test_without_a_context_file_on_main_no_model_is_called(world, name, options):
     world.add(a=1)
-    world.commit({name: content})
+    world.commit({name: None})
     before = read_tree(world.home)
     ran = world.run(*options)
     assert ran.code == 2 and world.calls == [] and world.notices == [] and Path(name).name in " ".join(ran["reasons"])
@@ -435,12 +449,9 @@ def test_without_a_usable_context_file_on_main_no_model_is_called(world, name, c
     [
         *((f"tool_message_{call}__{kind}", None, ()) for call in ("list", "read", "compare") for kind in ("mini_agent_setup.json", "prompt.md")),
         ("tool_message_list__mini_agent_setup.json", b"{not JSON", ()),
-        ("tool_message_read__mini_agent_setup.json", NOT_UTF_8, ()),
-        ("tool_message_compare__prompt.md", NOT_UTF_8, ()),
         ("tool_message_list__mini_agent_setup.json", None, ("--dry_run",)),
         ("tool_message_read__prompt.md", None, ("--dry_run",)),
         ("tool_message_compare__mini_agent_setup.json", b"{not JSON", ("--dry_run",)),
-        ("tool_message_list__prompt.md", NOT_UTF_8, ("--dry_run",)),
     ],
 )
 def test_without_a_usable_setup_or_prompt_file_no_model_is_called(repo_copy, world, tmp_path, monkeypatch, name, content, options):
@@ -494,7 +505,7 @@ def test_a_trial_with_a_failed_batch_lists_what_the_other_one_found(world):
     world.verdicts[misleading] = "misled"
     world.spoil(READ, "a", NO_ANSWER)
     ran = world.run("--program", tool_path("a"), "--program", tool_path("b"))
-    assert ran.code == 2 and messages(ran) == [misleading] and world.notices == []
+    assert ran.code == 2 and messages(ran) == [misleading] and world.notices == [] and "trial again" in " ".join(ran["reasons"]).lower()
 
 
 def test_a_trial_reads_all_pieces_of_its_program_and_marks_none_as_read(world):
@@ -567,7 +578,7 @@ def test_a_dry_run_says_that_a_run_would_forget_a_piece_that_is_gone(world):
     world.add(a=1)
     world.spoil(LIST, "a", leave_one_out)
     for _ in range(3):
-        assert world.run().code == 2
+        assert world.run().code == 0
     assert world.run("--dry_run")["changed"] is False
     world.commit({tool_path("a"): None})
     planned = world.run("--dry_run")

@@ -14,6 +14,7 @@ from pathlib import Path
 import pytest
 
 from nn.agent_systems.mini_agents.mini_agent_start.mini_agent_start import run_mini_agent_job
+from nn.common.tests.claude_output__common import claude_output
 from nn.pinfo.prose_review.glossary_definition_check.glossary_definition_check import main
 
 REPO = next(parent for parent in Path(__file__).resolve().parents if (parent / "pyproject.toml").exists())
@@ -359,6 +360,7 @@ def test_how_the_glossary_is_read(tool):
     }
     rows["with_links"] = "Read [the page](https://example.com/a), [+SUGGESTED_LINK:[that one](https://example.com/b)] or [-SUGGESTED_LINK:this one]."
     rows["[-SUGGESTED_DEL:old_page]"] = "It is gone from here."
+    rows["kept_page,\x0b#kept\x0b__kept"] = "It stays\x0bas it is."
     tool.text = glossary(ROWS | rows) + "\n## More\n| Term | Meaning |\n| --- | --- |\n| second_table | It stands further down. |\n"
     [brief] = tool.plan(
         case("#small_change"), case("edited"), case("linked"), case("with_links"), case("topic", "Every term in a second table of an old_page.", new=True)
@@ -375,6 +377,10 @@ def test_how_the_glossary_is_read(tool):
         "- with_links: Read the page, that one or this one.",
     ]
     assert "It is gone from here." not in brief
+    for name in ("kept_page", "#kept", "__kept"):
+        [brief] = tool.plan(case(name))
+        shown = " ".join(brief.split())  # how a brief shows a line break inside a cell isn't promised
+        assert [part for part in ("kept_page", "#kept", "__kept", "It stays as it is.") if part not in shown] == []
 
 
 # Batches and examples
@@ -465,7 +471,7 @@ def test_a_reader_is_a_run_of_claude(tool, too_slow):
             {"id": key, "covered": tool.right[shown["term"], shown["example"]], "unclear": None} for key, shown in read_examples(kwargs["input"]).items()
         ]
         reply = json.dumps({"output_state": "answered", "answers": answers})
-        return subprocess.CompletedProcess(cmd, 0, json.dumps({"result": reply, "total_cost_usd": 0.1}), "")
+        return subprocess.CompletedProcess(cmd, 0, claude_output(reply, total_cost_usd=0.1), "")
 
     tool.job_runner = functools.partial(run_mini_agent_job, runner=claude)
     code, result = tool.run(case("#live"))
