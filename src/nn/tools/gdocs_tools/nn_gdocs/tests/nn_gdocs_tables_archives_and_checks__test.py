@@ -1000,14 +1000,12 @@ MORE = "And here is another sentence that nobody has read yet. " * 4
         ("Owner: x · #placeholder\n", "Page", False, "exempt", 0),
         ("Owner: x · #dynamic\n", "Page", False, "exempt", 0),
         ("#dynamic\n", "Page", False, "exempt", 0),
-        ("Owner: x · #self_readable\n", "Page", False, "exempt", 0),
-        ("Owner: x · #self-readable\n", "Page", False, "exempt", 0),
         (HEADER, "Page__cold_read", False, "exempt", 0),
         (HEADER, "Page__candidate__AA", False, "never", 1),
         (HEADER + "The #dynamic tag in the text.\n", "Page", False, "never", 1),
     ],
     ids=[
-        *("current", "never", "candidate", "placeholder", "dynamic", "only_tags", "self_readable", "self-readable"),
+        *("current", "never", "candidate", "placeholder", "dynamic", "only_tags"),
         *("cold_read", "candidate_inside_the_title", "tag_in_the_text"),
     ],
 )

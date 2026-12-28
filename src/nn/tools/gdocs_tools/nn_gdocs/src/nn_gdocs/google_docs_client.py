@@ -53,7 +53,14 @@ from nn_gdocs.doc_paragraph_place__common import ParagraphPlace, TextAround, par
 from nn_gdocs.doc_read_trim import threads_awaiting_agent
 from nn_gdocs.doc_text_index import body_end_index, body_ends_in_link, build_char_index_map, find_text_range
 from nn_gdocs.export_doc_markdown import render_accepted_markdown
-from nn_gdocs.google_api_errors import _is_precondition_refusal, _is_rate_limit, _is_revision_mismatch_response, _not_found_message, _safe_api_error_message
+from nn_gdocs.google_api_errors import (
+    _is_precondition_refusal,
+    _is_rate_limit,
+    _is_revision_mismatch_response,
+    _is_unshared_doc,
+    _not_found_message,
+    _safe_api_error_message,
+)
 from nn_gdocs.ignored_accounts__common import IgnoredAccounts, resolve_ignored_accounts
 from nn_gdocs.junk_doc_check import junk_refusals
 from nn_gdocs.nn_agents_config import green_glossary_id, nn_folder, website_docs
@@ -299,7 +306,7 @@ class GoogleDocsClient:
             if not isinstance(exc, NO_CONNECTION_ERRORS):
                 raise WriteUnconfirmedError(f"Google gave no clear answer to {operation} ({why}), so it may have landed", if_unconfirmed) from exc
             raise RuntimeError(f"Nothing was sent, because no connection to Google came about for {operation} ({why}).") from exc
-        if resp.status_code == 404:
+        if resp.status_code == 404 or not is_write and url.startswith(DOCS_API) and _is_unshared_doc(resp):
             raise ApiNotFoundError(_not_found_message(operation, resp, url, self.account))
         if _is_revision_mismatch_response(resp):
             raise RevisionConflictError(f"The doc changed after it was read, so nothing was written ({operation}, HTTP 400). Read it again before retrying.")

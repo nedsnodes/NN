@@ -235,50 +235,54 @@ def _plan_table_row_insert(
             if len(cells) != width:
                 raise ValueError(f"the table has {width} columns but cells has {len(cells)} entries")
             table_loc: dict[str, Any] = {"index": el["startIndex"], **({"tabId": tab} if tab else {})}
-            reqs: list[dict[str, Any]] = [
-                {
-                    "insertTableRow": {
-                        "tableCellLocation": {"tableStartLocation": table_loc, "rowIndex": like, "columnIndex": 0},
-                        "insertBelow": ordinary is None,
-                    }
+            insert = {
+                "insertTableRow": {
+                    "tableCellLocation": {"tableStartLocation": table_loc, "rowIndex": like, "columnIndex": 0},
+                    "insertBelow": ordinary is None,
                 }
-            ]
-            # A new row is a row marker, then per cell a cell marker and an empty paragraph; fill the last cell first.
-            for k in reversed(range(width)):
-                plain, links = parse_inline_links(cells[k])
-                if not plain:
-                    continue
-                idx = new_row + 2 + 2 * k
-                cell_like = rows[like]["tableCells"][k]  # the new cell gets its font
-                at = int(cell_like["content"][0]["startIndex"])
-                look = text_around(body, at, at)
-                text_like, *_ = build_char_index_map(cell_like["content"])
-                fits_green = bool(look.green_run) and text_like.strip("\n") == look.green_run
-                around = TextAround(is_code=look.is_code, green_run=look.green_run, replaces_green_run=fits_green)
-                find_names = _find_names_in_cell(names.at(around), cell_like) if names else find_no_names
-                reqs.append({"insertText": {"location": {"index": idx, **({"tabId": tab} if tab else {})}, "text": plain}})
-                reqs.extend(
-                    _build_inline_link_style_requests(
-                        base_index=idx,
-                        plain_text=plain,
-                        inline_links=links,
-                        tab_id=tab,
-                        ends_in_link=False,
-                        preserve_link=False,
-                        names=find_names(plain, links, ()),
+            }
+
+            def fill(rows_above: int, new_row: int = new_row, like: int = like, rows: list[dict[str, Any]] = rows) -> list[dict[str, Any]]:
+                """The requests that fill the new row's cells, below so many other new rows that are still empty."""
+                reqs: list[dict[str, Any]] = []
+                # A new row is a row marker, then per cell a cell marker and an empty paragraph; fill the last cell first.
+                for k in reversed(range(len(cells))):
+                    plain, links = parse_inline_links(cells[k])
+                    if not plain:
+                        continue
+                    idx = new_row + rows_above * (1 + 2 * len(cells)) + 2 + 2 * k
+                    cell_like = rows[like]["tableCells"][k]  # the new cell gets its font
+                    at = int(cell_like["content"][0]["startIndex"])
+                    look = text_around(body, at, at)
+                    text_like, *_ = build_char_index_map(cell_like["content"])
+                    fits_green = bool(look.green_run) and text_like.strip("\n") == look.green_run
+                    around = TextAround(is_code=look.is_code, green_run=look.green_run, replaces_green_run=fits_green)
+                    find_names = _find_names_in_cell(names.at(around), cell_like) if names else find_no_names
+                    reqs.append({"insertText": {"location": {"index": idx, **({"tabId": tab} if tab else {})}, "text": plain}})
+                    reqs.extend(
+                        _build_inline_link_style_requests(
+                            base_index=idx,
+                            plain_text=plain,
+                            inline_links=links,
+                            tab_id=tab,
+                            ends_in_link=False,
+                            preserve_link=False,
+                            names=find_names(plain, links, ()),
+                        )
                     )
-                )
+                return reqs
+
             new_text = "".join(parse_inline_links(c)[0] + "\n" for c in cells)
             return _Located(
                 [i],
                 new_row,
                 new_row,
-                reqs,
+                [insert, *(fill(0) if ordinary is None else [])],
                 text_pos=bisect.bisect_left(char_starts, new_row),
                 new_text=new_text,
                 row_insert=True,
                 row_start=row["startIndex"],
-                goes_above_row=ordinary is not None,
+                fill_above_row=fill if ordinary is not None else None,
             )
     raise ValueError("the find text is not inside a table row; table_row_insert needs text from the row to insert below")
 

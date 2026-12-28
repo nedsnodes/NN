@@ -799,7 +799,8 @@ def test_tool_call_line_not_known_to_be_in_nn_is_not_copied(mac: Mac, line: str 
 
 
 def test_program_runs_are_copied_without_arguments_and_unknown_fields(mac: Mac) -> None:
-    start = {"at": "2026-12-25T20:29:00Z", "run": "1", "program": CONTENT, "started_by": "a_tester", "checkout": "HOME/NN"}
+    caller = {"started_by": "a_tester", "session": "0a1b2c3d", "started_by_run": "0"}
+    start = {"at": "2026-12-25T20:29:00Z", "run": "1", "program": CONTENT, **caller, "checkout": "HOME/NN"}
     end = {"at": "2026-12-25T20:29:01Z", "run": "1", "seconds": 1.5, "cpu_seconds": 0.5, "cpu_seconds_of_children": 0.0, "exit_code": None}
     private = {"arguments": ["--text", "keptprivate"], "new_field": {"program": "keptprivate"}}
     unreadable = [

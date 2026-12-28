@@ -65,6 +65,7 @@ from nn.design_to_main.code_review.pull_request_codex_review.pull_request_codex_
     PULL_REQUEST_CODEX_REVIEW_TOOL,
 )
 from nn.design_to_main.code_review.pull_request_mini_agent_review.pull_request_mini_agent_review import (
+    CLAUDE_USAGE_LIMIT_PATTERN,
     PULL_REQUEST_MINI_AGENT_REVIEW_GITHUB_APP,
     hash_description,
     parse_description_line,
@@ -130,6 +131,12 @@ EXIT_CODE_HELP = " Exit 0 if the head has the approvals it needs and no request 
 
 CLAUDE_FAILED_STEP = (
     "For Claude's review, do what the reasons say. No PR merges without it, so if they name nobody to tell, message code_review_system_manager."
+)
+
+CLAUDE_LIMIT_STEP = (
+    "Only Claude's own review has to wait for its usage limit. Claude says: {limit}\n"
+    "Run this command again for that review when the limit resets, or once an hour if Claude names no time. "
+    "nn-leader gets a message about the limit by itself, so tell nobody about it."
 )
 
 Runner = Callable[..., subprocess.CompletedProcess]
@@ -551,6 +558,9 @@ def list_reviews(state: ReviewState, summaries: dict[str, str | None]) -> list[d
 def build_next_step(result: NeededReviewsResult, state: ReviewState, unread: PostedReview | None, description: str | None) -> str:
     """What code_review__runbook has the author do now."""
     failed = [r["reviewer"] for r in result.couldnt_review]
+    claude_reasons = "\n".join(reason for r in result.couldnt_review if r["reviewer"] == "claude" for reason in r["reasons"])
+    limit = CLAUDE_USAGE_LIMIT_PATTERN.search(claude_reasons)
+    claude_step = CLAUDE_LIMIT_STEP.format(limit=limit[0]) if limit else CLAUDE_FAILED_STEP
     note = "".join(f"Note on the PR that {name} couldn't review. " for name in failed if name in state.seconds)
     if result.output_state == "approve":
         return (
@@ -564,9 +574,9 @@ def build_next_step(result: NeededReviewsResult, state: ReviewState, unread: Pos
     if state.open_requests:
         claude_command = f"sudo -n -u nn-merge-gate {' '.join(build_review_command('claude', result.repo, result.number))}"
         step = build_open_request_step(state, failed, description, claude_command)
-        return f"{note}{step} {CLAUDE_FAILED_STEP}" if "claude" in failed else f"{note}{step}"
+        return f"{note}{step}\n{claude_step}" if "claude" in failed else f"{note}{step}"
     if "claude" in failed:
-        return CLAUDE_FAILED_STEP
+        return claude_step
     if "claude" in state.on_head and all(n in failed for n in state.seconds):
         return "No PR merges without codex's or agy's approval, and neither could review. Leave the pull request open, and tell nn-leader."
     if stuck := [n for n in state.undecided if n in failed]:
