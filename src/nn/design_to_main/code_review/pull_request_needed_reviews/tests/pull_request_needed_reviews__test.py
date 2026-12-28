@@ -264,6 +264,7 @@ WHO_MUST_REVIEW = {
     ),
     "the description changed after codex's request": ([was("claude", YES), was("codex", NO), was("agy", YES)], ["codex"]),
     "the description changed after claude's request": ([was("claude", NO), was("codex", YES), was("agy", YES)], ["claude"]),
+    "the description changed after claude's request, and nobody else had reviewed": ([was("claude", NO)], ["claude", "codex", "agy"]),
     "the description changed after agy's request": ([was("claude", YES), was("codex", YES), was("agy", NO)], ["agy"]),
     "the description changed after three requests": ([was("claude", NO), was("codex", NO), was("agy", NO)], ["claude", "codex", "agy"]),
     "the description changed before agy had answered in the first round": ([was("claude", YES), was("codex", NO)], ["codex"]),
