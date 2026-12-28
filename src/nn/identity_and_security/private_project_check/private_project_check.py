@@ -11,8 +11,9 @@ What counts, compared without regard to case, spaces and punctuation:
   - long identifier: an unbroken word of LONG_WORD_CHARACTERS characters or more, such as a key;
   - coordinates: two in a row, each from 10 to 180 without its sign, within about 100 m of a point of one of its tracks;
   - copied file: an exact copy of one of its files.
-Lock files aren't read, because they name only other people's packages. Except for the names, nothing counts that is already on NN's main (~/NN),
-because that is public, or that a text in false_alarms holds. The check can't see the project's facts in someone's own words, code that was
+Lock files aren't read, because they name only other people's packages. What is already on NN's main (~/NN) doesn't count, because that is public,
+nor what a text in false_alarms holds. There are two exceptions: a name always counts, and false_alarms can't clear a copied file. For these,
+external_projects_manager changes the names or the folders. The check can't see the project's facts in someone's own words, code that was
 translated or renamed, or a picture of the app.
 
     python3 private_project_check.py [--show_sources] < RECORDS
@@ -339,7 +340,7 @@ class PrivateProjects:
             "this would publish text of one of the user's private projects, and what is published can't be taken back:\n"
             + "\n".join(shown)
             + "\nDescribe the general case instead, without the project's name, files, text or places.\n"
-            "If it is a false alarm, a text that says nothing about the project, ask external_projects_manager to add it to the false alarms.\n"
+            "If it is a false alarm, a text that says nothing about the project, ask external_projects_manager, who keeps the list of private projects, to correct the list.\n"
             "If it is from the project and has to be published, only the user can allow that: ask through external_projects_manager. Don't work around this check."
         )
 
