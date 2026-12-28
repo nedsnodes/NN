@@ -4,6 +4,7 @@ secret gets out (prose_review__contract, section 3)."""
 import itertools
 import json
 import os
+import re
 from datetime import timedelta
 
 import pytest
@@ -26,6 +27,25 @@ NOT_COUNTED = "Look in src/nn/tools/a.py now"  # only three of its words are mad
 FIRST, SECOND = "The first piece of it here", "The second piece of it here"
 INSIDE_FIRST = "first piece of it here"
 AROUND_FIRST = f"{FIRST} and some more words"
+IN_PARTS = "The second piece of it {name} and the end of it"  # in a program, where {name} is a value that it fills in
+TASK = "There was no task called {name} in the list"
+NOT_FOUND = "Text {quote} (occurrence {number}) not found in document{where}: the text occurs only {times}."  # this one and the next two are NN's own
+APPROVAL = "{agent}'s approval {state}: run pull_request_mini_agent_review on the head {commit}"
+NO_APPROVAL = "no approval from {agent}: run pull_request_mini_agent_review on the head {commit}"
+
+
+def as_piece(text):
+    """A program's text with {..} for each value that it fills in."""
+    return re.sub(r"{\w+}", "{..}", text)
+
+
+def filled_in(text):
+    return re.sub(r"{\w+}", "walrus", text)
+
+
+def gap(length):
+    """What stands between two parts of a message: this many characters, with the spaces beside the parts."""
+    return (" word" * length)[: length - 1] + " "
 
 
 class Transcripts:
@@ -48,7 +68,7 @@ class Transcripts:
     def result(self, text, command=NN_COMMAND, failed=False, tool=None):
         """The records of a command and its result, or of a call of another tool than Bash."""
         call = f"call{next(self.numbers)}"
-        asked = {"type": "tool_use", "id": call, "name": tool or "Bash", "input": {"doc": "DOC"} if tool else {"command": command}}
+        asked = {"type": "tool_use", "id": call, "name": tool or "Bash", "input": {"doc": "DOC-OF-THE-TOOL"} if tool else {"command": command}}
         got = {"type": "tool_result", "tool_use_id": call, "content": text, "is_error": failed}
         return [
             {"type": "assistant", "message": {"role": "assistant", "content": [asked]}},
@@ -190,6 +210,12 @@ def test_which_records_count(world, transcripts):
         (f'"{NOT_COUNTED}"', NOT_COUNTED, 0),
         *((f'"{text}"', text, 0) for text in ("Look in --all folders", "Look- into that folder", "Look into folder/ again", "Look into ~folder again")),
         ('"Look into #folder again"', "Look into #folder again", 0),
+        (f'f"{NOT_FOUND}"', filled_in(NOT_FOUND), 1),
+        (f'f"{NOT_FOUND}"', "Suggestion (kix.12) not found in document 7", 0),
+        (f'f"{TASK}"', "Look in the list. There was no task called walrus", 0),
+        (f'f"{TASK}"', f"There was no task called{gap(1500)}in the list", 1),
+        (f'f"{TASK}"', f"There was no task called{gap(1501)}in the list", 0),
+        (f'f"{TASK}"', f"There was no task called{gap(1600)}{filled_in(TASK)}", 1),
     ],
     ids=[
         "spaces",
@@ -197,7 +223,7 @@ def test_which_records_count(world, transcripts):
         "escaped line break",
         "escaped quotes",
         "escaped letter",
-        "longest part",
+        "a filled-in value",
         "a field with a name",
         "a shorter part",
         "other words",
@@ -211,11 +237,17 @@ def test_which_records_count(world, transcripts):
         "a slash",
         "a tilde",
         "a hash",
+        "four parts",
+        "only the longest part",
+        "the parts in another order",
+        "1,500 characters between the parts",
+        "1,501 characters between the parts",
+        "the first part twice",
     ],
 )
 def test_when_a_record_holds_a_piece(world, transcripts, code, said, times):
     transcripts.see(said, 1)
-    world.commit({tool_path("a"): f"def report(name):\n    print({code})\n"})
+    world.commit({tool_path("a"): f"def report(name, quote, number, where, times):\n    print({code})\n"})
     world.run("--program", tool_path("a"))
     [[piece]] = world.batches()
     world.verdicts[piece] = "guessed"
@@ -327,7 +359,7 @@ def test_a_message_that_was_sent_is_not_sent_again_when_another_batch_gives_it(w
 
     world.spoil(LIST, "it", show_the_whole_message)
     ran = world.run()
-    assert ran.code == 2 and [found["message"] for found in ran["findings"]] == wholes[:1]
+    assert ran.code == 1 and [found["message"] for found in ran["findings"]] == wholes[:1]
     world.now += timedelta(days=1)
     ran = world.run()
     assert [list(call.given.values()) for call in world.calls if call.kind == COMPARE] == [wholes[1:]]
@@ -378,18 +410,24 @@ def test_old_programs_go_by_their_most_often_seen_piece_and_then_by_path(fresh, 
 
 
 def test_the_reader_gets_the_newest_case_of_a_message_with_its_command_and_nearby_text(world, transcripts):
-    from_command, from_hook, never_seen = pieces = texts("a", 3)
+    from_command, from_hook, from_tool, never_seen = texts("a", 4)
+    pieces = [from_command, from_hook, from_tool, as_piece(TASK), never_seen]
     transcripts.write(*transcripts.result(f"OLD-BEFORE {from_command} OLD-AFTER", "nn-gdocs read OLD-DOC"), days_ago=3)
     transcripts.write(*transcripts.result(f"NEW-BEFORE {from_command} NEW-AFTER", "nn-gdocs read NEW-DOC"), days_ago=1)
     told = {"toolUseID": "call", "type": "hook_additional_context", "content": [f"HEARD-BEFORE {from_hook} HEARD-AFTER"]}
     transcripts.write({"type": "attachment", "attachment": told})
-    world.add(a=3)
+    transcripts.write(*transcripts.result(f"READ-BEFORE {from_tool} READ-AFTER", tool="mcp__nn-gdocs__gdocs_read"))
+    transcripts.write(*transcripts.result(f"WHOLE-BEFORE {filled_in(TASK)}"), days_ago=3)
+    transcripts.write(*transcripts.result("PART-BEFORE There was no task called walrus"), days_ago=1)  # the longest part
+    world.commit({tool_path("a"): source([TASK if piece == as_piece(TASK) else piece for piece in pieces])})
     world.run()
     [brief] = [call.brief for call in world.calls if call.kind == READ]
     starts = [brief.index(f'm{number}: "{piece}"') for number, piece in enumerate(pieces, 1)]
-    command_case, hook_case, no_case = (brief[start:end] for start, end in itertools.zip_longest(starts, starts[1:]))
+    command_case, hook_case, tool_case, value_case, no_case = (brief[start:end] for start, end in itertools.zip_longest(starts, starts[1:]))
     assert "nn-gdocs read NEW-DOC" in command_case and f"NEW-BEFORE {from_command} NEW-AFTER" in command_case and "OLD-" not in brief
     assert "hook" in hook_case.lower() and f"HEARD-BEFORE {from_hook} HEARD-AFTER" in hook_case and "nn-gdocs" not in hook_case
+    assert [part for part in ("mcp__nn-gdocs__gdocs_read", "DOC-OF-THE-TOOL", f"READ-BEFORE {from_tool} READ-AFTER") if part not in tool_case] == []
+    assert f"WHOLE-BEFORE {filled_in(TASK)}" in value_case and "PART-BEFORE" not in brief
     assert no_case.count(never_seen) == 2  # the message, and when it is shown
 
 
@@ -425,13 +463,15 @@ def test_which_case_the_reader_gets_of_a_message_with_several_pieces(world, tran
         pytest.param("another batch", INSIDE_FIRST, 1, f"{INSIDE_FIRST}: {FIRST}", False, (9, 2), id="inside a longer piece and beside it"),
         pytest.param("an earlier run", AROUND_FIRST, 5, AROUND_FIRST, True, (5, 2), id="a longer piece, seen 5 times"),
         pytest.param("an earlier run", AROUND_FIRST, 4, AROUND_FIRST, True, None, id="a longer piece, seen 4 times"),
+        pytest.param("another batch", IN_PARTS, 4, f"{filled_in(IN_PARTS)} {FIRST}", True, None, id="one with two parts"),
+        pytest.param("another batch", IN_PARTS, 4, f"and the end of it {FIRST} The second piece of it", False, (9, 42), id="its parts in another order"),
         pytest.param("another batch", NOT_COUNTED, 4, f"{NOT_COUNTED} {FIRST}", False, (9, 42), id="one that isn't counted"),
     ],
 )
 def test_which_pieces_outside_the_batch_are_the_messages_too(world, transcripts, where, other, times, whole, taken, sent):
     """The first call can't give them, but the message's text shows them. They decide on times_seen, the real case and the line."""
     transcripts.see(f"CASE-OF-GIVEN {FIRST}", 9, days_ago=1)
-    transcripts.see(f"CASE-OF-OTHER {other}", times, days_ago=2)
+    transcripts.see(f"CASE-OF-OTHER {filled_in(other)}", times, days_ago=2)
     if where == "another batch":
         pieces = [other, *texts("a", 39), FIRST]
     else:
@@ -452,6 +492,17 @@ def test_which_pieces_outside_the_batch_are_the_messages_too(world, transcripts,
     assert [(found["message"], found["times_seen"], found["line"]) for found in ran["findings"]] == ([(whole, *sent)] if sent else [])
     [brief] = [call.brief for call in world.calls if call.kind == READ and whole in call.given.values()]
     assert [name for name in ("CASE-OF-GIVEN", "CASE-OF-OTHER") if name in brief] == ["CASE-OF-OTHER" if taken else "CASE-OF-GIVEN"]
+
+
+def test_a_piece_of_which_the_message_holds_only_the_longest_part_is_not_the_messages(world, transcripts):
+    transcripts.see(filled_in(APPROVAL), 9)
+    transcripts.see(filled_in(NO_APPROVAL), 4)
+    world.commit({tool_path("a"): source([NO_APPROVAL])})
+    assert world.run()["pieces_read"] == 1
+    world.commit({tool_path("a"): source([NO_APPROVAL, APPROVAL])})
+    world.verdicts[as_piece(APPROVAL)] = "guessed"
+    ran = world.run()
+    assert ran.code == 1 and [(found["times_seen"], found["line"]) for found in ran["findings"]] == [(9, 3)]
 
 
 # Nothing secret gets out

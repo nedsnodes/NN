@@ -10,6 +10,7 @@ from pathlib import Path
 import pytest
 
 from nn.agent_systems.mini_agents.mini_agent_start.mini_agent_start import run_mini_agent_job
+from nn.common.tests.claude_output__common import claude_output
 from nn.pinfo.prose_review.tool_message_cold_read.tests.tool_message_cold_read_fakes__common import (
     CALL_COST,
     COMPARE,
@@ -180,7 +181,7 @@ def test_each_call_gets_the_context_files_of_main_and_runs_without_tools_in_its_
         def claude(cmd, **kwargs):
             context = Path(cmd[cmd.index("--system-prompt-file") + 1]).read_text(encoding="utf-8")
             calls.append((setup.kind, context, cmd[cmd.index("--tools") + 1], kwargs["timeout"], kwargs["cwd"], list(Path(kwargs["cwd"]).iterdir())))
-            return subprocess.CompletedProcess(cmd, 0, json.dumps({"result": record["result"], "total_cost_usd": CALL_COST}), "")
+            return subprocess.CompletedProcess(cmd, 0, claude_output(record["result"], total_cost_usd=CALL_COST), "")
 
         return run_mini_agent_job(setup, pack, brief, cwd=cwd, pack_dir=pack_dir, runner=claude)
 

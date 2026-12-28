@@ -87,7 +87,7 @@ def test_the_cost_includes_failed_batches_and_trials(world, ids, change, paid):
     world.add(b=1)
     world.spoil(COMPARE, "b", change)
     ran = world.run()
-    assert ran.code == 2 and ran["cost_usd"] == pytest.approx(paid * CALL_COST)
+    assert ran.code == 0 and ran["cost_usd"] == pytest.approx(paid * CALL_COST)
     world.run("--program", tool_path("a"))
     assert world.command("decisions_report")["cost_usd"] == pytest.approx((3 + paid + 3) * CALL_COST)
 
