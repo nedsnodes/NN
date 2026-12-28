@@ -345,6 +345,11 @@ def check_citation(
             output["reasons"].append(
                 "The tool can't see a doc's footnotes. It sees a smart chip (a person, date or file) as <chip: WORDS>, so write it like that in a quote that goes over one."
             )
+            if not deleted_threads_dir.is_dir():
+                output["reasons"].append(
+                    "Comment threads that NN has deleted from the doc were not searched, because this machine has no copies of them. ned-box has them: "
+                    "run the same command there before you take this as a no."
+                )
         if GITHUB_URL_RE.match(source):
             output["reasons"].append(
                 "On GitHub the tool searches only what the link names: a pull request's or issue's title, description, comments and reviews, "
