@@ -148,11 +148,15 @@ def storage_set_up(files: RecordsFiles, run: Runner, terminal: UserTerminal, now
     return {"output_state": "set_up", "changed": True, "bucket": bucket}
 
 
-def make_key_pair(run: Runner) -> tuple[str, str]:
-    """The secret and the public key."""
+def check_age_version(run: Runner) -> None:
     version = re.search(r"(\d+)\.(\d+)", run_command(run, ["age", "--version"]))
     if version is None or tuple(map(int, version.groups())) < OLDEST_AGE_VERSION:
-        raise CommandFailed("age is older than 1.3.0. Tell nn-leader")
+        raise CommandFailed("age is older than 1.3.0, so it can't read this kind of key. Install the newest one from github.com/FiloSottile/age")
+
+
+def make_key_pair(run: Runner) -> tuple[str, str]:
+    """The secret and the public key."""
+    check_age_version(run)
     output = run_command(run, ["age-keygen", "-pq"])
     secret = re.search(r"^AGE-SECRET-KEY-PQ-1\w+$", output, re.MULTILINE)
     public = re.search(r"^# public key: (age1\w+)$", output, re.MULTILINE)
@@ -236,8 +240,9 @@ def restore_pack(master: Backblaze, run: Runner, secret: str, versions: list[dic
 
 def restore_all(run: Runner, terminal: UserTerminal, target: Path, on_mac: bool) -> dict[str, Any]:
     """Save every pack of the bucket in target. It works on any computer, also when nothing of the Mac is left."""
-    for program in ("zstd", "age"):  # a new computer may not have them, and without them every download would be for nothing
-        run_command(run, [program, "--version"])
+    # A new computer may not have them, or an old age, and then every download would be for nothing.
+    run_command(run, ["zstd", "--version"])
+    check_age_version(run)
     try:
         master_id = terminal.ask("keyID of the master key: ").strip()
         master = Backblaze(run, master_id, terminal.ask_hidden("applicationKey of the master key (it stays invisible): ").strip())

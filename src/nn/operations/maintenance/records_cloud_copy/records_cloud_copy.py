@@ -104,6 +104,8 @@ def run_records_cloud_copy_cli(
         result = run_chosen_command()
     except Exception as exc:  # noqa: BLE001
         result = {"output_state": "error", "reasons": [str(exc) if isinstance(exc, CommandFailed) else f"{type(exc).__name__}: {exc}"]}
+        if args.command == "upload" and args.dry_run:
+            result |= {"dry_run": True, "changed": False, "planned_actions": []}
     result["time"] = started.isoformat(timespec="seconds")
     exit_code = print_tool_output(_TOOL_NAME, result, EXIT_CODES, one_line=args.command == "upload" and not args.dry_run)
     if result["output_state"] in LAST_WORDS:
