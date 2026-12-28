@@ -22,10 +22,10 @@ from typing import Any
 from nn.common.command_frame__common import COULD_NOT_ANSWER_EXIT_CODE, ToolArgumentParser, print_tool_output
 
 TOOL_NAME = "run_when_ned_box_is_quiet"
+PROGRAM = f"uv run --project ~/NN python -m nn.operations.maintenance.{TOOL_NAME}"
 LOG_FILE = Path(".local/state/NN_logs/operations/maintenance") / TOOL_NAME / "runs.jsonl"
 LOOK_EVERY_S = 15
 QUIET_FOR_S = 5 * 60
-NEEDED_MEMORY_BYTES = 4_000_000_000
 DEFAULT_BUSY_LIMIT = 35.0
 DEFAULT_START_ANYWAY_AFTER_MINUTES = 120.0
 CTRL_C_EXIT_CODE = 130
@@ -52,11 +52,6 @@ def read_processor_time(proc: Path) -> ProcessorTime:
     idle, waiting_for_disk = ticks[3:5]
     ticks_per_s = os.sysconf("SC_CLK_TCK")
     return ProcessorTime((sum(ticks) - idle - waiting_for_disk) / ticks_per_s, sum(ticks) / ticks_per_s)
-
-
-def read_available_memory_bytes(proc: Path) -> int:
-    lines = (proc / "meminfo").read_text(encoding="utf-8").splitlines()
-    return next(int(line.split()[1]) * 1024 for line in lines if line.startswith("MemAvailable:"))
 
 
 def read_ended_children_s() -> float:
@@ -95,7 +90,7 @@ def wait_until_quiet(proc: Path, busy_limit: float, start_anyway_after_s: float,
         busy, busy_now = busy_percent(first_reading, reading), busy_percent(last_reading, reading)
         # busy_now sees a program that has just started, which the average over 5 minutes would show only minutes later.
         is_calm = now - first_time >= QUIET_FOR_S and all(percent is not None and percent < busy_limit for percent in (busy, busy_now))
-        if is_calm and read_available_memory_bytes(proc) >= NEEDED_MEMORY_BYTES:
+        if is_calm:
             return Wait(now - start, True, busy)
         left_s = start_anyway_after_s - (now - start)
         if left_s <= 0:
@@ -124,8 +119,8 @@ def _write_log(home: Path, entry: dict[str, Any]) -> None:
 def _build_parser() -> ToolArgumentParser:
     parser = ToolArgumentParser(
         tool_name=TOOL_NAME,
-        prog=TOOL_NAME,
-        usage=f"{TOOL_NAME} [--busy_limit PERCENT] [--start_anyway_after MINUTES] -- COMMAND [ARGUMENT ...]",
+        prog=PROGRAM,
+        usage=f"{PROGRAM} [--busy_limit PERCENT] [--start_anyway_after MINUTES] -- COMMAND [ARGUMENT ...]",
         description=(
             "Wait until ned-box is quiet, run COMMAND, and say how busy other programs kept ned-box meanwhile. For a measurement that a "
             "busy computer would spoil, and for a big batch that would slow down others. It waits at least 5 minutes, and up to "
@@ -179,10 +174,7 @@ def run_when_ned_box_is_quiet_cli(
     try:
         if shutil.which(command[0]) is None:
             raise FileNotFoundError(f"there is no program {command[0]} that can be run, so nothing was started")
-        _say(
-            f"waiting until ned-box was under {args.busy_limit:g}% busy for 5 minutes and has 4 GB of memory available; "
-            f"starts anyway after {args.start_anyway_after:g} minutes"
-        )
+        _say(f"waiting until ned-box was under {args.busy_limit:g}% busy for 5 minutes; starts anyway after {args.start_anyway_after:g} minutes")
         wait = wait_until_quiet(proc, args.busy_limit, args.start_anyway_after * 60, clock, sleep)
         _say(f"{'ned-box is quiet' if wait.is_quiet else 'the latest time has come'}, so {command[0]} starts now")
         started_at = datetime.now().astimezone().isoformat(timespec="seconds")
@@ -216,5 +208,5 @@ def run_when_ned_box_is_quiet_cli(
 
 
 if __name__ == "__main__":
-    sys.stderr.write(f"{TOOL_NAME}: Run the package instead: uv run --project ~/NN python -m nn.operations.maintenance.{TOOL_NAME}\n")
+    sys.stderr.write(f"{TOOL_NAME}: Run the package instead: {PROGRAM}\n")
     sys.exit(2)
