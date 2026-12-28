@@ -32,6 +32,7 @@ class _Stop(Exception):
 def world(google, run_command, tmp_path) -> SimpleNamespace:
     doc = google.add(google.text(HEADER), google.table(["Key", "State"], ["disk", "old"]), google.text(LINES))
     world = SimpleNamespace(google=google, doc=doc, run_command=run_command, folder=tmp_path, last_editor=AGENT, version_less=0, clock=0.0)
+    world.events = []  # what the watcher has printed, each with the time of its round
     world.while_drive_waits = None  # what happens before Drive answers the watcher's next question for the version
     return world
 
@@ -62,21 +63,23 @@ def _session(world: SimpleNamespace, phases: list[list[Step]]) -> list[list[list
     def rounds_and_stops() -> Iterator[str]:
         yield ROUND
         for steps in phases:
-            start = len(out.getvalue())
+            start = len(world.events)
             for step in steps:
                 yield from step(world) or []
                 yield ROUND
             end = world.clock + 100
             while world.clock < end:
                 yield ROUND
-            events = [json.loads(line) for line in out.getvalue()[start:].splitlines()]
-            found.append([sorted(event["changed_lines"]) for event in events if event["kind"] == "text"])
+            found.append([sorted(event["changed_lines"]) for event in world.events[start:] if event["kind"] == "text"])
         yield STOP
 
     script = rounds_and_stops()
 
     def sleep(seconds: float) -> None:
         assert 0 < seconds < 30, "two rounds must fit into the 60 quiet seconds"
+        world.events += [json.loads(line) | {"at": world.clock} for line in out.getvalue().splitlines()]
+        out.seek(0)
+        out.truncate()
         world.clock += seconds
         if next(script) == STOP:
             raise _Stop
@@ -135,6 +138,13 @@ def _agent_replaces(find: str, new: str) -> Step:
 def _agent_makes_two_changes(world: SimpleNamespace) -> None:
     file = world.folder / "changes.json"
     file.write_text(json.dumps([{"op": "replace", "find": "Bravo two.\n", "text": ""}, {"op": "replace", "find": "four", "text": "4"}]))
+    _agent("doc_change_list_apply", str(file))(world)
+
+
+def _agent_moves_a_line(world: SimpleNamespace) -> None:
+    line = "Charlie, so I say three."
+    file = world.folder / "changes.json"
+    file.write_text(json.dumps([{"op": "replace", "find": f"{line}\n", "text": ""}, {"op": "insert_after", "find": "Echo five.", "text": f"\n{line}"}]))
     _agent("doc_change_list_apply", str(file))(world)
 
 
@@ -318,12 +328,12 @@ CASES: dict[str, tuple[list[Step], list[str], list[str]]] = {
     "a_line_after_the_agents_edit": ([_agent_replaces("four", "4"), ADDED], [NEW], []),
     "words_in_a_line_that_the_agent_then_changes": (
         [_person((", so I say", " three")), _agent_replaces("three", "3")],
-        ["+ Charlie, so I say 3."],
+        ["- Charlie, so I say three.", "+ Charlie, so I say 3."],
         ["- Charlie three."],
     ),
     "words_in_a_line_that_the_agent_then_takes_out": (
         [_person((", so I say", " three")), _agent_replaces("Charlie, so I say three.\nDelta", "Delta")],
-        ["- Charlie three."],
+        ["- Charlie three.", "- Charlie, so I say three."],
         [],
     ),
     "a_word_in_the_agents_line": ([AGENT_WRITES, _person(("long ", "line."))], ["+ A new long line."], ["- A new line."]),
@@ -332,13 +342,13 @@ CASES: dict[str, tuple[list[Step], list[str], list[str]]] = {
     "puts_back_a_word": ([_agent_replaces("four", "4"), _person(("4", ""), ("four", ".\nEcho"))], ["- Delta 4.", "+ Delta four."], []),
     "puts_back_a_word_that_the_agent_changes_again": (
         [_agent_replaces("four", "4"), _person(("4", ""), ("four", ".\nEcho")), _agent_replaces("four", "4")],
-        ["+ Delta 4."],
-        ["- Delta four.", "- Delta 4.", "+ Delta four."],
+        ["- Delta four.", "+ Delta 4."],
+        ["- Delta 4."],
     ),
     "puts_back_a_line_that_the_agent_takes_out_again": (
         [AGENT_TAKES_OUT, _person(("Bravo two.\n", "Charlie")), AGENT_TAKES_OUT],
         ["- Bravo two."],
-        ["+ Bravo two."],
+        [],
     ),
     "takes_out_a_line_that_the_agent_puts_in_again_and_takes_out": (
         [_person(("Bravo two.\n", "")), _agent("edit-insert", "--after", "Alpha one.", "--text", "\nBravo two."), AGENT_TAKES_OUT],
@@ -352,8 +362,8 @@ CASES: dict[str, tuple[list[Step], list[str], list[str]]] = {
     ),
     "takes_out_a_line_and_puts_back_the_next_that_the_agent_takes_out_again": (
         [_person(("Alpha one.\n", "")), AGENT_TAKES_OUT, _person(("Bravo two.\n", "Charlie")), AGENT_TAKES_OUT],
-        ["- Alpha one."],
-        ["- Bravo two.", "+ Bravo two."],
+        ["- Alpha one.", "- Bravo two."],
+        [],
     ),
     "puts_back_a_word_that_the_agent_changes_again_after_a_new_line_below": (
         [
@@ -362,8 +372,34 @@ CASES: dict[str, tuple[list[Step], list[str], list[str]]] = {
             _agent("edit-append", "--text", "\nThe last line."),
             _agent_replaces("five", "5"),
         ],
-        ["+ Echo 5."],
-        ["- Echo five.", "- Echo 5.", "+ Echo five."],
+        ["- Echo five.", "+ Echo 5."],
+        ["- Echo 5."],
+    ),
+    "a_line_that_the_agent_takes_out_with_new_words_beside_it": (
+        [ADDED, _agent_replaces("A new line.\nBravo two.", "Bravo 2.")],
+        ["- A new line.", "+ Bravo 2."],
+        ["- Bravo two."],
+    ),
+    "puts_back_a_line_that_the_agent_takes_out_with_new_words_beside_it": (
+        [AGENT_TAKES_OUT, _person(("Bravo two.\n", "Charlie")), _agent_replaces("Bravo two.\nCharlie three.", "Charlie 3.")],
+        ["- Bravo two.", "+ Charlie 3."],
+        ["- Charlie three."],
+    ),
+    "words_in_a_line_that_the_agent_moves": (
+        [_person((", so I say", " three")), _agent_moves_a_line],
+        ["- Charlie, so I say three."],
+        ["- Charlie three.", "+ Charlie, so I say three."],
+    ),
+    "words_in_a_paragraph_that_the_agent_splits": (
+        [_person((", so I say", " three")), _agent_replaces("so I say", "so\nI say")],
+        ["- Charlie, so I say three.", "+ Charlie, so", "+ I say three."],
+        ["- Charlie three."],
+    ),
+    "a_paragraph_that_the_agent_splits": ([ADDED, _agent_replaces("new line", "new\nline")], ["- A new line.", "+ A new", "+ line."], []),
+    "a_line_that_the_agent_changes_and_the_person_takes_out": (
+        [ADDED, _agent_replaces("new line", "newer line"), _person(("A newer line.\n", ""))],
+        ["- A new line.", "- A newer line."],
+        [],
     ),
     "the_same_words_as_the_agent": ([_agent("edit-append", "--text", "\nDone."), _person(("Done.\n", "Bravo"))], ["+ Done."], []),
     "a_line_while_the_command_runs": ([_person_types_while_the_command_runs], [NEW], ["- Delta four.", "+ Delta 4."]),
@@ -404,3 +440,30 @@ def test_what_a_person_does_beside_an_agents_edit_is_listed(world, name, while_r
     steps, listed, may_be_listed = CASES[name]
     (events,) = _watch(world, [steps], while_running=while_running)
     assert [[line for line in lines if line not in may_be_listed] for lines in events] == [sorted(listed)], events
+
+
+@WHEN
+def test_a_persons_line_comes_before_the_agents_new_lines_when_an_event_is_full(world, while_running) -> None:
+    old, new = ([f"{word} {number}." for number in range(25)] for word in ("Old", "New"))
+    world.doc = world.google.add(world.google.text(HEADER + "\n".join([*old, "End.\n"])))
+    block = "\n".join([*old[:12], "A new line.", *old[12:]])
+    _watch(world, [[_person(("A new line.\n", "Old 12.")), _agent_replaces(block, "\n".join(new))]], while_running=while_running)
+    (lines,) = [event["changed_lines"] for event in world.events if event["kind"] == "text"]
+    assert len(lines) <= 20 and "- A new line." in lines, lines
+    assert not [line for line in lines[: lines.index("- A new line.")] if line.startswith("+")], lines
+
+
+def test_an_agents_suggestion_after_a_persons_edit_delays_no_event_and_changes_no_author(world) -> None:
+    typed_at = []
+
+    def person_types_and_agent_suggests(world: SimpleNamespace) -> Iterator[str]:
+        ADDED(world)
+        typed_at.append(world.clock)
+        while world.clock < typed_at[0] + 30:
+            yield ROUND
+        _agent("suggest-replace", "--find", "four", "--replace", "4")(world)
+
+    _watch(world, [[person_types_and_agent_suggests]], while_running=True)
+    (event,) = [event for event in world.events if event["kind"] == "text"]
+    assert (event["changed_lines"], event["author"]) == ([NEW], PERSON), event
+    assert 60 <= event["at"] - typed_at[0] < 75, event  # the agent's suggestion came after 30 seconds, and there is a round every 15
