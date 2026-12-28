@@ -274,6 +274,7 @@ def decided(number: int, decision: str = "go on") -> str:
 
 
 ROUND_5_COMMIT = "5" * 40
+ROUND_6_NEEDED_NO_DECISION = [*before_round(5), posted("claude", YES, ROUND_5_COMMIT), posted("codex", YES, ROUND_5_COMMIT), posted("codex", NO, "6" * 40)]
 # The head's round, its reviews and the PR, and whether the run stops for a decision
 DECISIONS = {
     "round 5": (5, before_round(5), {}, False),
@@ -291,6 +292,8 @@ DECISIONS = {
     "made in round 5": (6, before_round(6), {"body": decided(5)}, True),
     "for a later round": (6, before_round(6), {"body": decided(7)}, True),
     "round 8, decided in round 6": (8, before_round(8), {"body": decided(6)}, False),
+    "round 7, after a round 6 that needed no decision": (7, ROUND_6_NEEDED_NO_DECISION, {}, True),
+    "round 7, decided in round 7": (7, ROUND_6_NEEDED_NO_DECISION, {"body": decided(7)}, False),
     "round 9, decided in round 8": (9, before_round(9), {"body": decided(8)}, True),
     "round 9, decided in round 9": (9, before_round(9), {"body": decided(9)}, False),
     "a review of the head stands": (6, [*before_round(6), posted("claude", YES)], {}, False),
@@ -908,6 +911,15 @@ def test_when_the_other_does_not_approve_after_a_repeated_request_nn_leader_deci
     assert_says(result, "push nothing", "nn-leader", *(["couldn't review", other] if does == FAILS else []))
     if (other, does) == ("agy", NO):  # nn-leader decides even if the author declines everything
         assert not says(result, "empty commit")
+
+
+def test_an_agy_that_stood_in_for_codex_has_not_broken_the_tie_when_codex_then_repeats_its_request(run):
+    earlier = [posted("claude", YES, OLD), posted("codex", NO, OLD)]
+    _, result, launcher = run(*earlier, claude=FAILS, codex=FAILS)
+    assert result["output_state"] == "incomplete" and "agy" in launcher.ran
+    code, result, _ = run(*earlier, posted("agy", YES), codex=NO)
+    assert (code, result["output_state"]) == (1, NO) and not says(result, "broken the tie")
+    assert_says(result, "push nothing", "nn-leader")
 
 
 def test_when_claude_cannot_review_the_next_step_names_who_mends_it(run):
