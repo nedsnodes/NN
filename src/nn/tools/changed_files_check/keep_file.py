@@ -66,6 +66,7 @@ def keep_file(path: str, reason: str, worktree: Path, home: Path, rule_sets: tup
     if moved_to and not move_file(worktree / moved_to, target):
         raise OSError(f"{moved_to} could not be moved back to {path}")
     is_kept = False
+    given_reason = reason
     try:
         entries, failures = judge([(rule_set, [Change(path, "new")]) for rule_set in rule_sets], files, time.monotonic() + TIME_LIMIT_S, use_reasons=False)
         if failures:
@@ -93,7 +94,7 @@ def keep_file(path: str, reason: str, worktree: Path, home: Path, rule_sets: tup
     finally:
         if moved_to and not is_kept:
             move_file(target, worktree / moved_to)
-    about = {"caller": "keep_file", "worktree": worktree.name, "branch": branch, "path": path, "action": "kept", "reason": reason}
+    about = {"caller": "keep_file", "worktree": worktree.name, "branch": branch, "path": path, "action": "kept", "reason": given_reason}
     lines = [about | {"id": get_finding_id(worktree.name, branch, path, name), "rule": name} for name in sorted(answered)]
     warnings = []
     try:
