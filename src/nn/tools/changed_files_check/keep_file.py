@@ -39,7 +39,13 @@ def find_moved_file(path: str, files: WorktreeFiles, branch: str, home: Path) ->
     return next((place for place in places if files.is_inside(place) and (files.worktree / place).is_file()), None)
 
 
-def keep_file(path: str, reason: str, worktree: Path, home: Path, rule_sets: tuple[RuleSet, ...] = RULE_SETS) -> dict:
+def choose_rules(findings: list[dict], asked: str | None) -> set[str]:
+    """The rules that the maker's reason answers: the one asked for, or those about the file's path, or, if none is, the reminders."""
+    broken = {finding["rule"] for finding in findings}
+    return broken & {asked} if asked else {finding["rule"] for finding in findings if finding["action"] != "remind"} or broken
+
+
+def keep_file(path: str, reason: str, worktree: Path, home: Path, rule_sets: tuple[RuleSet, ...] = RULE_SETS, rule: str | None = None) -> dict:
     files = WorktreeFiles(worktree)
     target = worktree / path
     branch = get_branch(worktree)
@@ -66,7 +72,16 @@ def keep_file(path: str, reason: str, worktree: Path, home: Path, rule_sets: tup
             raise RuntimeError(f"the rules {failures[0].rule_set.name} didn't judge the file: {failures[0].cause}")
         if not entries:
             return refuse(path, f"No rule forbids {path}, so it needs no reason. {f'The file is at {moved_to}. Move it with mv.' if moved_to else ''}".strip())
-        rules = sorted({finding["rule"] for finding in entries[0]["findings"]})
+        answered = choose_rules(entries[0]["findings"], rule)
+        if not answered:
+            return refuse(path, f"{path} doesn't break {rule}, so it needs no reason for it.")
+        # An earlier reason for another rule that the file still breaks stays.
+        others = {finding["rule"] for finding in entries[0]["findings"]}.intersection(earlier["rules"] if earlier else ()) - answered
+        if others and not earlier["reason"].endswith(reason):
+            reason = f"{earlier['reason']} {reason}"
+        elif others:
+            reason = earlier["reason"]
+        rules = sorted(answered | others)
         kept = {"path": path, "maker": os.environ.get("NN_AGENT_NAME") or worktree.name, "rules": rules, "reason": reason}
         if earlier and (earlier["rules"], earlier["reason"]) == (rules, reason):
             is_kept = True
@@ -79,14 +94,14 @@ def keep_file(path: str, reason: str, worktree: Path, home: Path, rule_sets: tup
         if moved_to and not is_kept:
             move_file(target, worktree / moved_to)
     about = {"caller": "keep_file", "worktree": worktree.name, "branch": branch, "path": path, "action": "kept", "reason": reason}
-    lines = [about | {"id": get_finding_id(worktree.name, branch, path, rule), "rule": rule} for rule in rules]
+    lines = [about | {"id": get_finding_id(worktree.name, branch, path, name), "rule": name} for name in sorted(answered)]
     warnings = []
     try:
         write_lines(home, lines)
     except OSError as error:  # the reason counts without the log
         warnings.append(f"The reason is saved, but it could not be logged for rule_counts: {error}")
     next_step = f"Commit {get_kept_file(path)} together with {path}. Whoever moves or deletes the file deletes the reason too."
-    replaced = [f"Your reason took the place of an earlier one: {earlier['reason']}"] if earlier and earlier["reason"] != reason else []
+    replaced = [f"Your reason took the place of an earlier one: {earlier['reason']}"] if earlier and not others and earlier["reason"] != reason else []
     return {
         "output_state": "kept",
         "path": path,
