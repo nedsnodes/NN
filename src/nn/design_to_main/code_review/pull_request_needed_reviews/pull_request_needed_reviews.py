@@ -211,7 +211,8 @@ class ReviewState:
     @property
     def needed(self) -> list[str]:
         """Who must review the head, whether or not they have."""
-        if not self.before:
+        # On a first commit, before can hold Claude's request, if Claude's review was started alone and the description has changed since.
+        if not self.before or (self.round == 1 and not any(n in self.on_head or n in self.before for n in self.seconds)):
             return ["claude", *self.seconds]
         asked_for_changes = [n for n in self.seconds if self.asked_before(n)]
         already_looked = [n for n in self.seconds if n in self.on_head]  # it may have stood in for one that couldn't
@@ -507,7 +508,7 @@ def build_open_request_step(state: ReviewState, failed: list[str], description: 
     lost = "Fix every finding of codex that agy agrees with: agy has decided against you there, so declining it again changes nothing.\n" if lost_to_agy else ""
     decline = (
         f"{lost}Fix or decline every {'other ' if lost else ''}finding (code_review__runbook, step 5), and put each decline in the PR description, with the finding and your reason. "
-        "If that leaves nothing to fix, push nothing and run this command again: whoever requested changes reviews this commit again, because the description has changed."
+        "If you declined new findings and that leaves nothing to fix, push nothing and run this command again: whoever requested changes reviews this commit again, because the description has changed."
     )
     fix = "put all fixes in one new commit, push, and run this command again."
     if is_decision_missing(description, state.round + 1):
