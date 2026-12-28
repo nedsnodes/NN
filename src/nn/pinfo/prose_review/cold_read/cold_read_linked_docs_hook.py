@@ -47,6 +47,7 @@ import subprocess
 import sys
 import tempfile
 import traceback
+from collections import Counter
 from collections.abc import Callable, Collection
 from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime
@@ -211,12 +212,17 @@ def docs_linked_for_reading(reply: str) -> list[str]:
 
 
 def read_titles_list(file: Path) -> tuple[str, dict[str, str]] | None:
-    """When a list of titles was saved, and the ID of each of our docs in it by the doc's name, or None if the file is missing or damaged."""
+    """When a list of titles was saved, and the ID of each of our docs in it by the doc's name, or None if the file is missing.
+
+    A name that several docs share is left out, because nobody can tell which of them a reply means.
+    """
     try:
         kept = json.loads(file.read_text(encoding="utf-8"))
-        return kept["saved_at"], {title: doc_id for doc_id, title in kept["docs"].items() if ("_" in title and " " not in title) or title == "AGENTS"}
-    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+    except FileNotFoundError:  # nn-gdocs can delete it at any time
         return None
+    uses = Counter(kept["docs"].values())
+    names = {title for title in uses if uses[title] == 1 and (("_" in title and " " not in title) or title == "AGENTS")}
+    return kept["saved_at"], {title: doc_id for doc_id, title in kept["docs"].items() if title in names}
 
 
 def read_doc_ids(titles_folder: Path, copy: Path) -> dict[str, str]:

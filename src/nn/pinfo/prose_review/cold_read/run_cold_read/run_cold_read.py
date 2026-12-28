@@ -594,12 +594,12 @@ def _run(
             "brief_file": str(cold_read_brief_file(args.doc_change_list_file, reader)),
         }
         _write_mini_agent_file_atomically(cold_read_brief_file(args.doc_change_list_file, reader), f"{packs[reader].text.rstrip()}\n\n{briefs[reader]}")
-        reply = record.get("result")
+        reply, log_file = record.get("result"), cold_read_log_file(snapshots_dir, read_at, target.title, reader)
         if isinstance(reply, str) and reply.strip():
             report_file, report = cold_read_report_file(args.doc_change_list_file, reader), build_cold_read_report(reader, target, reply)
             _write_mini_agent_file_atomically(report_file, report)
             if snapshots_dir.is_dir():
-                _write_mini_agent_file_atomically(cold_read_log_file(snapshots_dir, read_at, target.title, reader), report)
+                _write_mini_agent_file_atomically(log_file, report)
             row["report_file"] = str(report_file)
         reader_rows.append(row)
         if findings is None and reader == replaced:
@@ -612,9 +612,11 @@ def _run(
         else:
             findings_by_reader[reader] = findings
             if blank := len(record["answer"]["findings"]) - len(findings):
+                # A caller such as changed_docs_cold_read deletes the report with its temporary folder, but not the log.
+                lasting_copy = f", or in its lasting copy, {log_file}" if log_file.exists() else ""
                 warnings.append(
                     f"the {reader} reader gave {blank} of its {blank + len(findings)} findings with an empty problem, so they were dropped: "
-                    f"look for them in its report, {cold_read_report_file(args.doc_change_list_file, reader)}. The read counts, so don't run it again for this."
+                    f"look for them in its report, {cold_read_report_file(args.doc_change_list_file, reader)}{lasting_copy}. The read counts, so don't run it again for this."
                 )
     changes, unplaced = build_doc_change_list(findings_by_reader, target, label_suffix=", zero-context" if args.zero_context else "")
     _write_mini_agent_file_atomically(args.doc_change_list_file.resolve(), json.dumps(changes, indent=1, ensure_ascii=False) + "\n")
