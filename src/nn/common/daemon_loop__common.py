@@ -8,7 +8,7 @@ New code: ask LoadedCode.is_new_code_ready between two pieces of work and, if it
 The process ID stays the same, so systemd counts no restart.
 
 The .service file starts .venv/bin/python itself, not uv run: the watchdog and the signs of life are for the service's main
-process, which would be uv. maintenance__contract, section 21, has the promises.
+process, which would be uv. maintenance__contract, section 23, has the promises.
 """
 
 from __future__ import annotations

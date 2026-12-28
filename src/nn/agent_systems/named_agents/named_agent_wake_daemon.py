@@ -86,17 +86,18 @@ def load_named_agent_wake_daemon_config(path: Path) -> dict[str, str]:
 class WatchedConfig:
     """The agents in nn-agents.json, read again when the file changes. One that can't be used changes nothing, and is told once."""
 
-    def __init__(self, path: Path, wall_time: Callable[[], float] = time.time) -> None:
+    def __init__(self, agents: dict[str, str], path: Path | None, wall_time: Callable[[], float]) -> None:
+        """agents is what path holds now. Without path, they stay as they are."""
+        self.agents = agents
         self._path = path
         self._wall_time = wall_time
         self._last_look = wall_time()
-        self._file_time = read_file_time(path)  # before the read, so that a change in between is seen at the next look
-        self.agents = load_named_agent_wake_daemon_config(path)
+        self._file_time = read_file_time(path) if path else None
         self.is_usable = True
 
     def look(self) -> str | None:
         """Read the file if it changed. Returns what is wrong with it, only at the look that finds it. Looks at most once in CONFIG_LOOK_INTERVAL_S."""
-        if self._wall_time() - self._last_look < CONFIG_LOOK_INTERVAL_S:
+        if self._path is None or self._wall_time() - self._last_look < CONFIG_LOOK_INTERVAL_S:
             return None
         self._last_look = self._wall_time()
         file_time = read_file_time(self._path)
@@ -179,7 +180,8 @@ def _lock_state_file(state_file: Path) -> TextIO:
 
 def run_named_agent_wake_daemon(
     *,
-    config: WatchedConfig,
+    config: dict[str, str],
+    config_file: Path | None = None,
     start: NamedAgentStarter | None = None,
     run: CommandRunner = subprocess.run,
     state_file: Path,
@@ -191,7 +193,8 @@ def run_named_agent_wake_daemon(
     loaded_code: LoadedCode | None = None,
     replace: Callable[[str], NoReturn] = replace_this_program,
 ) -> NoReturn:
-    """Serve wake requests until something stops it."""
+    """Serve wake requests until something stops it. config is what load_named_agent_wake_daemon_config read from config_file, which is read again when it changes."""
+    watched = WatchedConfig(config, config_file, wall_time)
     run = with_sign_of_life(run, tell_alive)
     loaded_code = loaded_code or LoadedCode()
 
@@ -213,7 +216,7 @@ def run_named_agent_wake_daemon(
     def serve(request: WakeRequest) -> None:
         """Start the request's agent, or refuse. Do nothing while the agent is parking or starting: its hook sees that end."""
         name = request.name
-        account = config.agents.get(name)
+        account = watched.agents.get(name)
         if account is None:
             refuse(
                 request,
@@ -254,11 +257,11 @@ def run_named_agent_wake_daemon(
         return not requests
 
     def look_for_changes(nothing_waits: bool) -> None:
-        if problem := config.look():
+        if problem := watched.look():
             log(problem)
-            alert_config_unusable(problem, config.agents, state_file, log, run)
+            alert_config_unusable(problem, watched.agents, state_file, log, run)
         # started_for is lost in a fresh start, and a daemon that can't read its config would stay stopped.
-        if loaded_code.is_new_code_ready() and nothing_waits and config.is_usable:
+        if loaded_code.is_new_code_ready() and nothing_waits and watched.is_usable:
             replace(TOOL_NAME)  # from inside the loop, so that the daemon's pid file, which stays right, isn't deleted
 
     requests_folder = wake_requests_folder(state_file)
@@ -317,8 +320,8 @@ def run_named_agent_wake_daemon_cli(
 
     config = None
     try:
-        config = WatchedConfig(args.config)
-        run_named_agent_wake_daemon(config=config, run=run, state_file=args.state_file, out=out, err=err)
+        config = load_named_agent_wake_daemon_config(args.config)
+        run_named_agent_wake_daemon(config=config, config_file=args.config, run=run, state_file=args.state_file, out=out, err=err)
     except KeyboardInterrupt:
         return 130
     except Exception as exc:  # noqa: BLE001 - the required top-level catch: JSON error and exit 2

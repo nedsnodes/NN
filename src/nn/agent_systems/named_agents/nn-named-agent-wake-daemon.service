@@ -7,11 +7,10 @@ Description=NN named_agent_wake_daemon: starts parked named agents on this machi
 [Service]
 Type=simple
 WorkingDirectory=%h/NN
-# As uv run does, and the agents that the daemon starts inherit it.
-Environment=PATH=%h/NN/.venv/bin:%h/.local/bin:/usr/local/bin:/usr/bin:/bin
 ExecStartPre=%h/.local/bin/uv sync --frozen --project %h/NN
-# Python itself, not uv run: the watchdog is for the main process.
-ExecStart=%h/NN/.venv/bin/python -m nn.agent_systems.named_agents.named_agent_wake_daemon
+# Python itself, not uv run: the watchdog is for the main process, which env becomes. The agents that the daemon starts inherit this PATH, the one that
+# uv run would give them. It can't be an Environment= line, because NN_job.conf would override it.
+ExecStart=/usr/bin/env PATH=%h/NN/.venv/bin:%h/.local/bin:/usr/local/bin:/usr/bin:/bin %h/NN/.venv/bin/python -m nn.agent_systems.named_agents.named_agent_wake_daemon
 Restart=on-failure
 RestartSec=30
 # Longer than the longest single thing it waits for: starting an agent may take 180 seconds.
