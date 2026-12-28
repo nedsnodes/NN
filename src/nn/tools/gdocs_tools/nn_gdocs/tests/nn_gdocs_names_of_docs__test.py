@@ -329,6 +329,7 @@ IN_PLACE_OF_CODE = {
     "between_old_fences": ("edit", "$ ```\n$ old\n$ ```", "old", "- tools__contract", "$ ```\n$ - tools__contract\n$ ```", None),
     "between_new_fences": ("suggest", "$ old", "old", "```\n- tools__contract\n```", "$ ```\n$ - tools__contract\n$ ```", None),
     "more_plain_lines": ("change_list", "$ old", "old", "cat tools__contract\nls", "$ cat tools__contract\n$ ls", "kept"),
+    "more_plain_lines_below_an_item": ("edit", "- first\n$ old", "old", "cat tools__contract\nls", "first\n$ cat tools__contract\n$ ls", "kept"),
     "draft_item_with_the_old_words": ("draft", "$ old", "old", "- old tools__contract", "old <tools__contract>", "dropped"),
     "draft_neighbors": ("draft", "$ old\n$ low", "old\nlow", "- tools__contract\nlow NN Glossary", "<tools__contract>\nlow <NN Glossary>", "dropped"),
     "draft_same_line_between": (
@@ -382,6 +383,14 @@ IN_PLACE_OF_CODE = {
     ),
     "draft_item_that_joins_a_list": ("draft", "$ old\n1. it\n1. that", "old", "w\n5. tools__contract", "w\n<tools__contract>\nit\nthat", "dropped"),
     "draft_numbers_that_stay_typed": ("draft", "$ old", "old", "w\n1. tools__contract\n3. y", "$ w\n$ 1. tools__contract\n$ 3. y", "kept"),
+    "draft_line_added_above_a_changed_command": (
+        "draft",
+        "$ uv run nn-gdocs read DOC",
+        "uv run nn-gdocs read DOC",
+        "Run this first:\nuv run nn-gdocs read DOC --full",
+        "$ Run this first:\n$ uv run nn-gdocs read DOC --full",
+        "kept",
+    ),
     "draft_line_in_two_parts": ("draft", "p\n$ run a\nz", "run a", "first words\nruns ab", "p\n$ first words\n$ runs ab\nz", "kept"),
     "draft_fences_between_an_item_and_text": (
         "draft",
@@ -490,13 +499,17 @@ def test_new_text_in_place_of_code_stays_code_unless_it_makes_an_item_or_a_headi
     assert not is_suggested or doc.fonts(accepted=False) == before
     # What it says to do then is done in the same way: a suggestion isn't followed by a direct edit.
     assert all(set(re.findall(r"--mode (\w+)", warning)) == {"suggest" if is_suggested else "edit"} for warning in font_warnings), font_warnings
-    if warns and how in ("edit", "change_list") and old == "$ old":  # what the warning says to do then: a doc_change_list with places to fill in
+    # What the warning says to do then: a doc_change_list with places to fill in. Its new lines are normal text, also below a list item.
+    if warns and how in ("edit", "change_list") and find == "old" and old.endswith("$ old"):
         [way_out] = re.findall(r"\[\{.*\}\]", font_warnings[0])
-        for name, words in {"OLD-LINES": "\n".join(doc.text().splitlines()[1:-1]), "NEW-LINES": new, "WORDS-ABOVE": "#edit"}.items():
+        shown = doc.text().splitlines()
+        above, replaced = shown[: len(lines)], shown[len(lines) : -1]
+        for name, words in {"OLD-LINES": "\n".join(replaced), "NEW-LINES": new, "WORDS-ABOVE": above[-1].split()[-1]}.items():
             way_out = way_out.replace(name, json.dumps(words)[1:-1])
         run_mcp_tool("gdocs_doc_change_list_apply", doc_id_or_url=google.doc_id, changes=json.loads(way_out))
         wanted = f"```\n{new}\n```" if warns == "dropped" else real(new.replace("tools__contract", "<tools__contract>"))
-        assert doc.view() == f"Owner: x · #edit\n{wanted}\nEnd.\n" and set().union(*doc.fonts()) == {None}, doc.fonts()
+        assert doc.view().splitlines() == [*above, *wanted.splitlines(), "End."] and set().union(*doc.fonts()) == {None}, doc.fonts()
+        assert {kind for kind, _ in doc.lines()[len(above) :]} == {"text"}, doc.lines()
 
 
 def test_the_docs_own_title_stays_plain(google, titles, run_ok) -> None:
