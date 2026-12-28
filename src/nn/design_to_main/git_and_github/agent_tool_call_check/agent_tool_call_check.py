@@ -501,7 +501,7 @@ def transcript_search_reminder_or_none(call: dict, home: Path, environ, shfmt: s
     run = f"ssh nedlern@ned-box '{TRANSCRIPT_SEARCH}'" if platform == "darwin" else TRANSCRIPT_SEARCH
     return (
         f"transcript_search finds words in past sessions in one call, also in the copies of the Mac's sessions: {run} "
-        "(raise --days for older sessions; leave out --agent to search all agents; --regex takes a pattern). "
+        "(raise --days for older sessions; leave out --agent to search all agents; for a pattern, add --regex and write it in place of WORDS). "
         "If you need counts, whole records or a time window, go on by hand."
     )
 
