@@ -223,7 +223,7 @@ def test_a_second_suggestion_of_a_kind_is_refused_while_the_first_is_pending(goo
     assert apply(_set("Some", "h2")).state == "applied"
     result = apply(_set("Some", kind))
     assert result.state == "refused" and _statuses(result) == ["overlaps_pending_suggestion"], result
-    assert "resolve that suggestion first" in result.out["changes"][0]["reason"], result
+    assert all(command in result.out["changes"][0]["reason"] for command in ("delete-suggestion", "reply")), result
 
 
 @pytest.mark.parametrize("suggested", ["words", "break inserted", "break deleted", "break above inserted", "break above deleted"])

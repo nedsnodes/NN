@@ -992,6 +992,66 @@ def test_marked_and_unmarked_lines_when_their_number_changes(google, apply, tag,
     assert bool(made) == (tag == "#suggest") and set(out["changes"][0].get("suggestion_ids", ())) == made, (out, doc.suggestions)
 
 
+# Whole lines that stay the same at the start or the end of the text, while the number of lines changes. Each has: the old lines, the new text, the lines after
+# it, and what is special: a code font for all old lines, in which they have no link, or no preserve_link.
+LINES_THAT_STAY = {
+    "heading_above": ([("h2", "Setup"), ("text", "old")], "Setup\nnew\nmore", [("h2", "Setup"), ("any", "new"), ("any", "more")], ""),
+    "heading_below": ([("text", "old"), ("h2", "Setup")], "new\nmore\nSetup", [("any", "new"), ("any", "more"), ("h2", "Setup")], ""),
+    "both_ends_and_fewer_lines": (
+        [("text", "first"), ("text", "a"), ("text", "b"), ("text", "last")],
+        "first\n# c\nlast",
+        [("text", "first"), ("h1", "c"), ("text", "last")],
+        "",
+    ),
+    "item_added": ([("text", "uv sync")], "uv sync\n- Run it", [("text", "uv sync"), ("bullet", "Run it")], ""),
+    "line_gone": ([("text", "keep"), ("text", "gone")], "keep", [("text", "keep")], ""),
+    "text_above_a_heading": ([("text", "plain"), ("h1", "alpha")], "plain\nOne.\nTwo.", [("text", "plain"), ("any", "One."), ("any", "Two.")], ""),
+    "text_above_a_heading_in_code": ([("text", "plain"), ("h1", "alpha")], "plain\nOne.\nTwo.", [("text", "plain"), ("any", "One."), ("any", "Two.")], "code"),
+    "item_above_a_nested_one_in_code": (
+        [("bullet", "first cmd"), ("nested bullet", "inner cmd")],
+        "first cmd\nmiddle one\ninner two",
+        [("bullet", "first cmd"), ("any", "middle one"), ("any", "inner two")],
+        "code",
+    ),
+    "link_not_preserved": ([("h2", "Setup"), ("text", "old")], "Setup\nnew\nmore", [("h2", "Setup"), ("any", "new"), ("any", "more")], "no preserve_link"),
+}
+
+
+@pytest.mark.parametrize(
+    ("write", "case"),
+    [*itertools.product(["edit", "suggest"], LINES_THAT_STAY), ("doc_change_list", "heading_above")],
+    indirect=["write"],
+)
+def test_lines_that_stay_at_either_end_are_not_touched_when_the_number_of_lines_changes(google, write, case) -> None:
+    old, new, after, special = LINES_THAT_STAY[case]
+    stay = [words for _, words in old if words in new.splitlines()]
+    parts = []
+    for kind, words in old:
+        line = paragraph(google, kind, words)
+        look = google.text(words, font="Courier New") if special == "code" else google.text(words, link=URL if words in stay else None)
+        parts += [look, line[-1:]]
+    doc = google.add(google.text("Above.\n"), *parts, google.text("End.\n"))
+    for words in stay:
+        doc.comment_on(words, f"comment on {words}", "The user")
+    before, view_before, fonts_before = doc.lines(), doc.view(accepted=False), doc.fonts()
+    lines_before = {words: copy.deepcopy(doc.tokens[slice(*doc.find(words))]) for words in stay}
+    write("replace", "\n".join(words for _, words in old), new, preserve_link=special != "no preserve_link")
+    _assert_lines(doc, [before[0], *after, before[-1]], before)
+    for thread, words in zip(doc.comments, stay, strict=True):
+        commented = [token for token in doc.tokens if thread["anchorId"] in token.get("anchors", [])]
+        wanted = lines_before[words]
+        if special == "no preserve_link":  # only the link goes: at once, or as the one pending change of the line
+            plain = [{name: value for name, value in token["text_style"].items() if name != "link"} for token in wanted]
+            if doc.suggestions:
+                assert [list(token["style_changes"].values()) for token in commented] == [[style] for style in plain], commented
+                commented = [token | {"style_changes": {}} for token in commented]
+            else:
+                wanted = [token | {"text_style": style} for token, style in zip(wanted, plain, strict=True)]
+        assert commented == wanted, (words, doc.view())  # the same words with their comment, link and font, and no pending change
+    if doc.suggestions:
+        assert (doc.view(accepted=False), doc.fonts(accepted=False)) == (view_before, fonts_before)
+
+
 @pytest.mark.parametrize("command", ["accept-suggestion", "reject-suggestion"])
 def test_settling_the_suggestions_of_a_change_over_several_lines_leaves_those_of_another_pending(google, run_ok, run_mcp_tool, command) -> None:
     before = [("bullet", "a"), ("nested bullet", "b"), ("text", "Between."), ("text", "Last.")]

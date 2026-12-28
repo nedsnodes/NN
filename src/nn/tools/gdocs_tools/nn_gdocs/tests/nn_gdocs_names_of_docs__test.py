@@ -365,7 +365,7 @@ IN_PLACE_OF_CODE = {
         "1. $ uv <tools__contract>\n$ uv lock",
         "1. uv tools__contract\nuv lock",
         "1. uv tools__contract\n# Next\nSome text",
-        "1* uv <tools__contract>\n# Next\nSome text",
+        "1* $ uv <tools__contract>\n# Next\nSome text",
         "dropped",
     ),
     "same_linked_item_above_plain_lines": (
@@ -373,7 +373,7 @@ IN_PLACE_OF_CODE = {
         "1. $ uv <tools__contract>\n$ uv lock",
         "1. uv tools__contract\nuv lock",
         "1. uv tools__contract\nx\ny",
-        "1* $ uv tools__contract\n$ x\n$ y",
+        "1* $ uv <tools__contract>\n$ x\n$ y",
         "kept",
     ),
     "item_in_place_of_a_whole_block": ("edit", "$ ```\n$ code\n$ ```", "```\ncode\n```", "- it tools__contract", "* it <tools__contract>", "dropped"),
@@ -628,12 +628,7 @@ def test_new_text_in_place_of_code_stays_code_unless_it_makes_an_item_or_a_headi
     before = doc.fonts()
     first_start = len(f"Owner: x · {tag}\n") + 1  # the token in front of the header is the section
     first_end = first_start + len(doc.text().splitlines()[1]) + 1  # with its line break, which holds the line's kind, number and level
-    # Known gap in tools__contract, section 2: outside a draft, a change of the number of lines can type the lines that stay anew, without their comments
-    # and links. It does so where it only adds lines, where it replaces items of two levels, and where the old text has a link.
-    has_two_levels = {"- ", "  - "} <= {item for item, *_ in lines}
-    has_other_number_of_lines = "draft" not in how and len(find.splitlines()) != len(new.splitlines())
-    is_known_gap = has_other_number_of_lines and (set(find.splitlines()) <= set(new.splitlines()) or has_two_levels or "<" in old)
-    is_first_line_the_same = find.splitlines()[0] == new.splitlines()[0] and not is_known_gap and warns != "unchecked"
+    is_first_line_the_same = find.splitlines()[0] == new.splitlines()[0]
     commented = find if how in ("draft", "suggested_draft") and find in new else doc.text().splitlines()[1] if is_first_line_the_same else ""
     if commented:
         doc.comment_on(commented, "comment.user", "The user")
