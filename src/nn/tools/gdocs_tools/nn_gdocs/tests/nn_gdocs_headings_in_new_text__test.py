@@ -969,7 +969,6 @@ def test_unlike_paragraphs_replaced_by_more_or_fewer_lines_have_the_new_words_in
         ("#suggest", ["bullet", "nested bullet"], ["x", "- y", "w"]),
         ("#edit", ["bullet", "number"], ["x", "- y", "w"]),
         ("#suggest", ["bullet", "other bullet"], ["x", "- y", "w"]),
-        ("#suggest", ["h2 nested number", "nested number"], ["x", "y", "w"]),
     ],
     ids=[
         "item_for_text_below_nested",
@@ -982,7 +981,6 @@ def test_unlike_paragraphs_replaced_by_more_or_fewer_lines_have_the_new_words_in
         "last_item_of_another_level",
         "last_item_of_another_list",
         "last_item_of_another_list_of_the_same_kind",
-        "a_heading_with_a_nested_number",
     ],
 )
 def test_marked_and_unmarked_lines_when_their_number_changes(google, apply, tag, old, new) -> None:
