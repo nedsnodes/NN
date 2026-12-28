@@ -135,7 +135,9 @@
       "applied_suggestion_ids": []
     },
     "src/nn/pinfo/directory_structure/directory_structure__AA.md": {
-      "applied_suggestion_ids": []
+      "applied_suggestion_ids": [
+        "suggest.tskejq8mkslm"
+      ]
     },
     "src/nn/pinfo/directory_structure/docs/path_rules__HLD.md": {
       "applied_suggestion_ids": []
