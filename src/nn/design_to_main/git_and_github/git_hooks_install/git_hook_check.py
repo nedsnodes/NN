@@ -1,4 +1,4 @@
-"""Git hook: refuse a commit or push that breaks NN Git & GitHub Rules §1 or would publish a secret, and say what to run instead.
+"""Git hook: refuse a commit or push that breaks NN Git & GitHub Rules §1 or would publish a secret or a private project's text, and say what to do.
 
 git_hooks_install puts three hooks in ~/NN/.git/hooks, which every worktree of ~/NN shares. Each runs ~/NN's copy of
 this file, so a branch can't change its own check:
@@ -15,7 +15,9 @@ pre-push refuses a push that:
     ruleset nn-all-branches-no-force-push refuses it;
   - publishes a private key or a GitHub, Google, Anthropic or OpenAI token (SECRET_PATTERNS). NN's repo is public, and GitHub keeps
     every pushed commit. It reads the message and the added lines of each commit that is on no remote branch fetched here, because
-    a secret that a later commit removes is published too. It never prints the secret.
+    a secret that a later commit removes is published too. It never prints the secret;
+  - publishes text of one of the user's private projects, on a machine that has a list of them (private_project_check.py says where, and what
+    counts). It checks the same lines, the name and the content of each file that those commits add or change, and the names of the branches.
 
 Whose branch: named_agent_start puts the agent's name in NN_AGENT_NAME. Without it (nn-leader in the desktop app, Codex,
 Antigravity, a person), the worktree's folder tells: ~/NN-worktrees/AGENT and ~/NN-worktrees/AGENT-TASK are AGENT's. Outside
@@ -23,10 +25,11 @@ Antigravity, a person), the worktree's folder tells: ~/NN-worktrees/AGENT and ~/
 
 A commit made while git is rebasing isn't checked: commits not yet pushed may be rebased.
 Exit 3 refuses, and any other code lets git go on: python itself exits 1 or 2 when this file can't start, and a bug here
-must not stop work. If the check fails while it runs, it says so and exits 0. The search for secrets is the exception: if it
-fails, the push is refused, because a push can wait and a published secret can't be taken back.
+must not stop work. If the check fails while it runs, it says so and exits 0. The searches for secrets and for private projects are the
+exception: if one fails, the push is refused, because a push can wait and what was published can't be taken back.
 git's --no-verify skips these hooks, and git runs none of them for a clean cherry-pick or revert, or for git am. It is stdlib only and runs on
-the Mac's own python3 (3.9), so it starts changed_files_check as a program of its own, with the Python in ~/NN/.venv.
+the Mac's own python3 (3.9), so it starts changed_files_check as a program of its own, with the Python in ~/NN/.venv, and
+private_project_check with the python3 that runs this file.
 """
 
 from __future__ import annotations
@@ -46,6 +49,8 @@ REFUSED = 3  # as in the hooks that git_hooks_install writes
 CHANGED_FILES_CHECK = "nn.tools.changed_files_check"  # started with -m, so that the log of program runs gets its name
 CHANGED_FILES_CHECK_STATES = {0: "passed", 1: "findings"}  # the output_state that goes with each exit code
 CHANGED_FILES_CHECK_LIMIT_S = 5
+PRIVATE_PROJECTS_FILE = Path(".config") / "nn-agents" / "private_projects.json"  # under the home folder, as in private_project_check
+PRIVATE_PROJECT_CHECK = Path(__file__).resolve().parents[3] / "identity_and_security" / "private_project_check" / "private_project_check.py"
 # Each is the shape of a real one, so that a short made-up token in a test doesn't match. It may follow a line break written as \n.
 TOKEN_START = rb"(?:(?<![A-Za-z0-9])|(?<=\\[nrt]))"
 TOKEN_SHAPES = (
@@ -235,46 +240,51 @@ def is_ancestor(older: str, newer: str) -> bool:
     return git("--no-replace-objects", "merge-base", "--is-ancestor", older, newer).returncode == 0
 
 
-def commit_before_secrets(secret_commits: list[str], updates: list[list[str]], already_there: list[str]) -> str:
-    """Where to reset the pushed branch to: its last commit before any secret came in, by a commit or a merge, that has all of the remote branch."""
+def commits_already_there(updates: list[list[str]]) -> list[str]:
+    """What the pushed branches already have on the remote, as far as it was fetched here."""
+    return [sha for _, _, _, sha in updates if sha.strip("0") and git("cat-file", "-e", sha).returncode == 0]
+
+
+def published_commits(updates: list[list[str]]) -> list[str]:
+    """The commits that this push would publish, oldest first. The updates are push_refusal's."""
+    pushed = [local_sha for _, local_sha, _, _ in updates if local_sha.strip("0")]
+    if not pushed:
+        return []
+    return git_output("--no-replace-objects", "rev-list", "--reverse", *pushed, "--not", "--remotes", *commits_already_there(updates)).split()
+
+
+def published_lines(commits: list[str]) -> Iterator[tuple[str, str, bytes]]:
+    """Each line of these commits' messages and each line that they add: the commit, its place there, and the line."""
+    for commit in commits:
+        stored = commit_bytes(commit, "cat-file", "commit").split(b"\n")  # as git stores it, so no setting for how to show it counts
+        parent_count = sum(line.startswith(b"parent ") for line in stored[: stored.index(b"")])
+        for place, line in chain((("its commit message", line) for line in stored), added_lines(commit, parent_count)):
+            yield commit, place, line
+
+
+def commit_before(bad_commits: list[str], updates: list[list[str]]) -> str:
+    """Where to reset the pushed branch to: its last commit before any bad one came in, by a commit or a merge, that has all of the remote branch."""
+    already_there = commits_already_there(updates)
     for _, local_sha, _, remote_sha in updates:
         if not local_sha.strip("0"):
             continue
         own_line = git_output("--no-replace-objects", "rev-list", "--first-parent", "--reverse", local_sha, "--not", "--remotes", *already_there).split()
         for commit in own_line:
-            if any(is_ancestor(secret_commit, commit) for secret_commit in secret_commits):
+            if any(is_ancestor(bad_commit, commit) for bad_commit in bad_commits):
                 before = git("--no-replace-objects", "rev-parse", "--verify", "--quiet", f"{commit}^").stdout.strip() or f"{commit}^"
                 if remote_sha in already_there and is_ancestor(remote_sha, local_sha) and not is_ancestor(remote_sha, before):
                     return remote_sha
                 return before
-    raise RuntimeError("no pushed branch or tag has the commits that hold a secret")
+    raise RuntimeError("no pushed branch or tag has the commits that must not be published")
 
 
-def secret_refusal(updates: list[list[str]]) -> str | None:
-    """Why this push would publish a secret, or None. The updates are push_refusal's."""
-    pushed = [local_sha for _, local_sha, _, _ in updates if local_sha.strip("0")]
-    if not pushed:
-        return None
-    already_there = [sha for _, _, _, sha in updates if sha.strip("0") and git("cat-file", "-e", sha).returncode == 0]
-    found, secret_commits = [], []
-    for commit in git_output("--no-replace-objects", "rev-list", "--reverse", *pushed, "--not", "--remotes", *already_there).split():
-        stored = commit_bytes(commit, "cat-file", "commit").split(b"\n")  # as git stores it, so no setting for how to show it counts
-        parent_count = sum(line.startswith(b"parent ") for line in stored[: stored.index(b"")])
-        for place, line in chain((("its commit message", line) for line in stored), added_lines(commit, parent_count)):
-            for kind, pattern in SECRET_PATTERNS:
-                if pattern.search(line):
-                    secret_commits.append(commit)
-                    found.append(f"  {kind} in commit {commit[:10]}, {place}")
-    if not found:
-        return None
-    before = commit_before_secrets(list(dict.fromkeys(secret_commits)), updates, already_there)
+def steps_to_take_out(bad_commits: list[str], updates: list[list[str]], what: str) -> str:
+    """How to take WHAT out of every commit that this push would publish."""
     return (
-        "this push would publish what looks like a secret, and GitHub keeps every pushed commit, so it couldn't be taken back:\n"
-        + "\n".join(dict.fromkeys(found))
-        + "\nIf it is real, never repeat it anywhere. If it is made up, as in a test, build it from two strings in the code, so that no line holds all of it.\n"
-        "Either way, a new commit that removes it isn't enough: take it out of every commit named above. On the branch you are pushing, with no uncommitted changes:\n"
-        f"  git reset --soft {before}\n"
-        "which undoes the commits after that one and keeps your files as they are, with every change staged. Take the secret out of the files, and rename a file that is named after it. Then\n"
+        "a new commit that removes it isn't enough: take it out of every commit named above. On the branch you are pushing, with no uncommitted changes:\n"
+        f"  git reset --soft {commit_before(list(dict.fromkeys(bad_commits)), updates)}\n"
+        "which undoes the commits after that one and keeps your files as they are, with every change staged. "
+        f"Take {what} out of the files, and rename a file that is named after it. Then\n"
         "(the second command only for files you renamed):\n"
         "  git add --update\n"
         "  git add -- NEW_NAMES\n"
@@ -282,6 +292,55 @@ def secret_refusal(updates: list[list[str]]) -> str | None:
         "with a message that doesn't hold it either. If you had merged origin/main after that commit, merge it again.\n"
         "Then push again. The git-and-github skill says more."
     )
+
+
+def secret_refusal(lines: list[tuple[str, str, bytes]], updates: list[list[str]]) -> str | None:
+    """Why this push would publish a secret, or None. The lines are published_lines'."""
+    found = [(commit, place, kind) for commit, place, line in lines for kind, pattern in SECRET_PATTERNS if pattern.search(line)]
+    if not found:
+        return None
+    return (
+        "this push would publish what looks like a secret, and GitHub keeps every pushed commit, so it couldn't be taken back:\n"
+        + "\n".join(dict.fromkeys(f"  {kind} in commit {commit[:10]}, {place}" for commit, place, kind in found))
+        + "\nIf it is real, never repeat it anywhere. If it is made up, as in a test, build it from two strings in the code, so that no line holds all of it.\n"
+        "Either way, " + steps_to_take_out([commit for commit, _, _ in found], updates, "the secret")
+    )
+
+
+def published_files(commit: str) -> Iterator[tuple[str, str]]:
+    """The path and the blob ID of each file that the commit adds, changes or renames, as against each of its parents."""
+    listed = commit_bytes(commit, "diff-tree", "-r", "-m", "-z", "--root", "--no-commit-id", "--no-renames", "--diff-filter=d").split(b"\0")
+    for entry, path in zip(listed[::2], listed[1::2]):  # :MODE MODE ID ID STATUS
+        yield path.decode(errors="replace"), entry.split()[3].decode()
+
+
+def private_project_refusal(commits: list[str], lines: list[tuple[str, str, bytes]], updates: list[list[str]]) -> str | None:
+    """Why this push would publish text of one of the user's private projects, or None. The lines are published_lines'."""
+    if not (Path.home() / PRIVATE_PROJECTS_FILE).exists():
+        return None
+    commit_of = {}
+    records = [{"place": "the name of the branch or tag", "text": ref} for _, local_sha, ref, _ in updates if local_sha.strip("0")]
+    for commit, place, line in lines:
+        records.append({"place": f"commit {commit[:10]}, {place}", "text": line.decode(errors="replace")})
+        commit_of[records[-1]["place"]] = commit
+    for commit in commits:
+        for path, blob in published_files(commit):
+            place = f"commit {commit[:10]}, {path}"
+            records += [{"place": place, "text": path}, {"place": place, "blob": blob}]
+            commit_of[place] = commit
+    done = subprocess.run([sys.executable, str(PRIVATE_PROJECT_CHECK)], input="\n".join(map(json.dumps, records)), capture_output=True, text=True, check=False)
+    try:
+        output = json.loads(done.stdout)
+        state, reasons, places = output["output_state"], "\n".join(output["reasons"]), output["places"]
+    except (ValueError, KeyError, TypeError) as error:
+        raise RuntimeError(f"private_project_check gave no answer, exit {done.returncode}") from error
+    if state == "nothing_found" and done.returncode == 0:
+        return None
+    if state != "found":
+        return f"the search for text of the user's private projects didn't finish, so nothing was pushed: {reasons}"
+    bad_commits = [commit_of[place] for place in places if place in commit_of]
+    steps = f"\nWhen you change it, {steps_to_take_out(bad_commits, updates, 'the text')}" if bad_commits else "\nPush to a branch with another name."
+    return reasons + steps
 
 
 def main() -> int:
@@ -293,11 +352,21 @@ def main() -> int:
             updates: list[list[str]] = []
             try:
                 updates = [os.fsdecode(line).rsplit(" ", 3) for line in sys.stdin.buffer.read().splitlines()]
-                refusal = secret_refusal(updates)
+                commits = published_commits(updates)
+                lines = list(published_lines(commits))
+                refusal = secret_refusal(lines, updates)
             except Exception as error:  # noqa: BLE001 - fail closed: a published secret can't be taken back
                 refusal = (
                     f"the search for secrets failed, so nothing was pushed: {error!r}. It needs git 2.36 or newer. If yours is, tell git_and_github_manager."
                 )
+            if refusal is None:
+                try:
+                    refusal = private_project_refusal(commits, lines, updates)
+                except Exception as error:  # noqa: BLE001 - fail closed, as above; the error's own text could give the project away
+                    refusal = (
+                        f"the search for text of the user's private projects failed ({type(error).__name__}), so nothing was pushed. "
+                        "Run the push again once. If it fails the same way, tell identity_and_security_manager."
+                    )
             refusal = refusal or push_refusal(agent_name, sys.argv[2], updates, worktrees_folder)
             refusal = refusal and without_tokens(refusal)
         else:
