@@ -3,7 +3,7 @@
 pull_request_codex_review (as nn-codex) and pull_request_agy_review (as nn-agy) each describe themselves with a
 SecondFamilyReviewTool and call review_pull_request_with_second_family with a gh that acts as that login. It:
   1. Stops if the PR isn't open, or if the login already has a standing review of this head against this base branch, with
-     the description as it is now (so a rerun after a failed post posts at most once, and a retargeted PR is reviewed again).
+     the description as it is now (so a rerun after a failed post doesn't post twice, and a PR with another base or description is reviewed again).
   2. Runs that one reviewer of pull_request_review on the head commit, with the same brief and context pack as nn-review1.
   3. Checks the answer's shape. A blocking or important finding makes the verdict request_changes.
   4. Reads the PR again, and posts nothing if it closed or its head or base changed. But it does post a request for
@@ -256,7 +256,7 @@ def review_pull_request_with_second_family(
         )
     except (PullRequestReviewError, json.JSONDecodeError) as exc:
         raise SecondFamilyReviewError(
-            f"posting the review failed ({exc}), but GitHub may have saved it. Run this again: it stops if the review of {head[:7]} is there"
+            f"posting the review failed ({exc}), but GitHub may have saved it. Run this again: if the review of {head[:7]} is there, it stops, unless the PR's description has changed since"
         ) from exc
     result.changed = True
     result.output_state = answer["output_state"]

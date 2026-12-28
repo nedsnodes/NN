@@ -687,8 +687,8 @@ def review_pull_request_with_mini_agent(
         )
     except (PullRequestMiniAgentReviewError, json.JSONDecodeError) as exc:
         raise PullRequestMiniAgentReviewError(
-            f"posting the review failed ({exc}), but GitHub may have saved it. Run this again: it does nothing if the review for {head_sha[:7]} is there, "
-            "and posts it if not"
+            f"posting the review failed ({exc}), but GitHub may have saved it. Run this again: if the review for {head_sha[:7]} is there, it does nothing, "
+            "unless the PR's description has changed since"
         ) from exc
     result.changed = True
     result.output_state = answer["output_state"]

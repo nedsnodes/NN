@@ -480,7 +480,9 @@ def list_steps_without_push(state: ReviewState, failed: list[str]) -> list[str]:
     for name in state.open_requests:
         only_declined = f"if only findings of {name} that you declined before are left, push nothing"
         decider = state.find_decider(name)
-        if decider and decider not in failed:
+        if name == "codex" and "agy" in state.open_requests and not state.repeats("agy"):
+            continue  # agy decided against the author, or raised something new: the author fixes or declines that first
+        elif decider and decider not in failed:
             steps.append(f"{only_declined}, leave the description as it is, and run this command again: {decider} then decides.")
         elif name == "agy" and state.is_approved_by_codex and state.open_requests != ["agy"]:
             continue  # what the other request needs comes first
@@ -489,8 +491,6 @@ def list_steps_without_push(state: ReviewState, failed: list[str]) -> list[str]:
                 f"{only_declined}: codex has approved this commit with your reasons in the description, and that settles them. "
                 "Merge with the merge skill once Claude has approved it too and CI is green."
             )
-        elif name == "codex" and "agy" in state.open_requests and not state.repeats("agy"):
-            continue  # agy decided against the author, or raised something new: the author fixes or declines that first
         elif state.repeats(name):
             steps.append(
                 f"{only_declined} and ask nn-leader to decide. If it agrees with you, put its decision in the description. "
