@@ -14,16 +14,34 @@ from typing import Any
 from nn.common.command_frame__common import ToolArgumentParser, print_tool_output
 from nn.operations.maintenance.records_cloud_copy.backblaze__common import COMMAND, CommandFailed, RecordsFiles, Runner
 from nn.operations.maintenance.records_cloud_copy.cloud_copy_upload import CloudCopyUpload
-from nn.operations.maintenance.records_cloud_copy.cloud_copy_user_commands import UserTerminal, encryption_key_make, restore_test, storage_set_up
+from nn.operations.maintenance.records_cloud_copy.cloud_copy_user_commands import (
+    UserTerminal,
+    encryption_key_make,
+    restore_all,
+    restore_test,
+    storage_set_up,
+)
 
 _TOOL_NAME = "records_cloud_copy"
 PUBLIC_KEY_FILE = Path(__file__).with_name("records_cloud_copy_public_key.txt")
-EXIT_CODES = {"uploaded": 0, "set_up": 0, "saved": 0, "restored": 0, "differences": 1, "unsafe": 1, "exists": 1, "not_saved": 1, "different": 1}
+EXIT_CODES = {
+    "uploaded": 0,
+    "set_up": 0,
+    "saved": 0,
+    "restored": 0,
+    "all_restored": 0,
+    "differences": 1,
+    "unsafe": 1,
+    "exists": 1,
+    "not_saved": 1,
+    "different": 1,
+}
 LAST_WORDS = {
     "set_up": "Storage is set up",
     "saved": "The encryption key is saved",
     "not_saved": "The encryption key is not saved",
     "restored": "The restore works",
+    "all_restored": "All packs are restored",
 }
 
 
@@ -43,6 +61,8 @@ def build_parser() -> ToolArgumentParser:
     commands.add_parser("encryption_key_make", help="only for the user, in Terminal: make the encryption key")
     restore = commands.add_parser("restore_test", help="only for the user, in Terminal: decrypt a downloaded pack and compare it with the Mac's")
     restore.add_argument("--file", type=Path, metavar="PATH", help="the downloaded file (default: the newest .age file in ~/Downloads)")
+    everything = commands.add_parser("restore_all", help="only for the user, in Terminal, on any computer: download and decrypt every pack")
+    everything.add_argument("--to", type=Path, metavar="FOLDER", required=True, help="where the packs go; a pack that is there already is skipped")
     return parser
 
 
@@ -62,7 +82,7 @@ def run_records_cloud_copy_cli(
     os.umask(0o077)  # the keys, the list and the encrypted packs are private
 
     def run_chosen_command() -> dict[str, Any]:
-        if platform() != "darwin":
+        if platform() != "darwin" and args.command != "restore_all":
             raise CommandFailed("this runs only on the Mac, which has the packs. Nothing was done")
         if args.command == "upload":
             job = CloudCopyUpload(files, run, started, public_key_file)
@@ -71,11 +91,13 @@ def run_records_cloud_copy_cli(
                 return {"output_state": "uploaded", "dry_run": True, "changed": bool(planned), "planned_actions": planned}
             return job.upload()
         if not terminal.is_terminal():
-            raise CommandFailed("only the user runs this, in the Mac's own Terminal. Nothing was done")
+            raise CommandFailed("only the user runs this, in Terminal. Nothing was done")
         if args.command == "storage_set_up":
             return storage_set_up(files, run, terminal, started)
         if args.command == "encryption_key_make":
             return encryption_key_make(files, run, terminal, public_key_file)
+        if args.command == "restore_all":
+            return restore_all(run, terminal, args.to)
         return restore_test(files, run, terminal, args.file)
 
     try:

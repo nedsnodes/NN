@@ -1,4 +1,4 @@
-"""The three commands that only the user runs, in the Mac's Terminal: they ask for keys that no agent may see."""
+"""The commands that only the user runs, in Terminal: they ask for keys that no agent may see."""
 
 from __future__ import annotations
 
@@ -211,6 +211,58 @@ def restore_test(files: RecordsFiles, run: Runner, terminal: UserTerminal, path:
         if pack.name.removesuffix(PACK_ENDING) in path.name and pack.stat().st_size == len(done.stdout) and pack.read_bytes() == done.stdout:
             return {"output_state": "restored", "changed": False, "pack": str(pack)}
     return {"output_state": "different", "changed": False, "reasons": [f"{path.name} was decrypted, but equals no pack of that name on this Mac"]}
+
+
+def restore_pack(master: Backblaze, run: Runner, secret: str, versions: list[dict[str, Any]], pack: Path) -> str | None:
+    """Save the oldest version that is a whole pack. Returns why none is, or None if one was saved."""
+    pack.parent.mkdir(parents=True, exist_ok=True)
+    encrypted, decrypted = pack.with_name(pack.name + ".age"), pack.with_name(pack.name + ".unfinished")
+    cause = "it has no version"
+    # Someone with a stolen storage key could have hidden a pack or added a wrong version, but the older ones are still there.
+    for version in sorted(versions, key=lambda version: version["uploadTimestamp"]):
+        try:
+            master.call("file", "download", "--no-progress", f"b2id://{version['fileId']}", str(encrypted))
+            run_command(run, ["age", "-d", "-i", "-", "-o", str(decrypted), str(encrypted)], input=f"{secret}\n")
+            run_command(run, ["zstd", "-tq", "--long=27", str(decrypted)])
+            decrypted.rename(pack)
+            return None
+        except CommandFailed as error:
+            cause = str(error).replace(secret, "THE_KEY")
+        finally:
+            encrypted.unlink(missing_ok=True)
+            decrypted.unlink(missing_ok=True)
+    return cause
+
+
+def restore_all(run: Runner, terminal: UserTerminal, target: Path) -> dict[str, Any]:
+    """Save every pack of the bucket in target. It works on any computer, also when nothing of the Mac is left."""
+    master_id = terminal.ask("keyID of the master key: ").strip()
+    master = Backblaze(run, master_id, terminal.ask_hidden("applicationKey of the master key (it stays invisible): ").strip())
+    secret = "".join(terminal.ask_hidden("The secret encryption key (it stays invisible): ").split()).upper()
+    if not secret:
+        raise CommandFailed("no secret encryption key was given")
+    buckets = [bucket["bucketName"] for bucket in json.loads(master.call("bucket", "list", "--json"))]
+    by_name: dict[str, list[dict[str, Any]]] = {}
+    for bucket in buckets:
+        if bucket.startswith(BUCKET_PREFIX):
+            for version in master.list_versions(bucket):
+                if version["action"] == "upload" and not version["fileName"].startswith(SET_UP_TEST_FOLDER):
+                    by_name.setdefault(version["fileName"], []).append(version)
+    if not by_name:
+        raise CommandFailed("the account has no pack")
+    saved, reasons = 0, []
+    for number, (name, versions) in enumerate(sorted(by_name.items()), start=1):
+        pack = target / name.removesuffix(".age")
+        if pack.exists():  # from an earlier run that was cut off
+            continue
+        terminal.show(f"{number} of {len(by_name)}: {name}")
+        cause = restore_pack(master, run, secret, versions, pack)
+        if cause is None:
+            saved += 1
+        else:
+            reasons.append(f"{name} couldn't be restored: {cause}")
+    result = {"output_state": "error" if reasons else "all_restored", "changed": bool(saved), "packs": len(by_name), "saved": saved}
+    return result | ({"reasons": reasons} if reasons else {})
 
 
 if __name__ == "__main__":

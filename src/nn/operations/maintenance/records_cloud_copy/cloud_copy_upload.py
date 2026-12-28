@@ -45,6 +45,7 @@ class CloudCopyUpload:
         self.differences: list[str] = []
         self.reasons: list[str] = []
         self.uploaded_bytes = 0
+        self.can_tell = True
 
     def find_newest_uploads(self) -> dict[str, dict[str, Any]]:
         return {line["name"]: line for line in self.lines if not line.get("unknown")}
@@ -110,7 +111,7 @@ class CloudCopyUpload:
                 problem = "is hidden in the bucket"
             else:
                 continue
-            self.differences.append(f"{name} {problem}; it is uploaded again")
+            self.differences.append(f"{name} {problem}; the job now uploads it again")
             repeat.append(self.files.packs / name.removesuffix(".age"))
         known = {line["file_id"] for line in self.lines}
         self.unknown = [version for version in versions if version["fileId"] not in known and not version["fileName"].startswith(SET_UP_TEST_FOLDER)]
@@ -120,43 +121,44 @@ class CloudCopyUpload:
         ]
         return repeat
 
-    def tell(self) -> bool:
-        lines = ["records_cloud_copy: the nightly cloud copy of the records on the Mac needs a look."]
-        lines += [f"- {text}" for text in [*self.differences, *self.reasons]]
+    def tell(self, texts: list[str]) -> bool:
+        lines = ["records_cloud_copy: the nightly cloud copy of the records on the Mac needs a look.", *(f"- {text}" for text in texts)]
         lines.append(f"The job runs again tomorrow at 05:00. To run it sooner, ask nn-leader to run this on the Mac, in ~/NN: {COMMAND} upload")
         try:
             run_command(self.run, SEND, input="\n".join(lines))
         except CommandFailed as error:
             self.reasons.append(f"{RECIPIENT} may not have been told: {error}")
-            return False
-        return True
+            self.can_tell = False
+        return self.can_tell
+
+    def upload_and_compare(self) -> None:
+        if not self.files.storage_key.exists():
+            raise CommandFailed(f"there is no storage key. The user makes it with: {COMMAND} storage_set_up")
+        if not self.public_key_file.exists():
+            raise CommandFailed(
+                f"there is no public key in the repo. The user makes it with: {COMMAND} encryption_key_make. Then an agent copies it into the repo"
+            )
+        key = json.loads(self.files.storage_key.read_text(encoding="utf-8"))
+        self.bucket = key["bucket"]
+        self.storage = Backblaze(self.run, key["key_id"], key["key"])
+        self.upload_packs(self.find_new_packs())
+        repeat = self.compare()
+        # Until maintenance_manager knows of a difference, it stays, so that the next run finds and tells it again.
+        if self.differences and self.tell(self.differences):
+            for version in self.unknown:
+                line = {"unknown": True, "name": version["fileName"], "file_id": version["fileId"], "action": version["action"]}
+                self.add_line(line | {"time": self.now.isoformat(timespec="seconds")})
+            self.upload_packs(repeat)
 
     def upload(self) -> dict[str, Any]:
         try:
-            if not self.files.storage_key.exists():
-                raise CommandFailed(f"there is no storage key. The user makes it with: {COMMAND} storage_set_up")
-            if not self.public_key_file.exists():
-                raise CommandFailed(
-                    f"there is no public key in the repo. The user makes it with: {COMMAND} encryption_key_make. Then an agent copies it into the repo"
-                )
-            key = json.loads(self.files.storage_key.read_text(encoding="utf-8"))
-            self.bucket = key["bucket"]
-            self.storage = Backblaze(self.run, key["key_id"], key["key"])
-            self.upload_packs(self.find_new_packs())
-            self.upload_packs(self.compare())
-        except (CommandFailed, CapReached, OSError, ValueError, KeyError) as error:
-            self.reasons.append(str(error) if isinstance(error, (CommandFailed, CapReached)) else f"{type(error).__name__}: {error}")
-        if (self.differences or self.reasons) and self.tell():
-            for version in self.unknown:
-                self.add_line(
-                    {
-                        "unknown": True,
-                        "name": version["fileName"],
-                        "file_id": version["fileId"],
-                        "action": version["action"],
-                        "time": self.now.isoformat(timespec="seconds"),
-                    }
-                )
+            self.upload_and_compare()
+        except (CommandFailed, CapReached) as error:
+            self.reasons.append(str(error))
+        except (OSError, ValueError, KeyError) as error:
+            self.reasons.append(f"{type(error).__name__}: {error}")
+        if self.reasons and self.can_tell:
+            self.tell(list(self.reasons))
         state = "error" if self.reasons else "differences" if self.differences else "uploaded"
         result = {"output_state": state, "changed": bool(self.uploaded_bytes), "uploaded_mb": round(self.uploaded_bytes / 1e6, 1)}
         return result | ({"differences": self.differences} if self.differences else {}) | ({"reasons": self.reasons} if self.reasons else {})
