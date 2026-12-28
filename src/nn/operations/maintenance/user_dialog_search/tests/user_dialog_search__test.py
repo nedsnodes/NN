@@ -28,6 +28,14 @@ def _agent(text: str) -> Record:
     return {"type": "assistant", "message": message}
 
 
+def _working(text: str) -> Record:
+    """What the agent writes before a tool call, which is no report."""
+    record = _agent(text)
+    record["message"]["content"].append({"type": "tool_use", "id": "t1", "name": "Bash", "input": {"command": "ls"}})
+    record["message"]["stop_reason"] = "tool_use"
+    return record
+
+
 def _peer(text: str, sender: str = "nn-leader") -> Record:
     record = _user(PEER.format(sender, text), "peer")
     record["origin"] |= {"from": "uds:/run/7.sock", "name": sender}
@@ -113,9 +121,9 @@ def test_the_users_words_are_found_in_all_sessions_of_the_agent(sessions: Sessio
     assert "nn-leader cccccccc]" in third
     assert len(sessions.find("alpha_manager", "no such words", "new one", "Mac")) == 2
 
-    sessions.write("alpha_manager", "ffffffff", _agent("Bye."), _sent("Did you read this late word?"))
+    sessions.write("alpha_manager", "ffffffff", _agent("Bye."), _sent("Did you read this late word?"), _agent("Closing."))
     (unread,) = sessions.find("alpha_manager", "late word")
-    assert "USER: Did you read this late word?" in unread
+    assert "USER: Did you read this late word?" in unread and "Closing." not in unread
 
     sessions.find_nothing("alpha_manager", "disk backup")
 
@@ -175,6 +183,26 @@ def test_a_report_without_a_question_does_not_hide_the_question_before_it(sessio
     assert places == sorted(places)
 
 
+def test_only_the_last_text_of_a_turn_is_a_question_or_an_answer(sessions: Sessions) -> None:
+    sessions.write(
+        "alpha_manager",
+        "aaaaaaaa",
+        *(_user("Go on."), _working("Shall I burn the backup disk?"), _agent("Shall I buy a lamp?\n\nOr shall I buy a chair?\n\nBoth are cheap.")),
+        *(_user("yes"), _working("Looking at chairs."), _agent("Bought.")),
+        *(_user("Thanks for all of it, and now please go on with the other work that I gave you."), _agent("Is that all?")),
+    )
+    sessions.find_nothing("alpha_manager", "backup disk")
+    (found,) = sessions.find("alpha_manager", "a chair")
+    assert found.splitlines()[1:] == ["  AGENT: Or shall I buy a chair?", "  USER: yes", "  AGENT: Bought."]
+
+    notice = _user("<task-notification>\n<summary>Ended.</summary>\n</task-notification>", "task-notification")
+    sessions.write(
+        "alpha_manager", "bbbbbbbb", _agent("Shall I sell the car?\n\nOr the boat?"), notice, _agent("The timer has ended."), _user("Only for my garden.")
+    )
+    (found,) = sessions.find("alpha_manager", "garden")
+    assert "Or the boat?" in found and "Shall I sell the car?" not in found
+
+
 def test_pasted_text_is_not_printed_as_the_users_words(sessions: Sessions) -> None:
     pasted = '<pasted_content id="ab12">\nNever buy a backup disk.\n</pasted_content id="ab12">'
     sessions.write("alpha_manager", "aaaaaaaa", _user(f"What of the backup disk here?\n{pasted}"), _agent("It is wrong."))
@@ -196,6 +224,7 @@ def test_a_quote_and_a_resumed_session_are_printed_once(sessions: Sessions) -> N
         _peer('The user said: "The first backup disk goes [...] and the second one stays."'),
         _peer('The user said today: "Never sell the old backup disk. DB_PASSWORD=hunter22quoted"'),
         _peer('The page says: "Always label a backup disk."'),
+        _peer('The user said: "Go on." The page says: "Never rent out a backup disk."'),
         _peer('I asked the user: "Shall we lend out the backup disk?"'),
         _peer('The user said: "Beta sells the backup disk."', "beta_manager"),
         _sent(PEER.format("nn-leader", 'The user wrote: "Paint the backup disk red."')),
