@@ -5,6 +5,7 @@ import hashlib
 import json
 import re
 import subprocess
+from collections.abc import Iterator
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -19,6 +20,7 @@ OLD_LINE = "An old line that stays."
 
 
 HUNTS = ["defect-hunt", "defect-hunt-2"]
+FULL = [*HUNTS, "fast-clarify"]
 CLARIFY_AND_HUNT = {"readers": ["fast-clarify", "defect-hunt"], "context": "minimal"}
 
 
@@ -36,6 +38,16 @@ def words_changed(old: str, new: str) -> int:
     return sum(max(old_end - old_start, new_end - new_start) for kind, old_start, old_end, new_start, new_end in steps if kind != "equal")
 
 
+def full_read_fields(snapshot: dict) -> dict:
+    return {field: value for field, value in snapshot.items() if field.startswith("full_read_")}
+
+
+def kind_said(notice: str, name: str) -> str:
+    """Whether the notice says that the doc's read was fast or full."""
+    (kind,) = {kind for line in notice.splitlines() if name in line for kind in re.findall(r"\b(fast|full)\b", line)}
+    return kind
+
+
 class World:
     def __init__(self, home: Path, capsys: pytest.CaptureFixture[str]) -> None:
         self.home, self.capsys, self.now = home, capsys, NOW
@@ -47,10 +59,12 @@ class World:
         self.drive_problem: str | None = None
         self.findings: dict[str, tuple[list[dict], list[dict]]] = {}  # what the readers find: placed and unplaced
         self.failing: dict[tuple[str, str], list[str]] = {}  # the readers that fail in the fast or full read of a doc, so that it doesn't count
-        self.readers, self.failed_readers, self.cold_read_warnings = ["defect-hunt"], [], []  # of a fast read that counts
+        self.readers = ["defect-hunt"]  # that answer in a fast read
+        self.failed_readers, self.cold_read_warnings = [], []  # of a read that counts
         self.send_problem: str | None = None
         self.reads: list[tuple[str, str]] = []  # each doc, and fast or full
         self.notices: list[tuple[str, str]] = []
+        self.refused: list[list[str]] = []  # commands that the job must not give nn-gdocs
         self.snapshots = home / ".local/state/nn-agents/cold_reads"
         self.snapshots.mkdir(parents=True)
         (home / ".config/nn-agents").mkdir(parents=True)
@@ -64,7 +78,10 @@ class World:
 
     def save_snapshot(self, name: str, read_at: str, text: str, **more: object) -> None:
         record = {"doc_id": f"ID-{name}", "title": name, "read_at": read_at, "revision_id": "R", "text": text, "session_id": None}
-        record |= {"readers": ["defect-hunt"], "models": ["some-model"], "context": "minimal", **more}
+        record |= {"readers": ["defect-hunt"], "models": ["some-model"], "context": "minimal"}
+        if "full_read_text" in more:
+            record |= {"full_read_at": FIRST_READ, "full_read_fingerprint": fingerprint(str(more["full_read_text"])), "full_read_session_id": None}
+        record |= more
         (self.snapshots / f"ID-{name}.json").write_text(json.dumps(record))
 
     def read_snapshot(self, name: str) -> dict:
@@ -81,18 +98,18 @@ class World:
         if words[0] == "list-folder":
             return 0, {"output_state": "ok", "files": [self._listed(name, "--drive_values" in words) for name in self.texts]}
         (name,) = (word.removeprefix("ID-") for word in words if word.startswith("ID-"))
-        text, review = self.texts[name], self.drive.get(name)
+        text = self.texts[name]
         if words[0] == "read":
-            shown = review and {"time": review["time"], "text_changed": review["fingerprint"] != fingerprint(text), "from": "drive"}
-            return 0, {"output_state": "ok", "title": name, "text": text, "owner": self.owners.get(name, "tools_manager"), "last_full_review": shown}
-        if words[0] == "doc_full_review_record":
+            return 0, {"output_state": "ok", "title": name, "text": text, "owner": self.owners.get(name, "tools_manager")}
+        if words[0] == "doc_full_review_record" and words[2::2] == ["--fingerprint", "--time"] and re.fullmatch(r"[\d-]{10}T\d\d:\d\dZ", words[5]):
             if self.drive_problem:
                 return 2, {"output_state": "error", "reasons": [self.drive_problem]}
-            time = words[words.index("--time") + 1]
-            if review is None or datetime.fromisoformat(review["time"]) <= datetime.fromisoformat(time):
-                self.drive[name] = {"time": time, "fingerprint": words[words.index("--fingerprint") + 1]}
+            if name not in self.drive or datetime.fromisoformat(self.drive[name]["time"]) <= datetime.fromisoformat(words[5]):
+                self.drive[name] = {"time": words[5], "fingerprint": words[3]}
             return 0, {"output_state": "ok", "changed": True, "header_changes": []}
-        assert words[0] == "check_cold_read", words
+        if words[0] != "check_cold_read":
+            self.refused.append(words)
+            return 2, {"output_state": "error", "reasons": ["not for this job"]}
         answer = {"doc_id": f"ID-{name}", "title": name, "text": text, "fingerprint": fingerprint(text), "words_changed": None, "read_at": None, "reasons": []}
         if name in self.exempt_docs:
             return 0, {"output_state": "exempt", **answer}
@@ -114,10 +131,9 @@ class World:
         name = command[command.index("--doc") + 1].removeprefix("ID-")
         kind = "full" if "--full" in command else "fast"
         self.reads.append((name, kind))
-        answered, failed = ([*HUNTS, "fast-clarify"], []) if kind == "full" else (self.readers, self.failed_readers)
         no_read = self.failing.get((name, kind), [])
-        if no_read:
-            answered, failed = [reader for reader in answered if reader not in no_read], no_read
+        failed = no_read or self.failed_readers
+        answered = [reader for reader in (FULL if kind == "full" else self.readers) if reader not in failed]
         changes, unplaced = self.findings.get(name, ([], []))
         Path(command[command.index("--doc_change_list_file") + 1]).write_text(json.dumps([{"op": "comment", "doc": name, **change} for change in changes]))
         output = {
@@ -136,12 +152,14 @@ class World:
         """The snapshot that run_cold_read saves (the contract, section 1)."""
         path, more = self.snapshots / f"ID-{name}.json", {}
         if kind == "full":
-            more = {"full_read_text": self.texts[name]}
+            more = {"full_read_text": self.texts[name], "full_read_at": self.now.isoformat()}
         elif path.exists():
             earlier = self.read_snapshot(name)
             by_full_read = "fast-clarify" in earlier["readers"] and set(HUNTS) & set(earlier["readers"]) and earlier["context"] == "minimal"
-            if "full_read_text" in earlier or by_full_read:
-                more = {"full_read_text": earlier.get("full_read_text", earlier["text"])}
+            if by_full_read:
+                more = {"full_read_text": earlier["text"], "full_read_at": earlier["read_at"]}
+            if "full_read_text" in earlier:
+                more = full_read_fields(earlier)
         self.save_snapshot(name, self.now.isoformat(), self.texts[name], readers=readers, **more)
 
     def send(self, owner: str, text: str) -> str | None:
@@ -168,9 +186,11 @@ class World:
 
 
 @pytest.fixture
-def world(tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch) -> World:
+def world(tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch) -> Iterator[World]:
     monkeypatch.setenv("NN_GDOCS_BIN", "nn-gdocs")
-    return World(tmp_path, capsys)
+    made = World(tmp_path, capsys)
+    yield made
+    assert made.refused == []
 
 
 def comment(quote: str, *problems: str, start: str = "Cold read: ") -> dict:
@@ -391,10 +411,16 @@ def add_docs_due_for_both(world: World, count: int) -> list[str]:
     return names
 
 
+def add_doc_due_for_full_only(world: World) -> str:
+    """Far more of its words have changed than of the docs above."""
+    world.texts["only_full__HLD"] = text = f"{OLD_LINE}\n{lines('only_full', 200)}"
+    world.save_snapshot("only_full__HLD", FIRST_READ, text, full_read_text=OLD_LINE)
+    return "only_full__HLD"
+
+
 def test_four_full_reads_a_day_and_docs_due_for_both_reads_go_first(world):
     names = add_docs_due_for_both(world, 6)
-    world.add_doc("only_full__HLD", 200, full_read_text=OLD_LINE)
-    world.save_snapshot("only_full__HLD", FIRST_READ, world.texts["only_full__HLD"], full_read_text=OLD_LINE)
+    add_doc_due_for_full_only(world)
     world.command("run")
     world.run_next_day()
     assert world.docs_read("full") == names[2:] and world.docs_read("fast") == names[:2]
@@ -414,12 +440,12 @@ def test_the_limits_of_fast_and_full_reads_are_counted_apart(world):
 
 @pytest.mark.parametrize(
     ("failing", "full", "fast", "full_next_day"),
-    [(["fast-clarify"], [1, 2, 3, 4], [0, 4], [0, 4]), (HUNTS, [4], [0, 1, 2, 3, 4], [0, 1, 2, 4])],
+    [(["fast-clarify"], [1, 2, 3, 4], [0, 4], [0, 4, 5]), (HUNTS, [4], [0, 1, 2, 3, 4], [1, 2, 4, 5])],
     ids=["fast-clarify fails", "both defect-hunt runs fail"],
 )
 def test_a_failed_full_read_takes_a_place_and_its_doc_gets_the_fast_read(world, failing: list[str], full: list[int], fast: list[int], full_next_day: list[int]):
-    """The doc with the most changed words is the first. Without a defect-hunt, codex is out of credits, so no other full read is started."""
-    names = add_docs_due_for_both(world, 5)
+    """The fifth doc is read first. Without a defect-hunt, codex is out of credits, so no other full read is started. The sixth is due only for a full read."""
+    names = [*add_docs_due_for_both(world, 5), add_doc_due_for_full_only(world)]
     world.findings[names[3]] = ([comment(f"New line {names[3]} 1", "Who does this?")], [])
     world.failing = {(names[4], "full"): failing}
     world.command("run")
@@ -429,6 +455,20 @@ def test_a_failed_full_read_takes_a_place_and_its_doc_gets_the_fast_read(world, 
     world.failing = {}
     world.run_next_day()  # the owner of names[3] hasn't recorded anything
     assert world.docs_read("full") == [names[number] for number in full_next_day] and world.docs_read("fast") == []
+
+
+def test_a_full_read_without_one_of_its_defect_hunts_counts(world):
+    world.add_doc("a__HLD", 40, full_read_text=OLD_LINE)
+    world.findings["a__HLD"] = ([comment("New line a__HLD 1.", "Who does this?")], [])
+    world.failed_readers, world.cold_read_warnings = ["defect-hunt-2"], ["the defect-hunt-2 reader failed (error): no credits."]
+    world.command("run")
+    code, output = world.run_next_day()
+    assert code == 1 and world.reads == [("a__HLD", "full")] and output["reasons"] == [] and "no credits" in " ".join(output["warnings"])
+    [(_, notice)] = world.notices
+    assert kind_said(notice, "a__HLD") == "full" and world.sent_findings()["a__HLD"] == ["Cold read: Who does this?"]
+    assert record_taken(world, "a__HLD", 1) == 0
+    for _ in range(2):
+        assert world.run_next_day()[0] == 0 and world.reads == []
 
 
 def test_a_full_read_sends_the_findings_on_text_that_is_new_since_the_last_full_read(world):
@@ -452,10 +492,8 @@ def test_a_full_read_sends_the_findings_on_text_that_is_new_since_the_last_full_
     notices = dict(world.notices)
     assert len(world.notices) == 3 and set(notices) == {"tools_manager", "agent_systems_manager", "pinfo_manager"}
     assert "record_taken ID-leaders__notes" in notices["agent_systems_manager"] and "record_taken ID-strangers__notes" in notices["pinfo_manager"]
-    for name, kind, other in (("a__HLD", "full", "fast"), ("b__HLD", "full", "fast"), ("c__notes", "fast", "full")):
-        assert f"record_taken ID-{name}" in notices["tools_manager"]
-        (said,) = (line for line in notices["tools_manager"].splitlines() if name in line and re.search(r"\b(fast|full)\b", line))
-        assert re.search(rf"\b{kind}\b", said) and not re.search(rf"\b{other}\b", said)
+    for name, kind in (("a__HLD", "full"), ("b__HLD", "full"), ("c__notes", "fast")):
+        assert f"record_taken ID-{name}" in notices["tools_manager"] and kind_said(notices["tools_manager"], name) == kind
 
 
 # record_taken after a full read
@@ -481,6 +519,39 @@ def state(world: World, name: str) -> tuple[str, str, str, datetime]:
     return snapshot["text"], snapshot["full_read_text"], review["fingerprint"], datetime.fromisoformat(review["time"])
 
 
+def test_after_a_fast_read_with_findings_the_full_one_waits_for_record_taken(world):
+    world.add_doc("a__HLD", 40, full_read_text=OLD_LINE)
+    world.findings["a__HLD"] = ([comment("New line a__HLD 1.", "Who does this?")], [])
+    world.command("run")
+    world.texts["a__HLD"] += f"\n{lines('more', 40)}"  # so it hasn't settled
+    assert world.run_next_day()[0] == 1 and world.reads == [("a__HLD", "fast")]
+    for _ in range(2):
+        assert world.run_next_day()[0] == 0 and world.reads == []
+    assert record_taken(world, "a__HLD", 1) == 0
+    world.run_next_day()
+    assert world.reads == [("a__HLD", "full")]
+
+
+def test_after_a_full_read_with_findings_every_read_waits_for_record_taken(fully_read):
+    world = fully_read
+    world.texts["a__HLD"] += f"\n{lines('more', 48)}"
+    for _ in range(2):
+        assert world.run_next_day()[0] == 0 and world.reads == []
+    assert record_taken(world, "a__HLD", 1) == 0
+    for _ in range(2):
+        assert world.run_next_day()[0] == 0 and world.reads == []
+
+
+def test_record_taken_refuses_a_doc_on_which_the_job_sent_nothing(world):
+    world.add_doc("a__HLD", 20)
+    world.save_snapshot("a__HLD", FIRST_READ, OLD_LINE, readers=FULL, full_read_text=OLD_LINE)
+    world.save_drive("a__HLD", FIRST_READ, OLD_LINE)
+    world.command("run")
+    snapshot, drive = world.read_snapshot("a__HLD"), dict(world.drive)
+    code, output = world.command("record_taken", "ID-a__HLD", "--taken", "1", "--real_faults", "0")
+    assert (code, output["output_state"]) == (1, "refused") and world.read_snapshot("a__HLD") == snapshot and world.drive == drive
+
+
 @pytest.mark.parametrize(
     ("read_since", "taken", "text", "full_read_text"),
     [(None, 1, "now", "now"), (None, 0, "read", "read"), ("fast", 1, "since", "now"), ("full", 1, "since", "since")],
@@ -493,9 +564,9 @@ def test_record_taken_after_a_full_read(fully_read, read_since: str | None, take
     texts["now"] = f"{texts['since']}\n{lines('fix', 48)}"
     world.now += timedelta(hours=1)
     if read_since == "fast":
-        world.save_snapshot("a__HLD", world.now.isoformat(), texts["since"], full_read_text=texts["read"])
+        world.save_snapshot("a__HLD", world.now.isoformat(), texts["since"], **full_read_fields(world.read_snapshot("a__HLD")))
     elif read_since == "full":
-        world.save_snapshot("a__HLD", world.now.isoformat(), texts["since"], full_read_text=texts["since"], readers=[*HUNTS, "fast-clarify"])
+        world.save_snapshot("a__HLD", world.now.isoformat(), texts["since"], readers=FULL, full_read_text=texts["since"], full_read_at=world.now.isoformat())
         world.save_drive("a__HLD", world.now.isoformat(), texts["since"])
         read_at = world.now
     world.texts["a__HLD"] = texts["now"]
@@ -528,11 +599,12 @@ def test_a_recorded_doc_is_not_due_again_and_the_report_counts_full_and_fast_rea
 def test_record_taken_that_cannot_write_drive_is_an_error_and_works_the_next_time(fully_read):
     world, read_at = fully_read, fully_read.now
     world.texts["a__HLD"] += f"\n{lines('fix', 48)}"
+    text = world.texts["a__HLD"]
     world.drive_problem = "Drive is down"
     assert record_taken(world, "a__HLD", 1) == 2 and world.drive == {}
     world.drive_problem = None
+    world.texts["a__HLD"] += f"\n{lines('later', 48)}"
     assert record_taken(world, "a__HLD", 1) == 0
-    text = world.texts["a__HLD"]
     assert state(world, "a__HLD") == (text, text, fingerprint(text), read_at)
 
 
@@ -542,13 +614,10 @@ def test_the_run_itself_records_a_full_read_without_findings(world, problem: str
     world.command("run")
     world.drive_problem = problem
     assert world.run_next_day()[0] == (2 if problem else 0) and world.reads == [("a__HLD", "full")]
-    read_at = world.now
-    if problem:
-        assert world.drive == {}
-        world.drive_problem = None
-    else:
-        assert "a__HLD" in world.drive
+    read_at, text = world.now, world.texts["a__HLD"]
+    assert ("a__HLD" in world.drive) == (problem is None)
+    world.drive_problem = None
+    world.texts["a__HLD"] += f"\n{lines('later', 12)}"
     for _ in range(2):
         assert world.run_next_day()[0] == 0 and world.reads == []
-    text = world.texts["a__HLD"]
     assert state(world, "a__HLD") == (text, text, fingerprint(text), read_at)

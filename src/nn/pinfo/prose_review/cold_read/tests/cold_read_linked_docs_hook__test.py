@@ -39,7 +39,8 @@ def link(*docs):
 
 
 def due(state="never", revision="R1", **more):
-    return {"output_state": state, "title": "Some page", "revision_id": revision, "text": "Text now.", **more}
+    answer = {"output_state": state, "title": "Some page", "revision_id": revision, "text": "Text now.", **more}
+    return {"fingerprint": f"v1:{answer['text']}", **answer}
 
 
 def links_in(text):
@@ -629,15 +630,29 @@ def test_a_second_read_in_the_session_gets_its_own_fixes(home):
 
 @pytest.mark.parametrize(
     ("reads", "full_read_text"),
-    [([["--full"]], "Text now."), ([["--full"], []], "Text now."), ([[]], "Text of an older full read.")],
-    ids=["a full read", "a full read and then a fast one", "a fast read"],
+    [
+        ([("s1", ["--full"])], "Text now."),
+        ([("s1", ["--full"]), ("s1", [])], "Text now."),
+        ([("s1", ["--full"]), ("s2", [])], "Text as read."),
+        ([("s1", [])], "Text of an older full read."),
+    ],
+    ids=["a full read", "a full read and then a fast one", "a full read and then a fast one by another session", "a fast read"],
 )
 def test_the_hook_updates_a_snapshot_that_run_cold_read_saved(home, monkeypatch, capsys, reads, full_read_text):
-    """The fixes made from a full read also move full_read_text on, once."""
-    monkeypatch.setenv("CLAUDE_CODE_SESSION_ID", "s1")
-    home.save_snapshot(session="s0", full_read_text="Text of an older full read.", fixes_included=True)
-    read = {"output_state": "never", "doc_id": "DOC1", "document_id": "DOC1", "title": "T", "revision_id": "R", "text": "Text as read."}
-    for argv in reads:
+    """The fixes made from a full read also move full_read_text on, once, if the snapshot is still that session's."""
+    older = {"full_read_text": "Text of an older full read.", "full_read_fingerprint": "v1:Text of an older full read."}
+    home.save_snapshot(session="s0", **older, full_read_at=READ_AT, full_read_session_id="s0", fixes_included=True)
+    read = {
+        "output_state": "never",
+        "doc_id": "DOC1",
+        "document_id": "DOC1",
+        "title": "T",
+        "revision_id": "R",
+        "text": "Text as read.",
+        "fingerprint": "v1:Text as read.",
+    }
+    for session, argv in reads:
+        monkeypatch.setenv("CLAUDE_CODE_SESSION_ID", session)
         code = run_cold_read_cli(
             ["--doc", "DOC1", "--doc_change_list_file", str(home.path / "cl.json"), *argv],
             runner=lambda cmd, **kwargs: subprocess.CompletedProcess(cmd, 0, json.dumps(read), ""),
@@ -651,9 +666,11 @@ def test_the_hook_updates_a_snapshot_that_run_cold_read_saved(home, monkeypatch,
     assert "fixes_included" not in before and before["text"] == "Text as read."
     for text in ("Text now.", "Later text."):
         home.docs["DOC1"] = due("changed", text=text)
-        home.stop("Fixed.")
+        for session in dict(reads):
+            home.stop("Fixed.", session=session)
         after = home.snapshot()
         assert (after["text"], after["full_read_text"], after["fixes_included"]) == ("Text now.", full_read_text, True)
+        assert after["full_read_fingerprint"] == f"v1:{full_read_text}" and ("full_read_session_id" in after) == (full_read_text != "Text now.")
     assert all(after[field] == before[field] for field in ("doc_id", "title", "read_at", "revision_id", "session_id", "readers", "models", "context"))
 
 
