@@ -7,9 +7,9 @@ because the rows of finished tasks are deleted). The reserved blocker IDs user, 
 and event, meaning "waits on what the row's next step names", always block. So do a date and a pull request: once nothing
 in the cell blocks any more, agent_task_waits_check sets it to none. It lists the tasks of every owner, only those of
 one --owner, or only those --pickable-by one named agent may take (agent_tasks__HLD §4: its
-own rows, plus unclaimed rows at $agent_task_priced or later whose ratio is at least
-AGENT_TASK_PICK_MIN_RATIO). Blockers are resolved against the whole table before the owner filter, so a task blocked by
-another owner's task stays blocked. Order: priced tasks by NN_savings/NN_cost ratio descending, ties broken by
+own rows, plus unclaimed rows at $agent_task_priced or later whose ratio passes: above 4 if either price is an
+estimate, marked "about", and at least 1.5 if neither is). Blockers are resolved against the whole table before the
+owner filter, so a task blocked by another owner's task stays blocked. Order: priced tasks by NN_savings/NN_cost ratio descending, ties broken by
 how many open tasks each one blocks, then by ID; tasks with no price yet come last.
 
 The doc ID comes from ~/.config/nn-agents/nn-agents.json, key "agent_tasks_id" (Drive IDs stay out of
@@ -27,6 +27,7 @@ import sys
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import datetime
+from decimal import Decimal
 from pathlib import Path
 from typing import Any
 
@@ -57,8 +58,10 @@ AGENT_TASK_UNCLAIMED_OWNER = "unclaimed"
 # Reserved #blocked_by IDs (agent_tasks__HLD §2), which always block and are never task IDs: "waits on the user's answer",
 # and "waits on something else outside the table, such as another agent's work".
 AGENT_TASK_RESERVED_BLOCKERS = ("user", "event")
-# "The benefit far exceeds the cost" (agent_tasks__HLD §3), as the bar an unclaimed row must clear to be taken unasked.
-AGENT_TASK_PICK_MIN_RATIO = 5.0
+# The ratio that an unclaimed row needs to be taken unasked (agent_tasks__HLD §2). With an estimate it must be above 4: the
+# task is then still worth doing if the savings turn out to be half as much and the cost twice as much.
+AGENT_TASK_PICK_ESTIMATE_RATIO_ABOVE = Decimal(4)
+AGENT_TASK_PICK_MEASURED_MIN_RATIO = Decimal("1.5")
 AGENT_TASKS_TABLE_HEADER = ("id", "title", "owner", "$task_progress", "#blocked_by", "nn_savings", "nn_cost", "next step")
 
 _TASK_ID_RE = re.compile(r"^(?=.*[a-z])[a-z0-9]+(?:-[a-z0-9]+)*$")
@@ -302,9 +305,13 @@ def agent_task_is_pickable_by(task: AgentTask, name: str) -> bool:
     """Whether named agent name may take task unasked: its own row, or an unclaimed, priced row that passes."""
     if task.owner == name:
         return True
-    if task.owner != AGENT_TASK_UNCLAIMED_OWNER or task.state == "agent_task_proposed" or task.ratio is None:
+    if task.owner != AGENT_TASK_UNCLAIMED_OWNER or task.state == "agent_task_proposed" or task.nn_savings is None or task.nn_cost is None:
         return False
-    return round(task.ratio, 9) >= AGENT_TASK_PICK_MIN_RATIO  # rounded, because 0.35 / 0.07 is just under 5 in floating point
+    # As decimals, because in floating point 0.6 / 0.15 isn't exactly 4.
+    savings, cost = Decimal(str(task.nn_savings)), Decimal(str(task.nn_cost))
+    if task.price_is_estimate:
+        return savings > AGENT_TASK_PICK_ESTIMATE_RATIO_ABOVE * cost
+    return savings >= AGENT_TASK_PICK_MEASURED_MIN_RATIO * cost
 
 
 def find_open_blockers(task: AgentTask, by_id: dict[str, AgentTask], bad_ids: frozenset[str] = frozenset()) -> list[str]:
@@ -437,7 +444,10 @@ def _build_parser() -> ToolArgumentParser:
         "--pickable-by",
         default=None,
         metavar="NAME",
-        help=f"Only tasks this named agent may take unasked: its own, plus unclaimed ones at $agent_task_priced or later with ratio >= {AGENT_TASK_PICK_MIN_RATIO:g}.",
+        help=(
+            "Only tasks this named agent may take unasked: its own, plus unclaimed ones at $agent_task_priced or later whose ratio is above "
+            f"{AGENT_TASK_PICK_ESTIMATE_RATIO_ABOVE} if either price has 'about', or at least {AGENT_TASK_PICK_MEASURED_MIN_RATIO} if neither has."
+        ),
     )
     parser.add_argument("--doc-id", default=None, help=f"ID of the doc agent_tasks__list; defaults to {AGENT_TASKS_CONFIG_KEY} in the config file.")
     parser.add_argument("--config", type=Path, default=AGENT_TASKS_CONFIG_PATH, help="nn-agents config file (default: %(default)s).")
