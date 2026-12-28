@@ -120,6 +120,11 @@ REVIEW_KINDS_WITH_EVIDENCE = ("failure", "broken_rule")
 REVIEW_FINDING_KEYS = ("severity", "kind", "file", "line", "summary", "evidence_file", "evidence_quote")
 # What claude says when its sign-in is missing, expired or revoked. No field of its JSON output marks all of these.
 CLAUDE_SIGN_IN_FAILURE_PATTERN = re.compile(r"Please run /login|Failed to authenticate")
+# What claude says when its account has used up its share, such as "You've hit your weekly limit · resets Jan 2, 2027, 3am (America/Los_Angeles)".
+# It doesn't always name a time. The other wordings stand in claude's program.
+CLAUDE_USAGE_LIMIT_PATTERN = re.compile(
+    r"(?i)(?:You've hit your [^\n]*?limit|You're out of (?:extra usage|usage credits)|(?:Claude (?:AI )?)?usage limit reached)[^\n]*"
+)
 
 # What a review's two passes add up to; logged once per review.
 PASS_TOTAL_KEYS = (
@@ -642,9 +647,18 @@ def review_pull_request_with_mini_agent(
         problems = validate_pull_request_mini_agent_review_answer(answer) if record["output_state"] == "answered" else record.get("reasons", [])
         if problems:
             log_entry["verdict"] = None
+            what_failed = "; ".join(problems)[:500]
+            limit = CLAUDE_USAGE_LIMIT_PATTERN.search(what_failed) if record["output_state"] == "error" else None
+            if limit:
+                log_entry["usage_limit"] = limit[0]  # claude_limit_alert reads it
             warning = append_pull_request_mini_agent_review_log(log_path, log_entry)
             result.warnings += [warning] if warning else []
-            what_failed = "; ".join(problems)[:500]
+            if limit:
+                raise PullRequestMiniAgentReviewError(
+                    "the merge gate's Claude account has hit its usage limit, so nn-review1 can't review any PR, and nothing was posted. "
+                    "Claude's words, at the end here, say when the limit resets: don't run it again before. If they name no time, run it again once an hour. "
+                    f"claude_limit_alert tells nn-leader, so nobody needs to be told. Claude says: {limit[0]}"  # last, because needed-reviews passes these words on
+                )
             if record["output_state"] == "error" and CLAUDE_SIGN_IN_FAILURE_PATTERN.search(what_failed):
                 raise PullRequestMiniAgentReviewError(
                     "the merge gate isn't signed in to Claude, so nn-review1 can't review any PR until the user signs it in again: tell nn-leader now. "
