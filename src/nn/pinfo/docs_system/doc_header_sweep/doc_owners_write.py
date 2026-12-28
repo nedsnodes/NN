@@ -63,15 +63,9 @@ def load_doc_records(state_path: Path) -> DocRecords:
     except ValueError as error:
         raise build_damaged_state_error(state_path, error) from error
     try:
-        records = DocRecords(**json.loads(text))
-        is_sound = all(set(record) == {"modified_time", "approval_tag"} for record in records.read.values()) and all(
-            isinstance(kinds, list) for kinds in records.told.values()
-        )
-    except (ValueError, TypeError, AttributeError) as error:
+        return DocRecords(**json.loads(text))
+    except (ValueError, TypeError) as error:
         raise build_damaged_state_error(state_path, error) from error
-    if not is_sound:
-        raise build_damaged_state_error(state_path, "it doesn't hold one record per doc")
-    return records
 
 
 def build_damaged_state_error(state_path: Path, why: object) -> DocHeaderSweepError:
@@ -121,18 +115,31 @@ def find_doc_problems(doc: Doc, tree: DocTree, record: dict[str, str] | None) ->
     return problems
 
 
-def build_problem_line(doc: Doc, kind: str, approval_tag: str) -> str:
+def build_problem_text(doc: Doc, kind: str, approval_tag: str) -> str:
+    """What is wrong with the doc, and below it the command for each case."""
     title = re.sub(r"([][])", r"\\\1", doc.name)
-    set_owner = f"Set the right one with nn-gdocs doc_owner_set {doc.doc_id} --owner AGENT"
-    what = {
-        "no_owner": f"no live agent is named after its folder, and Drive has no owner for it. {set_owner}",
-        "owner_not_live": f"its owner in Drive, {doc.drive_owner}, isn't a live agent on the roster. {set_owner}",
-        "tag_without_approval": f"its header says {approval_tag}, but Drive has no approval. If the user approved it, record that with nn-gdocs "
-        "doc_approval_record. Otherwise take the tag out of the header",
-        "approval_without_tag": f"Drive has the user's approval of {doc.drive_approval_time}, but its header has neither #live nor #aspirational. If the "
-        "approval still holds, record it again with nn-gdocs doc_approval_record --tag. Otherwise end it with doc_approval_record --withdraw",
+    set_owner = [f"Set the right owner: nn-gdocs doc_owner_set {doc.doc_id} --owner AGENT"]
+    record = f"nn-gdocs doc_approval_record {doc.doc_id}"
+    withdraw = f"{record} --withdraw --approved_by_user WHY-IT-ENDS --said_in PLACE"
+    what, commands = {
+        "no_owner": ("no live agent is named after its folder, and Drive has no owner for it", set_owner),
+        "owner_not_live": (f"its owner in Drive, {doc.drive_owner}, isn't a live agent on the roster", set_owner),
+        "tag_without_approval": (
+            f"its header says {approval_tag}, but Drive has no approval",
+            [
+                f"If the user approved it: {record} --tag {approval_tag.removeprefix('#')} --time TIME --approved_by_user WORDS --said_in PLACE",
+                f"Otherwise take the tag away: {withdraw}",
+            ],
+        ),
+        "approval_without_tag": (
+            f"Drive has the user's approval of {doc.drive_approval_time}, but its header has neither #live nor #aspirational",
+            [
+                f"If the approval still holds: {record} --tag live-OR-aspirational --time {doc.drive_approval_time} --approved_by_user WORDS --said_in PLACE",
+                f"Otherwise end it: {withdraw}",
+            ],
+        ),
     }[kind]
-    return f"- [{title}](https://docs.google.com/document/d/{doc.doc_id}/edit): {what}."
+    return "\n".join([f"- [{title}](https://docs.google.com/document/d/{doc.doc_id}/edit): {what}.", *(f"  {command}" for command in commands)])
 
 
 def write_doc_owners(
@@ -153,8 +160,8 @@ def write_doc_owners(
         told = known
         is_sent = False
         if news and not dry_run:
-            lines = [build_problem_line(doc, kind, read.get(doc.doc_id, {}).get("approval_tag", "")) for doc, kind in news]
-            text = "\n".join(["Please settle the owner or the approval of these Google Docs. Each problem is reported to you only once.", "", *lines])
+            problems = [build_problem_text(doc, kind, read.get(doc.doc_id, {}).get("approval_tag", "")) for doc, kind in news]
+            text = "\n".join(["Please settle the owner or the approval of these Google Docs. Each problem is reported to you only once.", "", *problems])
             if failure := send(PROBLEM_RECIPIENT, text):
                 reasons.append(f"The message to {PROBLEM_RECIPIENT} about owners and approvals may not have arrived: {failure}. The next run sends it again.")
             else:
