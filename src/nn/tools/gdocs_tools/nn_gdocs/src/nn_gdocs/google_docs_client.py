@@ -113,6 +113,7 @@ from nn_gdocs.numbered_lines import (
     NumberMarks,
     SettledText,
     count_lines_joining_above,
+    has_numbered_line,
     items_taken,
     list_items,
     settle_insertion,
@@ -1072,7 +1073,6 @@ class Replacement:
     settled: SettledText
     verdict: CodeFontVerdict | None = None  # on the font, if this is one of several changes that replace lines of code together
     narrowed: Replacement | None = None  # the same change without the lines that it leaves as they are, to make instead: see plan_replacement
-    ends_list: bool = False  # in narrowed: new lines without a mark below its first list item are normal text, as the unchanged line below it is
     lines_above: int = 0  # how many of those stand above narrowed,
     lines_below: int = 0  # and below it
     added_lines: range | None = None  # with a line of code in the target, if all of its lines that have text stay: the numbers of the new ones
@@ -1146,14 +1146,6 @@ class Replacement:
         lines = _normalize_docs_text(self.text, keeps_number_marks=True).split("\n")
         return self._lines_that_change(self._words, lines, self._fences(lines)).keys() if 1 < len(lines) == len(self._words) else None
 
-    def _outer_line_stays(self, n: int, old_lines: list[str], new_lines: list[str]) -> bool:
-        """Whether new line n, which is the same as the old one in its place from the start or the end, leaves its paragraph as it is."""
-        m = n if old_lines[: n + 1] == new_lines[: n + 1] else n + len(old_lines) - len(new_lines)
-        words = self._words[m]
-        place = replace(self._place_at(words.end_index), fence=self._fences(new_lines)[n])
-        found, typed = self.find.split("\n")[m], self.typed_text.split("\n")[n]  # with the marks for their numbers
-        return _line_stays(found, typed, typed, words, place, at_start=n > 0 or self.first.at_start, preserve_link=True)
-
     def _stays_in_fence(self, n: int, lines: list[str]) -> bool:
         """Whether paragraph n of the old text is in or on a code fence that stays. One that starts in the old text goes with it."""
         if len(lines) == len(self._words):
@@ -1197,7 +1189,7 @@ class Replacement:
         """Whether the last line becomes normal text, off its list.
 
         With - or # in the text, a line without one is a paragraph of its own, not the next item. But where the old text goes from one kind of
-        paragraph, list or level to another, the last line keeps what the last paragraph has. With ends_list, it never stays an item.
+        paragraph, list or level to another, the last line keeps what the last paragraph has.
         """
         first, last = self.first, self.last
         old, new = self.target.text.split("\n"), self.plain_text.split("\n")
@@ -1205,7 +1197,7 @@ class Replacement:
         if len(old) in (1, len(new)) or not last_line or not (old[-1] or new[-1]):
             return False
         is_alike = (first.named_style, first.list_level) == (last.named_style, last.list_level) and not last.in_heading
-        return last.bulleted and last.at_text_end and (self.ends_list or is_alike and self.is_marked) and last_line not in self.marked_lines
+        return last.bulleted and last.at_text_end and is_alike and self.is_marked and last_line not in self.marked_lines
 
     def build_requests(self, write_mode: WriteMode, new_last: ParagraphPlace | None = None, *, leaves_list: bool = False) -> list[dict[str, Any]]:
         """The requests, in an order that keeps every index right. None if nothing changes.
@@ -1226,7 +1218,6 @@ class Replacement:
             return []
         if self.narrowed:
             return self.narrowed.build_requests(write_mode, leaves_list=leaves_list)
-        leaves_list = leaves_list or self.ends_list
         old_lines, new_lines = self.target.text.split("\n"), _normalize_docs_text(self.text, keeps_number_marks=True).split("\n")
         if len(old_lines) == 1 or len(new_lines) == 1:
             only_link = _changes_only_link(self.find, self.typed_text, preserve_link=self.preserve_link)
@@ -1310,30 +1301,21 @@ class Replacement:
     @property
     def _continues_list(self) -> bool:
         """Whether new lines between the first and the last are more items of the list that both are in."""
-        return self.first.bulleted and self.last.bulleted and not self.is_marked and not self.ends_list
+        return self.first.bulleted and self.last.bulleted and not self.is_marked
 
-    def _gives_same_kinds(self, narrowed: Replacement, above: int, below: int) -> bool:
-        """Whether each new line gets the same kind of paragraph if the lines that stay, above and below narrowed, are left out.
-
-        Of the whole change, the first new line keeps the kind of the first paragraph, and the last one that of the last. Others without a mark are
-        normal text, or items if the change is inside one list.
-        """
-        old, new = narrowed.target.text.count("\n") + 1, narrowed.plain_text.count("\n") + 1
-        if new == 1 and not below:
-            return True
-        first, last = narrowed.first.kind, narrowed.last.kind
-        if self._continues_list:  # at the level of its first item
-            return (
-                narrowed._continues_list
-                and self.first.list_level == narrowed.first.list_level
-                and (not below or self.first.list_level == narrowed.last.list_level)
-            )
-        if new == 1:
-            return last == ("normal_text" if above else first) != "" and (above > 0 or narrowed.first.list_level == narrowed.last.list_level)
-        keeps_first = not above or first == "normal_text" or 0 in narrowed.marked_lines
-        is_normal = old == 1 or narrowed.restyles_last_paragraph  # below the first line in one paragraph, new lines are normal text by themselves
-        has_kind = last == "normal_text" or new - 1 in narrowed.marked_lines or is_normal == (below > 0 or self.restyles_last_paragraph)
-        return keeps_first and has_kind
+    def _can_leave_lines_out(self, new: range) -> bool:
+        """Whether the lines that stay can be left out of the change, so that only the ``new`` ones are written: the simple case of ``plan_replacement``."""
+        kinds = [(place.named_style, place.list_level) for place in (self._place_at(words.end_index) for words in self._words)]
+        ends_with_break = new.stop <= self.plain_text.count("\n") and not self._words[-1].text  # nothing is found of the paragraph behind it
+        has_numbers = self.numbers.lines or has_numbered_line(self.typed_text)
+        if len(set(kinds[:-1] if ends_with_break else kinds)) > 1 or self.target.link_spans or has_numbers:
+            return False
+        place = self._place_at(self._words[0].end_index)
+        if place.kind == "normal_text":
+            return self.marked_lines <= set(new)  # a mark in another line is typed text in the doc, and becomes a real one
+        if place.bulleted and not self.is_marked:
+            return len(set(kinds)) == 1  # all of them go on with the list
+        return not (place.nested or place.numbered or (place.bulleted and place.in_heading)) and self.marked_lines >= set(new)
 
     @property
     def _lines_below_first(self) -> int:
@@ -1560,7 +1542,12 @@ def plan_replacement(
 
     If lines of code are replaced by another number of lines, the lines that are the same at the start and at the end are left out of the change, so
     that they keep their font. An empty one is there if both texts end with a line break: with it, the last new lines would go in at the start of the
-    next paragraph, and take its font.
+    next paragraph, and take its font. But only in the simple case, where that can't give a new line another kind of paragraph or another list level:
+
+    - All old paragraphs are normal text, or items of one list at one level, or headings of one level, and have no link. The paragraph behind a last
+      line break that both texts have counts only if new lines without a mark would go on with the list above it.
+    - The new text has no numbered line. In place of items or headings, each new line has its own mark; or no line of the new text has one, and all
+      of them go on with the list.
     """
     first, last = (paragraph_at(raw, index, tab_id=tab_id, tab_id_only=tab_id_only) for index in (target.start_index, target.end_index))
     place = replace(last, fence=first.fence)
@@ -1595,7 +1582,7 @@ def plan_replacement(
     old_lines, new_lines = (words.replace("\r\n", "\n").replace("\r", "\n").split("\n") for words in (found, typed))
     is_code = not is_same and has_words_in_code_font(_tab_body(raw, tab_id, tab_id_only), target) and not target.ends_on_protected_boundary
     is_code = is_code and any(planned._is_code(words) for words in planned._words)  # not only a green term
-    if is_code and len(old_lines) != len(new_lines) and (preserve_link or not target.link_spans):
+    if is_code and len(old_lines) != len(new_lines):
         above = _same_lines(old_lines, new_lines)
         below = _same_lines(old_lines[above:][::-1], new_lines[above:][::-1])
         old, new = old_lines[above : len(old_lines) - below], new_lines[above : len(new_lines) - below]
@@ -1605,15 +1592,7 @@ def plan_replacement(
         if inner:
             options = {"preserve_link": preserve_link, "names": names, "tab_id": tab_id, "tab_id_only": tab_id_only, "without_items": without_items}
             narrowed = plan_replacement(raw, inner, find="\n".join(old), text="\n".join(new), verdict=verdict, **options)
-            left_out = {*range(above), *range(len(new_lines) - below, len(new_lines))}
-            # Not if a mark in one of them makes new lines without one normal text in place of items or headings, or if a numbered line joins a list
-            # only beside one of them. Nor if the doc has such a mark as typed text, which becomes a real one.
-            stay = all(planned._outer_line_stays(n, old_lines, new_lines) for n in left_out & planned.marked_lines)
-            has_same_numbers = {n + above for n in narrowed.numbers.lines} == planned.numbers.lines - left_out
-            joins_list = len(new) > 1 and narrowed._continues_list and not planned._continues_list
-            narrowed = replace(narrowed, ends_list=joins_list)  # it does only if the whole change, with the lines that are left out, is inside the list
-            is_same_kind = narrowed.is_marked or not left_out & planned.marked_lines or narrowed.first.kind == narrowed.last.kind == "normal_text"
-            if stay and has_same_numbers and is_same_kind and planned._gives_same_kinds(narrowed, above, below):
+            if planned._can_leave_lines_out(range(above, len(new_lines) - below)):
                 return replace(planned, narrowed=narrowed, lines_above=above, lines_below=below)
             in_first = not above and planned._is_code(planned._words[0])  # the first new line keeps the font of code there
             if len(new) == 1 and not above and planned.code_font != "dropped":  # it goes in at the first paragraph alone
