@@ -1,15 +1,16 @@
 """Save the version of each file that agents keep in ~/.local/state/nn-agents, whenever it has changed since the last run.
 
 A timer runs it every hour on ned-box. Tests that reopen an old session need its files as they were at that time. Each run saves the
-files that changed as one compressed tar file in ~/.local/state/nn-agents/agent_temp_files_kept/files_outside_claude_tmp. The first
-run saves all of them. agent_temp_files_delete saves the files in claude_tmp, and deletes the tar files of both after 90 days.
+files that changed as one compressed tar file in ~/.local/state/nn-agents/agent_temp_files_kept/files_outside_claude_tmp. Once in 7
+days it saves all files instead, in files_outside_claude_tmp_all beside it, because a file that never changes would otherwise be in no
+tar file once the first one is deleted. agent_temp_files_delete saves the files in claude_tmp, and deletes the tar files of both after 90 days.
 """
 
 from __future__ import annotations
 
 import sys
 from collections.abc import Callable
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -18,15 +19,25 @@ from nn.operations.maintenance.files_keep__common import KEPT_TAR_NAME, list_fil
 
 _TOOL_NAME = "agent_file_versions_keep"
 VERSION_MAX_BYTES = 1_000_000
+ALL_FILES_EVERY = timedelta(days=7)
 # claude_tmp and the tar files themselves, what the Mac sent, and sign-in files.
 ENTRIES_LEFT_OUT = {"claude_tmp", "agent_temp_files_kept", "mac-transcripts", "mac-codex-sessions", "mac-state", "github-app"}
 
 
+def find_newest_tar_time(folder: Path) -> datetime:
+    """When the run that saved the folder's newest tar file started, or 1970 if there is none."""
+    names = sorted(file.name for file in folder.glob("*.tar.gz"))
+    return datetime.strptime(names[-1], KEPT_TAR_NAME).replace(tzinfo=UTC) if names else datetime.fromtimestamp(0, UTC)
+
+
 def run_agent_file_versions_keep(home: Path, now: datetime, dry_run: bool) -> dict[str, Any]:
     state = home / ".local" / "state" / "nn-agents"
-    kept = state / "agent_temp_files_kept" / "files_outside_claude_tmp"
-    tar_files = sorted(kept.glob("*.tar.gz"))
-    since = datetime.strptime(tar_files[-1].name, KEPT_TAR_NAME).replace(tzinfo=UTC).timestamp() if tar_files else 0.0
+    changes_folder = state / "agent_temp_files_kept" / "files_outside_claude_tmp"
+    all_files_folder = changes_folder.with_name("files_outside_claude_tmp_all")
+    all_files_time = find_newest_tar_time(all_files_folder)
+    save_all = now - all_files_time > ALL_FILES_EVERY
+    kept = all_files_folder if save_all else changes_folder
+    since = 0.0 if save_all else max(all_files_time, find_newest_tar_time(changes_folder)).timestamp()
     files, unreadable = list_files_to_keep(state, VERSION_MAX_BYTES, since, ENTRIES_LEFT_OUT)
     target = kept / now.astimezone(UTC).strftime(KEPT_TAR_NAME)
     if files and not dry_run:
@@ -54,7 +65,8 @@ def run_agent_file_versions_keep_cli(argv: list[str] | None = None, home: Path |
         prog="uv run python -m nn.operations.maintenance.agent_file_versions_keep",
         description=(
             "Save the files under 1 MB in ~/.local/state/nn-agents that changed since the last run, for tests that reopen old sessions. "
-            "They go into one tar file in its folder agent_temp_files_kept/files_outside_claude_tmp. "
+            "They go into one tar file in its folder agent_temp_files_kept/files_outside_claude_tmp. Once in 7 days, all files go into one in "
+            "files_outside_claude_tmp_all beside it. "
             "Exit 0 if that worked or nothing had changed, 2 if something couldn't be read or saved."
         ),
     )
