@@ -8,24 +8,16 @@ from __future__ import annotations
 import json
 import os
 import sys
-from typing import Any
 
-import httpx
 from conftest import FakeGoogle
+from own_process_fakes__common import use_fake_google
 
 from nn_gdocs import nn_gdocs__cli
-from nn_gdocs.google_docs_client import GoogleDocsClient
 
 
 def run_reads(reads: list[list[str]]) -> None:
     google = FakeGoogle()
-
-    def client_with_fake_google(*args: Any, **kwargs: Any) -> GoogleDocsClient:
-        return GoogleDocsClient(*args, **kwargs, http_client=httpx.Client(transport=httpx.MockTransport(google.answer)))
-
-    for name, module in list(sys.modules.items()):
-        if name.startswith("nn_gdocs.") and name != "nn_gdocs.google_docs_client" and hasattr(module, "GoogleDocsClient"):
-            module.GoogleDocsClient = client_with_fake_google
+    use_fake_google(google)
     for _, doc_id, title in reads:
         google.add(google.text("Some words.\n"), doc_id=doc_id, title=title)
     print("ready", flush=True)

@@ -4,13 +4,14 @@ Usage:
     uv run python -m nn.agent_systems.mini_agents.mini_agent_start SETUP --brief-file BRIEF --answer-file ANSWER
         [--base-dir DIR] [--cwd DIR] [--model MODEL] [--detach] [--dry-run]
 
-A setup (NODE__mini_agent_setup.json) is a JSON object with exactly these keys (files, tools, timeout_s and effort are optional):
+A setup (NODE__mini_agent_setup.json) is a JSON object with exactly these keys (all but kind and model are optional):
     {"kind": "code-review", "model": "claude-sonnet-5-6", "files": ["AGENTS.md", "src/nn/pinfo/naming__AA.md"],
-     "tools": ["Read", "Grep", "Glob"], "timeout_s": 900, "effort": "high"}
+     "tools": ["Read", "Grep", "Glob"], "timeout_s": 900, "effort": "high", "cache_ttl": "5m"}
 Its files are relative paths inside --base-dir (default: the current folder), read in the listed order and joined
 into the context pack, whose sha256 names it. Byte-identical packs let the provider's cache serve the pack cheaply
 on every start after the first (NN Mini-Agent__hld). Without files, the pack only names the kind, and the brief is all
 the mini-agent gets. Without effort, how hard the model works is up to the claude version and login.
+cache_ttl says how long claude's prompt cache lasts after its last use: "5m" (the default) or "1h", whose writing costs 1.6 times as much.
 
 The pack becomes claude's system prompt (--system-prompt-file) and the brief goes on stdin. The mini-agent is
 read-only and isolated: claude runs with --safe-mode and --restricted, so no CLAUDE.md, hooks, skills, plugins or
@@ -68,6 +69,7 @@ MINI_AGENT_DEFAULT_TIMEOUT_S = 900
 MINI_AGENT_KIND_PATTERN = re.compile(r"[a-z0-9][a-z0-9-]*")
 MiniAgentEffort = Literal["low", "medium", "high", "xhigh", "max"]  # claude --effort's levels
 MINI_AGENT_EFFORTS = get_args(MiniAgentEffort)
+CLAUDE_CACHE_TTL_VARIABLE = "CLAUDE_CODE_PROMPT_CACHE_TTL"
 MINI_AGENT_TMUX_TIMEOUT_S = 30
 # The pack's opening line, with {kind}; its master is in NN Agent Instructions. It is part of the pack's sha256.
 MINI_AGENT_START_PROMPT_FILE = Path(__file__).with_name("mini_agent_start__prompt.md")
@@ -112,6 +114,7 @@ class MiniAgentSetup:
     tools: tuple[str, ...] = ()
     timeout_s: int = MINI_AGENT_DEFAULT_TIMEOUT_S
     effort: MiniAgentEffort | None = None  # None: whatever claude defaults to
+    cache_ttl: Literal["5m", "1h"] = "5m"
 
 
 @dataclass(frozen=True)
@@ -295,7 +298,7 @@ def run_mini_agent_job(
             timeout=setup.timeout_s,
             cwd=str(cwd),
             check=False,
-            env=build_mini_agent_env(dict(os.environ)),
+            env={**build_mini_agent_env(dict(os.environ)), CLAUDE_CACHE_TTL_VARIABLE: setup.cache_ttl},
         )
     except subprocess.TimeoutExpired:
         return {

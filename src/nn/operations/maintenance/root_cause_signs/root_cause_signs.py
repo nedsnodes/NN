@@ -39,7 +39,8 @@ KINDS = frozenset({"FAIL", "OUT", "RUN", "SAY", "USER"})
 CHECK_MARGIN = timedelta(seconds=1)
 OLD_COPY_TIME = timedelta(hours=2)  # after a merge, agents still run the old code for a while
 EXAMPLES_SHOWN = 3
-OWN_MARKS = (TOOL_NAME, '"known_case"', '"by_kind"')  # texts about the signs, and answers of transcript_search, which quote old events
+# Texts about the signs, and answers of transcript_search and transcript_part_read, which quote old events.
+OWN_MARKS = (TOOL_NAME, '"known_case"', '"by_kind"', "transcript_part_read: ")
 ONE_CALL_COST = 0.016  # the NN_cost of recovering once: one more call of an agent, about 160,000 tokens, most of them cached
 MIN_DAYS_PRICED = 7  # fewer days say too little about how often a problem happens
 DAYS_PRICED = 1000

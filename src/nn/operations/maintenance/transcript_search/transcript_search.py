@@ -26,7 +26,7 @@ DEFAULT_LIMIT = 30
 SHOWN_BESIDE_MATCH = 100  # characters on each side
 SHOWN_OF_MATCH = 300
 MAX_DAYS = 36_500
-OWN_COMMAND = re.compile(rf"-m\s+nn\.operations\.maintenance\.{TOOL_NAME}\b")
+OWN_COMMAND = re.compile(rf"-m\s+nn\.operations\.maintenance\.(?:{TOOL_NAME}|transcript_part_read)\b")  # both print what is in other transcripts
 # A variable or a field that holds a credential, by its name: a password has no shape of its own, so redact can't know it. What a command works
 # out, such as "$(cat FILE)", is no secret.
 _CREDENTIAL_WORD = "[A-Z0-9_]*(?:PASSWORD|PASSWD|SECRET|TOKEN|API_KEY)"
@@ -83,7 +83,7 @@ def show_match(text: str, match: re.Match[str]) -> str:
 def search_transcript(transcript: tuple[Path, str], pattern: re.Pattern[str], kinds: frozenset[str], start: datetime, end: datetime) -> list[Hit]:
     path, agent = transcript
     hits = []
-    own_calls: set[str] = set()  # a search's own command and answer hold the text that it searched for
+    own_calls: set[str] = set()
     for line, when, record in read_records(path, start, end):
         for number, event in enumerate(list_record_events(record)):
             if event.tool == "Bash" and OWN_COMMAND.search(event.text):
@@ -138,7 +138,8 @@ def run_transcript_search_cli(argv: list[str] | None = None, home: Path | None =
         description=(
             "Run this on ned-box. It searches the transcripts of NN's Claude sessions there, and its copies of the Mac's, which can be a minute or more behind. Codex and "
             "Gemini sessions aren't searched. Each hit is one line: Pacific time, agent, kind, the text around the match, and [SESSION:LINE]; "
-            "transcripts gives each SESSION's file. A Bash call that names this command is left out, with its result. Exit 0 if something was found, 1 if nothing was, 2 if it could not search."
+            "transcripts gives each SESSION's file. To read what stands around a hit in full, give its SESSION:LINE to nn.operations.maintenance.transcript_part_read. "
+            "A Bash call that names either command is left out, with its result. Exit 0 if something was found, 1 if nothing was, 2 if it could not search."
         ),
         epilog=(
             "Kinds: user (what the user typed), peer (a message from another agent), program (the launch text, reminders, skills and task "

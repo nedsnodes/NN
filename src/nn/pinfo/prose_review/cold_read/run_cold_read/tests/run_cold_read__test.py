@@ -1084,7 +1084,7 @@ def test_a_snapshot_records_the_read_and_replaces_the_earlier_one(tool, monkeypa
     if session:
         monkeypatch.setenv("CLAUDE_CODE_SESSION_ID", session)
     tool.snapshots.mkdir()
-    tool.snapshot.write_text("an earlier one", encoding="utf-8")
+    tool.snapshot.write_text(json.dumps({"text": "Earlier.", "readers": ["defect-hunt"], "context": "minimal"}), encoding="utf-8")
     tool.check["text"] = "As it was.\n"
     # Someone edits the doc while the readers run.
     tool.while_reading = lambda: tool.check.update(text="Edited.\n", revision_id="LATER")
@@ -1102,6 +1102,54 @@ def test_a_snapshot_records_the_read_and_replaces_the_earlier_one(tool, monkeypa
         "models": ["some-model"],
         "context": "zero",
     }
+
+
+FULL_READ = {"text": "Earlier.", "readers": ["fast-clarify", "defect-hunt"], "context": "minimal"}  # a snapshot from before there was full_read_text
+
+
+LAST_FULL = {
+    "full_read_text": "The last full one.",
+    "full_read_at": "2026-11-01T00:00:00+00:00",
+    "full_read_fingerprint": "v1:last",
+    "full_read_session_id": "session-0",
+}
+
+
+@pytest.mark.parametrize(
+    ("argv", "earlier", "full_read_text", "checked_revision"),
+    [
+        (["--full"], {**FULL_READ, **LAST_FULL}, TEXT, "REV"),
+        (["--full"], None, TEXT, "EDITED SINCE THE READ"),
+        ([], {**FULL_READ, **LAST_FULL}, "The last full one.", "REV"),
+        ([], FULL_READ, "Earlier.", "REV"),
+        ([], {**FULL_READ, "readers": ["defect-hunt"]}, None, "REV"),
+        ([], {**FULL_READ, "context": "zero"}, None, "REV"),
+        ([], None, None, "REV"),
+    ],
+    ids=[
+        "full",
+        "full, and edited between the two calls to nn-gdocs",
+        "fast",
+        "fast after a full one without the field",
+        "fast after a fast one",
+        "fast after one with zero context",
+        "fast and the first",
+    ],
+)
+def test_a_snapshot_keeps_the_text_of_the_last_full_read(tool, monkeypatch, argv, earlier, full_read_text, checked_revision):
+    monkeypatch.setenv("CLAUDE_CODE_SESSION_ID", "session-1")
+    tool.check["revision_id"] = checked_revision
+    tool.snapshots.mkdir()
+    if earlier:
+        tool.snapshot.write_text(json.dumps({"doc_id": "DOC9", "read_at": "2026-12-01T00:00:00+00:00", "session_id": None, **earlier}), encoding="utf-8")
+    assert tool.doc(*argv)[0] == 0
+    record = json.loads(tool.snapshot.read_text(encoding="utf-8"))
+    assert record["text"] == TEXT and record.get("full_read_text") == full_read_text and ("full_read_text" in record) == (full_read_text is not None)
+    fingerprint = "v1:abc" if checked_revision == "REV" else None
+    now = {"full_read_text": TEXT, "full_read_at": record["read_at"], "full_read_fingerprint": fingerprint, "full_read_session_id": "session-1"}
+    fields = now if argv else LAST_FULL
+    if full_read_text == fields["full_read_text"]:
+        assert {field: record[field] for field in fields} == fields
 
 
 @pytest.mark.parametrize("state", ["never", "changed", "current", "unknown"])
