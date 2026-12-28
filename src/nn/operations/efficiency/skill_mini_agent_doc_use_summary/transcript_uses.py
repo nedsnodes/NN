@@ -43,6 +43,8 @@ _DRIVE_ID = re.compile(r"[-\w]{25,}")  # those seen so far have 28 to 44 charact
 _SKILL_FILE = re.compile(r"skills/([\w-]+)/SKILL\.md$")
 _SKILL_FOLDER = re.compile(r"skills/([\w-]+)")
 _WORD = re.compile(r"\w+")
+_HYPHENATED = re.compile(r"[\w-]+")  # nn-leader__instructions
+_GDOCS_STATE = re.compile(r'"output_state": ?"(\w+)"')
 _TOKEN_COUNTS = ("input_tokens", "cache_read_input_tokens", "cache_creation_input_tokens", "output_tokens")
 
 
@@ -249,10 +251,14 @@ def _read_results(record: dict[str, Any], session: _Session) -> None:
         call = session.calls.get(str(block.get("tool_use_id"))) if isinstance(block, dict) else None
         if not call or block["tool_use_id"] in failed:
             continue
-        _, _, use, led_by = call
+        tool, _, use, led_by = call
+        text = join_text(block.get("content"))
+        state = _GDOCS_STATE.search(text) if tool.startswith("mcp__") else None
+        if state and state[1] != "ok":  # the MCP server's refusal isn't an error for Claude Code
+            continue
         for name, source in led_by.items():
             read = Use(**{**vars(use), "name": name, "id": f"{use.id}/{name}", "state": "read", "led_by": source})
-            _add_text(session, read, len(join_text(block.get("content"))) // len(led_by))
+            _add_text(session, read, len(text) // len(led_by))
 
 
 def _list_docs_read(tool: str, given: dict[str, Any], docs: DocNames) -> Iterator[str]:
@@ -299,7 +305,7 @@ def _note_names(record: dict[str, Any], session: _Session) -> None:
         elif starts_turn and event.kind in (EventKind.USER, EventKind.PEER, EventKind.PROGRAM):
             session.turn_started_by, session.named_by = source, {}
         text = event.text.replace("\\_", "_")  # Markdown writes tools\_\_AA
-        for name in session.docs.titles.intersection(_WORD.findall(text)):
+        for name in session.docs.titles.intersection(_WORD.findall(text) + _HYPHENATED.findall(text)):
             session.named_by[name] = source
         for name in session.skills:
             if name in text and re.search(rf"(?<![\w/-])/?{name} skill|(?<![\w/-])/{name}(?![\w/.-])|skill,? {name}\b", text):

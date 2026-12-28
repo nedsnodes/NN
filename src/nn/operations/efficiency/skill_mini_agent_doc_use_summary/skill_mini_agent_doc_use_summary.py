@@ -39,6 +39,7 @@ from nn.operations.efficiency.skill_mini_agent_doc_use_summary.transcript_uses i
     add_subagent_figures,
     read_transcript_uses,
 )
+from nn.pinfo.docs_system.doc_header_sweep.doc_header_sweep import TEST_DOC_PREFIXES
 
 TOOL_NAME = "skill_mini_agent_doc_use_summary"
 SENDER = "use-summary"
@@ -49,7 +50,7 @@ LISTED = 12
 MOST_COMMON = 5
 EXIT_CODES = {"summed_up": 0, "not_sent": 1, "send_unknown": 2}
 RETIRED_FOLDERS = ("archived", "temp")
-TRIAL_DOCS = "trial_"  # the instructions of trial agents, whose sessions are left out
+MASTERS = ("__prompt", "__instructions")  # programs load their exported text, which isn't a read of the doc
 
 Runner = Callable[..., subprocess.CompletedProcess]
 
@@ -62,7 +63,7 @@ def read_doc_names(home: Path, run: Runner) -> DocNames:
     current = (
         file["name"]
         for file in files
-        if file["id"] not in pictures and not file["name"].startswith(TRIAL_DOCS) and (file.get("folder") or "").split("/")[0] not in RETIRED_FOLDERS
+        if file["id"] not in pictures and not file["name"].startswith(TEST_DOC_PREFIXES) and (file.get("folder") or "").split("/")[0] not in RETIRED_FOLDERS
     )
     return DocNames(frozenset(current), {file["id"]: file["name"] for file in files})
 
@@ -77,8 +78,8 @@ def list_mini_agent_kinds(checkout: Path) -> set[str]:
 
 def collect_uses(home: Path, start: datetime, end: datetime, docs: DocNames, skills: frozenset[str], gate_logs: Path) -> tuple[list[Use], float, int]:
     """Each use from start until before end, once, the price of all that the agents did in the transcripts that have been changed since start, and how many lines
-    of those couldn't be read."""
-    transcripts = sorted(list_transcripts(default_roots(home), start), key=lambda found: ("subagents" in found[0].parts, -found[0].stat().st_size))
+    of those couldn't be read. A resumed or forked session repeats the records of the one that ended before it, so the oldest transcript goes first."""
+    transcripts = sorted(list_transcripts(default_roots(home), start), key=lambda found: ("subagents" in found[0].parts, found[0].stat().st_mtime))
     uses: dict[str, Use] = {}
     requests: dict[str, ModelRequest] = {}
     unreadable = 0
@@ -86,7 +87,8 @@ def collect_uses(home: Path, start: datetime, end: datetime, docs: DocNames, ski
         paths, labels = [path for path, _ in transcripts], [label for _, label in transcripts]
         for found in pool.map(read_transcript_uses, paths, labels, [docs] * len(paths), [skills] * len(paths), chunksize=2):
             own = [request for request_id, request in found.requests.items() if request_id not in requests]
-            requests = found.requests | requests
+            for request_id, request in found.requests.items():
+                requests.setdefault(request_id, request)
             unreadable += found.unreadable_lines
             subagents = [add_subagent_figures(found.subagent, own)] if found.subagent and own else []
             for use in found.uses + subagents:
@@ -135,7 +137,7 @@ def sum_up_uses(uses: list[Use], docs: DocNames, skills: frozenset[str], mini_ag
     summary["no_use_found"] = {
         "skill": sorted(skills - set(groups["skill"])),
         "mini_agent": sorted(mini_agents - set(groups["mini_agent"]) - ({"code-review"} if code_reviewers else set())),
-        "doc": sorted(docs.titles - set(groups["doc"]) - set(groups["loaded_doc"])),
+        "doc": sorted(title for title in docs.titles - set(groups["doc"]) - set(groups["loaded_doc"]) if not title.endswith(MASTERS)),
     }
     return summary
 
