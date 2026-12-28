@@ -958,9 +958,12 @@ def test_codex_run_that_prints_no_id_has_no_log(program, run_variant):
     assert (record.status, record.tokens.input_uncached) == ("error", 0) and record.error
 
 
-def test_codex_failure_or_missing_log_is_an_error(program, run_variant):
+def test_codex_failure_or_missing_log_is_an_error_and_a_failure_keeps_the_numbers_in_its_log(program, run_variant):
     program("codex", [reply(codex_answer("t1"), exit=1, logs=codex_log("t1")), reply(codex_answer("t2"))])
-    assert [r.status for r in run_variant("codex", runs=2)] == ["error", "error"]
+    failed, without_log = run_variant("codex", runs=2)
+    assert (failed.status, without_log.status) == ("error", "error")
+    assert (failed.tokens.input_uncached, failed.tokens.cache_read, failed.tokens.output) == (60, 40, 5)
+    assert (failed.turns, failed.context.window) == (1, 475000)
 
 
 # agy
