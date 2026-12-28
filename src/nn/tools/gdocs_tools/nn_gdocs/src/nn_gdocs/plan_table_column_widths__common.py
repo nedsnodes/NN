@@ -6,7 +6,7 @@ import math
 import sys
 from typing import Any
 
-from nn_gdocs.doc_text_index import select_tab
+from nn_gdocs.doc_body_elements__common import select_tab
 from nn_gdocs.table_column_widths_fit import CellText, fit_column_widths_with_fewest_splits, measure_cell
 
 

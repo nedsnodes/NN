@@ -6,7 +6,7 @@ import sys
 from typing import Any, Literal
 
 from nn_gdocs.doc_header_edit import notified_agents
-from nn_gdocs.doc_text_index import resolve_write_mode
+from nn_gdocs.doc_header_lines__common import resolve_write_mode
 from nn_gdocs.nn_gdocs_errors import SuggestTagRefusedError
 
 WriteMode = Literal["EDIT", "SUGGEST"]

@@ -55,10 +55,11 @@ LATE = "late"  # only if the command waits for it
 
 
 def posted(reviewer: str, verdict: str, sha: str = HEAD, *, base: str = "main", account: str | None = None, state: str | None = None) -> dict:
-    """A review on GitHub as reviewer's tool posts it. account is the reviewer whose account it is posted by, if another."""
+    """A review on GitHub as reviewer's tool posts it. account is the reviewer whose account it is posted by, if another, or a user's name."""
     refused = "CHANGES_REQUESTED" if reviewer == "claude" else "COMMENTED"
     state = state or ("APPROVED" if verdict == YES else refused)
-    review = github_review(*ACCOUNTS[account or reviewer], state, f"Text.\n\n{MARKERS[reviewer].format(sha, base, verdict)}")
+    login, user_type = ACCOUNTS.get(account or reviewer, (account, "User"))
+    review = github_review(login, user_type, state, f"Text.\n\n{MARKERS[reviewer].format(sha, base, verdict)}")
     return review | {"html_url": f"https://github.com/{REPO}/pull/{NUMBER}#{reviewer}-{sha[0]}"}
 
 
@@ -277,6 +278,12 @@ def test_a_review_that_does_not_stand_does_not_count(run, why):
     assert run(not_standing, *others, argv=("--dry-run",))[1]["planned"] == ["claude"]
     code, result, _ = run(not_standing, *others, claude=FAILS)
     assert (code, result["output_state"]) == (1, "incomplete")
+
+
+@pytest.mark.parametrize("reviewer", ["codex", "agy"])
+def test_a_strangers_review_with_codexs_or_agys_marker_does_not_count(run, reviewer):
+    others = [posted(other, YES) for other in ACCOUNTS if other != reviewer]
+    assert run(posted(reviewer, YES, account="a-stranger"), *others, argv=("--dry-run",))[1]["planned"] == [reviewer]
 
 
 def test_reviews_on_later_pages_count(run):

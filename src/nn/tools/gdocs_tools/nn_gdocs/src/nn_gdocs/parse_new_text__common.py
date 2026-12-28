@@ -7,8 +7,11 @@ import sys
 from collections.abc import Collection
 from typing import NamedTuple
 
+from nn_gdocs.doc_body_elements__common import TextRange, utf16_len
 from nn_gdocs.doc_name_links import InlineLinkSpan
-from nn_gdocs.doc_text_index import LIST_MARKER, ParagraphPlace, TextRange, short_links_as_words, split_heading_marks, split_list_markers, utf16_len
+from nn_gdocs.doc_paragraph_marks__common import LIST_MARKER, split_heading_marks, split_list_markers
+from nn_gdocs.doc_paragraph_place__common import ParagraphPlace
+from nn_gdocs.doc_text_index import short_links_as_words
 from nn_gdocs.numbered_lines import NUMBER_MARKS, NumberMarks, split_number_marks
 
 _INLINE_LINK_HEAD_RE = re.compile(r"\[([^\[\]\n]+)\]\((https?://)")

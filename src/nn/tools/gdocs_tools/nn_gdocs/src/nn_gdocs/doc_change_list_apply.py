@@ -42,35 +42,25 @@ from nn_gdocs.build_text_requests__common import (
 from nn_gdocs.build_thread_requests__common import build_insert_comment_requests, build_reply_comment_requests, what_reply_lacks
 from nn_gdocs.cold_read_check import cold_read_line
 from nn_gdocs.doc_and_folder_ids__common import doc_url, extract_doc_and_tab, is_doc_title
+from nn_gdocs.doc_body_elements__common import TextRange, select_tab, utf16_len
+from nn_gdocs.doc_chips__common import CHIP_WORDS, chips_as_text
 from nn_gdocs.doc_header_edit import HEADER_DIRECT_REASON, is_calling_agent_settled, is_header_only, may_edit_header_directly
+from nn_gdocs.doc_header_lines__common import CHECK_FOR_PAC, ChangeMode, heading_hides_suggest_tag, resolve_write_mode
 from nn_gdocs.doc_name_links import CodeFontVerdict, DocNameLinker, NameFinder, find_no_names
+from nn_gdocs.doc_paragraph_marks__common import _HEADING_STYLES, shown_list_marks
+from nn_gdocs.doc_paragraph_place__common import ParagraphPlace, TextAround, paragraph_at, text_around
 from nn_gdocs.doc_text_index import (
-    _HEADING_STYLES,
-    CHECK_FOR_PAC,
     CHIP_IN_FIND,
-    CHIP_WORDS,
-    ChangeMode,
-    ParagraphPlace,
-    TextAround,
-    TextRange,
     _all_positions,
     _build_char_index_map_with_links,
     body_end_index,
     body_ends_in_link,
     build_char_index_map,
-    chips_as_text,
     find_needle_positions,
     find_text_range,
-    heading_hides_suggest_tag,
     needs_chip,
-    paragraph_at,
-    resolve_write_mode,
-    select_tab,
     short_links_as_words,
-    shown_list_marks,
-    text_around,
     text_snippet,
-    utf16_len,
 )
 from nn_gdocs.google_docs_client import (
     FOUND_DOC_FIELDS,

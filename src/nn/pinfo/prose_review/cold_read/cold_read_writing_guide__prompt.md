@@ -6,7 +6,7 @@ Below are a guide that says how a kind of page is written, and then one page of 
 
 Before you report a part as wrong reader, ask what this page's own reader would do differently without it. If they would do something differently, it stays. Two examples of what stays:
 
-- on a page for users: how far a step can be trusted, such as that it was never tested, or that two names mean the same thing
+- on a page about using a system: how far a step can be trusted, such as that it was never tested, or that two names mean the same thing
 - on a design page: what somebody who changes the system has to do, in which order, and why
 
 Report at most five findings, the most important first, and fewer if fewer matter. If the page follows the guide well, report none: that is a good answer. Put text of one kind that stands in several places into one finding. Don't report wording, names, length by itself, or anything else. You see only this page, so don't say what other pages lack. What the guide tells the writer to do, such as testing the page, isn't something that the page must show.

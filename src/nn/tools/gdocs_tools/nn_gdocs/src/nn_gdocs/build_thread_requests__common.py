@@ -6,7 +6,7 @@ import re
 import sys
 from typing import Any, Literal
 
-from nn_gdocs.doc_text_index import TextRange
+from nn_gdocs.doc_body_elements__common import TextRange
 
 
 def build_insert_comment_requests(

@@ -98,7 +98,6 @@ Only the user's approval moves a page from `#raw` to `#aspirational` or `#live`.
 
 - When a page was last reviewed or approved isn't in its header. nn-gdocs read shows the last full review and the approval, and whether the text has changed since. When you have finished a full review, record it with nn-gdocs doc\_full\_review\_record, as step 5 of [prose\_review\_\_AA](../prose_review/prose_review__AA.md) says. When the user approves a page, record that with nn-gdocs doc\_approval\_record, which also puts `#live` or `#aspirational` in the header. The version history in Google Docs shows when a page last changed. `#last_checked` holds a time in UTC, to the minute, such as 2026-12-24T15:36Z; `#revisit_after` holds a plain date or an event.
 - Give every doc a fast cold read, even at `#raw`, as soon as you finish writing it or have changed more than 30 words of it since its last cold read, while you still have the context to fix what the reader didn't understand. nn-gdocs check\_cold\_read DOC says whether one is due. Fix the findings. run\_cold\_read records a fast read by itself. A `__candidate` or a `__cold_read` needs none. Some kinds, such as an `__AA` page, also need a full one, by models from at least two companies, before the user is asked to review or approve it. Which kinds need which read is in step 2 of [prose\_review\_\_AA](../prose_review/prose_review__AA.md).
-- Planned, not built: a meta-tool that lists the docs that have no full review in Drive, or whose text has changed since, so reviews can be queued without anyone keeping a separate list.
 
 ## 8. Where Doc-Subsystem Rules Live
 
@@ -149,5 +148,5 @@ The scrubbed file lands through a PR and is reviewed like code. To make it, expo
 - NN\_\_AA.md is at the repo's root, so git add src misses it.
 - To rename an exported page, change its path in doc\_export\_map and add the old path to retired\_files, both in \~/.config/nedsnodes/docs-export.json on ned-box.
 - Anyone who has the link can open the Google Doc What is NedsNodes (NN), so keep its ID out of Git.
-- Don't rely on the old revisions that Drive keeps of a Google Doc to see what it said before: they mix in pending suggestions and merge edits made close together.
+- To see what a Google Doc said before, use nn-gdocs doc\_version\_read ([gdocs\_tools\_\_runbook](../../tools/gdocs_tools/docs/gdocs_tools__runbook.md)), not the old revisions that Drive shows, which mix in pending suggestions. Google joins edits made close together, so it doesn't keep every earlier text.
 - On ned-box, two git fetches into \~/NN at the same time can fail. So when you add a systemd timer whose job fetches there, set it some minutes apart from the others.

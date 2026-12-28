@@ -7,8 +7,10 @@ from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import replace
 from typing import Any
 
+from nn_gdocs.doc_body_elements__common import TextRange, select_tab, utf16_len
 from nn_gdocs.doc_name_links import InlineLinkSpan, NamesFound
-from nn_gdocs.doc_text_index import GREEN_TERM_STYLE, ParagraphPlace, TextRange, paragraph_at, select_tab, utf16_len
+from nn_gdocs.doc_paragraph_place__common import ParagraphPlace, paragraph_at
+from nn_gdocs.doc_text_styles__common import GREEN_TERM_STYLE
 from nn_gdocs.numbered_lines import NO_NUMBER_MARKS, NumberMarks
 from nn_gdocs.parse_new_text__common import _PLAIN_PLACE, _goes_above
 from nn_gdocs.write_mode__common import WriteMode

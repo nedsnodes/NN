@@ -11,11 +11,13 @@ NedsNodes modularizes SDLC. It breaks software development into discrete steps o
 - Humans manage the information architecture, set direction and make decisions, advised by agents.
 - Code/Tools runs all the mechanical steps, from testing to state machines.
 - AIs manage code and prose, advised by humans. Many repeated tasks use tightly focused mini-agents, faster, more reliable and efficient than full context agents.
-- Meta-tools, a careful blend of code, tools and minimal context agents (aka mini-agents), helps agents process a host of tasks, fast, reliably and efficiently.
+- Meta-tools, a careful blend of code, tools and, where judgment is needed, mini-agents, help agents process a host of tasks fast, reliably and efficiently.
 
 Humans and AIs coordinate with Google Docs, working together to build and maintain a complete information architecture including careful prose rules and reviews, project goals, rules, constraints, designs, test plans, etc.
 
 **First and Second Level Subsystems and Their Agents**
+
+[**agents\_roster**](src/nn/agent_systems/named_agents/agents_roster.md) **says what each manager is responsible for. What belongs to no subsystem goes to misc\_manager.**
 
 - [pinfo\_\_AA](src/nn/pinfo/pinfo__AA.md) · pinfo\_manager
   - [docs\_system\_\_AA](src/nn/pinfo/docs_system/docs_system__AA.md) · docs\_manager
@@ -40,7 +42,8 @@ Humans and AIs coordinate with Google Docs, working together to build and mainta
 - [identity\_and\_security\_\_AA](src/nn/identity_and_security/identity_and_security__AA.md) · identity\_and\_security\_manager
 - [user\_experience\_\_AA](src/nn/user_experience/user_experience__AA.md) · user\_experience\_manager
 - [marketing\_\_AA](src/nn/marketing/marketing__AA.md) · marketing\_manager
-- external\_projects\_\_AA · external\_projects\_manager
+- [external\_projects\_\_AA](src/nn/external_projects/external_projects__AA.md) · external\_projects\_manager
+- [external\_benchmarks\_\_AA](src/nn/external_benchmarks/external_benchmarks__AA.md) · external\_benchmarks\_manager
 
 **Foundational Documents**
 

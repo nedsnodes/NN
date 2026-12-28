@@ -70,7 +70,7 @@ class Tool:
         self.commands, self.timeouts, self.cwds, self.started, self.briefs = [], [], [], [], {}
         self.while_reading = lambda: None
         self.models = {}
-        self.stand_in_reads = False
+        self.stand_in_reads = self.drops_findings = False
         self.names_a_reader = True  # most tests are about one reader, whichever it is: without a choice of readers, they get fast-clarify
 
     def nn_gdocs(self, cmd, **kwargs):
@@ -113,7 +113,7 @@ class Tool:
         self.err = shown.err
         result = json.loads(shown.out)
         assert result["output_state"] in {0: ["clean"], 1: ["findings_listed"], 2: ["error"]}[code]
-        assert ("warnings" in result) == bool(self.glossary_failure or self.stand_in_reads)
+        assert ("warnings" in result) == bool(self.glossary_failure or self.stand_in_reads or self.drops_findings)
         if code == 2:
             assert result["reasons"] and all(isinstance(reason, str) and reason for reason in result["reasons"])
             assert len(shown.err.splitlines()) == 1
@@ -334,6 +334,16 @@ def test_a_reader_without_usable_findings_failed_and_the_other_readers_findings_
     assert "the whole reply" in Path(rows["fast-clarify"]["report_file"]).read_text(encoding="utf-8")
 
 
+def test_a_finding_with_an_empty_problem_is_dropped_with_a_warning_and_the_read_counts(tool):
+    tool.drops_findings = True
+    tool.snapshots.mkdir()
+    code, result = tool.doc(records={"fast-clarify": answered(finding("Alpha beta", ""), finding("Kappa lambda", "kept"))})
+    assert code == 1 and tool.snapshot.exists() and result["readers"][0]["findings"] == 1
+    assert [change["text"] for change in tool.changes()] == ["Cold read (fast-clarify): kept"] and result["unplaced"] == []
+    [warning] = result["warnings"]
+    assert "fast-clarify" in warning and "1 of its 2 findings" in warning
+
+
 def test_a_finding_without_an_anchor_is_unplaced_and_its_reader_did_not_fail(tool):
     code, result = tool.file(records={"fast-clarify": answered({"problem": "why", "confidence": "sure"})})
     assert code == 1 and result["readers"][0]["output_state"] == "answered" and [item["problem"] for item in result["unplaced"]] == ["why"]
@@ -341,7 +351,7 @@ def test_a_finding_without_an_anchor_is_unplaced_and_its_reader_did_not_fail(too
 
 @pytest.mark.parametrize(
     ("argv", "records"),
-    [(BOTH, {"fast-clarify": FAILED, "defect-hunt": FAILED}), ((), {"fast-clarify": answered(finding("Alpha beta"), finding("Kappa", ""))})],
+    [(BOTH, {"fast-clarify": FAILED, "defect-hunt": FAILED}), ((), {"fast-clarify": answered(finding("Alpha beta", ""), finding("Kappa", ""))})],
     ids=["no reply", "one reader without usable findings"],
 )
 def test_when_every_reader_fails_the_doc_change_list_is_empty(tool, argv, records):
@@ -765,6 +775,15 @@ def test_a_table_row_is_one_sentence(tool):
     tool.file(text="| Read it. Then stop. | It ends. Go on. |\n| One | Two |\n| Read it. Then stop.\nThe last line.\n")
     rows = "[s1] | Read it. Then stop. | It ends. Go on. |\n[s2] | One | Two |\n"
     assert f"{rows}[s3] | Read it. [s4] Then stop.\n[s5] The last line." in tool.briefs["fast-clarify"]
+
+
+def test_a_table_row_with_a_line_break_in_a_cell_is_one_sentence_and_a_quote_across_the_break_is_placed(tool):
+    """nn-gdocs read gives a line break in a cell as a vertical tab."""
+    quote = "Read it.\x0bThen stop"
+    tool.read |= {"text": f"| {quote}. | One |\nThe last line.\n"}
+    _, result = tool.doc(records={"fast-clarify": answered(finding(quote))})
+    assert f"[s1] | {quote}. | One |\n[s2] The last line." in tool.briefs["fast-clarify"]
+    assert [change["find"] for change in tool.changes()] == [quote] and result["unplaced"] == []
 
 
 def test_a_code_block_is_one_sentence_whatever_its_lines_hold(tool):

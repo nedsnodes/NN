@@ -53,6 +53,7 @@ We use many named agents, so that problems can be solved by agents with focused 
 | `operations_manager` | Keeping NN running (operations\_\_AA). Setup, maintenance and efficiency have their own managers. | yes |
 | `marketing_manager` | The website and our other public writing (marketing\_\_AA). | yes |
 | `external_projects_manager` | Making `NN` a harness that develops and improves other projects, not only itself: the plan, the boundary between `NN` and a project, and the work on each project (external\_projects\_\_AA). | yes |
+| `external_benchmarks_manager` | Competing in public benchmarks with `NN` as the harness: which ones `NN` enters, what `NN` needs to run there, and the trials, entries and results (external\_benchmarks\_\_AA). | yes |
 | `setup_manager` | Setting NN up on its machines, upgrades and removal (setup\_\_AA). | yes |
 | `benchmark_systems_manager` | Measuring what works best: experiments and A/B tests of our own methods (benchmark\_systems\_\_AA). | yes |
 | `glossaries_manager` | The words NN uses and where they are defined (glossaries\_\_AA). | yes |

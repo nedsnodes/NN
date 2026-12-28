@@ -18,7 +18,7 @@ from typing import TYPE_CHECKING, Any
 
 import httpx
 
-from nn_gdocs.doc_text_index import _flatten_tabs
+from nn_gdocs.doc_body_elements__common import _flatten_tabs
 from nn_gdocs.docs_text_find import NOTE_MARK_RE, READS_AT_ONCE, _about, _View, link_addresses
 from nn_gdocs.junk_doc_check import EXPORTS_AT_ONCE, docs_to_search
 from nn_gdocs.nn_agents_config import nn_folder

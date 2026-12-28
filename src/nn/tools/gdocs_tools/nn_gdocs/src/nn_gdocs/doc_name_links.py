@@ -19,16 +19,11 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any, Literal
 
-from nn_gdocs.doc_text_index import (
-    SHORT_LINK_RE,
-    TextAround,
-    _has_deletion_marker,
-    build_char_index_map,
-    fence_after,
-    header_lines_in_text,
-    select_tab,
-    utf16_len,
-)
+from nn_gdocs.doc_body_elements__common import _has_deletion_marker, select_tab, utf16_len
+from nn_gdocs.doc_header_lines__common import header_lines_in_text
+from nn_gdocs.doc_paragraph_marks__common import fence_after
+from nn_gdocs.doc_paragraph_place__common import TextAround
+from nn_gdocs.doc_text_index import SHORT_LINK_RE, build_char_index_map
 
 KEPT_MAX_AGE = timedelta(hours=1)
 # Many of these docs hold a file's exact source, or belong to one agent that rewrites them often.
