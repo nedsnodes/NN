@@ -14,7 +14,11 @@ def write_line(entry: dict, worktree: Path) -> str:
     path = shlex.quote(str(worktree / entry["path"]))
     ids = ", ".join(finding["id"] for finding in entry["findings"] if "id" in finding)
     about = f"\n  ID of the finding: {ids}" if ids else ""
-    return f'{_say(entry, worktree)}{about}\n  To keep it at {entry["path"]} instead: {KEEP_COMMAND} {path} --reason "..."'
+    is_reminder = entry["action"] == "remind"
+    rule = f" --rule {entry['findings'][0]['rule']}" if is_reminder else ""
+    same_file = "Only if its parts belong together in one file, say why, and nobody is reminded of it again"
+    disagree = same_file if is_reminder else f"To keep it at {entry['path']} instead"
+    return f'{_say(entry, worktree)}{about}\n  {disagree}: {KEEP_COMMAND} {path}{rule} --reason "..."'
 
 
 def _say(entry: dict, worktree: Path) -> str:
@@ -25,6 +29,8 @@ def _say(entry: dict, worktree: Path) -> str:
     path, right = entry["path"], entry["right_path"]
     why = " ".join(finding["message"] for finding in entry["findings"])
     old, new = (shlex.quote(str(worktree / name)) for name in (path, entry.get("to") or right or path))
+    if entry["action"] == "remind":
+        return f"- {path}: {why}"
     if entry.get("done") == "moved":
         return f"- Moved {path} to {right}. {why} Change whatever names the old path."
     if entry.get("done") == "set_aside":

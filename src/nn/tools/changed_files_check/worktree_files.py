@@ -157,8 +157,10 @@ def is_unfinished(worktree: Path) -> bool:
     return any((folder / name).exists() for name in UNFINISHED)
 
 
-def list_new_files(worktree: Path, known: Collection[str]) -> tuple[set[str], set[str]] | None:
-    """All untracked files, and the new files: untracked ones and those that the branch adds, without moved ones.
+def list_new_files(worktree: Path, known: Collection[str]) -> tuple[set[str], set[str], set[str]] | None:
+    """All untracked files; the new files: untracked ones and those that the branch adds, without moved ones; and the files whose text the branch changes.
+
+    One that was moved and changed too much for Git to see the move is among the last.
 
     known: the paths where this session has seen a file. A file counts as moved if one of the same name is gone from there,
     from the last commit or from main. None while a merge or the like is unfinished.
@@ -170,19 +172,23 @@ def list_new_files(worktree: Path, known: Collection[str]) -> tuple[set[str], se
         return None
     gone_names = {path.rpartition("/")[2] for path in fields[1::2]}
     untracked = set(list_paths(worktree, "ls-files", "--others", "--exclude-standard"))
-    added = set()
+    added, changed = set(), set()
     gone_names |= {path.rpartition("/")[2] for path in known if not (worktree / path).exists()}
-    fields = iter(list_paths(worktree, "diff", "--name-status", "--find-renames", "--diff-filter=ADR", "--merge-base", "origin/main"))
+    fields = iter(list_paths(worktree, "diff", "--name-status", "--find-renames", "--diff-filter=ADMR", "--merge-base", "origin/main"))
     for status in fields:
         path = next(fields)
         if status == "A":
             added.add(path)
         elif status == "D":
             gone_names.add(path.rpartition("/")[2])
+        elif status == "M":
+            changed.add(path)
         else:
-            next(fields)  # a rename's new path
+            new_path = next(fields)
+            if status != "R100":  # moved, with the same text
+                changed.add(new_path)
     new = {path for path in untracked | added if path.rpartition("/")[2] not in gone_names}
-    return untracked, new
+    return untracked, new, changed | (added - new)
 
 
 if __name__ == "__main__":

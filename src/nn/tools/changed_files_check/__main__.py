@@ -72,11 +72,11 @@ def run_check_changes(is_staged: bool, base: str | None, folder: Path, home: Pat
     return output
 
 
-def run_keep_file(path: str, reason: str, folder: Path, home: Path) -> dict:
+def run_keep_file(path: str, reason: str, folder: Path, home: Path, rule: str | None = None) -> dict:
     if Path(path).is_absolute():  # the notes give it so, and the caller may be in another folder
         folder = next(parent for parent in Path(path).parents if parent.is_dir())
     top = find_top(folder)
-    return keep_file(get_repo_path(path, top), reason, top, home)
+    return keep_file(get_repo_path(path, top), reason, top, home, rule=rule)
 
 
 def mark_false_alarm(finding_id: str, home: Path) -> dict:
@@ -141,6 +141,7 @@ def build_parser() -> ToolArgumentParser:
     )
     command.add_argument("path", metavar="PATH", help=f"where the file was made: {path_help}")
     command.add_argument("--reason", required=True, type=read_reason, help="one sentence: why the file belongs there although the rule says otherwise")
+    command.add_argument("--rule", help="the one rule that the reason answers, as a note names it (default: all rules about the file's path that it breaks)")
     command = add(
         "mark_false_alarm",
         "For the owner of a rule: count a finding as a false alarm. Exit 0 if it is marked, 1 if no finding has this ID, 2 if it could not tell. "
@@ -160,7 +161,7 @@ def main(arguments: list[str] | None = None, folder: Path | None = None, home: P
         elif given.command == "check_changes":
             output = run_check_changes(given.staged, given.base, folder, home)
         elif given.command == "keep_file":
-            output = run_keep_file(given.path, given.reason, folder, home)
+            output = run_keep_file(given.path, given.reason, folder, home, given.rule)
         elif given.command == "mark_false_alarm":
             output = mark_false_alarm(given.id, home)
         else:

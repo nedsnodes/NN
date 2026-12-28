@@ -26,6 +26,7 @@ class RuleSet:
     module: str
     owner: str
     callers: frozenset[Caller]
+    judges_changed_files: bool = False  # the hook gives it the files that the branch changes too, at each call until it finds something
 
 
 RULE_SETS = (  # they run in this order
@@ -35,6 +36,7 @@ RULE_SETS = (  # they run in this order
         "directory_structure_manager",
         frozenset({"hook", "commit", "merge", "check_path"}),
     ),
+    RuleSet("program_file_length", "nn.tools.program_file_length.program_file_length", "tools_manager", frozenset({"hook"}), judges_changed_files=True),
 )
 
 

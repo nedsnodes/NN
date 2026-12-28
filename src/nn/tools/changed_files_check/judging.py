@@ -107,8 +107,8 @@ def _agree(findings: list[dict]) -> dict:
     places = sorted(right_paths - {None})
     if len(places) > 1:
         return {"action": "tell", "right_path": None, "other_paths": places}
-    if actions == {"set_aside"}:
-        return {"action": "set_aside", "right_path": None, "other_paths": []}
+    if actions in ({"set_aside"}, {"remind"}):
+        return {"action": actions.pop(), "right_path": None, "other_paths": []}
     return {"action": "move" if actions == {"move"} else "tell", "right_path": places[0] if places and None not in right_paths else None, "other_paths": []}
 
 
