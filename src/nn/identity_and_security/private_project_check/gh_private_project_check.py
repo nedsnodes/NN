@@ -3,7 +3,11 @@
 
 Installed as ~/.local/bin/gh, a link to ~/NN's copy of this file, so a branch can't change its own check:
     ln -s ~/NN/src/nn/identity_and_security/private_project_check/gh_private_project_check.py ~/.local/bin/gh
-~/.local/bin must come before the folder of the real gh on PATH. On a machine without a list of private projects (private_project_check.py says
+~/.local/bin must come before the folder of the real gh on PATH. An agent with a GitHub App of its own has a gh shim that names the gh to run in
+full, so after making the link, have every such shim written again (write_named_agent_gh_shim in named_agent_github_app.py; agent_systems_manager
+does it). Until then those agents, and any that they start, aren't checked.
+
+On a machine without a list of private projects (private_project_check.py says
 where it is), and for a call that only reads, it runs the real gh at once. Any call that it doesn't know as reading counts as writing: then it
 checks every argument, every file that an argument names, and stdin where an argument says to read it. If it finds something, or can't check,
 it runs nothing, says why on stderr, and exits 1. Otherwise the real gh runs in its place, with the same arguments and the same stdin.
