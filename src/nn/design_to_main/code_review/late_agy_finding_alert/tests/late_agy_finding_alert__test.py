@@ -163,6 +163,14 @@ def test_the_first_answer_counts_even_if_a_later_one_on_the_same_commit_approves
     setting.assert_nothing_new()
 
 
+def test_a_later_answer_with_a_serious_finding_does_not_count(setting):
+    setting.answer_without_agy()
+    setting.review(answer())
+    setting.review(answer("request_changes", IMPORTANT))
+    assert len(setting.review_log.read_text().splitlines()) == 2
+    setting.assert_nothing_new()
+
+
 def test_a_commit_waits_for_agys_own_answer_about_it(setting):
     setting.answer_without_agy()
     setting.assert_nothing_new()

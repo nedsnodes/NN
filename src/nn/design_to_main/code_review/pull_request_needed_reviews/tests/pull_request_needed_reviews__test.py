@@ -867,6 +867,13 @@ SECOND_LOOK_FAILS = {
         "incomplete",
         ["codex", "codex", "agy", "agy"],
     ),
+    "codex on a new commit, and agy, which had to review it too, approved the same description and approves now": (
+        [posted("codex", NO, OLD), posted("agy", NO, OLD), was("claude", YES), was("codex", NO), was("agy", YES)],
+        "",
+        {"codex": FAILS},
+        YES,
+        ["codex", "codex", "agy"],
+    ),
     "codex on a new commit, and agy, which had to review it too, approved the same description": (
         [posted("codex", NO, OLD), posted("agy", NO, OLD), was("claude", YES), was("codex", NO), was("agy", YES)],
         "",
