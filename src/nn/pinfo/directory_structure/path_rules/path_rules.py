@@ -17,7 +17,6 @@ GLOSSARY = "src/nn/pinfo/glossaries/docs/NN_glossary.md"
 ROSTER = "src/nn/agent_systems/named_agents/agents_roster.md"
 REPO_CODE_FOLDER = "src/nn"
 TEST_SUBTYPES = {"test", "outside_dependency_test"}
-OUTSIDE_TESTS_FOLDER = "src/nn/test_systems/outside_dependency_tests"  # for those of no other subsystem: test_systems__HLD, section 3
 DOCS_SUBTYPES = {"HLD", "contract", "runbook", "test_plan"}
 NOT_DOCS_SUBTYPES = {"AA", "prompt", "instructions", "list", "skills"}
 OUTSIDE_NAMES = {"__init__.py", "__main__.py", "conftest.py", "package-lock.json", "README.md"}  # a language or outside tool requires them
@@ -93,7 +92,7 @@ def check_new_path(folder: str, name: str, subtypes: Collection[str], agent_name
         subtype = parts[-1] if parts else ""
     folders = folder.split("/")
     right_folder = folder
-    if extension == "py" and subtype in TEST_SUBTYPES and "tests" not in folders and (subtype, folder) != ("outside_dependency_test", OUTSIDE_TESTS_FOLDER):
+    if extension == "py" and subtype in TEST_SUBTYPES and "tests" not in folders:
         rules.append("tests_folder")
         certain = certain and not {"docs", "src"} & set(folders[1:])  # the subsystem's own folder is further up
         right_folder = f"{folder}/tests"
