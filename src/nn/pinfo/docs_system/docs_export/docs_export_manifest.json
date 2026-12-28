@@ -1,7 +1,10 @@
 {
   "files": {
     "NN__AA.md": {
-      "applied_suggestion_ids": []
+      "applied_suggestion_ids": [
+        "suggest.d0lsvnz8e42m",
+        "suggest.w7pid4xd48w4"
+      ]
     },
     "src/nn/agent_systems/agent_instructions/agent_instruction_masters__list.md": {
       "applied_suggestion_ids": []
@@ -102,6 +105,12 @@
       "applied_suggestion_ids": []
     },
     "src/nn/design_to_main/merge/docs/merge__HLD.md": {
+      "applied_suggestion_ids": []
+    },
+    "src/nn/external_benchmarks/external_benchmarks__AA.md": {
+      "applied_suggestion_ids": []
+    },
+    "src/nn/external_projects/external_projects__AA.md": {
       "applied_suggestion_ids": []
     },
     "src/nn/identity_and_security/docs/github_accounts_and_tokens__HLD.md": {
