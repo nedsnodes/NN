@@ -41,7 +41,6 @@ WHAT_TO_DO = [
     "follow-up",
     "agent_tasks__list",
     "skip",
-    "push an empty commit",
     "needed-reviews",
     "is merged",
     "new pull request",
