@@ -97,7 +97,7 @@ def run_records_cloud_copy_cli(
         if args.command == "encryption_key_make":
             return encryption_key_make(files, run, terminal, public_key_file)
         if args.command == "restore_all":
-            return restore_all(run, terminal, args.to)
+            return restore_all(run, terminal, args.to, on_mac=platform() == "darwin")
         return restore_test(files, run, terminal, args.file)
 
     try:
