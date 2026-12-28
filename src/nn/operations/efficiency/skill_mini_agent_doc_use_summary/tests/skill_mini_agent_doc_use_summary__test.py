@@ -138,8 +138,9 @@ def machine(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Machine:
 
 
 def user_message(text: str, at: str = IN_WEEK, entrypoint: str = "cli", origin: str = "human") -> JSONObject:
-    """A message that begins a turn. The origin of one from a program is ""."""
+    """A message that begins a turn. The origin of one from a program is "", and only one from an agent (peer) has isMeta."""
     return {
+        **({"isMeta": True} if origin == "peer" else {}),
         **({"origin": {"kind": origin}} if origin else {}),
         "type": "user",
         "timestamp": at,
@@ -208,6 +209,12 @@ def bash_call(call_id: str, command: str, **options: Any) -> list[JSONObject]:
 
 def read_doc(title: str, text: str = "Text of the doc.") -> list[JSONObject]:
     return tool_call(f"read-{title}", "Read", {"file_path": f"/repo/src/nn/x/docs/{title}.md"}, text=text)
+
+
+def loaded_doc(title: str, text: str) -> JSONObject:
+    """A doc that Claude Code loads by itself."""
+    file = {"type": "file", "filename": f"/repo/src/nn/x/docs/{title}.md", "content": {"file": {"content": text}}}
+    return {"type": "attachment", "timestamp": IN_WEEK, "entrypoint": "cli", "attachment": file}
 
 
 def requests(prefix: str, count: int) -> list[JSONObject]:
@@ -283,6 +290,7 @@ def test_an_ordinary_run_sums_up_the_last_finished_week_and_changes_no_input(mac
             {"id": "picture", "name": "a_picture", "mimeType": "image/png", "folder": "marketing"},
             {"id": "archived", "name": "archived__AA", "folder": "archived/docs"},
             {"id": "temp", "name": "temp__AA", "folder": "temp"},
+            {"id": "trial", "name": "trial_page", "folder": "tools/docs"},
         ],
     )
 
@@ -301,7 +309,7 @@ def test_an_ordinary_run_sums_up_the_last_finished_week_and_changes_no_input(mac
     no_use_found = json.dumps(summary["no_use_found"])
     for name in ("unused_skill", "unused_kind", "unused__AA"):
         assert f'"{name}"' in no_use_found
-    for name in ("merge", "cold_reader", "used__AA", "a_picture", "archived__AA", "temp__AA"):
+    for name in ("merge", "cold_reader", "used__AA", "a_picture", "archived__AA", "temp__AA", "trial_page"):
         assert f'"{name}"' not in no_use_found
     assert run.sent == []
     assert machine.inputs() == before
@@ -355,6 +363,8 @@ def test_every_way_of_reading_a_doc_counts_and_a_failed_read_does_not(machine: M
         "by_less": f"less {path}/by_less.md",
         "by_awk": f"awk '/rule/' {path}/by_awk.md",
         "by_git_show": "git show origin/main:src/nn/x/docs/by_git_show.md",
+        "mac_claude__instructions": "cat /Users/someone/.claude/CLAUDE.md",
+        "ned_box_claude__instructions": "cat /home/someone/.claude/CLAUDE.md",
     }
     lines = [line for name, command in commands.items() for line in bash_call(name, command)]
     lines += tool_call("read", "Read", {"file_path": f"{path}/by_read.md"})
@@ -414,13 +424,15 @@ def test_trials_and_claude_p_and_replays_are_left_out_but_test_agents_are_not(
         mini_agent_run("counted", "run_cold_read"),
         mini_agent_run("evaluated", "agent_eval_run"),
         mini_agent_run("replayed", "pull_request_review_replay"),
+        mini_agent_run("tool-message-tried-out", "run_tool_message"),
+        {**mini_agent_run("tool-message-by-a-timer", "run_tool_message"), "started_by": "nn-check.service"},
     )
 
     assert machine.summarize(FakeRun([])) == 0
 
     summary = machine.summary()
     assert uses(summary, "skill") == {"by_test_manager": 1, "by_test_systems": 1}
-    assert uses(summary, "mini_agent") == {"counted": 1}
+    assert uses(summary, "mini_agent") == {"counted": 1, "tool-message-by-a-timer": 1}
 
 
 def test_a_line_still_being_written_is_skipped_and_counted(machine: Machine, capsys: pytest.CaptureFixture[str]) -> None:
@@ -493,7 +505,7 @@ def test_the_logs_of_reviews_and_of_documentation_expert_count_with_their_tokens
     machine.write_log(
         machine.gate_logs / "pull_request_review.jsonl",
         {**other_review, "family": "gemini", "model": "gemini-4-neon-high", "usage": gemini_usage},
-        {**other_review, "family": "gpt", "model": "gpt-6.3-astra", "usage": gpt_usage},
+        {**other_review, "family": "gpt", "model": "gpt-6.3-astra", "usage": gpt_usage, "cost_usd": 9.0},
         {**other_review, "family": "claude", "model": MODEL, "usage": {}},
     )
     machine.write_log(
@@ -525,16 +537,7 @@ def test_a_text_costs_its_loading_and_each_later_request_until_a_compaction(mach
     first_model = call["message"]["model"] = "claude-haiku-5-5"
     skill_words = text_line["message"]["content"][0]["text"].ljust(4_000_000, "x")
     text_line["message"]["content"][0]["text"] = skill_words
-    loaded = {
-        "type": "attachment",
-        "timestamp": IN_WEEK,
-        "entrypoint": "cli",
-        "attachment": {
-            "type": "file",
-            "filename": "/repo/src/nn/x/docs/loaded__AA.md",
-            "content": {"file": {"content": "x" * 2_000_000}},
-        },
-    }
+    loaded = loaded_doc("loaded__AA", "x" * 2_000_000)
     listing = {**loaded, "attachment": {"type": "skill_listing", "content": "x" * 1_200_000}}
     machine.add_transcript(
         "tools_manager",
@@ -604,7 +607,9 @@ def test_led_by_names_what_stood_last_in_the_turn_when_the_agent_made_the_call(m
         "tools_manager",
         "s1",
         [
-            user_message("Use the merge skill. Read first__AA, then after_a_reminder__AA. Leave named_earlier__AA and counterpart__AA. Then audit it."),
+            user_message(
+                "Use the merge skill. Read first__AA, then after_a_reminder__AA. Leave named_earlier__AA and counterpart__AA. Read after_a_compaction__AA. Then audit it."
+            ),
             {**first_call, "message": both},
             first_result,
             second_result,
@@ -615,6 +620,10 @@ def test_led_by_names_what_stood_last_in_the_turn_when_the_agent_made_the_call(m
             *read_doc("part__AA"),
             *skill_call("skill", "merge"),
             *skill_call("bare_word", "audit"),
+            compaction(),
+            {**user_message("Summary: read in_the_summary__AA.", origin=""), "isCompactSummary": True},
+            *read_doc("in_the_summary__AA"),
+            *read_doc("after_a_compaction__AA"),
             user_message("Go on.", origin=""),
             *read_doc("named_earlier__AA"),
             user_message("Read from_an_agent__AA.", origin="peer"),
@@ -628,6 +637,8 @@ def test_led_by_names_what_stood_last_in_the_turn_when_the_agent_made_the_call(m
         "queued__AA": "message from an agent",
         "after_a_reminder__AA": "user",
         "part__AA": "own choice",
+        "in_the_summary__AA": "own choice",
+        "after_a_compaction__AA": "user",
         "named_earlier__AA": "own choice",
         "from_an_agent__AA": "message from an agent",
     }
@@ -640,3 +651,58 @@ def test_led_by_names_what_stood_last_in_the_turn_when_the_agent_made_the_call(m
     assert {title: entry["led_by"] for title, entry in summary["doc"].items()} == {title: {leader: 1} for title, leader in led_by.items()}
     assert summary["doc"]["after_a_reminder__AA"]["turn_started_by"] == {"user": 1}
     assert summary["doc"]["named_earlier__AA"]["turn_started_by"] == {"program": 1}
+    assert summary["doc"]["from_an_agent__AA"]["turn_started_by"] == {"message from an agent": 1}
+
+
+def test_uses_file_has_each_use_in_the_days_given_with_its_figures(machine: Machine, capsys: pytest.CaptureFixture[str]) -> None:
+    machine.add_transcript(
+        "tools_manager",
+        "s1",
+        [
+            loaded_doc("loaded__AA", "x" * 2_000_000),
+            user_message("Read wanted__AA."),
+            *read_doc("wanted__AA", "x" * 4_000_000),
+            *requests("later", 3),
+        ],
+    )
+    machine.add_transcript(
+        "docs_manager",
+        "s2",
+        [
+            *bash_call("before", "cat /repo/docs/before__AA.md", at="2026-12-15T23:59:59.000Z"),
+            *bash_call("after", "cat /repo/docs/after__AA.md", at="2026-12-17T00:00:00.000Z"),
+        ],
+    )
+    machine.add_mini_agent_runs({**mini_agent_run("cold_reader", "run_cold_read"), "started_by": "nn-check.service"})
+    uses_file = machine.root / "uses.jsonl"
+    run = FakeRun(["loaded__AA", "wanted__AA", "before__AA", "after__AA"])
+
+    assert machine.summarize(run, "--since", "2026-12-16", "--until", "2026-12-17", "--uses_file", str(uses_file)) == 0
+
+    printed = json.loads(capsys.readouterr().out)
+    assert (printed["since"], printed["until"], printed["uses"]) == ("2026-12-16", "2026-12-17", 3)
+    assert Path(printed["summary_file"]).name == "2026-12-16_to_2026-12-17.json"
+    lines = {line["name"]: line for line in map(json.loads, uses_file.read_text().splitlines())}
+    assert sorted(lines) == ["cold_reader", "loaded__AA", "wanted__AA"]
+    in_session = {"kind": "doc", "agent": "tools_manager", "session": "s1", "in_subagent": False}
+    expected = {
+        "wanted__AA": {**in_session, "chosen": True, "led_by": "user", "turn_started_by": "user", "model": MODEL, "tokens": 1_000_000},
+        "loaded__AA": {**in_session, "chosen": False, "tokens": 500_000},
+        "cold_reader": {
+            "kind": "mini_agent",
+            "turn_started_by": "nn-check.service",
+            "led_by": "program run_cold_read",
+            "model": "claude-haiku-5-5",
+            "effort": "low",
+            "price": 0.01,
+            "seconds": 4.0,
+            "state": "answered",
+        },
+    }
+    for name, fields in expected.items():
+        assert {key: lines[name][key] for key in fields} == fields
+    assert not lines["cold_reader"]["agent"]
+    for name, later_requests in (("wanted__AA", 2), ("loaded__AA", 3)):
+        tokens = lines[name]["tokens"]
+        assert lines[name]["price"] == pytest.approx(price_of_text(tokens), abs=0.005)
+        assert lines[name]["later_price"] == pytest.approx(later_price_of_text(tokens, later_requests), abs=0.005)
