@@ -1553,7 +1553,7 @@ def google(_tool_modules: tuple[Path, dict[str, Any]], tmp_path: Path, monkeypat
     """The fake Google, wired to the command and the MCP server, with a signed-in account."""
     home, modules = _tool_modules
     for child in home.iterdir():
-        shutil.rmtree(child) if child.is_dir() else child.unlink()
+        shutil.rmtree(child) if child.is_dir() and not child.is_symlink() else child.unlink()
     agent_accounts = home / ".config/nedsnodes/human-edits-watch.json"
     agent_accounts.parent.mkdir(parents=True)
     agent_accounts.write_text(json.dumps({"ignore_display_names": [AGENT]}))
@@ -1564,6 +1564,7 @@ def google(_tool_modules: tuple[Path, dict[str, Any]], tmp_path: Path, monkeypat
     for name in [n for n in os.environ if n.startswith("NN_GDOCS_")]:
         monkeypatch.delenv(name)
     monkeypatch.delenv("NN_AGENT_NAME", raising=False)  # an agent that runs the tests has it, and it changes headers
+    monkeypatch.delenv("CLAUDE_CODE_SESSION_ID", raising=False)  # the same agent has it, and with it read can print a writing guide
     monkeypatch.setenv("HOME", str(home))
     monkeypatch.setenv("NN_GDOCS_CONFIG_DIR", str(tmp_path / "config"))
     monkeypatch.setenv("NN_GDOCS_ACCOUNT", ACCOUNT)
