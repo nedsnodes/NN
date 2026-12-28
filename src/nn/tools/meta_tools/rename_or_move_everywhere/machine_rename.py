@@ -371,8 +371,10 @@ def wake_daemon_warning(job: Job) -> list[str]:
     if not any(rename.kind == AGENT for rename in job.renames):
         return []
     return [
-        (f"{WAKE_DAEMON} may be stopped, so that no parked agent on ned-box can be woken. Don't start it by hand, because it could start an agent whose files "
-        "aren't ready. It starts when this command, or undo, has run to its end.")
+        (
+            f"{WAKE_DAEMON} may be stopped, so that no parked agent on ned-box can be woken. Don't start it by hand, because it could start an agent whose files "
+            "aren't ready. It starts when this command, or undo, has run to its end."
+        )
     ]
 
 
