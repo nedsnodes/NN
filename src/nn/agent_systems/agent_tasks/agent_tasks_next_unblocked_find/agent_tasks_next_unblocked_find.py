@@ -5,7 +5,7 @@ table, and prints one JSON object listing the tasks that are open (not $agent_ta
 $agent_task_dropped) and unblocked (every #blocked_by task is done or dropped, or no longer in the table,
 because the rows of finished tasks are deleted; a warning names such an ID; the reserved blocker
 IDs user, meaning "waits on the user's answer", and event, meaning "waits on what the row's next step names",
-always block), optionally only those of
+always block, and so do a date and a pull request, which agent_task_waits_check takes out), optionally only those of
 one --owner, or only those --pickable-by one named agent may take (agent_tasks__HLD §4: its
 own rows, plus unclaimed rows at $agent_task_priced or later whose ratio is at least
 AGENT_TASK_PICK_MIN_RATIO). Blockers are resolved against the whole table before the owner filter, so a task blocked by
@@ -26,9 +26,11 @@ import subprocess
 import sys
 from collections.abc import Callable
 from dataclasses import dataclass, field
+from datetime import datetime
 from pathlib import Path
 from typing import Any
 
+from nn.agent_systems.named_agents.named_agent_session_dialog import PACIFIC
 from nn.common.command_frame__common import ToolArgumentParser, print_tool_output
 from nn.common.nn_agents_config__common import NnAgentsConfigError, nn_agents_config_path, read_nn_agents_config
 from nn.pinfo.docs_system.docs_export.docs_export import resolve_nn_gdocs_bin
@@ -53,13 +55,17 @@ AGENT_TASK_CLOSED_STATES = ("agent_task_done", "agent_task_dropped")
 AGENT_TASK_MAYBE_UNPRICED_STATES = ("agent_task_proposed", *AGENT_TASK_CLOSED_STATES)  # done: a small job that only waited has no price
 AGENT_TASK_UNCLAIMED_OWNER = "unclaimed"
 # Reserved #blocked_by IDs (agent_tasks__HLD §2), which always block and are never task IDs: "waits on the user's answer",
-# and "waits on something else outside the table, such as another agent, a merge or a date".
+# and "waits on something else outside the table, such as another agent's work".
 AGENT_TASK_RESERVED_BLOCKERS = ("user", "event")
 # "The benefit far exceeds the cost" (agent_tasks__HLD §3), as the bar an unclaimed row must clear to be taken unasked.
 AGENT_TASK_PICK_MIN_RATIO = 5.0
 AGENT_TASKS_TABLE_HEADER = ("id", "title", "owner", "$task_progress", "#blocked_by", "nn_savings", "nn_cost", "next step")
 
-_TASK_ID_RE = re.compile(r"^[a-z0-9]+(?:-[a-z0-9]+)*$")
+_TASK_ID_RE = re.compile(r"^(?=.*[a-z])[a-z0-9]+(?:-[a-z0-9]+)*$")
+# What looks like a pull request or a date is never a task ID, also when it isn't a valid one, such as pr-700 or 2027-02-30.
+_PULL_REQUEST_OR_DATE_FORM_RE = re.compile(r"pr-[0-9]+|[0-9]{4}-[0-9]{2}-[0-9]{2}(?:t[0-9]{2}:[0-9]{2})?", re.IGNORECASE)
+_PULL_REQUEST_RE = re.compile(r"PR-([1-9][0-9]*)")
+_DATE_HOUR = 9  # a date without a time has come at 09:00
 _PRICE_RE = re.compile(r"^(?P<about>about\s+)?(?P<amount>\d+(?:\.\d+)?)$", re.IGNORECASE)
 _MARKDOWN_LINK_RE = re.compile(r"\[([^\]]*)\]\([^)\s]*\)")
 _CELL_END_RE = re.compile(r"(?<!\\)\|")  # nn-gdocs read writes a | that is part of a cell as \|
@@ -88,6 +94,8 @@ class AgentTask:
     nn_cost: float | None
     price_is_estimate: bool
     next_step: str
+    blocked_by_cell: str = ""  # the words of the whole cell
+    blocker_errors: tuple[str, ...] = ()  # one for each entry of #blocked_by that breaks a rule
 
     @property
     def ratio(self) -> float | None:
@@ -103,6 +111,7 @@ class AgentTasksTable:
     tasks: list[AgentTask]
     errors: list[str]
     bad_ids: frozenset[str]
+    tasks_with_bad_blockers: list[AgentTask]  # the rows in which only #blocked_by breaks a rule
 
 
 @dataclass
@@ -152,6 +161,39 @@ def _parse_price(cell: str, task_id: str, column: str) -> tuple[float, bool] | N
     return float(match.group("amount")), bool(match.group("about"))
 
 
+def read_pull_request_blocker(blocker: str) -> int | None:
+    """The number of the pull request that an entry of #blocked_by names, or None if it names none."""
+    match = _PULL_REQUEST_RE.fullmatch(blocker)
+    return int(match[1]) if match else None
+
+
+def read_date_blocker(blocker: str) -> datetime | None:
+    """The moment that an entry of #blocked_by names, or None if it names none."""
+    if not _PULL_REQUEST_OR_DATE_FORM_RE.fullmatch(blocker):
+        return None  # strptime alone would also take 2027-1-2
+    try:
+        if "T" in blocker:
+            return datetime.strptime(blocker, "%Y-%m-%dT%H:%M").replace(tzinfo=PACIFIC)
+        return datetime.strptime(blocker, "%Y-%m-%d").replace(hour=_DATE_HOUR, tzinfo=PACIFIC)
+    except ValueError:
+        return None
+
+
+def names_pull_request_or_date(blocker: str) -> bool:
+    return read_pull_request_blocker(blocker) is not None or read_date_blocker(blocker) is not None
+
+
+def _find_blocker_error(blocker: str, task_id: str) -> str | None:
+    if blocker == task_id:
+        return f"Task {task_id} lists itself in #blocked_by. Remove it there."
+    if names_pull_request_or_date(blocker) or (_TASK_ID_RE.match(blocker) and not _PULL_REQUEST_OR_DATE_FORM_RE.fullmatch(blocker)):
+        return None
+    return (
+        f'Task {task_id}: #blocked_by holds "{blocker}", which is not a kebab-case task ID, user, event, a pull request such as PR-700, '
+        "or a date such as 2027-01-02 or 2027-01-02T14:00. Fix it in the doc."
+    )
+
+
 def _parse_agent_task_row(cells: list[str], line_number: int) -> AgentTask:
     if len(cells) != len(AGENT_TASKS_TABLE_HEADER):
         raise AgentTasksError(
@@ -160,9 +202,10 @@ def _parse_agent_task_row(cells: list[str], line_number: int) -> AgentTask:
         )
     raw_id, title, raw_owner, raw_state, raw_blocked_by, raw_savings, raw_cost, next_step = cells
     task_id = _unlink(raw_id)
-    if not _TASK_ID_RE.match(task_id):
+    if not _TASK_ID_RE.match(task_id) or _PULL_REQUEST_OR_DATE_FORM_RE.fullmatch(task_id):
         raise AgentTasksError(
-            f'Line {line_number}: task ID "{task_id}" is not a kebab-case ID (lowercase letters, digits and single hyphens). Fix it in the doc.'
+            f'Line {line_number}: task ID "{task_id}" is not a kebab-case ID (lowercase letters, digits and single hyphens, '
+            "with at least one letter, and not in the form of a pull request or a date). Fix it in the doc."
         )
     owner = _unlink(raw_owner)
     if not owner:
@@ -175,9 +218,6 @@ def _parse_agent_task_row(cells: list[str], line_number: int) -> AgentTask:
         blocked_by: tuple[str, ...] = ()
     else:
         blocked_by = tuple(part.strip().removeprefix("#") for part in blocked_by_cell.split(",") if part.strip())
-    for blocker in blocked_by:
-        if not _TASK_ID_RE.match(blocker):
-            raise AgentTasksError(f'Task {task_id}: #blocked_by holds "{blocker}", which is not a kebab-case task ID, user or event. Fix it in the doc.')
     savings = _parse_price(_unlink(raw_savings), task_id, "NN_savings")
     cost = _parse_price(_unlink(raw_cost), task_id, "NN_cost")
     if (savings is None) != (cost is None):
@@ -198,6 +238,8 @@ def _parse_agent_task_row(cells: list[str], line_number: int) -> AgentTask:
         nn_cost=cost[0] if cost else None,
         price_is_estimate=bool((savings and savings[1]) or (cost and cost[1])),
         next_step=next_step,
+        blocked_by_cell=blocked_by_cell,
+        blocker_errors=tuple(error for blocker in dict.fromkeys(blocked_by) if (error := _find_blocker_error(blocker, task_id))),
     )
 
 
@@ -227,10 +269,13 @@ def read_agent_tasks_table(text: str) -> AgentTasksTable:
         if all(set(cell) <= {"-", ":", " "} for cell in cells):
             continue  # the separator row, or an empty row
         try:
-            tasks.append(_parse_agent_task_row(cells, offset))
+            task = _parse_agent_task_row(cells, offset)
         except AgentTasksError as error:
             errors.append(str(error))
             bad_ids.add(_unlink(cells[0]))
+        else:
+            tasks.append(task)
+            errors.extend(task.blocker_errors)
     ids = [task.task_id for task in tasks]
     duplicates = sorted({task_id for task_id in ids if ids.count(task_id) > 1})
     if duplicates:
@@ -240,11 +285,9 @@ def read_agent_tasks_table(text: str) -> AgentTasksTable:
         if reserved in ids:
             errors.append(f'"{reserved}" is reserved for #blocked_by and cannot be a task ID. Rename that task.')
             bad_ids.add(reserved)
-    for task in tasks:
-        if task.task_id in task.blocked_by:
-            errors.append(f"Task {task.task_id} lists itself in #blocked_by. Remove it there.")
-            bad_ids.add(task.task_id)
-    return AgentTasksTable([task for task in tasks if task.task_id not in bad_ids], errors, frozenset(bad_ids))
+    tasks_with_bad_blockers = [task for task in tasks if task.blocker_errors and task.task_id not in bad_ids]
+    bad_ids.update(task.task_id for task in tasks_with_bad_blockers)
+    return AgentTasksTable([task for task in tasks if task.task_id not in bad_ids], errors, frozenset(bad_ids), tasks_with_bad_blockers)
 
 
 def parse_agent_tasks_table(text: str) -> list[AgentTask]:
@@ -265,9 +308,9 @@ def agent_task_is_pickable_by(task: AgentTask, name: str) -> bool:
 
 
 def find_open_blockers(task: AgentTask, by_id: dict[str, AgentTask], bad_ids: frozenset[str] = frozenset()) -> list[str]:
-    """What task still waits on: its reserved blockers, its blockers that are open tasks in the table, and those whose row is bad."""
+    """What task still waits on: its reserved blockers, dates and pull requests, its blockers that are open tasks in the table, and those whose row is bad."""
     always_block = {*AGENT_TASK_RESERVED_BLOCKERS, *bad_ids}
-    return [b for b in task.blocked_by if b in always_block or (b in by_id and by_id[b].state not in AGENT_TASK_CLOSED_STATES)]
+    return [b for b in task.blocked_by if b in always_block or names_pull_request_or_date(b) or (b in by_id and by_id[b].state not in AGENT_TASK_CLOSED_STATES)]
 
 
 def find_agent_tasks_next_unblocked(
@@ -315,7 +358,7 @@ def find_agent_tasks_next_unblocked(
             f"Not yet priced, listed last: {', '.join(t.task_id for t in unpriced)}. Pricing one is its next step, unless it is a small job that was only waiting."
         )
     for task in candidates:
-        gone = [b for b in task.blocked_by if b not in by_id and b not in AGENT_TASK_RESERVED_BLOCKERS]
+        gone = [b for b in task.blocked_by if b not in by_id and b not in AGENT_TASK_RESERVED_BLOCKERS and not names_pull_request_or_date(b)]
         if gone:
             result.warnings.append(
                 f"Task {task.task_id}: #blocked_by names {', '.join(gone)}, not in the table, so counted as finished. "
