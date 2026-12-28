@@ -556,7 +556,7 @@ def build_parser() -> argparse.ArgumentParser:
         rp = sub.add_parser(
             name,
             help=mode_desc,
-            description=f"{mode_desc} Exit 0 if applied, 1 if doc/tab/text not found, the text occurs more than once, or the doc changed, 2 on error.",
+            description=f"{mode_desc} Exit 0 if applied, 1 if doc/tab/text not found, the text occurs more than once or holds words of a pending suggestion, or the doc changed, 2 on error.",
         )
         rp.add_argument("doc", help=DOC_HELP)
         rp.add_argument("--find", required=True, help="Exact substring to replace.")

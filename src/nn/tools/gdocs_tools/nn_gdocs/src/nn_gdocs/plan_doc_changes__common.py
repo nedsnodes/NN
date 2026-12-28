@@ -31,6 +31,7 @@ from nn_gdocs.doc_text_index import (
     text_snippet,
 )
 from nn_gdocs.find_new_suggestions__common import _style_suggestions, _suggestion_spans
+from nn_gdocs.nn_gdocs_errors import PendingSuggestionRefusedError
 from nn_gdocs.numbered_lines import ListItem, list_items, settle_insertion
 from nn_gdocs.parse_new_text__common import parse_new_text
 from nn_gdocs.plan_replacement__common import Replacement, plan_replacement
@@ -284,9 +285,7 @@ def plan_doc_changes(
         )
         is_unchanged_cell = op == "table_cell_set" and not loc.requests
         if touches_kind or (any(_overlaps(span, p) for p in pending) and not is_unchanged_cell):
-            plan.results.append(
-                _refuse(i, op, "overlaps_pending_suggestion", f"find text {find!r} touches a pending suggestion; resolve that suggestion first")
-            )
+            plan.results.append(_refuse(i, op, "overlaps_pending_suggestion", str(PendingSuggestionRefusedError(find))))
             continue
         if header_only and loc.text_pos is not None and not (op in ("replace", "insert_after", "insert_before") and _may_edit_directly(body, [loc])):
             plan.results.append(_refuse(i, op, "not_in_header", "the doc is #suggest and this is no longer a change to its header alone; send it again"))

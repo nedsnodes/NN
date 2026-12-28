@@ -38,6 +38,7 @@ from nn_gdocs.cold_read_check import check_cold_read, cold_read_line, cold_read_
 from nn_gdocs.comment_text_gone import comments_with_text_gone
 from nn_gdocs.doc_and_folder_ids__common import doc_url, extract_doc_and_tab, extract_doc_id, extract_folder_id, is_doc_title
 from nn_gdocs.doc_body_elements__common import TextRange, _tab_body, select_tab
+from nn_gdocs.doc_change_parts__common import _overlaps
 from nn_gdocs.doc_drive_values import DriveValues, parse_drive_values, shown_doc_values, text_fingerprint
 from nn_gdocs.doc_header_edit import (
     HEADER_DIRECT_REASON,
@@ -53,6 +54,7 @@ from nn_gdocs.doc_paragraph_place__common import ParagraphPlace, TextAround, par
 from nn_gdocs.doc_read_trim import threads_awaiting_agent
 from nn_gdocs.doc_text_index import body_end_index, body_ends_in_link, build_char_index_map, find_text_range
 from nn_gdocs.export_doc_markdown import render_accepted_markdown
+from nn_gdocs.find_new_suggestions__common import _suggestion_spans
 from nn_gdocs.google_api_errors import (
     _is_precondition_refusal,
     _is_rate_limit,
@@ -71,6 +73,7 @@ from nn_gdocs.nn_gdocs_errors import (
     DocFullError,
     ExportTargetExistsError,
     HeaderLossRefusedError,
+    PendingSuggestionRefusedError,
     RenameRefusedError,
     ReplyRefusedError,
     RevisionConflictError,
@@ -995,6 +998,9 @@ class GoogleDocsClient:
             tab_id_only=tab_id_only,
             skip_suggested_insertions=(write_mode == "EDIT"),
         )
+        doc_tab, _ = select_tab(raw, tab_id=effective_tab, id_only=tab_id_only)
+        if any(_overlaps((target.start_index, target.end_index), pending) for pending in _suggestion_spans(doc_tab)):
+            raise PendingSuggestionRefusedError(find)
         names = doc_name_linker(self, doc_id=doc_id, doc_title=str(raw.get("title") or ""))
         replacement = plan_replacement(
             raw, target, find=find, text=replace, preserve_link=preserve_link, names=names, tab_id=effective_tab, tab_id_only=tab_id_only
