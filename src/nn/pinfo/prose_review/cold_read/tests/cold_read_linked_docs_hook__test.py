@@ -27,6 +27,8 @@ TITLES = {
     "DOC6": "user_tasks__list",
     "DOC7": "Trial page",
     "DOC8": "trial",
+    "DOC9": "shared_page",
+    "DOC10": "shared_page",
 }
 TWO_REQUESTS = f"Please read [the plan]({DOC1_URL}).\nPlease open other_page__AA."  # a cold read and a missing link
 REPO_ROOT = next(folder for folder in Path(__file__).resolve().parents if (folder / "pyproject.toml").is_file())
@@ -43,6 +45,10 @@ def due(state="never", revision="R1", **more):
 def links_in(text):
     """The Markdown links to Google Docs in a text for the agent, or none if the reply went through."""
     return set(re.findall(r"\[([^\]]+)\]\(https://docs\.google\.com/document/d/([^/]+)/edit\)", text or ""))
+
+
+def asks_for_a_cold_read(text):
+    return "/cold-read" in text or "cold-read skill" in text
 
 
 class Home:
@@ -265,7 +271,7 @@ def test_the_text_says_whether_the_doc_was_never_read_or_has_changed(home, state
 
 def test_the_text_asks_for_one_of_three_answers(home):
     text = home.stop(link("DOC1"))
-    assert "/cold-read" in text or "cold-read skill" in text
+    assert asks_for_a_cold_read(text)
     assert "isn't ready" in text and "no need to read" in text and "suggestion" in text
 
 
@@ -435,6 +441,7 @@ def test_a_sentence_that_does_not_ask_for_a_doc_gets_no_link(listed, reply):
         ("user_tasks__list", None),
         ("Trial page", None),
         ("trial", None),
+        ("shared_page", None),
     ],
 )
 def test_which_titles_count_as_our_docs(listed, name, doc):
@@ -471,11 +478,12 @@ def test_the_hook_keeps_a_copy_of_the_last_list_of_titles(home):
 def test_a_doc_that_is_due_and_not_linked_gets_one_text_for_both(listed, reply):
     listed.docs["DOC1"] = due(title="trial_page")
     text = listed.stop(reply)
-    assert links_in(text) == {("trial_page", "DOC1")} and "cold-read" in text
+    assert links_in(text) == {("trial_page", "DOC1")} and asks_for_a_cold_read(text)
     assert listed.calls == [["DOC1"]] and [block["docs"] for block in listed.blocks()] == [{"DOC1": "never"}]
     listed.stop("It isn't ready.", active=True)
     assert [line["event"] for line in listed.blocks()] == ["block", "ending"]
-    assert links_in(listed.stop(reply)) == {("trial_page", "DOC1")} and len(listed.blocks()) == 2  # the same version stops it for the link only
+    text = listed.stop(reply)  # the same version stops it for the link only
+    assert links_in(text) == {("trial_page", "DOC1")} and not asks_for_a_cold_read(text) and len(listed.blocks()) == 2
 
 
 def test_a_doc_that_cannot_be_checked_still_gets_its_link(listed):
