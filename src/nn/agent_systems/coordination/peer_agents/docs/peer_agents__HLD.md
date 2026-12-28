@@ -1,10 +1,12 @@
-Parent: [coordination\_\_AA](../../coordination__AA.md) · Exports To: src/nn/agent\_systems/coordination/peer\_agents/docs/peer\_agents\_\_HLD.md · Owner: coordination\_manager · Status: #raw · #edit · #last\_edit: 2026-12-27T11:41Z · #last\_fast\_review: 2026-12-27T01:59Z · #last\_full\_review: 2026-12-26T04:40Z
+Owner: coordination_manager
+
+Parent: [coordination\_\_AA](../../coordination__AA.md)
 
 Related: [coordination\_\_AA](../../coordination__AA.md) · [mini\_agents\_\_HLD](../../../mini_agents/docs/mini_agents__HLD.md) · [efficiency\_\_AA](../../../../operations/efficiency/efficiency__AA.md) · [named\_agent\_lifecycle\_\_HLD](../../../named_agents/docs/named_agent_lifecycle__HLD.md)
 
 ---
 
-Scope: when an agent works as an independent peer (its own session, its own accounts, coordinating through docs and messages) rather than as a subagent another agent calls, starting with Codex; and how to test which is cheaper and better. Out of scope: mini-agents ([mini\_agents\_\_HLD](../../../mini_agents/docs/mini_agents__HLD.md)), which stay the right choice for one small job.
+For whoever designs, builds or reviews a peer agent. No codex agent works as a peer yet, and the rule in section 5 isn't built. To ask another company's model something today, read models\_\_AA (Drive only) instead. Scope: when an agent works as an independent peer (its own session, its own accounts, coordinating through docs and messages) rather than as a subagent another agent calls, starting with Codex; and how to test which is cheaper and better. Out of scope: mini-agents ([mini\_agents\_\_HLD](../../../mini_agents/docs/mini_agents__HLD.md)), which stay the right choice for one small job.
 
 ## 1. Why
 
@@ -43,7 +45,7 @@ Someone who picks up NN with access to only one or two of claude, agy and codex 
 
 Rule (`#aspirational`: today a mini-agent setup names one model): every node that calls a model names its task kind, and the code holds one ranked list of choices for each task kind, best first. A choice is an `agent_binary`, a model and an optional effort, which agy takes as part of the model name. At run time it uses the first choice whose CLI is installed and signed in, and records which one ran (in the run record), so the A/B harness can keep tuning the ranking. If a choice fails before starting (not signed in, out of quota), it goes on to the next and records why. If every choice fails, the node fails and lists each reason.
 
-Where NN asks for reviews by two companies' models, and only one company's are available, the node runs two different models or efforts of that company, or a single review if there is only one. It records that only one company reviewed, so the user can weigh it. Such a review doesn't count as the approval from a model of another company than its author's that a pull request needs before it is merged into main, or as a full cold read.
+Where NN asks for reviews by two companies' models, and only one company's are available, the node runs that company's first two choices in the ranked list, or a single review if the list has only one. It records that only one company reviewed, so the user can weigh it. Such a review doesn't count as the approval from another company's model than Claude that a pull request needs before it is merged into main (pull\_request\_merge checks this), or as a full cold read.
 
 The ranked lists live together in one place in the code, beside the mini-agent setups ([mini\_agents\_\_HLD](../../../mini_agents/docs/mini_agents__HLD.md)).
 

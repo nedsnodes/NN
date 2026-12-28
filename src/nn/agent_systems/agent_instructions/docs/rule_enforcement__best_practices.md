@@ -1,4 +1,6 @@
-Parent: [agent\_instructions\_\_AA](../agent_instructions__AA.md) · Exports To: src/nn/agent\_systems/agent\_instructions/docs/rule\_enforcement\_\_best\_practices.md · Owner: tools\_manager · Status: `#raw` · `#edit` · `#last_edit`: 2026-12-27T21:48Z · #last\_fast\_review: 2026-12-27T07:09Z · `#last_full_review`: pending
+Owner: tools_manager
+
+Parent: [agent\_instructions\_\_AA](../agent_instructions__AA.md)
 
 Related: [NN\_principles](../../../common/docs/NN_principles.md) · [pinfo\_\_runbook](../../../pinfo/docs/pinfo__runbook.md) · [agent\_context\_loading\_\_best\_practices](./agent_context_loading__best_practices.md) · changed\_files\_check\_\_HLD (Drive only)
 
@@ -42,7 +44,7 @@ When the check itself fails or takes too long, let the agent's work go on, and s
 
 ## 3. Who detects it: code or a mini\_agent
 
-- **Plain code,** whenever the rule can be put as a test with a clear yes or no: a path, a name, a missing tag, a date. It costs nearly nothing, so it can run after every tool call.
+- **Plain code,** whenever the rule can be put as a test with a clear yes or no: a path, a name, a missing tag, a date. It costs nearly nothing, so it can run after every tool call. If code needs a fact that only the agent knows, such as which subsystem a file belongs to, have the agent state it, for example in a tag, and let code work out the rest. If a few such facts can't decide the rule, the rule is too complicated: simplify it. If what the agent states doesn't fit something else, such as the file's folder, report it: one of the two is wrong. Once the tests of such a check pass, switch it on for all agents at once, let it fail visibly, and fix it the same day. A long trial with a few agents only delays that, and the undo keeps its mistakes cheap.
 - **A `mini_agent` on a fast, cheap model,** when seeing the mistake takes judgment, such as whether a comment tells the history of a change. Let code choose what it looks at, so that it runs seldom and on little text: only new text, and only where the rule could apply. Give it the one rule, and have it answer yes, no or unsure, with the words that break the rule.
 - **A reviewer,** when even that isn't reliable enough. Or change the rule so that code can see it.
 
@@ -71,4 +73,4 @@ changed\_files\_check is live for Claude agents. Its first rule set, path\_rules
 - Undo and fix: if one path alone is right, it moves the file there: live-trial.py becomes live\_trial.py. It never overwrites a file or moves one that Git tracks, and it only tells while a command that may be using the file still runs.
 - **Tell:** the agent gets the old path, the new path, the rule and the command that moves the file back.
 
-If a file is surely wrong but its right path is open, the check sets it aside in temp/wrong\_place/. keep\_file PATH --reason TEXT keeps a file against a rule. Other subsystems can add their own rules to the same hook, so don't build a hook of your own for a rule about files: add a rule set there. changed\_files\_check\_\_HLD (Drive only) says how, and which parts are live.
+If a file is surely in the wrong place but code can't tell the right one, the check sets it aside in temp/wrong\_place/. keep\_file PATH --reason TEXT keeps a file against a rule. Other subsystems can add their own rules to the same hook, so don't build a hook of your own for a rule about files: add a rule set there. changed\_files\_check\_\_HLD (Drive only) says how, and which parts are live.

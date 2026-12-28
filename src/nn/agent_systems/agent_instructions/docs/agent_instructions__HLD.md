@@ -1,4 +1,6 @@
-Parent: [agent\_instructions\_\_AA](../agent_instructions__AA.md) · Exports To: src/nn/agent\_systems/agent\_instructions/docs/agent\_instructions\_\_HLD.md · Owner: agent\_instructions\_manager · Status: #raw · #edit · #last\_edit: 2026-12-27T21:36Z · #last\_fast\_review: 2026-12-27T20:39Z · #last\_full\_review: pending
+Owner: agent_instructions_manager
+
+Parent: [agent\_instructions\_\_AA](../agent_instructions__AA.md)
 
 Read to use: [agent\_instructions\_\_AA](../agent_instructions__AA.md) · [agent\_instruction\_masters\_\_list](../agent_instruction_masters__list.md)
 
@@ -23,10 +25,10 @@ For whoever changes where NN keeps its agent instructions, or the code that expo
 | Google Doc masters | Hold the source of every instruction that agents load again and again | One-off prompts, task files, and messages of a sentence or two in a tool's code have none |
 | named\_agent\_start | Exports the agent's own doc and builds its standing text, which it adds to the system prompt (section 3) | It doesn't export the shared texts (section 3): it takes them from \~/NN. If the export of the agent's own doc fails, the agent starts with the file as it was, and whoever started it gets a warning |
 | named\_agent\_standing\_text\_hook | After a compaction, exports the agent's own doc, builds the standing text again, and prints it if it differs from the one in the system prompt. If it is unchanged, the hook says so. If the changed text is over 10,000 characters, which is where Claude Code cuts what a hook prints, it names the files to read instead | It doesn't export the shared texts either |
-| plain\_text\_masters\_export | Writes the masters of prompts, skills and shared texts into a worktree. Whoever changed a master runs it and opens the PR. If any of these masters has a pending suggestion, it writes nothing (section 5). It exports only the docs in PLAIN\_TEXT\_MASTERS in its code | It doesn't open the PR |
+| plain\_text\_masters\_export | Writes the masters of prompts, skills and shared texts into a worktree. Whoever changed a master runs it and opens the PR. It includes the masters' pending suggestions, but writes nothing if it refuses a master (section 5). It exports only the docs in PLAIN\_TEXT\_MASTERS in its code | It doesn't open the PR |
 | instructions\_export\_drift\_check (maintenance\_manager, who also gets its reports) | Runs daily on the Mac and on ned-box, with --apply: each run rewrites the files on its own machine that differ from their master, which are the named agents' instructions and files such as CLAUDE.md. On ned-box it also reports prompt and skill files that differ from their masters, and masters that [agent\_instruction\_masters\_\_list](../agent_instruction_masters__list.md) doesn't link | It never rewrites prompt and skill files or the list |
 
-Owners: agent\_systems\_manager owns named\_agent\_start and named\_agent\_standing\_text\_hook, docs\_manager owns plain\_text\_masters\_export, and maintenance\_manager owns instructions\_export\_drift\_check. The header of each master names its owner.
+Owners: agent\_systems\_manager owns named\_agent\_start and named\_agent\_standing\_text\_hook, docs\_manager owns plain\_text\_masters\_export, and maintenance\_manager owns instructions\_export\_drift\_check. nn-gdocs read shows the owner of each master.
 
 ## 3. What a Named Agent on ned-box Gets
 
@@ -45,10 +47,10 @@ Owners: agent\_systems\_manager owns named\_agent\_start and named\_agent\_stand
 
 ## 5. Decisions
 
-- Masters are Google Docs, not files in Git, because the user reviews in Google Docs. Each starts as `#edit`, and the user may make it `#suggest`. AGENTS, the master of the repo's AGENTS.md, is `#suggest`, so that the user sees each change there and can reject it. Agents follow it before that.
+- Masters are Google Docs, not files in Git, because the user reviews in Google Docs. Each starts as `#edit`, and the user may make it `#suggest`. AGENTS, the master of the repo's AGENTS.md, is `#suggest`, so that the user sees each change there and can reject it. Agents follow a suggested change from the next export on, before the user has decided on it.
 - Prompts, skills and shared texts have plain-text masters: below the horizontal line under the header stands the file's exact source, not formatted text. Markdown import and export would break a skill's YAML front matter and code fences.
 - These files reach main only through a reviewed PR, so the daily check only reports a difference, and its message says how to tell which side is newer. Repairing it would lose a merged change that never reached the doc.
-- plain\_text\_masters\_export refuses a master with a pending suggestion, so that no text reaches a prompt before it is accepted. It reads and checks every master before it writes the first file, so one refused master stops the whole run, and a refusal never leaves a worktree half exported.
+- plain\_text\_masters\_export writes each master as if its pending suggestions were accepted, because agents follow them ([docs\_system\_\_AA](../../../pinfo/docs_system/docs_system__AA.md), section 4). It refuses a master that has a pending suggestion and that anyone with its link can open, because someone outside `NN` could have made the suggestion. It reads and checks every master before it writes the first file, so one refused master stops the whole run, and a refusal never leaves a worktree half exported.
 - Every master is linked, not only named, on one page, so that the user and every agent can find and read it. The daily check wants both the current title and the address in the link, so it also reports a link that shows an old title.
 - A master may be listed before the PR that adds it to PLAIN\_TEXT\_MASTERS is merged. We don't mark such masters, because the marks would go stale.
 - Rules for all named agents stand in shared texts and not in each agent's doc, because copies go out of date. For the same reason an agent's doc leaves out what reaches every agent anyway through AGENTS.md, a skill or a tool's output.
