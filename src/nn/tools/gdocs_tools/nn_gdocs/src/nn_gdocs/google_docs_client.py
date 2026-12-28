@@ -1547,7 +1547,9 @@ def plan_replacement(
         if inner:
             options = {"preserve_link": preserve_link, "names": names, "tab_id": tab_id, "tab_id_only": tab_id_only, "without_items": without_items}
             narrowed = plan_replacement(raw, inner, find="\n".join(old), text="\n".join(new), verdict=verdict, **options)
-            return replace(planned, narrowed=narrowed, lines_above=above, lines_below=below)
+            left_out = {*range(above), *range(len(new_lines) - below, len(new_lines))}
+            if narrowed.is_marked or not left_out & planned.marked_lines:  # a mark in one of them says that new lines without one are normal text
+                return replace(planned, narrowed=narrowed, lines_above=above, lines_below=below)
     if not names or is_same:
         return planned
     around = planned._around(target.start_index, target.end_index, first.fence)
@@ -3295,7 +3297,9 @@ class GoogleDocsClient:
             write_mode, mode_reason = "EDIT", HEADER_DIRECT_REASON
         requests = replacement.build_requests(write_mode)
         warnings = [*names.warnings, *replacement.number_warnings(write_mode)]
-        warnings += [font.warning(self.account, doc_id, effective_tab and target.tab_id, write_mode)] if (font := replacement.font_to_tell) else []
+        warnings += (
+            [font.warning(self.account, doc_id, effective_tab and target.tab_id, write_mode, dry_run=dry_run)] if (font := replacement.font_to_tell) else []
+        )
         if not requests:
             return WriteResult(
                 changed=False,

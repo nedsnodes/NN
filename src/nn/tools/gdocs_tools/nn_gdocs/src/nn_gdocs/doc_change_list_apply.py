@@ -1443,7 +1443,7 @@ def _apply_in_one_mode(
         warnings.append("The re-read differs from the planned text outside these changes; another writer may have edited the doc at the same time.")
 
     font_tab = tab_id and select_tab(raw, tab_id=tab_id, id_only=tab_id_only)[1]  # a title can hold spaces
-    font_warnings = dict.fromkeys(loc.font.warning(client.account, doc_id, font_tab, plan.write_mode) for loc in plan.located if loc.font)
+    font_warnings = dict.fromkeys(loc.font.warning(client.account, doc_id, font_tab, plan.write_mode, dry_run=dry_run) for loc in plan.located if loc.font)
     warnings += [*plan.number_warnings(numbers_now), *font_warnings]
     state, reasons = _outcome(plan.results, written=written)
     line = cold_read_line(latest)

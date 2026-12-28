@@ -89,10 +89,10 @@ class CodeFontVerdict:
     line_start: int = 0  # the doc index of the line whose words these are:
     staying: tuple[tuple[int, int, bool], ...] = ()  # the doc ranges of the words of that line that stay and lose the font, and whether they have a link
 
-    def warning(self, account: str, doc_id: str, tab_id: str | None, write_mode: str) -> str:
+    def warning(self, account: str, doc_id: str, tab_id: str | None, write_mode: str, *, dry_run: bool) -> str:
         start = next((line for line in self.new_text.split("\n") if line.strip()), "")
         start = f"{start[:40]}..." if len(start) > 40 else start
-        is_suggested = write_mode == "SUGGEST"
+        is_suggested = write_mode == "SUGGEST" and not dry_run
         command = f"nn-gdocs --account {account}"
         apply = f"doc_change_list_apply {doc_id}{f' --tab {tab_id}' if tab_id else ''} --mode {write_mode.lower()}"
         take_back = (
@@ -117,9 +117,13 @@ class CodeFontVerdict:
                 "The lines below are for text with ordinary words right above it.\n"
                 f"{first}- If it isn't code, give it the ordinary font: {write_anew}"
             )
+        fence_it = (
+            f"replace the old lines by the new text with a line of {fence} above and below it, with {command} {apply} and not in a draft: it keeps the font.\n"
+        )
         way_back = (
-            f"- If it is code, {take_back}. Then replace the old lines by the new text with a line of {fence} above and below it, with "
-            f"{command} {apply} and not in a draft: it keeps the font.\n"
+            f"- If it is code, {fence_it}"
+            if dry_run
+            else f"- If it is code, {take_back}. Then {fence_it}"
             if is_suggested
             else "- If it is code, the font is gone, and nn-gdocs can't set one. To have at least its - and # stay as typed and no name in it "
             f"become a link, {write_anew}\n"
