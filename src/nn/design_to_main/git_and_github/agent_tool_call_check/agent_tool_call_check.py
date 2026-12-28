@@ -10,6 +10,9 @@ It runs ~/NN's copy, so a branch can't change its own check. It looks at shell c
   - a git command in NN's checkouts that skips NN's Git hooks (--no-verify, or -n on commit);
   - in any folder, rm $VAR/*, or another wildcard, a brace list or a whole name from a second variable ($VAR/$NAME) right after $VAR/.
     Claude Code refuses most of these itself, but only after waiting 2 minutes for an approval. "${VAR:?}"/* goes through.
+    In Claude Code, the hook doesn't refuse such an rm if that is all that is wrong: it writes the :? into the command, lets it go on and
+    says so. It never answers "allow", so Claude Code still checks the changed command itself. Codex changes a command only together with
+    "allow", so codex, like Antigravity, gets the refusal.
 Reading is always allowed, and so is every git command that keeps the Git hooks.
 
 shfmt, an open source shell parser, parses the commands. Install it once on each machine: uv tool install shfmt-py==4.3.0
@@ -24,7 +27,7 @@ script is a rough match, because a reminder too many costs one line. The session
 
 It stops slips that agents have really made, not every way to write a command: add a form only when an agent has run it.
 
-It fails open: if it can't parse or crashes, the call goes ahead. Refusals, reminders and failures are logged, without the command,
+It fails open: if it can't parse or crashes, the call goes ahead. Refusals, corrections, reminders and failures are logged, without the command,
 in ~/.local/state/nn-agents/agent_tool_call_check.jsonl. It is stdlib only and runs on the Mac's own python3 (3.9).
 """
 
@@ -100,14 +103,16 @@ class ShellCheck:
         self.shfmt = shfmt
         self.shfmt_time_limit_s = shfmt_time_limit_s
 
-    def refusal(self, command: str, cwd: Path | None) -> str | None:
+    def parse(self, command: str) -> dict:
         done = subprocess.run(
             [self.shfmt, "--to-json", "-ln", "bash"], input=command, capture_output=True, text=True, timeout=self.shfmt_time_limit_s, check=False
         )
         if done.returncode != 0:
             raise ValueError("shfmt could not parse the command")  # its message can quote the command, so it is not logged
-        state = {"cwd": cwd, "variables": {"HOME": str(self.checkouts.home)}}
-        return self.walk(json.loads(done.stdout), state)
+        return json.loads(done.stdout)
+
+    def refusal(self, command: str, cwd: Path | None) -> str | None:
+        return self.walk(self.parse(command), {"cwd": cwd, "variables": {"HOME": str(self.checkouts.home)}})
 
     def walk(self, node, state: dict) -> str | None:
         if isinstance(node, list):
@@ -171,17 +176,47 @@ class ShellCheck:
         """Whether this is $VAR or ${VAR}, with nothing else in the braces."""
         return part.get("Type") == "ParamExp" and set(part) <= {"Type", "Pos", "End", "Dollar", "Rbrace", "Short", "Param"}
 
+    def guarded_rm_command(self, command: str) -> tuple[str, list[str]]:
+        """The command with :? in each variable that makes unguarded_rm_refusal refuse an rm, and the names of those variables."""
+        text = command.encode()  # shfmt counts in bytes
+        found = {part["Pos"]["Offset"]: part for part in self.unguarded_rm_variables(self.parse(command))}
+        for start in sorted(found, reverse=True):
+            name, end = found[start]["Param"]["Value"], found[start]["End"]["Offset"]
+            if text[start:end].decode() not in (f"${name}", f"${{{name}}}"):
+                raise ValueError("shfmt's positions don't fit the command")
+            text = text[:start] + f"${{{name}:?}}".encode() + text[end:]
+        return text.decode(), list(dict.fromkeys(found[start]["Param"]["Value"] for start in sorted(found)))
+
+    def unguarded_rm_variables(self, node) -> list[dict]:
+        """The syntax tree's $VARs that need a guard, in every rm below this node."""
+        if isinstance(node, list):
+            return [part for item in node for part in self.unguarded_rm_variables(item)]
+        if not isinstance(node, dict):
+            return []
+        found = self.unguarded_rm_variables(list(node.values()))
+        words = node.get("Args") or [] if node.get("Type") == "CallExpr" else []
+        if words and self.is_rm(self.word(words[0], {"variables": {}})):
+            for word in words[1:]:
+                unguarded = UNGUARDED_RM_PATH.match(self.path_shape(word["Parts"]))
+                if unguarded:
+                    found += self.variables(word["Parts"])[: 2 if NAMED in unguarded[0][1:] else 1]
+        return found
+
+    @staticmethod
+    def is_rm(name: str | None) -> bool:
+        return os.path.basename(name or "") == "rm"
+
     def unguarded_rm_refusal(self, words: list, nodes: list) -> str | None:
         """Why this rm must not run, if an empty variable would make it delete from /. words are the texts of nodes, the syntax tree's words.
 
         The variable's value doesn't matter: Claude Code refuses these even where the same command sets it."""
-        if not words or os.path.basename(words[0] or "") != "rm":
+        if not words or not self.is_rm(words[0]):
             return None
         for node in nodes[1:]:
             unguarded = UNGUARDED_RM_PATH.match(self.path_shape(node["Parts"]))
             if not unguarded:
                 continue
-            name, *others = self.variable_names(node["Parts"])
+            name, *others = [part["Param"]["Value"] for part in self.variables(node["Parts"])]
             if NAMED in unguarded[0][1:]:  # $VAR/$NAME
                 rewrite = f'"${{{name}:?}}"/"${{{others[0]}:?}}" instead of ${name}/${others[0]}, with any wildcard outside the quotes'
             else:
@@ -192,15 +227,15 @@ class ShellCheck:
             )
         return None
 
-    def variable_names(self, parts: list) -> list[str]:
-        """The names of a word's $VARs, in order, inside double quotes too."""
-        names = []
+    def variables(self, parts: list) -> list[dict]:
+        """The syntax tree's parts for a word's $VARs, in order, inside double quotes too."""
+        found = []
         for part in parts:
             if part.get("Type") == "DblQuoted":
-                names += self.variable_names(part.get("Parts") or [])
+                found += self.variables(part.get("Parts") or [])
             elif self.is_variable(part):
-                names.append(part["Param"]["Value"])
-        return names
+                found.append(part)
+        return found
 
     def path_shape(self, parts: list, quoted: bool = False) -> str:
         """A word with one character for each variable, so that a pattern can tell $VAR/* from "$VAR/*" and $VAR/$NAME from $VAR/a."""
@@ -317,6 +352,23 @@ def check_call(call: dict, home: Path, environ, shfmt: str | None, hook_folder: 
     return next((refusal for refusal in map(checkouts.file_refusal, resolved) if refusal), None)
 
 
+def correct_call(call: dict, home: Path, environ, shfmt: str | None, hook_folder: str = "") -> tuple[dict, str] | None:
+    """For a refused call: the tool's input with every unguarded rm corrected, and what to tell the agent. None if the call must stay refused."""
+    if "toolCall" in call or call.get("tool_name") != "Bash" or not environ.get("CLAUDE_PROJECT_DIR") or shfmt is None:  # only Claude Code sets it
+        return None
+    shell_check = ShellCheck(Checkouts(home, None, []), shfmt, SHFMT_TIME_LIMIT_S)
+    command, names = shell_check.guarded_rm_command(call["tool_input"]["command"])
+    corrected = {**call["tool_input"], "command": command}
+    if not names or check_call({**call, "tool_input": corrected}, home, environ, shfmt, hook_folder):
+        return None
+    guards = " and ".join(f"${{{name}:?}} instead of ${name}" for name in names)
+    return corrected, (
+        f"NN's agent_tool_call_check corrected this command and didn't stop it: its rm now has {guards}. "
+        "If such a variable is empty, the shell now stops there with an error, where the rm could have deleted from /.\n"
+        "You needn't do anything about this command. From now on, write the :? yourself."
+    )
+
+
 def changes_script(call: dict, home: Path, hook_folder: str = "") -> bool:
     """Whether this tool call seems to change a script in one of NN's checkouts."""
     tool, arguments, cwd = call_parts(call)
@@ -389,30 +441,39 @@ def log_failure(home: Path, error: Exception) -> None:
 def main() -> int:
     home = Path.home()
     call = {}
-    refusal = None
+    refusal = correction = None
     try:
         call = json.load(sys.stdin)
         local_shfmt = home / ".local" / "bin" / "shfmt"
-        refusal = check_call(call, home, os.environ, shutil.which("shfmt") or (str(local_shfmt) if local_shfmt.exists() else None), os.getcwd())
+        shfmt = shutil.which("shfmt") or (str(local_shfmt) if local_shfmt.exists() else None)
+        refusal = check_call(call, home, os.environ, shfmt, os.getcwd())
         if refusal:
+            try:
+                correction = correct_call(call, home, os.environ, shfmt, os.getcwd())
+            except Exception as error:  # noqa: BLE001 - then the refusal stands
+                log_failure(home, error)
+        if correction:
+            write_log(home, log_entry("corrected", call, refusal.splitlines()[0]))
+        elif refusal:
             refuse(call, f"Refused by NN's agent_tool_call_check, and nothing was run: {refusal}")
             write_log(home, log_entry("refused", call, refusal.splitlines()[0]))
     except Exception as error:  # noqa: BLE001 - fail open: a broken check must never stop an agent's work
         log_failure(home, error)
-    if refusal:
+    if refusal and not correction:
         return 0
+    output = {"updatedInput": correction[0], "additionalContext": correction[1]} if correction else {}
     try:  # on its own, so that a command shfmt can't parse still gets its reminder
         reminder = reminder_or_none(call, home, os.getcwd())
         if reminder and "toolCall" in call:
             refuse(call, f"NN's agent_tool_call_check stops this call once, and nothing was run. {reminder} Then run it again: it will go through.")
         elif reminder:
-            write_answer(
-                {"hookSpecificOutput": {"hookEventName": "PreToolUse", "additionalContext": f"NN's agent_tool_call_check didn't stop this call. {reminder}"}}
-            )
+            output["additionalContext"] = (f"{correction[1]}\n" if correction else "NN's agent_tool_call_check didn't stop this call. ") + reminder
         if reminder:
             write_log(home, log_entry("reminded", call, TOOL_WRITING_PAGE))
     except Exception as error:  # noqa: BLE001 - fail open, as above
         log_failure(home, error)
+    if output:
+        write_answer({"hookSpecificOutput": {"hookEventName": "PreToolUse", **output}})
     return 0
 
 
