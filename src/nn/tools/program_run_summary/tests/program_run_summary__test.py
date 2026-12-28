@@ -73,13 +73,12 @@ class SummaryTrial:
         *,
         end: date | None = None,
         times: tuple[float, float] = (2.0, 0.5),
-        run: str = "",
         mac: bool = False,
         **fields: Any,
     ) -> None:
         """A run with its first line on this day, and its second on the day end, or none if exit_code is -1. times are its seconds and cpu_seconds."""
         self.number += 1
-        run = run or f"run{self.number}"
+        run = f"run{self.number}"
         first = {"at": f"{day}T10:00:00Z", "run": run, "program": program, "started_by": "tester", "checkout": "/home/x/NN"}
         if not mac:  # the copies of the Mac's lines come without the arguments
             first["arguments"] = []
@@ -292,10 +291,9 @@ def test_runs_are_counted_for_each_program(trial: SummaryTrial) -> None:
 
 def test_the_macs_runs_are_counted_apart_and_its_files_stay(trial: SummaryTrial) -> None:
     sunday = MONDAY + timedelta(days=6)
-    trial.add_run(MONDAY, run="on_both", exit_code=-1)
-    trial.add_run(MONDAY, run="on_both", exit_code=2, mac=True)
-    trial.add_run(sunday, run="on_both_too", exit_code=1)
-    trial.add_run(sunday, run="on_both_too", exit_code=-1, mac=True)
+    trial.add_run(MONDAY, exit_code=1)
+    trial.add_run(MONDAY, exit_code=2, mac=True)
+    trial.add_run(sunday, exit_code=-1, mac=True)
     trial.add_run(MONDAY + timedelta(days=2), "nn.tools.mac_only", mac=True)
     trial.write(sunday, "damaged", mac=True)
     for day in (MONDAY - timedelta(days=1), sunday + timedelta(days=1)):  # not of this week
@@ -307,19 +305,17 @@ def test_the_macs_runs_are_counted_apart_and_its_files_stay(trial: SummaryTrial)
     keys = ("runs", "no_end", "exit_1", "exit_2_or_more")
     counts = {computer: {name: tuple(program[key] for key in keys) for name, program in summary[computer].items()} for computer in ("programs", "mac_programs")}
     assert counts == {
-        "programs": {"nn.tools.red_car": (2, 1, 1, 0)},
+        "programs": {"nn.tools.red_car": (1, 0, 1, 0)},
         "mac_programs": {"nn.tools.red_car": (2, 1, 0, 1), "nn.tools.mac_only": (1, 0, 0, 0)},
     }
-    assert (list(summary["open_runs"]), list(summary["mac_open_runs"])) == (["on_both"], ["on_both_too"])
     assert summary["unreadable_lines"] == 1
-    assert "nn.tools.mac_only" in trial.sent[0]
     assert {file.name: file.read_bytes() for file in trial.mac_log.iterdir()} == before
 
 
 @pytest.mark.parametrize(("weeks", "mac"), [(1, False), (2, False), (1, True)])
 def test_a_run_over_the_edge_of_a_week_counts_in_both(trial: SummaryTrial, weeks: int, *, mac: bool) -> None:
     """It begins on a Sunday, and ends in the next week or in the one after."""
-    programs, open_runs = ("mac_programs", "mac_open_runs") if mac else ("programs", "open_runs")
+    programs = "mac_programs" if mac else "programs"
     began = MONDAY - timedelta(days=7 * weeks - 6)
     first_week, end = began - timedelta(days=6), MONDAY + timedelta(days=1)
     trial.add_run(began, exit_code=1, end=end, mac=mac)
@@ -331,7 +327,7 @@ def test_a_run_over_the_edge_of_a_week_counts_in_both(trial: SummaryTrial, weeks
     before = trial.summary(first_week)
     red_car = before[programs]["nn.tools.red_car"]
     assert (red_car["runs"], red_car["no_end"], red_car["exit_1"], red_car["seconds"]) == (1, 1, 0, 0)
-    [(run, still_open)] = before[open_runs].items()
+    [(run, still_open)] = before["open_runs"].items()
     assert (run, still_open["program"], still_open["at"]) == ("run1", "nn.tools.red_car", f"{began}T10:00:00Z")
     trial.today = TODAY
     trial.run()
@@ -340,7 +336,7 @@ def test_a_run_over_the_edge_of_a_week_counts_in_both(trial: SummaryTrial, weeks
     red_car = after[programs]["nn.tools.red_car"]
     assert (red_car["runs"], red_car["no_end"], red_car["exit_1"], red_car["seconds"]) == (0, 0, 1, 2)
     assert after["last_use"]["nn.tools.red_car"].startswith(str(end))
-    assert after[open_runs] == {}
+    assert after["open_runs"] == {}
 
 
 def test_a_run_that_never_ended_is_open_for_60_days(trial: SummaryTrial) -> None:
@@ -388,13 +384,19 @@ def test_the_message_has_the_ten_first_of_each_list_and_says_what_to_do(trial: S
         for _ in range(failures):
             trial.add_run(MONDAY, f"nn.tools.tool_{number:02}", exit_code=2, times=(0, 0))
     trial.add_run(MONDAY, "nn.tools.tool_06", exit_code=1, times=(0, 0))
+    for name, exit_code, cpu_seconds in (("mac_slow", 0, 9.0), ("mac_broken", 2, 1.0), ("mac_broken", 2, 1.0), ("mac_flaky", 2, 0.5)):
+        trial.add_run(MONDAY, f"nn.tools.{name}", exit_code, times=(1.0, cpu_seconds), mac=True)
     for name in ("nn.tools.old_tool", "nn.tools.never_run"):
         trial.add_program(name)
     trial.add_run(TODAY - timedelta(days=70), "nn.tools.old_tool")
     trial.run()
     text = trial.sent[-1]
-    lists = [re.findall(r"^- (nn\.tools\.\w+)", part, re.MULTILINE) for part in text.split("\n\n")]
-    by_cpu, by_time, failing, unused = [names for names in lists if names]
+    lists = [(part.splitlines()[0], names) for part in text.split("\n\n") if (names := re.findall(r"^- (nn\.tools\.\w+)", part, re.MULTILINE))]
+    by_cpu, by_time, failing, mac_by_cpu, mac_failing, unused = [names for _, names in lists]
+    assert ["Mac" in heading for heading, _ in lists] == [False, False, False, True, True, False]
+    assert mac_by_cpu == ["nn.tools.mac_slow", "nn.tools.mac_broken", "nn.tools.mac_flaky"]
+    assert mac_failing == ["nn.tools.mac_broken", "nn.tools.mac_flaky"]
+    assert re.search(r"\bMac\D*4 runs\D*3 programs", text)  # ned-box has 19 runs of 12 programs
     assert by_cpu == [f"nn.tools.tool_{number:02}" for number in range(11, 1, -1)]
     assert by_time == [f"nn.tools.tool_{number:02}" for number in range(10)]
     assert failing == ["nn.tools.tool_04", "nn.tools.tool_05", "nn.tools.tool_03"]
