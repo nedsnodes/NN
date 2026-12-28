@@ -77,12 +77,14 @@ def wait_until_quiet(proc: Path, busy_limit: float, start_anyway_after_s: float,
     readings: deque[tuple[float, ProcessorTime]] = deque()
     while True:
         now, reading = clock(), read_processor_time(proc)
+        last_reading = readings[-1][1] if readings else reading
         readings.append((now, reading))
         while len(readings) > 1 and now - readings[1][0] >= QUIET_FOR_S:  # the first one left is the newest that is 5 minutes old
             readings.popleft()
         first_time, first_reading = readings[0]
-        busy = busy_percent(first_reading, reading)
-        is_calm = now - first_time >= QUIET_FOR_S and busy is not None and busy < busy_limit
+        busy, busy_now = busy_percent(first_reading, reading), busy_percent(last_reading, reading)
+        # busy_now sees a program that has just started, which the average over 5 minutes would show only minutes later.
+        is_calm = now - first_time >= QUIET_FOR_S and all(percent is not None and percent < busy_limit for percent in (busy, busy_now))
         if is_calm and read_available_memory_bytes(proc) >= NEEDED_MEMORY_BYTES:
             return Wait(now - start, True, busy)
         left_s = start_anyway_after_s - (now - start)
@@ -118,7 +120,8 @@ def _build_parser() -> ToolArgumentParser:
             "Wait until ned-box is quiet, run COMMAND, and say how busy other programs kept ned-box meanwhile. For a measurement that a "
             "busy computer would spoil, and for a big batch that would slow down others. It waits at least 5 minutes, and up to "
             "--start_anyway_after, so run it in the background. The last line on stderr is the report, as JSON after the name: if "
-            "others_too_busy is true, other programs may have spoiled a measurement, so measure again. "
+            "others_too_busy is true, other programs may have spoiled a measurement, so measure again. If busy_percent, which counts "
+            "COMMAND too, is near 100, others took time from COMMAND even if others_too_busy is false: go by others_busy_percent then. "
             "The exit code and stdout are COMMAND's. Exit 2 with JSON on stdout: COMMAND couldn't be started."
         ),
     )
@@ -127,7 +130,7 @@ def _build_parser() -> ToolArgumentParser:
         metavar="PERCENT",
         type=float,
         default=DEFAULT_BUSY_LIMIT,
-        help=f"quiet means that all processors together were less busy than this over the last 5 minutes (default {DEFAULT_BUSY_LIMIT:g})",
+        help=f"quiet means that all processors together were less busy than this over the last 5 minutes and the last 15 seconds (default {DEFAULT_BUSY_LIMIT:g})",
     )
     parser.add_argument(
         "--start_anyway_after",
@@ -181,13 +184,15 @@ def run_when_ned_box_is_quiet_cli(
         return print_tool_output(TOOL_NAME, {"output_state": "error", "reasons": reasons}, {"error": COULD_NOT_ANSWER_EXIT_CODE})
     exit_code = returncode if returncode >= 0 else 128 - returncode
     try:
-        others = busy_percent(before, read_processor_time(proc), read_command_time() - children_before_s)
+        after = read_processor_time(proc)
+        others = busy_percent(before, after, read_command_time() - children_before_s)
         report = {
             "exit_code": exit_code,
             "waited_s": _round(wait.waited_s),
             "ran_s": _round(clock() - started),
             "started_anyway": not wait.is_quiet,
             "busy_before_percent": _round(wait.busy_percent),
+            "busy_percent": _round(busy_percent(before, after)),
             "others_busy_percent": _round(others),
             "busy_limit_percent": args.busy_limit,
             "others_too_busy": None if others is None else others >= args.busy_limit,
