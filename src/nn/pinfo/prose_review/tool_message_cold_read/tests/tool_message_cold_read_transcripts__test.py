@@ -123,6 +123,7 @@ def test_in_which_commands_a_piece_counts(world, transcripts):
         "uv run --project ~/NN python -m nn.pinfo.prose_review.tool_message_cold_read run --program src/nn/tools/a.py": 0,
         "uv run --project ~/NN python -m nn.pinfo.prose_review.tool_message_cold_read record_decision 12ab --decision accepted": 0,
         "uv run --project ~/NN python -m nn.operations.maintenance.transcript_search 'there was no task'": 0,
+        "uv run --project ~/NN python -m nn.operations.maintenance.user_dialog_search 'there was no task'": 0,
         "uv run --project ~/NN python -m nn.operations.maintenance.transcript_sweep": 0,
         "uv run --project ~/NN python -m nn.operations.maintenance.root_cause_signs": 0,
         "uv run --project ~/NN python -m nn.operations.maintenance.failed_calls_digest": 0,
