@@ -1201,7 +1201,8 @@ class Replacement:
         places = [self._place_at(w.start_index) for w in replaced if w.text]
         items, headings = self.list_lines | self.numbers.items | self.numbers.new_lists, set(self.headings)
         if len(lines) == len(words):
-            items, headings = items & set(changed), headings & set(changed)
+            were_code = {n for n in changed if self._is_code(words[n])}  # an item in place of ordinary text says nothing about the code beside it
+            items, headings = items & were_code, headings & were_code
         if (items and not any(p.bulleted for p in places)) or (headings and not any(p.in_heading for p in places)):
             return "dropped"
         fence, is_all_fenced = None, True
@@ -1713,7 +1714,8 @@ def build_insertion(
         is_moved = index != anchor.end_index
         old = paragraph_at(raw, index, tab_id=tab_id, tab_id_only=tab_id_only)
         here = old if is_moved or place is None else place
-        is_code = replaces_code or here.at_start and not old.in_heading  # what is only added beside a heading in the font of code is ordinary text
+        # What is only added beside code stays as Google makes it, except above code that another change makes a heading, which would clear its font.
+        is_code = replaces_code or here.at_start and here.in_heading and not old.in_heading
         code_look = code_look_at(_tab_body(raw, tab_id, tab_id_only), index if here.at_start else index - 1) if is_code else None
         requests += build_insert_after_requests(
             TextRange(index, index, tab_id=anchor.tab_id, ends_in_link=True) if is_moved else anchor,

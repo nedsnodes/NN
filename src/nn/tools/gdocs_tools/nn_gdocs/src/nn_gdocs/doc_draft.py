@@ -361,10 +361,9 @@ def _likeness(old: str, new: str) -> float:
     return ratio
 
 
-def _is_rewritten(old: str, new: str, *, counts_spaces: bool = True) -> bool:
+def _is_rewritten(old: str, new: str) -> bool:
     """Whether all the words of a line are replaced at once, because too few stay."""
-    tokens = [[token for token in _TOKEN_RE.findall(line) if counts_spaces or token.strip()] for line in (old, new)]
-    ratio = difflib.SequenceMatcher(None, *tokens, autojunk=False).ratio
+    ratio = difflib.SequenceMatcher(None, _TOKEN_RE.findall(old), _TOKEN_RE.findall(new), autojunk=False).ratio
     return bool(old.strip() and new.strip()) and ratio() < _LEAST_LIKENESS
 
 
@@ -550,7 +549,6 @@ class _ChangedRun:
     old: list[DraftLine] = field(default_factory=list)
     new: list[_NewLine] = field(default_factory=list)
     changes_code: bool = False
-    replaces_code: bool = False  # a whole line of it
 
     @property
     def verdict(self) -> CodeFontVerdict | None:
@@ -562,7 +560,7 @@ class _ChangedRun:
         had_heading = any((line.mark or line.hidden_mark).startswith("#") for line in old)
         if headings and not had_heading or items and not any(line.is_item for line in old):
             return CodeFontVerdict("dropped", text)
-        is_in_doubt = self.replaces_code and len(new) != len(old) and not all(line.is_code for line in new)
+        is_in_doubt = len(new) != len(old) and not all(line.is_code for line in new)
         return CodeFontVerdict("kept", text) if is_in_doubt else None
 
 
@@ -671,13 +669,14 @@ class _ChangeFinder:
             elif now is None or _words(line.text) not in (_words(now), _TYPED_NUMBER_RE.sub("", now)):
                 runs[-1].numbers.append(n)
                 runs[-1].old.append(line)
-                if self.fences[n] is None and not self._is_code(line.newline_at) and self._has_code_font(line):
+                was_code = self.fences[n] is None and not self._is_code(line.newline_at) and self._has_code_font(line)
+                if was_code:
                     runs[-1].changes_code = True
-                    runs[-1].replaces_code |= now is None or _is_rewritten(_words(line.text), _words(now), counts_spaces=False)
                     if now is not None:
                         self.reworded_code.add(n)
                 if now is not None:
-                    runs[-1].new.append(_NewLine(now, self._mark_of(now, line, is_fenced=fenced[at]), fenced[at]))
+                    # That ordinary text becomes an item or a heading says nothing about the code beside it.
+                    runs[-1].new.append(_NewLine(now, self._mark_of(now, line, is_fenced=fenced[at]) if was_code else "", fenced[at]))
             at += now is not None
         judged = [(run, verdict) for run in runs if (verdict := run.verdict)]
         self.verdicts = {n: verdict for run, verdict in judged for n in run.numbers}

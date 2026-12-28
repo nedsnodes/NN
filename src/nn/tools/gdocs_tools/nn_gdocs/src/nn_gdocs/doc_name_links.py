@@ -100,7 +100,7 @@ class CodeFontVerdict:
         lines = "\\nNEW-LINES" if self.code_font == "kept" else "\\n```\\nNEW-LINES\\n```"
         write_anew = (
             f"run {command} {apply} --changes - with this list as its input: "
-            f'[{{"op": "replace", "find": "OLD-LINES\\n", "text": ""}}, {{"op": "insert_after", "find": "WORDS-ABOVE", "text": "{lines}"}}]. '
+            f'[{{"op": "replace", "find": "OLD-LINES\\n", "text": ""}}, {{"op": "insert_after", "find": "WORDS-ABOVE", "text": "{lines}", "ends_list": true}}]. '
             "OLD-LINES are these lines as the doc has them now, and WORDS-ABOVE the last words that stand above them, enough of them to stand only "
             'there in the doc. If OLD-LINES end the doc, find "\\nOLD-LINES". Run it with --dry-run first, and without it only if both changes are would_apply: '
             "one of them alone would delete the lines or leave them there twice."
