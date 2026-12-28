@@ -1318,12 +1318,18 @@ class Replacement:
         Of the whole change, the first new line keeps the kind of the first paragraph, and the last one that of the last. Others without a mark are
         normal text, or items if the change is inside one list.
         """
-        if self._continues_list:
-            return narrowed._continues_list
         old, new = narrowed.target.text.count("\n") + 1, narrowed.plain_text.count("\n") + 1
+        if new == 1 and not below:
+            return True
         first, last = narrowed.first.kind, narrowed.last.kind
+        if self._continues_list:  # at the level of its first item
+            return (
+                narrowed._continues_list
+                and self.first.list_level == narrowed.first.list_level
+                and (not below or self.first.list_level == narrowed.last.list_level)
+            )
         if new == 1:
-            return not below or last == ("normal_text" if above else first) != ""
+            return last == ("normal_text" if above else first) != "" and (above > 0 or narrowed.first.list_level == narrowed.last.list_level)
         keeps_first = not above or first == "normal_text" or 0 in narrowed.marked_lines
         is_normal = old == 1 or narrowed.restyles_last_paragraph  # below the first line in one paragraph, new lines are normal text by themselves
         has_kind = last == "normal_text" or new - 1 in narrowed.marked_lines or is_normal == (below > 0 or self.restyles_last_paragraph)
@@ -1429,7 +1435,8 @@ class Replacement:
         italic that only some of the old words have.
         """
         body = _tab_body(self.raw, self.tab_id, self.tab_id_only)
-        paragraph = self._words[-1] if words is self.target else words  # the one that the text goes in
+        # The one that the text goes in. To split the target takes time in a long doc.
+        paragraph = self._words[-1] if words is self.target and "\n" in words.text else words
         code_look = code_look_at(body, words.end_index - bool(paragraph.text))
         code_look = code_look if code_look and self._is_code(paragraph) else None
         return build_replace_requests(

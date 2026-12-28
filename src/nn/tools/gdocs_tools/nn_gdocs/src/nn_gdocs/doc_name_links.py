@@ -125,7 +125,8 @@ class CodeFontVerdict:
         keep_it = (
             f"run {command} {apply} --changes - with this list as its input, and not a draft: "
             f'[{{"op": "replace", "find": "OLD-LINES", "text": "{new_lines}"}}]. '
-            f"OLD-LINES are {old_lines}, as the doc has them now. The new text keeps their font then.\n"
+            f"OLD-LINES are {old_lines}, as the doc has them now. The new text keeps their font then. "
+            "But if an open comment stands on OLD-LINES, leave them as they are: it would lose its words.\n"
         )
         way_back = (
             f"- If it is code, {keep_it}"

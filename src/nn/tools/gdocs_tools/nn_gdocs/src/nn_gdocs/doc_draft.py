@@ -598,7 +598,7 @@ class _ChangeFinder:
         self.position_of = {index: pos for pos, index in enumerate(self.starts)}  # without what is pending deletion, which the draft shows
         self.body = body
         self.list_marks = shown_list_marks(body, doc_tab.get("lists") or {})
-        self.place_at = lambda index: paragraph_at(raw, index, tab_id=tab_id, tab_id_only=tab_id_only)
+        self.place_at = functools.cache(lambda index: paragraph_at(raw, index, tab_id=tab_id, tab_id_only=tab_id_only))  # it walks the whole doc
         self.settle_at = functools.partial(settle_insertion, raw, tab_id=tab_id, tab_id_only=tab_id_only)
         self.names = names
         self.is_edit = is_edit
