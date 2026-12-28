@@ -10,6 +10,7 @@ from typing import Any
 
 import pytest
 
+from nn.common.claude_api_price__common import price_turn
 from nn.operations.efficiency.skill_mini_agent_doc_use_summary.skill_mini_agent_doc_use_summary import (
     run_use_summary_cli,
 )
@@ -20,7 +21,15 @@ WEDNESDAY = date(2026, 12, 23)
 IN_WEEK = "2026-12-16T10:00:00.000Z"
 SUMMARY_FILE = ".local/state/NN_logs/operations/skill_mini_agent_doc_uses/2026-12-14_to_2026-12-21.json"
 MINI_AGENT_LOG = ".local/state/NN_logs/agent_systems/mini_agent_runs/2026-12-16.jsonl"
+ASKS_LOG = ".local/state/nn-agents/documentation-expert/asks.jsonl"
 FOLDER_ID = "folder-for-tests"
+MODEL = "claude-opus-5-6"
+SMALL_USAGE = {
+    "input_tokens": 10,
+    "cache_creation_input_tokens": 20,
+    "cache_read_input_tokens": 30,
+    "output_tokens": 5,
+}
 
 
 @dataclass
@@ -30,6 +39,7 @@ class FakeRun:
     doc_titles: Sequence[str]
     list_exit_code: int = 0
     send_exit_code: int = 0
+    other_files: Sequence[JSONObject] = ()
     sent: list[tuple[list[str], str]] = field(default_factory=list)
 
     def __call__(self, command: Sequence[Any], **options: Any) -> CompletedProcess[str]:
@@ -37,6 +47,7 @@ class FakeRun:
         if "list-folder" in words:
             assert FOLDER_ID in words
             files = [{"id": doc_id(title), "name": title} for title in self.doc_titles]
+            files += self.other_files
             listing = json.dumps({"output_state": "ok", "files": files})
             return CompletedProcess(words, self.list_exit_code, "" if self.list_exit_code else listing, "")
         assert any("send_named_agent_message" in word for word in words), words
@@ -92,7 +103,10 @@ class Machine:
         self.write(self.home / f".claude/projects/{file}", text)
 
     def add_mini_agent_runs(self, *runs: JSONObject) -> None:
-        self.write(self.home / MINI_AGENT_LOG, "".join(json.dumps(run) + "\n" for run in runs))
+        self.write_log(self.home / MINI_AGENT_LOG, *runs)
+
+    def write_log(self, path: Path, *lines: JSONObject) -> None:
+        self.write(path, "".join(json.dumps(line) + "\n" for line in lines))
 
     def summarize(self, run: FakeRun, *argv: str) -> int:
         return run_use_summary_cli(
@@ -123,8 +137,10 @@ def machine(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Machine:
     return Machine(tmp_path)
 
 
-def user_message(text: str, at: str = IN_WEEK, entrypoint: str = "cli") -> JSONObject:
+def user_message(text: str, at: str = IN_WEEK, entrypoint: str = "cli", origin: str = "human") -> JSONObject:
+    """A message that begins a turn. The origin of one from a program is ""."""
     return {
+        **({"origin": {"kind": origin}} if origin else {}),
         "type": "user",
         "timestamp": at,
         "entrypoint": entrypoint,
@@ -140,21 +156,17 @@ def tool_call(
     at: str = IN_WEEK,
     is_error: bool = False,
     entrypoint: str = "cli",
+    text: str = "Text of the answer.",
+    usage: JSONObject = SMALL_USAGE,
 ) -> list[JSONObject]:
     """The line of a call and the line of its result."""
     common = {"timestamp": at, "entrypoint": entrypoint}
-    usage = {
-        "input_tokens": 10,
-        "cache_creation_input_tokens": 20,
-        "cache_read_input_tokens": 30,
-        "output_tokens": 5,
-    }
     call = {"type": "tool_use", "id": call_id, "name": tool, "input": tool_input}
     answer = {
         "type": "tool_result",
         "tool_use_id": call_id,
         "is_error": is_error,
-        "content": "Text of the answer.",
+        "content": text,
     }
     return [
         {
@@ -163,7 +175,7 @@ def tool_call(
             "message": {
                 "id": f"message-{call_id}",
                 "role": "assistant",
-                "model": "claude-opus-5-6",
+                "model": MODEL,
                 "usage": usage,
                 "content": [call],
             },
@@ -192,6 +204,27 @@ def skill_call(call_id: str, skill: str, *, at: str = IN_WEEK, entrypoint: str =
 
 def bash_call(call_id: str, command: str, **options: Any) -> list[JSONObject]:
     return tool_call(call_id, "Bash", {"command": command}, **options)
+
+
+def read_doc(title: str, text: str = "Text of the doc.") -> list[JSONObject]:
+    return tool_call(f"read-{title}", "Read", {"file_path": f"/repo/src/nn/x/docs/{title}.md"}, text=text)
+
+
+def requests(prefix: str, count: int) -> list[JSONObject]:
+    """Requests that use no skill or doc."""
+    return [line for number in range(count) for line in bash_call(f"{prefix}-{number}", "true")]
+
+
+def compaction() -> JSONObject:
+    return {"type": "system", "subtype": "compact_boundary", "timestamp": IN_WEEK, "entrypoint": "cli"}
+
+
+def price_of_text(tokens: int) -> float:
+    return price_turn(MODEL, {"cache_creation_input_tokens": tokens})
+
+
+def later_price_of_text(tokens: int, later_requests: int) -> float:
+    return later_requests * price_turn(MODEL, {"cache_read_input_tokens": tokens})
 
 
 def mini_agent_run(kind: str, program: str) -> JSONObject:
@@ -244,7 +277,14 @@ def test_an_ordinary_run_sums_up_the_last_finished_week_and_changes_no_input(mac
     machine.add_subagent("tools_manager", "s1", "agent-acompact-a3", "compaction", bash_call("in_compaction", "true"))
     machine.add_mini_agent_runs(mini_agent_run("cold_reader", "run_cold_read"))
     before = machine.inputs()
-    run = FakeRun(["used__AA", "unused__AA"])
+    run = FakeRun(
+        ["used__AA", "unused__AA"],
+        other_files=[
+            {"id": "picture", "name": "a_picture", "mimeType": "image/png", "folder": "marketing"},
+            {"id": "archived", "name": "archived__AA", "folder": "archived/docs"},
+            {"id": "temp", "name": "temp__AA", "folder": "temp"},
+        ],
+    )
 
     assert machine.summarize(run) == 0
 
@@ -261,7 +301,7 @@ def test_an_ordinary_run_sums_up_the_last_finished_week_and_changes_no_input(mac
     no_use_found = json.dumps(summary["no_use_found"])
     for name in ("unused_skill", "unused_kind", "unused__AA"):
         assert f'"{name}"' in no_use_found
-    for name in ("merge", "cold_reader", "used__AA"):
+    for name in ("merge", "cold_reader", "used__AA", "a_picture", "archived__AA", "temp__AA"):
         assert f'"{name}"' not in no_use_found
     assert run.sent == []
     assert machine.inputs() == before
@@ -278,23 +318,32 @@ def test_send_messages_only_efficiency_manager_and_reports_a_failure(
     exit_code: int,
     output_state: str,
 ) -> None:
-    machine.add_transcript("tools_manager", "s1", bash_call("loop", 'cat "$f"'))
-    run = FakeRun(["used__AA"], send_exit_code=send_exit_code)
+    machine.add_transcript("tools_manager", "s1", [*read_doc("costly__AA", "x" * 4_000_000), *requests("later", 3)])
+    machine.add_mini_agent_runs(mini_agent_run("cold_reader", "run_cold_read"))
+    run = FakeRun(["costly__AA", "unused__AA"], send_exit_code=send_exit_code)
 
     assert machine.summarize(run, "--send") == exit_code
 
     [(command, text)] = run.sent
     assert command[command.index("--to") + 1] == "efficiency_manager"
     assert command[command.index("--from") + 1] == "use-summary"
-    assert text.strip()
-    assert json.loads(capsys.readouterr().out)["output_state"] == output_state
-    assert machine.summary()
+    printed = json.loads(capsys.readouterr().out)
+    assert printed["output_state"] == output_state
+    costly = machine.summary()["doc"]["costly__AA"]
+    assert costly["later_price"] > 0
+    [line] = [line for line in text.splitlines() if "costly__AA" in line]
+    for part in (f"{costly['price']:.2f}", f"{costly['later_price']:.2f}", "1,000,000"):
+        assert part in line
+    assert printed["warnings"]
+    for part in ("2026-12-14", "2026-12-21", str(machine.home / SUMMARY_FILE), "unused__AA", *printed["warnings"]):
+        assert part in text
 
 
 def test_every_way_of_reading_a_doc_counts_and_a_failed_read_does_not(machine: Machine) -> None:
     path = "/repo/src/nn/x/docs"
     commands = {
         "by_nn_gdocs": "~/.local/share/nn-gdocs-venv/bin/nn-gdocs --account claude read by_nn_gdocs",
+        "by_lines_with": 'nn-gdocs --account claude read --lines_with "two words" by_lines_with',
         "by_cat": f"cat {path}/by_cat.md",
         "by_sed": f"sed -n 1,40p {path}/by_sed.md",
         "by_head": f"head -20 {path}/by_head.md",
@@ -307,14 +356,16 @@ def test_every_way_of_reading_a_doc_counts_and_a_failed_read_does_not(machine: M
     lines += tool_call("read", "Read", {"file_path": f"{path}/by_read.md"})
     lines += tool_call("mcp", "mcp__nn-gdocs__gdocs_read", {"doc_id_or_url": doc_id("by_nn_gdocs_mcp")})
     lines += bash_call("failed", f"cat {path}/failed_read.md", is_error=True)
+    refused_call, refused_result = read_doc("refused_read")
+    lines += [refused_call, {**refused_result, "permissionDecision": {"decision": "deny"}}]
     machine.add_transcript("tools_manager", "s1", lines)
     names = [*commands, "by_read", "by_nn_gdocs_mcp"]
 
-    assert machine.summarize(FakeRun([*names, "failed_read"])) == 0
+    assert machine.summarize(FakeRun([*names, "failed_read", "refused_read"])) == 0
 
     summary = machine.summary()
     assert uses(summary, "doc") == dict.fromkeys(names, 1)
-    assert '"failed_read"' in json.dumps(summary["no_use_found"])
+    assert sorted(summary["no_use_found"]["doc"]) == ["failed_read", "refused_read"]
 
 
 def test_a_typed_skill_counts_under_its_own_name_and_a_call_repeated_after_a_resume_counts_once(
@@ -387,3 +438,188 @@ def test_without_the_list_of_docs_it_exits_2_and_sends_nothing(machine: Machine,
 
     assert machine.summarize(run, "--send") == 2
     assert run.sent == []
+
+
+def test_the_logs_of_reviews_and_of_documentation_expert_count_with_their_tokens_prices_and_states(
+    machine: Machine,
+) -> None:
+    machine.add_transcript("tools_manager", "s1", requests("other", 1))
+    claude_review = {
+        "time": "2026-12-16T01:00:00+00:00",
+        "number": 1,
+        "model": MODEL,
+        "mini_agent_output_state": "answered",
+        "wall_s": 30.0,
+        "input_tokens": 14,
+        "cache_read_input_tokens": 300,
+        "cache_creation_input_tokens": 200,
+        "output_tokens": 100,
+        "thinking_tokens": 60,
+    }
+    machine.write_log(
+        machine.gate_logs / "pull_request_mini_agent_review.jsonl",
+        {**claude_review, "cost_usd": 1.5, "verdict": "approve"},
+        {**claude_review, "time": "2026-12-16T02:00:00+00:00", "cost_usd": 1.0, "verdict": None, "mini_agent_output_state": "error"},
+        {**claude_review, "time": "2026-12-16T03:00:00+00:00", "cost_usd": 0.25, "verdict": None},
+    )
+    other_review = {
+        "at": "2026-12-16T01:00:00+00:00",
+        "tool": "pull_request_review",
+        "number": 1,
+        "output_state": "request_changes",
+        "wall_s": 150.0,
+    }
+    gpt_usage = {
+        "input_tokens": 1_000_000,
+        "cached_input_tokens": 900_000,
+        "cache_write_input_tokens": 0,
+        "output_tokens": 10_000,
+        "reasoning_output_tokens": 5_000,
+    }
+    gemini_usage = {
+        "input_tokens": 100_000,
+        "output_tokens": 20_000,
+        "thinking_tokens": 15_000,
+        "cache_read_tokens": 400_000,
+        "total_tokens": 120_000,
+    }
+    machine.write_log(
+        machine.gate_logs / "pull_request_review.jsonl",
+        {**other_review, "family": "gemini", "model": "gemini-4-neon-high", "usage": gemini_usage},
+        {**other_review, "family": "gpt", "model": "gpt-6.3-astra", "usage": gpt_usage},
+        {**other_review, "family": "claude", "model": MODEL, "usage": {}},
+    )
+    machine.write_log(
+        machine.home / ASKS_LOG,
+        {
+            "time": "2026-12-16T01:00:00+00:00",
+            "asker": "docs_manager",
+            "output_state": "answered",
+            "cost_usd": 0.5,
+            "seconds": 11.0,
+            "context_tokens": 4000,
+        },
+    )
+
+    assert machine.summarize(FakeRun([])) == 0
+
+    entries = machine.summary()["mini_agent"]
+    found = [(name, entry["uses"], entry["tokens_each"], entry["price"], entry["states"]) for name, entry in entries.items()]
+    assert found == [
+        ("code-review by claude", 3, 614, 2.75, {"approve": 1, "error": 1, "unusable answer": 1}),
+        ("code-review by gpt", 1, 1_010_000, 1.56, {"request_changes": 1}),
+        ("code-review by gemini", 1, 520_000, 0.66, {"request_changes": 1}),
+        ("documentation_expert", 1, 4000, 0.5, {"answered": 1}),
+    ]
+
+
+def test_a_text_costs_its_loading_and_each_later_request_until_a_compaction(machine: Machine) -> None:
+    [call, result, text_line] = skill_call("skill", "merge")
+    skill_words = text_line["message"]["content"][0]["text"].ljust(4_000_000, "x")
+    text_line["message"]["content"][0]["text"] = skill_words
+    loaded = {
+        "type": "attachment",
+        "timestamp": IN_WEEK,
+        "entrypoint": "cli",
+        "attachment": {
+            "type": "file",
+            "filename": "/repo/src/nn/x/docs/loaded__AA.md",
+            "content": {"file": {"content": "x" * 2_000_000}},
+        },
+    }
+    listing = {**loaded, "attachment": {"type": "skill_listing", "content": "x" * 1_200_000}}
+    machine.add_transcript(
+        "tools_manager",
+        "s1",
+        [
+            loaded,
+            listing,
+            user_message("Go on."),
+            *[call, result, text_line],
+            *requests("before", 3),
+            compaction(),
+            *read_doc("read_just_before_a_compaction", "x" * 4_400_000),
+            compaction(),
+            *read_doc("kept_long", "x" * 4_000_000),
+            *requests("after", 11),
+        ],
+    )
+
+    assert machine.summarize(FakeRun(["loaded__AA", "read_just_before_a_compaction", "kept_long"])) == 0
+
+    summary = machine.summary()
+    merge = summary["skill"]["merge"]
+    assert merge["tokens_each"] == 1_000_000
+    assert merge["price"] == round(price_of_text(1_000_000), 2)
+    assert merge["later_price"] == round(later_price_of_text(1_000_000, 2), 2)
+    at_start = summary["loaded_doc"]["loaded__AA"]
+    assert at_start["price"] == round(price_of_text(500_000), 2)
+    assert at_start["later_price"] == round(later_price_of_text(500_000, 3), 2)
+    [skill_list] = summary["loaded_skill"].values()
+    assert skill_list["price"] == round(price_of_text(300_000), 2)
+    # The doc that costs most to load comes second, because the other one stays in the context.
+    assert list(summary["doc"]) == ["kept_long", "read_just_before_a_compaction"]
+    assert summary["doc"]["kept_long"]["later_price"] == round(later_price_of_text(1_000_000, 10), 2)
+    assert summary["doc"]["read_just_before_a_compaction"]["later_price"] == 0
+
+
+def test_a_forked_subagent_has_only_the_tokens_and_the_price_of_its_own_requests(machine: Machine) -> None:
+    usage = {
+        "input_tokens": 1_000,
+        "cache_creation_input_tokens": 200_000,
+        "cache_read_input_tokens": 3_000_000,
+        "output_tokens": 40_000,
+    }
+    parent = tool_call("parent", "Read", {"file_path": "/repo/src/nn/x/docs/once__AA.md"}, usage=usage)
+    machine.add_transcript("tools_manager", "s1", parent)
+    machine.add_subagent("tools_manager", "s1", "agent-a1", "fork", [*parent, *bash_call("own", "true", usage=usage)])
+    machine.add_subagent("tools_manager", "s1", "agent-a2", "only_copied", parent)
+
+    assert machine.summarize(FakeRun(["once__AA"])) == 0
+
+    summary = machine.summary()
+    assert uses(summary, "doc") == {"once__AA": 1}
+    assert uses(summary, "subagent") == {"fork": 1}
+    assert summary["subagent"]["fork"]["tokens_each"] == 3_241_000
+    assert summary["subagent"]["fork"]["price"] == round(price_turn(MODEL, usage), 2)
+
+
+def test_led_by_names_what_stood_last_in_the_turn_when_the_agent_made_the_call(machine: Machine) -> None:
+    machine.add_skill("merge")
+    first_call, first_result = read_doc("first__AA", r"See second__AA and third\_\_AA.")
+    second_call, second_result = read_doc("second__AA")
+    both = {**first_call["message"], "content": first_call["message"]["content"] + second_call["message"]["content"]}
+    first_result["message"]["content"].append({"type": "text", "text": "<system-reminder>Go on.</system-reminder>"})
+    machine.add_transcript(
+        "tools_manager",
+        "s1",
+        [
+            user_message("Use the merge skill. Read first__AA, then after_a_reminder__AA. Leave named_earlier__AA."),
+            {**first_call, "message": both},
+            first_result,
+            second_result,
+            *read_doc("third__AA"),
+            *read_doc("after_a_reminder__AA"),
+            *skill_call("skill", "merge"),
+            user_message("Go on.", origin=""),
+            *read_doc("named_earlier__AA"),
+            user_message("Read from_an_agent__AA.", origin="peer"),
+            *read_doc("from_an_agent__AA"),
+        ],
+    )
+    titles = ["first__AA", "second__AA", "third__AA", "after_a_reminder__AA", "named_earlier__AA", "from_an_agent__AA"]
+
+    assert machine.summarize(FakeRun(titles)) == 0
+
+    summary = machine.summary()
+    assert summary["skill"]["merge"]["led_by"] == {"user": 1}
+    assert {title: list(entry["led_by"]) for title, entry in summary["doc"].items()} == {
+        "first__AA": ["user"],
+        "second__AA": ["own choice"],
+        "third__AA": ["page first__AA"],
+        "after_a_reminder__AA": ["user"],
+        "named_earlier__AA": ["own choice"],
+        "from_an_agent__AA": ["message from an agent"],
+    }
+    assert summary["doc"]["after_a_reminder__AA"]["turn_started_by"] == {"user": 1}
+    assert summary["doc"]["named_earlier__AA"]["turn_started_by"] == {"program": 1}
