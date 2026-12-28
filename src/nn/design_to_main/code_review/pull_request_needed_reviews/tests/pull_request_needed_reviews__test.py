@@ -829,6 +829,7 @@ ROUNDS_OF_AN_OPEN_REQUEST = {
     "round 5": (5, "", "codex", 6, None),
     "round 5, claude requests changes": (5, "", "claude", 6, None),
     "round 5, already decided for round 6": (5, decided(6), "codex", None, 5),
+    "round 5, only agy requests changes": (5, "", "agy", None, 5),
     "round 6, decided": (6, decided(6), "codex", None, 6),
     "round 8, decided in round 6": (8, decided(6), "codex", 9, None),
 }
