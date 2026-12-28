@@ -175,7 +175,7 @@ nn-gdocs -a agy read <DOC_ID>
 nn-gdocs -a agy read <DOC_ID> --lines_with "rate limit" --lines_with 429
 
 # The same as JSON, with lines (the lines found) and text (what is printed without --format):
-nn-gdocs -a agy read <DOC_ID> --lines_with "rate limit" --format json
+nn-gdocs -a agy read <DOC_ID> --lines_with "rate limit" --lines_with 429 --format json
 
 # Print only the doc's text, or a part of it, in place of JSON:
 nn-gdocs -a agy read <DOC_ID> --section "Reviews" --format text
@@ -264,6 +264,10 @@ nn-gdocs -a agy edit-replace-all <DOC_ID> --from-md body.md --expected-revision-
 > #kiss: if someone changes the tag while a write is under way, the write may land as an edit instead of a suggestion. That is fine.
 >
 > **Bullets and headings in new text:** a line that starts with `- ` becomes a real bullet, and one that starts with `# ` to `###### ` a real heading. Lines that start with `1. `, `2. ` and so on, right below each other, become a new numbered list, or items of the numbered list right above or below them; `warnings` says when lines stay as typed, with the reason, and when items get other numbers than the typed ones; of several such lines, it names the first and counts the rest. In docs whose title ends in `__prompt` or `__instructions`, only `edit-replace-all` makes a new numbered list. Table cells and code blocks keep all of these as typed. `# ` also stays as typed in docs whose title ends in `__prompt` or `__instructions`, which may hold a file's exact source (only `edit-replace-all` makes headings there). A line added after a heading is normal text.
+
+> **What an edit keeps, also for reviewers of this code:** [tools__contract](https://docs.google.com/document/d/10M7Rzv0U7HwVpImiCrDsOZBjltm7GkhUb44Kg8amnAo/edit), section 2, "What every edit keeps, and which looks are promised", is the rule.
+> - Except in the known gaps that the section names, an edit doesn't lose what is there, such as words, comments and links, unless it is meant to replace it, and the paragraphs outside the edit keep their looks, except for a list number, because Google counts. If a command can't promise this for a change, it writes nothing for that change. So any other loss is a bug.
+> - The looks of the lines that an edit writes, such as their font, bullet or level, are promised only for the commonest edits, which the section lists. After any other edit they may come out differently. That is no fault, and no test should expect a certain look there.
 
 > **Names of NN docs in new text:** the exact title of a Google Doc in the NN folder (section 3) becomes a link to it, if the title holds an underscore or starts with `NN `. Names in code, paths, web addresses and links stay plain, and so does a title that two docs share (the result's `warnings` say so). When linked text is replaced, its old link stays, unless the whole new text is one such name: then that name's link wins. To take the link off a name, replace it with the same text and `--no-preserve-link`; the doc change watcher links it again soon after. No name is linked by itself in docs whose title ends in `__prompt`, `__instructions` or `__handoff`, by `entry-post`, or in comments; `[[TITLE]]` (below) is, except in comments. `read` shows a link to an NN doc by its exact title as `[[TITLE]]`, without the address, and `[[TITLE]]` in new text or in text to find means that link; `create --from-md` keeps it as typed in code (without an NN folder, reads show addresses, and `[[TITLE]]` in new text stays as typed, with a warning); `read --link_addresses` (or `--include-links`, MCP `include_links`) gives the addresses. The titles are kept for an hour in `~/.local/state/nn-gdocs/doc-titles/`.
 
