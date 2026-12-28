@@ -123,6 +123,10 @@ def build_message(recipient: str, due: list[AgentTask], wrong: dict[str, list[st
     return "\n".join(lines)
 
 
+def plan_cell_clear(task: AgentTask) -> str:
+    return f"set #blocked_by of {task.task_id} to none"
+
+
 @dataclass
 class WaitsCheck:
     """One run: the table and the state as they were read, and the output as it grows."""
@@ -220,7 +224,7 @@ class WaitsCheck:
             return
         if self.dry_run:
             self.output["changed"] = True
-            self.output["planned_actions"].append(f"message {recipient} about {', '.join(task_ids)}")
+            self.output["planned_actions"] += [f"message {recipient} about {', '.join(task_ids)}", *map(plan_cell_clear, due)]
             return
         by_id = {task.task_id: task for task in self.rows}
         text = build_message(recipient, due, wrong, {task_id: by_id[task_id].owner for task_id in task_ids}, pull_requests)
@@ -242,7 +246,7 @@ class WaitsCheck:
                 continue
             if self.dry_run:
                 self.output["changed"] = True
-                self.output["planned_actions"].append(f"set #blocked_by of {task.task_id} to none")
+                self.output["planned_actions"].append(plan_cell_clear(task))
                 continue
             try:
                 self.set_cell_to_none(task.task_id, cell)
