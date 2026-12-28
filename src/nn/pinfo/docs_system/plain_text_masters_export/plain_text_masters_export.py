@@ -77,6 +77,7 @@ PLAIN_TEXT_MASTERS: dict[str, str] = {
     "cold_read_about_document__prompt": "src/nn/pinfo/prose_review/cold_read/cold_read_about_document__prompt.md",
     "cold_read_writing_guide__prompt": "src/nn/pinfo/prose_review/cold_read/cold_read_writing_guide__prompt.md",
     "cold_read_linked_docs_hook__prompt": "src/nn/pinfo/prose_review/cold_read/cold_read_linked_docs_hook__prompt.md",
+    "cold_read_linked_docs_hook_missing_link__prompt": "src/nn/pinfo/prose_review/cold_read/cold_read_linked_docs_hook_missing_link__prompt.md",
     "changed_paragraphs_cold_read__prompt": "src/nn/pinfo/prose_review/changed_paragraphs_cold_read/changed_paragraphs_cold_read__prompt.md",
     "tool_message_list__prompt": "src/nn/pinfo/prose_review/tool_message_cold_read/tool_message_list__prompt.md",
     "tool_message_read__prompt": "src/nn/pinfo/prose_review/tool_message_cold_read/tool_message_read__prompt.md",

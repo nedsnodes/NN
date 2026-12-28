@@ -1,4 +1,4 @@
-Cold-read check (cold_read_linked_docs_hook): your reply links the user to docs that are due for a cold read: {docs}. The check has already compared each one with its last cold read and left out the kinds that need none.
+Cold-read check (cold_read_linked_docs_hook): your reply seems to ask the user to read docs that are due for a cold read: {docs}. The check has already compared each one with its last cold read and left out the kinds that need none.
 
 The user has probably seen that reply already. So don't write it again: add only a line or two for each doc listed, in one of these ways.
 - You are asking the user to read it, it is finished, and nobody is still editing it: first run the /cold-read skill on it and fix what matters. Fixes you make before you answer don't call for another cold read. Then say that it has been cold-read, what you changed, and any important finding you left. If the skill's tool fails twice, say instead that the doc hasn't been cold-read.
