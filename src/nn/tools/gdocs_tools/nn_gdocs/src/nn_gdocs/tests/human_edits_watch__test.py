@@ -14,12 +14,9 @@ from nn_gdocs import nn_gdocs__cli as cli
 from nn_gdocs import nn_gdocs_mcp_server as mcp_mod
 from nn_gdocs.doc_text_index import header_lines_in_text
 from nn_gdocs.google_docs_client import GoogleDocsClient
-from nn_gdocs.human_edits_watch import (
-    IgnoredAccounts,
-    parse_doc_snapshot,
-    resolve_ignored_accounts,
-    watch_human_edits,
-)
+from nn_gdocs.human_edits_doc_snapshot__common import parse_doc_snapshot
+from nn_gdocs.human_edits_watch import watch_human_edits
+from nn_gdocs.ignored_accounts__common import IgnoredAccounts, resolve_ignored_accounts
 
 DOC_ID = "WatchedDoc_0123456789_abcdefghijklm"
 

@@ -158,6 +158,9 @@ nn-gdocs -a agy read <DOC_ID>
 # Print only the lines that hold some words (any case), as plain text, each below its heading, and a table's row also below the table's first row:
 nn-gdocs -a agy read <DOC_ID> --lines_with "rate limit" --lines_with 429
 
+# A trial: in half of the Claude sessions, the first read of a page whose title ends in __contract, __HLD, __AA or __runbook prints the guide for writing such a page
+# on stderr, below the result. writing_guide_print.py has the table of kinds, and ~/.local/state/NN_logs/tools/writing_guide_prints.jsonl a line for each such read, in both halves.
+
 # Delete finished threads that this account started, for good (closed ones, and open comments whose text is gone and that end in an agent's Done).
 # Google keeps no copy, so first save all threads, and pass the newest createTime or updateTime in that copy as --not-newer-than, which refuses a thread with anything newer.
 # Look at the dry run, then run it again without --dry-run:
@@ -166,6 +169,11 @@ nn-gdocs -a claude delete-dead-threads <DOC_ID> --comment-id <ID> --not-newer-th
 
 # Lightweight Drive version/author probe (omits comments unless --since-modified-time or --include-comments is passed):
 nn-gdocs -a agy probe-doc <DOC_ID>
+
+# Read a doc as it was at a time in the past (Pacific time, or with Z or an offset): the text of the newest version up to then of those that Google lists.
+# A busy doc has a few versions a day, not one for each edit, and Google can leave some out:
+nn-gdocs -a agy doc_versions_list <DOC_ID>
+nn-gdocs -a agy doc_version_read <DOC_ID> --as_of 2026-12-26T14:00 --output old.txt
 
 # Export accepted Google Doc content to Markdown (.md) via Docs API PREVIEW_WITHOUT_SUGGESTIONS:
 nn-gdocs -a agy export <DOC_ID> --output docs/my-doc.md
@@ -176,7 +184,7 @@ nn-gdocs -a agy doc_change_list_apply <DOC_ID> changes.json
 #   changes.json: [{"op": "replace", "find": "old", "text": "new"}, {"op": "insert_after", "find": "x", "text": " y"},
 #                  {"op": "append", "text": "..."}, {"op": "comment", "find": "x", "text": "why?"},
 #                  {"op": "reply", "comment_id": "<ID>", "text": "done", "resolve": true}]  (resolve: only a thread an agent started)
-#   A change may carry its own "doc"; a missing, repeated (without "occurrence") or suggestion-touching anchor
+#   A change may carry its own "doc" (an ID, URL or exact title); a missing, repeated (without "occurrence") or suggestion-touching anchor
 #   is refused and listed while the rest apply; each applied text change returns its edited paragraph.
 #   Add a table row below the row holding some text: {"op": "table_row_insert", "find": "alpha", "cells": ["a", "b"]}
 #   Delete the row whose first cell is task-a (not a table's first row, nor one with a person's open comment or suggestion); the result has its cells:

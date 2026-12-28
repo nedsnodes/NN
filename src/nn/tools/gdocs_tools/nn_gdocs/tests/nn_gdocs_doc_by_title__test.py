@@ -24,6 +24,8 @@ COMMANDS: dict[str, list[str]] = {
     "export": [],
     "check_cold_read": [],
     "doc_draft_save": ["--dir", "{folder}"],
+    "doc_versions_list": [],
+    "doc_version_read": ["--as_of", "2026-12-26T14:00"],
     "entry-post": ["--to", "agy", "NEW"],
     "create": ["--title", "NN Test — new"],
     "suggest-replace": ["--find", "beta", "--replace", "NEW"],
@@ -72,7 +74,18 @@ TOOLS: dict[str, dict[str, Any]] = {
     "gdocs_reject_suggestion": {"suggestion_id": "suggest.a"},
     "gdocs_delete_suggestion": {"suggestion_id": "suggest.a"},
 }
-ONLY_READ = {"read", "probe-doc", "export", "check_cold_read", "doc_draft_save", "gdocs_read", "gdocs_probe_doc", "gdocs_export_md"}
+ONLY_READ = {
+    "read",
+    "probe-doc",
+    "export",
+    "check_cold_read",
+    "doc_draft_save",
+    "doc_versions_list",
+    "doc_version_read",
+    "gdocs_read",
+    "gdocs_probe_doc",
+    "gdocs_export_md",
+}
 # Their stdout has a form of its own, so stderr says which doc it is. In the test they end at the first failed read.
 SAYS_IT_ON_STDERR = {
     "read": ["--lines_with", "beta"],
@@ -152,7 +165,8 @@ def test_every_command_takes_an_exact_title_and_never_guesses(google, add_docs, 
 
     add_docs()
     failure = 404 if name in TOOLS else 403  # an MCP tool raises a 403 as an error, which has no fields
-    google.write_failure, google.doc_failures, google.drive_failures = failure, {PAGE: failure}, {(PAGE, "file"): failure}
+    google.write_failure, google.doc_failures = failure, {PAGE: failure}
+    google.drive_failures = {(PAGE, asked): failure for asked in ("file", "revisions")}
     out = run(TITLE)
     assert out["output_state"] in ("not_found", "error") and found.items() <= out.items(), out
 

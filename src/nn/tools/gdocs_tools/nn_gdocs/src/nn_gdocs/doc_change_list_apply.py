@@ -64,6 +64,7 @@ from nn_gdocs.doc_text_index import (
     utf16_len,
 )
 from nn_gdocs.google_docs_client import (
+    FOUND_DOC_FIELDS,
     PARAGRAPH_KINDS,
     GoogleDocsClient,
     Replacement,
@@ -79,7 +80,9 @@ from nn_gdocs.google_docs_client import (
     doc_name_linker,
     doc_url,
     extract_doc_and_tab,
+    found_by_title,
     how_to_change,
+    is_doc_title,
     is_thread_of_a_person,
     parse_inline_links,
     parse_new_text,
@@ -90,7 +93,8 @@ from nn_gdocs.google_docs_client import (
     threads_of_people_refusals,
     what_reply_lacks,
 )
-from nn_gdocs.nn_gdocs_errors import ApiNotFoundError, RevisionConflictError, WriteUnconfirmedError
+from nn_gdocs.nn_agents_config import nn_folder
+from nn_gdocs.nn_gdocs_errors import ApiNotFoundError, RevisionConflictError, TargetNotFoundError, WriteUnconfirmedError
 from nn_gdocs.notified_agents import asks_something, note_calling_agent
 from nn_gdocs.numbered_lines import ListItem, SettledText, list_items, settle_insertion
 from nn_gdocs.render_doc_read__common import not_in_rendered_cell, render_table_cell
@@ -1452,7 +1456,6 @@ def _apply_in_one_mode(
     font_warnings = dict.fromkeys(loc.font.warning(client.account, doc_id, font_tab, plan.write_mode, dry_run=dry_run) for loc in plan.located if loc.font)
     warnings += [*plan.number_warnings(numbers_now), *font_warnings]
     state, reasons = _outcome(plan.results, written=written)
-    line = cold_read_line(latest)
     return {
         "output_state": state,
         "how_to_change": how_to_change(latest, tab_id, tab_id_only),
@@ -1467,7 +1470,7 @@ def _apply_in_one_mode(
         "changes": plan.results,
         "reasons": reasons,
         "warnings": warnings,
-        **({"cold_read": line} if line else {}),
+        "cold_read": cold_read_line(latest),
         WAITS_FOR_USER: written and (is_suggested or has_asked) and not is_calling_agent_settled(latest),
     }
 
@@ -1601,8 +1604,8 @@ def apply_doc_changes(
         state, reasons = state if conflict else "error", [failure, *(r for r in suggested["reasons"][:-1])]
     latest = suggested if failure else edited
     mixed = {
-        **{k: v for k, v in suggested.items() if k != "cold_read"},
-        **({"cold_read": latest["cold_read"]} if latest.get("cold_read") else {}),
+        **suggested,
+        "cold_read": latest["cold_read"],
         "output_state": state,
         "changed": changed,
         "write_mode": "MIXED",
@@ -1614,6 +1617,21 @@ def apply_doc_changes(
         WAITS_FOR_USER: suggested[WAITS_FOR_USER] or edited.get(WAITS_FOR_USER, False),
     }
     return with_name_warnings(mixed)
+
+
+def _find_docs_by_title(client: GoogleDocsClient, doc_refs: list[str]) -> dict[str, tuple[str, str] | ValueError]:
+    """(ID, title) for each doc that is named by its exact title, or why it can't be found, with one look at the NN folder for all of them."""
+    folder = nn_folder()
+    titles = [ref for ref in dict.fromkeys(doc_refs) if is_doc_title(ref, folder)]
+    files = client.list_folder(folder) if titles else []
+    found: dict[str, tuple[str, str] | ValueError] = {}
+    for ref in titles:
+        try:
+            doc_id, title = client.resolve_doc_title(ref, folder, files=files)
+            found[ref] = (doc_id, str(title))
+        except ValueError as exc:
+            found[ref] = exc
+    return found
 
 
 def apply_doc_change_list(
@@ -1628,33 +1646,52 @@ def apply_doc_change_list(
 ) -> dict[str, Any]:
     """Apply a doc_change_list that may span several docs: group by each change's "doc" (else default_doc), one batch per doc.
 
-    One doc returns that doc's result unchanged. Several docs return {"output_state", "docs": [...]}, where each change's
+    A doc is an ID, a URL or an exact title. One doc returns that doc's result unchanged. Several docs return {"output_state", "docs": [...]}, where each change's
     "index" is its position in the caller's list. A doc that fails is reported and the other docs still run. "changed" is None
     where a write may or may not have landed.
     """
     if not isinstance(changes, list) or not changes or not all(isinstance(c, dict) for c in changes):
         raise ValueError("changes must be a non-empty list of change objects.")
-    groups: dict[tuple[str, str | None], tuple[str, list[int]]] = {}  # (doc ID, URL tab) -> (doc as first given, indices)
-    for i, change in enumerate(changes):
-        doc = change.get("doc") or default_doc
-        if not doc:
-            raise ValueError(f'change {i} names no doc; give it a "doc" field or pass the doc argument.')
-        groups.setdefault(extract_doc_and_tab(str(doc)), (str(doc), []))[1].append(i)
+    refs = [str(change.get("doc") or default_doc or "") for change in changes]
+    if "" in refs:
+        raise ValueError(f'change {refs.index("")} names no doc; give it a "doc" field or pass the doc argument.')
+    by_title = _find_docs_by_title(client, refs)
+    groups: dict[tuple[str, str | None], tuple[str, list[int]]] = {}  # (doc ID, URL tab) -> (doc as first given, or its ID, and indices)
+    titles: dict[tuple[str, str | None], str] = {}
+    not_found: dict[tuple[str, str | None], ValueError] = {}
+    for i, ref in enumerate(refs):
+        match by_title.get(ref):
+            case ValueError() as why:
+                doc, key = ref, (ref, None)
+                not_found[key] = why
+            case (doc, title):
+                key = (doc, None)
+                titles[key] = title
+            case _:
+                doc, key = ref, extract_doc_and_tab(ref)
+        groups.setdefault(key, (doc, []))[1].append(i)
     if expected_revision_id is not None and not expected_revision_id.strip():
         raise ValueError("the expected revision ID is empty, so there is nothing to check the doc against; leave the option out to write without that check.")
     if expected_revision_id is not None and len(groups) > 1:
         raise ValueError("the expected revision ID is one doc's, but the list has changes to more than one doc or tab.")
     if len(groups) == 1:
-        ((doc, _),) = groups.values()
+        ((key, (doc, _)),) = groups.items()
+        if key in not_found:
+            raise not_found[key]
+        if key in titles:
+            found_by_title.set(dict(zip(FOUND_DOC_FIELDS, (titles[key], key[0]), strict=True)))
         docs = [apply_doc_changes(client, doc, changes, mode=mode, tab_id=tab_id, dry_run=dry_run, expected_revision_id=expected_revision_id)]
         _settle_waiting(client, docs)
         return docs[0]
 
     docs = []
-    for (doc_id, _tab), (doc, indices) in groups.items():
+    for key, (doc, indices) in groups.items():
+        doc_id = None if key in not_found else key[0]
         try:
+            if key in not_found:
+                raise not_found[key]
             out = apply_doc_changes(client, doc, [changes[i] for i in indices], mode=mode, tab_id=tab_id, dry_run=dry_run, index_map=indices)
-        except ApiNotFoundError as exc:
+        except (TargetNotFoundError, ApiNotFoundError) as exc:
             out = {"output_state": "not_found", "changed": False, "document_id": doc_id, "reasons": [" ".join(str(exc).split())], "warnings": []}
         except RevisionConflictError as exc:
             out = {"output_state": "conflict", "changed": False, "document_id": doc_id, "reasons": [" ".join(str(exc).split())], "warnings": []}
@@ -1668,6 +1705,8 @@ def apply_doc_change_list(
                 "reasons": [f"{type(exc).__name__}: {' '.join(str(exc).split())}"],
                 "warnings": [],
             }
+        if key in titles:
+            out = {"output_state": out["output_state"], **dict(zip(FOUND_DOC_FIELDS, (titles[key], doc_id), strict=True)), **out}
         docs.append(out)
     _settle_waiting(client, docs)
     states = {d["output_state"] for d in docs}
@@ -1684,7 +1723,7 @@ def apply_doc_change_list(
         "changed": True if any(d["changed"] for d in docs) else None if any(d["changed"] is None for d in docs) else False,
         "dry_run": dry_run,
         "docs": docs,
-        "reasons": [f"{d['document_id']}: {r}" for d in docs for r in d.get("reasons", [])],
+        "reasons": [f"{d['document_id']}: {r}" if d["document_id"] else r for d in docs for r in d.get("reasons", [])],
     }
 
 
