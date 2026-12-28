@@ -97,6 +97,7 @@ def test_what_stands_around_a_hit_of_transcript_search(transcripts: Transcripts)
         ("", ["--start", "12-19 23:59", "--end", "12-20T00:01"], [2, 3]),
         ("", ["--start", "2026-12-20T07:59:00Z", "--end", "2026-12-20 03:01:00-05:00"], [2, 3]),
         ("", ["--start", "12-20 00:01:01"], [5, 6]),
+        ("", ["--start", "12-20 00:01", "--end", "12-20 13:00"], [4, 4, 5, 6]),  # the end is later today
         ("", ["--start", "12-25 00:00", "--end", "12-19 23:59"], [1]),  # 12-25 is still to come, so it is last year's
     ],
 )
