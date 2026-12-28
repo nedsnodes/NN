@@ -358,13 +358,15 @@ def read_cold_read_text_snapshot(args: argparse.Namespace, target: ColdReadTarge
         raise RunColdReadError(
             f"nn-gdocs check_cold_read {args.doc} --with_text gave no doc_id or text ({data['output_state']}: {'; '.join(data.get('reasons') or [])}); check that `nn-gdocs --account {args.account} auth status` is ok, then run the tool again once; if it fails the same way, report it to tools_manager"
         )
+    # Someone may have edited the doc between the two calls: then the fingerprint isn't that of the text the readers get.
+    fingerprint = data.get("fingerprint") if data.get("revision_id") == target.revision_id else None
     return {
         "doc_id": data["doc_id"],
         "title": target.title,
         "read_at": read_at,
         "revision_id": target.revision_id,
         "text": data["text"],
-        "fingerprint": data.get("fingerprint"),
+        "fingerprint": fingerprint,
     }
 
 
@@ -528,8 +530,10 @@ def _run(
     is_cold_read = readers != [WRITING_GUIDE_READER]
     keeps_snapshot = target.doc and snapshots_dir.is_dir() and is_cold_read
     # Fetched before the readers run, so that the snapshot holds the text they read, not the author's later fixes.
-    cold_read_text_snapshot = read_cold_read_text_snapshot(args, target, runner=runner, nn_gdocs_bin=nn_gdocs_bin) if keeps_snapshot else None
-    snapshot_file = snapshots_dir / f"{cold_read_text_snapshot['doc_id']}.json" if cold_read_text_snapshot else None
+    cold_read_text_snapshot = (
+        read_cold_read_text_snapshot(args, target, runner=runner, nn_gdocs_bin=nn_gdocs_bin) if keeps_snapshot or (args.full and target.doc) else None
+    )
+    snapshot_file = snapshots_dir / f"{cold_read_text_snapshot['doc_id']}.json" if keeps_snapshot and cold_read_text_snapshot else None
     if args.dry_run:
         planned = [f"run the {r} reader ({len(briefs[r])} characters of brief)" for r in readers]
         planned += [f"write the {r} reader's brief to {cold_read_brief_file(args.doc_change_list_file, r)}" for r in readers]
@@ -616,13 +620,16 @@ def _run(
         kind = "full" if args.full else "fast"
         finish += f" When every read that step 1 of the cold-read skill asks for is done and its findings are settled, a {kind} read is finished."
         if args.full and target.doc:
+            check = f"nn-gdocs --account {args.account} check_cold_read {target.doc_id or target.doc}"
             finish += (
                 f" Then record it, if the doc has several tabs only once each tab that needs it has had a full read: nn-gdocs --account {args.account} "
-                f"doc_full_review_record {target.doc} --fingerprint FINGERPRINT. After fixes from this read, FINGERPRINT is what nn-gdocs --account {args.account} "
-                f"check_cold_read {target.doc} prints then."
+                f"doc_full_review_record {target.doc_id or target.doc} --fingerprint FINGERPRINT. "
             )
-            if read_fingerprint := (cold_read_text_snapshot or {}).get("fingerprint"):
-                finish += f" If the read led to no fix, it is {read_fingerprint}, which stands for the text that the readers saw."
+            read_fingerprint = (cold_read_text_snapshot or {}).get("fingerprint")
+            if read_fingerprint:
+                finish += f"If the read led to no fix, FINGERPRINT is {read_fingerprint}, which stands for the text that the readers saw. After fixes, it is what {check} prints then."
+            else:
+                finish += f"FINGERPRINT is what {check} prints after your fixes."
     if not changes and not unplaced:
         return {**result, "output_state": "clean", "next": finish}
     if target.doc:

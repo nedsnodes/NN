@@ -396,11 +396,14 @@ def test_the_fields_for_a_file_given_by_a_relative_path(tool, monkeypatch):
 
 
 def test_only_after_a_full_read_of_a_google_doc_next_says_to_record_it(tool):
-    assert "doc_full_review_record DOC9" in tool.doc("--full")[1]["next"]
-    tool.snapshots.mkdir()
+    """It gives the fingerprint of the text that the readers saw, and how to get the one after fixes, also on a machine without snapshots."""
     tool.while_reading = lambda: tool.check.update(fingerprint="v1:later")
-    after = tool.doc("--full")[1]["next"]
-    assert "v1:abc" in after and "check_cold_read DOC9" in after  # what the readers saw, and how to get it after fixes
+    code, result = tool.run("--doc", "https://docs.google.com/document/d/DOC9/edit?tab=t.second", "--full")
+    assert code == 0 and all(part in result["next"] for part in ("doc_full_review_record DOC9 ", "v1:abc", "check_cold_read DOC9 "))
+    assert "snapshot_file" not in result and not tool.snapshots.exists()
+    tool.check["revision_id"] = "EDITED SINCE THE READ"
+    after_an_edit = tool.doc("--full")[1]["next"]
+    assert "v1:" not in after_an_edit and "check_cold_read DOC9 " in after_an_edit
     assert "doc_full_review_record" not in tool.file("--full")[1]["next"]
 
 
