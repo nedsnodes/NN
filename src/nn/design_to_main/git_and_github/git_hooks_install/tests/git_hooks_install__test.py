@@ -670,7 +670,7 @@ def refused_for_a_secret(done: subprocess.CompletedProcess, *named: str, secret:
     return True
 
 
-def take_out_the_secret(machine: Machine, done: subprocess.CompletedProcess, *secret_commits: str) -> None:
+def take_out_the_secret(machine: Machine, done: subprocess.CompletedProcess, *secret_commits: str, secret: str = SECRET) -> None:
     """Follow the refusal's commands."""
     tip, pushed = machine.head(machine.worktree), machine.remote()
     run_step(machine, done, r"git reset --soft [0-9a-f]+(?![0-9a-f^~])", machine.worktree)
@@ -680,9 +680,9 @@ def take_out_the_secret(machine: Machine, done: subprocess.CompletedProcess, *se
     renamed = []
     for path in list(machine.worktree.iterdir()):
         if path.is_file() and path.name != ".git":
-            path.write_text(path.read_text().replace(SECRET, "clean"))
-            if SECRET in path.name:
-                renamed.append(path.name.replace(SECRET, "clean"))
+            path.write_text(path.read_text().replace(secret, "clean"))
+            if secret in path.name:
+                renamed.append(path.name.replace(secret, "clean"))
                 path.rename(machine.worktree / renamed[-1])
     run_step(machine, done, r"git add --update", machine.worktree)
     if renamed:
@@ -692,7 +692,7 @@ def take_out_the_secret(machine: Machine, done: subprocess.CompletedProcess, *se
     head = machine.head(machine.worktree)
     assert machine.remote() == head and not machine.git(machine.worktree, "status", "--porcelain").stdout
     published = [f"{pushed}..{head}"] if pushed else [head]
-    assert SECRET not in machine.git(machine.worktree, "log", "-m", "-p", "--stat=999", *published).stdout
+    assert secret not in machine.git(machine.worktree, "log", "-m", "-p", "--stat=999", *published).stdout
 
 
 @pytest.mark.parametrize("kind", ["GitHub", "Google", "Anthropic", "OpenAI"])
@@ -1024,6 +1024,130 @@ def test_with_a_git_older_than_2_36_only_pushes_without_new_commits_go_through(m
     done = machine.git(machine.worktree, "push", "origin", f"{ME}/task", **old)
     assert refused(done, "pre-push") and "2.36" in done.stderr and not machine.remote()
     assert not refused(machine.git(machine.worktree, "push", "origin", "--delete", f"{ME}/old", **old), "pre-push")
+
+
+# Pushes that would publish something of a private project. The project is made up.
+
+
+PRIVATE_CHECK = "src/nn/identity_and_security/private_project_check/private_project_check.py"
+PRIVATE_NAME = "Quillfernatlas"
+PRIVATE_FILE = bytes(range(256)) * 2
+
+
+@pytest.fixture
+def private_machine(machine) -> Machine:
+    """A machine with a list of one private project, whose folder holds one binary file."""
+    (machine.nn / PRIVATE_CHECK).parent.mkdir(parents=True)
+    shutil.copy(FOLDER.parents[2] / "identity_and_security/private_project_check/private_project_check.py", machine.nn / PRIVATE_CHECK)
+    project = machine.home / "Projects/secret_project"
+    project.mkdir(parents=True)
+    (project / "map.bin").write_bytes(PRIVATE_FILE)
+    private_list(machine).parent.mkdir(parents=True)
+    private_list(machine).write_text(json.dumps({"projects": [{"names": [PRIVATE_NAME], "folders": ["~/Projects/secret_project"], "false_alarms": []}]}))
+    return machine
+
+
+def private_list(machine: Machine) -> Path:
+    return machine.home / ".config/nn-agents/private_projects.json"
+
+
+def refused_as_private(done: subprocess.CompletedProcess, *named: str) -> bool:
+    assert PRIVATE_NAME.lower() not in (done.stdout + done.stderr).lower()
+    return refused_for_a_secret(done, "external_projects_manager", *named, secret=PRIVATE_NAME)
+
+
+@pytest.mark.parametrize(
+    ("message", "files", "named"),
+    [
+        ("x", {"a__txt": f"1\n2\nsee {PRIVATE_NAME.upper()}\n"}, ["a.txt", "3"]),
+        (f"for {PRIVATE_NAME}", {"a__txt": "x\n"}, ["commit message"]),
+        ("x", {f"{PRIVATE_NAME}__txt": "x\n"}, []),
+        ("x", {"copy__bin": PRIVATE_FILE}, ["copy.bin"]),
+    ],
+)
+def test_a_commit_that_holds_something_private_is_refused_also_when_a_later_one_removes_it(private_machine, message, files, named):
+    commit = commit_files(private_machine, message, **files)
+    private_machine.git(private_machine.worktree, "tag", "t")
+    private_machine.git(private_machine.worktree, "rm", "-q", *[name.replace("__", ".") for name in files])
+    commit_files(private_machine, b="x\n")
+    for ref, agent in ((f"{ME}/task", ME), ("t", None)):
+        assert refused_as_private(private_machine.push(ref, agent=agent, check=False), commit[:7], *named)
+        assert not private_machine.remote(ref)
+
+
+def test_a_private_file_that_a_commit_only_renames_is_refused(private_machine):
+    commit_files(private_machine, old__bin=PRIVATE_FILE)
+    private_machine.push("--no-verify", f"{ME}/task")
+    private_machine.git(private_machine.worktree, "mv", "old.bin", "new.bin")
+    commit = commit_files(private_machine)
+    assert refused_as_private(private_machine.push(f"{ME}/task", check=False), commit[:7], "new.bin")
+
+
+def test_the_steps_of_the_refusal_take_everything_private_out(private_machine):
+    commit_files(private_machine, clean="x\n")
+    commit = commit_files(private_machine, f"for {PRIVATE_NAME}", **{f"{PRIVATE_NAME}__txt": f"{PRIVATE_NAME}\n", "a__txt": f"{PRIVATE_NAME}\n"})
+    commit_files(private_machine, clean="y\n")
+    done = private_machine.push(f"{ME}/task", check=False)
+    assert refused_as_private(done, commit[:7])
+    take_out_the_secret(private_machine, done, commit, secret=PRIVATE_NAME)
+
+
+def test_a_private_name_of_a_branch_or_tag_counts_only_on_the_remote_and_can_be_deleted_there(private_machine):
+    branch = f"{ME}/{PRIVATE_NAME}"
+    private_machine.git(private_machine.worktree, "switch", "-qc", branch)
+    private_machine.git(private_machine.worktree, "tag", PRIVATE_NAME)
+    for ref in (branch, PRIVATE_NAME):
+        done = private_machine.push(ref, check=False)
+        assert refused_as_private(done, "another name") and "git reset" not in done.stderr
+        assert not private_machine.remote(ref)
+    private_machine.push(f"HEAD:refs/heads/{ME}/clean")
+    private_machine.push("--no-verify", branch)
+    private_machine.push("--delete", branch)
+    assert private_machine.remote(f"{ME}/clean") and not private_machine.remote(branch)
+
+
+def test_harmless_and_published_text_goes_through_and_without_the_list_everything_does(private_machine):
+    commit_files(private_machine, a=f"{PRIVATE_NAME}\n")
+    private_machine.push("--no-verify", f"HEAD:refs/heads/{ME}/old")
+    commit_files(private_machine, a="harmless\n")
+    private_machine.push(f"{ME}/task")
+    assert private_machine.remote() == private_machine.head(private_machine.worktree)
+    private_list(private_machine).unlink()
+    commit_files(private_machine, a=f"{PRIVATE_NAME}\n")
+    private_machine.push(f"{ME}/task")
+    assert private_machine.remote() == private_machine.head(private_machine.worktree)
+
+
+def test_secrets_are_looked_for_first_then_private_text_then_whose_branch_it_is(private_machine):
+    commit = commit_files(private_machine, a=f"{PRIVATE_NAME}\n")
+    assert refused_as_private(private_machine.push(f"HEAD:refs/heads/{OTHER}/x", check=False), commit[:7])
+    commit = commit_files(private_machine, b=SECRET)
+    done = private_machine.push(f"{ME}/task", check=False)
+    assert refused_for_a_secret(done, "GitHub", commit[:7]) and "external_projects_manager" not in done.stderr
+
+
+@pytest.mark.parametrize(
+    "fault", ["list is not JSON", "listed folder is missing", "check is missing", "check prints nothing", "check crashes", "exit code and answer differ"]
+)
+def test_when_the_check_for_private_projects_fails_only_a_push_that_just_deletes_goes_through(private_machine, fault):
+    private_machine.push(f"HEAD:refs/heads/{ME}/old")
+    check = private_machine.nn / PRIVATE_CHECK
+    if fault == "list is not JSON":
+        private_list(private_machine).write_text("{")
+    elif fault == "listed folder is missing":
+        shutil.rmtree(private_machine.home / "Projects")
+    elif fault == "check is missing":
+        check.unlink()
+    elif fault == "check prints nothing":
+        check.write_text("")
+    elif fault == "check crashes":
+        check.write_text("raise ValueError\n")
+    else:
+        check.write_text('print(\'{"output_state": "nothing_found", "reasons": [], "places": []}\')\nraise SystemExit(2)\n')
+    commit_files(private_machine, a="harmless\n")
+    assert refused(private_machine.push(f"{ME}/task", check=False), "pre-push") and not private_machine.remote()
+    private_machine.push("--delete", f"{ME}/old")
+    assert not private_machine.remote(f"{ME}/old")
 
 
 # The check that the hooks run

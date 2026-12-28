@@ -15,6 +15,7 @@ It is stdlib only and runs on the Mac's own python3 (3.9).
 from __future__ import annotations
 
 import os
+import re
 import subprocess
 import sys
 from pathlib import Path
@@ -23,14 +24,14 @@ from private_project_check import PRIVATE_PROJECTS_FILE, PrivateProjectCheckErro
 
 READING_COMMANDS = {"auth", "browse", "completion", "config", "help", "search", "status", "version", "--help", "--version"}
 READING_VERBS = {"checkout", "checks", "clone", "diff", "download", "list", "status", "view", "watch"}
-WRITING_API_OPTIONS = ("-X", "--method", "-f", "--raw-field", "-F", "--field", "--input")
+WRITING_API_OPTION = re.compile(r"-i*[XfF]|--(?:method|raw-field|field|input)\b")  # also joined, as in -XPOST, -iXPOST and --input=FILE
 
 
 def only_reads(arguments: list[str]) -> bool:
     if not arguments or arguments[0] in READING_COMMANDS:
         return True
     if arguments[0] == "api":
-        return not any(argument.startswith(WRITING_API_OPTIONS) for argument in arguments)
+        return not any(map(WRITING_API_OPTION.match, arguments))
     return arguments[1:2] != [] and arguments[1] in READING_VERBS
 
 
