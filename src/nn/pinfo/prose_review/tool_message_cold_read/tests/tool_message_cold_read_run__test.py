@@ -313,7 +313,7 @@ def test_without_a_fake_send_the_owner_gets_the_notice_from_the_tool(world, tmp_
     assert ran.code == 1 and messages(ran) == texts("a", 1)
     assert world.run().code == 0
     calls = [json.loads(line) for line in (programs / "calls.jsonl").read_text().splitlines()]
-    assert [(sender, owner) for sender, owner, _ in calls] == [("tool_message_cold_read", "made_up_manager")] * 2
+    assert [(sender, owner) for sender, owner, _ in calls] == [("message_from_tool_message_cold_read", "made_up_manager")] * 2
     [file] = [Path(word) for word in calls[-1][2].split() if word.startswith("/")]
     assert file.parent == Path.home() / ".local/state/nn-agents/messages"
     assert ran["findings"][0]["id"] in file.read_text() and f"{MODULE_COMMAND}record_decision" in file.read_text()

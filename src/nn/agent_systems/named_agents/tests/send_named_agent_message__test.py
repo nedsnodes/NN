@@ -1,4 +1,5 @@
 import io
+import itertools
 import json
 import os
 import re
@@ -40,12 +41,12 @@ OK = json.dumps({"success": True, "message": "in that session's inbox"})
 REFUSED = json.dumps({"success": False, "message": "No agent named 'b' is reachable."})
 
 
-def send(tmp_path, capsys, run, *extra, to="a", agents=()):
+def send(tmp_path, capsys, run, *extra, to="a", agents=(), sender="timer"):
     """agents: the names in nn-agents.json, which can be started."""
     config = tmp_path.parent / f"{tmp_path.name}-nn-agents.json"  # outside tmp_path, which a dry run must leave empty
     config.write_text(json.dumps({"agents": {name: {} for name in agents}}))
     wake_paths = WakePaths(config=config, requests=tmp_path / "requests", sessions=tmp_path / "sessions")
-    code = main(["--from", "timer", "--to", to, *extra], folder=tmp_path / "messages", run=run, now=lambda: NOW, wake_paths=wake_paths)
+    code = main(["--from", sender, "--to", to, *extra], folder=tmp_path / "messages", run=run, now=lambda: NOW, wake_paths=wake_paths)
     return code, json.loads(capsys.readouterr().out)
 
 
@@ -219,3 +220,20 @@ def test_only_the_user_can_read_the_saved_message(tmp_path, capsys, result, fiel
     assert list(output[field]) == ["a"]
     assert modes_while_sending == [0o600]
     assert stat.S_IMODE(os.stat(output["message_file"]).st_mode) == 0o600
+
+
+def test_the_session_that_sends_is_not_named_like_the_sender_even_if_an_agent_writes_to_itself(tmp_path, capsys):
+    answer, commands = fake_claude({"trial": OK}), []
+
+    def run(command, **options):
+        commands.append(command)
+        return answer(command, **options)
+
+    code, output = send(tmp_path, capsys, run, "hi", to="trial", agents=["trial"], sender="trial")
+    assert (code, output["sent"]) == (0, ["trial"])
+    [command] = commands
+    names = [value for option, value in itertools.pairwise(command) if option in ("--name", "-n")]
+    names += [part.removeprefix("--name=") for part in command if part.startswith("--name=")]
+    assert names == ["message_from_trial"]
+    [message] = re.findall(r'and message "([^"]+)"', command[2])
+    assert re.search(r"\btrial\b", message.replace(output["message_file"], ""))  # message_from_trial doesn't match
