@@ -279,8 +279,18 @@ WHEN = pytest.mark.parametrize("while_running", [True, False], ids=["while_it_ru
         [_agent_makes_two_changes],
         [_agent_applies_a_draft],
         [_agent_replaces("four", "4"), _agent_replaces("Delta 4", "Delta 5")],
+        [_agent("suggest-insert", "--after", "Delta", "--text", " and more.\nIn all,")],
     ],
-    ids=["edit-replace", "edit-append", "edit-append_--mode_edit", "entry-post", "doc_change_list_apply", "doc_draft_apply", "the_same_line_twice"],
+    ids=[
+        "edit-replace",
+        "edit-append",
+        "edit-append_--mode_edit",
+        "entry-post",
+        "doc_change_list_apply",
+        "doc_draft_apply",
+        "the_same_line_twice",
+        "suggestion_with_a_line_break",
+    ],
 )
 def test_an_agents_own_edits_give_no_text_event(world, edits, while_running) -> None:
     before = world.doc.text()

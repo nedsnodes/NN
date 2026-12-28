@@ -9,7 +9,7 @@ import json
 import sys
 
 from conftest import FakeGoogle
-from reads_in_own_process__cli import use_fake_google
+from own_process_fakes__common import use_fake_google
 
 from nn_gdocs import nn_gdocs__cli
 
