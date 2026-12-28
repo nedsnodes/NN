@@ -355,6 +355,15 @@ CASES: dict[str, tuple[list[Step], list[str], list[str]]] = {
         ["- Bravo two."],
         [],
     ),
+    "takes_out_a_line_that_the_agent_puts_in_again_with_new_words_beside_it_and_takes_out": (
+        [
+            _person(("Bravo two.\n", ""), (", so I say", " three")),
+            _agent_replaces("Charlie, so I say three.", "Bravo two.\nCharlie 3."),
+            AGENT_TAKES_OUT,
+        ],
+        ["- Bravo two.", "- Charlie, so I say three.", "+ Charlie 3."],
+        ["- Charlie three."],
+    ),
     "puts_back_one_of_two_equal_lines_that_the_agent_takes_out_again": (
         [_agent_replaces("Twin.\nAlpha", "Alpha"), _person(("Twin.\n", "Alpha")), _agent_replaces("Twin.\nAlpha", "Alpha")],
         ["- Twin."],
