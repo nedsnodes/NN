@@ -242,7 +242,8 @@ def run_named_agent_park_helper(
     def report_failure(message: str, what_to_do: str) -> int:
         return report_named_agent_park_helper_failure(name, message, paths, run, log, platform=platform, what_to_do=what_to_do)
 
-    ask_again = f"When its work is done, ask {name} to run named_agent_park again."
+    park_again = f"{NAMED_AGENT_PARK_COMMAND} {name} {account}{' --hand-off' if hand_off else ''}"
+    ask_again = f"When its work is done, ask {name} to run this again: {park_again}"
     log(f"{NAMED_AGENT_PARK_TOOL_NAME}: helper for {name}, hand_off={hand_off}, automatic={automatic}")
     if not automatic:  # an automatic park waits for the first turn as for any later one
         if not quiet_wait_s:  # with a quiet wait, a turn that starts in these seconds must be seen as a new one
@@ -267,7 +268,7 @@ def run_named_agent_park_helper(
     except ParkStoppedError:
         return 0
     except NamedAgentParkError as error:
-        return report_failure(str(error), f"{name} is still running. Ask it to run named_agent_park again.")
+        return report_failure(str(error), f"{name} is still running. Ask it to run this again: {park_again}")
     previous_transcript = ending_transcript if hand_off else None
     start_by_hand = build_start_by_hand_advice(name, account, previous_transcript)
     # Before the kill: if this helper dies between them, the next start doesn't take this for a crash.
