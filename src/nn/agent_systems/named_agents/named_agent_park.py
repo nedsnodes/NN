@@ -250,7 +250,7 @@ def run_named_agent_park_helper(
         waited_s = wait_for_turn_to_end(name, paths, sleep, log)
         if waited_s >= NAMED_AGENT_PARK_BUSY_WAIT_S:
             return report_failure(f"{name} was still working {waited_s}s after it asked to park, so its session was left running", ask_again)
-    if hand_off and name == NN_LEADER and platform == "darwin":
+    if plays_hand_off_chime(name, hand_off=hand_off, platform=platform):
         play_hand_off_chime(run, lambda line: log(f"{NAMED_AGENT_PARK_TOOL_NAME}: {line}"))
         waited_s = watch_for_new_turn(name, paths, sleep, log)
         if waited_s >= NAMED_AGENT_PARK_BUSY_WAIT_S:
@@ -300,6 +300,10 @@ def run_named_agent_park_helper(
         log(f"{NAMED_AGENT_PARK_TOOL_NAME}: warning: {warning}")
     log(f"{NAMED_AGENT_PARK_TOOL_NAME}: {name} restarted (hand-off); launcher exit 0")
     return 0
+
+
+def plays_hand_off_chime(name: str, *, hand_off: bool, platform: str) -> bool:
+    return hand_off and name == NN_LEADER and platform == "darwin"
 
 
 def wait_for_turn_to_end(name: str, paths: NamedAgentParkPaths, sleep: Callable[[float], None], log: Callable[[str], None]) -> int:
@@ -627,6 +631,7 @@ def main(arguments: Sequence[str], paths: NamedAgentParkPaths | None = None, run
         state = "handing_off" if args.hand_off else "parking"
         output.update(output_state=state, changed=args.dry_run, helper_command=command, log=str(paths.log(args.name)))
         if args.dry_run:
+            plays_chime = plays_hand_off_chime(args.name, hand_off=args.hand_off, platform=sys.platform)
             output["planned_actions"] = [
                 f"start a helper tmux session, which ends session {args.name} "
                 + (
@@ -634,6 +639,7 @@ def main(arguments: Sequence[str], paths: NamedAgentParkPaths | None = None, run
                     if quiet_wait_s
                     else f"in {NAMED_AGENT_PARK_HELPER_DELAY_S}s"
                 )
+                + (f", plays a chime and watches for {NAMED_AGENT_PARK_HELPER_DELAY_S}s more before that," if plays_chime else "")
                 + (" and starts a fresh one" if args.hand_off else "")
             ]
             return print_tool_output(NAMED_AGENT_PARK_TOOL_NAME, output, NAMED_AGENT_PARK_EXIT_CODES)

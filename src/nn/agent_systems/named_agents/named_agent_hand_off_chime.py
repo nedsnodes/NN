@@ -68,5 +68,8 @@ def run_sound_command(command: list[str], run: Runner, log: Callable[[str], None
 
 
 if __name__ == "__main__":
-    print(f"named_agent_park: this module is a helper; run the tool instead: uv run --project ~/NN python -m {NAMED_AGENT_PARK_MODULE}", file=sys.stderr)
+    print(
+        f"named_agent_park: this module is a helper; run the tool instead: uv run --project ~/NN python -m {NAMED_AGENT_PARK_MODULE} NAME GITHUB_ACCOUNT",
+        file=sys.stderr,
+    )
     sys.exit(2)
