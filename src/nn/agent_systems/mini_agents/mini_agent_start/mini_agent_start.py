@@ -52,6 +52,7 @@ from datetime import datetime
 from pathlib import Path, PurePosixPath
 from typing import Literal, NoReturn, get_args
 
+from nn.agent_systems.mini_agents.mini_agent_run_log__common import log_mini_agent_run
 from nn.common.external_tool_wrapper__common import (
     EXTERNAL_TOOL_EXIT_CODES,
     ExternalToolTypeError,
@@ -270,6 +271,7 @@ def parse_mini_agent_answer(result_text: str) -> dict | None:
     return None
 
 
+@log_mini_agent_run
 def run_mini_agent_job(
     setup: MiniAgentSetup,
     pack: MiniAgentContextPack,

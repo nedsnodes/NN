@@ -18,6 +18,7 @@ import time
 from collections.abc import Callable
 from pathlib import Path
 
+from nn.agent_systems.mini_agents.mini_agent_run_log__common import log_mini_agent_run
 from nn.agent_systems.mini_agents.mini_agent_start.mini_agent_start import MiniAgentContextPack, MiniAgentSetup, build_mini_agent_env, parse_mini_agent_answer
 from nn.design_to_main.code_review.pull_request_review.pull_request_review import (
     find_codex_auth_file,
@@ -94,6 +95,7 @@ def find_codex_error(stdout: str, stderr: str) -> str:
     return (message or (stderr.strip().splitlines() or ["(no stderr)"])[-1])[:300]
 
 
+@log_mini_agent_run
 def run_codex_reader(
     setup: MiniAgentSetup,
     pack: MiniAgentContextPack,
