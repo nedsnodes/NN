@@ -142,8 +142,8 @@ _MASKED_ERROR_TEXT = re.compile(r"^Error executing tool \w+\s*$")
 # A command names itself in full before the error or, with command_frame__common, by its short name on the line after its usage. The usage names the
 # command in full, or by the same short name (group 1), which another program can have too, so _find_cli_usage_error looks at the call.
 _CLI_USAGE_TEXT = re.compile(
-    r"\b(?:nn-[\w-]+|python -m nn\.[\w.]+): error:"
-    r"|\busage: [^⏎]*\bnn\.\w[^⏎]*(?:⏎ {2}[^⏎]*)*⏎ \w+: error:"
+    r"\b(?:nn-gdocs|nn-\w+|python -m nn\.[\w.]+): error:"
+    r"|\busage: [^⏎]*\bnn[.-]\w[^⏎]*(?:⏎ {2}[^⏎]*)*⏎ \w+: error:"
     r"|\busage: (\w+)\b[^⏎]*(?:⏎ {2}[^⏎]*)*⏎ \1: error:"
 )
 _HEREDOC = re.compile(r"<<-?\s*['\"]?(\w+)['\"]?([^\n]*)\n.*?\n\s*\1\b", re.DOTALL)

@@ -524,11 +524,15 @@ MODULE = "python -m nn.operations.maintenance.transcript_search"
             f"usage: uv run --project ~/NN {MODULE}\n       [-h] [--regex]\n       TEXT\ntranscript_search: error: the following arguments are required: TEXT",
             True,
         ),
-        ("nn-merge-gate: error: unrecognized arguments: --x", True),
+        (
+            "usage: sudo -n -u nn-merge-gate /usr/local/bin/nn-merge-gate merge\n       [-h] [--dry-run] number\n"
+            "merge_gate_launch: error: argument number: invalid int value: 'abc'",
+            True,
+        ),
         ("transcript_search: error: NnGdocsError: the server answered 503", False),
         ("usage: other_tool [-h]\nother_tool: error: unrecognized arguments: --x", False),
     ],
-    ids=["whole name", "short name", "usage over several lines", "nn- command", "no usage line", "usage of another program"],
+    ids=["whole name", "short name", "usage over several lines", "merge gate's launcher", "no usage line", "usage of another program"],
 )
 def test_a_usage_error_is_flagged_and_another_error_of_the_command_is_not(tmp_path, capsys, result, flagged):
     records = [
