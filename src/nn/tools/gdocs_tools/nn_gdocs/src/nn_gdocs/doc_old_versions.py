@@ -156,6 +156,8 @@ def add_version_commands(sub: Any, *, doc_help: str) -> None:
             "Give the text of the newest listed version whose time is not after TIME, from all tabs, without the suggestions that were pending then. "
             "Each paragraph is one line: a heading starts with its # marks, a list item with '- ', and a table row has | between its cells. "
             "An edit made between time and next_version_time isn't in the text, even if it was made before TIME. "
+            "In a doc with several tabs, Google doesn't say which formatting was only suggested: a suggested heading or list item then has its mark in the text, "
+            "and has_pending_suggestions can be false although formatting was suggested. "
             "Exit 0 if read, 1 if the doc isn't found, Google lists no version that old, or FILE exists, 2 on error."
         ),
     )
