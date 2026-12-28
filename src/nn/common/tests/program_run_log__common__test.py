@@ -68,12 +68,14 @@ subprocess.run([sys.executable, "-c", burn], check=True)
 exec(burn)
 time.sleep(0.2)
 sys.exit(3)"""
-    trial.run(body, "check", "--name", "red_car", NN_AGENT_NAME="red_car_manager")
+    trial.run(body, "check", "--name", "red_car", NN_AGENT_NAME="red_car_manager", CLAUDE_CODE_SESSION_ID="red_session")
     first, last = trial.lines
     expected = {
         "program": "trial_script.py",
         "arguments": ["check", "--name", "red_car"],
         "started_by": "red_car_manager",
+        "session": "red_session",
+        "started_by_run": "",
         "checkout": str(Path(str(nn.__file__)).parents[2]),
     }
     assert first == expected | {"at": first["at"], "run": first["run"]}
@@ -92,6 +94,30 @@ def test_without_an_agent_the_unit_of_the_process_started_it(trial: LogTrial) ->
     trial.run("")
     cgroup = Path("/proc/self/cgroup")  # a Mac has none
     assert trial.lines[0]["started_by"] == (cgroup.read_text().splitlines()[-1].rsplit("/", 1)[-1] if cgroup.exists() else "")
+
+
+@pytest.mark.parametrize(
+    ("session", "session_of_the_second", "is_told"),
+    [("red_session", "red_session", True), ("red_session", "blue_session", False), ("", "", True)],
+    ids=["same_session", "another_session", "no_session"],
+)
+def test_a_run_names_the_nearest_run_above_it_in_the_same_session(trial: LogTrial, session: str, session_of_the_second: str, is_told: bool) -> None:
+    second = {"CLAUDE_CODE_SESSION_ID": session_of_the_second} if session_of_the_second else {}
+    body = f"""
+import subprocess
+def start(name, **variables):
+    subprocess.run(["bash", "-c", '"$@"; exit $?', "bash", sys.executable, __file__, name], env=dict(os.environ) | variables, check=True)
+if len(sys.argv) == 1:
+    start("second", **{second})
+elif sys.argv[1] == "second":
+    start("third")"""
+    code, _, errors = trial.run(body, **({"CLAUDE_CODE_SESSION_ID": session} if session else {}))
+    assert (code, errors) == (0, "")
+    first_run, second_run, third_run = [line for line in trial.lines if "program" in line]
+    assert (second_run["arguments"], third_run["arguments"]) == (["second"], ["third"])
+    assert (first_run["session"], first_run["started_by_run"]) == (session, "")
+    assert (second_run["session"], second_run["started_by_run"]) == (session_of_the_second, first_run["run"] if is_told else "")
+    assert (third_run["session"], third_run["started_by_run"]) == (session_of_the_second, second_run["run"])
 
 
 # Python's own options and the module or script, with the program and the arguments of the line.
