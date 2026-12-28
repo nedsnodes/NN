@@ -5,6 +5,7 @@ import os
 import resource
 import shutil
 import subprocess
+import tarfile
 import time
 from collections.abc import Iterator
 from datetime import UTC, datetime, timedelta
@@ -108,17 +109,18 @@ class NedBox:
 
     def tar_file(self, name: str, minutes: float) -> Path:
         """Where a run at this minute keeps the files of this agent."""
-        return self.kept / name / f"{self.at(minutes).astimezone(UTC):%Y-%m-%dT%H%M%SZ}.tar.zst"
+        return self.kept / name / f"{self.at(minutes).astimezone(UTC):%Y-%m-%dT%H%M%SZ}.tar.gz"
 
     def unpack(self, tar_file: Path) -> dict[str, tuple[int, bytes]]:
         """The modification time and content of each file in a tar file. Anything in it but files and folders fails the test."""
-        unpacked = self.home.parent / "unpacked"
-        shutil.rmtree(unpacked, ignore_errors=True)
-        unpacked.mkdir()
-        subprocess.run(["tar", "--zstd", "-xf", str(tar_file), "-C", str(unpacked)], check=True, timeout=60)
-        paths = [path for path in unpacked.rglob("*") if path.is_symlink() or not path.is_dir()]
-        assert not any(path.is_symlink() for path in paths)
-        return {str(path.relative_to(unpacked)): (int(path.stat().st_mtime), path.read_bytes()) for path in paths}
+        files: dict[str, tuple[int, bytes]] = {}
+        with tarfile.open(tar_file, "r:gz") as archive:
+            for member in archive:
+                if not member.isdir():
+                    content = archive.extractfile(member) if member.isreg() else None
+                    assert content, f"{member.name} isn't a file"
+                    files[os.path.normpath(member.name)] = (int(member.mtime), content.read())
+        return files
 
     def closed_since(self) -> dict[str, datetime]:
         return {name: datetime.fromisoformat(at) for name, at in json.loads(self.state_file.read_text()).items()}
@@ -486,6 +488,7 @@ def test_file_that_cannot_be_read_is_named_and_the_others_are_kept(box: NedBox) 
     (box.claude_tmp / "one/a unreadable").write_text("no")
     (box.claude_tmp / "one/a unreadable").chmod(0)
     _set_changed(box.claude_tmp / "one", box.at(0))
+    box.assert_error(*box.check(100, "--dry-run"), "a unreadable")
     code, output = box.check(100)
     box.assert_error(code, output, "a unreadable")
     assert (output["deleted"], box.left()) == (["one"], [])
