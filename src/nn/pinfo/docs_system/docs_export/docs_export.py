@@ -5,7 +5,8 @@ Plain code, no model. Reads which Google Doc goes to which file from a local JSO
 paths live in Git.
 
 Modes:
-  - ``--export``: export every configured doc via ``nn-gdocs export --pending-suggestions apply``,
+  - ``--export``: export every configured doc via ``nn-gdocs export --pending-suggestions apply`` (``exclude`` for a doc
+    that anyone with its link can open, because someone outside NN could have made its suggestions),
     rewrite links to exported docs as relative ``.md`` paths, turn links to Drive-only docs into plain text, write
     the manifest (``docs_export_manifest.json``, beside this file), diff it against the previous committed manifest (reporting added and
     removed suggestion IDs so any rejected suggestion is explicitly caught and reverted), and run the gate.
@@ -274,13 +275,18 @@ def export_docs(
 
     # Fetch and validate every Drive export before modifying disk (so a mid-run Drive error
     # never deletes retired files or leaves a half-written tree).
+    listed = runner(["list-folder", "--open_to_anyone"])["files"]
+    closed_ids = {file["id"] for file in listed if file.get("open_to_anyone") is False}  # null: Drive doesn't say
+    without_suggestions: list[str] = []
     staged_files: list[tuple[str, str]] = []
     applied_by_file: dict[str, list[str]] = {}
     unlisted_by_doc: dict[str, list[str]] = {}
     for doc_id, repo_rel in sorted(config.doc_export_map.items(), key=lambda x: x[1]):
         if repo_rel in config.never_overwrite_files or repo_rel in config.hand_exported_files:
             continue
-        res = runner(["export", doc_id, "--pending-suggestions", "apply"])
+        if doc_id not in closed_ids:
+            without_suggestions.append(repo_rel)
+        res = runner(["export", doc_id, "--pending-suggestions", "apply" if doc_id in closed_ids else "exclude"])
         markdown = res["markdown"]
         sids = sorted(str(s) for s in (res.get("applied_suggestion_ids") or []))
         applied_by_file[repo_rel] = sids
@@ -319,6 +325,7 @@ def export_docs(
         "exported_count": len(staged_files),
         "docs_with_applied_suggestions": sum(1 for v in applied_by_file.values() if v),
         "total_applied_suggestion_ids": sum(len(v) for v in applied_by_file.values()),
+        "exported_without_suggestions": without_suggestions,
         "removed_retired_files": removed_retired,
         "manifest_path": str(MANIFEST_REL_PATH),
         "manifest_diff": manifest_diff,
