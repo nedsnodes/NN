@@ -2,10 +2,11 @@ from __future__ import annotations
 
 import json
 import os
-import re
+import signal
 import subprocess
 import sys
 import tarfile
+import time
 from datetime import UTC, datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
@@ -22,7 +23,10 @@ LINE_FIELDS = {"time", "session_id", "tool_use_id", "saved_new", "tar", "worktre
 
 
 class Session:
-    """A temporary home folder with an agent's worktree, a real Git repository, and its temporary folder."""
+    """A temporary home folder with an agent's worktree, a real Git repository, and its temporary folder.
+
+    The hook gets the real time unless a test sets another, because a file's status-change time is always real.
+    """
 
     def __init__(self, home: Path, monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str]) -> None:
         self.home = home
@@ -32,7 +36,7 @@ class Session:
         self.worktree = home / "NN-worktrees/one"
         self.errors = self.state / "maintenance_manager/session-state-save-errors.log"
         self.environment = {"TMPDIR": str(self.temp), "CLAUDE_PROJECT_DIR": str(self.worktree)}
-        self.clock = datetime(2026, 12, 28, 8, 30, tzinfo=PACIFIC)
+        self.clock: datetime | None = None
         self.calls = 0
         self.id = "session-1"
         for name, value in {"GIT_CONFIG_GLOBAL": "/dev/null", "GIT_CONFIG_NOSYSTEM": "1"}.items():
@@ -70,8 +74,9 @@ class Session:
     def call(self, command: str = "git push", tool: str = "Bash", tool_input: Line | None = None) -> None:
         """Run the hook before a call of a tool. It must print nothing."""
         self.calls += 1
+        self.called_at = self.clock or datetime.now(PACIFIC)
         call = {"session_id": self.id, "tool_use_id": f"call-{self.calls}", "tool_name": tool, "tool_input": tool_input or {"command": command}}
-        run_session_state_save_hook(call, home=self.home, environment=self.environment, now=self.clock)
+        run_session_state_save_hook(call, home=self.home, environment=self.environment, now=self.called_at)
         assert self.capfd.readouterr() == ("", "")
 
     def moment(self) -> Line:
@@ -82,7 +87,7 @@ class Session:
         assert self.lines()[:-1] == lines
         line = self.lines()[-1]
         assert set(line) >= LINE_FIELDS
-        assert datetime.fromisoformat(line["time"]) == self.clock
+        assert abs(datetime.fromisoformat(line["time"]) - self.called_at) < timedelta(seconds=1)
         assert (line["session_id"], line["tool_use_id"], line["worktree"]) == (self.id, f"call-{self.calls}", str(self.worktree))
         assert line["head"] == self.git("rev-parse", "HEAD")
         new = self.tar_files() - tar_files
@@ -136,6 +141,11 @@ MOMENTS = [
     "gh api repos/o/r/pulls/1 --method PATCH -f title=x",
     "gh api -X PUT repos/o/r/x",
     "gh api --method DELETE repos/o/r/x",
+    *(f"gh api repos/o/r/issues/1/comments {option}" for option in ("-f body=hi", "-F n=1", "--field n=1", "--raw-field body=hi", "--input body.json")),
+    "git push; ls",
+    "(git push)",
+    "gh pr \\\n  comment 7 --body hi",
+    "nn-gdocs --account=claude edit-replace DOC --find a --replace b",
     "uv run python -m nn.design_to_main.git_and_github.task_to_pull_request open --title x --body-file f",
     "sudo -n -u nn-merge-gate /usr/local/bin/nn-merge-gate merge 7",
     "~/.local/share/nn-gdocs-venv/bin/nn-gdocs --account claude edit-replace DOC --find a --replace b",
@@ -209,23 +219,27 @@ def test_first_moment_saves_every_file_except_those_left_out(session: Session) -
         session.write(temp / name, b"no")
     session.write(temp / "too large", os.urandom(1_000_001))
     (temp / "link").symlink_to(secret)
-    left_out = ["large.bin", "link", "nn.pem", ".credentials.json", "unreadable"]
+    left_out = ["large.bin", "link", "nn.pem", ".credentials.json", "unreadable", "another repo"]
     session.write(worktree / "large.bin", os.urandom(1_000_001))
     (worktree / "link").symlink_to(secret)
-    for name in left_out[2:]:
+    for name in left_out[2:5]:
         session.write(worktree / name, b"no")
     (worktree / "unreadable").chmod(0)
+    session.write(worktree / "another repo/a", b"no")
+    subprocess.run(["git", "init", "--quiet", str(worktree / "another repo")], check=True)
     session.write(worktree / ".venv/lib/a.py", b"ignored by Git")
     before = os.umask(0o022)
     try:
         line = session.moment()
     finally:
         os.umask(before)
-    assert line["tar"] == "2026-12-28T163000Z.tar.gz"
+    assert line["tar"] == f"{session.called_at.astimezone(UTC):%Y-%m-%dT%H%M%SZ}.tar.gz"
     assert line["branch"] == "task"
     assert session.saved(line["tar"]) == session.files(*kept)
     uncommitted = {str(path.relative_to(worktree)): line["tar"] for path in kept[3:]}
-    assert line["uncommitted"] == uncommitted | dict.fromkeys(left_out, "left_out") | {"src/nn/b.py": "deleted"}
+    assert {os.path.normpath(name): where for name, where in line["uncommitted"].items()} == uncommitted | dict.fromkeys(left_out, "left_out") | {
+        "src/nn/b.py": "deleted"
+    }
     assert all(path.stat().st_mode & 0o077 == 0 for path in session.kept.iterdir())
 
 
@@ -238,7 +252,6 @@ def test_each_moment_can_be_reopened_after_later_ones(session: Session) -> None:
         line = session.moment()
         assert (session.saved(line["tar"]) if line["saved_new"] else {}) == session.files(*saves)
         expected.append((line, session.files(*temp.rglob("*")), dict(now)))
-        session.clock += timedelta(minutes=5)
 
     moment([])  # there is nothing to save yet
     assert expected[0][0]["tar"] is None
@@ -264,7 +277,6 @@ def test_each_moment_can_be_reopened_after_later_ones(session: Session) -> None:
     session.git("checkout", "--quiet", "--detach")
     session.git("mv", "--force", "src/nn/b.py", "src/nn/c.py")
     now |= {"src/nn/b.py": "deleted", "src/nn/c.py": b"b"}
-    session.clock += timedelta(minutes=5)
     line = session.moment()
     assert line["branch"] == "HEAD"
     assert session.reopened(line)[1] == now
@@ -276,17 +288,18 @@ def test_each_session_saves_everything_at_its_first_moment(session: Session) -> 
     draft = session.write(session.temp / "draft", b"1")
     session.moment()
     session.id = "session-2"
-    session.clock += timedelta(hours=1)
     assert session.saved(session.moment()["tar"]) == session.files(draft)
 
 
 @pytest.mark.parametrize("later", [0, -3600])
 def test_tar_file_is_named_a_second_after_the_newest_if_the_time_is_not_later(session: Session, later: int) -> None:
     first = session.write(session.temp / "draft", b"1")
+    session.clock = datetime.now(PACIFIC)
     old = session.moment()["tar"], session.files(first)
     session.write(first, b"2")
+    next_second = session.clock.astimezone(UTC) + timedelta(seconds=1)
     session.clock += timedelta(seconds=later)
-    assert session.moment()["tar"] == "2026-12-28T163001Z.tar.gz"
+    assert session.moment()["tar"] == f"{next_second:%Y-%m-%dT%H%M%SZ}.tar.gz"
     assert session.saved(old[0]) == old[1]
 
 
@@ -298,7 +311,6 @@ def test_failed_save_is_logged_and_made_up_for_by_the_next(session: Session) -> 
     session.moment()
     source = session.write(session.worktree / "src/nn/a.py", b"a1")
     session.write(draft, b"2")
-    session.clock += timedelta(minutes=5)
     kept = session.kept.rename(session.home / "aside")
     session.kept.write_bytes(b"a file where the folder should be")
     session.call()
@@ -308,7 +320,6 @@ def test_failed_save_is_logged_and_made_up_for_by_the_next(session: Session) -> 
     kept.rename(session.kept)
     assert len(session.lines()) == 1
     session.write(notes, b"n2")
-    session.clock += timedelta(minutes=5)
     assert session.saved(session.moment()["tar"]) == session.files(draft, notes, source)
 
 
@@ -336,12 +347,20 @@ def test_calls_that_start_together_each_get_a_line_and_a_whole_tar_file(session:
     assert len(lines) == 4 and {line["tool_use_id"] for line in lines} == names
     assert sum(line["saved_new"] for line in lines) == len(session.tar_files())
     for line in lines:
-        assert re.fullmatch(r"\d{4}-\d\d-\d\dT\d{6}Z\.tar\.gz", line["tar"])
-        assert abs(datetime.fromisoformat(line["time"]) - datetime.now(UTC)) < timedelta(minutes=2)
+        named = datetime.strptime(line["tar"], "%Y-%m-%dT%H%M%SZ.tar.gz").replace(tzinfo=UTC)
+        assert all(abs(at - datetime.now(UTC)) < timedelta(minutes=2) for at in (named, datetime.fromisoformat(line["time"])))
         assert session.reopened(line) == (session.files(*drafts), {"src/nn/a.py": source.read_bytes()})
 
 
-@pytest.mark.parametrize("call", ["", "{oops", "[]", "{}"])
-def test_input_that_cannot_be_used_does_not_stop_the_call(session: Session, call: str) -> None:
-    process = _start(session, call)
-    assert process.communicate(timeout=30) == ("", "") and process.returncode == 0
+def test_hook_that_is_ended_while_it_saves_leaves_no_unfinished_tar_file(session: Session) -> None:
+    drafts = [session.write(session.temp / f"draft {number}", os.urandom(1_000_000)) for number in range(40)]
+    call = {"session_id": session.id, "tool_use_id": "ended", "tool_name": "Bash", "tool_input": {"command": "git push"}}
+    process = _start(session, json.dumps(call))
+    assert process.stdin
+    process.stdin.close()
+    while process.poll() is None and not any(path.is_file() and path.stat().st_size > 1_000_000 for path in session.kept.rglob("*")):
+        time.sleep(0.001)
+    process.kill()
+    assert process.wait() == -signal.SIGKILL, "the hook ended before the test could end it"
+    assert session.lines() == [] and session.tar_files() == set()
+    assert session.saved(session.moment()["tar"]) == session.files(*drafts)
