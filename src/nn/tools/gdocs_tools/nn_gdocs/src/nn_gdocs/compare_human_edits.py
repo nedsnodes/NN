@@ -1,0 +1,136 @@
+"""Compare two versions of a doc for human-edits-watch, and name the account that made a change."""
+
+from __future__ import annotations
+
+import sys
+from collections import Counter
+from dataclasses import dataclass
+from typing import Any
+
+from nn_gdocs.human_edits_doc_snapshot__common import AnswerEntry, DocSnapshot
+
+
+@dataclass
+class PendingAnswer:
+    key: str
+    item_title: str | None
+    index: int
+    text: str
+    started_at: float
+    last_changed_at: float
+    updated: bool = False
+    previous_answer: str | None = None
+    last_unsettled_emitted_text: str | None = None
+    coalesced_with_agent_edit: bool = False
+
+
+def _author_label(author: dict[str, Any] | None) -> str | None:
+    if not isinstance(author, dict):
+        return None
+    for key in ("displayName", "display_name", "emailAddress", "email", "user"):
+        val = author.get(key)
+        if isinstance(val, str) and val.strip():
+            return val.strip()
+    return None
+
+
+def _version_delta(prev_version: str | None, curr_version: str | None) -> int | None:
+    if prev_version is None or curr_version is None:
+        return None
+    try:
+        return int(curr_version) - int(prev_version)
+    except ValueError:
+        return None
+
+
+def _reconcile_title_renames(
+    prev_body_shas: dict[str, str],
+    curr_answers: list[AnswerEntry],
+    emitted_answers: dict[str, str],
+    pending_answers: dict[str, PendingAnswer],
+    recent_human_answer_activity: dict[str, float],
+) -> None:
+    """Transfer answer state when an item's title changes while its body stays identical."""
+    curr_keys = {a.key for a in curr_answers}
+    gone_keys = [k for k in prev_body_shas if k not in curr_keys and prev_body_shas[k]]
+    new_entries = [a for a in curr_answers if a.key not in prev_body_shas and a.body_sha]
+    if not gone_keys or not new_entries:
+        return
+
+    gone_sha_counts = Counter(prev_body_shas[k] for k in gone_keys)
+    new_sha_counts = Counter(a.body_sha for a in new_entries)
+    gone_by_sha = {prev_body_shas[k]: k for k in gone_keys if gone_sha_counts[prev_body_shas[k]] == 1}
+
+    for entry in new_entries:
+        if new_sha_counts[entry.body_sha] != 1:
+            continue
+        old_key = gone_by_sha.get(entry.body_sha)
+        if old_key is None or old_key == entry.key:
+            continue
+        if old_key in emitted_answers and entry.key not in emitted_answers:
+            emitted_answers[entry.key] = emitted_answers.pop(old_key)
+        if old_key in pending_answers and entry.key not in pending_answers:
+            p = pending_answers.pop(old_key)
+            p.key = entry.key
+            p.item_title = entry.item_title
+            p.index = entry.index
+            pending_answers[entry.key] = p
+        if old_key in recent_human_answer_activity and entry.key not in recent_human_answer_activity:
+            recent_human_answer_activity[entry.key] = recent_human_answer_activity.pop(old_key)
+
+
+def _match_comment_quote(snapshot: DocSnapshot, quote: str) -> tuple[str | None, bool]:
+    """Return ``(item_title, orphaned)`` for a comment's quoted anchor text."""
+    q = quote.strip()
+    if not q:
+        return None, True
+    for title, block in snapshot.item_blocks:
+        if q in block:
+            return title, False
+    if q in snapshot.full_accepted_text:
+        return None, False
+    return None, True
+
+
+def _diff_non_answer_lines(prev_lines: list[str], curr_lines: list[str]) -> list[str]:
+    prev_counts = Counter(prev_lines)
+    curr_counts = Counter(curr_lines)
+    changed: list[str] = []
+    seen_added: Counter[str] = Counter()
+    for ln in curr_lines:
+        extra = curr_counts[ln] - prev_counts[ln]
+        if extra > 0 and seen_added[ln] < extra:
+            changed.append(f"+ {ln}")
+            seen_added[ln] += 1
+    seen_removed: Counter[str] = Counter()
+    for ln in prev_lines:
+        missing = prev_counts[ln] - curr_counts[ln]
+        if missing > 0 and seen_removed[ln] < missing:
+            changed.append(f"- {ln}")
+            seen_removed[ln] += 1
+    return changed[:20]
+
+
+def _apply_agent_line_delta(base_lines: list[str], prev_lines: list[str], curr_lines: list[str]) -> list[str]:
+    """Apply an agent's line additions/removals onto ``base_lines`` without disturbing pending human lines."""
+    prev_counts = Counter(prev_lines)
+    curr_counts = Counter(curr_lines)
+    to_remove = prev_counts - curr_counts
+    to_add = curr_counts - prev_counts
+
+    updated: list[str] = []
+    for ln in base_lines:
+        if to_remove[ln] > 0:
+            to_remove[ln] -= 1
+            continue
+        updated.append(ln)
+    for ln in curr_lines:
+        if to_add[ln] > 0:
+            updated.append(ln)
+            to_add[ln] -= 1
+    return updated
+
+
+if __name__ == "__main__":
+    sys.stderr.write("nn-gdocs: Run the CLI instead: nn-gdocs human-edits-watch --help\n")
+    sys.exit(2)

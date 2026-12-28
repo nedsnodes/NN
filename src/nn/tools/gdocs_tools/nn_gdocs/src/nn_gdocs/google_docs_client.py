@@ -87,7 +87,7 @@ from nn_gdocs.doc_text_index import (
     utf16_len,
     without_outer_lines,
 )
-from nn_gdocs.human_edits_watch import IgnoredAccounts, resolve_ignored_accounts
+from nn_gdocs.ignored_accounts__common import IgnoredAccounts, resolve_ignored_accounts
 from nn_gdocs.junk_doc_check import junk_refusals
 from nn_gdocs.nn_agents_config import green_glossary_id, nn_folder, website_docs
 from nn_gdocs.nn_gdocs_errors import (
