@@ -184,7 +184,7 @@ class Machine:
         return done.stdout.strip() if done else ""
 
     def refresh_services(self) -> None:
-        """Let systemd read its units again, and the wake daemon nn-agents.json, which it reads only when it starts."""
+        """Let systemd read its units again, and start the wake daemon, which was stopped if agents are renamed."""
         self.services("daemon-reload")
         self.services("restart", WAKE_DAEMON)
 
@@ -369,7 +369,8 @@ def _transient_units(machine: Machine, job: Job, matcher: NameMatcher) -> list[s
 def rename_machine(machine: Machine, job: Job) -> dict[str, Any]:
     """Make every change on this machine: nn-agents.json first, so that a message to an old name starts nobody in the middle.
 
-    The wake daemon restarts last: until then it doesn't know the new names, so it can't start an agent whose files aren't ready.
+    The wake daemon reads nn-agents.json as soon as it changes, so it is stopped before that and starts again last: it can't start an agent whose files
+    aren't ready. If the rename fails in between, it stays stopped until the rename or its undo has been run to the end.
     """
     matcher = NameMatcher(job.renames)
     agents = [rename for rename in job.renames if rename.kind == AGENT]
@@ -401,6 +402,8 @@ def rename_machine(machine: Machine, job: Job) -> dict[str, Any]:
             for name in _renamed_with_app(first_text, job)
             if not json.loads(old_text)["agents"].get(name, {}).get("github_app")  # it is on again
         ]
+        if services is not None:
+            machine.services("stop", WAKE_DAEMON)
         if (new_text := renamed_config(old_text, job, matcher)) != old_text:
             machine.write(config, new_text, before=old_text)
         for agent in agents:
