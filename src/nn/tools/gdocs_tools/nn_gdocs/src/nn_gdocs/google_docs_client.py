@@ -63,6 +63,7 @@ from nn_gdocs.doc_text_index import (
     body_end_index,
     body_ends_in_link,
     build_char_index_map,
+    code_look_at,
     collect_tab_suggestion_ids,
     encode_markdown_url,
     fence_after,
@@ -1141,6 +1142,8 @@ class Replacement:
         if self.is_same or not self.plain_text.strip() or first.fence or first.in_code_block or last.in_code_block:
             return None
         words = split_at_line_breaks(self.raw, self.target, tab_id=self.tab_id, tab_id_only=self.tab_id_only)
+        if len(words) == 1 and self.settled.tail and self._paragraph_stays(self.settled.rest_of(self.settled.text.split("\n")), self.last):
+            return None  # all that is new joins the list below
         lines = self.plain_text.split("\n")
         changed = range(len(words)) if self._replaced_lines is None else self._replaced_lines
         replaced = [words[n] for n in changed]
@@ -1168,6 +1171,11 @@ class Replacement:
         words = split_at_line_breaks(self.raw, self.target, tab_id=self.tab_id, tab_id_only=self.tab_id_only)
         lines = _normalize_docs_text(self.text, keeps_number_marks=True).split("\n")
         return self._lines_that_change(words, lines, self._fences(lines)).keys() if 1 < len(lines) == len(words) else None
+
+    def _paragraph_stays(self, text: str, place: ParagraphPlace) -> bool:
+        """Whether this new text, without the lines that join the list below, leaves the one paragraph that it replaces as it is."""
+        keeps_link = self.preserve_link or not self.target.link_spans
+        return "\n" not in text and _line_stays(self.find, text, text, self.target, place, at_start=self.first.at_start, preserve_link=keeps_link)
 
     def _is_code(self, words: TextRange) -> bool:
         body = _tab_body(self.raw, self.tab_id, self.tab_id_only)
@@ -1220,12 +1228,7 @@ class Replacement:
             place = replace(new_last or self.last, fence=self.first.fence)
             text = self.settled.rest_of(new_lines)
             at_item_below = self._requests_at_item_below(new_lines, write_mode)
-            keeps_link = self.preserve_link or not self.target.link_spans
-            if (
-                at_item_below
-                and "\n" not in text
-                and _line_stays(self.find, text, text, self.target, place, at_start=self.first.at_start, preserve_link=keeps_link)
-            ):
+            if at_item_below and self._paragraph_stays(text, place):
                 return at_item_below
             return at_item_below + self._replace_in_paragraph(
                 self.target, text, place, write_mode, only_link=only_link, leaves_list=leaves_list, keeps_styles=len(old_lines) == 1
@@ -1577,6 +1580,7 @@ def build_insert_after_requests(
     place: ParagraphPlace = _PLAIN_PLACE,
     find_names: NameFinder = find_no_names,
     ends_list: bool = False,
+    code_look: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Build a batchUpdate payload inserting ``text`` immediately after ``anchor``.
 
@@ -1584,6 +1588,7 @@ def build_insert_after_requests(
     ``anchor.end_index`` starts a paragraph and ``at_paragraph_end`` that it is that
     paragraph's closing newline. ``place`` is ``anchor.end_index`` in the doc; without it, ``# `` lines stay as typed.
     With ``ends_list``, new lines without a mark below a list item are normal text, not more items.
+    ``code_look`` is the font and color to give the text where ``find_names`` doesn't clear them.
     """
     if not text:
         raise ValueError("Inserted text must not be empty.")
@@ -1591,6 +1596,10 @@ def build_insert_after_requests(
     plain_text, inline_links, list_lines, headings, numbers = parse_new_text(text, place, at_start=at_paragraph_start)
     if not plain_text:
         raise ValueError("Inserted text must not be empty after normalizing control characters.")
+    in_headings = heading_lines_after_write(
+        plain_text, list_lines=list_lines | numbers.lines, headings=headings, place=place, last_line_ends_paragraph=at_paragraph_end
+    )
+    names = find_names(plain_text, inline_links, in_headings)
     text_styles = _build_inline_link_style_requests(
         base_index=anchor.end_index,
         plain_text=plain_text,
@@ -1600,13 +1609,7 @@ def build_insert_after_requests(
         uniform_link_url=None,
         ends_in_link=bool(anchor.ends_in_link or anchor.link or anchor.link_url),
         preserve_link=False,
-        names=find_names(
-            plain_text,
-            inline_links,
-            heading_lines_after_write(
-                plain_text, list_lines=list_lines | numbers.lines, headings=headings, place=place, last_line_ends_paragraph=at_paragraph_end
-            ),
-        ),
+        names=names,
     )
     requests = _build_text_requests(
         plain_text,
@@ -1621,6 +1624,11 @@ def build_insert_after_requests(
         ends_list=ends_list,
         tab_id=anchor.tab_id,
     )
+    if code_look:
+        code = names.keeps_font if names.clears_font else [(0, utf16_len(plain_text.rstrip("\n")))]
+        requests += _text_style_requests(
+            anchor.end_index, plain_text, [(*span, code_look) for span in code], "foregroundColor,weightedFontFamily", anchor.tab_id
+        )
     write_control: dict[str, Any] = {"writeMode": write_mode}
     if required_revision_id:
         write_control["requiredRevisionId"] = required_revision_id
@@ -1648,7 +1656,10 @@ def build_insertion(
     requests: list[dict[str, Any]] = []
     for index, text in settled.pieces(anchor.end_index):
         is_moved = index != anchor.end_index
-        here = paragraph_at(raw, index, tab_id=tab_id, tab_id_only=tab_id_only) if is_moved or place is None else place
+        old = paragraph_at(raw, index, tab_id=tab_id, tab_id_only=tab_id_only)
+        here = old if is_moved or place is None else place
+        # Google takes the font off code that becomes a heading, so lines put above it can't take it from there.
+        code_look = code_look_at(_tab_body(raw, tab_id, tab_id_only), index) if here.at_start and here.in_heading and not old.in_heading else None
         requests += build_insert_after_requests(
             TextRange(index, index, tab_id=anchor.tab_id, ends_in_link=True) if is_moved else anchor,
             text,
@@ -1658,6 +1669,7 @@ def build_insertion(
             place=here,
             find_names=find_names_at(index),
             ends_list=ends_list,
+            code_look=code_look,
         )["requests"]
         if is_moved and (taken := styles_taken_at(_tab_body(raw, tab_id, tab_id_only), index)):
             # The words of that item say nothing about the new one. The line break that now ends the item above keeps its style, which its number has too.
@@ -3240,7 +3252,7 @@ class GoogleDocsClient:
             write_mode, mode_reason = "EDIT", HEADER_DIRECT_REASON
         requests = replacement.build_requests(write_mode)
         warnings = [*names.warnings, *replacement.number_warnings(write_mode)]
-        warnings += [font.warning(self.account, doc_id, effective_tab if tab_id else None)] if (font := replacement.font_to_tell) else []
+        warnings += [font.warning(self.account, doc_id, effective_tab and target.tab_id, write_mode)] if (font := replacement.font_to_tell) else []
         if not requests:
             return WriteResult(
                 changed=False,

@@ -87,34 +87,43 @@ class CodeFontVerdict:
     new_text: str
     fence: str | None = None  # the code fence of the new text that is open where a change puts its part of it
 
-    def warning(self, account: str, doc_id: str, tab_id: str | None) -> str:
+    def warning(self, account: str, doc_id: str, tab_id: str | None, write_mode: str) -> str:
         start = next((line for line in self.new_text.split("\n") if line.strip()), "")
         start = f"{start[:40]}..." if len(start) > 40 else start
-        command, tab = f"nn-gdocs --account {account}", f" --tab {tab_id}" if tab_id else ""
-        take_back = f"take back each of its suggestions, whose IDs read shows: {command} delete-suggestion {doc_id} --suggestion-id SUGGESTION-ID"
+        is_suggested = write_mode == "SUGGEST"
+        command = f"nn-gdocs --account {account}"
+        apply = f"doc_change_list_apply {doc_id}{f' --tab {tab_id}' if tab_id else ''} --mode {write_mode.lower()}"
+        take_back = (
+            f"take back each of its suggestions, whose IDs read shows: {command} delete-suggestion {doc_id} --suggestion-id SUGGESTION-ID. "
+            "But if any of them also holds other changes, leave them all as they are, and stop here"
+        )
         lines = "\\nNEW-LINES" if self.code_font == "kept" else "\\n```\\nNEW-LINES\\n```"
         write_anew = (
-            f"run {command} doc_change_list_apply {doc_id}{tab} --changes - with this list as its input: "
+            f"run {command} {apply} --changes - with this list as its input: "
             f'[{{"op": "replace", "find": "OLD-LINES\\n", "text": ""}}, {{"op": "insert_after", "find": "WORDS-ABOVE", "text": "{lines}"}}]. '
             "OLD-LINES are these lines as the doc has them now, and WORDS-ABOVE the last words above them in the ordinary font, enough of them to stand only "
             'there in the doc. If OLD-LINES end the doc, find "\\nOLD-LINES". Run it with --dry-run first, and without it only if both changes are would_apply: '
             "one of them alone would delete the lines or leave them there twice."
         )
         if self.code_font == "kept":
+            first = f"- If it isn't code, first {take_back}. Then OLD-LINES below are the lines that it was to replace.\n" if is_suggested else ""
             return (
                 f"The new text that starts with {start!r} has the code font of the lines that it replaced.\n"
                 "- If it is code, do nothing.\n"
-                f"- If it isn't code and was only suggested, first {take_back}. Then OLD-LINES below are the lines that it was to replace.\n"
-                f"- If it isn't code, give it the ordinary font: {write_anew}"
+                f"{first}- If it isn't code, give it the ordinary font: {write_anew}"
             )
+        way_back = (
+            f"- If it is code, {take_back}. Then replace the old lines by the new text with a line of ``` above and below it, with "
+            f"{command} {apply} and not in a draft: it keeps the font.\n"
+            if is_suggested
+            else "- If it is code, the font is gone, and nn-gdocs can't set one. To have at least its - and # stay as typed and no name in it "
+            f"become a link, {write_anew}\n"
+        )
         return (
             f"The new text that starts with {start!r} doesn't have the code font of the lines that it replaced, except between lines of ```, because "
             "a line of it is now a list item or a heading.\n"
             "- If it is no code, do nothing.\n"
-            f"- If it is code and was only suggested, {take_back}. Then replace the old lines by the new text with a line of ``` above and below it, with "
-            "doc_change_list_apply and not in a draft: it keeps the font.\n"
-            "- If it is code and was written directly, the font is gone, and nn-gdocs can't set one. To have at least its - and # stay as typed and no name in it "
-            f"become a link, {write_anew}\n"
+            f"{way_back}"
             "- From now on, send code between lines of ```: it keeps the font of the lines that it replaces."
         )
 

@@ -461,6 +461,13 @@ def has_code_font(body: list[dict[str, Any]], old: TextRange) -> bool:
     return bool(words) and all(_is_monospace_font((style.get("weightedFontFamily") or {}).get("fontFamily")) for style in words)
 
 
+def code_look_at(body: list[dict[str, Any]], index: int) -> dict[str, Any]:
+    """The monospaced font, and the color, of the character at ``index``. Empty if its font isn't monospaced."""
+    style = next(iter(_word_styles(body, TextRange(index, index + 1))), {})
+    is_code = _is_monospace_font((style.get("weightedFontFamily") or {}).get("fontFamily"))
+    return {field: style[field] for field in ("foregroundColor", "weightedFontFamily") if field in style} if is_code else {}
+
+
 def _word_styles(body: list[dict[str, Any]], old: TextRange) -> list[dict[str, Any]]:
     """The text style of each run of ``old`` that isn't only whitespace or pending deletion."""
     words: list[dict[str, Any]] = []
