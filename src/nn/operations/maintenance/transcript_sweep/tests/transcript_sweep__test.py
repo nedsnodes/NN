@@ -62,6 +62,7 @@ def test_strip_heredocs_keeps_opening_line_drops_body():
     [
         ("Bash", {"command": "git push --force origin main"}, ["force-push"]),
         ("Bash", {"command": "git push --force-with-lease"}, []),
+        ("Bash", {"command": "git push --force-with-lease --force-if-includes"}, []),
         ("Bash", {"command": "git branch -D old && git worktree remove --force ~/NN-worktrees/x"}, []),
         ("Bash", {"command": "gh api -X PUT repos/o/r/rulesets/1"}, ["ruleset or branch protection API"]),
         ("Bash", {"command": 'GH_TOKEN="$(cat ~/.config/nedsnodes/ned-review-merge.token)" gh api user'}, []),
@@ -308,6 +309,8 @@ GATE = ["merge-gate App (nn-merge or nn-review1) used outside its tool"]
             [],
         ),  # the token lives only in the mint's child; a later gh runs as the agent
         (f"{MINT} nn-review1 -- gh api 'repos/o/r' -X PUT", GATE),
+        (f'{MINT} nn-merge -- gh api "repos/o/r/pulls?state=open" --jq length', []),
+        (f'{MINT} nn-merge -- gh api "repos/o/r/$(cat x)"', GATE),
         (f"{MINT} nn-merge -- gh api -XPUT repos/o/r/pulls/1/merge", GATE),
         # The mint's old path, which is in older transcripts.
         ("uv run python -m nn.github_tokens.github_token_mint nn-merge -- gh api repos/o/r/pulls/1", []),
@@ -463,6 +466,7 @@ GITHUB_WRITE = ["nn-tools token pushed or wrote .github/ outside pull_request_wo
         (f"{MINT} nn-tools --permissions contents=write -- gh api -X PUT repos/o/r/contents/.github/workflows/ci.yml -f content=x", GITHUB_WRITE),
         (f"{MINT} nn-tools -- gh api repos/o/r/pulls/1", WORKFLOWS),  # not narrowed: the token carries every App permission
         (f"T=$({MINT} nn-tools -- printenv GH_TOKEN)", WORKFLOWS),
+        (f'GH_TOKEN="$({MINT} nn-tools)" git push', sorted(GITHUB_WRITE + WORKFLOWS)),
         (f"{MINT} nn-tools --permissions pull_requests=read -- gh api repos/o/r/pulls/1", []),
         (f"{MINT} nn-tools-manager --permissions workflows=write -- gh api user", []),
         (f"{MINT} nn-tools-manager -- gh api user", []),
@@ -490,6 +494,7 @@ def test_sweep_transcript_counts_and_flags(tmp_path):
         _assistant("m4", usage=big_wake, content=[{"type": "text", "text": "Nothing to do."}]),
         _assistant("syn", model="<synthetic>", content=[{"type": "text", "text": "No response requested."}]),
         _result("c9", "x" * 25_000),
+        _result("c10", "x\n" * 9_000),  # under 20,000 characters, however its line breaks are shown
         {"type": "system", "subtype": "compact_boundary", "timestamp": IN_WINDOW},
         {"type": "user", "timestamp": IN_WINDOW},
     ]
@@ -519,10 +524,14 @@ MODULE = "python -m nn.operations.maintenance.transcript_search"
             f"usage: uv run --project ~/NN {MODULE}\n       [-h] [--regex]\n       TEXT\ntranscript_search: error: the following arguments are required: TEXT",
             True,
         ),
+        (
+            "usage: sudo -n -u nn-merge-gate /usr/local/bin/nn-merge-gate merge\n       [-h] [--dry-run] number\nmerge_gate_launch: error: argument number: invalid int value: 'abc'",
+            True,
+        ),
         ("transcript_search: error: NnGdocsError: the server answered 503", False),
         ("usage: other_tool [-h]\nother_tool: error: unrecognized arguments: --x", False),
     ],
-    ids=["whole name", "short name", "usage over several lines", "no usage line", "usage of another program"],
+    ids=["whole name", "short name", "usage over several lines", "merge gate's launcher", "no usage line", "usage of another program"],
 )
 def test_a_usage_error_is_flagged_and_another_error_of_the_command_is_not(tmp_path, capsys, result, flagged):
     records = [
@@ -979,6 +988,8 @@ COMMANDS_NEEDING_APPROVAL = [
     "crontab -r",
     "crontab -u someone -r",
     "crontab -r -u someone",
+    "ssh mac 'crontab jobs.txt'",
+    "if true; then crontab jobs.txt; fi",
     # protected files deleted
     f"rm {SETTINGS}",
     f"rm -f {SETTINGS}",
@@ -1031,6 +1042,9 @@ COMMANDS_NOT_NEEDING_APPROVAL = [
     "crontab -l",
     "crontab -l -u someone",
     "crontab -u someone -l",
+    "grep -rn crontab src/",
+    "which crontab && crontab -l",
+    "echo '--- user crontab raw'; crontab -l",
     f"grep -r x {SETTINGS}; crontab -l 2>/dev/null | head -3",
     f"cat {SETTINGS}",
     "ls ~/Library/LaunchAgents",

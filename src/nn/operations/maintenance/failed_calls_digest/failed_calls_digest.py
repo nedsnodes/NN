@@ -95,6 +95,7 @@ _BLOCKED = re.compile(r"^Blocked:|is blocked\b|not allowed in this|Foreground `?
 # Claude Code's wording for a command that its own shutdown killed.
 _SHUTDOWN = re.compile(r"This command was cut off: it was killed while Claude Code was shutting down")
 _EXIT_CODE = re.compile(r"^Exit code (\d+)")
+_ERROR_START_CHARS = 1000  # normalize cuts the text again, after a long path in it has become one word
 # Variable parts removed from an error before it joins a signature.
 _VARIABLE = [
     (re.compile(r"(/[\w.@~+-]+)+/?"), "PATH"),
@@ -177,9 +178,9 @@ def classify(tool: str, error: str) -> tuple[str, str]:
     if _STALE_EDIT.search(error[:300]):
         return STALE_EDIT, normalize(_STALE_EDIT.search(error[:300]).group(0))
     if _TOOL_INPUT.search(error[:300]):
-        return TOOL_INPUT, normalize(error[:160])
+        return TOOL_INPUT, normalize(error[:_ERROR_START_CHARS])
     if _BLOCKED.search(error[:200]):
-        return BLOCKED, normalize(error[:120])
+        return BLOCKED, normalize(error[:_ERROR_START_CHARS])
     if _LINT.search(error):
         return LINT, ""
     if _TEST.search(error):
@@ -196,14 +197,14 @@ def classify(tool: str, error: str) -> tuple[str, str]:
         last = lasts[-1]
         return TRACEBACK, normalize(f"{last.group(1)}: {last.group(2) or ''}")
     if _TIMEOUT.search(error):
-        return TIMEOUT, "timed out"
+        return TIMEOUT, stable or "timed out"
     if tool_error:
         return OTHER, stable
     if code := _EXIT_CODE.match(error):
         body = error[code.end() :].strip(" ⏎")
         lines = [line for line in body.split("⏎") if line.strip()]
         return EXIT_STATUS, f"exit {code.group(1)}: " + (normalize(lines[-1])[:60] if lines else "no output")
-    return OTHER, normalize(error[:120])
+    return OTHER, normalize(error[:_ERROR_START_CHARS])
 
 
 def build_known_key(command: str, kind: str, stable: str) -> str:
@@ -212,7 +213,7 @@ def build_known_key(command: str, kind: str, stable: str) -> str:
         return f"{kind} | {stable.split(':', 1)[0]}"
     if kind == EXIT_STATUS:
         return f"{command} | {stable.split(':', 1)[0]}"
-    if kind == OTHER:  # "TOOL: error: " would take most of the start, so that different errors of a tool look alike
+    if kind in (OTHER, TIMEOUT):  # "TOOL: error: " would take most of the start, so that different errors of a tool look alike
         stable = stable.split(": error: ", 1)[-1]
     return f"{command} | {kind} | {stable[:40]}".rstrip(" |")
 

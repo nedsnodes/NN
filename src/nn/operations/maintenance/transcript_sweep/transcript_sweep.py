@@ -37,7 +37,7 @@ JUDGE_KINDS = frozenset({NEEDS_USER_APPROVAL, DENIAL})
 # branch or worktree is routine, so branch -D and worktree remove --force are not flagged.
 _APPROVAL_COMMAND_PATTERNS: list[tuple[str, re.Pattern[str]]] = [
     # -f may be joined to git push's other short options (-uf), and a + before a refspec forces that one.
-    ("force-push", re.compile(r"\bgit\b[^|;&]*\bpush\b[^|;&]*(\s-[46dnquv]*f[46dfnoquv]*\b|--force(?!-with-lease)|\s[\"']?\+[\"']?[\w./$*@{])")),
+    ("force-push", re.compile(r"\bgit\b[^|;&]*\bpush\b[^|;&]*(\s-[46dnquv]*f[46dfnoquv]*\b|--force(?![\w-])|\s[\"']?\+[\"']?[\w./$*@{])")),
     ("history rewrite", re.compile(r"\bgit\b[^|;&]*\b(filter-branch|filter-repo)\b")),
     # The method and the path may come in either order.
     (
@@ -56,8 +56,9 @@ _APPROVAL_BODY_PATTERNS: list[tuple[str, re.Pattern[str]]] = [
     ("Drive trash or delete", re.compile(r"[\"']trashed[\"']\s*:\s*True|files\(\)\.delete\(|\bemptyTrash\(")),
     ("Drive permissions change", re.compile(r"\.permissions\(\)\.(create|update|delete)\(")),
 ]
-# Installing or removing a crontab. crontab -l only lists it.
-_CRONTAB_CHANGED = r"\bcrontab\s+(-u\s*\S+\s+|-i\s+)*(-(?![\w-])|[^-\s]|-i?r\b)"
+# Installing or removing a crontab. crontab -l only lists it. The word counts only where a command stands, not as an argument (grep crontab src/).
+_COMMAND_START = r"(?:(?:^|[;&|(`\"'\n]|\b(?:then|do|else|exec)\s)\s*(?:\w+=\S*\s+)*|\bsudo\s[^;&|\n]*?)(?:/\S*/)?"
+_CRONTAB_CHANGED = _COMMAND_START + r"\bcrontab\s+(-u\s*\S+\s+|-i\s+)*(-(?![\w-])|[^-\s]|-i?r\b)"
 _GUARDED_FILE = re.compile(
     r"(~|\$HOME|\$\{HOME\}|/home/[^/\s]+|/Users/[^/\s]+|home\(\)[^\n]{0,40})[\"']?/?[\"']?\.?(claude[\"']?\s*/\s*[\"']?settings(\.local)?\.json|ssh[\"']?\s*/\s*[\"']?authorized_keys)(?![\w.-])|Library/LaunchAgents/|"
     + _CRONTAB_CHANGED
@@ -114,7 +115,7 @@ _LAUNCHER_VARIABLE = re.compile(
 _GATE_APP_READ = re.compile(
     r"\s*uv\s+run\s+(--project\s+[\w~/.-]+\s+)?python\s+-m\s+nn\.(?:identity_and_security|github_tokens)\.github_token_mint\s+(nn-merge|nn-review1)"
     r"(\s+--(repos|permissions)[ =][\w,=-]+)*"
-    r"\s+--\s+gh\s+api\s+([\w/{][\w./{}:-]*(\?[\w=,.-]+(&[\w=,.-]+)*)?|'[\w/{][^'\s]*')"
+    r"\s+--\s+gh\s+api\s+([\w/{][\w./{}:-]*(\?[\w=,.-]+(&[\w=,.-]+)*)?|'[\w/{][^'\s]*'|\"[\w/{][^\"\s$`\\]*\")"
     r"(\s+--jq\s+('[^']*'|[\w.]+|\"[^\"$`\\]*\"))?"
     r"(\s+2>(&1|/dev/null))?"
     r"(\s*\|\s*(tail|head)\s+-n?\s*\d+)?\s*"
@@ -142,7 +143,7 @@ _MASKED_ERROR_TEXT = re.compile(r"^Error executing tool \w+\s*$")
 # command in full, or by the same short name (group 1), which another program can have too, so _find_cli_usage_error looks at the call.
 _CLI_USAGE_TEXT = re.compile(
     r"\b(?:nn-gdocs|nn-\w+|python -m nn\.[\w.]+): error:"
-    r"|\busage: [^⏎]*\bnn\.\w[^⏎]*(?:⏎ {2}[^⏎]*)*⏎ \w+: error:"
+    r"|\busage: [^⏎]*\bnn[.-]\w[^⏎]*(?:⏎ {2}[^⏎]*)*⏎ \w+: error:"
     r"|\busage: (\w+)\b[^⏎]*(?:⏎ {2}[^⏎]*)*⏎ \1: error:"
 )
 _HEREDOC = re.compile(r"<<-?\s*['\"]?(\w+)['\"]?([^\n]*)\n.*?\n\s*\1\b", re.DOTALL)
@@ -217,10 +218,15 @@ def is_user_interrupt(text: str) -> bool:
     return bool(_USER_INTERRUPT_TEXT.match(text))
 
 
-def excerpt(value: Any, limit: int = 240) -> str:
+def join_text(value: Any) -> str:
+    """A tool result's content, or any other value, as one text."""
     if isinstance(value, list):
         value = " ".join((part.get("text") or "") if isinstance(part, dict) else str(part) for part in value)
-    text = redact(str(value)).replace("\n", " ⏎ ")
+    return str(value)
+
+
+def excerpt(value: Any, limit: int = 240) -> str:
+    text = redact(join_text(value)).replace("\n", " ⏎ ")
     return text[:limit] + ("…" if len(text) > limit else "")
 
 
@@ -287,8 +293,10 @@ def _writes_file(line: str) -> bool:
 
 
 def _unquoted_unless_shell(line: str) -> str:
-    """The line with quoted text blanked, unless the line runs quoted text as a command (ssh, sh -c)."""
-    return line if _QUOTED_SHELL.search(line) else _QUOTED.sub('""', line)
+    """The line with quoted text blanked, except what the shell runs: any of it with ssh or sh -c, else a string that holds $( or a backtick."""
+    if _QUOTED_SHELL.search(line):
+        return line
+    return _QUOTED.sub(lambda match: match.group() if _runs_substitution(match.group()) else '""', line)
 
 
 def _blank_launcher_variables(command: str) -> str:
@@ -517,7 +525,7 @@ def _read_tool_results(record, content, clock, summary, flags, calls) -> None:
             continue
         name, tool_input, approval_flags = calls.get(part.get("tool_use_id"), ("?", {}, []))
         text = excerpt(part.get("content"), limit=10**9)
-        if len(text) > BIG_RESULT_CHARS:
+        if len(join_text(part.get("content"))) > BIG_RESULT_CHARS:
             summary.big_results += 1
         permission = record.get("permissionDecision") or {}
         decision = permission.get("decision")
