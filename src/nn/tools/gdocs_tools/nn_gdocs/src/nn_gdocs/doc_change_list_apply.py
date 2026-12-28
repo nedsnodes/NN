@@ -413,7 +413,6 @@ def plan_doc_changes(
     mode: ChangeMode = "auto",
     tab_id: str | None = None,
     tab_id_only: bool = False,
-    dry_run: bool = False,
     header_only: bool = False,
     index_map: list[int] | None = None,
     resolve_refusals: dict[str, str] | None = None,
@@ -666,7 +665,6 @@ def plan_doc_changes(
         dropped = {i for o in text_changes for i in o.indices}
         plan.results = [_refuse(r["index"], r["op"], "refused", reason) if r["index"] in dropped else r for r in plan.results]
         plan.located = [o for o in plan.located if o.text_pos is None]
-        text_changes = []
 
     # Highest index first, so each write leaves every lower index still valid; on a tie the wider span goes first, and the
     # append goes before an insert_after at the same index, so the appended text still ends up last.
@@ -1271,7 +1269,6 @@ def _apply_in_one_mode(
             mode=mode,
             tab_id=tab_id,
             tab_id_only=tab_id_only,
-            dry_run=dry_run,
             header_only=header_only,
             index_map=index_map,
             resolve_refusals=resolve_refusals,

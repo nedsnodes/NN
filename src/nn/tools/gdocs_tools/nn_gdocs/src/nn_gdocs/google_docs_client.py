@@ -350,11 +350,6 @@ class WriteResult(BaseModel):
     is_agent_settled: bool = Field(default=False, exclude=True)  # by the read before this write, notified_agents.py needn't note the calling agent
 
 
-def _current_UTC_minute() -> str:
-    """Return the current UTC time to the minute, as NN's time tags write it: ``YYYY-MM-DDTHH:MMZ``."""
-    return datetime.now(UTC).strftime("%Y-%m-%dT%H:%MZ")
-
-
 def _validate_not_protected_boundary(target: TextRange, *, operation: str) -> None:
     if target.ends_on_protected_boundary or (target.segment_end_index is not None and target.end_index >= target.segment_end_index):
         raise ValueError(
@@ -3186,7 +3181,6 @@ class GoogleDocsClient:
         write_mode: WriteMode,
         effective_tab: str | None,
         tab_id_only: bool,
-        dry_run: bool,
         names: DocNameLinker,
         link_names: bool,
     ) -> tuple[dict[str, Any], list[str]]:
@@ -3262,7 +3256,6 @@ class GoogleDocsClient:
                 write_mode=mode,
                 effective_tab=effective_tab,
                 tab_id_only=tab_id_only,
-                dry_run=dry_run,
                 names=names,
                 link_names=link_names,
             )

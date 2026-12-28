@@ -119,7 +119,7 @@ def _fix_doc(client: GoogleDocsClient, file: dict[str, Any], titles: dict[str, _
             continue
         is_suggest = resolve_write_mode(raw, "auto", tab_id, True)[0] == "SUGGEST"
         changes = [{"op": "replace", "find": t.old, "text": t.new, "occurrence": _all_positions(text, t.old).index(pos) + 1} for pos, t in links]
-        plan = plan_doc_changes(raw, changes, mode="edit", tab_id=tab_id, tab_id_only=True, header_only=is_suggest, dry_run=dry_run)
+        plan = plan_doc_changes(raw, changes, mode="edit", tab_id=tab_id, tab_id_only=True, header_only=is_suggest)
         requests += plan.requests
         for (pos, t), result in zip(links, plan.results, strict=True):
             if result["status"] == "would_apply":
