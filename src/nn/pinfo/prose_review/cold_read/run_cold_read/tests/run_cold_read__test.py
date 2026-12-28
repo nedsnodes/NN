@@ -230,7 +230,7 @@ def test_the_two_defect_hunts_of_a_full_read_have_one_brief_and_each_its_own_fin
     records = {
         "defect-hunt": answered(finding("Delta epsilon", "one"), result="reply one"),
         "second defect-hunt": answered(finding("epsilon zeta", "two"), result="reply two"),
-        "fast-clarify": answered(finding("Kappa", "three"), result="reply three"),
+        "fast-clarify": answered(finding("Kappa", "three", harm="lost_time"), result="reply three"),
     }
     code, result = tool.file("--full", records=records)
     merged, apart = tool.changes()
@@ -269,7 +269,12 @@ def test_when_the_stand_in_fails_too_the_read_is_an_error(tool):
     ("failing", "record", "state", "code"),
     [
         ("defect-hunt", FAILED, "error", 1),
-        ("second defect-hunt", answered() | {"answer": {"output_state": "answered", "findings": ["Eta theta is unclear"]}}, "unparsed_answer", 0),
+        (
+            "second defect-hunt",
+            answered() | {"answer": {"output_state": "answered", "findings": [finding("Eta theta"), "Eta theta is unclear"]}},
+            "unparsed_answer",
+            0,
+        ),
     ],
     ids=["error", "unusable findings"],
 )
