@@ -19,6 +19,7 @@ from nn_gdocs.doc_old_versions import add_version_commands
 from nn_gdocs.plan_doc_changes__common import CHANGE_OPS
 from nn_gdocs.plan_table_column_widths__common import DEFAULT_MAX_TABLE_WIDTH_PT, DEFAULT_MIN_COL_PT, WIDE_MAX_TABLE_WIDTH_PT
 from nn_gdocs.print_cli_result__common import _TOOL_NAME
+from nn_gdocs.rewrite_guessed_arguments import rewrite_guessed_arguments
 
 DOC_HELP = "Document ID or URL, or the doc's exact title in the NN folder, such as NN_glossary."
 OCCURRENCE_HELP = "Which match to use, counted from 1. Without it, text that occurs more than once is refused."
@@ -52,6 +53,12 @@ def _non_empty(value: str) -> str:
     return value.strip()
 
 
+def _draft_file(value: str) -> Path:
+    if not value.endswith(".md"):
+        raise argparse.ArgumentTypeError(f"{value!r} doesn't end in .md, so it can't be the draft's file; for the folder of the files, give --dir")
+    return Path(value)
+
+
 class StoreOnce(argparse.Action):
     """Keep an option's one value, and refuse the option when it is given twice: argparse would silently keep only the last value."""
 
@@ -71,10 +78,11 @@ class NnGdocsParser(argparse.ArgumentParser):
         self.register("action", None, StoreOnce)
 
     def _get_values(self, action: argparse.Action, arg_strings: list[str]) -> Any:
-        """argparse calls this for the words of each argument. A command's name may have - for _, _ for - and other capitals."""
+        """argparse calls this for the words of each argument. A command's name may have - for _, _ for - and other capitals, and its arguments a guessed form."""
         if isinstance(action, argparse._SubParsersAction) and arg_strings:
             name = next((name for name in action.choices if _plain(name) == _plain(arg_strings[0])), arg_strings[0])
-            arg_strings = [name, *arg_strings[1:]]
+            parser = action.choices.get(name)
+            arg_strings = [name, *(rewrite_guessed_arguments(name, arg_strings[1:], parser) if parser else arg_strings[1:])]
         return super()._get_values(action, arg_strings)
 
     def _check_value(self, action: argparse.Action, value: Any) -> None:
@@ -287,7 +295,7 @@ def build_parser() -> argparse.ArgumentParser:
         "--format",
         choices=["json", "text"],
         help="'json' gives JSON with --lines_with too: lines (the lines found) and text (what is otherwise printed). 'text' prints only the doc's text, "
-        "or the part that --section or --tail-chars asks for. Default: text with --lines_with, else json.",
+        "or the part that --section, --tail-chars or --outline-only asks for. Default: text with --lines_with, else json.",
     )
     rd.add_argument(
         "--pending_suggestions",
@@ -678,7 +686,9 @@ def build_parser() -> argparse.ArgumentParser:
         ),
     )
     ds.add_argument("doc", help=DOC_HELP)
-    ds.add_argument("--dir", required=True, type=Path, help="Folder for the files, outside any Git checkout; made if it isn't there.")
+    ds_place = ds.add_mutually_exclusive_group(required=True)
+    ds_place.add_argument("--dir", type=Path, help="Folder for the files, outside any Git checkout; made if it isn't there.")
+    ds_place.add_argument("--file", type=_draft_file, metavar="PATH.md", help="The draft's file, in place of --dir and TITLE.md; its folder is made too.")
     ds.add_argument("--tab", help="Optional tab ID or title.")
     ds.add_argument("--with_text", action="store_true", help="Print the text too, so that you needn't read the file.")
     da = sub.add_parser(
@@ -736,7 +746,7 @@ def build_parser() -> argparse.ArgumentParser:
         "file",
         nargs="?",
         metavar="FILE",
-        help="Path to a JSON file holding the list of changes, or - to read it from stdin. A single argument is the doc: then give the file with --changes.",
+        help="Path to a JSON file holding the list of changes, or - to read it from stdin. A single argument without --changes is FILE: then each change names its doc.",
     )
     ca_file.add_argument("--changes", metavar="FILE", help="The same as FILE without the option.")
     ca.add_argument(

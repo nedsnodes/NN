@@ -61,8 +61,11 @@ def _say_that_lines_are_plain_text(args: argparse.Namespace) -> None:
 
 def _print_text_of_read(args: argparse.Namespace, read: dict[str, Any]) -> None:
     """Print only the text of a read, and on stderr what an agent must not miss from the rest."""
-    trimmed = trim_doc_read(read, section=args.section, tail_chars=args.tail_chars)
-    print(trimmed["text"], flush=True)
+    trimmed = trim_doc_read(read, section=args.section, outline_only=args.outline_only, tail_chars=args.tail_chars)
+    if not args.outline_only:
+        print(trimmed["text"], flush=True)
+    elif trimmed["outline"]:
+        print("\n".join(trimmed["outline"]), flush=True)
     for warning in (*trimmed.get("warnings", ()), *filter(None, [trimmed.get("threads_awaiting_agent_warning")])):
         print(f"{_TOOL_NAME}: {warning}", file=sys.stderr)
     tag = read["how_to_change"].split()[0]
@@ -130,10 +133,8 @@ def _dispatch(args: argparse.Namespace, parser: argparse.ArgumentParser) -> int:
             parser.error("--lines_with needs WORDS that aren't empty.")
         if args.tail_chars is not None or any((args.outline_only, args.include_closed, args.include_comments, args.include_suggestions, args.include_links)):
             parser.error("--lines_with goes only with --section, --tab, --link_addresses, --pending_suggestions and --format.")
-    elif (args.command == "read" and args.format == "text") and any(
-        (args.outline_only, args.include_closed, args.include_comments, args.include_suggestions, args.include_links)
-    ):
-        parser.error("--format text gives only the doc's text, so it doesn't go with --outline-only or an --include option.")
+    elif (args.command == "read" and args.format == "text") and any((args.include_closed, args.include_comments, args.include_suggestions, args.include_links)):
+        parser.error("--format text gives only the doc's text, so it doesn't go with an --include option.")
 
     if args.command == "read" and args.pending_suggestions == "apply" and args.include_suggestions:
         parser.error("--include-suggestions lists the marked suggestions, and --pending_suggestions apply leaves no marks. Use one of them.")
@@ -288,7 +289,10 @@ def _dispatch(args: argparse.Namespace, parser: argparse.ArgumentParser) -> int:
             )
             _print_json(_with_how_to_change(res))
         elif args.command == "doc_change_list_apply":
-            changes = _load_json_list(args.file if args.changes is None else args.changes)
+            file = args.file if args.changes is None else args.changes
+            if not args.doc and file != "-" and not Path(file).exists():
+                raise FileNotFoundError(f"There is no file {file!r}. If that is the doc, give the changes too: {_TOOL_NAME} doc_change_list_apply DOC FILE")
+            changes = _load_json_list(file)
             out = apply_doc_change_list(
                 client, changes, default_doc=args.doc, mode=args.mode, tab_id=args.tab, dry_run=args.dry_run, expected_revision_id=args.expected_revision_id
             )
@@ -297,7 +301,7 @@ def _dispatch(args: argparse.Namespace, parser: argparse.ArgumentParser) -> int:
                 print(f"{_TOOL_NAME}: {_one_line('; '.join(out['reasons']))}", file=sys.stderr)
             return {"applied": 0, "error": 2}.get(out["output_state"], 1)
         elif args.command == "doc_draft_save":
-            _print_json(save_draft(client, args.doc, folder=args.dir, tab_id=args.tab, with_text=args.with_text))
+            _print_json(save_draft(client, args.doc, folder=args.dir, file=args.file, tab_id=args.tab, with_text=args.with_text))
         elif args.command == "doc_draft_apply":
             out = apply_draft(client, args.draft, mode=args.mode, dry_run=args.dry_run)
             _print_json(out)
