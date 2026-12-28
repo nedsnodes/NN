@@ -333,7 +333,33 @@ IN_PLACE_OF_CODE = {
     "more_plain_lines_below_an_item": ("edit", "- first\n$ old", "old", "cat tools__contract\nls", "first\n$ cat tools__contract\n$ ls", "kept"),
     "lines_that_end_with_the_line_break": ("edit", "$ old\nplain", "old\n", "a\nb\n", "$ a\n$ b\nplain", "kept"),
     "new_fences_between_an_item_and_a_heading": ("edit", "$ old", "old", "- x\n```\n- code\n```\n# y", "x\n$ ```\n$ - code\n$ ```\ny", "dropped"),
+    "headings_in_place_of_a_heading_and_code": (
+        "edit",
+        "# Usage\n$ run it",
+        "Usage\nrun it",
+        "# How to use it\n### Do tools__contract",
+        "How to use it\nDo <tools__contract>",
+        "dropped",
+    ),
+    "more_lines_in_place_of_an_item_and_code": (
+        "edit",
+        "- Run:\n$ run it",
+        "Run:\nrun it",
+        "- Run this:\ncat tools__contract\nls",
+        "* Run this:\n$ cat tools__contract\n$ ls",
+        "kept",
+    ),
+    "item_in_place_of_a_whole_block": ("edit", "$ ```\n$ code\n$ ```", "```\ncode\n```", "- it tools__contract", "* it <tools__contract>", "dropped"),
     "draft_item_with_the_old_words": ("draft", "$ old", "old", "- old tools__contract", "old <tools__contract>", "dropped"),
+    "suggested_draft_item_with_the_old_words": ("suggested_draft", "$ old", "old", "- old tools__contract", "old <tools__contract>", "dropped"),
+    "draft_item_below_a_changed_ordinary_line": (
+        "draft",
+        "$ run it\nN is how many calls.",
+        "run it\nN is how many calls.",
+        "run it tools__contract\nN is how many calls count.\n- see it",
+        "$ run it tools__contract\nN is how many calls count.\n* see it",
+        None,
+    ),
     "draft_neighbors": ("draft", "$ old\n$ low", "old\nlow", "- tools__contract\nlow NN Glossary", "<tools__contract>\nlow <NN Glossary>", "dropped"),
     "draft_same_line_between": (
         "draft",
@@ -498,6 +524,9 @@ def test_new_text_in_place_of_code_stays_code_unless_it_makes_an_item_or_a_headi
     tag = "#suggest" if how == "suggested_draft" else "#edit"
     doc = google.add(google.text(f"Owner: x · {tag}\n"), *code, google.text("End.\n"), title="own__prompt" if how == "edit_of_a_prompt" else OWN_TITLE)
     before = doc.fonts()
+    keeps_words = how in ("draft", "suggested_draft") and find in new
+    if keeps_words:
+        doc.comment_on(find, "comment.user", "The user")
     if how in ("draft", "suggested_draft"):
         file = Path(run_command("doc_draft_save", google.doc_id, "--dir", str(tmp_path)).out["draft"])
         assert file.read_text().count(find) == 1, file.read_text()
@@ -514,6 +543,9 @@ def test_new_text_in_place_of_code_stays_code_unless_it_makes_an_item_or_a_headi
         assert [kind for kind, _ in doc.lines()[1:-1]] == [{None: "text", "* ": "bullet", "  * ": "nested bullet"}[mark] for mark in marks], doc.lines()
     assert len(set(doc.lists().values())) <= 1, doc.lists()  # a new item beside an old one is in its list
     assert doc.fonts()[1:-1] == [{"Courier New"} if line.startswith("$ ") else {None} if line else set() for line in after_lines], doc.fonts()
+    if keeps_words:  # a comment on words that stay in a draft is still on them
+        commented = [t["unit"] for t in doc.tokens if t["kind"] == "char" and doc.comments[0]["anchorId"] in t.get("anchors", []) and not t["deleted_by"]]
+        assert "".join(commented) == find
     # Lines of ``` are the way to get a dropped code font back, so only the warning that it was dropped names them.
     font_warnings = [warning for warning in out["warnings"] if "font" in warning]
     assert ["```" in warning for warning in font_warnings] == ([warns == "dropped"] if warns else []), out["warnings"]
