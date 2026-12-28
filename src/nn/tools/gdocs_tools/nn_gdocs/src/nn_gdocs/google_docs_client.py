@@ -1613,7 +1613,7 @@ def plan_replacement(
                 planned = replace(planned, font_beside=CodeFontVerdict("kept", narrowed.plain_text, in_doubt=in_first))
             elif narrowed.code_font and not planned.code_font and not planned._lands_in_code(target.end_index, target.end_index):
                 losing = "\n".join(narrowed.plain_text.split("\n")[in_first:])
-                planned = replace(planned, font_beside=CodeFontVerdict("dropped", losing))
+                planned = replace(planned, font_beside=CodeFontVerdict("dropped", losing, at_ordinary_line=narrowed.code_font == "kept"))
     if not names or is_same:
         return planned
     around = planned._around(target.start_index, target.end_index, first.fence)

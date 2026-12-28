@@ -88,6 +88,7 @@ class CodeFontVerdict:
     fence: str | None = None  # the code fence of the new text that is open where a change puts its part of it
     line_start: int = 0  # the doc index of the line whose words these are:
     in_doubt: bool = True  # whether the caller has to know that the font is kept
+    at_ordinary_line: bool = False  # dropped because the text went in at an ordinary line that stays, and not because it looks like no code
     staying: tuple[tuple[int, int, bool], ...] = ()  # the doc ranges of the words of that line that stay and lose the font, and whether they have a link
 
     def warning(self, account: str, doc_id: str, tab_id: str | None, write_mode: str, *, dry_run: bool) -> str:
@@ -119,25 +120,34 @@ class CodeFontVerdict:
                 "The lines below are for text with ordinary words right above it.\n"
                 f"{first}- If it isn't code, give it the ordinary font: {write_anew}"
             )
-        fence_it = (
+        old_lines = "the lines of code to replace, without the lines beside them that stay" if self.at_ordinary_line else "the lines to replace"
+        new_lines = "NEW-LINES" if self.at_ordinary_line else f"{fence}\\nNEW-LINES\\n{fence}"
+        keep_it = (
             f"run {command} {apply} --changes - with this list as its input, and not a draft: "
-            f'[{{"op": "replace", "find": "OLD-LINES", "text": "{fence}\\nNEW-LINES\\n{fence}"}}]. '
-            "OLD-LINES are the lines to replace, as the doc has them now. The new text keeps their font then.\n"
+            f'[{{"op": "replace", "find": "OLD-LINES", "text": "{new_lines}"}}]. '
+            f"OLD-LINES are {old_lines}, as the doc has them now. The new text keeps their font then.\n"
         )
         way_back = (
-            f"- If it is code, {fence_it}"
+            f"- If it is code, {keep_it}"
             if dry_run
-            else f"- If it is code, {take_back}. Then {fence_it}"
+            else f"- If it is code, {take_back}. Then {keep_it}"
             if is_suggested
             else "- If it is code, the font is gone, and nn-gdocs can't set one. To have at least its - and # stay as typed and no name in it "
             f"become a link, {write_anew}\n"
         )
+        why, next_time = (
+            (
+                "because it went in at an ordinary line that the text to find has too",
+                "find only the lines of code, without the lines beside them that stay: the new text",
+            )
+            if self.at_ordinary_line
+            else ("except between lines of ```, because a line of it is now a list item or a heading", "send code between lines of ```: it")
+        )
         return (
-            f"The new text that starts with {start!r} doesn't have the code font of the lines that it replaced, except between lines of ```, because "
-            "a line of it is now a list item or a heading.\n"
+            f"The new text that starts with {start!r} doesn't have the code font of the lines that it replaced, {why}.\n"
             "- If it is no code, do nothing.\n"
             f"{way_back}"
-            "- From now on, send code between lines of ```: it keeps the font of the lines that it replaces."
+            f"- From now on, {next_time} keeps the font of the lines that it replaces."
         )
 
 
