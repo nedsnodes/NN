@@ -38,6 +38,7 @@ from nn.pinfo.docs_system.citation_check.citation_check__common import (
 from nn.pinfo.docs_system.citation_check.github_search import GITHUB_URL_RE, search_github
 from nn.pinfo.docs_system.citation_check.quote_match import find_quote, show_links_as_text
 from nn.pinfo.docs_system.citation_check.session_search import AGENT_NAME_RE, SESSION_ID_RE, SessionFolders, search_sessions
+from nn.pinfo.docs_system.dead_thread_sweep.dead_thread_sweep import DEFAULT_COPIES_DIR
 from nn.pinfo.docs_system.docs_export.docs_export import DOC_URL_RE, resolve_nn_gdocs_bin
 from nn.tools.gdocs_tools.remove_suggestion_markers import drop_bare_item_mark
 
@@ -196,7 +197,7 @@ def search_comments(doc: dict[str, Any], quote: str, link: str) -> list[Spot]:
             for start, end in find_quote(quote, content, is_prose=True):
                 spot = {
                     "link": link,
-                    "comment_id": thread.get("commentId") or thread.get("suggestionId"),
+                    "comment_id": _thread_id(thread),
                     "author": (post.get("author") or {}).get("displayName"),
                     "time": post.get("createTime"),
                     "attached_to": html.unescape(thread.get("plainTextQuote") or thread.get("summaryText") or "") or None,  # Google gives it as HTML
@@ -216,7 +217,28 @@ def read_google_doc(doc_id: str, tab_id: str | None, nn_gdocs: list[str], run: R
     return doc
 
 
-def search_google_doc(doc_id: str, quote: str, nn_gdocs: list[str], run: Runner) -> Findings:
+def _thread_id(thread: dict[str, Any]) -> str | None:
+    return thread.get("commentId") or thread.get("suggestionId")
+
+
+def search_deleted_threads(doc: dict[str, Any], doc_id: str, quote: str, link: str, copies_dir: Path) -> Findings:
+    """Search the copies that dead_thread_sweep saved of threads that are no longer in the doc, each thread in its newest copy only."""
+    findings = Findings()
+    seen = {_thread_id(thread) for thread in [*(doc.get("comments") or []), *(doc.get("suggestion_threads") or [])]}
+    for path in sorted((copies_dir / doc_id).glob("*.json"), reverse=True):  # the names are the times they were saved
+        try:
+            threads = [item["thread"] for item in json.loads(path.read_text(encoding="utf-8"))["threads"] if item["id"] not in seen]
+            spots = search_comments({"comments": threads}, quote, link)
+        except (OSError, ValueError, KeyError, TypeError, AttributeError) as error:
+            findings.unread.append(f"the copy of deleted threads {path}: {' '.join(str(error).split()) or type(error).__name__}")
+            continue
+        seen.update(_thread_id(thread) for thread in threads)
+        findings.spots.extend({**spot, "deleted_thread_copy": str(path)} for spot in spots)
+    findings.count = len(findings.spots)
+    return findings
+
+
+def search_google_doc(doc_id: str, quote: str, nn_gdocs: list[str], run: Runner, copies_dir: Path) -> Findings:
     refuse_empty_quote(quote, is_prose=True)
     link = f"https://docs.google.com/document/d/{doc_id}/edit"
     first = read_google_doc(doc_id, None, nn_gdocs, run)
@@ -236,6 +258,10 @@ def search_google_doc(doc_id: str, quote: str, nn_gdocs: list[str], run: Runner)
     in_comments = search_comments(first, quote, link)
     findings.count += len(in_comments)
     findings.spots.extend(in_comments)
+    in_copies = search_deleted_threads(first, doc_id, quote, link, copies_dir)
+    findings.count += in_copies.count
+    findings.spots.extend(in_copies.spots)
+    findings.unread.extend(in_copies.unread)
     return findings
 
 
@@ -251,7 +277,9 @@ class SearchOptions:
     only_user: bool = False  # for sessions
 
 
-def search_source(source: str, quote: str, options: SearchOptions, nn_gdocs: Sequence[str] | None, folders: SessionFolders, run: Runner) -> Findings:
+def search_source(
+    source: str, quote: str, options: SearchOptions, nn_gdocs: Sequence[str] | None, folders: SessionFolders, run: Runner, copies_dir: Path
+) -> Findings:
     path = Path(source).expanduser()
     google_doc = DOC_URL_RE.match(source)
     is_github = GITHUB_URL_RE.match(source) is not None
@@ -266,7 +294,7 @@ def search_source(source: str, quote: str, options: SearchOptions, nn_gdocs: Seq
         raise CitationCheckError("--since and --only_user work only with a session ID or an agent's name; leave them out")
     if google_doc:
         account = os.environ.get("NN_GDOCS_ACCOUNT", "claude")
-        return search_google_doc(google_doc[1], quote, list(nn_gdocs or [resolve_nn_gdocs_bin(), "--account", account]), run)
+        return search_google_doc(google_doc[1], quote, list(nn_gdocs or [resolve_nn_gdocs_bin(), "--account", account]), run, copies_dir)
     if is_github:
         return search_github(source, quote, run)
     if is_file:
@@ -290,12 +318,13 @@ def check_citation(
     nn_gdocs: Sequence[str] | None = None,
     session_folders: SessionFolders | None = None,
     run: Runner = subprocess.run,
+    deleted_threads_dir: Path = DEFAULT_COPIES_DIR,
 ) -> dict[str, Any]:
     """Whether source contains the quote, and where. The result's output_state is found, not_found or error."""
     output: dict[str, Any] = {"output_state": "error", "source": source, "quote": quote, "spots": [], "more_spots": 0, "reasons": [], "warnings": []}
     try:
         options = SearchOptions(commit, since, only_user)
-        findings = search_source(source, quote, options, nn_gdocs, session_folders or SessionFolders(), run)
+        findings = search_source(source, quote, options, nn_gdocs, session_folders or SessionFolders(), run, deleted_threads_dir)
     except Exception as error:  # noqa: BLE001 - an error must never look like a no
         output["reasons"].append(" ".join(str(error).split()) or type(error).__name__)
         return output
@@ -342,7 +371,8 @@ USER_WORDS_HELP = r"""to check that the user said something:
   In a chat: SOURCE is the agent whose chat it was, usually nn-leader. Add --only_user and --since DATE. A spot marked
     pasted doesn't count, because the user copied those words from somewhere else.
   In a comment on a Google Doc: SOURCE is the doc's link, without --only_user and --since. The spot must have a
-    comment_id, and its author must be the user's own account.
+    comment_id, and its author must be the user's own account. On ned-box, the tool also searches the copies of threads
+    that NN has deleted from the doc since; such a spot counts too, and its deleted_thread_copy names the copy.
   In a Google Doc's text, such as after "Answer:": this tool can't tell who typed it. On ned-box, list the reports of
     what the user typed there. They are in nn-leader's chat record, as output of nn-gdocs human-edits-watch, and this
     command leaves out reports that somebody only quoted in a message. Put the doc's ID in place of DOC_ID:
@@ -407,6 +437,7 @@ def run_citation_check_cli(
     nn_gdocs: Sequence[str] | None = None,
     session_folders: SessionFolders | None = None,
     run: Runner = subprocess.run,
+    deleted_threads_dir: Path = DEFAULT_COPIES_DIR,
 ) -> int:
     args = build_citation_check_parser().parse_args(argv)
     try:
@@ -420,6 +451,7 @@ def run_citation_check_cli(
             nn_gdocs=nn_gdocs,
             session_folders=session_folders,
             run=run,
+            deleted_threads_dir=deleted_threads_dir,
         )
         text = json.dumps(output, indent=1, ensure_ascii=False)
         text.encode()
