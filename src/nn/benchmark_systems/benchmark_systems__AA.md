@@ -1,4 +1,6 @@
-Parent: [NN\_\_AA](../../../NN__AA.md) · Exports To: src/nn/benchmark\_systems/benchmark\_systems\_\_AA.md · Owner: benchmark\_systems\_manager · Status: #raw · #edit · #last\_edit: 2026-12-27T20:01Z · #last\_fast\_review: 2026-12-27T20:01Z · #last\_full\_review: 2026-12-26T10:22Z
+Owner: benchmark_systems_manager
+
+Parent: [NN\_\_AA](../../../NN__AA.md)
 
 Related: [NN\_principles](../common/docs/NN_principles.md) · [efficiency\_\_AA](../operations/efficiency/efficiency__AA.md) · [peer\_agents\_\_HLD](../agent_systems/coordination/peer_agents/docs/peer_agents__HLD.md) · [mini\_agents\_\_HLD](../agent_systems/mini_agents/docs/mini_agents__HLD.md)
 

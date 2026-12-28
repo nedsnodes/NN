@@ -1,8 +1,10 @@
 # agents\_roster
 
+Owner: agent_systems_manager
+
 Parent: [NN\_\_AA](../../../../NN__AA.md) · #suggest
 
-Owner: agent\_systems\_manager · Status: #raw · Parent Doc: [directory\_structure\_\_AA](../../pinfo/directory_structure/directory_structure__AA.md) · Lifecycle: [named\_agent\_lifecycle\_\_HLD](./docs/named_agent_lifecycle__HLD.md) · GitHub Identities: [github\_accounts\_and\_tokens\_\_HLD](../../identity_and_security/docs/github_accounts_and_tokens__HLD.md)
+Related: [directory\_structure\_\_AA](../../pinfo/directory_structure/directory_structure__AA.md) · [named\_agent\_lifecycle\_\_HLD](./docs/named_agent_lifecycle__HLD.md) · [github\_accounts\_and\_tokens\_\_HLD](../../identity_and_security/docs/github_accounts_and_tokens__HLD.md)
 
 **Reference (Obsolete):** [nedsnodes-agent-seat-model.md](https://github.com/nedsnodes/nedsnodes/blob/main/docs/nedsnodes-wiki/nedsnodes-agent-seat-model.md)
 

@@ -1,4 +1,6 @@
-Parent: [agent\_systems\_\_AA](../../agent_systems__AA.md) · Exports To: src/nn/agent\_systems/named\_agents/docs/agent\_reincarnation\_\_runbook.md · Owner: agent\_systems\_manager · Status: #raw · #edit · #last\_edit: 2026-12-27T12:53Z · #last\_fast\_review: 2026-12-27T11:41Z · #last\_full\_review: 2026-12-25T22:51Z
+Owner: agent_systems_manager
+
+Parent: [agent\_systems\_\_AA](../../agent_systems__AA.md)
 
 Read to use: [agent\_systems\_\_AA](../../agent_systems__AA.md) · [agent\_systems\_\_runbook](../../docs/agent_systems__runbook.md)
 

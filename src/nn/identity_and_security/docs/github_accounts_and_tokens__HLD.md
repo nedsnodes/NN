@@ -1,4 +1,6 @@
-Parent: [identity\_and\_security\_\_AA](../identity_and_security__AA.md) · Exports To: src/nn/identity\_and\_security/docs/github\_accounts\_and\_tokens\_\_HLD.md · Owner: identity\_and\_security\_manager · Status: #raw · #edit · #last\_edit: 2026-12-27T21:45Z · #last\_fast\_review: 2026-12-26T19:51Z · #last\_full\_review: 2026-12-26T06:46Z
+Owner: identity_and_security_manager
+
+Parent: [identity\_and\_security\_\_AA](../identity_and_security__AA.md)
 
 Related: [merge\_\_HLD](../../design_to_main/merge/docs/merge__HLD.md) · [setup\_\_AA](../../operations/setup/setup__AA.md)
 
