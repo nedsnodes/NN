@@ -14,7 +14,7 @@ from nn.pinfo.prose_review.cold_read.run_cold_read.run_cold_read import run_cold
 from nn.pinfo.prose_review.tests.live_glossary__common import GLOSSARY_CALL, LIVE_MEANINGS, checkout_texts_in, live_glossary, nn_gdocs_result
 
 REPO = next(parent for parent in Path(__file__).resolve().parents if (parent / "pyproject.toml").exists())
-SETUP = json.loads((REPO / "src/nn/pinfo/prose_review/cold_read/cold_read__mini_agent_setup.json").read_text(encoding="utf-8"))
+SETUPS = [json.loads(path.read_text(encoding="utf-8")) for path in (REPO / "src/nn/pinfo/prose_review/cold_read").glob("*__mini_agent_setup.json")]
 GOOD = {"anchor": "Alpha beta", "problem": "unclear", "confidence": "sure"}
 
 
@@ -50,6 +50,7 @@ def nn_gdocs(cmd, **kwargs):
 @pytest.fixture
 def run(tmp_path, capsys):
     def run(claude, *argv):
+        argv = argv if "--reader" in argv else (*argv, "--reader", "fast-clarify")
         doc = tmp_path / "doc.md"
         doc.write_text("Alpha beta gamma.\n", encoding="utf-8")
         code = run_cold_read_cli(
@@ -70,9 +71,10 @@ def test_each_reader_is_one_claude_with_no_tools_in_its_own_empty_directory(run)
     code, _, _ = run(claude, "--reader", "fast-clarify", "--reader", "defect-hunt")
     one, two = claude.calls
     assert code == 0 and one["cwd"] != two["cwd"]
+    assert sorted(call["timeout"] for call in claude.calls) == sorted(setup["timeout_s"] for setup in SETUPS)
     for call in claude.calls:
         assert call["cmd"][0] == "claude" and call["cmd"][call["cmd"].index("--tools") + 1] == ""
-        assert call["in_cwd"] == [] and call["timeout"] == SETUP["timeout_s"]
+        assert call["in_cwd"] == []
         assert "Alpha beta gamma." in call["input"] and all(meaning in call["context"] for meaning in LIVE_MEANINGS.values())
         assert checkout_texts_in(call["context"] + call["input"]) == []
 

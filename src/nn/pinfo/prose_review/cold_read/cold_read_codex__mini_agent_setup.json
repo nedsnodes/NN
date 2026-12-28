@@ -1,0 +1,8 @@
+{
+  "kind": "cold-read",
+  "model": "gpt-6.2-sol",
+  "files": ["src/nn/pinfo/glossaries/docs/NN_glossary.md"],
+  "tools": [],
+  "timeout_s": 720,
+  "effort": "high"
+}

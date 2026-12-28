@@ -1,0 +1,75 @@
+"""How a reader runs the codex program, and what each of its answers comes out as. codex is a fake."""
+
+import json
+from pathlib import Path
+
+import pytest
+
+from nn.agent_systems.mini_agents.mini_agent_start.mini_agent_start import MiniAgentContextPack, read_mini_agent_setup
+from nn.pinfo.prose_review.cold_read.codex_reader_run import run_codex_reader
+from nn.pinfo.prose_review.cold_read.run_cold_read.run_cold_read import COLD_READ_CODEX_SETUP_FILE
+
+SETUP = read_mini_agent_setup(COLD_READ_CODEX_SETUP_FILE)
+REPLY = 'A report.\n\n```json\n{"output_state": "answered", "findings": []}\n```'
+USAGE = {"input_tokens": 1_000_000, "cached_input_tokens": 200_000, "cache_write_input_tokens": 100_000, "output_tokens": 100_000}
+
+
+def events(*items):
+    return "\n".join(
+        json.dumps(event) for event in [*({"type": "item.completed", "item": {"type": item}} for item in items), {"type": "turn.completed", "usage": USAGE}]
+    )
+
+
+class Codex:
+    def __init__(self, code=0, reply=REPLY, stdout=None, stderr=""):
+        self.code, self.reply, self.stderr = code, reply, stderr
+        self.stdout = events("reasoning", "agent_message") if stdout is None else stdout
+
+    def __call__(self, command, text, env, cwd, timeout_s):
+        self.command, self.text, self.env, self.cwd, self.timeout_s = command, text, env, cwd, timeout_s
+        if isinstance(self.code, Exception):
+            raise self.code
+        if self.reply is not None:
+            Path(command[command.index("-o") + 1]).write_text(self.reply, encoding="utf-8")
+        return self.code, self.stdout, self.stderr
+
+
+def read(codex, tmp_path):
+    return run_codex_reader(SETUP, MiniAgentContextPack("THE PACK", "abc"), "THE BRIEF", cwd=tmp_path, process_runner=codex)
+
+
+def test_codex_gets_the_pack_and_the_brief_and_no_tools_settings_or_github_token(tmp_path, monkeypatch):
+    monkeypatch.setenv("GH_TOKEN", "a token")
+    codex = Codex()
+    record = read(codex, tmp_path)
+    assert (record["output_state"], record["answer"]["findings"], record["result"]) == ("answered", [], REPLY)
+    assert codex.text == "THE PACK\n\nTHE BRIEF" and codex.cwd == tmp_path and codex.timeout_s == SETUP.timeout_s and "GH_TOKEN" not in codex.env
+    assert codex.command[:2] == ["codex", "exec"] and codex.command[-1] == "-"
+    assert {"--ephemeral", "--ignore-user-config", "--ignore-rules", "shell_tool", 'web_search="disabled"', SETUP.model} <= set(codex.command)
+    assert f'model_reasoning_effort="{SETUP.effort}"' in codex.command
+
+
+def test_the_cost_is_the_list_price_of_the_tokens(tmp_path):
+    assert read(Codex(), tmp_path)["cost_usd"] == pytest.approx(0.7 * 2 + 0.2 * 0.1 + 0.1 * 2.5 + 0.1 * 10)
+
+
+@pytest.mark.parametrize(
+    ("codex", "cause"),
+    [
+        (Codex(FileNotFoundError(2, "No such file", "codex")), "PATH"),
+        (Codex(None, reply=None), "timed out"),
+        (Codex(1, reply=None, stdout='{"type": "turn.failed", "error": {"message": "You\'ve hit your usage limit."}}'), "usage limit"),
+        (Codex(1, reply=None, stdout="", stderr="not logged in\n"), "not logged in"),
+        (Codex(0, reply=" \n"), "no answer"),
+        (Codex(stdout=events("command_execution", "agent_message")), "command_execution"),
+    ],
+    ids=["missing", "too slow", "no credits", "signed out", "empty answer", "used a tool"],
+)
+def test_a_failure_is_an_error_that_gives_the_cause(tmp_path, codex, cause):
+    record = read(codex, tmp_path)
+    assert record["output_state"] == "error" and cause in record["reasons"][0] and "answer" not in record
+
+
+def test_a_reply_without_a_json_answer_is_unparsed(tmp_path):
+    record = read(Codex(reply="It all looks fine."), tmp_path)
+    assert (record["output_state"], record["result"]) == ("unparsed_answer", "It all looks fine.")

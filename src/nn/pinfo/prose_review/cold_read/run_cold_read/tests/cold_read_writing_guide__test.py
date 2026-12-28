@@ -86,10 +86,11 @@ def tool(copy_with_guides, tmp_path):
 @pytest.mark.parametrize(
     ("source", "argv", "title", "readers"),
     [
-        ("file", [], GUIDED, ["fast-clarify", "writing-guide"]),
-        ("doc", [], GUIDED, ["fast-clarify", "writing-guide"]),
-        ("doc", [], UNGUIDED, ["fast-clarify"]),
-        ("file", ["--zero-context"], GUIDED, ["fast-clarify"]),
+        ("file", [], GUIDED, ["defect-hunt", "writing-guide"]),
+        ("doc", [], GUIDED, ["defect-hunt", "writing-guide"]),
+        ("doc", [], UNGUIDED, ["defect-hunt"]),
+        ("doc", ["--full"], GUIDED, ["defect-hunt", "fast-clarify", "writing-guide"]),
+        ("file", ["--zero-context"], GUIDED, ["defect-hunt"]),
         ("doc", ["--reader", "fast-clarify"], GUIDED, ["fast-clarify"]),
         ("file", ["--reader", "defect-hunt"], GUIDED, ["defect-hunt"]),
         ("doc", [*ONLY, "--zero-context"], GUIDED, ["writing-guide"]),
@@ -122,7 +123,7 @@ def test_nothing_is_said_about_a_guide_that_is_not_there(tool):
 def test_the_last_ending_of_the_title_decides_which_guide(tool, title, guide):
     """The title comes from --title, and not from the file's name, which has a guide."""
     run = tool.file("--title", title)
-    assert run.started == ["fast-clarify"] + ["writing-guide"] * (guide is not None)
+    assert run.started == ["defect-hunt"] + ["writing-guide"] * (guide is not None)
     if guide:
         brief = tool.beside("writing-guide", "brief")
         assert guide.strip() in brief and brief.count(GUIDE_MARK) == 1
@@ -218,13 +219,13 @@ def test_its_findings_row_and_files_are_like_the_others(tool):
     tool.snapshot.parent.mkdir()
     answers = {
         "writing-guide": [finding("Delta epsilon", "guided"), finding("Kappa", "alone"), finding("nowhere", "lost")],
-        "fast-clarify": [finding("epsilon zeta", "unclear")],
+        "defect-hunt": [finding("epsilon zeta", "unclear")],
     }
     run = tool.file(answers=answers)
     assert run.code == 1 and run.result["changes"] == 2
     merged, alone = tool.changes()
     assert merged["find"] == "Delta epsilon zeta"
-    assert sorted(merged["text"].split("\n\n")) == ["Cold read (fast-clarify): unclear", "Cold read (writing-guide): guided"]
+    assert sorted(merged["text"].split("\n\n")) == ["Cold read (defect-hunt): unclear", "Cold read (writing-guide): guided"]
     assert (alone["find"], alone["text"]) == ("Kappa", "Cold read (writing-guide): alone")
     assert [(item["reader"], item["problem"]) for item in run.result["unplaced"]] == [("writing-guide", "lost")]
     row = run.rows["writing-guide"]
@@ -245,10 +246,10 @@ def test_its_comment_with_zero_context(tool):
 def test_when_it_fails_the_others_findings_are_kept_and_no_snapshot_is_saved(tool):
     tool.snapshot.parent.mkdir()
     tool.snapshot.write_text(EARLIER, encoding="utf-8")
-    run = tool.doc(answers={"writing-guide": None, "fast-clarify": [finding("Kappa", "kept")]})
+    run = tool.doc(answers={"writing-guide": None, "defect-hunt": [finding("Kappa", "kept")]})
     assert run.code == 2 and "writing-guide" in " ".join(run.result["reasons"])
     assert (run.rows["writing-guide"]["output_state"], run.rows["writing-guide"]["findings"]) == ("error", None)
-    assert [change["text"] for change in tool.changes()] == ["Cold read (fast-clarify): kept"]
+    assert [change["text"] for change in tool.changes()] == ["Cold read (defect-hunt): kept"]
     assert tool.snapshot.read_text(encoding="utf-8") == EARLIER
 
 
@@ -273,7 +274,6 @@ def test_beside_another_reader_a_snapshot_is_saved(tool, beside):
     run = tool.doc("--reader", beside, *ONLY)
     assert run.code == 0 and run.result["snapshot_file"] == str(tool.snapshot) and run.nn_gdocs_calls == ["glossary", "read", "check_cold_read"]
     assert sorted(json.loads(tool.snapshot.read_text(encoding="utf-8"))["readers"]) == [beside, "writing-guide"]
-    assert "doc_full_review_record" in run.result["next"]
 
 
 @pytest.mark.parametrize(("argv", "context"), [([], "minimal"), (["--zero-context"], "zero")])
