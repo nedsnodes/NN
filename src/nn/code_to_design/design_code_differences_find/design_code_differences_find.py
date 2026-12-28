@@ -102,7 +102,7 @@ class TextsToCompare:
     hld: str | None
     brief: str
     code: dict[str, str]  # the whole text of each code file that the model sees something of
-    design: dict[str, str]  # the whole text of the contract and the HLD
+    design: dict[str, str]  # what the model sees of the contract, and the whole HLD
     left_out: list[LeftOut]
 
 
@@ -116,7 +116,8 @@ def run_git(repo: Path, arguments: Sequence[str], run: Runner) -> str:
 def read_findings(paths: DesignCodeDifferencesPaths) -> list[Finding]:
     if not paths.findings_file.exists():
         return []
-    return [json.loads(line) for line in paths.findings_file.read_text(encoding="utf-8").splitlines() if line.strip()]
+    # Not splitlines: that also splits at the soft line breaks that a quote from a Google Doc can hold.
+    return [json.loads(line) for line in paths.findings_file.read_text(encoding="utf-8").split("\n") if line.strip()]
 
 
 @contextmanager
@@ -168,7 +169,15 @@ def gather_texts(paths: DesignCodeDifferencesPaths, options: argparse.Namespace,
         parts.append(format_part("DIFFERENCES THAT THE OWNER KNOWS AND DECLINED: leave these out", quotes))
     brief = "".join(parts) + read_prompt_file(PROMPT_FILE)
     return TextsToCompare(
-        options.program, contract, [section.number or section.heading for section in own], files, hld, brief, code, design, design_left_out + code_left_out
+        options.program,
+        contract,
+        [section.number or section.heading for section in own],
+        files,
+        hld,
+        brief,
+        code,
+        {**design, contract: design_text},
+        design_left_out + code_left_out,
     )
 
 
