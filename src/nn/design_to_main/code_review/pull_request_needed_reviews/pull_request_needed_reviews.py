@@ -523,23 +523,26 @@ def list_steps_without_push(state: ReviewState, failed: list[str], claude_comman
     return steps
 
 
-def build_open_request_step(state: ReviewState, failed: list[str], description: str | None, claude_command: str) -> str:
-    without_push = [f"{step[0].upper()}{step[1:]}" for step in list_steps_without_push(state, failed, claude_command)]
+def build_open_request_step(state: ReviewState, failed: list[str], description: str | None, claude_command: str, conflicting_base: str | None) -> str:
+    """conflicting_base is the base branch if the PR conflicts with it. That takes a new commit, so no step may then say to push nothing."""
+    without_push = [] if conflicting_base else [f"{step[0].upper()}{step[1:]}" for step in list_steps_without_push(state, failed, claude_command)]
     # agy has read the declines of what codex repeats, so where it agrees with codex, that is decided. If agy repeats its request too, nn-leader decides.
     both_ask = {"codex", "agy"} <= {*state.open_requests}
     lost_to_agy = both_ask and state.repeats("codex") and not state.repeats("agy") and "agy" in state.up_to_date
     lost = "Fix every finding of codex that agy agrees with: agy has decided against you there, so declining it again changes nothing.\n" if lost_to_agy else ""
-    decline = (
-        f"{lost}Fix or decline every {'other ' if lost else ''}finding (code_review__runbook, step 5), and put each decline in the PR description, with the finding and your reason. "
-        "If you declined new findings and that leaves nothing to fix, push nothing and run this command again: whoever requested changes reviews this commit again, because the description has changed."
-    )
-    fix = "put all fixes in one new commit, push, and run this command again."
+    decline = f"{lost}Fix or decline every {'other ' if lost else ''}finding (code_review__runbook, step 5), and put each decline in the PR description, with the finding and your reason."
+    if conflicting_base:
+        fix = f"settle the conflict with {conflicting_base} (git fetch origin && git merge origin/{conflicting_base}), put all fixes in the same push, and run this command again."
+    else:
+        decline += " If you declined new findings and that leaves nothing to fix, push nothing and run this command again: whoever requested changes reviews this commit again, because the description has changed."
+        fix = "put all fixes in one new commit, push, and run this command again."
     if is_decision_missing(description, state.round + 1):
         fix = f"{build_decision_step(state.round + 1, has_open_findings=True)}\nFor what stays in this PR: {fix}"
     elif state.round >= REWORK_ROUND:
         fix = f"{build_rework_step(state.round)}Then {fix}"
     # What needs no new commit comes first, or the author asks for a decision or a rewrite that nobody needs.
     when = "If you fix anything" + (", also after a decision by nn-leader" if any("nn-leader" in step for step in without_push) else "")
+    when = "Even if you fix nothing" if conflicting_base else when
     return "\n".join([*without_push, decline, f"{when}: {fix}"])
 
 
@@ -548,7 +551,7 @@ def list_reviews(state: ReviewState, summaries: dict[str, str | None]) -> list[d
     return [{"reviewer": name, "verdict": review.verdict, "summary": summaries.get(name), "review_url": review.url} for name, review in on_head.items()]
 
 
-def build_next_step(result: NeededReviewsResult, state: ReviewState, unread: PostedReview | None, description: str | None) -> str:
+def build_next_step(result: NeededReviewsResult, state: ReviewState, unread: PostedReview | None, description: str | None, conflicting_base: str | None) -> str:
     """What code_review__runbook has the author do now."""
     failed = [r["reviewer"] for r in result.couldnt_review]
     note = "".join(f"Note on the PR that {name} couldn't review. " for name in failed if name in state.seconds)
@@ -563,7 +566,9 @@ def build_next_step(result: NeededReviewsResult, state: ReviewState, unread: Pos
         return f"Wait until the review by {' and '.join(result.still_running)} that is already running has ended, then run this command again. Push nothing before that."
     if state.open_requests:
         claude_command = f"sudo -n -u nn-merge-gate {' '.join(build_review_command('claude', result.repo, result.number))}"
-        step = build_open_request_step(state, failed, description, claude_command)
+        step = build_open_request_step(state, failed, description, claude_command, conflicting_base)
+        if conflicting_base:
+            return step  # who couldn't review this commit doesn't matter, because the merge needs new reviews
         return f"{note}{step} {CLAUDE_FAILED_STEP}" if "claude" in failed else f"{note}{step}"
     if "claude" in failed:
         return CLAUDE_FAILED_STEP
@@ -694,13 +699,14 @@ def run_needed_reviews(
         result.output_state = "approve"
     else:
         result.output_state = "incomplete"
-    if pr.get("mergeable") is False and not is_too_large and not result.still_running:
-        # The merge that settles it is a new commit, which every approval and every second look would have to follow anyway.
+    conflicts = pr.get("mergeable") is False
+    if conflicts:
         result.output_state = "incomplete" if result.output_state == "approve" else result.output_state
         result.reasons.append(f"PR {number} conflicts with {base}, so it can't merge, and needs new reviews once that is settled")
+    if conflicts and not (is_too_large or result.still_running or state.open_requests):
         result.next_step = build_conflict_step(base)
     else:
-        result.next_step = build_next_step(result, state, unread, pr.get("body"))
+        result.next_step = build_next_step(result, state, unread, pr.get("body"), base if conflicts else None)
     result.next_step += AGY_NOT_AWAITED_NOTE if result.not_awaited else ""
 
 
