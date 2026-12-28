@@ -27,12 +27,13 @@ PROGRAM = 'from nn.common import something\n\nif __name__ == "__main__":\n    so
 
 
 class SummaryTrial:
-    """A home folder with a log, a source folder, and a fake of the program that sends messages."""
+    """A home folder with a log and the copies of the Mac's log, a source folder, and a fake of the program that sends messages."""
 
     def __init__(self, folder: Path) -> None:
         self.home, self.source = folder / "home", folder / "src"
         self.log = self.home / ".local/state/NN_logs/tools/program_runs"
         self.summaries = self.log.with_name("program_run_summaries")
+        self.mac_log = self.home / ".local/state/nn-agents/mac-state/program_runs"
         for path in (self.log, self.source / "nn"):
             path.mkdir(parents=True)
         self.today = TODAY
@@ -58,8 +59,10 @@ class SummaryTrial:
             resource.setrlimit(resource.RLIMIT_FSIZE, limits)
         return result
 
-    def write(self, day: date, *lines: str) -> None:
-        with (self.log / f"{day}.jsonl").open("a") as file:
+    def write(self, day: date, *lines: str, mac: bool = False) -> None:
+        folder = self.mac_log if mac else self.log
+        folder.mkdir(parents=True, exist_ok=True)
+        with (folder / f"{day}.jsonl").open("a") as file:
             file.writelines(f"{line}\n" for line in lines)
 
     def add_run(
@@ -70,13 +73,17 @@ class SummaryTrial:
         *,
         end: date | None = None,
         times: tuple[float, float] = (2.0, 0.5),
+        run: str = "",
+        mac: bool = False,
         **fields: Any,
     ) -> None:
         """A run with its first line on this day, and its second on the day end, or none if exit_code is -1. times are its seconds and cpu_seconds."""
         self.number += 1
-        run = f"run{self.number}"
-        first = {"at": f"{day}T10:00:00Z", "run": run, "program": program, "arguments": [], "started_by": "tester", "checkout": "/home/x/NN"}
-        self.write(day, json.dumps(first | fields))
+        run = run or f"run{self.number}"
+        first = {"at": f"{day}T10:00:00Z", "run": run, "program": program, "started_by": "tester", "checkout": "/home/x/NN"}
+        if not mac:  # the copies of the Mac's lines come without the arguments
+            first["arguments"] = []
+        self.write(day, json.dumps(first | fields), mac=mac)
         if exit_code != -1:
             last = {
                 "at": f"{end or day}T10:00:02Z",
@@ -86,7 +93,7 @@ class SummaryTrial:
                 "cpu_seconds_of_children": 0.25,
                 "exit_code": exit_code,
             }
-            self.write(end or day, json.dumps(last))
+            self.write(end or day, json.dumps(last), mac=mac)
 
     def add_program(self, name: str) -> None:
         self.add_module(f"{name.replace('.', '/')}/__main__.py", "")
@@ -134,6 +141,7 @@ def test_a_finished_week_is_summed_up_sent_and_compressed(week: SummaryTrial) ->
     assert week.compressed() == _all_lines(week, before)
     assert set(week.daily) == {f"{MONDAY + timedelta(days=days)}.jsonl" for days in (7, 8, 9)}
     assert week.summary()["programs"]["nn.tools.red_car"]["runs"] == 3
+    assert week.summary()["mac_programs"] == {}  # nothing was copied from the Mac
     assert len(week.sent) == 1
     assert "red_car" in week.sent[0]
 
@@ -282,28 +290,57 @@ def test_runs_are_counted_for_each_program(trial: SummaryTrial) -> None:
     assert blue_van["last_use"].startswith(f"{MONDAY + timedelta(days=3)}")
 
 
-@pytest.mark.parametrize("weeks", [1, 2])
-def test_a_run_over_the_edge_of_a_week_counts_in_both(trial: SummaryTrial, weeks: int) -> None:
+def test_the_macs_runs_are_counted_apart_and_its_files_stay(trial: SummaryTrial) -> None:
+    sunday = MONDAY + timedelta(days=6)
+    trial.add_run(MONDAY, run="on_both", exit_code=-1)
+    trial.add_run(MONDAY, run="on_both", exit_code=2, mac=True)
+    trial.add_run(sunday, run="on_both_too", exit_code=1)
+    trial.add_run(sunday, run="on_both_too", exit_code=-1, mac=True)
+    trial.add_run(MONDAY + timedelta(days=2), "nn.tools.mac_only", mac=True)
+    trial.write(sunday, "damaged", mac=True)
+    for day in (MONDAY - timedelta(days=1), sunday + timedelta(days=1)):  # not of this week
+        trial.add_run(day, mac=True)
+        trial.write(day, "damaged", mac=True)
+    before = {file.name: file.read_bytes() for file in trial.mac_log.iterdir()}
+    assert trial.run()["output_state"] == "summed_up"
+    summary = trial.summary()
+    keys = ("runs", "no_end", "exit_1", "exit_2_or_more")
+    counts = {computer: {name: tuple(program[key] for key in keys) for name, program in summary[computer].items()} for computer in ("programs", "mac_programs")}
+    assert counts == {
+        "programs": {"nn.tools.red_car": (2, 1, 1, 0)},
+        "mac_programs": {"nn.tools.red_car": (2, 1, 0, 1), "nn.tools.mac_only": (1, 0, 0, 0)},
+    }
+    assert (list(summary["open_runs"]), list(summary["mac_open_runs"])) == (["on_both"], ["on_both_too"])
+    assert summary["unreadable_lines"] == 1
+    assert "nn.tools.mac_only" in trial.sent[0]
+    assert {file.name: file.read_bytes() for file in trial.mac_log.iterdir()} == before
+
+
+@pytest.mark.parametrize(("weeks", "mac"), [(1, False), (2, False), (1, True)])
+def test_a_run_over_the_edge_of_a_week_counts_in_both(trial: SummaryTrial, weeks: int, *, mac: bool) -> None:
     """It begins on a Sunday, and ends in the next week or in the one after."""
+    programs, open_runs = ("mac_programs", "mac_open_runs") if mac else ("programs", "open_runs")
     began = MONDAY - timedelta(days=7 * weeks - 6)
     first_week, end = began - timedelta(days=6), MONDAY + timedelta(days=1)
-    trial.add_run(began, exit_code=1, end=end)
+    trial.add_run(began, exit_code=1, end=end, mac=mac)
     trial.add_run(MONDAY - timedelta(days=7), "nn.tools.blue_van")
+    if mac:  # a week is summed up only if ned-box's own log has it
+        trial.add_run(MONDAY, "nn.tools.blue_van")
     trial.today = first_week + timedelta(days=7)
     trial.run()
     before = trial.summary(first_week)
-    red_car = before["programs"]["nn.tools.red_car"]
+    red_car = before[programs]["nn.tools.red_car"]
     assert (red_car["runs"], red_car["no_end"], red_car["exit_1"], red_car["seconds"]) == (1, 1, 0, 0)
-    [(run, still_open)] = before["open_runs"].items()
+    [(run, still_open)] = before[open_runs].items()
     assert (run, still_open["program"], still_open["at"]) == ("run1", "nn.tools.red_car", f"{began}T10:00:00Z")
     trial.today = TODAY
     trial.run()
     after = trial.summary()
-    assert set(after["programs"]) == {"nn.tools.red_car"}
-    red_car = after["programs"]["nn.tools.red_car"]
+    assert set(after[programs]) == {"nn.tools.red_car"}
+    red_car = after[programs]["nn.tools.red_car"]
     assert (red_car["runs"], red_car["no_end"], red_car["exit_1"], red_car["seconds"]) == (0, 0, 1, 2)
     assert after["last_use"]["nn.tools.red_car"].startswith(str(end))
-    assert after["open_runs"] == {}
+    assert after[open_runs] == {}
 
 
 def test_a_run_that_never_ended_is_open_for_60_days(trial: SummaryTrial) -> None:
@@ -417,13 +454,21 @@ def test_nothing_is_unused_while_the_log_is_young(trial: SummaryTrial) -> None:
 
 
 def test_programs_without_a_run_for_60_days_are_unused(trial: SummaryTrial) -> None:
+    later = MONDAY + timedelta(days=2)
+    trial.add_run(MONDAY, "nn.tools.on_both", mac=True)
+    trial.add_run(later, "nn.tools.on_both")
+    trial.add_program("nn.tools.used_on_mac")
+    trial.add_run(later, "nn.tools.used_on_mac", mac=True)
+    trial.add_run(TODAY - timedelta(days=65), "nn.tools.used_on_mac")
     unused = _unused(trial, 70)
     assert "nn.tools.old_tool" in unused
     assert str(TODAY - timedelta(days=70)) in unused
     assert "nn.tools.never_run" in unused
     assert "null" in unused
-    for name in ("in_use", "deleted_tool", "outside"):
+    for name in ("in_use", "deleted_tool", "outside", "used_on_mac"):
         assert name not in unused
+    last_use = trial.summary()["last_use"]
+    assert [last_use[f"nn.tools.{name}"][:10] for name in ("used_on_mac", "on_both")] == [str(later)] * 2  # the later one of the two computers
 
 
 def test_programs_are_found_in_the_code_by_their_module(trial: SummaryTrial) -> None:
@@ -431,6 +476,8 @@ def test_programs_are_found_in_the_code_by_their_module(trial: SummaryTrial) -> 
     refuses = 'import nn\n\nif __name__ == "__main__":\n    raise SystemExit("Run python -m nn.tools.old_tool instead.")\n'
     for path in (f"{hooks}/old_hook.py", f"{hooks}/busy_hook.py", f"{hooks}/busy_module.py", f"{hooks}/never_hook.py"):
         trial.add_module(path)
+    trial.add_module(f"{hooks}/mac_job.py")  # the Mac's log has its runs, so it is no exception
+    trial.add_module("nn/tools/mac/job.plist", "<array><string>-m</string><string>nn.agent_systems.hooks.mac_job</string></array>\n")
     # No programs, or not of this log:
     trial.add_module(f"{hooks}/part_of_one.py", "import nn\n")
     trial.add_module(f"{hooks}/without_nn.py", 'import sys\n\nif __name__ == "__main__":\n    sys.exit(0)\n')
@@ -441,8 +488,6 @@ def test_programs_are_found_in_the_code_by_their_module(trial: SummaryTrial) -> 
     trial.add_module("nn/tools/project/.venv/lib/library.py")
     trial.add_module(f"{hooks}/gate_job.py")
     trial.add_module("nn/design_to_main/merge/merge_gate_launch.py", 'COMMANDS = ["nn.agent_systems.hooks.gate_job"]\n')
-    trial.add_module(f"{hooks}/mac_job.py")
-    trial.add_module("nn/tools/mac/job.plist", "<array><string>-m</string><string>nn.agent_systems.hooks.mac_job</string></array>\n")
     for name in ("end_to_end_test_timer_run", "named_agent_lifecycle_end_to_end_test"):
         trial.add_program(f"nn.test_systems.{name}")
     long_ago = TODAY - timedelta(days=70)
@@ -452,6 +497,6 @@ def test_programs_are_found_in_the_code_by_their_module(trial: SummaryTrial) -> 
     trial.add_run(MONDAY, "nn.agent_systems.hooks.busy_module")
     trial.run()
     unused = trial.summary()["unused"]
-    assert set(unused) == {"nn.agent_systems.hooks.old_hook", "nn.agent_systems.hooks.never_hook"}
+    assert set(unused) == {f"nn.agent_systems.hooks.{name}" for name in ("old_hook", "never_hook", "mac_job")}
     assert str(long_ago) in str(unused["nn.agent_systems.hooks.old_hook"])
     assert unused["nn.agent_systems.hooks.never_hook"] is None
