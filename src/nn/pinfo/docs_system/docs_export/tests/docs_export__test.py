@@ -43,9 +43,10 @@ if "refuses" in doc:
     sys.exit(1)
 if "prints" in doc:
     sys.exit(print(doc["prints"]))
-if command == "list-folder" and options == ["--open_to_anyone"]:
+if command == "list-folder" and options == ["--open_to_anyone", "--drive_values"]:
     listed = [doc_id for doc_id, doc in docs.items() if doc.get("listed", True)]
-    print(json.dumps({{"files": [{{"id": doc_id, "name": "T", "open_to_anyone": docs[doc_id].get("open_to_anyone", False)}} for doc_id in listed]}}))
+    values = {{doc_id: {{"open_to_anyone": docs[doc_id].get("open_to_anyone", False), "drive_values": docs[doc_id].get("drive_values")}} for doc_id in listed}}
+    print(json.dumps({{"files": [{{"id": doc_id, "name": "T", **values[doc_id]}} for doc_id in listed]}}))
 elif options == ["--pending-suggestions", "exclude"]:
     print(json.dumps({{"markdown": doc.get("accepted_markdown", doc["markdown"])}}))
 elif options == ["--pending-suggestions", "apply"]:
@@ -285,7 +286,7 @@ def test_export_writes_the_docs_and_the_manifest_and_nothing_else(setup: Setup) 
 def test_export_asks_only_for_reads_with_the_account_first(setup: Setup) -> None:
     setup.run("--export")
     listing, *exports = calls_to(setup.fake)
-    assert listing == ["--account", "claude", "list-folder", "--open_to_anyone"]
+    assert listing == ["--account", "claude", "list-folder", "--open_to_anyone", "--drive_values"]
     assert sorted(exports) == [["--account", "claude", "export", doc_id, "--pending-suggestions", "apply"] for doc_id in (A, B)]
 
 
@@ -565,6 +566,42 @@ def test_all_other_text_stays_the_same() -> None:
     assert rewrite(text) == text
 
 
+OWNER_LINE = "Owner: docs_manager\n\n"
+OWNED = {  # the text of a doc whose owner in Drive is docs_manager, and that of its copy
+    "above the fields": ("Parent: x · Status: #raw\n\n---\n\nText.\n", OWNER_LINE + "Parent: x · Status: #raw\n\n---\n\nText.\n"),
+    "below a title": ("# Title\n\nParent: x\n\n---\n\nText.\n", f"# Title\n\n{OWNER_LINE}Parent: x\n\n---\n\nText.\n"),
+    "above a line of tags": ("# Title\n\n#live · #suggest\n\nText.\n", f"# Title\n\n{OWNER_LINE}#live · #suggest\n\nText.\n"),
+    "above tags and a horizontal line": ("Words.\n\n**#live**\n\n---\n\nText.\n", f"Words.\n\n{OWNER_LINE}**#live**\n\n---\n\nText.\n"),
+    "above a bold field": ("**Related:** x\n\nText.\n", f"{OWNER_LINE}**Related:** x\n\nText.\n"),
+    "no field or tags in the header": ("# Title\n\nWords.\n\n---\n\nText.\n", f"{OWNER_LINE}# Title\n\nWords.\n\n---\n\nText.\n"),
+    "no header": ("Only text.\n", f"{OWNER_LINE}Only text.\n"),
+    "a mention of a tag": ("Use #live here.\n", f"{OWNER_LINE}Use #live here.\n"),
+    "another Owner": ("Parent: x · Owner: old_manager · #raw\n\n---\n\nText.\n", "Parent: x · Owner: docs_manager · #raw\n\n---\n\nText.\n"),
+    "the right Owner": ("Owner: docs_manager · #raw\n\nText.\n", "Owner: docs_manager · #raw\n\nText.\n"),
+    "a bold Owner": ("Parent: x\n**Owner:** old-manager\n\n---\n\nText.\n", "Parent: x\n**Owner:** docs_manager\n\n---\n\nText.\n"),
+    "an Owner only in the text": ("Parent: x\n\n---\n\nOwner: old_manager\n", f"{OWNER_LINE}Parent: x\n\n---\n\nOwner: old_manager\n"),
+    "an Owner in both": ("Owner: old_manager\n\n---\n\nOwner: old_manager\n", "Owner: docs_manager\n\n---\n\nOwner: old_manager\n"),
+}
+
+
+@pytest.mark.parametrize("text, copy", OWNED.values(), ids=OWNED.keys())
+def test_the_copy_has_the_owner_that_drive_has(setup: Setup, text: str, copy: str) -> None:
+    values = {"owner": "docs_manager", "owner_is_chosen": False, "last_full_review": None, "user_approval": None}
+    setup.docs({A: {"markdown": text, "drive_values": values}, B: {"markdown": text, "open_to_anyone": True, "drive_values": values}})
+    assert setup.run("--export")[0] == 0
+    assert [setup.file(path).replace("\\_", "_") for path in ("src/nn/a.md", "src/nn/sub/b.md")] == [copy, copy]
+
+
+@pytest.mark.parametrize(
+    "doc", [{"drive_values": {"owner": None}}, {"drive_values": None}, {"drive_values": {"owner": "docs_manager"}, "listed": False}], ids=str
+)
+@pytest.mark.parametrize("text", ["Parent: x · Owner: old_manager\n\n---\n\nText.\n", "Parent: x\n\nText.\n"])
+def test_a_doc_without_an_owner_in_drive_or_outside_the_folder_stays_as_it_is(setup: Setup, doc: dict[str, Any], text: str) -> None:
+    setup.docs({A: {"markdown": text, **doc}, B: {"markdown": "# B\n"}})
+    assert setup.run("--export")[0] == 0
+    assert setup.file("src/nn/a.md") == text
+
+
 @pytest.mark.parametrize("ending", ["", "\n", "\n\n\n"])
 def test_a_file_ends_with_exactly_one_newline(setup: Setup, ending: str) -> None:
     setup.docs({A: {"markdown": f"# A{ending}"}, B: {"markdown": "# B\n"}})
@@ -795,7 +832,7 @@ def test_the_functions_do_the_same_with_a_runner_in_place_of_nn_gdocs(setup: Set
 
     export = export_docs(repo_root=setup.repo, config=config, runner=runner)
     assert (export["exported_count"], setup.file("src/nn/a.md")) == (2, "# T\n")
-    assert calls[0] == ["list-folder", "--open_to_anyone"]
+    assert calls[0] == ["list-folder", "--open_to_anyone", "--drive_values"]
     assert sorted(calls[1:]) == [["export", A, "--pending-suggestions", "apply"], ["export", B, "--pending-suggestions", "exclude"]]
     assert verify_export_gate(repo_root=setup.repo, config=config)["ok"] is True
 
