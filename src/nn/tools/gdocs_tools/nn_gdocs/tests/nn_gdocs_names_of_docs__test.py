@@ -363,6 +363,22 @@ IN_PLACE_OF_CODE = {
     "same_line_above_an_item_in_place_of_text": ("change_list", "$ same\nold", "same\nold", "same\n- tools__contract", "$ same\n<tools__contract>", False),
     "same_item_above_an_item": ("change_list", "- same\n$ old", "same\nold", "same\n- tools__contract", "same\n<tools__contract>", True),
     "item_that_joins_a_list_of_code": ("change_list", "$ old\n1. $ low", "old", "new\n1. tools__contract", "new\n<tools__contract>\n$ low", True),
+    "draft_more_plain_lines": (
+        "draft",
+        "$ uv run nn-gdocs read DOC",
+        "uv run nn-gdocs read DOC",
+        "Read the doc first.\nThen change it as you like.",
+        "$ Read the doc first.\n$ Then change it as you like.",
+        True,
+    ),
+    "item_above_new_fences": (
+        "change_list",
+        "$ uv sync",
+        "uv sync",
+        "- Run this:\n```\nuv sync tools__contract\n```\nafter tools__contract",
+        "Run this:\n$ ```\n$ uv sync tools__contract\n$ ```\nafter <tools__contract>",
+        True,
+    ),
 }
 
 
