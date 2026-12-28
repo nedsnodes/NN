@@ -63,12 +63,15 @@ class Tool:
         self.snapshot = self.snapshots / "DOC9.json"
         self.logs = tmp_path / "cold_read_reports"
         self.read = {"text": TEXT, "title": "a__nonsuch", "document_id": "DOC9", "revision_id": "REV", "header_before_first_hr": None}
-        self.check = {"output_state": "never", "doc_id": "DOC9", "revision_id": "REV", "text": TEXT}
+        self.check = {"output_state": "never", "doc_id": "DOC9", "revision_id": "REV", "text": TEXT, "fingerprint": "v1:abc"}
         self.check_exit = 1
         self.glossary_failure = None  # or how the read of the live glossary fails
         self.err = ""
         self.commands, self.timeouts, self.cwds, self.started, self.briefs = [], [], [], [], {}
         self.while_reading = lambda: None
+        self.models = {}
+        self.stand_in_reads = False
+        self.names_a_reader = True  # most tests are about one reader, whichever it is: without a choice of readers, they get fast-clarify
 
     def nn_gdocs(self, cmd, **kwargs):
         self.commands.append(cmd)
@@ -83,10 +86,13 @@ class Tool:
     def run_raw(self, *argv, records=None):
         records = {"fast-clarify": answered(), "defect-hunt": answered()} | (records or {})
         self.started = []
+        if self.names_a_reader and not {"--reader", "--full"} & set(argv):
+            argv = (*argv, "--reader", "fast-clarify")
 
         def job_runner(setup, pack, brief, *, cwd, pack_dir):
             reader = "fast-clarify" if "[s1]" in brief else "defect-hunt"
             self.started.append(reader)
+            self.models[reader] = setup.model
             self.briefs[reader] = brief
             self.cwds.append((Path(cwd), list(Path(cwd).iterdir())))
             self.while_reading()
@@ -107,7 +113,7 @@ class Tool:
         self.err = shown.err
         result = json.loads(shown.out)
         assert result["output_state"] in {0: ["clean"], 1: ["findings_listed"], 2: ["error"]}[code]
-        assert ("warnings" in result) == bool(self.glossary_failure)
+        assert ("warnings" in result) == bool(self.glossary_failure or self.stand_in_reads)
         if code == 2:
             assert result["reasons"] and all(isinstance(reason, str) and reason for reason in result["reasons"])
             assert len(shown.err.splitlines()) == 1
@@ -158,6 +164,8 @@ def tool(tmp_path, capsys, monkeypatch):
         ["--doc_change_list_file", "o.json"],
         ["--file", "x.md"],
         ["--doc", "D", "--title", "t", "--doc_change_list_file", "o.json"],
+        ["--file", "x.md", "--doc_change_list_file", "o.json", "--full", "--model", "some-model"],
+        ["--file", "x.md", "--doc_change_list_file", "o.json", "--full", "--reader", "fast-clarify"],
         *[["--file", "x.md", "--doc_change_list_file", "o.json", f"--model={model}"] for model in ("", " ", "-m", " m", "m ")],
     ],
 )
@@ -179,15 +187,58 @@ def test_help_exits_0(tool):
 @pytest.mark.parametrize(
     ("argv", "readers"),
     [
-        ([], ["fast-clarify"]),
+        ([], ["defect-hunt"]),
+        (["--zero-context"], ["defect-hunt"]),
+        (["--full"], ["defect-hunt", "fast-clarify"]),
         (["--reader", "defect-hunt"], ["defect-hunt"]),
         (BOTH, ["defect-hunt", "fast-clarify"]),
         (["--reader", "defect-hunt", "--reader", "defect-hunt"], ["defect-hunt"]),
     ],
 )
 def test_which_readers_run(tool, argv, readers):
+    tool.names_a_reader = False
     code, result = tool.file(*argv)
     assert code == 0 and sorted(tool.started) == readers == sorted(row["reader"] for row in result["readers"])
+
+
+def test_a_full_read_has_models_of_two_companies_and_model_puts_the_readers_on_one(tool):
+    result = tool.file("--full")[1]
+    assert tool.models["defect-hunt"].startswith("gpt-") and tool.models["fast-clarify"].startswith("claude-") and result["full"]
+    assert {row["reader"]: row["model"] for row in result["readers"]} == tool.models
+    tool.file(*BOTH, "--model", "some-model")
+    assert set(tool.models.values()) == {"some-model"}
+
+
+# When defect-hunt fails
+
+
+@pytest.mark.parametrize("record", [FAILED, answered() | {"answer": {"output_state": "answered"}}], ids=["error", "no findings list"])
+def test_in_a_fast_read_fast_clarify_stands_in_for_defect_hunt_and_the_output_says_so(tool, record):
+    tool.names_a_reader, tool.stand_in_reads = False, True
+    tool.snapshots.mkdir()
+    code, result = tool.doc(records={"defect-hunt": record, "fast-clarify": answered(finding("Kappa lambda", "kept"))})
+    assert code == 1 and [change["text"] for change in tool.changes()] == ["Cold read (fast-clarify): kept"]
+    assert {row["reader"]: row["findings"] for row in result["readers"]} == {"defect-hunt": None, "fast-clarify": 1}
+    (warning,) = result["warnings"]
+    assert "defect-hunt" in warning and "fast-clarify" in warning and "defect-hunt" in tool.err
+    snapshot = json.loads(tool.snapshot.read_text(encoding="utf-8"))
+    assert snapshot["readers"] == ["fast-clarify"] and snapshot["models"] == [tool.models["fast-clarify"]]
+
+
+def test_when_the_stand_in_fails_too_the_read_is_an_error(tool):
+    tool.names_a_reader = False
+    tool.snapshots.mkdir()
+    code, result = tool.doc(records={"defect-hunt": FAILED, "fast-clarify": FAILED})
+    assert code == 2 and all(reader in " ".join(result["reasons"]) for reader in ("defect-hunt", "fast-clarify")) and not tool.snapshot.exists()
+
+
+@pytest.mark.parametrize("argv", [["--full"], ["--reader", "defect-hunt"], ["--model", "gpt-some"]])
+def test_no_other_read_has_a_stand_in(tool, argv):
+    tool.names_a_reader = "--model" not in argv
+    tool.snapshots.mkdir()
+    code, result = tool.doc(*argv, records={"defect-hunt": FAILED})
+    assert code == 2 and "defect-hunt" in " ".join(result["reasons"]) and not tool.snapshot.exists()
+    assert tool.started.count("fast-clarify") == ("--full" in argv)
 
 
 @pytest.mark.parametrize(
@@ -306,10 +357,11 @@ def test_the_fields_for_a_google_doc(tool):
     assert (result["doc"], result["file"], result["title"], result["subtype"]) == ("DOC9", None, "a__nonsuch", "__nonsuch")
     assert "Owner: x" in result["header"] and result["revision_id"] == "REV"
     assert sorted(result["undefined"]) == ["#nonsuch", "__nonsuch"]
-    assert (result["model"], result["context"], result["changes"]) == ("some-model", "minimal", 1)
+    assert (result["full"], result["context"], result["changes"]) == (False, "minimal", 1)
     (row,) = result["readers"]
     assert row == {
         "reader": "fast-clarify",
+        "model": "some-model",
         "output_state": "answered",
         "findings": 2,
         "cost_usd": 0.1,
@@ -320,7 +372,7 @@ def test_the_fields_for_a_google_doc(tool):
     (lost,) = result["unplaced"]
     assert (lost["reader"], lost["anchor"], lost["problem"]) == ("fast-clarify", "nowhere", "lost") and lost["reason"]
     assert result["doc_change_list_file"] == str(tool.out) and result["snapshot_file"] == str(tool.snapshot)
-    assert "undefined" in result["next"] and "doc_full_review_record" in result["next"] and "report_file" not in result["next"]
+    assert "undefined" in result["next"] and "doc_full_review_record" not in result["next"] and "report_file" not in result["next"]
 
 
 def test_the_fields_for_a_file_given_by_a_relative_path(tool, monkeypatch):
@@ -340,7 +392,19 @@ def test_the_fields_for_a_file_given_by_a_relative_path(tool, monkeypatch):
     assert (result["undefined"], result["context"], result["unplaced"]) == ([], "zero", [])
     assert result["doc_change_list_file"] == str(tool.tmp_path / "cl.json")
     assert result.get("snapshot_file") is None
-    assert "undefined" in result["next"] and "doc_full_review_record" in result["next"] and "report_file" not in result["next"]
+    assert "undefined" in result["next"] and "doc_full_review_record" not in result["next"] and "report_file" not in result["next"]
+
+
+def test_only_after_a_full_read_of_a_google_doc_next_says_to_record_it(tool):
+    """It gives the fingerprint of the text that the readers saw, and how to get the one after fixes, also on a machine without snapshots."""
+    tool.while_reading = lambda: tool.check.update(fingerprint="v1:later")
+    code, result = tool.run("--doc", "https://docs.google.com/document/d/DOC9/edit?tab=t.second", "--full")
+    assert code == 0 and all(part in result["next"] for part in ("doc_full_review_record DOC9 ", "v1:abc", "check_cold_read DOC9 "))
+    assert "snapshot_file" not in result and not tool.snapshots.exists()
+    tool.check["revision_id"] = "EDITED SINCE THE READ"
+    after_an_edit = tool.doc("--full")[1]["next"]
+    assert "v1:" not in after_an_edit and "check_cold_read DOC9 " in after_an_edit
+    assert "doc_full_review_record" not in tool.file("--full")[1]["next"]
 
 
 # Findings that are in the doc_change_list, in unplaced, and in both
@@ -876,7 +940,7 @@ def test_a_dry_run_writes_nothing_and_runs_no_reader(tool, source, has_snapshots
     assert sorted(tool.tmp_path.rglob("*")) == before
     assert result["planned_actions"] and all(isinstance(action, str) for action in result["planned_actions"])
     assert not READER_FIELDS & set(result)
-    assert {"doc", "file", "title", "subtype", "header", "revision_id", "undefined", "model", "context"} <= set(result)
+    assert {"doc", "file", "title", "subtype", "header", "revision_id", "undefined", "full", "context"} <= set(result)
     assert [command[3:] for command in tool.commands[:1]] == [GLOSSARY_CALL] and (len(tool.commands) > 1) == (source == "doc")
 
 
@@ -909,8 +973,9 @@ def test_a_snapshot_records_the_read_and_replaces_the_earlier_one(tool, monkeypa
         "revision_id": "REV",
         "text": "As it was.\n",
         "session_id": session,
-        "model": "some-model",
+        "models": ["some-model"],
         "context": "zero",
+        "fingerprint": "v1:abc",
     }
 
 

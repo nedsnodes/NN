@@ -21,6 +21,7 @@ class World:
         self.owners: dict[str, str] = {}  # tools_manager for every other doc
         self.findings: dict[str, tuple[list[dict], list[dict]]] = {}  # what the readers find: placed and unplaced
         self.failing_docs: set[str] = set()
+        self.readers, self.failed_readers, self.cold_read_warnings = ["defect-hunt"], [], []
         self.send_problem: str | None = None
         self.read_docs: list[str] = []
         self.notices: list[tuple[str, str]] = []
@@ -69,7 +70,9 @@ class World:
         return int(bool(changes)), {
             "unplaced": unplaced,
             "header": "Parent: tools__AA · Status: #raw",
-            "readers": [{"reader": "fast-clarify", "cost_usd": 0.2}],
+            "readers": [{"reader": reader, "output_state": "answered", "cost_usd": 0.2} for reader in self.readers]
+            + [{"reader": reader, "output_state": "error", "cost_usd": None} for reader in self.failed_readers],
+            "warnings": self.cold_read_warnings,
         }
 
     def send(self, owner: str, text: str) -> str | None:
@@ -106,6 +109,7 @@ def test_a_doc_that_is_due_for_a_day_is_read_and_its_owner_gets_the_findings_wor
             comment("New line a__HLD 1", "Who does this?", 'Bad name: "line".', "Why?"),
             comment(f"3. {OLD_LINE}", "Which line?"),
             comment("Status: #raw", "What is raw?"),
+            comment("Parent: tools__AA", "Missing: the owner.", reader="writing-guide"),
             comment(OLD_LINE, "Wrong reader: this is for testers.", reader="writing-guide"),
             comment("New line a__HLD 2", "b__HLD has no link."),
             comment(f"| {OLD_LINE} | New line a__HLD 0. |", "Which row?"),
@@ -119,7 +123,7 @@ def test_a_doc_that_is_due_for_a_day_is_read_and_its_owner_gets_the_findings_wor
 
     code, output = world.run_next_day()
 
-    assert code == 1 and output["sent"] == [{"doc": "a__HLD", "owner": "tools_manager", "findings": 6}]
+    assert code == 1 and output["sent"] == [{"doc": "a__HLD", "owner": "tools_manager", "findings": 7}]
     assert sorted(world.read_docs) == ["a__HLD", "b__HLD"]
     [(owner, notice)] = world.notices
     assert owner == "tools_manager" and "record_taken ID-a__HLD" in notice and "b__HLD" not in notice
@@ -127,6 +131,7 @@ def test_a_doc_that_is_due_for_a_day_is_read_and_its_owner_gets_the_findings_wor
     assert str(findings_file) in notice
     assert [finding["text"] for finding in json.loads(findings_file.read_text())] == [
         "Cold read (fast-clarify): Who does this?\n\nCold read (fast-clarify): Why?",
+        "Cold read (writing-guide): Missing: the owner.",
         "Cold read (writing-guide): Wrong reader: this is for testers.",
         "Cold read (fast-clarify): Which row?",
         "Where is it?",
@@ -173,6 +178,35 @@ def test_after_record_taken_the_fixes_do_not_make_the_doc_due_again(world):
     assert world.read_snapshot("a__HLD")["text"] == text_after_fixes
     code, report = world.command("taken_report")
     assert code == 0 and [report[key] for key in ("docs_read", "findings_sent", "taken", "real_faults", "not_recorded_yet")] == [1, 2, 2, 1, []]
+
+
+def test_a_warning_without_a_failed_reader_is_no_failure(world):
+    world.add_doc("a__HLD", 40)
+    world.cold_read_warnings = ["the live glossary couldn't be read."]
+    world.command("run")
+    code, output = world.run_next_day()
+    assert code == 0 and output["reasons"] == [] and "live glossary" in output["warnings"][0]
+
+
+def test_when_another_reader_stood_in_the_findings_are_sent_the_run_says_so_and_the_report_keeps_it_apart(world):
+    for name in ("a__HLD", "b__HLD"):
+        world.add_doc(name, 40)
+        world.findings[name] = ([comment(f"New line {name} 1", "Who does this?")], [])
+    world.owners["b__HLD"] = "docs_manager"
+    world.command("run")
+    del world.texts["b__HLD"]
+    world.run_next_day()
+    world.add_doc("b__HLD", 40)
+    world.readers, world.failed_readers, world.cold_read_warnings = ["fast-clarify"], ["defect-hunt"], ["the defect-hunt reader failed (error): no credits."]
+    world.run_next_day()
+    code, output = world.run_next_day()
+    assert code == 2 and [sent["doc"] for sent in output["sent"]] == ["b__HLD"]
+    (reason,) = output["reasons"]
+    assert "b__HLD" in reason and "no credits" in reason
+    world.command("record_taken", "ID-a__HLD", "--taken", "1", "--real_faults", "1")
+    world.command("record_taken", "ID-b__HLD", "--taken", "0", "--real_faults", "0")
+    teams = world.command("taken_report")[1]["by_readers"]
+    assert {team: counts["taken"] for team, counts in teams.items()} == {"defect-hunt": 1, "fast-clarify": 0}
 
 
 def test_record_taken_leaves_a_newer_read_alone(world):

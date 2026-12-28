@@ -20,7 +20,15 @@ from typing import Any
 from nn.common.nn_gdocs_run__common import NnGdocsError, run_nn_gdocs
 from nn.tools.meta_tools.rename_or_move_everywhere.journal import Journal
 from nn.tools.meta_tools.rename_or_move_everywhere.name_matching import NameMatcher
-from nn.tools.meta_tools.rename_or_move_everywhere.rename_or_move_everywhere import Change, DecisionsClashError, Job, changes_in, why_kept, with_changes
+from nn.tools.meta_tools.rename_or_move_everywhere.rename_or_move_everywhere import (
+    Change,
+    DecisionsClashError,
+    Job,
+    changes_in,
+    why_kept,
+    with_changes,
+    without_tokens,
+)
 
 DOC_TEXT, TITLE = "doc_text", "title"  # the kinds of steps in the journal
 ALL, NAMES, SENTENCES = "all", "names", "sentences"
@@ -145,6 +153,7 @@ class Edit:
 
 
 def _context(paragraph: str, start: int, end: int) -> tuple[str, str]:
+    paragraph = without_tokens(paragraph)  # the journal and the reports show these words
     before, after = (_LAST_EDIT.sub(r"\1", part) for part in (paragraph[:start], paragraph[end:]))
     return before[-CONTEXT_CHARS:], after[:CONTEXT_CHARS]
 
@@ -191,11 +200,12 @@ def edits_of(
     planned: dict[str, dict[tuple[int, int], Change]] = {}
 
     def leave(paragraph: str, change: Change, why: str) -> None:
-        left.add(f"{title}: {paragraph[change.start : change.end]!r} stays, because {why}, in {paragraph[:120]!r}")
+        shown = without_tokens(paragraph)
+        left.add(f"{title}: {shown[change.start : change.end]!r} stays, because {why}, in {shown[:120]!r}")
 
     for paragraph in {hit["paragraph"] for hit in hits}:
         changes, open_hits = changes_in(title, paragraph, matcher, job.decisions, is_code=False)
-        left |= {f"{title}: {open_hit.longer_name!r} needs a decision, in {paragraph[:120]!r}" for open_hit in open_hits}
+        left |= {f"{title}: {open_hit.longer_name!r} needs a decision, in {without_tokens(paragraph)[:120]!r}" for open_hit in open_hits}
         planned[paragraph] = {(change.start, change.end): change for change in changes if what == ALL or change.is_sentence == (what == SENTENCES)}
         found = defaultdict(list)  # two paragraphs can have the same words
         for hit in hits:
@@ -264,7 +274,7 @@ def _why_left(hit: dict[str, Any], new: str, ids: Mapping[str, str]) -> str | No
     if hit["holds_link"] and not hit["link"]:
         return "only a part of it is a link, or its link leads to a place in the same doc, and an edit or its undo would lose the link; change it by hand"
     if hit["link"] and new in ids and not _leads_to_doc(hit["link"], ids[new]):
-        return f"nn-gdocs would make its link, {hit['link']}, lead to the doc {new}; change it by hand"
+        return f"nn-gdocs would make its link, {without_tokens(hit['link'])}, lead to the doc {new}; change it by hand"
     return None
 
 
@@ -312,9 +322,10 @@ def rename_text(docs: Docs, job: Job, scope: DocsScope, *, dry_run: bool) -> dic
         left = []
         for link in doc["link_hits"]:
             changes, open_hits = changes_in(doc["title"], link["address"], matcher, decisions, is_code=True)
+            words, address = without_tokens(link["words"]), without_tokens(link["address"])
             if changes:
-                left.append(f"{doc['title']}: the link {link['words']!r} leads to {link['address']}; change it with nn-gdocs edit-link")
-            left += [f"{doc['title']}: {hit.longer_name!r} needs a decision, in the link address {link['address']}" for hit in open_hits]
+                left.append(f"{doc['title']}: the link {words!r} leads to {address}; change it with nn-gdocs edit-link")
+            left += [f"{doc['title']}: {hit.longer_name!r} needs a decision, in the link address {address}" for hit in open_hits]
         by_tab = {}
         for tab_id in dict.fromkeys(hit["tab_id"] for hit in doc["hits"]):
             by_tab[tab_id], more = edits_of(doc, tab_id, matcher, job_here, scope.what, ids)
@@ -495,7 +506,7 @@ def _edits_back(
         waiting += near
         ready = [item for item in ready if item not in near]
     problems += [
-        f"{step['title']}: {edit['new']!r} can't be put back while a pending suggestion or a picture is there, or a link that would be lost or lead elsewhere, in {hit['paragraph'][:120]!r}"
+        f"{step['title']}: {edit['new']!r} can't be put back while a pending suggestion or a picture is there, or a link that would be lost or lead elsewhere, in {without_tokens(hit['paragraph'])[:120]!r}"
         for edit, hit in blocked
     ]
     changes = [

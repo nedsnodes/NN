@@ -334,11 +334,13 @@ def fill_pr(run: Path, pr: dict) -> None:
 
 
 def cache_nn_gdocs_help(data: Path) -> None:
-    folder = data / "help_cache"
-    if folder.is_dir():
-        return
-    ready, folder = folder, Path(tempfile.mkdtemp(prefix="help_cache_part-", dir=data))
+    """Keep nn-gdocs' help texts in data. They are made again when its main help, which lists the commands, has changed."""
+    ready = data / "help_cache"
     tool = f"{HOME}/.local/share/nn-gdocs-venv/bin/nn-gdocs"
+    main_help = subprocess.run([tool, "--help"], capture_output=True, text=True, check=True).stdout
+    if ready.is_dir() and (ready / "main.txt").read_text(encoding="utf-8") == main_help:
+        return
+    folder = Path(tempfile.mkdtemp(prefix="help_cache_part-", dir=data))
     commands = (
         "read",
         "edit-replace",
@@ -350,12 +352,14 @@ def cache_nn_gdocs_help(data: Path) -> None:
         "suggest-replace",
         "suggest-insert",
         "doc_change_list_apply",
+        "doc_full_review_record",
     )
     write(folder / "auth-status.txt", subprocess.run([tool, "auth", "status", "--help"], capture_output=True, text=True, check=True).stdout)
     for command in (None, "auth", "probe-doc", "check_cold_read", "list-folder", "reply", "entry-post", *commands):
         shown = subprocess.run([tool, *([command] if command else []), "--help"], capture_output=True, text=True, check=True).stdout
         write(folder / f"{command or 'main'}.txt", shown)
     try:
+        shutil.rmtree(ready, ignore_errors=True)  # an old one stays until the new one is complete, because another run may be reading it
         folder.rename(ready)
     except OSError:
         shutil.rmtree(folder)

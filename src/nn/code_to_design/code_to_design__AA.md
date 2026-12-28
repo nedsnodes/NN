@@ -1,4 +1,6 @@
-Parent: [NN\_\_AA](../../../NN__AA.md) · Exports To: src/nn/code\_to\_design/code\_to\_design\_\_AA.md · Owner: code\_to\_design\_manager · Status: #raw · #edit · #last\_edit: 2026-12-27T21:18Z · #last\_fast\_review: 2026-12-27T21:18Z · #last\_full\_review: 2026-12-27T21:18Z
+Owner: code_to_design_manager
+
+Parent: [NN\_\_AA](../../../NN__AA.md)
 
 Read to change: [code\_to\_design\_\_HLD](./docs/code_to_design__HLD.md)
 

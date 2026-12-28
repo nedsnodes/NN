@@ -1,4 +1,6 @@
-Parent: [user\_experience\_\_AA](../user_experience__AA.md) · Exports To: src/nn/user\_experience/docs/user\_tasks\_list\_updating\_\_runbook.md · Owner: nn-leader · Status: #raw · #edit · #last\_edit: 2026-12-27T21:50Z · #last\_fast\_review: 2026-12-27T21:50Z · #last\_full\_review: 2026-12-25T23:51Z
+Owner: nn-leader
+
+Parent: [user\_experience\_\_AA](../user_experience__AA.md)
 
 Related: user\_tasks\_\_list (Drive only) (Drive only) · [runbook\_writing\_\_runbook](../../pinfo/docs_system/docs/runbook_writing__runbook.md) · [gdocs\_tools\_\_runbook](../../tools/gdocs_tools/docs/gdocs_tools__runbook.md)
 
@@ -64,7 +66,7 @@ Why: a plain list is the fastest to scan.
 
 ## 5. Steps
 
-1\. Before adding an item, apply the test: only the user's hands or credentials can do it, it needs the user's approval, or it is a decision, review or answer that only the user can give. First check whether you may already do it without the user. AGENTS says what always needs the user's yes. Every pull request into main needs approval from Claude and from a second company's model, codex or agy, and none needs the user's ([merge\_\_HLD](../../design_to_main/merge/docs/merge__HLD.md)). No spend stop until NN is at full scale. Anything that doesn't meet the test: do it, without asking. Then check it's ready now: research done, not waiting on something else, and not already listed.
+1\. Before adding an item, apply the test: only the user's hands or credentials can do it, it needs the user's approval, or it is a decision, review or answer that only the user can give. First check whether you may already do it without the user. AGENTS says what always needs the user's yes. Every pull request into main needs approval from Claude and from a second company's model, codex or agy, and none needs the user's ([merge\_\_HLD](../../design_to_main/merge/docs/merge__HLD.md)). No spend stop until NN is at full scale. Junk needs no question: when its owner says that nobody needs it and nothing unsaved is lost, delete it, in the Trash where there is one. Anything else that doesn't meet the test: do it, without asking. Then check it's ready now: research done, not waiting on something else, and not already listed.
 
 2\. Add the item to user\_tasks\_\_list (Drive only) in the position its importance earns. Read the page, then add the item with one insert\_after change (nn-gdocs doc\_change\_list\_apply), never by rewriting the page: under "Needs You" if it blocks work, otherwise under "When Convenient". Say in it which agent asks, and which work is blocked, if any. Cold-read the item before you add it (section 2), and do other work until the user answers. nn-leader sees the change, sets the heading's style and moves the item if needed, and passes the answer on to you.
 
@@ -84,4 +86,4 @@ The user's answers are chat-like and can be personal: when one becomes a rule in
 
 ## 7. Changing This Runbook
 
-Changes are reviewed by every active agent from at least two model families, plus a Fable reviewer, keeping an odd number of reviewers. Each lists questions, concerns and suggestions; nn-leader tallies them and applies every point a majority agrees on, even when nn-leader voted against it; the rest go to the user as questions on user\_tasks\_\_list (Drive only).
+nn-leader changes this runbook. An agent that has never seen it then checks that the new text is clear.

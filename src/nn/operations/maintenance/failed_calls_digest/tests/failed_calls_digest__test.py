@@ -849,6 +849,12 @@ def test_a_repeat_is_new_unless_half_its_calls_match_a_reported_mistake(tmp_path
             ("rm a", f"{NN_REFUSAL}the rules can't be read: TimeoutExpired: cat timed out after 5 seconds"),
             True,
         ),
+        (
+            ("python -m nn.x", "Exit code 2 ⏎ x: error: calendar search timed out"),
+            ("python -m nn.x", "Exit code 2 ⏎ x: error: upload of the file timed out"),
+            True,
+        ),
+        (("ls a", "sed from '/a' was blocked by a rule"), ("ls a", f"sed from '{'/a_long_folder_name' * 8}' was blocked by a rule"), False),
         (_unsent("tools_manager", STARTED_TOO_OFTEN), _unsent("tools_manager", TOO_MANY_AGENTS), True),
         (_unsent("tools_manager", STARTED_TOO_OFTEN), _unsent("prose_review_system_test_manager", STARTED_TOO_OFTEN), False),
         (("rm a", f"{HOOK_REFUSAL}This command would delete a folder"), ("rm a", f"{HOOK_REFUSAL}This command would change PATH"), True),

@@ -447,13 +447,6 @@ def _run_codex_subprocess(variant: ABVariant, prompt: str, cwd: Path, started_at
             error=f"failed to launch codex: {exc}",
         )
     wall_s = round(time.monotonic() - t0, 3)
-    if proc.returncode != 0:
-        return ExecutionOutcome(
-            status="error",
-            started_at=started_at,
-            wall_s=wall_s,
-            error=(proc.stderr or proc.stdout or f"codex exit {proc.returncode}")[:400],
-        )
     tid: str | None = None
     texts: list[str] = []
     for line in proc.stdout.split("\n"):  # not splitlines(), which also splits at U+2028, U+2029 and U+0085, valid inside JSON
@@ -469,12 +462,13 @@ def _run_codex_subprocess(variant: ABVariant, prompt: str, cwd: Path, started_at
             item = ev.get("item") or {}
             if item.get("type") == "agent_message" and item.get("text"):
                 texts.append(item["text"])
-    log_path = _find_codex_rollout_log(tid) if tid else None
+    failed = proc.returncode != 0
     return ExecutionOutcome(
-        status="ok",
+        status="error" if failed else "ok",
+        error=(proc.stderr or proc.stdout or f"codex exit {proc.returncode}")[:400] if failed else None,
         started_at=started_at,
         wall_s=wall_s,
-        log_path=log_path,
+        log_path=_find_codex_rollout_log(tid) if tid else None,  # also for a failed run, whose log holds the tokens it spent
         response_text="\n".join(texts),
     )
 
