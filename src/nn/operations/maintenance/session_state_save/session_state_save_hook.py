@@ -20,11 +20,13 @@ from pathlib import Path
 from typing import Any
 
 _MOMENT = re.compile(
-    r"\bgit\b[^|;&\n]*\s(?:commit|push)\b"
-    r"|\bgh\s+pr\s+(?:create|edit|ready|comment|merge|close|reopen|review)\b"
+    r"\bgit\b[^|;&\n]*\s(?:commit|push|merge|cherry-pick|revert)(?=\s|$)"
+    r"|\bgh\s+pr\s+(?:create|edit|ready|comment|merge|close|reopen|review|update-branch)\b"
+    r"|\bgh\s+api\b[^|;&\n]*\s(?:-X|--method)[\s=]*(?:POST|PATCH|PUT|DELETE)\b"
     r"|\btask_to_pull_request\s+open\b|\bnn-merge-gate\s+merge\b"
-    r"|\b(?:doc_change_list_apply|doc_draft_apply|edit-(?:replace|replace-all|insert|append)|suggest-(?:replace|insert)|table_row_\w+|table_cell_set|entry-post)\b"
-    r"|(?:nn-gdocs|\$\{?\w+\}?)\"?(?:\s+--account\s+\w+)?\s+(?:comment|reply|create|trash)\s"
+    r"|\b(?:doc_change_list_apply|doc_draft_apply|edit-(?:replace|replace-all|insert|append|link)|suggest-(?:replace|insert)|entry-post|format-tables"
+    r"|link_doc_names|(?:accept|reject|delete)-suggestion|delete-dead-threads|notified_agents_change|doc_(?:owner_set|full_review_record|approval_record))\b"
+    r"|(?:nn-gdocs|\$\{?\w+\}?)\"?(?:\s+--account\s+\w+)?\s+(?:comment|reply|create|rename|trash)\s"
 )
 _READING_TOOL = re.compile(r"mcp__nn-gdocs__gdocs_(?:read|whoami|list_folder|probe_doc|export_md)$")
 _FILE_MAX_BYTES = 1_000_000
@@ -34,7 +36,7 @@ def list_uncommitted_files(worktree: Path) -> list[str]:
     """The paths, inside the worktree, of its uncommitted and untracked files, those that were deleted included."""
     command = ["git", "--no-optional-locks", "-C", str(worktree), "status", "--porcelain", "--no-renames", "-uall", "-z"]
     status = subprocess.run(command, capture_output=True, text=True, timeout=3, check=True).stdout
-    return [entry[3:] for entry in status.split("\0") if entry]
+    return list(dict.fromkeys(entry[3:] for entry in status.split("\0") if entry))  # Git lists a file twice if it is staged as deleted but still there
 
 
 def read_git(worktree: Path, *arguments: str) -> str:
@@ -48,15 +50,29 @@ def save_moment(call: dict[str, Any], home: Path, worktree: Path, temp: Path, no
     folder.mkdir(parents=True, exist_ok=True, mode=0o700)
     with open(os.open(folder / "moments.jsonl", os.O_RDWR | os.O_CREAT | os.O_APPEND, 0o600), "r+", encoding="utf-8") as moments:
         fcntl.flock(moments, fcntl.LOCK_EX)  # two calls of one session can start together
-        saves = [moment for line in moments if (moment := json.loads(line))["saved_new"]]
+        earlier = [json.loads(line) for line in moments]
+        saves = [moment for moment in earlier if moment["saved_new"]]
         since = datetime.fromisoformat(saves[-1]["time"]).timestamp() if saves else 0.0
-        uncommitted = list_uncommitted_files(worktree)
+        name_time = now
+        if saves:  # so that the names have the order of the saves
+            name_time = max(now, datetime.strptime(saves[-1]["tar"], KEPT_TAR_NAME).replace(tzinfo=UTC) + timedelta(seconds=1))
+        target = folder / name_time.strftime(KEPT_TAR_NAME)
+
         files = list_files_to_keep(temp, _FILE_MAX_BYTES, since)[0]
-        files += select_files_to_keep([str(worktree / path) for path in uncommitted], _FILE_MAX_BYTES, since)[0]
+        already = earlier[-1]["uncommitted"] if earlier else {}
+        uncommitted: dict[str, str] = {}  # where each file is: the name of a tar file, "deleted" or "left_out"
+        for path in list_uncommitted_files(worktree):
+            file = str(worktree / path)
+            if not os.path.lexists(file):
+                uncommitted[path] = "deleted"
+            elif not select_files_to_keep([file], _FILE_MAX_BYTES, 0.0)[0]:
+                uncommitted[path] = "left_out"
+            elif already.get(path, "deleted") in ("deleted", "left_out") or select_files_to_keep([file], _FILE_MAX_BYTES, since)[0]:
+                files.append(file)
+                uncommitted[path] = target.name
+            else:
+                uncommitted[path] = already[path]
         if files:
-            name_time = now
-            while (target := folder / name_time.strftime(KEPT_TAR_NAME)).exists():
-                name_time += timedelta(seconds=1)
             save_kept_files(home, files, target)
         head, _, branch = read_git(worktree, "rev-parse", "HEAD", "--abbrev-ref", "HEAD").partition("\n")
         moment = {
