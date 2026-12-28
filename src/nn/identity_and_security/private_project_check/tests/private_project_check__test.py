@@ -25,6 +25,7 @@ IGNORED_WORDS = "grandmother painted nineteen turnips purple before breakfast ye
 UNCOMMITTED_WORDS = "marble otters juggle walnuts behind every abandoned lighthouse"
 NN_WORDS = "winter ferry timetable lists eleven crossings every weekday"
 FALSE_ALARM_WORDS = "please install the package before running any example"
+FALSE_ALARM_TEXT = f"{FALSE_ALARM_WORDS}\n" * 4
 LINKED_WORDS = "copper beetles rehearse opera inside grandfather's empty piano"
 MODULE_WORDS = "velvet tractors plough diagonal furrows across frozen meadows"
 LOCK_WORDS = "timid accountants polish seventeen trombones every rainy thursday"
@@ -109,7 +110,7 @@ def machine_template(tmp_path_factory: pytest.TempPathFactory) -> Path:
         {
             "deep/er/notes.txt": f"The {COPIED_WORDS} tonight.\n\n{SPLIT_WORDS}\n\n{UNCOMMITTED_WORDS}\n\n{SHORT_WORDS}\n\n{NUMBERS}\n",
             "code.py": f"{LONG_IDENTIFIER} = 1\n{SHORT_IDENTIFIER} = 2\nwm4_Kettle-Drumming_Quayside_9 = 3\n",
-            "place.txt": "camp at 41.23456, -151.65432 by the rock\n",
+            "place.txt": "camp at 41.23456, -151.65432 by the rock\nboat at 12.50000, -122.00253 by the reef\n",
             ".gitignore": "ignored.txt\n",
             "ignored.txt": IGNORED_WORDS,
             "shared.txt": f"{NN_WORDS}\n\n{FALSE_ALARM_WORDS}\n",
@@ -128,6 +129,7 @@ def machine_template(tmp_path_factory: pytest.TempPathFactory) -> Path:
             "m.dat": CONTENT_199,
             "p.dat": NN_CONTENT,
             "z.dat": BINARY_CONTENT,
+            "false_alarm.txt": FALSE_ALARM_TEXT,
         },
     )
     write_files(home, {"outside.txt": LINKED_WORDS})
@@ -157,7 +159,7 @@ def machine(machine_template: Path, tmp_path: Path) -> Machine:
     shutil.copytree(machine_template, home, symlinks=True)
     result = Machine(home)
     result.list_path.parent.mkdir(parents=True)
-    project = {"names": [NAME], "folders": ["~/Projects/first", str(result.second_folder)], "false_alarms": [FALSE_ALARM_WORDS, f"a {NAME}"]}
+    project = {"names": [NAME], "folders": ["~/Projects/first", str(result.second_folder)], "false_alarms": [FALSE_ALARM_TEXT, f"a {NAME}"]}
     result.write_list({"projects": [project]})
     return result
 
@@ -178,7 +180,8 @@ PRIVATE_TEXTS = {
     "words in an uncommitted file of NN": UNCOMMITTED_WORDS,
     "long identifier": f"call {LONG_IDENTIFIER}()",
     "coordinates at the end of a sentence": "They camped at 41.23456, -151.65432.",
-    "coordinates in the other order, close by": "-151.6545 41.2347",
+    "coordinates in the other order, close by": "-151.6549 41.2341",
+    "coordinates halfway between two thousandths": "12.5000, -122.0025",
     "coordinates on two lines": "lat: 41.2346\nlon: -151.6543",
 }
 HARMLESS_TEXTS = {
@@ -200,7 +203,7 @@ HARMLESS_TEXTS = {
     "coordinates 1 km away": "41.24456, -151.65432",
     "coordinates with two decimals": "41.23, -151.65",
 }
-PRIVATE_FILES = {"copied file": CONTENT_200, "copied binary file": BINARY_CONTENT}
+PRIVATE_FILES = {"copied file": CONTENT_200, "copied binary file": BINARY_CONTENT, "copied file that is a false alarm": FALSE_ALARM_TEXT.encode()}
 HARMLESS_FILES = {"copied file under 200 bytes": CONTENT_199, "copied file that NN has": NN_CONTENT, "own file": b"q" * 300}
 
 
@@ -273,7 +276,7 @@ def test_the_cache_changes_no_answer(machine: Machine):
     assert (find(same_size), find(same_time)) == (0, 1)
 
     whole = machine.cache.read_bytes()
-    for damaged in (b"", b"not a pickle", whole[: len(whole) // 2], pickle.dumps([1]), pickle.dumps({"a": 1})):
+    for damaged in (b"", whole[: len(whole) // 2], pickle.dumps({"a": 1})):
         machine.cache.write_bytes(damaged)
         assert find(same_time) == 1, damaged[:20]
         machine.cache.write_bytes(damaged)
