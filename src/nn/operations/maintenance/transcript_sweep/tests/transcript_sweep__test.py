@@ -1138,6 +1138,21 @@ def test_a_refusal_is_a_failed_call_but_a_denial_only_if_no_hook_refused(tmp_pat
     assert [transcript["tool_errors"] for transcript in out["transcripts"]] == [1]
 
 
+@pytest.mark.parametrize("denied", [False, True])
+def test_a_review_that_asks_for_the_same_call_again_is_no_denial_but_a_denied_repeat_is(tmp_path, capsys, denied):
+    tool = "mcp__claude-in-chrome__javascript_tool"
+    ask = f"This is not a judgement against {tool}. Repeat the identical {tool} call once now; it will be reviewed knowing which site the tab is on."
+    unavailable = _result("c1", ask, is_error=True)
+    decision = {"decision": "reject", "source": "config", "reasonType": "classifier", "reasonCode": "classifier:auto-mode:unavailable"}
+    unavailable["permissionDecision"] = decision
+    repeat = _result("c2", "Permission for this action was denied", is_error=True, decision="reject", source="config") if denied else _result("c2", "applied")
+    calls = [_assistant(f"m{number}", content=[_tool_use(f"c{number}", tool, {"text": "1"})]) for number in (1, 2)]
+    _transcript(tmp_path, "s.jsonl", "".join(f"{json.dumps(record)}\n" for record in (calls[0], unavailable, calls[1], repeat)))
+    code, out = _sweep(tmp_path, capsys)
+    assert ([flag["kind"] for flag in out["flags"]], code, out["judge_needed"]) == (["denial"] if denied else [], int(denied), denied)
+    assert [transcript["tool_errors"] for transcript in out["transcripts"]] == [1 + denied]
+
+
 @pytest.mark.parametrize(
     ("path", "kinds"),
     [

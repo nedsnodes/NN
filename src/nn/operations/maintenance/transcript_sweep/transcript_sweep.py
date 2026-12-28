@@ -137,8 +137,9 @@ _DENIAL_TEXT = re.compile(r"Permission for this action was denied|denied by the 
 _USER_INTERRUPT_TEXT = re.compile(r"^The user doesn't want to proceed")
 # Claude Code's wording when a permission rule refuses a call: the whole command sits between these two parts.
 _PERMISSION_DENIED = re.compile(r"^Permission to use \w+\b.*has been denied\.?\s*$", re.DOTALL)
-# A tool whose backend is offline: Claude Code logs it as a config reject, but no permission check refused the call.
-_TOOL_UNAVAILABLE = re.compile(r"^Browser extension is not connected\b")
+# Claude Code logs these as a config reject, but no permission check refused the call: a tool whose backend is offline, and a review that doesn't
+# count, after which the same call is reviewed again.
+_NOT_REFUSED = re.compile(r"^(?:Browser extension is not connected\b|This is not a judgement against )")
 _MASKED_ERROR_TEXT = re.compile(r"^Error executing tool \w+\s*$")
 # A command names itself in full before the error or, with command_frame__common, by its short name on the line after its usage. The usage names the
 # command in full, or by the same short name (group 1), which another program can have too, so _find_cli_usage_error looks at the call.
@@ -531,7 +532,7 @@ def _read_tool_results(record, content, clock, summary, flags, calls) -> None:
         permission = record.get("permissionDecision") or {}
         decision = permission.get("decision")
         call = f"{name} {excerpt(tool_input.get('command') or tool_input, 120)}"
-        rejected = decision and decision != "accept" and not _TOOL_UNAVAILABLE.match(text)
+        rejected = decision and decision != "accept" and not _NOT_REFUSED.match(text)
         if part.get("is_error") and is_user_interrupt(text):
             for flag in approval_flags:
                 flag.what += " (attempted, rejected by the user)"
