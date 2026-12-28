@@ -417,7 +417,8 @@ def test_the_reader_gets_the_newest_case_of_a_message_with_its_command_and_nearb
     told = {"toolUseID": "call", "type": "hook_additional_context", "content": [f"HEARD-BEFORE {from_hook} HEARD-AFTER"]}
     transcripts.write({"type": "attachment", "attachment": told})
     transcripts.write(*transcripts.result(f"READ-BEFORE {from_tool} READ-AFTER", tool="mcp__nn-gdocs__gdocs_read"))
-    transcripts.write(*transcripts.result(f"WHOLE-BEFORE {filled_in(TASK)}"), days_ago=3)
+    far_before = f"FAR-BEFORE There was no task called{gap(1600)}"  # the longest part alone, too far from the message to be a part of it
+    transcripts.write(*transcripts.result(f"{far_before}WHOLE-BEFORE {filled_in(TASK)} WHOLE-AFTER"), days_ago=3)
     transcripts.write(*transcripts.result("PART-BEFORE There was no task called walrus"), days_ago=1)  # the longest part
     world.commit({tool_path("a"): source([TASK if piece == as_piece(TASK) else piece for piece in pieces])})
     world.run()
@@ -427,7 +428,7 @@ def test_the_reader_gets_the_newest_case_of_a_message_with_its_command_and_nearb
     assert "nn-gdocs read NEW-DOC" in command_case and f"NEW-BEFORE {from_command} NEW-AFTER" in command_case and "OLD-" not in brief
     assert "hook" in hook_case.lower() and f"HEARD-BEFORE {from_hook} HEARD-AFTER" in hook_case and "nn-gdocs" not in hook_case
     assert [part for part in ("mcp__nn-gdocs__gdocs_read", "DOC-OF-THE-TOOL", f"READ-BEFORE {from_tool} READ-AFTER") if part not in tool_case] == []
-    assert f"WHOLE-BEFORE {filled_in(TASK)}" in value_case and "PART-BEFORE" not in brief
+    assert f"WHOLE-BEFORE {filled_in(TASK)} WHOLE-AFTER" in value_case and "PART-BEFORE" not in brief and "FAR-BEFORE" not in brief
     assert no_case.count(never_seen) == 2  # the message, and when it is shown
 
 
