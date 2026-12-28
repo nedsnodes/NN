@@ -97,6 +97,24 @@ def test_a_replacement_that_touches_a_pending_suggestion_is_refused(google, run_
     assert google.writes_received == 0 and doc.snapshot() == before
 
 
+@pytest.mark.parametrize(
+    ("tag", "command", "find", "options"),
+    [
+        ("#edit", "suggest-replace", "their words", []),
+        ("#suggest", "edit-replace", "their", []),
+        ("#suggest", "suggest-replace", "Keep their words and", []),
+        ("#edit", "suggest-replace", "their words", ["--dry-run"]),
+    ],
+    ids=["all_of_it", "a_part", "with_words_around_it", "dry_run"],
+)
+def test_a_single_replacement_of_text_that_holds_a_pending_suggestion_is_refused(google, run_command, tag, command, find, options) -> None:
+    doc = google.add(google.text(f"Owner: x · {tag}\nKeep "), google.text("their words", inserted_by="suggest.a"), google.text(" and more.\n"))
+    doc.add_thread("suggestion", "suggest.a", "The user")
+    before = doc.snapshot()
+    result = run_command(command, google.doc_id, "--find", find, "--replace", "new", *options)
+    assert result.state == "refused" and google.writes_received == 0 and doc.snapshot() == before, result
+
+
 def test_an_insertion_inside_a_pending_suggestion_is_refused(google, run_mcp_tool) -> None:
     doc = google.add(google.text(SUGGEST_HEADER + "one "), google.text("more words ", inserted_by="suggest.a"), google.text("two three.\n"))
     doc.add_thread("suggestion", "suggest.a", "The user")
