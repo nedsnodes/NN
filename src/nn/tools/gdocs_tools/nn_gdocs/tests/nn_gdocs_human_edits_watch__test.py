@@ -380,6 +380,11 @@ CASES: dict[str, tuple[list[Step], list[str], list[str]]] = {
         ["- A new line.", "+ Bravo 2."],
         ["- Bravo two."],
     ),
+    "takes_out_the_line_that_the_agent_changed_beside_the_persons": (
+        [ADDED, _agent_replaces("A new line.\nBravo two.", "Bravo 2."), _person(("Bravo 2.\n", ""))],
+        ["- A new line.", "- Bravo 2."],
+        ["- Bravo two."],
+    ),
     "puts_back_a_line_that_the_agent_takes_out_with_new_words_beside_it": (
         [AGENT_TAKES_OUT, _person(("Bravo two.\n", "Charlie")), _agent_replaces("Bravo two.\nCharlie three.", "Charlie 3.")],
         ["- Bravo two.", "+ Charlie 3."],
