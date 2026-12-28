@@ -245,7 +245,7 @@ def read_main(home: Path, *arguments: str) -> list[str]:
     """The lines that a git command prints about NN's main, which is public. ~/NN stays on main."""
     environment = {name: value for name, value in os.environ.items() if not name.startswith("GIT_")}  # a hook's point to another worktree
     done = subprocess.run(["git", "-C", str(home / "NN"), *arguments], capture_output=True, check=False, env=environment)
-    if done.returncode != 0:
+    if done.returncode != 0 and not (arguments[0] == "grep" and done.returncode == 1):  # grep: 1 means no line
         raise PrivateProjectCheckError(
             f"git {arguments[0]} failed in ~/NN, so the check can't tell what is already public. Tell identity_and_security_manager."
         )
