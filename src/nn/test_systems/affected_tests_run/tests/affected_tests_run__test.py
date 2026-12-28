@@ -931,6 +931,12 @@ class Worktree(Repo):
         self.git("merge", "--quiet", "--no-edit", "origin/main")
 
 
+def _add_run_and_edit(tree: Worktree) -> None:
+    tree.write("src/nn/zoo_new/zoo_new__prompt.md")
+    assert tree.run()[1] == AFFECTED
+    tree.write("src/nn/zoo_new/zoo_new__prompt.md", "changed again\n")
+
+
 @pytest.fixture
 def worktree(repo, start, tmp_path) -> Worktree:
     repo.git("worktree", "add", "--quiet", "--detach", str(tmp_path / "linked"))
@@ -954,6 +960,7 @@ def worktree(repo, start, tmp_path) -> Worktree:
         (lambda tree: tree.write(FAR + "zoo_rules__prompt.md", "changed again\n"), _names("prompt")),
         (lambda tree: tree.write(ZOO + "zoo_fixture.py"), ["src/nn/zoo_den/tests/den__test.py"]),
         (lambda tree: tree.write("src/nn/zoo_new/zoo_newer.py"), AFFECTED),
+        (_add_run_and_edit, AFFECTED),
         (lambda tree: _delete(tree, ZOO + "zoo_unlinked.py"), AFFECTED),
         (lambda tree: tree.git("mv", FAR + "zoo_alone.md", FAR + "zoo_moved.md"), AFFECTED),
         (lambda tree: tree.merge_main_with("uv.lock"), AFFECTED),
@@ -971,6 +978,7 @@ def worktree(repo, start, tmp_path) -> Worktree:
         "a prompt",
         "a module that a conftest.py imports",
         "a file added",
+        "a new file that no test leads to, edited after a pass",
         "a file deleted",
         "a file renamed",
         "uv.lock, by a merge of main",
@@ -1075,8 +1083,9 @@ def test_a_dry_run_is_planned_and_leaves_the_memory_as_it_was(worktree):
     assert worktree.run("--dry-run")[0]["output_state"] == "planned" and not worktree.memory().exists()
     worktree.run()
     before = worktree.memory().read_bytes()
-    out, _ = worktree.run("--dry-run")
-    assert (out["output_state"], out["test_files"]) == ("planned", _names("whole"))
+    for arguments, count in ([], 1), (["--passed_too"], 0), (["--then-others"], 0), (["--", "-k", "zoo"], 0):
+        out, _ = worktree.run("--dry-run", *arguments)
+        assert (out["output_state"], out["test_files"], out["passed_before_count"]) == ("planned", _names("whole"), count)
     assert worktree.memory().read_bytes() == before
     worktree.memory().unlink()
     assert worktree.run()[1] == _names("whole")
