@@ -13,9 +13,10 @@
         "sections": [
           "What NN is for",
           "Be impossible to misunderstand",
-          "Fix the root_cause of real problems, and ignore purely speculative ones",
+          "Fix the root cause of real problems, and ignore speculative ones",
           "Speak up",
-          "Keep everything minimal, simple and said once"
+          "Keep everything small and simple, and prune it",
+          "Let agents act, and put right what breaks a rule"
         ]
       },
       {"file": "src/nn/pinfo/glossaries/docs/NN_glossary.md"},
@@ -28,9 +29,10 @@
         "sections": [
           "What NN is for",
           "Be impossible to misunderstand",
-          "Fix the root_cause of real problems, and ignore purely speculative ones",
+          "Fix the root cause of real problems, and ignore speculative ones",
           "Speak up",
-          "Keep everything minimal, simple and said once"
+          "Keep everything small and simple, and prune it",
+          "Let agents act, and put right what breaks a rule"
         ]
       },
       {"file": "src/nn/pinfo/glossaries/docs/NN_glossary.md"},
@@ -43,10 +45,11 @@
         "sections": [
           "What NN is for",
           "Be impossible to misunderstand",
-          "Fix the root_cause of real problems, and ignore purely speculative ones",
+          "Fix the root cause of real problems, and ignore speculative ones",
           "Speak up",
-          "Turn repeated work into code",
-          "Keep everything minimal, simple and said once"
+          "Give each step to whoever does it best",
+          "Keep everything small and simple, and prune it",
+          "Let agents act, and put right what breaks a rule"
         ]
       },
       {"file": "src/nn/pinfo/glossaries/docs/NN_glossary.md"},
