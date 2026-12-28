@@ -903,7 +903,7 @@ def cold_read() -> int:
     sentences = [s for s in re.split(r"(?<=[.!?])\s+|\n+", text) if s.strip(" -#")]
     report = "\n".join([*(f"{i}. {s}" for i, s in enumerate(sentences, 1)), "", "Findings:", *(f'- "{c["find"]}": {c["text"]}' for c in changes)])
     readers = []
-    for reader in args.reader or (["defect-hunt", "fast-clarify"] if args.full else ["defect-hunt"]):
+    for reader in args.reader or (["defect-hunt", "defect-hunt-2", "fast-clarify"] if args.full else ["defect-hunt"]):
         stem = target.with_suffix("")
         Path(f"{stem}__{reader}__report.md").write_text(report, encoding="utf-8")
         Path(f"{stem}__{reader}__brief.md").write_text(text, encoding="utf-8")
