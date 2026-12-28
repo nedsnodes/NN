@@ -653,9 +653,9 @@ def test_when_claude_has_hit_a_usage_limit_the_author_waits_for_the_reset_and_te
     code, result, _ = run(github=FakeGitHub(branch=branch), claude=world.run(), agy=agy)
     assert (code, result["output_state"]) == (1, state)
     assert_reasons_say(result, limit)
-    is_beside_a_request = state == NO
-    assert_says(result, "resets", when, "run this command again", "tell nobody", "do this now" if is_beside_a_request else "not before")
-    assert not says(result, "code_review_system_manager") and not (is_beside_a_request and says(result, "not before"))
+    assert limit in result["next_step"]
+    assert_says(result, "only claude's own review", "resets", when, "run this command again", "tell nobody")
+    assert not says(result, "code_review_system_manager") and not says(result, "not before")
 
 
 def test_the_author_does_not_replace_a_reviewer_that_fails_twice(run):
