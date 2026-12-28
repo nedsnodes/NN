@@ -12,7 +12,7 @@ def _run(words: str, *, tag: str = "w:t") -> str:
 
 
 def _suggested(kind: str, inside: str = "") -> str:
-    """Text, a table row or the line break of a paragraph that a pending suggestion inserts (kind ins) or deletes (del), or a column (cellIns)."""
+    """Text, a table row or the line break of a paragraph that a pending suggestion inserts (kind ins) or deletes (del), or a column (cellIns or cellDel)."""
     return f'<w:{kind} w:author="Ann" w:id="1" w:date="2026-12-26T08:00:00Z">{inside}</w:{kind}>'
 
 
@@ -61,9 +61,10 @@ def _suggested_row(kind: str, *words: str) -> str:
     return _row(*(_cell(_paragraph(marked(cell), line_break=_suggested(kind))) for cell in words), change=_suggested(kind))
 
 
-def _row_with_added_middle(left: str, added: str, right: str) -> str:
-    middle = _cell(_paragraph(_inserted(added), line_break=_suggested("ins")), change=_suggested("cellIns"))
-    return _row(_cell(_paragraph(_run(left))), middle, _cell(_paragraph(_run(right))))
+def _row_with_suggested_columns(left: str, added: str, gone: str, right: str) -> str:
+    added_cell = _cell(_paragraph(_inserted(added), line_break=_suggested("ins")), change=_suggested("cellIns"))
+    gone_cell = _cell(_paragraph(_deleted(gone), line_break=_suggested("del")), change=_suggested("cellDel"))
+    return _row(_cell(_paragraph(_run(left))), added_cell, gone_cell, _cell(_paragraph(_run(right))))
 
 
 def _inserted_link(words: str) -> str:
@@ -99,7 +100,7 @@ FULL_BODY = "".join(
             _suggested_row("del", "Gone", "row"),
         ),
         _paragraph(_run("Between.")),
-        _table(_row_with_added_middle("Left", "middle", "right"), _row_with_added_middle("Up", "level", "down")),
+        _table(_row_with_suggested_columns("Left", "middle", "center", "right"), _row_with_suggested_columns("Up", "level", "flat", "down")),
         _changed_kind("Text to heading", new=HEADING),
         _changed_kind("Heading to text", old=HEADING),
         _changed_kind("Text to item", new=_in_list(3)),
@@ -110,7 +111,7 @@ FULL_BODY = "".join(
 START = ["## Part one", "Plain text, see Anna.", "- A bullet", "- A number", "One two"]
 WITHOUT_SUGGESTIONS = [
     *(*START, "Keep old words.", "After it.", "Gone paragraph.", "Semicolon", "Rain", "bow", "Ask now."),
-    *("Name | para - item", "Gone | row", "Between.", "Left | right", "Up | down"),
+    *("Name | para - item", "Gone | row", "Between.", "Left | center | right", "Up | flat | down"),
     *("Text to heading", "## Heading to text", "Text to item", "- Item to text", "Last."),
 ]
 WITH_ALL_ACCEPTED = [
