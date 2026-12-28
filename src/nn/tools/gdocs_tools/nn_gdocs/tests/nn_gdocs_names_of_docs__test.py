@@ -318,7 +318,7 @@ def test_a_name_that_replaces_monospaced_text_stays_plain(google, titles, run_ok
 
 # New text in place of code. "$ " marks a line in a monospaced font, in the old and in the wanted text. Each has: how the change is made, the old lines, the
 # text to find in them, the new text, the lines after it, and what a warning says of the font: that it was kept or dropped, or None without one.
-# Where a case is about which lines are list items, "* " and "  * " mark each item and nested item in the lines after it.
+# Where a case is about which lines are list items, "* ", "  * " and "1* " mark each item, nested item and numbered item in the lines after it.
 IN_PLACE_OF_CODE = {
     "item": ("edit", "$ old", "old", "- tools__contract", "<tools__contract>", "dropped"),
     "heading": ("suggest", "$ old", "old", "# tools__contract", "<tools__contract>", "dropped"),
@@ -366,6 +366,14 @@ IN_PLACE_OF_CODE = {
         "1. uv tools__contract\n# Next\nSome text",
         "$ uv <tools__contract>\nNext\nSome text",
         "dropped",
+    ),
+    "same_linked_item_above_plain_lines": (
+        "edit",
+        "1. $ uv <tools__contract>\n$ uv lock",
+        "1. uv tools__contract\nuv lock",
+        "1. uv tools__contract\nx\ny",
+        "1* $ uv <tools__contract>\n$ x\n$ y",
+        "kept",
     ),
     "item_in_place_of_a_whole_block": ("edit", "$ ```\n$ code\n$ ```", "```\ncode\n```", "- it tools__contract", "* it <tools__contract>", "dropped"),
     "item_added_between_two_lines_that_stay": (
@@ -566,8 +574,9 @@ def test_new_text_in_place_of_code_stays_code_unless_it_makes_an_item_or_a_headi
     doc = google.add(google.text(f"Owner: x · {tag}\n"), *code, google.text("End.\n"), title="own__prompt" if how == "edit_of_a_prompt" else OWN_TITLE)
     before = doc.fonts()
     first_line = doc.tokens[len(f"Owner: x · {tag}\n") :][: len(doc.text().splitlines()[1]) + 1]
-    # Where code that keeps its font gets more lines, the contract doesn't clearly say what becomes of the comments on the lines that stay.
-    is_first_line_the_same = find.splitlines()[0] == new.splitlines()[0] and warns != "kept"
+    # Known gap in tools__contract, section 2: an edit-replace that only adds lines types the lines that stay anew, so they lose their comments.
+    is_known_gap = how == "edit" and set(find.splitlines()) <= set(new.splitlines())
+    is_first_line_the_same = find.splitlines()[0] == new.splitlines()[0] and not is_known_gap
     commented = find if how in ("draft", "suggested_draft") and find in new else doc.text().splitlines()[1] if is_first_line_the_same else ""
     if commented:
         doc.comment_on(commented, "comment.user", "The user")
@@ -582,10 +591,12 @@ def test_new_text_in_place_of_code_stays_code_unless_it_makes_an_item_or_a_headi
     else:
         out = run_command("suggest-replace" if how == "suggest" else "edit-replace", google.doc_id, "--find", find, "--replace", new).out
     assert out["output_state"] in {"ok", "applied"}, out
-    marks, after_lines = zip(*[re.fullmatch(r"( *\* )?(.*)", line).groups() for line in after.splitlines()], strict=True)
+    marks, after_lines = zip(*[re.fullmatch(r"( *\* |1\* )?(.*)", line).groups() for line in after.splitlines()], strict=True)
     assert doc.view().splitlines()[1:-1] == [real(line.removeprefix("$ ")) for line in after_lines]
     if any(marks):
-        assert [kind for kind, _ in doc.lines()[1:-1]] == [{None: "text", "* ": "bullet", "  * ": "nested bullet"}[mark] for mark in marks], doc.lines()
+        assert [kind for kind, _ in doc.lines()[1:-1]] == [{None: "text", "* ": "bullet", "  * ": "nested bullet", "1* ": "number"}[mark] for mark in marks], (
+            doc.lines()
+        )
     if any(item for item, *_ in lines):
         assert len(set(doc.lists().values())) <= 1, doc.lists()  # a new item beside an old one is in its list
     assert doc.fonts()[1:-1] == [{"Courier New"} if line.startswith("$ ") else {None} if line else set() for line in after_lines], doc.fonts()
