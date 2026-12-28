@@ -9,7 +9,7 @@ import re
 import sys
 from collections.abc import Iterator
 from dataclasses import dataclass
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from itertools import groupby
 from pathlib import Path
 
@@ -49,17 +49,18 @@ class PlacedEvent:
 
 
 def read_time(text: str, now: datetime) -> datetime:
-    """A time, Pacific unless it has an offset, with or without the year: without it, the last such time that isn't in the future."""
+    """A time, Pacific unless it has an offset, with or without the year: without it, the last such time up to a day from now, because an end may be later today."""
     if not TIME_WITHOUT_YEAR.match(text):
         when = datetime.fromisoformat(text)
         return when if when.tzinfo else when.replace(tzinfo=PACIFIC)  # a transcript's own times end in Z
-    this_year = now.astimezone(PACIFIC).year
-    for year in range(this_year, this_year - 8, -1):  # 02-29 may be 8 years back
+    latest = now + timedelta(days=1)
+    last_year = latest.astimezone(PACIFIC).year
+    for year in range(last_year, last_year - 9, -1):  # 02-29 may be 8 years back
         try:
             when = datetime.fromisoformat(f"{year}-{text}").replace(tzinfo=PACIFIC)
         except ValueError:
             continue
-        if when <= now:
+        if when <= latest:
             return when
     raise ValueError(f"no such time: {text}")
 
