@@ -82,8 +82,10 @@ def _safe_api_error_message(operation: str, resp: httpx.Response) -> str:
 
 def _is_unshared_doc(resp: httpx.Response) -> bool:
     """Whether the Docs API refused a read because the doc isn't shared with the account. Its other refusals, such as a missing scope, give details."""
+    if resp.status_code != 403:
+        return False
     err = _api_error(resp)
-    return resp.status_code == 403 and err.get("status") == "PERMISSION_DENIED" and not err.get("errors") and not err.get("details")
+    return err.get("status") == "PERMISSION_DENIED" and not err.get("errors") and not err.get("details")
 
 
 def _not_found_message(operation: str, resp: httpx.Response, url: str, account: str) -> str:

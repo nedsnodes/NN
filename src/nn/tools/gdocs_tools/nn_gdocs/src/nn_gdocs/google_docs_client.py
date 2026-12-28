@@ -306,7 +306,7 @@ class GoogleDocsClient:
             if not isinstance(exc, NO_CONNECTION_ERRORS):
                 raise WriteUnconfirmedError(f"Google gave no clear answer to {operation} ({why}), so it may have landed", if_unconfirmed) from exc
             raise RuntimeError(f"Nothing was sent, because no connection to Google came about for {operation} ({why}).") from exc
-        if resp.status_code == 404 or not is_write and _is_unshared_doc(resp):
+        if resp.status_code == 404 or not is_write and url.startswith(DOCS_API) and _is_unshared_doc(resp):
             raise ApiNotFoundError(_not_found_message(operation, resp, url, self.account))
         if _is_revision_mismatch_response(resp):
             raise RevisionConflictError(f"The doc changed after it was read, so nothing was written ({operation}, HTTP 400). Read it again before retrying.")
