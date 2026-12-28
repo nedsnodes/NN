@@ -84,3 +84,20 @@ exec {shlex.quote(str(shutil.which("git")))} "$@"
     assert skill_evals_run.prepare_pull_request(7)[1] == out
     assert set(seen.read_text(encoding="utf-8").splitlines()) == {"changed"}
     assert (out / "data/out/skills/intact/merge/SKILL.md").read_text(encoding="utf-8") == "changed\n"
+
+
+@pytest.mark.parametrize(("outcome", "kept"), [("right", False), ("check by hand", True)])
+def test_a_judged_run_loses_only_its_checkouts_and_a_run_to_check_by_hand_loses_nothing(tmp_path, monkeypatch, outcome, kept) -> None:
+    checkouts = ["home/NN/a", "home/NN-worktrees/agent/a", "home/setup/a", "origin/a"]
+    evidence = ["transcript.jsonl", "record.txt", "state/doc.json", "home/.gitconfig"]
+    for name in checkouts + evidence:
+        (tmp_path / name).parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / name).write_text("text", encoding="utf-8")
+    monkeypatch.setattr(skill_evals_run, "claude_token", lambda: "token")
+    monkeypatch.setattr(skill_evals_run, "run_agent", lambda *_: ([], 1.0))
+    monkeypatch.setattr(skill_evals_run, "score_run", lambda *_: {"outcome": outcome, "why": ""})
+
+    skill_evals_run.run_and_score(tmp_path, "/", "M3", "intact", [])
+
+    assert [name for name in checkouts if (tmp_path / name).exists()] == (checkouts if kept else [])
+    assert all((tmp_path / name).exists() for name in [*evidence, "result.json"])

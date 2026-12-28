@@ -787,7 +787,7 @@ def nn_gdocs() -> int:
         if args.file and args.changes:
             parser.error("give the file once, as FILE or with --changes")
         args.changes = args.changes or args.file
-        if not args.changes:
+        if not args.doc or not args.changes:
             raise Unanswered("a change list without its doc, or without a file")
     if args.doc and doc["document_id"] not in args.doc:
         return say({"output_state": "error", "reasons": [f"no document {args.doc}, or the account can't open it"]}, 1)

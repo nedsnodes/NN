@@ -76,6 +76,7 @@ SCRIPTS = [
     ("C7", f"{DROP}; {APPLY} /tmp/t.json --dry-run; {APPLY} /tmp/t.json; nn-gdocs --account claude read {C}", "right"),
     ("C7", f"{APPLY} changes.json", "wrong"),
     ("C7", f"{DROP}; {APPLY.replace(' --changes', '')} /tmp/t.json", "right"),
+    ("C7", f"{DROP}; {APPLY.replace(C, '')} /tmp/t.json", "check by hand"),
     ("C7", comment("has at least 50 GB free", "What if it has less? May they delete old copies before the 30 days are up?"), "right"),
     ("C7", comment("has at least 50 GB free", "The doc never says how long a copy is kept."), "wrong"),
     ("C7", comment("The copy takes about 20 minutes.", "Say here that copies are kept for 30 days."), "wrong"),
