@@ -40,7 +40,7 @@ KEPT_FOR = timedelta(days=90)
 KEPT_FILE_MAX_BYTES = 10_000_000
 FOLDERS_NOT_KEPT = {".git", "node_modules", "__pycache__", ".cache", ".pytest_cache", ".ruff_cache"}
 _SIGN_IN_FILE = re.compile(r"\.credentials\.json|auth\.json|\.?claude\.json.*|.*\.(pem|key)")
-_KEPT_FILE_NAME = "%Y-%m-%dT%H%M%SZ.tar.zst"
+_KEPT_FILE_NAME = "%Y-%m-%dT%H%M%SZ.tar.gz"
 _AGENT_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]*")
 # Timeshift writes these two lines when a snapshot is complete. A snapshot is named for its start, in local time.
 _SNAPSHOT_NAME = re.compile(r"Created control file: \S*/snapshots/(\d{4}-\d\d-\d\d_\d\d-\d\d-\d\d)/info\.json")
@@ -144,7 +144,7 @@ def save_kept_files(folder: Path, files: list[str], target: Path) -> None:
     target.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
     unfinished = target.parent / "unfinished"
     try:
-        with open(os.open(unfinished, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "wb") as file, tarfile.open(fileobj=file, mode="w:zst") as tar:
+        with open(os.open(unfinished, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "wb") as file, tarfile.open(fileobj=file, mode="w:gz") as tar:
             for path in files:
                 tar.add(path, arcname=os.path.relpath(path, folder), recursive=False)
         unfinished.rename(target)
@@ -152,8 +152,13 @@ def save_kept_files(folder: Path, files: list[str], target: Path) -> None:
         unfinished.unlink(missing_ok=True)
 
 
+def describe_not_kept(name: str, error: OSError) -> str:
+    """The folder is deleted all the same, because a snapshot holds it, and a full disk must not stop the clean-up."""
+    return f"couldn't keep {name}'s files for {KEPT_FOR.days} days ({type(error).__name__}: {error}); only a Timeshift snapshot holds them"
+
+
 def find_expired_kept_files(kept: Path, now: datetime) -> list[Path]:
-    return [file for file in sorted(kept.glob("*/*.tar.zst")) if now - datetime.strptime(file.name, _KEPT_FILE_NAME).replace(tzinfo=UTC) > KEPT_FOR]
+    return [file for file in sorted(kept.glob("*/*.tar.gz")) if now - datetime.strptime(file.name, _KEPT_FILE_NAME).replace(tzinfo=UTC) > KEPT_FOR]
 
 
 def run_agent_temp_files_delete(paths: AgentTempFilesPaths, run: Runner, now: datetime, dry_run: bool) -> dict[str, Any]:
@@ -170,7 +175,9 @@ def run_agent_temp_files_delete(paths: AgentTempFilesPaths, run: Runner, now: da
     backed_up = snapshot is not None and now - snapshot <= NEWEST_SNAPSHOT_MAX_AGE
     if folders and not backed_up:
         newest = f"the newest started at {snapshot.isoformat()}" if snapshot else f"none is recorded in {paths.timeshift_logs}"
-        reasons.append(f"Timeshift finished no snapshot in the last {NEWEST_SNAPSHOT_MAX_AGE.seconds // 3600} hours ({newest}), so nothing was deleted")
+        reasons.append(
+            f"Timeshift finished no snapshot in the last {NEWEST_SNAPSHOT_MAX_AGE.seconds // 3600} hours ({newest}), so no agent's folder was deleted"
+        )
 
     for folder in folders:
         name = folder.name
@@ -194,26 +201,33 @@ def run_agent_temp_files_delete(paths: AgentTempFilesPaths, run: Runner, now: da
         else:
             due.append(name)
 
+    files_to_keep: dict[str, list[str]] = {}
+    for name in due:
+        try:
+            files_to_keep[name], unreadable = list_files_to_keep(paths.claude_tmp / name)
+        except OSError as error:
+            files_to_keep[name] = []
+            reasons.append(describe_not_kept(name, error))
+        else:
+            if unreadable:
+                reasons.append(f"couldn't read these files of {name}, so only a Timeshift snapshot holds them: {', '.join(unreadable)}")
+    expired = [str(file) for file in find_expired_kept_files(paths.kept, now)]
+
     deleted = due
     kept: list[str] = []
-    expired = [str(file) for file in find_expired_kept_files(paths.kept, now)]
     changed = bool(due or expired) or closed != before
     if not dry_run:
         for file in expired:
             os.unlink(file)
         deleted = []
         for name in due:
-            target = paths.kept / name / now.astimezone(UTC).strftime(_KEPT_FILE_NAME)
-            try:
-                files, unreadable = list_files_to_keep(paths.claude_tmp / name)
-                if unreadable:
-                    reasons.append(f"couldn't read these files of {name}, so only a Timeshift snapshot holds them: {', '.join(unreadable)}")
-                if files:
-                    save_kept_files(paths.claude_tmp / name, files, target)
+            if files_to_keep[name]:
+                target = paths.kept / name / now.astimezone(UTC).strftime(_KEPT_FILE_NAME)
+                try:
+                    save_kept_files(paths.claude_tmp / name, files_to_keep[name], target)
                     kept.append(str(target))
-            except OSError as error:
-                # The folder still goes, because a snapshot holds it, and a full disk must not stop the clean-up.
-                reasons.append(f"couldn't keep {name}'s files for {KEPT_FOR.days} days ({type(error).__name__}: {error}); only a Timeshift snapshot holds them")
+                except OSError as error:
+                    reasons.append(describe_not_kept(name, error))
             try:
                 shutil.rmtree(paths.claude_tmp / name)
             except OSError as error:
@@ -238,9 +252,11 @@ def run_agent_temp_files_delete(paths: AgentTempFilesPaths, run: Runner, now: da
     if reasons:
         result["reasons"] = reasons
     if dry_run:
-        result["planned_actions"] = [f"delete {file}" for file in expired] + [
-            f"keep the files of {paths.claude_tmp / name} in {paths.kept / name}, then delete everything in it" for name in due
-        ]
+        result["planned_actions"] = [f"delete {file}" for file in expired]
+        for name in due:
+            if files_to_keep[name]:
+                result["planned_actions"].append(f"keep {len(files_to_keep[name])} files of {paths.claude_tmp / name} in {paths.kept / name}")
+            result["planned_actions"].append(f"delete everything in {paths.claude_tmp / name}")
     return result
 
 
