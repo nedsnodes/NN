@@ -13,6 +13,7 @@ import pytest
 
 from nn.design_to_main.code_review.pull_request_agy_review.pull_request_agy_review import run_pull_request_agy_review_cli
 from nn.design_to_main.code_review.pull_request_codex_review.pull_request_codex_review import run_pull_request_codex_review_cli
+from nn.design_to_main.code_review.pull_request_mini_agent_review.pull_request_mini_agent_review import build_description_line
 from nn.design_to_main.code_review.pull_request_mini_agent_review.tests.review_tool_test_helpers__common import World
 from nn.design_to_main.code_review.pull_request_needed_reviews.pull_request_needed_reviews import run_pull_request_needed_reviews_cli
 from nn.design_to_main.code_review.pull_request_review.pull_request_review import review_pull_request
@@ -42,6 +43,8 @@ MARKERS = {
 }
 OLD, OLDER = OTHER_SHA, "c" * 40
 YES, NO = "approve", "request_changes"
+TODAYS = "the line of the PR's description, as it is when the review is posted"
+BEFORE = "The description before the author declined the findings."
 FAILS = "fails"  # exit 2
 NO_JSON = "no JSON"  # exit 1, and nothing on stdout
 STILL_GOING = "still going"  # exit 2, because another run of the same review holds the lock
@@ -54,18 +57,31 @@ WHEN_POLLED = "when polled"  # just before the command first asks whether it has
 LATE = "late"  # only if the command waits for it
 
 
-def posted(reviewer: str, verdict: str, sha: str = HEAD, *, base: str = "main", account: str | None = None, state: str | None = None) -> dict:
-    """A review on GitHub as reviewer's tool posts it. account is the reviewer whose account it is posted by, if another, or a user's name."""
+def posted(
+    reviewer: str, verdict: str, sha: str = HEAD, *, base: str = "main", account: str | None = None, state: str | None = None, read: str | None = TODAYS
+) -> dict:
+    """A review on GitHub as reviewer's tool posts it. account is the reviewer whose account it is posted by, if another, or a user's name.
+
+    read is the description that the reviewer read, or None for an older review, which has no line about it.
+    """
     refused = "CHANGES_REQUESTED" if reviewer == "claude" else "COMMENTED"
     state = state or ("APPROVED" if verdict == YES else refused)
     login, user_type = ACCOUNTS.get(account or reviewer, (account, "User"))
-    review = github_review(login, user_type, state, f"Text.\n\n{MARKERS[reviewer].format(sha, base, verdict)}")
+    line = "" if read is None else f"{TODAYS if read == TODAYS else build_description_line(read)}\n"
+    review = github_review(login, user_type, state, f"Text.\n\n{line}{MARKERS[reviewer].format(sha, base, verdict)}")
     return review | {"html_url": f"https://github.com/{REPO}/pull/{NUMBER}#{reviewer}-{sha[0]}"}
 
 
 def time_of(place: int) -> str:
     """When the review at this place in GitHub's list was posted: each a minute after the one before it."""
     return f"2026-12-20T10:{place:02}:00Z"
+
+
+def add_reviews(github: FakeGitHub, *reviews: dict, place: int | None = None) -> None:
+    """GitHub gets these reviews, of the description that the PR has now unless they name another."""
+    for review in reviews:
+        body = review["body"].replace(TODAYS, build_description_line(github.body))
+        github.reviews.append(review | {"body": body, "submitted_at": time_of(len(github.reviews) if place is None else place)})
 
 
 class StartedAgy:
@@ -153,7 +169,7 @@ class FakeLauncher:
 
     def post(self, review: dict) -> None:
         with self.lock:
-            self.github.reviews.append(review | {"submitted_at": time_of(len(self.github.reviews))})
+            add_reviews(self.github, review)
 
     def review(self, reviewer: str, does: str | tuple[int, dict, dict]) -> tuple[int, dict | None]:
         if isinstance(does, tuple):
@@ -196,7 +212,8 @@ def run(capsys, not_awaited_log):
 
     def run_it(*reviews: dict, argv: tuple[str, ...] = (), during=None, agy_works=AT_ONCE, github: FakeGitHub | None = None, sleep=lambda _: None, **does):
         github = github or FakeGitHub()
-        github.reviews = [review | {"submitted_at": time_of(place)} for place, review in enumerate(reviews)]
+        github.reviews = []
+        add_reviews(github, *reviews)
         launcher = FakeLauncher(github, during, agy_works, **does)
         fakes = {"build_gh": lambda: github, "run": launcher, "start": launcher.start, "not_awaited_log": not_awaited_log, "sleep": sleep}
         code, result = run_command(run_pull_request_needed_reviews_cli, [str(NUMBER), *argv], capsys, **fakes)
@@ -207,6 +224,11 @@ def run(capsys, not_awaited_log):
 
 
 # Who must review
+
+
+def was(reviewer: str, verdict: str) -> dict:
+    """A review of the head from before the description changed."""
+    return posted(reviewer, verdict, read=BEFORE)
 
 
 WHO_MUST_REVIEW = {
@@ -238,6 +260,30 @@ WHO_MUST_REVIEW = {
     "a request, an approval and a new request": (
         [posted("codex", NO, OLDER), posted("codex", YES, OLD), posted("claude", YES), posted("codex", NO)],
         [],
+    ),
+    "the description changed after codex's request": ([was("claude", YES), was("codex", NO), was("agy", YES)], ["codex"]),
+    "the description changed after claude's request": ([was("claude", NO), was("codex", YES), was("agy", YES)], ["claude"]),
+    "the description changed after agy's request": ([was("claude", YES), was("codex", YES), was("agy", NO)], ["agy"]),
+    "the description changed after three requests": ([was("claude", NO), was("codex", NO), was("agy", NO)], ["claude", "codex", "agy"]),
+    "the description changed before agy had answered in the first round": ([was("claude", YES), was("codex", NO)], ["codex"]),
+    "only spaces and line breaks changed": ([posted("claude", YES), posted("codex", NO, read="Sets  x\nto 1.\n"), posted("agy", YES)], []),
+    "older reviews, which don't say what they read": ([posted(name, NO if name == "codex" else YES, read=None) for name in ACCOUNTS], ["codex"]),
+    "the description changed after codex repeated its request": ([posted("codex", NO, OLD), was("claude", YES), was("codex", NO)], ["codex"]),
+    "codex repeats its request on the same head, and agy approved before": (
+        [was("claude", YES), was("agy", YES), was("codex", NO), posted("codex", NO)],
+        ["agy"],
+    ),
+    "codex repeats its request on the same head, and agy approved what codex read": (
+        [was("claude", YES), was("codex", NO), posted("agy", YES), posted("codex", NO)],
+        [],
+    ),
+    "the description changed after a tie-break had settled codex's request": (
+        [posted("codex", NO, OLD), was("claude", YES), was("codex", NO), was("agy", YES)],
+        [],
+    ),
+    "agy repeats its request on the same head, and codex read another description": (
+        [was("claude", YES), was("codex", YES), was("agy", NO), posted("agy", NO)],
+        ["codex"],
     ),
     "tie-break done": ([posted("codex", NO, OLD), posted("claude", YES), posted("codex", NO), posted("agy", YES)], []),
 }
@@ -620,7 +666,7 @@ def test_the_review_that_an_earlier_runs_agy_posts_during_a_rerun_counts(run, no
 
     def earlier_agy_posts(reviewer):
         if reviewer == "claude":
-            github.reviews.append(posted("agy", verdict) | {"submitted_at": time_of(30)})
+            add_reviews(github, posted("agy", verdict), place=30)
 
     exit_code, result, launcher = run(posted("codex", YES), github=github, during=earlier_agy_posts, agy=STILL_GOING)
     assert (exit_code, result["output_state"], launcher.ran.count("agy")) == (code, verdict, 1)
@@ -693,13 +739,98 @@ def test_a_repeated_request_by_agy_alone_stays_open_and_the_author_settles_it(ru
     assert_says(result, "decline", "push nothing", "codex has approved", "merge", "once claude has approved")
 
 
+# The second look: the same reviewer reviews the same head once the description has changed
+
+
+def first_round(asks: str) -> list[dict]:
+    """asks requested changes, after the others had approved, and then the description changed."""
+    return [*(was(reviewer, YES) for reviewer in ACCOUNTS if reviewer != asks), was(asks, NO)]
+
+
+@pytest.mark.parametrize("asks", ACCOUNTS)
+def test_only_the_reviewer_that_requested_changes_looks_again_and_can_approve(run, not_awaited_log, asks):
+    code, result, launcher = run(*first_round(asks), agy_works=LATE)
+    assert (code, result["output_state"], result["round"], launcher.ran) == (0, YES, 1, [asks])
+    assert launcher.started == [] and not result["not_awaited"] and not not_awaited_log.exists()
+
+
+@pytest.mark.parametrize(("asks", "decides"), [("claude", "nn-leader"), ("codex", "agy"), ("agy", "codex")])
+def test_a_request_that_is_repeated_on_the_same_head_stays_open_and_the_next_step_names_who_decides(run, asks, decides):
+    code, result, launcher = run(*first_round(asks), **{asks: NO})
+    assert (code, result["output_state"], result["round"], launcher.ran) == (1, NO, 1, [asks])
+    assert_says(result, "push nothing", "run this command again", decides)
+    if decides != "nn-leader":
+        assert_says(result, "leave the description as it is")
+        assert not says(result, "nn-leader")
+
+
+@pytest.mark.parametrize(("verdict", "code"), [(YES, 0), (NO, 1)])
+def test_agy_decides_when_codex_repeated_its_request_on_the_same_head(run, verdict, code):
+    exit_code, result, launcher = run(*first_round("codex"), posted("codex", NO), agy=verdict, agy_works=LATE)
+    assert (exit_code, result["output_state"], launcher.ran, launcher.started) == (code, verdict, ["agy"], [])
+
+
+def test_codex_looks_again_when_agy_repeated_its_request_on_the_same_head_and_the_author_settles_it(run):
+    code, result, launcher = run(*first_round("agy"), posted("agy", NO))
+    assert (code, result["output_state"], launcher.ran) == (1, NO, ["codex"]) and not says(result, "nn-leader")
+    assert_says(result, "decline", "push nothing", "codex has approved", "merge", "once claude has approved")
+
+
+# The reviews before the run, the PR's branch, what the reviewers do, the state after it and who ran
+SECOND_LOOK_FAILS = {
+    "codex, and agy approves now": (first_round("codex"), "", {"codex": FAILS}, YES, ["codex", "codex", "agy"]),
+    "codex, and agy requests changes now": (first_round("codex"), "", {"codex": FAILS, "agy": NO}, NO, ["codex", "codex", "agy"]),
+    "codex, and agy approved only before the request": (
+        first_round("codex"),
+        "",
+        {"codex": FAILS, "agy": FAILS},
+        "incomplete",
+        ["codex", "codex", "agy", "agy"],
+    ),
+    "codex, and agy approves now but had to look again itself": (
+        [was("claude", YES), was("codex", NO), was("agy", NO)],
+        "",
+        {"codex": FAILS},
+        "incomplete",
+        ["codex", "codex", "agy"],
+    ),
+    "agy, and codex approves now": (first_round("agy"), "", {"agy": FAILS}, YES, ["agy", "agy", "codex"]),
+    "agy, and codex approved only before the request": (
+        first_round("agy"),
+        "",
+        {"codex": FAILS, "agy": FAILS},
+        "incomplete",
+        ["codex", "codex", "agy", "agy"],
+    ),
+    "agy, on codex's PR": ([was("claude", YES), was("agy", NO)], "codex/a-task", {"agy": FAILS}, "incomplete", ["agy", "agy"]),
+    "claude, for whom nobody stands in": (first_round("claude"), "", {"claude": FAILS}, "incomplete", ["claude", "claude"]),
+    "codex, and claude repeats its request": (
+        [was("agy", YES), was("claude", NO), was("codex", NO)],
+        "",
+        {"claude": NO, "codex": FAILS},
+        NO,
+        ["claude", "codex", "codex", "agy"],
+    ),
+}
+
+
+@pytest.mark.parametrize("case", SECOND_LOOK_FAILS)
+def test_when_a_second_look_fails_only_an_approval_from_after_the_request_settles_it(run, case):
+    reviews, branch, does, state, ran = SECOND_LOOK_FAILS[case]
+    github = FakeGitHub(branch=branch or "some_agent/a-task")
+    code, result, launcher = run(*reviews, github=github, **does)
+    assert (code, result["output_state"]) == (0 if state == YES else 1, state)
+    assert sorted(launcher.ran) == sorted(ran)
+    failed = {reviewer for reviewer, what in does.items() if what == FAILS}
+    assert {each["reviewer"] for each in result["couldnt_review"]} == failed
+
+
 def post_during(github: FakeGitHub, starts: str, *reviews: dict) -> Callable[[str], None]:
     """Has GitHub get these reviews when the reviewer named by starts begins."""
 
     def post(reviewer):
         if reviewer == starts:
-            for review in reviews:
-                github.reviews.append(review | {"submitted_at": time_of(len(github.reviews))})
+            add_reviews(github, *reviews)
 
     return post
 
