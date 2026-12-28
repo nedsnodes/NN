@@ -858,7 +858,7 @@ def test_a_dry_run_with_then_others_is_always_planned(repo, start, changed, test
         repo.write(changed)
     fake = FakeRun()
     _, out = start("--then-others", "--dry-run", fake=fake)
-    assert (out["output_state"], out["test_files"]) == ("planned", tests)
+    assert (out["output_state"], out["test_files"], out["would_run"]) == ("planned", tests, tests)
     assert "results" not in out and not fake.started
 
 
@@ -1112,6 +1112,9 @@ def test_a_dry_run_is_planned_and_leaves_the_memory_as_it_was(worktree):
         assert (out["output_state"], out["test_files"]) == ("planned", _names("named", "whole"))
         assert (out["passed_before_count"], out["would_run"]) == (count, would_run)
     assert worktree.memory().read_bytes() == before
+    worktree.write(WHOLE, "# changed again\n")
+    out, _ = worktree.run("--dry-run")
+    assert (out["passed_before_count"], out["would_run"]) == (1, _names("whole"))
     worktree.memory().unlink()
     assert worktree.run()[1] == _names("named", "whole")
 
