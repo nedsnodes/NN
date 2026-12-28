@@ -18,7 +18,6 @@ from collections import defaultdict
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
-from itertools import pairwise
 from pathlib import Path
 from typing import Any, Protocol
 
@@ -109,8 +108,9 @@ class PythonTarget:
     arguments: tuple[str, ...]
 
 
-def find_python_target(argv: tuple[str, ...]) -> PythonTarget | None:
-    """None if argv isn't python's, or if python runs code from -c or its input."""
+def read_python_command(argv: tuple[str, ...]) -> tuple[str, str, tuple[str, ...]] | None:
+    """What a python command runs: "c", "m" or "script", then the code, module or path, then the arguments that it gets. None if argv isn't python's, or
+    if python reads its input."""
     if not is_python(_first_word(argv[0])):
         return None
     rest = list(argv[1:])
@@ -119,14 +119,21 @@ def find_python_target(argv: tuple[str, ...]) -> PythonTarget | None:
         if argument == "-":
             return None
         if not argument.startswith("-"):
-            return PythonTarget(argument.rpartition("/")[2], False, tuple(rest))
+            return "script", argument, tuple(rest)
         elif not argument.startswith("--") and (option := re.search(r"[cmWX]", argument)):  # these four take a value, here or next
             value = argument[option.end() :] or (rest.pop(0) if rest else "")
-            if option[0] == "c":
-                return None
-            if option[0] == "m":
-                return PythonTarget(value, True, tuple(rest))
+            if option[0] in "cm":
+                return option[0], value, tuple(rest)
     return None
+
+
+def find_python_target(argv: tuple[str, ...]) -> PythonTarget | None:
+    """None if argv isn't python's, or if python runs code from -c or its input."""
+    command = read_python_command(argv)
+    if command is None or command[0] == "c":
+        return None
+    kind, name, arguments = command
+    return PythonTarget(name if kind == "m" else name.rpartition("/")[2], kind == "m", arguments)
 
 
 def name_program(process: Process, paths: LeftoverPaths) -> str:
@@ -153,8 +160,8 @@ def is_wrapper(process: Process) -> bool:
 
 
 def is_worker(process: Process) -> bool:
-    runs_worker_code = any(option.startswith("-") and option.endswith("c") and code.startswith(WORKER_CODE) for option, code in pairwise(process.argv))
-    return is_python(_first_word(process.argv[0])) and runs_worker_code
+    command = read_python_command(process.argv)
+    return command is not None and command[0] == "c" and command[1].startswith(WORKER_CODE)
 
 
 class ProcessTable:
