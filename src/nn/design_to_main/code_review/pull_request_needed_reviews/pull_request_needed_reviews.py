@@ -13,7 +13,9 @@ and AGY_NOT_AWAITED_LOG_PATH gets a line, from which late_agy_finding_alert tell
 Whoever has already reviewed the head isn't run again. Each review is the launcher's own command (review, codex-review,
 agy-review), which posts it. A review that it waits for is run once more if it fails. If codex or agy still can't review, the other one
 reviews in its place, unless it has already reviewed the head or wrote the PR. codex's approval settles agy's repeated
-request. agy's settles codex's only as a tie-break, never when both reviewed in the same round.
+request. agy's settles codex's only as a tie-break, never when both reviewed in the same round. A request by agy on an
+earlier commit that came too late for codex to read the author's answer doesn't hold up an approved head: next_step has
+the author answer it before the merge.
 
 If GitHub says that the PR conflicts with its base branch, it starts no review: the merge that settles the conflict is a
 new commit, which needs a whole new round. If GitHub still doesn't know after a few questions, the reviews go on, and
@@ -208,7 +210,7 @@ class ReviewState:
         return [n for n in missing if n == "codex" or "codex" not in self.on_head]
 
     def find_unread_request(self, known: int) -> PostedReview | None:
-        """agy's request on an earlier commit, if codex reviewed the head without seeing how the author answered it: it came
+        """agy's late request on an earlier commit: codex reviewed the head without seeing how the author answered it: it came
         after codex's review, or during this run, which began when the PR had known reviews."""
         codex, agy = self.on_head.get("codex"), self.before.get("agy")
         if codex is None or agy is None or "agy" in self.on_head or not self.asked_before("agy"):
@@ -338,6 +340,17 @@ def build_conflict_step(base: str) -> str:
     )
 
 
+def build_late_request_step(late: PostedReview) -> str:
+    return (
+        f"Before you merge, answer the findings of agy's late review of the earlier commit {late.head_sha[:7]} ({late.url}), each in one line of the PR description:\n"
+        "- fixed, if this commit already does that;\n"
+        "- declined, and why;\n"
+        "- or follow-up, with a link to its pull request or its row in agent_tasks__list, which must exist before the merge.\n"
+        "Push a fix now only for what would do harm once merged: break something that works on main, lose data, or publish a key or private text. In doubt, it is harm. "
+        "Then run this command again. If nothing would do harm, push nothing.\n"
+    )
+
+
 def build_decision_step(review_round: int) -> str:
     next_due = review_round + DECISION_HOLDS_ROUNDS - (review_round - DECISION_ROUND) % DECISION_HOLDS_ROUNDS
     return (
@@ -368,7 +381,7 @@ def build_next_step(result: NeededReviewsResult, state: ReviewState, unread: Pos
     note = "".join(f"Note on the PR that {name} couldn't review. " for name in failed if name in state.seconds)
     if result.output_state == "approve":
         return (
-            f"{note}Decline any minor finding in the PR description, and merge with the merge skill once CI is green. "
+            f"{note}{build_late_request_step(unread) if unread else ''}Decline any minor finding in the PR description, and merge with the merge skill once CI is green. "
             "Every new commit costs a whole new round of reviews, so fix a minor finding only if it is a plain bug that is worth one: then push, and run this command again."
         )
     if result.output_state == "too_large":
@@ -412,12 +425,6 @@ def build_next_step(result: NeededReviewsResult, state: ReviewState, unread: Pos
         if "claude" in failed:
             steps.append(CLAUDE_FAILED_STEP)
         return " ".join(steps)
-    if unread:
-        step = (
-            f"Fix or decline the findings of agy's review of {unread.head_sha[:7]} ({unread.url}), each decline in the PR description with your reason. "
-            "Push (an empty commit if you fixed nothing), then run this command again, so that codex reads your answer."
-        )
-        return f"{step} {CLAUDE_FAILED_STEP}" if "claude" in failed else step
     if "claude" in failed:
         return CLAUDE_FAILED_STEP
     if "claude" in state.on_head and all(n in failed for n in state.seconds):
@@ -511,7 +518,7 @@ def run_needed_reviews(
         result.output_state = "incomplete"
     elif state.open_requests:
         result.output_state = "request_changes"
-    elif "claude" in approved and any(n in approved for n in state.seconds) and not state.undecided and not unread:
+    elif "claude" in approved and any(n in approved for n in state.seconds) and not state.undecided:
         result.output_state = "approve"
     else:
         result.output_state = "incomplete"
