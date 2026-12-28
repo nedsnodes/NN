@@ -104,7 +104,7 @@ def test_a_doc_that_is_due_for_a_day_is_read_and_its_owner_gets_the_findings_wor
     world.findings["a__HLD"] = (
         [
             comment("New line a__HLD 1", "Who does this?", 'Bad name: "line".', "Why?"),
-            comment(OLD_LINE, "Which line?"),
+            comment(f"3. {OLD_LINE}", "Which line?"),
             comment("Status: #raw", "What is raw?"),
             comment(OLD_LINE, "Wrong reader: this is for testers.", reader="writing-guide"),
             comment("New line a__HLD 2", "b__HLD has no link."),

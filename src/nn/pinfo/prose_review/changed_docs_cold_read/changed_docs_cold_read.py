@@ -209,6 +209,8 @@ def choose_findings(changes: Sequence[dict[str, Any]], unplaced: Sequence[dict[s
     def is_on_changed_text(quote: str) -> bool:
         """Whether the quote touches a changed line, or can't be found. A quote can run over several lines: here each cell of a table is one."""
         place = _normalize(quote)
+        if place not in whole_text:
+            place = re.sub(r"^\d+ ", "", place)  # the readers see a list item's number, but doc.text leaves it out
         starts = [match.start() for match in re.finditer(re.escape(place), whole_text)] if place else []
         return not starts or any(start < span_end and span_start < start + len(place) for start in starts for span_start, span_end in changed_spans)
 
