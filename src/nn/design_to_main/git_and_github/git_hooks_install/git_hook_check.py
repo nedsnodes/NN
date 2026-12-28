@@ -320,6 +320,8 @@ def private_project_refusal(commits: list[str], lines: list[tuple[str, str, byte
         return None
     commit_of = {}
     records = [{"place": "the name of the branch or tag", "text": ref} for _, local_sha, ref, _ in updates if local_sha.strip("0")]
+    if not records:  # the push only deletes, so it publishes nothing
+        return None
     for commit, place, line in lines:
         records.append({"place": f"commit {commit[:10]}, {place}", "text": line.decode(errors="replace")})
         commit_of[records[-1]["place"]] = commit
