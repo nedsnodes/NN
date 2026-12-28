@@ -933,6 +933,8 @@ def test_when_a_second_look_fails_only_an_approval_from_after_the_request_settle
     assert sorted(launcher.ran) == sorted(ran)
     failed = {reviewer for reviewer, what in does.items() if what == FAILS}
     assert {each["reviewer"] for each in result["couldnt_review"]} == failed
+    if state == "incomplete" and "claude" not in failed:
+        assert_says(result, "nn-leader", *failed)
 
 
 def post_during(github: FakeGitHub, starts: str, *reviews: dict) -> Callable[[str], None]:
