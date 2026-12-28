@@ -105,6 +105,8 @@ def test_the_users_words_are_found_in_all_sessions_of_the_agent(sessions: Sessio
     (unread,) = sessions.find("alpha_manager", "late word")
     assert "USER: Did you read this late word?" in unread
 
+    sessions.find_nothing("alpha_manager", "disk backup")
+
     _, out, _ = sessions.run("alpha_manager", "backup disk", "--limit", "1")
     assert "cccccccc]" in out and "aaaaaaaa]" not in out and "bbbbbbbb]" not in out
     assert {"1", "3"} <= set(re.findall(r"\d+", out.splitlines()[1]))
@@ -150,13 +152,13 @@ def test_a_quote_and_a_resumed_session_are_printed_once(sessions: Sessions) -> N
         "cccccccc",
         _peer('The user said: "The first backup disk goes to the office, I think".'),
         _peer('The user said: "The first backup disk goes [...] and the second one stays."'),
-        _peer('The user said today: "Never sell the old backup disk."'),
+        _peer('The user said today: "Never sell the old backup disk. DB_PASSWORD=hunter22quoted"'),
         _peer('My own rule is: "Always label a backup disk."'),
         _peer('The user said: "Beta sells the backup disk."', "beta_manager"),
     )
     own, quoted = sessions.find("alpha_manager", "backup disk")
     assert "The first backup disk goes to the office" in own
-    assert "nn-leader QUOTED: " in quoted and "Never sell the old backup disk." in quoted
+    assert "nn-leader QUOTED: " in quoted and "Never sell the old backup disk." in quoted and "hunter22" not in quoted
 
 
 def test_a_credential_is_never_shown_and_a_long_text_is_cut_around_the_topic(sessions: Sessions) -> None:
