@@ -576,6 +576,7 @@ def no_answer(world: World) -> None:
 def compacted_session(world: World) -> None:
     world.refresh()
     compacted(world)
+    world.fails = "build"
 
 
 def compacted_copy(world: World) -> None:
@@ -858,6 +859,8 @@ def test_a_compacted_session_or_copy_never_answers(expert: World) -> None:
     asked = len(expert.commands)
     code, output = expert.ask("q", "--no-refresh")
     assert code == 2 and "answer" not in output and len(expert.commands) == asked
+    code, output = expert.ask("q")
+    assert (code, output["refresh_action"]) == (0, "rebuild") and expert.resumed() != "session-1"
 
 
 def test_a_question_costs_only_itself_and_leaves_no_transcript(expert: World) -> None:
