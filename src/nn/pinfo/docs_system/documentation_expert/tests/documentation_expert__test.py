@@ -277,13 +277,24 @@ def test_it_fetches_main_unless_told_not_to(expert: World, tmp_path: Path) -> No
     other = tmp_path / "other"
     subprocess.run(["git", "clone", "-q", str(expert.origin), str(other)], check=True)
     (other / "AGENTS.md").write_text("# Agents, from elsewhere\n")
-    commit = ["-c", "user.email=t@example.com", "-c", "user.name=t", "commit", "-qam", "x"]
-    subprocess.run(["git", "-C", str(other), *commit], check=True)
-    subprocess.run(["git", "-C", str(other), "push", "-q"], check=True)
+    commit = ["git", "-C", str(other), "-c", "user.email=t@example.com", "-c", "user.name=t", "commit", "-qam", "x"]
+    push = ["git", "-C", str(other), "push", "-q"]
+    subprocess.run(commit, check=True)
+    subprocess.run(push, check=True)
     head, seen = expert.git("rev-parse", "HEAD"), expert.git("rev-parse", "origin/main")
     assert expert.ask("--no-refresh", "q")[1]["stale_files"] == [] and expert.git("rev-parse", "origin/main") == seen
     assert expert.refresh("--no-fetch")[1]["output_state"] == "current"
     assert expert.refresh()[1]["changed_files"] == ["M AGENTS.md"]
+    (other / "README.md").write_text("# Readme, from elsewhere\n")
+    subprocess.run(commit, check=True)
+    subprocess.run(push, check=True)
+    fetched = expert.git("rev-parse", "origin/main")
+    for arguments in (("--no-fetch",), ("--dry-run",)):
+        expert.refresh("--keep_warm", *arguments)
+        assert expert.git("rev-parse", "origin/main") == fetched
+    expert.refresh("--keep_warm")
+    assert expert.git("rev-parse", "origin/main") == expert.git("ls-remote", "origin", "refs/heads/main").split()[0] != fetched
+    assert expert.ask("--no-refresh", "q")[1]["stale_files"] == ["README.md"]
     assert (expert.git("rev-parse", "HEAD"), expert.git("status", "--porcelain")) == (head, "")
     assert (expert.repo / "AGENTS.md").read_text() == "# Agents\n"
 
@@ -544,6 +555,9 @@ def test_a_manifest_that_cannot_be_used_is_an_error(expert: World, manifest: str
 def test_a_failed_fetch_or_a_damaged_record_is_named(expert: World) -> None:
     expert.git("remote", "set-url", "origin", str(expert.folder / "nowhere"))
     assert "fetch" in " ".join(expert.refresh()[1]["reasons"])
+    expert.clock += CACHE_LASTS
+    code, output = expert.ask("q")  # goes on with the origin/main that the clone has
+    assert (code, output["refresh_action"]) == (0, "rebuild") and "fetch" in " ".join(output["warnings"])
     for damaged in ("{", "{}"):
         (expert.home / "state.json").write_text(damaged)
         code, output = expert.refresh("--no-fetch")
