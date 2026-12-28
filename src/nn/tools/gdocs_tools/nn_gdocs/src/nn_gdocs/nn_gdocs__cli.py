@@ -54,14 +54,10 @@ from nn_gdocs.google_docs_client import (
     extract_doc_and_tab,
     find_doc_id_of_title,
 )
-from nn_gdocs.human_edits_watch import (
-    build_state_snapshot,
-    default_state_file_path,
-    parse_doc_snapshot,
-    print_first_human_edits_read_error,
-    resolve_ignored_accounts,
-    watch_human_edits,
-)
+from nn_gdocs.human_edits_doc_snapshot import parse_doc_snapshot
+from nn_gdocs.human_edits_watch import print_first_human_edits_read_error, watch_human_edits
+from nn_gdocs.human_edits_watch_state import build_state_snapshot, default_state_file_path
+from nn_gdocs.ignored_accounts import resolve_ignored_accounts
 from nn_gdocs.link_doc_names import link_doc_names
 from nn_gdocs.nn_agents_config import nn_folder
 from nn_gdocs.nn_gdocs_errors import (
