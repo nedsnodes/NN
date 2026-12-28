@@ -103,7 +103,8 @@ def build_send_command(sender: str, recipient: str, message: str, wake_paths: Wa
         "-p",
         read_prompt_file(SENDER_PROMPT_FILE, recipient=recipient, message=message),
         "--name",
-        sender,
+        # Never the bare sender, which may be a named agent: messages to that agent would then reach this session.
+        f"message_from_{sender}",
         "--model",
         SENDING_MODEL,
         # Only these tools, and no MCP servers, so the model can do nothing but send.
@@ -237,7 +238,13 @@ def build_parser() -> argparse.ArgumentParser:
         description="Exit 0 if every recipient's session has the message, 1 if any refused it, 2 if it could not tell. "
         "Sends a message from a timer or tool to named agents running on this machine. Agents use SendMessage instead.",
     )
-    parser.add_argument("--from", dest="sender", required=True, type=build_argparse_type(check_named_agent_start_argument), help="the timer's or tool's name")
+    parser.add_argument(
+        "--from",
+        dest="sender",
+        required=True,
+        type=build_argparse_type(check_named_agent_start_argument),
+        help="the timer's or tool's name, or the agent that set the timer",
+    )
     parser.add_argument("--to", dest="recipients", required=True, type=build_argparse_type(parse_recipients), help="agents who must act, comma-separated")
     parser.add_argument("text", nargs="?", metavar="TEXT", help="the message (default: stdin)")
     parser.add_argument("--dry-run", action="store_true", help="show what would be sent; write and send nothing")
