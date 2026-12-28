@@ -521,6 +521,18 @@ class FakeDoc:
             units.append(token["unit"])
         return _join(units)
 
+    def fonts(self, *, accepted: bool = True) -> list[set[str | None]]:
+        """The fonts of the words of each paragraph of the first tab, with suggestions accepted or rejected."""
+        shown = copy.deepcopy(self)
+        shown._settle_all(*(("deleted_by", "inserted_by") if accepted else ("inserted_by", "deleted_by")), accept=accepted)
+        found: list[set[str | None]] = [set()]
+        for token in shown.tokens:
+            if token.get("unit") == "\n":
+                found.append(set())
+            elif token["kind"] == "char":
+                found[-1].add(token["text_style"].get("weightedFontFamily", {}).get("fontFamily"))
+        return found[:-1]
+
     def lines(self, *, accepted: bool = True) -> list[tuple[str, str]]:
         """Each paragraph of the first tab, in table cells too, with suggestions accepted or rejected: what it is (text, h1 to h6, or a list item, such as nested bullet) and its words."""
         shown = copy.deepcopy(self)
@@ -632,6 +644,7 @@ class FakeDoc:
         if required and required != self.revision_id:
             raise BadRequest(f"The required revision ID '{required}' does not match the latest revision.")
         before = copy.deepcopy((self.tabs, self.comments, self.suggestions))
+        self.just_deleted: tuple[FakeTab, int, Token] | None = None  # where the last text change of this batch deleted text, and its first character
         self.items_ended = {}  # the line breaks of paragraphs whose bullet this batch has taken off, by id()
         suggestion = self.new_id("suggest") if control.get("writeMode") == "SUGGEST" else None
         try:
@@ -675,20 +688,23 @@ class FakeDoc:
 
     def _split_suggestion(self, suggestion: str) -> None:
         """Give each separate place that a write's suggestion changed an ID and a thread of its own. Places right beside each other share one,
-        except when a new line break stands right in front of old words that are deleted.
+        except when a new line break stands right in front of old words that are deleted, and when old words that only change their style stand beside
+        words that are added or deleted.
 
         A pending change of a paragraph's style or bullet has its own, apart from the text's.
         """
         for keys in (("inserted_by", "deleted_by", "style_changes"), ("paragraph_changes",)):
             for tab in self.tabs:
-                new, is_new_line = None, False
+                new, is_new_line, was_only_style = None, False, False
                 for token in tab.tokens:
                     held_in = [key for key in keys if suggestion in token.get(key, [])]
-                    if held_in and (not new or (is_new_line and "deleted_by" in held_in)):
+                    is_only_style = held_in == ["style_changes"]
+                    if held_in and (not new or (is_new_line and "deleted_by" in held_in) or is_only_style != was_only_style):
                         new = self.new_id("suggest")
                         self.add_thread("suggestion", new, AGENT, "")
                     elif not held_in:
                         new = None
+                    was_only_style = is_only_style
                     is_new_line = token.get("unit") == "\n" and "inserted_by" in held_in and "deleted_by" not in held_in
                     for key in held_in:
                         if isinstance(token[key], dict):
@@ -728,9 +744,15 @@ class FakeDoc:
             raise BadRequest("The insertion index must be inside the bounds of an existing paragraph.")
         left, right = tab.tokens[index - 1], tab.tokens[index]
         neighbor = left if left["kind"] == "char" and left["unit"] != "\n" else right
-        style = dict(neighbor.get("text_style") or {})
+        style = dict(neighbor.get("style_changes", {}).get(suggestion) or neighbor.get("text_style") or {}) | {
+            "link": neighbor.get("text_style", {}).get("link")
+        }
         link = _link if suggestion else _link_as_suggested
-        if link(left) != link(right):  # only text put inside a link gets the link
+        if self.just_deleted and self.just_deleted[0] is tab and self.just_deleted[1] == index:
+            # As the real Google does it: this text has the look of the text that was deleted here, but not its link.
+            style = {**self.just_deleted[2]["text_style"], "link": style.get("link")}
+        self.just_deleted = None
+        if link(left) != link(right) or not style.get("link"):  # only text put inside a link gets the link
             style.pop("link", None)
         paragraph_end = next(t for t in tab.tokens[index:] if t.get("unit") == "\n")
         # As the real Google does it: what is suggested in the middle of text that the same write suggests to delete is itself deleted too.
@@ -753,6 +775,8 @@ class FakeDoc:
             raise BadRequest("The range cannot be deleted.")
         if not suggestion:
             self._join_paragraphs(tab, start, end)
+            first = tab.tokens[start]
+            self.just_deleted = (tab, start, first) if first["kind"] == "char" and first["unit"] != "\n" else None
             del tab.tokens[start:end]
             return
         kept = [t for t in tab.tokens[start:end] if suggestion not in t.get("inserted_by", [])]
@@ -887,10 +911,24 @@ class FakeDoc:
             return {"paragraph_style": {"namedStyleType": "NORMAL_TEXT"} | kept | {n: v for n, v in new.items() if n in fields or "*" in fields}}
 
         for token in self._paragraph_ends(arguments["range"]):
+            if fields & {"namedStyleType", "*"}:
+                self._clear_shared_formats(self._tab(arguments["range"]), token, suggestion)
             if suggestion and suggestion not in token["inserted_by"] and fields & {"namedStyleType", "*"}:
                 self._suggest_named_style(self._tab(arguments["range"]), token, suggestion, change)
             else:
                 self._change_paragraph(token, suggestion, change)
+
+    def _clear_shared_formats(self, tab: FakeTab, paragraph_end: Token, suggestion: str | None) -> None:
+        """As the real Google does it: a paragraph that gets a named style, also the one that it has, loses each format that all its words have, but not a link."""
+        end = next(i for i, token in enumerate(tab.tokens) if token is paragraph_end)
+        start = end
+        while tab.tokens[start - 1]["kind"] in ("char", "line", "picture", "chip") and tab.tokens[start - 1].get("unit") != "\n":
+            start -= 1
+        looks = [token["style_changes"].get(suggestion, token["text_style"]) for token in tab.tokens[start:end] or [paragraph_end] if token["kind"] == "char"]
+        shared = [name for name in (looks[0] if looks else {}) if name != "link" and all(look.get(name) == looks[0][name] for look in looks)]
+        if shared:
+            place = {"startIndex": start, "endIndex": max(end, start + 1), "tabId": tab.tab_id}
+            self._do_updateTextStyle({"range": place, "textStyle": {}, "fields": ",".join(shared)}, suggestion)
 
     def _item_above(self, tab: FakeTab, paragraph_end: Token, suggestion: str | None) -> dict[str, Any] | None:
         """The bullet of the paragraph right above this one, or None."""

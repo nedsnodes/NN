@@ -459,6 +459,18 @@ def test_text_that_replaces_a_green_term(around, terms, replace, find, new, expe
     assert look() == expected
 
 
+def test_a_line_that_is_only_a_green_term_is_no_code_when_a_draft_changes_it(google, terms, run_command, tmp_path) -> None:
+    doc = google.add(google.text("Owner: x · #edit\n"), green(google, "tester"), google.text("\nEnd.\n"))
+    doc.comment_on("tester", "comment.user", "The user")
+    file = Path(run_command("doc_draft_save", google.doc_id, "--dir", str(tmp_path)).out["draft"])
+    assert file.read_text().count("tester\n") == 1, file.read_text()
+    file.write_text(file.read_text().replace("tester\n", "- tester is required\n"))
+    result = run_command("doc_draft_apply", str(file))
+    assert result.state == "applied" and not any("font" in warning for warning in result.out["warnings"]), result
+    assert doc.lines()[1] == ("bullet", "tester is required") and shown(doc).splitlines()[1] == "{tester} is required"
+    assert "".join(token["unit"] for token in doc.tokens if token.get("anchors")) == "tester"
+
+
 # What counts as a word there: letters, digits and _, with - or . inside it, and # or $ before it.
 
 
