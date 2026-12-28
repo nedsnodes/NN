@@ -16,7 +16,7 @@ import json
 import re
 import shlex
 import sys
-from collections.abc import Callable, Collection, Iterator, Mapping, Sequence
+from collections.abc import Callable, Collection, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any, Self
@@ -879,12 +879,15 @@ class _ChangeFinder:
             more = {**({"preserve_link": False} if had_link else {}), **(given or (self._verdict if is_rewritten else {}))}
             self._replace(old.at[offsets[a1] : offsets[a2]], text, line, **more)
 
-    def _words_by_link(self, at: Sequence[int]) -> Iterator[tuple[int, int, bool]]:
-        """The doc ranges of these characters of one line, split where a link starts or ends, and whether each has a link."""
-        places = [self.position_of[index] for index in at if index in self.position_of]
-        for is_link, group in itertools.groupby(places, key=lambda pos: bool(self.links[pos])):
-            positions = list(group)
-            yield self.starts[positions[0]], self._end_before(positions[-1] + 1), is_link
+    def _words_by_link(self, at: Sequence[int]) -> list[tuple[int, int, bool]]:
+        """The doc ranges of these characters of one line, and whether each has a link. A range ends where a link starts or ends, or something hidden stands."""
+        ranges: list[tuple[int, int, bool]] = []
+        for pos in (self.position_of[index] for index in at if index in self.position_of):
+            start, end, is_link = self.starts[pos], self._end_before(pos + 1), bool(self.links[pos])
+            if ranges and ranges[-1][1:] == (start, is_link):
+                start = ranges.pop()[0]
+            ranges.append((start, end, is_link))
+        return ranges
 
     # Whole lines
 

@@ -528,15 +528,19 @@ def split_at_line_breaks(
     return ranges
 
 
-def without_last_break(doc: dict[str, Any], target: TextRange, *, tab_id: str | None = None, tab_id_only: bool = False) -> TextRange | None:
-    """``target``, whose text ends with a line break, up to there. None if suggested text in it keeps its place from being found this way."""
+def without_outer_lines(
+    doc: dict[str, Any], target: TextRange, above: int, below: int, *, tab_id: str | None = None, tab_id_only: bool = False
+) -> TextRange | None:
+    """``target`` without its first ``above`` lines and its last ``below`` ones. None if nothing is left, or if suggested text in it hides the place."""
     doc_tab, _ = select_tab(doc, tab_id=tab_id, id_only=tab_id_only)
     body = doc_tab.get("body", {}).get("content", [])
     full_text, starts, ends, _, *char_facts = _build_char_index_map_with_links(body)
-    pos, size = starts.index(target.start_index), len(target.text) - 1
-    if size < 1 or full_text[pos : pos + size + 1] != target.text:
+    lines = target.text.split("\n")
+    pos, words = starts.index(target.start_index), "\n".join(lines[above : len(lines) - below])
+    if not words or full_text[pos : pos + len(target.text)] != target.text:
         return None
-    return _text_range_at(body, pos, size, full_text, starts, ends, *char_facts, tab_id=target.tab_id)
+    pos += sum(len(line) + 1 for line in lines[:above])
+    return _text_range_at(body, pos, len(words), full_text, starts, ends, *char_facts, tab_id=target.tab_id)
 
 
 LIST_MARKER = "- "

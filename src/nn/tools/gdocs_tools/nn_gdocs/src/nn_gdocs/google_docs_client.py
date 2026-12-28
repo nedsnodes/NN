@@ -84,7 +84,7 @@ from nn_gdocs.doc_text_index import (
     styles_taken_at,
     text_around,
     utf16_len,
-    without_last_break,
+    without_outer_lines,
 )
 from nn_gdocs.human_edits_watch import IgnoredAccounts, resolve_ignored_accounts
 from nn_gdocs.junk_doc_check import junk_refusals
@@ -1063,7 +1063,9 @@ class Replacement:
     numbers: NumberMarks
     settled: SettledText
     verdict: CodeFontVerdict | None = None  # on the font, if this is one of several changes that replace lines of code together
-    without_last_break: Replacement | None = None  # the same change, to make instead: see plan_replacement
+    narrowed: Replacement | None = None  # the same change without the lines that it leaves as they are, to make instead: see plan_replacement
+    added_lines: range | None = None  # with a line of code in the target, if all of its lines that have text stay: the numbers of the new ones
+    only_takes_lines: bool = False  # with a line of code in the target, and all new lines were there before
 
     @property
     def marked_lines(self) -> frozenset[int]:
@@ -1082,10 +1084,10 @@ class Replacement:
         """
         if self.verdict:
             return self.verdict.code_font
-        if self.without_last_break:
-            return self.without_last_break.code_font
+        if self.narrowed:
+            return self.narrowed.code_font
         first, last = self.first, self.last
-        if self.is_same or not self.plain_text.strip() or first.in_code_block or last.in_code_block:
+        if self.is_same or self.only_takes_lines or not self.plain_text.strip() or first.in_code_block or last.in_code_block:
             return None
         if not has_words_in_code_font(_tab_body(self.raw, self.tab_id, self.tab_id_only), self.target):
             return None  # nearly always, and the rest takes time in a long doc
@@ -1101,20 +1103,23 @@ class Replacement:
         is_whole_end = len(words) - 1 not in changed or last.at_text_end or (last.at_start and not words[-1].text)
         # The paragraphs whose font new lines take: see build_requests.
         landings = replaced if len(lines) == len(words) else words[-1:] if len(lines) == 1 else [words[0], words[-1]]
-        if not (is_whole_start and is_whole_end and any(self._is_code(w) for w in landings if w in unfenced)):
+        in_code = [w for w in landings if w in unfenced and self._is_code(w)]
+        if not (is_whole_start and is_whole_end and in_code):
             return None
         items, headings = self.list_lines | self.numbers.items | self.numbers.new_lists, set(self.headings)
         if len(lines) == len(words):
             were_code = {n for n in changed if self._is_code(words[n])}  # ordinary text says nothing about the code beside it
             items, headings, replaced = items & were_code, headings & were_code, [words[n] for n in sorted(were_code)]
         places = [self._place_at(w.start_index) for w in replaced if w.text]
-        if (items and not any(p.bulleted for p in places)) or (headings and not any(p.in_heading for p in places)):
+        is_new_kind = (items and not any(p.bulleted for p in places)) or (headings and not any(p.in_heading for p in places))
+        if is_new_kind and self.added_lines is None:  # beside code that stays, a new line says nothing about it
             return "dropped"
         fence, is_all_fenced = first.fence, True
         for line in lines:
             was_open, fence = fence, fence_after(line, fence)
             is_all_fenced &= bool(was_open or fence or not line.strip())
-        return "kept" if len(lines) != len(words) and not is_all_fenced else None
+        # New lines between the first and the last one go in at the last paragraph.
+        return "kept" if len(lines) != len(words) and landings[-1] in in_code and not is_all_fenced else None
 
     @functools.cached_property
     def _words(self) -> list[TextRange]:
@@ -1141,14 +1146,6 @@ class Replacement:
         keeps_link = self.preserve_link or not self.target.link_spans
         return "\n" not in text and _line_stays(self.find, text, text, self.target, place, at_start=self.first.at_start, preserve_link=keeps_link)
 
-    @property
-    def last_break_is_of_code(self) -> bool:
-        """Whether the target ends with the line break of a line of code, and the number of lines changes."""
-        old = self.target.text
-        if not old.endswith("\n") or old.count("\n") == self.plain_text.count("\n") or self.target.ends_on_protected_boundary:
-            return False
-        return has_words_in_code_font(_tab_body(self.raw, self.tab_id, self.tab_id_only), self.target) and self._is_code(self._words[-2])
-
     def _is_code(self, words: TextRange) -> bool:
         body = _tab_body(self.raw, self.tab_id, self.tab_id_only)
         is_term = self.names is not None and self.names.takes_green(text_around(body, words.start_index, words.end_index))  # it has the font of code
@@ -1159,9 +1156,12 @@ class Replacement:
         """What to tell the caller about the font. With a verdict, only if the text lands in code."""
         if self.verdict:
             return self.verdict if self._lands_in_code(self.target.start_index, self.target.end_index) else None
+        if self.narrowed:
+            return self.narrowed.font_to_tell
         if not self.code_font:
             return None
-        text = "\n".join(line for n, line in enumerate(self.plain_text.split("\n")) if self._replaced_lines is None or n in self._replaced_lines)
+        new = self._replaced_lines if self.added_lines is None else self.added_lines
+        text = "\n".join(line for n, line in enumerate(self.plain_text.split("\n")) if new is None or n in new)
         return CodeFontVerdict(self.code_font, text)
 
     @property
@@ -1196,8 +1196,8 @@ class Replacement:
         """
         if self.is_same:
             return []
-        if self.without_last_break:
-            return self.without_last_break.build_requests(write_mode, leaves_list=leaves_list)
+        if self.narrowed:
+            return self.narrowed.build_requests(write_mode, leaves_list=leaves_list)
         old_lines, new_lines = self.target.text.split("\n"), _normalize_docs_text(self.text, keeps_number_marks=True).split("\n")
         if len(old_lines) == 1 or len(new_lines) == 1:
             only_link = _changes_only_link(self.find, self.typed_text, preserve_link=self.preserve_link)
@@ -1254,8 +1254,8 @@ class Replacement:
 
     def items_gone(self, items: Iterable[ListItem]) -> list[ListItem]:
         """The items that a direct edit takes off their list: their paragraphs go, or become another kind."""
-        if self.without_last_break:
-            return self.without_last_break.items_gone(items)
+        if self.narrowed:
+            return self.narrowed.items_gone(items)
         items = list(items)
         old_lines, new_lines = self.target.text.count("\n") + 1, self.plain_text.count("\n") + 1
         gone = items_taken(items, self.target.start_index, self.target.end_index, old_lines=old_lines, new_lines=new_lines)
@@ -1477,6 +1477,11 @@ def _line_stays(find: str, typed: str, line: str, words: TextRange, place: Parag
     return plain == words.text and same_links and kind == place.kind
 
 
+def _same_lines(old: list[str], new: list[str]) -> int:
+    """How many lines are the same at the start of both."""
+    return len(list(itertools.takewhile(lambda pair: pair[0] == pair[1], zip(old, new, strict=False))))
+
+
 def plan_replacement(
     raw: dict[str, Any],
     target: TextRange,
@@ -1492,8 +1497,9 @@ def plan_replacement(
 ) -> Replacement:
     """Plan to replace ``find``, matched at ``target``, with ``text``. ``names`` finds the names of NN docs to link. ``without_items``: see ``settle_insertion``.
 
-    If both end with the line break of a line of code, and the number of lines changes, the change is made without that break. With it, the last new
-    lines would go in at the start of the next paragraph, and take its font.
+    If lines of code are replaced by another number of lines, the lines that are the same at the start and at the end are left out of the change, so
+    that they keep their font. An empty one is there if both texts end with a line break: with it, the last new lines would go in at the start of the
+    next paragraph, and take its font.
     """
     first, last = (paragraph_at(raw, index, tab_id=tab_id, tab_id_only=tab_id_only) for index in (target.start_index, target.end_index))
     place = replace(last, fence=first.fence)
@@ -1525,12 +1531,18 @@ def plan_replacement(
         settled=settled,
         verdict=verdict,
     )
-    if not is_same and found.endswith("\n") and text.endswith("\n") and text.strip() and planned.last_break_is_of_code:
-        shorter = without_last_break(raw, target, tab_id=tab_id, tab_id_only=tab_id_only)
-        options = {"preserve_link": preserve_link, "names": names, "tab_id": tab_id, "tab_id_only": tab_id_only, "without_items": without_items}
-        old, new = (words[:-1].removesuffix("\r") for words in (found, typed))
-        if shorter:
-            planned = replace(planned, without_last_break=plan_replacement(raw, shorter, find=old, text=new, verdict=verdict, **options))
+    old_lines, new_lines = (words.replace("\r\n", "\n").replace("\r", "\n").split("\n") for words in (found, typed))
+    is_code = not is_same and has_words_in_code_font(_tab_body(raw, tab_id, tab_id_only), target) and not target.ends_on_protected_boundary
+    if is_code and len(old_lines) != len(new_lines) and (preserve_link or not target.link_spans):
+        above = _same_lines(old_lines, new_lines)
+        below = _same_lines(old_lines[above:][::-1], new_lines[above:][::-1])
+        old, new = old_lines[above : len(old_lines) - below], new_lines[above : len(new_lines) - below]
+        added = None if "".join(old).strip() else range(above, len(new_lines) - below)
+        planned = replace(planned, added_lines=added, only_takes_lines=not new)
+        inner = without_outer_lines(raw, target, above, below, tab_id=tab_id, tab_id_only=tab_id_only) if old and new and above + below else None
+        if inner:
+            options = {"preserve_link": preserve_link, "names": names, "tab_id": tab_id, "tab_id_only": tab_id_only, "without_items": without_items}
+            planned = replace(planned, narrowed=plan_replacement(raw, inner, find="\n".join(old), text="\n".join(new), verdict=verdict, **options))
     if not names or is_same:
         return planned
     around = planned._around(target.start_index, target.end_index, first.fence)

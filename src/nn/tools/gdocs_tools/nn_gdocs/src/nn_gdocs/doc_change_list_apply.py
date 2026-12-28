@@ -843,18 +843,18 @@ def _locate_replacement(
     without_items: Collection[int] = (),
 ) -> _Located:
     asked = plan_it(without_items=without_items)
-    planned = asked.without_last_break or asked
+    planned = asked.narrowed or asked
     target, first, last, headings = planned.target, planned.first, planned.last, planned.headings
     leaves_list = "\n" in planned.plain_text and first.paragraph_start in without_items
     reqs = planned.build_requests(write_mode, leaves_list=leaves_list)  # none if nothing changes, but the change is still placed, so that every check sees it
     new_text = planned.text_in_doc(write_mode)
     whole = asked.target
     loc = _Located(indices, whole.start_index, whole.end_index, reqs, text_pos=text_pos, old_len=old_len, new_text=asked.text_in_doc(write_mode))
-    loc.starts_line, loc.settled, loc.next_char = first.at_start, planned.settled, next_char
+    loc.starts_line, loc.settled, loc.next_char = asked.first.at_start, asked.settled, next_char
     loc.makes_heading = bool(headings)
     loc.items_gone = planned.items_gone
     loc.font = planned.font_to_tell if reqs else None
-    if planned.settled.items_beside or planned.settled.items_filled:
+    if asked.settled.items_beside or asked.settled.items_filled:
         loc.settle_again = lambda starts: _locate_replacement(plan_it, indices, text_pos, old_len, next_char, write_mode, starts)
     if reqs and first.bulleted and "\n" in new_text and not planned.is_marked:
         loc.build_off_list = partial(planned.build_requests, write_mode, leaves_list=True)
