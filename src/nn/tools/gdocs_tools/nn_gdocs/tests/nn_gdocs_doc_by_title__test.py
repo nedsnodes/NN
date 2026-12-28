@@ -79,7 +79,9 @@ SAYS_IT_ON_STDERR = {
     "watch": ["--once", "--no-state-file", "--interval", "0", "--max-errors", "1"],
     "human-edits-watch": ["--once", "--no-state-file", "--interval", "1", "--max-errors", "1"],
 }
-NO_LONGER_WORKS = {"gdocs_replace_all"}  # only names the tool that took its place
+# These take no single doc: a folder, a draft's file, texts to look for, or nothing. gdocs_replace_all only names the tool that took its place.
+WITHOUT_A_DOC = {"auth", "list-folder", "check-table-widths", "list-changes", "doc_draft_apply", "docs_text_find", "docs_text_save"}
+TOOLS_WITHOUT_A_DOC = {"gdocs_list_folder", "gdocs_whoami", "gdocs_replace_all"}
 
 
 @pytest.fixture
@@ -164,14 +166,35 @@ def test_a_command_with_its_own_stdout_says_on_stderr_which_doc_the_title_is(goo
     assert exit_code != 0 and TITLE in err and PAGE in err and PAGE not in out, (exit_code, out, err)
 
 
-def test_the_commands_above_are_all_that_take_a_doc(google, capsys) -> None:
-    def usage(*argv: str) -> str:
-        with pytest.raises(SystemExit):
-            sys.modules["nn_gdocs.nn_gdocs__cli"].run_nn_gdocs_cli([*argv, "--help"])
-        return capsys.readouterr().out.split("\n\n")[0]
-
-    [names] = re.findall(r"\{(\S*\bread\b\S*)\}", usage())
-    takes_a_doc = {name for name in names.split(",") if re.search(r"(?<![\w-])doc(?![\w-])", usage(name).split(name, 1)[1], re.IGNORECASE)}
-    assert takes_a_doc == {*COMMANDS, *SAYS_IT_ON_STDERR}
+def test_a_new_command_is_put_in_one_of_the_lists_above(google, capsys) -> None:
+    """So that each one that takes a doc is tested with a title. If this fails, put the new command in COMMANDS or TOOLS, or in a list of those without a doc."""
+    with pytest.raises(SystemExit):
+        sys.modules["nn_gdocs.nn_gdocs__cli"].run_nn_gdocs_cli(["--help"])
+    [names] = set(re.findall(r"\{(\S*\bread\b\S*)\}", capsys.readouterr().out))
+    assert set(names.split(",")) == {*COMMANDS, *SAYS_IT_ON_STDERR, *WITHOUT_A_DOC}
     tools = asyncio.run(sys.modules["nn_gdocs.nn_gdocs_mcp_server"].mcp.list_tools())
-    assert {tool.name for tool in tools if re.search(r'"(doc_id_or_url|beside)"', tool.model_dump_json())} == {*TOOLS, *NO_LONGER_WORKS}
+    assert {tool.name for tool in tools} == {*TOOLS, *TOOLS_WITHOUT_A_DOC}
+
+
+def test_a_title_means_the_doc_in_the_nn_folder_that_has_it_now(google, add_docs, run_command) -> None:
+    def replace(title: str, find: str = "beta", new: str = "NEW") -> dict[str, Any]:
+        return run_command("edit-replace", title, "--find", find, "--replace", new).out
+
+    add_docs()
+    page, other = google.docs[PAGE], google.docs[OTHER]
+    before = page.snapshot(), other.snapshot()
+    assert replace(TITLE.lower())["output_state"] == "not_found"
+    refused = replace(TITLE, find="no such words")
+    assert refused["output_state"] == "not_found" and (refused["resolved_from_title"], refused["document_id"]) == (TITLE, PAGE), refused
+    assert (page.snapshot(), other.snapshot()) == before and google.writes_received == 0
+
+    page.drive["parents"] = ["root"]  # outside the NN folder
+    assert replace(TITLE)["output_state"] == "not_found" and google.writes_received == 0
+    other.title = TITLE
+    assert replace(TITLE, new="new_words")["document_id"] == OTHER and "new_words" in other.view() and "beta" in page.view()
+
+    # That write keeps the list of titles on this machine. Then someone else gives the title to the first doc.
+    [kept] = (Path(os.environ["HOME"]) / ".local/state/nn-gdocs/doc-titles").iterdir()
+    assert json.loads(kept.read_text())["docs"].get(OTHER) == TITLE
+    page.title, page.drive["parents"], other.title = TITLE, ["Below"], OTHER_TITLE
+    assert replace(TITLE, new="later words")["document_id"] == PAGE and "later words" in page.view() and "later words" not in other.view()
