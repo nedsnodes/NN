@@ -125,16 +125,28 @@ def accepts_connections(socket_path: str) -> bool:
 
 
 def find_live_session(name: str, sessions: Path) -> dict | None:
-    """Claude Code's own record of a running session named name whose messaging socket accepts connections."""
+    """Claude Code's own record of a running session named name whose messaging socket accepts connections.
+
+    If none has that name now, one that had it earlier: branching a session (/branch) or /rename changes its name.
+    """
+    formerly_named = []
     for file in sessions.glob("*.json"):
         try:
             session = json.loads(file.read_text(encoding="utf-8"))
         except (OSError, ValueError):
             continue  # the session just ended, or is being written
-        socket_path = session.get("messagingSocketPath") if isinstance(session, dict) and session.get("name") == name else None
-        if socket_path and accepts_connections(socket_path):
+        if not isinstance(session, dict):
+            continue
+        if session.get("name") == name and has_open_socket(session):
             return session
-    return None
+        if any(former.get("name") == name for former in session.get("formerNames") or []):
+            formerly_named.append(session)
+    return next(filter(has_open_socket, formerly_named), None)
+
+
+def has_open_socket(session: dict) -> bool:
+    socket_path = session.get("messagingSocketPath")
+    return bool(socket_path) and accepts_connections(socket_path)
 
 
 def find_receiving_session(name: str, sessions: Path, run: Runner, *, over_remote_control: bool) -> dict | None:
