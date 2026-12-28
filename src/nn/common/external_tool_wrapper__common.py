@@ -14,7 +14,7 @@ from types import NoneType
 from typing import Any, Literal, get_args, get_origin, get_type_hints
 
 # The standard states of NN_state in NN_glossary, without the $.
-EXTERNAL_TOOL_EXIT_CODES = {"pass": 0, "fail": 1, "needs_human": 1, "no_answer": 2, "timed_out": 2}
+EXTERNAL_TOOL_EXIT_CODES = {"pass": 0, "fail": 1, "blocked": 1, "needs_human": 1, "no_answer": 2, "timed_out": 2}
 EXTERNAL_TOOL_TYPE_NAMES = {str: "a text", int: "a whole number", float: "a number", bool: "true or false"}
 
 
