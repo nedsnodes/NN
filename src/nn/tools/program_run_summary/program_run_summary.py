@@ -172,11 +172,6 @@ def list_uses(uses: dict[str, ProgramUse]) -> dict[str, Any]:
     return {program: use.to_json() for program, use in sorted(uses.items(), key=lambda item: -item[1].cpu_seconds)}
 
 
-def drop_old_runs(open_runs: dict[str, dict[str, str]], limit: str) -> dict[str, dict[str, str]]:
-    """Without the runs that began before limit, a date: they were killed."""
-    return {run: start for run, start in open_runs.items() if start["at"] >= limit}
-
-
 def read_lines(files: Iterable[Path]) -> Iterator[str]:
     for file in files:
         yield from file.read_text(encoding="utf-8", errors="replace").splitlines()
@@ -185,11 +180,10 @@ def read_lines(files: Iterable[Path]) -> Iterator[str]:
 def sum_up_week(monday: date, files: list[Path], paths: ProgramRunSummaryPaths) -> dict[str, Any]:
     earlier = [file for file in sorted(paths.summaries.glob("week_*.json")) if file.stem < f"week_{monday}"]
     before = json.loads(earlier[-1].read_text(encoding="utf-8")) if earlier else {"log_began": files[0].stem, "last_use": {}, "open_runs": {}}
-    # Each computer's open runs apart, because the same run ID can be on both.
-    open_runs, mac_open_runs = before["open_runs"], before.get("mac_open_runs", {})
+    open_runs = before["open_runs"]
     uses, unreadable = sum_up_lines(read_lines(files), open_runs)
     mac_files = [file for days in range(7) if (file := paths.mac_runs / f"{monday + timedelta(days=days)}.jsonl").exists()]
-    mac_uses, mac_unreadable = sum_up_lines(read_lines(mac_files), mac_open_runs)
+    mac_uses, mac_unreadable = sum_up_lines(read_lines(mac_files), open_runs)
     last_use = before["last_use"]
     for program, use in [*uses.items(), *mac_uses.items()]:
         last_use[program] = max(last_use.get(program, ""), use.last_use)
@@ -203,8 +197,7 @@ def sum_up_week(monday: date, files: list[Path], paths: ProgramRunSummaryPaths) 
         "unused": find_unused_programs(last_use, before["log_began"], limit, paths.source),
         "unreadable_lines": unreadable + mac_unreadable,
         "last_use": last_use,
-        "open_runs": drop_old_runs(open_runs, limit),
-        "mac_open_runs": drop_old_runs(mac_open_runs, limit),
+        "open_runs": {run: start for run, start in open_runs.items() if start["at"] >= limit},  # the older ones were killed
     }
 
 
