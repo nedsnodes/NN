@@ -25,6 +25,7 @@ TITLES = {path: title for title, path in PLAIN_TEXT_MASTERS.items()}
 ONE, TWO, MERGE = FILES[0], FILES[-1], PLAIN_TEXT_MASTERS["merge_skill__instructions"]
 IDS = {path: f"ID_{number}" for number, path in enumerate(FILES)}  # like real IDs, these say nothing about the doc
 OLD = "# Old text\n"
+PENDING = [{"type": "insertion", "ids": ["suggest.1"], "text": "new"}]
 
 
 def doc(body: str, **changes: Any) -> dict[str, Any]:
@@ -44,7 +45,8 @@ class Setup:
             (self.repo / path).parent.mkdir(parents=True, exist_ok=True)
             (self.repo / path).write_text(OLD)
         self.docs = {path: doc(OLD.rstrip("\n")) for path in FILES}  # nn-gdocs drops a doc's last newline
-        self.folder = [{"id": IDS[path], "name": TITLES[path], "folder": "x"} for path in FILES]
+        self.folder = [{"id": IDS[path], "name": TITLES[path], "folder": "x", "open_to_anyone": False} for path in FILES]
+        self.accepted: dict[str, dict[str, Any]] = {}  # by path, a doc as if its pending suggestions were accepted
         self.calls: list[list[str]] = []
         self.instead: dict[str, Callable[[list[str]], subprocess.CompletedProcess[str]]] = {}
 
@@ -53,8 +55,17 @@ class Setup:
         command, argument = self.calls[-1][3:5]
         if command in self.instead:
             return self.instead[command](argv)
-        output = {"files": self.folder} if command == "list-folder" else self.docs[next((path for path in FILES if IDS[path] == argument), argument)]
+        path = next((path for path in FILES if IDS[path] == argument), argument)
+        output: dict[str, Any] = {"files": self.folder} if command == "list-folder" else self.docs[path]
+        if "--pending_suggestions" in argv:
+            ids = [i for suggestion in output["suggestions"] for i in suggestion["ids"]]
+            output = {**self.accepted.get(path, output), "suggestions": [], "applied_suggestion_ids": ids}
         return subprocess.CompletedProcess(argv, 0, stdout=json.dumps(output), stderr="")
+
+    def set_open_to_anyone(self, path: str, value: bool | None) -> None:
+        for entry in self.folder:
+            if entry["id"] == IDS[path]:
+                entry["open_to_anyone"] = value
 
     def snapshot(self) -> dict[str, bytes]:
         return {path.relative_to(self.repo).as_posix(): path.read_bytes() for path in self.repo.rglob("*") if path.is_file()}
@@ -144,7 +155,7 @@ def test_check_and_dry_run_together_are_a_bad_argument(setup: Setup) -> None:
 )
 def test_a_title_that_is_only_like_a_masters_is_not_the_master(setup: Setup, title: str) -> None:
     master = "merge_skill__instructions"
-    setup.folder.append({"id": "ID_OTHER", "name": title, "folder": "x"})
+    setup.folder.append({"id": "ID_OTHER", "name": title, "folder": "x", "open_to_anyone": False})
     assert setup.run()[0] == 0
     setup.folder = [entry for entry in setup.folder if entry["name"] != master]
     reason = setup.error_with_nothing_written()
@@ -182,6 +193,17 @@ def test_a_newline_is_added_to_text_that_does_not_end_in_one(setup: Setup, body:
     assert setup.run("--check")[0] == 0
 
 
+def test_a_pending_suggestion_is_written_into_the_file_as_if_it_were_accepted(setup: Setup) -> None:
+    setup.docs[ONE], setup.accepted[ONE] = doc("[+SUGGESTED_INS:new]\n", suggestions=PENDING), doc("new\n")
+    for path, value in ((TWO, True), (MERGE, None)):  # these can be written, because they have no suggestion
+        setup.docs[path] = doc("no suggestion\n")
+        setup.set_open_to_anyone(path, value)
+    expected = {**setup.snapshot(), ONE: b"new\n", TWO: b"no suggestion\n", MERGE: b"no suggestion\n"}
+    assert setup.run()[0] == 0
+    assert setup.snapshot() == expected
+    assert setup.run("--check")[0] == 0
+
+
 @pytest.mark.parametrize("mode", [0o755, 0o640])
 def test_permissions_are_kept(setup: Setup, mode: int) -> None:
     (setup.repo / ONE).chmod(mode)
@@ -193,8 +215,14 @@ def test_permissions_are_kept(setup: Setup, mode: int) -> None:
 # Errors that must leave every file as it was
 
 
-def pending_suggestion(setup: Setup, path: str) -> None:
-    setup.docs[path] = doc("new\n", suggestions=[{"type": "insertion", "ids": ["suggest.1"], "text": "x"}])
+def pending_suggestion_in_a_doc_open_to_anyone(setup: Setup, path: str) -> None:
+    setup.docs[path], setup.accepted[path] = doc("[+SUGGESTED_INS:new]\n", suggestions=PENDING), doc("new\n")
+    setup.set_open_to_anyone(path, True)
+
+
+def pending_suggestion_in_a_doc_that_may_be_open(setup: Setup, path: str) -> None:
+    pending_suggestion_in_a_doc_open_to_anyone(setup, path)
+    setup.set_open_to_anyone(path, None)
 
 
 def missing_doc(setup: Setup, path: str) -> None:
@@ -203,7 +231,7 @@ def missing_doc(setup: Setup, path: str) -> None:
 
 def second_doc_with_the_title(setup: Setup, path: str) -> None:
     setup.docs["ID_SECOND"] = setup.docs[path]  # the same text, so only the title is wrong
-    setup.folder.append({"id": "ID_SECOND", "name": TITLES[path], "folder": "elsewhere"})
+    setup.folder.append({"id": "ID_SECOND", "name": TITLES[path], "folder": "elsewhere", "open_to_anyone": False})
 
 
 def no_line(setup: Setup, path: str) -> None:
@@ -228,7 +256,8 @@ def file_not_in_the_repo(setup: Setup, path: str) -> None:
 
 
 PROBLEMS = {
-    pending_suggestion: "pending suggestions",
+    pending_suggestion_in_a_doc_open_to_anyone: "pending suggestions",
+    pending_suggestion_in_a_doc_that_may_be_open: "pending suggestions",
     missing_doc: "no doc titled",
     second_doc_with_the_title: "docs titled",
     no_line: "no horizontal rule",
@@ -351,10 +380,17 @@ def test_a_digest_changes_when_and_only_when_the_text_does(setup: Setup) -> None
 @pytest.mark.parametrize("arguments, account", [([], "claude"), (["--docs-account", "agy"], "agy")])
 def test_it_only_lists_the_folder_and_reads_the_masters(setup: Setup, arguments: list[str], account: str) -> None:
     setup.docs[ONE] = doc("new\n")
+    setup.set_open_to_anyone(ONE, True)
+    setup.set_open_to_anyone(TWO, None)
     setup.run(*arguments)
-    program = str(setup.home / ".local/share/nn-gdocs-venv/bin/nn-gdocs")
-    assert setup.calls[0] == [program, "--account", account, "list-folder", "FOLDER"]
-    assert sorted(setup.calls[1:]) == sorted([program, "--account", account, "read", IDS[path], "--link_addresses"] for path in FILES)
+    start = [str(setup.home / ".local/share/nn-gdocs-venv/bin/nn-gdocs"), "--account", account]
+    assert setup.calls[0] == [*start, "list-folder", "FOLDER", "--open_to_anyone"]
+    assert all(call[:4] == [*start, "read"] for call in setup.calls[1:])
+    options = {path: [] if path in (ONE, TWO) else ["--pending_suggestions", "apply"] for path in FILES}
+    # The contract gives no order for the options
+    assert sorted((call[4], sorted(call[5:])) for call in setup.calls[1:]) == sorted(
+        (IDS[path], sorted(["--link_addresses", *options[path]])) for path in FILES
+    )
 
 
 FAKE_NN_GDOCS = """#!{python}
