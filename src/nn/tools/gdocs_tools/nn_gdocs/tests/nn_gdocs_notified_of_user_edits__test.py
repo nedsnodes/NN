@@ -117,15 +117,8 @@ def _warned(out: dict, *words: str) -> bool:
     return any(all(word in warning for word in words) for warning in out.get("warnings") or [])
 
 
-def _without_new_times(value: list | dict) -> str:
-    """As text, without the minute in which the test ran. A doc's tokens lose the value of the #last_edit tag itself."""
-    if isinstance(value, list):
-        words = "".join(token.get("unit", "") for token in value)
-        for tag in re.finditer(r"#last_edit: (\S+)", words):
-            if tag[1] != OLD_TIME:
-                chars = [token for token in value if token["kind"] == "char"]
-                for token in chars[tag.start(1) : tag.end(1)]:
-                    token["unit"] = "0"
+def _without_new_times(value: dict) -> str:
+    """As text, without the minute in which the test ran."""
     return re.sub(r"\d{4}-\d\d-\d\dT\d\d:\d\d(:\d\d)?Z", "NOW", json.dumps(value))
 
 
@@ -144,7 +137,7 @@ def same_as_without_an_agent(google, add_page, act_as):
             doc = add_page(header, title)
             google.writes_received = 0
             result = act()
-            seen.append([_without_new_times(_apart_from_warnings(result)), _without_new_times(doc.tokens), doc.snapshot(), google.writes_received])
+            seen.append([_without_new_times(_apart_from_warnings(result)), doc.snapshot(), google.writes_received])
             warnings.append(result.out.get("warnings") or [])
         assert seen[0] == seen[1]
         return warnings

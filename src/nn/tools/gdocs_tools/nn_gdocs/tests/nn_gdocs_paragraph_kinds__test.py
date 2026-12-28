@@ -51,8 +51,7 @@ def test_a_paragraph_gets_its_new_kind_and_keeps_its_words_links_and_comments(go
     assert result.state == "applied" and _statuses(result) == ["applied"], result
     assert doc.lines()[1:] == [("text", "Above."), (expected, "See Anna today."), ("text", "Below.")]
     assert result.out["changed"] == (expected != old)
-    if not (result.out["changed"] and header == HEADER):
-        assert doc.text(accepted=True) == before
+    assert doc.text(accepted=True) == before
     if header == SUGGEST_HEADER:
         assert bool(result.out["changes"][0].get("suggestion_ids")) == result.out["changed"], result
         assert doc.lines(accepted=False)[2][0] == {"text": "text", "heading": "h2", "heading with a bullet": "h2 bullet"}.get(old, old)
@@ -253,11 +252,11 @@ def test_a_new_line_above_one_that_a_replace_gives_a_mark_is_normal_text(google,
     assert result.state == "applied" and doc.lines()[2:-1] == [("text", "Intro"), (kind, "Roadmap")], (result, doc.lines())
 
 
-def test_a_direct_new_kind_stamps_the_doc_and_one_that_changes_nothing_does_not(google, apply) -> None:
+def test_the_kind_that_a_paragraph_has_already_is_not_written(google, apply) -> None:
     doc = _doc(google, google.text("Part\n", style="HEADING_2"))
     result = apply(_set("Part", "h2"))
-    assert result.state == "applied" and result.out["changed"] is False and "2026-01-02T03:04Z" in doc.text(), result
-    assert apply(_set("Part", "h3")).state == "applied" and "2026-01-02T03:04Z" not in doc.text()
+    assert result.state == "applied" and result.out["changed"] is False and google.writes_received == 0, result
+    assert apply(_set("Part", "h3")).state == "applied" and ("h3", "Part") in doc.lines()
 
 
 def test_a_header_line_gets_a_suggested_kind(google, apply) -> None:

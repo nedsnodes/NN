@@ -8,7 +8,6 @@ from pathlib import Path
 
 import pytest
 
-from nn.tools.meta_tools.rename_or_move_everywhere.tests.fake_nn_gdocs__common import LAST_EDIT
 from nn.tools.meta_tools.rename_or_move_everywhere.tests.rename_trial__common import AGENT, AGENTS_DOC, FOLDER_ID, NAME, RenameTrial, put
 
 # nn-gdocs fails at this write, before or after it has made the change. Writes 1 and 2 are titles, and the later ones texts.
@@ -400,17 +399,6 @@ def test_undo_takes_back_texts_that_were_changed_before_the_titles(docs: RenameT
     docs.titles()
     assert docs.run("undo")["output_state"] == "undone"
     assert docs.contents() == before
-
-
-@pytest.mark.parametrize("last_edit", ["pending", "2026-12-20", "2026-12-20T10:00Z"])
-def test_undo_finds_a_name_beside_the_time_of_the_last_edit(docs: RenameTrial, last_edit: str) -> None:
-    header = f"Owner: red_car · #edit · #last_edit: {last_edit} · See red_car."
-    docs.add_doc("page", "page__AA", f"{header}\nOn red_car.")
-    docs.texts("page")
-    after = f"{header}\nOn red_car.".replace(last_edit, LAST_EDIT)
-    assert docs.text("page") == after.replace("red_car", "blue_van")
-    assert docs.run("undo")["output_state"] == "undone"
-    assert docs.text("page") == after
 
 
 @pytest.mark.parametrize(("options", "account"), [([], "someone"), (["--account", "another"], "another")], ids=["variable", "option"])

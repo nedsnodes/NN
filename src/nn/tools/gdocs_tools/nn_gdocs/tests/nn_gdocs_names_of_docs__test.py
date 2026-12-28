@@ -1341,7 +1341,7 @@ def test_link_doc_names_on_a_doc_or_tab_that_is_not_there_is_not_found(google, t
     assert run_command("link_doc_names", google.doc_id, "--tab", "Nowhere").state == "not_found" and google.writes_received == 0
 
 
-# The write, and #last_edit.
+# The write.
 
 
 def test_a_change_before_the_write_of_link_doc_names_is_a_conflict(google, titles, run_command) -> None:
@@ -1360,16 +1360,6 @@ def test_a_failed_write_of_link_doc_names_says_whether_it_may_have_landed(google
     assert (result.state, result.exit_code) == ("error", 2) and doc.snapshot() == before, result
     may_have_landed = re.search(r"\b(may|might|could) have\b", result.reasons, re.IGNORECASE)
     assert bool(may_have_landed) == (failure != 403) and google.writes_received == 1, result
-
-
-OLD_TIME = "2020-01-02T03:04Z"
-
-
-def test_link_doc_names_never_sets_last_edit(google, titles, run_ok) -> None:
-    doc = google.add(google.text(f"Parent: tools__contract · Owner: x · #edit · #last_edit: {OLD_TIME}\nSee {CONTROL}.\n"), title=OWN_TITLE)
-    before = doc.view()
-    assert run_ok("link_doc_names", "--dry-run")["last_edit"] is None and run_ok("link_doc_names")["last_edit"] is None
-    assert doc.view() == real(before.replace("tools__contract", "<tools__contract>").replace(CONTROL, f"<{CONTROL}>"))
 
 
 # Section 8: links in pending suggestions, in a read.
@@ -1420,7 +1410,6 @@ def unattended(google, titles, run_command):
         assert (doc.snapshot() != before) == (link_state == "linked" and "--dry-run" not in argv), result
         if link_state != "left_alone":
             assert bool(result.out["links"]) == result.out["changed"] == (link_state == "linked"), result
-            assert result.out["last_edit"] is None, result
         return result.out
 
     return run
