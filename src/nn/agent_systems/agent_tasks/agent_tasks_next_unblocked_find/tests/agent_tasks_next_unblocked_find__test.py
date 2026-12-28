@@ -155,6 +155,12 @@ def test_a_soft_line_break_in_a_cell_does_not_end_the_row(find, line_break):
     assert all(words in answer.output["tasks"][1]["next_step"] for words in ("Ask agy.", "Then rest."))
 
 
+@pytest.mark.parametrize("cells", [[""] * 8, ["---", ":--", "--:", ":-:", "- -", ":", "-", ""]], ids=["blank", "hyphens, colons and spaces"])
+def test_a_row_without_content_is_skipped_without_a_warning(find, cells):
+    answer = find(header() + row("a") + line(cells) + row("b"))
+    assert answer.ids == ["a", "b"] and answer.output["warnings"] == []
+
+
 def test_a_typed_vertical_bar_is_part_of_its_cell(find):
     """In the text it stands as \\|."""
     typed = line(["b", "Read \\| write", "agy", "$agent_task_priced", "none", "4", "2", "Run a \\| b."])
