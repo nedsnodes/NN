@@ -21,6 +21,8 @@ OLD_LINE = "An old line that stays."
 
 HUNTS = ["defect-hunt", "defect-hunt-2"]
 FULL = [*HUNTS, "fast-clarify"]
+FULL_LIMIT = 10  # full reads in 20 hours
+FAST_LIMIT = 10
 CLARIFY_AND_HUNT = {"readers": ["fast-clarify", "defect-hunt"], "context": "minimal"}
 
 
@@ -67,6 +69,9 @@ class World:
         self.refused: list[list[str]] = []  # commands that the job must not give nn-gdocs
         self.snapshots = home / ".local/state/nn-agents/cold_reads"
         self.snapshots.mkdir(parents=True)
+        self.uses_folder = home / ".local/state/NN_logs/operations/skill_mini_agent_doc_uses"
+        self.uses_folder.mkdir(parents=True)
+        self.save_uses({})
         (home / ".config/nn-agents").mkdir(parents=True)
         agents = ["tools_manager", "docs_manager", "agent_systems_manager", "pinfo_manager", "nn-leader"]
         (home / ".config/nn-agents/nn-agents.json").write_text(json.dumps({"agents": {agent: {} for agent in agents}}))
@@ -86,6 +91,15 @@ class World:
 
     def read_snapshot(self, name: str) -> dict:
         return json.loads((self.snapshots / f"ID-{name}.json").read_text())
+
+    def save_uses(self, uses: dict[str, int]) -> None:
+        """How often agents read each doc: every other doc in each of the two newest weeks, and other counts in the files that don't count."""
+        misleading = {name: 1000 - count for name, count in uses.items()}
+        files = {"2026-12-07_to_2026-12-14": dict([*uses.items()][::2]), "2026-12-14_to_2026-12-21": dict([*uses.items()][1::2])}
+        files |= {"2026-11-30_to_2026-12-07": misleading, "2026-12-20_to_2026-12-22": misleading}
+        for dates, counts in files.items():
+            summary = {"doc": {name: {"uses": count, "sessions": 1} for name, count in counts.items()}}
+            (self.uses_folder / f"{dates}.json").write_text(json.dumps({"summary": summary}))
 
     def save_drive(self, name: str, time: str, text: str) -> None:
         self.drive[name] = {"time": time, "fingerprint": fingerprint(text)}
@@ -404,33 +418,42 @@ def test_a_doc_has_settled_once_it_has_kept_its_text_for_a_day_but_for_30_words(
 
 
 def add_docs_due_for_both(world: World, count: int) -> list[str]:
-    """The later a doc, the more words have changed."""
-    names = [f"both_{number}__HLD" for number in range(count)]
+    """The later a doc, the more often agents read it, and the fewer of its words have changed."""
+    names = [f"both_{number:02}__HLD" for number in range(count)]
     for number, name in enumerate(names):
-        world.add_doc(name, 40 + 4 * number, full_read_text=OLD_LINE)
+        world.add_doc(name, 40 + 4 * (count - number), full_read_text=OLD_LINE)
+    world.save_uses({name: number for number, name in enumerate(names)})
     return names
 
 
 def add_doc_due_for_full_only(world: World) -> str:
-    """Far more of its words have changed than of the docs above."""
+    """More of its words have changed than of the docs above."""
     world.texts["only_full__HLD"] = text = f"{OLD_LINE}\n{lines('only_full', 200)}"
     world.save_snapshot("only_full__HLD", FIRST_READ, text, full_read_text=OLD_LINE)
     return "only_full__HLD"
 
 
-def test_four_full_reads_a_day_and_docs_due_for_both_reads_go_first(world):
-    names = add_docs_due_for_both(world, 6)
-    add_doc_due_for_full_only(world)
+@pytest.mark.parametrize("uses_known", [True, False])
+def test_the_docs_that_agents_read_most_often_get_the_full_reads(world, uses_known: bool):
+    """If nobody knows how often agents read them, the docs with the most changed words do."""
+    names = add_docs_due_for_both(world, FULL_LIMIT + 2)
+    only_full = add_doc_due_for_full_only(world)
+    # The third and the fourth are read equally often, and only one of them gets a full read: the one with more changed words.
+    world.save_uses({name: 2 if number == 3 else number for number, name in enumerate(names)} | {only_full: 99})
+    if not uses_known:
+        (world.uses_folder / "2026-12-07_to_2026-12-14.json").write_text("not JSON")
+    left_out = [names[0], names[1], names[3]] if uses_known else names[-3:]
     world.command("run")
+    code, output = world.run_next_day()
+    assert world.docs_read("full") == sorted({*names, only_full} - {*left_out}) and world.docs_read("fast") == left_out
+    assert code == 0 and bool(output.get("warnings")) == (not uses_known)
     world.run_next_day()
-    assert world.docs_read("full") == names[2:] and world.docs_read("fast") == names[:2]
-    world.run_next_day()
-    assert world.docs_read("full") == [*names[:2], "only_full__HLD"] and world.docs_read("fast") == []
+    assert world.docs_read("full") == left_out and world.docs_read("fast") == []
 
 
 def test_the_limits_of_fast_and_full_reads_are_counted_apart(world):
-    names = add_docs_due_for_both(world, 4)
-    notes = [f"some_{number:02}__notes" for number in range(11)]
+    names = add_docs_due_for_both(world, FULL_LIMIT)
+    notes = [f"some_{number:02}__notes" for number in range(FAST_LIMIT + 1)]
     for number, name in enumerate(notes):
         world.add_doc(name, 40 + 4 * number)
     world.command("run")
@@ -438,23 +461,25 @@ def test_the_limits_of_fast_and_full_reads_are_counted_apart(world):
     assert world.docs_read("full") == names and world.docs_read("fast") == notes[1:]
 
 
-@pytest.mark.parametrize(
-    ("failing", "full", "fast", "full_next_day"),
-    [(["fast-clarify"], [1, 2, 3, 4], [0, 4], [0, 4, 5]), (HUNTS, [4], [0, 1, 2, 3, 4], [1, 2, 4, 5])],
-    ids=["fast-clarify fails", "both defect-hunt runs fail"],
-)
-def test_a_failed_full_read_takes_a_place_and_its_doc_gets_the_fast_read(world, failing: list[str], full: list[int], fast: list[int], full_next_day: list[int]):
-    """The fifth doc is read first. Without a defect-hunt, codex is out of credits, so no other full read is started. The sixth is due only for a full read."""
-    names = [*add_docs_due_for_both(world, 5), add_doc_due_for_full_only(world)]
+def test_a_failed_full_read_takes_a_place_and_its_doc_gets_the_fast_read(world):
+    names = add_docs_due_for_both(world, FULL_LIMIT + 1)
     world.findings[names[3]] = ([comment(f"New line {names[3]} 1", "Who does this?")], [])
-    world.failing = {(names[4], "full"): failing}
+    world.failing = {(names[-1], "full"): ["fast-clarify"]}
     world.command("run")
     code, output = world.run_next_day()
-    assert world.docs_read("full") == [names[number] for number in full] and world.docs_read("fast") == [names[number] for number in fast]
-    assert code == 2 and names[4] in " ".join(output["reasons"]) and [sent["doc"] for sent in output["sent"]] == [names[3]]
+    assert world.docs_read("full") == names[1:] and world.docs_read("fast") == [names[0], names[-1]]
+    assert code == 2 and names[-1] in " ".join(output["reasons"]) and [sent["doc"] for sent in output["sent"]] == [names[3]]
+
+
+def test_after_a_full_read_without_any_defect_hunt_the_run_starts_no_other(world):
+    """Codex is then probably out of credits."""
+    names = add_docs_due_for_both(world, 3)
+    only_full = add_doc_due_for_full_only(world)
+    world.failing = {(names[-1], "full"): HUNTS}
+    world.command("run")
+    assert world.run_next_day()[0] == 2 and world.docs_read("full") == names[-1:] and world.docs_read("fast") == names
     world.failing = {}
-    world.run_next_day()  # the owner of names[3] hasn't recorded anything
-    assert world.docs_read("full") == [names[number] for number in full_next_day] and world.docs_read("fast") == []
+    assert world.run_next_day()[0] == 0 and world.docs_read("full") == [*names, only_full] and world.docs_read("fast") == []
 
 
 def test_a_full_read_without_one_of_its_defect_hunts_counts(world):
