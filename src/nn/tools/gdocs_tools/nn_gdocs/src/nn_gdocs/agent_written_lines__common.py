@@ -25,46 +25,26 @@ from nn_gdocs.human_edits_doc_snapshot__common import parse_doc_snapshot
 from nn_gdocs.human_edits_watch_state__common import default_state_file_path
 
 _LAST_WRITE = "last_write"  # an empty file, whose time counts
-_LAST_DIRECT_EDIT = "last_direct_edit"  # the same for a write that may change the text itself, so no comment, reply or suggestion
 
 
 def _folder(state_file: Path) -> Path:
     return state_file.with_suffix(".agent_writes")
 
 
-def note_agent_write(doc_id: str, *, is_direct_edit: bool) -> None:
+def note_agent_write(doc_id: str) -> None:
     """Note the time of a write to a doc that has a watcher, right before and right after it, so that the watcher knows of it whatever comes between."""
     state_file = default_state_file_path(doc_id)
     if state_file.exists():
         with contextlib.suppress(OSError):  # the write doesn't depend on this
             _folder(state_file).mkdir(exist_ok=True)
             (_folder(state_file) / _LAST_WRITE).touch()
-            if is_direct_edit:
-                (_folder(state_file) / _LAST_DIRECT_EDIT).touch()
 
 
-class AgentWriteWindow:
-    """Whether nn-gdocs wrote to the doc within the last ``seconds``: wrote anything, or with ``direct_edits_only`` changed its text directly.
-
-    The seconds count by the watcher's clock ``now``, from when it sees the write, which is never before the write.
-    """
-
-    def __init__(self, state_file: Path | None, seconds: float, now: Callable[[], float], *, direct_edits_only: bool = False) -> None:
-        self._path = _folder(state_file) / (_LAST_DIRECT_EDIT if direct_edits_only else _LAST_WRITE) if state_file else None
-        self._seconds = seconds
-        self._now = now
-        self._written_at = self._read()
-        self._seen_at = now() if self._written_at and time.time() - self._written_at <= seconds else None
-
-    def _read(self) -> float | None:
-        with contextlib.suppress(FileNotFoundError):
-            return self._path.stat().st_mtime if self._path else None
-        return None
-
-    def is_open(self, at: float) -> bool:
-        if (written_at := self._read()) != self._written_at:
-            self._written_at, self._seen_at = written_at, self._now()
-        return self._seen_at is not None and at - self._seen_at <= self._seconds
+def last_agent_write_time(state_file: Path | None) -> float | None:
+    """When nn-gdocs last wrote to the doc, by the clock of time.time()."""
+    with contextlib.suppress(FileNotFoundError):
+        return (_folder(state_file) / _LAST_WRITE).stat().st_mtime if state_file else None
+    return None
 
 
 def _hash(line: str) -> str:
