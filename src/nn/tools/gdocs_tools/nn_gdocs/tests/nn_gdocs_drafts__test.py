@@ -105,6 +105,9 @@ def test_only_the_changed_words_are_written(google, run_command, draft) -> None:
     assert result.state == "applied" and result.out["write_mode"] == "SUGGEST", result
     assert doc.text(accepted=False) == before
     assert doc.text(accepted=True) == before.replace("two", "2").replace("nine", "9").replace("old", "newer")
+    pending = {key: "".join(token["unit"] for token in doc.tokens if token.get(key)) for key in ("deleted_by", "inserted_by")}
+    assert pending == {"deleted_by": "twonineold", "inserted_by": "29newer"}, doc.tokens
+    assert not [token for token in doc.tokens if token.get("style_changes") or token.get("paragraph_changes")], doc.tokens
     assert [c["op"] for c in result.out["changes"]] == ["replace"] * 3 and all(c["suggestion_ids"] for c in result.out["changes"])
 
 

@@ -1081,8 +1081,8 @@ def _accept_one_by_one(doc, *, is_last_first: bool) -> None:
         ),
         (
             [("h2", "The kept Part"), ("text", "End.")],
-            [{"op": "replace", "find": "Part", "text": LINKED}],
-            [("h2", "The kept See Anna."), ("text", "End.")],
+            [{"op": "replace", "find": "Part", "text": LINKED}, _set("bullet", "kept")],
+            [("bullet", "The kept See Anna."), ("text", "End.")],
         ),
         (
             [PART, ("text", "Middle."), ("text", "Some kept words.")],
@@ -1115,15 +1115,18 @@ def test_suggestions_accepted_in_any_order_give_what_the_direct_edit_gives(googl
         apply(*changes)
         assert bool(doc.suggestions) == (tag == "#suggest")
         if doc.suggestions:
+            assert not commented or len(doc.suggestions) > 1  # otherwise there is no order to test
             _accept_one_by_one(doc, is_last_first=is_last_first)
         # The indent of a last new line may depend on the order at the end of the doc and in the middle of a heading.
         is_loose = changes[0]["op"] == "insert_after" and (len(old) == 1 or changes[0]["find"] == "The")
-        words_with_comment = "".join(token["unit"] for token in doc.tokens if token.get("anchors"))
-        return doc.lines()[1:], re.findall(r"\[.*?\]\(.*?\)", doc.view()), words_with_comment, [] if is_loose else doc.wrong_indents()
+        anchors = [(anchor, token["unit"]) for token in doc.tokens for anchor in token.get("anchors", [])]
+        comments = [(c["commentId"], c["status"], "".join(unit for anchor, unit in anchors if anchor == c["anchorId"])) for c in doc.comments]
+        return doc.lines()[1:], re.findall(r"\[.*?\]\(.*?\)", doc.view()), comments, [] if is_loose else doc.wrong_indents()
 
     links = [f"[Anna]({URL}a)"] if "Anna" in str(expected) else []
     commented = "kept" if "kept" in str(old) else ""
-    assert [result("#edit"), result("#suggest"), result("#suggest", is_last_first=True)] == [(expected, links, commented, [])] * 3
+    comments = [("comment.a", "OPEN", commented)] if commented else []
+    assert [result("#edit"), result("#suggest"), result("#suggest", is_last_first=True)] == [(expected, links, comments, [])] * 3
 
 
 @pytest.mark.parametrize("is_last_first", [False, True], ids=["in_order", "last_first"])
