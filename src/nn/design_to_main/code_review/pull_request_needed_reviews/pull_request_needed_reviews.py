@@ -224,8 +224,16 @@ class ReviewState:
         return self.asked_before(name) and name in self.on_head and self.on_head[name].verdict == "request_changes"
 
     def find_tie_breaker(self, name: str) -> str | None:
-        """The other of codex and agy, if it may decide on name's repeated request: it wasn't needed in this round itself."""
-        return next((n for n in self.seconds if n not in self.needed), None) if name in self.seconds and self.repeats(name) else None
+        """The other of codex and agy, if it may decide on name's repeated request: it wasn't needed in this round itself, or it
+        approved the head before name read another description and repeated its request."""
+        if name not in self.seconds or not self.repeats(name):
+            return None
+        request = self.on_head[name]
+
+        def approved_before(review: PostedReview | None) -> bool:
+            return review is not None and review.verdict == "approve" and review.order < request.order and review.description != request.description
+
+        return next((n for n in self.seconds if n != name and (n not in self.needed or approved_before(self.on_head.get(n)))), None)
 
     def is_settled(self, name: str) -> bool:
         """Whether the tie-breaker has decided for the author, after name repeated its request on the head."""
