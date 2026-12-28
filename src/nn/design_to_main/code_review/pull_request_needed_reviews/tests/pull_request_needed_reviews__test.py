@@ -913,11 +913,12 @@ def test_when_the_other_does_not_approve_after_a_repeated_request_nn_leader_deci
         assert not says(result, "empty commit")
 
 
-def test_an_agy_that_stood_in_for_codex_has_not_broken_the_tie_when_codex_then_repeats_its_request(run):
+@pytest.mark.parametrize("agys", [YES, NO])
+def test_an_agy_that_stood_in_for_codex_has_not_broken_the_tie_when_codex_then_repeats_its_request(run, agys):
     earlier = [posted("claude", YES, OLD), posted("codex", NO, OLD)]
-    _, result, launcher = run(*earlier, claude=FAILS, codex=FAILS)
-    assert result["output_state"] == "incomplete" and "agy" in launcher.ran
-    code, result, _ = run(*earlier, posted("agy", YES), codex=NO)
+    _, result, launcher = run(*earlier, claude=FAILS, codex=FAILS, agy=agys)
+    assert result["output_state"] == ("incomplete" if agys == YES else NO) and "agy" in launcher.ran
+    code, result, _ = run(*earlier, posted("agy", agys), codex=NO)
     assert (code, result["output_state"]) == (1, NO) and not says(result, "broken the tie")
     assert_says(result, "push nothing", "nn-leader")
 
