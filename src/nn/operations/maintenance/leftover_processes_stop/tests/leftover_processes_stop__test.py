@@ -22,6 +22,10 @@ FLEET = "fleet-tmux.service"
 INIT, USER_SYSTEMD, OWN = 1, 900, 5000
 PYTHON, GDOCS = "/x/venv/bin/python3", "/x/venv/bin/nn-gdocs"
 WATCHER = [PYTHON, GDOCS, "--account", "claude", "watch", "DOC"]
+FORKSERVER_CODE = "import sys; from multiprocessing.forkserver import main; main(10, 11, ['__main__'], sys_argv=sys.argv[1:], **{'main_path': '/x/a.py'})"
+POOL_WORKER = [PYTHON, "-c", FORKSERVER_CODE]
+SPAWN_WORKER = [PYTHON, "-X", "dev", "-c", "from multiprocessing.spawn import spawn_main; spawn_main(tracker_fd=5, pipe_handle=7)", "--multiprocessing-fork"]
+XDIST_WORKER = [PYTHON, "-u", "-c", "import sys;exec(eval(sys.stdin.readline()))"]
 PRIVATE = "private-words"  # in command lines, session names and folders, and never in what the command prints, sends or logs
 OUTPUT_FIELDS = {"output_state", "dry_run", "changed", "stopped", "reports"}
 SECOND, MINUTE, HOUR, DAY = timedelta(seconds=1), timedelta(minutes=1), timedelta(hours=1), timedelta(days=1)
@@ -272,7 +276,11 @@ LEFTOVERS = [
     [PYTHON, "-m", "pytest"],
     [PYTHON, "-u", "-X", "dev", "-m", "nn.tools.a_tool"],
 ]
-DUE = [*((argv, "gdocs_helper_orphaned", HOUR) for argv in HELPERS), *((argv, "nn_leftover", DAY) for argv in LEFTOVERS)]
+DUE = [
+    *((argv, "gdocs_helper_orphaned", HOUR) for argv in HELPERS),
+    *((argv, "nn_leftover", DAY) for argv in LEFTOVERS),
+    *((argv, "worker_orphaned", 10 * MINUTE) for argv in (POOL_WORKER, SPAWN_WORKER, XDIST_WORKER)),
+]
 
 
 @pytest.mark.parametrize(("argv", "rule", "limit"), DUE)
@@ -282,7 +290,8 @@ def test_an_orphan_is_stopped_from_its_limit_on(box: FakeProcesses, argv: list[s
     (planned,) = box.run()[1]["stopped"]
     assert (planned["pid"], planned["rule"], planned["mb"]) == (due, rule, 50) and planned["days"] == pytest.approx(limit / DAY, abs=0.1)
     names = ("nn-gdocs-mcp", "nn-gdocs", "pytest", "a_tool")
-    assert any(name in planned["program"] for name in names) and "/" not in planned["program"]
+    assert rule == "worker_orphaned" or any(name in planned["program"] for name in names)
+    assert not any(text in planned["program"] for text in ("/", "import"))
     assert box.stopped() == [due]
 
 
@@ -310,6 +319,10 @@ def test_an_orphan_below_shells_python_and_uv_is_stopped_alone(box: FakeProcesse
         [PYTHON, "/x/tool.py", "-m", "pytest"],
         [PYTHON, "-c", "import pytest", "-m", "nn.tools.a_tool"],
         [PYTHON, "-m", "http.server", "nn.tools.a_tool"],
+        [PYTHON, "-c", "from multiprocessing.resource_tracker import main;main(17)"],
+        [PYTHON, "-c", f"print(1); {FORKSERVER_CODE}"],
+        [PYTHON, "/x/tool.py", *XDIST_WORKER[1:]],
+        ["bash", *POOL_WORKER[1:]],
         [PYTHON, "-m", "nn.agent_systems.named_agents.a_tool"],
         [PYTHON, GDOCS, "read", "watch"],
         [PYTHON, GDOCS, "--account", "watch", "read", "DOC"],
@@ -344,7 +357,36 @@ def test_what_runs_below_an_agent_tmux_sshd_or_another_program_is_left_alone(box
 def test_what_runs_in_a_service_of_its_own_is_left_alone(box: FakeProcesses, unit: str) -> None:
     box.chain(WATCHER, unit=unit, parent=USER_SYSTEMD)
     box.chain(["bash"], [PYTHON, "-m", "nn.tools.a_tool"], unit=unit, parent=USER_SYSTEMD)
+    box.chain(POOL_WORKER, POOL_WORKER, unit=unit, parent=USER_SYSTEMD)
     assert box.stopped() == []
+
+
+@pytest.mark.parametrize(
+    "program",
+    [
+        [[PYTHON, "x.py"]],
+        [[PYTHON, "-m", "pytest", "-n", "6"]],
+        [["/x/bin/uv", "run", "x"]],
+        [["bash", "-c", "x"]],
+        [["bash"], ["uv", "run", "x"], [PYTHON, "-c", "import x"]],
+        [["claude"]],
+        [XDIST_WORKER, [PYTHON, "x.py"]],
+    ],
+    ids=str,
+)
+def test_only_the_workers_of_a_program_that_is_gone_are_stopped(box: FakeProcesses, program: list[list[str]]) -> None:
+    """The running program is itself orphaned, except below claude. In the last case, a worker whose own program is gone started it."""
+    running = box.chain(*program)
+    for row in box.table.values():
+        if row["unit"] == FLEET:
+            row["age"] = HOUR  # too young for nn_leftover
+    for workers in ([POOL_WORKER, POOL_WORKER], [SPAWN_WORKER], [XDIST_WORKER, POOL_WORKER, POOL_WORKER]):
+        box.chain(*workers, parent=running)
+    above_the_program = [pid for pid, row in box.table.items() if program[0] == XDIST_WORKER and row["argv"] == XDIST_WORKER and row["parent"] == INIT]
+    gone = [box.add(XDIST_WORKER)]
+    gone.append(box.add(POOL_WORKER, parent=gone[0]))
+    gone += [box.add(POOL_WORKER, parent=gone[1]) for _ in range(2)]
+    assert box.stopped() == sorted([*above_the_program, *gone])
 
 
 def test_the_job_and_every_process_above_it_are_left_alone(box: FakeProcesses) -> None:
