@@ -49,6 +49,7 @@ LISTED = 12
 MOST_COMMON = 5
 EXIT_CODES = {"summed_up": 0, "not_sent": 1, "send_unknown": 2}
 RETIRED_FOLDERS = ("archived", "temp")
+TRIAL_DOCS = "trial_"  # the instructions of trial agents, whose sessions are left out
 
 Runner = Callable[..., subprocess.CompletedProcess]
 
@@ -58,7 +59,11 @@ def read_doc_names(home: Path, run: Runner) -> DocNames:
     folder = read_nn_agents_config(nn_agents_config_path(home))["folder_id"]
     files = run_nn_gdocs(["list-folder", folder], account="claude", run=run)["files"]
     pictures = {file["id"] for file in files if str(file.get("mimeType")).startswith("image/")}
-    current = (file["name"] for file in files if file["id"] not in pictures and (file.get("folder") or "").split("/")[0] not in RETIRED_FOLDERS)
+    current = (
+        file["name"]
+        for file in files
+        if file["id"] not in pictures and not file["name"].startswith(TRIAL_DOCS) and (file.get("folder") or "").split("/")[0] not in RETIRED_FOLDERS
+    )
     return DocNames(frozenset(current), {file["id"]: file["name"] for file in files})
 
 
@@ -150,7 +155,7 @@ def build_message(output: dict[str, Any]) -> str:
     titles = {
         "skill": "Skills:",
         "loaded_skill": f"Skill texts loaded without a call, {SKILL_LIST} at each start:",
-        "mini_agent": "Mini-agents:",
+        "mini_agent": "Mini-agents, and documentation_expert, which answers from copies of one saved session:",
         "subagent": "Subagents:",
         "loaded_doc": "Docs loaded at a start:",
         "doc": "Docs that agents read:",
@@ -174,6 +179,13 @@ def build_message(output: dict[str, Any]) -> str:
     lines += output.get("warnings", [])
     lines += ["", "Look at the dearest ones first. Seldom used isn't useless: check what it is for before you propose to drop it. No answer needed."]
     return "\n".join(lines)
+
+
+def write_if_changed(path: Path, text: str) -> bool:
+    if path.exists() and path.read_text(encoding="utf-8") == text:
+        return False
+    write_file_atomically(path, text, 0o600)
+    return True
 
 
 def find_last_week(today: date) -> tuple[date, date]:
@@ -219,13 +231,10 @@ def run_use_summary_cli(
             output["warnings"] = [f"The log of mini-agents began on {log_began or 'no day yet'}, so no_use_found may name some that ran before."]
         kept = {key: value for key, value in output.items() if key not in ("output_state", "changed", "reasons")}
         report = json.dumps(kept | {"summary": summary}, indent=1, ensure_ascii=False) + "\n"
-        if not summary_file.exists() or summary_file.read_text(encoding="utf-8") != report:
-            write_file_atomically(summary_file, report, 0o600)
-            output["changed"] = True
+        output["changed"] = write_if_changed(summary_file, report)
         if arguments.uses_file:
             lines = "".join(json.dumps(asdict(use), ensure_ascii=False) + "\n" for use in sorted(uses, key=lambda use: use.at))
-            write_file_atomically(arguments.uses_file, lines, 0o600)
-            output["changed"] = True
+            output["changed"] = write_if_changed(arguments.uses_file, lines) or output["changed"]
         if arguments.send:
             outcome = run_send_named_agent_message(SENDER, RECIPIENT, build_message(output | {"summary": summary}), run)
             output["changed"] = output["changed"] or not outcome.refused

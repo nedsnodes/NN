@@ -19,6 +19,7 @@ from nn.operations.efficiency.skill_mini_agent_doc_use_summary.transcript_uses i
 GATE_LOGS = Path("/var/lib/nn-merge-gate/code-review")
 EXPERT_LOG = ".local/state/nn-agents/documentation-expert/asks.jsonl"
 TEST_PROGRAMS = ("agent_eval_run", "pull_request_review_replay")  # their runs try a prompt out
+TIMER_KINDS = "tool-message-"  # in ordinary use only a timer runs these; an agent does to try a prompt out
 # $ per 1M tokens: input, input from the cache, output. From third-party price lists, 2026-12-28; NN pays a flat rate for both.
 _PRICES = {"gpt": (8, 0.4, 40), "gemini": (3, 0.15, 15)}
 
@@ -59,13 +60,18 @@ def list_mini_agent_uses(home: Path, gate_logs: Path = GATE_LOGS) -> Iterator[Us
         for number, run in enumerate(read_log(path)):
             if str(run.get("program")).rpartition(".")[2] in TEST_PROGRAMS:
                 continue
+            starter = str(run.get("started_by") or "")
+            is_service = starter.endswith((".service", ".scope"))
+            if str(run.get("kind")).startswith(TIMER_KINDS) and not is_service:
+                continue
             tokens = sum(run.get(key) or 0 for key in ("input_tokens", "cache_read_input_tokens", "cache_creation_input_tokens", "output_tokens"))
             yield Use(
                 kind="mini_agent",
                 name=str(run.get("kind")),
                 id=f"{path.stem}/{number}",
                 at=str(run.get("at")),
-                agent=str(run.get("started_by") or ""),
+                agent="" if is_service else starter,
+                turn_started_by=starter if is_service else "",
                 session=str(run.get("session") or ""),
                 led_by=f"program {run.get('program') or '?'}",
                 version=str(run.get("pack_sha256") or "")[:12],

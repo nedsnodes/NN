@@ -20,12 +20,15 @@ from typing import Any
 from nn.common.program_run_log__common import RUN_VARIABLE, SESSION_VARIABLE, checkout_of_the_code, split_command_line, who_started_it
 
 MINI_AGENT_RUNS_FOLDER = ".local/state/NN_logs/agent_systems/mini_agent_runs"
+UNLOGGED_PROGRAMS = ("pull_request_review_replay",)  # it promises to log nothing
 _COPIED_FIELDS = ("kind", "model", "pack_sha256", "cost_usd", "input_tokens", "cache_read_input_tokens", "cache_creation_input_tokens", "output_tokens")
 
 
 def write_mini_agent_run(record: dict[str, Any], effort: str | None, seconds: float) -> None:
     now = time.gmtime()
     program = split_command_line(sys.orig_argv)
+    if program and program[0].rpartition(".")[2] in UNLOGGED_PROGRAMS:
+        return
     line = {
         "at": time.strftime("%Y-%m-%dT%H:%M:%SZ", now),
         **{key: record.get(key) for key in _COPIED_FIELDS},

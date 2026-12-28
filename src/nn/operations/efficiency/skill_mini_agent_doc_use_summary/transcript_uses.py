@@ -61,7 +61,7 @@ class DocNames:
         if skill := _SKILL_FILE.search(name):
             return f"SKILL.md of {skill[1]}"
         if name.endswith("/.claude/CLAUDE.md"):
-            return "CLAUDE.md of the user"
+            return f"{'mac' if name.startswith('/Users/') else 'ned_box'}_claude__instructions"  # each machine has a master of its own
         title = re.sub(r"^\d\d_", "", name.rpartition("/")[2].removesuffix(".md"))  # start_docs/02_NN_principles.md
         return title if title in self.titles else UNNAMED_DOC
 
@@ -271,9 +271,14 @@ def _list_docs_read(tool: str, given: dict[str, Any], docs: DocNames) -> Iterato
 
 def _note_names(record: dict[str, Any], session: _Session) -> None:
     """Remember who started the turn, and which skills and docs its texts have named so far, and where."""
+    if record.get("isCompactSummary"):  # Claude Code writes it in the middle of a turn
+        return
     events = list_record_events(record)
+    is_peer = any(event.kind is EventKind.PEER for event in events)  # has isMeta too, like a skill's text or a reminder
     has_result = any(event.kind in (EventKind.RESULT, EventKind.FAILED) for event in events)
-    starts_turn = record.get("type") == "user" and not record.get("isMeta") and not has_result  # a message that comes during a turn is an attachment
+    starts_turn = (
+        record.get("type") == "user" and (is_peer or not record.get("isMeta")) and not has_result
+    )  # a message that comes during a turn is an attachment
     for event in events:
         source = {
             EventKind.USER: "user",
