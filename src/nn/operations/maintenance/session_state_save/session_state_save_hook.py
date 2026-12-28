@@ -99,7 +99,7 @@ def run_session_state_save_hook(call: dict[str, Any], home: Path, environment: d
     temp = Path(environment.get("TMPDIR", ""))
     if temp.parent == home / ".local/state/nn-agents/claude_tmp":  # a named agent on ned-box
         try:
-            save_moment(call, home, Path(environment["CLAUDE_PROJECT_DIR"]), temp, now)
+            save_moment(call, home, Path(environment["CLAUDE_PROJECT_DIR"]), temp, now.astimezone(UTC))
         except Exception as error:  # noqa: BLE001
             log = home / ".local/state/nn-agents/maintenance_manager/session-state-save-errors.log"
             log.parent.mkdir(parents=True, exist_ok=True)
