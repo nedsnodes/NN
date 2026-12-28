@@ -389,9 +389,9 @@ def test_every_way_of_reading_a_doc_counts_and_a_failed_read_does_not(machine: M
     lines += bash_call("failed", f"cat {path}/failed_read.md", is_error=True)
     refused_call, refused_result = read_doc("refused_read")
     lines += [refused_call, {**refused_result, "permissionDecision": {"decision": "deny"}}]
-    machine.add_transcript("tools_manager", "s1", lines)
-    refusal = json.dumps({"output_state": "blocked"})
+    refusal = json.dumps({"output_state": "not_found"})
     lines += tool_call("mcp_refused", "mcp__nn-gdocs__gdocs_read", {"doc_id_or_url": doc_id("refused_by_nn_gdocs")}, text=refusal)
+    machine.add_transcript("tools_manager", "s1", lines)
     names = [*commands, "by_read", "by_nn_gdocs_mcp"]
 
     assert machine.summarize(FakeRun([*names, "copied_elsewhere", "failed_read", "refused_read", "refused_by_nn_gdocs"])) == 0
