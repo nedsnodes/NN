@@ -5,9 +5,11 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import pickle
 import shutil
 import subprocess
 import sys
+import threading
 from pathlib import Path
 
 import pytest
@@ -27,6 +29,7 @@ LINKED_WORDS = "copper beetles rehearse opera inside grandfather's empty piano"
 MODULE_WORDS = "velvet tractors plough diagonal furrows across frozen meadows"
 LOCK_WORDS = "timid accountants polish seventeen trombones every rainy thursday"
 BINARY_WORDS = "patient snails deliver scented letters around the monastery"
+NUMBERS = "10482 20593 30614 40725 50836 60947 71058 81169"
 SHORT_WORDS = "we go up to it as he is"
 LONG_IDENTIFIER = "qz7_Lantern-Tally_Xw"
 SHORT_IDENTIFIER = "qz8_Lantern-Tally_X"
@@ -61,6 +64,7 @@ class Machine:
         self.second_folder = home / "elsewhere/second"
         self.stand_in = home / "real_bin/gh"
         self.log = home / "gh_log"
+        self.cache = home / ".cache/private_project_check/files.pickle"
         self.python = sys.executable
 
     def read_list(self) -> dict:
@@ -77,7 +81,10 @@ class Machine:
         before = list_files(self.home)
         done = subprocess.run(command, input=stdin, capture_output=True, check=False, env=self.environment(), cwd=self.home, timeout=60)
         after = {path: state for path, state in list_files(self.home).items() if not path.startswith(str(self.log))}
-        assert after == before, "a run changed a file"
+        before.pop(str(self.cache), None)
+        if after.pop(str(self.cache), None):
+            assert self.cache.stat().st_mode & 0o077 == 0, "others can open the cache"
+        assert after == before, "a run changed a file other than its cache"
         return done
 
     def check(self, *lines: dict | str, options: tuple[str, ...] = ()) -> tuple[int, dict]:
@@ -100,7 +107,7 @@ def machine_template(tmp_path_factory: pytest.TempPathFactory) -> Path:
     write_files(
         home / "Projects/first",
         {
-            "deep/er/notes.txt": f"The {COPIED_WORDS} tonight.\n\n{SPLIT_WORDS}\n\n{UNCOMMITTED_WORDS}\n\n{SHORT_WORDS}\n",
+            "deep/er/notes.txt": f"The {COPIED_WORDS} tonight.\n\n{SPLIT_WORDS}\n\n{UNCOMMITTED_WORDS}\n\n{SHORT_WORDS}\n\n{NUMBERS}\n",
             "code.py": f"{LONG_IDENTIFIER} = 1\n{SHORT_IDENTIFIER} = 2\nwm4_Kettle-Drumming_Quayside_9 = 3\n",
             "place.txt": "camp at 41.23456, -151.65432 by the rock\n",
             ".gitignore": "ignored.txt\n",
@@ -166,6 +173,7 @@ PRIVATE_TEXTS = {
     "copied words": COPIED_WORDS.upper(),
     "copied words joined by _": COPIED_WORDS.replace(" ", "_"),
     "copied words broken into lines": COPIED_WORDS.replace(" ", ",\n", 3),
+    "copied words with numbers between them": COPIED_WORDS.replace("every", "12 every 3"),
     "words in a file that Git ignores": IGNORED_WORDS,
     "words in an uncommitted file of NN": UNCOMMITTED_WORDS,
     "long identifier": f"call {LONG_IDENTIFIER}()",
@@ -181,6 +189,7 @@ HARMLESS_TEXTS = {
     "words from two files": "purple before breakfast yesterday the heron counts every",
     "part of an identifier": "Kettle-Drumming_Quayside",
     "eight short words": SHORT_WORDS,
+    "eight numbers": NUMBERS,
     "words in NN": NN_WORDS,
     "false alarm": FALSE_ALARM_WORDS,
     "words behind a link": LINKED_WORDS,
@@ -247,6 +256,62 @@ def test_show_sources_names_the_file(machine: Machine):
     code, answer = machine.check(text, options=("--show_sources",))
     assert code == 1
     assert "notes.txt" in " ".join(answer["reasons"])
+
+
+def test_the_cache_changes_no_answer(machine: Machine):
+    def find(words: str) -> int:
+        return machine.check({"place": "a", "text": words})[0]
+
+    assert (find(COPIED_WORDS), find(COPIED_WORDS)) == (1, 1)
+    notes = machine.first_folder / "deep/er/notes.txt"
+    same_size, same_time = COPIED_WORDS.replace("heron", "robin"), COPIED_WORDS.replace("heron", "sparrow")
+    notes.write_text(notes.read_text().replace(COPIED_WORDS, same_size))
+    assert (find(COPIED_WORDS), find(same_size)) == (0, 1)
+    times = (notes.stat().st_atime_ns, notes.stat().st_mtime_ns)
+    notes.write_text(notes.read_text().replace(same_size, same_time))
+    os.utime(notes, ns=times)
+    assert (find(same_size), find(same_time)) == (0, 1)
+
+    whole = machine.cache.read_bytes()
+    for damaged in (b"", b"not a pickle", whole[: len(whole) // 2], pickle.dumps([1]), pickle.dumps({"a": 1})):
+        machine.cache.write_bytes(damaged)
+        assert find(same_time) == 1, damaged[:20]
+        machine.cache.write_bytes(damaged)
+        assert find(COPIED_WORDS) == 0, damaged[:20]
+
+    shutil.rmtree(machine.home / ".cache")
+    (machine.home / ".cache").write_text("a file where the folder should be")
+    for words, code in ((same_time, 1), (COPIED_WORDS, 0)):
+        done = machine.run([machine.python, CHECK], json.dumps({"place": "a", "text": words}).encode())
+        assert done.returncode == code
+        assert done.stderr
+
+
+def test_files_and_folders_that_vanish_during_a_check_are_left_out(machine: Machine, tmp_path: Path):
+    """A thread keeps moving files and folders out of a listed folder and back while the checks run."""
+    busy, away = tmp_path / "busy", tmp_path / "away"
+    away.mkdir()
+    names = [f"file_{number}" for number in range(300)] + [f"folder_{number}" for number in range(30)]
+    write_files(busy, {name if name.startswith("file") else f"{name}/file": f"some text in {name}\n" for name in names})
+    content = machine.read_list()
+    content["projects"][0]["folders"].append(str(busy))
+    machine.write_list(content)
+    stop = threading.Event()
+
+    def move() -> None:
+        while not stop.is_set():
+            for start, end in ((busy, away), (away, busy)):
+                for name in names:
+                    (start / name).rename(end / name)
+
+    mover = threading.Thread(target=move)
+    mover.start()
+    try:
+        answers = [machine.check({"place": "a", "text": COPIED_WORDS}) for _ in range(5)]
+    finally:
+        stop.set()
+        mover.join()
+    assert [(code, answer["places"]) for code, answer in answers] == [(1, ["a"])] * 5
 
 
 def break_list(machine: Machine, problem: str) -> None:
