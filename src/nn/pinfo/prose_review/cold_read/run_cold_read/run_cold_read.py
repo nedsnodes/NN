@@ -2,15 +2,17 @@
 
 Usage:
     uv run python -m nn.pinfo.prose_review.cold_read.run_cold_read (--doc DOC | --file PATH) --doc_change_list_file OUT
-        [--full | --reader fast-clarify | --reader defect-hunt | --reader writing-guide] [--title TITLE] [--zero-context]
-        [--account claude] [--model MODEL] [--dry-run]
+        [--full | --reader fast-clarify | --reader defect-hunt | --reader writing-guide] [--title TITLE] [--zero_context]
+        [--account claude] [--model MODEL] [--dry_run]
 
 --doc reads a Google Doc through nn-gdocs (as --account) and reviews its visible text, as if every pending suggestion were
 accepted: inline links keep only their text and heading marks are dropped, because the doc_change_list applier matches
 anchors against visible text. --file reviews a local text file as it stands. Each --reader is one mini-agent cold read with
 the cold-read setup (src/nn/pinfo/prose_review/cold_read/), run in parallel. Their findings become
-{"op": "comment", "doc": DOC, "find": ANCHOR, "text": COMMENT} changes, in document order, for nn-gdocs
-doc_change_list_apply; findings whose spans overlap are merged into one comment, and findings whose anchor is missing
+{"op": "comment", "doc": DOC, "find": ANCHOR, "text": COMMENT} changes, the most harmful first, for nn-gdocs
+doc_change_list_apply. Each reader says how much harm a finding does and gives its findings worst first; the list goes by
+the harm, then by the place in the reader's own list. Findings whose spans overlap are merged into one comment, which
+stands where its worst finding would, and findings whose anchor is missing
 from the text, occurs more than once or touches a pending suggestion are listed under unplaced instead.
 
 writing-guide checks a doc whose title ends in __SUBTYPE against the guide for that kind of doc, WRITING_GUIDES_DIR/
@@ -18,7 +20,7 @@ SUBTYPE_writing__runbook.md, and gets no context pack.
 
 Without --reader, the tool makes a fast cold read: defect-hunt runs. With --full it makes a full one: defect-hunt and
 fast-clarify run, which are models of two companies. In both, writing-guide runs too if the doc has a guide and
---zero-context isn't given. defect-hunt runs on a GPT model through codex (cold_read_codex__mini_agent_setup.json,
+--zero_context isn't given. defect-hunt runs on a GPT model through codex (cold_read_codex__mini_agent_setup.json,
 codex_reader_run.py), and the other two on a Claude model (cold_read__mini_agent_setup.json). --model puts every reader on that model, so it can't go with --full.
 A read takes about 5 minutes, and up to 12.
 
@@ -31,7 +33,7 @@ is its name without .md, unless --title gives the real one, which an exported do
 
 By default each reader gets NN_glossary, read live from its Google Doc as --account when the run starts, as if every
 pending suggestion there were accepted. If that read fails, the run uses the file in this checkout, and stderr and a list warnings say so (glossary_read__common.py).
---zero-context gives it no glossary: the reader sees only the doc's text and metadata, and gets its zero-context prompt, which says it
+--zero_context gives it no glossary: the reader sees only the doc's text and metadata, and gets its zero-context prompt, which says it
 has no standing context (COLD_READ_ZERO_CONTEXT_READERS). Use it for docs that must work for an
 agent with no other context, such as NN_glossary itself.
 
@@ -114,7 +116,7 @@ COLD_READ_READERS = {
     "defect-hunt": COLD_READ_DIR / "cold_read_defect_hunt__prompt.md",
     WRITING_GUIDE_READER: COLD_READ_WRITING_GUIDE_FILE,
 }
-# --zero-context readers: each reader's prompt rewritten to say it has no standing context. Each is its own master,
+# --zero_context readers: each reader's prompt rewritten to say it has no standing context. Each is its own master,
 # so a change to a reader's prompt needs the same change to its zero-context prompt (prose_review_system_manager owns both).
 COLD_READ_ZERO_CONTEXT_READERS = {
     "fast-clarify": COLD_READ_DIR / "cold_read_fast_clarify_zero_context__prompt.md",
@@ -146,6 +148,7 @@ HEADER_MAX_LINES = 12  # more lines than this above the first rule are body text
 HORIZONTAL_RULE = re.compile(r"^---+[ \t]*$", re.MULTILINE)
 LINK_TARGET = re.compile(r"\]\([^)]*\)")
 TAG = re.compile(r"(?<![\w/#])#([A-Za-z][\w-]*)")
+HARM_LEVELS = ("wrong_action", "stuck", "lost_time")  # as cold_read_answer_format__prompt.md names them, worst first
 ANCHOR_TRIM = "\"'“”‘’`…. \n\t"
 
 Runner = Callable[..., subprocess.CompletedProcess]
@@ -412,10 +415,13 @@ def build_cold_read_report(reader: str, target: ColdReadTarget, reply: str) -> s
 
 
 def build_doc_change_list(findings_by_reader: dict[str, list[dict]], target: ColdReadTarget, *, label_suffix: str = "") -> tuple[list[dict], list[dict]]:
-    """Comment changes in document order (overlapping spans merged) and the findings that could not be placed."""
+    """Comment changes (overlapping spans merged) and the findings that could not be placed, both with the most harmful first."""
     placed, unplaced = [], []
     for reader, findings in findings_by_reader.items():
-        for f in findings:
+        for position, f in enumerate(findings):
+            harm = f.get("harm")
+            # A finding whose reader named no known harm stands in the middle, so that it is neither pushed forward nor lost at the end.
+            rank = (HARM_LEVELS.index(harm if harm in HARM_LEVELS else "stuck"), position)
             anchor = clean_anchor(f.get("anchor"))
             unsure = " (the reader was unsure)" if f.get("confidence") == "unsure" else ""
             problem = f"{f['problem'].strip()}{unsure}"
@@ -423,24 +429,24 @@ def build_doc_change_list(findings_by_reader: dict[str, list[dict]], target: Col
             if not isinstance(where, str) and touches_suggestion(*where, target):
                 where = "the quote holds text that is only suggested, or runs across a suggested deletion, and nn-gdocs can't place a comment there"
             if isinstance(where, str):
-                unplaced.append({"reader": reader, "anchor": f.get("anchor"), "problem": problem, "reason": where})
+                unplaced.append((rank, {"reader": reader, "anchor": f.get("anchor"), "problem": problem, "reason": where}))
                 continue
-            placed.append((where[0], where[1], f"Cold read ({reader}{label_suffix}): {problem}"))
+            placed.append((where[0], where[1], rank, f"Cold read ({reader}{label_suffix}): {problem}"))
     placed.sort()
     merged: list[list] = []
-    for start, end, comment in placed:
+    for start, end, rank, comment in placed:
         if merged and start < merged[-1][1]:
             merged[-1][1] = max(merged[-1][1], end)
-            merged[-1][2].append(comment)
+            merged[-1][2].append((rank, comment))
         else:
-            merged.append([start, end, [comment]])
+            merged.append([start, end, [(rank, comment)]])
     changes = []
-    for start, end, comments in merged:
-        change = {"op": "comment", "find": target.text[start:end], "text": "\n\n".join(comments)}
+    for start, end, ranked in sorted(merged, key=lambda span: min(span[2])):
+        change = {"op": "comment", "find": target.text[start:end], "text": "\n\n".join(comment for _, comment in sorted(ranked))}
         if target.doc:
             change = {"op": "comment", "doc": target.doc, "find": change["find"], "text": change["text"]}
         changes.append(change)
-    return changes, unplaced
+    return changes, [finding for _, finding in sorted(unplaced, key=lambda item: item[0])]
 
 
 def usable_findings(answer: dict) -> list[dict] | None:
@@ -485,16 +491,16 @@ def build_run_cold_read_parser() -> ToolArgumentParser:
         "--reader",
         action="append",
         choices=sorted(COLD_READ_READERS),
-        help="reader prompt; repeat for several (default: defect-hunt, and writing-guide if the doc's kind has a writing guide and --zero-context isn't given)",
+        help="reader prompt; repeat for several (default: defect-hunt, and writing-guide if the doc's kind has a writing guide and --zero_context isn't given)",
     )
     p.add_argument(
-        "--zero-context",
+        "--zero_context",
         action="store_true",
         help="give readers only the doc's text and metadata, without NN_glossary (for foundational and newcomer docs)",
     )
     p.add_argument("--account", default="claude", help="your nn-gdocs agent account, which reads NN_glossary and --doc (default: claude)")
     p.add_argument("--model", help="run every reader on this model, instead of its own (not with --full)")
-    p.add_argument("--dry-run", action="store_true", help="read the doc and build the briefs; run no reader and write nothing")
+    p.add_argument("--dry_run", action="store_true", help="read the doc and build the briefs; run no reader and write nothing")
     return p
 
 
@@ -640,7 +646,7 @@ def _run(
             "If the file is exported from a Google Doc, change that doc instead."
         )
     result["next"] = (
-        "First triage the doc_change_list and the unplaced findings, as step 2 of the cold-read skill says: drop wrong, minor and duplicate "
+        "First triage the doc_change_list and the unplaced findings, which both start with the most harmful, as step 2 of the cold-read skill says: drop wrong, minor and duplicate "
         f"ones, and turn clear fixes into replace changes. {apply} {finish}"
     )
     return {**result, "output_state": "findings_listed"}
