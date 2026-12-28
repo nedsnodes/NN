@@ -54,7 +54,7 @@ class World:
     def __init__(self, home: Path, capsys: pytest.CaptureFixture[str]) -> None:
         self.home, self.capsys, self.now = home, capsys, NOW
         self.texts: dict[str, str] = {}  # by name; a doc's ID is ID-NAME
-        self.owners: dict[str, str] = {}  # tools_manager for every other doc
+        self.owners: dict[str, str | None] = {}  # tools_manager for every other doc
         self.folders: dict[str, str] = {}  # tools for every other doc
         self.exempt_docs: set[str] = set()
         self.drive: dict[str, dict[str, str]] = {}  # last_full_review in Drive: time and fingerprint
@@ -509,10 +509,11 @@ def test_a_full_read_sends_the_findings_on_text_that_is_new_since_the_last_full_
     world.add_doc("c__notes", 40)
     world.add_doc("leaders__notes", 40)
     world.add_doc("strangers__notes", 40)
-    world.owners |= {"leaders__notes": "nn-leader", "strangers__notes": "nobody_manager"}
+    world.add_doc("nobodys__notes", 40)
+    world.owners |= {"leaders__notes": "nn-leader", "strangers__notes": "gone_manager", "nobodys__notes": None}
     for name in ("a__HLD", "b__HLD"):
         world.findings[name] = ([comment(OLD_LINE, "Old?"), comment("New line middle 1.", "Middle?"), comment("New line last 1.", "Last?")], [])
-    for name in ("c__notes", "leaders__notes", "strangers__notes"):
+    for name in ("c__notes", "leaders__notes", "strangers__notes", "nobodys__notes"):
         world.findings[name] = ([comment(f"New line {name} 1.", "Who?")], [])
     world.command("run")
     assert world.run_next_day()[0] == 1 and world.docs_read("full") == ["a__HLD", "b__HLD"]
@@ -521,7 +522,8 @@ def test_a_full_read_sends_the_findings_on_text_that_is_new_since_the_last_full_
     assert sorted(sent["b__HLD"]) == ["Cold read: Last?", "Cold read: Middle?", "Cold read: Old?"]
     notices = dict(world.notices)
     assert len(world.notices) == 3 and set(notices) == {"tools_manager", "agent_systems_manager", "pinfo_manager"}
-    assert "record_taken ID-leaders__notes" in notices["agent_systems_manager"] and "record_taken ID-strangers__notes" in notices["pinfo_manager"]
+    assert "record_taken ID-leaders__notes" in notices["agent_systems_manager"]
+    assert all(f"record_taken ID-{name}" in notices["pinfo_manager"] for name in ("strangers__notes", "nobodys__notes"))
     for name, kind in (("a__HLD", "full"), ("b__HLD", "full"), ("c__notes", "fast")):
         assert f"record_taken ID-{name}" in notices["tools_manager"] and kind_said(notices["tools_manager"], name) == kind
 
