@@ -108,7 +108,7 @@ _VARIABLE = [
 _WRAPPERS = frozenset({"timeout", "env", "time", "nice", "sudo", "bash", "sh", "then", "do", "else", "!"})
 _SHELL_SYNTAX = frozenset({"true", "false", "done", "fi", "for", "while", "if", "export", "set", "sleep"})
 _PRINTERS = frozenset({"cd", "echo", "printf", "test", "["})
-_READERS = frozenset({"tail", "head", "grep", "jq", "sed", "awk", "wc", "sort", "uniq", "cat", "tr", "cut", "xargs"})
+_READERS = frozenset({"tail", "head", "grep", "jq", "sed", "awk", "wc", "sort", "uniq", "cat", "tr", "cut", "xargs", "json.tool"})
 _VALUE_FLAGS = frozenset({"--account", "--repo", "-R", "-C", "--project", "--directory"})
 # The start of a hook's refusal before its reason. It would take most of a signature, so that refusals for different reasons look alike.
 # Claude Code records a refusal by the hook on SendMessage without "PreToolUse:", and an agent's name comes before its reason.
@@ -144,14 +144,13 @@ def normalize(text: str) -> str:
 
 
 def name_command(tool: str, tool_input: str) -> str:
-    """The tool name, or for Bash the first python -m module, else the program (and subcommand) of the last step that does more than read or print."""
+    """The tool name, or for Bash the program (or python -m module, or subcommand) of the last step that does more than read or print."""
     if tool != "Bash":
         return tool
     script = strip_heredocs(tool_input)
     values = {name: double or single or bare for name, double, single, bare in _VARIABLE_SET.findall(script)}
     script = _VARIABLE_USED.sub(lambda m: values.get(m.group(1) or m.group(2), m.group()), _QUOTED.sub("''", script))
-    if match := re.search(r"python3?\s+-m\s+([\w.]+)", script):
-        return f"python -m {match.group(1)}"
+    script = re.sub(r"\S*python3?\s+-m\s+json\.tool", "json.tool", script)
     steps = [step.split() for step in re.split(r"&&|\|\||;|\||\n", script) if step.split()]
     if not steps:
         return "Bash"
@@ -162,6 +161,8 @@ def name_command(tool: str, tool_input: str) -> str:
             words = words[1:]
         if words and words[0] in _READERS | _PRINTERS:
             reader = reader or words[0]
+        elif module := re.search(r"python3?\s+-m\s+([\w.]+)", " ".join(words)):
+            return f"python -m {module.group(1)}"
         elif words and words[0] not in _SHELL_SYNTAX and re.fullmatch(r"(?!\$\w+$)[$\w./~-]+", words[0]):
             program = words[0].rsplit("/", 1)[-1]
             args = [w for i, w in enumerate(words[1:]) if not w.startswith("-") and not (i and words[i] in _VALUE_FLAGS)]

@@ -1,0 +1,96 @@
+"""Before a call that changes a doc or a pull request, commits or pushes, save the files that a test needs to reopen the session there.
+
+A PreToolUse hook on Bash and the nn-gdocs tools, only for named agents on ned-box. Files saved: the agent's temporary files, and the uncommitted and untracked files of its worktree,
+if they changed since the session's last save. They go to ~/.local/state/nn-agents/agent_temp_files_kept/session_SESSION/TIME.tar.gz, and each
+such call gets a line in moments.jsonl beside it. Everything else can be got from the transcript, Git or Google's versions.
+agent_temp_files_delete deletes both after 90 days. The hook never stops a call: if it fails, it adds a line to
+~/.local/state/nn-agents/maintenance_manager/session-state-save-errors.log.
+"""
+
+from __future__ import annotations
+
+import fcntl
+import json
+import os
+import re
+import subprocess
+import sys
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+from typing import Any
+
+_MOMENT = re.compile(
+    r"\bgit\b[^|;&\n]*\s(?:commit|push)\b"
+    r"|\bgh\s+pr\s+(?:create|edit|ready|comment|merge|close|reopen|review)\b"
+    r"|\btask_to_pull_request\s+open\b|\bnn-merge-gate\s+merge\b"
+    r"|\b(?:doc_change_list_apply|doc_draft_apply|edit-(?:replace|replace-all|insert|append)|suggest-(?:replace|insert)|table_row_\w+|table_cell_set|entry-post)\b"
+    r"|(?:nn-gdocs|\$\{?\w+\}?)\"?(?:\s+--account\s+\w+)?\s+(?:comment|reply|create|trash)\s"
+)
+_READING_TOOL = re.compile(r"mcp__nn-gdocs__gdocs_(?:read|whoami|list_folder|probe_doc|export_md)$")
+_FILE_MAX_BYTES = 1_000_000
+
+
+def list_uncommitted_files(worktree: Path) -> list[str]:
+    """The paths, inside the worktree, of its uncommitted and untracked files, those that were deleted included."""
+    command = ["git", "--no-optional-locks", "-C", str(worktree), "status", "--porcelain", "--no-renames", "-uall", "-z"]
+    status = subprocess.run(command, capture_output=True, text=True, timeout=3, check=True).stdout
+    return [entry[3:] for entry in status.split("\0") if entry]
+
+
+def read_git(worktree: Path, *arguments: str) -> str:
+    return subprocess.run(["git", "-C", str(worktree), *arguments], capture_output=True, text=True, timeout=3, check=False).stdout.strip()
+
+
+def save_moment(call: dict[str, Any], home: Path, worktree: Path, temp: Path, now: datetime) -> None:
+    from nn.operations.maintenance.files_keep__common import KEPT_TAR_NAME, list_files_to_keep, save_kept_files, select_files_to_keep
+
+    folder = home / ".local/state/nn-agents/agent_temp_files_kept" / f"session_{call['session_id']}"
+    folder.mkdir(parents=True, exist_ok=True, mode=0o700)
+    with open(os.open(folder / "moments.jsonl", os.O_RDWR | os.O_CREAT | os.O_APPEND, 0o600), "r+", encoding="utf-8") as moments:
+        fcntl.flock(moments, fcntl.LOCK_EX)  # two calls of one session can start together
+        saves = [moment for line in moments if (moment := json.loads(line))["saved_new"]]
+        since = datetime.fromisoformat(saves[-1]["time"]).timestamp() if saves else 0.0
+        uncommitted = list_uncommitted_files(worktree)
+        files = list_files_to_keep(temp, _FILE_MAX_BYTES, since)[0]
+        files += select_files_to_keep([str(worktree / path) for path in uncommitted], _FILE_MAX_BYTES, since)[0]
+        if files:
+            name_time = now
+            while (target := folder / name_time.strftime(KEPT_TAR_NAME)).exists():
+                name_time += timedelta(seconds=1)
+            save_kept_files(home, files, target)
+        head, _, branch = read_git(worktree, "rev-parse", "HEAD", "--abbrev-ref", "HEAD").partition("\n")
+        moment = {
+            "time": now.isoformat(),
+            "session_id": call["session_id"],
+            "tool_use_id": call["tool_use_id"],
+            "saved_new": bool(files),
+            "tar": target.name if files else saves[-1]["tar"] if saves else None,
+            "worktree": str(worktree),
+            "head": head,
+            "branch": branch,
+            "uncommitted": uncommitted,
+        }
+        moments.write(json.dumps(moment) + "\n")
+
+
+def run_session_state_save_hook(call: dict[str, Any], home: Path, environment: dict[str, str], now: datetime) -> None:
+    if call["tool_name"] == "Bash":
+        is_moment = _MOMENT.search(str(call["tool_input"].get("command") or "")) is not None
+    else:
+        is_moment = not _READING_TOOL.match(call["tool_name"])
+    if not is_moment:
+        return
+    temp = Path(environment.get("TMPDIR", ""))
+    if temp.parent == home / ".local/state/nn-agents/claude_tmp":  # a named agent on ned-box
+        try:
+            save_moment(call, home, Path(environment["CLAUDE_PROJECT_DIR"]), temp, now)
+        except Exception as error:  # noqa: BLE001
+            log = home / ".local/state/nn-agents/maintenance_manager/session-state-save-errors.log"
+            log.parent.mkdir(parents=True, exist_ok=True)
+            with log.open("a", encoding="utf-8") as lines:
+                lines.write(f"{now.isoformat()} {call['session_id']} {call['tool_use_id']} {type(error).__name__}: {error}\n")
+
+
+if __name__ == "__main__":
+    if sys.platform == "linux":
+        run_session_state_save_hook(json.load(sys.stdin), Path.home(), dict(os.environ), datetime.now(UTC))
