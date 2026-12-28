@@ -65,12 +65,12 @@ def list_files_to_keep(folder: Path, max_bytes: int, changed_since: float = 0.0,
     return sorted(to_keep), sorted(unreadable)
 
 
-def save_kept_files(folder: Path, files: list[str], target: Path) -> int:
+def save_kept_files(folder: Path, files: list[str], target: Path) -> set[str]:
     """Save the files, with their paths inside the folder, as the tar file target. A file that has gone meanwhile is left out.
-    Returns how many files were saved."""
+    Returns the files that were saved."""
     target.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
     unfinished = target.parent / "unfinished"
-    saved = 0
+    saved: set[str] = set()
     try:
         with (
             open(os.open(unfinished, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "wb") as file,
@@ -84,7 +84,7 @@ def save_kept_files(folder: Path, files: list[str], target: Path) -> int:
                     continue
                 entry.type, entry.linkname, entry.size = tarfile.REGTYPE, "", len(content)  # it may have grown, or be a hard link
                 tar.addfile(entry, io.BytesIO(content))
-                saved += 1
+                saved.add(path)
         unfinished.rename(target)
     finally:
         unfinished.unlink(missing_ok=True)

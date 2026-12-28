@@ -1,4 +1,4 @@
-"""Before a call that changes a doc or a pull request, commits or pushes, save the files that a test needs to reopen the session there.
+"""Before a call that may change a doc or a pull request, commit or push, save the files that a test needs to reopen the session there.
 
 A PreToolUse hook on Bash and the nn-gdocs tools, and a SessionStart hook in the background, so that no call waits for a session's first save, which
 is the largest. Only for named agents on ned-box. Files saved: the agent's temporary files, also those in its worktree's temp/, and the uncommitted and untracked files of its worktree,
@@ -20,17 +20,13 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
+# Any run of an NN program, the merge gate or nn-gdocs counts, also one that only reads: a needless save costs less than a list of those that write.
 _MOMENT = re.compile(
     r"\bgit\b[^|;&\n]*\s(?:commit|push|merge|cherry-pick|revert)(?![\w-])"
     r"|\bgh\s+pr\s+(?:create|edit|ready|comment|merge|close|reopen|review|update-branch)\b"
     r"|\bgh\s+api\b[^|;&\n]*\s(?:(?:-X|--method)[\s=]*(?:POST|PATCH|PUT|DELETE)|-[fF]|--field|--raw-field|--input)\b"
-    r"|\btask_to_pull_request\s+open\b|\bpull_request_workflow_push\b|\b(?:apply_titles|apply_text|rename_or_move_everywhere\s+undo)\b"
-    r"|(?:\bnn-merge-gate|\$\{?\w+\}?)\"?\s+(?:merge|needed-reviews|review|codex-review|agy-review)(?![\w-])"
-    r"|\b(?:doc_change_list_apply|doc_draft_apply|edit-(?:replace|replace-all|insert|append|link)|suggest-(?:replace|insert)|entry-post|format-tables"
-    r"|link_doc_names|(?:accept|reject|delete)-suggestion|delete-dead-threads|notified_agents_change|doc_(?:owner_set|full_review_record|approval_record))\b"
-    r"|(?:nn-gdocs|\$\{?\w+\}?)\"?(?:\s+(?:--account|-a)[\s=]+\w+)?\s+(?:comment|reply|create|rename|trash)\s"
+    r"|\s-m\s+nn\.|\bnn-merge-gate\b|\bnn-gdocs\b"
 )
-_READING_TOOL = re.compile(r"mcp__nn-gdocs__gdocs_(?:read|whoami|list_folder|probe_doc|export_md)$")
 _FILE_MAX_BYTES = 1_000_000
 
 
@@ -80,7 +76,9 @@ def save_moment(call: dict[str, Any], home: Path, worktree: Path, temp: Path, no
             else:
                 uncommitted[path] = already[path]
         if files:
-            save_kept_files(home, files, target)
+            vanished = set(files) - save_kept_files(home, files, target)  # at the start of a session, the agent works while its files are saved
+            temp_paths -= vanished
+            uncommitted.update({path: "deleted" for path in uncommitted if str(worktree / path) in vanished})
         head, _, branch = read_git(worktree, "rev-parse", "HEAD", "--abbrev-ref", "HEAD").partition("\n")
         moment = {
             "time": now.isoformat(),
@@ -99,13 +97,7 @@ def save_moment(call: dict[str, Any], home: Path, worktree: Path, temp: Path, no
 
 
 def run_session_state_save_hook(call: dict[str, Any], home: Path, environment: dict[str, str], now: datetime) -> None:
-    if call["hook_event_name"] == "SessionStart":
-        is_moment = True
-    elif call["tool_name"] == "Bash":
-        is_moment = _MOMENT.search(str(call["tool_input"].get("command") or "").replace("\\\n", " ")) is not None
-    else:
-        is_moment = not _READING_TOOL.match(call["tool_name"])
-    if not is_moment:
+    if call.get("tool_name") == "Bash" and not _MOMENT.search(str(call["tool_input"].get("command") or "").replace("\\\n", " ")):
         return
     temp = Path(environment.get("CLAUDE_CODE_TMPDIR", ""))  # Claude's own process has no TMPDIR, only its shell commands do
     if temp.parent == home / ".local/state/nn-agents/claude_tmp":  # a named agent on ned-box
