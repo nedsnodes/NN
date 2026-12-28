@@ -318,7 +318,7 @@ def test_a_name_that_replaces_monospaced_text_stays_plain(google, titles, run_ok
 
 # New text in place of code. "$ " marks a line in a monospaced font, in the old and in the wanted text. Each has: how the change is made, the old lines, the
 # text to find in them, the new text, the lines after it, and what a warning says of the font: that it was kept or dropped, or None without one.
-# "unchecked" instead checks only the words and the kinds of the lines.
+# "dropped in LINE" also checks that the warning names LINE. "unchecked" instead checks only the words and the kinds of the lines.
 # Where a case is about the kinds of the lines, "* ", "  * ", "1* " and "# " mark each item, nested item, numbered item and heading in the lines after it.
 IN_PLACE_OF_CODE = {
     "item": ("edit", "$ old", "old", "- tools__contract", "<tools__contract>", "dropped"),
@@ -359,13 +359,13 @@ IN_PLACE_OF_CODE = {
         "* $ One.\n$ Two.\n* $ bravo",
         "kept",
     ),
-    "line_break_included_in_place_of_an_item": ("edit", "- $ run a\nplain", "run a\n", "run b\nPlain\n", "* $ run b\n$ Plain\nplain", "kept"),
+    "line_break_included_in_place_of_an_item": ("edit", "- $ run a\nplain", "run a\n", "run b\nPlain\n", "* $ run b\nPlain\nplain", "dropped in Plain"),
     "same_linked_item_above_a_heading": (
         "edit",
         "1. $ uv <tools__contract>\n$ uv lock",
         "1. uv tools__contract\nuv lock",
         "1. uv tools__contract\n# Next\nSome text",
-        "$ uv <tools__contract>\nNext\nSome text",
+        "1* uv <tools__contract>\n# Next\nSome text",
         "dropped",
     ),
     "same_linked_item_above_plain_lines": (
@@ -373,7 +373,7 @@ IN_PLACE_OF_CODE = {
         "1. $ uv <tools__contract>\n$ uv lock",
         "1. uv tools__contract\nuv lock",
         "1. uv tools__contract\nx\ny",
-        "1* $ uv <tools__contract>\n$ x\n$ y",
+        "1* $ uv tools__contract\n$ x\n$ y",
         "kept",
     ),
     "item_in_place_of_a_whole_block": ("edit", "$ ```\n$ code\n$ ```", "```\ncode\n```", "- it tools__contract", "* it <tools__contract>", "dropped"),
@@ -609,6 +609,7 @@ IN_PLACE_OF_CODE = {
 def test_new_text_in_place_of_code_stays_code_unless_it_makes_an_item_or_a_heading(
     google, titles, run_command, run_mcp_tool, tmp_path, how, old, find, new, after, warns
 ) -> None:
+    warns, _, named_line = (warns or "").partition(" in ")
     lines = [re.fullmatch(r"(- |  - |1\. )?(# )?(\$ )?(.*)", line).groups() for line in old.splitlines()]
     kinds = {None: False, "- ": True, "  - ": "nested bullet", "1. ": "number"}
     code = [
@@ -627,9 +628,11 @@ def test_new_text_in_place_of_code_stays_code_unless_it_makes_an_item_or_a_headi
     before = doc.fonts()
     first_start = len(f"Owner: x · {tag}\n") + 1  # the token in front of the header is the section
     first_end = first_start + len(doc.text().splitlines()[1]) + 1  # with its line break, which holds the line's kind, number and level
-    # Known gap in tools__contract, section 2: a direct edit that changes the number of lines can type the lines that stay anew, so they lose their comments.
-    # It does so where it only adds lines, and where it replaces items of two levels.
-    is_known_gap = how == "edit" and (set(find.splitlines()) <= set(new.splitlines()) or {"- ", "  - "} <= {item for item, *_ in lines})
+    # Known gap in tools__contract, section 2: outside a draft, a change of the number of lines can type the lines that stay anew, without their comments
+    # and links. It does so where it only adds lines, where it replaces items of two levels, and where the old text has a link.
+    has_two_levels = {"- ", "  - "} <= {item for item, *_ in lines}
+    has_other_number_of_lines = "draft" not in how and len(find.splitlines()) != len(new.splitlines())
+    is_known_gap = has_other_number_of_lines and (set(find.splitlines()) <= set(new.splitlines()) or has_two_levels or "<" in old)
     is_first_line_the_same = find.splitlines()[0] == new.splitlines()[0] and not is_known_gap and warns != "unchecked"
     commented = find if how in ("draft", "suggested_draft") and find in new else doc.text().splitlines()[1] if is_first_line_the_same else ""
     if commented:
@@ -664,6 +667,7 @@ def test_new_text_in_place_of_code_stays_code_unless_it_makes_an_item_or_a_headi
     # Lines of ``` are the way to get a dropped code font back, so only the warning that it was dropped names them.
     font_warnings = [warning for warning in out["warnings"] if "font" in warning]
     assert warns == "unchecked" or ["```" in warning for warning in font_warnings] == ([warns == "dropped"] if warns else []), out["warnings"]
+    assert not named_line or named_line in font_warnings[0], font_warnings
     is_suggested = how.startswith("suggest")
     assert not is_suggested or doc.fonts(accepted=False) == before
     if how == "suggested_draft":  # the IDs name every pending suggestion, those of the font too, so accepting them leaves nothing pending
