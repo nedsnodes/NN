@@ -126,6 +126,17 @@ class World:
         self.files.append({"id": doc_id, "name": name, "mimeType": DOC_TYPE, "modifiedTime": "2026-12-01T10:00:00.000Z", **fields})
         self.texts[doc_id] = f"Parent: agent_systems__AA · Owner: {owner} · Status: #raw · #edit\n\n---\n\nTHE TEXT OF {doc_id}. {text}\n"
 
+    def edit_doc(self, doc_id, text) -> None:
+        [file] = [file for file in self.files if file["id"] == doc_id]
+        file["modifiedTime"], self.texts[doc_id] = "2026-12-20T10:00:00.000Z", text
+
+    def remove_doc(self, doc_id) -> None:
+        """The doc leaves the NN folder."""
+        self.files = [file for file in self.files if file["id"] != doc_id]
+
+    def docs_copy(self) -> dict[str, str]:
+        return {path.name: path.read_text() for path in (self.paths.state_folder / "docs").iterdir()}
+
     def lines(self) -> list[dict]:
         """What checks.jsonl says about each check."""
         file = self.paths.state_folder / "checks.jsonl"
@@ -270,9 +281,8 @@ def test_a_whole_run_sends_the_agent_what_no_doc_says_yet(tmp_path):
     assert {field: line[field] for field in expected} == expected and line["time"]
     assert all(decision in json.dumps(line["items"]) for _, decision, *_ in (*SENT.values(), ON_A_PAGE))
 
-    commands = len(world.commands)
     again = world.check()
-    assert (again["output_state"], again["changed"], len(world.commands)) == ("nothing_to_check", False, commands)
+    assert (again["output_state"], again["changed"], len(world.briefs), len(world.sent)) == ("nothing_to_check", False, 1, 1)
 
 
 def part_about(text, status):
@@ -588,8 +598,8 @@ def test_only_docs_that_changed_are_read_again(world, check_again):
     _, read, seen = check_again()
     assert read == ["GONE", "MERGE", "STYLE"]
     assert seen == {"style__AA.md": world.texts["STYLE"], "merge_or_not__AA.md": world.texts["MERGE"], "gone__AA.md": world.texts["GONE"]}
-    world.files = [{**file, "modifiedTime": "2026-12-20T10:00:00.000Z"} if file["id"] == "MERGE" else file for file in world.files if file["id"] != "GONE"]
-    world.texts["MERGE"] = "A NEWER TEXT"
+    world.edit_doc("MERGE", "A NEWER TEXT")
+    world.remove_doc("GONE")
     _, read, seen = check_again()
     assert read == ["MERGE"] and seen == {"style__AA.md": world.texts["STYLE"], "merge_or_not__AA.md": "A NEWER TEXT"}
 
@@ -636,11 +646,11 @@ def test_archived_docs_are_left_out_and_a_doc_that_moves_there_loses_its_file(wo
 
 def test_a_doc_that_cannot_be_read_keeps_its_old_file_and_is_tried_again(world, check_again):
     check_again()
-    world.files[0]["modifiedTime"] = "2026-12-20T10:00:00.000Z"
-    old, world.texts["STYLE"] = world.texts["STYLE"], "A NEWER TEXT"
+    old = world.texts["STYLE"]
+    world.edit_doc("STYLE", "A NEWER TEXT")
     world.breaking = fails("read")
     result, read, seen = check_again()
-    assert result["warnings"] and read[0] == "STYLE" and seen == {"style__AA.md": old}
+    assert result["output_state"] == "checked" and result["warnings"] and read[0] == "STYLE" and seen == {"style__AA.md": old}
     world.breaking = lambda program, about: None
     result, read, seen = check_again()
     assert result["warnings"] == [] and read == ["STYLE"] and seen == {"style__AA.md": "A NEWER TEXT"}
@@ -652,6 +662,25 @@ def test_nobody_is_checked_when_the_folder_cannot_be_listed(world):
     result = world.check()
     assert (result["output_state"], result["changed"]) == ("error", False)
     assert world.briefs == [] and world.sent == [] and world.state() == (LONG_AGO, 0)
+
+
+def test_the_copy_of_the_docs_is_brought_up_to_date_when_there_is_nobody_to_check(world):
+    world.add_doc("GONE", "gone__AA")
+    world.check()
+    world.edit_doc("STYLE", "A NEWER TEXT")
+    world.remove_doc("GONE")
+    world.add_doc("NEW", "new__AA")
+    result = world.check()
+    copy = {"style__AA.md": "A NEWER TEXT", "new__AA.md": world.texts["NEW"]}
+    assert (result["output_state"], result["changed"], result["warnings"]) == ("nothing_to_check", False, []) and world.docs_copy() == copy
+
+    world.files[0]["modifiedTime"] = "2026-12-21T10:00:00.000Z"
+    world.breaking = fails("read")
+    result = world.check()
+    assert result["output_state"] == "nothing_to_check" and "style__AA" in " ".join(result["warnings"]) and world.docs_copy() == copy
+    world.breaking = fails("list-folder")
+    assert world.check()["output_state"] == "error" and world.docs_copy() == copy
+    assert world.briefs == []
 
 
 # --- the items
@@ -725,7 +754,9 @@ def test_without_an_item_to_send_nothing_is_sent_and_the_check_is_done(world, it
     world.items = items
     result = world.check()
     assert (result["output_state"], result["sent"], world.sent) == ("checked", [], [])
-    assert [line["dropped_items"] for line in world.lines()] == [sum("Nobody" in found["user_quote"] for found in items)]
+    [line] = world.lines()
+    assert line["dropped_items"] == sum("Nobody" in found["user_quote"] for found in items)
+    assert [found["user_quote"] for found in line["items"]] == [found["user_quote"] for found in items]
     assert world.state() == (OLD, 0)
 
 
@@ -879,7 +910,10 @@ def test_what_the_third_failed_try_left_for_the_next_run_is_checked_then(world):
 
 
 def test_a_damaged_state_is_an_error_and_changes_nothing(world):
-    world.check()  # an earlier run, which wrote the state and may have left a file for its lock
+    world.add_doc("GONE", "gone__AA")
+    world.check()  # an earlier run, which wrote the state and the copy of the docs, and may have left a file for its lock
+    world.edit_doc("STYLE", "A NEWER TEXT")
+    world.remove_doc("GONE")
     world.chat(types("Always use tabs.", OLD))
     world.state_file.write_text("{damaged")
     before = world.everything()
@@ -888,11 +922,14 @@ def test_a_damaged_state_is_an_error_and_changes_nothing(world):
 
 
 def test_a_second_run_at_the_same_time_is_busy_and_changes_nothing(world):
+    world.add_doc("GONE", "gone__AA")
     world.chat(types("Always use tabs.", OLD))
     second = []
 
     def start_another_run(program, about):
         if program == "mini-agent" and not second:
+            world.edit_doc("STYLE", "A NEWER TEXT")
+            world.remove_doc("GONE")
             before, commands = world.everything(), len(world.commands)
             second.append(world.check())
             second.append((world.everything() == before, len(world.commands) - commands))
