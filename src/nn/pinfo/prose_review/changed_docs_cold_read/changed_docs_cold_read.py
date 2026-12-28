@@ -11,8 +11,8 @@ already due at a run at least 20 hours earlier and has had no read since.
 
 This job also makes the full reads of docs that have settled. That is so for the kinds in FULL_READ_KINDS. A doc has settled if no more than
 30 of its words have changed since a run at least 20 hours earlier, whose text the job keeps in kept_texts.json. It is then due for a full read
-if more than 30 of its words changed since its last one, or if it had none. A doc that is due for both reads gets only the full one, or
-the fast one if the full one failed or had no place.
+if more than 30 of its words changed since its last one, or if it had none, unless Drive says that the present text has had one. A doc that is
+due for both reads gets only the full one, or the fast one if the full one failed or had no place.
 
 In 20 hours, run makes at most MAX_FULL_READS full reads, one after another, and then at most MAX_FAST_READS fast ones. Full reads go first to
 the docs that agents read most often (read_use_counts), and fast reads to those with the most changed words.
@@ -263,14 +263,10 @@ def check_doc(outside: Outside, file: dict[str, Any], kept: KeptText | None, now
     if kept is None or count_words_changed(kept.text, text) > MAX_WORDS_CHANGED:
         kept = KeptText(text, now.isoformat())
     if now - datetime.fromisoformat(kept.since) >= A_DAY:
+        in_drive = ((file.get("drive_values") or {}).get("last_full_review") or {}).get("fingerprint")
         old_text = find_last_full_read(snapshot).get("full_read_text")
         full = due_for("full", old_text or "")
-        if old_text is None:  # then only Drive can say whether this text has had its full read
-            in_drive = ((file.get("drive_values") or {}).get("last_full_review") or {}).get("fingerprint")
-            is_due = in_drive is None or in_drive != check["fingerprint"]
-        else:
-            is_due = full.words_changed > MAX_WORDS_CHANGED
-        if is_due:
+        if (old_text is None or full.words_changed > MAX_WORDS_CHANGED) and (in_drive is None or in_drive != check["fingerprint"]):
             due.append(full)
     return kept, due
 
