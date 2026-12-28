@@ -19,8 +19,8 @@ def _suggested(kind: str, inside: str = "") -> str:
 HEADING = '<w:pStyle w:val="Heading2"/>'
 
 
-def _paragraph(*runs: str, style: str = "", line_break: str = "", kind_change: str = "") -> str:
-    return f"<w:p><w:pPr>{style}<w:rPr>{line_break}</w:rPr>{kind_change}</w:pPr>{''.join(runs)}</w:p>"
+def _paragraph(*runs: str, style: str = "", line_break: str = "", more: str = "") -> str:
+    return f"<w:p><w:pPr>{style}<w:rPr>{line_break}</w:rPr>{more}</w:pPr>{''.join(runs)}</w:p>"
 
 
 def _in_list(list_id: int) -> str:
@@ -33,7 +33,7 @@ def _item(words: str, list_id: int) -> str:
 
 def _changed_kind(words: str, *, old: str = "", new: str = "") -> str:
     """A paragraph whose kind a pending suggestion changes. Normal text has an empty style."""
-    return _paragraph(_run(words), style=new, kind_change=_suggested("pPrChange", f"<w:pPr>{old}</w:pPr>"))
+    return _paragraph(_run(words), style=new, more=_suggested("pPrChange", f"<w:pPr>{old}</w:pPr>"))
 
 
 def _inserted(words: str) -> str:
@@ -56,8 +56,21 @@ def _row(*cells: str, change: str = "") -> str:
     return f"<w:tr><w:trPr>{change}</w:trPr>{''.join(cells)}</w:tr>"
 
 
+def _suggested_row(kind: str, *words: str) -> str:
+    marked = _inserted if kind == "ins" else _deleted
+    return _row(*(_cell(_paragraph(marked(cell), line_break=_suggested(kind))) for cell in words), change=_suggested(kind))
+
+
 def _row_with_added_middle(left: str, added: str, right: str) -> str:
-    return _row(_cell(_paragraph(_run(left))), _cell(_paragraph(_run(added)), change=_suggested("cellIns")), _cell(_paragraph(_run(right))))
+    middle = _cell(_paragraph(_inserted(added), line_break=_suggested("ins")), change=_suggested("cellIns"))
+    return _row(_cell(_paragraph(_run(left))), middle, _cell(_paragraph(_run(right))))
+
+
+def _inserted_link(words: str) -> str:
+    """A link in the form of a field, as a suggestion can insert it."""
+    begin, separate, end = (f'<w:r><w:fldChar w:fldCharType="{part}"/></w:r>' for part in ("begin", "separate", "end"))
+    address = _run('HYPERLINK "https://example.com/bob"', tag="w:instrText")
+    return _suggested("ins", f"{begin}{address}{separate}{_run(words)}{end}")
 
 
 # In the form of a real export of Google's.
@@ -77,10 +90,13 @@ FULL_BODY = "".join(
         _paragraph(_deleted("Gone paragraph."), line_break=_suggested("del")),
         _paragraph(_run("Semi"), line_break=_suggested("ins")),
         _paragraph(_run("colon")),
+        _paragraph(_run("Rain"), line_break=_suggested("del")),
+        _paragraph(_run("bow")),
+        _paragraph(_run("Ask "), _inserted_link("Bob "), _run("now.")),
         _table(
             _row(_cell(_paragraph(_run("Name"))), _cell(_paragraph(_run("para")), _paragraph(), _item("item", 1))),
-            _row(*(_cell(_paragraph(_inserted(words), line_break=_suggested("ins"))) for words in ("Added", "row")), change=_suggested("ins")),
-            _row(*(_cell(_paragraph(_deleted(words), line_break=_suggested("del"))) for words in ("Gone", "row")), change=_suggested("del")),
+            _suggested_row("ins", "Added", "row"),
+            _suggested_row("del", "Gone", "row"),
         ),
         _paragraph(_run("Between.")),
         _table(_row_with_added_middle("Left", "middle", "right"), _row_with_added_middle("Up", "level", "down")),
@@ -93,15 +109,23 @@ FULL_BODY = "".join(
 )
 START = ["## Part one", "Plain text, see Anna.", "- A bullet", "- A number", "One two"]
 WITHOUT_SUGGESTIONS = [
-    *(*START, "Keep old words.", "After it.", "Gone paragraph.", "Semicolon"),
+    *(*START, "Keep old words.", "After it.", "Gone paragraph.", "Semicolon", "Rain", "bow", "Ask now."),
     *("Name | para - item", "Gone | row", "Between.", "Left | right", "Up | down"),
     *("Text to heading", "## Heading to text", "Text to item", "- Item to text", "Last."),
 ]
 WITH_ALL_ACCEPTED = [
-    *(*START, "Keep new words.", "Added paragraph.", "After it.", "Semi", "colon"),
+    *(*START, "Keep new words.", "Added paragraph.", "After it.", "Semi", "colon", "Rainbow", "Ask Bob now."),
     *("Name | para - item", "Added | row", "Between.", "Left | middle | right", "Up | level | down"),
     *("## Text to heading", "Heading to text", "- Text to item", "Item to text", "Last."),
 ]
+TWO_TABS = "".join(
+    [
+        _paragraph(_run("First tab."), more="<w:sectPr/>"),
+        _paragraph(_run("Second "), _inserted("new "), _run("tab.")),
+        _table(_row(_cell(_paragraph(_run("Old"))), _cell(_paragraph(_run("row")))), _suggested_row("ins", "Added", "row")),
+        _paragraph(_run("Last.")),
+    ]
+)
 
 
 @pytest.fixture
@@ -156,8 +180,10 @@ def test_a_date_without_a_time_is_wrong_usage(google, doc, run_command, capsys) 
         (FULL_BODY, [], WITHOUT_SUGGESTIONS),
         (FULL_BODY, ["--pending_suggestions", "apply"], WITH_ALL_ACCEPTED),
         (_changed_kind("Text to heading", new=HEADING), [], ["Text to heading"]),
+        (TWO_TABS, [], ["First tab.", "Second tab.", "Old | row", "Last."]),
+        (TWO_TABS, ["--pending_suggestions", "apply"], ["First tab.", "Second new tab.", "Old | row", "Added | row", "Last."]),
     ],
-    ids=["rejected", "accepted", "only_a_suggested_heading"],
+    ids=["rejected", "accepted", "only_a_suggested_heading", "two_tabs_rejected", "two_tabs_accepted"],
 )
 def test_the_text_of_a_version(google, doc, run_command, body, options, expected) -> None:
     doc.old_versions = [("1", OLDEST, body)]
