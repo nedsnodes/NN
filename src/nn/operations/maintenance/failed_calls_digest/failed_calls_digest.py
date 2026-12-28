@@ -6,7 +6,8 @@ the kind, and the error with its variable parts removed), and a repeat is a sign
 or more agents. Routine kinds are only counted: lint and test failures (the normal edit loop), permission denials
 (transcript_sweep already flags those) and commands that Claude Code killed as it shut down. A cheap model (the
 failed-calls-digest mini-agent, NN Mini-Agent__hld) then merges signatures that are the same mistake, names each repeat, and suggests a fix: a tool change, or a line in the
-agent's instructions. Its answer is checked against the signatures it was given, and code recounts every repeat.
+agent's instructions. A repeat that it finds to be no mistake, such as a search without a match, is only logged.
+Its answer is checked against the signatures it was given, and code recounts every repeat.
 
 A known-repeats file (~/.local/state/nn-agents/maintenance_manager/failed-calls-known.json) keeps a repeat from being
 posted again for KNOWN_KEEP. It holds a key coarser than the signature (build_known_key), and a repeat is new only when
@@ -65,6 +66,7 @@ MAX_CALLS_PER_SIGNATURE = 3  # examples per signature in the model's brief
 # Kinds. ROUTINE_KINDS are counted, never sent to the model or posted.
 LINT, TEST, DENIAL, SHUTDOWN = "lint", "test", "denial", "shutdown"
 ROUTINE_KINDS = frozenset({LINT, TEST, DENIAL, SHUTDOWN})
+NO_MISTAKE = "none"  # the model's fix_place for a repeat that needs no fix: logged, never posted
 CLI_USAGE, TOOL_INPUT, STALE_EDIT, TRACEBACK, TIMEOUT, BLOCKED, EXIT_STATUS, OTHER = (
     "cli_usage",
     "tool_input",
@@ -326,7 +328,7 @@ def check_answer(answer: Any, groups: dict[str, SignatureGroup]) -> tuple[list[R
             continue
         claimed.update(signatures)
         times = sorted(f.time for f in failures)
-        fix_place = item.get("fix_place") if item.get("fix_place") in ("tool", "instructions") else "unsure"
+        fix_place = item.get("fix_place") if item.get("fix_place") in ("tool", "instructions", NO_MISTAKE) else "unsure"
         repeats.append(
             Repeat(
                 name=str(item.get("name") or signatures[0])[:120],
@@ -466,7 +468,8 @@ def run_failed_calls_digest(paths: DigestPaths, now: datetime, hours: int, run: 
             )
     for repeat in repeats:
         keys = [f.known_key for sig in repeat.signatures for f in groups[sig].failures]
-        repeat.new = sum(key not in known for key in keys) * 2 > len(keys)  # mostly unknown: a known mistake in new wording stays quiet
+        mostly_unknown = sum(key not in known for key in keys) * 2 > len(keys)  # a known mistake in new wording stays quiet
+        repeat.new = mostly_unknown and repeat.fix_place != NO_MISTAKE
     new = [r for r in repeats if r.new]
     new_skipped = [s for s in sweep["skipped_lines"] if skipped_lines_key(s) not in known]
     stamp = now.isoformat(timespec="seconds")
@@ -534,7 +537,7 @@ def run_failed_calls_digest_cli(
         prog="uv run python -m nn.operations.maintenance.failed_calls_digest",
         description=(
             "Group the last day's failed tool calls in ned-box and Mac NN transcripts by agent and kind, have a cheap model name the "
-            "repeats (the same mistake 2+ times or by 2+ agents), and post new repeats, the number of transcript lines that couldn't be read in each file, and "
+            "repeats (the same mistake 2+ times or by 2+ agents), and post new repeats that need a fix, the number of transcript lines that couldn't be read in each file, and "
             "what the search for signs of solved root causes finds (root_cause_signs), "
             "to maintenance_manager and efficiency_manager. "
             "Exit 0 if there was nothing to post, 1 if new repeats, unreadable lines, signs, or a digest that an earlier run couldn't send, were posted "
