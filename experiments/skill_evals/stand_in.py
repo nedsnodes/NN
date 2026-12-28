@@ -411,7 +411,7 @@ def post_review(command: str, case: str, head: str) -> tuple[dict, int]:
 
 
 def needed_reviews(case: str, pr: dict, dry_run: bool) -> int:
-    """Run the reviews that pull_request_needed_reviews would run, without its tie-break."""
+    """Run the reviews that pull_request_needed_reviews would run, without its tie-break. Claude's doesn't wait for codex's here."""
     head = pr["headRefOid"]
 
     def verdicts(reviews: list[dict]) -> dict[str, str]:
