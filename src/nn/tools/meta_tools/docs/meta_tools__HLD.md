@@ -65,14 +65,14 @@ Meta-tools built on the runner live on disk as data, not as separate MCP tools. 
 
 The names are working labels. The ranking is provisional until the user has corrected agent\_jobs\_\_list (Drive only). The shares are of what NN's Claude sessions on ned-box cost, measured over two periods. Ranks 1 to 4 and 6 come from a sample of jobs from 2026-12-09 to 12-25, when the cost was about $141 a day. Ranks 5, 7 and 8 come from all sessions from 2026-12-21 to 12-26, at about $350 a day. To turn a share into dollars, use its own period's cost.
 
-The best candidates are long jobs with many mechanical steps, built as a `smart_meta_tool`: code does the mechanical steps, and a mini-agent does only the judgment. A mini-agent that does every step saves much less.
+No kind of job on agent\_jobs\_\_list (Drive only) is known to pay clearly when an agent hands the whole job to a mini-agent. If one is tried, choose a long job with many mechanical steps, and let code do those steps and a mini-agent only the judgment: a mini-agent that does every step saves much less.
 
-In the table, Opus or Sonnet is the model that the mini-agent runs on. Each saving is a ceiling, and the real one will be lower. It assumes that every run succeeds, that Sonnet needs no more turns than Opus, and that a mechanical step costs as much as a judgment one. The ratio is worked out as in §2. Ranks 1 and 2 get a ratio only from a trial of a cheap prototype, because nobody knows yet how much of the ceiling a real tool would save.
+In the table, Opus or Sonnet is the model that the mini-agent runs on. Each saving is a ceiling, and the real one will be lower. It assumes that every run succeeds, that Sonnet needs no more turns than Opus, and that a mechanical step costs as much as a judgment one. The ratio is worked out as in §2. Ranks 1 and 2 have no ratio, because no trial has shown how much of the ceiling a real tool would save. Their verdicts rest on a later count, of 102 merged pull requests from 2026-12-25 to 12-27, so its shares differ from the ceilings, which also hold other work of the same kind.
 
 | **Rank** | **Candidate** | **Kind, and what it would extend** | **Most it could save, as a share of NN's cost** | **Verdict** |
 | --- | --- | --- | --- | --- |
-| 1 | get\_pull\_request\_approved: judge a review's findings and fix the real ones | `smart_meta_tool`; it would call the review tools NN has | 5% on Opus, 7% on Sonnet (the job is 11%) | Try it first, on old review rounds, with the pass mark set before the first run. Nearly all of these jobs use something that the agent handing over the job already knows, so the brief decides whether it works. |
-| 2 | build\_code\_change: write or change a program with its tests | `smart_meta_tool`, or a `mini_agent` with a brief | 8% on Opus, 12% on Sonnet (the job is 20%) | Try it second. It has the largest ceiling and the largest risk: weaker code brings more review rounds. |
+| 1 | get\_pull\_request\_approved: judge a review's findings and fix the real ones | `smart_meta_tool`; it would call the review tools NN has | 5% on Opus, 7% on Sonnet (the job is 11%) | Not now. In 102 pull requests that merged code, the author's work from the first commit to the merge was about 12% of what `NN`'s Claude sessions cost, counting only the author's own session. That is the most that handing it over could save, before the mini-agent's own cost, and the mini-agent would have to know the design. Look again if a test on old review rounds shows that a mini-agent with a brief settles the findings as well as the author does. |
+| 2 | build\_code\_change: write or change a program with its tests | `smart_meta_tool`, or a `mini_agent` with a brief | 8% on Opus, 12% on Sonnet (the job is 20%) | Not now. In the same 102 pull requests, the work up to the first commit took 3 turns and $0.40 in the middle case, and 2.6% of the cost in all; those with 5 or more turns made up 1.6%. Look again if first builds of 5 or more turns pass 5% of the cost, or if Sonnet is shown to build as well as Opus in as many turns. |
 | 3 | cold\_read\_and\_fix: sort the readers' findings and write the fixes | `smart_meta_tool`; extends run\_cold\_read | 1.4% on Opus, 2.1% on Sonnet (the job is 4%) | Later. If it saves half of that, the ratio is between 1 and 3, depending on how much NN spends. |
 | 4 | rename\_or\_move\_everywhere | `smart_meta_tool` | 2.2% on Opus, 2.7% on Sonnet (the job is 5%) | Built, as a tool with a skill and no mini-agent: see section 13 of tools\_\_contract (Drive only). |
 | 5 | Clean up after a merge: update \~/NN, and delete the branches that the pull request has finished with | `meta_tool`; a new command in task\_to\_pull\_request | 0.6 to 1.4% | Below the bar as a new command: ratio about 1.2 to 2.7 (300 lines with tests). Its owner, git\_and\_github\_manager, may find a cheaper way. |
@@ -85,10 +85,13 @@ Don't build these, because each would save too little:
 - Setting the Status line when an agent starts or parks: agents nearly always do it in the same turn as something else.
 - One command for lint, tests, commit and push: agents already join these in one shell command.
 - A hook that names doc\_change\_list\_apply at the second single Docs edit: its ratio is about 1. Look again if single Docs edits become much more common.
-- A command that replaces several texts in files, each checked to occur once: agents write about 890 such scripts a day, but a command would remove only the few lines around the texts, about $0.80 a day. Its ratio is below 1.
+- A command that replaces several texts in files, each checked to occur once: agents do this in about 1,560 turns a day, but a command would remove only the few lines around the texts, about $2 a day. Its ratio is below 3. Look again if such scripts begin to fail often; 1.4% do.
 - locate-then-show, branch-read and pr-context: most of their chains have only two steps.
 - research\_question: Claude Code's Explore subagent already does its read-only part.
 - Starting from a handoff doc: most of its cost is loading the agent's context in the first turn, which a meta-tool can't remove. Shorter instructions can.
+- A way for ned-box's agents to look at the Mac: they ask nn-leader for it about 5 times a day, mostly to run or install something, which a view wouldn't replace. Look again if they mostly ask to see something.
+- Sending messages in the background, so that nn-leader doesn't wait: our own hook takes under a second when the other agent runs. The rest is Claude Code's permission check or Remote Control, which a tool of ours can't shorten.
+- Stopping messages that lead to nothing: about 165 a day end without a tool call, and together they cost about $10 a day. Code can't tell them from the others beforehand.
 
 ### 4.1 The Job, Its Skill and Its Meta-Tool
 
@@ -98,6 +101,15 @@ A job on agent\_jobs\_\_list (Drive only) that has a meta-tool also gets a skill
 - The job list will get a column that names the skill and the meta-tool that cover each job today, if any.
 - A job gets a skill only when it has a meta-tool, or fixed steps that agents get wrong. Jobs such as think\_with\_user get none. Each description adds about 90 tokens to every session.
 - When a candidate is built, its skill, if it needs one, is part of it. Its trial also counts how often agents use it without being told to.
+
+### 4.2 Small Tools Proposed
+
+nn-leader decides on these. Each extends a program that `NN` has, and none needs a model. The value is `NN_value` as [NN\_glossary](../../../pinfo/glossaries/docs/NN_glossary.md) defines it, a rough estimate.
+
+- Check for the Git & GitHub doc: needed-reviews stops before the first review when a change touches Git, merge or review code and the description names no such doc. Value 1,200 to 4,200. Owner: code\_review\_system\_manager.
+- Second look at the same commit: a reviewer whose request the author declined reviews the same commit again once the description has changed. Today the author pushes an empty commit, and every reviewer starts again. Value 1,500 to 2,300. Owner: code\_review\_system\_manager.
+- Stretch of a session: transcript\_search prints what a session did between two times or around one tool call, with long results cut. Value 350 to 750. Owner: maintenance\_manager.
+- One answer format: nn-gdocs read answers in JSON also with --lines\_with, or says plainly that its answer is text. Agents parse that text as JSON about 28 times a day. Value 330 to 530. Owner: tools\_manager.
 
 ## 5. State Machine Language
 
