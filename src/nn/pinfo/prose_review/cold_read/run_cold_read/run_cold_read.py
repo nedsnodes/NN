@@ -263,7 +263,9 @@ def add_sentence_ids(text: str) -> str:
             starts += [end.end() for end in SENTENCE_END.finditer(block) if not (end[0][0] == "." and NO_SENTENCE_END.search(block[: end.start()]))]
         return "".join(f"[s{next(ids)}] {block[start:stop]}" for start, stop in itertools.pairwise([*starts, len(block)]))
 
-    return FENCED_BLOCK_OR_LINE.sub(tag, "\n".join(text.splitlines())) + "\n"
+    # nn-gdocs read gives a line break in a table cell as \x0b, which splitlines splits at too, so a row is kept whole.
+    lines = [part for line in text.split("\n") for part in ([line] if TABLE_ROW.fullmatch(line) else line.splitlines() or [""])]
+    return FENCED_BLOCK_OR_LINE.sub(tag, "\n".join(lines)) + "\n"
 
 
 def clean_anchor(anchor: object) -> str:

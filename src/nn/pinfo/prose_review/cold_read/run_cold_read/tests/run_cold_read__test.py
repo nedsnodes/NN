@@ -767,6 +767,15 @@ def test_a_table_row_is_one_sentence(tool):
     assert f"{rows}[s3] | Read it. [s4] Then stop.\n[s5] The last line." in tool.briefs["fast-clarify"]
 
 
+def test_a_table_row_with_a_line_break_in_a_cell_is_one_sentence_and_a_quote_across_the_break_is_placed(tool):
+    """nn-gdocs read gives a line break in a cell as a vertical tab."""
+    quote = "Read it.\x0bThen stop"
+    tool.read |= {"text": f"| {quote}. | One |\nThe last line.\n"}
+    _, result = tool.doc(records={"fast-clarify": answered(finding(quote))})
+    assert f"[s1] | {quote}. | One |\n[s2] The last line." in tool.briefs["fast-clarify"]
+    assert [change["find"] for change in tool.changes()] == [quote] and result["unplaced"] == []
+
+
 def test_a_code_block_is_one_sentence_whatever_its_lines_hold(tool):
     first = "```bash\n# A note\nRun it. Then stop.\n\n1. Run it again.\n| One. | Two. |\n```\n"
     second = "~~~\nLook. Then go on.\n~~~\n"
