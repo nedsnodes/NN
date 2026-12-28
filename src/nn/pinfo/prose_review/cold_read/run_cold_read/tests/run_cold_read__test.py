@@ -469,6 +469,11 @@ def test_the_comment(tool, argv, confidence, comment):
     assert [change["text"] for change in tool.changes()] == [comment]
 
 
+def test_an_unplaced_finding_says_when_the_reader_was_unsure(tool):
+    _, result = tool.file(records={"fast-clarify": answered(finding("nowhere", "why", "unsure"))})
+    assert [item["problem"] for item in result["unplaced"]] == ["why (the reader was unsure)"]
+
+
 # What a reader is given
 
 
