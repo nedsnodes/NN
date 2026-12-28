@@ -46,7 +46,6 @@ from nn.agent_systems.agent_session_fork import AgentSessionForkError, fork_agen
 from nn.pinfo.docs_system.documentation_expert.documentation_expert_shared import (
     CACHE_LIFETIME_S,
     DOCUMENTATION_EXPERT_CONFIG,
-    DOCUMENTATION_EXPERT_DEFAULT_MODEL,
     DOCUMENTATION_EXPERT_REBUILD_CONTEXT_TOKENS,
     DOCUMENTATION_EXPERT_REFRESH_COMMAND,
     EXPERT_ENVIRONMENT,
@@ -392,8 +391,8 @@ def build_documentation_expert_refresh_parser() -> argparse.ArgumentParser:
     parser.add_argument("--no-fetch", action="store_true", help="use ~/NN's origin/main as it is, without git fetch")
     parser.add_argument(
         "--model",
-        default=DOCUMENTATION_EXPERT_DEFAULT_MODEL,
-        help=f"the expert's model (default {DOCUMENTATION_EXPERT_DEFAULT_MODEL}); a change forces a rebuild",
+        default=DOCUMENTATION_EXPERT_CONFIG.default_model,
+        help=f"the expert's model (default {DOCUMENTATION_EXPERT_CONFIG.default_model}); a change forces a rebuild",
     )
     parser.add_argument(
         "--home",

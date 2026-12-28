@@ -41,7 +41,6 @@ from nn.pinfo.docs_system.documentation_expert.documentation_expert_refresh impo
 from nn.pinfo.docs_system.documentation_expert.documentation_expert_shared import (
     DOCUMENTATION_EXPERT_ASK_COMMAND,
     DOCUMENTATION_EXPERT_CONFIG,
-    DOCUMENTATION_EXPERT_DEFAULT_MODEL,
     DOCUMENTATION_EXPERT_REFRESH_COMMAND,
     EXPERT_ENVIRONMENT,
     DocumentationExpertError,
@@ -208,7 +207,7 @@ def prepare_warm_session(
             refresh_documentation_expert(
                 paths,
                 config,
-                state["model"] if is_session_usable(config, state) else DOCUMENTATION_EXPERT_DEFAULT_MODEL,
+                state["model"] if is_session_usable(config, state) else config.default_model,
                 refresh_output,
                 rebuild=False,
                 fetch=True,

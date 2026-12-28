@@ -29,10 +29,6 @@ Runner = Callable[..., subprocess.CompletedProcess]
 
 DOCUMENTATION_EXPERT_ASK_COMMAND = "ask_docs"
 DOCUMENTATION_EXPERT_REFRESH_COMMAND = "uv run --project ~/NN python -m nn.pinfo.docs_system.documentation_expert.documentation_expert_refresh"
-# Opus 5.5 answered 27 of 27 graded test questions correctly (Sonnet 5.5: 25 of 27) for about $0.065 a question.
-# Its successor Opus 5.6, at the same price, replaced it untested (the user, 2026-12-21: "any place where we say to use
-# 5.5, we should update to say use 5.6").
-DOCUMENTATION_EXPERT_DEFAULT_MODEL = "claude-opus-5-6"
 # Rebuild from scratch rather than add a diff that would take the warm context past this line. 400,000 is the user's guess at the
 # best size for every named agent (2026-12-24, in place of 800,000), not yet tested; to change it, change only this number. It
 # holds only with EXPERT_ENVIRONMENT below: by default Claude Code compacts a headless session on a 1M-token model at about 367,000
@@ -89,6 +85,7 @@ class SystemExpertConfig:
     corpus_files: tuple[str, ...]  # read as well as the manifest's files
     system_prompt_file: Path
     corpus_manifest: str  # docs_export's manifest: the list of exported docs
+    default_model: str
 
     @property
     def home(self) -> Path:
@@ -112,6 +109,9 @@ DOCUMENTATION_EXPERT_CONFIG = SystemExpertConfig(
     corpus_files=("AGENTS.md", "README.md", ".agents/skills/merge/SKILL.md"),
     system_prompt_file=DOCUMENTATION_EXPERT_SYSTEM_PROMPT_FILE,
     corpus_manifest=MANIFEST_REL_PATH.as_posix(),
+    # Opus 5.5 answered 27 of 27 graded test questions correctly (Sonnet 5.5: 25 of 27) for about $0.065 a question.
+    # Opus 5.6, its successor at the same price, hasn't been tested on them.
+    default_model="claude-opus-5-6",
 )
 
 
@@ -211,7 +211,7 @@ def fingerprint_expert(config: SystemExpertConfig, model: str) -> str:
     # The reading list is written in the config, so an edit to it changes no commit that a refresh would see.
     # A manifest that moved can't be read in the commit of an older session, so no refresh could compare the two.
     # The default model counts too, so that the next ask after a change of it rebuilds the expert on the new one.
-    parts = [*build_claude_arguments(config, model), *config.corpus_files, config.corpus_manifest, DOCUMENTATION_EXPERT_DEFAULT_MODEL]
+    parts = [*build_claude_arguments(config, model), *config.corpus_files, config.corpus_manifest, config.default_model]
     return hashlib.sha256(json.dumps(parts).encode()).hexdigest()[:16]
 
 
