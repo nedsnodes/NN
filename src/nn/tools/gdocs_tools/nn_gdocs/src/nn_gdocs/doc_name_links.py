@@ -107,7 +107,8 @@ class CodeFontVerdict:
             f'[{{"op": "replace", "find": "OLD-LINES\\n", "text": ""}}, {{"op": "insert_after", "find": "WORDS-ABOVE", "text": "{lines}", "ends_list": true}}]. '
             "OLD-LINES are these lines as the doc has them now, and WORDS-ABOVE the last words that stand above them, enough of them to stand only "
             'there in the doc. If OLD-LINES end the doc, find "\\nOLD-LINES". Run it with --dry-run first, and without it only if both changes are would_apply: '
-            "one of them alone would delete the lines or leave them there twice."
+            "one of them alone would delete the lines or leave them there twice. But if an open comment stands on OLD-LINES, leave them as they are: "
+            "it would lose its words."
         )
         if self.code_font == "kept":
             first = f"- If it isn't code, first {take_back}. Then OLD-LINES below are the lines that it was to replace.\n" if is_suggested else ""

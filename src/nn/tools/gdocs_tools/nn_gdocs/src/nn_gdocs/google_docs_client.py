@@ -1076,6 +1076,7 @@ class Replacement:
     lines_above: int = 0  # how many of those stand above narrowed,
     lines_below: int = 0  # and below it
     added_lines: range | None = None  # with a line of code in the target, if all of its lines that have text stay: the numbers of the new ones
+    font_beside: CodeFontVerdict | None = None  # with unchanged lines that can't be left out: what becomes of the font, if code_font can't say it
     only_takes_lines: bool = False  # with a line of code in the target, and all new lines were there before
 
     @property
@@ -1114,7 +1115,7 @@ class Replacement:
         is_whole_end = len(words) - 1 not in changed or last.at_text_end or (last.at_start and not words[-1].text)
         # The paragraphs whose font new lines take: see build_requests.
         landings = replaced if len(lines) == len(words) else words[-1:] if len(lines) == 1 else [words[0], words[-1]]
-        in_code = [w for w in landings if w in unfenced and (self._is_code(w) if w.text else self._is_empty_code_line(w))]
+        in_code = [w for w in landings if w in unfenced and self._is_code(w)]
         if not (is_whole_start and is_whole_end and in_code):
             return None
         items, headings = self.list_lines | self.numbers.items | self.numbers.new_lists, set(self.headings)
@@ -1168,13 +1169,13 @@ class Replacement:
         return "\n" not in text and _line_stays(self.find, text, text, self.target, place, at_start=self.first.at_start, preserve_link=keeps_link)
 
     def _is_code(self, words: TextRange) -> bool:
+        """Whether these words of one paragraph are code, or an empty paragraph has the look of code."""
+        if not words.text:
+            place = self._place_at(words.start_index)
+            return place.at_start and place.at_text_end and self._lands_in_code(words.start_index, words.end_index)
         body = _tab_body(self.raw, self.tab_id, self.tab_id_only)
         is_term = self.names is not None and self.names.takes_green(text_around(body, words.start_index, words.end_index))  # it has the font of code
         return has_code_font(body, words) and not is_term
-
-    def _is_empty_code_line(self, words: TextRange) -> bool:
-        place = self._place_at(words.start_index)
-        return place.at_start and place.at_text_end and self._lands_in_code(words.start_index, words.end_index)
 
     @property
     def font_to_tell(self) -> CodeFontVerdict | None:
@@ -1183,6 +1184,8 @@ class Replacement:
             return self.verdict if self._lands_in_code(self.target.start_index, self.target.end_index) else None
         if self.narrowed:
             return self.narrowed.font_to_tell
+        if self.font_beside:
+            return self.font_beside if self.font_beside.in_doubt else None
         if not self.code_font:
             return None
         new = self._replaced_lines if self.added_lines is None else self.added_lines
@@ -1309,6 +1312,23 @@ class Replacement:
         """Whether new lines between the first and the last are more items of the list that both are in."""
         return self.first.bulleted and self.last.bulleted and not self.is_marked and not self.ends_list
 
+    def _gives_same_kinds(self, narrowed: Replacement, above: int, below: int) -> bool:
+        """Whether each new line gets the same kind of paragraph if the lines that stay, above and below narrowed, are left out.
+
+        Of the whole change, the first new line keeps the kind of the first paragraph, and the last one that of the last. Others without a mark are
+        normal text, or items if the change is inside one list.
+        """
+        if self._continues_list:
+            return narrowed._continues_list
+        old, new = narrowed.target.text.count("\n") + 1, narrowed.plain_text.count("\n") + 1
+        first, last = narrowed.first.kind, narrowed.last.kind
+        if new == 1:
+            return not below or last == ("normal_text" if above else first) != ""
+        keeps_first = not above or first == "normal_text" or 0 in narrowed.marked_lines
+        is_normal = old == 1 or narrowed.restyles_last_paragraph  # below the first line in one paragraph, new lines are normal text by themselves
+        has_kind = last == "normal_text" or new - 1 in narrowed.marked_lines or is_normal == (below > 0 or self.restyles_last_paragraph)
+        return keeps_first and has_kind
+
     @property
     def _lines_below_first(self) -> int:
         """How many of the lines between the first and the last are numbered ones that go in below the first paragraph, to join its list."""
@@ -1409,8 +1429,8 @@ class Replacement:
         italic that only some of the old words have.
         """
         body = _tab_body(self.raw, self.tab_id, self.tab_id_only)
-        code_look = code_look_at(body, words.end_index - 1)
         paragraph = self._words[-1] if words is self.target else words  # the one that the text goes in
+        code_look = code_look_at(body, words.end_index - bool(paragraph.text))
         code_look = code_look if code_look and self._is_code(paragraph) else None
         return build_replace_requests(
             words,
@@ -1583,11 +1603,17 @@ def plan_replacement(
             # only beside one of them. Nor if the doc has such a mark as typed text, which becomes a real one.
             stay = all(planned._outer_line_stays(n, old_lines, new_lines) for n in left_out & planned.marked_lines)
             has_same_numbers = {n + above for n in narrowed.numbers.lines} == planned.numbers.lines - left_out
-            # New lines without a mark join a list only if the whole change, with the lines that are left out, is inside it.
             joins_list = len(new) > 1 and narrowed._continues_list and not planned._continues_list
+            narrowed = replace(narrowed, ends_list=joins_list)  # it does only if the whole change, with the lines that are left out, is inside the list
             is_same_kind = narrowed.is_marked or not left_out & planned.marked_lines or narrowed.first.kind == narrowed.last.kind == "normal_text"
-            if stay and has_same_numbers and is_same_kind and not (joins_list and last.bulleted):
-                return replace(planned, narrowed=replace(narrowed, ends_list=joins_list), lines_above=above, lines_below=below)
+            if stay and has_same_numbers and is_same_kind and planned._gives_same_kinds(narrowed, above, below):
+                return replace(planned, narrowed=narrowed, lines_above=above, lines_below=below)
+            in_first = not above and planned._is_code(planned._words[0])  # the first new line keeps the font of code there
+            if len(new) == 1 and not above and planned.code_font != "dropped":  # it goes in at the first paragraph alone
+                planned = replace(planned, font_beside=CodeFontVerdict("kept", narrowed.plain_text, in_doubt=in_first))
+            elif narrowed.code_font and not planned.code_font and not planned._lands_in_code(target.end_index, target.end_index):
+                losing = "\n".join(narrowed.plain_text.split("\n")[in_first:])
+                planned = replace(planned, font_beside=CodeFontVerdict("dropped", losing))
     if not names or is_same:
         return planned
     around = planned._around(target.start_index, target.end_index, first.fence)
