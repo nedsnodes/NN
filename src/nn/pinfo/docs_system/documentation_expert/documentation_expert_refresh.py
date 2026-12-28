@@ -273,7 +273,8 @@ def refresh_documentation_expert(
     plan = plan_diff_refresh(paths, config, state, target, run, output) if action == "diff" else None
     if plan is not None and plan.rebuild_why:
         action, why = "rebuild", plan.rebuild_why
-    if (action == "diff" or (action == "current" and for_ask)) and not is_cache_warm(paths, clock()):
+    calls_claude = for_ask or (plan is not None and bool(plan.changed or plan.deleted))  # a change of only the manifest calls no model
+    if action != "rebuild" and calls_claude and not is_cache_warm(paths, clock()):
         action, why = "rebuild", "the provider's cache of the warm session has expired, so any other call would cost as much as a rebuild"
     output.update(action=action, why=why, corpus_commit=target, model=model)
     if action == "current":

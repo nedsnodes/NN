@@ -160,6 +160,14 @@ def is_session_usable(config: SystemExpertConfig, state: dict | None) -> bool:
     return state is not None and state["fingerprint"] == fingerprint_expert(config, state["model"])
 
 
+def can_answer(paths: DocumentationExpertPaths, config: SystemExpertConfig, state: dict | None) -> bool:
+    """Whether an ask can use the session as it is: usable, and its transcript is there and holds the docs, not a summary."""
+    if not is_session_usable(config, state) or state.get("compacted_at_build"):
+        return False
+    transcript = paths.transcript(state["warm_session_id"])
+    return transcript.is_file() and not has_compact_boundary(transcript)
+
+
 def needs_refresh(paths: DocumentationExpertPaths, config: SystemExpertConfig, state: dict, run: Runner, now: float) -> bool:
     transcript = paths.transcript(state["warm_session_id"])
     return (
@@ -191,9 +199,8 @@ def prepare_warm_session(
         state = read_state(paths, config)  # another ask may have refreshed it while this one waited
         if is_ready(state):
             return state
-        usable = is_session_usable(config, state)
         if not held:
-            if usable:
+            if can_answer(paths, config, state):
                 return state
             raise DocumentationExpertError(f"{config.name} is being rebuilt right now; ask again in a minute.")
         refresh_output: dict = {"warnings": [], "reasons": []}
@@ -201,7 +208,7 @@ def prepare_warm_session(
             refresh_documentation_expert(
                 paths,
                 config,
-                state["model"] if state else DOCUMENTATION_EXPERT_DEFAULT_MODEL,
+                state["model"] if is_session_usable(config, state) else DOCUMENTATION_EXPERT_DEFAULT_MODEL,
                 refresh_output,
                 rebuild=False,
                 fetch=True,
@@ -212,7 +219,7 @@ def prepare_warm_session(
                 for_ask=True,
             )
         except DocumentationExpertError as error:
-            if not usable:
+            if not can_answer(paths, config, state):
                 raise
             output["warnings"].append(f"the refresh before this ask failed, so the expert answers from what it read earlier: {error}")
             return state
