@@ -10,7 +10,7 @@ NN's Python files:
   - it imports a module, or names one in full, such as nn.common.prompt_file__common in a python -m command. The packages above it count too;
   - in a tests/ directory, it names only the start of a module, such as f"nn.operations.maintenance.{command}": it links to all that fit;
   - it names a file, such as "judge__prompt.md", in whatever directory. A README.md or SKILL.md, which many directories
-    have, counts only if its whole path from the top of the repo is named, such as .agents/skills/merge/SKILL.md;
+    have, counts only when it was added or deleted, and only if its whole path is named, such as .agents/skills/merge/SKILL.md;
   - a conftest.py stands in its directory or above it.
 
 All tests run when a changed file sets up every test (is_setup_of_all_tests), or when no test reaches it and it isn't known to be harmless
@@ -107,7 +107,6 @@ def read_links(sources: Mapping[str, str], files: Iterable[str]) -> dict[str, se
         if path.endswith(".py"):
             modules[path.removeprefix("src/").removesuffix(".py").removesuffix("/__init__").replace("/", ".")] = path
     unusual_names = [name for name in by_name if "." in name and not FILE_NAME.fullmatch(name)]  # such as one with a space
-    shared_pages = set().union(*(by_name[name] for name in SHARED_PAGE_NAMES))
     links = {}
     for path, text in sources.items():
         found = {str(folder / "conftest.py") for folder in PurePosixPath(path).parents} & by_name["conftest.py"]
@@ -125,7 +124,6 @@ def read_links(sources: Mapping[str, str], files: Iterable[str]) -> dict[str, se
         for name in unusual_names:
             if name in text:
                 found |= by_name[name]
-        found |= {page for page in shared_pages if page in text}
         links[path] = found - {path}
     return links
 
@@ -151,6 +149,8 @@ def select_affected_tests(
     added_or_deleted = changed - (set(files) & set(files_before))
     names = {PurePosixPath(path).name for path in added_or_deleted} - SHARED_FILE_NAMES
     naming = {path for path, text in other_texts.items() if any(name in text for name in names)}
+    shared_pages = {path for path in added_or_deleted if PurePosixPath(path).name in SHARED_PAGE_NAMES}
+    naming |= {path for path, text in {**sources, **other_texts}.items() if any(page in text for page in shared_pages)}
     links = read_links(sources, {*files, *changed})  # a deleted file can still be named
     reached = {test: find_reached(test, links) for test in sources if is_test(test)}
     everything = []
