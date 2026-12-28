@@ -66,6 +66,13 @@ class ReplyRefusedError(PermissionError):
     """A reply in a person's thread was refused: it names no suggestion, or no place where the work is tracked (exit 1)."""
 
 
+class PendingSuggestionRefusedError(PermissionError):
+    """A replacement was refused because its text to find holds words that a pending suggestion inserts or deletes (exit 1)."""
+
+    def __init__(self, find: str) -> None:
+        super().__init__(f"find text {find!r} touches a pending suggestion; resolve that suggestion first")
+
+
 class SuggestTagRefusedError(PermissionError):
     """A write that can only be a direct edit was refused because the doc's header carries #suggest (exit 1)."""
 

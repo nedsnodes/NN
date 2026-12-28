@@ -97,6 +97,39 @@ def test_a_replacement_that_touches_a_pending_suggestion_is_refused(google, run_
     assert google.writes_received == 0 and doc.snapshot() == before
 
 
+@pytest.mark.parametrize(
+    ("tag", "command", "find", "link", "options"),
+    [
+        ("#edit", "suggest-replace", "their words", None, []),
+        ("#suggest", "edit-replace", "their", None, []),
+        ("#suggest", "suggest-replace", "Keep their words and", None, []),
+        ("#edit", "suggest-replace", "words", URL, []),
+        ("#edit", "suggest-replace", "their words", None, ["--dry-run"]),
+    ],
+    ids=["all_of_it", "a_part", "with_words_around_it", "a_link_in_it", "dry_run"],
+)
+def test_a_single_replacement_of_text_that_holds_a_pending_suggestion_is_refused(google, run_command, tag, command, find, link, options) -> None:
+    pending = [google.text("their ", inserted_by="suggest.a"), google.text("words", inserted_by="suggest.a", link=link)]
+    doc = google.add(google.text(f"Owner: x · {tag}\nKeep "), *pending, google.text(" and more.\n"))
+    doc.add_thread("suggestion", "suggest.a", "The user")
+    before = doc.snapshot()
+    result = run_command(command, google.doc_id, "--find", find, "--replace", "new", *options)
+    assert result.state == "refused" and google.writes_received == 0 and doc.snapshot() == before, result
+
+
+def test_a_word_between_two_pending_insertions_is_replaced_and_both_stay(google, run_command) -> None:
+    before, behind = google.text("new ", inserted_by="suggest.a"), google.text(" too", inserted_by="suggest.b")
+    doc = google.add(google.text(SUGGEST_HEADER + "Keep "), before, google.text("word"), behind, google.text(".\n"))
+    for name in ("suggest.a", "suggest.b"):
+        doc.add_thread("suggestion", name, "The user")
+    result = run_command("suggest-replace", google.doc_id, "--find", "word", "--replace", "OTHER")
+    assert result.state == "ok" and (doc.view(), doc.view(accepted=False)) == (f"{SUGGEST_HEADER}Keep new OTHER too.\n", f"{SUGGEST_HEADER}Keep word.\n"), (
+        result
+    )
+    pending = ["".join(token["unit"] for token in doc.tokens if name in token.get("inserted_by", ())) for name in ("suggest.a", "suggest.b")]
+    assert pending == ["new ", " too"] and all(suggestion["status"] == "OPEN" for suggestion in doc.suggestions), doc.tokens
+
+
 def test_an_insertion_inside_a_pending_suggestion_is_refused(google, run_mcp_tool) -> None:
     doc = google.add(google.text(SUGGEST_HEADER + "one "), google.text("more words ", inserted_by="suggest.a"), google.text("two three.\n"))
     doc.add_thread("suggestion", "suggest.a", "The user")
