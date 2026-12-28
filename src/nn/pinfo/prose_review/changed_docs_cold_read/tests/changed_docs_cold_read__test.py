@@ -17,7 +17,8 @@ OLD_LINE = "An old line that stays."
 class World:
     def __init__(self, home: Path, capsys: pytest.CaptureFixture[str]) -> None:
         self.home, self.capsys, self.now = home, capsys, NOW
-        self.texts: dict[str, str] = {}  # each doc's name is also its ID
+        self.texts: dict[str, str] = {}  # by name; a doc's ID is ID-NAME
+        self.owners: dict[str, str] = {}  # tools_manager for every other doc
         self.findings: dict[str, tuple[list[dict], list[dict]]] = {}  # what the readers find: placed and unplaced
         self.failing_docs: set[str] = set()
         self.send_problem: str | None = None
@@ -31,10 +32,10 @@ class World:
         self.texts[name] = "\n".join([OLD_LINE, *(f"New line {name} {number}." for number in range(new_words // 4))])
 
     def save_snapshot(self, name: str, read_at: str, text: str) -> None:
-        (self.snapshots / f"{name}.json").write_text(json.dumps({"doc_id": name, "read_at": read_at, "text": text}))
+        (self.snapshots / f"ID-{name}.json").write_text(json.dumps({"doc_id": f"ID-{name}", "read_at": read_at, "text": text}))
 
     def read_snapshot(self, name: str) -> dict:
-        return json.loads((self.snapshots / f"{name}.json").read_text())
+        return json.loads((self.snapshots / f"ID-{name}.json").read_text())
 
     def runner(self, command: list[str], **_: object) -> subprocess.CompletedProcess:
         code, output = self._cold_read(command) if "--doc_change_list_file" in command else self._nn_gdocs(command[3:])
@@ -42,20 +43,23 @@ class World:
 
     def _nn_gdocs(self, words: list[str]) -> tuple[int, dict]:
         if words[0] == "list-folder":
-            return 0, {"files": [{"id": name, "name": name, "folder": "tools", "mimeType": "application/vnd.google-apps.document"} for name in self.texts]}
+            return 0, {
+                "files": [{"id": f"ID-{name}", "name": name, "folder": "tools", "mimeType": "application/vnd.google-apps.document"} for name in self.texts]
+            }
         if words[0] == "read":
-            return 0, {"owner": "tools_manager"}
-        snapshot, text = self.read_snapshot(words[-1]), self.texts[words[-1]]
+            return 0, {"owner": self.owners.get(words[1].removeprefix("ID-"), "tools_manager")}
+        name = words[-1].removeprefix("ID-")
+        snapshot, text = self.read_snapshot(name), self.texts[name]
         is_due = len(text.split()) - len(snapshot["text"].split()) > 30
         return int(is_due), {"output_state": "changed" if is_due else "current", "read_at": snapshot["read_at"], "text": text, "reasons": []}
 
     def _cold_read(self, command: list[str]) -> tuple[int, dict]:
-        name = command[command.index("--doc") + 1]
+        name = command[command.index("--doc") + 1].removeprefix("ID-")
         self.read_docs.append(name)
         if name in self.failing_docs:
             return 2, {}
         changes, unplaced = self.findings.get(name, ([], []))
-        Path(command[-1]).write_text(json.dumps([{"op": "comment", "doc": name, **change} for change in changes]))
+        Path(command[command.index("--doc_change_list_file") + 1]).write_text(json.dumps([{"op": "comment", "doc": name, **change} for change in changes]))
         self.save_snapshot(name, self.now.isoformat(), self.texts[name])
         return int(bool(changes)), {"unplaced": unplaced, "readers": [{"reader": "fast-clarify", "cost_usd": 0.2}]}
 
@@ -90,7 +94,7 @@ def test_a_doc_that_is_due_for_a_day_is_read_and_its_owner_gets_the_findings_wor
     world.add_doc("tools__AA", 80)  # in changed_docs_cold_read_left_out.json
     world.findings["a__HLD"] = (
         [
-            comment("New line a__HLD 1", "Who does this?", 'Bad name: "line".'),
+            comment("New line a__HLD 1", "Who does this?", 'Bad name: "line".', "Why?"),
             comment(OLD_LINE, "Which line?"),
             comment(OLD_LINE, "Wrong reader: this is for testers.", reader="writing-guide"),
             comment("New line a__HLD 2", "b__HLD has no link."),
@@ -101,14 +105,14 @@ def test_a_doc_that_is_due_for_a_day_is_read_and_its_owner_gets_the_findings_wor
 
     code, output = world.run_next_day()
 
-    assert code == 1 and output["sent"] == [{"doc": "a__HLD", "owner": "tools_manager", "findings": 3}]
+    assert code == 1 and output["sent"] == [{"doc": "a__HLD", "owner": "tools_manager", "findings": 4}]
     assert sorted(world.read_docs) == ["a__HLD", "b__HLD"]
     [(owner, notice)] = world.notices
-    assert owner == "tools_manager" and "record_taken a__HLD" in notice and "b__HLD" not in notice
+    assert owner == "tools_manager" and "record_taken ID-a__HLD" in notice and "b__HLD" not in notice
     [findings_file] = (world.home / ".local/state/changed_docs_cold_read/findings").iterdir()
     assert str(findings_file) in notice
     assert [finding["text"] for finding in json.loads(findings_file.read_text())] == [
-        "Cold read (fast-clarify): Who does this?",
+        "Cold read (fast-clarify): Who does this?\n\nCold read (fast-clarify): Why?",
         "Cold read (writing-guide): Wrong reader: this is for testers.",
         "Where is it?",
     ]
@@ -142,8 +146,8 @@ def test_after_record_taken_the_fixes_do_not_make_the_doc_due_again(world):
     world.run_next_day()
     assert world.read_docs == []  # its owner hasn't recorded anything yet
 
-    assert world.command("record_taken", "a__HLD", "--taken", "1", "--real_faults", "2")[0] == 1
-    assert world.command("record_taken", "a__HLD", "--taken", "2", "--real_faults", "1")[0] == 0
+    assert world.command("record_taken", "ID-a__HLD", "--taken", "1", "--real_faults", "2")[0] == 1
+    assert world.command("record_taken", "ID-a__HLD", "--taken", "2", "--real_faults", "1")[0] == 0
 
     assert world.read_snapshot("a__HLD")["text"] == world.texts["a__HLD"]
     code, report = world.command("taken_report")
@@ -155,12 +159,23 @@ def test_a_failed_read_or_notice_is_an_error_and_is_tried_again(world):
     world.add_doc("b__HLD", 40)
     for name in ("a__HLD", "b__HLD"):
         world.findings[name] = ([comment(f"New line {name} 1", "Who does this?")], [])
+    world.owners["b__HLD"] = "docs_manager"
     world.failing_docs, world.send_problem = {"a__HLD"}, "no session"
     world.command("run")
     code, output = world.run_next_day()
     assert code == 2 and len(output["reasons"]) == 2
 
     world.failing_docs, world.send_problem = set(), None
-    code, output = world.run_next_day()
+    world.now += timedelta(days=1)
+    world.read_docs, world.notices = [], []
+    files_before = {path: path.read_bytes() for path in world.home.rglob("*") if path.is_file()}
+    code, plan = world.command("run", "--dry_run")
+    assert code == 1 and [doc["doc"] for doc in plan["to_read"]] == ["a__HLD"] and plan["to_send"] == ["b__HLD"]
+    assert world.notices == [] and {path: path.read_bytes() for path in world.home.rglob("*") if path.is_file()} == files_before
+
+    code, output = world.command("run")
     assert code == 1 and world.read_docs == ["a__HLD"]
+    notices = dict(world.notices)
+    assert len(world.notices) == 2 and "ID-a__HLD" in notices["tools_manager"] and "ID-b__HLD" in notices["docs_manager"]
+    assert "b__HLD" not in notices["tools_manager"] and "a__HLD" not in notices["docs_manager"]
     assert sorted(sent["doc"] for sent in output["sent"]) == ["a__HLD", "b__HLD"]
