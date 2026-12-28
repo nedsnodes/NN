@@ -504,6 +504,13 @@ def test_a_replace_over_two_numbered_items_keeps_the_first_ones_number(google, a
     assert doc.lines()[2] == ("number", "Overview"), doc.lines()
 
 
+def test_a_numbered_line_in_place_of_an_item_and_the_code_below_it_is_applied(google, apply) -> None:
+    doc = _doc(google, google.text("first\n", bullet="number"), google.text("cmd\n", font="Courier New"))
+    result = apply({"op": "replace", "find": "1. first\ncmd\n", "text": "5. step\n"})
+    assert result.state == "applied" and _statuses(result) == ["applied"], result
+    assert "step" in doc.text() and "first" not in doc.text() and "cmd" not in doc.text(), doc.text()
+
+
 def test_a_kind_named_by_a_whole_line_goes_with_a_new_line_below(google, apply) -> None:
     doc = _doc(google, google.text("Plan\n"))
     result = apply(_set("Plan\n", "h2"), {"op": "insert_after", "find": "Plan", "text": "\nSummary"})

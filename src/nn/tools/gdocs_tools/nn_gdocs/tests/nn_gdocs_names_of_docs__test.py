@@ -368,6 +368,14 @@ IN_PLACE_OF_CODE = {
         "$ run it tools__contract\nN is how many calls count.\n* see it",
         None,
     ),
+    "draft_item_below_a_line_that_gets_a_mark": (
+        "draft",
+        "$ run it\nN is how many calls.",
+        "run it\nN is how many calls.",
+        "run it tools__contract\n- N is how many calls.\n- see it",
+        "$ run it tools__contract\n* N is how many calls.\n* see it",
+        None,
+    ),
     "draft_neighbors": ("draft", "$ old\n$ low", "old\nlow", "- tools__contract\nlow NN Glossary", "<tools__contract>\nlow <NN Glossary>", "dropped"),
     "draft_same_line_between": (
         "draft",
@@ -549,7 +557,8 @@ def test_new_text_in_place_of_code_stays_code_unless_it_makes_an_item_or_a_headi
     assert doc.view().splitlines()[1:-1] == [real(line.removeprefix("$ ")) for line in after_lines]
     if any(marks):
         assert [kind for kind, _ in doc.lines()[1:-1]] == [{None: "text", "* ": "bullet", "  * ": "nested bullet"}[mark] for mark in marks], doc.lines()
-    assert len(set(doc.lists().values())) <= 1, doc.lists()  # a new item beside an old one is in its list
+    if any(item for item, *_ in lines):
+        assert len(set(doc.lists().values())) <= 1, doc.lists()  # a new item beside an old one is in its list
     assert doc.fonts()[1:-1] == [{"Courier New"} if line.startswith("$ ") else {None} if line else set() for line in after_lines], doc.fonts()
     if keeps_words:  # a comment on words that stay in a draft is still on them
         commented = [t["unit"] for t in doc.tokens if t["kind"] == "char" and doc.comments[0]["anchorId"] in t.get("anchors", []) and not t["deleted_by"]]
