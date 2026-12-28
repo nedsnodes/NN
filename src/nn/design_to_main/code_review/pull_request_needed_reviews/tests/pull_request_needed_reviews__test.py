@@ -665,6 +665,13 @@ def test_a_pr_that_changes_during_the_reviews_is_not_approved(run, change, state
         assert_says(result, "push nothing", "run this command again")
 
 
+def test_a_pr_that_changes_during_the_reviews_need_not_wait_for_agy(run):
+    github = FakeGitHub()
+    _, result, _ = run(github=github, during=lambda _: setattr(github, "head", "d" * 40), agy_works=LATE)
+    assert result["output_state"] == "incomplete" and result["not_awaited"] == ["agy"]
+    assert_says(result, "don't wait", "push nothing", "run this command again")
+
+
 def test_a_closed_pr_gets_no_review(run):
     code, result, launcher = run(github=FakeGitHub(state="closed"))
     assert (code, result["output_state"], result["changed"], launcher.ran) == (1, "not_open", False, [])
