@@ -256,7 +256,8 @@ def restore_all(run: Runner, terminal: UserTerminal, target: Path, on_mac: bool)
     for bucket in buckets:
         if bucket.startswith(BUCKET_PREFIX):
             for version in master.list_versions(bucket):
-                if version["action"] == "upload" and not version["fileName"].startswith(SET_UP_TEST_FOLDER):
+                # Any other name, such as a pack's without .age, could take a pack's place in target. The job uploads only such names.
+                if version["action"] == "upload" and version["fileName"].endswith(f"{PACK_ENDING}.age"):
                     by_name.setdefault(version["fileName"], []).append(version)
     if not by_name:
         raise CommandFailed("the account has no pack")
