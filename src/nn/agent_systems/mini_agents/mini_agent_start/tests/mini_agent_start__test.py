@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import hashlib
 import json
 import subprocess
 from datetime import UTC, datetime
@@ -389,10 +390,9 @@ def test_a_broken_pack_prompt_file_is_a_start_error_naming_it(tmp_path: Path, mo
 
 
 RUN_LOG_FOLDER = Path(".local/state/NN_logs/agent_systems/mini_agent_runs")
-RUN_LOG_COSTS = {"cost_usd", "input_tokens", "cache_read_input_tokens", "cache_creation_input_tokens", "output_tokens"}
-RUN_LOG_FIELDS = RUN_LOG_COSTS | {
-    *("at", "kind", "model", "pack_sha256", "effort", "seconds", "output_state", "program", "run", "session", "started_by", "checkout")
-}
+RUN_LOG_USAGE = {"input_tokens": 5, "cache_read_input_tokens": 900, "cache_creation_input_tokens": 70, "output_tokens": 40}
+RUN_LOG_RESULT_FIELDS = {"kind", "model", "pack_sha256", "cost_usd", *RUN_LOG_USAGE, "output_state"}
+RUN_LOG_FIELDS = RUN_LOG_RESULT_FIELDS | {"at", "effort", "seconds", "program", "run", "session", "started_by", "checkout"}
 
 
 @pytest.fixture
@@ -406,30 +406,39 @@ def run_log_home(tmp_path: Path, monkeypatch) -> Path:
 
 
 def _run_job(tmp_path: Path, runner: FakeRunner) -> dict:
-    setup = read_mini_agent_setup(_setup(tmp_path))
+    setup = read_mini_agent_setup(_setup(tmp_path, effort="high"))
     pack = build_mini_agent_context_pack(setup, tmp_path)
     return run_mini_agent_job(setup, pack, "Review this.", cwd=tmp_path, pack_dir=tmp_path / "packs", runner=runner)
 
 
-def test_each_run_appends_a_line_to_the_log_of_its_UTC_day(tmp_path: Path, run_log_home: Path) -> None:
+def test_each_run_appends_a_line_to_the_log_of_its_UTC_day(tmp_path: Path, run_log_home: Path, monkeypatch) -> None:
+    monkeypatch.setenv("NN_PROGRAM_RUN", "run-1 trial_program")
+    monkeypatch.setenv("CLAUDE_CODE_SESSION_ID", "session-1")
+    monkeypatch.setenv("NN_AGENT_NAME", "trial_manager")
     runners = [
-        FakeRunner(stdout=claude_output('{"output_state": "approve"}')),
+        FakeRunner(stdout=claude_output('{"output_state": "approve"}', total_cost_usd=0.37, usage=RUN_LOG_USAGE)),
         FakeRunner(stdout="not json", returncode=1, stderr="boom"),
         FakeRunner(raises=subprocess.TimeoutExpired("claude", 60)),
     ]
-    first_day = datetime.now(UTC).date()
+    started = datetime.now(UTC).replace(microsecond=0)  # the log has whole seconds
     results = [_run_job(tmp_path, runner) for runner in runners]
-    last_day = datetime.now(UTC).date()
-    assert [(result["state"], result["output_state"]) for result in results] == [("pass", "answered"), ("no_answer", "error"), ("timed_out", "error")]
+    ended = datetime.now(UTC)
 
-    files = sorted((run_log_home / RUN_LOG_FOLDER).iterdir())
-    assert {file.name for file in files} <= {f"{first_day}.jsonl", f"{last_day}.jsonl"}  # two files only if midnight passes
-    lines = [json.loads(line) for file in files for line in file.read_text(encoding="utf-8").splitlines()]
-    assert len(lines) == len(results)
-    for line, result in zip(lines, results, strict=True):
-        assert RUN_LOG_FIELDS <= set(line)
-        assert (line["kind"], line["model"], line["output_state"]) == ("code-review", "claude-sonnet-5-5", result["output_state"])
-        assert [name for name in RUN_LOG_COSTS if result.get(name) is None and line[name] is not None] == []
+    files = sorted((run_log_home / RUN_LOG_FOLDER).iterdir())  # two files only if midnight passes
+    logged = [(file.name, json.loads(line)) for file in files for line in file.read_text(encoding="utf-8").splitlines()]
+    lines = [line for _, line in logged]
+    assert [line["output_state"] for line in lines] == ["answered", "error", "error"]
+    for (file_name, line), result in zip(logged, results, strict=True):
+        assert set(line) == RUN_LOG_FIELDS
+        assert {name: line[name] for name in RUN_LOG_RESULT_FIELDS} == {name: result.get(name) for name in RUN_LOG_RESULT_FIELDS}
+        at = datetime.strptime(line["at"], "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=UTC)
+        assert started <= at <= ended and file_name == f"{at.date()}.jsonl"
+        assert line["seconds"] >= 0 and line["seconds"] == round(line["seconds"], 1)
+        assert (line["run"], line["session"], line["started_by"]) == ("run-1", "session-1", "trial_manager")
+        assert line["checkout"] == str(Path(__file__).resolve().parents[6])
+    pack = build_mini_agent_context_pack(read_mini_agent_setup(_setup(tmp_path)), tmp_path)
+    expected = RUN_LOG_USAGE | {"cost_usd": 0.37, "effort": "high", "pack_sha256": hashlib.sha256(pack.text.encode()).hexdigest()}
+    assert {name: lines[0][name] for name in expected} == expected
 
 
 @pytest.mark.parametrize("log", ["a file is in the folder's place", "PYTEST_VERSION is set"])
