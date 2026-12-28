@@ -959,6 +959,7 @@ def test_a_first_request_by_agy_that_comes_during_a_second_look_stays_open(run, 
     assert {review["reviewer"]: review["verdict"] for review in result["reviews"]} == {looks_again: verdict, had_approved: YES, "agy": NO}
     assert_says(result, "push", "decline", "description", "run this command again")  # the author answers agy first, also if codex repeats its request
     assert not says(result, "leave the description as it is") and not says(result, "nn-leader")
+    assert not says(result, AGY_AGREES)  # agy hasn't read why the author declined codex's findings
 
 
 DISMISSED_BY_A_PUSH = [posted("claude", YES, OLD, state="DISMISSED"), posted("codex", YES, OLD, state="DISMISSED")]
@@ -1160,6 +1161,8 @@ def test_after_an_approval_the_next_step_is_to_merge(run):
     assert_says(run(codex=FAILS)[1], "merge", "codex", "couldn't review")
 
 
+LOST_TIE_BREAK = "agy, in the tie-break after codex repeated its request"
+AGY_AGREES = "agy agrees with"  # the author must fix these findings of codex, and may no longer decline them
 FIRST_REQUESTS = {
     "first round": ([], {"codex": NO}),
     "first round, agy": ([], {"agy": NO}),
@@ -1170,7 +1173,7 @@ FIRST_REQUESTS = {
     ),
     "first round, claude and agy": ([], {"claude": NO, "agy": NO}),
     "first round, codex and agy": ([], {"codex": NO, "agy": NO}),
-    "agy, in the tie-break after codex repeated its request": ([posted("codex", NO, OLD), posted("claude", YES), posted("codex", NO)], {"agy": NO}),
+    LOST_TIE_BREAK: ([posted("codex", NO, OLD), posted("claude", YES), posted("codex", NO)], {"agy": NO}),
     "claude had requested changes, and codex does now": ([posted("claude", NO, OLD), posted("codex", YES, OLD)], {"codex": NO}),
     "codex had requested changes, and claude does now": ([posted("claude", YES, OLD), posted("codex", NO, OLD)], {"claude": NO}),
 }
@@ -1183,6 +1186,7 @@ def test_after_a_first_request_the_next_step_is_a_push_without_nn_leader(run, ca
     assert result["output_state"] == NO and not says(result, "nn-leader") and not says(result, "codex has approved")
     assert_says(result, "push", "run this command again", "decline", "description")
     assert not says(result, "empty commit")
+    assert says(result, AGY_AGREES) == (case == LOST_TIE_BREAK), result["next_step"]
 
 
 STEP_BACK = ["in common", "take that part out", "rewritten"]
@@ -1248,6 +1252,7 @@ def test_when_codex_and_agy_both_repeat_their_requests_after_a_tie_break_nn_lead
     code, result, _ = run(posted("codex", NO, OLD), was("claude", YES), was("codex", NO), was("agy", NO), codex=NO, agy=NO)
     assert (code, result["output_state"]) == (1, NO)
     assert_says(result, "push nothing", "nn-leader")
+    assert not says(result, AGY_AGREES)
 
 
 def test_an_approval_that_agy_gave_in_codexs_place_does_not_close_the_request_that_codex_then_repeats(run):
