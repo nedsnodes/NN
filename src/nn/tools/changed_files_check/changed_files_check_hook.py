@@ -22,7 +22,8 @@ caller finds that mistake again. A session's first call names the files that are
 session's own file in STATE_FOLDER holds what was judged, how many calls and new files there were, and how long the hook
 took, without Python's start.
 
-If it or a rule set fails, it says so in one line, once per session, and the agent's work goes on. A rule set that failed or
+If it or a rule set fails, it says so in one line, once per session, and the agent's work goes on. If Git is too slow to list the files,
+it only logs that, and the next call looks again. A rule set that failed or
 took too long isn't run again in that session. It runs ~/NN's copy, so
 a branch can't change its own check. changed_files_check__HLD gives the reasons.
 """
@@ -37,6 +38,7 @@ import sys
 import time
 from functools import cache
 from pathlib import Path
+from subprocess import TimeoutExpired
 
 from nn.tools.changed_files_check.findings_log import LOG_FILE, add_ids, list_lines, write_lines
 from nn.tools.changed_files_check.judging import Failure, judge
@@ -156,12 +158,17 @@ def check_call(call: dict, home: Path, project: str, rule_sets: tuple[RuleSet, .
         known = set(session["known"])
         # What the hook itself moved isn't gone: a later file of the same name elsewhere is new. If the agent took the move back, it is as before.
         session["moved_from"] = [path for path in session["moved_from"] if not files.exists(path)]
-        listed = list_new_files(worktree, known - set(session["moved_from"]))
-        untracked, new, changed = listed or (set(), set(), set())
+        try:
+            listed = list_new_files(worktree, known - set(session["moved_from"]))
+            untracked, new, changed = listed or (set(), set(), set())
+            on_main = list_on_main(worktree, new - known, untracked)
+        except TimeoutExpired as error:  # the machine is busy; nothing is moved or remembered yet, so the next call does all of this again
+            about = {"caller": "hook", "session": call["session_id"], "worktree": worktree.name}
+            write_lines(home, [about | {"action": "git_too_slow", "cause": str(error)}])
+            return None
         if listed is not None and not session["looked"]:
             session |= {"looked": True, "older": sorted(untracked | new)}
         session["known"] = sorted(known | new)
-        on_main = list_on_main(worktree, new - known, untracked)
         for path in on_main:
             for rule_set in rule_sets:
                 if not rule_set.judges_changed_files:
