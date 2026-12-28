@@ -233,6 +233,27 @@ def test_when_claude_reports_an_error_in_either_run_reasons_says_whether_to_sign
         assert_reasons_say(result, "run this again once", "code_review_system_manager")
 
 
+USAGE_LIMIT = "You've hit your weekly limit · resets Jan 2, 2027, 3am (America/Los_Angeles)"  # a real message of headless claude
+
+
+@pytest.mark.parametrize("which", [1, 2])
+def test_when_claude_has_hit_a_usage_limit_the_log_and_reasons_hold_its_words(world, which):
+    world.claude = [ClaudeError(USAGE_LIMIT), answer()] if which == 1 else [answer(), ClaudeError(USAGE_LIMIT)]
+    code, result = world.run()
+    assert (code, result["output_state"], result["changed"], world.github.posts, len(world.reviews)) == (2, "error", False, [], which)
+    assert_reasons_say(result, USAGE_LIMIT, "nothing was posted", "don't run it again before", "nobody needs to be told")
+    assert "run this again once" not in " ".join(result["reasons"]).lower()
+    (line,) = world.logged()
+    assert (line["verdict"], line["usage_limit"]) == (None, USAGE_LIMIT)
+
+
+def test_an_answer_that_quotes_a_usage_limit_is_posted_as_usual(world):
+    world.claude = answer(summary=f'Logs a claude that says "{USAGE_LIMIT}".')
+    assert world.run()[0] == 0 and len(world.github.posts) == 1
+    (line,) = world.logged()
+    assert line["verdict"] == "approve" and "usage_limit" not in line
+
+
 @pytest.mark.parametrize("place", USABLE_TEXTS)
 def test_an_answer_may_be_the_whole_text_or_in_a_block(world, place):
     world.claude = Raw(USABLE_TEXTS[place].format(json.dumps(answer(summary="The real one."), indent=2)))
@@ -585,7 +606,7 @@ def test_a_run_without_an_answer_is_logged_with_a_null_verdict(world):
     world.claude = Raw("words")
     world.run()
     (line,) = world.logged()
-    assert line["verdict"] is None and line["head_sha"] == world.head
+    assert line["verdict"] is None and line["head_sha"] == world.head and "usage_limit" not in line
 
 
 def test_the_log_and_the_rules_go_to_the_users_state_folder_by_default(tmp_path):
