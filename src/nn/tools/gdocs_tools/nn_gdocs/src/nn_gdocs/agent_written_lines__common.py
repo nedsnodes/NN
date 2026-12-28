@@ -2,8 +2,8 @@
 
 The edit writes one small file into a folder beside the watcher's state file. The watcher takes the files over, in order, into the lines that it compares
 the doc with. A person's edit must never be taken for an agent's. So an edit is kept only if nobody else can have written between the two reads that it is
-taken from, and of an edit only the lines are taken over that read, right before it, as the watcher expects. The other lines of the edit were written over
-a person's change, which the comparison may not show any more, so the watcher gets them as lines to report.
+taken from, and of an edit only the lines are taken over that read, right before it, as the watcher expects. Where the edit wrote over
+a person's change so that the comparison no longer shows it, the watcher gets the lines to report.
 """
 
 from __future__ import annotations
@@ -14,6 +14,7 @@ import json
 import os
 import sys
 import time
+from collections import Counter
 from collections.abc import Callable, Iterable
 from difflib import SequenceMatcher
 from pathlib import Path
@@ -107,7 +108,7 @@ def forget_agent_edits(paths: Iterable[Path]) -> None:
 
 
 def take_over_agent_lines(lines: list[str], edits: dict[Path, dict[str, Any]], tab_id: str | None) -> tuple[list[str], list[str]]:
-    """Return ``lines`` as they read after the agents' edits, and what these wrote over a person's change, as lines of a text event.
+    """Return ``lines`` as they read after the agents' edits, and what the comparison with them no longer shows of a person's changes, as lines of a text event.
 
     The first list has a line that a person changed as it was before that change.
     """
@@ -140,21 +141,32 @@ def _take_over(lines: list[str], hashes_before: list[str], changes: list[Any]) -
             at = place[end]
         else:
             at = max((there + 1 for n, there in place.items() if n < start), default=0)
-        persons = [n for n in range(start, end) if n not in place]
-        overwritten += [f"- {old[n - start]}" for n in persons]
-        if new and not expected and lines[at : at + len(new)] == new:  # a person had undone what this edit makes again
-            overwritten += [f"+ {line}" for line in new]
-            continue
+        # The lines of the watcher that a person took out or changed here, and how many of them stand for the person's lines in this change.
+        low = max((n for n in place if n < start), default=-1)
+        high = min((n for n in place if n >= end), default=len(hashes_before))
+        gap = Counter(lines[place.get(low, -1) + 1 : place.get(high, len(lines))]) - Counter(lines[place[n]] for n in expected)
+        spare = gap.total() - (start - low - 1) - (high - end)
+
         taken = list(new)
-        if len(new) == end - start:
-            taken = [line for n, line in zip(range(start, end), new, strict=True) if n in place]
-            overwritten += [f"+ {new[n - start]}" for n in persons]
-        else:
-            for n in persons:
-                if taken:  # the line most like the person's is what the agent made of it
-                    made = max(taken, key=lambda line, was=old[n - start]: SequenceMatcher(None, was, line, autojunk=False).ratio())
-                    taken.remove(made)
-                    overwritten.append(f"+ {made}")
+        for n in range(start, end):
+            if n in place:
+                continue
+            made = None  # what the agent made of a person's line stays to be reported
+            if len(new) == end - start:
+                made = new[n - start]
+            elif taken:
+                made = max(taken, key=lambda line, was=old[n - start]: SequenceMatcher(None, was, line, autojunk=False).ratio())
+            if made is not None:
+                taken.remove(made)
+            if made is not None and gap[made]:  # the person had undone what this edit makes again
+                gap[made] -= 1
+                overwritten += [f"- {old[n - start]}", f"+ {made}"]
+            elif made is None and spare <= 0:  # the person had put it in
+                overwritten.append(f"- {old[n - start]}")
+            spare -= 1
+        again = Counter(taken) & gap
+        overwritten += [f"+ {line}" for line in again]
+        taken = list((Counter(taken) - again).elements()) if again else taken
         gone |= {place[n] for n in expected}
         added.setdefault(at, []).extend(taken)
 
