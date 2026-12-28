@@ -914,6 +914,8 @@ class _ChangeFinder:
             newline_at = None  # below a paragraph that is pending deletion as a whole, they go in front of the next one
         adds_items = any(line.startswith(LIST_MARKER) and not is_fenced for line, is_fenced in zip(new, fenced, strict=True)) and not is_code
         ends_list = {"ends_list": True} if below and ({below.mark, below.hidden_mark} & {*_LIST_MARKS} or adds_items and below.is_item) else {}
+        is_typed_item = above >= 0 and self.lines[above].is_item and any(map(_INDENTED_ITEM_RE.match, new))
+        is_off_list = is_typed_item or above >= 0 and bool({self.lines[above].mark, self.lines[above].hidden_mark} & {*_LIST_MARKS})
         if newline_at is not None and self._follows_block(above) and above == len(self.lines) - 1:
             if self.lines[above].hidden_mark:  # it would make a heading or list item of the text
                 self._insert_lines(newline_at, text + "\n", new[0], **({"ends_list": True} if self.lines[above].hidden_mark in _LIST_MARKS else {}))
@@ -922,11 +924,9 @@ class _ChangeFinder:
             self._insert_lines(newline_at, "\n" + text if newline_at in self.inserts else text, new[0])
             return
         if below and is_with_code:
-            self._insert_lines(below.start, text + "\n", new[0], **ends_list)
+            self._insert_lines(below.start, text + "\n", new[0], **({"ends_list": True} if is_off_list else ends_list))
             return
         if newline_at is not None and not self._follows_block(above):
-            is_typed_item = self.lines[above].is_item and any(map(_INDENTED_ITEM_RE.match, new))
-            is_off_list = is_typed_item or bool({self.lines[above].mark, self.lines[above].hidden_mark} & {*_LIST_MARKS})
             self._insert_lines(newline_at, "\n" + text, new[0], **({"ends_list": True} if is_off_list else {}))
             return
         if below is None or below.newline_at is None or not self._starts_with_text(below):

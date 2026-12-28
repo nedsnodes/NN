@@ -747,10 +747,16 @@ def _build_text_requests(
     headings: Mapping[int, int],
     numbers: NumberMarks,
     tab_id: str | None,
+    code_styles: Sequence[dict[str, Any]] = (),
     continues_list: bool = False,
     **line_options: bool,
 ) -> list[dict[str, Any]]:
     """Insert text at ``base_index``, which is ``place``, and style it: with ``text_styles`` and as ``build_list_paragraph_requests`` says.
+
+    A named style takes away each look that all words of its paragraph share, such as a font or the green of a term, so text styles come after it.
+    Bullets and numbers come after the text styles, because they take their look from the text. But a suggestion gives the paragraph that keeps its old line break, which the last line is in, its style as a suggestion of its own. There, text
+    styles come first, or a link loses its blue if that one is accepted first. ``code_styles`` keep the font and color of code, which a named style
+    would take away. They come before the links, because a color would also take a link's blue.
 
     When the text breaks a heading in two, the heading's old line break ends up behind the last new line, which is another kind. As a
     suggestion, the text and that line break's new style are then two, and Google drops the style if the text is accepted first. So:
@@ -776,10 +782,20 @@ def _build_text_requests(
         continues_list=continues_list,
         **line_options,
     )
-    named = {r["updateParagraphStyle"]["range"]["startIndex"]: r for r in styles if r.get("updateParagraphStyle", {}).get("fields") == "namedStyleType"}
+    named = {r["updateParagraphStyle"]["range"]["startIndex"]: r for r in styles if _sets_named_style(r)}
+    text_styles = [*code_styles, *text_styles] if named else text_styles
+
+    def on_old_words(requests: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        """The new kind of the paragraph that the text's first line is in, which has old words too. It has to leave the font of code there."""
+        is_restyled = bool(code_styles) and any(r in named.values() for r in requests)
+        return _keep_look_of_paragraph(requests, place.paragraph_start, tab_id) if is_restyled else requests
+
     last_line = base_index + utf16_len(plain_text[: plain_text.rfind("\n") + 1])
     if write_mode == "EDIT" or not place.in_heading or last_line == base_index or last_line not in named:
-        return [*insert_at(base_index, plain_text), *text_styles, *styles]
+        first = [r for at, r in named.items() if write_mode == "EDIT" or at < last_line]
+        others = [r for r in styles if r not in first]
+        others = on_old_words(others) if write_mode == "SUGGEST" and last_line == base_index else others
+        return [*insert_at(base_index, plain_text), *first, *text_styles, *others]
 
     first_line, _, lines = plain_text.partition("\n")
     break_index = base_index + utf16_len(first_line)
@@ -796,20 +812,15 @@ def _build_text_requests(
             place=replace(place.below, starts_list=place.below.bulleted),
             tab_id=tab_id,
         )
-        # A look for all of the new text skips the heading's line break. The lines below it have none to clear.
-        looks: list[dict[str, Any]] = []
-        for request in text_styles:
-            look = request.get("updateTextStyle")
-            if not look or look["fields"] == "link" or not look["range"]["startIndex"] <= break_index < look["range"]["endIndex"]:
-                looks.append(request)
-            elif first_line:
-                looks += _text_style_requests(base_index, first_line, [(0, utf16_len(first_line), look["textStyle"])], look["fields"], tab_id)
         # The first line stays in the heading's own paragraph.
         is_same_style = base_index in named and named[base_index]["updateParagraphStyle"]["paragraphStyle"]["namedStyleType"] == place.named_style
         numbered = [r for r in styles if r.get("createParagraphBullets", {}).get("bulletPreset") == LIST_NUMBER_PRESET]  # each for all lines of a list
         at_first = [r for r in styles if r not in numbered and next(iter(r.values()))["range"]["startIndex"] == base_index]
         own_line = [r for r in at_first if not (is_same_style and r is named[base_index])]
-        return [*insert_at(base_index, first_line), *insert_at(break_index + 1, f"{lines}\n"), *plain, *looks, *new_lines, *own_line, *numbered]
+        looks = _without_break(text_styles, base_index, first_line, tab_id)
+        text = [*insert_at(base_index, first_line), *insert_at(break_index + 1, f"{lines}\n")]
+        new_styles, others = [r for r in new_lines if _sets_named_style(r)], [r for r in new_lines if not _sets_named_style(r)]
+        return [*text, *plain, *new_styles, *looks, *others, *on_old_words(own_line), *numbered]
 
     spare = _api_range(break_index, break_index + 1, tab_id)
     last_style = named[last_line]["updateParagraphStyle"]["paragraphStyle"]["namedStyleType"]
@@ -824,6 +835,26 @@ def _build_text_requests(
         *(r for r in styles if r is not named[last_line]),
         *text_styles,
     ]
+
+
+def _sets_named_style(request: dict[str, Any]) -> bool:
+    return request.get("updateParagraphStyle", {}).get("fields") == "namedStyleType"
+
+
+def _without_break(requests: Iterable[dict[str, Any]], base_index: int, first_line: str, tab_id: str | None) -> list[dict[str, Any]]:
+    """These text styles of new text at ``base_index``, without the line break below its first line, which is old. The lines below have none to clear."""
+    break_index = base_index + utf16_len(first_line)
+    kept: list[dict[str, Any]] = []
+    for request in requests:
+        look = request.get("updateTextStyle")
+        if not look or look["fields"] == "link" or not look["range"]["startIndex"] <= break_index < look["range"]["endIndex"]:
+            kept.append(request)
+            continue
+        if first_line:
+            kept += _text_style_requests(base_index, first_line, [(0, utf16_len(first_line), look["textStyle"])], look["fields"], tab_id)
+        if look["textStyle"] and break_index + 1 < look["range"]["endIndex"]:
+            kept.append({"updateTextStyle": {**look, "range": _api_range(break_index + 1, look["range"]["endIndex"], tab_id)}})
+    return kept
 
 
 def _named_style_requests(rng: dict[str, Any], named_style: str) -> list[dict[str, Any]]:
@@ -852,17 +883,9 @@ def _keep_look_of_paragraph(requests: list[dict[str, Any]], start: int, tab_id: 
     ]
 
 
-def _code_look_requests(
-    requests: list[dict[str, Any]], base_index: int, plain_text: str, names: NamesFound, look: dict[str, Any] | None, tab_id: str | None
-) -> list[dict[str, Any]]:
-    """Give new text at ``base_index`` the font and color of code back that ``requests`` clear, themselves or by a named style.
-
-    Not where ``names`` clears them. See ``_keep_look_of_paragraph``.
-    """
-    clears_look = any(
-        "namedStyleType" in r.get("updateParagraphStyle", {}).get("fields", "") or r.get("updateTextStyle", {}).get("fields") == "*" for r in requests
-    )
-    if not look or not clears_look:
+def _code_look_requests(base_index: int, plain_text: str, names: NamesFound, look: dict[str, Any] | None, tab_id: str | None) -> list[dict[str, Any]]:
+    """Give new text at ``base_index`` the font and color of code, but not where ``names`` clears them."""
+    if not look:
         return []
     text = plain_text.rstrip("\n")
     code = names.keeps_font if names.clears_font else [(len(text) - len(text.lstrip("\n")), utf16_len(text))]
@@ -1115,8 +1138,8 @@ def build_replace_requests(
             continues_list=continues_list,
             makes_numbered_lists=makes_numbered_lists,
             tab_id=target.tab_id,
+            code_styles=_code_look_requests(target.end_index, plain_replacement, names, code_look, target.tab_id),
         )
-        requests += _code_look_requests(requests, target.end_index, plain_replacement, names, code_look, target.tab_id)
     # A bullet for the first new line goes on the paragraph that the old words still start. Google would delete their tabs, and so move every index.
     tabbed = target.text.rpartition("\n")[2][:60]
     makes_first_item = 0 in numbers.new_lists or any(
@@ -1190,13 +1213,14 @@ class Replacement:
         lines = self.plain_text.split("\n")
         changed = range(len(words)) if self._replaced_lines is None else self._replaced_lines
         replaced = [words[n] for n in changed]
-        if not replaced or self._place_at(replaced[0].start_index).fence:
+        unfenced = [w for w in replaced if not self._place_at(w.start_index).fence]
+        if not unfenced:
             return None
         is_whole_start = 0 not in changed or first.at_start or (first.at_text_end and not words[0].text)
         is_whole_end = len(words) - 1 not in changed or last.at_text_end or (last.at_start and not words[-1].text)
         # The paragraphs whose font new lines take: see build_requests.
         landings = replaced if len(lines) == len(words) else words[-1:] if len(lines) == 1 else [words[0], words[-1]]
-        if not (is_whole_start and is_whole_end and any(self._is_code(w) for w in landings)):
+        if not (is_whole_start and is_whole_end and any(self._is_code(w) for w in landings if w in unfenced)):
             return None
         places = [self._place_at(w.start_index) for w in replaced if w.text]
         items, headings = self.list_lines | self.numbers.items | self.numbers.new_lists, set(self.headings)
@@ -1205,7 +1229,7 @@ class Replacement:
             items, headings = items & were_code, headings & were_code
         if (items and not any(p.bulleted for p in places)) or (headings and not any(p.in_heading for p in places)):
             return "dropped"
-        fence, is_all_fenced = None, True
+        fence, is_all_fenced = first.fence, True
         for line in lines:
             was_open, fence = fence, fence_after(line, fence)
             is_all_fenced &= bool(was_open or fence or not line.strip())
@@ -1681,8 +1705,8 @@ def build_insert_after_requests(
         last_line_ends_paragraph=at_paragraph_end,
         ends_list=ends_list,
         tab_id=anchor.tab_id,
+        code_styles=_code_look_requests(anchor.end_index, plain_text, names, code_look, anchor.tab_id),
     )
-    requests += _code_look_requests(requests, anchor.end_index, plain_text, names, code_look, anchor.tab_id)
     write_control: dict[str, Any] = {"writeMode": write_mode}
     if required_revision_id:
         write_control["requiredRevisionId"] = required_revision_id

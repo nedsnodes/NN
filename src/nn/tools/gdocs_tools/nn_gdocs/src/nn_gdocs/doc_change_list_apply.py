@@ -142,6 +142,7 @@ class _Located:
     build_at: Callable[[ParagraphPlace], list[dict[str, Any]]] | None = (
         None  # the requests of an insertion at a paragraph's start, or of a replacement up to there, for another kind of paragraph
     )
+    build_in_kind: Callable[[str], list[dict[str, Any]]] | None = None  # the requests of a change of words in one line, if its paragraph gets this kind
     build_off_list: Callable[[], list[dict[str, Any]]] | None = (
         None  # for new lines that would be items of the list they go into: the requests that make them normal text instead
     )
@@ -651,6 +652,9 @@ def plan_doc_changes(
     for kind_set in (o for o in plan.located if o.leaves_list):
         for new_lines in (o for o in plan.located if o.build_off_list and kind_set.start < o.start < kind_set.paragraph_end):
             new_lines.requests = new_lines.build_off_list()
+    for kind_set in (o for o in plan.located if o.kind and o.requests):  # in a heading, glossary terms aren't green
+        for words in (o for o in plan.located if o.build_in_kind and (kind_set.sets_kind_at or 0) <= o.start < kind_set.paragraph_end):
+            words.requests = words.build_in_kind(kind_set.kind)
     for new_lines in (o for o in plan.located if o.build_at):
         # They are written after the new kinds of the paragraph above and of the one they go in front of.
         above = next((o for o in plan.located if o.leaves_list and o.paragraph_end == new_lines.end), None)
@@ -758,6 +762,8 @@ def _locate_insertion(
             font=font,
             without_items=starts,
         )
+    if "\n" not in new.plain:
+        loc.build_in_kind = lambda kind: build(place_of_kind(place, kind))
     if place.bulleted and "\n" in new.plain and not (new.marked_lines or ends_list):
         loc.build_off_list = partial(build, place, ends_list=True)
     if place.below and "\n" in new.plain:
@@ -841,6 +847,8 @@ def _locate_replacement(
         loc.settle_again = lambda starts: _locate_replacement(plan_it, indices, text_pos, old_len, next_char, write_mode, starts)
     if reqs and first.bulleted and "\n" in new_text and not planned.is_marked:
         loc.build_off_list = partial(planned.build_requests, write_mode, leaves_list=True)
+    if reqs and "\n" not in target.text + new_text:
+        loc.build_in_kind = lambda kind: planned.build_requests(write_mode, place_of_kind(last, kind))
     if reqs and last.below and "\n" in new_text:
         loc.heading_end, loc.build_below_heading = last, partial(planned.build_requests, write_mode)
     if reqs and "\n" in target.text and last.at_start:
