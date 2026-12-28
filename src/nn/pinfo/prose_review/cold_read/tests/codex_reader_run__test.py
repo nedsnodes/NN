@@ -11,7 +11,7 @@ from nn.pinfo.prose_review.cold_read.run_cold_read.run_cold_read import COLD_REA
 
 SETUP = read_mini_agent_setup(COLD_READ_CODEX_SETUP_FILE)
 REPLY = 'A report.\n\n```json\n{"output_state": "answered", "findings": []}\n```'
-USAGE = {"input_tokens": 1_000_000, "cached_input_tokens": 200_000, "cache_write_input_tokens": 100_000, "output_tokens": 100_000}
+USAGE = {"input_tokens": 1_000_000, "cached_input_tokens": 200_000, "cache_write_input_tokens": 100_000, "output_tokens": 50_000}
 
 
 def events(*items):
@@ -76,7 +76,7 @@ def test_without_a_login_the_reader_failed(tmp_path, login):
 
 
 def test_the_cost_is_the_list_price_of_the_tokens(tmp_path):
-    assert read(Codex(), tmp_path)["cost_usd"] == pytest.approx(0.7 * 2 + 0.2 * 0.1 + 0.1 * 2.5 + 0.1 * 10)
+    assert read(Codex(), tmp_path)["cost_usd"] == pytest.approx(0.7 * 2 + 0.2 * 0.1 + 0.1 * 2.5 + 0.05 * 10)
 
 
 @pytest.mark.parametrize(
@@ -115,7 +115,8 @@ def test_a_run_writes_one_line_in_the_log_of_mini_agent_runs_and_its_result_stay
     (log,) = (home / ".local/state/NN_logs/agent_systems/mini_agent_runs").iterdir()
     (line,) = log.read_text(encoding="utf-8").splitlines()
     logged = json.loads(line)
-    from_result = ["kind", "model", "pack_sha256", "cost_usd", "output_state"]
-    tokens = ["input_tokens", "cache_read_input_tokens", "cache_creation_input_tokens", "output_tokens"]
-    assert [logged[key] for key in from_result + tokens] == [record.get(key) for key in from_result + tokens]
+    tokens = {"input_tokens": 700_000, "cache_read_input_tokens": 200_000, "cache_creation_input_tokens": 100_000, "output_tokens": 50_000}
+    assert {key: record[key] for key in tokens} == tokens
+    from_result = ["kind", "model", "pack_sha256", "cost_usd", "output_state", *tokens]
+    assert [logged[key] for key in from_result] == [record[key] for key in from_result]
     assert logged["effort"] == SETUP.effort

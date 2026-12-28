@@ -34,7 +34,7 @@ UNNAMED_DOC = "(not a current NN doc, or named only by a shell variable)"
 OWN_CHOICE = "own choice"  # nothing in the turn named it
 TRIAL_AGENT = re.compile(r"trial|tmp|temp|zz|drill|pilot|test-")  # worktrees that agents make for trials and tests
 # The command may stand in a shell variable or function, so only the word read is sure. DocNames then says whether what follows names a doc.
-_GDOCS_READ = re.compile(r"""\sread(?:\s+--[\w-]+(?:[ =](?!-)\S+)?)*\s+("[^"]+"|'[^']+'|[^\s|;&"'-][^\s|;&]*)""")
+_GDOCS_READ = re.compile(r"""\sread(?:\s+--[\w-]+(?:[ =](?:"[^"]*"|'[^']*'|(?!-)\S+))?)*\s+("[^"]+"|'[^']+'|[^\s|;&"'-][^\s|;&]*)""")
 _PROGRAM = re.compile(r"-m (?:\w+\.)*(\w+)")
 _FILE_READ = re.compile(r"(?:^|[|;&\n(]\s*)(?:cat|sed|head|tail|less|awk|git show)\b([^|;&\n>]*)(?=$|[|;&\n])")
 _MARKDOWN = re.compile(r"""[^\s"'=:]+\.md\b""")
@@ -271,7 +271,10 @@ def _list_docs_read(tool: str, given: dict[str, Any], docs: DocNames) -> Iterato
 
 def _note_names(record: dict[str, Any], session: _Session) -> None:
     """Remember who started the turn, and which skills and docs its texts have named so far, and where."""
-    for event in list_record_events(record):
+    events = list_record_events(record)
+    has_result = any(event.kind in (EventKind.RESULT, EventKind.FAILED) for event in events)
+    starts_turn = record.get("type") == "user" and not record.get("isMeta") and not has_result  # a message that comes during a turn is an attachment
+    for event in events:
         source = {
             EventKind.USER: "user",
             EventKind.PEER: "message from an agent",
@@ -288,7 +291,7 @@ def _note_names(record: dict[str, Any], session: _Session) -> None:
             source = "launch text"
         if record.get("isMeta") and event.text.startswith("Base directory for this skill"):
             source = f"skill {_name_loaded_skill(record, event.text)}"
-        elif event.kind in (EventKind.USER, EventKind.PEER) or (event.kind is EventKind.PROGRAM and not record.get("isMeta")):
+        elif starts_turn and event.kind in (EventKind.USER, EventKind.PEER, EventKind.PROGRAM):
             session.turn_started_by, session.named_by = source, {}
         text = event.text.replace("\\_", "_")  # Markdown writes tools\_\_AA
         for name in session.docs.titles.intersection(_WORD.findall(text)):
