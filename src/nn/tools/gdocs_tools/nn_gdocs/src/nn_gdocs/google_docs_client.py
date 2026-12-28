@@ -1547,6 +1547,7 @@ def plan_replacement(
     )
     old_lines, new_lines = (words.replace("\r\n", "\n").replace("\r", "\n").split("\n") for words in (found, typed))
     is_code = not is_same and has_words_in_code_font(_tab_body(raw, tab_id, tab_id_only), target) and not target.ends_on_protected_boundary
+    is_code = is_code and any(planned._is_code(words) for words in planned._words)  # not only a green term
     if is_code and len(old_lines) != len(new_lines) and (preserve_link or not target.link_spans):
         above = _same_lines(old_lines, new_lines)
         below = _same_lines(old_lines[above:][::-1], new_lines[above:][::-1])
@@ -1558,7 +1559,9 @@ def plan_replacement(
             options = {"preserve_link": preserve_link, "names": names, "tab_id": tab_id, "tab_id_only": tab_id_only, "without_items": without_items}
             narrowed = plan_replacement(raw, inner, find="\n".join(old), text="\n".join(new), verdict=verdict, **options)
             left_out = {*range(above), *range(len(new_lines) - below, len(new_lines))}
-            if narrowed.is_marked or not left_out & planned.marked_lines:  # a mark in one of them says that new lines without one are normal text
+            # Not if a mark in one of them says that new lines without one are normal text, or if a numbered line joins a list only beside one of them.
+            has_same_numbers = {n + above for n in narrowed.numbers.lines} == planned.numbers.lines - left_out
+            if has_same_numbers and (narrowed.is_marked or not left_out & planned.marked_lines):
                 return replace(planned, narrowed=narrowed, lines_above=above, lines_below=below)
     if not names or is_same:
         return planned

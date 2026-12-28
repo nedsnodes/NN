@@ -118,7 +118,9 @@ class CodeFontVerdict:
                 f"{first}- If it isn't code, give it the ordinary font: {write_anew}"
             )
         fence_it = (
-            f"replace the old lines by the new text with a line of {fence} above and below it, with {command} {apply} and not in a draft: it keeps the font.\n"
+            f"run {command} {apply} --changes - with this list as its input, and not a draft: "
+            f'[{{"op": "replace", "find": "OLD-LINES", "text": "{fence}\\nNEW-LINES\\n{fence}"}}]. '
+            "OLD-LINES are the lines to replace, as the doc has them now. The new text keeps their font then.\n"
         )
         way_back = (
             f"- If it is code, {fence_it}"
