@@ -688,20 +688,23 @@ class FakeDoc:
 
     def _split_suggestion(self, suggestion: str) -> None:
         """Give each separate place that a write's suggestion changed an ID and a thread of its own. Places right beside each other share one,
-        except when a new line break stands right in front of old words that are deleted.
+        except when a new line break stands right in front of old words that are deleted, and when old words that only change their style stand beside
+        words that are added or deleted.
 
         A pending change of a paragraph's style or bullet has its own, apart from the text's.
         """
         for keys in (("inserted_by", "deleted_by", "style_changes"), ("paragraph_changes",)):
             for tab in self.tabs:
-                new, is_new_line = None, False
+                new, is_new_line, was_only_style = None, False, False
                 for token in tab.tokens:
                     held_in = [key for key in keys if suggestion in token.get(key, [])]
-                    if held_in and (not new or (is_new_line and "deleted_by" in held_in)):
+                    is_only_style = held_in == ["style_changes"]
+                    if held_in and (not new or (is_new_line and "deleted_by" in held_in) or is_only_style != was_only_style):
                         new = self.new_id("suggest")
                         self.add_thread("suggestion", new, AGENT, "")
                     elif not held_in:
                         new = None
+                    was_only_style = is_only_style
                     is_new_line = token.get("unit") == "\n" and "inserted_by" in held_in and "deleted_by" not in held_in
                     for key in held_in:
                         if isinstance(token[key], dict):

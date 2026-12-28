@@ -376,6 +376,7 @@ IN_PLACE_OF_CODE = {
         "kept",
     ),
     "item_in_place_of_a_whole_block": ("edit", "$ ```\n$ code\n$ ```", "```\ncode\n```", "- it tools__contract", "* it <tools__contract>", "dropped"),
+    "item_in_place_of_a_line_and_an_empty_one": ("edit", "$ old\n$ ", "old\n", "- see tools__contract", "* see <tools__contract>", "dropped"),
     "item_added_between_two_lines_that_stay": (
         "edit",
         "$ uv sync\n$ uv lock",
@@ -431,6 +432,22 @@ IN_PLACE_OF_CODE = {
         "old\nlow",
         "- new\n1. tools__contract",
         "new\n1. <tools__contract>",
+        "dropped",
+    ),
+    "suggested_draft_item_above_a_line_with_some_of_the_old_words": (
+        "suggested_draft",
+        "$ run it alpha now",
+        "run it alpha now",
+        "- step one\nrun it alpha later",
+        "step one\nrun it alpha later",
+        "dropped",
+    ),
+    "draft_item_above_googles_code_block": (
+        "draft",
+        "$ uv sync\n$ \ue907run it\n$ cd x\n$ \ue907",
+        "uv sync\nrun it\n",
+        "- Do this first\nrun it tools__contract\n",
+        "* Do this first\n$ \ue907run it tools__contract\n$ cd x\n$ \ue907",
         "dropped",
     ),
     "same_line_above_an_item_in_place_of_text": ("change_list", "$ same\nold", "same\nold", "same\n- tools__contract", "$ same\n<tools__contract>", None),
@@ -610,6 +627,9 @@ def test_new_text_in_place_of_code_stays_code_unless_it_makes_an_item_or_a_headi
     assert ["```" in warning for warning in font_warnings] == ([warns == "dropped"] if warns else []), out["warnings"]
     is_suggested = how.startswith("suggest")
     assert not is_suggested or doc.fonts(accepted=False) == before
+    if how == "suggested_draft":  # the IDs name every pending suggestion, those of the font too, so accepting them leaves nothing pending
+        named = {suggestion for change in out["changes"] for suggestion in change["suggestion_ids"]}
+        assert named and named == {suggestion["suggestionId"] for suggestion in doc.suggestions}, (out, doc.suggestions)
     # What it says to do then is done in the same way: a suggestion isn't followed by a direct edit.
     assert all(set(re.findall(r"--mode (\w+)", warning)) == {"suggest" if is_suggested else "edit"} for warning in font_warnings), font_warnings
     # What the warning says to do then: a doc_change_list with places to fill in. Its new lines are normal text, also below a list item.
