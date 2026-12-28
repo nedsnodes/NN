@@ -9,7 +9,8 @@ A test file is selected if it changed, or if it reaches a changed file through a
 NN's Python files:
   - it imports a module, or names one in full, such as nn.common.prompt_file__common in a python -m command. The packages above it count too;
   - in a tests/ directory, it names only the start of a module, such as f"nn.operations.maintenance.{command}": it links to all that fit;
-  - it names a file, such as "judge__prompt.md", in whatever directory, but not by a name that many directories share, such as README.md;
+  - it names a file, such as "judge__prompt.md", in whatever directory. A README.md or SKILL.md, which many directories
+    have, counts only if its whole path from the top of the repo is named, such as .agents/skills/merge/SKILL.md;
   - a conftest.py stands in its directory or above it.
 
 All tests run when a changed file sets up every test (is_setup_of_all_tests), or when no test reaches it and it isn't known to be harmless
@@ -55,7 +56,8 @@ NN_GDOCS_PROJECT = "src/nn/tools/gdocs_tools/nn_gdocs"
 MODULE_NAME = re.compile(r"\bnn(?:\.\w+)+")
 MODULE_NAME_START = re.compile(r"\b(nn\.[\w.]*)\{|\b(nn\.[\w.]*\.)[\"']")
 FILE_NAME = re.compile(r"[\w.-]*\w\.\w+")
-SHARED_FILE_NAMES = {"__init__.py", "__main__.py", "conftest.py", "README.md", "SKILL.md"}  # each of many directories has one
+SHARED_PAGE_NAMES = {"README.md", "SKILL.md"}
+SHARED_FILE_NAMES = {"__init__.py", "__main__.py", "conftest.py"} | SHARED_PAGE_NAMES  # each of many directories has one
 
 Runner = Callable[..., subprocess.CompletedProcess]
 
@@ -105,6 +107,7 @@ def read_links(sources: Mapping[str, str], files: Iterable[str]) -> dict[str, se
         if path.endswith(".py"):
             modules[path.removeprefix("src/").removesuffix(".py").removesuffix("/__init__").replace("/", ".")] = path
     unusual_names = [name for name in by_name if "." in name and not FILE_NAME.fullmatch(name)]  # such as one with a space
+    shared_pages = set().union(*(by_name[name] for name in SHARED_PAGE_NAMES))
     links = {}
     for path, text in sources.items():
         found = {str(folder / "conftest.py") for folder in PurePosixPath(path).parents} & by_name["conftest.py"]
@@ -122,6 +125,7 @@ def read_links(sources: Mapping[str, str], files: Iterable[str]) -> dict[str, se
         for name in unusual_names:
             if name in text:
                 found |= by_name[name]
+        found |= {page for page in shared_pages if page in text}
         links[path] = found - {path}
     return links
 
