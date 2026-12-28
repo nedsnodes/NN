@@ -35,8 +35,8 @@ from nn.agent_systems.agent_tasks.agent_tasks_next_unblocked_find.agent_tasks_ne
     read_pull_request_blocker,
 )
 from nn.agent_systems.mini_agents.mini_agent_start.mini_agent_start import NN_GDOCS_DEFAULT_BIN
-from nn.agent_systems.named_agents.named_agent_session_dialog import replace_private_file
 from nn.agent_systems.named_agents.send_named_agent_message import run_send_named_agent_message
+from nn.common.atomic_file_write__common import write_file_atomically
 from nn.common.command_frame__common import COULD_NOT_ANSWER_EXIT_CODE, ToolArgumentParser, print_tool_output
 from nn.common.nn_agents_config__common import NnAgentsConfigError, nn_agents_config_path, read_nn_agents_config
 from nn.common.nn_gdocs_run__common import NnGdocsError, run_nn_gdocs
@@ -159,7 +159,7 @@ class WaitsCheck:
     def save_state(self) -> None:
         text = json.dumps(asdict(self.state), indent=1) + "\n"
         if not self.paths.state_file.exists() or self.paths.state_file.read_text(encoding="utf-8") != text:
-            replace_private_file(self.paths.state_file, text)
+            write_file_atomically(self.paths.state_file, text, 0o600)
 
     def ask_pull_request_states(self, tasks: list[AgentTask]) -> dict[int, str]:
         """The state of each pull request that these rows wait for, without those that GitHub couldn't be asked about."""
@@ -264,7 +264,11 @@ class WaitsCheck:
         with tempfile.NamedTemporaryFile("w", encoding="utf-8", suffix=".json") as file:
             json.dump([change], file)
             file.flush()
-            run_nn_gdocs(["doc_change_list_apply", self.doc_id, "--changes", file.name], account="claude", nn_gdocs=NN_GDOCS_DEFAULT_BIN, run=self.run)
+            try:
+                run_nn_gdocs(["doc_change_list_apply", self.doc_id, "--changes", file.name], account="claude", nn_gdocs=NN_GDOCS_DEFAULT_BIN, run=self.run)
+            except NnGdocsError as error:
+                if error.exit_code != 0:  # with exit 0 the cell is set, whatever was printed
+                    raise
 
 
 def run_agent_task_waits_check(paths: AgentTaskWaitsCheckPaths, now: datetime, dry_run: bool = False, run: Runner = subprocess.run) -> dict[str, Any]:
