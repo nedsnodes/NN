@@ -655,8 +655,9 @@ def review_pull_request_with_mini_agent(
             result.warnings += [warning] if warning else []
             if limit:
                 raise PullRequestMiniAgentReviewError(
-                    f"the merge gate's Claude account has hit its usage limit, so nn-review1 can't review any PR, and nothing was posted. Claude says: {limit[0]}. "
-                    "Wait for the time that it names, and don't run it again before. If it names none, run it again once an hour. claude_limit_alert tells nn-leader, so nobody needs to be told"
+                    "the merge gate's Claude account has hit its usage limit, so nn-review1 can't review any PR, and nothing was posted. "
+                    "Claude's words, at the end here, say when the limit resets: don't run it again before. If they name no time, run it again once an hour. "
+                    f"claude_limit_alert tells nn-leader, so nobody needs to be told. Claude says: {limit[0]}"  # last, because needed-reviews passes these words on
                 )
             if record["output_state"] == "error" and CLAUDE_SIGN_IN_FAILURE_PATTERN.search(what_failed):
                 raise PullRequestMiniAgentReviewError(

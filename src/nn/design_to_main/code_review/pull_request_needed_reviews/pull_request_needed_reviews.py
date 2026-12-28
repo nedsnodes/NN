@@ -134,14 +134,9 @@ CLAUDE_FAILED_STEP = (
 )
 
 CLAUDE_LIMIT_STEP = (
-    "Claude's review has to wait until the usage limit that the reasons name resets.\n"
-    "If they name a time, run this command again then, and not before.\n"
-    "If they name no time, run this command again once an hour.\n"
-    "nn-leader gets a message about it by itself, so tell nobody."
-)
-CLAUDE_LIMIT_STEP_BESIDE_REQUEST = (
-    "\nDo this now, although Claude can't review: only its own review has to wait until the usage limit that the reasons name resets. "
-    "Once nothing else is left to do, run this command again at that time, or once an hour if they name none. nn-leader gets a message about it by itself, so tell nobody."
+    "Only Claude's own review has to wait for its usage limit. Claude says: {limit}\n"
+    "Run this command again for that review when the limit resets, or once an hour if Claude names no time. "
+    "nn-leader gets a message about the limit by itself, so tell nobody about it."
 )
 
 Runner = Callable[..., subprocess.CompletedProcess]
@@ -563,8 +558,9 @@ def list_reviews(state: ReviewState, summaries: dict[str, str | None]) -> list[d
 def build_next_step(result: NeededReviewsResult, state: ReviewState, unread: PostedReview | None, description: str | None) -> str:
     """What code_review__runbook has the author do now."""
     failed = [r["reviewer"] for r in result.couldnt_review]
-    claude_reasons = " ".join(reason for r in result.couldnt_review if r["reviewer"] == "claude" for reason in r["reasons"])
-    is_claude_at_limit = CLAUDE_USAGE_LIMIT_PATTERN.search(claude_reasons) is not None
+    claude_reasons = "\n".join(reason for r in result.couldnt_review if r["reviewer"] == "claude" for reason in r["reasons"])
+    limit = CLAUDE_USAGE_LIMIT_PATTERN.search(claude_reasons)
+    claude_step = CLAUDE_LIMIT_STEP.format(limit=limit[0]) if limit else CLAUDE_FAILED_STEP
     note = "".join(f"Note on the PR that {name} couldn't review. " for name in failed if name in state.seconds)
     if result.output_state == "approve":
         return (
@@ -578,10 +574,9 @@ def build_next_step(result: NeededReviewsResult, state: ReviewState, unread: Pos
     if state.open_requests:
         claude_command = f"sudo -n -u nn-merge-gate {' '.join(build_review_command('claude', result.repo, result.number))}"
         step = build_open_request_step(state, failed, description, claude_command)
-        claude_step = CLAUDE_LIMIT_STEP_BESIDE_REQUEST if is_claude_at_limit else f" {CLAUDE_FAILED_STEP}"
-        return f"{note}{step}{claude_step}" if "claude" in failed else f"{note}{step}"
+        return f"{note}{step}\n{claude_step}" if "claude" in failed else f"{note}{step}"
     if "claude" in failed:
-        return CLAUDE_LIMIT_STEP if is_claude_at_limit else CLAUDE_FAILED_STEP
+        return claude_step
     if "claude" in state.on_head and all(n in failed for n in state.seconds):
         return "No PR merges without codex's or agy's approval, and neither could review. Leave the pull request open, and tell nn-leader."
     if stuck := [n for n in state.undecided if n in failed]:
