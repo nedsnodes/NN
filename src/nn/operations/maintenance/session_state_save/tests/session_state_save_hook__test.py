@@ -407,6 +407,17 @@ def _end_input(process: subprocess.Popen[str]) -> None:
     process.stdin = None  # so that communicate() doesn't use it
 
 
+def _signal_while_it_saves(session: Session, sent: signal.Signals) -> subprocess.Popen[str]:
+    """Start the hook before a push, and send it a signal when it has written the first megabyte of its tar file."""
+    process = _start(session, PUSH | {"tool_use_id": "signalled"})
+    _end_input(process)
+    while process.poll() is None and not any(path.is_file() and path.stat().st_size > 1_000_000 for path in session.kept.rglob("*")):
+        time.sleep(0.001)
+    assert process.poll() is None, "the hook ended before the test could send the signal"
+    os.killpg(process.pid, sent)
+    return process
+
+
 def test_settings_run_the_hook_before_the_calls_that_can_be_moments_and_in_the_background_at_each_start() -> None:
     [(tools, _)] = _hooks("PreToolUse")
     assert all(re.fullmatch(tools, tool) for tool in ("Bash", "mcp__nn-gdocs__gdocs_edit_replace"))
@@ -435,12 +446,28 @@ def test_a_start_and_calls_at_the_same_time_each_get_a_line_and_a_whole_tar_file
 
 def test_hook_that_is_ended_while_it_saves_leaves_no_unfinished_tar_file(session: Session) -> None:
     drafts = [session.write(session.temp / f"draft {number}", os.urandom(1_000_000)) for number in range(40)]
-    process = _start(session, PUSH | {"tool_use_id": "ended"})
-    _end_input(process)
-    while process.poll() is None and not any(path.is_file() and path.stat().st_size > 1_000_000 for path in session.kept.rglob("*")):
-        time.sleep(0.001)
-    assert process.poll() is None, "the hook ended before the test could end it"
-    os.killpg(process.pid, signal.SIGKILL)
+    process = _signal_while_it_saves(session, signal.SIGKILL)
     process.communicate(timeout=30)  # returns when the hook, which the shell started, has ended too
     assert session.lines() == [] and session.tar_files() == set()
     assert session.saved(session.moment()["tar"]) == session.files(*drafts)
+
+
+def test_files_that_vanish_while_the_hook_saves_are_not_named_as_saved(session: Session) -> None:
+    drafts = [session.write(session.temp / f"draft {number}", os.urandom(1_000_000)) for number in range(20)]
+    sources = [session.write(session.worktree / f"new{number}.py", os.urandom(1_000_000)) for number in range(20)]
+    before = session.files(*drafts, *sources)
+    process = _signal_while_it_saves(session, signal.SIGSTOP)
+    for path in (*drafts[1::2], *sources[1::2]):
+        path.unlink()
+    os.killpg(process.pid, signal.SIGCONT)
+    assert process.communicate(timeout=30) == ("", "") and process.returncode == 0
+    assert not session.errors.exists()
+    (line,) = session.lines()
+    saved = session.saved(line["tar"])
+    assert saved == {name: before[name] for name in saved}
+    assert set(session.files(*drafts[::2], *sources[::2])) <= set(saved)
+    # A file that vanished can have been saved just before, but not all of them were.
+    in_tar = {path for path in (*drafts, *sources) if str(path.relative_to(session.home)) in saved}
+    assert not in_tar.issuperset(drafts) and not in_tar.issuperset(sources)
+    assert line["uncommitted"] == {path.name: line["tar"] if path in in_tar else "deleted" for path in sources}
+    assert set(session.moment()["temp_gone"]) == {str(path.relative_to(session.home)) for path in drafts[1::2] if path in in_tar}
