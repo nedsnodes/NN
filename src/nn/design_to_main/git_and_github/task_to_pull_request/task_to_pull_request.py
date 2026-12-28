@@ -37,8 +37,7 @@ GITHUB_APP_VARIABLE = "NN_GITHUB_APP"  # named_agent_github_app sets it
 AGENT_NAME_VARIABLE = "NN_AGENT_NAME"  # named_agent_start sets it
 TASK_NAME = re.compile(r"[a-z0-9][a-z0-9_-]*")
 COMMAND_TIMEOUT_S = 300
-GIT_DOCS = ("git_and_github_rules", "merge__HLD", "github_accounts_and_tokens__HLD")  # those that the reviewers accept
-NEW_GIT_DOC = "code_review__HLD"  # counts as named, but isn't offered until the review prompts accept it: then move it to GIT_DOCS
+GIT_DOCS = ("git_and_github_rules", "merge__HLD", "github_accounts_and_tokens__HLD", "code_review__HLD")  # those that the reviewers accept
 MERGE_SKILL = ".agents/skills/merge"  # a pull request that updates it needs to name no doc
 GIT_PATHS = (
     ".github",
@@ -71,7 +70,7 @@ def first_five(files: list[str]) -> str:
     return ", ".join(files[:5]) + (", ..." if len(files) > 5 else "")
 
 
-def changed_files(porcelain: str) -> str:
+def first_five_uncommitted_files(porcelain: str) -> str:
     """The first five files git status --porcelain lists."""
     return first_five([line.split(maxsplit=1)[1] for line in porcelain.splitlines()])
 
@@ -152,7 +151,7 @@ class Task:
             warnings.append(f"{self.shared} is on {on}, not main. Tell git_and_github_manager; don't fix it yourself, since someone may be using it.")
         if changed:
             warnings.append(
-                f"{self.shared} has changed files ({changed_files(changed)}). If you made them, move them to your worktree; if not, tell git_and_github_manager."
+                f"{self.shared} has changed files ({first_five_uncommitted_files(changed)}). If you made them, move them to your worktree; if not, tell git_and_github_manager."
             )
         return warnings
 
@@ -169,7 +168,7 @@ class Task:
 
     def git_doc_warnings(self, base: str, description: str) -> list[str]:
         """A reminder if the branch seems to change how NN uses Git or GitHub and the description names no Git & GitHub doc."""
-        if any(doc in description for doc in (*GIT_DOCS, NEW_GIT_DOC)):
+        if any(doc in description for doc in GIT_DOCS):
             return []
 
         def changed(*arguments: str) -> list[str]:
@@ -195,7 +194,7 @@ class Task:
         if not self.branch.startswith(f"{self.agent}/"):
             where = f"on {self.branch}" if self.branch else "on no branch"
             raise Blocked(f"you are {where}, not on a branch named {self.agent}/TASK. To make one from here: git switch --create {self.agent}/TASK")
-        changed = changed_files(self.git("status", "--porcelain"))
+        changed = first_five_uncommitted_files(self.git("status", "--porcelain"))
         if changed:
             raise Blocked(
                 f"there are uncommitted changes, which the pull request would lack: {changed}. "

@@ -51,7 +51,10 @@ UNGUARDED_RM_PATH = re.compile(rf"[{NAMED}{NUMBERED}]/+(?:[*?\[]|\{{[^}}{NAMED}{
 GIT_OPTIONS_WITH_VALUE = {"-C", "-c", "--git-dir", "--work-tree", "--namespace", "--exec-path", "--config-env"}
 
 TOOL_WRITING_PAGE = "src/nn/tools/tool_and_meta_tool_writing__AA.md"
-TOOL_WRITING_REMINDER = f"If you are writing or changing a tool or a script, first read {TOOL_WRITING_PAGE}. Reviews send back many PRs for rules on that page."
+TOOL_WRITING_REMINDER = (
+    f"If you are writing or changing a tool or a script, first read {TOOL_WRITING_PAGE}, then check what you have already written against it. "
+    "Reviews send back many PRs for rules on that page."
+)
 SCRIPT_PATH = r"[\w./~+-]+\.(?:py|sh|mjs)\b"
 WRITES_NAMED_SCRIPT = re.compile(rf"(?:>\s*|\btee\s+(?:-a\s+)?)[\"']?({SCRIPT_PATH})")  # a redirect or tee, straight into the script
 WRITES_SOME_FILE = re.compile(r"\b(?:sed|perl)\s+(?:-\S+\s+)*(?:-(?![MmI])[a-zA-Z0-9]*i|--in-place)|\bwrite_text\(|\bopen\([^)\n]*,\s*(?:mode=)?[\"'][wa]")
@@ -403,7 +406,9 @@ def main() -> int:
         if reminder and "toolCall" in call:
             refuse(call, f"NN's agent_tool_call_check stops this call once, and nothing was run. {reminder} Then run it again: it will go through.")
         elif reminder:
-            write_answer({"hookSpecificOutput": {"hookEventName": "PreToolUse", "additionalContext": reminder}})
+            write_answer(
+                {"hookSpecificOutput": {"hookEventName": "PreToolUse", "additionalContext": f"NN's agent_tool_call_check didn't stop this call. {reminder}"}}
+            )
         if reminder:
             write_log(home, log_entry("reminded", call, TOOL_WRITING_PAGE))
     except Exception as error:  # noqa: BLE001 - fail open, as above
