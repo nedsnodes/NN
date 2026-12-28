@@ -14,9 +14,9 @@ This page is the one place for these rules, and other pages link here. The desig
 
 ## How a Job Runs
 
-[test\_systems\_\_runbook](../../test_systems/docs/test_systems__runbook.md) has the exact steps, with the commands. It also says who does the coder's or the test\_coder's steps in a subsystem that doesn't have one, and what happens when a test fails.
+[test\_systems\_\_runbook](../../test_systems/docs/test_systems__runbook.md) has the exact steps, with the commands. It also says who does the coder's or the test\_coder's steps in a subsystem that doesn't have one, and who looks for the fault when a test fails.
 
-- The design and the contract come first, then the test plan. The manager writes the design and the contract, with the names of new functions and options that tests must call. Before any test is planned and before the coder starts, the test\_manager attacks the design: it sends the manager its objections, and the manager answers each one. The test\_manager then decides what to test. A fix that changes no promise skips this step, though anyone may still object to it. In urgent work that changes a promise, the test\_manager sends its objections while the coder works.
+- The design and the contract come first, then the test plan. The manager writes the design and the contract, with the names of new functions and options that tests must call. The manager then has a checker look for what the design says and the contract doesn't promise, and adds what is missing ([contract\_writing\_\_runbook](../../test_systems/docs/contract_writing__runbook.md) has the step). Before any test is planned and before the coder starts, the test\_manager attacks the design: it sends the manager its objections, and the manager answers each one. The test\_manager then decides what to test, has a second checker look for promises that the test plan forgot, and adds what is missing ([test\_deciding\_\_runbook](../../test_systems/docs/test_deciding__runbook.md) has the step). The coder doesn't wait for the test plan or its check. A checker is a fresh subagent, started for one check, that wrote none of what it checks. A fix that changes no promise needs neither the check of the contract nor the test\_manager's objections, though anyone may still object to it. In urgent work that changes a promise, the test\_manager sends its objections while the coder works.
 - The coder writes the code while the test\_coder writes the tests, so neither waits for the other. A job needs no new tests if it changes no promise, fixes no fault, and changes no code that still has no tests.
 - All tests come before the reviews. The coder runs the old tests that its change can affect. The test\_coder fixes or deletes the old tests that no longer hold, as the test plan says, and runs the new ones on the finished code. Then the coder merges the tests into its branch. Reviews wait for this because each new commit cancels the approvals, so a review before the tests are in is often done twice.
 - All reviews start at once, as soon as the pull request is ready, while the coder still knows why it wrote each line. The coder waits for those that the needed-reviews command waits for, which normally leaves out agy's, and answers them in one commit. If the findings on the tests need changes, it includes the test\_coder's fixes.
@@ -33,6 +33,7 @@ This page is the one place for these rules, and other pages link here. The desig
 
 ## Who May Object
 
+- Before you start your step, check what you were given. If you can't work from it, send it back to whoever wrote it, and say what is missing.
 - Anyone may object to the design, the contract, the test plan, the task or the work they are given. They tell whoever wrote it what is wrong, and what will go wrong if it stays. If they can't go on without an answer, they stop and don't guess, and if no answer comes, they tell nn-leader. Otherwise code gets built on a guess.
 - An objection that could make the current change wrong is settled before the merge. Otherwise a fault that someone saw reaches main anyway.
 
@@ -49,11 +50,21 @@ No subsystem has such an expert yet. Today's experts only answer questions: they
 
 Findings from a pull request's reviewers are settled as [code\_review\_\_runbook](../code_review/docs/code_review__runbook.md) says.
 
+## When a Test Fails
+
+The test\_coder looks for a mistake in the test first, and then the test\_manager judges by the contract who is right. Their steps are in [test\_writing\_\_runbook](../../test_systems/docs/test_writing__runbook.md) and [test\_deciding\_\_runbook](../../test_systems/docs/test_deciding__runbook.md).
+
+- Whoever wrote the faulty part fixes it: the manager the design or the contract, the test\_manager the test plan, the test\_coder the test, and the coder the code. A wrong design is fixed first, then the contract, then the rest.
+- A fix has failed if the test of the same promise still fails after it. The test\_manager tells the manager each time, and the manager counts the failed fixes of each promise. The count goes into the manager's session handoff note, so that its next session goes on from it.
+- After three failed fixes for the same promise, nobody patches it again. The manager either has the coder write the code for that promise again from scratch, or makes its design simpler.
+- After three more failed fixes, work on that promise stops, and the rest of the job goes on and may merge without it. The manager tells nn-leader, who asks the user what to do. Until the user answers, the promise's new code and its failing test stay out of main.
+- At either point, the manager may drop the promise instead, if the program still does its job without it. The manager takes it out of the design and the contract, and the test\_manager out of the test plan. The manager tells nn-leader, who tells the user, and the user can bring it back.
+
 ## When Something Changes
 
-- If the design or the contract changes during the work, the manager tells both sides what changed, even when the user made the edit. Each side updates its work, and starts over only if little of it can stay. Otherwise the code and the tests follow different versions.
+- If the design or the contract changes during the work, the manager tells both sides what changed, even when the user made the edit. The check of the contract runs again on what changed, and when the cases or the reasons in the test plan change, so does the check of the test plan. Each side updates its work, and starts over only if little of it can stay. Otherwise the code and the tests follow different versions.
 - If a change breaks a promise that other work relies on, whoever wrote the change's pull request finds that work, finished or in another open pull request, and gets it fixed by its owner, before the merge or in the same one. Otherwise something finished breaks, or an approved pull request merges against a promise that is gone. Tests catch part of this, because the tests that a change can affect run just before it merges.
 
 ## Why So Little Process
 
-These rules have no state machine, counters, forms or extra approval steps. An earlier project had them, and died because its process became too heavy.
+These rules have no state machine, forms or extra approval steps, and the only thing that anyone counts is failed fixes of the same promise. An earlier project had all of these, and died because its process became too heavy.

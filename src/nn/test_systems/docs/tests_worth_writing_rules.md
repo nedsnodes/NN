@@ -17,7 +17,7 @@ For whoever plans, writes or reviews tests. Tests are there to speed `NN` up, an
 - A promise changes in code that has tests: change the tests that it has. If they can't cover the change, add one new test function for it, and no more.
 - A bug is fixed: if the broken promise falls under the first rule, one test shows the bug. Otherwise nobody writes a test.
 - Code that has tests, when no promise changes and no bug is fixed: nobody writes a test.
-- The test plan doesn't list the promises that get no tests of their own.
+- The test plan doesn't list the promises that get no tests of their own one by one: it says in one line for each kind why they get none.
 - Nobody goes through the old tests to thin them out. Whoever works on a test file for another reason deletes the tests in it whose promise falls outside the first rule, but keeps the one ordinary test of each command.
 - A reviewer asks only for tests that these rules ask for. The author declines any other, and names this page. If the two disagree on whether something does harm, the merge skill says who decides, as for any declined finding.
 
