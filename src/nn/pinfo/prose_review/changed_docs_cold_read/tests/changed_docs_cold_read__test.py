@@ -623,7 +623,10 @@ def test_a_recorded_doc_is_not_due_again_and_the_report_counts_full_and_fast_rea
     for _ in range(3):
         assert world.run_next_day()[0] == 0 and world.reads == []
     by_read = world.command("taken_report")[1]["by_read"]
-    assert {kind: (counts["docs_read"], counts["findings_sent"], counts["taken"]) for kind, counts in by_read.items()} == {"full": (1, 1, 1), "fast": (1, 2, 1)}
+    assert {kind: (counts["docs_recorded"], counts["findings_sent"], counts["taken"]) for kind, counts in by_read.items()} == {
+        "full": (1, 1, 1),
+        "fast": (1, 2, 1),
+    }
 
 
 def test_record_taken_that_cannot_write_drive_is_an_error_and_works_the_next_time(fully_read):
