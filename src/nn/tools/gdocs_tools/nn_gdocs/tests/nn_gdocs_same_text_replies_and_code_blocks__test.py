@@ -101,8 +101,8 @@ def test_a_replacement_that_touches_a_pending_suggestion_is_refused(google, run_
     ("tag", "command", "find", "options"),
     [
         ("#edit", "suggest-replace", "their words", []),
-        ("#suggest", "suggest-replace", "their", []),
-        ("#suggest", "edit-replace", "Keep their words and", []),
+        ("#suggest", "edit-replace", "their", []),
+        ("#suggest", "suggest-replace", "Keep their words and", []),
         ("#edit", "suggest-replace", "their words", ["--dry-run"]),
     ],
     ids=["all_of_it", "a_part", "with_words_around_it", "dry_run"],
