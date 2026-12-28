@@ -13,7 +13,7 @@ from pathlib import Path
 
 import pytest
 
-from nn.agent_systems.agent_tasks.agent_task_waits_check.agent_task_waits_check import AgentTaskWaitsCheckPaths, run_agent_task_waits_check
+from nn.agent_systems.agent_tasks.agent_task_waits_check.agent_task_waits_check import AgentTaskWaitsCheckPaths, main, run_agent_task_waits_check
 
 NOW = datetime(2027, 1, 3, 18, 0, tzinfo=UTC)  # 10:00 in Pacific time
 COME = "2027-01-02"
@@ -88,7 +88,7 @@ class Machine:
 
     def __post_init__(self):
         self.paths = AgentTaskWaitsCheckPaths(config=self.folder / "nn-agents.json", state_folder=self.folder / "state")
-        agents = {name: {"github_account": "nn-claude"} for name in ("trial", "other", "agent_systems_manager")}
+        agents = {name: {"github_account": "nn-claude"} for name in ("trial", "other", "third", "fourth", "agent_systems_manager")}
         self.paths.config.write_text(json.dumps({"folder_id": "FOLDER", "agent_tasks_id": "DOC", "agents": agents}))
 
     def add(self, *rows: Row) -> None:
@@ -106,9 +106,8 @@ class Machine:
         folder = self.paths.state_folder
         return {str(path.relative_to(folder)): path.read_bytes() for path in folder.rglob("*") if path.is_file()}
 
-    def check(self, now: datetime = NOW, *, dry_run: bool = False) -> Result:
-        """Runs the program once, and checks what every run must keep to."""
-        attempts_before, sent_before, asked = len(self.attempts), len(self.sent), []
+    def runner(self, asked: list[str], *, dry_run: bool) -> Callable:
+        """What replaces subprocess.run. It adds the number of each pull request that is asked for to asked."""
 
         def run(command, **options):
             command = [str(part) for part in command]
@@ -126,7 +125,12 @@ class Machine:
                 return self._answer(command, self._set_cell(json.loads(Path(command[-1]).read_text())))
             return pytest.fail(f"a command that the contract doesn't name: {command}")
 
-        output = run_agent_task_waits_check(self.paths, now, dry_run=dry_run, run=run)
+        return run
+
+    def check(self, now: datetime = NOW, *, dry_run: bool = False) -> Result:
+        """Runs the program once, and checks what every run must keep to."""
+        attempts_before, sent_before, asked = len(self.attempts), len(self.sent), []
+        output = run_agent_task_waits_check(self.paths, now, dry_run=dry_run, run=self.runner(asked, dry_run=dry_run))
         result = Result(output, self.attempts[attempts_before:], self.sent[sent_before:])
         assert len(asked) == len(set(asked)), "a pull request was asked for twice in a run"
         recipients = [message.recipient for message in result.attempts]
@@ -249,13 +253,15 @@ def test_a_date_comes_at_9_in_the_morning_or_at_its_time_in_pacific_time(machine
 
 
 def test_a_row_is_due_only_if_it_is_open_and_nothing_else_in_its_cell_blocks_it(machine):
-    machine.pulls = {702: "open"}
+    machine.pulls = {700: "merged", 702: "open"}
     machine.add(
         Row("open-task", "none"),
         Row("broken-task", "none", state="$agent_task_started"),
         Row("done-task", COME, state="$agent_task_done"),
         Row("dropped-task", COME, state="$agent_task_dropped"),
         *(Row(f"kept-{number}", f"{COME}, {other}") for number, other in enumerate(["PR-702", TO_COME, "user", "event", "open-task", "broken-task"])),
+        Row("kept-pulls-1", "PR-700, PR-702"),
+        Row("kept-pulls-2", "PR-702, PR-700"),
         *(Row(f"without-a-date-{number}", blocked_by) for number, blocked_by in enumerate(["user", "event", "done-task"])),
         Row("due-beside-done", f"{COME}, done-task"),
         Row("due-beside-gone", f"{COME}, gone-task"),
@@ -267,6 +273,10 @@ def test_a_row_is_due_only_if_it_is_open_and_nothing_else_in_its_cell_blocks_it(
     [message] = result.sent
     assert not any(names(message.text, task_id) for task_id in machine.rows if task_id.startswith(("kept", "without", "dropped")))
     assert {task_id: row.blocked_by for task_id, row in machine.rows.items()} == before | dict.fromkeys(due, "none")
+
+    machine.pulls[702] = "closed"  # now nothing blocks the rows that waited for it
+    result = machine.check(after(minutes=5))
+    assert result.state == ("told", 0) and result.rows("due") == result.rows("told") == result.rows("cleared") == ["kept-0", "kept-pulls-1", "kept-pulls-2"]
 
 
 def test_rows_whose_owner_is_not_in_the_config_go_to_agent_systems_manager_with_the_owners_name(machine):
@@ -351,7 +361,7 @@ def test_after_a_message_that_was_not_sent_that_recipient_gets_nothing_for_an_ho
         assert result.state == ("nothing_to_do", 0) and result.attempts == [] and result.rows("due") == due
         assert result.output["told"] == result.output["cleared"] == [] and all(result.warns_about(task_id) for task_id in due)
 
-    check_that_it_waits(after(minutes=55), ["row-a", "row-b", "row-c"])
+    check_that_it_waits(after(minutes=59), ["row-a", "row-b", "row-c"])
     machine.change_cell("row-b", "user")
 
     def check_the_next_try(now) -> Result:
@@ -363,7 +373,7 @@ def test_after_a_message_that_was_not_sent_that_recipient_gets_nothing_for_an_ho
 
     second_try = check_the_next_try(after(minutes=61))
     assert second_try.state == ("error", 2) and second_try.output["told"] == second_try.output["cleared"] == [] and machine.cell("row-a") == COME
-    check_that_it_waits(after(minutes=61 + 55), ["row-a", "row-c"])
+    check_that_it_waits(after(minutes=61 + 59), ["row-a", "row-c"])
 
     machine.send_failures = {}
     third_try = check_the_next_try(after(minutes=61 + 61))
@@ -396,7 +406,7 @@ def test_one_message_holds_the_due_rows_and_the_bad_entries_and_is_sent_again_af
     machine.send_failures = {"trial": failure}
     result = machine.check()
     assert result.state == ("error", 2) and (result.output["due"], result.output["told"], result.output["cleared"]) == (["due-row"], [], [])
-    assert machine.check(after(minutes=55)).attempts == []
+    assert machine.check(after(minutes=59)).attempts == []
 
     machine.send_failures = {}
     result = machine.check(after(minutes=61))
@@ -471,7 +481,7 @@ def test_a_dry_run_says_what_a_real_run_would_do_and_changes_nothing(machine):
         result = machine.check(now, dry_run=True)
         assert result.state == ("would_tell", 0) and result.output["changed"] is True
         assert (result.output["due"], result.output["told"], result.output["cleared"]) == (due, [], [])
-        assert any(names(action, "waiting") for action in result.output["planned_actions"]) and machine.saved_state() == before
+        assert machine.saved_state() == before
 
     check_that_it_would_act(NOW, ["waiting"])
     machine.set_failure = EXIT_2
@@ -480,4 +490,43 @@ def test_a_dry_run_says_what_a_real_run_would_do_and_changes_nothing(machine):
     machine.set_failure = None
     assert machine.check(after(minutes=5)).output["cleared"] == ["waiting"]
     nothing = machine.check(after(minutes=10), dry_run=True)
-    assert nothing.state == ("nothing_to_do", 0) and nothing.output["changed"] is False
+    assert nothing.state == ("nothing_to_do", 0) and nothing.output["changed"] is False and nothing.output["planned_actions"] == []
+
+
+def test_a_dry_run_plans_each_message_and_each_cell_that_the_real_run_then_sends_and_sets(machine):
+    machine.add(Row("cell-only", COME, owner="other"), Row("waits-an-hour", COME, owner="third"))
+    machine.set_failure, machine.send_failures = EXIT_2, {"third": EXIT_2}
+    assert machine.check().output["told"] == ["cell-only"]
+    machine.set_failure = None
+    machine.add(Row("due-now", COME), Row("mistyped", "PR-9999", owner="fourth"), Row("not-due", TO_COME, owner="agent_systems_manager"))
+
+    actions = machine.check(after(minutes=5), dry_run=True).output["planned_actions"]
+    about = {task_id: [action for action in actions if names(action, task_id)] for task_id in machine.rows}
+    counts = {task_id: len(texts) for task_id, texts in about.items()}
+    assert len(actions) == 4 and counts == {"due-now": 2, "cell-only": 1, "mistyped": 1, "waits-an-hour": 0, "not-due": 0}
+    assert any(names(first, "trial") and names(second, "none") for first, second in (about["due-now"], about["due-now"][::-1]))
+    assert names(about["mistyped"][0], "fourth") and names(about["cell-only"][0], "none")
+
+    result = machine.check(after(minutes=5))
+    sent = {message.recipient: [task_id for task_id in machine.rows if names(message.text, task_id)] for message in result.attempts}
+    assert sent == {"trial": ["due-now"], "fourth": ["mistyped"]} and result.rows("cleared") == ["cell-only", "due-now"]
+
+
+# --- the command
+
+
+def test_the_command_prints_the_result_as_json_and_returns_the_exit_code(machine, capsys):
+    machine.add(Row("waiting", "2020-01-02"))  # the command uses the real time
+
+    def run_command(*arguments, dry_run=False) -> tuple:
+        code = main(list(arguments), paths=machine.paths, run=machine.runner([], dry_run=dry_run))
+        output = json.loads(capsys.readouterr().out)
+        assert "exit_code" not in output and output["dry_run"] is dry_run
+        return code, output["output_state"], output["due"], output["told"], output["cleared"]
+
+    assert run_command("--dry-run", dry_run=True) == (0, "would_tell", ["waiting"], [], [])
+    assert machine.attempts == [] and machine.cell("waiting") == "2020-01-02" and machine.saved_state() == {}
+    assert run_command() == (0, "told", ["waiting"], ["waiting"], ["waiting"])
+    assert [message.recipient for message in machine.sent] == ["trial"] and machine.cell("waiting") == "none"
+    machine.paths.config.unlink()
+    assert run_command()[:2] == (2, "error") and len(machine.attempts) == 1
