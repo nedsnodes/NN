@@ -187,7 +187,7 @@ def test_upload_needs_both_keys(ready: Mac, missing: str, command: str) -> None:
     (ready.storage_key_file if missing == "storage key" else ready.public_key_file).unlink()
     code, output = ready.run("upload")
     assert code == 2 and command in " ".join(output["reasons"])
-    assert not ready.cloud.uploads() and not ready.list_file.exists()
+    assert not ready.cloud.uploads() and not ready.list_file.exists() and ready.messages
 
 
 # Where the commands run
