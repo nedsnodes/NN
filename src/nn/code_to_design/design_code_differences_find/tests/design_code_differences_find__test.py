@@ -130,6 +130,9 @@ def test_compare_the_usual_way(zoo: Zoo) -> None:
     assert (compared["files"], compared["contract"], compared["hld"], compared["left_out"]) == ([FEED], "zoo_park__contract", "zoo_feed__HLD", [])
     assert [str(number) for number in compared["sections"]] == ["2", "3"]
 
+    for named in ("test_manager", "test_coder", "pull request", r"\brepo"):  # Who may not see the findings, and where they may not go.
+        assert re.search(named, out["what_to_do"])
+
     findings = {finding["title"]: finding for finding in out["findings"]}
     assert set(findings) == {"Herons", "Snacks"}
     for sent in (both, code_only):
@@ -225,15 +228,19 @@ def test_sections_that_are_not_there(zoo: Zoo, program: str, options: tuple[str,
     assert [text for text in [*named, *HEADINGS] if text not in reasons] == []
 
 
-def test_a_section_over_the_limit_is_named(zoo: Zoo) -> None:
+def test_what_is_over_a_limit_is_named(zoo: Zoo) -> None:
     """D5"""
     long = "mark_bowls " * 5100
     zoo.docs["zoo_park__contract"] = CONTRACT.replace(BOWLS, long)
+    straw = "mark_import " * 4100
+    zoo.write({"src/nn/zoo/zoo_bowls.py": f'def bowl_fill(count: int) -> str:\n    return """{straw}"""\n'})
     out, fake = zoo.compare()
-    assert "mark_bowls" not in fake.briefs[0]
-    [left_out] = out["compared"]["left_out"]
-    assert re.search(r"\b5\b|Bowls", left_out["what"])
-    assert 5100 <= left_out["words"] <= 5103  # The three words of its heading may count too.
+    assert not {"mark_bowls", "mark_import"} & _marks(fake)
+    section, imported = sorted(out["compared"]["left_out"], key=lambda left_out: -left_out["words"])
+    assert re.search(r"\b5\b|Bowls", section["what"])
+    assert 5100 <= section["words"] <= 5103  # The three words of its heading may count too.
+    assert re.search("zoo_bowls|bowl_fill", imported["what"])
+    assert 4100 <= imported["words"] <= 4110  # The code around the text counts too.
 
 
 def test_which_findings_are_dropped(zoo: Zoo) -> None:
@@ -251,12 +258,13 @@ def test_which_findings_are_dropped(zoo: Zoo) -> None:
         model_difference("Design words as code", code=DESIGN),
         model_difference("Code words as design", design=CODE),
         model_difference("No quote", design=None, code=None),
+        model_difference("In a section that the model didn't get", design="The gate stays shut."),
         model_difference("Only design", code=None),
         model_difference("Only in the HLD", design="Hungry animals bite."),
         model_difference("Whole lines", design=snack_design, code=snack_code),
     )
     findings = {finding["title"]: finding for finding in out["findings"]}
-    assert (set(findings), out["dropped"]) == ({"Other spaces", "Only design", "Only in the HLD", "Whole lines"}, 4)
+    assert (set(findings), out["dropped"]) == ({"Other spaces", "Only design", "Only in the HLD", "Whole lines"}, 5)
     spaces, hld, whole = findings["Other spaces"], findings["Only in the HLD"], findings["Whole lines"]
     assert spaces["code_at"] == f"{FEED}:{_line(CODE)}"
     assert spaces["design_at"]["doc"] == "zoo_park__contract" and "zoo_feed: what goes in" in spaces["design_at"]["heading"]
@@ -347,7 +355,9 @@ def test_nothing_is_lost_when_runs_meet(zoo: Zoo, tmp_path: Path) -> None:
 
 def test_record_answer(zoo: Zoo) -> None:
     """D11"""
-    found, _ = zoo.compare(model_difference("Herons"), model_difference("Badgers", design=OTHER_DESIGN, code=OTHER_CODE))
+    soft_break = DESIGN.replace("herons eat", "herons\u2028eat")  # A soft line break of a Google Doc, which some readers of lines take for an end of line.
+    zoo.docs["zoo_park__contract"] = CONTRACT.replace(DESIGN, soft_break)
+    found, _ = zoo.compare(model_difference("Herons", design=soft_break), model_difference("Badgers", design=OTHER_DESIGN, code=OTHER_CODE))
     herons, badgers = (finding["id"] for finding in found["findings"])
     zoo.answer(badgers, "code", reason="the badgers' own reason")
     badgers_line = zoo.saved_line(badgers)
@@ -370,3 +380,4 @@ def test_record_answer(zoo: Zoo) -> None:
     out = zoo.answer("F987654", "code")
     assert (out["output_state"], out["changed"]) == ("error", False)
     assert zoo.saved() == before
+    assert zoo.compare()[0]["output_state"] == "none_found"

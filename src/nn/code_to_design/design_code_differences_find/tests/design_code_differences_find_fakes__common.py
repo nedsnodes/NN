@@ -108,6 +108,9 @@ class FakeRun:
         if "read" in command:
             for name, text in self.docs.items():
                 if f"id_of_{name}" in command:
+                    if "--pending_suggestions apply" not in " ".join(command).replace("=", " "):
+                        for word in (" dawn", " bite"):  # Each stands in a pending suggestion, which nn-gdocs otherwise shows as marks.
+                            text = text.replace(word, f"[-SUGGESTED_DEL: sometimes][+SUGGESTED_INS:{word}]")
                     return 0, {"text": text}
         self.unknown.append(command)
         return 2, {"output_state": "error", "reasons": ["the fake doesn't know this command"]}
@@ -157,7 +160,7 @@ class Zoo:
         return path.read_text(encoding="utf-8") if path.exists() else ""
 
     def saved_line(self, finding_id: str) -> str:
-        [line] = [line for line in self.saved().splitlines() if f'"{finding_id}"' in line]
+        [line] = [line for line in self.saved().split("\n") if f'"{finding_id}"' in line]
         return line
 
     def saved_values(self, finding_id: str) -> set[str]:
