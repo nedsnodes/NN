@@ -394,6 +394,46 @@ def build_rework_step(review_round: int) -> str:
     )
 
 
+def list_steps_without_push(state: ReviewState, failed: list[str], *, is_tie_broken: bool) -> list[str]:
+    """For each case in which the author of a head with an open request needs no new commit, what to do then."""
+    steps = []
+    if is_tie_broken:
+        steps.append("if agy, which has broken the tie, has only new findings and you decline them all, push nothing and ask nn-leader to decide.")
+    codex_approves = "codex" in state.on_head and state.on_head["codex"].verdict == "approve"
+    for name in state.open_requests:
+        only_declined = f"if only findings of {name} that you declined before are left, push nothing"
+        decider = state.find_tie_breaker(name)
+        if decider and decider not in state.on_head and decider not in failed:
+            steps.append(f"{only_declined} and run this command again: {decider} then decides.")
+        elif name == "agy" and state.repeats(name) and codex_approves:
+            if state.open_requests == ["agy"]:
+                steps.append(
+                    f"{only_declined}: codex has approved this commit with your reasons in the description, and that settles them. "
+                    "Merge with the merge skill once Claude has approved it too and CI is green."
+                )
+        elif state.repeats(name) and not is_tie_broken:
+            steps.append(f"{only_declined} and ask nn-leader to decide.")
+    return steps
+
+
+def build_open_request_step(state: ReviewState, failed: list[str], description: str | None) -> str:
+    # Claude's request needs a new commit in any case.
+    is_tie_broken = "claude" not in state.open_requests and any(state.has_lost_tie(name) for name in state.open_requests)
+    without_push = list_steps_without_push(state, failed, is_tie_broken=is_tie_broken)
+    fix = (
+        "Fix or decline every finding: the fixes in one new commit, each decline in the PR description, with the finding and your reason (code_review__runbook, step 5). "
+        f"{'Fix what agy agrees with codex on. Push' if is_tie_broken else 'Push (an empty commit if you declined everything)'}, then run this command again."
+    )
+    if is_decision_missing(description, state.round + 1):
+        fix = f"{build_decision_step(state.round + 1, has_open_findings=True)}\nFor what stays in this PR: {fix}"
+    elif state.round >= REWORK_ROUND:
+        fix = f"{build_rework_step(state.round)}{fix}"
+    else:
+        return " ".join([fix, *(f"But {step}" for step in without_push)])
+    # What needs no new commit comes first, or the author asks for a decision or a rewrite that nobody needs.
+    return "\n".join([*(f"{step[0].upper()}{step[1:]}" for step in without_push), f"Otherwise: {fix}" if without_push else fix])
+
+
 def list_reviews(state: ReviewState, summaries: dict[str, str | None]) -> list[dict]:
     return [{"reviewer": name, "verdict": review.verdict, "summary": summaries.get(name), "review_url": review.url} for name, review in state.on_head.items()]
 
@@ -412,44 +452,8 @@ def build_next_step(result: NeededReviewsResult, state: ReviewState, unread: Pos
     if result.still_running:
         return f"Wait until the review by {' and '.join(result.still_running)} that is already running has ended, then run this command again. Push nothing before that."
     if state.open_requests:
-        # Claude's request needs a new commit in any case.
-        is_tie_broken = "claude" not in state.open_requests and any(state.has_lost_tie(name) for name in state.open_requests)
-        push = "Push" if is_tie_broken else "Push (an empty commit if you declined everything)"
-        first = ""
-        if is_decision_missing(description, state.round + 1):
-            first = f"{build_decision_step(state.round + 1, has_open_findings=True)}\nFor what stays in this PR: "
-        elif state.round >= REWORK_ROUND:
-            first = build_rework_step(state.round)
-        steps = [
-            (
-                f"{note}{first}"
-                "Fix or decline every finding: the fixes in one new commit, each decline in the PR description, with the finding and your reason (code_review__runbook, step 5). "
-                f"{push}, then run this command again."
-            )
-        ]
-        if is_tie_broken:
-            steps.append(
-                "agy has broken the tie, so fix what it agrees with codex on. But if agy has only new findings and you decline them all, push nothing and ask nn-leader to decide."
-            )
-        codex_approves = "codex" in state.on_head and state.on_head["codex"].verdict == "approve"
-        for name in state.open_requests:
-            decider = state.find_tie_breaker(name)
-            if decider and decider not in state.on_head and decider not in failed:
-                steps.append(
-                    f"But if only findings of {name} that you declined before are left, push nothing and run this command again: {decider} then decides."
-                )
-            elif name == "agy" and state.repeats(name) and codex_approves:
-                if state.open_requests == ["agy"]:
-                    steps.append(
-                        "But if only findings of agy that you declined before are left, push nothing: codex has approved this commit with your reasons "
-                        "in the description, and that settles them. "
-                        "Merge with the merge skill once Claude has approved it too and CI is green."
-                    )
-            elif state.repeats(name) and not is_tie_broken:
-                steps.append(f"But if only findings of {name} that you declined before are left, push nothing and ask nn-leader to decide.")
-        if "claude" in failed:
-            steps.append(CLAUDE_FAILED_STEP)
-        return " ".join(steps)
+        step = build_open_request_step(state, failed, description)
+        return f"{note}{step} {CLAUDE_FAILED_STEP}" if "claude" in failed else f"{note}{step}"
     if "claude" in failed:
         return CLAUDE_FAILED_STEP
     if "claude" in state.on_head and all(n in failed for n in state.seconds):
