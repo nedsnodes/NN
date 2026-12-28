@@ -12,16 +12,28 @@ def _run(words: str, *, tag: str = "w:t") -> str:
 
 
 def _suggested(kind: str, inside: str = "") -> str:
-    """Text or the line break of a paragraph that a pending suggestion inserts (kind ins) or deletes (del)."""
+    """Text, a table row or the line break of a paragraph that a pending suggestion inserts (kind ins) or deletes (del), or a column (cellIns)."""
     return f'<w:{kind} w:author="Ann" w:id="1" w:date="2026-12-26T08:00:00Z">{inside}</w:{kind}>'
 
 
-def _paragraph(*runs: str, style: str = "", line_break: str = "") -> str:
-    return f"<w:p><w:pPr>{style}<w:rPr>{line_break}</w:rPr></w:pPr>{''.join(runs)}</w:p>"
+HEADING = '<w:pStyle w:val="Heading2"/>'
+
+
+def _paragraph(*runs: str, style: str = "", line_break: str = "", kind_change: str = "") -> str:
+    return f"<w:p><w:pPr>{style}<w:rPr>{line_break}</w:rPr>{kind_change}</w:pPr>{''.join(runs)}</w:p>"
+
+
+def _in_list(list_id: int) -> str:
+    return f'<w:numPr><w:ilvl w:val="0"/><w:numId w:val="{list_id}"/></w:numPr>'
 
 
 def _item(words: str, list_id: int) -> str:
-    return _paragraph(_run(words), style=f'<w:numPr><w:ilvl w:val="0"/><w:numId w:val="{list_id}"/></w:numPr>')
+    return _paragraph(_run(words), style=_in_list(list_id))
+
+
+def _changed_kind(words: str, *, old: str = "", new: str = "") -> str:
+    """A paragraph whose kind a pending suggestion changes. Normal text has an empty style."""
+    return _paragraph(_run(words), style=new, kind_change=_suggested("pPrChange", f"<w:pPr>{old}</w:pPr>"))
 
 
 def _inserted(words: str) -> str:
@@ -32,10 +44,26 @@ def _deleted(words: str) -> str:
     return _suggested("del", _run(words, tag="w:delText"))
 
 
+def _cell(*paragraphs: str, change: str = "") -> str:
+    return f"<w:tc><w:tcPr>{change}</w:tcPr>{''.join(paragraphs)}</w:tc>"
+
+
+def _table(*rows: str) -> str:
+    return f"<w:tbl>{''.join(rows)}</w:tbl>"
+
+
+def _row(*cells: str, change: str = "") -> str:
+    return f"<w:tr><w:trPr>{change}</w:trPr>{''.join(cells)}</w:tr>"
+
+
+def _row_with_added_middle(left: str, added: str, right: str) -> str:
+    return _row(_cell(_paragraph(_run(left))), _cell(_paragraph(_run(added)), change=_suggested("cellIns")), _cell(_paragraph(_run(right))))
+
+
 # In the form of a real export of Google's.
 FULL_BODY = "".join(
     [
-        _paragraph(_run("Part one"), style='<w:pStyle w:val="Heading2"/>'),
+        _paragraph(_run("Part one"), style=HEADING),
         _paragraph(
             *(_run("Plain "), '<w:commentRangeStart w:id="0"/>', _run("text"), '<w:commentRangeEnd w:id="0"/>', '<w:r><w:commentReference w:id="0"/></w:r>'),
             *(_run(", see "), f'<w:hyperlink r:id="rId6">{_run("Anna")}</w:hyperlink>', _run(".")),
@@ -49,13 +77,31 @@ FULL_BODY = "".join(
         _paragraph(_deleted("Gone paragraph."), line_break=_suggested("del")),
         _paragraph(_run("Semi"), line_break=_suggested("ins")),
         _paragraph(_run("colon")),
-        f"<w:tbl><w:tr><w:tc>{_paragraph(_run('Name'))}</w:tc><w:tc>{_paragraph(_run('para'))}{_paragraph()}{_item('item', 1)}</w:tc></w:tr></w:tbl>",
+        _table(
+            _row(_cell(_paragraph(_run("Name"))), _cell(_paragraph(_run("para")), _paragraph(), _item("item", 1))),
+            _row(*(_cell(_paragraph(_inserted(words), line_break=_suggested("ins"))) for words in ("Added", "row")), change=_suggested("ins")),
+            _row(*(_cell(_paragraph(_deleted(words), line_break=_suggested("del"))) for words in ("Gone", "row")), change=_suggested("del")),
+        ),
+        _paragraph(_run("Between.")),
+        _table(_row_with_added_middle("Left", "middle", "right"), _row_with_added_middle("Up", "level", "down")),
+        _changed_kind("Text to heading", new=HEADING),
+        _changed_kind("Heading to text", old=HEADING),
+        _changed_kind("Text to item", new=_in_list(3)),
+        _changed_kind("Item to text", old=_in_list(3)),
         _paragraph(_run("Last.")),
     ]
 )
-START, END = ["## Part one", "Plain text, see Anna.", "- A bullet", "- A number", "One two"], ["Name | para - item", "Last."]
-WITHOUT_SUGGESTIONS = [*START, "Keep old words.", "After it.", "Gone paragraph.", "Semicolon", *END]
-WITH_ALL_ACCEPTED = [*START, "Keep new words.", "Added paragraph.", "After it.", "Semi", "colon", *END]
+START = ["## Part one", "Plain text, see Anna.", "- A bullet", "- A number", "One two"]
+WITHOUT_SUGGESTIONS = [
+    *(*START, "Keep old words.", "After it.", "Gone paragraph.", "Semicolon"),
+    *("Name | para - item", "Gone | row", "Between.", "Left | right", "Up | down"),
+    *("Text to heading", "## Heading to text", "Text to item", "- Item to text", "Last."),
+]
+WITH_ALL_ACCEPTED = [
+    *(*START, "Keep new words.", "Added paragraph.", "After it.", "Semi", "colon"),
+    *("Name | para - item", "Added | row", "Between.", "Left | middle | right", "Up | level | down"),
+    *("## Text to heading", "Heading to text", "- Text to item", "Item to text", "Last."),
+]
 
 
 @pytest.fixture
@@ -105,10 +151,16 @@ def test_a_date_without_a_time_is_wrong_usage(google, doc, run_command, capsys) 
 
 
 @pytest.mark.parametrize(
-    ("options", "expected"), [([], WITHOUT_SUGGESTIONS), (["--pending_suggestions", "apply"], WITH_ALL_ACCEPTED)], ids=["rejected", "accepted"]
+    ("body", "options", "expected"),
+    [
+        (FULL_BODY, [], WITHOUT_SUGGESTIONS),
+        (FULL_BODY, ["--pending_suggestions", "apply"], WITH_ALL_ACCEPTED),
+        (_changed_kind("Text to heading", new=HEADING), [], ["Text to heading"]),
+    ],
+    ids=["rejected", "accepted", "only_a_suggested_heading"],
 )
-def test_the_text_of_a_version(google, doc, run_command, options, expected) -> None:
-    doc.old_versions = [("1", OLDEST, FULL_BODY)]
+def test_the_text_of_a_version(google, doc, run_command, body, options, expected) -> None:
+    doc.old_versions = [("1", OLDEST, body)]
     out = run_command("doc_version_read", google.doc_id, "--as_of", OLDEST, *options).out
     assert out["text"].splitlines() == expected and out["has_pending_suggestions"] is True, out
 
