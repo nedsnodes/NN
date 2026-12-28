@@ -41,6 +41,7 @@ from nn.common.nn_gdocs_run__common import NnGdocsError, run_nn_gdocs
 from nn.common.prompt_file__common import read_prompt_file
 from nn.pinfo.docs_system.comment_thread_sweep.unanswered_comments import find_recipient
 from nn.pinfo.docs_system.documentation_expert.documentation_expert_shared import hold_lock
+from nn.pinfo.prose_review.cold_read.run_cold_read.run_cold_read import COMMENT_START, WRITING_GUIDE_READER
 
 TOOL_NAME = "changed_docs_cold_read"
 COMMAND = f"uv run --project ~/NN python -m nn.pinfo.prose_review.{TOOL_NAME}"
@@ -194,8 +195,8 @@ def _normalize(text: str) -> str:
 
 
 def split_comment(text: str) -> list[str]:
-    """run_cold_read joins the findings on overlapping quotes to one comment, in which each starts with "Cold read (READER): "."""
-    return re.split(r"\n\n(?=Cold read \()", text)
+    """run_cold_read joins the findings on overlapping quotes to one comment, in which each starts with a COMMENT_START."""
+    return re.split(rf"\n\n(?={COMMENT_START.pattern})", text)
 
 
 def count_findings(changes: Sequence[dict[str, Any]]) -> int:
@@ -227,14 +228,17 @@ def choose_findings(changes: Sequence[dict[str, Any]], unplaced: Sequence[dict[s
             return False
         return from_writing_guide or is_on_changed_text(quote)
 
+    def is_wanted_comment(quote: str, comment: str) -> bool:
+        start = COMMENT_START.match(comment)[0]
+        return is_wanted(quote, comment.removeprefix(start), WRITING_GUIDE_READER in start)
+
     chosen = []
     for change in changes:
-        findings = split_comment(change["text"])
-        kept = [finding for finding in findings if is_wanted(change["find"], finding.partition("): ")[2], finding.startswith("Cold read (writing-guide"))]
+        kept = [comment for comment in split_comment(change["text"]) if is_wanted_comment(change["find"], comment)]
         if kept:
             chosen.append({**change, "text": "\n\n".join(kept)})
     for finding in unplaced:
-        if is_wanted(finding["anchor"] if isinstance(finding["anchor"], str) else "", finding["problem"], finding["reader"] == "writing-guide"):
+        if is_wanted(finding["anchor"] if isinstance(finding["anchor"], str) else "", finding["problem"], finding["from_writing_guide"]):
             chosen.append({"op": "comment", "doc": doc.doc_id, "find": finding["anchor"], "text": finding["problem"], "not_placed_because": finding["reason"]})
     return chosen
 

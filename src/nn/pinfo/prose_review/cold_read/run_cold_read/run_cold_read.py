@@ -18,14 +18,20 @@ from the text, occurs more than once or touches a pending suggestion are listed 
 writing-guide checks a doc whose title ends in __SUBTYPE against the guide for that kind of doc, WRITING_GUIDES_DIR/
 SUBTYPE_writing__runbook.md, and gets no context pack.
 
-Without --reader, the tool makes a fast cold read: defect-hunt runs. With --full it makes a full one: defect-hunt and
-fast-clarify run, which are models of two companies. In both, writing-guide runs too if the doc has a guide and
---zero_context isn't given. defect-hunt runs on a GPT model through codex (cold_read_codex__mini_agent_setup.json,
-codex_reader_run.py), and the other two on a Claude model (cold_read__mini_agent_setup.json). --model puts every reader on that model, so it can't go with --full.
+Without --reader, the tool makes a fast cold read: defect-hunt runs. With --full it makes a full one: defect-hunt runs
+twice, the second time under the name defect-hunt-2, and fast-clarify once, so that models of two companies read the
+doc. In both, writing-guide runs too if the doc has a guide and --zero_context isn't given. defect-hunt runs on a GPT
+model through codex (cold_read_codex__mini_agent_setup.json, codex_reader_run.py), and fast-clarify and writing-guide on a Claude model (cold_read__mini_agent_setup.json). --model puts every reader on that model, so it can't go with --full.
 A read takes about 5 minutes, and up to 12.
 
 If defect-hunt fails in a fast read, for example because codex has no credits left, fast-clarify reads the doc in its
-place, and stderr and the list warnings say so. No other read has a stand-in: a full read in which a reader failed is an error.
+place, and stderr and the list warnings say so. No other read has a stand-in. If only one of the two defect-hunt runs of a
+full read fails, the read still counts as full, and stderr and the list warnings name the run that failed. Any other
+reader that fails makes the read an error.
+
+A comment starts "Cold read: ", so that whoever sorts the findings doesn't see which reader gave one; the reports show it.
+Only writing-guide's comments name their reader, because they are checked against the guide: "Cold read (writing-guide): ".
+With --zero_context, the brackets hold "zero-context" too.
 
 Every brief opens the document with its metadata (cold_read_about_document__prompt.md): its title, what the subtype
 in the title means, its header line, and what each tag in that line means, both from NN_glossary. A file's title
@@ -59,7 +65,7 @@ docs that aren't public, so never put them in Git.
 
 The doc_change_list is raw: triage it (the cold-read skill, step 2) before applying it. Stdout is one JSON object.
 Exit 0 if the doc read clean (no findings), 1 if findings were written to the doc_change_list, 2 on any error,
-including a reader that failed (a lost answer is never a clean read).
+including a reader that failed (a lost answer is never a clean read), apart from the two exceptions above.
 """
 
 from __future__ import annotations
@@ -109,8 +115,9 @@ WRITING_GUIDE_READER = "writing-guide"
 COLD_READ_WRITING_GUIDE_FILE = COLD_READ_DIR / "cold_read_writing_guide__prompt.md"
 FAST_READER = "defect-hunt"
 FAST_READER_STAND_IN = "fast-clarify"
-FULL_READERS = (FAST_READER, "fast-clarify")  # models of two companies, as prose_review__AA asks
-CODEX_READERS = frozenset({"defect-hunt"})
+SECOND_FAST_READER = "defect-hunt-2"  # a second run of FAST_READER, with the same prompt, model and brief
+FULL_READERS = (FAST_READER, SECOND_FAST_READER, "fast-clarify")  # models of two companies, as prose_review__AA asks
+CODEX_READERS = frozenset({FAST_READER, SECOND_FAST_READER})
 COLD_READ_READERS = {
     "fast-clarify": COLD_READ_DIR / "cold_read_fast_clarify__prompt.md",
     "defect-hunt": COLD_READ_DIR / "cold_read_defect_hunt__prompt.md",
@@ -150,6 +157,7 @@ LINK_TARGET = re.compile(r"\]\([^)]*\)")
 TAG = re.compile(r"(?<![\w/#])#([A-Za-z][\w-]*)")
 HARM_LEVELS = ("wrong_action", "stuck", "lost_time")  # as cold_read_answer_format__prompt.md names them, worst first
 ANCHOR_TRIM = "\"'“”‘’`…. \n\t"
+COMMENT_START = re.compile(r"Cold read(?: \([^)\n]*\))?: ")  # what build_comment_start writes. No group, because re.split would return it too
 
 Runner = Callable[..., subprocess.CompletedProcess]
 JobRunner = Callable[..., dict]
@@ -327,6 +335,8 @@ def choose_readers(asked: Sequence[str] | None, about: ColdReadAbout, *, zero_co
 
 
 def build_cold_read_brief(reader: str, target: ColdReadTarget, about: ColdReadAbout, *, zero_context: bool = False) -> str:
+    if reader == SECOND_FAST_READER:
+        reader = FAST_READER
     if reader == WRITING_GUIDE_READER:
         guide = find_writing_guide(about)
         prompt = f"{read_prompt_file(COLD_READ_WRITING_GUIDE_FILE).rstrip()}\n\n===== WRITING GUIDE: {guide.stem} =====\n{guide.read_text(encoding='utf-8').rstrip()}\n===== END WRITING GUIDE ====="
@@ -416,7 +426,13 @@ def build_cold_read_report(reader: str, target: ColdReadTarget, reply: str) -> s
     return f"# Cold read ({reader}) of {target.title}\n\n## The doc as the reader saw it\n\n{shown.rstrip()}\n\n## The reader's report\n\n{reply.rstrip()}\n"
 
 
-def build_doc_change_list(findings_by_reader: dict[str, list[dict]], target: ColdReadTarget, *, label_suffix: str = "") -> tuple[list[dict], list[dict]]:
+def build_comment_start(reader: str, *, zero_context: bool) -> str:
+    """What stands before a finding in its comment. Only writing-guide is named, so that the owner judges the others' findings and not their model."""
+    labels = [*([reader] if reader == WRITING_GUIDE_READER else []), *(["zero-context"] if zero_context else [])]
+    return f"Cold read ({', '.join(labels)}): " if labels else "Cold read: "
+
+
+def build_doc_change_list(findings_by_reader: dict[str, list[dict]], target: ColdReadTarget, *, zero_context: bool = False) -> tuple[list[dict], list[dict]]:
     """Comment changes (overlapping spans merged) and the findings that could not be placed, both with the most harmful first."""
     placed, unplaced = [], []
     for reader, findings in findings_by_reader.items():
@@ -431,9 +447,9 @@ def build_doc_change_list(findings_by_reader: dict[str, list[dict]], target: Col
             if not isinstance(where, str) and touches_suggestion(*where, target):
                 where = "the quote holds text that is only suggested, or runs across a suggested deletion, and nn-gdocs can't place a comment there"
             if isinstance(where, str):
-                unplaced.append((rank, {"reader": reader, "anchor": f.get("anchor"), "problem": problem, "reason": where}))
+                unplaced.append((rank, {"from_writing_guide": reader == WRITING_GUIDE_READER, "anchor": f.get("anchor"), "problem": problem, "reason": where}))
                 continue
-            placed.append((where[0], where[1], rank, f"Cold read ({reader}{label_suffix}): {problem}"))
+            placed.append((where[0], where[1], rank, f"{build_comment_start(reader, zero_context=zero_context)}{problem}"))
     placed.sort()
     merged: list[list] = []
     for start, end, rank, comment in placed:
@@ -496,7 +512,8 @@ def build_run_cold_read_parser() -> ToolArgumentParser:
     which.add_argument(
         "--full",
         action="store_true",
-        help="make a full cold read: defect-hunt and fast-clarify, on models of two companies, and writing-guide as without this option",
+        help="make a full cold read: defect-hunt twice (the second run is called defect-hunt-2) and fast-clarify, on models of two companies, and writing-guide "
+        "as without this option. If only one of the two defect-hunt runs fails, the read still counts as full",
     )
     which.add_argument(
         "--reader",
@@ -569,16 +586,30 @@ def _run(
     with ThreadPoolExecutor(max_workers=len(readers)) as pool:
         records = dict(zip(readers, pool.map(run_reader, readers), strict=True))
     findings_by_reader, reader_rows, reasons = {}, [], []
-    replaced = None
+    excused = None  # a reader that failed, but without which the read counts
+
+    def excuse_reader(reader: str, why: tuple[str, str], why_it_counts: str) -> str:
+        warnings.append(f"the {reader} reader failed ({why[0]}): {why[1].rstrip('.')}. {why_it_counts}")
+        print(f"{RUN_COLD_READ_TOOL_NAME}: {' '.join(warnings[-1].split())}", file=sys.stderr)
+        return reader
+
     if has_stand_in and (why := why_reader_failed(records[FAST_READER])):
         records[FAST_READER_STAND_IN] = run_reader(FAST_READER_STAND_IN)
         if why_reader_failed(records[FAST_READER_STAND_IN]) is None:
-            replaced = FAST_READER
-            warnings.append(
-                f"the {FAST_READER} reader failed ({why[0]}): {why[1].rstrip('.')}. {FAST_READER_STAND_IN} read the doc in its place, and finds fewer problems. "
-                "The read counts as a fast cold read, so don't run it again for this."
+            excused = excuse_reader(
+                FAST_READER,
+                why,
+                f"{FAST_READER_STAND_IN} read the doc in its place, and finds fewer problems. The read counts as a fast cold read, so don't run it again for this.",
             )
-            print(f"{RUN_COLD_READ_TOOL_NAME}: {' '.join(warnings[-1].split())}", file=sys.stderr)
+    if args.full:
+        failed_runs = {reader: why for reader in (FAST_READER, SECOND_FAST_READER) if (why := why_reader_failed(records[reader]))}
+        if len(failed_runs) == 1:
+            [(failed_run, why)] = failed_runs.items()
+            excused = excuse_reader(
+                failed_run,
+                why,
+                "A full cold read needs only one of its two defect-hunt runs, and the other one answered, so don't run the read again for this.",
+            )
     read_at = datetime.now(UTC)
     for reader, record in records.items():
         failure = why_reader_failed(record)
@@ -602,7 +633,7 @@ def _run(
                 _write_mini_agent_file_atomically(log_file, report)
             row["report_file"] = str(report_file)
         reader_rows.append(row)
-        if findings is None and reader == replaced:
+        if findings is None and reader == excused:
             continue
         if findings is None:
             reasons.append(
@@ -618,7 +649,7 @@ def _run(
                     f"the {reader} reader gave {blank} of its {blank + len(findings)} findings with an empty problem, so they were dropped: "
                     f"look for them in its report, {cold_read_report_file(args.doc_change_list_file, reader)}{lasting_copy}. The read counts, so don't run it again for this."
                 )
-    changes, unplaced = build_doc_change_list(findings_by_reader, target, label_suffix=", zero-context" if args.zero_context else "")
+    changes, unplaced = build_doc_change_list(findings_by_reader, target, zero_context=args.zero_context)
     _write_mini_agent_file_atomically(args.doc_change_list_file.resolve(), json.dumps(changes, indent=1, ensure_ascii=False) + "\n")
     result = {
         **base,
