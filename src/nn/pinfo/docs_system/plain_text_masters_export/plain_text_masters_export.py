@@ -1,6 +1,6 @@
 """Export the plain-text masters of NN's mini-agent prompts, skills and tool instructions from Google Docs into a repo.
 
-Each file in PLAIN_TEXT_MASTERS has a Google Doc master in the NN folder (agent_instructions__AA, section 5). Below the
+Each file in plain_text_masters_export_manifest.json has a Google Doc master in the NN folder (agent_instructions__AA, section 5). Below the
 doc's header line and horizontal rule, the doc holds the file's exact source as plain paragraphs, not formatted
 text: Markdown import and export would turn a skill's YAML front matter into a heading and collapse code fences.
 So the file is the doc's text below the rule plus a final newline, byte for byte.
@@ -19,6 +19,7 @@ Run it as uv run --project ~/NN python -m nn.pinfo.docs_system.plain_text_master
 from __future__ import annotations
 
 import hashlib
+import json
 import os
 import subprocess
 import sys
@@ -35,79 +36,9 @@ from nn.common.nn_gdocs_run__common import NnGdocsError, run_nn_gdocs
 _TOOL_NAME = "plain_text_masters_export"
 _EXIT_CODES = {"exported": 0, "clean": 0, "differs": 1}
 
-# master title -> file path relative to the repo root
-PLAIN_TEXT_MASTERS: dict[str, str] = {
-    "merge_skill__instructions": ".agents/skills/merge/SKILL.md",
-    "cold_read_skill__instructions": ".agents/skills/cold-read/SKILL.md",
-    "call_agent_skill__instructions": ".agents/skills/call-agent/SKILL.md",
-    "root_cause_skill__instructions": ".agents/skills/root-cause/SKILL.md",
-    "ask_docs_skill__instructions": ".agents/skills/ask-docs/SKILL.md",
-    "git_and_github_skill__instructions": ".agents/skills/git-and-github/SKILL.md",
-    "rename_or_move_everywhere_skill__instructions": ".agents/skills/rename-or-move-everywhere/SKILL.md",
-    "pull_request_mini_agent_review__prompt": "src/nn/design_to_main/code_review/pull_request_mini_agent_review/pull_request_mini_agent_review__prompt.md",
-    "cold_read_answer_format__prompt": "src/nn/pinfo/prose_review/cold_read/cold_read_answer_format__prompt.md",
-    "cold_read_defect_hunt__prompt": "src/nn/pinfo/prose_review/cold_read/cold_read_defect_hunt__prompt.md",
-    "cold_read_fast_clarify__prompt": "src/nn/pinfo/prose_review/cold_read/cold_read_fast_clarify__prompt.md",
-    "failed_calls_digest__prompt": "src/nn/operations/maintenance/failed_calls_digest/failed_calls_digest__prompt.md",
-    "named_agent_start_opening__prompt": "src/nn/agent_systems/named_agents/named_agent_start_opening__prompt.md",
-    "named_agent_start_provenance__prompt": "src/nn/agent_systems/named_agents/named_agent_start_provenance__prompt.md",
-    "named_agent_start_context_resumed__prompt": "src/nn/agent_systems/named_agents/named_agent_start_context_resumed__prompt.md",
-    "named_agent_start_context_crashed_again__prompt": "src/nn/agent_systems/named_agents/named_agent_start_context_crashed_again__prompt.md",
-    "named_agent_session_handoff_note__prompt": "src/nn/agent_systems/named_agents/named_agent_session_handoff_note__prompt.md",
-    "named_agent_session_handoff_note_reopened__prompt": "src/nn/agent_systems/named_agents/named_agent_session_handoff_note_reopened__prompt.md",
-    "named_agent_session_handoff_note_previous_dialog__prompt": "src/nn/agent_systems/named_agents/named_agent_session_handoff_note_previous_dialog__prompt.md",
-    "send_named_agent_message_sender__prompt": "src/nn/agent_systems/named_agents/send_named_agent_message_sender__prompt.md",
-    "send_named_agent_message_recipient__prompt": "src/nn/agent_systems/named_agents/send_named_agent_message_recipient__prompt.md",
-    "named_agent_context_handoff_hook__prompt": "src/nn/agent_systems/named_agents/named_agent_context_handoff_hook__prompt.md",
-    "named_agent_park_next__prompt": "src/nn/agent_systems/named_agents/named_agent_park_next__prompt.md",
-    "named_agent_park_next_hand_off__prompt": "src/nn/agent_systems/named_agents/named_agent_park_next_hand_off__prompt.md",
-    "named_agent_context_handoff_hook_automatic_park_waits__prompt": "src/nn/agent_systems/named_agents/named_agent_context_handoff_hook_automatic_park_waits__prompt.md",
-    "named_agent_context_handoff_hook_park_waits__prompt": "src/nn/agent_systems/named_agents/named_agent_context_handoff_hook_park_waits__prompt.md",
-    "user_decision_check__prompt": "src/nn/agent_systems/agent_memory/user_decision_check/user_decision_check__prompt.md",
-    "user_decision_check_role__prompt": "src/nn/agent_systems/agent_memory/user_decision_check/user_decision_check_role__prompt.md",
-    "user_decision_check_message__prompt": "src/nn/agent_systems/agent_memory/user_decision_check/user_decision_check_message__prompt.md",
-    "documentation_expert_system__prompt": "src/nn/pinfo/docs_system/documentation_expert/documentation_expert_system__prompt.md",
-    "documentation_expert_warm__prompt": "src/nn/pinfo/docs_system/documentation_expert/documentation_expert_warm__prompt.md",
-    "documentation_expert_refresh__prompt": "src/nn/pinfo/docs_system/documentation_expert/documentation_expert_refresh__prompt.md",
-    "documentation_expert_refresh_deleted__prompt": "src/nn/pinfo/docs_system/documentation_expert/documentation_expert_refresh_deleted__prompt.md",
-    "mini_agent_start__prompt": "src/nn/agent_systems/mini_agents/mini_agent_start/mini_agent_start__prompt.md",
-    "cold_read_fast_clarify_zero_context__prompt": "src/nn/pinfo/prose_review/cold_read/cold_read_fast_clarify_zero_context__prompt.md",
-    "cold_read_defect_hunt_zero_context__prompt": "src/nn/pinfo/prose_review/cold_read/cold_read_defect_hunt_zero_context__prompt.md",
-    "cold_read_zero_context_reader__prompt": "src/nn/pinfo/prose_review/cold_read/cold_read_zero_context_reader__prompt.md",
-    "cold_read_about_document__prompt": "src/nn/pinfo/prose_review/cold_read/cold_read_about_document__prompt.md",
-    "cold_read_writing_guide__prompt": "src/nn/pinfo/prose_review/cold_read/cold_read_writing_guide__prompt.md",
-    "cold_read_linked_docs_hook__prompt": "src/nn/pinfo/prose_review/cold_read/cold_read_linked_docs_hook__prompt.md",
-    "cold_read_linked_docs_hook_missing_link__prompt": "src/nn/pinfo/prose_review/cold_read/cold_read_linked_docs_hook_missing_link__prompt.md",
-    "changed_paragraphs_cold_read__prompt": "src/nn/pinfo/prose_review/changed_paragraphs_cold_read/changed_paragraphs_cold_read__prompt.md",
-    "tool_message_list__prompt": "src/nn/pinfo/prose_review/tool_message_cold_read/tool_message_list__prompt.md",
-    "tool_message_read__prompt": "src/nn/pinfo/prose_review/tool_message_cold_read/tool_message_read__prompt.md",
-    "tool_message_compare__prompt": "src/nn/pinfo/prose_review/tool_message_cold_read/tool_message_compare__prompt.md",
-    "tool_message_notice__prompt": "src/nn/pinfo/prose_review/tool_message_cold_read/tool_message_notice__prompt.md",
-    "changed_docs_notice__prompt": "src/nn/pinfo/prose_review/changed_docs_cold_read/changed_docs_notice__prompt.md",
-    "glossary_definition_check__prompt": "src/nn/pinfo/prose_review/glossary_definition_check/glossary_definition_check__prompt.md",
-    "glossary_definition_check_reader__prompt": "src/nn/pinfo/prose_review/glossary_definition_check/glossary_definition_check_reader__prompt.md",
-    "pull_request_review_agy_brief__prompt": "src/nn/design_to_main/code_review/pull_request_review/pull_request_review_agy_brief__prompt.md",
-    "pull_request_mini_agent_review_opening__prompt": "src/nn/design_to_main/code_review/pull_request_mini_agent_review/pull_request_mini_agent_review_opening__prompt.md",
-    "pull_request_mini_agent_review_find__prompt": "src/nn/design_to_main/code_review/pull_request_mini_agent_review/pull_request_mini_agent_review_find__prompt.md",
-    "pull_request_mini_agent_review_check__prompt": "src/nn/design_to_main/code_review/pull_request_mini_agent_review/pull_request_mini_agent_review_check__prompt.md",
-    "pull_request_mini_agent_review_check_role__prompt": "src/nn/design_to_main/code_review/pull_request_mini_agent_review/pull_request_mini_agent_review_check_role__prompt.md",
-    "pull_request_review_check_role__prompt": "src/nn/design_to_main/code_review/pull_request_review/pull_request_review_check_role__prompt.md",
-    "agent_eval_run_judge__prompt": "src/nn/test_systems/agent_eval_run/agent_eval_run_judge__prompt.md",
-    "browser_use_runbook_hook__prompt": "src/nn/tools/browser_use/browser_use_runbook_hook__prompt.md",
-    "named_agent_standing_text__prompt": "src/nn/agent_systems/agent_instructions/named_agent_standing_text__prompt.md",
-    "test_manager_standing_text__prompt": "src/nn/agent_systems/agent_instructions/test_manager_standing_text__prompt.md",
-    "coder_standing_text__prompt": "src/nn/agent_systems/agent_instructions/coder_standing_text__prompt.md",
-    "test_coder_standing_text__prompt": "src/nn/agent_systems/agent_instructions/test_coder_standing_text__prompt.md",
-    "named_agent_standing_text_after_compaction__prompt": "src/nn/agent_systems/named_agents/named_agent_standing_text_after_compaction__prompt.md",
-    "nn_gdocs_MCP__instructions": "src/nn/tools/gdocs_tools/nn_gdocs/src/nn_gdocs/nn_gdocs_mcp__instructions.md",
-    "HLD_writing_rules__prompt": "src/nn/tools/gdocs_tools/nn_gdocs/src/nn_gdocs/writing_guides/HLD_writing_rules__prompt.md",
-    "AA_writing_rules__prompt": "src/nn/tools/gdocs_tools/nn_gdocs/src/nn_gdocs/writing_guides/AA_writing_rules__prompt.md",
-    "runbook_writing_rules__prompt": "src/nn/tools/gdocs_tools/nn_gdocs/src/nn_gdocs/writing_guides/runbook_writing_rules__prompt.md",
-    "path_rules__prompt": "src/nn/pinfo/directory_structure/path_rules/path_rules__prompt.md",
-    "program_file_length__prompt": "src/nn/tools/program_file_length/program_file_length__prompt.md",
-    "design_code_differences_find__prompt": "src/nn/code_to_design/design_code_differences_find/design_code_differences_find__prompt.md",
-    "design_code_differences_find_role__prompt": "src/nn/code_to_design/design_code_differences_find/design_code_differences_find_role__prompt.md",
-}
+# Master title -> file path relative to the repo root. The paths stand in JSON, because affected_tests_run follows the file names in Python code:
+# here, a change to one prompt would run the tests of every module that imports this one.
+PLAIN_TEXT_MASTERS: dict[str, str] = json.loads(Path(__file__).with_name("plain_text_masters_export_manifest.json").read_text(encoding="utf-8"))
 
 Runner = Callable[..., subprocess.CompletedProcess]
 
