@@ -174,7 +174,8 @@ def _line_of(text: str, at: int) -> tuple[int, str]:
     return text.count("\n", 0, at) + 1, line[max(0, offset - 160) : offset + 160].strip()
 
 
-def _without_tokens(text: str) -> str:
+def without_tokens(text: str) -> str:
+    """The text, as long as before, with * for each secret of a known shape. Use it before cutting a text to show it: half a token isn't recognized."""
     return _TOKEN.sub(lambda token: "*" * len(token[0]), text)
 
 
@@ -184,7 +185,7 @@ def hits_to_change(path: str, text: str, matcher: NameMatcher, *, is_code: bool)
     leave = [retired.span()] if retired else []
     leave += [token.span() for token in _TOKEN.finditer(text)]  # a changed token doesn't work, and a hit in one would be shown
     hits = [hit for hit in hits if not any(start < hit.end and hit.start < end for start, end in leave)]
-    return [replace(hit, longer_name=_without_tokens(hit.longer_name)) for hit in hits]
+    return [replace(hit, longer_name=without_tokens(hit.longer_name)) for hit in hits]
 
 
 def decision_for(path: str, text: str, hit: Hit, decisions: Sequence[Decision]) -> tuple[int, Decision] | None:
@@ -225,7 +226,8 @@ class Change:
 def changes_in(path: str, text: str, matcher: NameMatcher, decisions: Sequence[Decision], *, is_code: bool) -> tuple[list[Change], list[Hit]]:
     """What the rename changes in this text, in order and without overlaps, and the hits that still need a decision."""
     names, sentences, kept, open_hits = [], set(), [], []
-    for hit in hits_to_change(path, text, matcher, is_code=is_code):
+    hits = hits_to_change(path, text, matcher, is_code=is_code)
+    for hit in hits:
         found = decision_for(path, text, hit, decisions)
         if not found and not hit.unsure:
             names.append(Change(hit.start, hit.end, hit.new, False))
@@ -243,7 +245,9 @@ def changes_in(path: str, text: str, matcher: NameMatcher, decisions: Sequence[D
     changes = sorted([*alone, *sentences], key=lambda change: change.start)
     for before, after in pairwise(changes):
         if after.start < before.end:
-            raise DecisionsClashError(f"{path}: a decision overlaps another one, or cuts a name, at {text[before.start : after.end]!r}")
+            name = next(hit for hit in hits if after.start <= hit.start < after.end)
+            why = "a decision overlaps another one, or cuts a name"
+            raise DecisionsClashError(f"{path}, line {_line_of(text, name.start)[0]}: {name.text!r} can't be changed, because {why}")
     return changes, open_hits
 
 
@@ -258,7 +262,7 @@ def places_in(group: str, path: str, text: str, matcher: NameMatcher, decisions:
         decisions = [decision for decision in decisions if any(fnmatch(name, decision.path) for name in (path, _title_of_copy(path)))]
         escaped = [replace(decision, find=_escaped(decision.find), new=decision.new and _escaped(decision.new)) for decision in decisions]
         decisions = [replace(decision, path="*") for decision in (*decisions, *escaped)]
-    text = _without_tokens(text)  # none may get into the plan file with the words around a hit
+    text = without_tokens(text)  # none may get into the plan file with the words around a hit
     found = []
     for hit in hits_to_change(path, text, matcher, is_code=is_code):
         line, context = _line_of(text, hit.start)
