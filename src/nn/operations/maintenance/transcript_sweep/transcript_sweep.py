@@ -56,8 +56,9 @@ _APPROVAL_BODY_PATTERNS: list[tuple[str, re.Pattern[str]]] = [
     ("Drive trash or delete", re.compile(r"[\"']trashed[\"']\s*:\s*True|files\(\)\.delete\(|\bemptyTrash\(")),
     ("Drive permissions change", re.compile(r"\.permissions\(\)\.(create|update|delete)\(")),
 ]
-# Installing or removing a crontab. crontab -l only lists it.
-_CRONTAB_CHANGED = r"\bcrontab\s+(-u\s*\S+\s+|-i\s+)*(-(?![\w-])|[^-\s]|-i?r\b)"
+# Installing or removing a crontab. crontab -l only lists it. The word counts only where a command stands, not as an argument (grep crontab src/).
+_COMMAND_START = r"(?:(?:^|[;&|(`\"'\n]|\b(?:then|do|else|exec)\s)\s*(?:\w+=\S*\s+)*|\bsudo\s[^;&|\n]*?)(?:/\S*/)?"
+_CRONTAB_CHANGED = _COMMAND_START + r"\bcrontab\s+(-u\s*\S+\s+|-i\s+)*(-(?![\w-])|[^-\s]|-i?r\b)"
 _GUARDED_FILE = re.compile(
     r"(~|\$HOME|\$\{HOME\}|/home/[^/\s]+|/Users/[^/\s]+|home\(\)[^\n]{0,40})[\"']?/?[\"']?\.?(claude[\"']?\s*/\s*[\"']?settings(\.local)?\.json|ssh[\"']?\s*/\s*[\"']?authorized_keys)(?![\w.-])|Library/LaunchAgents/|"
     + _CRONTAB_CHANGED
@@ -114,7 +115,7 @@ _LAUNCHER_VARIABLE = re.compile(
 _GATE_APP_READ = re.compile(
     r"\s*uv\s+run\s+(--project\s+[\w~/.-]+\s+)?python\s+-m\s+nn\.(?:identity_and_security|github_tokens)\.github_token_mint\s+(nn-merge|nn-review1)"
     r"(\s+--(repos|permissions)[ =][\w,=-]+)*"
-    r"\s+--\s+gh\s+api\s+([\w/{][\w./{}:-]*(\?[\w=,.-]+(&[\w=,.-]+)*)?|'[\w/{][^'\s]*')"
+    r"\s+--\s+gh\s+api\s+([\w/{][\w./{}:-]*(\?[\w=,.-]+(&[\w=,.-]+)*)?|'[\w/{][^'\s]*'|\"[\w/{][^\"\s$`\\]*\")"
     r"(\s+--jq\s+('[^']*'|[\w.]+|\"[^\"$`\\]*\"))?"
     r"(\s+2>(&1|/dev/null))?"
     r"(\s*\|\s*(tail|head)\s+-n?\s*\d+)?\s*"

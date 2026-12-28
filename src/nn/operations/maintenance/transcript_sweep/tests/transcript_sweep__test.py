@@ -309,6 +309,8 @@ GATE = ["merge-gate App (nn-merge or nn-review1) used outside its tool"]
             [],
         ),  # the token lives only in the mint's child; a later gh runs as the agent
         (f"{MINT} nn-review1 -- gh api 'repos/o/r' -X PUT", GATE),
+        (f'{MINT} nn-merge -- gh api "repos/o/r/pulls?state=open" --jq length', []),
+        (f'{MINT} nn-merge -- gh api "repos/o/r/$(cat x)"', GATE),
         (f"{MINT} nn-merge -- gh api -XPUT repos/o/r/pulls/1/merge", GATE),
         # The mint's old path, which is in older transcripts.
         ("uv run python -m nn.github_tokens.github_token_mint nn-merge -- gh api repos/o/r/pulls/1", []),
@@ -983,6 +985,8 @@ COMMANDS_NEEDING_APPROVAL = [
     "crontab -r",
     "crontab -u someone -r",
     "crontab -r -u someone",
+    "ssh mac 'crontab jobs.txt'",
+    "if true; then crontab jobs.txt; fi",
     # protected files deleted
     f"rm {SETTINGS}",
     f"rm -f {SETTINGS}",
@@ -1035,6 +1039,9 @@ COMMANDS_NOT_NEEDING_APPROVAL = [
     "crontab -l",
     "crontab -l -u someone",
     "crontab -u someone -l",
+    "grep -rn crontab src/",
+    "which crontab && crontab -l",
+    "echo '--- user crontab raw'; crontab -l",
     f"grep -r x {SETTINGS}; crontab -l 2>/dev/null | head -3",
     f"cat {SETTINGS}",
     "ls ~/Library/LaunchAgents",
