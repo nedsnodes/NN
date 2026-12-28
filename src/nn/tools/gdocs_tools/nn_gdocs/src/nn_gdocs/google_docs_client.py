@@ -664,16 +664,19 @@ def _build_text_requests(
     named = {r["updateParagraphStyle"]["range"]["startIndex"]: r for r in styles if _sets_named_style(r)}
     text_styles = [*code_styles, *text_styles] if named else text_styles
 
-    def on_old_words(requests: list[dict[str, Any]]) -> list[dict[str, Any]]:
-        """The new kind of the paragraph that the text's first line is in, which has old words too. It has to leave the font of code there."""
+    def without_loss(requests: list[dict[str, Any]], start: int) -> list[dict[str, Any]]:
+        """The new kind of the paragraph that starts at ``start`` and keeps its old line break. It has to leave the font of code there."""
         is_restyled = bool(code_styles) and any(r in named.values() for r in requests)
-        return _keep_look_of_paragraph(requests, place.paragraph_start, tab_id) if is_restyled else requests
+        return _keep_look_of_paragraph(requests, start, tab_id) if is_restyled else requests
 
     last_line = base_index + utf16_len(plain_text[: plain_text.rfind("\n") + 1])
     if write_mode == "EDIT" or not place.in_heading or last_line == base_index or last_line not in named:
         first = [r for at, r in named.items() if write_mode == "EDIT" or at < last_line]
         others = [r for r in styles if r not in first]
-        others = on_old_words(others) if write_mode == "SUGGEST" and last_line == base_index else others
+        if write_mode == "SUGGEST" and last_line in named:
+            start = place.paragraph_start if last_line == base_index else last_line
+            of_last = [r for r in others if next(iter(r.values()))["range"]["startIndex"] == last_line]
+            others = [*(r for r in others if r not in of_last), *without_loss(of_last, start)]
         return [*insert_at(base_index, plain_text), *first, *text_styles, *others]
 
     first_line, _, lines = plain_text.partition("\n")
@@ -699,7 +702,7 @@ def _build_text_requests(
         looks = _without_break(text_styles, base_index, first_line, tab_id)
         text = [*insert_at(base_index, first_line), *insert_at(break_index + 1, f"{lines}\n")]
         new_styles, others = [r for r in new_lines if _sets_named_style(r)], [r for r in new_lines if not _sets_named_style(r)]
-        return [*text, *plain, *new_styles, *looks, *others, *on_old_words(own_line), *numbered]
+        return [*text, *plain, *new_styles, *looks, *others, *without_loss(own_line, place.paragraph_start), *numbered]
 
     spare = _api_range(break_index, break_index + 1, tab_id)
     last_style = named[last_line]["updateParagraphStyle"]["paragraphStyle"]["namedStyleType"]
@@ -1120,8 +1123,10 @@ class Replacement:
         for line in lines:
             was_open, fence = fence, fence_after(line, fence)
             is_all_fenced &= bool(was_open or fence or not line.strip())
-        # New lines between the first and the last one go in at the last paragraph.
-        return "kept" if len(lines) != len(words) and landings[-1] in in_code and not is_all_fenced else None
+        # New lines between the first and the last one go in at the last paragraph, or below the first one if they join its list.
+        joins_first = self.added_lines is not None and len(lines) > 1 < len(words) and (self._continues_list or bool(self._lines_below_first))
+        landing = landings[0] if joins_first else landings[-1]
+        return "kept" if len(lines) != len(words) and landing in in_code and not is_all_fenced else None
 
     @functools.cached_property
     def _words(self) -> list[TextRange]:
@@ -1226,7 +1231,7 @@ class Replacement:
         # A link of old words that are only part of target isn't kept.
         joining = self._lines_below_first
         between, below = new_lines[1:-1], new_lines[-1]
-        continues_list = bool(between) and self.first.bulleted and self.last.bulleted and not self.is_marked
+        continues_list = bool(between) and self._continues_list
         if continues_list:
             above, last = "\n".join([new_lines[0], *between]), replace(self.last, fence=fences[-2])
         else:
@@ -1279,6 +1284,11 @@ class Replacement:
             return self.narrowed.number_warnings(write_mode)
         items = list_items(self.raw, tab_id=self.tab_id, tab_id_only=self.tab_id_only) if self.settled.counted and write_mode == "EDIT" else []
         return self.settled.warnings(gone=self.items_gone(items))
+
+    @property
+    def _continues_list(self) -> bool:
+        """Whether new lines between the first and the last are more items of the list that both are in."""
+        return self.first.bulleted and self.last.bulleted and not self.is_marked
 
     @property
     def _lines_below_first(self) -> int:

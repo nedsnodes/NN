@@ -664,7 +664,8 @@ class _ChangeFinder:
         self.reworded_code = {n for n, now in to.now.items() if now is not None and self._was_code(n) and _has_other_words(self.lines[n], now)}
         runs = [_ChangedRun()]
         gone = {n for n, now in to.now.items() if now is None}
-        off_list = {self.lines[n].start for n, now in to.now.items() if self.lines[n].number and now is not None and not _TYPED_NUMBER_RE.match(now)}
+        is_item = lambda line: line.number or line.hidden_mark == _NUMBER
+        off_list = {self.lines[n].start for n, now in to.now.items() if is_item(self.lines[n]) and (now is None or not _TYPED_NUMBER_RE.match(now))}
         settle_at = functools.partial(self.settle_at, without_items=off_list)
         at = 0  # the number of the new line
         for n in range(len(self.lines) + 1):
