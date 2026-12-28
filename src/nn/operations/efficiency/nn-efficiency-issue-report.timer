@@ -1,0 +1,9 @@
+[Unit]
+Description=Each morning, report new efficiency issues; after nn-program-run-summary (06:00) and nn-use-summary (06:30) on Mondays
+
+[Timer]
+OnCalendar=07:00
+Persistent=true
+
+[Install]
+WantedBy=timers.target

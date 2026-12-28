@@ -98,6 +98,7 @@ class ModelRequest:
     at: str
     tokens: int
     price: float
+    asked_at: str  # when the prompt or result that it answers came
 
 
 @dataclass
@@ -125,6 +126,7 @@ class _Session:
     turn_started_by: str = ""
     named_by: dict[str, str] = field(default_factory=dict)
     first_entrypoint: str = ""
+    last_input_at: str = ""
 
 
 def read_transcript_uses(path: Path, label: str, docs: DocNames, skills: frozenset[str]) -> TranscriptUses:
@@ -163,7 +165,9 @@ def _read_record(record: dict[str, Any], session: _Session) -> None:
     elif kind == "assistant" and message.get("id") and message.get("model") != "<synthetic>":
         model, usage = message.get("model") or "", message.get("usage") or {}
         tokens = sum(usage.get(key) or 0 for key in _TOKEN_COUNTS)
-        session.requests[message["id"]] = ModelRequest(model, record.get("timestamp") or "", tokens, price_turn(model, usage))
+        begun = session.requests.get(message["id"])  # each block of an answer has a record of its own
+        asked_at = begun.asked_at if begun else session.last_input_at
+        session.requests[message["id"]] = ModelRequest(model, record.get("timestamp") or "", tokens, price_turn(model, usage), asked_at)
         for block in message.get("content") or []:
             if isinstance(block, dict) and block.get("type") == "tool_use":
                 use = _new_use(record, session, block["id"], model=model, effort=record.get("effort") or "")
@@ -175,8 +179,10 @@ def _read_record(record: dict[str, Any], session: _Session) -> None:
                 if tool == "Skill":
                     use.kind, use.name = "skill", str(given.get("skill"))
                     use.led_by = session.named_by.get(use.name, OWN_CHOICE)
-    elif kind == "user" and not _read_skill_text(record, session):
-        _read_results(record, session)
+    elif kind == "user":
+        session.last_input_at = record.get("timestamp") or ""
+        if not _read_skill_text(record, session):
+            _read_results(record, session)
     _note_names(record, session)
 
 
@@ -344,12 +350,13 @@ def _find_subagent(path: Path, session: _Session) -> Use:
 
 
 def add_subagent_figures(subagent: Use, requests: list[ModelRequest]) -> Use:
-    """The subagent with the time, tokens and price of its own requests, of which there is at least one."""
-    times = sorted(request.at for request in requests)
+    """The subagent with the time, tokens and price of its own requests, of which there is at least one. The time begins with the prompt of the first."""
+    first, last = min(requests, key=lambda request: request.at), max(requests, key=lambda request: request.at)
     models = [request.model for request in requests]
-    subagent.at, subagent.model = times[0], max(models, key=models.count)
+    subagent.at, subagent.model = first.at, max(models, key=models.count)
     subagent.tokens, subagent.price = sum(request.tokens for request in requests), sum(request.price for request in requests)
-    subagent.seconds = (datetime.fromisoformat(times[-1]) - datetime.fromisoformat(times[0])).total_seconds()
+    if first.asked_at:
+        subagent.seconds = (datetime.fromisoformat(last.at) - datetime.fromisoformat(first.asked_at)).total_seconds()
     return subagent
 
 
