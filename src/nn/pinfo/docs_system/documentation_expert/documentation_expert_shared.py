@@ -14,9 +14,10 @@ import re
 import subprocess
 import sys
 import tempfile
+import time
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
-from dataclasses import dataclass, field
+from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
 from nn.agent_systems.agent_session_fork import AgentSessionForkPaths, build_fork_environment, measure_fork_own_usage
@@ -43,6 +44,10 @@ CORPUS_BYTES_PER_TOKEN = 2.5
 # on 2.1.358: past the window, a fork compacted without this switch and not with it); a session that compacts anyway is caught by
 # has_compact_boundary.
 EXPERT_ENVIRONMENT = {"DISABLE_AUTO_COMPACT": "1"}
+# The provider keeps the warm session in its cache for an hour after each use. Then the next call pays for the whole context again,
+# about 30 times the price of a question. Five minutes less, so that a call that starts just in time still finds it.
+CACHE_LIFETIME_S = 55 * 60
+LOCK_POLL_S = 0.5
 GIT_TIMEOUT_S = 120
 WARM_BUILD_TIMEOUT_S = 600
 # The expert's instruction text; masters in NN Agent Instructions. The system prompt is one of the shared flags, so
@@ -102,7 +107,7 @@ DOCUMENTATION_EXPERT_CONFIG = SystemExpertConfig(
     name="documentation-expert",
     manager="docs_manager",
     source="the docs",
-    search_yourself="Search the docs yourself instead (grep -ril --include='*.md' WORD ~/NN/*.md ~/NN/src/nn ~/NN/.agents/skills/merge) and carry on; a failed ask never blocks your work.",
+    search_yourself="Search the docs yourself instead (grep -ril --include='*.md' -e WORD ~/NN/*.md ~/NN/src/nn ~/NN/.agents/skills/merge) and carry on; a failed ask never blocks your work.",
     corpus_description="the whole NN documentation corpus: AGENTS.md, README.md, the merge skill and every doc exported from Google Docs to origin/main",
     corpus_files=("AGENTS.md", "README.md", ".agents/skills/merge/SKILL.md"),
     system_prompt_file=DOCUMENTATION_EXPERT_SYSTEM_PROMPT_FILE,
@@ -125,6 +130,10 @@ class DocumentationExpertPaths:
     @property
     def state_file(self) -> Path:
         return self.home / "state.json"
+
+    @property
+    def last_use_file(self) -> Path:
+        return self.home / "last_use.json"
 
     @property
     def lock_file(self) -> Path:
@@ -231,6 +240,29 @@ def write_state(paths: DocumentationExpertPaths, state: dict) -> None:
     write_file_atomically(paths.state_file, json.dumps(state, indent=2, sort_keys=True) + "\n")
 
 
+@dataclass(frozen=True)
+class LastUse:
+    """When the expert was last used, in seconds since 1970; 0 means never."""
+
+    cache_used_at: float = 0.0  # the start of the last model call, which renewed the provider's cache
+    asked_at: float = 0.0
+
+
+def read_last_use(paths: DocumentationExpertPaths) -> LastUse:
+    return LastUse(**json.loads(paths.last_use_file.read_text(encoding="utf-8"))) if paths.last_use_file.exists() else LastUse()
+
+
+def record_last_use(paths: DocumentationExpertPaths, *, cache_used_at: float, asked_at: float = 0.0) -> None:
+    last = read_last_use(paths)
+    # An ask that began before the newest use may end after it, so never go back in time.
+    latest = LastUse(cache_used_at=max(last.cache_used_at, cache_used_at), asked_at=max(last.asked_at, asked_at))
+    write_file_atomically(paths.last_use_file, json.dumps(asdict(latest)) + "\n")
+
+
+def is_cache_warm(paths: DocumentationExpertPaths, now: float) -> bool:
+    return now - read_last_use(paths).cache_used_at < CACHE_LIFETIME_S
+
+
 def append_json_line(path: Path, record: dict) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     with path.open("a", encoding="utf-8") as lines:
@@ -238,22 +270,27 @@ def append_json_line(path: Path, record: dict) -> None:
 
 
 @contextmanager
-def hold_refresh_lock(paths: DocumentationExpertPaths) -> Iterator[bool]:
-    """Yield True while this process holds the refresh lock, False if another refresh holds it (never waits)."""
-    with hold_lock(paths.lock_file) as held:
+def hold_refresh_lock(paths: DocumentationExpertPaths, wait_s: float = 0) -> Iterator[bool]:
+    """Yield True while this process holds the refresh lock, False if another refresh still holds it after wait_s seconds."""
+    with hold_lock(paths.lock_file, wait_s) as held:
         yield held
 
 
 @contextmanager
-def hold_lock(lock_file: Path) -> Iterator[bool]:
-    """Yield True while this process holds the lock, False if another process holds it (never waits)."""
+def hold_lock(lock_file: Path, wait_s: float = 0) -> Iterator[bool]:
+    """Yield True while this process holds the lock, False if another process still holds it after wait_s seconds."""
+    deadline = time.monotonic() + wait_s
     lock_file.parent.mkdir(parents=True, exist_ok=True)
     with lock_file.open("w") as lock:
-        try:
-            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except BlockingIOError:
-            yield False
-            return
+        while True:
+            try:
+                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                break
+            except BlockingIOError:
+                if time.monotonic() >= deadline:
+                    yield False
+                    return
+                time.sleep(LOCK_POLL_S)
         try:
             yield True
         finally:

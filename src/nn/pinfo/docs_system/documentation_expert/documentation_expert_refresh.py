@@ -1,23 +1,29 @@
 """Bring documentation-expert's warm session up to the newest corpus on origin/main.
 
 Usage (on ned-box, from any folder):
-    uv run --project ~/NN python -m nn.pinfo.docs_system.documentation_expert.documentation_expert_refresh [--rebuild] [--dry-run]
-        [--no-fetch] [--model MODEL] [--home FOLDER]
+    uv run --project ~/NN python -m nn.pinfo.docs_system.documentation_expert.documentation_expert_refresh [--rebuild | --keep_warm]
+        [--dry-run] [--no-fetch] [--model MODEL] [--home FOLDER]
+
+documentation_expert_ask does the same refresh itself, before a question that needs it.
 
 Steps (design: NN Documentation Expert__hld, section 6):
   1. takes the refresh lock, or stops with output_state "busy" if another refresh holds it;
   2. fetches origin main in ~/NN (unless --no-fetch) and finds the newest commit that touched the corpus
      (AGENTS.md, README.md, the merge skill and every doc in docs_export's manifest);
   3. rebuilds from scratch when --rebuild is given, no warm session exists, the model or the expert's prompt, schema
-     or reading list changed, Claude Code compacted the warm session (its context then holds only a summary of the corpus), or
-     the changed files would take the warm context past DOCUMENTATION_EXPERT_REBUILD_CONTEXT_TOKENS: it snapshots the
+     or reading list changed, Claude Code compacted the warm session (its context then holds only a summary of the corpus),
+     the changed files would take the warm context past DOCUMENTATION_EXPERT_REBUILD_CONTEXT_TOKENS, or the corpus changed
+     after the provider's cache of the warm session expired (a diff then costs as much as a rebuild): it snapshots the
      corpus into FOLDER/corpus and starts a new warm session whose first turn is the whole corpus;
   4. otherwise, when the corpus changed, runs a diff refresh: forks the warm session with the changed files' new
      text, and the fork becomes the new warm session, unless Claude Code compacted the fork, which forces a rebuild;
   5. records the new warm session in FOLDER/state.json and deletes transcripts in the expert's project folder that
      are more than an hour old (finished asks' forks and replaced warm sessions).
 
-Output is one JSON object on stdout: output_state "refreshed" (exit 0), "current" (exit 0, nothing to do),
+With --keep_warm, which the timer uses, it doesn't refresh. It fetches origin main, so that asks see new docs. If someone asked
+in the last two hours and the cache is about to expire, it also sends the warm session one short prompt, which renews the cache.
+
+Output is one JSON object on stdout: output_state "refreshed" (exit 0), "current" (exit 0, nothing to refresh),
 "busy" (exit 1, another refresh is running) or "error" (exit 2).
 """
 
@@ -38,6 +44,7 @@ from typing import NoReturn
 
 from nn.agent_systems.agent_session_fork import AgentSessionForkError, fork_agent_session, measure_transcript_context_tokens
 from nn.pinfo.docs_system.documentation_expert.documentation_expert_shared import (
+    CACHE_LIFETIME_S,
     DOCUMENTATION_EXPERT_CONFIG,
     DOCUMENTATION_EXPERT_DEFAULT_MODEL,
     DOCUMENTATION_EXPERT_REBUILD_CONTEXT_TOKENS,
@@ -55,11 +62,14 @@ from nn.pinfo.docs_system.documentation_expert.documentation_expert_shared impor
     fingerprint_expert,
     has_compact_boundary,
     hold_refresh_lock,
+    is_cache_warm,
     list_changed_corpus_files,
     list_corpus_files,
     price_new_model_calls,
     read_file_at_commit,
+    read_last_use,
     read_state,
+    record_last_use,
     run_git,
     run_warm_session_build,
     write_file_atomically,
@@ -70,6 +80,10 @@ DOCUMENTATION_EXPERT_REFRESH_TOOL_NAME = "documentation_expert_refresh"
 DOCUMENTATION_EXPERT_REFRESH_EXIT_CODES = {"refreshed": 0, "current": 0, "busy": 1}
 DIFF_REFRESH_TIMEOUT_S = 600
 OLD_TRANSCRIPT_AGE_S = 3600
+KEEP_WARM_AFTER_ASK_S = 2 * 3600
+# The timer runs every 10 minutes, so at least one of its runs falls between this age of the cache and CACHE_LIFETIME_S.
+KEEP_WARM_CACHE_AGE_S = 40 * 60
+KEEP_WARM_PROMPT = 'This is no question. Give the answer "ready", with kind "answered" and no citations.'
 
 
 def choose_refresh_action(state: dict | None, target: str, fingerprint: str, rebuild: bool) -> tuple[str, str]:
@@ -229,8 +243,13 @@ def refresh_documentation_expert(
     run: Runner,
     environment: Mapping[str, str],
     clock: Callable[[], float],
+    for_ask: bool = False,
 ) -> str:
-    """Fill output and return its output_state; the caller holds the refresh lock."""
+    """Fill output and return its output_state; the caller holds the refresh lock.
+
+    for_ask: a question comes next, so rebuild a current session too if its cache has expired. That costs what the question
+    would otherwise pay, and the new session holds no old versions of docs.
+    """
     if fetch:
         run_git(paths, ["fetch", "--quiet", "origin", "main"], run)
     target = find_latest_corpus_commit(paths, config, run)
@@ -248,6 +267,8 @@ def refresh_documentation_expert(
     plan = plan_diff_refresh(paths, config, state, target, run, output) if action == "diff" else None
     if plan is not None and plan.rebuild_why:
         action, why = "rebuild", plan.rebuild_why
+    if (action == "diff" or (action == "current" and for_ask)) and not is_cache_warm(paths, clock()):
+        action, why = "rebuild", "the provider's cache of the warm session has expired, so any other call would cost as much as a rebuild"
     output.update(action=action, why=why, corpus_commit=target, model=model)
     if action == "current":
         return "current"
@@ -255,11 +276,14 @@ def refresh_documentation_expert(
         output["changed"] = True
         output["planned_actions"] = [f"{action} the warm session to {target[:12]} ({why})", f"write {paths.state_file}"]
         return "refreshed"
+    started = clock()
     new_state = diff_refresh_expert(paths, config, state, target, plan, run, environment, output) if action == "diff" else None
     if new_state is None:
         output["action"] = "rebuild"
         new_state = rebuild_expert(paths, config, model, target, run, environment)
     write_state(paths, new_state)
+    if state is None or new_state["warm_session_id"] != state["warm_session_id"]:  # a change of only the manifest calls no model
+        record_last_use(paths, cache_used_at=started)
     write_file_atomically(paths.home / "README.txt", f"{config.name}'s home. Do not edit; rebuild with {DOCUMENTATION_EXPERT_REFRESH_COMMAND} --rebuild.\n")
     output.update(
         changed=True, warm_session_id=new_state["warm_session_id"], context_tokens=new_state.get("context_tokens"), cost_usd=new_state.get("cost_usd")
@@ -273,6 +297,65 @@ def refresh_documentation_expert(
             "so every changed doc now forces a rebuild; tell docs_manager"
         )
     return "refreshed"
+
+
+def keep_expert_warm(
+    paths: DocumentationExpertPaths,
+    config: SystemExpertConfig,
+    output: dict,
+    *,
+    fetch: bool,
+    dry_run: bool,
+    run: Runner,
+    environment: Mapping[str, str],
+    clock: Callable[[], float],
+) -> str:
+    """Renew the provider's cache if it is about to expire while the expert is in use; the caller holds the refresh lock."""
+    if fetch:
+        run_git(paths, ["fetch", "--quiet", "origin", "main"], run)
+    state = read_state(paths, config)
+    last, started = read_last_use(paths), clock()
+    if state is None or state["fingerprint"] != fingerprint_expert(config, state["model"]):
+        why = "the next ask builds a new session anyway"
+    elif started - last.asked_at > KEEP_WARM_AFTER_ASK_S:
+        why = "nobody asked in the last two hours"
+    elif not KEEP_WARM_CACHE_AGE_S <= started - last.cache_used_at < CACHE_LIFETIME_S:
+        why = "the cache isn't about to expire, or has expired already"
+    else:
+        output.update(action="keep_warm", why="the cache was about to expire, and someone asked in the last two hours", changed=True)
+        if dry_run:
+            output["planned_actions"] = ["send the warm session one short prompt"]
+            return "current"
+        source = paths.transcript(state["warm_session_id"])
+        if not source.is_file():
+            raise DocumentationExpertError(f"the warm session's transcript {source} is missing; rebuild with {DOCUMENTATION_EXPERT_REFRESH_COMMAND} --rebuild")
+        fork_output: dict = {"warnings": [], "reasons": []}
+        try:
+            fork_state = fork_agent_session(
+                source,
+                KEEP_WARM_PROMPT,
+                f"{config.name}-keep-warm",
+                paths.fork_paths(),
+                fork_output,
+                claude_arguments=build_claude_arguments(config, state["model"]),
+                cwd=paths.home,
+                timeout=DIFF_REFRESH_TIMEOUT_S,
+                run=run,
+                environment=environment,
+            )
+        except AgentSessionForkError as error:
+            fork_state, fork_output["reasons"] = "error", [str(error)]
+        if fork_state != "forked":
+            raise DocumentationExpertError(
+                f"the call that keeps the cache warm failed ({'; '.join(fork_output['reasons'])}). Nothing to do: the next run tries again, and asks still work."
+            )
+        record_last_use(paths, cache_used_at=started)
+        transcript = paths.transcript(fork_output["fork_session_id"])
+        output["cost_usd"] = price_new_model_calls(transcript, source)
+        transcript.unlink(missing_ok=True)
+        return "current"
+    output.update(action="none", why=why)
+    return "current"
 
 
 class DocumentationExpertRefreshArgumentParser(argparse.ArgumentParser):
@@ -290,7 +373,13 @@ def build_documentation_expert_refresh_parser() -> argparse.ArgumentParser:
             "2 if it could not refresh. Rebuilds the warm session or feeds it the changed docs."
         ),
     )
-    parser.add_argument("--rebuild", action="store_true", help="build a fresh warm session from the whole corpus")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--rebuild", action="store_true", help="build a fresh warm session from the whole corpus")
+    mode.add_argument(
+        "--keep_warm",
+        action="store_true",
+        help="only fetch, and renew the provider's cache of the session if it is about to expire and someone asked in the last two hours",
+    )
     parser.add_argument("--dry-run", action="store_true", help="report what would run; no model call, no writes")
     parser.add_argument("--no-fetch", action="store_true", help="use ~/NN's origin/main as it is, without git fetch")
     parser.add_argument(
@@ -333,18 +422,11 @@ def main(
                 output["reasons"].append(f"another refresh holds {paths.lock_file}; nothing to do, it will finish the job")
                 return print_refresh_output(output)
             try:
-                output["output_state"] = refresh_documentation_expert(
-                    paths,
-                    config,
-                    args.model,
-                    output,
-                    rebuild=args.rebuild,
-                    fetch=not args.no_fetch,
-                    dry_run=args.dry_run,
-                    run=run,
-                    environment=environment,
-                    clock=clock,
-                )
+                shared = {"fetch": not args.no_fetch, "dry_run": args.dry_run, "run": run, "environment": environment, "clock": clock}
+                if args.keep_warm:
+                    output["output_state"] = keep_expert_warm(paths, config, output, **shared)
+                else:
+                    output["output_state"] = refresh_documentation_expert(paths, config, args.model, output, rebuild=args.rebuild, **shared)
             except DocumentationExpertError as error:
                 output["reasons"].append(str(error))
                 return print_refresh_output(output, f"error: {error}")
