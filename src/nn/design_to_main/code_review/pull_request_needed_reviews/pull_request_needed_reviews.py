@@ -642,8 +642,9 @@ def run_needed_reviews(
     if state.is_claude_waiting:
         pr, reviews = read_pull_request(gh, repo, number)
         is_same = pr.get("state") == "open" and (pr["head"]["sha"], pr["base"]["ref"]) == (head, base)
+        is_due = is_same and ("codex" in failed or not build_review_state(pr, reviews, description, known).is_claude_waiting)
         # A conflict that has come up meanwhile needs a new commit, and with it a new review by Claude.
-        if is_same and pr.get("mergeable") is not False and ("codex" in failed or not build_review_state(pr, reviews, description, known).is_claude_waiting):
+        if is_due and read_mergeable(gh, repo, number, pr, sleep) is not False:
             second_batch.append("claude")
     later_answers = run_reviews(second_batch, repo, number, run, started=agy)
     for name, answer in later_answers.items():
