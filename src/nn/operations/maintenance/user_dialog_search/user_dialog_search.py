@@ -32,7 +32,8 @@ SHORT_ANSWER = 60  # A reply this short, such as "Yes", gets its topic from the 
 WORKERS = 8  # half of ned-box's processors
 LAUNCH_OPENING = "Start up as "  # Launch texts from before 2026-12-10 don't say that the user didn't type them.
 PARAGRAPH_BREAK = re.compile(r"\n\s*\n|\n(?=\s*(?:[-*]|\d+\.)\s)")
-QUOTE = re.compile(r'"([^"]{15,})"|“([^”]{15,})”')
+QUOTE = re.compile(r'"([^"]*)"|“([^”]*)”')
+SHORTEST_QUOTE = 15  # characters; a shorter one is mostly a name or a label
 
 
 @dataclass(frozen=True, order=True)
@@ -107,8 +108,8 @@ def find_passed_on_quotes(dialog: SessionDialog, agent: str, session: str, patte
         if turn.speaker != f"MESSAGE FROM {LEADER}" or "user" not in turn.text.casefold():
             continue
         for match in QUOTE.finditer(turn.text):
-            quote = match[1] or match[2]
-            if pattern.search(quote):
+            quote = match[1] or match[2] or ""
+            if len(quote) >= SHORTEST_QUOTE and pattern.search(quote):
                 yield Exchange(read_when(turn), agent, session, (f"{LEADER} QUOTED: {shorten(quote, pattern, SHOWN_OF_USER)}",), quote)
 
 
