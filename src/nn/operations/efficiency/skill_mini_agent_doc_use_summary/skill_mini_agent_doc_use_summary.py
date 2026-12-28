@@ -30,7 +30,15 @@ from nn.common.nn_agents_config__common import nn_agents_config_path, read_nn_ag
 from nn.common.nn_gdocs_run__common import run_nn_gdocs
 from nn.common.transcript_read__common import default_roots, list_transcripts
 from nn.operations.efficiency.skill_mini_agent_doc_use_summary.mini_agent_uses import GATE_LOGS, list_mini_agent_uses
-from nn.operations.efficiency.skill_mini_agent_doc_use_summary.transcript_uses import SKILL_LIST, UNNAMED_DOC, DocNames, Use, read_transcript_uses
+from nn.operations.efficiency.skill_mini_agent_doc_use_summary.transcript_uses import (
+    SKILL_LIST,
+    UNNAMED_DOC,
+    DocNames,
+    ModelRequest,
+    Use,
+    add_subagent_figures,
+    read_transcript_uses,
+)
 
 TOOL_NAME = "skill_mini_agent_doc_use_summary"
 SENDER = "use-summary"
@@ -39,16 +47,19 @@ SUMMARIES_FOLDER = ".local/state/NN_logs/operations/skill_mini_agent_doc_uses"
 WORKERS = 4
 LISTED = 12
 MOST_COMMON = 5
-EXIT_CODES = {"summed_up": 0, "not_sent": 1}
+EXIT_CODES = {"summed_up": 0, "not_sent": 1, "send_unknown": 2}
+RETIRED_FOLDERS = ("archived", "temp")
 
 Runner = Callable[..., subprocess.CompletedProcess]
 
 
 def read_doc_names(home: Path, run: Runner) -> DocNames:
-    """The docs in NN's Drive folder, by title and by ID."""
+    """The docs in NN's Drive folder, by title and by ID. The titles leave out retired and temporary docs, which nobody is meant to read."""
     folder = read_nn_agents_config(nn_agents_config_path(home))["folder_id"]
     files = run_nn_gdocs(["list-folder", folder], account="claude", run=run)["files"]
-    return DocNames(frozenset(file["name"] for file in files), {file["id"]: file["name"] for file in files})
+    pictures = {file["id"] for file in files if str(file.get("mimeType")).startswith("image/")}
+    current = (file["name"] for file in files if file["id"] not in pictures and (file.get("folder") or "").split("/")[0] not in RETIRED_FOLDERS)
+    return DocNames(frozenset(current), {file["id"]: file["name"] for file in files})
 
 
 def list_skills(checkout: Path) -> frozenset[str]:
@@ -64,17 +75,23 @@ def collect_uses(home: Path, start: datetime, end: datetime, docs: DocNames, ski
     of those couldn't be read."""
     transcripts = sorted(list_transcripts(default_roots(home), start), key=lambda found: ("subagents" in found[0].parts, -found[0].stat().st_size))
     uses: dict[str, Use] = {}
-    prices: dict[str, float] = {}
+    requests: dict[str, ModelRequest] = {}
     unreadable = 0
     with ProcessPoolExecutor(WORKERS) as pool:
         paths, labels = [path for path, _ in transcripts], [label for _, label in transcripts]
         for found in pool.map(read_transcript_uses, paths, labels, [docs] * len(paths), [skills] * len(paths), chunksize=2):
-            prices = found.prices | prices
+            own = [request for request_id, request in found.requests.items() if request_id not in requests]
+            requests = found.requests | requests
             unreadable += found.unreadable_lines
-            for use in found.uses:
+            subagents = [add_subagent_figures(found.subagent, own)] if found.subagent and own else []
+            for use in found.uses + subagents:
                 uses.setdefault(f"{use.kind}/{use.id}", use)
     uses |= {f"{use.kind}/{use.id}/{use.name}": use for use in list_mini_agent_uses(home, gate_logs)}
-    return [use for use in uses.values() if use.at and start <= datetime.fromisoformat(use.at) < end], sum(prices.values()), unreadable
+    return (
+        [use for use in uses.values() if use.at and start <= datetime.fromisoformat(use.at) < end],
+        sum(request.price for request in requests.values()),
+        unreadable,
+    )
 
 
 def sum_up_group(uses: list[Use]) -> dict[str, Any]:
@@ -144,11 +161,11 @@ def build_message(output: dict[str, Any]) -> str:
         for name, group in list(summary[kind].items())[:LISTED]:
             why = ", ".join(f"{reason} {number}" for reason, number in list(group["led_by"].items())[:3])
             lines.append(
-                f"- {name}: {group['uses']} uses by {group['agents']} agents, {group['tokens_each']:,} tokens each, ${group['price']:.2f} + ${group['later_price']:.2f}"
+                f"- {name}: {group['uses']} uses by {group['agents']} agents, {f'{group["tokens_each"]:,} tokens each' if group['tokens_each'] else 'tokens unknown'}, ${group['price']:.2f} + ${group['later_price']:.2f}"
                 + (f"; led by: {why}" if why else "")
             )
     unnamed = summary["doc"].get(UNNAMED_DOC, {}).get("uses", 0)
-    lines += ["", f"No use found (but {unnamed} reads of docs couldn't be named, and codex's and agy's sessions aren't read):"]
+    lines += ["", f"No use found (but {unnamed} reads of docs couldn't be named, and neither sessions of codex and agy nor mini-agents on the Mac are read):"]
     lines += [
         f"- {kind}s: {', '.join(names[:LISTED])}{f' and {len(names) - LISTED} more' if len(names) > LISTED else ''}"
         for kind, names in summary["no_use_found"].items()
@@ -177,7 +194,7 @@ def run_use_summary_cli(
         prog=f"uv run python -m nn.operations.efficiency.{TOOL_NAME}",
         tool_name=TOOL_NAME,
         description="Sum up the use of NN's skills, mini-agents, subagents and docs in a period, by default the last finished week, Monday to Sunday, UTC. "
-        "Exit 0 if that is done, 1 if --send could not send it, 2 if it could not be done.",
+        "Exit 0 if that is done, 1 if --send could not send it, 2 if it could not be done or nobody can tell whether it was sent.",
     )
     parser.add_argument("--since", type=date.fromisoformat, metavar="YYYY-MM-DD", help="the first day; default: the Monday of the last finished week")
     parser.add_argument("--until", type=date.fromisoformat, metavar="YYYY-MM-DD", help="the day after the last one; default: 7 days after --since")
@@ -198,18 +215,28 @@ def run_use_summary_cli(
         summary_file = home / SUMMARIES_FOLDER / f"{since}_to_{until}.json"
         output |= {"uses": len(uses), "summary_file": str(summary_file), "price_of_sessions_changed_since": round(price, 2), "unreadable_lines": unreadable}
         summary_file.parent.mkdir(parents=True, exist_ok=True)
-        write_file_atomically(summary_file, json.dumps(output | {"summary": summary}, indent=1, ensure_ascii=False) + "\n", 0o600)
-        output["changed"] = True
         if (log_began := find_log_start(home)) is None or log_began > since:
             output["warnings"] = [f"The log of mini-agents began on {log_began or 'no day yet'}, so no_use_found may name some that ran before."]
+        kept = {key: value for key, value in output.items() if key not in ("output_state", "changed", "reasons")}
+        report = json.dumps(kept | {"summary": summary}, indent=1, ensure_ascii=False) + "\n"
+        if not summary_file.exists() or summary_file.read_text(encoding="utf-8") != report:
+            write_file_atomically(summary_file, report, 0o600)
+            output["changed"] = True
         if arguments.uses_file:
             lines = "".join(json.dumps(asdict(use), ensure_ascii=False) + "\n" for use in sorted(uses, key=lambda use: use.at))
             write_file_atomically(arguments.uses_file, lines, 0o600)
+            output["changed"] = True
         if arguments.send:
             outcome = run_send_named_agent_message(SENDER, RECIPIENT, build_message(output | {"summary": summary}), run)
-            if outcome.problem:
+            output["changed"] = output["changed"] or not outcome.refused
+            if outcome.refused:
                 output["output_state"] = "not_sent"
                 output["reasons"].append(f"{RECIPIENT} didn't get the summary ({outcome.problem}). Send {RECIPIENT} a message that names {summary_file}.")
+            elif outcome.problem:
+                output["output_state"] = "send_unknown"
+                output["reasons"].append(
+                    f"{RECIPIENT} may or may not have got the summary ({outcome.problem}). Before you send it again, ask {RECIPIENT}; it is in {summary_file}."
+                )
     except Exception as error:  # noqa: BLE001
         output["output_state"] = "error"
         output["reasons"].append(f"{type(error).__name__}: {error}")

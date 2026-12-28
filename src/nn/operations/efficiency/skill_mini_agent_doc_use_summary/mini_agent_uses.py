@@ -48,6 +48,12 @@ def price_review(family: str, usage: dict[str, Any]) -> float:
     return (fresh * price_input + cached * price_cached + output * price_output) / 1e6
 
 
+def _name_failed_review(review: dict[str, Any]) -> str:
+    """A Claude review without a verdict failed, or its answer couldn't be used."""
+    state = review.get("mini_agent_output_state") or "error"
+    return "unusable answer" if state == "answered" else str(state)
+
+
 def list_mini_agent_uses(home: Path, gate_logs: Path = GATE_LOGS) -> Iterator[Use]:
     for path in sorted((home / MINI_AGENT_RUNS_FOLDER).glob("*.jsonl")):
         for number, run in enumerate(read_log(path)):
@@ -84,13 +90,13 @@ def list_mini_agent_uses(home: Path, gate_logs: Path = GATE_LOGS) -> Iterator[Us
                 agent="",
                 session="",
                 branch=f"PR {review.get('number')}",
-                led_by="program pull_request_needed_reviews",
+                led_by=f"program {review['tool']}" if review.get("tool") else "",
                 model=str(review.get("model") or ""),
                 effort=str(review.get("effort") or ""),
                 tokens=sum(value for key, value in (usage or review).items() if key in _USAGE_FIELDS and isinstance(value, int)),
                 price=price_review(family, usage) if family else review.get("cost_usd") or 0.0,
                 seconds=review.get("wall_s"),
-                state=str(review.get("verdict") or review.get("output_state") or ""),
+                state=str(review.get("verdict") or review.get("output_state") or _name_failed_review(review)),
             )
     for number, ask in enumerate(read_log(home / EXPERT_LOG)):
         yield Use(
@@ -101,6 +107,7 @@ def list_mini_agent_uses(home: Path, gate_logs: Path = GATE_LOGS) -> Iterator[Us
             agent=str(ask.get("asker") or ""),
             session="",
             led_by="program documentation_expert_ask",
+            tokens=ask.get("context_tokens") or 0,  # nearly all that it reads; older lines lack it
             price=ask.get("cost_usd") or 0.0,
             seconds=ask.get("seconds"),
             state=str(ask.get("output_state") or ""),

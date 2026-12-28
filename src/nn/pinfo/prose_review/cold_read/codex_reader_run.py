@@ -68,6 +68,19 @@ def price_codex_usage(model: str, usage: dict[str, int] | None) -> float | None:
     return round((fresh * price_input + cached * price_cached + written * price_written + usage.get("output_tokens", 0) * price_output) / 1e6, 6)
 
 
+def count_codex_tokens(usage: dict[str, int] | None) -> dict[str, int]:
+    """The token counts under the names that run_mini_agent_job gives them; nothing if they are unknown."""
+    if usage is None:
+        return {}
+    cached, written = usage.get("cached_input_tokens", 0), usage.get("cache_write_input_tokens", 0)
+    return {
+        "input_tokens": usage.get("input_tokens", 0) - cached - written,
+        "cache_read_input_tokens": cached,
+        "cache_creation_input_tokens": written,
+        "output_tokens": usage.get("output_tokens", 0),
+    }
+
+
 def list_tools_used(stdout: str) -> list[str]:
     """The kinds of items in codex's output that aren't its answer, its reasoning or an error."""
     kinds = set()
@@ -128,7 +141,8 @@ def run_codex_reader(
         finally:
             save_refreshed_codex_login(login, codex_home / "auth.json", auth_file)
         reply = answer_file.read_text(encoding="utf-8") if answer_file.exists() else ""
-    record["cost_usd"] = price_codex_usage(setup.model, parse_codex_usage(stdout))
+    usage = parse_codex_usage(stdout)
+    record |= {"cost_usd": price_codex_usage(setup.model, usage), **count_codex_tokens(usage)}
     if code is None:
         return fail(f"codex timed out after {setup.timeout_s}s")
     if code != 0 or not reply.strip():

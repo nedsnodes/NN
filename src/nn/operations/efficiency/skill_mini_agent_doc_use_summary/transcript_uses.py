@@ -6,6 +6,7 @@ What this module knows about the transcripts beyond transcript_read__common:
 - An attachment of type "file" or "instructions" is a doc that was loaded at the start, not one that the agent chose to read. One of type
   "skill_listing" is the list of all skills, which every session loads.
 - A subagent's transcript is subagents/agent-ID.jsonl, and agent-ID.meta.json beside it names its type.
+- A subagent has no led_by, turn_started_by or state: its own transcript doesn't have them.
 - A resumed or forked session repeats old records, so a use counts once, by the ID of its call or record.
 
 Tokens are estimated as characters divided by 4. A text costs its price once when it is loaded, and then the price of a cache read in every later
@@ -38,10 +39,11 @@ _PROGRAM = re.compile(r"-m (?:\w+\.)*(\w+)")
 _FILE_READ = re.compile(r"(?:^|[|;&\n(]\s*)(?:cat|sed|head|tail|less|awk|git show)\b([^|;&\n>]*)(?=$|[|;&\n])")
 _MARKDOWN = re.compile(r"""[^\s"'=:]+\.md\b""")
 _HERE_DOCUMENT = re.compile(r"<<-?\s*['\"]?(\w+).*?\n\s*\1\b", re.DOTALL)
-_DRIVE_ID = re.compile(r"[-\w]{40,}")
+_DRIVE_ID = re.compile(r"[-\w]{25,}")  # those seen so far have 28 to 44 characters
 _SKILL_FILE = re.compile(r"skills/([\w-]+)/SKILL\.md$")
 _SKILL_FOLDER = re.compile(r"skills/([\w-]+)")
 _WORD = re.compile(r"\w+")
+_TOKEN_COUNTS = ("input_tokens", "cache_read_input_tokens", "cache_creation_input_tokens", "output_tokens")
 
 
 @dataclass(frozen=True)
@@ -53,8 +55,9 @@ class DocNames:
 
     def find(self, name: str) -> str:
         name = name.strip("\"'")
-        if (found := _DRIVE_ID.search(name)) and found[0] in self.by_drive_id:
-            return self.by_drive_id[found[0]]
+        for drive_id in _DRIVE_ID.findall(name):
+            if drive_id in self.by_drive_id:
+                return self.by_drive_id[drive_id]
         if skill := _SKILL_FILE.search(name):
             return f"SKILL.md of {skill[1]}"
         if name.endswith("/.claude/CLAUDE.md"):
@@ -86,10 +89,19 @@ class Use:
     state: str = ""
 
 
+@dataclass(frozen=True)
+class ModelRequest:
+    model: str
+    at: str
+    tokens: int
+    price: float
+
+
 @dataclass
 class TranscriptUses:
     uses: list[Use] = field(default_factory=list)
-    prices: dict[str, float] = field(default_factory=dict)  # of each request, by its ID
+    requests: dict[str, ModelRequest] = field(default_factory=dict)  # by ID
+    subagent: Use | None = None  # without its figures: a forked one repeats requests of its parent, which only the caller knows
     unreadable_lines: int = 0  # such as the last line of a session that is writing it
 
 
@@ -102,13 +114,14 @@ class _Session:
     in_subagent: bool
     docs: DocNames
     skills: frozenset[str]
-    uses: list[tuple[int, int, Use]] = field(default_factory=list)  # the request before it, the text's characters, the use
-    calls: dict[str, tuple[str, dict[str, Any], Use]] = field(default_factory=dict)
-    requests: dict[str, tuple[str, dict[str, Any], str]] = field(default_factory=dict)  # model, usage, time
-    compactions: list[int] = field(default_factory=list)
+    # Of each text: how many requests and compactions came before it, its characters, and the use.
+    uses: list[tuple[int, int, int, Use]] = field(default_factory=list)
+    calls: dict[str, tuple[str, dict[str, Any], Use, dict[str, str]]] = field(default_factory=dict)  # the last is what led to each doc it reads
+    requests: dict[str, ModelRequest] = field(default_factory=dict)
+    compactions: list[int] = field(default_factory=list)  # how many requests came before each
     turn_started_by: str = ""
     named_by: dict[str, str] = field(default_factory=dict)
-    entrypoints: set[str] = field(default_factory=set)
+    first_entrypoint: str = ""
 
 
 def read_transcript_uses(path: Path, label: str, docs: DocNames, skills: frozenset[str]) -> TranscriptUses:
@@ -117,7 +130,7 @@ def read_transcript_uses(path: Path, label: str, docs: DocNames, skills: frozens
     if TRIAL_AGENT.search(agent):
         return TranscriptUses()
     in_subagent = "subagents" in path.parts
-    session = _Session(agent, path.parts[-3] if in_subagent else path.stem, in_subagent, docs, skills)
+    session = _Session(agent, path.parts[path.parts.index("subagents") - 1] if in_subagent else path.stem, in_subagent, docs, skills)
     unreadable = 0
     with path.open(encoding="utf-8", errors="replace") as lines:
         for line in lines:
@@ -130,31 +143,34 @@ def read_transcript_uses(path: Path, label: str, docs: DocNames, skills: frozens
                 continue
             if isinstance(record, dict):
                 _read_record(record, session)
-    if session.entrypoints == {"sdk-cli"}:
+    if session.first_entrypoint == "sdk-cli":  # one opened again somewhere else has a second entrypoint
         return TranscriptUses()
-    prices = {request: price_turn(model, usage) for request, (model, usage, _) in session.requests.items()}
-    uses = [_price_text(use, before, characters, session) for before, characters, use in session.uses]
-    if in_subagent and session.requests:
-        uses.append(_describe_subagent(path, session, sum(prices.values())))
-    return TranscriptUses(uses, prices, unreadable)
+    uses = [_price_text(use, before, compactions, characters, session) for before, compactions, characters, use in session.uses]
+    is_compaction = path.stem.startswith("agent-acompact-")
+    return TranscriptUses(uses, session.requests, _find_subagent(path, session) if in_subagent and not is_compaction else None, unreadable)
 
 
 def _read_record(record: dict[str, Any], session: _Session) -> None:
-    if entrypoint := record.get("entrypoint"):
-        session.entrypoints.add(entrypoint)
+    session.first_entrypoint = session.first_entrypoint or record.get("entrypoint") or ""
     kind, message = record.get("type"), record.get("message") or {}
     if kind == "system" and record.get("subtype") == "compact_boundary":
         session.compactions.append(len(session.requests))
     elif kind == "attachment":
         _read_attachment(record, session)
     elif kind == "assistant" and message.get("id") and message.get("model") != "<synthetic>":
-        session.requests[message["id"]] = (message.get("model") or "", message.get("usage") or {}, record.get("timestamp") or "")
+        model, usage = message.get("model") or "", message.get("usage") or {}
+        tokens = sum(usage.get(key) or 0 for key in _TOKEN_COUNTS)
+        session.requests[message["id"]] = ModelRequest(model, record.get("timestamp") or "", tokens, price_turn(model, usage))
         for block in message.get("content") or []:
             if isinstance(block, dict) and block.get("type") == "tool_use":
-                use = _new_use(record, session, block["id"], model=message.get("model") or "", effort=record.get("effort") or "")
-                session.calls[block["id"]] = (block.get("name") or "", block.get("input") or {}, use)
-                if block.get("name") == "Skill":
-                    use.kind, use.name = "skill", str((block.get("input") or {}).get("skill"))
+                use = _new_use(record, session, block["id"], model=model, effort=record.get("effort") or "")
+                tool, given = block.get("name") or "", block.get("input") or {}
+                led_by = {
+                    doc: session.named_by.get(doc, OWN_CHOICE) for doc in (session.docs.find(name) for name in _list_docs_read(tool, given, session.docs))
+                }
+                session.calls[block["id"]] = (tool, given, use, led_by)
+                if tool == "Skill":
+                    use.kind, use.name = "skill", str(given.get("skill"))
                     use.led_by = session.named_by.get(use.name, OWN_CHOICE)
     elif kind == "user" and not _read_skill_text(record, session):
         _read_results(record, session)
@@ -177,7 +193,7 @@ def _new_use(record: dict[str, Any], session: _Session, use_id: str, **fields: A
 
 
 def _add_text(session: _Session, use: Use, characters: int) -> None:
-    session.uses.append((len(session.requests), characters, use))
+    session.uses.append((len(session.requests), len(session.compactions), characters, use))
 
 
 def _read_attachment(record: dict[str, Any], session: _Session) -> None:
@@ -228,16 +244,15 @@ def _name_loaded_skill(record: dict[str, Any], text: str) -> str:
 
 def _read_results(record: dict[str, Any], session: _Session) -> None:
     content = (record.get("message") or {}).get("content")
+    failed = {event.call_id for event in list_record_events(record) if event.kind is EventKind.FAILED}  # a refused one doesn't have is_error
     for block in content if isinstance(content, list) else []:
         call = session.calls.get(str(block.get("tool_use_id"))) if isinstance(block, dict) else None
-        if not call or block.get("is_error"):
+        if not call or block["tool_use_id"] in failed:
             continue
-        tool, given, use = call
-        named = list(dict.fromkeys(session.docs.find(name) for name in _list_docs_read(tool, given, session.docs)))
-        for name in named:
-            read = Use(**{**vars(use), "name": name, "id": f"{use.id}/{name}", "state": "read"})
-            read.led_by = session.named_by.get(name, OWN_CHOICE)
-            _add_text(session, read, len(join_text(block.get("content"))) // len(named))
+        _, _, use, led_by = call
+        for name, source in led_by.items():
+            read = Use(**{**vars(use), "name": name, "id": f"{use.id}/{name}", "state": "read", "led_by": source})
+            _add_text(session, read, len(join_text(block.get("content"))) // len(led_by))
 
 
 def _list_docs_read(tool: str, given: dict[str, Any], docs: DocNames) -> Iterator[str]:
@@ -268,63 +283,59 @@ def _note_names(record: dict[str, Any], session: _Session) -> None:
         if source is None:
             continue
         if source == "result":
-            source = _name_result(session.calls.get(event.call_id), session.docs)
+            source = _name_result(session.calls.get(event.call_id))
         elif event.speaker == "named_agent_start":
             source = "launch text"
         if record.get("isMeta") and event.text.startswith("Base directory for this skill"):
             source = f"skill {_name_loaded_skill(record, event.text)}"
         elif event.kind in (EventKind.USER, EventKind.PEER) or (event.kind is EventKind.PROGRAM and not record.get("isMeta")):
             session.turn_started_by, session.named_by = source, {}
-        for name in session.docs.titles.intersection(_WORD.findall(event.text)):
+        text = event.text.replace("\\_", "_")  # Markdown writes tools\_\_AA
+        for name in session.docs.titles.intersection(_WORD.findall(text)):
             session.named_by[name] = source
         for name in session.skills:
-            if name in event.text and re.search(rf"(?<![\w/-])/?{name} skill|(?<![\w/-])/{name}(?![\w/.-])|skill,? {name}\b", event.text):
+            if name in text and re.search(rf"(?<![\w/-])/?{name} skill|(?<![\w/-])/{name}(?![\w/.-])|skill,? {name}\b", text):
                 session.named_by[name] = source
 
 
-def _name_result(call: tuple[str, dict[str, Any], Use] | None, docs: DocNames) -> str:
+def _name_result(call: tuple[str, dict[str, Any], Use, dict[str, str]] | None) -> str:
     """Which page or program a result came from."""
-    tool, given, _ = call or ("", {}, None)
-    pages = [page for page in (docs.find(name) for name in _list_docs_read(tool, given, docs)) if page != UNNAMED_DOC]
+    _, given, _, led_by = call or ("", {}, None, {})
+    pages = [page for page in led_by if page != UNNAMED_DOC]
     if pages:
-        return f"page {pages[0]}" if len(set(pages)) == 1 else "several pages"
+        return f"page {pages[0]}" if len(pages) == 1 else "several pages"
     command = str(given.get("command") or "")
     if program := _PROGRAM.search(command):
         return f"output of {program[1]}"
     return "output of nn-gdocs" if "nn-gdocs" in command else "output of another call"
 
 
-def _price_text(use: Use, before: int, characters: int, session: _Session) -> Use:
+def _price_text(use: Use, before: int, compactions: int, characters: int, session: _Session) -> Use:
     """Add what the text costs: once written to the cache, then read from it in each later request until a compaction."""
-    end = next((place for place in session.compactions if place > before), len(session.requests))
-    model = use.model or next(iter(session.requests.values()), ("",))[0]
+    end = session.compactions[compactions] if compactions < len(session.compactions) else len(session.requests)
+    model = use.model or next((request.model for request in session.requests.values()), "")
     use.tokens = characters // CHARACTERS_PER_TOKEN
     use.price = price_turn(model, {"cache_creation_input_tokens": use.tokens})
     use.later_price = price_turn(model, {"cache_read_input_tokens": use.tokens}) * max(0, end - before - 1)
     return use
 
 
-def _describe_subagent(path: Path, session: _Session, price: float) -> Use:
+def _find_subagent(path: Path, session: _Session) -> Use:
     try:
         kind = json.loads(path.with_suffix(".meta.json").read_text(encoding="utf-8")).get("agentType")
-    except (OSError, ValueError):
+    except (OSError, ValueError):  # the Mac's copies don't have this file
         kind = None
-    times = sorted(at for _, _, at in session.requests.values() if at)
-    models = [model for model, _, _ in session.requests.values()]
-    counted = ("input_tokens", "cache_read_input_tokens", "cache_creation_input_tokens", "output_tokens")
-    return Use(
-        kind="subagent",
-        name=str(kind or "unknown type"),
-        id=path.stem,
-        at=times[0] if times else "",
-        agent=session.agent,
-        session=session.session,
-        in_subagent=True,
-        model=max(models, key=models.count),
-        tokens=sum(usage.get(key) or 0 for _, usage, _ in session.requests.values() for key in counted),
-        price=price,
-        seconds=(datetime.fromisoformat(times[-1]) - datetime.fromisoformat(times[0])).total_seconds() if times else None,
-    )
+    return Use(kind="subagent", name=str(kind or "unknown type"), id=path.stem, at="", agent=session.agent, session=session.session, in_subagent=True)
+
+
+def add_subagent_figures(subagent: Use, requests: list[ModelRequest]) -> Use:
+    """The subagent with the time, tokens and price of its own requests, of which there is at least one."""
+    times = sorted(request.at for request in requests)
+    models = [request.model for request in requests]
+    subagent.at, subagent.model = times[0], max(models, key=models.count)
+    subagent.tokens, subagent.price = sum(request.tokens for request in requests), sum(request.price for request in requests)
+    subagent.seconds = (datetime.fromisoformat(times[-1]) - datetime.fromisoformat(times[0])).total_seconds()
+    return subagent
 
 
 if __name__ == "__main__":
