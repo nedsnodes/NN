@@ -14,10 +14,10 @@ import re
 import sys
 import tempfile
 from collections.abc import Callable, Collection, Iterable, Iterator
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 from nn_gdocs.doc_text_index import (
     SHORT_LINK_RE,
@@ -72,10 +72,84 @@ class NamesFound:
 
     links: list[InlineLinkSpan] = field(default_factory=list)
     green: list[tuple[int, int]] = field(default_factory=list)  # UTF-16 ranges
-    clears_font: bool = False  # the text would take the font of a green term, and must not
+    clears_font: bool = False  # the text would take the font of a green term or of code, and must not
+    keeps_font: list[tuple[int, int]] = field(default_factory=list)  # the UTF-16 ranges of its lines in or on a code fence, which stay code all the same
 
     def __bool__(self) -> bool:
         return bool(self.links or self.green or self.clears_font)
+
+
+@dataclass(frozen=True)
+class CodeFontVerdict:
+    """What new text does with the monospaced font of whole lines that it replaces."""
+
+    code_font: Literal["kept", "dropped"]
+    new_text: str
+    fence: str | None = None  # the code fence of the new text that is open where a change puts its part of it
+    line_start: int = 0  # the doc index of the line whose words these are:
+    in_doubt: bool = True  # whether the caller has to know that the font is kept
+    at_ordinary_line: bool = False  # dropped because the text went in at an ordinary line that stays, and not because it looks like no code
+    staying: tuple[tuple[int, int, bool], ...] = ()  # the doc ranges of the words of that line that stay and lose the font, and whether they have a link
+
+    def warning(self, account: str, doc_id: str, tab_id: str | None, write_mode: str, *, dry_run: bool) -> str:
+        start = next((line for line in self.new_text.split("\n") if line.strip()), "")
+        start = f"{start[:40]}..." if len(start) > 40 else start
+        is_suggested = write_mode == "SUGGEST" and not dry_run
+        command = f"nn-gdocs --account {account}"
+        apply = f"doc_change_list_apply {doc_id}{f' --tab {tab_id}' if tab_id else ''} --mode {write_mode.lower()}"
+        take_back = (
+            f"take back each of its suggestions, whose IDs read shows: {command} delete-suggestion {doc_id} --suggestion-id SUGGESTION-ID. "
+            "But if any of them also holds other changes, leave them all as they are, and stop here"
+        )
+        fence = "~~~" if "```" in self.new_text else "```"  # one that no line of the new text closes
+        lines = "\\nNEW-LINES" if self.code_font == "kept" else f"\\n{fence}\\nNEW-LINES\\n{fence}"
+        write_anew = (
+            f"run {command} {apply} --changes - with this list as its input: "
+            f'[{{"op": "replace", "find": "OLD-LINES\\n", "text": ""}}, {{"op": "insert_after", "find": "WORDS-ABOVE", "text": "{lines}", "ends_list": true}}]. '
+            "OLD-LINES are these lines as the doc has them now, and WORDS-ABOVE the last words that stand above them, enough of them to stand only "
+            'there in the doc. If OLD-LINES end the doc, find "\\nOLD-LINES". Run it with --dry-run first, and without it only if both changes are would_apply: '
+            "one of them alone would delete the lines or leave them there twice. But if an open comment stands on OLD-LINES, leave them as they are: "
+            "it would lose its words."
+        )
+        if self.code_font == "kept":
+            first = f"- If it isn't code, first {take_back}. Then OLD-LINES below are the lines that it was to replace.\n" if is_suggested else ""
+            return (
+                f"The new text that starts with {start!r} has the code font of the lines that it replaced.\n"
+                "- If it is code, do nothing.\n"
+                "- If it isn't code, but the last words above it have a monospaced font too, leave it as it is: nn-gdocs can't give it the ordinary font there. "
+                "The lines below are for text with ordinary words right above it.\n"
+                f"{first}- If it isn't code, give it the ordinary font: {write_anew}"
+            )
+        old_lines = "the lines of code to replace, without the lines beside them that stay" if self.at_ordinary_line else "the lines to replace"
+        new_lines = "NEW-LINES" if self.at_ordinary_line else f"{fence}\\nNEW-LINES\\n{fence}"
+        keep_it = (
+            f"run {command} {apply} --changes - with this list as its input, and not a draft: "
+            f'[{{"op": "replace", "find": "OLD-LINES", "text": "{new_lines}"}}]. '
+            f"OLD-LINES are {old_lines}, as the doc has them now. The new text keeps their font then. "
+            "But if an open comment stands on OLD-LINES, leave them as they are: it would lose its words.\n"
+        )
+        way_back = (
+            f"- If it is code, {keep_it}"
+            if dry_run
+            else f"- If it is code, {take_back}. Then {keep_it}"
+            if is_suggested
+            else "- If it is code, the font is gone, and nn-gdocs can't set one. To have at least its - and # stay as typed and no name in it "
+            f"become a link, {write_anew}\n"
+        )
+        why, next_time = (
+            (
+                "because it went in at an ordinary line that the text to find has too",
+                "find only the lines of code, without the lines beside them that stay: the new text",
+            )
+            if self.at_ordinary_line
+            else ("except between lines of ```, because a line of it is now a list item or a heading", "send code between lines of ```: it")
+        )
+        return (
+            f"The new text that starts with {start!r} doesn't have the code font of the lines that it replaced, {why}.\n"
+            "- If it is no code, do nothing.\n"
+            f"{way_back}"
+            f"- From now on, {next_time} keeps the font of the lines that it replaces."
+        )
 
 
 # Given the plain text of a write, the links typed in it and the numbers of its lines that will be in a heading or title, says what to do with its names.
@@ -173,6 +247,19 @@ def _code_spans(text: str, around: TextAround) -> list[tuple[int, int]]:
                     spans.append((start, end))
         offset += len(line) + 1
     return spans
+
+
+def _fenced_ranges(text: str, fence: str | None) -> list[tuple[int, int]]:
+    """The UTF-16 ranges of the lines in or on a code fence."""
+    ranges: list[tuple[int, int]] = []
+    offset = 0
+    for line in text.split("\n"):
+        was_open, fence = fence, fence_after(line, fence)
+        end = offset + utf16_len(line)
+        if was_open is not None or fence is not None:
+            ranges.append((offset, end))
+        offset = end + 1
+    return ranges
 
 
 def _paragraphs_with_lone_backtick(markdown: str, code: list[tuple[int, int]]) -> Iterator[tuple[int, int]]:
@@ -344,7 +431,7 @@ class DocNameLinker:
         if not SHORT_LINK_RE.search(text):
             return text
         code = _code_spans(text, around)
-        in_code_font = around.is_code and not self._takes_green(around)
+        in_code_font = around.is_code and not self.takes_green(around)
 
         def as_link(match: re.Match[str]) -> str:
             title = _without_backslashes(match[1]) if markdown else match[1]
@@ -386,20 +473,28 @@ class DocNameLinker:
         """The NameFinder for text whose names stay plain, because its link is being taken off; its terms are still green."""
         return functools.partial(self._find_names, around, links_names=False)
 
-    def _takes_green(self, around: TextAround) -> bool:
+    def takes_green(self, around: TextAround) -> bool:
         """Whether text there would take the font of a green term, rather than of code, which has the same one."""
         if not around.green_run:  # an empty paragraph, such as a new cell below a green one, shows no term to tell
             return around.green_run is not None and bool(self._terms)
         return all(part in self._terms for part in re.split(r",\s*", around.green_run))
 
+    def takes_code_font(self, around: TextAround) -> bool:
+        """Whether text there would take the font of code, or stands in one of Google's code blocks."""
+        return around.is_code and not self.takes_green(around)
+
+    def without_code_font(self, around: TextAround) -> TextAround:
+        """The same place, for text that counts as ordinary text and must not take the font of code there, but for its lines in a code fence."""
+        return replace(around, is_code=False, drops_font=True) if self.takes_code_font(around) else around
+
     def only_font_at(self, around: TextAround) -> NameFinder:
         """The NameFinder for text whose names and terms stay plain, but that mustn't take the font of a green term before it."""
-        return lambda _text, _typed_links, _in_headings: NamesFound(clears_font=self._takes_green(around))
+        return lambda _text, _typed_links, _in_headings: NamesFound(clears_font=self.takes_green(around))
 
     def _find_names(
         self, around: TextAround, text: str, typed_links: list[InlineLinkSpan], in_headings: Collection[int], *, links_names: bool = True
     ) -> NamesFound:
-        takes_green = self._takes_green(around)
+        takes_green = self.takes_green(around)
         if around.is_code and not takes_green:
             return NamesFound()
         code = _code_spans(text, around)
@@ -424,7 +519,9 @@ class DocNameLinker:
             return NamesFound()
         plain += self._lines_without_color(text, around, in_headings)
         terms = matches(self._term_pattern(text, plain), plain, [*typed, *((link.utf16_start, link.utf16_end) for link in links)])
-        return NamesFound(links, [(start, end) for start, end, _ in terms], clears_font=takes_green)
+        return NamesFound(
+            links, [(start, end) for start, end, _ in terms], takes_green or around.drops_font, _fenced_ranges(text, around.fence) if around.drops_font else []
+        )
 
     @staticmethod
     def _lines_without_color(text: str, around: TextAround, in_headings: Collection[int]) -> Iterator[tuple[int, int]]:

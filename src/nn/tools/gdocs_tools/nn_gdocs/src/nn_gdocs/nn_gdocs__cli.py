@@ -3,11 +3,12 @@
 from __future__ import annotations
 
 import argparse
-import contextvars
 import datetime as dt
+import difflib
 import json
 import math
 import sys
+from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
 
@@ -37,6 +38,7 @@ from nn_gdocs.dead_threads_delete import delete_dead_threads
 from nn_gdocs.doc_change_list_apply import apply_doc_change_list
 from nn_gdocs.doc_draft import apply_draft, save_draft
 from nn_gdocs.doc_drive_values_change import CHANGES_LOG, change_notified_agents, record_approval, record_full_review, set_doc_owner
+from nn_gdocs.doc_old_versions import add_version_commands, run_version_command
 from nn_gdocs.doc_read_trim import drop_closed_threads, lines_with_words, trim_doc_read
 from nn_gdocs.docs_text_find import find_text_in_docs, is_text_to_find
 from nn_gdocs.docs_text_save import save_docs_text
@@ -53,6 +55,7 @@ from nn_gdocs.google_docs_client import (
     agent_account_matcher,
     extract_doc_and_tab,
     find_doc_id_of_title,
+    found_by_title,
 )
 from nn_gdocs.human_edits_doc_snapshot import parse_doc_snapshot
 from nn_gdocs.human_edits_watch import print_first_human_edits_read_error, watch_human_edits
@@ -86,12 +89,9 @@ def _one_line(exc: BaseException) -> str:
 
 DOC_HELP = "Document ID or URL, or the doc's exact title in the NN folder, such as NN_glossary."
 
-# The doc that this run found by its title, as fields for its result.
-_found_by_title: contextvars.ContextVar[dict[str, str]] = contextvars.ContextVar("_found_by_title")
-
 
 def _print_json(data: dict[str, Any], *, compact: bool = False) -> None:
-    if found := _found_by_title.get({}):
+    if found := found_by_title.get({}):
         data = {"output_state": data["output_state"], **found, **data} if "output_state" in data else {**found, **data}
     if compact:
         print(json.dumps(data, ensure_ascii=False))
@@ -132,10 +132,10 @@ def _replace_titles_by_ids(args: argparse.Namespace) -> None:
             if title:
                 setattr(args, argument, doc_id)
                 found |= zip(fields, (title, doc_id), strict=True)
-    _found_by_title.set(found)
+    found_by_title.set(found)
     if found and (args.command in {"watch", "human-edits-watch"} or getattr(args, "lines_with", None)):  # their stdout has a form of its own
         print(f"{_TOOL_NAME}: {found['resolved_from_title']!r} is the doc {found['document_id']}", file=sys.stderr)
-        _found_by_title.set({})
+        found_by_title.set({})
 
 
 def _default_folder(explicit: str | None) -> str | None:
@@ -470,6 +470,29 @@ class NnGdocsParser(argparse.ArgumentParser):
         super().__init__(*args, **kwargs)
         self.register("action", None, StoreOnce)
 
+    def _check_value(self, action: argparse.Action, value: Any) -> None:
+        """argparse calls this for each value that has to be one of a few. For an unknown command, name the nearest ones above the usage."""
+        if isinstance(action, argparse._SubParsersAction) and value not in action.choices and (near := _nearest_commands(value, action)):
+            print(f"{_TOOL_NAME}: {value!r} is no command. Nearest: {' or '.join(near)}.", file=sys.stderr)
+        super()._check_value(action, value)
+
+
+def _command_names(commands: argparse._SubParsersAction[Any]) -> Iterator[str]:
+    for parser in commands.choices.values():
+        below = next((action for action in parser._actions if isinstance(action, argparse._SubParsersAction)), None)
+        yield from _command_names(below) if below else [parser.prog.removeprefix(f"{_TOOL_NAME} ")]
+
+
+def _nearest_commands(typed: str, commands: argparse._SubParsersAction[Any]) -> list[str]:
+    """The one or two commands whose names are nearest to what was typed, best first. Of a name of two words, the second alone counts too."""
+
+    def nearness(name: str) -> float:
+        plain = [text.lower().replace("-", "_") for text in (typed, name, name.split()[-1])]
+        return max(difflib.SequenceMatcher(None, plain[0], other).ratio() for other in plain[1:])
+
+    near = sorted((name for name in _command_names(commands) if nearness(name) >= 0.6), key=nearness, reverse=True)[:2]
+    return near[:1] if near and nearness(near[0]) == 1 else near
+
 
 def build_parser() -> argparse.ArgumentParser:
     parser = NnGdocsParser(
@@ -568,6 +591,8 @@ def build_parser() -> argparse.ArgumentParser:
         default=WIDE_MAX_TABLE_WIDTH_PT,
         help=f"Widest allowed table in points (default: {WIDE_MAX_TABLE_WIDTH_PT:g}, the most format-tables gives a Pageless table).",
     )
+
+    add_version_commands(sub, doc_help=DOC_HELP)
 
     # check_cold_read
     crc = sub.add_parser(
@@ -1039,7 +1064,7 @@ def build_parser() -> argparse.ArgumentParser:
         description=(
             "Apply a JSON list of changes to one doc: read once, locate every change, write them all in one batchUpdate "
             "pinned to that read, then re-read to confirm each text change. Changes that can't be placed safely are refused "
-            'and listed; the rest are applied. A doc_change_list may span docs: give each change a "doc" field (one write per doc, or two when a #suggest doc gets both suggestions and header edits). Exit 0 if every change was applied (or would be, with --dry-run), '
+            'and listed; the rest are applied. A doc_change_list may span docs: give each change a "doc" field, an ID, URL or exact title (one write per doc, or two when a #suggest doc gets both suggestions and header edits). Exit 0 if every change was applied (or would be, with --dry-run), '
             "1 if any change was refused, the doc kept changing under the write, or it is no longer at --expected-revision-id (output_state conflict), 2 on error. "
             'Change objects: {"op": "replace", "find": T, "text": NEW, "occurrence": N?} (NEW "" deletes), '
             '{"op": "insert_after", "find": T, "text": NEW, "ends_list": true?} (ends_list: below a list item, new lines without a mark or a number are normal text), '
@@ -1495,7 +1520,8 @@ def _dispatch(args: argparse.Namespace, parser: argparse.ArgumentParser) -> int:
     if args.command == "read" and args.pending_suggestions == "apply" and args.include_suggestions:
         parser.error("--include-suggestions lists the marked suggestions, and --pending_suggestions apply leaves no marks. Use one of them.")
 
-    _replace_titles_by_ids(args)
+    if args.command != "doc_change_list_apply":  # it finds the docs of its changes itself
+        _replace_titles_by_ids(args)
     with GoogleDocsClient(account=args.account) as client:
         if args.command == "list-folder":
             folder = _default_folder(args.folder)
@@ -1540,6 +1566,8 @@ def _dispatch(args: argparse.Namespace, parser: argparse.ArgumentParser) -> int:
             if how:
                 result = {"output_state": "ok", "how_to_change": how, **result}
             _print_json(_with_output_state(result))
+        elif args.command in ("doc_versions_list", "doc_version_read"):
+            _print_json(run_version_command(client, args))
         elif args.command == "check_cold_read":
             checked = client.cold_read_check(args.doc, folder_id_or_url=_default_folder(None), with_text=args.with_text)
             _print_json(checked)
@@ -1799,7 +1827,7 @@ def run_nn_gdocs_cli(argv: list[str] | None = None) -> int:
     # Let argparse SystemExit (--help -> 0, usage errors -> 2 with empty stdout) pass through.
     args = parser.parse_args(argv)
     compact = args.command in {"entry-post", "human-edits-watch"}
-    _found_by_title.set({})
+    found_by_title.set({})
 
     def fail(state: str, exc: Exception, exit_code: int, **more: bool) -> int:
         msg = _one_line(exc)

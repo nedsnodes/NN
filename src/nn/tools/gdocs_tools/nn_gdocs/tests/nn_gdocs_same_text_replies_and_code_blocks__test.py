@@ -247,7 +247,7 @@ def test_a_doc_of_the_writers_own_notes_needs_no_cold_read(google, run_command, 
     for header, state in (("Owner: x · #raw\n", "never"), ("Owner: x · #raw · #writers_own_notes\n", "exempt")):
         google.add(google.text(header + "Text.\n")).drive = {"parents": [google.nn_folder_id]}
         assert run_command("check_cold_read", google.doc_id).state == state
-        assert bool(run_command("read", google.doc_id).out.get("cold_read")) == (state == "never")
+        assert bool(run_command("read", google.doc_id).out["cold_read"]) == (state == "never")
 
 
 def test_a_line_in_googles_own_code_block_is_not_a_heading(google, run_command, run_mcp_tool) -> None:
