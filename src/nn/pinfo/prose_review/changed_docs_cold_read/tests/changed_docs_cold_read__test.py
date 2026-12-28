@@ -57,7 +57,8 @@ class World:
         self.owners: dict[str, str | None] = {}  # tools_manager for every other doc
         self.folders: dict[str, str] = {}  # tools for every other doc
         self.exempt_docs: set[str] = set()
-        self.drive: dict[str, dict[str, str]] = {}  # last_full_review in Drive: time and fingerprint
+        self.drive: dict[str, dict[str, str | None]] = {}  # last_full_review in Drive: time and fingerprint
+        self.gives_fingerprint = True  # whether check_cold_read does
         self.drive_problem: str | None = None
         self.findings: dict[str, tuple[list[dict], list[dict]]] = {}  # what the readers find: placed and unplaced
         self.failing: dict[tuple[str, str], list[str]] = {}  # the readers that fail in the fast or full read of a doc, so that it doesn't count
@@ -116,16 +117,19 @@ class World:
         text = self.texts[name]
         if words[0] == "read":
             return 0, {"output_state": "ok", "title": name, "text": text, "owner": self.owners.get(name, "tools_manager")}
-        if words[0] == "doc_full_review_record" and words[2::2] == ["--fingerprint", "--time"] and re.fullmatch(r"[\d-]{10}T\d\d:\d\dZ", words[5]):
+        options = dict(zip(words[2::2], words[3::2], strict=False))
+        if words[0] == "doc_full_review_record" and {"--time"} <= set(options) <= {"--time", "--fingerprint"}:
+            assert re.fullmatch(r"[\d-]{10}T\d\d:\d\dZ", options["--time"])
             if self.drive_problem:
                 return 2, {"output_state": "error", "reasons": [self.drive_problem]}
-            if name not in self.drive or datetime.fromisoformat(self.drive[name]["time"]) <= datetime.fromisoformat(words[5]):
-                self.drive[name] = {"time": words[5], "fingerprint": words[3]}
+            if name not in self.drive or datetime.fromisoformat(self.drive[name]["time"]) <= datetime.fromisoformat(options["--time"]):
+                self.drive[name] = {"time": options["--time"], "fingerprint": options.get("--fingerprint")}
             return 0, {"output_state": "ok", "changed": True, "header_changes": []}
         if words[0] != "check_cold_read":
             self.refused.append(words)
             return 2, {"output_state": "error", "reasons": ["not for this job"]}
-        answer = {"doc_id": f"ID-{name}", "title": name, "text": text, "fingerprint": fingerprint(text), "words_changed": None, "read_at": None, "reasons": []}
+        answer = {"doc_id": f"ID-{name}", "title": name, "text": text, "words_changed": None, "read_at": None, "reasons": []}
+        answer["fingerprint"] = fingerprint(text) if self.gives_fingerprint else None
         if name in self.exempt_docs:
             return 0, {"output_state": "exempt", **answer}
         if not (self.snapshots / f"ID-{name}.json").exists():
@@ -169,6 +173,8 @@ class World:
         path, more = self.snapshots / f"ID-{name}.json", {}
         if kind == "full":
             more = {"full_read_text": self.texts[name], "full_read_at": self.now.isoformat()}
+            if not self.gives_fingerprint:
+                more["full_read_fingerprint"] = None
         elif path.exists():
             earlier = self.read_snapshot(name)
             by_full_read = "fast-clarify" in earlier["readers"] and set(HUNTS) & set(earlier["readers"]) and earlier["context"] == "minimal"
@@ -385,6 +391,7 @@ OTHER = "Another text."
         ("by_fast__HLD", {"text": NEARLY}, OTHER, "full"),
         ("zero_context__HLD", {"text": NEARLY, **CLARIFY_AND_HUNT, "context": "zero"}, OTHER, "full"),
         ("in_drive__HLD", {"text": PRESENT}, PRESENT, None),
+        ("both_but_in_drive__HLD", {"text": OLD_LINE, "full_read_text": OLD_LINE}, PRESENT, "fast"),
         ("not_in_drive__HLD", {"text": PRESENT}, None, "full"),
         ("never__HLD", None, None, "full"),
         ("never_but_in_drive__HLD", None, PRESENT, "fast"),
@@ -531,13 +538,17 @@ def test_a_full_read_sends_the_findings_on_text_that_is_new_since_the_last_full_
 # record_taken after a full read
 
 
-@pytest.fixture
-def fully_read(world):
-    """A world in which the job has just made a full read of a__HLD, with one finding."""
+def make_a_full_read(world: World) -> None:
+    """The job makes a full read of a__HLD, with one finding."""
     world.add_doc("a__HLD", 40, full_read_text=OLD_LINE)
     world.findings["a__HLD"] = ([comment("New line a__HLD 1.", "Who does this?")], [])
     world.command("run")
     assert world.run_next_day()[0] == 1 and world.reads == [("a__HLD", "full")] and world.drive == {}
+
+
+@pytest.fixture
+def fully_read(world):
+    make_a_full_read(world)
     return world
 
 
@@ -545,7 +556,7 @@ def record_taken(world: World, name: str, taken: int) -> int:
     return world.command("record_taken", f"ID-{name}", "--taken", str(taken), "--real_faults", "0")[0]
 
 
-def state(world: World, name: str) -> tuple[str, str, str, datetime]:
+def state(world: World, name: str) -> tuple[str, str, str | None, datetime]:
     """The snapshot's text and full_read_text, and the fingerprint and time in Drive."""
     snapshot, review = world.read_snapshot(name), world.drive[name]
     return snapshot["text"], snapshot["full_read_text"], review["fingerprint"], datetime.fromisoformat(review["time"])
@@ -585,12 +596,23 @@ def test_record_taken_refuses_a_doc_on_which_the_job_sent_nothing(world):
 
 
 @pytest.mark.parametrize(
-    ("read_since", "taken", "text", "full_read_text"),
-    [(None, 1, "now", "now"), (None, 0, "read", "read"), ("fast", 1, "since", "now"), ("full", 1, "since", "since")],
+    ("read_since", "taken", "text", "full_read_text", "gives_fingerprint"),
+    [
+        (None, 1, "now", "now", True),
+        (None, 0, "read", "read", True),
+        (None, 0, "read", "read", False),
+        ("fast", 1, "since", "now", True),
+        ("full", 1, "since", "since", True),
+    ],
 )
-def test_record_taken_after_a_full_read(fully_read, read_since: str | None, taken: int, text: str, full_read_text: str):
-    """The doc changes twice after the read, by 40 words and by 48. read_since is a read that someone else makes between the two."""
-    world, read_at = fully_read, fully_read.now
+def test_record_taken_after_a_full_read(world, read_since: str | None, taken: int, text: str, full_read_text: str, gives_fingerprint: bool):
+    """The doc changes twice after the read, by 40 words and by 48. read_since is a read that someone else makes between the two.
+
+    If check_cold_read gave no fingerprint at the read, Drive gets only its time.
+    """
+    world.gives_fingerprint = gives_fingerprint
+    make_a_full_read(world)
+    world.gives_fingerprint, read_at = True, world.now
     texts = {"read": world.texts["a__HLD"]}
     texts["since"] = f"{texts['read']}\n{lines('since', 40)}"
     texts["now"] = f"{texts['since']}\n{lines('fix', 48)}"
@@ -603,7 +625,7 @@ def test_record_taken_after_a_full_read(fully_read, read_since: str | None, take
         read_at = world.now
     world.texts["a__HLD"] = texts["now"]
     world.now += timedelta(hours=1)
-    expected = (texts[text], texts[full_read_text], fingerprint(texts[full_read_text]), read_at)
+    expected = (texts[text], texts[full_read_text], fingerprint(texts[full_read_text]) if gives_fingerprint else None, read_at)
     assert record_taken(world, "a__HLD", taken) == 0 and state(world, "a__HLD") == expected
     world.texts["a__HLD"] += f"\n{lines('later', 48)}"
     assert record_taken(world, "a__HLD", taken) == 0 and state(world, "a__HLD") == expected
@@ -625,10 +647,8 @@ def test_a_recorded_doc_is_not_due_again_and_the_report_counts_full_and_fast_rea
     for _ in range(3):
         assert world.run_next_day()[0] == 0 and world.reads == []
     by_read = world.command("taken_report")[1]["by_read"]
-    assert {kind: (counts["docs_recorded"], counts["findings_sent"], counts["taken"]) for kind, counts in by_read.items()} == {
-        "full": (1, 1, 1),
-        "fast": (1, 2, 1),
-    }
+    counts = ["docs_read", "docs_recorded", "findings_sent", "taken"]
+    assert {kind: [found[count] for count in counts] for kind, found in by_read.items()} == {"full": [1, 1, 1, 1], "fast": [1, 1, 2, 1]}
 
 
 def test_record_taken_that_cannot_write_drive_is_an_error_and_works_the_next_time(fully_read):
