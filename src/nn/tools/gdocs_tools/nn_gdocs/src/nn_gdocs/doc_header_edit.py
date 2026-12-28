@@ -15,7 +15,9 @@ import sys
 from bisect import bisect_left
 from typing import Any
 
-from nn_gdocs.doc_text_index import _build_char_index_map_with_links, find_header_lines, is_field_line, is_tagged_start_line, resolve_write_mode, select_tab
+from nn_gdocs.doc_body_elements__common import select_tab
+from nn_gdocs.doc_header_lines__common import find_header_lines, is_field_line, is_tagged_start_line, resolve_write_mode
+from nn_gdocs.doc_text_index import _build_char_index_map_with_links
 from nn_gdocs.nn_agents_config import is_same_agent
 
 HEADER_DIRECT_REASON = "the doc's header carries #suggest, but the change is wholly inside the header, which agents edit directly"
