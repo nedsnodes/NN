@@ -296,7 +296,7 @@ SHORT_HEADERS = {  # the doc's text, and which of an Owner and the tag #live its
     "one line": (f"{TAGS}\n\nText.\n", {"tag"}),
     "two lines and dated tags": ("#suggest · #last_edit: 2026-12-20T20:00Z · #last_full_review: pending\n#live\n\nText.\n", {"tag"}),
     "other separators": ("#suggest, #live | #zero_context #stable\n\nText.\n", {"tag"}),
-    "hyphens, marks and a backslash": ("**#live** · `#suggest` · <em>#self-readable</em> · #zero\\_context\n\nText.\n", {"tag"}),
+    "hyphens, marks and a backslash": ("**#live** · `#suggest` · <em>#minimal-context</em> · #zero\\_context\n\nText.\n", {"tag"}),
     "4 lines above": ("x\n\n" * 4 + f"{TAGS}\n\nText.\n", {"tag"}),
     "5 lines above": ("x\n\n" * 5 + f"{TAGS}\n\nText.\n", set()),
     "only the first run": (f"#suggest\n\nText.\n\n{TAGS}\n", set()),
