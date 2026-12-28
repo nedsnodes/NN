@@ -30,6 +30,7 @@ FAR = "src/nn/zoo_far/"
 START = "src/nn/zoo_start/"
 GDOCS = "src/nn/tools/gdocs_tools/nn_gdocs/"
 BOTH = GDOCS + "zoo_gdocs.py"  # NN's named__test.py names it, so a change to it starts both pytest runs.
+SKILL = ".agents/skills/zoo/SKILL.md"  # zoo_reader.py, which prompt__test.py imports, holds this whole path.
 
 TEST_FILES = {
     TESTS + "whole__test.py": "import nn.zoo.zoo_whole\n",
@@ -40,7 +41,7 @@ TEST_FILES = {
     TESTS + "relative__test.py": "from nn.zoo import zoo_relative\n",
     TESTS + "started__test.py": 'COMMAND = "python -m nn.zoo_program.zoo_started --now"\n',
     TESTS
-    + "named__test.py": 'NAMES = "zoo_table.json zoo_script.py zoo_notes.md zoo_gdocs.py zoo_linked.service zoo_linked.timer __init__.py __main__.py conftest.py"\n',
+    + "named__test.py": 'NAMES = "zoo_table.json zoo_script.py zoo_notes.md zoo_gdocs.py zoo_linked.service zoo_linked.timer __init__.py __main__.py conftest.py README.md SKILL.md"\n',
     TESTS + "accent__test.py": 'NAME = "zoo_café.json"\n',
     TESTS + "space__test.py": 'NAME = "zoo list.json"\n',
     TESTS + "index__test.py": 'NAMES = "zoo_index.json zoo_list.json"\n',
@@ -78,7 +79,7 @@ OTHER_FILES = {
     ZOO + "zoo_relative.py": "from . import zoo_sibling\nfrom .zoo_cousin import x\n",
     ZOO + "zoo_sibling.py": "",
     ZOO + "zoo_cousin.py": "x = 1\n",
-    ZOO + "zoo_reader.py": 'PROMPT = "zoo_rules__prompt.md"\n',
+    ZOO + "zoo_reader.py": 'PROMPT = "zoo_rules__prompt.md"\nPAGES = "README.md SKILL.md"\n' + f'PATH = "{SKILL}"\n',
     ZOO + "zoo_left.py": "import nn.zoo.zoo_right\n",
     ZOO + "zoo_right.py": "import nn.zoo.zoo_left\n",
     ZOO + "zoo_fixture.py": "",
@@ -95,6 +96,9 @@ OTHER_FILES = {
     FAR + "zoo_rules__prompt.md": "",
     FAR + "zoo_alone__prompt.md": "",
     FAR + "zoo_alone.md": "",
+    FAR + "README.md": "",
+    FAR + "SKILL.md": "",
+    SKILL: "",
     FAR + "zoo_alone__outside_dependency_test.py": "",
     FAR + "zoo_linked.service": "",
     FAR + "zoo_linked.timer": "",
@@ -383,6 +387,9 @@ def test_all_tests_run_and_reasons_name_each_cause(repo, plan, changed):
     "changed",
     [
         FAR + "zoo_alone.md",
+        FAR + "README.md",  # A test and a module that a test leads to name it, and SKILL.md too.
+        FAR + "SKILL.md",
+        SKILL,
         FAR + "zoo_alone__outside_dependency_test.py",
         "experiments/zoo_trial.py",
         FAR + "zoo_alone.service",
@@ -416,10 +423,11 @@ def _add_and_edit_later(repo: Repo) -> None:
     [
         lambda repo: _delete(repo, PROMPT),
         lambda repo: _delete(repo, ZOO + "zoo_unlinked.py"),
+        lambda repo: _delete(repo, FAR + "SKILL.md"),
         lambda repo: repo.write("src/nn/zoo_new/zoo_newer.py"),
         _add_and_edit_later,
     ],
-    ids=["prompt deleted", "module deleted", "module added", "added, and edited in a later commit"],
+    ids=["prompt deleted", "module deleted", "page deleted that no file names by its whole path", "module added", "added, and edited in a later commit"],
 )
 def test_an_added_or_deleted_file_without_a_test_runs_nothing(repo, plan, change):
     change(repo)
@@ -471,11 +479,12 @@ def test_an_unchanged_file_that_names_an_added_or_deleted_one_leads_to_its_tests
     assert out["changed_file_count"] == (2 if repo.git("status", "--porcelain").startswith("R") else 1)
 
 
-def test_a_deleted_file_runs_its_own_tests_and_those_of_the_file_that_names_it(repo, plan):
+@pytest.mark.parametrize(("deleted", "tests"), [(PROMPT, _names("index", "straight")), (SKILL, _names("prompt"))])
+def test_a_deleted_file_runs_its_own_tests_and_those_of_the_file_that_names_it(repo, plan, deleted, tests):
     repo.commit_on_main({TESTS + "straight__test.py": 'NAME = "zoo_alone__prompt.md"\n', FAR + "zoo_index.json": "zoo_alone__prompt.md"})
-    _delete(repo, PROMPT)
+    _delete(repo, deleted)
     out = plan()
-    assert (out["test_files"], out["all_tests"]) == (_names("index", "straight"), False)
+    assert (out["test_files"], out["all_tests"]) == (tests, False)
 
 
 @pytest.mark.parametrize("naming", [FAR + "zoo_orphan.json", FAR + "zoo_orphan__prompt.md", ".github/workflows/zoo.yml"])
@@ -497,11 +506,13 @@ def test_a_naming_file_of_a_kind_that_needs_no_test_does_not_count(repo, plan, n
     assert (out["output_state"], out["nn_gdocs_tests"]) == ("nothing_to_run", False)
 
 
-def test_names_that_many_packages_have_lead_to_no_naming_file(repo, plan):
-    repo.commit_on_main({FAR + "zoo_index.json": "__init__.py __main__.py conftest.py"})
-    for name in ("__init__.py", "__main__.py", "conftest.py"):
-        repo.write(f"src/nn/zoo_new/{name}")
-    assert plan()["output_state"] == "nothing_to_run"
+@pytest.mark.parametrize("name", ["__init__.py", "__main__.py", "conftest.py", "README.md", "SKILL.md"])
+def test_names_that_many_directories_have_lead_to_no_naming_file(repo, plan, name):
+    repo.commit_on_main({FAR + "zoo_index.json": name, f"src/nn/zoo_old/{name}": ""})
+    _delete(repo, f"src/nn/zoo_old/{name}")
+    repo.write(f"src/nn/zoo_new/{name}")
+    out = plan()
+    assert (out["output_state"], out["test_files"], out["changed_file_count"]) == ("nothing_to_run", [], 2)
 
 
 def test_a_file_that_names_an_edited_one_does_not_count(repo, plan):
@@ -633,7 +644,16 @@ def test_a_change_in_nn_gdocs_alone_runs_only_its_tests(repo, start):
     assert out["results"] == {"nn_gdocs": "passed"}
 
 
-def test_a_change_to_a_file_that_a_symlink_in_nn_gdocs_leads_to_runs_its_tests_too(repo, start):
+@pytest.mark.parametrize(
+    "change",
+    [
+        lambda repo: repo.write(ZOO + "zoo_whole.py"),
+        lambda repo: _delete(repo, ZOO + "zoo_whole.py"),
+        lambda repo: repo.git("mv", ZOO + "zoo_whole.py", ZOO + "zoo_moved.py"),
+    ],
+    ids=["edited", "deleted", "renamed"],
+)
+def test_a_change_to_a_file_that_a_symlink_in_nn_gdocs_leads_to_runs_its_tests_too(repo, start, change):
     link, target = repo.top / GDOCS / "src/zoo_shared.py", repo.top / ZOO / "zoo_whole.py"
     link.parent.mkdir()
     link.symlink_to(os.path.relpath(target, link.parent))
@@ -642,7 +662,7 @@ def test_a_change_to_a_file_that_a_symlink_in_nn_gdocs_leads_to_runs_its_tests_t
     _, out = start()
     assert (out["test_files"], out["nn_gdocs_tests"]) == (_names("from_package"), False)
     repo.git("checkout", "--quiet", ".")
-    repo.write(ZOO + "zoo_whole.py")
+    change(repo)
     fake = FakeRun()
     _, out = start(fake=fake)
     assert (out["test_files"], out["all_tests"], out["nn_gdocs_tests"]) == (_names("whole"), False, True)

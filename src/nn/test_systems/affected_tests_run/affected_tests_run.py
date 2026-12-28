@@ -9,7 +9,8 @@ A test file is selected if it changed, or if it reaches a changed file through a
 NN's Python files:
   - it imports a module, or names one in full, such as nn.common.prompt_file__common in a python -m command. The packages above it count too;
   - in a tests/ directory, it names only the start of a module, such as f"nn.operations.maintenance.{command}": it links to all that fit;
-  - it names a file, such as "judge__prompt.md", in whatever directory;
+  - it names a file, such as "judge__prompt.md", in whatever directory. A README.md or SKILL.md, which many directories
+    have, counts only when it was added or deleted, and only if its whole path is named, such as .agents/skills/merge/SKILL.md;
   - a conftest.py stands in its directory or above it.
 
 All tests run when a changed file sets up every test (is_setup_of_all_tests), or when no test reaches it and it isn't known to be harmless
@@ -55,7 +56,8 @@ NN_GDOCS_PROJECT = "src/nn/tools/gdocs_tools/nn_gdocs"
 MODULE_NAME = re.compile(r"\bnn(?:\.\w+)+")
 MODULE_NAME_START = re.compile(r"\b(nn\.[\w.]*)\{|\b(nn\.[\w.]*\.)[\"']")
 FILE_NAME = re.compile(r"[\w.-]*\w\.\w+")
-SHARED_FILE_NAMES = {"__init__.py", "__main__.py", "conftest.py"}  # each of many packages has one
+SHARED_PAGE_NAMES = {"README.md", "SKILL.md"}
+SHARED_FILE_NAMES = {"__init__.py", "__main__.py", "conftest.py"} | SHARED_PAGE_NAMES  # each of many directories has one
 
 Runner = Callable[..., subprocess.CompletedProcess]
 
@@ -147,6 +149,8 @@ def select_affected_tests(
     added_or_deleted = changed - (set(files) & set(files_before))
     names = {PurePosixPath(path).name for path in added_or_deleted} - SHARED_FILE_NAMES
     naming = {path for path, text in other_texts.items() if any(name in text for name in names)}
+    shared_pages = {path for path in added_or_deleted if PurePosixPath(path).name in SHARED_PAGE_NAMES}
+    naming |= {path for path, text in {**sources, **other_texts}.items() if any(page in text for page in shared_pages)}
     links = read_links(sources, {*files, *changed})  # a deleted file can still be named
     reached = {test: find_reached(test, links) for test in sources if is_test(test)}
     everything = []
@@ -171,9 +175,9 @@ def git(root: Path, run: Runner, *arguments: str) -> list[str]:
     return [part for part in completed.stdout.replace("\n", "\0").split("\0") if part]
 
 
-def find_files_linked_into_nn_gdocs(root: Path, files: Iterable[str]) -> set[str]:
-    """The files of NN that nn_gdocs, which can't import nn, uses through a symlink."""
-    links = [root / path for path in files if path.startswith(f"{NN_GDOCS_PROJECT}/") and (root / path).is_symlink()]
+def find_files_linked_into_nn_gdocs(root: Path, paths: Iterable[str]) -> set[str]:
+    """The files of NN that nn_gdocs, which can't import nn, uses through a symlink, also those that were deleted."""
+    links = [root / path for path in paths if path.startswith(f"{NN_GDOCS_PROJECT}/") and (root / path).is_symlink()]
     return {os.path.relpath(link.resolve(), root) for link in links}
 
 
@@ -200,13 +204,14 @@ def run_affected_tests(root: Path, base: str, pytest_options: Sequence[str], run
     start = git(root, run, "merge-base", base, "HEAD")[0]
     changed = git(root, run, "diff", "--name-only", "--no-renames", "-z", start)
     changed += git(root, run, "ls-files", "--others", "--exclude-standard", "-z")
-    files = [path for path in {*git(root, run, "ls-files", "-z"), *changed} if (root / path).is_file()]
+    paths = {*git(root, run, "ls-files", "-z"), *changed}
+    files = [path for path in paths if (root / path).is_file()]
     texts = {path: (root / path).read_text(encoding="utf-8", errors="replace") for path in files if path.endswith(".py") or not is_untested_by_design(path)}
     sources = {path: text for path, text in texts.items() if path.endswith(".py")}
     other_texts = {path: text for path, text in texts.items() if path not in sources}
     files_before = git(root, run, "ls-tree", "-r", "-z", "--name-only", "--full-tree", start)
     tests, everything = select_affected_tests(changed, sources, files, files_before, other_texts)
-    nn_gdocs = any(path.startswith(f"{NN_GDOCS_PROJECT}/") for path in changed) or bool(find_files_linked_into_nn_gdocs(root, files) & set(changed))
+    nn_gdocs = any(path.startswith(f"{NN_GDOCS_PROJECT}/") for path in changed) or bool(find_files_linked_into_nn_gdocs(root, paths) & set(changed))
     output = {
         "output_state": "nothing_to_run",
         "dry_run": dry_run,
