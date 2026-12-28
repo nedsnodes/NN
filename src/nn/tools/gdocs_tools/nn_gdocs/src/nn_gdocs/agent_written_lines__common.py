@@ -150,8 +150,7 @@ def _take_over(lines: list[str], hashes_before: list[str], changes: list[Any]) -
         if len(expected) < end - start:  # a person had put in or changed some of the old lines: any of the new ones may stand for them
             overwritten += [f"- {old[n - start]}" for n in range(start, end) if n not in place]
             overwritten += [f"+ {line}" for line in new]
-        else:
-            overwritten += [f"- {line}" for line in again]
+        overwritten += [f"- {line}" for line in again]
         taken = list((Counter(new) - again).elements()) if again else new
         gone |= {place[n] for n in expected}
         # Below as many of these lines as the doc had, right before the edit, of a person's lines above the change.
