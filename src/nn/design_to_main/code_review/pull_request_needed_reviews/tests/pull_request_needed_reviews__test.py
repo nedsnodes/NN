@@ -1186,36 +1186,47 @@ def test_a_pr_that_conflicts_gets_no_review_and_is_not_approved(run):
     assert (code, result["output_state"]) == (0, "approve")
 
 
-@pytest.mark.parametrize(
-    ("reviewer", "at_first", "codex", "ran", "state"),
-    [
-        ("claude", False, YES, ["agy", "claude", "codex"], "incomplete"),
-        ("codex", False, YES, ["agy", "codex"], "incomplete"),
-        ("codex", None, YES, ["agy", "codex"], "incomplete"),
-        ("codex", False, NO, ["agy", "codex"], NO),
-    ],
-    ids=[
-        "while claude reviews",
-        "before claude starts",
-        "before claude starts, and GitHub first says null",
-        "before claude starts, and codex requests changes",
-    ],
-)
-def test_a_pr_that_conflicts_during_the_run_is_not_approved_and_claude_is_no_longer_started(run, reviewer, at_first, codex, ran, state):
+# The reviews before the run, the reviewer during whose review the PR comes to conflict, what the reviewers do, who runs, and the state
+CONFLICT_DURING_THE_RUN = {
+    "while claude reviews": ([], "claude", {}, ["agy", "claude", "codex"], "incomplete"),
+    "codex requests changes, and the next round needs a decision": (before_round(5), "codex", {"codex": NO}, ["codex"], NO),
+    "codex approves, and agy repeats its request": ([posted("agy", NO, OLD)], "codex", {"agy": NO}, ["agy", "codex"], NO),
+    "claude fails": ([posted("codex", YES), posted("agy", YES)], "claude", {"claude": FAILS}, ["claude", "claude"], "incomplete"),
+    "codex and agy fail": ([posted("claude", YES)], "codex", {"codex": FAILS, "agy": FAILS}, ["agy", "agy", "codex", "codex"], "incomplete"),
+}
+WORDS_FOR_OTHER_CASES = [
+    "push nothing",
+    "nn-leader",
+    "once claude has approved",
+    "round 6 decision by",
+    "in common",
+    "code_review_system_manager",
+    "merge skill",
+]
+
+
+@pytest.mark.parametrize("at_first", [False, None], ids=["at once", "GitHub first says null"])
+def test_a_claude_that_waits_is_not_started_once_the_pr_conflicts(run, at_first):
     github = FakeGitHub()
 
-    def conflict(name):
-        if name == reviewer:
-            github.mergeable = at_first
+    def conflict(_):
+        github.mergeable = at_first
 
     def work_it_out(_):
-        if github.mergeable is None:
-            github.mergeable = False
+        github.mergeable = False
 
-    code, result, launcher = run(github=github, during=conflict, sleep=work_it_out, codex=codex)
-    assert (code, result["output_state"]) == (1, state) and sorted(launcher.ran) == ran
-    if state == "incomplete":
-        assert_says(result, "git merge origin/main", "run this command again")
+    code, result, launcher = run(github=github, during=conflict, sleep=work_it_out)
+    assert (code, result["output_state"], sorted(launcher.ran)) == (1, "incomplete", ["agy", "codex"])
+
+
+@pytest.mark.parametrize("case", CONFLICT_DURING_THE_RUN)
+def test_after_a_conflict_during_the_run_the_next_step_is_only_to_merge_the_base(run, case):
+    reviews, reviewer, does, ran, state = CONFLICT_DURING_THE_RUN[case]
+    github = FakeGitHub()
+    code, result, launcher = run(*reviews, github=github, during=lambda name: name == reviewer and setattr(github, "mergeable", False), **does)
+    assert (code, result["output_state"], sorted(launcher.ran)) == (1, state, ran)
+    assert_says(result, "git merge origin/main", "fix or decline", "description", "run this command again")
+    assert not [words for words in WORDS_FOR_OTHER_CASES if says(result, words)], result["next_step"]
 
 
 def test_a_diff_that_is_too_large_for_the_reviewers_is_too_large(run):
