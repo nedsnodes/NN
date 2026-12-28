@@ -52,7 +52,7 @@ from nn.test_systems.affected_tests_run.passed_tests_memory import (
     PASSED_TESTS_FILE_NAME,
     read_passed_tests,
     read_test_states,
-    remember_passed_tests,
+    record_test_run,
     runs_every_test,
 )
 from nn.test_systems.test_temp_folder__common import find_test_memory_folder
@@ -267,7 +267,7 @@ def run_affected_tests(root: Path, base: str, pytest_options: Sequence[str], run
     if not tests and not nn_gdocs and not then_others:
         return output
     if dry_run:
-        return output | {"output_state": "planned"}
+        return output | {"output_state": "planned", "would_run": tests_to_run + ["nn_gdocs"] * (nn_gdocs and "nn_gdocs" not in passed_before)}
     # A few files start faster in fewer processes, but where all tests run anyway, one slow file would hold up the rest.
     processes = str(AFFECTED_TESTS_MAX_PROCESSES if then_others else min(AFFECTED_TESTS_MAX_PROCESSES, len(tests_to_run)))
     # The tests are always named, so a path among the options only adds to them, and named first, so an option without its value can't take one:
@@ -298,11 +298,10 @@ def run_affected_tests(root: Path, base: str, pytest_options: Sequence[str], run
         except AffectedTestsError as error:
             results[name] = "error"
             return output | {"output_state": "error", "reasons": [str(error), *everything]}
-        if memory_file and name in affected and results[name] == "passed":
-            tests_run = tests_to_run if name == "nn" else [name]
-            # What changed while the tests ran may not be what they saw.
-            now = read_states()
-            remember_passed_tests(memory_file, {test: states[test] for test in tests_run if now[test] == states[test]})
+        if memory_file and name in affected:
+            now = read_states()  # what changed while the tests ran may not be what they saw
+            unchanged = {test: states[test] for test in (tests_to_run if name == "nn" else [name]) if now[test] == states[test]}
+            record_test_run(memory_file, unchanged, passed=results[name] == "passed")
     seconds = time.monotonic() - started
     if seconds > AFFECTED_TESTS_SLOW_S:
         output["warnings"].append(

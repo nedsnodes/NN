@@ -46,8 +46,12 @@ def read_passed_tests(memory_file: Path) -> dict[str, str]:
     return json.loads(memory_file.read_text(encoding="utf-8")) if memory_file.exists() else {}
 
 
-def remember_passed_tests(memory_file: Path, states: Mapping[str, str]) -> None:
-    write_file_atomically(memory_file, json.dumps(read_passed_tests(memory_file) | dict(states), indent=0) + "\n", 0o600)
+def record_test_run(memory_file: Path, states: Mapping[str, str], *, passed: bool) -> None:
+    """Remember the states in which the tests passed; after a failure, forget the earlier passes in the same states, which only a forced run can meet."""
+    before = read_passed_tests(memory_file)
+    after = before | dict(states) if passed else dict(before.items() - states.items())
+    if after != before:
+        write_file_atomically(memory_file, json.dumps(after, indent=0, sort_keys=True) + "\n", 0o600)
 
 
 if __name__ == "__main__":
