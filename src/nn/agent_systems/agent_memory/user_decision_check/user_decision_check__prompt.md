@@ -9,7 +9,7 @@ List each thing that the user decided, ruled, corrected or asked for that anothe
 - A short answer such as "yes" or "2" decides what the agent's message asked. Say what was decided, not only "yes".
 - If the user changed their mind later in the chat, list only the last word.
 - Leave out:
-  - questions, unless they ask for something lasting ("could you always ask first?"), and ideas that the user only thinks aloud about ("maybe", "might", "possibly", "I think we could");
+  - questions, and ideas that the user only thinks aloud about ("maybe", "might", "possibly", "I think we could");
   - an order for one job ("merge it", "update the docs to 5.6", "get codex running"), unless it also sets a rule for later jobs;
   - what is true only for some days, such as what to work on now or an account that expires soon;
   - what the agent said or proposed and the user didn't answer.
@@ -38,4 +38,4 @@ Reply with one JSON object and nothing else:
 
 private is true if the decision holds something that must stay out of a public repo, such as an account's name or a personal detail, otherwise false.
 
-If the user decided nothing that lasts, items is an empty list. If you can't read the docs, reply {{"output_state": "error", "problem": "what went wrong"}} instead: never report a decision as missing because you couldn't search.
+If the user decided nothing that lasts, items is an empty list. If you can't read the docs, reply {{"output_state": "error", "problem": "what went wrong"}} instead: never report a decision as missing because a search failed.
