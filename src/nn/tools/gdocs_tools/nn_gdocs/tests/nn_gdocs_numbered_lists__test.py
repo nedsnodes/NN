@@ -202,8 +202,9 @@ def test_an_item_whose_words_a_suggestion_replaces_is_found_by_its_new_words(goo
     assert find("comment", f"{mark} better two", through_mcp=through_mcp) == "ok"
     assert doc.view() == f"{HEADER}one\n{{better two: Why?}}better two\nthree\nEnd.\n"
     doc = make()
+    before = doc.snapshot()
     result = run_command("suggest-replace", google.doc_id, "--find", f"{mark} better two", "--replace", f"{mark} better two more")
-    assert result.state == "ok" and doc.lines()[1:] == [(kind, "one"), (kind, "better two more"), (kind, "three"), ("text", "End.")], (result, doc.lines())
+    assert (result.state, result.exit_code) == ("refused", 1) and doc.snapshot() == before, result  # found, but its words are only suggested
 
 
 def test_lines_with_their_numbers_find_several_items(add, find) -> None:
