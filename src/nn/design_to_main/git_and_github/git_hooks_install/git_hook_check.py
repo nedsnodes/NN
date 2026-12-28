@@ -308,10 +308,10 @@ def secret_refusal(lines: list[tuple[str, str, bytes]], updates: list[list[str]]
 
 
 def published_files(commit: str) -> Iterator[tuple[str, str]]:
-    """The path and the blob ID of each file that the commit adds, changes or renames, as against each of its parents."""
-    listed = commit_bytes(commit, "diff-tree", "-r", "-m", "-z", "--root", "--no-commit-id", "--no-renames", "--diff-filter=d").split(b"\0")
-    for entry, path in zip(listed[::2], listed[1::2]):  # :MODE MODE ID ID STATUS
-        yield path.decode(errors="replace"), entry.split()[3].decode()
+    """The path and the blob ID of each file that the commit adds, changes or renames. For a merge: those that differ from every parent."""
+    listed = commit_bytes(commit, "diff-tree", "-r", "-c", "-z", "--root", "--no-commit-id", "--no-renames", "--diff-filter=d").split(b"\0")
+    for entry, path in zip(listed[::2], listed[1::2]):  # :MODE MODE ID ID STATUS, with one more MODE and ID for each further parent
+        yield path.decode(errors="replace"), entry.split()[-2].decode()
 
 
 def private_project_refusal(commits: list[str], lines: list[tuple[str, str, bytes]], updates: list[list[str]]) -> str | None:
