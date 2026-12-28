@@ -29,6 +29,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import math
 import os
 import pickle
 import re
@@ -53,6 +54,7 @@ WORD = re.compile(r"[^\W_]+")
 LETTERS = re.compile(r"[^\W\d_]+")  # without digits, or each point of a track would be new words
 LONG_WORD = re.compile(rf"(?<![\w-])[\w-]{{{LONG_WORD_CHARACTERS},}}(?![\w-])")
 COORDINATE = re.compile(r"(?<![\w.])-?\d{1,3}\.\d{3,}(?!\w|\.\d)")  # a full stop may follow
+WRITTEN_WHITESPACE = re.compile(r"\\[nrt]")  # a line break or tab as JSON and program strings write it
 MAX_FINDINGS_SHOWN = 20
 
 
@@ -67,6 +69,11 @@ class Finding(NamedTuple):
     source: str  # the private project's file
 
 
+def without_written_whitespace(text: str) -> str:
+    """The text with a space for each written \\n, \\r and \\t, whose letter would otherwise start the next word."""
+    return WRITTEN_WHITESPACE.sub(" ", text)
+
+
 def words_of(text: str) -> tuple[str, ...]:
     return tuple(WORD.findall(text.lower()))
 
@@ -77,7 +84,8 @@ def blob_id(content: bytes) -> str:
 
 
 def coordinate_cell(first: float, second: float) -> tuple[int, int]:
-    return round(first * 1000), round(second * 1000)  # thousandths of a degree, about 100 m
+    """The pair in whole thousandths of a degree, about 100 m, rounded down. Numbers up to one apart then differ by at most one."""
+    return math.floor(round(first * 1000, 6)), math.floor(round(second * 1000, 6))  # the inner round takes out floating-point noise
 
 
 def nearby_cells(first: float, second: float) -> Iterator[tuple[int, int]]:
@@ -127,7 +135,7 @@ def read_file_text(path: Path) -> FileText:
     if b"\0" in content[:8000]:
         return held
     stream = TextStream()
-    for line in content.decode(errors="replace").splitlines():
+    for line in without_written_whitespace(content.decode(errors="replace")).splitlines():
         held.windows.update(stream.windows(line))
         held.long_words.update(LONG_WORD.findall(line.lower()))
         held.cells.update(coordinate_cell(*pair) for pair in stream.coordinate_pairs(line))
@@ -159,14 +167,19 @@ class FileCache:
     def save(self) -> None:
         if self.new.keys() == self.old.keys() and all(self.new[path] is self.old[path] for path in self.new):
             return
+        held = {path: tuple(text) for path, text in self.new.items()}  # no class: its module's name differs between the callers
+        new_file = None
         try:
             self.file.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
-            with tempfile.NamedTemporaryFile(dir=self.file.parent, delete=False) as new_file:  # only its owner can read it
-                held = {path: tuple(text) for path, text in self.new.items()}  # no class: its module's name differs between the callers
-                new_file.write(pickle.dumps((self.rules, held)))
-            os.replace(new_file.name, self.file)
+            descriptor, name = tempfile.mkstemp(dir=self.file.parent)  # only its owner can read it
+            new_file = Path(name)
+            with open(descriptor, "wb") as opened:
+                opened.write(pickle.dumps((self.rules, held)))
+            os.replace(new_file, self.file)
         except OSError as error:
             sys.stderr.write(f"private_project_check: couldn't save its cache ({type(error).__name__}), so the next check is slow too.\n")
+            if new_file:
+                new_file.unlink(missing_ok=True)
 
 
 def files_in(folder: Path) -> Iterator[Path]:
@@ -215,7 +228,8 @@ class PrivateText:
         lengths = sorted({len(words) for words in self.file_names})
         stream = TextStream()
         joined = ""  # without spaces and punctuation; it starts with the end of the lines before, where a name may begin
-        for place, line in lines:
+        for place, text in lines:
+            line = without_written_whitespace(text)
             words = words_of(line)
             before = joined[-max(map(len, self.names), default=1) :]
             joined = before + "".join(words)
@@ -260,7 +274,8 @@ class PublicText:
     def __init__(self, home: Path, false_alarms: list[str]):
         stored = [line.split(maxsplit=3) for line in read_main(home, "ls-tree", "-r", "HEAD")]  # MODE TYPE ID PATH
         self.blobs = {entry[2] for entry in stored}
-        self.text = "\n".join([*(entry[3] for entry in stored), *false_alarms, *read_main(home, "grep", "-hI", "-e", "", "HEAD")]).lower()
+        lines = [*(entry[3] for entry in stored), *false_alarms, *read_main(home, "grep", "-hI", "-e", "", "HEAD")]
+        self.text = without_written_whitespace("\n".join(lines)).lower()
 
     @cached_property
     def letters(self) -> str:
