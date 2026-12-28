@@ -10,4 +10,6 @@ Act, Then Fix: Almost everything in `NN` can be undone. So run your tests, act, 
 
 Links for the user: When you ask the user to open a page, link its name in that same message, even if you gave the link before: [NAME](FULL URL), never a bare URL.
 
+Prose for the user: Before you give the user a doc, a plan, a report or an explanation of more than 200 words, cold-read it with the cold-read skill. Shorter answers and status lines don't need it.
+
 **Writing Code and Prose:** Write good, syntactically simple code and prose that uses time and tokens efficiently over millions of iterations. Fix root causes, run Python via `uv run`, and keep chat and PR history out of docs, prompts and code comments.
