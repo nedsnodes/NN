@@ -12,8 +12,8 @@ changed_docs_cold_read_left_out.json names the docs that it never reads. It also
 folders temp and archived, tests' docs, and each doc whose owner hasn't recorded yet what they took of its last findings.
 
 The owner gets only findings that are worth a look: none on text that hasn't changed since the last read (except from
-writing-guide, which looks at the page as a whole), no "Bad name" findings, and none that miss a link, because readers see a
-doc's text without its links. After the fixes the owner runs record_taken. It also makes the doc's text as it is then the text
+writing-guide, which looks at the page as a whole), no "Bad name" findings, and none that say a link is missing, because
+readers see a doc's text without its links. After the fixes the owner runs record_taken. It also makes the doc's text as it is then the text
 that later changes are counted from, so that the fixes don't make the doc due again.
 """
 
