@@ -650,7 +650,7 @@ def test_a_doc_that_cannot_be_read_keeps_its_old_file_and_is_tried_again(world, 
     world.edit_doc("STYLE", "A NEWER TEXT")
     world.breaking = fails("read")
     result, read, seen = check_again()
-    assert result["warnings"] and read[0] == "STYLE" and seen == {"style__AA.md": old}
+    assert result["output_state"] == "checked" and result["warnings"] and read[0] == "STYLE" and seen == {"style__AA.md": old}
     world.breaking = lambda program, about: None
     result, read, seen = check_again()
     assert result["warnings"] == [] and read == ["STYLE"] and seen == {"style__AA.md": "A NEWER TEXT"}
@@ -754,7 +754,9 @@ def test_without_an_item_to_send_nothing_is_sent_and_the_check_is_done(world, it
     world.items = items
     result = world.check()
     assert (result["output_state"], result["sent"], world.sent) == ("checked", [], [])
-    assert [line["dropped_items"] for line in world.lines()] == [sum("Nobody" in found["user_quote"] for found in items)]
+    [line] = world.lines()
+    assert line["dropped_items"] == sum("Nobody" in found["user_quote"] for found in items)
+    assert [found["user_quote"] for found in line["items"]] == [found["user_quote"] for found in items]
     assert world.state() == (OLD, 0)
 
 
