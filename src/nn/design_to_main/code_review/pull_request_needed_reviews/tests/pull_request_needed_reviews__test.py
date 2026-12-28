@@ -947,13 +947,18 @@ def post_during(github: FakeGitHub, starts: str, *reviews: dict) -> Callable[[st
     return post
 
 
-@pytest.mark.parametrize(("looks_again", "had_approved", "read"), [("codex", "claude", BEFORE), ("claude", "codex", BEFORE), ("codex", "claude", TODAYS)])
-def test_a_first_request_by_agy_that_comes_during_a_second_look_stays_open(run, looks_again, had_approved, read):
+@pytest.mark.parametrize(
+    ("looks_again", "verdict", "had_approved", "read"),
+    [("codex", YES, "claude", BEFORE), ("claude", YES, "codex", BEFORE), ("codex", YES, "claude", TODAYS), ("codex", NO, "claude", BEFORE)],
+)
+def test_a_first_request_by_agy_that_comes_during_a_second_look_stays_open(run, looks_again, verdict, had_approved, read):
     github = FakeGitHub()
     late_request = post_during(github, looks_again, posted("agy", NO, read=read))
-    code, result, launcher = run(was(had_approved, YES), was(looks_again, NO), github=github, during=late_request)
+    code, result, launcher = run(was(had_approved, YES), was(looks_again, NO), github=github, during=late_request, **{looks_again: verdict})
     assert (code, result["output_state"], launcher.ran) == (1, NO, [looks_again])
-    assert {review["reviewer"]: review["verdict"] for review in result["reviews"]} == {looks_again: YES, had_approved: YES, "agy": NO}
+    assert {review["reviewer"]: review["verdict"] for review in result["reviews"]} == {looks_again: verdict, had_approved: YES, "agy": NO}
+    assert_says(result, "push", "decline", "description", "run this command again")  # the author answers agy first, also if codex repeats its request
+    assert not says(result, "leave the description as it is") and not says(result, "nn-leader")
 
 
 DISMISSED_BY_A_PUSH = [posted("claude", YES, OLD, state="DISMISSED"), posted("codex", YES, OLD, state="DISMISSED")]
