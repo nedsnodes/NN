@@ -24,10 +24,10 @@ from typing import Any, Self
 from nn_gdocs.cold_read_check import cold_read_line
 from nn_gdocs.doc_and_folder_ids__common import doc_url
 from nn_gdocs.doc_body_elements__common import CODE_BLOCK_EDGE, TextRange, _has_insertion_marker, select_tab, utf16_len
-from nn_gdocs.doc_change_list_apply import ChangeMode, apply_doc_change_list
+from nn_gdocs.doc_change_list_apply import apply_doc_change_list
 from nn_gdocs.doc_chips__common import chip_mark
 from nn_gdocs.doc_header_edit import is_header_only
-from nn_gdocs.doc_header_lines__common import resolve_write_mode
+from nn_gdocs.doc_header_lines__common import ChangeMode, resolve_write_mode
 from nn_gdocs.doc_name_links import CodeFontVerdict, DocNameLinker
 from nn_gdocs.doc_paragraph_marks__common import LIST_MARKER, fence_after, shown_list_marks
 from nn_gdocs.doc_paragraph_place__common import _keeps_marks_as_typed, paragraph_at, text_around
