@@ -1,0 +1,389 @@
+"""Tests private_project_check and the gh wrapper through what the contract names (section 6). Every project here is made up."""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+import shutil
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+
+PROGRAMS = Path(__file__).resolve().parents[1]
+CHECK = PROGRAMS / "private_project_check.py"
+GH_WRAPPER = PROGRAMS / "gh_private_project_check.py"
+
+NAME = "Zorblat Fen"
+COPIED_WORDS = "heron counts every second lantern along the quay"
+SPLIT_WORDS = "seven brass kettles whistle beneath our crooked pantry"
+IGNORED_WORDS = "grandmother painted nineteen turnips purple before breakfast yesterday"
+UNCOMMITTED_WORDS = "marble otters juggle walnuts behind every abandoned lighthouse"
+NN_WORDS = "winter ferry timetable lists eleven crossings every weekday"
+FALSE_ALARM_WORDS = "please install the package before running any example"
+LINKED_WORDS = "copper beetles rehearse opera inside grandfather's empty piano"
+MODULE_WORDS = "velvet tractors plough diagonal furrows across frozen meadows"
+LOCK_WORDS = "timid accountants polish seventeen trombones every rainy thursday"
+BINARY_WORDS = "patient snails deliver scented letters around the monastery"
+SHORT_WORDS = "we go up to it as he is"
+LONG_IDENTIFIER = "qz7_Lantern-Tally_Xw"
+SHORT_IDENTIFIER = "qz8_Lantern-Tally_X"
+CONTENT_200 = b"k" * 199 + b"\n"
+CONTENT_199 = b"m" * 198 + b"\n"
+NN_CONTENT = b"p" * 300 + b"\n"
+BINARY_CONTENT = b"\0" + BINARY_WORDS.encode() + b"\0" * 200
+
+
+def write_files(folder: Path, files: dict[str, str | bytes]) -> None:
+    for name, content in files.items():
+        path = folder / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(content if isinstance(content, bytes) else content.encode())
+
+
+def blob_id(content: bytes) -> str:
+    return hashlib.sha1(b"blob %d\0" % len(content) + content).hexdigest()
+
+
+def list_files(folder: Path) -> dict[str, tuple[int, int]]:
+    return {str(path): (path.lstat().st_mtime_ns, path.lstat().st_size) for path in folder.rglob("*") if not path.is_dir()}
+
+
+class Machine:
+    """A HOME with a list, two listed folders and NN, and a PATH on which the only gh is a stand-in."""
+
+    def __init__(self, home: Path):
+        self.home = home
+        self.list_path = home / ".config/nn-agents/private_projects.json"
+        self.first_folder = home / "Projects/first"
+        self.second_folder = home / "elsewhere/second"
+        self.stand_in = home / "real_bin/gh"
+        self.log = home / "gh_log"
+        self.python = sys.executable
+
+    def read_list(self) -> dict:
+        return json.loads(self.list_path.read_text())
+
+    def write_list(self, content: object) -> None:
+        self.list_path.write_text(json.dumps(content))
+
+    def environment(self) -> dict[str, str]:
+        folders = [".local/bin", ".local/state/shims", "real_bin", "tools"]
+        return {"HOME": str(self.home), "PATH": ":".join(str(self.home / folder) for folder in folders), "LANG": "C.UTF-8", "KEPT": "as it was"}
+
+    def run(self, command: list[str | Path], stdin: bytes) -> subprocess.CompletedProcess[bytes]:
+        before = list_files(self.home)
+        done = subprocess.run(command, input=stdin, capture_output=True, check=False, env=self.environment(), cwd=self.home, timeout=60)
+        after = {path: state for path, state in list_files(self.home).items() if not path.startswith(str(self.log))}
+        assert after == before, "a run changed a file"
+        return done
+
+    def check(self, *lines: dict | str, options: tuple[str, ...] = ()) -> tuple[int, dict]:
+        stdin = "".join((line if isinstance(line, str) else json.dumps(line)) + "\n" for line in lines)
+        done = self.run([self.python, CHECK, *options], stdin.encode())
+        return done.returncode, json.loads(done.stdout)
+
+    def gh(self, *arguments: str, stdin: bytes = b"") -> subprocess.CompletedProcess[bytes]:
+        shutil.rmtree(self.log, ignore_errors=True)
+        self.log.mkdir()
+        return self.run([self.home / ".local/bin/gh", *arguments], stdin)
+
+    def gh_calls(self) -> list[str]:
+        return sorted(path.name for path in self.log.iterdir())
+
+
+@pytest.fixture(scope="session")
+def machine_template(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    home = tmp_path_factory.mktemp("template") / "home"
+    write_files(
+        home / "Projects/first",
+        {
+            "deep/er/notes.txt": f"The {COPIED_WORDS} tonight.\n\n{SPLIT_WORDS}\n\n{UNCOMMITTED_WORDS}\n\n{SHORT_WORDS}\n",
+            "code.py": f"{LONG_IDENTIFIER} = 1\n{SHORT_IDENTIFIER} = 2\n",
+            "place.txt": "camp at 41.23456, -151.65432 by the rock\n",
+            ".gitignore": "ignored.txt\n",
+            "ignored.txt": IGNORED_WORDS,
+            "shared.txt": f"{NN_WORDS}\n\n{FALSE_ALARM_WORDS}\n",
+            "node_modules/a/b.txt": MODULE_WORDS,
+            "yarn.lock": LOCK_WORDS,
+        },
+    )
+    write_files(
+        home / "elsewhere/second",
+        {
+            "quarterly_heron_lantern_survey.txt": "a",
+            "lanternsurvey.txt": "b",
+            "heron_quays.txt": "c",
+            "public_timetable_of_ferries.txt": "d",
+            "k.dat": CONTENT_200,
+            "m.dat": CONTENT_199,
+            "p.dat": NN_CONTENT,
+            "z.dat": BINARY_CONTENT,
+        },
+    )
+    write_files(home, {"outside.txt": LINKED_WORDS})
+    (home / "Projects/first/link.txt").symlink_to("../../outside.txt")
+    write_files(home / "NN", {"docs/public_timetable_of_ferries.txt": f"{NN_WORDS}\n{NAME}\n", "p.dat": NN_CONTENT})
+    git = ["git", "-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false", "-c", "core.hooksPath=/dev/null"]
+    for arguments in (["init", "-q"], ["add", "."], ["commit", "-q", "-m", "start"]):
+        subprocess.run([*git, *arguments], cwd=home / "NN", check=True, env={**os.environ, "HOME": str(home)})
+    write_files(home / "NN", {"uncommitted.txt": UNCOMMITTED_WORDS})
+
+    for folder in (".local/bin", ".local/state/shims", "real_bin", "tools"):
+        (home / folder).mkdir(parents=True)
+    (home / ".local/bin/gh").symlink_to(GH_WRAPPER)
+    write_files(home, {".local/state/shims/gh": '#!/bin/bash\n: > "$HOME/gh_log/shim"\n'})
+    script = '#!/bin/bash\nprintf "%s\\0" "$@" > "$HOME/gh_log/arguments"\n/bin/cat > "$HOME/gh_log/stdin"\nprintf "%s" "$KEPT" > "$HOME/gh_log/kept"\nexit 7\n'
+    write_files(home, {"real_bin/gh": script})
+    for path in (home / ".local/state/shims/gh", home / "real_bin/gh"):
+        path.chmod(0o755)
+    (home / "tools/python3").symlink_to(sys.executable)
+    (home / "tools/git").symlink_to(shutil.which("git") or "git")
+    return home
+
+
+@pytest.fixture
+def machine(machine_template: Path, tmp_path: Path) -> Machine:
+    home = tmp_path / "home"
+    shutil.copytree(machine_template, home, symlinks=True)
+    result = Machine(home)
+    result.list_path.parent.mkdir(parents=True)
+    project = {"names": [NAME], "folders": ["~/Projects/first", str(result.second_folder)], "false_alarms": [FALSE_ALARM_WORDS]}
+    result.write_list({"projects": [project]})
+    return result
+
+
+PRIVATE_TEXTS = {
+    "name": "about zorblat fen today",
+    "name in a longer word": "myZORBLATFENtool",
+    "name in an address": "https://example.com/a/zorblat-fen/b",
+    "name with other punctuation": "Z.o.r.b.l.a.t_F e n",
+    "file name": "see LanternSurvey.txt there",
+    "file name of four words": "the Quarterly heron-lantern survey says",
+    "copied words": COPIED_WORDS.upper(),
+    "copied words broken into lines": COPIED_WORDS.replace(" ", ",\n", 3),
+    "words in a file that Git ignores": IGNORED_WORDS,
+    "words in an uncommitted file of NN": UNCOMMITTED_WORDS,
+    "long identifier": f"call {LONG_IDENTIFIER}()",
+    "coordinates": "41.23456, -151.65432",
+    "coordinates in the other order, close by": "-151.6545 41.2347",
+    "coordinates on two lines": "lat: 41.2346\nlon: -151.6543",
+}
+HARMLESS_TEXTS = {
+    "name on two lines": "zorblat\nfen",
+    "file name of three words, no extension": "lanternsurvey",
+    "file name under 12 characters": "heron_quays.txt",
+    "file name that NN has": "public_timetable_of_ferries.txt",
+    "seven words": " ".join(COPIED_WORDS.split()[:7]),
+    "eight short words": SHORT_WORDS,
+    "words in NN": NN_WORDS,
+    "false alarm": FALSE_ALARM_WORDS,
+    "words behind a link": LINKED_WORDS,
+    "words in node_modules": MODULE_WORDS,
+    "words in a lock file": LOCK_WORDS,
+    "words in a binary file": BINARY_WORDS,
+    "identifier of 19 characters": SHORT_IDENTIFIER,
+    "coordinates 1 km away": "41.24456, -151.65432",
+    "coordinates with two decimals": "41.23, -151.65",
+}
+PRIVATE_FILES = {"copied file": CONTENT_200, "copied binary file": BINARY_CONTENT}
+HARMLESS_FILES = {"copied file under 200 bytes": CONTENT_199, "copied file that NN has": NN_CONTENT, "own file": b"q" * 300}
+
+
+def test_exactly_the_private_texts_and_files_are_found(machine: Machine):
+    """All in one run. The texts between them keep one from joining the next, because the check reads all texts as one."""
+    lines: list[dict | str] = []
+    for place, text in {**PRIVATE_TEXTS, **HARMLESS_TEXTS}.items():
+        lines += [{"place": place, "text": text}, {"place": "between", "text": "\nunrelated 5 filler 5 sentence\n"}]
+    lines += [{"place": place, "blob": blob_id(content)} for place, content in {**PRIVATE_FILES, **HARMLESS_FILES}.items()]
+    code, answer = machine.check(*lines)
+    assert (code, answer["output_state"]) == (1, "found")
+    assert sorted(answer["places"]) == sorted([*PRIVATE_TEXTS, *PRIVATE_FILES])
+
+
+def test_a_harmless_text_passes(machine: Machine):
+    code, answer = machine.check(*({"place": place, "text": text + "\n5 filler 5\n"} for place, text in HARMLESS_TEXTS.items()))
+    assert (code, answer["output_state"], answer["places"]) == (0, "nothing_found", [])
+
+
+def test_words_split_over_two_texts_are_found(machine: Machine):
+    first, second = SPLIT_WORDS[:30].rsplit(" ", 1)[0], SPLIT_WORDS[len(SPLIT_WORDS[:30].rsplit(" ", 1)[0]) :]
+    code, answer = machine.check({"place": "a", "text": first}, {"place": "b", "text": second})
+    assert (code, answer["output_state"]) == (1, "found")
+
+
+def test_the_reasons_help_without_showing_what_was_found(machine: Machine):
+    lines = [{"place": f"file_{number}", "text": f"{NAME}\n"} for number in range(23)]
+    code, answer = machine.check(*lines, lines[0])
+    reasons = " ".join(answer["reasons"])
+    assert code == 1
+    assert answer["places"] == [f"file_{number}" for number in range(23)]
+    assert "file_0" in reasons
+    assert "external_projects_manager" in reasons
+    assert "zorblat" not in reasons.lower()
+
+    code, answer = machine.check({"place": f"commit abc, {NAME}.txt", "text": COPIED_WORDS}, {"place": f"{NAME}, line 3", "text": COPIED_WORDS})
+    reasons = " ".join(answer["reasons"])
+    assert code == 1
+    assert "commit abc" in reasons
+    assert "zorblat" not in reasons.lower()
+
+
+def test_show_sources_names_the_file(machine: Machine):
+    text = {"place": "a", "text": COPIED_WORDS}
+    assert "notes.txt" not in " ".join(machine.check(text)[1]["reasons"])
+    code, answer = machine.check(text, options=("--show_sources",))
+    assert code == 1
+    assert "notes.txt" in " ".join(answer["reasons"])
+
+
+def break_list(machine: Machine, problem: str) -> None:
+    content = machine.read_list()
+    project = content["projects"][0]
+    if problem == "not JSON":
+        machine.list_path.write_text("{")
+        return
+    if problem == "unreadable":
+        machine.list_path.chmod(0)
+        return
+    if problem == "missing folder":
+        project["folders"].append("~/Projects/gone")
+    elif problem == "unreadable folder":
+        machine.first_folder.chmod(0)
+    elif problem == "name without a letter":
+        project["names"].append("--")
+    elif problem == "no projects":
+        del content["projects"]
+    else:
+        del project[problem]
+    machine.write_list(content)
+
+
+@pytest.mark.parametrize(
+    "problem", ["not JSON", "unreadable", "no projects", "names", "folders", "false_alarms", "name without a letter", "missing folder", "unreadable folder"]
+)
+def test_a_damaged_list_stops_the_check_and_every_writing_gh_call(machine: Machine, problem: str):
+    break_list(machine, problem)
+    try:
+        code, answer = machine.check({"place": "a", "text": "harmless"})
+        written = machine.gh("issue", "create", "--title", "harmless")
+        calls = machine.gh_calls()
+        read = machine.gh("issue", "list")
+    finally:
+        machine.first_folder.chmod(0o755)
+    assert (code, answer["output_state"]) == (2, "error")
+    assert "external_projects_manager" in " ".join(answer["reasons"])
+    assert (written.returncode, calls) == (1, [])
+    assert b"external_projects_manager" in written.stderr
+    assert read.returncode == 7
+
+
+@pytest.mark.parametrize("line", ["{", "[]", '{"text": "a"}', '{"place": "a"}', '{"place": "a", "text": 5}'])
+def test_a_bad_line_is_an_error(machine: Machine, line: str):
+    code, answer = machine.check({"place": "a", "text": "harmless"}, line)
+    assert (code, answer["output_state"]) == (2, "error")
+
+
+def test_without_NN_a_finding_is_an_error(machine: Machine):
+    shutil.rmtree(machine.home / "NN")
+    code, answer = machine.check({"place": "a", "text": COPIED_WORDS})
+    assert (code, answer["output_state"]) == (2, "error")
+
+
+def test_without_a_list_nothing_is_checked(machine: Machine):
+    machine.list_path.unlink()
+    code, answer = machine.check({"place": "a", "text": NAME})
+    assert (code, answer["output_state"]) == (0, "nothing_found")
+    assert machine.gh("issue", "create", "--title", NAME).returncode == 7
+
+
+READING_CALLS = [
+    [],
+    ["search", "code", NAME],
+    ["api", "repos/o/zorblatfen/issues"],
+    ["--version", NAME],
+    ["pr", "view", "zorblatfen"],
+    ["issue", "list", "--search", NAME],
+]
+
+
+@pytest.mark.parametrize("arguments", READING_CALLS, ids=" ".join)
+def test_a_call_that_only_reads_goes_through(machine: Machine, arguments: list[str]):
+    done = machine.gh(*arguments, stdin=NAME.encode())
+    assert done.returncode == 7
+    assert machine.gh_calls() == ["arguments", "kept", "stdin"]
+    assert (machine.log / "stdin").read_bytes() == NAME.encode()
+
+
+# FILE stands for a file with a harmless name that holds the project's name.
+PRIVATE_CALLS = [
+    ["pr", "create", "--title", "a", "--body", f"for {NAME}"],
+    ["issue", "comment", "5", f"--body={NAME}"],
+    ["repo", "create", "zorblat-fen"],
+    ["api", "repos/o/r/issues", "-f", f"title={NAME}"],
+    ["api", "repos/o/r/issues", "--raw-field", f"title={NAME}"],
+    ["api", "repos/o/r/issues", "-F", "body=@FILE"],
+    ["api", "repos/o/r/issues", "--field", "body=@FILE"],
+    ["api", "-X", "POST", "repos/o/r/zorblatfen"],
+    ["api", "--method", "POST", "repos/o/r/zorblatfen"],
+    ["api", "repos/o/r/issues", "--input", "FILE"],
+    ["api", "repos/o/r/issues", f"-ftitle={NAME}"],
+    ["api", "repos/o/r/issues", "-Fbody=@FILE"],
+    ["api", "-XPOST", "repos/o/r/zorblatfen"],
+    ["api", "--method=POST", "repos/o/r/zorblatfen"],
+    ["api", "repos/o/r/issues", "--input=FILE"],
+    ["gist", "create", "FILE"],
+    ["pr", "create", "--body-file=FILE"],
+    ["pr", "create", "-FFILE"],
+    ["workflow", "run", "w", "body=FILE"],
+    ["release", "upload", "v1", "elsewhere/second/quarterly_heron_lantern_survey.txt"],
+    ["release", "upload", "v1", "copy.bin"],
+]
+
+
+@pytest.mark.parametrize("arguments", PRIVATE_CALLS, ids=" ".join)
+def test_a_call_that_would_publish_something_private_is_refused(machine: Machine, arguments: list[str]):
+    write_files(machine.home, {"body.md": f"text\n{NAME}\n", "copy.bin": BINARY_CONTENT})
+    done = machine.gh(*(argument.replace("FILE", "body.md") for argument in arguments))
+    assert (done.returncode, machine.gh_calls()) == (1, [])
+    assert b"external_projects_manager" in done.stderr
+    assert b"zorblat" not in (done.stdout + done.stderr).lower()
+
+
+STDIN_CALLS = [["pr", "create", "--body-file", "-"], ["pr", "create", "-F-"], ["pr", "create", "--body-file=-"], ["api", "r", "-F", "body=@-"]]
+
+
+@pytest.mark.parametrize("arguments", STDIN_CALLS, ids=" ".join)
+def test_stdin_is_checked_and_passed_on_unchanged(machine: Machine, arguments: list[str]):
+    done = machine.gh(*arguments, stdin=f"text {NAME}".encode())
+    assert (done.returncode, machine.gh_calls()) == (1, [])
+    harmless = b"harmless \xff\x00\r\ntext without a last line break"
+    assert machine.gh(*arguments, stdin=harmless).returncode == 7
+    assert (machine.log / "stdin").read_bytes() == harmless
+
+
+@pytest.mark.parametrize("version", ["3.9", "this one"])
+def test_a_harmless_call_runs_the_real_gh_as_it_was_given(machine: Machine, version: str):
+    if version == "3.9":
+        found = subprocess.run(["uv", "python", "find", "--no-project", "3.9"], check=False, capture_output=True, text=True).stdout.strip()
+        if not found:
+            pytest.skip("no Python 3.9 installed (uv python install 3.9)")
+        machine.python = found
+        (machine.home / "tools/python3").unlink()
+        (machine.home / "tools/python3").symlink_to(found)
+        assert machine.check({"place": "a", "text": COPIED_WORDS})[0] == 1
+    arguments = ["pr", "create", "--title", "two  words", "--body", "line\nline", ""]
+    assert machine.gh(*arguments).returncode == 7
+    assert (machine.log / "arguments").read_bytes() == b"".join(argument.encode() + b"\0" for argument in arguments)
+    assert (machine.log / "kept").read_text() == "as it was"
+    assert machine.gh_calls() == ["arguments", "kept", "stdin"]
+
+
+@pytest.mark.parametrize("arguments", [["pr", "view", "5"], ["pr", "create", "--title", "harmless"]], ids=" ".join)
+def test_without_a_real_gh_the_exit_is_127(machine: Machine, arguments: list[str]):
+    machine.stand_in.unlink()
+    done = machine.gh(*arguments)
+    assert (done.returncode, machine.gh_calls()) == (127, [])
+    assert done.stderr
