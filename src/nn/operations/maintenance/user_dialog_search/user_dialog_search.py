@@ -8,18 +8,19 @@ from __future__ import annotations
 
 import re
 import sys
-from collections.abc import Iterable, Iterator
+from collections.abc import Iterator
 from concurrent.futures import ProcessPoolExecutor
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime
 from pathlib import Path
 
-from nn.agent_systems.named_agents.named_agent_session_dialog import PACIFIC, QUESTION_PATTERN, SessionDialog, Turn, keep_user_talk, read_session_dialog
+from nn.agent_systems.agent_memory.user_decision_check.user_decision_messages import list_turns_by_time
+from nn.agent_systems.named_agents.named_agent_session_dialog import PACIFIC, QUESTION_PATTERN, SessionDialog, read_session_dialog, read_typed_text
 from nn.common.command_frame__common import ToolArgumentParser
 from nn.common.transcript_read__common import redact
 from nn.operations.maintenance.transcript_search.transcript_search import hide_credentials
 from nn.pinfo.docs_system.citation_check.citation_check__common import Findings
-from nn.pinfo.docs_system.citation_check.session_search import SessionFolders, list_records
+from nn.pinfo.docs_system.citation_check.session_search import PASTED_RE, SessionFolders, list_records
 
 TOOL_NAME = "user_dialog_search"
 LEADER = "nn-leader"
@@ -29,11 +30,15 @@ SHOWN_OF_USER = 3000  # characters
 SHOWN_OF_AGENT = 300
 SHOWN_OF_QUESTION = 1000
 SHORT_ANSWER = 60  # A reply this short, such as "Yes", gets its topic from the question that it answers.
+NOT_SEARCHED = "It doesn't see what the user answered to the question tool or when they refused a tool call: use transcript_search for these."
 WORKERS = 8  # half of ned-box's processors
 LAUNCH_OPENING = "Start up as "  # Launch texts from before 2026-12-10 don't say that the user didn't type them.
 PARAGRAPH_BREAK = re.compile(r"\n\s*\n|\n(?=\s*(?:[-*]|\d+\.)\s)")
-QUOTE = re.compile(r'"([^"]*)"|“([^”]*)”')
-SHORTEST_QUOTE = 15  # characters; a shorter one is mostly a name or a label
+# "asked the user" and the like introduce the agent's own question.
+USER_QUOTE = re.compile(
+    r"""(?<!asked )(?<!told )(?<!to )\bthe user\b[^"“”]{0,200}(?:[:,]|\b(?:said|says|wrote|answered))\s*(?:"(?P<straight>[^"]+)"|“(?P<curly>[^”]+)”)""",
+    re.IGNORECASE,
+)
 
 
 @dataclass(frozen=True, order=True)
@@ -53,74 +58,89 @@ def build_pattern(topics: list[str]) -> re.Pattern[str]:
     return re.compile("|".join(r"\s+".join(map(re.escape, topic.split())) for topic in topics), re.IGNORECASE)
 
 
+def hide_secrets(text: str) -> str:
+    """Done before the search, because what stands only in a hidden part isn't a hit."""
+    return hide_credentials(redact(text), is_shell_command=False)
+
+
 def shorten(text: str, pattern: re.Pattern[str], length: int) -> str:
     """The part of a text around the first match, or its beginning."""
-    text = " ".join(hide_credentials(redact(text), is_shell_command=False).split())
+    text = " ".join(text.split())
     match = pattern.search(text)
     start = max(0, match.start() - length // 3) if match and len(text) > length else 0
     return f"{'…' if start else ''}{text[start : start + length]}{'…' if start + length < len(text) else ''}"
 
 
-def split_exchanges(turns: Iterable[Turn]) -> Iterator[tuple[list[Turn], list[Turn], list[Turn]]]:
-    """What the agent wrote before, what the user then said, and what the agent answered. An answer is also what the user's next words may answer."""
-    before: list[Turn] = []
-    said: list[Turn] = []
-    after: list[Turn] = []
-    for turn in turns:
-        if turn.speaker != "USER":
-            (after if said else before).append(turn)
-        elif after:
-            yield before, said, after
-            before, said, after = after, [turn], []
-        else:
-            said.append(turn)
-    if said:
-        yield before, said, after
+def to_pacific(timestamp: str) -> datetime:
+    return datetime.fromisoformat(timestamp).astimezone(PACIFIC)
 
 
-def read_when(turn: Turn) -> datetime:
-    return datetime.fromisoformat(turn.timestamp).astimezone(PACIFIC)
+def find_question(text: str) -> str:
+    """The last paragraph that asks something, or ""."""
+    return next((paragraph for paragraph in reversed(PARAGRAPH_BREAK.split(text)) if QUESTION_PATTERN.search(paragraph)), "")
+
+
+def choose_agent_texts(before: list[str], is_short: bool, pattern: re.Pattern[str]) -> list[str] | None:
+    """Of the reports that the agent had written, what the user may answer: the newest and, if that asks nothing, the newest question.
+    For a short answer, the question that holds a topic, or None if there is none."""
+    asking = next((text for text in reversed(before) if QUESTION_PATTERN.search(text)), "")
+    if is_short:
+        paragraphs = [paragraph for paragraph in PARAGRAPH_BREAK.split(asking) if pattern.search(paragraph) and QUESTION_PATTERN.search(paragraph)]
+        return [shorten(paragraph, pattern, SHOWN_OF_QUESTION) for paragraph in paragraphs] or None
+    newest = before[-1] if before else ""
+    texts = [shorten(newest, pattern, SHOWN_OF_AGENT)] if newest else []
+    question = shorten(find_question(asking), pattern, SHOWN_OF_QUESTION)
+    return texts if question in "".join(texts) else [question, *texts]
 
 
 def find_exchanges(dialog: SessionDialog, agent: str, session: str, pattern: re.Pattern[str]) -> Iterator[Exchange]:
-    talk = keep_user_talk(dialog)
-    turns = [turn for turn in [*talk.turns, *talk.unread] if turn.speaker in ("USER", "AGENT") and not turn.text.startswith(LAUNCH_OPENING)]
-    for before, said, after in split_exchanges(turns):
-        user_text = "\n".join(turn.text for turn in said)
-        questions = []
-        if not pattern.search(user_text):
-            if len(user_text) >= SHORT_ANSWER:
-                continue
-            paragraphs = [paragraph for turn in before for paragraph in PARAGRAPH_BREAK.split(turn.text)]
-            questions = [paragraph for paragraph in paragraphs if pattern.search(paragraph) and QUESTION_PATTERN.search(paragraph)]
-            if not questions:
-                continue
-        asked = [shorten(text, pattern, SHOWN_OF_QUESTION) for text in questions] or [shorten(turn.text, pattern, SHOWN_OF_AGENT) for turn in before[-1:]]
-        lines = [f"AGENT: {text}" for text in asked]
-        lines += [f"USER: {shorten(turn.text, pattern, SHOWN_OF_USER)}" for turn in said]
-        lines += [f"AGENT: {shorten(turn.text, pattern, SHOWN_OF_AGENT)}" for turn in after[:1]]
-        yield Exchange(read_when(said[0]), agent, session, tuple(lines), user_text)
+    # What the agent wrote last in each of its turns is its report to the user. The rest is notes on its work.
+    reports = {turn.agent_turn: replace(turn, text=hide_secrets(turn.text)) for turn in dialog.turns if turn.speaker == "AGENT"}
+    report_times = {(turn.timestamp, turn.agent_turn) for turn in reports.values()}
+    before: list[str] = []
+    for timestamp, turn in list_turns_by_time(dialog):
+        if turn.speaker == "AGENT" and (turn.timestamp, turn.agent_turn) in report_times:
+            before.append(reports[turn.agent_turn].text)
+        typed = hide_secrets(read_typed_text(turn.text)) if turn.speaker == "USER" and not turn.text.startswith(LAUNCH_OPENING) else ""
+        if not typed:
+            continue
+        own_words, pasted = PASTED_RE.sub(" [PASTED TEXT] ", typed), [match[0] for match in PASTED_RE.finditer(typed) if pattern.search(match[0])]
+        is_found = bool(pasted or pattern.search(own_words))
+        if not is_found and len(typed) >= SHORT_ANSWER:
+            continue
+        agent_texts = choose_agent_texts(before, not is_found, pattern)
+        if agent_texts is None:
+            continue
+        lines = [f"AGENT: {text}" for text in agent_texts]
+        lines.append(f"USER: {shorten(own_words, pattern, SHOWN_OF_USER)}")
+        lines += [f"PASTED BY THE USER, maybe someone else's words: {shorten(text, pattern, SHOWN_OF_AGENT)}" for text in pasted]
+        answer = reports.get(turn.agent_turn)
+        if answer and answer.timestamp >= timestamp:
+            lines.append(f"AGENT: {shorten(answer.text, pattern, SHOWN_OF_AGENT)}")
+        yield Exchange(to_pacific(timestamp), agent, session, tuple(lines), own_words)
 
 
 def find_passed_on_quotes(dialog: SessionDialog, agent: str, session: str, pattern: re.Pattern[str]) -> Iterator[Exchange]:
-    """What nn-leader quoted from the user to this agent."""
-    for turn in dialog.turns:
-        if turn.speaker != f"MESSAGE FROM {LEADER}" or "user" not in turn.text.casefold():
+    """What nn-leader quoted from the user to this agent. Its messages also quote pages, and questions to the user."""
+    for timestamp, turn in list_turns_by_time(dialog):
+        if turn.speaker != f"MESSAGE FROM {LEADER}":
             continue
-        for match in QUOTE.finditer(turn.text):
-            quote = match[1] or match[2] or ""
-            if len(quote) >= SHORTEST_QUOTE and pattern.search(quote):
-                yield Exchange(read_when(turn), agent, session, (f"{LEADER} QUOTED: {shorten(quote, pattern, SHOWN_OF_USER)}",), quote)
+        for match in USER_QUOTE.finditer(turn.text):
+            quote = hide_secrets(match["straight"] or match["curly"])
+            if pattern.search(quote):
+                yield Exchange(to_pacific(timestamp), agent, session, (f"{LEADER} QUOTED THE USER: {shorten(quote, pattern, SHOWN_OF_USER)}",), quote)
 
 
-def search_session(record: Path, agent: str, pattern: re.Pattern[str]) -> tuple[list[Exchange], list[Exchange]]:
+def search_session(record: Path, agent: str, pattern: re.Pattern[str]) -> tuple[list[Exchange], list[Exchange], str]:
+    """The exchanges, nn-leader's quotes, and what couldn't be read, or ""."""
     dialog, session = read_session_dialog(record), record.stem.rpartition("__")[2][:8]
-    return list(find_exchanges(dialog, agent, session, pattern)), list(find_passed_on_quotes(dialog, agent, session, pattern))
+    unread = f"{dialog.unreadable_lines} lines of {record}" if dialog.unreadable_lines else ""
+    return list(find_exchanges(dialog, agent, session, pattern)), list(find_passed_on_quotes(dialog, agent, session, pattern)), unread
 
 
 def is_said_in(quote: str, said: str) -> bool:
-    """Whether every part of a quote is in what the user said. A quote may leave out words, which it marks with [...]."""
-    parts = [" ".join(part.split()).casefold() for part in re.split(r"\[(?:\.\.\.|…)\]", quote)]
+    """Whether every part of a quote is in what the user said. A quote may leave out words, which it marks with ... or [...]."""
+    parts = [" ".join(part.split()).casefold() for part in re.split(r"\[?(?:\.\.\.|…)\]?", quote)]
     return all(part in said for part in parts)
 
 
@@ -138,15 +158,17 @@ def search_user_dialogs(home: Path, agent: str, topics: list[str], unread: list[
     records = {name: list_records(name, folders, findings) for name in dict.fromkeys([agent, LEADER])}
     unread += dict.fromkeys(findings.unread)
     if not records[agent]:
-        raise ValueError(f"there is no session of an agent called {agent}: give the full name that it has now, such as tools_manager")
+        reason = f"there is no session of an agent called {agent}: give the full name that it has now, such as tools_manager"
+        raise ValueError("; ".join([reason, *(f"not searched: {part}" for part in unread)]))
     pattern = build_pattern(topics)
     jobs = [(record, name) for name, found in records.items() for record in found]
     with ProcessPoolExecutor(min(WORKERS, len(jobs))) as pool:
         found = list(pool.map(search_session, *zip(*jobs, strict=True), [pattern] * len(jobs), chunksize=4))
     # A resumed session repeats what the one before it holds, and nn-leader's quotes are mostly from its own chat.
-    exchanges = {(exchange.when, exchange.user_text): exchange for spoken, _ in found for exchange in spoken}
+    exchanges = {(exchange.when, exchange.user_text): exchange for spoken, _, _ in found for exchange in spoken}
     said = " ".join(" ".join(exchange.user_text.split()).casefold() for exchange in exchanges.values())
-    for _, quotes in found:
+    unread += [missed for _, _, missed in found if missed]
+    for _, quotes, _ in found:
         for quote in quotes:
             if not is_said_in(quote.user_text, said):
                 exchanges.setdefault((quote.when, quote.user_text), quote)
@@ -165,7 +187,7 @@ def run_user_dialog_search_cli(argv: list[str] | None = None, home: Path | None 
         epilog=(
             f'Example: {TOOL_NAME} maintenance_manager backup "cloud copy" "time machine". An exchange is found if the user\'s words hold one of the topics, or if the user '
             "answered in a few words, such as Yes, a question that holds one. Long texts are cut; to read on, search the session, whose ID starts with the 8 characters "
-            "in brackets. For everything else that was said, use transcript_search."
+            f"in brackets. {NOT_SEARCHED}"
         ),
     )
     parser.add_argument("agent", metavar="AGENT", help="the agent's name now, such as tools_manager")
@@ -185,8 +207,9 @@ def run_user_dialog_search_cli(argv: list[str] | None = None, home: Path | None 
     for part in unread:
         print(f"{TOOL_NAME}: not searched: {part}", file=sys.stderr)
     if not exchanges:
-        print(f"{TOOL_NAME}: not_found: the user said nothing about this to {args.agent} or {LEADER}; try other words", file=sys.stderr)
-        return 1
+        found_nothing = f"the user typed nothing about this to {args.agent} or {LEADER} in the sessions that were searched. Try other words. {NOT_SEARCHED}"
+        print(f"{TOOL_NAME}: {'error' if unread else 'not_found'}: {found_nothing}", file=sys.stderr)
+        return 2 if unread else 1
     shown = exchanges[-args.limit :]
     count = f"{len(exchanges)} found" + (f"; only the newest {len(shown)} are shown, --limit N shows more" if len(shown) < len(exchanges) else "")
     text = "\n\n".join([f"{HEADER}\n{count}.", *(exchange.to_text() for exchange in shown)])

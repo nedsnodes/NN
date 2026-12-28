@@ -25,7 +25,7 @@ from nn.pinfo.docs_system.citation_check.quote_match import find_quote
 
 SESSION_ID_RE = re.compile(r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}")
 AGENT_NAME_RE = re.compile(r"[A-Za-z0-9_-]+")
-_PASTED_RE = re.compile(r"<pasted_content(?P<id>[^>]*)>.*?</pasted_content(?P=id)>", re.DOTALL)  # a paste can hold another
+PASTED_RE = re.compile(r"<pasted_content(?P<id>[^>]*)>.*?</pasted_content(?P=id)>", re.DOTALL)  # a paste can hold another
 _MESSAGE_MARKS = (b'"type":"user"', b'"type":"assistant"', b'"queued_command"')
 
 
@@ -148,7 +148,7 @@ def search_sessions(source: str, quote: str, since: date | None, only_user: bool
             if message.uuid:
                 seen.add(message.uuid)
             matches = find_quote(quote, message.text, is_prose=True)
-            pasted = [m.span() for m in _PASTED_RE.finditer(message.text)] if matches and message.speaker == "user" else []
+            pasted = [m.span() for m in PASTED_RE.finditer(message.text)] if matches and message.speaker == "user" else []
             findings.count += len(matches)
             for start, end in matches[: MAX_SPOTS - len(findings.spots)]:
                 spot: Spot = {
