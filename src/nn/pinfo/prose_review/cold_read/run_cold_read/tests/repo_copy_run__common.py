@@ -36,7 +36,10 @@ class CopyRun:
 
 
 def run_on_copy(root, home, *argv, read=None, answers=None):
-    """read is what the fake nn-gdocs gives for the doc. answers has a reader's findings, or None if it fails; the default is no finding."""
+    """read is what the fake nn-gdocs gives for the doc. answers has a reader's findings, or None if it fails; the default is no finding.
+
+    In a full read, "second defect-hunt" is the answer of the later of the two defect-hunt calls, if it differs from the first one's.
+    """
     calls_file = home / "calls.json"
     case = {"argv": argv, "read": read, "answers": answers or {}, "home": str(home), "calls_file": str(calls_file)}
     env = {"PATH": os.environ["PATH"], "HOME": str(home), "PYTHONPATH": str(root / "src"), "PYTHONDONTWRITEBYTECODE": "1"}
@@ -72,8 +75,11 @@ def main():
         given = kwargs["input"]
         reader = "fast-clarify" if "[s1]" in given else "writing-guide" if GUIDE_MARK in context + given else "defect-hunt"
         with lock:
+            is_second_hunt = reader == "defect-hunt" and any(call["reader"] == reader for call in calls)
             calls.append({"reader": reader, "context": context, "input": given})
         findings = case["answers"].get(reader, [])
+        if is_second_hunt:
+            findings = case["answers"].get("second defect-hunt", findings)
         if findings is None:
             return subprocess.CompletedProcess(cmd, 1, "", "it broke\n")
         reply = json.dumps({"output_state": "answered", "findings": findings})

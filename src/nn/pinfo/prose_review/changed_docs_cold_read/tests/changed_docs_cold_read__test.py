@@ -95,8 +95,8 @@ def world(tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytes
     return World(tmp_path, capsys)
 
 
-def comment(quote: str, *problems: str, reader: str = "fast-clarify") -> dict:
-    return {"find": quote, "text": "\n\n".join(f"Cold read ({reader}): {problem}" for problem in problems)}
+def comment(quote: str, *problems: str, start: str = "Cold read: ") -> dict:
+    return {"find": quote, "text": "\n\n".join(f"{start}{problem}" for problem in problems)}
 
 
 def test_a_doc_that_is_due_for_a_day_is_read_and_its_owner_gets_the_findings_worth_a_look(world):
@@ -109,14 +109,14 @@ def test_a_doc_that_is_due_for_a_day_is_read_and_its_owner_gets_the_findings_wor
             comment("New line a__HLD 1", "Who does this?", 'Bad name: "line".', "Why?"),
             comment(f"3. {OLD_LINE}", "Which line?"),
             comment("Status: #raw", "What is raw?"),
-            comment("Parent: tools__AA", "Missing: the owner.", reader="writing-guide"),
-            comment(OLD_LINE, "Wrong reader: this is for testers.", reader="writing-guide"),
+            comment("Parent: tools__AA", "Missing: the owner.", start="Cold read (writing-guide): "),
+            comment(OLD_LINE, "Wrong reader: this is for testers.", start="Cold read (writing-guide): "),
             comment("New line a__HLD 2", "b__HLD has no link."),
             comment(f"| {OLD_LINE} | New line a__HLD 0. |", "Which row?"),
         ],
         [
-            {"reader": "fast-clarify", "anchor": "New line", "problem": "Where is it?", "reason": "occurs 10 times"},
-            {"reader": "fast-clarify", "anchor": None, "problem": "What is missing?", "reason": "the anchor is empty"},
+            {"from_writing_guide": False, "anchor": "New line", "problem": "Where is it?", "reason": "occurs 10 times"},
+            {"from_writing_guide": False, "anchor": None, "problem": "What is missing?", "reason": "the anchor is empty"},
         ],
     )
     assert world.command("run")[0] == 0 and world.read_docs == []
@@ -130,10 +130,10 @@ def test_a_doc_that_is_due_for_a_day_is_read_and_its_owner_gets_the_findings_wor
     [findings_file] = (world.home / ".local/state/changed_docs_cold_read/findings").iterdir()
     assert str(findings_file) in notice
     assert [finding["text"] for finding in json.loads(findings_file.read_text())] == [
-        "Cold read (fast-clarify): Who does this?\n\nCold read (fast-clarify): Why?",
+        "Cold read: Who does this?\n\nCold read: Why?",
         "Cold read (writing-guide): Missing: the owner.",
         "Cold read (writing-guide): Wrong reader: this is for testers.",
-        "Cold read (fast-clarify): Which row?",
+        "Cold read: Which row?",
         "Where is it?",
         "What is missing?",
     ]
