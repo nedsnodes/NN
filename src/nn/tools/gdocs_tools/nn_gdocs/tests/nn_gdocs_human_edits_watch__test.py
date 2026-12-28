@@ -17,7 +17,7 @@ import httpx
 import pytest
 
 HEADER = "Owner: x · #edit\n"
-LINES = "Alpha one.\nBravo two.\nCharlie three.\nDelta four.\nEcho five.\n"
+LINES = "Twin.\nMiddle.\nTwin.\nAlpha one.\nBravo two.\nCharlie three.\nDelta four.\nEcho five.\n"
 AGENT, PERSON = "Agent", "The user"  # the fake HOME's human-edits-watch.json lists only the first
 OWN_PROCESS = Path(__file__).with_name("edit_in_own_process__cli.py")
 Step = Callable[[SimpleNamespace], Iterator[None] | None]  # it yields where the watcher has a round while the step goes on
@@ -271,6 +271,11 @@ CASES: dict[str, tuple[list[Step], list[str], list[str]]] = {
         [AGENT_TAKES_OUT, _person(("Bravo two.\n", "Charlie")), AGENT_TAKES_OUT],
         ["- Bravo two."],
         ["+ Bravo two."],
+    ),
+    "puts_back_one_of_two_equal_lines_that_the_agent_takes_out_again": (
+        [_agent_replaces("Twin.\nAlpha", "Alpha"), _person(("Twin.\n", "Alpha")), _agent_replaces("Twin.\nAlpha", "Alpha")],
+        ["- Twin."],
+        ["+ Twin."],
     ),
     "takes_out_a_line_and_puts_back_the_next_that_the_agent_takes_out_again": (
         [_person(("Alpha one.\n", "")), AGENT_TAKES_OUT, _person(("Bravo two.\n", "Charlie")), AGENT_TAKES_OUT],
