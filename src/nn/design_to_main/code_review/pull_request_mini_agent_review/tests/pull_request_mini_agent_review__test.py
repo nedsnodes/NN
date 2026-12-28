@@ -236,15 +236,27 @@ def test_when_claude_reports_an_error_in_either_run_reasons_says_whether_to_sign
 USAGE_LIMIT = "You've hit your weekly limit · resets Jan 2, 2027, 3am (America/Los_Angeles)"  # a real message of headless claude
 
 
-@pytest.mark.parametrize("which", [1, 2])
-def test_when_claude_has_hit_a_usage_limit_the_log_and_reasons_hold_its_words(world, which):
-    world.claude = [ClaudeError(USAGE_LIMIT), answer()] if which == 1 else [answer(), ClaudeError(USAGE_LIMIT)]
+@pytest.mark.parametrize(
+    ("text", "which", "names_a_time"),
+    [
+        (USAGE_LIMIT, 1, True),
+        (USAGE_LIMIT, 2, True),
+        ("You've hit your session limit", 1, False),
+        ("You're out of extra usage · resets 3am (America/Los_Angeles)", 2, True),
+        ("You're out of usage credits", 1, False),
+        ("Usage limit reached · resets 3am (America/Los_Angeles)", 2, True),
+    ],
+)
+def test_when_claude_has_hit_a_usage_limit_the_log_and_reasons_hold_its_words(world, text, which, names_a_time):
+    world.claude = [ClaudeError(text), answer()] if which == 1 else [answer(), ClaudeError(text)]
     code, result = world.run()
     assert (code, result["output_state"], result["changed"], world.github.posts, len(world.reviews)) == (2, "error", False, [], which)
-    assert_reasons_say(result, USAGE_LIMIT, "nothing was posted", "don't run it again before", "nobody needs to be told")
+    assert_reasons_say(result, text, "nothing was posted", "don't run it again before", "nobody needs to be told")
+    if not names_a_time:
+        assert_reasons_say(result, "once an hour")
     assert not any(words in " ".join(result["reasons"]).lower() for words in ("run this again once", "code_review_system_manager"))
     (line,) = world.logged()
-    assert (line["verdict"], line["usage_limit"]) == (None, USAGE_LIMIT)
+    assert (line["verdict"], line["usage_limit"]) == (None, text)
 
 
 def test_an_answer_that_quotes_a_usage_limit_is_posted_as_usual(world):

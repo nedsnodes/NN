@@ -639,13 +639,20 @@ def test_nobody_replaces_claude(run):
     assert (code, result["output_state"]) == (1, "incomplete") and sorted(launcher.ran) == ["agy", "claude", "claude", "codex"]
 
 
-@pytest.mark.parametrize(("branch", "agy", "state"), [("some_agent/a-task", YES, "incomplete"), ("codex/a-task", NO, NO)], ids=["alone", "beside a request"])
-def test_when_claude_has_hit_a_usage_limit_the_author_waits_for_the_reset_and_tells_nobody(run, tmp_path, capsys, branch, agy, state):
+@pytest.mark.parametrize(
+    ("branch", "agy", "state", "limit", "when"),
+    [
+        ("some_agent/a-task", YES, "incomplete", "You've hit your 5-hour limit · resets 7am (America/Los_Angeles)", "resets"),
+        ("codex/a-task", NO, NO, "You've hit your session limit", "once an hour"),
+    ],
+    ids=["alone", "beside a request, and no time named"],
+)
+def test_when_claude_has_hit_a_usage_limit_the_author_waits_for_the_reset_and_tells_nobody(run, tmp_path, capsys, branch, agy, state, limit, when):
     world = World(tmp_path, capsys)
-    world.claude = ClaudeError("You've hit your 5-hour limit · resets 7am (America/Los_Angeles)")  # a real message of headless claude
+    world.claude = ClaudeError(limit)
     code, result, _ = run(github=FakeGitHub(branch=branch), claude=world.run(), agy=agy)
     assert (code, result["output_state"]) == (1, state)
-    assert_says(result, "resets", "run this command again", "tell nobody")
+    assert_says(result, "resets", when, "run this command again", "tell nobody")
     assert not says(result, "code_review_system_manager")
 
 
