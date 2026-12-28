@@ -20,7 +20,8 @@ HEADER = "Owner: x · #edit\n"
 LINES = "Twin.\nMiddle.\nTwin.\nAlpha one.\nBravo two.\nCharlie three.\nDelta four.\nEcho five.\n"
 AGENT, PERSON = "Agent", "The user"  # the fake HOME's human-edits-watch.json lists only the first
 OWN_PROCESS = Path(__file__).with_name("edit_in_own_process__cli.py")
-Step = Callable[[SimpleNamespace], Iterator[None] | None]  # it yields where the watcher has a round while the step goes on
+Step = Callable[[SimpleNamespace], Iterator[str] | None]  # it yields ROUND where the watcher has a round while the step goes on, or STOP
+ROUND, STOP = "round", "stop"  # after STOP the watcher starts again at once
 
 
 class _Stop(Exception):
@@ -56,40 +57,42 @@ def _session(world: SimpleNamespace, phases: list[list[Step]]) -> list[list[list
 
     out, found = io.StringIO(), []
 
-    def sleep_of_each_round():
-        yield
+    def rounds_and_stops() -> Iterator[str]:
+        yield ROUND
         for steps in phases:
             start = len(out.getvalue())
             for step in steps:
                 yield from step(world) or []
-                yield
+                yield ROUND
             end = world.clock + 100
             while world.clock < end:
-                yield
+                yield ROUND
             events = [json.loads(line) for line in out.getvalue()[start:].splitlines()]
             found.append([sorted(event["changed_lines"]) for event in events if event["kind"] == "text"])
-        raise _Stop
+        yield STOP
 
-    rounds = sleep_of_each_round()
+    script = rounds_and_stops()
 
     def sleep(seconds: float) -> None:
         assert 0 < seconds < 30, "two rounds must fit into the 60 quiet seconds"
         world.clock += seconds
-        next(rounds)
+        if next(script) == STOP:
+            raise _Stop
 
     inline = httpx.QueryParams({"includeTabsContent": "true", "suggestionsViewMode": "SUGGESTIONS_INLINE", "commentsViewMode": "SHOWN"})
-    with pytest.raises(_Stop):
-        watch_human_edits(
-            probe_version=lambda: {"version": str(_version(world)), "last_modifying_user": {"displayName": world.last_editor}},
-            list_comments=lambda _since: [],
-            read_raw_doc=lambda: world.doc.as_json(inline),
-            ignored_accounts=resolve_ignored_accounts(None, config_path=None, resolve_identity=lambda _account: {}),
-            state_file=Path.home() / f".local/state/nn-gdocs/human-edits-watch/{world.doc.doc_id}.json",
-            out=out,
-            err=io.StringIO(),
-            sleep=sleep,
-            now=lambda: world.clock,
-        )
+    while len(found) < len(phases):
+        with pytest.raises(_Stop):
+            watch_human_edits(
+                probe_version=lambda: {"version": str(_version(world)), "last_modifying_user": {"displayName": world.last_editor}},
+                list_comments=lambda _since: [],
+                read_raw_doc=lambda: world.doc.as_json(inline),
+                ignored_accounts=resolve_ignored_accounts(None, config_path=None, resolve_identity=lambda _account: {}),
+                state_file=Path.home() / f".local/state/nn-gdocs/human-edits-watch/{world.doc.doc_id}.json",
+                out=out,
+                err=io.StringIO(),
+                sleep=sleep,
+                now=lambda: world.clock,
+            )
     return found
 
 
@@ -188,25 +191,36 @@ def _person_types_in_a_version_of_the_agent(world: SimpleNamespace) -> None:
     _put_into_one_version_of_the_agent(world, last)
 
 
-def _person_types_and_the_watcher_looks_while_the_command_runs(world: SimpleNamespace) -> Iterator[None]:
-    last, has_landed, may_end = _version(world), threading.Event(), threading.Event()
+def _person_types_while_the_command_waits(seconds: float) -> Step:
+    """The person types right after the agent's write has landed, and the watcher has rounds for so many seconds before the command goes on."""
 
-    def type_and_wait() -> None:
-        world.google.after_write = None
-        ADDED(world)
-        _put_into_one_version_of_the_agent(world, last)
-        has_landed.set()
-        assert may_end.wait(30)
+    def step(world: SimpleNamespace) -> Iterator[str]:
+        last, has_landed, may_end = _version(world), threading.Event(), threading.Event()
 
-    world.google.after_write = type_and_wait
-    with ThreadPoolExecutor(1) as pool:
-        running = pool.submit(world.run_command, "edit-replace", world.doc.doc_id, "--find", "four", "--replace", "4")
-        try:
-            assert has_landed.wait(30)
-            yield
-        finally:
-            may_end.set()
-        assert running.result().state == "ok"
+        def type_and_wait() -> None:
+            world.google.after_write = None
+            ADDED(world)
+            _put_into_one_version_of_the_agent(world, last)
+            has_landed.set()
+            assert may_end.wait(30)
+
+        world.google.after_write = type_and_wait
+        with ThreadPoolExecutor(1) as pool:
+            running = pool.submit(world.run_command, "edit-replace", world.doc.doc_id, "--find", "four", "--replace", "4")
+            try:
+                assert has_landed.wait(30)
+                end = world.clock + seconds
+                while world.clock < end:
+                    yield ROUND
+            finally:
+                may_end.set()
+            assert running.result().state == "ok"
+
+    return step
+
+
+def _watcher_restarts(_world: SimpleNamespace) -> Iterator[str]:
+    yield STOP
 
 
 def _person_accepts(world: SimpleNamespace) -> None:
@@ -272,6 +286,11 @@ CASES: dict[str, tuple[list[Step], list[str], list[str]]] = {
         ["- Bravo two."],
         ["+ Bravo two."],
     ),
+    "takes_out_a_line_that_the_agent_puts_in_again_and_takes_out": (
+        [_person(("Bravo two.\n", "")), _agent("edit-insert", "--after", "Alpha one.", "--text", "\nBravo two."), AGENT_TAKES_OUT],
+        ["- Bravo two."],
+        [],
+    ),
     "puts_back_one_of_two_equal_lines_that_the_agent_takes_out_again": (
         [_agent_replaces("Twin.\nAlpha", "Alpha"), _person(("Twin.\n", "Alpha")), _agent_replaces("Twin.\nAlpha", "Alpha")],
         ["- Twin."],
@@ -296,14 +315,24 @@ CASES: dict[str, tuple[list[Step], list[str], list[str]]] = {
     "a_line_while_the_command_runs": ([_person_types_while_the_command_runs], [NEW], ["- Delta four.", "+ Delta 4."]),
     "a_line_in_a_version_of_the_agent": ([_agent_replaces("four", "4"), _person_types_in_a_version_of_the_agent], [NEW], []),
     "a_line_in_a_version_of_the_agent_while_the_command_runs": (
-        [_person_types_and_the_watcher_looks_while_the_command_runs],
+        [_person_types_while_the_command_waits(1)],
+        [NEW],
+        ["- Delta four.", "+ Delta 4."],
+    ),
+    "a_line_in_a_version_of_the_agent_after_a_restart": (
+        [_agent_replaces("four", "4"), _watcher_restarts, _person_types_in_a_version_of_the_agent],
+        [NEW],
+        [],
+    ),
+    "a_line_in_a_version_of_the_agent_while_the_command_waits_for_long": (
+        [_person_types_while_the_command_waits(25)],
         [NEW],
         ["- Delta four.", "+ Delta 4."],
     ),
     "accepts_a_suggestion": ([_agent("suggest-replace", "--find", "four", "--replace", "4"), _person_accepts], ["+ Delta 4."], ["- Delta four."]),
     "an_agent_on_another_machine": ([_agent_on_another_machine], ["+ Delta 4."], ["- Delta four."]),
 }
-ONLY_WHILE_RUNNING = {"a_line_in_a_version_of_the_agent", "a_line_in_a_version_of_the_agent_while_the_command_runs"}
+ONLY_WHILE_RUNNING = {name for name in CASES if name.startswith("a_line_in_a_version_of_the_agent")}
 
 
 @pytest.mark.parametrize(
