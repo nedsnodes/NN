@@ -164,6 +164,7 @@ PRIVATE_TEXTS = {
     "file name": "see LanternSurvey.txt there",
     "file name of four words": "the Quarterly heron-lantern survey says",
     "copied words": COPIED_WORDS.upper(),
+    "copied words joined by _": COPIED_WORDS.replace(" ", "_"),
     "copied words broken into lines": COPIED_WORDS.replace(" ", ",\n", 3),
     "words in a file that Git ignores": IGNORED_WORDS,
     "words in an uncommitted file of NN": UNCOMMITTED_WORDS,
