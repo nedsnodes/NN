@@ -39,7 +39,7 @@ agent with no other context, such as NN_glossary itself.
 
 Each reader's whole report is also written next to the doc_change_list, as OUT-STEM__READER__report.md, after the doc's
 text with the sentence ids the reader saw. Every finding is in the doc_change_list or under unplaced, so nobody needs to
-open the report.
+open the report, with one exception: a finding whose problem is empty is dropped, and a warning says to look for it there.
 
 Everything each reader was given (its context pack, then its brief) is written there too, as OUT-STEM__READER__brief.md.
 A full cold read gives that one file to another company's model, so that every reader gets the same context.
@@ -613,7 +613,8 @@ def _run(
             findings_by_reader[reader] = findings
             if blank := len(record["answer"]["findings"]) - len(findings):
                 warnings.append(
-                    f"the {reader} reader gave {blank} of its {blank + len(findings)} findings with an empty problem. They were dropped. The read counts, so don't run it again for this."
+                    f"the {reader} reader gave {blank} of its {blank + len(findings)} findings with an empty problem, so they were dropped: "
+                    f"look for them in its report, {cold_read_report_file(args.doc_change_list_file, reader)}. The read counts, so don't run it again for this."
                 )
     changes, unplaced = build_doc_change_list(findings_by_reader, target, label_suffix=", zero-context" if args.zero_context else "")
     _write_mini_agent_file_atomically(args.doc_change_list_file.resolve(), json.dumps(changes, indent=1, ensure_ascii=False) + "\n")
