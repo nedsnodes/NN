@@ -163,8 +163,10 @@ def build_session_handoff_note_fallback_prompt(
 ) -> str:
     """The first prompt when build_session_handoff_note_first_prompt failed; its text is here because a broken prompt file may be the cause."""
     keep_files = (
-        "Your scratch folder is emptied 90 minutes after your session closes. "
-        "Put scripts and drafts there too. Commit what belongs in the repo. "
+        "Put scripts, drafts and other files that you won't need later in your scratch folder: "
+        "it is emptied 90 minutes after your session closes, also after a park. "
+        f"If you will need one later, move it to ~/.local/state/nn-agents/{name} and name it in your session handoff note or in a task row. "
+        "Commit what belongs in the repo. "
         f"Keep any other file, in your worktree or in ~/.local/state/nn-agents/{name}, only if it is a log or a result, "
         "or if a task row, your session handoff note, a doc or a program names it."
     )

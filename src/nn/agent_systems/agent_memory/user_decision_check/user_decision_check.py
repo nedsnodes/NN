@@ -8,7 +8,7 @@ the agent's last check, each time with the agent's message just before it. A rea
 decisions and looks for each in a copy of NN's Google Docs. The agent then gets a message with those that it didn't find;
 nn-leader's go to pinfo_manager, because a program can't message nn-leader. See named_agent_lifecycle__HLD, section 7.
 
-~/.local/state/nn-agents/user_decision_check holds the copy of the docs, state.json (up to where each agent's chat is
+~/.local/state/user_decision_check holds the copy of the docs, state.json (up to where each agent's chat is
 checked) and checks.jsonl (what each check found and cost). The docs and the chats are private: nothing there may go into the repo.
 """
 
@@ -68,7 +68,7 @@ class UserDecisionCheckPaths:
     claude_projects_folder: Path = Path.home() / ".claude" / "projects"
     mac_transcripts_folder: Path = Path.home() / ".local" / "state" / "nn-agents" / "mac-transcripts"
     worktrees_folder: Path = Path.home() / "NN-worktrees"
-    state_folder: Path = Path.home() / ".local" / "state" / "nn-agents" / "user_decision_check"
+    state_folder: Path = Path.home() / ".local" / "state" / TOOL_NAME
 
     @property
     def state_file(self) -> Path:
