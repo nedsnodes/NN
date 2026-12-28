@@ -27,6 +27,7 @@ from nn_gdocs.google_docs_client import (
     add_threads_awaiting_agent,
     agent_account_matcher,
     find_doc_id_of_title,
+    found_by_title,
 )
 from nn_gdocs.nn_agents_config import nn_folder
 from nn_gdocs.nn_gdocs_errors import (
@@ -97,25 +98,26 @@ def _agent_facing(fn: Callable[..., dict[str, Any]]) -> Callable[..., dict[str, 
 
     @functools.wraps(fn)
     def wrapper(*args: Any, **kwargs: Any) -> dict[str, Any]:
-        found: dict[str, str] = {}
-        which_doc = ""
+        found_by_title.set({})
         try:
             for parameter, fields in (("doc_id_or_url", FOUND_DOC_FIELDS), ("beside", FOUND_BESIDE_FIELDS)):
-                if doc_ref := kwargs.get(parameter):
+                if (doc_ref := kwargs.get(parameter)) and fn is not gdocs_doc_change_list_apply:  # it finds the docs of its changes itself
                     doc_id, title = find_doc_id_of_title(doc_ref, _client)
                     if title:
                         kwargs[parameter] = doc_id
-                        found |= zip(fields, (title, doc_id), strict=True)
-                        which_doc = f" ({title!r} is the doc {doc_id}.)"
-            return {**found, **fn(*args, **kwargs)}
+                        found_by_title.set(found_by_title.get() | dict(zip(fields, (title, doc_id), strict=True)))
+            result = fn(*args, **kwargs)
+            return {**found_by_title.get(), **result}
         except ToolError:
             raise
         except Exception as exc:
             msg = " ".join(str(exc).split()) or type(exc).__name__
             for kinds, state in _REFUSALS:
                 if isinstance(exc, kinds):
-                    return {**found, "output_state": state, "reasons": [msg]}
-            raise ToolError(msg + which_doc) from exc
+                    return {**found_by_title.get(), "output_state": state, "reasons": [msg]}
+            found = found_by_title.get()
+            which_docs = [f" ({found[title]!r} is the doc {found[doc_id]}.)" for title, doc_id in (FOUND_DOC_FIELDS, FOUND_BESIDE_FIELDS) if title in found]
+            raise ToolError(msg + "".join(which_docs)) from exc
 
     return wrapper
 
@@ -359,7 +361,7 @@ def gdocs_doc_change_list_apply(
     On a #suggest doc, pass mode "edit" only for PAC (NN_glossary).
     A change whose find text is missing, occurs several times without occurrence, or touches a
     pending suggestion or another change is refused and listed with the reason; the rest are applied.
-    A doc_change_list may span docs: give each change a "doc" (ID or URL); doc_id_or_url is the default.
+    A doc_change_list may span docs: give each change a "doc" (ID, URL or exact title); doc_id_or_url is the default.
     output_state: applied, partly_applied, refused, or error if the header edits failed after the suggestions were
     written: then follow reasons, and never resend the whole list (dry_run reports what a real run would).
     Skip dry_run as a rule: a real run writes only the changes it can place, so fix and resend the refused
