@@ -115,6 +115,7 @@ def test_a_run_writes_one_line_in_the_log_of_mini_agent_runs_and_its_result_stay
     (log,) = (home / ".local/state/NN_logs/agent_systems/mini_agent_runs").iterdir()
     (line,) = log.read_text(encoding="utf-8").splitlines()
     logged = json.loads(line)
-    assert {key: logged[key] for key in ("kind", "cost_usd", "output_state")} == {key: record[key] for key in ("kind", "cost_usd", "output_state")}
-    assert logged["model"] == SETUP.model
-    assert [logged[key] for key in ("input_tokens", "cache_read_input_tokens", "cache_creation_input_tokens", "output_tokens")] == [None] * 4
+    from_result = ["kind", "model", "pack_sha256", "cost_usd", "output_state"]
+    tokens = ["input_tokens", "cache_read_input_tokens", "cache_creation_input_tokens", "output_tokens"]
+    assert [logged[key] for key in from_result + tokens] == [record.get(key) for key in from_result + tokens]
+    assert logged["effort"] == SETUP.effort
