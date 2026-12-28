@@ -1,7 +1,7 @@
 """Before a call that changes a doc or a pull request, commits or pushes, save the files that a test needs to reopen the session there.
 
 A PreToolUse hook on Bash and the nn-gdocs tools, and a SessionStart hook in the background, so that no call waits for a session's first save, which
-is the largest. Only for named agents on ned-box. Files saved: the agent's temporary files, and the uncommitted and untracked files of its worktree,
+is the largest. Only for named agents on ned-box. Files saved: the agent's temporary files, also those in its worktree's temp/, and the uncommitted and untracked files of its worktree,
 if they changed since the session's last save. They go to ~/.local/state/nn-agents/agent_temp_files_kept/session_SESSION/TIME.tar.gz, and each
 such call gets a line in moments.jsonl beside it. Everything else can be got from the transcript, Git or Google's versions.
 agent_temp_files_delete deletes both after 90 days. The hook never stops a call: if it fails, it adds a line to
@@ -24,7 +24,7 @@ _MOMENT = re.compile(
     r"\bgit\b[^|;&\n]*\s(?:commit|push|merge|cherry-pick|revert)(?![\w-])"
     r"|\bgh\s+pr\s+(?:create|edit|ready|comment|merge|close|reopen|review|update-branch)\b"
     r"|\bgh\s+api\b[^|;&\n]*\s(?:(?:-X|--method)[\s=]*(?:POST|PATCH|PUT|DELETE)|-[fF]|--field|--raw-field|--input)\b"
-    r"|\btask_to_pull_request\s+open\b|\bpull_request_workflow_push\b"
+    r"|\btask_to_pull_request\s+open\b|\bpull_request_workflow_push\b|\b(?:apply_titles|apply_text)\b"
     r"|(?:\bnn-merge-gate|\$\{?\w+\}?)\"?\s+(?:merge|needed-reviews|review|codex-review|agy-review)(?![\w-])"
     r"|\b(?:doc_change_list_apply|doc_draft_apply|edit-(?:replace|replace-all|insert|append|link)|suggest-(?:replace|insert)|entry-post|format-tables"
     r"|link_doc_names|(?:accept|reject|delete)-suggestion|delete-dead-threads|notified_agents_change|doc_(?:owner_set|full_review_record|approval_record))\b"
@@ -64,7 +64,7 @@ def save_moment(call: dict[str, Any], home: Path, worktree: Path, temp: Path, no
         # The temporary files at the session's last moment: a new path is saved even if its file is old, as in a renamed folder.
         temp_paths_file = folder / "temp_paths.json"
         old_temp_paths = set(json.loads(temp_paths_file.read_text(encoding="utf-8"))) if temp_paths_file.exists() else set()
-        temp_paths = set(list_files_to_keep(temp, _FILE_MAX_BYTES)[0])
+        temp_paths = {path for place in (temp, worktree / "temp") for path in list_files_to_keep(place, _FILE_MAX_BYTES)[0]}
         files = sorted(temp_paths - old_temp_paths | set(select_files_to_keep(sorted(temp_paths), _FILE_MAX_BYTES, since)[0]))
         already = earlier[-1]["uncommitted"] if earlier else {}
         uncommitted: dict[str, str] = {}  # where each file is: the name of a tar file, "deleted" or "left_out"
