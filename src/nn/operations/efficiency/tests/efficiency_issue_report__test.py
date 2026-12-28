@@ -309,20 +309,21 @@ def test_the_weekly_list_has_the_open_and_the_newly_fixed_issues_and_stays_due_u
     assert len(machine.run.sent) == sent + 2
 
 
-def test_an_empty_weekly_list_is_not_sent_and_stays_due_also_without_a_day_to_check(machine: IssueMachine) -> None:
+def test_an_empty_weekly_list_is_not_sent_and_is_not_due_again_until_the_next_monday(machine: IssueMachine) -> None:
     machine.add_failures(SATURDAY, BROKEN, 10, 100)
-    machine.add_quiet_days(SUNDAY)
+    machine.add_quiet_days(*(SUNDAY + timedelta(number) for number in range(8)))
     assert machine.send(SUNDAY) == [BROKEN]
     machine.set_state(SUNDAY, BROKEN, "accepted", "It has to be so.")
 
-    for days in ([str(SUNDAY)], []):
-        exit_code, printed = machine.report(NEXT_MONDAY, "--send")
-        assert (exit_code, printed["output_state"], printed["days"], printed["reported"]) == (0, "checked", days, [])
-    assert len(machine.run.sent) == 1
-
+    exit_code, printed = machine.report(NEXT_MONDAY, "--send")
+    assert (exit_code, printed["output_state"], printed["days"], printed["reported"]) == (0, "checked", [str(SUNDAY)], [])
     machine.set_state(NEXT_MONDAY, BROKEN, "in_work", "row-of-the-task")
     exit_code, printed = machine.report(NEXT_MONDAY, "--send")
-    assert (exit_code, printed["output_state"], printed["days"], printed["reported"]) == (0, "checked", [], [])
+    assert (exit_code, printed["output_state"]) == (0, "nothing_due")
+    assert machine.send(NEXT_MONDAY + timedelta(6)) == []
+    assert len(machine.run.sent) == 1
+
+    assert machine.send(NEXT_MONDAY + timedelta(7)) == []
     assert len(machine.run.sent) == 2
     assert BROKEN in machine.run.sent[-1][1]
 
