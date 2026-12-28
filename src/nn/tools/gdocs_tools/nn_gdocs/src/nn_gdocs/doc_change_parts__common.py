@@ -31,6 +31,7 @@ class _Located:
     new_text: str = ""
     row_insert: bool = False  # a table_row_insert; several below the same row may share a point
     row_start: int | None = None  # of the row that a table_row_insert goes below or a table_row_delete deletes
+    goes_above_row: bool = False  # a table_row_insert below a header row, which goes in above the row that starts at start
     cells: list[str] | None = None  # the texts of the row that a table_row_delete deletes
     kind: str = ""  # what a paragraph_kind_set makes of its paragraph, whose first character is at start
     starts_line: bool = False  # a replace of text from the start of a paragraph on, or an insertion there

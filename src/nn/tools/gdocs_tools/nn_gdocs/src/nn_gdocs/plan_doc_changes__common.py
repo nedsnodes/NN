@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import bisect
+import math
 import sys
 from collections.abc import Callable, Collection, Mapping
 from dataclasses import dataclass, field, replace
@@ -353,7 +354,16 @@ def plan_doc_changes(
     appended = {i for i, _ in appends}
     # Rows stacked below one row go in last first: each lands directly below the anchor row, above the ones before it.
     # A paragraph's kind is set after every change from its first character on, and before anything is put in front of that.
-    key = lambda o: (o.start, o.start + 0.5 if o.kind else o.end, bool(appended & set(o.indices)), o.row_insert and o.indices[0])
+    # A new row goes in above an ordinary one before that one is deleted, since it is made like it.
+    for deletion in (o for o in plan.located if o.cells is not None):
+        rows_above = sum(o.goes_above_row and o.start == deletion.row_start for o in plan.located)
+        deletion.requests[0]["deleteTableRow"]["tableCellLocation"]["rowIndex"] += rows_above
+    key = lambda o: (
+        o.start,
+        o.start + 0.5 if o.kind else math.inf if o.goes_above_row else o.end,
+        bool(appended & set(o.indices)),
+        o.row_insert and o.indices[0],
+    )
     ordered = sorted(plan.located, key=key, reverse=True)
     for line_start, staying in sorted(losing_font.items(), reverse=True):  # after the changes of that line, and of lines put in at its start
         made = next((n for n, loc in enumerate(ordered) if loc.start < line_start), len(ordered))

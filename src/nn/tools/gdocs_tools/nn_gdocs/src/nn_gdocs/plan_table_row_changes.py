@@ -220,18 +220,28 @@ def _plan_table_cell_set(
 def _plan_table_row_insert(
     body: list[dict[str, Any]], at_index: int, cells: list[str], i: int, *, tab: str | None, char_starts: list[int], names: DocNameLinker | None
 ) -> _Located:
-    """Plan a new table row below the row holding doc index at_index, with its cells filled, as one write."""
+    """Plan a new table row below the row holding doc index at_index, with its cells filled, as one write. Below a header row, it goes below the last one."""
     for el in body:
-        for r, row in enumerate((el.get("table") or {}).get("tableRows") or []):
+        rows = (el.get("table") or {}).get("tableRows") or []
+        for r, row in enumerate(rows):
             if not row["startIndex"] <= at_index < row["endIndex"]:
                 continue
             width = len(row.get("tableCells") or [])
             if len(cells) != width:
                 raise ValueError(f"the table has {width} columns but cells has {len(cells)} entries")
-            new_row = row["endIndex"]
+            # Google makes the new row like the one that the request names. So a header row's new row goes in above the first ordinary row.
+            is_header = (row.get("tableRowStyle") or {}).get("tableHeader")
+            ordinary = next((n for n in range(r + 1, len(rows)) if not (rows[n].get("tableRowStyle") or {}).get("tableHeader")), None) if is_header else None
+            like = r if ordinary is None else ordinary
+            new_row = row["endIndex"] if ordinary is None else rows[ordinary]["startIndex"]
             table_loc: dict[str, Any] = {"index": el["startIndex"], **({"tabId": tab} if tab else {})}
             reqs: list[dict[str, Any]] = [
-                {"insertTableRow": {"tableCellLocation": {"tableStartLocation": table_loc, "rowIndex": r, "columnIndex": 0}, "insertBelow": True}}
+                {
+                    "insertTableRow": {
+                        "tableCellLocation": {"tableStartLocation": table_loc, "rowIndex": like, "columnIndex": 0},
+                        "insertBelow": ordinary is None,
+                    }
+                }
             ]
             # A new row is a row marker, then per cell a cell marker and an empty paragraph; fill the last cell first.
             for k in reversed(range(width)):
@@ -239,13 +249,13 @@ def _plan_table_row_insert(
                 if not plain:
                     continue
                 idx = new_row + 2 + 2 * k
-                # Google gives a new cell the font of the cell above it.
-                above = int(row["tableCells"][k]["content"][0]["startIndex"])
-                look = text_around(body, above, above)
-                above_text, *_ = build_char_index_map(row["tableCells"][k]["content"])
-                fits_green = bool(look.green_run) and above_text.strip("\n") == look.green_run
+                cell_like = rows[like]["tableCells"][k]  # the new cell gets its font
+                at = int(cell_like["content"][0]["startIndex"])
+                look = text_around(body, at, at)
+                text_like, *_ = build_char_index_map(cell_like["content"])
+                fits_green = bool(look.green_run) and text_like.strip("\n") == look.green_run
                 around = TextAround(is_code=look.is_code, green_run=look.green_run, replaces_green_run=fits_green)
-                find_names = _find_names_in_cell(names.at(around), row["tableCells"][k]) if names else find_no_names
+                find_names = _find_names_in_cell(names.at(around), cell_like) if names else find_no_names
                 reqs.append({"insertText": {"location": {"index": idx, **({"tabId": tab} if tab else {})}, "text": plain}})
                 reqs.extend(
                     _build_inline_link_style_requests(
@@ -260,7 +270,15 @@ def _plan_table_row_insert(
                 )
             new_text = "".join(parse_inline_links(c)[0] + "\n" for c in cells)
             return _Located(
-                [i], new_row, new_row, reqs, text_pos=bisect.bisect_left(char_starts, new_row), new_text=new_text, row_insert=True, row_start=row["startIndex"]
+                [i],
+                new_row,
+                new_row,
+                reqs,
+                text_pos=bisect.bisect_left(char_starts, new_row),
+                new_text=new_text,
+                row_insert=True,
+                row_start=row["startIndex"],
+                goes_above_row=ordinary is not None,
             )
     raise ValueError("the find text is not inside a table row; table_row_insert needs text from the row to insert below")
 
