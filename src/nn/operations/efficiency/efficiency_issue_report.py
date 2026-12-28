@@ -31,7 +31,7 @@ from nn.tools.program_run_summary.program_run_summary import sum_up_lines
 TOOL_NAME = "efficiency_issue_report"
 SENDER = "efficiency-issue-report"
 RECIPIENT = "efficiency_manager"
-ISSUES_FILE = ".local/state/NN_logs/operations/efficiency_issues.json"
+ISSUES_FILE = ".local/state/efficiency_issue_report/issues.json"
 STATES = ("new", "in_work", "fixed", "accepted")
 STATES_WITH_REASON = ("in_work", "accepted")
 EXIT_CODES = {"checked": 0, "nothing_due": 0, "set": 0, "not_sent": 1, "unknown_issue": 1, "send_unknown": 2}
@@ -72,9 +72,12 @@ def read_run_lines(folder: Path, since: date) -> tuple[dict[str, list[str]], lis
     """The lines of the runs that began on each day from since on, and the end lines of all runs from then on."""
     starts: dict[str, list[str]] = defaultdict(list)
     ends = []
-    for file in sorted(folder.glob("*.jsonl*")):
-        is_week = file.name.startswith("week_")
-        first = date.fromisoformat(file.name.removeprefix("week_")[:10])
+    weeks = {date.fromisoformat(file.name[5:15]): file for file in folder.glob("week_*.jsonl.gz")}
+    days = {date.fromisoformat(file.stem): file for file in folder.glob("????-??-??.jsonl")}
+    # program_run_summary deletes the daily files only after it has written the week's, so both can be there
+    left = {day: file for day, file in days.items() if day - timedelta(days=day.weekday()) not in weeks}
+    for first, file in sorted((weeks | left).items()):
+        is_week = first in weeks
         if first + timedelta(days=6 if is_week else 0) < since:
             continue
         text = gzip.decompress(file.read_bytes()).decode("utf-8", "replace") if is_week else file.read_text(encoding="utf-8", errors="replace")
@@ -176,7 +179,6 @@ def build_message(issues: dict[str, Issue], reported: list[str], listed: list[st
 @dataclass
 class IssueList:
     checked_until: date | None = None
-    weekly_sent: date | None = None  # when the last message with all open issues was due
     issues: dict[str, Issue] = field(default_factory=dict)
 
 
@@ -185,13 +187,12 @@ def read_issue_list(path: Path) -> IssueList:
         return IssueList()
     kept = json.loads(path.read_text(encoding="utf-8"))
     issues = {name: Issue(**issue) for name, issue in kept["issues"].items()}
-    return IssueList(date.fromisoformat(kept["checked_until"]), date.fromisoformat(kept["weekly_sent"]), issues)
+    return IssueList(date.fromisoformat(kept["checked_until"]), issues)
 
 
 def write_issue_list(path: Path, kept: IssueList) -> None:
     fields = {
         "checked_until": str(kept.checked_until),
-        "weekly_sent": str(kept.weekly_sent),
         "issues": {name: asdict(issue) for name, issue in kept.issues.items()},
     }
     write_file_atomically(path, json.dumps(fields, indent=1, ensure_ascii=False) + "\n", 0o600)
@@ -204,9 +205,12 @@ def set_issue_state(path: Path, name: str, state: str, reason: str, now: datetim
         output["reasons"].append(f"{path} has no issue {name}. It has: {', '.join(kept.issues) or 'none'}")
         return
     issue = kept.issues[name]
+    output["output_state"] = "set"
+    if (issue.state, issue.reason) == (state, reason):
+        return
     issue.state, issue.reason, issue.set_at = state, reason, now.isoformat(timespec="seconds")
     write_issue_list(path, kept)
-    output |= {"output_state": "set", "changed": True}
+    output["changed"] = True
 
 
 def check_days(home: Path, checkout: Path, gate_logs: Path, run: Runner, today: date, send: bool, output: dict[str, Any]) -> None:
@@ -214,12 +218,12 @@ def check_days(home: Path, checkout: Path, gate_logs: Path, run: Runner, today: 
     kept = read_issue_list(path)
     day = kept.checked_until or today - timedelta(days=1)
     days = [day + timedelta(days=number) for number in range((today - day).days)]
-    is_weekly_due = kept.weekly_sent is None or kept.weekly_sent < today - timedelta(days=today.weekday())
-    if not days and not is_weekly_due:
+    is_first_of_week = day < today - timedelta(days=today.weekday())  # no run has checked anything since Monday began
+    if not days:
         output["output_state"] = "nothing_due"
         return
-    reported = note_findings(kept.issues, find_issues(home, checkout, gate_logs, days, run)) if days else []
-    message = build_message(kept.issues, reported, list_open_issues(kept.issues, today) if is_weekly_due else [], today)
+    reported = note_findings(kept.issues, find_issues(home, checkout, gate_logs, days, run))
+    message = build_message(kept.issues, reported, list_open_issues(kept.issues, today) if is_first_of_week else [], today)
     output |= {"days": [str(day) for day in days], "reported": reported, "message": message}
     if not send:
         return
@@ -227,12 +231,15 @@ def check_days(home: Path, checkout: Path, gate_logs: Path, run: Runner, today: 
         outcome = run_send_named_agent_message(SENDER, RECIPIENT, message, run)
         if outcome.refused:
             output["output_state"] = "not_sent"
-            output["reasons"].append(f"{RECIPIENT} didn't get the message ({outcome.problem}). Nothing was saved, so the next run sends it again.")
+            output["reasons"].append(f"{RECIPIENT} didn't get the message ({outcome.problem}). No issue was saved, so the next run sends it again.")
+            if kept.checked_until is None:  # else tomorrow's run would begin a day later
+                write_issue_list(path, IssueList(day))
+                output["changed"] = True
             return
         if outcome.problem:
             output["output_state"] = "send_unknown"
             output["reasons"].append(f"{RECIPIENT} may or may not have got the message ({outcome.problem}). The issues are in {path}.")
-    kept.checked_until, kept.weekly_sent = today, today if is_weekly_due else kept.weekly_sent
+    kept.checked_until = today
     write_issue_list(path, kept)
     output["changed"] = True
 
