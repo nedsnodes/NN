@@ -377,6 +377,12 @@ def test_a_review_that_is_still_going_is_not_run_again_or_replaced(run, reviewer
     assert_says(result, "wait", reviewer, "push nothing", "run this command again")
 
 
+def test_a_dry_run_shows_the_reviews_that_the_head_already_has(run):
+    _, result, _ = run(posted("claude", YES), posted("codex", YES, OLD), argv=("--dry-run",))
+    (review,) = result["reviews"]
+    assert (review["reviewer"], review["verdict"], review["summary"]) == ("claude", YES, None) and review["review_url"]
+
+
 # An agy that isn't awaited
 
 
@@ -663,6 +669,13 @@ def test_a_pr_that_changes_during_the_reviews_is_not_approved(run, change, state
     assert (code, result["output_state"]) == (1, state) and result["reasons"]
     if state == "incomplete":
         assert_says(result, "push nothing", "run this command again")
+
+
+def test_a_pr_that_changes_during_the_reviews_need_not_wait_for_agy(run):
+    github = FakeGitHub()
+    _, result, _ = run(github=github, during=lambda _: setattr(github, "head", "d" * 40), agy_works=LATE)
+    assert result["output_state"] == "incomplete" and result["not_awaited"] == ["agy"]
+    assert_says(result, "don't wait", "push nothing", "run this command again")
 
 
 def test_a_closed_pr_gets_no_review(run):

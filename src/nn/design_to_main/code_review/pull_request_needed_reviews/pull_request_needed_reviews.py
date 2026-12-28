@@ -68,7 +68,7 @@ SECOND_FAMILY_TOOLS = {"codex": PULL_REQUEST_CODEX_REVIEW_TOOL, "agy": PULL_REQU
 STILL_RUNNING_TEXT = "is still going"  # the launcher's words when the same review of this PR was started elsewhere
 # One line for each commit whose author got the answer before agy's review. late_agy_finding_alert reads it.
 AGY_NOT_AWAITED_LOG_PATH = Path.home() / ".local" / "state" / "nn-agents" / "code-review" / "agy_not_awaited.jsonl"
-AGY_NOT_AWAITED_NOTE = " agy is still reviewing this commit. Don't wait for it: if it requests changes, you get a message that says what to do."
+AGY_NOT_AWAITED_NOTE = " agy's review is still running. Don't wait for it: if it requests changes, you get a message that says what to do."
 AGY_BUSY_REASON = "agy was still busy with a review of this PR that began earlier, so it wasn't started again. Don't wait for it: the merge doesn't need it."
 VERDICTS = ("approve", "request_changes")
 MERGEABLE_READS = 5  # GitHub often works out whether a PR conflicts only after the first question
@@ -400,6 +400,7 @@ def run_needed_reviews(
     needed = find_missing_reviewers(state)
     if result.dry_run:
         result.output_state, result.planned, result.changed = "planned", needed, bool(needed)
+        result.reviews = list_reviews(state, {})
         return
 
     agy = UnawaitedReview(repo, number, start) if "agy" in needed and not is_agy_awaited(state) else None
@@ -433,7 +434,7 @@ def run_needed_reviews(
     if (pr["head"]["sha"], pr["base"]["ref"]) != (head, base):
         result.output_state = "incomplete"
         result.reasons.append(f"the PR moved from {head[:7]} on {base} to {pr['head']['sha'][:7]} on {pr['base']['ref']} during the reviews")
-        result.next_step = "Run this command again, and push nothing while it runs."
+        result.next_step = "Run this command again, and push nothing while it runs." + (AGY_NOT_AWAITED_NOTE if result.not_awaited else "")
         return
     state = build_review_state(pr, reviews)
     summaries = {name: answer.get("summary") for name, answer in answers.items()}

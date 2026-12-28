@@ -82,7 +82,8 @@ def test_found_exits_0_with_the_rows_and_totals(report):
 
 def test_no_merged_pr_exits_1_without_totals(report):
     code, result = report(FakeGitHub())
-    assert (code, result["output_state"], result["pull_requests"]) == (1, "none", 0) and "totals" not in result
+    assert (code, result["output_state"], result["pull_requests"]) == (1, "none", 0)
+    assert result["rows"] == [] and "totals" not in result
 
 
 def test_repo_is_searched_and_named(report):
