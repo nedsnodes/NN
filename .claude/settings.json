@@ -83,6 +83,15 @@
         ]
       },
       {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "~/NN/.venv/bin/python ~/NN/src/nn/operations/maintenance/session_state_save/session_state_save_hook.py 2>/dev/null || true",
+            "async": true
+          }
+        ]
+      },
+      {
         "matcher": "compact",
         "hooks": [
           {

@@ -109,7 +109,7 @@ _WRAPPERS = frozenset({"timeout", "env", "time", "nice", "sudo", "bash", "sh", "
 _SHELL_SYNTAX = frozenset({"true", "false", "done", "fi", "for", "while", "if", "export", "set", "sleep"})
 _PRINTERS = frozenset({"cd", "echo", "printf", "test", "["})
 _READERS = frozenset({"tail", "head", "grep", "jq", "sed", "awk", "wc", "sort", "uniq", "cat", "tr", "cut", "xargs", "json.tool"})
-_VALUE_FLAGS = frozenset({"--account", "--repo", "-R", "-C", "--project", "--directory"})
+_VALUE_FLAGS = frozenset({"--account", "-a", "--repo", "-R", "-C", "--project", "--directory"})
 # The start of a hook's refusal before its reason. It would take most of a signature, so that refusals for different reasons look alike.
 # Claude Code records a refusal by the hook on SendMessage without "PreToolUse:", and an agent's name comes before its reason.
 _HOOK_REFUSAL_START = re.compile(
@@ -118,6 +118,7 @@ _HOOK_REFUSAL_START = re.compile(
 _QUOTED = re.compile(r"\"(?:[^\"\\]|\\.)*\"|'[^']*'", re.DOTALL)
 # NAME=PROGRAM, NAME="PROGRAM OPTIONS" or NAME='PROGRAM OPTIONS', as in G="$HOME/bin/nn-gdocs --account claude".
 _VARIABLE_SET = re.compile(r"(?:^|[;&|\s])(\w+)=(?:\"([^\"\n]*)\"|'([^'\n]*)'|([^\s;&|\"']+))")
+_QUOTED_VARIABLE = re.compile(r"\"(\$\{?\w+\}?)\"")
 _VARIABLE_USED = re.compile(r"\$(?:(\w+)|\{(\w+)\})(?=\s|$)")
 
 
@@ -149,7 +150,7 @@ def name_command(tool: str, tool_input: str) -> str:
         return tool
     script = strip_heredocs(tool_input)
     values = {name: double or single or bare for name, double, single, bare in _VARIABLE_SET.findall(script)}
-    script = _VARIABLE_USED.sub(lambda m: values.get(m.group(1) or m.group(2), m.group()), _QUOTED.sub("''", script))
+    script = _VARIABLE_USED.sub(lambda m: values.get(m.group(1) or m.group(2), m.group()), _QUOTED.sub("''", _QUOTED_VARIABLE.sub(r"\1", script)))
     script = re.sub(r"\S*python3?\s+-m\s+json\.tool", "json.tool", script)
     steps = [step.split() for step in re.split(r"&&|\|\||;|\||\n", script) if step.split()]
     if not steps:

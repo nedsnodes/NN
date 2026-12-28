@@ -1,10 +1,11 @@
 """Before a call that changes a doc or a pull request, commits or pushes, save the files that a test needs to reopen the session there.
 
-A PreToolUse hook on Bash and the nn-gdocs tools, only for named agents on ned-box. Files saved: the agent's temporary files, and the uncommitted and untracked files of its worktree,
+A PreToolUse hook on Bash and the nn-gdocs tools, and a SessionStart hook in the background, so that no call waits for a session's first save, which
+is the largest. Only for named agents on ned-box. Files saved: the agent's temporary files, and the uncommitted and untracked files of its worktree,
 if they changed since the session's last save. They go to ~/.local/state/nn-agents/agent_temp_files_kept/session_SESSION/TIME.tar.gz, and each
 such call gets a line in moments.jsonl beside it. Everything else can be got from the transcript, Git or Google's versions.
 agent_temp_files_delete deletes both after 90 days. The hook never stops a call: if it fails, it adds a line to
-~/.local/state/nn-agents/maintenance_manager/session-state-save-errors.log.
+~/.local/state/nn-agents/maintenance_manager/session_state_save_errors.log.
 """
 
 from __future__ import annotations
@@ -23,10 +24,11 @@ _MOMENT = re.compile(
     r"\bgit\b[^|;&\n]*\s(?:commit|push|merge|cherry-pick|revert)(?![\w-])"
     r"|\bgh\s+pr\s+(?:create|edit|ready|comment|merge|close|reopen|review|update-branch)\b"
     r"|\bgh\s+api\b[^|;&\n]*\s(?:(?:-X|--method)[\s=]*(?:POST|PATCH|PUT|DELETE)|-[fF]|--field|--raw-field|--input)\b"
-    r"|\btask_to_pull_request\s+open\b|\bnn-merge-gate\s+merge\b"
+    r"|\btask_to_pull_request\s+open\b|\bpull_request_workflow_push\b"
+    r"|(?:\bnn-merge-gate|\$\{?\w+\}?)\"?\s+(?:merge|needed-reviews|review|codex-review|agy-review)(?![\w-])"
     r"|\b(?:doc_change_list_apply|doc_draft_apply|edit-(?:replace|replace-all|insert|append|link)|suggest-(?:replace|insert)|entry-post|format-tables"
     r"|link_doc_names|(?:accept|reject|delete)-suggestion|delete-dead-threads|notified_agents_change|doc_(?:owner_set|full_review_record|approval_record))\b"
-    r"|(?:nn-gdocs|\$\{?\w+\}?)\"?(?:\s+--account[\s=]+\w+)?\s+(?:comment|reply|create|rename|trash)\s"
+    r"|(?:nn-gdocs|\$\{?\w+\}?)\"?(?:\s+(?:--account|-a)[\s=]+\w+)?\s+(?:comment|reply|create|rename|trash)\s"
 )
 _READING_TOOL = re.compile(r"mcp__nn-gdocs__gdocs_(?:read|whoami|list_folder|probe_doc|export_md)$")
 _FILE_MAX_BYTES = 1_000_000
@@ -44,6 +46,7 @@ def read_git(worktree: Path, *arguments: str) -> str:
 
 
 def save_moment(call: dict[str, Any], home: Path, worktree: Path, temp: Path, now: datetime) -> None:
+    from nn.common.atomic_file_write__common import write_file_atomically
     from nn.operations.maintenance.files_keep__common import KEPT_TAR_NAME, list_files_to_keep, save_kept_files, select_files_to_keep
 
     folder = home / ".local/state/nn-agents/agent_temp_files_kept" / f"session_{call['session_id']}"
@@ -58,7 +61,11 @@ def save_moment(call: dict[str, Any], home: Path, worktree: Path, temp: Path, no
             name_time = max(now, datetime.strptime(saves[-1]["tar"], KEPT_TAR_NAME).replace(tzinfo=UTC) + timedelta(seconds=1))
         target = folder / name_time.strftime(KEPT_TAR_NAME)
 
-        files = list_files_to_keep(temp, _FILE_MAX_BYTES, since)[0]
+        # The temporary files at the session's last moment: a new path is saved even if its file is old, as in a renamed folder.
+        temp_paths_file = folder / "temp_paths.json"
+        old_temp_paths = set(json.loads(temp_paths_file.read_text(encoding="utf-8"))) if temp_paths_file.exists() else set()
+        temp_paths = set(list_files_to_keep(temp, _FILE_MAX_BYTES)[0])
+        files = sorted(temp_paths - old_temp_paths | set(select_files_to_keep(sorted(temp_paths), _FILE_MAX_BYTES, since)[0]))
         already = earlier[-1]["uncommitted"] if earlier else {}
         uncommitted: dict[str, str] = {}  # where each file is: the name of a tar file, "deleted" or "left_out"
         for path in list_uncommitted_files(worktree):
@@ -78,33 +85,37 @@ def save_moment(call: dict[str, Any], home: Path, worktree: Path, temp: Path, no
         moment = {
             "time": now.isoformat(),
             "session_id": call["session_id"],
-            "tool_use_id": call["tool_use_id"],
+            "tool_use_id": call.get("tool_use_id"),
             "saved_new": bool(files),
             "tar": target.name if files else saves[-1]["tar"] if saves else None,
             "worktree": str(worktree),
             "head": head,
             "branch": branch,
             "uncommitted": uncommitted,
+            "temp_gone": sorted(os.path.relpath(path, home) for path in old_temp_paths - temp_paths),
         }
         moments.write(json.dumps(moment) + "\n")
+        write_file_atomically(temp_paths_file, json.dumps(sorted(temp_paths)), 0o600)
 
 
 def run_session_state_save_hook(call: dict[str, Any], home: Path, environment: dict[str, str], now: datetime) -> None:
-    if call["tool_name"] == "Bash":
+    if call["hook_event_name"] == "SessionStart":
+        is_moment = True
+    elif call["tool_name"] == "Bash":
         is_moment = _MOMENT.search(str(call["tool_input"].get("command") or "").replace("\\\n", " ")) is not None
     else:
         is_moment = not _READING_TOOL.match(call["tool_name"])
     if not is_moment:
         return
-    temp = Path(environment.get("TMPDIR", ""))
+    temp = Path(environment.get("CLAUDE_CODE_TMPDIR", ""))  # Claude's own process has no TMPDIR, only its shell commands do
     if temp.parent == home / ".local/state/nn-agents/claude_tmp":  # a named agent on ned-box
         try:
             save_moment(call, home, Path(environment["CLAUDE_PROJECT_DIR"]), temp, now.astimezone(UTC))
         except Exception as error:  # noqa: BLE001
-            log = home / ".local/state/nn-agents/maintenance_manager/session-state-save-errors.log"
+            log = home / ".local/state/nn-agents/maintenance_manager/session_state_save_errors.log"
             log.parent.mkdir(parents=True, exist_ok=True)
             with log.open("a", encoding="utf-8") as lines:
-                lines.write(f"{now.isoformat()} {call['session_id']} {call['tool_use_id']} {type(error).__name__}: {error}\n")
+                lines.write(f"{now.isoformat()} {call['session_id']} {call.get('tool_use_id')} {type(error).__name__}: {error}\n")
 
 
 if __name__ == "__main__":
