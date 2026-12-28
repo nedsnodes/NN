@@ -22,5 +22,5 @@ exit_code=$?
 [ $exit_code = 255 ] || exit $exit_code
 reason="ssh to ned-box failed or lost the connection, so there is no answer, though the question may have reached documentation-expert. Search the docs yourself (grep -ril --include='*.md' -e WORD ~/NN/*.md ~/NN/src/nn ~/NN/.agents/skills/merge) and carry on."
 echo "ask_docs: $reason" >&2
-echo "{\"output_state\": \"error\", \"passed_on\": null, \"refresh_started\": null, \"reasons\": [\"$reason\"], \"warnings\": []}"
+echo "{\"output_state\": \"error\", \"passed_on\": null, \"refresh_action\": null, \"reasons\": [\"$reason\"], \"warnings\": []}"
 exit 2
