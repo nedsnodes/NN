@@ -222,10 +222,11 @@ def find_merge_blockers(pr: dict, reviews: list[dict], checks: list[dict], *, ch
         elif review["state"] == "DISMISSED":
             blockers.append(f"{REVIEW_APPROVER_LOGIN}'s review was dismissed: run pull_request_mini_agent_review on the head {head[:7]}")
         elif review.get("commit_id") == head:
-            blockers.append(f"{REVIEW_APPROVER_LOGIN}'s latest review asks for changes to the head {head[:7]}: fix them in a new commit and get it reviewed")
+            blockers.append(f"{REVIEW_APPROVER_LOGIN}'s latest review asks for changes to the head {head[:7]}: settle its findings as the merge skill says")
         else:
             blockers.append(
-                f"{REVIEW_APPROVER_LOGIN}'s latest review asks for changes to an older commit: run pull_request_mini_agent_review on the head {head[:7]}"
+                f"{REVIEW_APPROVER_LOGIN}'s latest review asks for changes to an older commit, not the head {head[:7]}: "
+                f"run {MERGE_GATE_COMMAND} needed-reviews {pr['number']}"
             )
     other_family_approvers = set(OTHER_FAMILY_APPROVERS) & set(approvers)
     agy = PULL_REQUEST_AGY_REVIEW_TOOL
