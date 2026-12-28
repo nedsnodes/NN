@@ -1084,6 +1084,23 @@ def test_a_private_file_that_a_commit_only_renames_or_puts_in_the_place_of_anoth
     assert refused_as_private(private_machine.push(f"{ME}/task", check=False), commit[:7], "new.bin", changed[:7])
 
 
+def test_a_merge_may_bring_a_published_private_file_but_not_add_one_itself(private_machine):
+    private_machine.git(private_machine.worktree, "switch", "-qc", f"{ME}/base")
+    commit_files(private_machine, theirs__bin=PRIVATE_FILE)
+    private_machine.push("--no-verify", "HEAD:main")
+    private_machine.git(private_machine.worktree, "switch", "-q", f"{ME}/task")
+    commit_files(private_machine, mine="x\n")
+    private_machine.git(private_machine.worktree, "merge", "-q", "--no-commit", "origin/main", agent=ME)
+    commit = commit_files(private_machine, "merge", copy__bin=PRIVATE_FILE)
+    assert len(private_machine.git(private_machine.worktree, "rev-parse", "HEAD^@").stdout.split()) == 2
+    done = private_machine.push(f"{ME}/task", check=False)
+    assert refused_as_private(done, commit[:7], "copy.bin") and "theirs.bin" not in done.stderr
+    private_machine.git(private_machine.worktree, "rm", "-q", "copy.bin")
+    private_machine.git(private_machine.worktree, "commit", "-q", "--amend", "--no-edit", agent=ME)
+    private_machine.push(f"{ME}/task")
+    assert private_machine.remote() == private_machine.head(private_machine.worktree)
+
+
 def test_the_steps_of_the_refusal_take_everything_private_out(private_machine):
     commit_files(private_machine, clean="x\n")
     commit = commit_files(private_machine, f"for {PRIVATE_NAME}", **{f"{PRIVATE_NAME}__txt": f"{PRIVATE_NAME}\n", "a__txt": f"{PRIVATE_NAME}\n"})
