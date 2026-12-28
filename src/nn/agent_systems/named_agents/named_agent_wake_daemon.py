@@ -7,10 +7,12 @@ decides whether to send again.
 
 It starts nothing while the agent runs, or while named_agent_park ends its session (tmux session NAME-park exists).
 
-It reads the agents in nn-agents.json when it starts, and again within about a minute of a change. If it can't use the
-changed file, it keeps the agents it has and alerts a manager. When its own code changed, it starts afresh in the same
-process, once no request is waiting and nn-agents.json can be used (daemon_loop__common). The state file and the lock file beside it only keep a second
-daemon from serving the same requests: what the state file holds is never read.
+It reads the agents in nn-agents.json when it starts, and again as soon as the file changes. If it can't use the changed
+file, it keeps the agents that it knows and alerts a manager. When its own code changed, it starts afresh in the same
+process, once no request is waiting and nn-agents.json can be used (daemon_loop__common).
+
+The state file and the lock file beside it only keep a second daemon from serving the same requests: what the state file
+holds is never read.
 
 Stdout has one JSON object per line for each event: kind "woke", "wake_refused" or "error". The daemon runs until it is
 stopped: exit 130 on Ctrl-C, or 2 on an error, which also alerts a manager unless the config was the problem.
@@ -52,7 +54,6 @@ DAEMON_ALERT_SENDER = "named_agent_wake_daemon"
 DEFAULT_NN_AGENTS_CONFIG_PATH = nn_agents_config_path()
 DEFAULT_WAKE_DAEMON_STATE_PATH = Path.home() / ".local" / "state" / "nn-agents" / "named_agent_wake_daemon_state.json"
 WAKE_REQUESTS_INTERVAL_S = 1.0
-CONFIG_LOOK_INTERVAL_S = 60.0
 TMUX_TIMEOUT_S = 15
 NAMED_AGENT_START_SUBPROCESS_TIMEOUT_S = 180
 
@@ -86,22 +87,16 @@ def load_named_agent_wake_daemon_config(path: Path) -> dict[str, str]:
 class WatchedConfig:
     """The agents in nn-agents.json, read again when the file changes. One that can't be used changes nothing, and is told once."""
 
-    def __init__(self, agents: dict[str, str], path: Path | None, wall_time: Callable[[], float]) -> None:
+    def __init__(self, agents: dict[str, str], path: Path | None) -> None:
         """agents is what path holds now. Without path, they stay as they are."""
         self.agents = agents
         self._path = path
-        self._wall_time = wall_time
-        self._last_look = wall_time()
         self._file_time = read_file_time(path) if path else None
         self.is_usable = True
 
     def look(self) -> str | None:
-        """Read the file if it changed. Returns what is wrong with it, only at the look that finds it. Looks at most once in CONFIG_LOOK_INTERVAL_S."""
-        if self._path is None or self._wall_time() - self._last_look < CONFIG_LOOK_INTERVAL_S:
-            return None
-        self._last_look = self._wall_time()
-        file_time = read_file_time(self._path)
-        if file_time == self._file_time:
+        """Read the file if it changed. Returns what is wrong with it, only at the look that finds it."""
+        if self._path is None or (file_time := read_file_time(self._path)) == self._file_time:
             return None
         self._file_time = file_time
         try:
@@ -114,14 +109,17 @@ class WatchedConfig:
 
 
 def alert_config_unusable(problem: str, agents: dict[str, str], state_file: Path, log: Callable[[str], None], run: CommandRunner) -> None:
-    """The alert finds its recipients in a config, so it gets one with the agents that the daemon still knows."""
+    """The alert finds its recipients in a config, so it gets one with the agents that the daemon still knows.
+
+    It reaches only a manager that is running: while the real nn-agents.json is broken, named_agent_message_wake_hook can't ask for a start.
+    """
     alert_config = state_file.with_name(f"{state_file.stem}_alert_agents.json")
     try:
         write_file_atomically(alert_config, json.dumps({"agents": {name: {"github_account": account} for name, account in agents.items()}}), 0o600)
     except OSError as error:
         log(f"can't write {alert_config}, so no manager is told: {error}")
         return
-    text = f"{TOOL_NAME} goes on with the agents it already knew, because it can't use the changed config. Correct the file: it is then read within about a minute. {problem}"
+    text = f"{TOOL_NAME} goes on with the agents it already knew, because it can't use the changed config. Correct the file: it is then read at once. {problem}"
     start_named_agent_alert(DAEMON_ALERT_SENDER, text, alert_config, log, run=run)
 
 
@@ -194,7 +192,7 @@ def run_named_agent_wake_daemon(
     replace: Callable[[str], NoReturn] = replace_this_program,
 ) -> NoReturn:
     """Serve wake requests until something stops it. config is what load_named_agent_wake_daemon_config read from config_file, which is read again when it changes."""
-    watched = WatchedConfig(config, config_file, wall_time)
+    watched = WatchedConfig(config, config_file)
     run = with_sign_of_life(run, tell_alive)
     loaded_code = loaded_code or LoadedCode()
 
@@ -221,7 +219,7 @@ def run_named_agent_wake_daemon(
             refuse(
                 request,
                 "unknown_agent",
-                "it isn't in the nn-agents.json that the daemon last read. If it was added less than 2 minutes ago, send again then. Otherwise tell agent_systems_manager.",
+                "it isn't in the nn-agents.json that the daemon last read. Tell agent_systems_manager.",
             )
             return
         try:
@@ -256,13 +254,10 @@ def run_named_agent_wake_daemon(
                 serve(request)
         return not requests
 
-    def look_for_changes(nothing_waits: bool) -> None:
+    def look_at_config() -> None:
         if problem := watched.look():
             log(problem)
             alert_config_unusable(problem, watched.agents, state_file, log, run)
-        # started_for is lost in a fresh start, and a daemon that can't read its config would stay stopped.
-        if loaded_code.is_new_code_ready() and nothing_waits and watched.is_usable:
-            replace(TOOL_NAME)  # from inside the loop, so that the daemon's pid file, which stays right, isn't deleted
 
     requests_folder = wake_requests_folder(state_file)
     with _lock_state_file(state_file):
@@ -273,12 +268,15 @@ def run_named_agent_wake_daemon(
         try:
             while True:
                 tell_alive()
+                look_at_config()
                 nothing_waits = False
                 try:
                     nothing_waits = serve_all()
                 except OSError as exc:  # the folder can't be read or written just now; the next look tries again
                     log(f"can't use {requests_folder}: {exc}")
-                look_for_changes(nothing_waits)
+                # started_for is lost in a fresh start, and a daemon that can't read its config would stay stopped.
+                if loaded_code.is_new_code_ready() and nothing_waits and watched.is_usable:
+                    replace(TOOL_NAME)  # from inside the loop, so that the daemon's pid file, which stays right, isn't deleted
                 sleep(WAKE_REQUESTS_INTERVAL_S)
         finally:
             (requests_folder / DAEMON_PID_FILE_NAME).unlink(missing_ok=True)
