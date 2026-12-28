@@ -1,8 +1,8 @@
 [Unit]
-Description=Daily, stop programs left running for nothing
+Description=Hourly, stop programs left running for nothing
 
 [Timer]
-OnCalendar=*-*-* 03:00:00
+OnCalendar=hourly
 RandomizedDelaySec=300
 Persistent=true
 

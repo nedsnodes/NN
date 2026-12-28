@@ -55,7 +55,19 @@ TOOL_CALL_LOG = ".local/state/nn-agents/agent_tool_call_check.jsonl"  # only its
 PROGRAM_RUN_FILE = re.compile(r"\d{4}-\d{2}-\d{2}\.jsonl")
 PROGRAM_RUN_FILES_COPIED = 7
 # identity_and_security_manager must approve each new field.
-PROGRAM_RUN_FIELDS = ("at", "run", "program", "started_by", "checkout", "seconds", "cpu_seconds", "cpu_seconds_of_children", "exit_code")
+PROGRAM_RUN_FIELDS = (
+    "at",
+    "run",
+    "program",
+    "started_by",
+    "session",
+    "started_by_run",
+    "checkout",
+    "seconds",
+    "cpu_seconds",
+    "cpu_seconds_of_children",
+    "exit_code",
+)
 PROGRAM_INSTRUCTIONS = {
     ".claude/CLAUDE.md": "claude-CLAUDE.md",
     ".gemini/config/GEMINI.md": "gemini-GEMINI.md",

@@ -1,8 +1,8 @@
 """Stop programs on ned-box that were left running for nothing, and report others that a person should look at.
 
 Only an exact rule stops a program: a Claude app session unused for 3 days with what it started; an orphaned Google Docs
-server or watcher; gvfsd-http grown over 300 MB; an orphaned test or NN tool that is a day old. Each gets SIGTERM, never
-SIGKILL. Everything else that looks wrong is only reported. maintenance__contract, section 13, has the rules.
+server or watcher; gvfsd-http grown over 300 MB; an orphaned test or NN tool that is a day old; a worker whose program is
+gone. Each gets SIGTERM, never SIGKILL. Everything else that looks wrong is only reported. maintenance__contract, section 13, has the rules.
 
 Without --apply it stops, sends and writes nothing.
 """
@@ -32,6 +32,7 @@ RECIPIENT = "maintenance_manager"
 SESSION_UNUSED_FOR = timedelta(days=3)
 GDOCS_HELPER_MIN_AGE = timedelta(hours=1)
 NN_LEFTOVER_MIN_AGE = timedelta(hours=24)
+WORKER_MIN_AGE = timedelta(minutes=10)
 GVFSD_HTTP = "/usr/libexec/gvfsd-http"
 GVFSD_HTTP_MAX_MB = 300
 LARGE_MB = 500
@@ -48,6 +49,14 @@ EDITORS = {"gnome-text-editor", "gedit", "code", "cursor", "vim", "vi", "nvim", 
 SYSTEM = {"tmux", "sshd", "sshd-session", "systemd"}
 APP_SESSION = "claude-app-session"
 SESSIONS = {"claude", "codex", APP_SESSION}
+
+# How the workers of Python's process pools and of pytest-xdist start. Their parent alone can use what they do. If it is killed, they go on, at full
+# speed if they hang. Python's resource tracker isn't here: it ignores SIGTERM, and ends once they are gone.
+WORKER_CODE = (
+    "import sys; from multiprocessing.forkserver import main; main(",
+    "from multiprocessing.spawn import spawn_main; spawn_main(",
+    "import sys;exec(eval(sys.stdin.readline()))",
+)
 
 Runner = Callable[..., subprocess.CompletedProcess]
 
@@ -99,8 +108,9 @@ class PythonTarget:
     arguments: tuple[str, ...]
 
 
-def find_python_target(argv: tuple[str, ...]) -> PythonTarget | None:
-    """None if argv isn't python's, or if python runs code from -c or its input."""
+def read_python_command(argv: tuple[str, ...]) -> tuple[str, str, tuple[str, ...]] | None:
+    """What a python command runs: "c", "m" or "script", then the code, module or path, then the arguments that it gets. None if argv isn't python's, or
+    if python reads its input."""
     if not is_python(_first_word(argv[0])):
         return None
     rest = list(argv[1:])
@@ -109,14 +119,21 @@ def find_python_target(argv: tuple[str, ...]) -> PythonTarget | None:
         if argument == "-":
             return None
         if not argument.startswith("-"):
-            return PythonTarget(argument.rpartition("/")[2], False, tuple(rest))
+            return "script", argument, tuple(rest)
         elif not argument.startswith("--") and (option := re.search(r"[cmWX]", argument)):  # these four take a value, here or next
             value = argument[option.end() :] or (rest.pop(0) if rest else "")
-            if option[0] == "c":
-                return None
-            if option[0] == "m":
-                return PythonTarget(value, True, tuple(rest))
+            if option[0] in "cm":
+                return option[0], value, tuple(rest)
     return None
+
+
+def find_python_target(argv: tuple[str, ...]) -> PythonTarget | None:
+    """None if argv isn't python's, or if python runs code from -c or its input."""
+    command = read_python_command(argv)
+    if command is None or command[0] == "c":
+        return None
+    kind, name, arguments = command
+    return PythonTarget(name if kind == "m" else name.rpartition("/")[2], kind == "m", arguments)
 
 
 def name_program(process: Process, paths: LeftoverPaths) -> str:
@@ -134,6 +151,17 @@ def name_program(process: Process, paths: LeftoverPaths) -> str:
 
 def is_python(name: str) -> bool:
     return re.fullmatch(r"python[\d.]*", name) is not None
+
+
+def is_wrapper(process: Process) -> bool:
+    """Whether it is a shell, uv or python, which only waits for what it started, or may."""
+    name = _first_word(process.argv[0])
+    return name in SHELLS or name == "uv" or is_python(name)
+
+
+def is_worker(process: Process) -> bool:
+    command = read_python_command(process.argv)
+    return command is not None and command[0] == "c" and command[1].startswith(WORKER_CODE)
 
 
 class ProcessTable:
@@ -187,10 +215,14 @@ class ProcessTable:
             wrapper = _first_word(parent.argv[0])
             if parent.pid == 1 or (wrapper == "systemd" and "--user" in parent.argv):
                 return process.unit == "fleet-tmux.service" or re.fullmatch(r"session-c?\d+\.scope", process.unit) is not None
-            if not (wrapper in SHELLS or wrapper == "uv" or is_python(wrapper)):
+            if not is_wrapper(parent):
                 return False
             process = parent
         return False
+
+    def is_worker_without_program(self, process: Process) -> bool:
+        above = (parent for parent in self.list_ancestors(process.pid) if is_wrapper(parent))
+        return is_worker(process) and self.is_orphaned(process) and all(is_worker(parent) for parent in above)
 
     def find_session(self, process: Process) -> int | None:
         return next((parent.pid for parent in self.list_ancestors(process.pid) if self.program(parent) in SESSIONS), None)
@@ -231,6 +263,8 @@ def find_single_rule(process: Process, table: ProcessTable) -> str | None:
     """The rule, other than app_session_idle, by which this process should stop."""
     if process.argv[0] == GVFSD_HTTP:
         return "gvfsd_http_large" if process.mb > GVFSD_HTTP_MAX_MB else None
+    if process.age >= WORKER_MIN_AGE and table.is_worker_without_program(process):
+        return "worker_orphaned"
     target = find_python_target(process.argv)
     if target is None:
         return None
