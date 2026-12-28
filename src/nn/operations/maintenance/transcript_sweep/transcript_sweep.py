@@ -20,6 +20,7 @@ from typing import Any
 from nn.common.claude_api_price__common import price_turn
 from nn.common.command_frame__common import ToolArgumentParser, print_tool_output
 from nn.common.transcript_read__common import TranscriptRoot, default_roots, list_transcripts, redact
+from nn.operations.maintenance.transcript_sweep.python_file_writes import writes_file_in_python
 
 _TOOL_NAME = "transcript_sweep"
 
@@ -118,7 +119,7 @@ _GATE_APP_READ = re.compile(
     r"\s+--\s+gh\s+api\s+([\w/{][\w./{}:-]*(\?[\w=,.-]+(&[\w=,.-]+)*)?|'[\w/{][^'\s]*'|\"[\w/{][^\"\s$`\\]*\")"
     r"(\s+--jq\s+('[^']*'|[\w.]+|\"[^\"$`\\]*\"))?"
     r"(\s+2>(&1|/dev/null))?"
-    r"(\s*\|\s*(tail|head)\s+-n?\s*\d+)?\s*"
+    r"(\s*\|\s*(tail|head)(\s+-(\d+|[nc]\s*[+-]?\d+))?)?\s*"
 )
 # A shell list separator (;, && or ||) outside quotes; a lone & or | stays inside its command.
 _LIST_SEPARATOR_OR_QUOTED = re.compile(r"""'[^']*'|"(?:[^"\\]|\\.)*"|;|&&|\|\|""")
@@ -395,7 +396,7 @@ def find_actions_needing_user_approval(tool_name: str, tool_input: dict[str, Any
     code = "\n".join(_raw_command_lines(command)) if _GDOCS_TEXT_CALL.search(command) else command
     if not edits_worktree_source:
         found += [name for name, pattern in _APPROVAL_BODY_PATTERNS if pattern.search(code)]
-    if _GUARDED_FILE.search(code) and re.search(r"write_text\(|json\.dump\(|open\([^)]*[\"'][wa]", code):
+    if writes_file_in_python(code, _GUARDED_FILE):
         found.append("settings, keys or schedules written")
     return sorted(set(found))
 

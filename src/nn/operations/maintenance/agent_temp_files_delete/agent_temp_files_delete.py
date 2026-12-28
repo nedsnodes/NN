@@ -113,7 +113,15 @@ def describe_not_kept(name: str, error: OSError) -> str:
 
 
 def find_expired_kept_files(kept: Path, now: datetime) -> list[Path]:
-    return [file for file in sorted(kept.glob("*/*.tar.gz")) if now - datetime.strptime(file.name, KEPT_TAR_NAME).replace(tzinfo=UTC) > KEPT_FOR]
+    """The tar files over 90 days old. A folder of session_state_save_hook goes as a whole, because its later moments need its first tar files."""
+    expired: list[Path] = []
+    for folder in sorted(kept.glob("*/")):
+        moments = folder / "moments.jsonl"
+        if not moments.exists():
+            expired += [file for file in sorted(folder.glob("*.tar.gz")) if now - datetime.strptime(file.name, KEPT_TAR_NAME).replace(tzinfo=UTC) > KEPT_FOR]
+        elif now - datetime.fromtimestamp(moments.stat().st_mtime, UTC) > KEPT_FOR:
+            expired.append(folder)
+    return expired
 
 
 def run_agent_temp_files_delete(paths: AgentTempFilesPaths, run: Runner, now: datetime, dry_run: bool) -> dict[str, Any]:
@@ -170,7 +178,10 @@ def run_agent_temp_files_delete(paths: AgentTempFilesPaths, run: Runner, now: da
     changed = bool(due or expired) or closed != before
     if not dry_run:
         for file in expired:
-            os.unlink(file)
+            if os.path.isdir(file):
+                shutil.rmtree(file)
+            else:
+                os.unlink(file)
         deleted = []
         for name in due:
             if files_to_keep[name]:

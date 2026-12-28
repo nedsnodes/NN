@@ -48,7 +48,7 @@ IN_WINDOW = "2026-12-09T12:00:00.000Z"
         ("python3 -c \"import json; print(json.load(open('x'))['k'])\"", "python -c"),
         ("for a in x y; do\n  ls ~/foo/$a\ndone", "ls"),
         ("cd x && python3 - <<'EOF'\nimport os; os.listdir('a && b')\nEOF", "python3"),
-        ("echo hi; true", "shell"),
+        ("echo hi; true", "echo"),
     ],
 )
 def test_name_command_names_the_program_that_ran(command, expected):
@@ -828,6 +828,31 @@ def test_a_repeat_is_new_unless_half_its_calls_match_a_reported_mistake(tmp_path
         (("ls a", "Exit code 2 ⏎ one"), ("ls b", "Exit code 2 ⏎ two words"), False),
         (("ls a", "Exit code 2 ⏎ one"), ("ls a", "Exit code 3 ⏎ one"), True),
         (("ls a", "Exit code 2 ⏎ one"), ("cp a", "Exit code 2 ⏎ one"), True),
+        # which program a Bash call counts under
+        (("uv run python -m nn.x.y read a", "Exit code 2 ⏎ one"), ("cd ~/NN && python3 -m nn.x.y write b | tail -5", "Exit code 2 ⏎ two"), False),
+        (("python -m nn.x.y", "Exit code 2 ⏎ one"), ("python -m nn.x.z", "Exit code 2 ⏎ one"), True),
+        (("python -m nn.x.y; python -m nn.x.z", "Exit code 2 ⏎ one"), ("python -m nn.x.z", "Exit code 2 ⏎ two"), False),
+        (("gh api x | python3 -m json.tool", "Exit code 2 ⏎ one"), ("gh api y", "Exit code 2 ⏎ two"), False),
+        (("git push", "Exit code 2 ⏎ one"), ("cd ~/NN && git push origin x | tail -3; echo done", "Exit code 2 ⏎ two"), False),
+        (("git push", "Exit code 2 ⏎ one"), ("export A=1; timeout 60 env B=2 git push; sleep 5", "Exit code 2 ⏎ two"), False),
+        (("git push", "Exit code 2 ⏎ one"), ("git fetch", "Exit code 2 ⏎ one"), True),
+        (("git push; gh pr view 1", "Exit code 2 ⏎ one"), ("gh pr view 2", "Exit code 2 ⏎ two"), False),
+        (("cd a && cat b", "Exit code 2 ⏎ one"), ("cat c", "Exit code 2 ⏎ two"), False),
+        (("cd a && cat b", "Exit code 2 ⏎ one"), ("cd a && grep x b", "Exit code 2 ⏎ one"), True),
+        (
+            ("nn-gdocs read DOC", "Exit code 2 ⏎ one"),
+            ('G="$HOME/bin/nn-gdocs --account claude"; $G read DOC', "Exit code 2 ⏎ two"),
+            False,
+        ),
+        (
+            ('G="$HOME/bin/nn-gdocs --account claude"; $G read DOC', "Exit code 2 ⏎ one"),
+            ('G="$HOME/bin/nn-gdocs --account claude"; $G export DOC', "Exit code 2 ⏎ one"),
+            True,
+        ),
+        (("nn-gdocs read DOC", "Exit code 2 ⏎ one"), ('G=~/bin/nn-gdocs; "$G" -a claude read DOC', "Exit code 2 ⏎ two"), False),
+        (('G=~/bin/nn-gdocs; "$G" read DOC', "Exit code 2 ⏎ one"), ('G=~/bin/nn-gdocs; "$G" export DOC', "Exit code 2 ⏎ one"), True),
+        (("nn-gdocs -a claude read DOC", "Exit code 2 ⏎ one"), ("nn-gdocs -a claude export DOC", "Exit code 2 ⏎ one"), True),
+        (("nn-gdocs doc_draft_save DOC", "Exit code 2 ⏎ one"), ("nn-gdocs doc_draft_apply DOC", "Exit code 2 ⏎ one"), True),
         (
             ("nn-gdocs read", "Exit code 2 ⏎ nn-gdocs: error: unrecognized arguments: --x"),
             ("nn-gdocs read", "Exit code 2 ⏎ nn-gdocs: error: the following arguments are required: DOC"),
