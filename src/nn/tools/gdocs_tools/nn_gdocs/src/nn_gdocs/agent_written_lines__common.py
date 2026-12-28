@@ -135,40 +135,24 @@ def _take_over(lines: list[str], hashes_before: list[str], changes: list[Any]) -
     for block in SequenceMatcher(None, hashes_before, [_hash(line) for line in lines], autojunk=False).get_matching_blocks():
         place |= {block.a + n: block.b + n for n in range(block.size)}
 
-    changed = Counter(line for n, line in enumerate(lines) if n not in place.values())  # by a person, before the edit
     gone: set[int] = set()
     added: dict[int, list[str]] = {}
     overwritten: list[str] = []
     for start, end, old, new in changes:
         expected = [n for n in range(start, end) if n in place]
-        # The lines of the watcher that a person took out or changed here, and how many of them stand for the person's lines in this change.
+        # The lines of the watcher that a person took out or changed here.
         low = max((n for n in place if n < start), default=-1)
         high = min((n for n in place if n >= end), default=len(hashes_before))
         gap_start, gap_end = place.get(low, -1) + 1, place.get(high, len(lines))
         gap = Counter(lines[gap_start:gap_end]) - Counter(lines[place[n]] for n in expected)
-        spare = gap.total() - (start - low - 1) - (high - end)
 
-        taken = list(new)
-        for n in range(start, end):
-            if n in place:
-                continue
-            made = None  # what the agent made of a person's line stays to be reported
-            if len(new) == end - start:
-                made = new[n - start]
-            elif taken:
-                made = max(taken, key=lambda line, was=old[n - start]: SequenceMatcher(None, was, line, autojunk=False).ratio())
-            if made is not None:
-                taken.remove(made)
-            if made is not None and changed[made]:  # the person had undone what this edit makes again
-                changed[made] -= 1
-                gap[made] -= 1
-                overwritten += [f"- {old[n - start]}", f"+ {made}"]
-            elif made is None and spare <= 0:  # the person had put it in
-                overwritten.append(f"- {old[n - start]}")
-            spare -= 1
-        again = Counter(taken) & gap
-        overwritten += [f"- {line}" for line in again]  # a person had taken them out
-        taken = list((Counter(taken) - again).elements()) if again else taken
+        again = Counter(new) & gap  # a person had taken these lines out
+        if len(expected) < end - start:  # a person had put in or changed some of the old lines: any of the new ones may stand for them
+            overwritten += [f"- {old[n - start]}" for n in range(start, end) if n not in place]
+            overwritten += [f"+ {line}" for line in new]
+        else:
+            overwritten += [f"- {line}" for line in again]
+        taken = list((Counter(new) - again).elements()) if again else new
         gone |= {place[n] for n in expected}
         # Below as many of these lines as the doc had, right before the edit, of a person's lines above the change.
         at = place[expected[0]] if expected else min(gap_start + start - low - 1, gap_end)

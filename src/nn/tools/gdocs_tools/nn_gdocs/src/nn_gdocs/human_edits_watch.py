@@ -62,6 +62,14 @@ def print_first_human_edits_read_error(exc: Exception, out: TextIO, err: TextIO)
     print(json.dumps({"kind": "error", "output_state": "error", "reasons": [msg]}, ensure_ascii=False), file=out, flush=True)
 
 
+def _has_persons_suggestion(current: DocSnapshot, before: DocSnapshot, ignored_accounts: IgnoredAccounts) -> bool:
+    """Whether a suggestion that no ignored account made is new or changed since ``before``. One without an author may be a person's."""
+    return any(
+        not ignored_accounts.matches(sug.author) and not ((known := before.suggestions_by_id.get(sid)) and sug.has_same_text(known))
+        for sid, sug in current.suggestions_by_id.items()
+    )
+
+
 def watch_human_edits(
     *,
     probe_version: Callable[[], dict[str, Any]],
@@ -527,10 +535,7 @@ def watch_human_edits(
                     list(agent_edits.values())[-1]["revision_after"] == current.revision_id
                     and take_over_agent_lines(last_read.non_answer_lines, agent_edits, watched_tab_id) == (current.non_answer_lines, [])
                     and all(not a.text or a.text == prev_read_answers.get(a.key) for a in current.answers)
-                    and all(
-                        ignored_accounts.matches(sug.author) or ((known := last_read.suggestions_by_id.get(sid)) and sug.has_same_text(known))
-                        for sid, sug in current.suggestions_by_id.items()
-                    )
+                    and not _has_persons_suggestion(current, last_read, ignored_accounts)
                 )
                 if overwritten:
                     prose_dirty = True
@@ -541,12 +546,10 @@ def watch_human_edits(
                 # and blank Answer: lines, but NEVER swallow a new or changed non-empty Answer: line
                 # into emitted_answers (live Drive coalesces rapid human+agent edits within ~15-30s
                 # into a single +1 version bump attributed to the agent).
-                # The same bump can hold a person's suggestion, which names its own author. One without an author may be a person's.
-                for sid, sug in current.suggestions_by_id.items():
-                    known = last_read.suggestions_by_id.get(sid)
-                    if not ignored_accounts.matches(sug.author) and not (known and sug.has_same_text(known)):
-                        prose_dirty = True
-                        last_human_change_at = tick_now
+                # The same bump can hold a person's suggestion, which names its own author.
+                if _has_persons_suggestion(current, last_read, ignored_accounts):
+                    prose_dirty = True
+                    last_human_change_at = tick_now
                 if not prose_dirty:
                     emitted_baseline = current
                 else:
@@ -608,11 +611,12 @@ def watch_human_edits(
                 # Human edit, or multi-edit / concurrent window where a human may have edited.
                 # Without a new version, Drive still names the editor of the last one, who needn't have made this change.
                 is_mixed_agent_modifier = not is_new_version or ignored_accounts.matches(modifier)
-                if agent_edits or current.text_sha != last_read.text_sha or current.suggestions_sha != last_read.suggestions_sha:
+                has_persons_suggestion = _has_persons_suggestion(current, last_read, ignored_accounts)
+                if agent_edits or current.text_sha != last_read.text_sha or has_persons_suggestion:
                     last_human_change_at = tick_now
                 # A text event names an editor only if they alone changed the text it reports: filling in an Answer: line
                 # claims no other lines, and lines an agent may have written have no known author.
-                if current.non_answer_text_sha != last_read.non_answer_text_sha or current.suggestions_sha != last_read.suggestions_sha:
+                if current.non_answer_text_sha != last_read.non_answer_text_sha or has_persons_suggestion:
                     label = None if is_mixed_agent_modifier else _author_label(modifier)
                     last_human_author = label if not prose_dirty or label == last_human_author else None
 
@@ -654,7 +658,7 @@ def watch_human_edits(
                             if is_mixed_agent_modifier:
                                 existing.coalesced_with_agent_edit = True
 
-                if current.non_answer_text_sha != emitted_baseline.non_answer_text_sha or current.suggestions_sha != emitted_baseline.suggestions_sha:
+                if current.non_answer_text_sha != emitted_baseline.non_answer_text_sha or _has_persons_suggestion(current, emitted_baseline, ignored_accounts):
                     prose_dirty = True
 
             last_read = current
@@ -692,13 +696,14 @@ def watch_human_edits(
 
             if overwritten_lines or last_read.non_answer_text_sha != emitted_baseline.non_answer_text_sha:
                 changed_lines = _diff_non_answer_lines(emitted_baseline.non_answer_lines, last_read.non_answer_lines, overwritten_lines)
+                has_agents_line = any(line.startswith("+ ") and line in overwritten_lines for line in changed_lines)
                 if changed_lines:
                     _emit(
                         {
                             "kind": "text",
                             "document_id": doc_id,
                             "settled": True,
-                            "author": last_human_author or "unknown",
+                            "author": last_human_author if last_human_author and not has_agents_line else "unknown",
                             "text_sha": last_read.text_sha,
                             "changed_lines": changed_lines,
                             "timestamp_utc": _utc_now_iso(),
