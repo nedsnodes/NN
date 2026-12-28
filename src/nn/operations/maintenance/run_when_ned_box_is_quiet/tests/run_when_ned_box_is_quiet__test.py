@@ -122,6 +122,7 @@ def test_it_waits_until_ned_box_is_quiet_and_reports_how_busy_others_kept_it(box
         "ran_s": 100.0,
         "started_anyway": False,
         "busy_before_percent": 30.0,
+        "busy_percent": 70.0,
         "others_busy_percent": 10.0,
         "busy_limit_percent": 35,
         "others_too_busy": False,
@@ -136,14 +137,18 @@ def test_it_waits_until_ned_box_is_quiet_and_reports_how_busy_others_kept_it(box
         ([], 35, 7200, True, 35),
         (["--busy_limit", "80"], 79, 300, False, 79),
         (["--busy_limit", "12.5", "--start_anyway_after", "10"], 13, 600, True, 13),
+        # Somebody's 90-second test run starts after 4 quiet minutes. The average stays below 35% all the time.
+        ([], lambda second: 90 if 240 <= second < 330 else 10, 345, False, 34),
         (["--start_anyway_after", "2.5"], 0, 150, True, 0),
+        (["--start_anyway_after", "5.1"], 50, 306, True, 50),
+        (["--start_anyway_after", "5"], 0, 300, False, 0),
         (["--start_anyway_after", "0"], 0, 0, True, None),
     ],
 )
 def test_when_it_starts_the_command(
-    box: FakeNedBox, options: list[str], level: float, waited_s: float, started_anyway: bool, busy_before: float | None
+    box: FakeNedBox, options: list[str], level: float | Level, waited_s: float, started_anyway: bool, busy_before: float | None
 ) -> None:
-    box.level = lambda _: level
+    box.level = level if callable(level) else lambda _: level
     report = box.report(*options)
     assert (report["waited_s"], report["started_anyway"], report["busy_before_percent"]) == (waited_s, started_anyway, busy_before)
 
@@ -165,6 +170,7 @@ def test_only_what_others_did_makes_others_too_busy(
     box.command_percent, box.command_s = command, seconds
     report = box.report()
     assert (report["others_busy_percent"], report["others_too_busy"]) == (expected, too_busy)
+    assert report["busy_percent"] == (None if expected is None else others + command)
 
 
 def test_others_are_never_below_zero(box: FakeNedBox) -> None:
@@ -212,9 +218,13 @@ def test_a_usage_error_runs_nothing(box: FakeNedBox, argv: list[str]) -> None:
 @pytest.mark.parametrize("missing", ["program", "stat", "meminfo"])
 def test_what_keeps_the_command_from_starting_is_an_error(box: FakeNedBox, missing: str) -> None:
     program = "no-such-program" if missing == "program" else PROGRAM
-    if missing != "program":
-        (box.proc / missing).unlink()
-        box.write_proc = lambda: None  # type: ignore[method-assign]
+
+    def write_all_but_the_missing_file() -> None:
+        FakeNedBox.write_proc(box)
+        (box.proc / missing).unlink(missing_ok=True)
+
+    box.write_proc = write_all_but_the_missing_file  # type: ignore[method-assign]
+    box.write_proc()
     code, out, err = box.call("--", program)
     output = read_command_output(NAME, code, out, err)
     assert (code, output["output_state"]) == (2, "error")
@@ -237,7 +247,7 @@ def test_a_report_or_log_that_fails_leaves_the_exit_code_alone(box: FakeNedBox) 
     code, out, err = box.call("--start_anyway_after", "0", "--", PROGRAM)
     *_, warning, last = err.splitlines()
     assert (code, out) == (3, "") and json.loads(last.removeprefix(f"{NAME}: "))["exit_code"] == 3
-    assert warning.startswith(f"{NAME}: ") and "runs.jsonl" in warning
+    assert warning.startswith(f"{NAME}: ") and str(LOG.parent) in warning
 
     def run(command: list[str], **options: Any) -> subprocess.CompletedProcess[str]:
         done = box.run_command(command, **options)
@@ -270,7 +280,7 @@ def test_the_real_command_shares_its_streams_folder_and_environment(tmp_path: Pa
 
 @pytest.mark.parametrize("command_runs", [False, True])
 def test_ctrl_c_stops_both(tmp_path: Path, command_runs: bool) -> None:
-    script = "trap 'touch stopped; exit 3' INT; touch started; echo ready; sleep 30; touch finished"
+    script = "trap 'touch stopped; exit 3' INT; touch started; echo ready; for _ in {1..150}; do sleep 0.1; done; touch finished"
     options = ["--start_anyway_after", "0"] if command_runs else []
     process = start_really(tmp_path, *options, "--", "bash", "-c", script)
     assert process.stdout and process.stderr
