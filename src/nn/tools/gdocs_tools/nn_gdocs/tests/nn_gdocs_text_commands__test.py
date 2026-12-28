@@ -141,7 +141,7 @@ def test_a_guessed_command_name_gets_the_command_that_does_the_job(google, run_c
 
 def test_a_command_runs_with_other_capitals_and_with_underscores_for_hyphens(google, run_command, tmp_path) -> None:
     doc = google.add(google.text(HEADER + "One beta.\n"))
-    assert run_command("edit_replace", google.doc_id, "--find", "beta", "--replace", "gamma").state == "applied"
+    assert run_command("edit_replace", google.doc_id, "--find", "beta", "--replace", "gamma").state == "ok"
     assert "One gamma." in doc.view()
     changes = tmp_path / "changes.json"
     changes.write_text(json.dumps([{"op": "replace", "find": "gamma", "text": "delta"}]))
