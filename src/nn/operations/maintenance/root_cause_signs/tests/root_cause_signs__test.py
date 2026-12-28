@@ -9,6 +9,7 @@ from nn.operations.maintenance.root_cause_signs import root_cause_signs
 from nn.operations.maintenance.root_cause_signs.root_cause_signs import SignPaths, run_root_cause_signs_cli
 from nn.operations.maintenance.tests.command_output__common import read_command_output
 from nn.operations.maintenance.tests.root_cause_sign__common import make_sign, read_counts, write_signs
+from nn.operations.maintenance.transcript_part_read.transcript_part_read import run_transcript_part_read_cli
 from nn.operations.maintenance.transcript_search.transcript_search import run_transcript_search_cli
 
 NOW = datetime(2026, 12, 20, 12, 0, tzinfo=UTC)
@@ -134,14 +135,18 @@ def test_a_text_about_the_signs_never_hits(tmp_path, capsys):
         assert _hits(tmp_path, capsys, kinds=[kind]) == 1, kind  # only the last: it lacks the quotes
 
 
-def test_an_event_quoted_in_an_answer_of_transcript_search_counts_once(tmp_path, capsys):
+@pytest.mark.parametrize("program", ["transcript_search", "transcript_part_read"])
+def test_an_event_quoted_in_an_answer_of_a_transcript_reader_counts_once(tmp_path, capsys, program):
     event = _call(RECENT, "the boom of today", 1)
     _write(tmp_path, event)
-    assert run_transcript_search_cli(["boom"], home=tmp_path, now=NOW) == 0
+    if program == "transcript_search":
+        assert run_transcript_search_cli(["boom"], home=tmp_path, now=NOW) == 0
+    else:
+        (path,) = tmp_path.glob(".claude/projects/*/s.jsonl")
+        assert run_transcript_part_read_cli([f"{path}:1-2"], home=tmp_path, now=NOW) == 0
     answer = capsys.readouterr().out
     assert "the boom of today" in answer
-    search = [_called(RECENT, "Bash", {"command": "transcript_search boom"}, 2), _result(RECENT, answer, 2, failed=False)]
-    _write(tmp_path, [*event, *search])
+    _write(tmp_path, [*event, _called(RECENT, "Bash", {"command": f"{program} boom"}, 2), _result(RECENT, answer, 2, failed=False)])
     assert _hits(tmp_path, capsys, kinds=["FAIL", "OUT"]) == 1
 
 

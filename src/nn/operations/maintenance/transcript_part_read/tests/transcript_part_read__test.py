@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import re
+import shlex
 from pathlib import Path
 
 import pytest
@@ -71,7 +72,7 @@ def test_what_stands_around_a_hit_of_transcript_search(transcripts: Transcripts)
     (hit,) = json.loads(transcripts.capsys.readouterr().out)["hits"]
     place = hit[hit.rindex("[") + 1 : -1]
     header, _, events = transcripts.read(place, "--beside", "1").partition("\n")
-    assert all(part in header for part in ("ned-box:alpha", SHORT, str(path)))
+    assert header.startswith("transcript_part_read: ") and all(part in header for part in ("ned-box:alpha", SHORT, str(path)))
     events = re.sub(r"</?cross-session-message.*>\n", "", events)  # the contract doesn't say whether the element around a message is printed
     assert events.strip("\n") == (
         f"== 12-19 23:30:05 peer (beta_manager) [{SHORT}:3]\nfirst line\nsecond line\n\n"
@@ -97,6 +98,7 @@ def test_what_stands_around_a_hit_of_transcript_search(transcripts: Transcripts)
         ("", ["--start", "12-19 23:59", "--end", "12-20T00:01"], [2, 3]),
         ("", ["--start", "2026-12-20T07:59:00Z", "--end", "2026-12-20 03:01:00-05:00"], [2, 3]),
         ("", ["--start", "12-20 00:01:01"], [5, 6]),
+        ("", ["--start", "12-20 07:59Z", "--end", "12-20T03:01-05:00"], [2, 3]),  # as other programs print a time
         ("", ["--start", "12-20 00:01", "--end", "12-20 13:00"], [4, 4, 5, 6]),  # the end is later today
         ("", ["--start", "12-25 00:00", "--end", "12-19 23:59"], [1]),  # 12-25 is still to come, so it is last year's
     ],
@@ -117,24 +119,28 @@ def test_a_long_text_is_cut_and_says_how_much_is_missing(transcripts: Transcript
     assert transcripts.read(SHORT, "--event_characters", "2100").count("Q") == 2100
 
 
-def test_a_part_that_is_too_long_can_be_read_to_its_end(transcripts: Transcripts) -> None:
+@pytest.mark.parametrize("options", [[], ["--kinds", "agent,result", "--event_characters", "120"]], ids=["defaults", "options"])
+def test_the_last_line_of_a_part_that_is_too_long_has_the_command_for_the_rest(transcripts: Transcripts, options: list[str]) -> None:
     results = [{"type": "tool_result", "tool_use_id": call_id, "content": f"{call_id} " + "y" * 300, "is_error": False} for call_id in ("p1", "p2")]
     records = [said_record(f"text {number} " + "x" * 150) for number in range(12)]
     records[5] = user_record(results, origin=None)
+    records[7] = user_record("a question")  # line 8, which is of another kind
     transcripts.write(*records)
-    expected = [2, 3, 4, 5, 6, 6, 7, 8, 9, 10, 11]
-    assert transcripts.lines(f"{SHORT}:2-11") == expected
-    place, found, rounds = f"{SHORT}:2-11", [], 0
-    while place:
-        out = transcripts.read(place, "--characters", "500")
-        lines = [int(line) for line in re.findall(r"^== .*:(\d+)\]$", out, re.MULTILINE)]
-        assert len(set(lines)) == 1 or sum(len(event) for event in out.split("\n== ")[1:]) <= 700  # 500, and the line about the rest
-        found += lines
-        rest = re.search(rf"{SHORT}:\d+-\d+", out.rstrip("\n").splitlines()[-1])
-        place = rest.group() if rest else ""
+    first = [f"{SHORT}:2-11", *options]
+    whole = transcripts.read(*first)
+    arguments, events, rounds = [*first, "--characters", "500"], "", 0
+    while arguments:
+        out = transcripts.read(*arguments)
+        last = out.rstrip("\n").splitlines()[-1]
+        command = re.search(r"python -m nn\.operations\.maintenance\.transcript_part_read (.+)$", last)
+        printed = out.rstrip("\n").removesuffix(last) if command else out
+        events += "\n" + printed.split("\n", 1)[1].strip("\n") + "\n"
+        numbers = set(re.findall(r"^== .*:(\d+)\]$", printed, re.MULTILINE))
+        assert len(numbers) == 1 or len(printed.split("\n", 1)[1]) <= 510  # 500, and the line breaks around the events
+        arguments = shlex.split(command[1]) if command else []
         rounds += 1
         assert rounds < 12
-    assert found == expected and rounds > 2
+    assert events.strip("\n") == whole.split("\n", 1)[1].strip("\n") and rounds > 2
 
 
 def test_credentials_are_hidden_in_the_whole_text_also_where_it_is_cut(transcripts: Transcripts) -> None:
