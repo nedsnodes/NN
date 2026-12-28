@@ -102,6 +102,10 @@ class Machine:
         self.rows[task_id].blocked_by = text
         self.rows[task_id].messages_before_change = len(self.sent)
 
+    def delete_row(self, task_id: str) -> None:
+        """What somebody else does in the doc when the task is finished or dropped."""
+        del self.rows[task_id]
+
     def saved_state(self) -> dict[str, bytes]:
         folder = self.paths.state_folder
         return {str(path.relative_to(folder)): path.read_bytes() for path in folder.rglob("*") if path.is_file()}
@@ -168,10 +172,12 @@ class Machine:
 
     def _set_cell(self, changes: list[dict]):
         [change] = changes
-        row = self.rows[change["row_key"]]
-        assert change == {"op": "table_cell_set", "row_key": row.task_id, "column": "#blocked_by", "text": "none", "expect": change["expect"]}
+        assert change == {"op": "table_cell_set", "column": "#blocked_by", "text": "none", "row_key": change["row_key"], "expect": change["expect"]}
         if self.set_failure:
             return self.set_failure
+        if change["row_key"] not in self.rows:
+            return 1, json.dumps({"output_state": "refused", "changes": [{"status": "not_found", "reason": "no such row"}]}), ""
+        row = self.rows[change["row_key"]]
         if change["expect"] != row.blocked_by:
             return 1, json.dumps({"output_state": "refused", "changes": [{"status": "expect_mismatch", "reason": "the cell holds another text"}]}), ""
         if not any(names(message.text, row.task_id) for message in self.sent[row.messages_before_change :]):
@@ -262,7 +268,7 @@ def test_a_row_is_due_only_if_it_is_open_and_nothing_else_in_its_cell_blocks_it(
         *(Row(f"kept-{number}", f"{COME}, {other}") for number, other in enumerate(["PR-702", TO_COME, "user", "event", "open-task", "broken-task"])),
         Row("kept-pulls-1", "PR-700, PR-702"),
         Row("kept-pulls-2", "PR-702, PR-700"),
-        *(Row(f"without-a-date-{number}", blocked_by) for number, blocked_by in enumerate(["user", "event", "done-task"])),
+        *(Row(f"without-a-date-{number}", blocked_by) for number, blocked_by in enumerate(["user", "event"])),
         Row("due-beside-done", f"{COME}, done-task"),
         Row("due-beside-gone", f"{COME}, gone-task"),
     )
@@ -277,6 +283,39 @@ def test_a_row_is_due_only_if_it_is_open_and_nothing_else_in_its_cell_blocks_it(
     machine.pulls[702] = "closed"  # now nothing blocks the rows that waited for it
     result = machine.check(after(minutes=5))
     assert result.state == ("told", 0) and result.rows("due") == result.rows("told") == result.rows("cleared") == ["kept-0", "kept-pulls-1", "kept-pulls-2"]
+
+
+def test_a_row_that_waits_for_tasks_is_due_when_all_of_them_are_done_dropped_or_gone(machine):
+    machine.add(
+        Row("task-a", "none", state="$agent_task_done"),
+        Row("task-b", "none", state="$agent_task_dropped"),
+        Row("task-open", "none"),
+        Row("task-broken", "none", state="$agent_task_started"),
+    )
+    waited_for = {"waits-1": ["task-a"], "waits-2": ["task-b"], "waits-3": ["task-c"], "waits-4": ["task-a", "task-c"]}  # task-c isn't in the table
+    machine.add(Row("waits-1", "task-a"), Row("waits-2", "task-b"), Row("waits-3", "task-c"), Row("waits-4", "task-a, #task-c"))
+    not_due = {"kept-1": "task-open", "kept-2": "task-open, task-a", "kept-3": "task-broken"}
+    machine.add(*(Row(task_id, blocked_by) for task_id, blocked_by in not_due.items()))
+    result = machine.check()
+    assert result.state == ("told", 0) and result.rows("due") == result.rows("told") == result.rows("cleared") == list(waited_for)
+    [message] = result.sent
+    assert message.recipient == "trial" and not any(names(message.text, task_id) for task_id in not_due)
+    said = {}
+    for task_id, tasks in waited_for.items():
+        row = machine.rows[task_id]
+        assert names(message.text, task_id) and row.blocked_by == "none"
+        said[task_id] = message.text.split(row.title)[1].split(row.next_step)[0]  # what stands between the row's title and its next step
+        assert [task for task in ("task-a", "task-b", "task-c") if names(said[task_id], task)] == tasks
+    assert names(said["waits-1"], "done") and not names(said["waits-1"], "dropped")
+    assert names(said["waits-2"], "dropped") and not names(said["waits-2"], "done")
+    assert all(names(message.text, word) for word in ("finished", "renamed", "mistyped"))
+    assert not any(names(said[task_id], word) for task_id in ("waits-1", "waits-2") for word in ("renamed", "mistyped"))
+    assert {task_id: machine.cell(task_id) for task_id in not_due} == not_due
+
+    machine.delete_row("task-open")
+    result = machine.check(after(minutes=5))
+    assert result.state == ("told", 0) and result.rows("due") == result.rows("told") == result.rows("cleared") == ["kept-1", "kept-2"]
+    assert [message.recipient for message in result.sent] == ["trial"] and machine.cell("kept-3") == "task-broken"
 
 
 def test_rows_whose_owner_is_not_in_the_config_go_to_agent_systems_manager_with_the_owners_name(machine):
@@ -345,6 +384,24 @@ def test_a_cell_that_somebody_changes_after_it_could_not_be_set_is_never_overwri
     due, told, cleared = ([task_id for result in results for task_id in result.output[key]] for key in ("due", "told", "cleared"))
     assert due == told == cleared == (["waiting"] if is_due else [])
     assert len(machine.sent) == (2 if is_due else 1) and machine.cell("waiting") == ("none" if is_due else new_text)
+
+
+@pytest.mark.parametrize("while_sending", [True, False], ids=["while the message is sent", "between two runs"])
+def test_a_row_that_somebody_deletes_before_its_cell_is_set_leaves_nothing_to_do(machine, while_sending):
+    machine.add(Row("waiting", COME))
+    if while_sending:
+        machine.while_sending = lambda: machine.delete_row("waiting")
+        result = machine.check()
+        assert result.state == ("told", 0) and result.warns_about("waiting")
+    else:
+        machine.set_failure = EXIT_2
+        result = machine.check()
+        assert result.state == ("error", 2)
+        machine.set_failure = None
+        machine.delete_row("waiting")
+    assert (result.output["due"], result.output["told"], result.output["cleared"]) == (["waiting"], ["waiting"], [])
+    result = machine.check(after(minutes=5))
+    assert result.state == ("nothing_to_do", 0) and result.attempts == [] and result.output["due"] == []
 
 
 @FAILURES
