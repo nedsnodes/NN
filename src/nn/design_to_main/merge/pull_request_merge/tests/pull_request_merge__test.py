@@ -471,6 +471,12 @@ def test_only_the_review_app_itself_counts_not_a_user_with_its_login():
     assert any("no approval from nn-review1[bot]" in b for b in find_reasons(pr(), [impostor], [check()]))
 
 
+@pytest.mark.parametrize(("commit", "expected"), [(HEAD, "asks for changes to the head"), ("b" * 40, "asks for changes to an older commit")])
+def test_a_review_app_change_request_names_the_app_and_the_head(commit, expected):
+    reasons = find_reasons(pr(), [SECOND_APPROVAL, review(BOT, "CHANGES_REQUESTED", commit=commit)], [check()])
+    assert any(BOT in reason and expected in reason and HEAD[:7] in reason for reason in reasons), reasons
+
+
 def test_a_review_app_change_request_blocks_until_it_approves_the_new_head():
     reviews = [SECOND_APPROVAL, review(BOT, "CHANGES_REQUESTED", commit="b" * 40, at="2026-12-08T09:00:00Z")]
     assert any(f"{BOT} requested changes" in b for b in find_reasons(pr(), reviews, [check()]))
