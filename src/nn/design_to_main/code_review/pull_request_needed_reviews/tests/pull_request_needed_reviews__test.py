@@ -323,6 +323,12 @@ DECISIONS = {
         {},
         False,
     ),
+    "claude has not reviewed since its request of the round before the last": (
+        6,
+        [*before_round(5, posted("claude", NO, "4" * 40)), posted("codex", YES, ROUND_5_COMMIT)],
+        {},
+        True,
+    ),
     "nobody decided on codex's request of the round before the last": (6, [*before_round(5), posted("claude", YES, ROUND_5_COMMIT)], {}, True),
     "agy requested changes late, on the commit before the last": (
         6,
@@ -910,7 +916,15 @@ def test_when_the_other_does_not_approve_after_a_repeated_request_nn_leader_deci
     assert (code, result["output_state"]) == (1, NO) and launcher.ran == [other] * (2 if does == FAILS else 1)
     assert_says(result, "push nothing", "nn-leader", *(["couldn't review", other] if does == FAILS else []))
     if (other, does) == ("agy", NO):  # nn-leader decides even if the author declines everything
+        assert_says(result, "broken the tie", "fix what agy agrees with codex on")
         assert not says(result, "empty commit")
+
+
+def test_after_a_tie_break_against_the_author_an_open_request_by_claude_still_needs_a_push(run):
+    code, result, launcher = run(posted("claude", YES, OLD), posted("codex", NO, OLD), posted("claude", NO), posted("codex", NO), agy=NO)
+    assert (code, result["output_state"], launcher.ran) == (1, NO, ["agy"])
+    assert_says(result, "fix what agy agrees with codex on", "push", "empty commit", "run this command again")
+    assert not says(result, "nn-leader") and not says(result, "push nothing")
 
 
 @pytest.mark.parametrize("agys", [YES, NO])
