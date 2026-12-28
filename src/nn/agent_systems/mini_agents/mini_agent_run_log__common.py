@@ -3,7 +3,7 @@
 A mini-agent keeps no transcript, so without this log nothing would show it. The functions that run one, run_mini_agent_job for Claude and
 run_codex_reader for GPT, have the decorator log_mini_agent_run. It appends one line to ~/.local/state/NN_logs/agent_systems/mini_agent_runs/DATE.jsonl
 and never changes or stops a run. run and session are those of the calling program in program_run_log; pack_sha256 says which version of the prompt ran.
-The merge gate's reviewers write to the home folder of the gate's own account, which others can't read; its review logs hold the same.
+Claude's code reviews aren't in it: the merge gate's review log has them.
 """
 
 from __future__ import annotations
@@ -20,7 +20,8 @@ from typing import Any
 from nn.common.program_run_log__common import RUN_VARIABLE, SESSION_VARIABLE, checkout_of_the_code, split_command_line, who_started_it
 
 MINI_AGENT_RUNS_FOLDER = ".local/state/NN_logs/agent_systems/mini_agent_runs"
-UNLOGGED_PROGRAMS = ("pull_request_review_replay",)  # it promises to log nothing
+# The first keeps a review log of its own, and both promise to log nothing when they replay the review of an old commit.
+UNLOGGED_PROGRAMS = ("pull_request_mini_agent_review", "pull_request_review_replay")
 _COPIED_FIELDS = ("kind", "model", "pack_sha256", "cost_usd", "input_tokens", "cache_read_input_tokens", "cache_creation_input_tokens", "output_tokens")
 
 
