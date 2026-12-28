@@ -481,7 +481,7 @@ def list_steps_without_push(state: ReviewState, failed: list[str]) -> list[str]:
         only_declined = f"if only findings of {name} that you declined before are left, push nothing"
         decider = state.find_decider(name)
         if name == "codex" and "agy" in state.open_requests and not state.repeats("agy"):
-            continue  # agy decided against the author, or raised something new: the author fixes or declines that first
+            continue  # agy decided against the author, or raised something new: the author answers that first
         elif decider and decider not in failed:
             steps.append(f"{only_declined}, leave the description as it is, and run this command again: {decider} then decides.")
         elif name == "agy" and state.is_approved_by_codex and state.open_requests != ["agy"]:
@@ -501,9 +501,13 @@ def list_steps_without_push(state: ReviewState, failed: list[str]) -> list[str]:
 
 def build_open_request_step(state: ReviewState, failed: list[str], description: str | None) -> str:
     without_push = [f"{step[0].upper()}{step[1:]}" for step in list_steps_without_push(state, failed)]
+    # agy has read the declines of what codex repeats, so where it agrees with codex, that is decided. If agy repeats its request too, nn-leader decides.
+    both_ask = {"codex", "agy"} <= {*state.open_requests}
+    lost_to_agy = both_ask and state.repeats("codex") and not state.repeats("agy") and "agy" in state.up_to_date
+    lost = "Fix every finding of codex that agy agrees with: agy has decided against you there, so declining it again changes nothing.\n" if lost_to_agy else ""
     decline = (
-        "Fix or decline every finding (code_review__runbook, step 5), and put each decline in the PR description, with the finding and your reason. "
-        "If you decline everything, push nothing and run this command again: whoever requested changes reviews this commit again, because the description has changed."
+        f"{lost}Fix or decline every {'other ' if lost else ''}finding (code_review__runbook, step 5), and put each decline in the PR description, with the finding and your reason. "
+        "If that leaves nothing to fix, push nothing and run this command again: whoever requested changes reviews this commit again, because the description has changed."
     )
     fix = "put all fixes in one new commit, push, and run this command again."
     if is_decision_missing(description, state.round + 1):
