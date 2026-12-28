@@ -78,24 +78,25 @@ def _looks(doc, *, accepted: bool) -> list[tuple[list[str], bool, bool, bool]]:
 
 
 @pytest.mark.parametrize(
-    ("header", "header_rows", "ordinary_rows", "deletes_them"),
+    ("header", "header_rows", "ordinary_rows", "deletes_them", "new_rows"),
     [
-        (HEADER, 1, [["one", "old"], ["two", ""]], False),
-        (SUGGEST_HEADER, 1, [["one", "old"], ["two", ""]], False),
-        (HEADER, 2, [["one", "old"], ["two", ""]], False),
-        (HEADER, 1, [["one", "old"]], True),
+        (HEADER, 1, [["one", "old"], ["two", ""]], False, [["new", "fresh"]]),
+        (SUGGEST_HEADER, 1, [["one", "old"], ["two", ""]], False, [["new", "fresh"]]),
+        (HEADER, 2, [["one", "old"], ["two", ""]], False, [["new", "fresh"]]),
+        (HEADER, 1, [["one", "old"]], True, [["new", "fresh"], ["newer", "fresher"]]),
     ],
-    ids=["direct_edit", "suggestion", "below_the_last_of_two_header_rows", "in_place_of_the_only_ordinary_row"],
+    ids=["direct_edit", "suggestion", "below_the_last_of_two_header_rows", "two_in_place_of_the_only_ordinary_row"],
 )
-def test_a_row_added_below_a_header_row_is_an_ordinary_row(google, run_mcp_tool, header, header_rows, ordinary_rows, deletes_them) -> None:
+def test_a_row_added_below_a_header_row_is_an_ordinary_row(google, run_mcp_tool, header, header_rows, ordinary_rows, deletes_them, new_rows) -> None:
     rows = [*[["Name", "State"], ["(who)", "(how)"]][:header_rows], *ordinary_rows]
     doc = google.add(google.text(header), google.table(*rows, header_rows=header_rows), google.text("End.\n"))
     before = _looks(doc, accepted=True)
     deletions = [_delete(row[0]) for row in ordinary_rows if deletes_them]
-    out = _apply(run_mcp_tool, google, *deletions, {"op": "table_row_insert", "find": "Name", "cells": ["new", "fresh"]})
+    out = _apply(run_mcp_tool, google, *deletions, *({"op": "table_row_insert", "find": "Name", "cells": cells} for cells in new_rows))
     assert out["output_state"] == "applied", out
     after = _looks(doc, accepted=True)
-    assert after == [*before[:header_rows], (["new", "fresh"], False, False, False), *([] if deletes_them else before[header_rows:])]
+    added = [(cells, False, False, False) for cells in new_rows]
+    assert after == [*before[:header_rows], *added, *([] if deletes_them else before[header_rows:])]
     assert _looks(doc, accepted=False) == (before if header == SUGGEST_HEADER else after)
 
 
