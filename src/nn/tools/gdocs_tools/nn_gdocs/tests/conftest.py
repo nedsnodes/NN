@@ -559,6 +559,17 @@ class FakeDoc:
             units = []
         return found
 
+    def matches(self, expected: list[tuple[str, str]]) -> bool:
+        """Whether lines() gives these, with the right indents. "any" stands for the look of a line that an edit wrote, where none is promised:
+        only its words count then, with or without a typed mark in front of them."""
+        shown = self.lines()
+        written = {words for (kind, _), (_, words) in zip(expected, shown, strict=False) if kind == "any"}
+        fits = [
+            re.fullmatch(rf"(- |#+ |\d+\. )?{re.escape(words)}", now) if kind == "any" else (kind, words) == (kind_now, now)
+            for (kind, words), (kind_now, now) in zip(expected, shown, strict=False)
+        ]
+        return len(expected) == len(shown) and all(fits) and all(words in written for words, _ in self.wrong_indents())
+
     def _indents(self, *, accepted: bool) -> list[tuple[str, dict[str, Any], dict[str, Any] | None]]:
         """The words of each paragraph of the first tab, its indents and its bullet, with suggestions accepted or rejected."""
         shown = copy.deepcopy(self)
