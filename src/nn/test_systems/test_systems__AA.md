@@ -1,4 +1,6 @@
-Parent: [NN\_\_AA](../../../NN__AA.md) · Exports To: src/nn/test\_systems/test\_systems\_\_AA.md · Owner: test\_systems\_manager · Status: #raw · #edit · #last\_edit: 2026-12-27T16:25Z · #last\_fast\_review: 2026-12-27T10:52Z · #last\_full\_review: 2026-12-26T06:49Z
+Owner: test_systems_manager
+
+Parent: [NN\_\_AA](../../../NN__AA.md)
 
 Read to use: [test\_systems\_\_runbook](./docs/test_systems__runbook.md)
 

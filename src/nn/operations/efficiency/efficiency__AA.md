@@ -1,4 +1,6 @@
-Parent: [operations\_\_AA](../operations__AA.md) · Exports To: src/nn/operations/efficiency/efficiency\_\_AA.md · Owner: efficiency\_manager · Status: #raw · #edit · #last\_edit: 2026-12-27T00:06Z · #last\_fast\_review: 2026-12-26T16:08Z · #last\_full\_review: 2026-12-26T04:39Z
+Owner: efficiency_manager
+
+Parent: [operations\_\_AA](../operations__AA.md)
 
 Related: [efficiency\_\_contract](./docs/efficiency__contract.md) (what the tools promise) · efficiency\_\_test\_plan (Drive only) (how those promises are tested) · [cold\_read\_\_HLD](../../pinfo/prose_review/cold_read/docs/cold_read__HLD.md) · [agent\_instructions\_\_AA](../../agent_systems/agent_instructions/agent_instructions__AA.md) · [NN\_principles](../../common/docs/NN_principles.md) · [tools\_\_list](../../tools/tools__list.md)
 
@@ -138,7 +140,7 @@ The shares and prices below come from the old project (section 9), where a call 
 The critical path is the chain of steps that sets how long a change takes to land. In NN it is the review rounds between opening the PR and merging it: a PR opens a median of 2 minutes after its branch is made and merges a median of 30 minutes later. The median time from opening to merging is 7 minutes with 1 round, 18 with 2, 26 with 3, 45 with 4 and 72 with 5 or more. To land changes sooner, cut review rounds (all numbers in this section checked 2026-12-25).
 
 - Report every problem in the first round. Of the blocking or important findings raised after a PR's first round, up to 60% were on lines that an earlier round had already covered.
-- Expect more rounds on big PRs: 1.35 on average under 30 changed lines, and 3.08 at 800 or more. Whether splitting a PR saves time isn't known, because each part needs its own reviews.
+- Expect more rounds on big PRs: 1.35 on average under 30 changed lines, and 3.08 at 800 or more. But don't split a PR to save cost: each one costs about $9 at list price before its first line, plus about $5 for each 100 changed lines (checked 2026-12-28).
 - Run one finding pass in nn-review1's review, not three at once. In a replay of first reviews, with 60 chances to report a problem that had really been reported only in a later round, one finding pass reported 9 and three reported 10, and the cost of a review rose from $2.42 to $5.57.
 - Review again each time a reviewer has asked for changes, even over a single finding. In 30 of 81 such cases, the next round raised another blocking or important finding.
 - Don't spend effort on running nn-review1 and codex at the same time. On most commits that both review, they already do, and on the rest it would save a median of 1.8 minutes.

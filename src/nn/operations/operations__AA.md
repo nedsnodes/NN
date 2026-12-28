@@ -1,4 +1,6 @@
-Parent: [NN\_\_AA](../../../NN__AA.md) · Exports To: src/nn/operations/operations\_\_AA.md · Owner: operations\_manager, with setup\_manager, maintenance\_manager and efficiency\_manager for their parts · Status: #raw · #edit · #last\_edit: 2026-12-27T21:16Z · #last\_fast\_review: 2026-12-27T21:16Z · #last\_full\_review: 2026-12-26T06:42Z
+Owner: operations_manager
+
+Parent: [NN\_\_AA](../../../NN__AA.md)
 
 ---
 
@@ -19,6 +21,15 @@ When something breaks or costs too much, message the agent that owns it:
 | [setup\_\_AA](./setup/setup__AA.md) | Our two machines and how to set them up |
 | [maintenance\_\_AA](./maintenance/maintenance__AA.md) | Regular checks that find and fix what goes wrong between tasks, such as repeated mistakes, stale state and drifted copies |
 | [efficiency\_\_AA](./efficiency/efficiency__AA.md) | Measuring and lowering what agents cost in tokens, context and time |
+
+## Pages about Our Machines
+
+On a page that describes our machines, such as [setup\_\_AA](./setup/setup__AA.md), keep the designed system apart from what is running now:
+
+- Most sections describe the design: what each machine is for and how it is meant to be set up.
+- One section at the end, What Is Running Now, says what hardware and software each machine has now, and when that was checked. The page's owner updates it, with its date, when a machine changes. For anything that updates often, such as a program's version, it gives the command that shows it, not the value.
+
+A runbook needs no such section, because it holds steps, not a description.
 
 ## Notes
 

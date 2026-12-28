@@ -1,4 +1,6 @@
-Parent: [efficiency\_\_AA](../efficiency__AA.md) · Exports To: src/nn/operations/efficiency/docs/efficiency\_\_contract.md · Owner: efficiency\_manager · Status: #raw · #edit · #last\_edit: 2026-12-27T00:06Z · #last\_fast\_review: 2026-12-26T12:42Z · #last\_full\_review: 2026-12-25T05:42Z
+Owner: efficiency_manager
+
+Parent: [efficiency\_\_AA](../efficiency__AA.md)
 
 Covers: src/nn/operations/efficiency/
 

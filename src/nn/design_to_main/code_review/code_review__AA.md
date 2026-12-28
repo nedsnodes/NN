@@ -1,4 +1,6 @@
-Parent: [design\_to\_main\_\_AA](../design_to_main__AA.md) · Exports To: src/nn/design\_to\_main/code\_review/code\_review\_\_AA.md · Owner: code\_review\_system\_manager · Status: #raw · #edit · #last\_edit: 2026-12-27T21:44Z · #last\_fast\_review: 2026-12-27T11:25Z · #last\_full\_review: pending
+Owner: code_review_system_manager
+
+Parent: [design\_to\_main\_\_AA](../design_to_main__AA.md)
 
 Read to use: [code\_review\_\_runbook](./docs/code_review__runbook.md) · [prose\_review\_\_AA](../../pinfo/prose_review/prose_review__AA.md)
 

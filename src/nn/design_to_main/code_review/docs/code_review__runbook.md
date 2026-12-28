@@ -1,4 +1,6 @@
-*Parent:* [*code\_review\_\_AA*](../code_review__AA.md) *· Exports To: src/nn/design\_to\_main/code\_review/docs/code\_review\_\_runbook.md · Owner: code\_review\_system\_manager · Status: #raw · #edit · #last\_edit: 2026-12-28T07:50Z · #last\_fast\_review: 2026-12-27T23:49Z · #last\_full\_review: 2026-12-25T22:55Z*
+Owner: code_review_system_manager
+
+*Parent:* [*code\_review\_\_AA*](../code_review__AA.md)
 
 *Read to use:* [*coordination\_\_AA*](../../../agent_systems/coordination/coordination__AA.md) *·* [*tool\_and\_meta\_tool\_writing\_\_AA*](../../../tools/tool_and_meta_tool_writing__AA.md) *·* [*NN\_principles*](../../../common/docs/NN_principles.md)
 
@@ -17,7 +19,7 @@
 ### Step 1: Check your work locally
 
 - From your worktree's top directory, run uv run ruff check ., uv run ruff format --check . and uv run python -m nn.test\_systems.affected\_tests\_run, which runs the tests that your change can affect. GitHub runs the same ones on the pull request. All tests run on main every few hours. If you changed how NN uses an outside program, also run the \_\_outside\_dependency\_test.py files it affects.
-- The repo is public, so read the diff for personal email addresses, local home paths and secrets. If you find one in a commit, pushed or not, do what the git-and-github skill says (.agents/skills/git-and-github/SKILL.md). Before every push, after a git fetch origin, also read the commits that aren't on GitHub yet: git log HEAD --not --remotes=origin -p --remerge-diff. It leaves out what another agent has pushed, and shows what you typed to settle a merge conflict. Run it again with -S "/Users/" at its end, which finds Mac paths but nothing else, and on ned-box with -S "$HOME/" too: neither may show a line that adds such a path.
+- The repo is public, so read the diff for personal email addresses, local home paths and secrets. If you find one in a commit, pushed or not, do what the git-and-github skill says (.agents/skills/git-and-github/SKILL.md). Before every push, after a git fetch origin, also read the commits that aren't on GitHub yet: git log HEAD --not --remotes=origin -p --remerge-diff. It leaves out what another agent has pushed, and shows what you typed to settle a merge conflict. A coder and a test\_coder put -- and the paths of their own files at its end, because they may not read each other's files. Run it again with -S "/Users/" after -p, which finds Mac paths but nothing else, and on ned-box with -S "$HOME/" too: neither may show a line that adds such a path.
 
 ### Step 2: Open the PR and start its reviews
 
