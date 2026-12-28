@@ -92,7 +92,8 @@ def _match_comment_quote(snapshot: DocSnapshot, quote: str) -> tuple[str | None,
     return None, True
 
 
-def _diff_non_answer_lines(prev_lines: list[str], curr_lines: list[str]) -> list[str]:
+def _diff_non_answer_lines(prev_lines: list[str], curr_lines: list[str], overwritten_lines: list[str]) -> list[str]:
+    """The new and the gone lines, and those of ``overwritten_lines`` that still hold: an agent wrote them over a person's change."""
     prev_counts = Counter(prev_lines)
     curr_counts = Counter(curr_lines)
     changed: list[str] = []
@@ -108,6 +109,9 @@ def _diff_non_answer_lines(prev_lines: list[str], curr_lines: list[str]) -> list
         if missing > 0 and seen_removed[ln] < missing:
             changed.append(f"- {ln}")
             seen_removed[ln] += 1
+    for ln in dict.fromkeys(overwritten_lines):
+        if ln not in changed and (ln[2:] in curr_counts) == ln.startswith("+ "):
+            changed.append(ln)
     return changed[:20]
 
 

@@ -6,6 +6,7 @@ import json
 import os
 import re
 import sys
+from collections.abc import Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
@@ -151,6 +152,8 @@ def _save_watch_state(
     comment_watermark: str,
     emitted_baseline: DocSnapshot,
     known_suggestion_replies: dict[str, str],
+    baseline_revision: str | None = None,
+    overwritten_lines: Sequence[str] = (),
 ) -> None:
     if state_file is None:
         return
@@ -172,6 +175,8 @@ def _save_watch_state(
         },
         "suggestion_replies": known_suggestion_replies,
         "non_answer_lines": list(emitted_baseline.non_answer_lines),
+        "baseline_revision": baseline_revision,
+        "overwritten_lines": list(overwritten_lines),
         "suggestions_by_id": {sid: {"deleted_text": s.deleted_text, "inserted_text": s.inserted_text} for sid, s in emitted_baseline.suggestions_by_id.items()},
     }
     state_file.parent.mkdir(parents=True, exist_ok=True)

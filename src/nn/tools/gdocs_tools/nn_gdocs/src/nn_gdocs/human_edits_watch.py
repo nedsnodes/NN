@@ -30,7 +30,7 @@ from typing import Any, TextIO
 
 import httpx
 
-from nn_gdocs.agent_written_lines__common import forget_agent_edits, load_agent_edits, take_over_agent_lines, take_over_changes_between
+from nn_gdocs.agent_written_lines__common import drop_known_edits, forget_agent_edits, load_agent_edits, take_over_agent_lines, take_over_changes_between
 from nn_gdocs.compare_human_edits import (
     PendingAnswer,
     _author_label,
@@ -119,6 +119,8 @@ def watch_human_edits(
 
     last_read = init_snapshot
     emitted_baseline = init_snapshot
+    baseline_revision = init_snapshot.revision_id  # of the last read whose lines all went into emitted_baseline
+    overwritten_lines: list[str] = []  # what an agent wrote over a person's change since the last text event
     answer_body_shas: dict[str, str] = {a.key: a.body_sha for a in init_snapshot.answers}
     pending_answers: dict[str, PendingAnswer] = {}
     recent_human_answer_activity: dict[str, float] = {}
@@ -329,6 +331,8 @@ def watch_human_edits(
     )
     if saved is not None:
         startup_now = now()
+        baseline_revision = saved.get("baseline_revision")
+        agent_edits = drop_known_edits(agent_edits, baseline_revision)
         emitted_answers = {str(k): str(v) for k, v in (saved.get("emitted_answers") or {}).items()}
         saved_body_shas = {str(k): str(v) for k, v in (saved.get("answer_body_shas") or {}).items()}
         _reconcile_title_renames(saved_body_shas, init_snapshot.answers, emitted_answers, pending_answers, recent_human_answer_activity)
@@ -356,7 +360,8 @@ def watch_human_edits(
             # A state file from before 2026-12-27 has the header line as it stood.
             known_lines = set(init_snapshot.non_answer_lines)
             saved_lines = [str(x) if x in known_lines else without_notified_entry(str(x)) for x in saved_lines]
-            saved_lines = take_over_agent_lines(saved_lines, agent_edits, watched_tab_id)
+            saved_lines, overwritten = take_over_agent_lines(saved_lines, agent_edits, watched_tab_id)
+            overwritten_lines = [*(saved.get("overwritten_lines") or []), *overwritten]
             restored_sugs = {
                 str(sid): SuggestionSnapshot(
                     suggestion_id=str(sid),
@@ -376,7 +381,11 @@ def watch_human_edits(
                     [{"id": sid, "deleted": s.deleted_text, "inserted": s.inserted_text} for sid, s in sorted(restored_sugs.items())]
                 ),
             )
-            if init_snapshot.non_answer_text_sha != emitted_baseline.non_answer_text_sha or init_snapshot.suggestions_sha != emitted_baseline.suggestions_sha:
+            if (
+                overwritten_lines
+                or init_snapshot.non_answer_text_sha != emitted_baseline.non_answer_text_sha
+                or init_snapshot.suggestions_sha != emitted_baseline.suggestions_sha
+            ):
                 # An agent editing last doesn't mean the user changed nothing before it, so the last editor is not checked.
                 prose_dirty = True
                 last_human_change_at = startup_now
@@ -420,6 +429,8 @@ def watch_human_edits(
         comment_watermark=comment_watermark,
         emitted_baseline=emitted_baseline,
         known_suggestion_replies=known_suggestion_replies,
+        baseline_revision=baseline_revision,
+        overwritten_lines=overwritten_lines,
     )
     forget_agent_edits(agent_edits)
     if emitted_on_startup and once:
@@ -448,7 +459,7 @@ def watch_human_edits(
         try:
             meta = probe_version()
             delta_comments = list_comments(comment_watermark)
-            agent_edits = load_agent_edits(state_file)
+            agent_edits = drop_known_edits(load_agent_edits(state_file), baseline_revision)
         except READ_ERRORS as exc:
             rc = _handle_tick_error(exc, "probe")
             if rc is not None:
@@ -501,12 +512,18 @@ def watch_human_edits(
             _reconcile_title_renames(answer_body_shas, current.answers, emitted_answers, pending_answers, recent_human_answer_activity)
             prev_read_answers = {a.key: a.text for a in last_read.answers}
             if agent_edits:
-                baseline_lines = take_over_agent_lines(emitted_baseline.non_answer_lines, agent_edits, watched_tab_id)
+                baseline_lines, overwritten = take_over_agent_lines(emitted_baseline.non_answer_lines, agent_edits, watched_tab_id)
+                overwritten_lines += overwritten
                 emitted_baseline = replace(emitted_baseline, non_answer_lines=baseline_lines, non_answer_text_sha=_sha256_canonical(baseline_lines))
-                # Without a change by anyone else, the edits are a clean agent bump, whatever number of versions they made.
-                is_clean_agent = take_over_agent_lines(
-                    last_read.non_answer_lines, agent_edits, watched_tab_id
-                ) == current.non_answer_lines and prev_read_answers == {a.key: a.text for a in current.answers}
+                # If the last of them led to the doc as it was read, and nobody else changed it, they are a clean agent bump of any number of versions.
+                is_clean_agent = (
+                    list(agent_edits.values())[-1]["revision_after"] == current.revision_id
+                    and take_over_agent_lines(last_read.non_answer_lines, agent_edits, watched_tab_id) == (current.non_answer_lines, [])
+                    and prev_read_answers == {a.key: a.text for a in current.answers}
+                )
+                if overwritten:
+                    prose_dirty = True
+                    last_human_change_at = tick_now
 
             if is_clean_agent:
                 # Agent-attributed bump: silently absorb non-answer prose, item additions/deletions,
@@ -519,12 +536,14 @@ def watch_human_edits(
                     if sug.author and not ignored_accounts.matches(sug.author) and not (known and sug.has_same_text(known)):
                         prose_dirty = True
                         last_human_change_at = tick_now
+                baseline_revision = current.revision_id
                 if not prose_dirty:
                     emitted_baseline = current
                 else:
                     adjusted_lines = emitted_baseline.non_answer_lines  # with kept edits, these are taken over already
                     if not agent_edits:
-                        adjusted_lines = take_over_changes_between(adjusted_lines, last_read.non_answer_lines, current.non_answer_lines)
+                        adjusted_lines, overwritten = take_over_changes_between(adjusted_lines, last_read.non_answer_lines, current.non_answer_lines)
+                        overwritten_lines += overwritten
                     adjusted_sugs = dict(emitted_baseline.suggestions_by_id)
                     for sid, sug in current.suggestions_by_id.items():
                         if ignored_accounts.matches(sug.author):
@@ -660,8 +679,8 @@ def watch_human_edits(
                     )
                     emitted_this_tick = True
 
-            if last_read.non_answer_text_sha != emitted_baseline.non_answer_text_sha:
-                changed_lines = _diff_non_answer_lines(emitted_baseline.non_answer_lines, last_read.non_answer_lines)
+            if overwritten_lines or last_read.non_answer_text_sha != emitted_baseline.non_answer_text_sha:
+                changed_lines = _diff_non_answer_lines(emitted_baseline.non_answer_lines, last_read.non_answer_lines, overwritten_lines)
                 if changed_lines:
                     _emit(
                         {
@@ -677,6 +696,8 @@ def watch_human_edits(
                     emitted_this_tick = True
 
             emitted_baseline = last_read
+            baseline_revision = last_read.revision_id
+            overwritten_lines = []
             prose_dirty = False
             # The next window names its own editor; never carry this one's over.
             last_human_author = None
@@ -748,6 +769,8 @@ def watch_human_edits(
                 comment_watermark=comment_watermark,
                 emitted_baseline=emitted_baseline,
                 known_suggestion_replies=known_suggestion_replies,
+                baseline_revision=baseline_revision,
+                overwritten_lines=overwritten_lines,
             )
             forget_agent_edits(agent_edits)
 

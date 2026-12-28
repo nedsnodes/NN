@@ -2,7 +2,8 @@
 
 The edit writes one small file into a folder beside the watcher's state file. The watcher takes the files over, in order, into the lines that it compares
 the doc with. A person's edit must never be taken for an agent's. So an edit is kept only if nobody else can have written between the two reads that it is
-taken from, and of an edit only the lines are taken over that read, right before it, as the watcher expects.
+taken from, and of an edit only the lines are taken over that read, right before it, as the watcher expects. The other lines of the edit were written over
+a person's change, which the comparison may not show any more, so the watcher gets them as lines to report.
 """
 
 from __future__ import annotations
@@ -13,7 +14,7 @@ import json
 import os
 import sys
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from difflib import SequenceMatcher
 from pathlib import Path
 from typing import Any
@@ -67,18 +68,18 @@ def keep_agent_written_lines(read_doc: Callable[[], dict[str, Any]], doc_id: str
         if not revision_after or after.get("revisionId") != revision_after:
             return
         lines_after = _lines_by_tab(after)
-        edit: dict[str, Any] = {}
+        tabs: dict[str, Any] = {}
         for tab_id, old in _lines_by_tab(before).items():
             new = lines_after.get(tab_id, [])
             if old != new:
-                edit[tab_id] = _changes_between(old, new)
-        if not edit:
+                tabs[tab_id] = _changes_between(old, new)
+        if not tabs:
             return
         folder = _folder(default_state_file_path(doc_id))
         folder.mkdir(exist_ok=True)
         path = folder / f"{time.time_ns()}_{os.getpid()}.json"
         unfinished = path.with_suffix(".tmp")
-        unfinished.write_text(json.dumps(edit, ensure_ascii=False), encoding="utf-8")
+        unfinished.write_text(json.dumps({"revision_after": revision_after, "tabs": tabs}, ensure_ascii=False), encoding="utf-8")
         unfinished.replace(path)
 
 
@@ -89,31 +90,48 @@ def load_agent_edits(state_file: Path | None) -> dict[Path, dict[str, Any]]:
     return {path: json.loads(path.read_text(encoding="utf-8")) for path in sorted(_folder(state_file).glob("*.json"))}
 
 
-def forget_agent_edits(edits: dict[Path, dict[str, Any]]) -> None:
-    for path in edits:
+def drop_known_edits(edits: dict[Path, dict[str, Any]], known_revision: str | None) -> dict[Path, dict[str, Any]]:
+    """Return only the edits after ``known_revision``, which the watcher's lines hold already, and delete the files of the others.
+
+    Such a file is there if the watcher read the doc between an edit and the moment when it was kept.
+    """
+    paths = list(edits)
+    count = max((n for n, edit in enumerate(edits.values(), 1) if known_revision and edit["revision_after"] == known_revision), default=0)
+    forget_agent_edits(paths[:count])
+    return {path: edits[path] for path in paths[count:]}
+
+
+def forget_agent_edits(paths: Iterable[Path]) -> None:
+    for path in paths:
         path.unlink(missing_ok=True)
 
 
-def take_over_agent_lines(lines: list[str], edits: dict[Path, dict[str, Any]], tab_id: str | None) -> list[str]:
-    """Return ``lines`` as they read after the agents' edits, without the lines that a person had changed before an agent did."""
+def take_over_agent_lines(lines: list[str], edits: dict[Path, dict[str, Any]], tab_id: str | None) -> tuple[list[str], list[str]]:
+    """Return ``lines`` as they read after the agents' edits, and what these wrote over a person's change, as lines of a text event.
+
+    The first list has a line that a person changed as it was before that change.
+    """
+    overwritten: list[str] = []
     for edit in edits.values():
-        if tab := edit.get(tab_id or ""):
-            lines = _take_over(lines, **tab)
-    return lines
+        if tab := edit["tabs"].get(tab_id or ""):
+            lines, more = _take_over(lines, **tab)
+            overwritten += more
+    return lines, overwritten
 
 
-def take_over_changes_between(lines: list[str], old: list[str], new: list[str]) -> list[str]:
+def take_over_changes_between(lines: list[str], old: list[str], new: list[str]) -> tuple[list[str], list[str]]:
     """The same for one change by an agent, which led from ``old`` to ``new``."""
     return _take_over(lines, **_changes_between(old, new))
 
 
-def _take_over(lines: list[str], hashes_before: list[str], changes: list[Any]) -> list[str]:
+def _take_over(lines: list[str], hashes_before: list[str], changes: list[Any]) -> tuple[list[str], list[str]]:
     place: dict[int, int] = {}  # of a line before the edit: where it stands in lines, if it reads there as it did before the edit
     for block in SequenceMatcher(None, hashes_before, [_hash(line) for line in lines], autojunk=False).get_matching_blocks():
         place |= {block.a + n: block.b + n for n in range(block.size)}
 
     gone: set[int] = set()
     added: dict[int, list[str]] = {}
+    overwritten: list[str] = []
     for start, end, old, new in changes:
         expected = [n for n in range(start, end) if n in place]
         if expected:
@@ -122,15 +140,21 @@ def _take_over(lines: list[str], hashes_before: list[str], changes: list[Any]) -
             at = place[end]
         else:
             at = max((there + 1 for n, there in place.items() if n < start), default=0)
-        if new and not expected and lines[at : at + len(new)] == new:
-            continue  # the watcher read the doc after this edit, before the edit was kept
+        persons = [n for n in range(start, end) if n not in place]
+        overwritten += [f"- {old[n - start]}" for n in persons]
+        if new and not expected and lines[at : at + len(new)] == new:  # a person had undone what this edit makes again
+            overwritten += [f"+ {line}" for line in new]
+            continue
+        taken = list(new)
         if len(new) == end - start:
             taken = [line for n, line in zip(range(start, end), new, strict=True) if n in place]
+            overwritten += [f"+ {new[n - start]}" for n in persons]
         else:
-            taken = list(new)
-            for n in range(start, end):
-                if n not in place and taken:  # what the agent made of a person's line stays to be reported
-                    taken.remove(max(taken, key=lambda line, was=old[n - start]: SequenceMatcher(None, was, line, autojunk=False).ratio()))
+            for n in persons:
+                if taken:  # the line most like the person's is what the agent made of it
+                    made = max(taken, key=lambda line, was=old[n - start]: SequenceMatcher(None, was, line, autojunk=False).ratio())
+                    taken.remove(made)
+                    overwritten.append(f"+ {made}")
         gone |= {place[n] for n in expected}
         added.setdefault(at, []).extend(taken)
 
@@ -139,7 +163,7 @@ def _take_over(lines: list[str], hashes_before: list[str], changes: list[Any]) -
         result += added.get(n, [])
         if line is not None and n not in gone:
             result.append(line)
-    return result
+    return result, overwritten
 
 
 if __name__ == "__main__":
