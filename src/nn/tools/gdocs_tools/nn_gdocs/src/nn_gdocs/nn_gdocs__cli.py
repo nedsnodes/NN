@@ -117,6 +117,28 @@ EDIT_MODE_HELP = (
 )
 
 
+def _is_plain_text_read(args: argparse.Namespace) -> bool:
+    """Whether the command is a read whose stdout holds only text of the doc, so nothing else, such as an error, may be printed there."""
+    return args.command == "read" and (args.format or ("text" if args.lines_with else "json")) == "text"
+
+
+def _say_that_lines_are_plain_text(args: argparse.Namespace) -> None:
+    """Say on stderr that read --lines_with gives no JSON, for an agent whose JSON parser is about to fail on stdout."""
+    if args.command == "read" and args.lines_with and not args.format:
+        print(f"{_TOOL_NAME}: --lines_with prints plain text on stdout; --format json gives JSON.", file=sys.stderr)
+
+
+def _print_text_of_read(args: argparse.Namespace, read: dict[str, Any]) -> None:
+    """Print only the text of a read, and on stderr what an agent must not miss from the rest."""
+    trimmed = trim_doc_read(read, section=args.section, tail_chars=args.tail_chars)
+    print(trimmed["text"], flush=True)
+    for warning in (*trimmed.get("warnings", ()), *filter(None, [trimmed.get("threads_awaiting_agent_warning")])):
+        print(f"{_TOOL_NAME}: {warning}", file=sys.stderr)
+    tag = read["how_to_change"].split()[0]
+    waiting = len(trimmed["threads_awaiting_agent"])
+    print(f"{_TOOL_NAME}: {tag} doc" + (f"; threads_awaiting_agent: {waiting} (read without --format gives them)" if waiting else ""), file=sys.stderr)
+
+
 def _edit_write_mode(mode: str) -> str:
     """Map an edit command's --mode to the client's write mode: auto follows the doc's tag, edit forces EDIT."""
     return "AUTO" if mode == "auto" else "EDIT"
@@ -132,7 +154,7 @@ def _replace_titles_by_ids(args: argparse.Namespace) -> None:
                 setattr(args, argument, doc_id)
                 found |= zip(fields, (title, doc_id), strict=True)
     found_by_title.set(found)
-    if found and (args.command in {"watch", "human-edits-watch"} or getattr(args, "lines_with", None)):  # their stdout has a form of its own
+    if found and (args.command in {"watch", "human-edits-watch"} or _is_plain_text_read(args)):  # their stdout has a form of its own
         print(f"{_TOOL_NAME}: {found['resolved_from_title']!r} is the doc {found['document_id']}", file=sys.stderr)
         found_by_title.set({})
 
@@ -618,7 +640,7 @@ def build_parser() -> argparse.ArgumentParser:
         "whose last message is from a person. closed_threads_left_out counts the resolved comments and the accepted or rejected "
         "suggestions that the output leaves out. owner is the agent that looks after the doc. last_full_review and user_approval have time, and text_changed: whether "
         "the text below the header has changed since, or null if that isn't known. If Drive doesn't give these, drive_values_error says why. how_to_change says what the doc's #edit or #suggest tag allows. [[TITLE]] in the text is a link "
-        "to the NN doc with that title, also in text that you write. <chip: WORDS> is a smart chip (a date, person, file or dropdown), which can't be found or changed as text. With --lines_with, stdout is plain text, and empty if nothing is found or on an error. "
+        "to the NN doc with that title, also in text that you write. <chip: WORDS> is a smart chip (a date, person, file or dropdown), which can't be found or changed as text. With --lines_with, stdout is plain text unless --format json is given. Plain text is empty if nothing is found or on an error. "
         "Exit 0 if read, 1 if the doc, the tab or a line with WORDS isn't found, or the doc kept changing during a read with --pending_suggestions apply (conflict), 2 on error.",
     )
     rd.add_argument("doc", help=DOC_HELP)
@@ -639,6 +661,12 @@ def build_parser() -> argparse.ArgumentParser:
         action="append",
         help="Print only the lines that hold WORDS (any case, with or without the [[ and ]] around a doc's name), as plain text: each below its heading, a table's row also below the table's first row. "
         "Give it again for other WORDS: a line needs only one of them. With --section, only that section is searched.",
+    )
+    rd.add_argument(
+        "--format",
+        choices=["json", "text"],
+        help="'json' gives JSON with --lines_with too: lines (the lines found) and text (what is otherwise printed). 'text' prints only the doc's text, "
+        "or the part that --section or --tail-chars asks for. Default: text with --lines_with, else json.",
     )
     rd.add_argument(
         "--pending_suggestions",
@@ -1514,7 +1542,11 @@ def _dispatch(args: argparse.Namespace, parser: argparse.ArgumentParser) -> int:
         if not all(words.strip() for words in args.lines_with):
             parser.error("--lines_with needs WORDS that aren't empty.")
         if args.tail_chars is not None or any((args.outline_only, args.include_closed, args.include_comments, args.include_suggestions, args.include_links)):
-            parser.error("--lines_with goes only with --section, --tab, --link_addresses and --pending_suggestions.")
+            parser.error("--lines_with goes only with --section, --tab, --link_addresses, --pending_suggestions and --format.")
+    elif (args.command == "read" and args.format == "text") and any(
+        (args.outline_only, args.include_closed, args.include_comments, args.include_suggestions, args.include_links)
+    ):
+        parser.error("--format text gives only the doc's text, so it doesn't go with --outline-only or an --include option.")
 
     if args.command == "read" and args.pending_suggestions == "apply" and args.include_suggestions:
         parser.error("--include-suggestions lists the marked suggestions, and --pending_suggestions apply leaves no marks. Use one of them.")
@@ -1538,18 +1570,32 @@ def _dispatch(args: argparse.Namespace, parser: argparse.ArgumentParser) -> int:
         elif args.command == "read":
             short_links = not (args.link_addresses or args.include_links)
             result = client.read_doc(
-                args.doc, tab_id=args.tab, short_links=short_links, drive_values=not args.lines_with, pending_suggestions=args.pending_suggestions
+                args.doc,
+                tab_id=args.tab,
+                short_links=short_links,
+                drive_values=not args.lines_with and args.format != "text",
+                pending_suggestions=args.pending_suggestions,
             )
             if args.lines_with:
-                lines = lines_with_words(result["text"], args.lines_with, section=args.section, code_blocks=result["code_blocks"])
-                if not lines:
+                found, shown = lines_with_words(result["text"], args.lines_with, section=args.section, code_blocks=result["code_blocks"])
+                if not found:
                     in_section = f"section {args.section!r} of " if args.section else ""
                     words = " or ".join(map(repr, args.lines_with))
                     raise TargetNotFoundError(f"No line of {in_section}{result['title']!r} (tab {result['tab_id']}) holds {words}.")
-                print("\n".join(lines))
+                if args.format == "json":
+                    of_doc = {key: result[key] for key in ("document_id", "title", "tab_id")}
+                    section = {"section": args.section} if args.section else {}
+                    _print_json({"output_state": "ok", **of_doc, **section, "lines": found, "text": "\n".join(shown)})
+                else:
+                    _say_that_lines_are_plain_text(args)
+                    print("\n".join(shown))
                 print_writing_guide(args, result)
                 return 0
             result = add_threads_awaiting_agent(result)
+            if args.format == "text":
+                _print_text_of_read(args, result)
+                print_writing_guide(args, result)
+                return 0
             trim_args = {
                 "include_comments": args.include_comments,
                 "include_suggestions": args.include_suggestions,
@@ -1832,8 +1878,10 @@ def run_nn_gdocs_cli(argv: list[str] | None = None) -> int:
 
     def fail(state: str, exc: Exception, exit_code: int, **more: bool) -> int:
         msg = _one_line(exc)
+        if exit_code == 1:
+            _say_that_lines_are_plain_text(args)
         print(f"{_TOOL_NAME}: {msg}", file=sys.stderr)
-        if not getattr(args, "lines_with", None):  # that read's stdout holds only lines of the doc
+        if not _is_plain_text_read(args):
             _print_json({"output_state": state, **more, "reasons": [msg]}, compact=compact)
         return exit_code
 
