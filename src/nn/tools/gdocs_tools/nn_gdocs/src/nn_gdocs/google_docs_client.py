@@ -1139,6 +1139,13 @@ class Replacement:
         lines = _normalize_docs_text(self.text, keeps_number_marks=True).split("\n")
         return self._lines_that_change(self._words, lines, self._fences(lines)).keys() if 1 < len(lines) == len(self._words) else None
 
+    def _outer_line_stays(self, n: int, old_lines: list[str], new_lines: list[str]) -> bool:
+        """Whether new line n, which is the same as the old one in its place from the start or the end, leaves its paragraph as it is."""
+        m = n if old_lines[: n + 1] == new_lines[: n + 1] else n + len(old_lines) - len(new_lines)
+        words = self._words[m]
+        place = replace(self._place_at(words.end_index), fence=self._fences(new_lines)[n])
+        return _line_stays(old_lines[m], new_lines[n], new_lines[n], words, place, at_start=n > 0 or self.first.at_start, preserve_link=True)
+
     def _stays_in_fence(self, n: int, lines: list[str]) -> bool:
         """Whether paragraph n of the old text is in or on a code fence that stays. One that starts in the old text goes with it."""
         if len(lines) == len(self._words):
@@ -1560,8 +1567,10 @@ def plan_replacement(
             narrowed = plan_replacement(raw, inner, find="\n".join(old), text="\n".join(new), verdict=verdict, **options)
             left_out = {*range(above), *range(len(new_lines) - below, len(new_lines))}
             # Not if a mark in one of them says that new lines without one are normal text, or if a numbered line joins a list only beside one of them.
+            # Nor if the doc has such a mark as typed text, which becomes a real one.
+            stay = all(planned._outer_line_stays(n, old_lines, new_lines) for n in left_out & planned.marked_lines)
             has_same_numbers = {n + above for n in narrowed.numbers.lines} == planned.numbers.lines - left_out
-            if has_same_numbers and (narrowed.is_marked or not left_out & planned.marked_lines):
+            if stay and has_same_numbers and (narrowed.is_marked or not left_out & planned.marked_lines):
                 return replace(planned, narrowed=narrowed, lines_above=above, lines_below=below)
     if not names or is_same:
         return planned

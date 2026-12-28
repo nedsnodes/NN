@@ -570,8 +570,9 @@ class _ChangedRun:
 
 
 def _has_other_words(line: DraftLine, now: str) -> bool:
-    """Whether the new line differs in more than its mark."""
-    return _words(line.text) not in (_words(now), _TYPED_NUMBER_RE.sub("", now))
+    """Whether the new line differs in more than its mark, and the number of spaces behind that."""
+    old, now = (_WIDE_ITEM_RE.sub(LIST_MARKER, text) for text in (line.text, now))
+    return _words(old) not in (_words(now), _TYPED_NUMBER_RE.sub("", now))
 
 
 class _ChangeFinder:
@@ -662,6 +663,7 @@ class _ChangeFinder:
         Lines that change, go or come right after each other are judged as if one change replaced them all: see Replacement.code_font.
         """
         self.reworded_code = {n for n, now in to.now.items() if now is not None and self._was_code(n) and _has_other_words(self.lines[n], now)}
+        new = [line if is_fenced else _WIDE_ITEM_RE.sub(LIST_MARKER, line) for line, is_fenced in zip(new, fenced, strict=True)]
         runs = [_ChangedRun()]
         gone = {n for n, now in to.now.items() if now is None}
         is_item = lambda line: line.number or line.hidden_mark == _NUMBER
