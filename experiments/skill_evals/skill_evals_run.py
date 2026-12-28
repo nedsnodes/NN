@@ -338,10 +338,8 @@ def cache_nn_gdocs_help(data: Path) -> None:
     ready = data / "help_cache"
     tool = f"{HOME}/.local/share/nn-gdocs-venv/bin/nn-gdocs"
     main_help = subprocess.run([tool, "--help"], capture_output=True, text=True, check=True).stdout
-    if ready.is_dir():
-        if (ready / "main.txt").read_text(encoding="utf-8") == main_help:
-            return
-        shutil.rmtree(ready)
+    if ready.is_dir() and (ready / "main.txt").read_text(encoding="utf-8") == main_help:
+        return
     folder = Path(tempfile.mkdtemp(prefix="help_cache_part-", dir=data))
     commands = (
         "read",
@@ -361,6 +359,7 @@ def cache_nn_gdocs_help(data: Path) -> None:
         shown = subprocess.run([tool, *([command] if command else []), "--help"], capture_output=True, text=True, check=True).stdout
         write(folder / f"{command or 'main'}.txt", shown)
     try:
+        shutil.rmtree(ready, ignore_errors=True)  # an old one stays until the new one is complete, because another run may be reading it
         folder.rename(ready)
     except OSError:
         shutil.rmtree(folder)

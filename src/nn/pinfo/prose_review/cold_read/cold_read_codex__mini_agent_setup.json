@@ -1,5 +1,5 @@
 {
-  "kind": "cold-read",
+  "kind": "cold-read-codex",
   "model": "gpt-6.2-sol",
   "files": ["src/nn/pinfo/glossaries/docs/NN_glossary.md"],
   "tools": [],
