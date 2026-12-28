@@ -238,7 +238,7 @@ def test_an_ordinary_run_sums_up_the_last_finished_week_and_changes_no_input(mac
         "s1",
         "a1",
         "Explore",
-        [user_message("Look."), *bash_call("in_subagent", "ls")],
+        [user_message("Look."), *bash_call("in_subagent", "cat /repo/src/nn/x/docs/used__AA.md")],
     )
     machine.add_mini_agent_runs(mini_agent_run("cold_reader", "run_cold_read"))
     before = machine.inputs()
@@ -250,10 +250,10 @@ def test_an_ordinary_run_sums_up_the_last_finished_week_and_changes_no_input(mac
     assert printed["output_state"] == "summed_up"
     assert (printed["since"], printed["until"]) == ("2026-12-14", "2026-12-21")
     assert Path(printed["summary_file"]) == machine.home / SUMMARY_FILE
-    assert printed["uses"] == 5
+    assert printed["uses"] == 6
     summary = machine.summary()
     assert uses(summary, "skill") == {"merge": 2}
-    assert uses(summary, "doc") == {"used__AA": 1}
+    assert uses(summary, "doc") == {"used__AA": 2}
     assert uses(summary, "subagent") == {"Explore": 1}
     assert uses(summary, "mini_agent") == {"cold_reader": 1}
     no_use_found = json.dumps(summary["no_use_found"])
