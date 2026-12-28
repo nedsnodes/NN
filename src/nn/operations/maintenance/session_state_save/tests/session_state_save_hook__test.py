@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import signal
 import subprocess
 import sys
@@ -13,13 +14,18 @@ from typing import Any
 
 import pytest
 
-from nn.operations.maintenance.session_state_save import session_state_save_hook
 from nn.operations.maintenance.session_state_save.session_state_save_hook import run_session_state_save_hook
 
 Files = dict[str, tuple[int, bytes]]
 Line = dict[str, Any]
 PACIFIC = timezone(timedelta(hours=-8))
-LINE_FIELDS = {"time", "session_id", "tool_use_id", "saved_new", "tar", "worktree", "head", "branch", "uncommitted"}
+LINE_FIELDS = {"time", "session_id", "tool_use_id", "saved_new", "tar", "worktree", "head", "branch", "uncommitted", "temp_gone"}
+REPO = Path(__file__).parents[6]
+
+
+# What Claude Code gives the hook on stdin, besides the session's ID
+PUSH: Line = {"hook_event_name": "PreToolUse", "tool_name": "Bash", "tool_input": {"command": "git push"}}
+START: Line = {"hook_event_name": "SessionStart", "source": "startup"}
 
 
 class Session:
@@ -34,8 +40,8 @@ class Session:
         self.state = home / ".local/state/nn-agents"
         self.temp = self.state / "claude_tmp/one"
         self.worktree = home / "NN-worktrees/one"
-        self.errors = self.state / "maintenance_manager/session-state-save-errors.log"
-        self.environment = {"TMPDIR": str(self.temp), "CLAUDE_PROJECT_DIR": str(self.worktree)}
+        self.errors = self.state / "maintenance_manager/session_state_save_errors.log"
+        self.environment = {"CLAUDE_CODE_TMPDIR": str(self.temp), "CLAUDE_PROJECT_DIR": str(self.worktree)}
         self.clock: datetime | None = None
         self.calls = 0
         self.id = "session-1"
@@ -75,20 +81,28 @@ class Session:
         """Run the hook before a call of a tool. It must print nothing."""
         self.calls += 1
         self.called_at = self.clock or datetime.now(PACIFIC)
-        call = {"session_id": self.id, "tool_use_id": f"call-{self.calls}", "tool_name": tool, "tool_input": tool_input or {"command": command}}
-        run_session_state_save_hook(call, home=self.home, environment=self.environment, now=self.called_at)
+        self._run(PUSH | {"tool_use_id": f"call-{self.calls}", "tool_name": tool, "tool_input": tool_input or {"command": command}})
+
+    def start(self) -> None:
+        """Run the hook at the start of the session. It must print nothing."""
+        self.called_at = self.clock or datetime.now(PACIFIC)
+        self._run(START)
+
+    def _run(self, call: Line) -> None:
+        run_session_state_save_hook(call | {"session_id": self.id}, home=self.home, environment=self.environment, now=self.called_at)
         assert self.capfd.readouterr() == ("", "")
 
-    def moment(self) -> Line:
-        """Run the hook before a push, and return the line that it adds, after checking that line against the facts."""
+    def moment(self, at_start: bool = False) -> Line:
+        """Run the hook before a push or at a start, and return the line that it adds, after checking that line against the facts."""
         lines, tar_files = self.lines(), self.tar_files()
-        self.call()
-        assert not self.errors.exists() or f"call-{self.calls}" not in self.errors.read_text()
+        errors = self.errors.read_text() if self.errors.exists() else ""
+        self.start() if at_start else self.call()
+        assert (self.errors.read_text() if self.errors.exists() else "") == errors
         assert self.lines()[:-1] == lines
         line = self.lines()[-1]
         assert set(line) >= LINE_FIELDS
         assert abs(datetime.fromisoformat(line["time"]) - self.called_at) < timedelta(seconds=1)
-        assert (line["session_id"], line["tool_use_id"], line["worktree"]) == (self.id, f"call-{self.calls}", str(self.worktree))
+        assert (line["session_id"], line["tool_use_id"], line["worktree"]) == (self.id, None if at_start else f"call-{self.calls}", str(self.worktree))
         assert line["head"] == self.git("rev-parse", "HEAD")
         new = self.tar_files() - tar_files
         assert line["saved_new"] is bool(new) and len(new) <= 1
@@ -109,6 +123,10 @@ class Session:
                     files[os.path.normpath(member.name)] = (int(member.mtime), content.read())
         return files
 
+    def temporary(self) -> Files:
+        """The temporary files that a moment should have now, in a test whose files are all kept unless they are too large."""
+        return self.files(*(path for path in self.temp.rglob("*") if path.is_file() and path.stat().st_size <= 1_000_000))
+
     def files(self, *paths: Path) -> Files:
         """What a tar file should hold of these files."""
         return {str(path.relative_to(self.home)): (int(path.stat().st_mtime), path.read_bytes()) for path in paths}
@@ -116,8 +134,12 @@ class Session:
     def reopened(self, line: Line) -> tuple[Files, dict[str, bytes | str]]:
         """The temporary files, and the uncommitted files of the worktree, as the contract says how to get them back from a line."""
         temporary: Files = {}
-        for tar_name in sorted(name for name in self.tar_files() if line["tar"] and name <= line["tar"]):
-            temporary |= {name: entry for name, entry in self.saved(tar_name).items() if (self.home / name).is_relative_to(self.temp)}
+        lines = self.lines()
+        for earlier in lines[: lines.index(line) + 1]:
+            for name in earlier["temp_gone"]:
+                temporary.pop(name, None)
+            if earlier["saved_new"]:
+                temporary |= {name: entry for name, entry in self.saved(earlier["tar"]).items() if (self.home / name).is_relative_to(self.temp)}
         inside_home = self.worktree.relative_to(self.home)
         uncommitted = {
             name: tar_name if tar_name in ("deleted", "left_out") else self.saved(tar_name)[str(inside_home / name)][1]
@@ -147,7 +169,11 @@ MOMENTS = [
     "gh pr \\\n  comment 7 --body hi",
     "nn-gdocs --account=claude edit-replace DOC --find a --replace b",
     "uv run python -m nn.design_to_main.git_and_github.task_to_pull_request open --title x --body-file f",
-    "sudo -n -u nn-merge-gate /usr/local/bin/nn-merge-gate merge 7",
+    "uv run python -m nn.design_to_main.git_and_github.pull_request_workflow_push x",
+    *(f"sudo -n -u nn-merge-gate /usr/local/bin/nn-merge-gate {verb} 7" for verb in ("merge", "needed-reviews", "review", "codex-review", "agy-review")),
+    'GATE="/usr/local/bin/nn-merge-gate"; sudo -n -u nn-merge-gate "$GATE" review 7',
+    "nn-gdocs -a claude edit-replace DOC --find a --replace b",
+    'G=~/bin/nn-gdocs; "$G" -a claude edit-replace DOC --find a --replace b',
     "~/.local/share/nn-gdocs-venv/bin/nn-gdocs --account claude edit-replace DOC --find a --replace b",
     'G="$HOME/.local/share/nn-gdocs-venv/bin/nn-gdocs --account claude"; $G doc_change_list_apply DOC --changes f',
 ]
@@ -160,6 +186,8 @@ OTHER_COMMANDS = [
     "gh api repos/o/r/pulls/1",
     "uv run python -m nn.design_to_main.git_and_github.task_to_pull_request start x",
     "~/.local/share/nn-gdocs-venv/bin/nn-gdocs --account claude read DOC",
+    "nn-gdocs -a claude read DOC",
+    "sudo -n -u nn-merge-gate /usr/local/bin/nn-merge-gate validate-app-keys",
     'G="$HOME/.local/share/nn-gdocs-venv/bin/nn-gdocs --account claude"; $G list-folder F',
 ]
 
@@ -189,11 +217,12 @@ def test_every_nn_gdocs_tool_but_those_that_only_read_is_a_moment(session: Sessi
 
 @pytest.mark.parametrize("folder", [None, "/tmp", "HOME/.local/state/nn-agents/claude_tmp", "HOME/elsewhere/claude_tmp/one"])
 def test_session_with_another_temporary_folder_is_left_alone(session: Session, folder: str | None) -> None:
-    del session.environment["TMPDIR"]
+    session.environment["TMPDIR"] = session.environment.pop("CLAUDE_CODE_TMPDIR")  # which doesn't count
     if folder:
-        session.environment["TMPDIR"] = folder.replace("HOME", str(session.home))
+        session.environment["CLAUDE_CODE_TMPDIR"] = folder.replace("HOME", str(session.home))
     before = set(session.home.rglob("*"))
     session.call()
+    session.start()
     assert set(session.home.rglob("*")) == before
 
 
@@ -248,21 +277,28 @@ def test_each_moment_can_be_reopened_after_later_ones(session: Session) -> None:
     now: dict[str, bytes | str] = {}
     expected: list[tuple[Line, Files, dict[str, bytes | str]]] = []
 
-    def moment(saves: list[Path]) -> None:
-        line = session.moment()
+    def moment(saves: list[Path], at_start: bool = False) -> None:
+        line = session.moment(at_start)
         assert (session.saved(line["tar"]) if line["saved_new"] else {}) == session.files(*saves)
-        expected.append((line, session.files(*temp.rglob("*")), dict(now)))
+        expected.append((line, session.temporary(), dict(now)))
 
-    moment([])  # there is nothing to save yet
+    moment([], at_start=True)  # there is nothing to save yet
     assert expected[0][0]["tar"] is None
-    draft, notes = session.write(temp / "draft", b"1"), session.write(temp / "notes", b"n")
+    draft, notes = session.write(temp / "draft", b"1"), session.write(temp / "folder/notes", b"n")
     source = session.write(worktree / "src/nn/a.py", b"a1")
     now["src/nn/a.py"] = b"a1"
     moment([draft, notes, source])
-    moment([])  # nothing changed
+    moment([], at_start=True)  # nothing changed, and the session was compacted
     assert expected[2][0]["tar"] == expected[1][0]["tar"]
     session.write(draft, b"2")
     os.utime(draft, (1_000_000_000, 1_000_000_000))  # it changed, although its modification time is old
+    moment([draft])
+    (temp / "folder").rename(temp / "renamed")  # its file didn't change, but is at a new path
+    moment([temp / "renamed/notes"])
+    (temp / "renamed/notes").unlink()
+    session.write(draft, bytes(1_000_001))  # too large now
+    moment([])
+    session.write(draft, b"3")
     moment([draft])
     session.write(source, b"a2")
     now["src/nn/a.py"] = b"a2"
@@ -326,25 +362,53 @@ def test_failed_save_is_logged_and_made_up_for_by_the_next(session: Session) -> 
 # As Claude Code runs it
 
 
-def _start(session: Session, call: str) -> subprocess.Popen[str]:
-    environment = os.environ | session.environment | {"HOME": str(session.home)}
+def _hooks(event: str) -> list[tuple[str, Line]]:
+    """The entries in the repo's settings that run this hook, each with its matcher."""
+    entries = json.loads((REPO / ".claude/settings.json").read_text())["hooks"][event]
+    return [(entry.get("matcher", ""), hook) for entry in entries for hook in entry["hooks"] if "session_state_save_hook" in hook["command"]]
+
+
+def _start(session: Session, call: Line) -> subprocess.Popen[str]:
+    """Start the hook with the command in the repo's settings, in a home folder whose ~/NN is this repo. It waits for the end of its input."""
+    python = session.home / "NN/.venv/bin/python"
+    if not python.exists():
+        session.write(python, f'#!/bin/sh\nexec "{sys.executable}" "$@"\n'.encode()).chmod(0o755)
+        (session.home / "NN/src").symlink_to(REPO / "src")
+    [(_, hook)] = _hooks(call["hook_event_name"])
+    environment = {name: value for name, value in os.environ.items() if name != "TMPDIR"} | session.environment | {"HOME": str(session.home)}
     pipes: dict[str, Any] = {"stdin": subprocess.PIPE, "stdout": subprocess.PIPE, "stderr": subprocess.PIPE}
-    process = subprocess.Popen([sys.executable, str(session_state_save_hook.__file__)], env=environment, text=True, cwd=session.worktree, **pipes)
+    process = subprocess.Popen(hook["command"], shell=True, env=environment, text=True, cwd=session.worktree, start_new_session=True, **pipes)
     assert process.stdin
-    process.stdin.write(call)
+    process.stdin.write(json.dumps(call | {"session_id": session.id}))
+    process.stdin.flush()
     return process
 
 
-def test_calls_that_start_together_each_get_a_line_and_a_whole_tar_file(session: Session) -> None:
+def _end_input(process: subprocess.Popen[str]) -> None:
+    assert process.stdin
+    process.stdin.close()
+    process.stdin = None  # so that communicate() doesn't use it
+
+
+def test_settings_run_the_hook_before_the_calls_that_can_be_moments_and_in_the_background_at_each_start() -> None:
+    [(tools, _)] = _hooks("PreToolUse")
+    assert all(re.fullmatch(tools, tool) for tool in ("Bash", "mcp__nn-gdocs__gdocs_edit_replace"))
+    [(sources, hook)] = _hooks("SessionStart")
+    assert not sources or all(re.fullmatch(sources, source) for source in ("startup", "resume", "compact"))
+    assert hook["async"] is True
+
+
+def test_a_start_and_calls_at_the_same_time_each_get_a_line_and_a_whole_tar_file(session: Session) -> None:
     drafts = [session.write(session.temp / f"draft {number}", os.urandom(200_000)) for number in range(5)]
     source = session.write(session.worktree / "src/nn/a.py", b"changed")
-    call = {"session_id": session.id, "tool_name": "Bash", "tool_input": {"command": "git push"}}
-    names = {f"together-{number}" for number in range(4)}
-    processes = [_start(session, json.dumps(call | {"tool_use_id": name})) for name in sorted(names)]
+    names = [f"together-{number}" for number in range(3)]
+    processes = [_start(session, START), *(_start(session, PUSH | {"tool_use_id": name}) for name in names)]
+    for process in processes:
+        _end_input(process)
     for process in processes:
         assert process.communicate(timeout=30) == ("", "") and process.returncode == 0
     lines = session.lines()
-    assert len(lines) == 4 and {line["tool_use_id"] for line in lines} == names
+    assert len(lines) == 4 and {line["tool_use_id"] for line in lines} == {None, *names}
     assert sum(line["saved_new"] for line in lines) == len(session.tar_files())
     for line in lines:
         named = datetime.strptime(line["tar"], "%Y-%m-%dT%H%M%SZ.tar.gz").replace(tzinfo=UTC)
@@ -354,13 +418,12 @@ def test_calls_that_start_together_each_get_a_line_and_a_whole_tar_file(session:
 
 def test_hook_that_is_ended_while_it_saves_leaves_no_unfinished_tar_file(session: Session) -> None:
     drafts = [session.write(session.temp / f"draft {number}", os.urandom(1_000_000)) for number in range(40)]
-    call = {"session_id": session.id, "tool_use_id": "ended", "tool_name": "Bash", "tool_input": {"command": "git push"}}
-    process = _start(session, json.dumps(call))
-    assert process.stdin
-    process.stdin.close()
+    process = _start(session, PUSH | {"tool_use_id": "ended"})
+    _end_input(process)
     while process.poll() is None and not any(path.is_file() and path.stat().st_size > 1_000_000 for path in session.kept.rglob("*")):
         time.sleep(0.001)
-    process.kill()
-    assert process.wait() == -signal.SIGKILL, "the hook ended before the test could end it"
+    assert process.poll() is None, "the hook ended before the test could end it"
+    os.killpg(process.pid, signal.SIGKILL)
+    process.communicate(timeout=30)  # returns when the hook, which the shell started, has ended too
     assert session.lines() == [] and session.tar_files() == set()
     assert session.saved(session.moment()["tar"]) == session.files(*drafts)

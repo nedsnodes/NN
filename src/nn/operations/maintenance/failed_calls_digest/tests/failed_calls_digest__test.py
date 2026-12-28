@@ -848,6 +848,10 @@ def test_a_repeat_is_new_unless_half_its_calls_match_a_reported_mistake(tmp_path
             ('G="$HOME/bin/nn-gdocs --account claude"; $G export DOC', "Exit code 2 ⏎ one"),
             True,
         ),
+        (("nn-gdocs read DOC", "Exit code 2 ⏎ one"), ('G=~/bin/nn-gdocs; "$G" -a claude read DOC', "Exit code 2 ⏎ two"), False),
+        (('G=~/bin/nn-gdocs; "$G" read DOC', "Exit code 2 ⏎ one"), ('G=~/bin/nn-gdocs; "$G" export DOC', "Exit code 2 ⏎ one"), True),
+        (("nn-gdocs -a claude read DOC", "Exit code 2 ⏎ one"), ("nn-gdocs -a claude export DOC", "Exit code 2 ⏎ one"), True),
+        (("nn-gdocs doc_draft_save DOC", "Exit code 2 ⏎ one"), ("nn-gdocs doc_draft_apply DOC", "Exit code 2 ⏎ one"), True),
         (
             ("nn-gdocs read", "Exit code 2 ⏎ nn-gdocs: error: unrecognized arguments: --x"),
             ("nn-gdocs read", "Exit code 2 ⏎ nn-gdocs: error: the following arguments are required: DOC"),

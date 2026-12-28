@@ -680,10 +680,8 @@ def test_claude_folders_that_may_not_be_in_nn_are_counted(mac: Mac) -> None:
 
 def test_logs_instructions_and_status(mac: Mac) -> None:
     mac.write(f"{STATE}/other.log", CONTENT)
-    for name in ("nn-leader/park.log.1", "nn-leader/other.log", "a_tester/park.log", "nn-leader-park.log", "nn-leader-park.log.1", "nn-leader-reincarnate.log"):
+    for name in ("nn-leader/park.log.1", "nn-leader/other.log", "a_tester/park.log", "nn-leader-park.log", "nn-leader-park.log.1"):
         mac.write(f"{STATE}/{name}", CONTENT)
-    for name in ("brain/s1/transcript.jsonl", "conversations/s1.jsonl"):  # agy's sessions, which name a folder in NN
-        mac.write(f".gemini/antigravity-cli/{name}", json.dumps({"cwd": str(mac.home / "NN"), "text": "agysession"}) + "\n")
     mac.write(".claude/other.log", CONTENT)
     mac.write(".config/nn-agents/nn-agents.json", CONTENT)
     mac.write(".config/nn-agents/notes.md", CONTENT)
@@ -692,7 +690,6 @@ def test_logs_instructions_and_status(mac: Mac) -> None:
     instructions = {f"instructions/{name}" for name in (*PROGRAM_FILES.values(), "a_tester__instructions.md")}
     copied = mac.on_box("mac-state")
     assert copied - {"logs/agent_tool_call_check.jsonl"} == logs | instructions | {"mac-status.txt"}
-    assert not any(b"agysession" in content for _, _, content in _tree(mac.box).values())
     top = mac.box / STATE / "mac-state"
     for source, copy in PROGRAM_FILES.items():
         assert (top / "instructions" / copy).read_text() == f"{CONTENT} {source}\n"
