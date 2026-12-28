@@ -8,12 +8,14 @@ tar file once the first one is deleted. agent_temp_files_delete saves the files 
 
 from __future__ import annotations
 
+import json
 import sys
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
+from nn.common.atomic_file_write__common import write_file_atomically
 from nn.common.command_frame__common import ToolArgumentParser, print_tool_output
 from nn.operations.maintenance.files_keep__common import KEPT_TAR_NAME, list_files_to_keep, save_kept_files
 
@@ -38,9 +40,19 @@ def run_agent_file_versions_keep(home: Path, now: datetime, dry_run: bool) -> di
     save_all = now - all_files_time > ALL_FILES_EVERY
     kept = all_files_folder if save_all else changes_folder
     since = 0.0 if save_all else max(all_files_time, find_newest_tar_time(changes_folder)).timestamp()
-    files, unreadable = list_files_to_keep(state, VERSION_MAX_BYTES, since, ENTRIES_LEFT_OUT)
+    names = {entry.name for entry in state.iterdir() if entry.is_dir() and not entry.is_symlink()} - ENTRIES_LEFT_OUT
+    names_file = state / "maintenance_manager" / "agent-file-versions-folders.json"
+    # A renamed folder's files don't count as changed, so all files of a folder whose name is new are saved.
+    old_names = set(json.loads(names_file.read_text(encoding="utf-8"))) if names_file.exists() else None
+    new_names = set() if save_all or old_names is None else names - old_names
+    files, unreadable = list_files_to_keep(state, VERSION_MAX_BYTES, since, ENTRIES_LEFT_OUT | new_names)
+    for name in sorted(new_names):
+        for all_found, found in zip((files, unreadable), list_files_to_keep(state / name, VERSION_MAX_BYTES), strict=True):
+            all_found += found
     target = kept / now.astimezone(UTC).strftime(KEPT_TAR_NAME)
     file_count = save_kept_files(state, files, target) if files and not dry_run else len(files)
+    if names != old_names and not dry_run:
+        write_file_atomically(names_file, json.dumps(sorted(names), indent=1), 0o600)
     result: dict[str, Any] = {
         "output_state": "error" if unreadable else "kept" if files else "nothing_changed",
         "dry_run": dry_run,
@@ -49,7 +61,8 @@ def run_agent_file_versions_keep(home: Path, now: datetime, dry_run: bool) -> di
         "kept": str(target) if files and not dry_run else None,
     }
     if unreadable:
-        result["reasons"] = [f"couldn't read these files, so this version of them wasn't kept: {', '.join(unreadable)}"]
+        problem = "couldn't read these files, so this version of them wasn't kept. Make each one readable (chmod u+r FILE), and the next run keeps it: "
+        result["reasons"] = [problem + ", ".join(unreadable)]
     if dry_run:
         result["planned_actions"] = [f"keep {len(files)} files in {target}"] if files else []
     return result
@@ -74,7 +87,8 @@ def run_agent_file_versions_keep_cli(argv: list[str] | None = None, home: Path |
     try:
         result = run_agent_file_versions_keep(home or Path.home(), now(), args.dry_run)
     except Exception as exc:  # noqa: BLE001
-        result = {"output_state": "error", "reasons": [f"{type(exc).__name__}: {exc}"]}
+        problem = f"{type(exc).__name__}: {exc}. Once the cause is gone, the next run keeps all files that changed since the newest tar file."
+        result = {"output_state": "error", "reasons": [problem]}
     return print_tool_output(_TOOL_NAME, result, _EXIT_CODES)
 
 

@@ -36,6 +36,7 @@ TMUX_NO_SESSION_ERRORS = ("can't find session", "no server running", "(No such f
 CLOSED_FOR = timedelta(minutes=90)
 NEWEST_SNAPSHOT_MAX_AGE = timedelta(hours=6)  # one starts every full hour and takes up to 80 minutes
 KEPT_FOR = timedelta(days=90)
+ONLY_IN_SNAPSHOT = "only a Timeshift snapshot holds them (to get one back: maintenance__AA, section 7)"
 KEPT_FILE_MAX_BYTES = 10_000_000
 _AGENT_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]*")
 # Timeshift writes these two lines when a snapshot is complete. A snapshot is named for its start, in local time.
@@ -108,7 +109,7 @@ def write_closed(path: Path, closed: dict[str, datetime]) -> None:
 
 def describe_not_kept(name: str, error: OSError) -> str:
     """The folder is deleted all the same, because a snapshot holds it, and a full disk must not stop the clean-up."""
-    return f"couldn't keep {name}'s files for {KEPT_FOR.days} days ({type(error).__name__}: {error}); only a Timeshift snapshot holds them"
+    return f"couldn't keep {name}'s files for {KEPT_FOR.days} days ({type(error).__name__}: {error}), so {ONLY_IN_SNAPSHOT}"
 
 
 def find_expired_kept_files(kept: Path, now: datetime) -> list[Path]:
@@ -120,6 +121,7 @@ def run_agent_temp_files_delete(paths: AgentTempFilesPaths, run: Runner, now: da
     closed: dict[str, datetime] = {}
     waiting: dict[str, str] = {}
     due: list[str] = []
+    last_changes: dict[str, datetime] = {}
     running: list[str] = []
     reasons: list[str] = []
     entries = sorted(paths.claude_tmp.iterdir()) if paths.claude_tmp.is_dir() else []
@@ -154,17 +156,13 @@ def run_agent_temp_files_delete(paths: AgentTempFilesPaths, run: Runner, now: da
             waiting[name] = "no finished snapshot is newer than its last change"
         else:
             due.append(name)
+            last_changes[name] = last_change
 
     files_to_keep: dict[str, list[str]] = {}
     for name in due:
-        try:
-            files_to_keep[name], unreadable = list_files_to_keep(paths.claude_tmp / name, KEPT_FILE_MAX_BYTES)
-        except OSError as error:
-            files_to_keep[name] = []
-            reasons.append(describe_not_kept(name, error))
-        else:
-            if unreadable:
-                reasons.append(f"couldn't read these files of {name}, so only a Timeshift snapshot holds them: {', '.join(unreadable)}")
+        files_to_keep[name], unreadable = list_files_to_keep(paths.claude_tmp / name, KEPT_FILE_MAX_BYTES)
+        if unreadable:
+            reasons.append(f"couldn't read these files of {name}, so {ONLY_IN_SNAPSHOT}: {', '.join(unreadable)}")
     expired = [str(file) for file in find_expired_kept_files(paths.kept, now)]
 
     deleted = due
@@ -183,8 +181,16 @@ def run_agent_temp_files_delete(paths: AgentTempFilesPaths, run: Runner, now: da
                 except OSError as error:
                     reasons.append(describe_not_kept(name, error))
             try:
+                # Its agent may have started again while its files were being saved.
+                if session_runs(name, run):
+                    running.append(name)
+                    del closed[name]
+                    continue
+                if find_last_change(paths.claude_tmp / name) != last_changes[name]:
+                    waiting[name] = "changed since this run began"
+                    continue
                 shutil.rmtree(paths.claude_tmp / name)
-            except OSError as error:
+            except (OSError, subprocess.TimeoutExpired) as error:
                 reasons.append(f"couldn't delete all of {name}'s files ({type(error).__name__}: {error}); a later run will retry")
                 continue
             deleted.append(name)
