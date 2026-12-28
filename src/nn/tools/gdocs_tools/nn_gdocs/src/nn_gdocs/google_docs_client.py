@@ -24,6 +24,7 @@ import httpx
 from pydantic import BaseModel, Field
 
 from nn_gdocs.agent_oauth_tokens import load_credentials, resolve_account
+from nn_gdocs.agent_written_lines__common import keep_agent_edit, note_agent_write, read_before_watched_edit
 from nn_gdocs.build_insertion__common import _body_start_after_first_hr, build_append_requests, build_insertion, build_replace_all_requests, split_append
 from nn_gdocs.build_text_requests__common import build_link_requests, build_list_restyle_requests, build_list_spacing_requests
 from nn_gdocs.build_thread_requests__common import (
@@ -917,12 +918,31 @@ class GoogleDocsClient:
             write_mode = "COMMENT"
         else:
             write_mode = "EDIT"
-        resp = self._request(
-            "POST",
-            f"{DOCS_API}/{doc_id}:batchUpdate",
-            operation="docs.documents.batchUpdate",
-            json=payload,
-        )
+
+        def read_doc() -> dict[str, Any]:
+            return self.get_raw_doc(doc_id, include_comments=False)
+
+        def send(body: dict[str, Any]) -> dict[str, Any]:
+            return self._request("POST", f"{DOCS_API}/{doc_id}:batchUpdate", operation="docs.documents.batchUpdate", json=body)
+
+        control = req_wc if isinstance(req_wc, dict) else {}
+        required = control.get("requiredRevisionId")
+        before = read_before_watched_edit(read_doc, doc_id, required) if write_mode == "EDIT" else None
+        note_agent_write(doc_id)
+        resp = None
+        for is_retry in (False, True):
+            if is_retry:
+                before = read_before_watched_edit(read_doc, doc_id, None)
+            if required or before is None:
+                break
+            try:  # a write that requires no revision, such as a plain append, gets the one that was read
+                resp = send({**payload, "writeControl": {**control, "requiredRevisionId": before["revisionId"]}})
+                break
+            except RevisionConflictError:
+                before = None
+        if resp is None:
+            resp = send(payload)
+        note_agent_write(doc_id)
         comment_state = resp.get("commentUpdateState")
         if comment_state == "ALL_FAILED_UNKNOWN_REASON":
             raise WriteUnconfirmedError(
@@ -932,6 +952,7 @@ class GoogleDocsClient:
             )
         resp_wc = resp.get("writeControl")
         rev_id = resp_wc.get("requiredRevisionId") if isinstance(resp_wc, dict) else None
+        keep_agent_edit(read_doc, doc_id, before, rev_id)
         return WriteResult(
             document_id=doc_id,
             url=doc_url(doc_id),
