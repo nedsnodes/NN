@@ -19,9 +19,11 @@ from concurrent.futures import ProcessPoolExecutor
 from dataclasses import asdict
 from datetime import UTC, date, datetime, time, timedelta
 from pathlib import Path
+from statistics import median
 from typing import Any
 
 import nn
+from nn.agent_systems.agent_memory.user_decision_check.user_decision_check import THROWAWAY_DOC_PREFIXES
 from nn.agent_systems.mini_agents.mini_agent_run_log__common import MINI_AGENT_RUNS_FOLDER
 from nn.agent_systems.named_agents.send_named_agent_message import run_send_named_agent_message
 from nn.common.atomic_file_write__common import write_file_atomically
@@ -39,7 +41,6 @@ from nn.operations.efficiency.skill_mini_agent_doc_use_summary.transcript_uses i
     add_subagent_figures,
     read_transcript_uses,
 )
-from nn.pinfo.docs_system.doc_header_sweep.doc_header_sweep import TEST_DOC_PREFIXES
 
 TOOL_NAME = "skill_mini_agent_doc_use_summary"
 SENDER = "use-summary"
@@ -63,7 +64,9 @@ def read_doc_names(home: Path, run: Runner) -> DocNames:
     current = (
         file["name"]
         for file in files
-        if file["id"] not in pictures and not file["name"].startswith(TEST_DOC_PREFIXES) and (file.get("folder") or "").split("/")[0] not in RETIRED_FOLDERS
+        if file["id"] not in pictures
+        and not file["name"].startswith(THROWAWAY_DOC_PREFIXES)
+        and (file.get("folder") or "").split("/")[0] not in RETIRED_FOLDERS
     )
     return DocNames(frozenset(current), {file["id"]: file["name"] for file in files})
 
@@ -107,7 +110,7 @@ def sum_up_group(uses: list[Use]) -> dict[str, Any]:
     def count(values: Iterable[str]) -> dict[str, int]:
         return dict(Counter(value for value in values if value).most_common(MOST_COMMON))
 
-    seconds = sorted(use.seconds for use in uses if use.seconds)
+    seconds = [use.seconds for use in uses if use.seconds is not None]
     sessions = {use.session for use in uses if use.session}
     return {
         "uses": len(uses),
@@ -116,7 +119,7 @@ def sum_up_group(uses: list[Use]) -> dict[str, Any]:
         "tokens_each": sum(use.tokens for use in uses) // len(uses),
         "price": round(sum(use.price for use in uses), 2),
         "later_price": round(sum(use.later_price for use in uses), 2),
-        "median_seconds": seconds[len(seconds) // 2] if seconds else None,
+        "median_seconds": round(median(seconds), 1) if seconds else None,
         "last_use": max(use.at for use in uses),
         "used_by": count(use.agent for use in uses),
         "led_by": count(use.led_by for use in uses),
