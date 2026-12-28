@@ -441,12 +441,21 @@ def test_which_titles_count_as_our_docs(listed, name, doc):
 
 
 def test_each_doc_without_a_link_gets_its_own_and_a_reply_that_did_not_ask_may_say_so(listed):
-    ask = "Please open trial_page and other_page__AA."
+    ask = "Please open trial_page and approve other_page__AA."
     text = listed.stop(ask)
     assert links_in(text) == {("trial_page", "DOC1"), ("other_page__AA", "DOC2")}
     assert re.search("(n't|not) ask", text) and re.search("without (a|the) link|no link", text)
     assert links_in(listed.stop(f"{ask}\nIt is [the new trial_page](https://example.com/a).")) == {("other_page__AA", "DOC2")}
     assert listed.stop(f"{ask}\nIt is at {DOC1_URL}") is None
+
+
+@pytest.mark.parametrize(
+    ("first", "given"),
+    [("trial_page", ("trial_page", "DOC1")), ("[trial_page](https://example.com/a)", ("other_page__AA", "DOC2"))],
+    ids=["not linked", "linked"],
+)
+def test_of_several_docs_in_one_request_the_first_without_a_link_gets_it(listed, first, given):
+    assert links_in(listed.stop(f"Please open {first} and other_page__AA.")) == {given}
 
 
 def test_the_hook_keeps_a_copy_of_the_last_list_of_titles(home):
