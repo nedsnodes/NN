@@ -5,7 +5,7 @@ import hashlib
 import json
 import re
 import subprocess
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -63,6 +63,7 @@ class World:
         self.failing: dict[tuple[str, str], list[str]] = {}  # the readers that fail in the fast or full read of a doc, so that it doesn't count
         self.readers = ["defect-hunt"]  # that answer in a fast read
         self.failed_readers, self.cold_read_warnings = [], []  # of a read that counts
+        self.while_reading: dict[str, Callable[[], object]] = {}  # what happens during the next read of a doc
         self.send_problem: str | None = None
         self.reads: list[tuple[str, str]] = []  # each doc, and fast or full
         self.notices: list[tuple[str, str]] = []
@@ -96,7 +97,7 @@ class World:
         """How often agents read each doc: every other doc in each of the two newest weeks, and other counts in the files that don't count."""
         misleading = {name: 1000 - count for name, count in uses.items()}
         files = {"2026-12-07_to_2026-12-14": dict([*uses.items()][::2]), "2026-12-14_to_2026-12-21": dict([*uses.items()][1::2])}
-        files |= {"2026-11-30_to_2026-12-07": misleading, "2026-12-20_to_2026-12-22": misleading}
+        files |= {"2026-11-30_to_2026-12-07": misleading, "2026-12-14_to_2026-12-22": misleading}
         for dates, counts in files.items():
             summary = {"doc": {name: {"uses": count, "sessions": 1} for name, count in counts.items()}}
             (self.uses_folder / f"{dates}.json").write_text(json.dumps({"summary": summary}))
@@ -145,6 +146,7 @@ class World:
         name = command[command.index("--doc") + 1].removeprefix("ID-")
         kind = "full" if "--full" in command else "fast"
         self.reads.append((name, kind))
+        self.while_reading.pop(name, lambda: None)()
         no_read = self.failing.get((name, kind), [])
         failed = no_read or self.failed_readers
         answered = [reader for reader in (FULL if kind == "full" else self.readers) if reader not in failed]
@@ -433,20 +435,23 @@ def add_doc_due_for_full_only(world: World) -> str:
     return "only_full__HLD"
 
 
-@pytest.mark.parametrize("uses_known", [True, False])
-def test_the_docs_that_agents_read_most_often_get_the_full_reads(world, uses_known: bool):
+@pytest.mark.parametrize("uses", ["known", "no file", "not JSON"])
+def test_the_docs_that_agents_read_most_often_get_the_full_reads(world, uses: str):
     """If nobody knows how often agents read them, the docs with the most changed words do."""
     names = add_docs_due_for_both(world, FULL_LIMIT + 2)
     only_full = add_doc_due_for_full_only(world)
     # The third and the fourth are read equally often, and only one of them gets a full read: the one with more changed words.
     world.save_uses({name: 2 if number == 3 else number for number, name in enumerate(names)} | {only_full: 99})
-    if not uses_known:
-        (world.uses_folder / "2026-12-07_to_2026-12-14.json").write_text("not JSON")
-    left_out = [names[0], names[1], names[3]] if uses_known else names[-3:]
+    if uses == "no file":
+        for path in world.uses_folder.iterdir():
+            path.unlink()
+    elif uses == "not JSON":
+        (world.uses_folder / "2026-12-14_to_2026-12-21.json").write_text("not JSON")
+    left_out = [names[0], names[1], names[3]] if uses == "known" else names[-3:]
     world.command("run")
     code, output = world.run_next_day()
     assert world.docs_read("full") == sorted({*names, only_full} - {*left_out}) and world.docs_read("fast") == left_out
-    assert code == 0 and bool(output.get("warnings")) == (not uses_known)
+    assert code == 0 and bool(output.get("warnings")) == (uses != "known")
     world.run_next_day()
     assert world.docs_read("full") == left_out and world.docs_read("fast") == []
 
@@ -631,6 +636,25 @@ def test_record_taken_that_cannot_write_drive_is_an_error_and_works_the_next_tim
     world.texts["a__HLD"] += f"\n{lines('later', 48)}"
     assert record_taken(world, "a__HLD", 1) == 0
     assert state(world, "a__HLD") == (text, text, fingerprint(text), read_at)
+
+
+def test_record_taken_while_a_run_reads_another_doc_and_neither_loses_what_the_other_saves(fully_read):
+    world, read_at, codes = fully_read, fully_read.now, []
+    world.add_doc("b__HLD", 40, full_read_text=OLD_LINE)
+    world.findings["b__HLD"] = ([comment("New line b__HLD 1.", "Who?"), comment("New line b__HLD 2.", "When?")], [])
+    world.run_next_day()
+    world.texts["a__HLD"] += f"\n{lines('fix', 48)}"
+    text = world.texts["a__HLD"]
+    world.while_reading["b__HLD"] = lambda: codes.append(record_taken(world, "a__HLD", 1))
+    code, output = world.run_next_day()
+    assert codes == [0] and code == 1 and output["sent"] == [{"doc": "b__HLD", "owner": "tools_manager", "findings": 2}]
+    assert state(world, "a__HLD") == (text, text, fingerprint(text), read_at)
+    counts = ["docs_read", "docs_recorded", "findings_sent", "taken"]
+    report = world.command("taken_report")[1]
+    assert [report[key] for key in counts] == [2, 1, 1, 1]
+    assert record_taken(world, "b__HLD", 2) == 0
+    report = world.command("taken_report")[1]
+    assert [report[key] for key in counts] == [2, 2, 3, 3]
 
 
 @pytest.mark.parametrize("problem", [None, "Drive is down"])
