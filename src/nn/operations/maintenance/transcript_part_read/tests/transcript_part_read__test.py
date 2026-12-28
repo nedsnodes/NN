@@ -87,6 +87,8 @@ def test_what_stands_around_a_hit_of_transcript_search(transcripts: Transcripts)
         (":4", ["--beside", "1"], [3, 4, 4, 5]),
         (":4", ["--beside", "0"], [4, 4]),
         (":2", ["--beside", "3"], [1, 2, 3, 4, 4]),
+        (":3", ["--beside", "1"], [2, 3, 4, 4]),  # the last event is the first of the two in line 4
+        (":5", ["--beside", "1"], [4, 4, 5, 6]),  # the first event is the second of the two in line 4
         (":1", [], [1, 2, 3, 4, 4, 5, 6]),
         (":3", ["--beside", "1", "--kinds", "user"], [1, 5]),  # line 3 has no event of this kind
         (":5", ["--beside", "1", "--kinds", "user,agent"], [3, 5, 6]),
@@ -119,14 +121,15 @@ def test_a_long_text_is_cut_and_says_how_much_is_missing(transcripts: Transcript
     assert transcripts.read(SHORT, "--event_characters", "2100").count("Q") == 2100
 
 
+@pytest.mark.parametrize("place", [[":2-11"], [":3", "--beside", "3"]], ids=["lines", "beside"])  # the last of the 3 events is one of the two in line 6
 @pytest.mark.parametrize("options", [[], ["--kinds", "agent,result", "--event_characters", "120"]], ids=["defaults", "options"])
-def test_the_last_line_of_a_part_that_is_too_long_has_the_command_for_the_rest(transcripts: Transcripts, options: list[str]) -> None:
+def test_the_last_line_of_a_part_that_is_too_long_has_the_command_for_the_rest(transcripts: Transcripts, place: list[str], options: list[str]) -> None:
     results = [{"type": "tool_result", "tool_use_id": call_id, "content": f"{call_id} " + "y" * 300, "is_error": False} for call_id in ("p1", "p2")]
     records = [said_record(f"text {number} " + "x" * 150) for number in range(12)]
     records[5] = user_record(results, origin=None)
     records[7] = user_record("a question")  # line 8, which is of another kind
     transcripts.write(*records)
-    first = [f"{SHORT}:2-11", *options]
+    first = [SHORT + place[0], *place[1:], *options]
     whole = transcripts.read(*first)
     arguments, events, rounds = [*first, "--characters", "500"], "", 0
     while arguments:
