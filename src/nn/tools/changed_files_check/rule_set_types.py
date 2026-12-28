@@ -28,7 +28,8 @@ class Finding:
     right_path: str | None = None  # only if this path alone can be right
     values: Mapping[str, str] = field(default_factory=dict)  # for the message
     # move needs a right_path. set_aside: the file is surely wrong, although only its maker knows the right path.
-    action: Literal["move", "set_aside", "tell"] = "tell"
+    # remind: the finding is about the file's text, not its path.
+    action: Literal["move", "set_aside", "tell", "remind"] = "tell"
 
 
 class FileLookup(Protocol):

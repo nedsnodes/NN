@@ -4,7 +4,8 @@ Usage (from .claude/settings.json, on Bash, Edit, Write and NotebookEdit, and on
     ~/NN/.venv/bin/python ~/NN/src/nn/tools/changed_files_check/changed_files_check_hook.py
 
 After each call it looks at the files that are new in the agent's own worktree under ~/NN-worktrees: untracked files that
-.gitignore doesn't cover, and files that the branch adds. It leaves other worktrees alone, even one that the session has
+.gitignore doesn't cover, and files that the branch adds. A rule set with judges_changed_files also gets the files whose text
+the branch changes, committed or not. It leaves other worktrees alone, even one that the session has
 changed into, because that one is usually another agent's. A renamed file isn't new, and neither is one whose name a
 file had that is gone from another folder: it was moved, even if it was edited too and Git doesn't know of the move yet.
 
@@ -15,7 +16,8 @@ the right path, sets it aside in temp/wrong_place/. It does so if all of this ho
   - it isn't an export of a Google Doc, which the next export would look for at the same path;
   - no command that this session started is still running, because it may be using the file. After a command that starts
     others through tmux or systemd-run, and where running commands can't be listed (a Mac has no /proc), it only tells.
-Each rule set judges a path once per session. An agent that disagrees runs keep_file with a reason (notes.py), and no
+Each rule set judges a path once per session; one with judges_changed_files judges it at each call until it finds something,
+because a file can grow, and waits while another rule set finds something about the file's path. An agent that disagrees runs keep_file with a reason (notes.py), and no
 caller finds that mistake again. A session's first call names the files that are still set aside. findings_log.py keeps the log. Each
 session's own file in STATE_FOLDER holds what was judged, how many calls and new files there were, and how long the hook
 took, without Python's start.
@@ -87,7 +89,7 @@ def settle(entries: list[dict], files: WorktreeFiles, untracked: set[str], older
             entry |= {"right_path": None, "action": "tell"}
         entry["done"] = "told"
         entry["untracked"] = path in untracked
-        new = {"move": entry["right_path"], "set_aside": f"{WRONG_PLACE_FOLDER}/{path}", "tell": None}[entry["action"]]
+        new = {"move": entry["right_path"], "set_aside": f"{WRONG_PLACE_FOLDER}/{path}"}.get(entry["action"])
         movable = new and not entry["exported"] and entry["untracked"] and path not in older and old.is_file() and not old.is_symlink()
         movable = movable and files.is_inside(path) and files.is_inside(new) and time.monotonic() < deadline
         if movable and may_move() and move_file(old, files.worktree / new):
@@ -103,10 +105,11 @@ def write_note(entries: list[dict], failures: list[Failure], worktree: Path, log
             break
         lines.append(write_line(entry, worktree))
     if entries:
-        lines = ["changed_files_check, on files that are new in your worktree:", *lines, write_ending(entries)]
+        lines = ["changed_files_check, on files that are new or changed in your worktree:", *lines, write_ending(entries)]
     for failure in failures:
+        which = "new or changed" if failure.rule_set.judges_changed_files else "new"
         lines.append(
-            f"changed_files_check: the rules {failure.rule_set.name} didn't judge your new files ({failure.cause}). "
+            f"changed_files_check: the rules {failure.rule_set.name} didn't judge your {which} files ({failure.cause}). "
             f"Go on with your work, and tell {failure.rule_set.owner} with SendMessage."
         )
     return "\n".join(lines)
@@ -154,7 +157,7 @@ def check_call(call: dict, home: Path, project: str, rule_sets: tuple[RuleSet, .
         # What the hook itself moved isn't gone: a later file of the same name elsewhere is new. If the agent took the move back, it is as before.
         session["moved_from"] = [path for path in session["moved_from"] if not files.exists(path)]
         listed = list_new_files(worktree, known - set(session["moved_from"]))
-        untracked, new = listed or (set(), set())
+        untracked, new, changed = listed or (set(), set(), set())
         if listed is not None and not session["looked"]:
             session |= {"looked": True, "older": sorted(untracked | new)}
         session["known"] = sorted(known | new)
@@ -162,16 +165,26 @@ def check_call(call: dict, home: Path, project: str, rule_sets: tuple[RuleSet, .
         for path in on_main:
             for rule_set in rule_sets:
                 session["judged"].setdefault(rule_set.name, []).append(path)
-        work = [
-            (rule_set, [Change(path, "new") for path in sorted(new - set(session["judged"].get(rule_set.name, ())))])
-            for rule_set in rule_sets
-            if "hook" in rule_set.callers and rule_set.name not in session["failed"]
-        ]
+        active = [rule_set for rule_set in rule_sets if "hook" in rule_set.callers and rule_set.name not in session["failed"]]
+
+        def list_unjudged(rule_set: RuleSet, paths: set[str], kind: str) -> list[Change]:
+            return [Change(path, kind) for path in sorted(paths - set(session["judged"].get(rule_set.name, ())))]
+
+        work = [(rule_set, list_unjudged(rule_set, new, "new")) for rule_set in active if not rule_set.judges_changed_files]
         entries, failures = judge(work, files, now + TIME_FOR_RULES_S)
         failed = {failure.rule_set.name for failure in failures}
         for rule_set, changes in work:
             if rule_set.name not in failed:
                 session["judged"].setdefault(rule_set.name, []).extend(change.path for change in changes)
+        unsettled = {entry["path"] for entry in entries}  # these may move, so they wait for the next call
+        for rule_set in active:
+            if rule_set.judges_changed_files:
+                changes = [*list_unjudged(rule_set, new - unsettled, "new"), *list_unjudged(rule_set, changed - unsettled, "changed")]
+                found, more_failures = judge([(rule_set, changes)], files, now + TIME_FOR_RULES_S)
+                session["judged"].setdefault(rule_set.name, []).extend(entry["path"] for entry in found)
+                unsettled |= {entry["path"] for entry in found}
+                entries += found
+                failures += more_failures
         # It isn't run again: one that hangs would cost every call the whole time limit.
         session["failed"] += [failure.rule_set.name for failure in failures if not failure.skipped]
         try:
