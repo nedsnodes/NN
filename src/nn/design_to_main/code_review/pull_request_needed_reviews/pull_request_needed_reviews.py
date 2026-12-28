@@ -121,7 +121,7 @@ UNAWAITED_AGY_HELP = (
 EXIT_CODE_HELP = " Exit 0 if the head has the approvals it needs and no request for changes on it is open and it doesn't conflict (with --dry-run: if it could plan), 1 if not, 2 if it could not tell. Do what next_step says also after exit 0: a late request by agy on an earlier commit may still need an answer."
 
 CLAUDE_FAILED_STEP = (
-    "For Claude's review, do what the reasons say. No PR merges without it, so if they name nobody to tell, message code_review_system_manager."
+    "For Claude's review, do what the reasons say. No PR merges without it, so if they neither name somebody to tell nor say that nobody needs to be told, message code_review_system_manager."
 )
 
 Runner = Callable[..., subprocess.CompletedProcess]
