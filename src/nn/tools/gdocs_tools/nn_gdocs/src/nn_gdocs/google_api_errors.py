@@ -80,8 +80,17 @@ def _safe_api_error_message(operation: str, resp: httpx.Response) -> str:
     return "".join(parts)
 
 
+def _is_unshared_doc(resp: httpx.Response) -> bool:
+    """Whether the Docs API refused a read because the doc isn't shared with the account. Its other refusals, such as a missing scope, give details."""
+    err = _api_error(resp)
+    return resp.status_code == 403 and err.get("status") == "PERMISSION_DENIED" and not err.get("errors") and not err.get("details")
+
+
 def _not_found_message(operation: str, resp: httpx.Response, url: str, account: str) -> str:
-    """The message for HTTP 404. The missing ID is in the address, except for a thread in a batchUpdate and for a folder that is listed or created in."""
+    """The message for HTTP 404, and for a doc that isn't shared with the account.
+
+    The missing ID is in the address, except for a thread in a batchUpdate and for a folder that is listed or created in.
+    """
     path = urlparse(url).path
     missing = f"Google found nothing at {path}"
     if path.endswith(":batchUpdate"):
