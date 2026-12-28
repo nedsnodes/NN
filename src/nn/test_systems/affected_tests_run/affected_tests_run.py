@@ -242,9 +242,10 @@ def run_affected_tests(root: Path, base: str, pytest_options: Sequence[str], run
     nn_gdocs_files = {path for path in files if path.startswith(f"{NN_GDOCS_PROJECT}/")} | find_files_linked_into_nn_gdocs(root, paths)
     nn_gdocs = any(path.startswith(f"{NN_GDOCS_PROJECT}/") or path in nn_gdocs_files for path in changed)
 
+    symlinks = [f"{path} -> {os.readlink(root / path)}" for path in paths if (root / path).is_symlink()]
+
     def read_states() -> dict[str, str]:
-        links = [f"{path} -> {os.readlink(root / path)}" for path in paths if (root / path).is_symlink()]  # files leaves out a link to a folder
-        states = read_test_states(root, needed_files, [*files, *links])
+        states = read_test_states(root, needed_files, [*files, *symlinks])  # files leaves out a link to a folder
         return states | read_test_states(root, {"nn_gdocs": nn_gdocs_files}, ()) if nn_gdocs else states
 
     memory_file = find_memory_file(root, run)
