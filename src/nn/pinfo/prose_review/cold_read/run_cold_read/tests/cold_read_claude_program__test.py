@@ -112,7 +112,7 @@ def test_defect_hunt_runs_in_codex_and_fast_clarify_in_claude(tmp_path, capsys, 
 
 def test_with_zero_context_claude_gets_no_context_file(run):
     claude = Claude(printed(reply([])))
-    assert run(claude, "--zero-context")[0] == 0
+    assert run(claude, "--zero_context")[0] == 0
     (call,) = claude.calls
     given = call["context"] + call["input"]
     assert checkout_texts_in(given) == [] and not [meaning for meaning in LIVE_MEANINGS.values() if meaning in given]

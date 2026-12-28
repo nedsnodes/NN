@@ -90,10 +90,10 @@ def tool(copy_with_guides, tmp_path):
         ("doc", [], GUIDED, ["defect-hunt", "writing-guide"]),
         ("doc", [], UNGUIDED, ["defect-hunt"]),
         ("doc", ["--full"], GUIDED, ["defect-hunt", "fast-clarify", "writing-guide"]),
-        ("file", ["--zero-context"], GUIDED, ["defect-hunt"]),
+        ("file", ["--zero_context"], GUIDED, ["defect-hunt"]),
         ("doc", ["--reader", "fast-clarify"], GUIDED, ["fast-clarify"]),
         ("file", ["--reader", "defect-hunt"], GUIDED, ["defect-hunt"]),
-        ("doc", [*ONLY, "--zero-context"], GUIDED, ["writing-guide"]),
+        ("doc", [*ONLY, "--zero_context"], GUIDED, ["writing-guide"]),
         ("file", [*ONLY, *ONLY], GUIDED, ["writing-guide"]),
         ("doc", ALL, GUIDED, ["defect-hunt", "fast-clarify", "writing-guide"]),
     ],
@@ -137,8 +137,8 @@ def test_the_last_ending_of_the_title_decides_which_guide(tool, title, guide):
     [
         (ONLY, UNGUIDED, r"nonsuch_writing__runbook\.md"),
         (("--reader", "fast-clarify", *ONLY), "some page", "subtype"),
-        ((*ONLY, "--zero-context"), UNGUIDED, r"nonsuch_writing__runbook\.md"),
-        ((*ONLY, "--dry-run"), "some page", "subtype"),
+        ((*ONLY, "--zero_context"), UNGUIDED, r"nonsuch_writing__runbook\.md"),
+        ((*ONLY, "--dry_run"), "some page", "subtype"),
     ],
 )
 def test_writing_guide_without_a_guide_is_an_error_before_any_reader_runs(tool, argv, title, reason):
@@ -165,7 +165,7 @@ def test_a_missing_prompt_file_is_an_error_that_names_it(tool):
 # What the readers get
 
 
-@pytest.mark.parametrize("argv", [[], ["--zero-context"]])
+@pytest.mark.parametrize("argv", [[], ["--zero_context"]])
 def test_writing_guide_gets_its_guide_and_the_document_and_no_context_file(tool, argv):
     run = tool.file(*ONLY, *argv)
     assert run.started == ["writing-guide"]
@@ -183,7 +183,7 @@ def test_writing_guide_gets_its_guide_and_the_document_and_no_context_file(tool,
 
 def test_writing_guides_prompt_stands_before_the_guide_and_is_the_same_with_zero_context(tool):
     prompts = []
-    for argv in ([], ["--zero-context"]):
+    for argv in ([], ["--zero_context"]):
         run = tool.file(*ONLY, *argv)
         assert run.started == ["writing-guide"]
         prompt, _ = run.calls[0]["input"].split(GUIDE.strip())
@@ -238,7 +238,7 @@ def test_its_findings_row_and_files_are_like_the_others(tool):
 
 
 def test_its_comment_with_zero_context(tool):
-    run = tool.file(*ONLY, "--zero-context", answers={"writing-guide": [finding("Kappa", "why")]})
+    run = tool.file(*ONLY, "--zero_context", answers={"writing-guide": [finding("Kappa", "why")]})
     assert run.code == 1 and "doc_full_review_record" not in run.result["next"]  # it isn't a cold read, so the page isn't reviewed yet
     assert [change["text"] for change in tool.changes()] == ["Cold read (writing-guide, zero-context): why"]
 
@@ -276,8 +276,8 @@ def test_beside_another_reader_a_snapshot_is_saved(tool, beside):
     assert sorted(json.loads(tool.snapshot.read_text(encoding="utf-8"))["readers"]) == [beside, "writing-guide"]
 
 
-@pytest.mark.parametrize(("argv", "context"), [([], "minimal"), (["--zero-context"], "zero")])
+@pytest.mark.parametrize(("argv", "context"), [([], "minimal"), (["--zero_context"], "zero")])
 def test_context_and_pack_sha256_are_those_of_a_run_of_fast_clarify(tool, argv, context):
-    dry, dry_clarify = (tool.file("--reader", reader, *argv, "--dry-run").result for reader in ("writing-guide", "fast-clarify"))
+    dry, dry_clarify = (tool.file("--reader", reader, *argv, "--dry_run").result for reader in ("writing-guide", "fast-clarify"))
     assert dry["output_state"] == "clean" and dry["pack_sha256"] == dry_clarify["pack_sha256"]
     assert dry["context"] == tool.file(*ONLY, *argv).result["context"] == context

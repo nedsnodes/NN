@@ -33,8 +33,8 @@ FAILED = {"output_state": "error", "reasons": ["it broke"]}
 READER_FIELDS = {"readers", "changes", "unplaced", "doc_change_list_file", "snapshot_file", "next"}
 
 
-def finding(anchor, problem="p", confidence="sure"):
-    return {"anchor": anchor, "problem": problem, "confidence": confidence}
+def finding(anchor, problem="p", confidence="sure", **harm):
+    return {"anchor": anchor, "problem": problem, "confidence": confidence, **harm}
 
 
 def answered(*findings, result="the whole reply"):
@@ -188,7 +188,7 @@ def test_help_exits_0(tool):
     ("argv", "readers"),
     [
         ([], ["defect-hunt"]),
-        (["--zero-context"], ["defect-hunt"]),
+        (["--zero_context"], ["defect-hunt"]),
         (["--full"], ["defect-hunt", "fast-clarify"]),
         (["--reader", "defect-hunt"], ["defect-hunt"]),
         (BOTH, ["defect-hunt", "fast-clarify"]),
@@ -378,7 +378,7 @@ def test_the_fields_for_a_google_doc(tool):
 def test_the_fields_for_a_file_given_by_a_relative_path(tool, monkeypatch):
     monkeypatch.chdir(tool.tmp_path)
     Path("doc.md").write_text(TEXT, encoding="utf-8")
-    code = tool.run_raw("--file", "doc.md", "--doc_change_list_file", "cl.json", "--zero-context")
+    code = tool.run_raw("--file", "doc.md", "--doc_change_list_file", "cl.json", "--zero_context")
     result = json.loads(tool.capsys.readouterr().out)
     assert code == 0
     assert (result["doc"], result["file"], result["title"], result["subtype"], result["header"], result["revision_id"]) == (
@@ -438,18 +438,18 @@ def test_next_says_to_triage_the_unplaced_findings_too(tool, source, findings):
 
 def test_a_tag_the_glossary_defines_is_not_undefined_however_it_is_written(tool):
     header = "Owner: x · Status: #Raw · #last-edit: 2026-12-24 · #LAST_FAST_REVIEW: pending · #nonsuch\n\n---\nBody.\n"
-    assert tool.file("--zero-context", text=header, name="a__hld.md")[1]["undefined"] == ["#nonsuch"]
+    assert tool.file("--zero_context", text=header, name="a__hld.md")[1]["undefined"] == ["#nonsuch"]
 
 
 def test_a_term_that_shares_its_glossary_row_is_defined_and_a_subtype_is_the_last_ending(tool):
-    _, result = tool.file("--zero-context", text=f"Owner: x · Status: #raw · #deferred\n\n---\n{TEXT}", name="some__page__handoff.md")
+    _, result = tool.file("--zero_context", text=f"Owner: x · Status: #raw · #deferred\n\n---\n{TEXT}", name="some__page__handoff.md")
     assert result["subtype"] == "__handoff" and result["undefined"] == []
 
 
 def test_the_header_and_its_tags_are_as_if_the_pending_suggestions_were_accepted(tool):
     head = "[+SUGGESTED_INS:Parent: up · ]Owner: x · Status: #raw · [-SUGGESTED_DEL:#suggest][+SUGGESTED_INS:#edit #nonsuch]\n\n"
     tool.read |= {"text": f"{head}{TEXT}", "header_before_first_hr": head, "suggestions": pending(head)}
-    _, result = tool.doc("--zero-context")
+    _, result = tool.doc("--zero_context")
     assert result["header"] == "Parent: up · Owner: x · Status: #raw · #edit #nonsuch"
     assert result["undefined"] == ["__nonsuch", "#nonsuch"]
     brief = tool.beside("fast-clarify", "brief").read_text(encoding="utf-8")
@@ -487,17 +487,45 @@ def test_a_finding_is_a_change_when_its_anchor_occurs_once_and_unplaced_otherwis
         assert result["unplaced"] == []
 
 
-def test_changes_are_in_the_order_of_the_document_and_name_the_doc(tool):
+def test_the_most_harmful_changes_come_first_and_name_the_doc(tool):
     records = {
-        "fast-clarify": answered(finding("Kappa lambda", "last"), finding("Alpha", "first")),
-        "defect-hunt": answered(finding("Eta theta", "middle")),
+        "fast-clarify": answered(finding("Kappa lambda", "c0", harm="wrong_action"), finding("Alpha", "c1", harm="lost_time")),
+        "defect-hunt": answered(
+            finding("Eta theta", "h0", harm="wrong_action"), finding("Delta", "h1", harm="wrong_action"), finding("iota", "h2", harm="stuck")
+        ),
     }
     assert tool.doc(*BOTH, records=records)[0] == 1
     assert tool.changes() == [
-        {"op": "comment", "doc": "DOC9", "find": "Alpha", "text": "Cold read (fast-clarify): first"},
-        {"op": "comment", "doc": "DOC9", "find": "Eta theta", "text": "Cold read (defect-hunt): middle"},
-        {"op": "comment", "doc": "DOC9", "find": "Kappa lambda", "text": "Cold read (fast-clarify): last"},
+        {"op": "comment", "doc": "DOC9", "find": "Eta theta", "text": "Cold read (defect-hunt): h0"},
+        {"op": "comment", "doc": "DOC9", "find": "Kappa lambda", "text": "Cold read (fast-clarify): c0"},
+        {"op": "comment", "doc": "DOC9", "find": "Delta", "text": "Cold read (defect-hunt): h1"},
+        {"op": "comment", "doc": "DOC9", "find": "iota", "text": "Cold read (defect-hunt): h2"},
+        {"op": "comment", "doc": "DOC9", "find": "Alpha", "text": "Cold read (fast-clarify): c1"},
     ]
+
+
+def test_a_finding_without_a_known_harm_stands_between_the_worst_and_the_least(tool):
+    findings = [finding("Alpha", harm="lost_time"), finding("Delta"), finding("Eta", harm=["stuck"]), finding("Kappa", harm="wrong_action")]
+    tool.file(records={"fast-clarify": answered(*findings)})
+    assert [change["find"] for change in tool.changes()] == ["Kappa", "Delta", "Eta", "Alpha"]
+
+
+def test_a_merged_change_stands_where_its_worst_finding_would_and_starts_with_it(tool):
+    findings = [
+        finding("Alpha", "between", harm="stuck"),
+        finding("Delta epsilon", "mild", harm="lost_time"),
+        finding("epsilon zeta", "worst", harm="wrong_action"),
+    ]
+    tool.file(records={"fast-clarify": answered(*findings)})
+    assert [(change["find"], change["text"]) for change in tool.changes()] == [
+        ("Delta epsilon zeta", "Cold read (fast-clarify): worst\n\nCold read (fast-clarify): mild"),
+        ("Alpha", "Cold read (fast-clarify): between"),
+    ]
+
+
+def test_the_most_harmful_unplaced_finding_comes_first(tool):
+    _, result = tool.file(records={"fast-clarify": answered(finding("nowhere", "mild", harm="lost_time"), finding("not here", "worst", harm="wrong_action"))})
+    assert [item["problem"] for item in result["unplaced"]] == ["worst", "mild"]
 
 
 @pytest.mark.parametrize(
@@ -525,7 +553,7 @@ def test_findings_with_overlapping_quotes_become_one_change_that_keeps_every_com
     [
         ([], {"confidence": "unsure"}, "Cold read (fast-clarify): why (the reader was unsure)"),
         ([], {"confidence": "sure"}, "Cold read (fast-clarify): why"),
-        (["--zero-context"], {"confidence": "unsure"}, "Cold read (fast-clarify, zero-context): why (the reader was unsure)"),
+        (["--zero_context"], {"confidence": "unsure"}, "Cold read (fast-clarify, zero-context): why (the reader was unsure)"),
     ],
 )
 def test_the_comment(tool, argv, confidence, comment):
@@ -546,7 +574,7 @@ def test_the_live_glossary_is_in_the_brief_file_unless_zero_context_and_no_other
     tool.file("--reader", reader)
     minimal = tool.beside(reader, "brief").read_text(encoding="utf-8")
     assert all(meaning in minimal for meaning in LIVE_MEANINGS.values()) and tool.briefs[reader] in minimal
-    tool.file("--reader", reader, "--zero-context")
+    tool.file("--reader", reader, "--zero_context")
     zero = tool.beside(reader, "brief").read_text(encoding="utf-8")
     assert not [meaning for meaning in LIVE_MEANINGS.values() if meaning in zero] and tool.briefs[reader] in zero
     assert checkout_texts_in(minimal) == checkout_texts_in(zero) == []
@@ -557,7 +585,7 @@ def test_the_live_glossary_is_in_the_brief_file_unless_zero_context_and_no_other
     [
         (None, []),
         (FileNotFoundError(2, "No such file or directory", "nn-gdocs"), []),
-        (subprocess.TimeoutExpired("nn-gdocs", 5), ["--dry-run"]),
+        (subprocess.TimeoutExpired("nn-gdocs", 5), ["--dry_run"]),
         (subprocess.CompletedProcess([], 2, json.dumps(live_glossary()), "Token expired\n"), []),
         (subprocess.CompletedProcess([], 0, "Please sign in.\n", ""), []),
         ({"title": "NN_glossary"}, []),
@@ -586,7 +614,7 @@ def test_the_glossary_is_the_live_one_or_else_the_checkouts(tool, failure, optio
 
 @pytest.mark.parametrize("reader", ["fast-clarify", "defect-hunt"])
 def test_a_zero_context_brief_has_the_document_its_metadata_and_the_answer_format(tool, reader):
-    tool.file("--reader", reader, "--zero-context", text=f"Owner: someone · Status: #raw\n\n---\n{TEXT}", name="page__HLD.md")
+    tool.file("--reader", reader, "--zero_context", text=f"Owner: someone · Status: #raw\n\n---\n{TEXT}", name="page__HLD.md")
     brief = tool.beside(reader, "brief").read_text(encoding="utf-8")
     meanings = [LIVE_MEANINGS[term] for term in ("__HLD", "#raw")]
     for part in ("page__HLD", "Owner: someone", *meanings, "Kappa lambda.", '"findings"', "anchor", "problem", "confidence"):
@@ -595,7 +623,7 @@ def test_a_zero_context_brief_has_the_document_its_metadata_and_the_answer_forma
 
 
 def test_only_fast_clarify_sees_sentence_ids(tool):
-    tool.file(*BOTH, "--zero-context")
+    tool.file(*BOTH, "--zero_context")
     assert re.search(r"\[s\d+\] Eta theta iota\.", tool.beside("fast-clarify", "brief").read_text(encoding="utf-8"))
     hunted = tool.beside("defect-hunt", "brief").read_text(encoding="utf-8")
     assert "Delta epsilon zeta. Eta theta iota." in hunted and not re.search(r"\[s\d+\] (Alpha|Delta|Eta|Kappa)", hunted)
@@ -603,8 +631,8 @@ def test_only_fast_clarify_sees_sentence_ids(tool):
 
 def test_a_google_docs_text_has_no_heading_marks_and_only_the_words_of_a_link(tool):
     tool.read["text"] = "## Steps\nSee [the page](https://example.com/page) now.\n"
-    tool.doc("--reader", "defect-hunt", "--zero-context", records={"defect-hunt": answered(finding("See the page now"), finding("Steps"))})
-    assert [change["find"] for change in tool.changes()] == ["Steps", "See the page now"]
+    tool.doc("--reader", "defect-hunt", "--zero_context", records={"defect-hunt": answered(finding("See the page now"), finding("Steps"))})
+    assert [change["find"] for change in tool.changes()] == ["See the page now", "Steps"]
     brief = tool.beside("defect-hunt", "brief").read_text(encoding="utf-8")
     assert "Steps\nSee the page now." in brief and "## Steps" not in brief and "example.com" not in brief
 
@@ -641,7 +669,7 @@ def test_a_google_docs_text_has_no_heading_marks_and_only_the_words_of_a_link(to
 def test_the_readers_get_a_google_docs_text_with_its_suggestions_accepted(tool, given, accepted):
     text = f"First line.\n{given}\nLast line.\n"
     tool.read |= {"text": text, "suggestions": pending(text)}
-    tool.doc(*BOTH, "--zero-context")
+    tool.doc(*BOTH, "--zero_context")
     for brief in tool.briefs.values():
         shown = re.sub(r"\[s\d+\] ?", "", brief)
         assert f"First line.\n{accepted}\nLast line." in shown
@@ -655,7 +683,7 @@ def test_the_readers_get_a_google_docs_text_with_its_suggestions_accepted(tool, 
 def test_a_line_that_is_only_a_suggested_deletion_becomes_an_empty_line_without_an_id(tool, line):
     text = f"1. one\n{line}\n3. z\n"
     tool.read |= {"text": text, "suggestions": pending(text)}
-    tool.doc(*BOTH, "--zero-context")
+    tool.doc(*BOTH, "--zero_context")
     assert "[s1] 1. one\n\n[s2] 3. z" in tool.briefs["fast-clarify"]
     assert "1. one\n\n3. z" in tool.briefs["defect-hunt"]
 
@@ -672,7 +700,7 @@ def test_a_line_that_is_only_a_suggested_deletion_becomes_an_empty_line_without_
 def test_only_a_marker_that_holds_the_text_of_a_suggestion_counts(tool, line, suggested, shown):
     suggestion = pending("[+SUGGESTED_INS:x]")[0] | {"text": suggested}
     tool.read |= {"text": f"{line}\nLast line.\n", "suggestions": [suggestion]}
-    tool.doc(*BOTH, "--zero-context")
+    tool.doc(*BOTH, "--zero_context")
     assert all(f"{shown}\n" in brief for brief in tool.briefs.values())
 
 
@@ -681,7 +709,7 @@ def test_a_bar_in_a_table_cells_own_text_is_shown_and_found_without_its_backslas
     text = "Write one \\| two here.\n| three \\| four | [+SUGGESTED_INS:five \\| six] |\nLast line.\n"
     tool.read |= {"text": text, "suggestions": [pending("[+SUGGESTED_INS:x]")[0] | {"text": "five | six\n"}]}
     quotes = ["one \\| two", "three | four"]
-    _, result = tool.doc(*BOTH, "--zero-context", records={"fast-clarify": answered(*[finding(quote) for quote in quotes])})
+    _, result = tool.doc(*BOTH, "--zero_context", records={"fast-clarify": answered(*[finding(quote) for quote in quotes])})
     assert "[s1] Write one \\| two here.\n[s2] | three | four | five | six |\n[s3] Last line." in tool.briefs["fast-clarify"]
     assert "Write one \\| two here.\n| three | four | five | six |\nLast line." in tool.briefs["defect-hunt"]
     assert [change["find"] for change in tool.changes()] == quotes and result["unplaced"] == []
@@ -704,7 +732,7 @@ def test_text_that_looks_like_a_marker_is_the_docs_own_unless_it_holds_a_suggest
         "fast-clarify": answered(finding("Write [+SUGGESTED_INS:new] here", "the marks")),
         "defect-hunt": answered(finding("Write new here", "the word")),
     }
-    _, result = tool.doc(*BOTH, "--zero-context", records=records)
+    _, result = tool.doc(*BOTH, "--zero_context", records=records)
     for brief in tool.briefs.values():
         assert (marked in brief, "Write new here." in brief) == (own, not own)
     assert [change["find"] for change in tool.changes()] == ["Write [+SUGGESTED_INS:new] here"] * own
@@ -935,7 +963,7 @@ def test_a_dry_run_writes_nothing_and_runs_no_reader(tool, source, has_snapshots
     if has_snapshots:
         tool.snapshots.mkdir()
     before = sorted(tool.tmp_path.rglob("*"))
-    code, result = getattr(tool, source)("--dry-run")
+    code, result = getattr(tool, source)("--dry_run")
     assert code == 0 and result["dry_run"] is True and len(tool.started) == 0
     assert sorted(tool.tmp_path.rglob("*")) == before
     assert result["planned_actions"] and all(isinstance(action, str) for action in result["planned_actions"])
@@ -946,7 +974,7 @@ def test_a_dry_run_writes_nothing_and_runs_no_reader(tool, source, has_snapshots
 
 def test_pack_sha256_changes_only_with_the_context(tool):
     first, again, zero = (
-        tool.file("--dry-run", *argv, text=text)[1]["pack_sha256"] for argv, text in (([], TEXT), ([], "Other.\n"), (["--zero-context"], TEXT))
+        tool.file("--dry_run", *argv, text=text)[1]["pack_sha256"] for argv, text in (([], TEXT), ([], "Other.\n"), (["--zero_context"], TEXT))
     )
     assert first == again != zero
 
@@ -963,7 +991,7 @@ def test_a_snapshot_records_the_read_and_replaces_the_earlier_one(tool, monkeypa
     tool.check["text"] = "As it was.\n"
     # Someone edits the doc while the readers run.
     tool.while_reading = lambda: tool.check.update(text="Edited.\n", revision_id="LATER")
-    tool.doc(*BOTH, "--model", "some-model", "--zero-context", records={"defect-hunt": answered(finding("Alpha"))})
+    tool.doc(*BOTH, "--model", "some-model", "--zero_context", records={"defect-hunt": answered(finding("Alpha"))})
     record = json.loads(tool.snapshot.read_text(encoding="utf-8"))
     assert datetime.fromisoformat(record.pop("read_at")).utcoffset() == timedelta(0)
     assert sorted(record.pop("readers")) == ["defect-hunt", "fast-clarify"]
@@ -1118,7 +1146,7 @@ def test_a_failed_nn_gdocs_call_stops_the_tool_before_any_reader_runs(tool, call
     tool.out.write_text("an earlier list", encoding="utf-8")
     setattr(tool, "read" if call == "read" else "check", answer)
     before = tool.tree()
-    code, result = tool.doc(*(["--dry-run"] if dry_run else []))
+    code, result = tool.doc(*(["--dry_run"] if dry_run else []))
     tool.assert_stopped_before_the_readers(code, result)
     assert "nn-gdocs" in " ".join(result["reasons"]) and call in " ".join(result["reasons"])
     assert tool.tree() == before
@@ -1168,13 +1196,13 @@ def run_copy(root, home, *argv):
     doc = home / "doc.md"
     doc.write_text(TEXT, encoding="utf-8")
     env = {"PATH": os.environ["PATH"], "HOME": str(home), "PYTHONPATH": str(root / "src"), "PYTHONDONTWRITEBYTECODE": "1"}
-    cmd = [sys.executable, "-m", MODULE, "--file", str(doc), "--doc_change_list_file", str(home / "cl.json"), "--dry-run", *argv]
+    cmd = [sys.executable, "-m", MODULE, "--file", str(doc), "--doc_change_list_file", str(home / "cl.json"), "--dry_run", *argv]
     done = subprocess.run(cmd, check=False, cwd=root, env=env, capture_output=True, text=True, timeout=60)
     assert "Traceback" not in done.stderr
     return done.returncode, json.loads(done.stdout), done.stderr
 
 
-@pytest.mark.parametrize("argv", [[], ["--zero-context"]])
+@pytest.mark.parametrize("argv", [[], ["--zero_context"]])
 def test_a_dry_run_as_a_real_process(repo_copy, tmp_path, argv):
     code, result, err = run_copy(repo_copy, tmp_path, *BOTH, *argv)
     assert code == 0 and "glossary" in err.lower() and "glossary" in " ".join(result["warnings"]).lower()

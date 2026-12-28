@@ -886,7 +886,7 @@ def cold_read() -> int:
     parser.add_argument("--reader", action="append", choices=("fast-clarify", "defect-hunt", "writing-guide"), help="default defect-hunt")
     parser.add_argument("--full", action="store_true")
     parser.add_argument("--title")
-    parser.add_argument("--zero-context", action="store_true")
+    parser.add_argument("--zero_context", action="store_true")
     parser.add_argument("--account", default="claude")
     args = parse(parser, ARGS)
     doc = load("doc.json")
