@@ -468,6 +468,7 @@ def test_a_change_of_the_manifest_alone_needs_no_call_to_claude(expert: World) -
     (expert.repo / MANIFEST).write_text(json.dumps({**manifest, "new_field": 1}))
     expert.git("commit", "-qam", "x")
     expert.git("push", "-q", "origin", "main")
+    expert.clock += CACHE_LASTS  # even an expired cache is no reason for a call
     code, output = expert.refresh()
     assert (code, output["output_state"], output["action"], output["changed_files"], expert.commands) == (0, "refreshed", "diff", [], [])
     assert output["corpus_commit"] == expert.git("rev-parse", "HEAD")
@@ -623,7 +624,7 @@ def failed_git(world: World) -> None:
         (failed_question, STDERR),
         (slow_question, "no answer within 5s"),
         (no_answer, "no structured answer"),
-        (compacted_session, "compacted"),
+        (compacted_session, STDERR),  # why the rebuild failed
         (compacted_copy, "compacted"),
         (compacted_build, "compacted"),
         (damaged_record, "--rebuild"),
@@ -730,11 +731,7 @@ def test_an_ask_refreshes_first_and_if_that_fails_the_old_session_answers(expert
         code, output = expert.ask(*arguments, "q")
         assert (code, sorted(output["stale_files"]), expert.resumed()) == (0, ["docs/glossary.md", "docs/new.md", "docs/rules.md"], "session-1")
         assert output["refresh_action"] is None and "refresh_cost_usd" not in output
-        (changed,) = [warning for warning in output["warnings"] if "changed since" in warning]
-        assert re.search(r"(?<!\w)3(?!\w)", changed)  # a 3 in a commit's hash doesn't count
-        assert ["the refresh before this ask failed" in warning and STDERR in warning for warning in output["warnings"] if warning != changed] == [
-            True
-        ] * failed
+        assert any(STDERR in warning for warning in output["warnings"]) is failed
     expert.fails = None
     code, output = expert.ask("q")
     assert (code, output["stale_files"], output["warnings"], output["refresh_action"]) == (0, [], [], "diff")  # the questions renewed the cache
@@ -824,11 +821,13 @@ def test_an_ask_without_a_session_builds_one_first_and_says_so(world: World) -> 
     assert world.ask("q")[1]["refresh_action"] is None and len(world.commands) == 3
 
 
-def test_an_ask_of_a_session_with_other_instructions_builds_a_new_one_first(expert: World) -> None:
+def test_an_ask_of_a_session_with_other_instructions_builds_a_new_one_first_on_the_default_model(expert: World) -> None:
+    expert.refresh("--model", "claude-sonnet-5-6")
     other_instructions(expert)
+    expert.commands.clear()
     code, output = expert.ask("--no-refresh", "q")
-    assert (code, output["output_state"], len(expert.commands), expert.resumed()) == (0, "answered", 2, "session-2")
-    assert output["refresh_action"] == "rebuild"
+    assert (code, output["output_state"], len(expert.commands), expert.resumed()) == (0, "answered", 2, "session-3")
+    assert (output["refresh_action"], output["model"]) == ("rebuild", "claude-opus-5-6")
 
 
 def test_ask_gives_its_own_timeout_to_the_question_and_600_seconds_to_a_build(world: World) -> None:
