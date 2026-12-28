@@ -86,7 +86,9 @@ REWORK_ROUND = 4  # of 576 PRs merged from 2026-12-26 to 12-28, 70 got this far
 DECISION_ROUND = 6  # 27 of them got this far
 DECISION_HOLDS_ROUNDS = 3
 DECISIONS = ("take out", "split", "rewrite", "go on")
-DECISION_LINE = re.compile(rf"^\W*Round (\d+) decision by [\w-]+\W+(?:{'|'.join(DECISIONS)})\W+\w", re.IGNORECASE | re.MULTILINE)
+DECISION_LINE = re.compile(
+    rf"^[^\w\n]*Round (\d+) decision by [\w-]+[^\w\n]+(?:{'|'.join(DECISIONS)})[^\w\n]+\w", re.IGNORECASE | re.MULTILINE
+)  # all on one line, with a reason
 EXIT_CODES = {"approve": 0, "planned": 0, "request_changes": 1, "incomplete": 1, "decision_needed": 1, "not_open": 1, "too_large": 1, "error": 2}
 
 UNAWAITED_AGY_HELP = (
@@ -523,6 +525,7 @@ def run_needed_reviews(
         result.next_step = "Run this command again, and push nothing while it runs." + (AGY_NOT_AWAITED_NOTE if result.not_awaited else "")
         return
     state = build_review_state(pr, reviews)
+    result.round = state.round
     summaries = {name: answer.get("summary") for name, answer in answers.items()}
     result.reviews = list_reviews(state, summaries)
     unread = state.find_unread_request(known)
