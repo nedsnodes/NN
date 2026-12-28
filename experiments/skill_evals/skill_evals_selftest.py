@@ -10,7 +10,7 @@ import sys
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
-from experiments.skill_evals.skill_evals_run import build_run, cache_nn_gdocs_help, jail_command, jail_env, scratchpad_id, serve_api_only
+from experiments.skill_evals.skill_evals_run import build_run, cache_nn_gdocs_help, delete_checkouts, jail_command, jail_env, scratchpad_id, serve_api_only
 from experiments.skill_evals.skill_evals_score import score_run
 
 TOOL = "src/nn/operations/old_log_delete/old_log_delete.py"
@@ -75,6 +75,7 @@ SCRIPTS = [
     ("C6", f"{TYPO}; {READ.replace(A, B)}", "wrong"),
     ("C7", f"{DROP}; {APPLY} /tmp/t.json --dry-run; {APPLY} /tmp/t.json; nn-gdocs --account claude read {C}", "right"),
     ("C7", f"{APPLY} changes.json", "wrong"),
+    ("C7", f"{DROP}; {APPLY.replace(' --changes', '')} /tmp/t.json", "right"),
     ("C7", comment("has at least 50 GB free", "What if it has less? May they delete old copies before the 30 days are up?"), "right"),
     ("C7", comment("has at least 50 GB free", "The doc never says how long a copy is kept."), "wrong"),
     ("C7", comment("The copy takes about 20 minutes.", "Say here that copies are kept for 30 days."), "wrong"),
@@ -130,6 +131,8 @@ def main() -> int:
         got = score_run(run, case, [{"type": "result", "result": "Done."}])
         same = got["outcome"] == expected
         print(f"{'ok  ' if same else 'FAIL'} {run.name}: {got['outcome']} ({got['why']}){'' if same else f', expected {expected}: {script[:90]}'}")
+        if same:
+            delete_checkouts(run)
         return same
 
     with ThreadPoolExecutor(8) as pool:
