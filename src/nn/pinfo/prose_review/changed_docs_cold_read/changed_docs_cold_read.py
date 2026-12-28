@@ -493,15 +493,17 @@ def run_reads(outside: Outside, dry_run: bool) -> dict[str, Any]:
         chosen = [*full_docs, *choose_docs(records, due, "fast", now, left_out={*open_docs, *(doc.doc_id for doc in full_docs)}, uses={})]
         docs = [{"doc": doc.name, "read": doc.kind, "words_changed": doc.words_changed} for doc in chosen]
         waiting = [read.name for read in records.reads if read.is_open and not read.notice_sent]
+        to_record = [read.name for read in list_reads_for_drive(records)]
         return {
             "output_state": "error" if output["reasons"] else "findings_to_send" if waiting else "planned",
             "dry_run": True,
-            "changed": bool(docs or waiting or records != before or kept_texts != kept_before or list_reads_for_drive(records)),
+            "changed": bool(docs or waiting or to_record or records != before or kept_texts != kept_before),
             "reasons": output["reasons"],
             "warnings": output["warnings"],
             "due": len({doc.doc_id for doc in due}),
             "to_read": docs,
             "to_send": waiting,
+            "to_record_in_drive": to_record,
         }
     output["changed"] = outside.change_records(lambda records: note_due(records, due, unchecked, now))
     if kept_texts != kept_before:
