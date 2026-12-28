@@ -59,7 +59,7 @@ def hold_watcher_lock(state_path: Path) -> Iterator[None]:
 def build_doc_change_watcher_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog=TOOL_NAME,
-        description="Watch which Google Docs change, and run doc_header_sweep, link_doc_names and comment_thread_sweep on each NN doc once it has been quiet for 2 minutes. Runs until it is "
+        description="Watch which Google Docs change, and run link_doc_names and comment_thread_sweep on each NN doc once it has been quiet for 2 minutes. Runs until it is "
         "stopped, and prints one JSON object for each run of the checks. Exit 0 if it was stopped, or finished its round with --once; 2 if it could not go on.",
         allow_abbrev=False,
     )
