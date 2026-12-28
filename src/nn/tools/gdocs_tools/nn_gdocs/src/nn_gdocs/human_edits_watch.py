@@ -36,7 +36,8 @@ import httpx
 
 from nn_gdocs.agent_oauth_tokens import list_accounts
 from nn_gdocs.doc_header_edit import without_notified_entry
-from nn_gdocs.doc_text_index import header_lines_in_text, render_document_markdown, select_tab
+from nn_gdocs.doc_read_render import render_document_markdown
+from nn_gdocs.doc_text_index import header_lines_in_text, select_tab
 
 DEFAULT_IGNORE_CONFIG_PATH = Path.home() / ".config" / "nedsnodes" / "human-edits-watch.json"
 DEFAULT_STATE_DIR = Path.home() / ".local" / "state" / "nn-gdocs" / "human-edits-watch"

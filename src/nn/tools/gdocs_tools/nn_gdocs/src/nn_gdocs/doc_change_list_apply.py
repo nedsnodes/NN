@@ -35,6 +35,7 @@ from typing import Any, Self
 from nn_gdocs.cold_read_check import cold_read_line
 from nn_gdocs.doc_header_edit import HEADER_DIRECT_REASON, is_calling_agent_settled, is_header_only, may_edit_header_directly
 from nn_gdocs.doc_name_links import CodeFontVerdict, DocNameLinker, NameFinder, find_no_names
+from nn_gdocs.doc_read_render import not_in_rendered_cell, render_table_cell
 from nn_gdocs.doc_text_index import (
     _HEADING_STYLES,
     CHECK_FOR_PAC,
@@ -54,9 +55,7 @@ from nn_gdocs.doc_text_index import (
     find_text_range,
     heading_hides_suggest_tag,
     needs_chip,
-    not_in_rendered_cell,
     paragraph_at,
-    render_table_cell,
     resolve_write_mode,
     select_tab,
     short_links_as_words,

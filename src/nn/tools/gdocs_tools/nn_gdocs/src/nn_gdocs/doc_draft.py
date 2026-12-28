@@ -25,10 +25,10 @@ from nn_gdocs.cold_read_check import cold_read_line
 from nn_gdocs.doc_change_list_apply import ChangeMode, apply_doc_change_list
 from nn_gdocs.doc_header_edit import is_header_only
 from nn_gdocs.doc_name_links import CodeFontVerdict, DocNameLinker
+from nn_gdocs.doc_read_render import IsShortLink
 from nn_gdocs.doc_text_index import (
     CODE_BLOCK_EDGE,
     LIST_MARKER,
-    IsShortLink,
     TextRange,
     _build_char_index_map_with_links,
     _has_insertion_marker,

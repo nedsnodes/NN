@@ -40,6 +40,7 @@ from nn_gdocs.doc_header_edit import (
     notified_agents,
     suggestion_is_header_only,
 )
+from nn_gdocs.doc_markdown_export import render_accepted_markdown
 from nn_gdocs.doc_name_links import (
     CodeFontVerdict,
     DocNameLinker,
@@ -51,6 +52,7 @@ from nn_gdocs.doc_name_links import (
     load_doc_titles,
     load_glossary_terms,
 )
+from nn_gdocs.doc_read_render import collect_tab_suggestion_ids, render_document_markdown
 from nn_gdocs.doc_read_trim import threads_awaiting_agent
 from nn_gdocs.doc_text_index import (
     GREEN_TERM_STYLE,
@@ -63,8 +65,6 @@ from nn_gdocs.doc_text_index import (
     body_ends_in_link,
     build_char_index_map,
     code_look_at,
-    collect_tab_suggestion_ids,
-    encode_markdown_url,
     fence_after,
     find_text_range,
     has_code_font,
@@ -72,8 +72,6 @@ from nn_gdocs.doc_text_index import (
     is_item_with_mark,
     loses_header_lines,
     paragraph_at,
-    render_accepted_markdown,
-    render_document_markdown,
     resolve_write_mode,
     select_tab,
     short_links_as_words,
@@ -88,6 +86,7 @@ from nn_gdocs.doc_text_index import (
 )
 from nn_gdocs.human_edits_watch import IgnoredAccounts, resolve_ignored_accounts
 from nn_gdocs.junk_doc_check import junk_refusals
+from nn_gdocs.markdown_line_render import encode_markdown_url
 from nn_gdocs.nn_agents_config import green_glossary_id, nn_folder, website_docs
 from nn_gdocs.nn_gdocs_errors import (
     ApiNotFoundError,
