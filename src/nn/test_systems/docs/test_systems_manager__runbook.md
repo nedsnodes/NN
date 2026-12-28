@@ -10,18 +10,18 @@ Read to change: [test\_systems\_\_HLD](./test_systems__HLD.md)
 
 How test\_systems\_manager looks after the tests: the steps
 
-- When to read this: a session of yours starts, or one of these cases comes up.
+- When to read this: a session of yours starts, or one of the cases in the steps comes up.
 - Who does it: test\_systems\_manager.
 - Done when: each step that is due is done.
 
 ## Steps
 
-1. At each start, look at the last lines of \~/.local/state/NN\_logs/test\_systems/all\_tests.jsonl on ned-box: the last run is less than a day old, no test fails, and a run took less than about 5 minutes (2.4 on 2026-12-27). If one failed and isn't fixed yet, do step 5. If runs have become slow, do step 3 now.
-2. Once a day, count what the test\_managers and test\_coders cost, with uv run python \~/.local/state/nn-agents/test\_systems\_manager\_work/tester\_cost\_by\_day.py in an NN worktree. If all of them together pass $100 in a day, tell nn-leader. Keep a row in agent\_tasks\_\_list (Drive only) that says when the next count is due.
-3. At most once a week, unless step 1 sends you here, time the tests: run uv run pytest -n 6 -q --durations=0 in a worktree on the newest main, and add up the times for each file. The tests of nn\_gdocs aren't in it. If a file takes over 20 seconds, ask the test\_manager of its subsystem to make it faster without losing a check. On 2026-12-27, all 11,248 tests added up to 282 seconds. Replace these two numbers and the date with the new ones.
+1. At each start, look at the last line of \~/.local/state/NN\_logs/test\_systems/all\_tests.jsonl on ned-box, which is the last run of all tests on main. If its output\_state is failed, do step 5. If it took over 5 minutes (2.4 on 2026-12-27), do step 3 now. If it is over a day old although main has newer merges, or there is none, find out why with systemctl --user status nn-all-tests.timer nn-all-tests.service, and get it running again.
+2. Once a day, count what the test\_managers and test\_coders cost, with uv run python \~/.local/state/nn-agents/test\_systems\_manager\_work/tester\_cost\_by\_day.py in an NN worktree. Look at the last full day and at today so far. If all of them together pass $100 in a day, tell nn-leader. Keep a row in agent\_tasks\_\_list (Drive only) that says when the next count is due.
+3. At most once a week, unless step 1 sends you here, time the tests: run uv run pytest -n 6 -q --durations=0 in a worktree on the newest main, and add up the times for each file. The tests of nn\_gdocs aren't in it, because they are a uv project of their own: time them with uv run --frozen pytest -q --durations=0 src tests in src/nn/tools/gdocs\_tools/nn\_gdocs. If a file takes over 20 seconds, ask the test\_manager of its subsystem to make it faster without losing a check. On 2026-12-27, all 11,248 tests added up to 282 seconds. Replace these two numbers and their date here with the new ones.
 4. When a test\_manager reports a promise that only the real program can show (†), decide whether an `end_to_end_test` or an `outside_dependency_test` should check it, and have that test written.
-5. When all\_tests\_timer\_run tells you of a failed run on main, see that the merge's author is fixing it. If the author can't be found or isn't fixing it, find someone else who can. If nobody can fix it at once, take the merge back with the command in that message. If the message names no merge, find the cause yourself, and have the tests' owner fix it.
-6. Make the tests faster as soon as a way to do so is worth more than it costs.
+5. When all\_tests\_timer\_run tells you of a failed run on main, see that the merge's author is fixing it. If the author can't be found or isn't fixing it, find someone else who can. If nobody can fix it at once, take the merge back with the command in that message. You are done when a later run passes. If the message names no merge, find the cause yourself, and have the tests' owner fix it.
+6. When step 3 or an agent shows you a way to make the tests faster, have it built if its `NN_value` ([NN\_glossary](../../pinfo/glossaries/docs/NN_glossary.md)) is clearly above 0.
 
 ## Gotchas
 
