@@ -31,11 +31,14 @@ class _Stop(Exception):
 @pytest.fixture
 def world(google, run_command, tmp_path) -> SimpleNamespace:
     doc = google.add(google.text(HEADER + LINES))
-    return SimpleNamespace(google=google, doc=doc, run_command=run_command, folder=tmp_path, last_editor=AGENT, version_less=0, clock=0.0)
+    world = SimpleNamespace(google=google, doc=doc, run_command=run_command, folder=tmp_path, last_editor=AGENT, version_less=0, clock=0.0)
+    world.quiet, world.events = 100.0, []  # the quiet seconds after the edits of a phase, and all events so far
+    world.while_drive_waits = None  # what happens before Drive answers the watcher's next question for the version
+    return world
 
 
 def _watch(world: SimpleNamespace, phases: list[list[Step]], *, while_running: bool) -> list[list[list[str]]]:
-    """The changed_lines of each text event, sorted, for each phase. A phase is some edits and then 100 quiet seconds.
+    """The changed_lines of each text event, sorted, for each phase. A phase is some edits and then world.quiet seconds without one.
 
     While the watcher runs, it has a round after each edit. Otherwise it is stopped before a phase's edits and started again after them.
     """
@@ -64,10 +67,11 @@ def _session(world: SimpleNamespace, phases: list[list[Step]]) -> list[list[list
             for step in steps:
                 yield from step(world) or []
                 yield ROUND
-            end = world.clock + 100
+            end = world.clock + world.quiet
             while world.clock < end:
                 yield ROUND
             events = [json.loads(line) for line in out.getvalue()[start:].splitlines()]
+            world.events += events
             found.append([sorted(event["changed_lines"]) for event in events if event["kind"] == "text"])
         yield STOP
 
@@ -83,7 +87,7 @@ def _session(world: SimpleNamespace, phases: list[list[Step]]) -> list[list[list
     while len(found) < len(phases):
         with pytest.raises(_Stop):
             watch_human_edits(
-                probe_version=lambda: {"version": str(_version(world)), "last_modifying_user": {"displayName": world.last_editor}},
+                probe_version=lambda: _version_and_editor(world),
                 list_comments=lambda _since: [],
                 read_raw_doc=lambda: world.doc.as_json(inline),
                 ignored_accounts=resolve_ignored_accounts(None, config_path=None, resolve_identity=lambda _account: {}),
@@ -99,6 +103,13 @@ def _session(world: SimpleNamespace, phases: list[list[Step]]) -> list[list[list
 def _version(world: SimpleNamespace) -> int:
     """Two higher for each edit: one higher, with an agent as the last editor, gives no event for the agent's edit even if nothing leaves its lines out."""
     return 2 * world.doc.revision - world.version_less
+
+
+def _version_and_editor(world: SimpleNamespace) -> dict[str, object]:
+    if happens := world.while_drive_waits:
+        world.while_drive_waits = None
+        happens()
+    return {"version": str(_version(world)), "last_modifying_user": {"displayName": world.last_editor}}
 
 
 def _put_into_one_version_of_the_agent(world: SimpleNamespace, last: int) -> None:
@@ -219,6 +230,38 @@ def _person_types_while_the_command_waits(seconds: float) -> Step:
     return step
 
 
+def _person_types_just_before_a_post_lands(world: SimpleNamespace) -> None:
+    def type_once() -> None:
+        world.google.before_write = None
+        ADDED(world)
+
+    world.google.before_write = type_once
+    _agent("entry-post", "--to", "agy", "The last line.")(world)
+    assert world.google.before_write is None and world.doc.text().endswith("The last line.\n"), world.doc.text()
+
+
+def _person_types_after_a_slow_round(world: SimpleNamespace) -> Iterator[str]:
+    """A round of the watcher takes 51 seconds, and the agent writes near its end. The next round finds the person's line, less than 60 seconds after the write."""
+    written_at = []
+
+    def wait() -> None:
+        world.clock += 46
+        _agent_replaces("four", "4")(world)
+        written_at.append(world.clock)
+        world.clock += 5
+
+    world.while_drive_waits = wait
+    yield ROUND
+    _person_types_in_a_version_of_the_agent(world)
+    assert world.clock - written_at[0] < 60
+
+
+def _agent_edits_and_the_watcher_restarts(world: SimpleNamespace) -> Iterator[str]:
+    """The watcher stops before it has seen the edit."""
+    _agent_replaces("four", "4")(world)
+    yield STOP
+
+
 def _watcher_restarts(_world: SimpleNamespace) -> Iterator[str]:
     yield STOP
 
@@ -329,6 +372,8 @@ CASES: dict[str, tuple[list[Step], list[str], list[str]]] = {
         [NEW],
         ["- Delta four.", "+ Delta 4."],
     ),
+    "a_line_in_a_version_of_the_agent_after_a_slow_round": ([_person_types_after_a_slow_round], [NEW], []),
+    "a_line_just_before_the_agents_post_lands": ([_person_types_just_before_a_post_lands], [NEW], []),
     "accepts_a_suggestion": ([_agent("suggest-replace", "--find", "four", "--replace", "4"), _person_accepts], ["+ Delta 4."], ["- Delta four."]),
     "an_agent_on_another_machine": ([_agent_on_another_machine], ["+ Delta 4."], ["- Delta four."]),
 }
@@ -348,3 +393,32 @@ def test_what_a_person_does_beside_an_agents_edit_is_listed(world, name, while_r
     steps, listed, may_be_listed = CASES[name]
     (events,) = _watch(world, [steps], while_running=while_running)
     assert [[line for line in lines if line not in may_be_listed] for lines in events] == [sorted(listed)], events
+
+
+ANSWERS = _person((" yes", "\nThe end."))
+EDITS = _agent_replaces("four", "4")
+
+
+# The phases, and each answer that is reported, with whether it has the tag.
+ANSWER_CASES: dict[str, tuple[list[list[Step]], list[tuple[str, bool]]]] = {
+    "after_a_comment": ([[_agent("comment", "--quote", "four", "--text", "Why?"), ANSWERS]], [("yes", False)]),
+    "after_a_reply": ([[_agent("reply", "--comment-id", "comment.a", "--text", "Done"), ANSWERS]], [("yes", False)]),
+    "after_a_suggestion": ([[_agent("suggest-replace", "--find", "four", "--replace", "4"), ANSWERS]], [("yes", False)]),
+    "after_a_direct_edit": ([[EDITS, ANSWERS]], [("yes", True)]),
+    "after_a_direct_edit_and_before_a_restart": ([[EDITS, ANSWERS, _watcher_restarts]], [("yes", True)]),
+    "after_a_direct_edit_and_a_restart": ([[EDITS, _watcher_restarts, ANSWERS]], [("yes", True)]),
+    "ten_minutes_after_a_direct_edit": ([[EDITS], [], [ANSWERS]], [("yes", False)]),
+    "before_a_direct_edit_and_a_restart": ([[ANSWERS, _agent_edits_and_the_watcher_restarts]], [("yes", False)]),
+    "changed_by_a_direct_edit": ([[ANSWERS], [_agent_replaces("Answer: yes", "Answer: no")]], [("yes", False), ("no", True)]),
+}
+
+
+@pytest.mark.parametrize(("phases", "reported"), ANSWER_CASES.values(), ids=ANSWER_CASES)
+def test_an_answer_has_the_agents_tag_only_where_an_agent_may_have_written_it(world, phases, reported) -> None:
+    google = world.google
+    world.doc = google.add(google.text(HEADER + LINES), google.text("Merge it.\n", style="HEADING_3"), google.text("Answer:\nThe end.\n"))
+    world.doc.comment_on("Bravo", "comment.a", PERSON)
+    world.quiet = 300.0  # an answer is reported when it has stood for 180 seconds
+    _watch(world, phases, while_running=True)
+    answers = [event for event in world.events if event["kind"] == "answer"]
+    assert [(event["answer"], event.get("coalesced_with_agent_edit") is True) for event in answers] == reported, world.events
