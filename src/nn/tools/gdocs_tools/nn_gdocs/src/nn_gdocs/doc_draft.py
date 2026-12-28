@@ -667,7 +667,7 @@ class _ChangeFinder:
         runs = [_ChangedRun()]
         gone = {n for n, now in to.now.items() if now is None}
         is_item = lambda line: line.number or line.hidden_mark == _NUMBER
-        off_list = {self.lines[n].start for n, now in to.now.items() if is_item(self.lines[n]) and (now is None or not _TYPED_NUMBER_RE.match(now))}
+        off_list = {self.lines[n].start for n, now in to.now.items() if is_item(self.lines[n]) and (now is None or not _TYPED_NUMBER_RE.match(now.original))}
         settle_at = functools.partial(self.settle_at, without_items=off_list)
         at = 0  # the number of the new line
         for n in range(len(self.lines) + 1):
