@@ -171,7 +171,7 @@ def run_pull_request_review_rounds_report_cli(argv: list[str] | None = None, *, 
         if args.output:
             write_pull_request_review_rounds_rows(args.output, rows)
             result["output"] = str(args.output)
-        elif rows:
+        else:
             result["rows"] = rows
         result["output_state"] = "found" if rows else "none"
         if rows:
