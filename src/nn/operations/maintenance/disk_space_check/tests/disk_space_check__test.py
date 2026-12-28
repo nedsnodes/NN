@@ -291,6 +291,7 @@ def test_message_says_how_to_free_the_space_that_snapshots_hold(box: NedBox) -> 
     message = _message(box)
     assert re.search(r"\b48 hours\b", message)
     assert re.search(r"\bsudo (ls|btrfs subvolume list)\b[^;&|]* /\.snapshots\b", message)
+    assert re.search(r"\b(delete|remove)\b[^.]*\boldest\b", message)
     deletions = re.findall(r"\bsudo btrfs subvolume delete (\S+)", message)
     assert deletions and all(re.fullmatch(r"/\.snapshots/[\w.<>-]*\w[\w.<>-]*[`'\",;:)]*", path) for path in deletions)  # one snapshot, never all
 
