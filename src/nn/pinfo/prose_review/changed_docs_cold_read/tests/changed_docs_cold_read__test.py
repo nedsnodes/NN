@@ -171,6 +171,16 @@ def test_after_record_taken_the_fixes_do_not_make_the_doc_due_again(world):
     assert code == 0 and [report[key] for key in ("docs_read", "findings_sent", "taken", "real_faults", "not_recorded_yet")] == [1, 2, 2, 1, []]
 
 
+def test_record_taken_leaves_a_newer_read_alone(world):
+    world.add_doc("a__HLD", 40)
+    world.findings["a__HLD"] = ([comment("New line a__HLD 1", "Who does this?")], [])
+    world.command("run")
+    world.run_next_day()
+    world.save_snapshot("a__HLD", (world.now + timedelta(hours=1)).isoformat(), "What the newer read saw.")
+    assert world.command("record_taken", "ID-a__HLD", "--taken", "1", "--real_faults", "0")[0] == 0
+    assert world.read_snapshot("a__HLD")["text"] == "What the newer read saw."
+
+
 def test_a_failed_read_or_notice_is_an_error_and_is_tried_again(world):
     world.add_doc("a__HLD", 40)
     world.add_doc("b__HLD", 40)

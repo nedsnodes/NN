@@ -267,7 +267,7 @@ def read_doc(outside: Outside, doc: DueDoc) -> DocRead:
 
 
 def build_notice(reads: Sequence[DocRead]) -> str:
-    docs = "\n".join(f"- {read.name}: {read.sent} finding(s) in {read.findings_file}" for read in reads)
+    docs = "\n".join(f"- {read.name} (owner: {read.owner or 'none'}): {read.sent} finding(s) in {read.findings_file}" for read in reads)
     commands = "\n".join(f"- {read.name}: {COMMAND} record_taken {read.doc_id} --taken N --real_faults N" for read in reads)
     return read_prompt_file(NOTICE_FILE, docs=docs, commands=commands)
 
@@ -357,7 +357,7 @@ def record_taken(outside: Outside, doc_id: str, taken: int, real_faults: int) ->
             try:
                 text = outside.nn_gdocs("check_cold_read", "--with_text", read.doc_id)["text"]
             except NnGdocsError as error:
-                if error.exit_code != 1:  # 1: the doc is gone, so its text no longer matters
+                if (error.output or {}).get("output_state") != "not_found":  # a doc that is gone has no text to count changes from
                     raise
             else:
                 write_file_atomically(snapshot_file, json.dumps({**snapshot, "text": text}, indent=1, ensure_ascii=False) + "\n", 0o600)
