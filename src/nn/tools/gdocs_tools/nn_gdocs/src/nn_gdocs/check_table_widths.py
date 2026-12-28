@@ -12,7 +12,8 @@ from __future__ import annotations
 import sys
 from typing import Any, Protocol
 
-from nn_gdocs.google_docs_client import GOOGLE_DOC_MIME_TYPE, WIDE_MAX_TABLE_WIDTH_PT, _validate_positive_pt
+from nn_gdocs.google_docs_client import GOOGLE_DOC_MIME_TYPE
+from nn_gdocs.plan_table_column_widths__common import WIDE_MAX_TABLE_WIDTH_PT, _validate_positive_pt
 
 # format-tables rounds each column to 0.1 PT, so a formatted table can total a hair over the cap.
 WIDTH_SLACK_PT = 1.0

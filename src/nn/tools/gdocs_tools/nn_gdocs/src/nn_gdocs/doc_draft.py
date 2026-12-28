@@ -22,6 +22,7 @@ from pathlib import Path
 from typing import Any, Self
 
 from nn_gdocs.cold_read_check import cold_read_line
+from nn_gdocs.doc_and_folder_ids__common import doc_url
 from nn_gdocs.doc_body_elements__common import CODE_BLOCK_EDGE, TextRange, _has_insertion_marker, select_tab, utf16_len
 from nn_gdocs.doc_change_list_apply import ChangeMode, apply_doc_change_list
 from nn_gdocs.doc_chips__common import chip_mark
@@ -32,10 +33,11 @@ from nn_gdocs.doc_paragraph_marks__common import LIST_MARKER, fence_after, shown
 from nn_gdocs.doc_paragraph_place__common import _keeps_marks_as_typed, paragraph_at, text_around
 from nn_gdocs.doc_text_index import _build_char_index_map_with_links, find_needle_positions, short_links_as_words
 from nn_gdocs.doc_text_styles__common import has_code_font
-from nn_gdocs.google_docs_client import GoogleDocsClient, doc_name_linker, doc_url, how_to_change
+from nn_gdocs.google_docs_client import GoogleDocsClient, doc_name_linker
 from nn_gdocs.nn_gdocs_errors import ExportTargetExistsError, RevisionConflictError, WriteUnconfirmedError
 from nn_gdocs.numbered_lines import ITEM_LINE_RE, NUMBERED_LINE_RE, SettledText, settle_insertion, split_number_marks
 from nn_gdocs.render_doc_read__common import IsShortLink
+from nn_gdocs.write_mode__common import how_to_change
 
 _HEADING_MARKS = {"TITLE": "# ", **{f"HEADING_{n}": "#" * n + " " for n in range(1, 7)}}
 _ADDRESS = r"\(https?://(?:[^()\s]|\([^()\s]*\))+\)"
