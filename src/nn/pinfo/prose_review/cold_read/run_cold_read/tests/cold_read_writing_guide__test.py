@@ -238,7 +238,7 @@ def test_its_findings_row_and_files_are_like_the_others(tool):
 
 def test_its_comment_with_zero_context(tool):
     run = tool.file(*ONLY, "--zero-context", answers={"writing-guide": [finding("Kappa", "why")]})
-    assert run.code == 1 and "stamp" not in run.result["next"]  # it isn't a cold read, so the page isn't reviewed yet
+    assert run.code == 1 and "doc_full_review_record" not in run.result["next"]  # it isn't a cold read, so the page isn't reviewed yet
     assert [change["text"] for change in tool.changes()] == ["Cold read (writing-guide, zero-context): why"]
 
 
@@ -262,7 +262,7 @@ def test_alone_it_saves_no_snapshot_and_leaves_an_earlier_one(tool, earlier):
         tool.snapshot.write_text(earlier, encoding="utf-8")
     run = tool.doc(*ONLY)
     assert run.code == 0 and run.started == ["writing-guide"] and run.result.get("snapshot_file") is None
-    assert "undefined" in run.result["next"] and "stamp" not in run.result["next"]
+    assert "undefined" in run.result["next"] and "doc_full_review_record" not in run.result["next"]
     assert run.nn_gdocs_calls == ["glossary", "read"]
     assert (tool.snapshot.read_text(encoding="utf-8") if tool.snapshot.exists() else None) == earlier
 
@@ -273,7 +273,7 @@ def test_beside_another_reader_a_snapshot_is_saved(tool, beside):
     run = tool.doc("--reader", beside, *ONLY)
     assert run.code == 0 and run.result["snapshot_file"] == str(tool.snapshot) and run.nn_gdocs_calls == ["glossary", "read", "check_cold_read"]
     assert sorted(json.loads(tool.snapshot.read_text(encoding="utf-8"))["readers"]) == [beside, "writing-guide"]
-    assert "stamp" in run.result["next"]
+    assert "doc_full_review_record" in run.result["next"]
 
 
 @pytest.mark.parametrize(("argv", "context"), [([], "minimal"), (["--zero-context"], "zero")])
