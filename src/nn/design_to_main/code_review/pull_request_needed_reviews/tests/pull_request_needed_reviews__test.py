@@ -798,7 +798,7 @@ def test_codex_does_not_decide_on_agys_repeated_request_beside_one_by_claude(run
     code, result, launcher = run(was("codex", YES), was("claude", NO), was("agy", NO), claude=NO, agy=NO)
     assert (code, result["output_state"]) == (1, NO) and sorted(launcher.ran) == ["agy", "claude"]
     assert_says(result, "push nothing", "nn-leader")
-    assert not says(result, "codex")
+    assert not says(result, "leave the description as it is") and not says(result, "codex has approved")  # as when codex can decide
     repeated = [was("codex", YES), was("claude", NO), was("agy", NO), posted("claude", NO), posted("agy", NO)]
     code, result, launcher = run(*repeated)
     assert (code, result["output_state"], launcher.ran) == (1, NO, [])
