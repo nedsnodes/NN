@@ -1,4 +1,4 @@
-"""Recognize a line of a doc's header that has no field, only tags, as in "#live · #suggest".
+"""Find a doc's header in its Markdown, and recognize a line of it that has no field, only tags, as in "#live · #suggest".
 
 nn_gdocs is a separate package, so it has its own copy: _DOC_TAGS and is_tag_line in nn_gdocs/doc_text_index.py. Change both together.
 """
@@ -28,6 +28,10 @@ DOC_TAGS = (
     "#self_readable",
     "#writers_own_notes",
 )
+_FIELD_LINE_RE = re.compile(r"^\W*(?:Parent|Index|Owner|Exports To|Status|Related|Read to use|Read to change):", re.IGNORECASE)
+_MAX_LINES_BEFORE_RULE = 8
+_MAX_LINES_BEFORE_TAG_LINE = 4  # further down, a line of only tags may belong to a part of the doc
+_MARKDOWN_ESCAPE_RE = re.compile(r"\\([^\w\s])|\\(_)")
 _DATED_TAG = r"#last[-_][a-z_-]+:[ \t]*(?:pending|\d{4}-\d{2}-\d{2}(?:T\d{2}:\d{2}Z)?)"
 _TAG_IN_LINE = rf"(?:(?:{'|'.join(DOC_TAGS).replace('_', '[-_]')})(?![\w-])|{_DATED_TAG}(?![\w:-]))"
 _TAG_LINE_RE = re.compile(rf"^{_TAG_IN_LINE}(?:[\s·|,]+{_TAG_IN_LINE})*[\s·|,]*$")
@@ -36,3 +40,35 @@ _TAG_LINE_RE = re.compile(rf"^{_TAG_IN_LINE}(?:[\s·|,]+{_TAG_IN_LINE})*[\s·|,]
 def is_tag_line(line: str) -> bool:
     """Whether every word of a line is one of a doc's tags: the short header of a doc without a parent."""
     return _TAG_LINE_RE.match(line) is not None
+
+
+def is_header_line(line: str) -> bool:
+    """Whether a line without Markdown marks starts with a header field or holds only tags."""
+    return _FIELD_LINE_RE.match(line) is not None or is_tag_line(line.strip())
+
+
+def remove_marks(markdown: str) -> str:
+    """The text without backslash escapes, bold, italics or code marks. Each line stays a line."""
+    return re.sub(r"[*`]|</?(?:strong|em)>", "", _MARKDOWN_ESCAPE_RE.sub(lambda m: m[1] or m[2], markdown))
+
+
+def find_header_lines(markdown: str) -> list[int]:
+    """The places of the header's non-blank lines in markdown.splitlines(); [] if it has none.
+
+    The header is the lines above the first horizontal line when it comes early, else the first run of lines that start with a header field
+    or hold only tags. Without a field, that run must start near the top.
+    """
+    lines = [(place, line) for place, line in enumerate(remove_marks(markdown).splitlines()) if line.strip()]
+    top = lines[: _MAX_LINES_BEFORE_RULE + 1]
+    for index, (_, line) in enumerate(top):
+        if line.strip() == "---":
+            return [place for place, _ in lines[:index]]
+    start = next((index for index, (_, line) in enumerate(top) if _FIELD_LINE_RE.match(line)), None)
+    if start is None:
+        start = next((index for index, (_, line) in enumerate(lines[: _MAX_LINES_BEFORE_TAG_LINE + 1]) if is_tag_line(line.strip())), None)
+    if start is None:
+        return []
+    while start > 0 and is_header_line(lines[start - 1][1]):
+        start -= 1
+    end = next((index for index in range(start, len(lines)) if not is_header_line(lines[index][1])), len(lines))
+    return [place for place, _ in lines[start:end]]

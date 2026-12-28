@@ -31,6 +31,7 @@ from typing import Any
 from urllib.parse import parse_qs, unquote, urlparse
 
 from nn.common.nn_gdocs_run__common import NnGdocsError, find_nn_gdocs, run_nn_gdocs
+from nn.pinfo.doc_header__common import find_header_lines, is_header_line, remove_marks
 
 DEFAULT_CONFIG_PATH = Path.home() / ".config" / "nedsnodes" / "docs-export.json"
 MANIFEST_REL_PATH = Path("src/nn/pinfo/docs_system/docs_export/docs_export_manifest.json")
@@ -154,6 +155,7 @@ def _rel_path(from_repo_rel: str, to_repo_rel: str) -> str:
 
 
 DRIVE_ONLY_SUFFIX = " (Drive only)"
+_OWNER_RE = re.compile(r"(Owner:[ \t*]*)((?:[\w-]|\\_)+)")  # the export writes a_b as a\_b
 
 
 def rewrite_links(
@@ -222,6 +224,19 @@ def rewrite_links(
     return md.rstrip() + "\n"
 
 
+def write_owner_line(markdown: str, owner: str) -> str:
+    """Name the owner in the header: in place of the name that is there, else on a line of its own above the first line with a field or tags."""
+    lines = markdown.splitlines()
+    header = find_header_lines(markdown)
+    for place in header:
+        if found := _OWNER_RE.search(lines[place]):
+            if found[2].replace("\\", "") != owner:
+                lines[place] = f"{lines[place][: found.start(2)]}{owner}{lines[place][found.end(2) :]}"
+            return "\n".join(lines) + "\n"
+    first = next((place for place in header if is_header_line(remove_marks(lines[place]))), 0)
+    return "\n".join([*lines[:first], f"Owner: {owner}", "", *lines[first:]]) + "\n"
+
+
 def load_manifest(path: Path) -> dict[str, list[str]]:
     """Read the manifest into ``{repo_rel_path: sorted_suggestion_ids}``."""
     if not path.exists():
@@ -275,8 +290,9 @@ def export_docs(
 
     # Fetch and validate every Drive export before modifying disk (so a mid-run Drive error
     # never deletes retired files or leaves a half-written tree).
-    listed = runner(["list-folder", "--open_to_anyone"])["files"]
+    listed = runner(["list-folder", "--open_to_anyone", "--drive_values"])["files"]
     closed_ids = {file["id"] for file in listed if file.get("open_to_anyone") is False}  # null: Drive doesn't say
+    owners = {file["id"]: (file.get("drive_values") or {}).get("owner") for file in listed}
     without_suggestions: list[str] = []
     staged_files: list[tuple[str, str]] = []
     applied_by_file: dict[str, list[str]] = {}
@@ -302,7 +318,8 @@ def export_docs(
         )
         for did in unlisted:
             unlisted_by_doc.setdefault(did, []).append(repo_rel)
-        staged_files.append((repo_rel, rewritten))
+        owner = owners.get(doc_id)
+        staged_files.append((repo_rel, write_owner_line(rewritten, owner) if owner else rewritten))
 
     for repo_rel, rewritten in staged_files:
         out_path = repo_root / repo_rel

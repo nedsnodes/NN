@@ -1,13 +1,13 @@
 # Install on ned-box, after src/nn/operations/maintenance/NN_job.conf: copy this file, nn-doc-header-sweep.timer and src/nn/operations/maintenance/job_failure_alert/nn-job-failure-alert@.service to ~/.config/systemd/user/, then
 #   systemctl --user daemon-reload && systemctl --user enable --now nn-doc-header-sweep.timer
 [Unit]
-Description=NN doc headers: write certain owners, and the #last-edit time after edits nn-gdocs didn't make
+Description=NN docs: write each doc's owner to Drive, and report docs whose owner, approval or place isn't in order
 OnFailure=nn-job-failure-alert@%N.service
 
 [Service]
 Type=oneshot
-ExecStart=%h/.local/bin/uv run --project %h/NN python -m nn.pinfo.docs_system.doc_header_sweep --apply --field owner --field last_edit --check_new_docs --post_problems
-# Exit 1 means nn-gdocs refused a direct edit, for example because a suggestion is pending there: the next run tries again.
+ExecStart=%h/.local/bin/uv run --project %h/NN python -m nn.pinfo.docs_system.doc_header_sweep --apply --check_new_docs --post_problems
+# Exit 1 means nn-gdocs refused to set an owner, for example because a suggestion is pending on the Owner in the header: the next run tries again.
 SuccessExitStatus=1
 TimeoutStartSec=30min
 Nice=10
