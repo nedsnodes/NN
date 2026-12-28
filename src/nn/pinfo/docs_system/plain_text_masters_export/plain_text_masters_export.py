@@ -100,6 +100,7 @@ PLAIN_TEXT_MASTERS: dict[str, str] = {
     "named_agent_standing_text_after_compaction__prompt": "src/nn/agent_systems/named_agents/named_agent_standing_text_after_compaction__prompt.md",
     "nn_gdocs_MCP__instructions": "src/nn/tools/gdocs_tools/nn_gdocs/src/nn_gdocs/nn_gdocs_mcp__instructions.md",
     "path_rules__prompt": "src/nn/pinfo/directory_structure/path_rules/path_rules__prompt.md",
+    "program_file_length__prompt": "src/nn/tools/program_file_length/program_file_length__prompt.md",
     "design_code_differences_find__prompt": "src/nn/code_to_design/design_code_differences_find/design_code_differences_find__prompt.md",
     "design_code_differences_find_role__prompt": "src/nn/code_to_design/design_code_differences_find/design_code_differences_find_role__prompt.md",
 }
