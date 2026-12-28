@@ -218,6 +218,11 @@ class ReviewState:
         missing = [n for n in self.seconds if self.asked_before(n) and n not in self.on_head and not approved]
         return [n for n in missing if n == "codex" or "codex" not in self.on_head]
 
+    @property
+    def leaves_request_open(self) -> bool:
+        """Whether a request for changes on this commit, or an earlier one that nobody has decided since, is still open."""
+        return bool(self.open_requests or self.undecided) or (self.asked_before("claude") and "claude" not in self.on_head)
+
     def find_unread_request(self, known: int) -> PostedReview | None:
         """agy's late request on an earlier commit: codex reviewed the head without seeing how the author answered it: it came
         after codex's review, or during this run, which began when the PR had known reviews."""
@@ -394,10 +399,10 @@ def build_rework_step(review_round: int) -> str:
     )
 
 
-def list_steps_without_push(state: ReviewState, failed: list[str], *, is_tie_broken: bool) -> list[str]:
+def list_steps_without_push(state: ReviewState, failed: list[str], *, nn_leader_may_decide: bool) -> list[str]:
     """For each case in which the author of a head with an open request needs no new commit, what to do then."""
     steps = []
-    if is_tie_broken:
+    if nn_leader_may_decide:
         steps.append("if agy, which has broken the tie, has only new findings and you decline them all, push nothing and ask nn-leader to decide.")
     codex_approves = "codex" in state.on_head and state.on_head["codex"].verdict == "approve"
     for name in state.open_requests:
@@ -411,18 +416,19 @@ def list_steps_without_push(state: ReviewState, failed: list[str], *, is_tie_bro
                     f"{only_declined}: codex has approved this commit with your reasons in the description, and that settles them. "
                     "Merge with the merge skill once Claude has approved it too and CI is green."
                 )
-        elif state.repeats(name) and not is_tie_broken:
+        elif state.repeats(name) and not state.has_lost_tie(name):
             steps.append(f"{only_declined} and ask nn-leader to decide.")
     return steps
 
 
 def build_open_request_step(state: ReviewState, failed: list[str], description: str | None) -> str:
-    # Claude's request needs a new commit in any case.
-    is_tie_broken = "claude" not in state.open_requests and any(state.has_lost_tie(name) for name in state.open_requests)
-    without_push = list_steps_without_push(state, failed, is_tie_broken=is_tie_broken)
+    is_tie_broken = any(state.has_lost_tie(name) for name in state.open_requests)
+    nn_leader_may_decide = is_tie_broken and "claude" not in state.open_requests  # Claude's request needs a new commit in any case
+    without_push = list_steps_without_push(state, failed, nn_leader_may_decide=nn_leader_may_decide)
     fix = (
         "Fix or decline every finding: the fixes in one new commit, each decline in the PR description, with the finding and your reason (code_review__runbook, step 5). "
-        f"{'Fix what agy agrees with codex on. Push' if is_tie_broken else 'Push (an empty commit if you declined everything)'}, then run this command again."
+        f"{'Fix what agy agrees with codex on. ' if is_tie_broken else ''}Push{'' if nn_leader_may_decide else ' (an empty commit if you declined everything)'}, "
+        "then run this command again."
     )
     if is_decision_missing(description, state.round + 1):
         fix = f"{build_decision_step(state.round + 1, has_open_findings=True)}\nFor what stays in this PR: {fix}"
@@ -490,7 +496,7 @@ def run_needed_reviews(
         result.next_step = build_conflict_step(base)
         return
     last = state.last_round
-    if not state.on_head and last and (last.open_requests or last.undecided) and is_decision_missing(pr.get("body"), state.round):
+    if not state.on_head and last and last.leaves_request_open and is_decision_missing(pr.get("body"), state.round):
         result.output_state = "decision_needed"
         result.reasons.append(f"PR {number} has had {state.round - 1} rounds of reviews, and its description has no decision for round {state.round}")
         result.next_step = build_decision_step(state.round, has_open_findings=False)
