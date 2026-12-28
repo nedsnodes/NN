@@ -1590,9 +1590,11 @@ def plan_replacement(
         planned = replace(planned, added_lines=added, only_takes_lines=not new)
         inner = without_outer_lines(raw, target, above, below, tab_id=tab_id, tab_id_only=tab_id_only) if old and new and above + below else None
         if inner:
-            options = {"preserve_link": preserve_link, "names": names, "tab_id": tab_id, "tab_id_only": tab_id_only, "without_items": without_items}
+            is_simple = planned._can_leave_lines_out(range(above, len(new_lines) - below))
+            options = {"preserve_link": preserve_link, "tab_id": tab_id, "tab_id_only": tab_id_only, "without_items": without_items}
+            options["names"] = names if is_simple else None  # else only its font counts, and an unknown [[TITLE]] in it is no error
             narrowed = plan_replacement(raw, inner, find="\n".join(old), text="\n".join(new), verdict=verdict, **options)
-            if planned._can_leave_lines_out(range(above, len(new_lines) - below)):
+            if is_simple:
                 return replace(planned, narrowed=narrowed, lines_above=above, lines_below=below)
             in_first = not above and planned._is_code(planned._words[0])  # the first new line keeps the font of code there
             if len(new) == 1 and not above and planned.code_font != "dropped":  # it goes in at the first paragraph alone

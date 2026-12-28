@@ -672,10 +672,13 @@ class _ChangeFinder:
         settle_at = functools.partial(self.settle_at, without_items=off_list)
         at = 0  # the number of the new line
         for n in range(len(self.lines) + 1):
-            if added := len(to.added.get(n, [])):
+            added = len(to.added.get(n, []))
+            here = slice(at, at + added)
+            at += added
+            if added and n in self.reworded_code and self._go_on_with_list(new[here], fenced[here], self._line_above(n, gone)):
+                self.reworded_code.discard(n)  # they come right behind the item, not at the start of line n, and take no font from it
+            elif added:
                 runs[-1].added_above.append(n)
-                here = slice(at, at + added)
-                at += added
                 below = new[at] if to.now.get(n) is not None and not fenced[at] else ""
                 runs[-1].new += map(_NewLine, new[here], self._marks_of_added(n, new[here], fenced[here], gone, settle_at, below=below), fenced[here])
                 if self._go_into_block(n, gone):
@@ -698,6 +701,12 @@ class _ChangeFinder:
         judged = [(run, verdict) for run in runs if (verdict := run.verdict)]
         self.verdicts = {n: verdict for run, verdict in judged for n in run.numbers if verdict.in_doubt}
         self.verdicts_above = {n: verdict for run, verdict in judged for n in run.added_above}
+
+    def _go_on_with_list(self, new: Sequence[str], fenced: Sequence[bool], above: int) -> bool:
+        """Whether new lines without a mark come below a list item that FILE shows without one, a nested or lettered one: they join its list."""
+        item = self.lines[above] if above >= 0 else None
+        has_marks = any(is_fenced or _MARK_RE.match(line) or NUMBERED_LINE_RE.match(line) for line, is_fenced in zip(new, fenced, strict=True))
+        return item is not None and item.is_item and not {item.mark, item.hidden_mark} & {*_LIST_MARKS} and not has_marks
 
     def _was_code(self, n: int) -> bool:
         """Whether line n of the doc is a line of code, and neither in a code fence nor in one of Google's code blocks."""
