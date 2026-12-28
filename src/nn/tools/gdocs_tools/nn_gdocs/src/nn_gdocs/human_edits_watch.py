@@ -35,7 +35,7 @@ from typing import Any, TextIO
 import httpx
 
 from nn_gdocs.agent_oauth_tokens import list_accounts
-from nn_gdocs.doc_header_edit import without_upkeep
+from nn_gdocs.doc_header_edit import without_notified_entry
 from nn_gdocs.doc_text_index import header_lines_in_text, render_document_markdown, select_tab
 
 DEFAULT_IGNORE_CONFIG_PATH = Path.home() / ".config" / "nedsnodes" / "human-edits-watch.json"
@@ -416,7 +416,7 @@ def parse_doc_snapshot(
             if stripped:
                 all_accepted_lines.append(stripped)
                 if n in header:
-                    stripped = without_upkeep(stripped)
+                    stripped = without_notified_entry(stripped)
                 compared_lines.append(stripped)
 
             if has_hr or style in _HEADING_STYLES:
@@ -1071,7 +1071,7 @@ def watch_human_edits(
         if isinstance(saved_lines, list) and isinstance(saved_sugs, dict):
             # A state file from before 2026-12-27 has the header line as it stood.
             known_lines = set(init_snapshot.non_answer_lines)
-            saved_lines = [str(x) if x in known_lines else without_upkeep(str(x)) for x in saved_lines]
+            saved_lines = [str(x) if x in known_lines else without_notified_entry(str(x)) for x in saved_lines]
             restored_sugs = {
                 str(sid): SuggestionSnapshot(
                     suggestion_id=str(sid),

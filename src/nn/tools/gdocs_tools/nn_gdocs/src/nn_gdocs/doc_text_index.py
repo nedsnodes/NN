@@ -1199,23 +1199,17 @@ def _first_horizontal_rule_index(body_content: list[dict[str, Any]]) -> int | No
     return None
 
 
-# naming__AA spells the tag #last_edit; the old spelling, #last-edit, still matches. The value is a UTC time to the minute;
-# headers not stamped since times came in have a plain date.
-_HEADER_LAST_EDIT_RE = re.compile(
-    r"(?:^|[\n·|])[ \t]*(?P<tag>#last[-_]edit:)[ \t]*(?P<value>\d{4}-\d{2}-\d{2}(?:T\d{2}:\d{2}Z)?|pending)(?![A-Za-z0-9_+:-]|[ \t]+\d)"
-)
 _MAX_HEADER_PARAGRAPHS = 5
 
 
 def _extract_header_elements(body_content: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """Return structural elements forming the doc's top metadata header block.
 
-    Fails closed: a tab has a stampable header block ONLY when it contains a
+    Fails closed: a tab has a header block ONLY when it contains a
     ``horizontalRule`` within the first ``_MAX_HEADER_PARAGRAPHS`` non-empty
     top-level paragraphs, with no live heading (``HEADING_*``), table,
     tableOfContents, or mid-doc sectionBreak before that rule. When no
-    qualifying rule exists, returns ``[]`` so body mentions of ``#last-edit:``
-    can never be stamped.
+    qualifying rule exists, returns ``[]``.
     """
     hr_idx = _first_horizontal_rule_index(body_content)
     if hr_idx is None:
@@ -1503,72 +1497,6 @@ def _has_rule_near_top(body_content: list[dict[str, Any]]) -> bool:
 def header_block_elements(body_content: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """Return the doc's header: the block before its header rule, else its ruleless metadata line."""
     return _extract_header_elements(body_content) or _header_line_without_rule(body_content)
-
-
-def find_header_last_edit_range(
-    doc: dict[str, Any],
-    *,
-    tab_id: str | None = None,
-    tab_id_only: bool = False,
-) -> tuple[TextRange, str] | None:
-    """Locate the ``#last_edit: <YYYY-MM-DDTHH:MMZ|YYYY-MM-DD|pending>`` (or ``#last-edit:``) value span in the tab's header block.
-
-    Returns ``(value_text_range, current_value)`` when a live, contiguous header
-    ``#last-edit`` metadata field is present in the header (the block before the
-    first horizontal rule, or a ruleless doc's ``Parent:``/``Index:``/``Owner:`` line), or
-    ``None`` when the header has no such field, the doc has no qualifying header,
-    or the field sits inside a pending suggestion.
-    """
-    doc_tab, resolved_tab_id = select_tab(doc, tab_id=tab_id, id_only=tab_id_only)
-    body_content = doc_tab.get("body", {}).get("content", [])
-    header_content = header_block_elements(body_content)
-    if not header_content:
-        return None
-
-    # Fast-path: skip UTF-16 index mapping when the header block doesn't mention #last-edit.
-    raw_header = "".join(
-        pe.get("textRun", {}).get("content", "")
-        for el in header_content
-        if isinstance(el.get("paragraph"), dict)
-        for pe in el["paragraph"].get("elements", [])
-        if isinstance(pe.get("textRun"), dict)
-    )
-    if "#last-edit:" not in raw_header and "#last_edit:" not in raw_header:
-        return None
-
-    true_body_end = _segment_end_of(body_content)
-    text, starts, ends, containers, _seg_ends, protected_flags, link_objs = _build_char_index_map_with_links(
-        header_content,
-        skip_suggested_deletions=True,
-        skip_suggested_insertions=True,
-    )
-
-    for match in _HEADER_LAST_EDIT_RE.finditer(text):
-        tag_start = match.start("tag")
-        full_len = match.end() - tag_start
-        val_start = match.start("value")
-        val_end = match.end("value")
-        if not _is_contiguous_span(tag_start, full_len, starts, ends, containers):
-            continue
-        if protected_flags[val_end - 1]:
-            continue
-        span_links = link_objs[val_start:val_end]
-        first_link = span_links[0] if span_links else None
-        uniform_link = dict(first_link) if first_link is not None and all(lk == first_link for lk in span_links) else None
-        uniform_url = str(uniform_link["url"]) if uniform_link is not None and isinstance(uniform_link.get("url"), str) else None
-        value_range = TextRange(
-            start_index=starts[val_start],
-            end_index=ends[val_end - 1],
-            tab_id=resolved_tab_id,
-            segment_end_index=true_body_end,
-            ends_on_protected_boundary=False,
-            link=uniform_link,
-            link_url=uniform_url,
-            ends_in_link=bool(span_links and span_links[-1] is not None),
-        )
-        return value_range, match.group("value")
-
-    return None
 
 
 _ORDERED_GLYPH_TYPES = frozenset({"DECIMAL", "ZERO_DECIMAL", "UPPER_ALPHA", "ALPHA", "UPPER_ROMAN", "ROMAN"})

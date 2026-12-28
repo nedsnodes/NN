@@ -60,7 +60,6 @@ _INDENTED_ITEM_RE = re.compile(r"\s+- ")
 _WIDE_ITEM_RE = re.compile(r"^- +(?=\S)")  # nn-gdocs makes a list item only with one space
 _ROW_RE = re.compile(r"\|.*\|\s*")
 _RULE_ROW_RE = re.compile(r"\|(\s*:?-{2,}:?\s*\|)+\s*")
-_STAMP_RE = re.compile(r"#last[_-]edit: *[^\s·]+")
 _RULE_LINE = "---"  # as nn-gdocs read shows a horizontal line
 _HIDDEN_LINE = "<!-- something that the draft can't show -->"  # a line with only a picture or a suggested insertion
 _PENDING = "A pending suggestion, a picture or a chip is among these words. Leave them as they were, and comment on nearby text instead."
@@ -421,13 +420,13 @@ def merge_lines(
     """Merge two changed copies of base, line by line. The second result has what this changes in theirs. The third has the lines that both changed, in their
     three versions: they don't fit together.
 
-    They fit if theirs is only the #last_edit time, which each write sets, or the words of a smart chip, or if both made the same change to the line and all that one of
+    They fit if theirs is only the words of a smart chip, or if both made the same change to the line and all that one of
     them did alone is to remove lines. Otherwise words that both took out of the line may stand in another line of one copy.
     """
     their, our = line_changes(base, theirs), line_changes(base, ours)
     only_removed = not any(
         any(lines != other.added.get(n) for n, lines in found.added.items())
-        or any(line not in (None, other.now.get(n)) and not _is_same_but_for_time_and_chips(line, base[n]) for n, line in found.now.items())
+        or any(line not in (None, other.now.get(n)) and not _is_same_but_for_chips(line, base[n]) for n, line in found.now.items())
         for found, other in ((their, our), (our, their))
     )
     merged: list[_ComparedLine] = []
@@ -446,8 +445,8 @@ def merge_lines(
         now: _ComparedLine | None = base[n]
         if n in their.now and n in our.now:
             now, yours = their.now[n], our.now[n]
-            if now is not None and yours is not None and _is_same_but_for_time_and_chips(now, base[n]):
-                now = _with_time_and_chips_of(now, base[n], yours)
+            if now is not None and yours is not None and _is_same_but_for_chips(now, base[n]):
+                now = _with_chips_of(now, base[n], yours)
             elif now != yours or base[n].strip() and not only_removed:
                 conflicts.append((base[n], now or "", yours or ""))
         elif n in their.now or n in our.now:
@@ -460,23 +459,21 @@ def merge_lines(
     return merged, to, conflicts
 
 
-def _is_same_but_for_time_and_chips(now: str, was: str) -> bool:
-    """Whether only the #last_edit time or the words of smart chips differ, as after the renaming of a file that a chip names.
+def _is_same_but_for_chips(now: str, was: str) -> bool:
+    """Whether only the words of smart chips differ, as after the renaming of a file that a chip names.
 
     A chip whose words changed counts as another one if a second chip with its old words didn't change alike.
     """
     old, new = _CHIP_RE.findall(was), _CHIP_RE.findall(now)
     is_clear = len(old) == len(new) and len(set(old)) == len(set(zip(old, new, strict=True)))
-    return is_clear and _CHIP_RE.sub("", _STAMP_RE.sub("", now, count=1)) == _CHIP_RE.sub("", _STAMP_RE.sub("", was, count=1))
+    return is_clear and _CHIP_RE.sub("", now) == _CHIP_RE.sub("", was)
 
 
-def _with_time_and_chips_of(now: str, was: str, yours: _ComparedLine) -> _ComparedLine:
+def _with_chips_of(now: str, was: str, yours: _ComparedLine) -> _ComparedLine:
     chips = dict(zip(_CHIP_RE.findall(was), _CHIP_RE.findall(now), strict=True))
-    stamp = _STAMP_RE.search(now)
 
     def updated(line: str) -> str:
-        line = _CHIP_RE.sub(lambda chip: chips.get(chip[0], chip[0]), line)
-        return _STAMP_RE.sub(lambda _: stamp[0], line, count=1) if stamp else line
+        return _CHIP_RE.sub(lambda chip: chips.get(chip[0], chip[0]), line)
 
     return _ComparedLine(updated(yours), updated(yours.original))
 

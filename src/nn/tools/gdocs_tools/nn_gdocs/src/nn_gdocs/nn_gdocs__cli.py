@@ -901,7 +901,7 @@ def build_parser() -> argparse.ArgumentParser:
         rp.add_argument(
             "--dry-run",
             action="store_true",
-            help="Validate inputs and preview the edit (including any #last_edit stamp) without modifying the doc.",
+            help="Validate inputs and preview the edit without modifying the doc.",
         )
 
     # suggest-insert / edit-insert
@@ -932,7 +932,7 @@ def build_parser() -> argparse.ArgumentParser:
         ins.add_argument(
             "--dry-run",
             action="store_true",
-            help="Validate inputs and preview the insertion (including any #last_edit stamp) without modifying the doc.",
+            help="Validate inputs and preview the insertion without modifying the doc.",
         )
 
     # edit-append
@@ -954,7 +954,7 @@ def build_parser() -> argparse.ArgumentParser:
     ap.add_argument(
         "--dry-run",
         action="store_true",
-        help="Validate inputs and preview the append (including any #last_edit stamp) without modifying the doc.",
+        help="Validate inputs and preview the append without modifying the doc.",
     )
 
     # edit-replace-all
@@ -996,7 +996,7 @@ def build_parser() -> argparse.ArgumentParser:
     ra.add_argument(
         "--dry-run",
         action="store_true",
-        help="Run sole-editor/revision checks and preview the replace-all (including any #last_edit stamp) without modifying the doc.",
+        help="Run sole-editor/revision checks and preview the replace-all without modifying the doc.",
     )
 
     # doc_draft_save, doc_draft_apply
@@ -1113,7 +1113,7 @@ def build_parser() -> argparse.ArgumentParser:
     lk.add_argument(
         "--dry-run",
         action="store_true",
-        help="Validate inputs and preview the hyperlink (including any #last_edit stamp) without modifying the doc.",
+        help="Validate inputs and preview the hyperlink without modifying the doc.",
     )
 
     # link_doc_names

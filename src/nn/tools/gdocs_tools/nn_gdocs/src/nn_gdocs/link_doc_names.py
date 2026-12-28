@@ -155,9 +155,7 @@ def link_doc_names(
         raise ValueError("No NN folder is set (NN_GDOCS_DEFAULT_FOLDER, or folder_id in ~/.config/nn-agents/nn-agents.json), so no names are known.")
     title = str(raw.get("title") or "")
     names = doc_name_linker(client, doc_id=doc_id, doc_title=title, colors_terms=False)
-    result = WriteResult(
-        changed=False, dry_run=dry_run, document_id=doc_id, url=doc_url(doc_id), write_mode="EDIT", revision_id=raw.get("revisionId"), last_edit=None
-    )
+    result = WriteResult(changed=False, dry_run=dry_run, document_id=doc_id, url=doc_url(doc_id), write_mode="EDIT", revision_id=raw.get("revisionId"))
     if unattended and (why := _why_left_alone(doc_id, title, names, is_suggest=is_suggest)):
         reason = f"No names are linked in {doc_id}, because {why}. Nothing needs to be done."
         return {**result.model_dump(), "output_state": "refused", "reasons": [reason], "link_state": "left_alone", "links": [], "warnings": []}
@@ -168,7 +166,6 @@ def link_doc_names(
         raise ValueError(f"No name was linked in {doc_id}, because {names.load_error}. Try again.")
     result.changed = bool(links)
     if links and not dry_run:
-        # Links change no words, so #last_edit stays.
         requests: list[dict[str, Any]] = [
             {
                 "updateTextStyle": {
@@ -180,7 +177,7 @@ def link_doc_names(
             for link in links
         ]
         written = client.batch_update(doc_id, {"requests": requests, "writeControl": {"requiredRevisionId": raw["revisionId"], "writeMode": "EDIT"}})
-        result = written.model_copy(update={"last_edit": None, "cold_read": cold_read_line(raw)})
+        result = written.model_copy(update={"cold_read": cold_read_line(raw)})
     return {
         **result.model_dump(),
         "links": [{"title": link.title, "url": link.url, "context": link.context} for link in links],
