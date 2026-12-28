@@ -7,7 +7,7 @@ A machine without that file has no private projects, and there nothing is found.
 What counts, compared without regard to case, spaces and punctuation:
   - name: one of the project's names, also inside a longer word or a web address, or broken over two lines;
   - file name: a longer file name of the project, with its extension, or without it if it has four words or more;
-  - copied words: WINDOW_WORDS words in a row from one of its files, WINDOW_CHARACTERS characters or more;
+  - copied words: WINDOW_WORDS words in a row from one of its files, WINDOW_CHARACTERS characters or more, not counting digits;
   - long identifier: an unbroken word of LONG_WORD_CHARACTERS characters or more, such as a key;
   - coordinates: two in a row, each from 10 to 180 without its sign, within about 100 m of a point of one of its tracks;
   - copied file: an exact copy of one of its files.
@@ -19,7 +19,7 @@ translated or renamed, or a picture of the app.
 RECORDS has one JSON object per line: {"place": PLACE, "text": TEXT}, or {"place": PLACE, "blob": ID} for a file that Git stores under that ID.
 It prints one JSON object: output_state, reasons (what to tell the agent) and places (each PLACE where something was found). Exit 0 if it found
 nothing, 1 if it found something, 2 if it could not tell. The reasons name the kind and the place, never the text itself. --show_sources adds
-where in the project it stands, for external_projects_manager to judge a false alarm. git_hook_check runs this before each push, and
+the project's file that it is from, for external_projects_manager to judge a false alarm. git_hook_check runs this before each push, and
 gh_private_project_check uses it before gh writes. It is stdlib only and runs on the Mac's own python3 (3.9).
 """
 
@@ -29,14 +29,18 @@ import argparse
 import hashlib
 import json
 import os
+import pickle
 import re
 import subprocess
 import sys
+import tempfile
 from collections.abc import Iterable, Iterator
+from functools import cached_property
 from pathlib import Path
-from typing import NamedTuple
+from typing import Any, NamedTuple
 
 PRIVATE_PROJECTS_FILE = Path(".config") / "nn-agents" / "private_projects.json"  # under the home folder
+CACHE_FILE = Path(".cache") / "private_project_check" / "files.pickle"  # under the home folder; the hourly backup leaves ~/.cache out
 WINDOW_WORDS = 8
 WINDOW_CHARACTERS = 40
 LONG_WORD_CHARACTERS = 20
@@ -45,6 +49,7 @@ COPIED_FILE_BYTES = 200  # a smaller file can be the same by chance
 SKIPPED_FOLDERS = {".git", ".venv", "__pycache__", "dist", "node_modules"}
 LOCK_FILE = re.compile(r"package-lock\.json|npm-shrinkwrap\.json|pnpm-lock\.yaml|.+\.lockb?")
 WORD = re.compile(r"[^\W_]+")
+LETTERS = re.compile(r"[^\W\d_]+")  # without digits, or each point of a track would be new words
 LONG_WORD = re.compile(rf"(?<![\w-])[\w-]{{{LONG_WORD_CHARACTERS},}}(?![\w-])")
 COORDINATE = re.compile(r"(?<![\w.])-?\d{1,3}\.\d{3,}(?![\w.])")
 MAX_FINDINGS_SHOWN = 20
@@ -56,9 +61,9 @@ class PrivateProjectCheckError(Exception):
 
 class Finding(NamedTuple):
     kind: str
-    key: object  # what was found, in the form that it is compared in
+    key: Any  # what was found, in the form that it is compared in
     place: str  # where in the text that was checked
-    source: str  # where in the private project
+    source: str  # the private project's file
 
 
 def words_of(text: str) -> tuple[str, ...]:
@@ -89,8 +94,8 @@ class TextStream:
         self.words: list[str] = []
         self.coordinate: float | None = None
 
-    def windows(self, words: Iterable[str]) -> Iterator[str]:
-        for word in words:
+    def windows(self, line: str) -> Iterator[str]:
+        for word in LETTERS.findall(line.lower()):
             self.words = [*self.words[1 - WINDOW_WORDS :], word]
             window = " ".join(self.words)
             if len(self.words) == WINDOW_WORDS and len(window) >= WINDOW_CHARACTERS:
@@ -104,8 +109,80 @@ class TextStream:
             self.coordinate = number if is_coordinate else None
 
 
+class FileText(NamedTuple):
+    """What one file holds that counts. windows and the rest are empty for a file that isn't text."""
+
+    version: tuple[int, int]  # size and time of the last change
+    blob: str
+    windows: set[str]
+    long_words: set[str]
+    cells: set[tuple[float, float]]
+
+
+def read_file_text(path: Path) -> FileText:
+    status, content = path.stat(), path.read_bytes()
+    held = FileText((status.st_size, status.st_mtime_ns), blob_id(content) if len(content) >= COPIED_FILE_BYTES else "", set(), set(), set())
+    if b"\0" in content[:8000]:
+        return held
+    stream = TextStream()
+    for line in content.decode(errors="replace").splitlines():
+        held.windows.update(stream.windows(line))
+        held.long_words.update(LONG_WORD.findall(line.lower()))
+        held.cells.update(coordinate_cell(*pair) for pair in stream.coordinate_pairs(line))
+    return held
+
+
+class FileCache:
+    """What was read of the private files, so that a check reads only those that changed since."""
+
+    def __init__(self, file: Path):
+        self.file = file
+        self.rules = hashlib.sha256(Path(__file__).read_bytes()).hexdigest()  # other rules find other things in the same file
+        self.old: dict[str, FileText] = {}
+        self.new: dict[str, FileText] = {}
+        try:
+            rules, held = pickle.loads(file.read_bytes())
+            if rules == self.rules:
+                self.old = {path: FileText(*parts) for path, parts in held.items()}
+        except Exception:  # noqa: BLE001 - missing or damaged in any way: then every file is read again
+            self.old = {}
+
+    def read(self, path: Path) -> FileText:
+        status, held = path.stat(), self.old.get(str(path))
+        if held is None or held.version != (status.st_size, status.st_mtime_ns):
+            held = read_file_text(path)
+        self.new[str(path)] = held
+        return held
+
+    def save(self) -> None:
+        if self.new.keys() == self.old.keys() and all(self.new[path] is self.old[path] for path in self.new):
+            return
+        try:
+            self.file.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+            with tempfile.NamedTemporaryFile(dir=self.file.parent, delete=False) as new_file:  # only its owner can read it
+                held = {path: tuple(text) for path, text in self.new.items()}  # no class: its module's name differs between the callers
+                new_file.write(pickle.dumps((self.rules, held)))
+            os.replace(new_file.name, self.file)
+        except OSError as error:
+            sys.stderr.write(f"private_project_check: couldn't save its cache ({type(error).__name__}), so the next check is slow too.\n")
+
+
+def files_in(folder: Path) -> Iterator[Path]:
+    """The files of a private folder that count. Agents work there, so what vanishes meanwhile is left out, but not the folder itself."""
+
+    def fail(error: OSError) -> None:
+        if not isinstance(error, FileNotFoundError) or not folder.is_dir():
+            raise error
+
+    for parent, folders, files in os.walk(folder, onerror=fail):
+        folders[:] = sorted(set(folders) - SKIPPED_FOLDERS)
+        for path in (Path(parent) / name for name in sorted(files) if not LOCK_FILE.fullmatch(name)):
+            if path.is_file() and not path.is_symlink():
+                yield path
+
+
 class PrivateText:
-    """What the private projects hold, each with the place in the project where it stands."""
+    """What the private projects hold, each with the file where it stands."""
 
     def __init__(self) -> None:
         self.names: dict[str, str] = {}  # without spaces and punctuation
@@ -121,35 +198,15 @@ class PrivateText:
             if len(words_of(path.stem)) >= 4:
                 self.file_names.setdefault(words_of(path.stem), str(path))
 
-    def add_text(self, text: str, source: str) -> None:
-        stream = TextStream()
-        for number, line in enumerate(text.splitlines(), 1):
-            here = f"{source}:{number}"
-            for window in stream.windows(words_of(line)):
-                self.windows.setdefault(window, here)
-            for word in LONG_WORD.findall(line.lower()):
-                self.long_words.setdefault(word, here)
-            for pair in stream.coordinate_pairs(line):
-                self.cells.setdefault(coordinate_cell(*pair), here)
-
-    def add_folder(self, folder: Path) -> None:
-        def fail(error: OSError) -> None:
-            raise error
-
-        for parent, folders, files in os.walk(folder, onerror=fail):
-            folders[:] = sorted(set(folders) - SKIPPED_FOLDERS)
-            for path in (Path(parent) / name for name in sorted(files) if not LOCK_FILE.fullmatch(name)):
-                if path.is_symlink() or not path.is_file():
-                    continue
-                self.add_file_name(path)
-                content = path.read_bytes()
-                blob = blob_id(content)
-                if blob in self.blobs:  # the same file in another clone
-                    continue
-                if len(content) >= COPIED_FILE_BYTES:
-                    self.blobs[blob] = str(path)
-                if b"\0" not in content[:8000]:
-                    self.add_text(content.decode(errors="replace"), str(path))
+    def add_file(self, path: Path, held: FileText) -> None:
+        self.add_file_name(path)
+        if held.blob in self.blobs:  # the same file in another clone
+            return
+        if held.blob:
+            self.blobs[held.blob] = str(path)
+        self.windows.update(dict.fromkeys(held.windows, str(path)))
+        self.long_words.update(dict.fromkeys(held.long_words, str(path)))
+        self.cells.update(dict.fromkeys(held.cells, str(path)))
 
     def find(self, lines: Iterable[tuple[str, str]]) -> Iterator[Finding]:
         """Everything private in these (place, text) lines, in order."""
@@ -167,7 +224,7 @@ class PrivateText:
                 for length in lengths:
                     if source := self.file_names.get(words[start : start + length]):
                         yield Finding("file name", words[start : start + length], place, source)
-            for window in stream.windows(words):
+            for window in stream.windows(line):
                 if window in self.windows:
                     yield Finding("copied words", window, place, self.windows[window])
             for word in LONG_WORD.findall(line.lower()):
@@ -195,6 +252,36 @@ def read_main(home: Path, *arguments: str) -> list[str]:
     return done.stdout.decode(errors="replace").splitlines()
 
 
+class PublicText:
+    """What may be published although a private project holds it too: NN's main and the false alarms."""
+
+    def __init__(self, home: Path, false_alarms: list[str]):
+        stored = [line.split(maxsplit=3) for line in read_main(home, "ls-tree", "-r", "HEAD")]  # MODE TYPE ID PATH
+        self.blobs = {entry[2] for entry in stored}
+        self.text = "\n".join([*(entry[3] for entry in stored), *false_alarms, *read_main(home, "grep", "-hI", "-e", "", "HEAD")]).lower()
+
+    @cached_property
+    def letters(self) -> str:
+        return f" {' '.join(LETTERS.findall(self.text))} "
+
+    @cached_property
+    def words(self) -> str:
+        return f" {' '.join(WORD.findall(self.text))} "
+
+    @cached_property
+    def cells(self) -> set[tuple[float, float]]:
+        return {cell for pair in TextStream().coordinate_pairs(self.text) for cell in nearby_cells(*pair)}
+
+    def holds(self, finding: Finding) -> bool:
+        if finding.kind == "copied words":
+            return f" {finding.key} " in self.letters
+        if finding.kind == "file name":
+            return f" {' '.join(finding.key)} " in self.words
+        if finding.kind == "long identifier":
+            return re.search(rf"(?<![\w-]){re.escape(finding.key)}(?![\w-])", self.text) is not None
+        return finding.key in (self.cells if finding.kind == "coordinates" else self.blobs)
+
+
 class PrivateProjects:
     """The private projects of a machine, and what doesn't count although they hold it."""
 
@@ -203,18 +290,24 @@ class PrivateProjects:
         self.text = PrivateText()
         self.false_alarms: list[str] = []
         file = home / PRIVATE_PROJECTS_FILE
+        cache = FileCache(home / CACHE_FILE)
         try:
             for project in json.loads(file.read_text(encoding="utf-8"))["projects"]:
                 for name in project["names"]:
                     self.text.names["".join(words_of(name))] = str(file)
                 for folder in project["folders"]:
-                    self.text.add_folder(home / folder[2:] if folder.startswith("~/") else Path(folder))
+                    for path in files_in(home / folder[2:] if folder.startswith("~/") else Path(folder)):
+                        try:
+                            self.text.add_file(path, cache.read(path))
+                        except FileNotFoundError:  # it vanished just now
+                            continue
                 self.false_alarms += project["false_alarms"]
         except (OSError, ValueError, KeyError, TypeError, AttributeError) as error:
             raise PrivateProjectCheckError(
                 f"~/{PRIVATE_PROJECTS_FILE}, the list of the user's private projects, or a folder that it names can't be read ({type(error).__name__}), "
                 "so nobody can say whether this text is private. Tell external_projects_manager, who keeps the list, and wait until it is put right."
             ) from error
+        cache.save()
         if "" in self.text.names:
             raise PrivateProjectCheckError(f"~/{PRIVATE_PROJECTS_FILE} has a name without a letter or digit. Tell external_projects_manager.")
 
@@ -222,11 +315,8 @@ class PrivateProjects:
         """What is private in these (place, text) lines and (place, ID) files, once for each kind and place."""
         found = [*self.text.find(lines), *self.text.find_blobs(blobs)]
         if any(finding.kind != "name" for finding in found):
-            stored = [line.split(maxsplit=3) for line in read_main(self.home, "ls-tree", "-r", "HEAD")]  # MODE TYPE ID PATH
-            public_lines = [*(entry[3] for entry in stored), *self.false_alarms, *read_main(self.home, "grep", "-hI", "-e", "", "HEAD")]
-            public = [*self.text.find(("", line) for line in public_lines), *self.text.find_blobs(("", entry[2]) for entry in stored)]
-            not_private = {(finding.kind, finding.key) for finding in public if finding.kind != "name"}
-            found = [finding for finding in found if (finding.kind, finding.key) not in not_private]
+            public = PublicText(self.home, self.false_alarms)
+            found = [finding for finding in found if finding.kind == "name" or not public.holds(finding)]
         return list({(finding.kind, finding.place): finding for finding in reversed(found)}.values())[::-1]
 
     def without_private_name(self, place: str) -> str:
@@ -268,7 +358,7 @@ def read_record(line: str) -> dict[str, str]:
 
 def main() -> int:
     parser = argparse.ArgumentParser(description="Exit 0 if the records on stdin hold nothing private, 1 if they do, 2 if it could not tell.")
-    parser.add_argument("--show_sources", action="store_true", help="also say where in the private project each one stands; never publish that")
+    parser.add_argument("--show_sources", action="store_true", help="also name the private project's file that each one is from; never publish that")
     arguments = parser.parse_args()
     result = {"output_state": "nothing_found", "reasons": [], "places": []}
     try:
