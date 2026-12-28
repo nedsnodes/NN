@@ -162,8 +162,10 @@ def extract_section(text: str, section: str, code_blocks: Sequence[Sequence[int]
     return "\n".join(line for line, _ in _section_of(_lines_with_headings(text, code_blocks), section)).strip()
 
 
-def lines_with_words(text: str, words: Sequence[str], *, section: str | None = None, code_blocks: Sequence[Sequence[int]] = ()) -> list[str]:
-    """Return the lines of a read's text that hold one of ``words`` in any letter case, each section's below its heading and a table's below its first row.
+def lines_with_words(text: str, words: Sequence[str], *, section: str | None = None, code_blocks: Sequence[Sequence[int]] = ()) -> tuple[list[str], list[str]]:
+    """Find the lines of a read's text that hold one of ``words`` in any letter case.
+
+    Returns those lines, and the lines to show: the same, each section's below its heading and a table's below its first row.
 
     ``words`` also match when only the [[ and ]] around the names of docs keep them from it.
     """
@@ -173,6 +175,7 @@ def lines_with_words(text: str, words: Sequence[str], *, section: str | None = N
         marked = _section_of(marked, section)
     wanted = [w.casefold() for w in words]
     wanted_without_brackets = [short_links_as_words(w) for w in wanted]
+    found: list[int] = []
     shown: set[int] = set()
     heading_at: int | None = None
     first_row_at: int | None = None
@@ -188,8 +191,9 @@ def lines_with_words(text: str, words: Sequence[str], *, section: str | None = N
         folded = line.casefold()
         without_brackets = short_links_as_words(folded)
         if any(w in folded for w in wanted) or any(w in without_brackets for w in wanted_without_brackets):
+            found.append(at)
             shown |= {i for i in (heading_at, first_row_at, at) if i is not None}
-    return [marked[at][0] for at in sorted(shown)]
+    return [marked[at][0] for at in found], [marked[at][0] for at in sorted(shown)]
 
 
 def _section_of(marked: list[tuple[str, bool]], section: str) -> list[tuple[str, bool]]:

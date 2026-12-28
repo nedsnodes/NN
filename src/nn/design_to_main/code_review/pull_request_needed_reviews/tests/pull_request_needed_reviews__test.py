@@ -264,6 +264,103 @@ def test_codex_and_agy_never_review_their_own_pr(run, pr, author, other):
     assert planned(posted(other, NO, OLD), posted("claude", YES), posted(other, NO)) == []
 
 
+def before_round(number: int, last: dict | None = None, by: str = "codex") -> list[dict]:
+    """The reviews before this round: by requested changes on each earlier commit, or on the last one there is only the review last."""
+    reviews = [posted(by, NO, str(commit) * 40) for commit in range(1, number)]
+    return [*reviews[:-1], last] if last else reviews
+
+
+def decided(number: int, decision: str = "go on") -> str:
+    return f"Sets x to 1.\n\nRound {number} decision by some_manager: {decision}: Its parts need each other.\n\nThe end."
+
+
+ROUND_5_COMMIT = "5" * 40
+ROUND_6_NEEDED_NO_DECISION = [*before_round(5), posted("claude", YES, ROUND_5_COMMIT), posted("codex", YES, ROUND_5_COMMIT), posted("codex", NO, "6" * 40)]
+# The head's round, its reviews and the PR, and whether the run stops for a decision
+DECISIONS = {
+    "round 5": (5, before_round(5), {}, False),
+    "round 6": (6, before_round(6), {}, True),
+    "round 5, with two reviews of one commit": (5, [*before_round(5), posted("claude", YES, "4" * 40)], {}, False),
+    "round 6, with dismissed reviews": (6, [posted("codex", NO, "1" * 40, state="DISMISSED"), *before_round(6)[1:]], {}, True),
+    "take out": (6, before_round(6), {"body": decided(6, "take out")}, False),
+    "split": (6, before_round(6), {"body": decided(6, "split")}, False),
+    "rewrite": (6, before_round(6), {"body": decided(6, "rewrite")}, False),
+    "go on": (6, before_round(6), {"body": decided(6)}, False),
+    "another decision": (6, before_round(6), {"body": decided(6, "wait")}, True),
+    "without a reason": (6, before_round(6), {"body": "Round 6 decision by some_manager: go on\n\nThe design: code_review__HLD"}, True),
+    "in capitals, behind a list mark": (6, before_round(6), {"body": "- ROUND 6 DECISION BY some_manager: GO ON: It is nearly done."}, False),
+    "behind a quote mark": (6, before_round(6), {"body": "> Round 6 decision by some_manager: go on: It is nearly done."}, False),
+    "made in round 5": (6, before_round(6), {"body": decided(5)}, True),
+    "for a later round": (6, before_round(6), {"body": decided(7)}, True),
+    "round 8, decided in round 6": (8, before_round(8), {"body": decided(6)}, False),
+    "round 7, after a round 6 that needed no decision": (7, ROUND_6_NEEDED_NO_DECISION, {}, True),
+    "round 7, decided in round 7": (7, ROUND_6_NEEDED_NO_DECISION, {"body": decided(7)}, False),
+    "round 9, decided in round 8": (9, before_round(9), {"body": decided(8)}, True),
+    "round 9, decided in round 9": (9, before_round(9), {"body": decided(9)}, False),
+    "a review of the head stands": (6, [*before_round(6), posted("claude", YES)], {}, False),
+    "claude requested changes last": (6, before_round(6, posted("claude", NO, ROUND_5_COMMIT)), {}, True),
+    "claude and codex approved last": (6, [*before_round(6, posted("codex", YES, ROUND_5_COMMIT)), posted("claude", YES, ROUND_5_COMMIT)], {}, False),
+    "claude and codex approved last, and the push dismissed both": (
+        6,
+        [*before_round(5), *(posted(name, YES, ROUND_5_COMMIT, state="DISMISSED") for name in ("claude", "codex"))],
+        {},
+        False,
+    ),
+    "only agy requested changes last": (
+        6,
+        [*before_round(6, posted("codex", YES, ROUND_5_COMMIT)), posted("agy", NO, ROUND_5_COMMIT)],
+        {},
+        True,
+    ),
+    "agy stood in for codex last, and requested changes": (
+        6,
+        [*before_round(5, posted("codex", YES, "4" * 40)), posted("claude", YES, ROUND_5_COMMIT), posted("agy", NO, ROUND_5_COMMIT)],
+        {},
+        True,
+    ),
+    "agy's tie-break settled codex's repeated request": (
+        6,
+        [*before_round(6), posted("claude", YES, ROUND_5_COMMIT), posted("agy", YES, ROUND_5_COMMIT)],
+        {},
+        False,
+    ),
+    "claude has not reviewed since its request of the round before the last": (
+        6,
+        [*before_round(5, posted("claude", NO, "4" * 40)), posted("codex", YES, ROUND_5_COMMIT)],
+        {},
+        True,
+    ),
+    "nobody decided on codex's request of the round before the last": (6, [*before_round(5), posted("claude", YES, ROUND_5_COMMIT)], {}, True),
+    "agy requested changes late, on the commit before the last": (
+        6,
+        [
+            *before_round(5, posted("codex", YES, "4" * 40)),
+            posted("claude", YES, ROUND_5_COMMIT),
+            posted("codex", YES, ROUND_5_COMMIT),
+            posted("agy", NO, "4" * 40),
+        ],
+        {},
+        False,
+    ),
+    "agy requested changes last on codex's PR": (6, before_round(6, posted("agy", NO, ROUND_5_COMMIT)), {"branch": "codex/a-task"}, True),
+}
+
+
+@pytest.mark.parametrize("case", DECISIONS)
+def test_from_round_6_on_no_review_starts_without_a_decision(run, not_awaited_log, case):
+    number, reviews, pr, stops = DECISIONS[case]
+    code, result, launcher = run(*reviews, github=FakeGitHub(**pr), argv=("--dry-run",))
+    assert (code, result["output_state"], result["round"]) == ((1, "decision_needed", number) if stops else (0, "planned", number))
+    if not stops:
+        assert result["planned"]
+        return
+    for argv in [(), ("--dry-run",)]:
+        code, result, launcher = run(*reviews, github=FakeGitHub(**pr), argv=argv)
+        assert (code, result["output_state"], result["changed"], launcher.ran) == (1, "decision_needed", False, [])
+        assert_says(result, f"round {number} decision by", *THE_DECISIONS, "manager", "run this command again")
+    assert not not_awaited_log.exists()
+
+
 NOT_STANDING = {
     "dismissed": {"state": "DISMISSED"},
     "against another base": {"base": "other"},
@@ -566,20 +663,20 @@ REQUEST_THAT_CODEX_COULD_NOT_SEE_ANSWERED = {
 
 
 @pytest.mark.parametrize("case", REQUEST_THAT_CODEX_COULD_NOT_SEE_ANSWERED)
-def test_codexs_approval_does_not_settle_a_request_on_an_earlier_commit_whose_answer_it_could_not_read(run, case):
+def test_a_request_on_an_earlier_commit_whose_answer_codex_could_not_read_does_not_stop_the_merge(run, case):
     reviews, starts, does = REQUEST_THAT_CODEX_COULD_NOT_SEE_ANSWERED[case]
     github = FakeGitHub()
     code, result, _ = run(*reviews, github=github, during=post_during(github, starts, posted("agy", NO, OLD)), **does)
-    assert (code, result["output_state"]) == (1, "incomplete")
+    assert (code, result["output_state"]) == (0, YES)
     assert_reasons_say(result, OLD[:7])
-    assert_says(result, "fix or decline", "push", "empty commit", "run this command again")
+    assert_says(result, OLD[:7], "before you merge", "follow-up", "agent_tasks__list", "do harm", "push nothing")
 
 
-def test_beside_a_request_that_came_too_late_for_codex_the_next_step_names_who_mends_claude(run):
+def test_when_claude_fails_a_request_that_came_too_late_for_codex_leaves_the_next_step_as_it_is(run):
     code, result, _ = run(posted("codex", YES), posted("agy", NO, OLD), agy_works=LATE, claude=FAILS)
     assert (code, result["output_state"]) == (1, "incomplete")
     assert_reasons_say(result, OLD[:7])
-    assert_says(result, "fix or decline", "push", "empty commit", "run this command again", "code_review_system_manager")
+    assert result["next_step"] == run(posted("codex", YES), agy_works=LATE, claude=FAILS)[1]["next_step"]
 
 
 SETTLED = {
@@ -601,12 +698,14 @@ def test_a_request_by_agy_on_an_earlier_commit_can_be_settled(run, case):
     github = FakeGitHub()
     code, result, _ = run(*reviews, github=github, during=post_during(github, "codex", *during), **does)
     assert (code, result["output_state"]) == (0, YES)
+    assert not says(result, OLD[:7]) and OLD[:7] not in " ".join(result["reasons"])
 
 
 def test_an_open_request_on_the_head_comes_before_agys_on_an_earlier_commit(run):
     github = FakeGitHub()
     code, result, _ = run(github=github, during=post_during(github, "codex", posted("agy", NO, OLD)), claude=NO, agy=STILL_GOING)
-    assert (code, result["output_state"]) == (1, NO)
+    assert (code, result["output_state"], result["round"]) == (1, NO, 2)  # agy's review of the earlier commit came during the run
+    assert_reasons_say(result, OLD[:7])
     assert_says(result, "push", "run this command again")
 
 
@@ -688,6 +787,7 @@ def test_a_pr_that_changes_during_the_reviews_need_not_wait_for_agy(run):
 def test_a_closed_pr_gets_no_review(run):
     code, result, launcher = run(github=FakeGitHub(state="closed"))
     assert (code, result["output_state"], result["changed"], launcher.ran) == (1, "not_open", False, [])
+    assert result["round"] is None
 
 
 def test_a_pr_that_conflicts_gets_no_review_and_is_not_approved(run):
@@ -696,6 +796,8 @@ def test_a_pr_that_conflicts_gets_no_review_and_is_not_approved(run):
         assert (code, result["output_state"], result["changed"], result["planned"], launcher.ran) == (1, "incomplete", False, [], [])
         assert [review["reviewer"] for review in result["reviews"]] == ["claude"]
         assert_says(result, "git merge origin/stable", "run this command again")
+    code, result, launcher = run(*before_round(6), github=FakeGitHub(mergeable=False))
+    assert (code, result["output_state"], launcher.ran) == (1, "incomplete", [])
     github = FakeGitHub(mergeable=None)
     code, result, launcher = run(github=github, sleep=lambda _: setattr(github, "mergeable", False))
     assert (code, result["output_state"], launcher.ran) == (1, "incomplete", [])
@@ -723,6 +825,9 @@ def test_when_github_cannot_be_read_the_result_is_an_error(run):
 
 
 # What the author does next
+
+
+THE_DECISIONS = ["take out", "split", "rewrite", "go on"]
 
 
 def says(result: dict, words: str) -> bool:
@@ -762,11 +867,45 @@ def test_after_a_first_request_the_next_step_is_a_push_without_nn_leader(run, ca
     assert_says(result, "push", "run this command again")
 
 
+STEP_BACK = ["in common", "take that part out", "rewritten"]
+# The head's round, the PR's description, who requests changes on the head, and the round that next_step wants a decision for or steps back in
+ROUNDS_OF_AN_OPEN_REQUEST = {
+    "round 3": (3, "", "codex", None, None),
+    "round 4": (4, "", "codex", None, 4),
+    "round 5": (5, "", "codex", 6, None),
+    "round 5, claude requests changes": (5, "", "claude", 6, None),
+    "round 5, already decided for round 6": (5, decided(6), "codex", None, 5),
+    "round 5, only agy requests changes": (5, "", "agy", 6, None),
+    "round 6, decided": (6, decided(6), "codex", None, 6),
+    "round 8, decided in round 6": (8, decided(6), "codex", 9, None),
+}
+
+
+@pytest.mark.parametrize("case", ROUNDS_OF_AN_OPEN_REQUEST)
+def test_beside_an_open_request_the_next_step_asks_for_a_decision_or_a_step_back(run, case):
+    number, body, asks, decision_for, steps_back_in = ROUNDS_OF_AN_OPEN_REQUEST[case]
+    earlier = before_round(number, by="claude" if asks == "codex" else "codex")  # so that the request on the head is a first one
+    code, result, _ = run(*earlier, *(posted(name, NO if name == asks else YES) for name in ACCOUNTS), github=FakeGitHub(body=body))
+    assert (code, result["output_state"], result["round"]) == (1, NO, number)
+    assert_says(result, "push", "run this command again")
+    if decision_for:
+        assert_says(result, f"round {decision_for} decision by", *THE_DECISIONS, "manager")
+    else:
+        assert not says(result, "decision by")
+    if steps_back_in:
+        assert_says(result, f"round {steps_back_in}", *STEP_BACK)
+    elif not decision_for:
+        assert not any(says(result, words) for words in STEP_BACK)
+
+
 @pytest.mark.parametrize(("repeats", "other"), [("codex", "agy"), ("agy", "codex")])
 def test_after_a_repeated_request_the_next_step_names_who_decides(run, repeats, other):
     earlier = [posted("claude", YES, OLD), posted(repeats, NO, OLD)]
     if repeats == "codex":
         assert_says(run(*earlier, codex=NO)[1], "push nothing", "run this command again", "agy")
+        code, result, _ = run(*before_round(5), codex=NO)  # the next round needs a decision too
+        assert (code, result["output_state"], result["round"]) == (1, NO, 5)
+        assert_says(result, "push nothing", "run this command again", "agy", "round 6 decision by", *THE_DECISIONS, "manager")
     by_the_other = FakeGitHub(branch=f"{other}/a-task")
     assert_says(run(*earlier, github=by_the_other, **{repeats: NO})[1], "push nothing", "run this command again", "nn-leader")
 
@@ -786,6 +925,12 @@ def test_when_the_other_does_not_approve_after_a_repeated_request_nn_leader_deci
     code, result, launcher = run(posted(repeats, NO, OLD), posted("claude", YES), posted(repeats, NO), **{other: does})
     assert (code, result["output_state"]) == (1, NO) and launcher.ran == [other] * (2 if does == FAILS else 1)
     assert_says(result, "push nothing", "nn-leader", *(["couldn't review", other] if does == FAILS else []))
+
+
+def test_an_approval_that_agy_gave_in_codexs_place_does_not_close_the_request_that_codex_then_repeats(run):
+    code, result, _ = run(posted("claude", YES, OLD), posted("codex", NO, OLD), posted("agy", YES), codex=NO)
+    assert (code, result["output_state"]) == (1, NO)
+    assert_says(result, "push nothing", "nn-leader")
 
 
 def test_when_claude_cannot_review_the_next_step_names_who_mends_it(run):
