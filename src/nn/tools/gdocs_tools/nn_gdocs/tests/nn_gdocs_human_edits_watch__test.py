@@ -7,7 +7,9 @@ import json
 import os
 import subprocess
 import sys
-from collections.abc import Callable
+import threading
+from collections.abc import Callable, Iterator
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -18,7 +20,7 @@ HEADER = "Owner: x · #edit\n"
 LINES = "Alpha one.\nBravo two.\nCharlie three.\nDelta four.\nEcho five.\n"
 AGENT, PERSON = "Agent", "The user"  # the fake HOME's human-edits-watch.json lists only the first
 OWN_PROCESS = Path(__file__).with_name("edit_in_own_process__cli.py")
-Step = Callable[[SimpleNamespace], None]
+Step = Callable[[SimpleNamespace], Iterator[None] | None]  # it yields where the watcher has a round while the step goes on
 
 
 class _Stop(Exception):
@@ -28,7 +30,7 @@ class _Stop(Exception):
 @pytest.fixture
 def world(google, run_command, tmp_path) -> SimpleNamespace:
     doc = google.add(google.text(HEADER + LINES))
-    return SimpleNamespace(google=google, doc=doc, run_command=run_command, folder=tmp_path, last_editor=AGENT)
+    return SimpleNamespace(google=google, doc=doc, run_command=run_command, folder=tmp_path, last_editor=AGENT, version_less=0, clock=0.0)
 
 
 def _watch(world: SimpleNamespace, phases: list[list[Step]], *, while_running: bool) -> list[list[list[str]]]:
@@ -42,7 +44,7 @@ def _watch(world: SimpleNamespace, phases: list[list[Step]], *, while_running: b
     found = []
     for steps in phases:
         for step in steps:
-            step(world)
+            list(step(world) or [])
         found += _session(world, [[]])
     return found
 
@@ -52,17 +54,17 @@ def _session(world: SimpleNamespace, phases: list[list[Step]]) -> list[list[list
     from nn_gdocs.human_edits_watch import watch_human_edits
     from nn_gdocs.ignored_accounts__common import resolve_ignored_accounts
 
-    clock, out, found = [0.0], io.StringIO(), []
+    out, found = io.StringIO(), []
 
     def sleep_of_each_round():
         yield
         for steps in phases:
             start = len(out.getvalue())
             for step in steps:
-                step(world)
+                yield from step(world) or []
                 yield
-            end = clock[0] + 100
-            while clock[0] < end:
+            end = world.clock + 100
+            while world.clock < end:
                 yield
             events = [json.loads(line) for line in out.getvalue()[start:].splitlines()]
             found.append([sorted(event["changed_lines"]) for event in events if event["kind"] == "text"])
@@ -72,14 +74,13 @@ def _session(world: SimpleNamespace, phases: list[list[Step]]) -> list[list[list
 
     def sleep(seconds: float) -> None:
         assert 0 < seconds < 30, "two rounds must fit into the 60 quiet seconds"
-        clock[0] += seconds
+        world.clock += seconds
         next(rounds)
 
     inline = httpx.QueryParams({"includeTabsContent": "true", "suggestionsViewMode": "SUGGESTIONS_INLINE", "commentsViewMode": "SHOWN"})
     with pytest.raises(_Stop):
         watch_human_edits(
-            # Two higher for each edit: one higher, with an agent as the last editor, gives no event anyway.
-            probe_version=lambda: {"version": str(2 * world.doc.revision), "last_modifying_user": {"displayName": world.last_editor}},
+            probe_version=lambda: {"version": str(_version(world)), "last_modifying_user": {"displayName": world.last_editor}},
             list_comments=lambda _since: [],
             read_raw_doc=lambda: world.doc.as_json(inline),
             ignored_accounts=resolve_ignored_accounts(None, config_path=None, resolve_identity=lambda _account: {}),
@@ -87,9 +88,20 @@ def _session(world: SimpleNamespace, phases: list[list[Step]]) -> list[list[list
             out=out,
             err=io.StringIO(),
             sleep=sleep,
-            now=lambda: clock[0],
+            now=lambda: world.clock,
         )
     return found
+
+
+def _version(world: SimpleNamespace) -> int:
+    """Two higher for each edit: one higher, with an agent as the last editor, gives no event for the agent's edit even if nothing leaves its lines out."""
+    return 2 * world.doc.revision - world.version_less
+
+
+def _put_into_one_version_of_the_agent(world: SimpleNamespace, last: int) -> None:
+    """Drive puts all edits since the version ``last`` into the next one, and names the agent."""
+    world.version_less += _version(world) - (last + 1)
+    world.last_editor = AGENT
 
 
 # The edits.
@@ -170,6 +182,33 @@ def _person_types_while_the_command_runs(world: SimpleNamespace) -> None:
     assert result.state == "ok" and world.last_editor == PERSON, result
 
 
+def _person_types_in_a_version_of_the_agent(world: SimpleNamespace) -> None:
+    last = _version(world)
+    ADDED(world)
+    _put_into_one_version_of_the_agent(world, last)
+
+
+def _person_types_and_the_watcher_looks_while_the_command_runs(world: SimpleNamespace) -> Iterator[None]:
+    last, has_landed, may_end = _version(world), threading.Event(), threading.Event()
+
+    def type_and_wait() -> None:
+        world.google.after_write = None
+        ADDED(world)
+        _put_into_one_version_of_the_agent(world, last)
+        has_landed.set()
+        assert may_end.wait(30)
+
+    world.google.after_write = type_and_wait
+    with ThreadPoolExecutor(1) as pool:
+        running = pool.submit(world.run_command, "edit-replace", world.doc.doc_id, "--find", "four", "--replace", "4")
+        try:
+            assert has_landed.wait(30)
+            yield
+        finally:
+            may_end.set()
+        assert running.result().state == "ok"
+
+
 def _person_accepts(world: SimpleNamespace) -> None:
     (suggestion,) = world.doc.suggestions
     world.doc._settle(suggestion["suggestionId"], accept=True)
@@ -186,11 +225,13 @@ WHEN = pytest.mark.parametrize("while_running", [True, False], ids=["while_it_ru
     [
         [_agent_replaces("four", "4")],
         [_agent("edit-append", "--text", "\nThe last line.")],
+        [_agent("edit-append", "--mode", "edit", "--text", "\nThe last line.")],
+        [_agent("entry-post", "--to", "agy", "The last line.")],
         [_agent_makes_two_changes],
         [_agent_applies_a_draft],
         [_agent_replaces("four", "4"), _agent_replaces("Delta 4", "Delta 5")],
     ],
-    ids=["edit-replace", "edit-append", "doc_change_list_apply", "doc_draft_apply", "the_same_line_twice"],
+    ids=["edit-replace", "edit-append", "edit-append_--mode_edit", "entry-post", "doc_change_list_apply", "doc_draft_apply", "the_same_line_twice"],
 )
 def test_an_agents_own_edits_give_no_text_event(world, edits, while_running) -> None:
     before = world.doc.text()
@@ -203,63 +244,73 @@ AGENT_WRITES = _agent("edit-insert", "--after", "Bravo two.", "--text", "\nA new
 AGENT_TAKES_OUT = _agent_replaces("Bravo two.\nCharlie", "Charlie")
 
 
-@WHEN
+# What is done, the lines that the event must list, and the lines that it may list too.
+CASES: dict[str, tuple[list[Step], list[str], list[str]]] = {
+    "a_line_before_the_agents_edit": ([ADDED, _agent_replaces("four", "4")], [NEW], []),
+    "a_line_after_the_agents_edit": ([_agent_replaces("four", "4"), ADDED], [NEW], []),
+    "words_in_a_line_that_the_agent_then_changes": (
+        [_person((", so I say", " three")), _agent_replaces("three", "3")],
+        ["+ Charlie, so I say 3."],
+        ["- Charlie three."],
+    ),
+    "words_in_a_line_that_the_agent_then_takes_out": (
+        [_person((", so I say", " three")), _agent_replaces("Charlie, so I say three.\nDelta", "Delta")],
+        ["- Charlie three."],
+        [],
+    ),
+    "a_word_in_the_agents_line": ([AGENT_WRITES, _person(("long ", "line."))], ["+ A new long line."], ["- A new line."]),
+    "puts_back_a_line": ([AGENT_TAKES_OUT, _person(("Bravo two.\n", "Charlie"))], ["+ Bravo two."], []),
+    "takes_out_the_agents_line": ([AGENT_WRITES, _person(("A new line.\n", ""))], ["- A new line."], []),
+    "puts_back_a_word": ([_agent_replaces("four", "4"), _person(("4", ""), ("four", ".\nEcho"))], ["- Delta 4.", "+ Delta four."], []),
+    "puts_back_a_word_that_the_agent_changes_again": (
+        [_agent_replaces("four", "4"), _person(("4", ""), ("four", ".\nEcho")), _agent_replaces("four", "4")],
+        ["+ Delta 4."],
+        ["- Delta four.", "- Delta 4.", "+ Delta four."],
+    ),
+    "puts_back_a_line_that_the_agent_takes_out_again": (
+        [AGENT_TAKES_OUT, _person(("Bravo two.\n", "Charlie")), AGENT_TAKES_OUT],
+        ["- Bravo two."],
+        ["+ Bravo two."],
+    ),
+    "takes_out_a_line_and_puts_back_the_next_that_the_agent_takes_out_again": (
+        [_person(("Alpha one.\n", "")), AGENT_TAKES_OUT, _person(("Bravo two.\n", "Charlie")), AGENT_TAKES_OUT],
+        ["- Alpha one."],
+        ["- Bravo two.", "+ Bravo two."],
+    ),
+    "puts_back_a_word_that_the_agent_changes_again_after_a_new_line_below": (
+        [
+            _agent_replaces("five", "5"),
+            _person(("five", "5."), ("5", "")),
+            _agent("edit-append", "--text", "\nThe last line."),
+            _agent_replaces("five", "5"),
+        ],
+        ["+ Echo 5."],
+        ["- Echo five.", "- Echo 5.", "+ Echo five."],
+    ),
+    "the_same_words_as_the_agent": ([_agent("edit-append", "--text", "\nDone."), _person(("Done.\n", "Bravo"))], ["+ Done."], []),
+    "a_line_while_the_command_runs": ([_person_types_while_the_command_runs], [NEW], ["- Delta four.", "+ Delta 4."]),
+    "a_line_in_a_version_of_the_agent": ([_agent_replaces("four", "4"), _person_types_in_a_version_of_the_agent], [NEW], []),
+    "a_line_in_a_version_of_the_agent_while_the_command_runs": (
+        [_person_types_and_the_watcher_looks_while_the_command_runs],
+        [NEW],
+        ["- Delta four.", "+ Delta 4."],
+    ),
+    "accepts_a_suggestion": ([_agent("suggest-replace", "--find", "four", "--replace", "4"), _person_accepts], ["+ Delta 4."], ["- Delta four."]),
+    "an_agent_on_another_machine": ([_agent_on_another_machine], ["+ Delta 4."], ["- Delta four."]),
+}
+ONLY_WHILE_RUNNING = {"a_line_in_a_version_of_the_agent", "a_line_in_a_version_of_the_agent_while_the_command_runs"}
+
+
 @pytest.mark.parametrize(
-    ("steps", "listed", "may_be_listed"),
+    ("name", "while_running"),
     [
-        ([ADDED, _agent_replaces("four", "4")], [NEW], []),
-        ([_agent_replaces("four", "4"), ADDED], [NEW], []),
-        ([_person((", so I say", " three")), _agent_replaces("three", "3")], ["+ Charlie, so I say 3."], ["- Charlie three."]),
-        ([_person((", so I say", " three")), _agent_replaces("Charlie, so I say three.\nDelta", "Delta")], ["- Charlie three."], []),
-        ([AGENT_WRITES, _person(("long ", "line."))], ["+ A new long line."], ["- A new line."]),
-        ([AGENT_TAKES_OUT, _person(("Bravo two.\n", "Charlie"))], ["+ Bravo two."], []),
-        ([AGENT_WRITES, _person(("A new line.\n", ""))], ["- A new line."], []),
-        ([_agent_replaces("four", "4"), _person(("4", ""), ("four", ".\nEcho"))], ["- Delta 4.", "+ Delta four."], []),
-        (
-            [_agent_replaces("four", "4"), _person(("4", ""), ("four", ".\nEcho")), _agent_replaces("four", "4")],
-            ["+ Delta 4."],
-            ["- Delta four.", "- Delta 4.", "+ Delta four."],
-        ),
-        ([AGENT_TAKES_OUT, _person(("Bravo two.\n", "Charlie")), AGENT_TAKES_OUT], ["- Bravo two."], ["+ Bravo two."]),
-        (
-            [_person(("Alpha one.\n", "")), AGENT_TAKES_OUT, _person(("Bravo two.\n", "Charlie")), AGENT_TAKES_OUT],
-            ["- Alpha one."],
-            ["- Bravo two.", "+ Bravo two."],
-        ),
-        (
-            [
-                _agent_replaces("five", "5"),
-                _person(("five", "5."), ("5", "")),
-                _agent("edit-append", "--text", "\nThe last line."),
-                _agent_replaces("five", "5"),
-            ],
-            ["+ Echo 5."],
-            ["- Echo five.", "- Echo 5.", "+ Echo five."],
-        ),
-        ([_agent("edit-append", "--text", "\nDone."), _person(("Done.\n", "Bravo"))], ["+ Done."], []),
-        ([_person_types_while_the_command_runs], [NEW], ["- Delta four.", "+ Delta 4."]),
-        ([_agent("suggest-replace", "--find", "four", "--replace", "4"), _person_accepts], ["+ Delta 4."], ["- Delta four."]),
-        ([_agent_on_another_machine], ["+ Delta 4."], ["- Delta four."]),
-    ],
-    ids=[
-        "a_line_before_the_agents_edit",
-        "a_line_after_the_agents_edit",
-        "words_in_a_line_that_the_agent_then_changes",
-        "words_in_a_line_that_the_agent_then_takes_out",
-        "a_word_in_the_agents_line",
-        "puts_back_a_line",
-        "takes_out_the_agents_line",
-        "puts_back_a_word",
-        "puts_back_a_word_that_the_agent_changes_again",
-        "puts_back_a_line_that_the_agent_takes_out_again",
-        "takes_out_a_line_and_puts_back_the_next_that_the_agent_takes_out_again",
-        "puts_back_a_word_that_the_agent_changes_again_after_a_new_line_below",
-        "the_same_words_as_the_agent",
-        "a_line_while_the_command_runs",
-        "accepts_a_suggestion",
-        "an_agent_on_another_machine",
+        pytest.param(name, while_running, id=f"{name}-{'while_it_runs' if while_running else 'while_it_is_stopped'}")
+        for name in CASES
+        for while_running in (True, False)
+        if while_running or name not in ONLY_WHILE_RUNNING
     ],
 )
-def test_what_a_person_does_beside_an_agents_edit_is_listed(world, steps, listed, may_be_listed, while_running) -> None:
+def test_what_a_person_does_beside_an_agents_edit_is_listed(world, name, while_running) -> None:
+    steps, listed, may_be_listed = CASES[name]
     (events,) = _watch(world, [steps], while_running=while_running)
     assert [[line for line in lines if line not in may_be_listed] for lines in events] == [sorted(listed)], events

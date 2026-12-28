@@ -877,8 +877,11 @@ def _two_suggestions(second_text: str | None) -> dict[str, Any]:
     )
 
 
-def test_a_suggestion_merged_into_an_agents_version_bump_is_still_reported() -> None:
+@pytest.mark.parametrize("has_author", [True, False], ids=["with_its_author", "without_an_author"])
+def test_a_suggestion_merged_into_an_agents_version_bump_is_still_reported(has_author) -> None:
     merged = _two_suggestions("second")
+    if not has_author:
+        del merged["suggestions"][-1]["headPost"]["author"]
     merged["tabs"][0]["documentTab"]["body"]["content"].append(_para("Agent housekeeping line"))
     steps = [{"at": 10.0, "version": "2", "user": _agent_user(), "doc": merged}, {"at": 100.0}]
     _rc, events, _ = _run_timeline(steps, init_doc=_two_suggestions(None))
