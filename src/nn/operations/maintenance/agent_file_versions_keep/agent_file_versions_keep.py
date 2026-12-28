@@ -50,7 +50,7 @@ def run_agent_file_versions_keep(home: Path, now: datetime, dry_run: bool) -> di
         for all_found, found in zip((files, unreadable), list_files_to_keep(state / name, VERSION_MAX_BYTES), strict=True):
             all_found += found
     target = kept / now.astimezone(UTC).strftime(KEPT_TAR_NAME)
-    file_count = save_kept_files(state, files, target) if files and not dry_run else len(files)
+    file_count = len(save_kept_files(state, files, target)) if files and not dry_run else len(files)
     if names != old_names and not dry_run:
         write_file_atomically(names_file, json.dumps(sorted(names), indent=1), 0o600)
     result: dict[str, Any] = {

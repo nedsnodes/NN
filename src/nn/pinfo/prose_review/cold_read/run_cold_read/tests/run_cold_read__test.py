@@ -341,7 +341,7 @@ def test_a_finding_with_an_empty_problem_is_dropped_with_a_warning_and_the_read_
     assert code == 1 and tool.snapshot.exists() and result["readers"][0]["findings"] == 1
     assert [change["text"] for change in tool.changes()] == ["Cold read (fast-clarify): kept"] and result["unplaced"] == []
     [warning] = result["warnings"]
-    assert "fast-clarify" in warning and "1 of its 2 findings" in warning
+    assert "fast-clarify" in warning and "1 of its 2 findings" in warning and result["readers"][0]["report_file"] in warning
 
 
 def test_a_finding_without_an_anchor_is_unplaced_and_its_reader_did_not_fail(tool):
