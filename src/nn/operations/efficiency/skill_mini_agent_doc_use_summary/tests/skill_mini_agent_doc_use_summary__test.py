@@ -1,12 +1,9 @@
 """Tests of skill_mini_agent_doc_use_summary, from efficiency__contract, section 6."""
 
 import json
-from collections.abc import Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from datetime import date
 from pathlib import Path
-from subprocess import CompletedProcess
-from typing import Any
 
 import pytest
 
@@ -14,99 +11,30 @@ from nn.common.claude_api_price__common import price_turn
 from nn.operations.efficiency.skill_mini_agent_doc_use_summary.skill_mini_agent_doc_use_summary import (
     run_use_summary_cli,
 )
-
-JSONObject = dict[str, Any]
+from nn.operations.efficiency.tests.use_summary_fakes__common import (
+    ASKS_LOG,
+    IN_WEEK,
+    MODEL,
+    FakeRun,
+    JSONObject,
+    Machine,
+    bash_call,
+    doc_id,
+    mini_agent_run,
+    price_of_text,
+    read_doc,
+    requests,
+    set_nn_gdocs,
+    tool_call,
+)
 
 WEDNESDAY = date(2026, 12, 23)
-IN_WEEK = "2026-12-16T10:00:00.000Z"
 SUMMARY_FILE = ".local/state/NN_logs/operations/skill_mini_agent_doc_uses/2026-12-14_to_2026-12-21.json"
-MINI_AGENT_LOG = ".local/state/NN_logs/agent_systems/mini_agent_runs/2026-12-16.jsonl"
-ASKS_LOG = ".local/state/nn-agents/documentation-expert/asks.jsonl"
-FOLDER_ID = "folder-for-tests"
-MODEL = "claude-opus-5-6"
-SMALL_USAGE = {
-    "input_tokens": 10,
-    "cache_creation_input_tokens": 20,
-    "cache_read_input_tokens": 30,
-    "output_tokens": 5,
-}
 
 
 @dataclass
-class FakeRun:
-    """Stands in for subprocess.run, for nn-gdocs and send_named_agent_message."""
-
-    doc_titles: Sequence[str]
-    list_exit_code: int = 0
-    send_exit_code: int = 0
-    other_files: Sequence[JSONObject] = ()
-    sent: list[tuple[list[str], str]] = field(default_factory=list)
-
-    def __call__(self, command: Sequence[Any], **options: Any) -> CompletedProcess[str]:
-        words = [str(word) for word in command]
-        if "list-folder" in words:
-            assert FOLDER_ID in words
-            files = [{"id": doc_id(title), "name": title} for title in self.doc_titles]
-            files += self.other_files
-            listing = json.dumps({"output_state": "ok", "files": files})
-            return CompletedProcess(words, self.list_exit_code, "" if self.list_exit_code else listing, "")
-        assert any("send_named_agent_message" in word for word in words), words
-        text = options.get("input") or ""
-        self.sent.append((words, text if isinstance(text, str) else text.decode()))
-        return CompletedProcess(words, self.send_exit_code, "", "")
-
-
-def doc_id(title: str) -> str:
-    return f"1{title.replace('_', '-'):x<43}"
-
-
-@dataclass
-class Machine:
-    """A made-up home, checkout and gate_logs."""
-
-    root: Path
-
-    def __post_init__(self) -> None:
-        self.home = self.root / "home"
-        self.checkout = self.root / "checkout"
-        self.gate_logs = self.root / "gate_logs"
-        self.gate_logs.mkdir(parents=True)
-        self.write(self.home / ".config/nn-agents/nn-agents.json", json.dumps({"folder_id": FOLDER_ID}))
-
-    def write(self, path: Path, text: str) -> None:
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(text)
-
-    def add_skill(self, name: str) -> None:
-        self.write(
-            self.checkout / f".agents/skills/{name}/SKILL.md",
-            f"---\nname: {name}\ndescription: A skill.\n---\n\nText.\n",
-        )
-
-    def add_mini_agent_kind(self, kind: str) -> None:
-        self.write(self.checkout / f"src/nn/x/{kind}__mini_agent_setup.json", json.dumps({"kind": kind}))
-
-    def add_transcript(self, agent: str, session: str, lines: list[JSONObject]) -> None:
-        self.write_transcript(f"{self.project_folder(agent)}/{session}.jsonl", session, lines)
-
-    def add_subagent(self, agent: str, session: str, subagent: str, agent_type: str, lines: list[JSONObject]) -> None:
-        file = f"{self.project_folder(agent)}/{session}/subagents/{subagent}"
-        self.write(self.home / f".claude/projects/{file}.meta.json", json.dumps({"agentType": agent_type}))
-        self.write_transcript(f"{file}.jsonl", session, lines)
-
-    def project_folder(self, agent: str) -> str:
-        home = str(self.home).replace("/", "-")
-        return f"{home}-NN-worktrees-{agent.replace('_', '-')}"
-
-    def write_transcript(self, file: str, session: str, lines: list[JSONObject]) -> None:
-        text = "".join(json.dumps({"sessionId": session, "uuid": f"{file}-{number}", **line}) + "\n" for number, line in enumerate(lines))
-        self.write(self.home / f".claude/projects/{file}", text)
-
-    def add_mini_agent_runs(self, *runs: JSONObject) -> None:
-        self.write_log(self.home / MINI_AGENT_LOG, *runs)
-
-    def write_log(self, path: Path, *lines: JSONObject) -> None:
-        self.write(path, "".join(json.dumps(line) + "\n" for line in lines))
+class UseSummaryMachine(Machine):
+    """A Machine on which the summary runs."""
 
     def summarize(self, run: FakeRun, *argv: str) -> int:
         return run_use_summary_cli(
@@ -128,13 +56,9 @@ class Machine:
 
 
 @pytest.fixture
-def machine(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Machine:
-    nn_gdocs = tmp_path / "bin/nn-gdocs"
-    nn_gdocs.parent.mkdir()
-    nn_gdocs.write_text("#!/bin/sh\nexit 1\n")
-    nn_gdocs.chmod(0o755)
-    monkeypatch.setenv("NN_GDOCS_BIN", str(nn_gdocs))
-    return Machine(tmp_path)
+def machine(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> UseSummaryMachine:
+    set_nn_gdocs(tmp_path, monkeypatch)
+    return UseSummaryMachine(tmp_path)
 
 
 def user_message(text: str, at: str = IN_WEEK, entrypoint: str = "cli", origin: str = "human") -> JSONObject:
@@ -147,42 +71,6 @@ def user_message(text: str, at: str = IN_WEEK, entrypoint: str = "cli", origin: 
         "entrypoint": entrypoint,
         "message": {"role": "user", "content": text},
     }
-
-
-def tool_call(
-    call_id: str,
-    tool: str,
-    tool_input: JSONObject,
-    *,
-    at: str = IN_WEEK,
-    is_error: bool = False,
-    entrypoint: str = "cli",
-    text: str = "Text of the answer.",
-    usage: JSONObject = SMALL_USAGE,
-) -> list[JSONObject]:
-    """The line of a call and the line of its result."""
-    common = {"timestamp": at, "entrypoint": entrypoint}
-    call = {"type": "tool_use", "id": call_id, "name": tool, "input": tool_input}
-    answer = {
-        "type": "tool_result",
-        "tool_use_id": call_id,
-        "is_error": is_error,
-        "content": text,
-    }
-    return [
-        {
-            **common,
-            "type": "assistant",
-            "message": {
-                "id": f"message-{call_id}",
-                "role": "assistant",
-                "model": MODEL,
-                "usage": usage,
-                "content": [call],
-            },
-        },
-        {**common, "type": "user", "message": {"role": "user", "content": [answer]}},
-    ]
 
 
 def skill_text(skill: str, at: str = IN_WEEK, entrypoint: str = "cli") -> JSONObject:
@@ -203,58 +91,25 @@ def skill_call(call_id: str, skill: str, *, at: str = IN_WEEK, entrypoint: str =
     ]
 
 
-def bash_call(call_id: str, command: str, **options: Any) -> list[JSONObject]:
-    return tool_call(call_id, "Bash", {"command": command}, **options)
-
-
-def read_doc(title: str, text: str = "Text of the doc.") -> list[JSONObject]:
-    return tool_call(f"read-{title}", "Read", {"file_path": f"/repo/src/nn/x/docs/{title}.md"}, text=text)
-
-
 def loaded_doc(title: str, text: str) -> JSONObject:
     """A doc that Claude Code loads by itself."""
     file = {"type": "file", "filename": f"/repo/src/nn/x/docs/{title}.md", "content": {"file": {"content": text}}}
     return {"type": "attachment", "timestamp": IN_WEEK, "entrypoint": "cli", "attachment": file}
 
 
-def requests(prefix: str, count: int) -> list[JSONObject]:
-    """Requests that use no skill or doc."""
-    return [line for number in range(count) for line in bash_call(f"{prefix}-{number}", "true")]
-
-
 def compaction() -> JSONObject:
     return {"type": "system", "subtype": "compact_boundary", "timestamp": IN_WEEK, "entrypoint": "cli"}
-
-
-def price_of_text(tokens: int, model: str = MODEL) -> float:
-    return price_turn(model, {"cache_creation_input_tokens": tokens})
 
 
 def later_price_of_text(tokens: int, later_requests: int, model: str = MODEL) -> float:
     return later_requests * price_turn(model, {"cache_read_input_tokens": tokens})
 
 
-def mini_agent_run(kind: str, program: str) -> JSONObject:
-    return {
-        "at": IN_WEEK,
-        "kind": kind,
-        "cost_usd": 0.01,
-        "seconds": 4.0,
-        "output_state": "answered",
-        "program": program,
-        "session": "s-mini",
-        "started_by": "tools_manager",
-        "pack_sha256": "0" * 64,
-        "effort": "low",
-        "model": "claude-haiku-5-5",
-    }
-
-
 def uses(summary: JSONObject, kind: str) -> dict[str, int]:
     return {name: entry["uses"] for name, entry in summary[kind].items()}
 
 
-def test_an_ordinary_run_sums_up_the_last_finished_week_and_changes_no_input(machine: Machine, capsys: pytest.CaptureFixture[str]) -> None:
+def test_an_ordinary_run_sums_up_the_last_finished_week_and_changes_no_input(machine: UseSummaryMachine, capsys: pytest.CaptureFixture[str]) -> None:
     for skill in ("merge", "unused_skill"):
         machine.add_skill(skill)
     for kind in ("cold_reader", "unused_kind"):
@@ -336,7 +191,7 @@ def test_an_ordinary_run_sums_up_the_last_finished_week_and_changes_no_input(mac
     [(0, 0, "summed_up"), (1, 1, "not_sent"), (2, 2, "send_unknown")],
 )
 def test_send_messages_only_efficiency_manager_and_reports_a_failure(
-    machine: Machine,
+    machine: UseSummaryMachine,
     capsys: pytest.CaptureFixture[str],
     send_exit_code: int,
     exit_code: int,
@@ -367,7 +222,7 @@ def test_send_messages_only_efficiency_manager_and_reports_a_failure(
         assert part in text
 
 
-def test_every_way_of_reading_a_doc_counts_and_a_failed_read_does_not(machine: Machine) -> None:
+def test_every_way_of_reading_a_doc_counts_and_a_failed_read_does_not(machine: UseSummaryMachine) -> None:
     path = "/repo/src/nn/x/docs"
     commands = {
         "by_nn_gdocs": "~/.local/share/nn-gdocs-venv/bin/nn-gdocs --account claude read by_nn_gdocs",
@@ -406,7 +261,7 @@ def test_every_way_of_reading_a_doc_counts_and_a_failed_read_does_not(machine: M
 
 
 def test_a_typed_skill_counts_under_its_own_name_and_a_call_repeated_after_a_resume_counts_once(
-    machine: Machine,
+    machine: UseSummaryMachine,
 ) -> None:
     typed = "<command-message>typed</command-message>\n<command-name>/typed</command-name>"
     first = [
@@ -433,7 +288,7 @@ def test_a_typed_skill_counts_under_its_own_name_and_a_call_repeated_after_a_res
 
 
 def test_trials_and_claude_p_and_replays_are_left_out_but_test_agents_are_not(
-    machine: Machine,
+    machine: UseSummaryMachine,
 ) -> None:
     machine.add_transcript("efficiency_test_manager", "s1", skill_call("a", "by_test_manager"))
     machine.add_transcript("test_systems_manager", "s2", skill_call("b", "by_test_systems"))
@@ -458,7 +313,7 @@ def test_trials_and_claude_p_and_replays_are_left_out_but_test_agents_are_not(
     assert uses(summary, "mini_agent") == {"counted": 1, "tool-message-by-a-timer": 1}
 
 
-def test_a_line_still_being_written_is_skipped_and_counted(machine: Machine, capsys: pytest.CaptureFixture[str]) -> None:
+def test_a_line_still_being_written_is_skipped_and_counted(machine: UseSummaryMachine, capsys: pytest.CaptureFixture[str]) -> None:
     machine.add_transcript("tools_manager", "s1", skill_call("a", "merge"))
     [transcript] = (machine.home / ".claude/projects").rglob("s1.jsonl")
     with transcript.open("a") as file:
@@ -471,7 +326,7 @@ def test_a_line_still_being_written_is_skipped_and_counted(machine: Machine, cap
 
 
 @pytest.mark.parametrize("missing", ["nn-agents.json", "nn-gdocs sign-in", "transcripts"])
-def test_without_the_list_of_docs_or_the_transcripts_it_exits_2_and_sends_nothing(machine: Machine, missing: str) -> None:
+def test_without_the_list_of_docs_or_the_transcripts_it_exits_2_and_sends_nothing(machine: UseSummaryMachine, missing: str) -> None:
     if missing == "nn-agents.json":
         (machine.home / ".config/nn-agents/nn-agents.json").unlink()
     if missing != "transcripts":
@@ -483,7 +338,7 @@ def test_without_the_list_of_docs_or_the_transcripts_it_exits_2_and_sends_nothin
 
 
 def test_the_logs_of_reviews_and_of_documentation_expert_count_with_their_tokens_prices_and_states(
-    machine: Machine,
+    machine: UseSummaryMachine,
 ) -> None:
     machine.add_transcript("tools_manager", "s1", requests("other", 1))
     claude_review = {
@@ -555,7 +410,7 @@ def test_the_logs_of_reviews_and_of_documentation_expert_count_with_their_tokens
     ]
 
 
-def test_a_text_costs_its_loading_and_each_later_request_until_a_compaction(machine: Machine) -> None:
+def test_a_text_costs_its_loading_and_each_later_request_until_a_compaction(machine: UseSummaryMachine) -> None:
     [call, result, text_line] = skill_call("skill", "merge")
     first_model = call["message"]["model"] = "claude-haiku-5-5"
     skill_words = text_line["message"]["content"][0]["text"].ljust(4_000_000, "x")
@@ -597,7 +452,7 @@ def test_a_text_costs_its_loading_and_each_later_request_until_a_compaction(mach
     assert summary["doc"]["read_just_before_a_compaction"]["later_price"] == 0
 
 
-def test_a_forked_subagent_has_only_the_tokens_and_the_price_of_its_own_requests(machine: Machine) -> None:
+def test_a_forked_subagent_has_only_the_tokens_and_the_price_of_its_own_requests(machine: UseSummaryMachine) -> None:
     usage = {
         "input_tokens": 1_000,
         "cache_creation_input_tokens": 200_000,
@@ -618,7 +473,7 @@ def test_a_forked_subagent_has_only_the_tokens_and_the_price_of_its_own_requests
     assert summary["subagent"]["fork"]["price"] == round(price_turn(MODEL, usage), 2)
 
 
-def test_led_by_names_what_stood_last_in_the_turn_when_the_agent_made_the_call(machine: Machine) -> None:
+def test_led_by_names_what_stood_last_in_the_turn_when_the_agent_made_the_call(machine: UseSummaryMachine) -> None:
     for skill in ("merge", "audit"):
         machine.add_skill(skill)
     queued = {"type": "queued_command", "prompt": "Read queued__AA too.", "origin": {"kind": "peer"}}
@@ -685,7 +540,7 @@ def test_led_by_names_what_stood_last_in_the_turn_when_the_agent_made_the_call(m
         assert summary["doc"][title]["turn_started_by"] == {"program": 1}
 
 
-def test_uses_file_has_each_use_in_the_days_given_with_its_figures(machine: Machine, capsys: pytest.CaptureFixture[str]) -> None:
+def test_uses_file_has_each_use_in_the_days_given_with_its_figures(machine: UseSummaryMachine, capsys: pytest.CaptureFixture[str]) -> None:
     machine.add_transcript(
         "tools_manager",
         "s1",
