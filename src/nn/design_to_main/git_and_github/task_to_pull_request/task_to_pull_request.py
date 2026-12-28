@@ -12,7 +12,7 @@ one it already has. --base names the branch a stacked pull request builds on. It
 first commit is enough), or gh is signed in as another
 account than the worktree's git author, which named_agent_start sets to the agent's account. An agent that acts as its own
 GitHub App (NN_GITHUB_APP is set) has no login to compare, so there it checks that the App's token works.
-It warns, and goes on, if a new pull request seems to change how NN uses Git or GitHub and its description names no Git & GitHub doc.
+It warns, and goes on, if a new pull request seems to change how NN uses Git or GitHub and its description neither names a Git & GitHub doc nor says why none changes.
 
 Without NN_AGENT_NAME, which named_agent_start sets, the worktree's folder must be named exactly for the agent.
 
@@ -30,6 +30,12 @@ from collections.abc import Callable
 from pathlib import Path
 
 from nn.common.command_frame__common import ToolArgumentParser, print_tool_output
+from nn.design_to_main.git_and_github.git_doc_named__common import (
+    GIT_COMMAND,
+    build_git_doc_step,
+    find_git_files,
+    says_what_happens_to_git_docs,
+)
 from nn.design_to_main.git_and_github.task_to_pull_request.code_writer_rules_trial import draw_and_log
 
 TOOL_NAME = "task_to_pull_request"
@@ -37,22 +43,6 @@ GITHUB_APP_VARIABLE = "NN_GITHUB_APP"  # named_agent_github_app sets it
 AGENT_NAME_VARIABLE = "NN_AGENT_NAME"  # named_agent_start sets it
 TASK_NAME = re.compile(r"[a-z0-9][a-z0-9_-]*")
 COMMAND_TIMEOUT_S = 300
-GIT_DOCS = ("git_and_github_rules", "merge__HLD", "github_accounts_and_tokens__HLD", "code_review__HLD")  # those that the reviewers accept
-GIT_SKILLS = (".agents/skills/merge", ".agents/skills/git-and-github")  # a pull request that updates one of them needs to name no doc
-GIT_PATHS = (
-    ".github",
-    ".gitignore",
-    "src/nn/design_to_main",
-    "src/nn/identity_and_security/github_*",
-    "src/nn/identity_and_security/docs/github_*",
-)
-NOT_TESTS = ":!*/tests/*"
-# A changed line that runs git or gh, as a list of arguments or as text. git diff -G reads it.
-GIT_COMMAND = (
-    r"""["'](git|gh)["'], ?["']|"""
-    r"(git( +(-[Cc] +[^ ]+|--?[a-z-]+(=[^ ]+)?))* +(push|merge|rebase|worktree|switch|checkout|branch|commit|fetch|pull|clone|reset|stash|clean|config)"
-    r"|gh (pr|api|run|workflow|auth|repo))([^a-z-]|$)"
-)
 
 Runner = Callable[..., subprocess.CompletedProcess]
 
@@ -166,26 +156,22 @@ class Task:
             )
 
     def git_doc_warnings(self, base: str, description: str) -> list[str]:
-        """A reminder if the branch seems to change how NN uses Git or GitHub and the description names no Git & GitHub doc."""
-        if any(doc in description for doc in GIT_DOCS):
+        """A reminder if the branch seems to change how NN uses Git or GitHub and the description says nothing about the Git & GitHub docs."""
+        if says_what_happens_to_git_docs(description):
             return []
 
-        def changed(*arguments: str) -> list[str]:
-            return self.git("-c", "core.quotePath=false", "diff", "--name-only", *arguments, NOT_TESTS).splitlines()
+        def changed(*options: str) -> list[str]:
+            return self.git("-c", "core.quotePath=false", "diff", "--name-only", *options, f"origin/{base}...HEAD").splitlines()
 
-        branch_changes = f"origin/{base}...HEAD"
-        by_path = changed(branch_changes, "--", *GIT_PATHS)
-        by_command = changed("-G", GIT_COMMAND, branch_changes, "--", ":!*.md", ":!*.json", ":!experiments")
-        files = list(dict.fromkeys(by_path + by_command))
-        if not files or changed(branch_changes, "--", *GIT_SKILLS):
+        files = find_git_files(changed("--no-renames"), changed("-G", GIT_COMMAND))
+        if not files:
             return []
         warning = (
             f"this pull request may change how NN uses Git or GitHub, because it changes {first_five(files)}, "
-            "and its description names no Git & GitHub doc. This is only a reminder: it stopped nothing.\n"
-            "If it does change that (branches, worktrees, commits, merging, reviews, CI, or GitHub accounts and tokens), do this before you ask for "
-            f"reviews, or they send it back: update the Google Doc that it makes out of date ({', '.join(GIT_DOCS[:-1])} or {GIT_DOCS[-1]}), "
-            "and name that doc in the description. If the pull request is already open, gh pr edit NUMBER --body-file FILE changes its description.\n"
-            "If it doesn't change that, do nothing."
+            "and its description says nothing about the Git & GitHub docs. This is only a reminder: it stopped nothing. "
+            "But needed-reviews starts no review until the description does.\n"
+            f"{build_git_doc_step()}\n"
+            "If the pull request is already open, gh pr edit NUMBER --body-file FILE changes its description."
         )
         return [warning]
 

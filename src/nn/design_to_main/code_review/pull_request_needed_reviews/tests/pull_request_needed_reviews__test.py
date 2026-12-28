@@ -361,6 +361,63 @@ def test_from_round_6_on_no_review_starts_without_a_decision(run, not_awaited_lo
     assert not not_awaited_log.exists()
 
 
+WORKFLOW = ".github/workflows/x.yml"
+IN_GIT_FOLDER = [{"filename": WORKFLOW, "status": "modified", "patch": "@@ -1 +1 @@\n-a: 0\n+a: 1"}]
+
+
+def patched(*lines: str, name: str = "src/nn/tools/x.py") -> dict:
+    """A file as GitHub lists it, in none of the Git folders, with these lines in its patch."""
+    return {"filename": name, "status": "modified", "patch": "\n".join(["@@ -1,3 +1,3 @@ def f():", *lines])}
+
+
+MANY_FILES = [patched("+x = 1", name="harmless.py"), *(patched("+git push", name=f"src/nn/tools/{letter}.sh") for letter in "abcdef")]
+NO_DOC_CHANGES = "No Git & GitHub doc changes:"
+# The PR on GitHub, the reviews it has, and the files that reasons may name if the run stops for the description, or None if it doesn't stop
+GIT_DOC_CASES: dict[str, tuple[dict, list[dict], list[str] | None]] = {
+    "a file in a Git folder": ({"files": IN_GIT_FOLDER}, [], [WORKFLOW]),
+    "an empty description": ({"files": IN_GIT_FOLDER, "body": None}, [], [WORKFLOW]),
+    "an added line runs git": ({"files": [patched(" x = 1", '+run(["git", "push"])')]}, [], ["src/nn/tools/x.py"]),
+    "a removed line runs git": ({"files": [patched(" x = 1", '-run(["git", "push"])')]}, [], ["src/nn/tools/x.py"]),
+    "only an unchanged line runs git": ({"files": [patched(' run(["git", "push"])', "-x = 0", "+x = 1")]}, [], None),
+    "renamed out of a Git folder": (
+        {"files": [{"filename": "docs/x.yml", "previous_filename": WORKFLOW, "status": "renamed"}]},
+        [],
+        [WORKFLOW, "docs/x.yml"],
+    ),
+    "on a later page": ({"files": [patched("+x = 1"), *IN_GIT_FOLDER], "page_size": 1}, [], [WORKFLOW]),
+    "more than five files": ({"files": MANY_FILES}, [], [file["filename"] for file in MANY_FILES[1:]]),
+    "a doc is named": ({"files": IN_GIT_FOLDER, "body": "I updated merge__HLD, section 2."}, [], None),
+    "a reason": ({"files": IN_GIT_FOLDER, "body": f"Sets x.\n\n{NO_DOC_CHANGES} only a comment moved.\n"}, [], None),
+    "a reason, in lower case and with and": ({"files": IN_GIT_FOLDER, "body": "no git and github doc changes: only a comment moved."}, [], None),
+    "a reason, in bold": ({"files": IN_GIT_FOLDER, "body": f"**{NO_DOC_CHANGES}** only a comment moved."}, [], None),
+    "a reason, in the middle of a line": ({"files": IN_GIT_FOLDER, "body": f"Sets x. {NO_DOC_CHANGES} only a comment moved."}, [], None),
+    "WHY for a reason": ({"files": IN_GIT_FOLDER, "body": f"{NO_DOC_CHANGES} WHY"}, [], [WORKFLOW]),
+    "no reason on the line": ({"files": IN_GIT_FOLDER, "body": f"{NO_DOC_CHANGES}\r\n\r\nSets x to 1."}, [], [WORKFLOW]),
+    "no reason on the line, in bold": ({"files": IN_GIT_FOLDER, "body": f"**{NO_DOC_CHANGES}**\n\nSets x to 1."}, [], [WORKFLOW]),
+    "an earlier commit was reviewed": ({"files": IN_GIT_FOLDER}, [posted("codex", NO, OLD)], None),
+    "an earlier commit was reviewed, and the push dismissed it": ({"files": IN_GIT_FOLDER}, [posted("claude", YES, OLD, state="DISMISSED")], None),
+    "the head was reviewed": ({"files": IN_GIT_FOLDER}, [posted("claude", YES)], None),
+    "only a dismissed review of the head": ({"files": IN_GIT_FOLDER}, [posted("claude", YES, state="DISMISSED")], [WORKFLOW]),
+}
+
+
+@pytest.mark.parametrize("case", GIT_DOC_CASES)
+def test_no_review_starts_before_the_description_says_something_about_the_git_docs(run, not_awaited_log, case):
+    pr, reviews, causes = GIT_DOC_CASES[case]
+    code, result, launcher = run(*reviews, github=FakeGitHub(**pr), argv=("--dry-run",))
+    if causes is None:
+        assert (code, result["output_state"]) == (0, "planned") and result["planned"]
+        return
+    for argv in [(), ("--dry-run",)]:
+        code, result, launcher = run(*reviews, github=FakeGitHub(**pr), argv=argv)
+        assert (code, result["output_state"], result["changed"], launcher.ran) == (1, "git_doc_needed", False, [])
+        docs = ["git_and_github_rules", "merge__hld", "code_review__hld", "github_accounts_and_tokens__hld"]
+        assert_says(result, "no git & github doc changes: why", *docs, "run this command again")
+        reasons = " ".join(result["reasons"])
+        assert 1 <= sum(name in reasons for name in causes) <= 5 and "harmless.py" not in reasons
+    assert not not_awaited_log.exists()
+
+
 NOT_STANDING = {
     "dismissed": {"state": "DISMISSED"},
     "against another base": {"base": "other"},
@@ -797,6 +854,8 @@ def test_a_pr_that_conflicts_gets_no_review_and_is_not_approved(run):
         assert [review["reviewer"] for review in result["reviews"]] == ["claude"]
         assert_says(result, "git merge origin/stable", "run this command again")
     code, result, launcher = run(*before_round(6), github=FakeGitHub(mergeable=False))
+    assert (code, result["output_state"], launcher.ran) == (1, "incomplete", [])
+    code, result, launcher = run(github=FakeGitHub(mergeable=False, files=IN_GIT_FOLDER))
     assert (code, result["output_state"], launcher.ran) == (1, "incomplete", [])
     github = FakeGitHub(mergeable=None)
     code, result, launcher = run(github=github, sleep=lambda _: setattr(github, "mergeable", False))
