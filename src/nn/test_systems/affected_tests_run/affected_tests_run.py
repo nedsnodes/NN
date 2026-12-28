@@ -1,7 +1,7 @@
 """Run only the tests that this worktree's changes can affect.
 
 Usage, from the top directory of the worktree whose changes you want to test (not with --project, which would run another checkout's code):
-    uv run python -m nn.test_systems.affected_tests_run [--base REF] [--dry-run] [--then-others] [-- PYTEST_OPTIONS]
+    uv run python -m nn.test_systems.affected_tests_run [--base REF] [--dry-run] [--passed_too] [--then-others] [-- PYTEST_OPTIONS]
 
 The changes are everything that differs from the commit where the branch left --base (origin/main): commits, uncommitted edits and new files.
 
@@ -11,17 +11,21 @@ NN's Python files:
   - in a tests/ directory, it names only the start of a module, such as f"nn.operations.maintenance.{command}": it links to all that fit;
   - it names a file, such as "judge__prompt.md", in whatever directory. A README.md or SKILL.md, which many directories
     have, counts only when it was added or deleted, and only if its whole path is named, such as .agents/skills/merge/SKILL.md;
-  - a conftest.py stands in its directory or above it.
+  - a conftest.py stands in its directory or above it;
+  - a mini-agent's setup file (*__mini_agent_setup.json) names a file that isn't a page, such as its prompt.
 
 All tests run when a changed file sets up every test (is_setup_of_all_tests), or when no test reaches it and it isn't known to be harmless
 (is_untested_by_design): then the links may have missed something. Other names that code puts together while it runs aren't seen, so
 all_tests_timer_run still runs every test on main, every few hours. Before a merge, only the affected ones run.
 
 A file in src/nn that was added or deleted, and that no test reaches, is harmless too. If a test used it before, or uses it now, a link on the
-way to it is gone or new, so a file on that way changed as well, and that file selects the test. Links are read only from Python files, so a file
-of another kind that names an added or deleted file, as a mini-agent's setup file names its prompts, counts as changed too. A test that lists a
+way to it is gone or new, so a file on that way changed as well, and that file selects the test. Links are read only from Python files
+and setup files, so a file of another kind that names an added or deleted file counts as changed too. A test that lists a
 folder isn't seen when a new file that nothing names appears there; only the run of every test on main shows it, after the merge.
 nn_gdocs is a uv project of its own, so a change there, or to a file of NN that it links to, runs its own tests.
+
+In a linked worktree, as agents have, a test file that has passed is left out until something that it depends on changes (passed_tests_memory.py).
+--passed_too runs it all the same. The merge gate and GitHub test in a clone, which has no such memory.
 
 With --then-others, every test runs once, but the affected ones first, so that a failure there shows early.
 
@@ -44,6 +48,13 @@ from collections.abc import Callable, Iterable, Mapping, Sequence
 from pathlib import Path, PurePosixPath
 
 from nn.common.command_frame__common import ToolArgumentParser, print_tool_output
+from nn.test_systems.affected_tests_run.passed_tests_memory import (
+    PASSED_TESTS_FILE_NAME,
+    read_passed_tests,
+    read_test_states,
+    record_test_run,
+    runs_every_test,
+)
 from nn.test_systems.test_temp_folder__common import find_test_memory_folder
 
 AFFECTED_TESTS_TOOL_NAME = "affected_tests_run"
@@ -56,6 +67,7 @@ NN_GDOCS_PROJECT = "src/nn/tools/gdocs_tools/nn_gdocs"
 MODULE_NAME = re.compile(r"\bnn(?:\.\w+)+")
 MODULE_NAME_START = re.compile(r"\b(nn\.[\w.]*)\{|\b(nn\.[\w.]*\.)[\"']")
 FILE_NAME = re.compile(r"[\w.-]*\w\.\w+")
+SETUP_FILE_ENDING = "__mini_agent_setup.json"
 SHARED_PAGE_NAMES = {"README.md", "SKILL.md"}
 SHARED_FILE_NAMES = {"__init__.py", "__main__.py", "conftest.py"} | SHARED_PAGE_NAMES  # each of many directories has one
 
@@ -99,7 +111,7 @@ def read_imports(path: str, text: str) -> set[str]:
 
 
 def read_links(sources: Mapping[str, str], files: Iterable[str]) -> dict[str, set[str]]:
-    """For each Python file, the files that it imports or names. sources maps its path to its text; files are all that a link can lead to."""
+    """For each Python or setup file, the files that it imports or names. sources maps its path to its text; files are all that a link can lead to."""
     modules: dict[str, str] = {}
     by_name = defaultdict(set)
     for path in files:
@@ -124,6 +136,8 @@ def read_links(sources: Mapping[str, str], files: Iterable[str]) -> dict[str, se
         for name in unusual_names:
             if name in text:
                 found |= by_name[name]
+        if path.endswith(SETUP_FILE_ENDING):  # the pages that a mini-agent gets decide no test
+            found = {file for file in found if not is_page(file)}
         links[path] = found - {path}
     return links
 
@@ -139,8 +153,8 @@ def find_reached(start: str, links: Mapping[str, set[str]]) -> set[str]:
 
 def select_affected_tests(
     changed: Iterable[str], sources: Mapping[str, str], files: Iterable[str], files_before: Iterable[str], other_texts: Mapping[str, str]
-) -> tuple[list[str], list[str]]:
-    """The test files to run, and why all of them run (empty when only the affected ones do).
+) -> tuple[dict[str, set[str]], list[str]]:
+    """The affected test files, each with the files whose content it depends on, and why all are affected (empty when only some are).
 
     files_before are the files at the commit that the changes are counted from. other_texts maps each file that isn't Python, and that a test may
     need to reach, to its text.
@@ -151,17 +165,24 @@ def select_affected_tests(
     naming = {path for path, text in other_texts.items() if any(name in text for name in names)}
     shared_pages = {path for path in added_or_deleted if PurePosixPath(path).name in SHARED_PAGE_NAMES}
     naming |= {path for path, text in {**sources, **other_texts}.items() if any(page in text for page in shared_pages)}
-    links = read_links(sources, {*files, *changed})  # a deleted file can still be named
+    setups = {path: text for path, text in other_texts.items() if path.endswith(SETUP_FILE_ENDING)}
+    links = read_links({**sources, **setups}, {*files, *changed})  # a deleted file can still be named
     reached = {test: find_reached(test, links) for test in sources if is_test(test)}
-    everything = []
-    for path in sorted(changed):
-        if is_setup_of_all_tests(path):
-            everything.append(f"{path} sets up every test")
-        elif is_test(path) or is_untested_by_design(path) or (path in added_or_deleted and path.startswith("src/nn/")):
-            continue
-        elif not any(path in files_reached for files_reached in reached.values()):
-            everything.append(f"no test imports or names {path}, so it isn't known which tests it affects")
-    return sorted(test for test, files_reached in reached.items() if everything or files_reached & (changed | naming)), everything
+    needed_by_all = set(files).difference(*reached.values())
+    needed_by_all = {path for path in needed_by_all if not (is_test(path) or is_untested_by_design(path))} | set(filter(is_setup_of_all_tests, files))
+
+    def affects_all_tests(path: str) -> bool:
+        """An added file that no test reaches affects none of them yet. But a test that lists its folder depends on it, so it is in needed_by_all."""
+        harmless = is_test(path) or is_untested_by_design(path) or (path in added_or_deleted and path.startswith("src/nn/"))
+        return is_setup_of_all_tests(path) or not (harmless or any(path in files_reached for files_reached in reached.values()))
+
+    everything = [
+        f"{path} sets up every test" if is_setup_of_all_tests(path) else f"no test imports or names {path}, so it isn't known which tests it affects"
+        for path in sorted(changed)
+        if affects_all_tests(path)
+    ]
+    affected = sorted(test for test, files_reached in reached.items() if everything or files_reached & (changed | naming))
+    return {test: reached[test] | needed_by_all for test in affected}, everything
 
 
 def git(root: Path, run: Runner, *arguments: str) -> list[str]:
@@ -179,6 +200,12 @@ def find_files_linked_into_nn_gdocs(root: Path, paths: Iterable[str]) -> set[str
     """The files of NN that nn_gdocs, which can't import nn, uses through a symlink, also those that were deleted."""
     links = [root / path for path in paths if path.startswith(f"{NN_GDOCS_PROJECT}/") and (root / path).is_symlink()]
     return {os.path.relpath(link.resolve(), root) for link in links}
+
+
+def find_memory_file(root: Path, run: Runner) -> Path | None:
+    """Where the worktree remembers its passed tests; None in a checkout that isn't a linked worktree, such as the merge gate's and GitHub's."""
+    own, shared = (Path(root, folder).resolve() for folder in git(root, run, "rev-parse", "--git-dir", "--git-common-dir"))
+    return None if own == shared else own / PASSED_TESTS_FILE_NAME
 
 
 def is_code_of(root: Path, code: Path) -> bool:
@@ -200,7 +227,7 @@ def run_pytest(command: list[str], folder: Path, run: Runner) -> str:
     return "failed" if code else "passed"
 
 
-def run_affected_tests(root: Path, base: str, pytest_options: Sequence[str], run: Runner, *, dry_run: bool, then_others: bool = False) -> dict:
+def run_affected_tests(root: Path, base: str, pytest_options: Sequence[str], run: Runner, *, dry_run: bool, passed_too: bool, then_others: bool) -> dict:
     start = git(root, run, "merge-base", base, "HEAD")[0]
     changed = git(root, run, "diff", "--name-only", "--no-renames", "-z", start)
     changed += git(root, run, "ls-files", "--others", "--exclude-standard", "-z")
@@ -210,8 +237,23 @@ def run_affected_tests(root: Path, base: str, pytest_options: Sequence[str], run
     sources = {path: text for path, text in texts.items() if path.endswith(".py")}
     other_texts = {path: text for path, text in texts.items() if path not in sources}
     files_before = git(root, run, "ls-tree", "-r", "-z", "--name-only", "--full-tree", start)
-    tests, everything = select_affected_tests(changed, sources, files, files_before, other_texts)
-    nn_gdocs = any(path.startswith(f"{NN_GDOCS_PROJECT}/") for path in changed) or bool(find_files_linked_into_nn_gdocs(root, paths) & set(changed))
+    needed_files, everything = select_affected_tests(changed, sources, files, files_before, other_texts)
+    tests = list(needed_files)
+    nn_gdocs_files = {path for path in files if path.startswith(f"{NN_GDOCS_PROJECT}/")} | find_files_linked_into_nn_gdocs(root, paths)
+    nn_gdocs = any(path.startswith(f"{NN_GDOCS_PROJECT}/") or path in nn_gdocs_files for path in changed)
+
+    symlinks = [f"{path} -> {os.readlink(root / path)}" for path in paths if (root / path).is_symlink()]
+
+    def read_states() -> dict[str, str]:
+        states = read_test_states(root, needed_files, [*files, *symlinks])  # files leaves out a link to a folder
+        return states | read_test_states(root, {"nn_gdocs": nn_gdocs_files}, ()) if nn_gdocs else states
+
+    memory_file = find_memory_file(root, run)
+    whole_files = runs_every_test(pytest_options)
+    states = read_states() if memory_file else {}
+    passed = read_passed_tests(memory_file) if memory_file and whole_files and not (passed_too or then_others) else {}
+    passed_before = {test for test, state in states.items() if passed.get(test) == state}
+    tests_to_run = [test for test in tests if test not in passed_before]
     output = {
         "output_state": "nothing_to_run",
         "dry_run": dry_run,
@@ -219,6 +261,7 @@ def run_affected_tests(root: Path, base: str, pytest_options: Sequence[str], run
         "changed_file_count": len(set(changed)),
         "all_tests": bool(everything),
         "test_files": tests,
+        "passed_before_count": len(tests) - len(tests_to_run),
         "nn_test_file_count": sum(map(is_test, files)),
         "nn_gdocs_tests": nn_gdocs,
         "reasons": everything,
@@ -227,25 +270,26 @@ def run_affected_tests(root: Path, base: str, pytest_options: Sequence[str], run
     if not tests and not nn_gdocs and not then_others:
         return output
     if dry_run:
-        return output | {"output_state": "planned"}
+        return output | {"output_state": "planned", "would_run": tests_to_run + ["nn_gdocs"] * (nn_gdocs and "nn_gdocs" not in passed_before)}
     # A few files start faster in fewer processes, but where all tests run anyway, one slow file would hold up the rest.
-    processes = str(AFFECTED_TESTS_MAX_PROCESSES if then_others else min(AFFECTED_TESTS_MAX_PROCESSES, len(tests)))
+    processes = str(AFFECTED_TESTS_MAX_PROCESSES if then_others else min(AFFECTED_TESTS_MAX_PROCESSES, len(tests_to_run)))
     # The tests are always named, so a path among the options only adds to them, and named first, so an option without its value can't take one:
     # pytest would empty the folder that --basetemp names.
-    paths = ["src"] if everything else tests
+    paths = ["src"] if everything and tests_to_run == tests else tests_to_run
     nn_pytest = [sys.executable, "-m", "pytest", "-q", "-n", processes]
     nn_gdocs_run = (["uv", "run", "--frozen", "pytest", "-q", "src", "tests", *pytest_options], root / NN_GDOCS_PROJECT)
     commands = {}
-    if tests:
+    if tests_to_run:
         commands["nn"] = ([*nn_pytest, *paths, *pytest_options], root)
-    if nn_gdocs:
+    if nn_gdocs and "nn_gdocs" not in passed_before:
         commands["nn_gdocs"] = nn_gdocs_run
     affected = set(commands)
     if others:
         commands["nn_others"] = ([*nn_pytest, "src", *(f"--ignore={test}" for test in tests), *pytest_options], root)
     if then_others and not nn_gdocs:
         commands["nn_gdocs"] = nn_gdocs_run
-    results = dict.fromkeys(commands, "not_run")
+    left_out = {"nn": bool(tests) and not tests_to_run, "nn_gdocs": "nn_gdocs" in passed_before}
+    results = {name: "passed_before" for name, is_left_out in left_out.items() if is_left_out} | dict.fromkeys(commands, "not_run")
     output["results"] = results
     output["warnings"] = []
     started = time.monotonic()
@@ -257,6 +301,10 @@ def run_affected_tests(root: Path, base: str, pytest_options: Sequence[str], run
         except AffectedTestsError as error:
             results[name] = "error"
             return output | {"output_state": "error", "reasons": [str(error), *everything]}
+        if memory_file and name in affected and (whole_files or results[name] == "failed"):
+            now = read_states()  # what changed while the tests ran may not be what they saw
+            unchanged = {test: states[test] for test in (tests_to_run if name == "nn" else [name]) if now[test] == states[test]}
+            record_test_run(memory_file, unchanged, passed=results[name] == "passed")
     seconds = time.monotonic() - started
     if seconds > AFFECTED_TESTS_SLOW_S:
         output["warnings"].append(
@@ -271,15 +319,20 @@ def build_affected_tests_run_parser() -> argparse.ArgumentParser:
     parser = ToolArgumentParser(
         tool_name=AFFECTED_TESTS_TOOL_NAME,
         prog=f"uv run python -m nn.test_systems.{AFFECTED_TESTS_TOOL_NAME}",
-        usage="%(prog)s [-h] [--base REF] [--dry-run] [--then-others] [-- PYTEST_OPTIONS]",
+        usage="%(prog)s [-h] [--base REF] [--dry-run] [--passed_too] [--then-others] [-- PYTEST_OPTIONS]",
         description=(
             "Exit 0 if the tests that this worktree's changes can affect passed, or there are none; 1 if one failed; 2 if it couldn't tell. "
             "With --then-others, exit 0 only if all the other tests passed too. "
-            "Run it from the worktree's top directory. It chooses the tests itself, so it takes no paths; options for pytest go after --. It runs all tests when it can't tell which ones a change affects."
+            "Run it from the worktree's top directory. It chooses the tests itself, so it takes no paths; options for pytest go after --. It runs all tests when it can't tell which ones a change affects. "
+            "In a linked worktree, it leaves out the tests that have passed there if nothing that they depend on has changed since, "
+            "and passed_before_count says how many test files that were."
         ),
     )
     parser.add_argument("--base", metavar="REF", default="origin/main", help="count the changes since the branch left this commit (default: %(default)s)")
     parser.add_argument("--dry-run", action="store_true", help="say which test files would run, and run none")
+    parser.add_argument(
+        "--passed_too", action="store_true", help="also run the tests that passed before in this worktree and depend on nothing that changed since"
+    )
     parser.add_argument("--then-others", action="store_true", help="if the affected tests pass, run all the other tests too, those of nn_gdocs included")
     return parser
 
@@ -297,7 +350,9 @@ def main(arguments: Sequence[str], folder: Path | None = None, code: Path | None
                 f"this code isn't the one in {root}, so its tests would check another checkout. Run this instead: "
                 f"cd {root} && uv run python -m nn.test_systems.{AFFECTED_TESTS_TOOL_NAME}"
             )
-        output = run_affected_tests(root, options.base, pytest_options, run, dry_run=options.dry_run, then_others=options.then_others)
+        output = run_affected_tests(
+            root, options.base, pytest_options, run, dry_run=options.dry_run, passed_too=options.passed_too, then_others=options.then_others
+        )
     except Exception as error:  # noqa: BLE001 - an uncaught exception would exit 1, which means that a test failed
         output = {"output_state": "error", "reasons": [str(error) or type(error).__name__]}
     return print_tool_output(AFFECTED_TESTS_TOOL_NAME, output, AFFECTED_TESTS_EXIT_CODES)
