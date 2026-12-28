@@ -49,7 +49,7 @@ from nn.identity_and_security.github_token_mint.github_token_mint import GitHubT
 # The only rules of a real review of a PR with an even number, while the trial runs
 SMALL_PACK = {
     "src/nn/test_systems/docs/tests_worth_writing_rules.md": "Small rule one: test what does harm.\n",
-    "src/nn/tools/tool_rules_4_to_6.md": "Small rule two: a tool says what it changed.\n",
+    "src/nn/tools/tool_rules_4_to_6__prompt.md": "Small rule two: a tool says what it changed.\n",
 }
 SERIOUS = answer("request_changes", finding("important", "x.py", 1, "x must stay 0."))
 
