@@ -802,6 +802,20 @@ SECOND_LOOK_FAILS = {
         "incomplete",
         ["codex", "codex", "agy", "agy"],
     ),
+    "codex, and agy approved after the request but read the same description": (
+        [was("claude", YES), was("codex", NO), was("agy", YES)],
+        "",
+        {"codex": FAILS, "agy": FAILS},
+        "incomplete",
+        ["codex", "codex", "agy", "agy"],
+    ),
+    "agy, and codex approved after the request but read the same description": (
+        [was("claude", YES), was("agy", NO), was("codex", YES)],
+        "",
+        {"codex": FAILS, "agy": FAILS},
+        "incomplete",
+        ["codex", "codex", "agy", "agy"],
+    ),
     "agy, on codex's PR": ([was("claude", YES), was("agy", NO)], "codex/a-task", {"agy": FAILS}, "incomplete", ["agy", "agy"]),
     "claude, for whom nobody stands in": (first_round("claude"), "", {"claude": FAILS}, "incomplete", ["claude", "claude"]),
     "codex, and claude repeats its request": (
