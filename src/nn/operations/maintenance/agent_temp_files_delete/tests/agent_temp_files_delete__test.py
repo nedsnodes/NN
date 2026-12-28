@@ -302,10 +302,10 @@ def test_snapshot_start_is_in_local_time(box: NedBox, monkeypatch: pytest.Monkey
     assert (output["deleted"], list(output["waiting"])) == (["one"], ["two"])
 
 
-def test_snapshot_of_6_hours_ago_is_new_enough(box: NedBox) -> None:
+def test_snapshot_of_12_hours_ago_is_new_enough(box: NedBox) -> None:
     box.due("one", "busy")
     box.sessions = {"busy"}
-    assert box.deleted(30 + 360) == ["one"]
+    assert box.deleted(30 + 12 * 60) == ["one"]
     assert box.left() == ["busy"]
 
 
@@ -317,7 +317,7 @@ def test_nothing_is_deleted_if_the_backups_have_stopped(box: NedBox, logs: str) 
         shutil.rmtree(box.logs)
         box.logs.mkdir()
     before = _fingerprint(box.claude_tmp)
-    code, output = box.check(30 + 360 + 1 / 60)
+    code, output = box.check(30 + 12 * 60 + 1 / 60)
     box.assert_error(code, output)
     assert (_fingerprint(box.claude_tmp), output["deleted"]) == (before, [])
     assert (output["newest_snapshot_start"] is None) == (logs == "none")
