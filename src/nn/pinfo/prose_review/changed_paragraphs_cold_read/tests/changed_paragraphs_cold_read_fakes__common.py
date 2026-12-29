@@ -2,6 +2,7 @@
 
 import io
 import json
+import subprocess
 import threading
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -11,14 +12,21 @@ from nn.pinfo.prose_review.changed_paragraphs_cold_read.changed_paragraphs_cold_
 from nn.pinfo.prose_review.tests.live_glossary__common import GLOSSARY_CALL, live_glossary, nn_gdocs_result
 
 STATES = {0: "clean", 1: "findings_listed", 2: "error"}
-PLAN_FIELDS = {"output_state", "title", "model", "changed_paragraphs", "places", "readers"}
+PLAN_FIELDS = {"output_state", "title", "model", "changed_paragraphs", "places", "readers", "new_names"}
 FIELDS = PLAN_FIELDS | {"findings", "cost_usd", "wall_s"}
 GAP = 3  # so many unchanged paragraphs between two places that the middle one is in neither
+NAME_READER = "changed-paragraphs-new-names"  # the kind of its setup
+KNOWN_NAMES = "my_big_lion, __init__, zebra_edit, walrus_manager and walrus_glossary"  # those in the texts of the tests that aren't about new names
+NO_ANSWER = {"output_state": "error", "reasons": ["claude did not answer"]}
 
 
 def answered(*findings, cost=0.1):
     answer = {"output_state": "answered", "findings": list(findings)}
     return {"output_state": "answered", "answer": answer, "result": json.dumps(answer), "cost_usd": cost, "wall_s": 1}
+
+
+def answered_with(answer):
+    return answered() | {"answer": {"output_state": "answered", **answer}}
 
 
 def finding(anchor, problem="It can be read in two ways."):
@@ -51,12 +59,40 @@ def find_marked(text, lines):
     return [max(found, key=len) for shown in added if (found := [line for line in worded if line in shown])]
 
 
+def small_checkout(folder, on_main):
+    """A Git checkout whose origin/main has these files, given as texts by path. walrus_branch stands only on the branch that is checked out, and
+    walrus_draft only in a file that isn't committed."""
+
+    def git(*args):
+        author = ["-c", "user.name=walrus", "-c", "user.email=walrus@example.com"]
+        subprocess.run(["git", "-C", str(folder), *author, *args], check=True, capture_output=True)
+
+    def write(path, text):
+        (folder / path).parent.mkdir(parents=True, exist_ok=True)
+        (folder / path).write_text(text, encoding="utf-8")
+
+    folder.mkdir()
+    git("init", "--quiet", "--initial-branch=main")
+    for path, text in on_main.items():
+        write(path, text)
+    git("add", ".")
+    git("commit", "--quiet", "--message=The files on main")
+    git("update-ref", "refs/remotes/origin/main", "HEAD")
+    git("switch", "--quiet", "--create=work")
+    write("work.md", "It has a walrus_branch.")
+    git("add", ".")
+    git("commit", "--quiet", "--message=Work")
+    write("draft.md", "It has a walrus_draft.")
+    return folder
+
+
 @dataclass
 class Ran:
     code: int
     result: dict
     err: str
-    calls: list[str]  # the brief of each start of a reader
+    calls: list[str]  # the brief of each start of a reader, without the name reader
+    name_calls: list[str]  # the brief of each start of the name reader
     logs: list[dict]  # those that this run wrote
 
     def __getitem__(self, field):
@@ -81,34 +117,54 @@ class Ran:
         return [line for text in self.place_texts for line in find_marked(text, lines)]
 
 
-class Tool:
-    """answer(brief, start) is what the fake reader gives. start is 1 at the first start with a brief, and 2 at the second."""
+def no_name_reader(brief, start):
+    raise AssertionError("a name reader runs, although the test's text should hold no new name")
 
-    def __init__(self, folder: Path, capsys):
-        self.folder, self.capsys = folder, capsys
+
+class Tool:
+    """answer(brief, start) is what the fake reader gives, and name_answer what the name reader gives. start is 1 at the first start with a brief, and 2
+    at the second. repo is the checkout in which the command looks for names with the real git."""
+
+    def __init__(self, folder: Path, capsys, repo: Path):
+        self.folder, self.capsys, self.repo = folder, capsys, repo
         self.home = folder / "home"
         self.home.mkdir()
         self.log_folder = self.home / ".local/state/NN_logs/pinfo/prose_review/changed_paragraphs_cold_read"
         self.answer: Callable[[str, int], dict] = lambda brief, start: answered()
+        self.name_answer: Callable[[str, int], dict] = no_name_reader
         self.glossary_failure: Exception | None = None  # how the read of the live glossary fails
+        self.git_failure: Exception | None = None  # what each git call raises
+        self.git_can_search = True  # False if a test makes git fail, in whichever way
+        self.runner_calls: list[list[str]] = []
         self.calls: list[str] = []
         self.contexts: list[str] = []
+        self.name_calls: list[str] = []
+        self.name_contexts: list[str] = []
         self.running = self.most_running = 0
         self.lock = threading.Lock()
 
-    def nn_gdocs(self, cmd, **kwargs):
+    def runner(self, cmd, **kwargs):
+        self.runner_calls.append(cmd)
+        if cmd[0] == "git":
+            assert [str(arg) for arg in cmd[1:3]] == ["-C", str(self.repo)]
+            if self.git_failure:
+                raise self.git_failure
+            check = kwargs.pop("check", False)
+            return subprocess.run(cmd, check=check, **kwargs)
         assert cmd[1:] == ["--account", "claude", *GLOSSARY_CALL] and kwargs["timeout"] == 5
         return nn_gdocs_result(cmd, self.glossary_failure or live_glossary())
 
     def job_runner(self, setup, pack, brief, *, cwd, pack_dir):
+        names = setup.kind == NAME_READER
+        calls, contexts = (self.name_calls, self.name_contexts) if names else (self.calls, self.contexts)
         with self.lock:
-            self.calls.append(brief)
-            self.contexts.append(pack.text)
-            start = self.calls.count(brief)
+            calls.append(brief)
+            contexts.append(pack.text)
+            start = calls.count(brief)
             self.running += 1
             self.most_running = max(self.most_running, self.running)
         try:
-            return self.answer(brief, start)
+            return (self.name_answer if names else self.answer)(brief, start)
         finally:
             with self.lock:
                 self.running -= 1
@@ -124,18 +180,20 @@ class Tool:
         return self.start(*argv, *options, stdin=old if on_stdin else "")
 
     def start(self, *argv, stdin=""):
-        self.calls, self.contexts, self.most_running = [], [], 0
+        self.runner_calls, self.calls, self.contexts, self.name_calls, self.name_contexts, self.most_running = [], [], [], [], [], 0
         before = self.log_files()
-        code = main([str(arg) for arg in argv], stdin=io.StringIO(stdin), home=self.home, runner=self.nn_gdocs, job_runner=self.job_runner)
+        outside = {"home": self.home, "repo": self.repo, "runner": self.runner, "job_runner": self.job_runner}
+        code = main([str(arg) for arg in argv], stdin=io.StringIO(stdin), **outside)
         shown = self.capsys.readouterr()
         assert "Traceback" not in shown.err
         result = json.loads(shown.out)
-        assert ("warnings" in result) == (self.log_folder.is_file() or self.glossary_failure is not None), result
+        assert ("warnings" in result) == (self.log_folder.is_file() or self.glossary_failure is not None or not self.git_can_search), result
+        assert bool(self.name_calls) == bool(result.get("new_names") and "dry_run" not in result), result
         assert result["output_state"] == STATES[code] and ("reasons" in result) == (code == 2), result
         if code == 2:
             assert result["reasons"] and all(isinstance(reason, str) and reason.strip() for reason in result["reasons"])
         logs = [json.loads(path.read_text(encoding="utf-8")) for path in sorted(self.log_files() - before)]
-        return Ran(code, result, shown.err, self.calls, logs)
+        return Ran(code, result, shown.err, self.calls, self.name_calls, logs)
 
     def run_changes(self, paragraphs, changed, *options):
         """The paragraphs stand in NEW. In OLD, the changed ones, given by number, had other words."""
