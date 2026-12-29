@@ -15,7 +15,7 @@ from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
-from typing import Any, Literal
+from typing import Any
 
 from nn.common.command_frame__common import ToolArgumentParser, print_tool_output
 from nn.common.reviewed_items__common import ReviewedItems, RoundResult, hash_content
@@ -26,6 +26,7 @@ PROGRAM = f"uv run --project ~/NN python -m nn.operations.maintenance.{TOOL_NAME
 RECORD_FOLDER = Path(".local/state/nn-agents/maintenance_manager/repeated_code_find")  # in the home folder
 CHECK_VERSION = 1  # raise it when the search or the way of judging changes so that it could find more in code that was judged before
 SHORTEST_WAIT = timedelta(days=7)
+MANY_REPEATS = 15  # so many due repeats are worth a round before the wait is over
 VERDICTS = ("merge", "leave_apart")
 EXIT_CODES = {"nothing_due": 0, "recorded": 0, "due_listed": 1, "refused": 1}
 
@@ -67,6 +68,10 @@ def find_due_groups(repo: Path, record: ReviewedItems, tests: bool) -> list[Grou
     return group_repeats([r for r in find_repeats(repo, tests=tests) if record.why_due(r.key, r.content_hash, CHECK_VERSION)])
 
 
+def _open_record(home: Path, tests: bool) -> ReviewedItems:
+    return ReviewedItems(home / RECORD_FOLDER / ("tests.jsonl" if tests else "code.jsonl"))
+
+
 def show_group(group: Group, record: ReviewedItems) -> dict[str, Any]:
     repeats = []
     for repeat in group.repeats:
@@ -85,6 +90,26 @@ def show_group(group: Group, record: ReviewedItems) -> dict[str, Any]:
 def show_pace(record: ReviewedItems) -> dict[str, Any]:
     next_round = record.find_next_round_time(SHORTEST_WAIT)
     return {"next_round_at": next_round.isoformat() if next_round else None, "empty_rounds": record.count_empty_rounds()}
+
+
+@dataclass(frozen=True)
+class DueRound:
+    due_repeats: int
+    last_round_at: datetime | None
+    command: str  # lists them
+
+
+def find_due_round(home: Path, now: datetime, *, tests: bool) -> DueRound | None:
+    """The round that should start now on HOME/NN: when the wait is over and any repeat is due, or sooner if many are.
+    After an empty round, the wait holds however many are due, because the search then finds little that is worth a round."""
+    record = _open_record(home, tests)
+    due_repeats = sum(len(group.repeats) for group in find_due_groups(home / "NN", record, tests))
+    next_round = record.find_next_round_time(SHORTEST_WAIT)
+    wait_is_over = next_round is None or now >= next_round
+    if not due_repeats or not (wait_is_over or (due_repeats >= MANY_REPEATS and not record.count_empty_rounds())):
+        return None
+    last_round_at = max((past.ended_at for past in record.rounds.values()), default=None)
+    return DueRound(due_repeats, last_round_at, f"{PROGRAM} list{' --tests' if tests else ''}")
 
 
 def list_due(repo: Path, record: ReviewedItems, tests: bool) -> dict[str, Any]:
@@ -164,8 +189,7 @@ def run_repeated_code_find_cli(argv: Sequence[str] | None = None, *, home: Path 
 
 
 def _run_command(args: argparse.Namespace, home: Path, now: datetime) -> dict[str, Any]:
-    kind: Literal["tests", "code"] = "tests" if args.tests else "code"
-    record = ReviewedItems(home / RECORD_FOLDER / f"{kind}.jsonl")
+    record = _open_record(home, args.tests)
     repo = args.repo or home / "NN"
     if args.command == "list":
         return list_due(repo, record, args.tests)

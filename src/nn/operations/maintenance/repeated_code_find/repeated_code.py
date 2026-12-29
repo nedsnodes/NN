@@ -70,6 +70,9 @@ class _Block:
     def is_inside(self, other: _Block) -> bool:
         return self.path == other.path and other.line <= self.line and self.end <= other.end
 
+    def overlaps(self, other: _Block) -> bool:
+        return self.path == other.path and self.line <= other.end and other.line <= self.end
+
 
 def list_python_files(repo: Path, *, tests: bool) -> list[str]:
     done = subprocess.run(["git", "ls-files", "-z", "*.py"], cwd=repo, capture_output=True, text=True, timeout=GIT_TIMEOUT_S, check=False)
@@ -181,7 +184,8 @@ def _find_repeated_blocks(trees: dict[str, ast.Module]) -> Iterator[Repeat]:
                 for shape, block in _list_blocks(path, function, _list_statements(node, field), syntax):
                     found[shape].append(block)
     kept: list[list[_Block]] = []
-    repeated = ((shape, blocks) for shape, blocks in found.items() if len(blocks) > 1)
+    apart = ((shape, _leave_out_overlaps(blocks)) for shape, blocks in found.items())
+    repeated = ((shape, blocks) for shape, blocks in apart if len(blocks) > 1)
     for shape, blocks in sorted(repeated, key=lambda item: -item[1][0].size):  # the largest first, so that its parts are left out
         if all(any(block.is_inside(larger) for others in kept for larger in others) for block in blocks):
             continue
@@ -192,6 +196,15 @@ def _find_repeated_blocks(trees: dict[str, ast.Module]) -> Iterator[Repeat]:
         functions = tuple(sorted(block.function for block in blocks))
         content_hash = hash_content(shape)
         yield Repeat(f"block {content_hash[:12]}: {' | '.join(functions)}", content_hash, functions, tuple(block.place for block in blocks), None)
+
+
+def _leave_out_overlaps(blocks: list[_Block]) -> list[_Block]:
+    """Of blocks of one shape, those that share no statement. In a row of like statements, 1 and 2 would else be a copy of 2 and 3."""
+    kept: list[_Block] = []
+    for block in blocks:
+        if not any(block.overlaps(earlier) for earlier in kept):
+            kept.append(block)
+    return kept
 
 
 def _list_blocks(path: str, function: str, statements: list[ast.stmt], syntax: _SyntaxByNode) -> Iterator[tuple[str, _Block]]:

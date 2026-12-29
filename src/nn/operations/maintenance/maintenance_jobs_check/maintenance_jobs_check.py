@@ -1,6 +1,7 @@
 """Once a day, look for maintenance jobs that have silently stopped, and tell maintenance_manager only what is wrong.
 
 The failure alert of a job can't see a timer that has stopped, a log that nobody writes any more, or an alert that wasn't delivered.
+The check also tells whoever judges repeated code when a round of that is due, because no timer starts one.
 """
 
 from __future__ import annotations
@@ -29,12 +30,14 @@ from nn.operations.maintenance.maintenance_jobs_check.job_records import (
     read_time,
     read_unconfirmed_alerts,
 )
+from nn.operations.maintenance.repeated_code_find.repeated_code_find import find_due_round
 from nn.operations.maintenance.reported_items__common import read_reported_items
 
 TOOL_NAME = "maintenance_jobs_check"
 PROGRAM = f"uv run --project ~/NN python -m nn.operations.maintenance.{TOOL_NAME}"
 SENDER = "maintenance-jobs-check"
 RECIPIENT = "maintenance_manager"
+TESTS_RECIPIENT = "test_systems_manager"  # judges repeated code in tests
 REPORTED_KEEP = timedelta(days=7)  # a problem that is still there is told again after this
 LATE_TIMER = timedelta(hours=1)
 UNTESTED_LIMIT = timedelta(hours=6)  # nn-all-tests waits at most 3 hours after its last run
@@ -91,6 +94,7 @@ class CheckPaths:
 class Problem:
     key: str  # the same as long as it is the same problem
     text: str
+    recipient: str = RECIPIENT
 
 
 @dataclass(frozen=True)
@@ -111,6 +115,7 @@ class Check:
             self.find_failed_mac_jobs,
             self.find_old_mac_checkout,
             self.find_stale_worktrees,
+            self.find_due_rounds,
         ):
             try:
                 yield from part()
@@ -203,6 +208,18 @@ class Check:
             text = f"Git still lists {len(stale)} worktrees whose folder is gone. Run git -C ~/NN worktree prune. The first: {stale[0][:200]}"
             yield Problem("stale worktrees", text)
 
+    def find_due_rounds(self) -> Iterator[Problem]:
+        for tests, recipient in ((False, RECIPIENT), (True, TESTS_RECIPIENT)):
+            if due := find_due_round(self.paths.home, self.now, tests=tests):
+                last = f"the last round was on {due.last_round_at:%Y-%m-%d}" if due.last_round_at else "there was no round yet"
+                what = "tests" if tests else "code"
+                text = (
+                    f"A round of the search for repeated {what} is due: {due.due_repeats} repeats have no verdict, and {last}. "
+                    f"List them with {due.command}, judge them, and record all verdicts in one call of record_verdicts."
+                )
+                # The time makes the next round a new problem, also if no run of this check falls between the two.
+                yield Problem(f"round {what} after {due.last_round_at}", text, recipient)
+
     def _is_recent(self, line: LogLine) -> bool:
         """Whether to tell a line. As long as a told problem is remembered, so that it is told once, and again only after a message that failed."""
         return self.now - line.at < REPORTED_KEEP
@@ -215,6 +232,13 @@ class Check:
         if done.returncode != 0:
             raise RuntimeError(f"{' '.join(command)} failed (exit {done.returncode}): {done.stderr.strip()[-300:]}")
         return done
+
+
+def group_by_recipient(problems: list[Problem]) -> dict[str, list[Problem]]:
+    groups: dict[str, list[Problem]] = {}
+    for problem in problems:
+        groups.setdefault(problem.recipient, []).append(problem)
+    return groups
 
 
 def run_maintenance_jobs_check(check: Check, dry_run: bool) -> dict[str, Any]:
@@ -231,19 +255,21 @@ def run_maintenance_jobs_check(check: Check, dry_run: bool) -> dict[str, Any]:
         "new_problems": [problem.text for problem in new],
     }
     if dry_run:
-        told = [f"tell {RECIPIENT} of {len(new)} new problem(s)"] if new else []
+        told = [f"tell {recipient} of {len(theirs)} new problem(s)" for recipient, theirs in group_by_recipient(new).items()]
         output["planned_actions"] = [*told, f"update {check.paths.reported_file}"] if output["changed"] else []
         return output
-    if new:
-        text = f"The daily check of the maintenance jobs found {len(new)} new problem(s) (maintenance_manager__runbook, section 7):\n" + "".join(
-            f"- {problem.text}\n" for problem in new
+    reasons = []
+    for recipient, theirs in group_by_recipient(new).items():
+        text = f"The daily check of the maintenance jobs found {len(theirs)} new problem(s) (maintenance_manager__runbook, section 7):\n" + "".join(
+            f"- {problem.text}\n" for problem in theirs
         )
-        outcome = run_send_named_agent_message(SENDER, RECIPIENT, text, check.run)
+        outcome = run_send_named_agent_message(SENDER, recipient, text, check.run)
         if outcome.reached:
-            remembered |= {problem.key: check.now.isoformat() for problem in new}
+            remembered |= {problem.key: check.now.isoformat() for problem in theirs}
         else:
-            reason = f"couldn't tell {RECIPIENT} ({outcome.problem}); the next run tries again"
-            output |= {"output_state": "error", "reasons": [reason]}
+            reasons.append(f"couldn't tell {recipient} ({outcome.problem}); the next run tries again")
+    if reasons:
+        output |= {"output_state": "error", "reasons": reasons}
     if output["changed"]:
         write_file_atomically(check.paths.reported_file, json.dumps(remembered, indent=1) + "\n", 0o600)
     return output
@@ -257,7 +283,8 @@ def run_maintenance_jobs_check_cli(
         prog=PROGRAM,
         description=(
             f"Look on ned-box for maintenance jobs that have silently stopped, and tell {RECIPIENT} each problem once, and again after "
-            f"{REPORTED_KEEP.days} days if it is still there. Exit 0 if there is no new problem, 1 if there was one and it was told, 2 if it couldn't be told."
+            f"{REPORTED_KEEP.days} days if it is still there. Also tell {RECIPIENT}, or {TESTS_RECIPIENT} for tests, when a round of "
+            f"repeated_code_find is due. Exit 0 if there is no new problem, 1 if there was one and it was told, 2 if it couldn't be told."
         ),
     )
     parser.add_argument("--dry-run", action="store_true", help="only print the problems: send nothing and remember nothing")

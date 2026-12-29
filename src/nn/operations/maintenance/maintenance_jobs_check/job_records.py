@@ -72,16 +72,20 @@ def read_last_btrbk_success(log: Path) -> datetime | None:
     return read_time(times[-1]) if times else None
 
 
+def _find_log_lines(log: Path, start: str) -> list[LogLine]:
+    """The lines that start like this pattern, whose first group is the time."""
+    found = [(line, re.match(start, line)) for line in _read_lines(log)]
+    return [LogLine(read_time(match[1]), line) for line, match in found if match]
+
+
 def read_unconfirmed_alerts(log: Path) -> list[LogLine]:
     """job_failure_alert writes "DATE TIME JOB not told: REASON" when its message was refused, or when it can't tell whether it arrived."""
-    found = [(line, re.match(r"(\S+ \S+) \S+ not told", line)) for line in _read_lines(log)]
-    return [LogLine(read_time(match[1]), line) for line, match in found if match]
+    return _find_log_lines(log, r"(\S+ \S+) \S+ not told")
 
 
 def read_save_errors(log: Path) -> list[LogLine]:
     """session_state_save_hook writes "TIME SESSION CALL ERROR". The text of the error can go on over several lines."""
-    found = [(line, re.match(r"\d{4}-\d\d-\d\dT\S+", line)) for line in _read_lines(log)]
-    return [LogLine(read_time(match[0]), line) for line, match in found if match]
+    return _find_log_lines(log, r"(\d{4}-\d\d-\d\dT\S+)")
 
 
 def read_mac_status(file: Path) -> MacStatus:
