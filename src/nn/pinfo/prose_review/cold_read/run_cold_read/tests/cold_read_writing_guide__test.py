@@ -278,7 +278,7 @@ def test_alone_it_saves_no_snapshot_and_leaves_an_earlier_one(tool, earlier):
     if earlier:
         tool.snapshot.write_text(earlier, encoding="utf-8")
     run = tool.doc(*ONLY)
-    assert run.code == 0 and run.started == ["writing_guide"] and run.result.get("snapshot_file") is None
+    assert run.code == 0 and run.started == ["writing_guide"] and run.result.get("cold_read_snapshot_file") is None
     assert "undefined" in run.result["next"] and "doc_full_review_record" not in run.result["next"]
     assert run.nn_gdocs_calls == ["glossary", "read"]
     assert (tool.snapshot.read_text(encoding="utf-8") if tool.snapshot.exists() else None) == earlier
@@ -304,7 +304,7 @@ def test_alone_it_marks_what_is_in_the_snapshot_when_it_has_ended(tool):
 def test_beside_another_reader_a_snapshot_is_saved(tool, beside):
     tool.snapshot.parent.mkdir()
     run = tool.doc("--reader", beside, *ONLY)
-    assert run.code == 0 and run.result["snapshot_file"] == str(tool.snapshot) and run.nn_gdocs_calls == ["glossary", "read", "check_cold_read"]
+    assert run.code == 0 and run.result["cold_read_snapshot_file"] == str(tool.snapshot) and run.nn_gdocs_calls == ["glossary", "read", "check_cold_read"]
     assert sorted(json.loads(tool.snapshot.read_text(encoding="utf-8"))["readers"]) == [beside, "writing_guide"]
 
 

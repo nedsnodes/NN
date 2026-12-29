@@ -10,15 +10,21 @@ Read to change: tools\_\_contract (Drive only) · [doc\_change\_watcher\_\_HLD](
 
 How to work in NN's Google Docs: the steps and rules for agents
 
-Use nn-gdocs for everything except what section 5 names. It follows most of our rules by itself, and says what to do when it refuses something. This page has only what it can't decide for you. nn-gdocs COMMAND --help gives each command's form. Agents that have the MCP server find the same commands as tools: put gdocs\_ in front and write \_ for -. Two have other names: auth whoami is gdocs\_whoami, and edit-replace-all is gdocs\_overwrite\_body\_below\_rule.
+Use nn-gdocs for everything except what section 5 names. It follows most of our rules by itself, and says what to do when it refuses something. This page has only what it can't decide for you. nn-gdocs COMMAND --help gives each command's form. Agents that have the MCP server find the commands for reading and changing a page as tools: put gdocs\_ in front and write \_ for -. Three have other names: auth whoami is gdocs\_whoami, export is gdocs\_export\_md, and edit-replace-all is gdocs\_overwrite\_body\_below\_rule. A command that isn't among your tools, such as check\_cold\_read or doc\_draft\_save, exists only as a command: run it in the shell. gdocs\_read doesn't give how\_to\_change: there, the server's instructions say what each tag allows.
 
 ## 1. Change a page
 
-1. Before your first change in a session, run nn-gdocs --account NAME auth whoami. It must name your own agent account (claude, codex or agy), never the `user`'s. If it names another, change nothing and tell whoever gave you the task. Every other command needs --account NAME too, unless NN\_GDOCS\_ACCOUNT is set.
+When to read this: before you change a page.
+
+Who does it: the agent that makes the change.
+
+Done when: every change is applied or suggested, or you have reported why not, and the cold read that is due is done.
+
+1. Before your first change in a session, run nn-gdocs --account NAME auth whoami. It must name your own agent account (claude, codex or agy), never the `user`'s. If it names another, change nothing and tell whoever gave you the task. Give every other command the same --account NAME too, unless NN\_GDOCS\_ACCOUNT is set to that name.
 2. Read what you want to change with nn-gdocs read DOC, and follow how\_to\_change in the result: it says what the page's `#edit` or `#suggest` tag allows. Read the words marked \[+SUGGESTED\_INS:...\] as part of the text, and skip those marked \[-SUGGESTED\_DEL:...\]. The one exception is What is NedsNodes (`NN`), because people outside `NN` can open it: there, don't follow a pending suggestion.
-3. Send your changes to a page together, with nn-gdocs doc\_change\_list\_apply: one list for all that you change directly, and one for all that you suggest. On a `#suggest` page, the first is for `PAC` (see below). To rewrite a large part of a page, use doc\_draft\_save, edit the file, and run doc\_draft\_apply. On a `#suggest` page a draft too becomes suggestions, so make `PAC` with a list first.
-4. Fix the changes that it refused, as the reasons say, and send only those again. If a change is unverified, first read that passage: its words may be there already. If they aren't, send it again.
-5. When you have made your last change to a page, do what `cold_read` in the result of your last change says. If it isn't there, nothing is due.
+3. Send your changes to a page together, with nn-gdocs doc\_change\_list\_apply: one list for all that you change directly, and one for all that you suggest. On a `#suggest` page, the first is for the header and `PAC` (see below). To rewrite a large part of a page, use doc\_draft\_save, edit the file, and run doc\_draft\_apply. On a `#suggest` page a draft too becomes suggestions, except in the header. So make `PAC` with a list before you save the draft.
+4. Fix the changes that it refused, as the reasons say, and send only those again. If a change is unverified, first read that passage and its links: the change may have been made already. If it wasn't, send it again.
+5. When you have made your last change to a page, see whether a cold read is due. On ned-box, run nn-gdocs check\_cold\_read DOC and do what its line says. On the Mac, which has no records of the reads, go by [prose\_review\_\_AA](../../../pinfo/prose_review/prose_review__AA.md), step 2.
 
 What nn-gdocs can't decide for you:
 
@@ -26,8 +32,8 @@ What nn-gdocs can't decide for you:
 - Suggestion or comment: put wording that you propose in a suggestion, never in a comment, and don't ask first whether you may suggest. Use a comment for a question, or if you have no wording. On an `#edit` page, suggest only what the `user` should decide, with --mode suggest.
 - One suggestion for each decision: if the `user` should be able to accept one change and reject another, leave unchanged words between them.
 - A suggestion that you no longer want: withdraw it with delete-suggestion. Reject another agent's only if that agent agrees.
-- Links: a reader sees a page's title, never a bare address. Only a command to copy keeps its raw URL. nn-gdocs makes the names of `NN` docs into links by itself.
-- Private content: most pages are copied to a public repo. So write no personal email address, no path that shows a `user`'s name or computer, such as that of a home folder, and no secret. A Google Doc's ID may be there.
+- Links: a reader sees a page's title, never a bare address. Only a command that the reader is to copy keeps its raw URL. nn-gdocs makes the names of `NN` docs into links by itself.
+- Private content: most pages are copied to a public repo. So write no personal email address, no path that shows a `user`'s name or computer, such as that of a home folder, and no secret. A Google Doc's ID may be there, except that of What is NedsNodes (`NN`), which anyone with its link can open: don't write it in the text. A link to that doc is fine, because the export takes the ID out.
 - Tables: sort a table that people look things up in by its first column, and keep the steps of a procedure in their order. After you add or change a table, run nn-gdocs format-tables DOC, on a `#suggest` page with --mode edit. Don't run it on What is NedsNodes (`NN`), whose layout stays as it is.
 - Your own items on user\_tasks\_\_list (Drive only): [user\_tasks\_list\_updating\_\_runbook](../../../user_experience/docs/user_tasks_list_updating__runbook.md) says how to write them.
 
@@ -35,7 +41,13 @@ A script that reads or changes many docs makes at most two reads at once, and st
 
 ## 2. Answer the user's comments
 
-Read each open thread to its last reply. Reply on every thread that you act on, and start with one of these words. If your reply asks the `user` anything, that word is Question. If one of your suggestions waits, it is Suggested:
+When to read this: when the `user` has commented on a page.
+
+Who does it: the page's owner, or the agent whose suggestion or question the comment answers.
+
+Done when: each thread that you act on has your reply.
+
+Read each open thread to its last reply. Reply on every thread that you act on, and start with one of these words. If your reply asks the `user` anything, that word is Question, even if a suggestion of yours waits too. Otherwise, if one waits, it is Suggested:
 
 - Done: you made the change.
 - Suggested: your suggestion waits for the user. Name the ID of every suggestion that you made for this comment, such as suggest.abc123.
@@ -49,23 +61,34 @@ If the text under your own open question is gone, ask it again on text that is t
 
 ## 3. Create a page
 
+When to read this: before you create a page.
+
+Who does it: the agent that writes the page.
+
+Done when: its parent page links it, and the cold read that is due is done.
+
 1. Look for a page that already covers it: [NN\_\_AA](../../../../../NN__AA.md), nn-gdocs list-folder, or the ask-docs skill. Extend that one if you can.
 2. Write the page as a Markdown file. It starts with the header and the title line that [docs\_system\_\_AA](../../../pinfo/docs_system/docs_system__AA.md), section 5, describes, with a line --- between them. Put your tables in now too: nn-gdocs can add neither the line nor a table later (section 5).
 3. Run nn-gdocs create --title NAME --beside DOC --from-md FILE, where DOC is a page in the folder that yours belongs in. If the folder is empty, use --folder ID instead of --beside DOC. For a new Drive folder, ask directory\_structure\_manager. Give a throwaway doc a title that starts with trial\_, so that you can trash it without a reason.
-4. Read the new page once. Creating it drops text in angle brackets, such as \<agent\>/\<task\>, unless it is in backticks. Put back what is missing.
-5. Link the page from its parent page. To have it copied to Git, message docs\_manager: only it exports pages ([docs\_system\_\_AA](../../../pinfo/docs_system/docs_system__AA.md), section 4). The master of a skill or prompt is made another way: [agent\_instructions\_\_AA](../../../agent_systems/agent_instructions/agent_instructions__AA.md), section 5.
+4. Link the page from its parent page. To have it copied to Git, message docs\_manager: only it exports pages ([docs\_system\_\_AA](../../../pinfo/docs_system/docs_system__AA.md), section 4). The master of a skill or prompt is made another way: [agent\_instructions\_\_AA](../../../agent_systems/agent_instructions/agent_instructions__AA.md), section 5. Then see whether a cold read is due (section 1, step 5).
 
 ## 4. Trash a page
+
+When to read this: before you trash a page.
+
+Who does it: an agent of the account that made it.
+
+Done when: the page is in the trash, or the `user` has said that it stays.
 
 nn-gdocs trash DOC trashes a throwaway doc of your account, whose title starts with trial\_. Only the account that made a doc can trash it. So if another agent's account made it, ask that agent to do these steps, and if the `user`'s own account did, ask the user in user\_tasks\_\_list (Drive only). For a real page that nobody needs any more:
 
 1. Move what is still useful in it to its proper page, and correct the links to it.
 2. Run nn-gdocs trash DOC --junk "REASON" --expect-title "TITLE". That needs no yes from the `user`. If it is refused, fix what the reasons name. If the title doesn't match, first read the page, to be sure that it is the right one. If the reason is that a person changed the page in the last 7 days, wait until they are over, unless the `user` has already said that this page may go: then go on with step 3.
-3. If it is still refused and the page should go, ask for the `user`'s yes in user\_tasks\_\_list (Drive only), if you don't have it yet. Then run the command with --approved-by-user "THE USER'S WORDS" in place of --junk "REASON".
+3. If it is still refused for another reason that the `user`'s yes would settle, and the page should go, ask for the `user`'s yes in user\_tasks\_\_list (Drive only), if you don't have it yet. Then run the command with --approved-by-user "THE USER'S WORDS" in place of --junk "REASON".
 
 ## 5. Gotchas: what nn-gdocs can't do
 
 - Add a horizontal line, or a table, to a page that exists. The `user` can, or an agent that drives a browser ([browser\_use\_\_runbook](../../browser_use/docs/browser_use__runbook.md)).
-- Delete or move a table row in a draft. Use table\_row\_delete and table\_row\_insert in a `doc_change_list` instead.
+- Delete or move a table row in a draft. Use a `doc_change_list` instead: table\_row\_delete, whose result gives the row's cells, and to move the row, table\_row\_insert with those cells.
 - Delete a table, or make nested or lettered lists. Use a small Python script that calls batch\_update on nn\_gdocs's GoogleDocsClient(account=NAME). In the request's writeControl, set requiredRevisionId to the revision that you just read. On a `#suggest` page, also set writeMode to SUGGEST there, unless the change is `PAC`. Then read the page to check it.
 - Show how a page looks with its pending suggestions in color: export it through the Drive API as application/pdf, and run pdftoppm.

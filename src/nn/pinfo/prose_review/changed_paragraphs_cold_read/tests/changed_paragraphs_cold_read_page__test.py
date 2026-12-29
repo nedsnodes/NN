@@ -19,7 +19,8 @@ DELETED = "It was here before."
 
 
 def test_the_page_reader_sees_the_whole_page_and_its_findings_stand_beside_the_others(tool):
-    """Its second finding is about the deletion: no other reader gets the paragraph that no longer fits. The quote of its first one is nowhere."""
+    """Its second finding is about the deletion: no other reader gets the paragraph that no longer fits. The quote of its first one is nowhere.
+    In a second run, paragraphs were only deleted, so such a finding has no section."""
     old = [*PAGE[:6], DELETED, *PAGE[6:]]
     old[2], old[9] = "It had other words.", "It was different too."  # paragraphs 2 and 8 of PAGE
     tool.answer = lambda brief, start: answered(finding("p08w1 p08w2"))
@@ -34,6 +35,9 @@ def test_the_page_reader_sees_the_whole_page_and_its_findings_stand_beside_the_o
     found = [(one["anchor"], one["anchor_found"], one["section"]) for one in ran["findings"]]
     assert found[:3] == [("p02w1 p02w2", True, "Zebra one"), ("p08w1 p08w2", True, "Zebra one"), ("p12w1 p12w2", True, "Zebra two")]
     assert found[3:] == [("p99w1", False, "Zebra one")]
+    tool.page_answer = lambda brief, start: answered(finding("p99w1"))
+    ran = tool.run(join(PAGE), join([*PAGE[:6], DELETED, *PAGE[6:]]))
+    assert ran.code == 1 and ran.calls == [] and [(one["anchor"], one["anchor_found"], one["section"]) for one in ran["findings"]] == [("p99w1", False, None)]
 
 
 @pytest.mark.parametrize(
@@ -74,9 +78,10 @@ def quick_read(text, at="2026-12-25T19:00:00+00:00", session="s1"):
 FIXED = quick_read(FIRST) | {"quick_read_fixes_included": True}
 CODE = "lamp --on\n# Zebra code\nlamp --off\n"  # one of Google's own code blocks, which has no ``` around it
 # As check_cold_read gives it: a heading without its mark, and each cell of a table as a line of its own
-PLAIN = ["Zebra one", CODE.strip(), *BASE[2:7], "Lamp name", "Lamp size", "Small lamp", "Two feet", *BASE[7:]]
-PLAIN_NEW = [*PLAIN[:3], "The change is here.", *PLAIN[4:10], "Three feet", *PLAIN[11:]]
-AS_READ = join(["# Zebra one", CODE.strip(), *PLAIN_NEW[2:7], "| Lamp name | Lamp size |\n| --- | --- |\n| Small lamp | Three feet |", *BASE[7:]])
+PLAIN = ["Zebra one", BASE[1], CODE.strip(), *BASE[3:7], "Lamp name", "Lamp size", "Small lamp", "Two feet", *BASE[7:]]
+PLAIN_NEW = [*PLAIN[:4], "The change is here.", *PLAIN[5:10], "Three feet", *PLAIN[11:]]
+SUGGESTED = BASE[1].replace("p01w3", "[+SUGGESTED_INS:p01w3]")  # so the code block stands further down than in the text without the marker
+AS_READ = join(["# Zebra one", SUGGESTED, CODE.strip(), *PLAIN_NEW[3:7], "| Lamp name | Lamp size |\n| --- | --- |\n| Small lamp | Three feet |", *BASE[7:]])
 FINDS, FAILS = answered(finding("p01w1 p01w2")), NO_ANSWER
 
 
@@ -94,7 +99,7 @@ FINDS, FAILS = answered(finding("p01w1 p01w2")), NO_ANSWER
             ["The change is here.", "Three feet"],
             1,
             True,
-            id="below a heading and a code block, and in a table",
+            id="below a heading, a suggestion and a code block, and in a table",
         ),
         pytest.param(FIRST, {}, {"answer": FINDS}, [], 1, FIRST[2:3], 1, True, id="a finding"),
         pytest.param([*BASE[1:], BASE[0]], {}, {}, [], 0, [], 0, True, id="only moved"),
@@ -187,3 +192,107 @@ def test_what_others_do_during_a_quick_read_is_kept(tool, meanwhile):
         assert json.loads(tool.snapshot.read_text(encoding="utf-8"))["quick_read_text"] == join(FIRST)
     else:
         assert tool.snapshot.read_bytes() == left[0]
+
+
+# Files of messages
+
+ABOVE = [paragraph(20), paragraph(21)]
+MESSAGES = [
+    ["## Zebra one", paragraph(22), paragraph(23)],
+    ["## Zebra two", paragraph(24), paragraph(25, 500), paragraph(26)],
+    ["## Zebra three", paragraph(27), "```\n## No message\n```", paragraph(28)],
+    ["## Zebra four", paragraph(29)],
+]
+MESSAGE_FILE = [*ABOVE, *(text for message in MESSAGES for text in message)]
+
+
+def edited(paragraphs, *changed):
+    """The file as it was: each of these paragraphs had other words."""
+    return join([f"Old words {paragraphs.index(text)}." if text in changed else text for text in paragraphs])
+
+
+def shown_in(brief):
+    """The numbers of the paragraphs of MESSAGE_FILE that a brief holds."""
+    return [number for number, text in enumerate(MESSAGE_FILE) if text.removeprefix("## ") in brief]
+
+
+@pytest.mark.parametrize("title", ["by its file name", "by --title"])
+def test_each_changed_message_of_a_file_is_read_whole_by_a_reader_of_its_own(tool, title):
+    name, options = ("sea__messages.md", []) if title == "by its file name" else ("new.md", ["--title", "sea__messages"])
+
+    def run(new, old):
+        return tool.start("--file", tool.write(name, new), "--old_file", tool.write("old.md", old), *options)
+
+    ran = run(join(MESSAGE_FILE), edited(MESSAGE_FILE, ABOVE[1], MESSAGES[1][2], MESSAGES[2][3]))
+    assert ran.code == 0 and (ran["places"], ran["readers"], ran["page_reader"]) == (2, 2, False) and ran.page_calls == []
+    assert sorted(shown_in(brief) for brief in ran.calls) == [[5, 6, 7, 8], [9, 10, 11, 12]]
+    marked = [line for text in ran.place_texts for line in text.splitlines() if line.startswith(">>> ")]
+    assert sorted(marked) == [f">>> {MESSAGES[1][2]}", f">>> {MESSAGES[2][3]}"]
+    ran = run(join(MESSAGE_FILE), edited(MESSAGE_FILE, ABOVE[1]))
+    assert ran.code == 0 and ran.calls == ran.page_calls == []
+    without_message = [*ABOVE, "```\n## No message\n```"]
+    ran = run(join(without_message), edited(without_message, ABOVE[1]))
+    assert ran.code == 2 and ran.calls == ran.page_calls == []
+
+
+@pytest.mark.parametrize(
+    ("old", "read"),
+    [
+        pytest.param([*MESSAGE_FILE[:4], DELETED, *MESSAGE_FILE[4:]], [0], id="deleted inside a message"),
+        pytest.param([*MESSAGE_FILE[:9], DELETED, *MESSAGE_FILE[9:]], [1], id="deleted at the end of a message"),
+        pytest.param([*MESSAGE_FILE[:3], MESSAGE_FILE[4], MESSAGE_FILE[3], *MESSAGE_FILE[5:]], [0], id="moved within a message"),
+        pytest.param([*MESSAGE_FILE[:4], *MESSAGE_FILE[5:], MESSAGE_FILE[4]], [0, 3], id="moved to another message"),
+        pytest.param([*ABOVE, *MESSAGES[3], *MESSAGES[1], *MESSAGES[0], *MESSAGES[2]], [], id="whole messages moved"),
+    ],
+)
+def test_a_message_that_only_lost_or_moved_a_paragraph_is_read_whole(tool, old, read):
+    """None of its paragraphs is changed, so all of them are marked for the reader."""
+    ran = tool.run(join(MESSAGE_FILE), join(old), "--title", "sea__messages")
+    assert ran.code == 0 and ran.counts == (0, len(read), len(read)) and ran.page_calls == []
+    places = [[number for number, text in enumerate(MESSAGE_FILE) if text in MESSAGES[message]] for message in read]
+    assert sorted(shown_in(brief) for brief in ran.calls) == places
+    assert not read or sorted(ran.marked(MESSAGE_FILE)) == sorted(text for message in read for text in MESSAGES[message])
+
+
+def test_the_result_for_a_message_that_only_lost_a_paragraph_is_what_its_reader_gives(tool, monkeypatch):
+    """Although changed_paragraphs is 0. A doc's old text has its headings without marks."""
+    old, message = [*MESSAGE_FILE[:4], DELETED, *MESSAGE_FILE[4:]], [2, 3, 4]
+    tool.answer = lambda brief, start: answered(finding("p22w1 p22w2"))
+    ran = tool.run(join(MESSAGE_FILE), join(old), "--title", "sea__messages")
+    assert ran.code == 1 and ran["changed_paragraphs"] == 0 and [one["anchor"] for one in ran["findings"]] == ["p22w1 p22w2"]
+    tool.answer = lambda brief, start: NO_ANSWER
+    ran = tool.run(join(MESSAGE_FILE), join(old), "--title", "sea__messages")
+    assert ran.code == 2 and len(ran.calls) == 2
+
+    monkeypatch.setenv("CLAUDE_CODE_SESSION_ID", "s2")
+    tool.answer = lambda brief, start: answered()
+    new_plain, old_plain = ([text.removeprefix("## ") for text in paragraphs] for paragraphs in (MESSAGE_FILE, old))
+    tool.doc |= {"title": "sea__messages", "text": join(new_plain)}
+    tool.read_text = join(MESSAGE_FILE)
+    before = save_snapshot(tool, text=join(old_plain))
+    ran = tool.run_doc()
+    assert (ran.code, ran["output_state"], ran.counts) == (0, "clean", (0, 1, 1)) and [shown_in(brief) for brief in ran.calls] == [message]
+    after = json.loads(tool.snapshot.read_text(encoding="utf-8"))
+    assert after == before | quick_read(new_plain, after["quick_read_at"], "s2")
+
+
+@pytest.mark.parametrize(
+    ("changed", "message"),
+    [
+        pytest.param(2, [1, 2], id="its heading holds a pending suggestion and a link"),
+        pytest.param(6, [3, 4, 5, 6], id="a line in a Google code block above the change starts with ##"),
+    ],
+)
+def test_a_changed_message_of_a_doc_is_read_whole(tool, changed, message):
+    code = "lamp --on\n## No message\nlamp --off\n"
+    heading = "## Zebra [+SUGGESTED_INS:big ][one](https://example.com/one)"
+    marked = [paragraph(30), heading, paragraph(31), "## Zebra two", paragraph(32), code.strip(), paragraph(33), "## Zebra three", paragraph(34)]
+    plain = [text.removeprefix("## ") if text != heading else "Zebra big one" for text in marked]
+    tool.doc |= {"title": "sea__messages", "text": join(plain)}
+    tool.read_text, tool.code_block = join(marked), code
+    save_snapshot(tool, text=edited(plain, plain[changed]))
+    ran = tool.run_doc()
+    assert ran.code == 0 and ran.page_calls == []
+    [brief] = ran.calls
+    assert [number for number, text in enumerate(plain) if text in brief] == message
+    assert json.loads(tool.snapshot.read_text(encoding="utf-8"))["quick_read_text"] == join(plain)

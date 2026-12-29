@@ -106,7 +106,7 @@ The gate is a launcher on ned-box that runs as a Unix `user` of its own, nn-merg
 
 - What it holds: the nn-merge and `nn-review1` keys, and its own clone of `NN`. It runs the review and merge tools. On ned-box it alone holds nn-codex's and nn-agy's tokens, because either account's approval counts as the second approval of any PR.
 - How it is reached: through its root-owned launcher, for which a sudoers rule exists.
-- Each run fetches origin/main, and uses a fresh worktree of it and a clean environment, plus the gate's own claude login.
+- Each run has a clean environment. Each run except validate\_agy\_sign\_in also fetches origin/main and uses a fresh worktree of it. Only claude\_review and review\_replay need the gate's own claude login.
 - What it shares: its home is private (700). Only its review cost logs, its merge log and its log of unusual events are shared.
 - nn-codex's token is read only by the launcher's codex\_review and run\_reviews verbs. run\_reviews only reads the PR on GitHub with it.
 

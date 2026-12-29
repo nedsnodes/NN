@@ -6,7 +6,7 @@ No agent runs it, except with --check, which reads no token aloud: it lists what
 token of the account, so that the user knows when the old one can be deleted on GitHub.
 
 The token is asked for without showing it, or read from standard input when that isn't a terminal. It never goes into an argument list, a message or a log. Nothing is
-written before GitHub has answered that the token acts as ACCOUNT and may push and open pull requests.
+written before GitHub has answered that the token acts as ACCOUNT and has the permissions that ACCOUNT needs.
 """
 
 from __future__ import annotations
@@ -34,8 +34,9 @@ TOOL_NAME = "github_account_token_store"
 MODULE = "nn.identity_and_security.github_account_token_store"
 COMMAND = f"uv run --project ~/NN python -m {MODULE}"
 ACCOUNTS = ("nn-claude", "nn-codex", "nn-agy")
-# A token that can't push to these or open pull requests there is useless to an agent.
-REPOSITORIES = ("NN",)  # leave an archived one out: GitHub answers 403 there, as for a token without the permission
+# nn-codex only posts reviews, so its token needs no write access to contents.
+ACCOUNTS_THAT_PUSH = ("nn-claude", "nn-agy")
+REPOSITORY = f"{GITHUB_ORGANIZATION}/NN"
 TOKEN_FOLDER = Path.home() / ".config" / "nedsnodes"
 PROCESS_FOLDER = Path("/proc")
 TOKEN_PATTERN = re.compile(r"github_pat_[A-Za-z0-9_]+")
@@ -94,7 +95,7 @@ def call_github(token: str, method: str, path: str, body: dict[str, str] | None,
 
 
 def check_token_at_github(token: str, account: str, open_url: UrlOpener) -> str:
-    """Raise unless the token acts as account and may push and open pull requests; return its expiry, in GitHub's words."""
+    """Raise unless the token acts as account and has the permissions that account needs; return its expiry, in GitHub's words."""
     if not TOKEN_PATTERN.fullmatch(token):
         raise TokenRefusedError("what was pasted isn't a fine-grained GitHub token, which is one word that starts with github_pat_. Copy it again.")
     status, headers, answer = call_github(token, "GET", "/user", None, open_url)
@@ -107,27 +108,24 @@ def check_token_at_github(token: str, account: str, open_url: UrlOpener) -> str:
         raise TokenRefusedError(
             f"this token belongs to {login.replace(token, '[token]')}, not {account}. Delete it on GitHub, sign in there as {account}, and make a new one."
         )
-    for repository in REPOSITORIES:
-        path = f"/repos/{GITHUB_ORGANIZATION}/{repository}"
-        # Neither request can create anything: no commit has this ID, and no branch can have this name (Git forbids two dots in a row). GitHub checks the
-        # permission first (403), then the request (422), so 422 means that the token has the permission.
-        probes = (
-            ("Contents: Read and write", f"{path}/git/refs", {"ref": "refs/heads/nn-token-permission-probe", "sha": "0" * 40}),
-            ("Pull requests: Read and write", f"{path}/pulls", {"title": "probe", "head": "nn-token-permission-probe..no-such-branch", "base": "main"}),
-        )
-        for permission, probe_path, body in probes:
-            status, _, _ = call_github(token, "POST", probe_path, body, open_url)
-            if status in (403, 404):
-                raise TokenRefusedError(
-                    f"this token may not do what agents need on {GITHUB_ORGANIZATION}/{repository}: {permission}. Either the {GITHUB_ORGANIZATION} "
-                    f"organization still has to approve it (signed in as its owner, open https://github.com/organizations/{GITHUB_ORGANIZATION}/settings/"
-                    "personal-access-token-requests, approve it, and run this again with the same token), or it was made without that repository or "
-                    "permission (make a new one)."
-                )
-            if status != 422:
-                raise TokenStoreError(
-                    f"GitHub answered HTTP {status}, not 422, to the test of {permission} on {repository}. Nothing was changed. Tell nn-leader this message."
-                )
+    # Neither request can create anything: no commit has this ID, and no branch can have this name (Git forbids two dots in a row). GitHub checks the
+    # permission first (403), then the request (422), so 422 means that the token has the permission.
+    probes = [("Pull requests: Read and write", "pulls", {"title": "probe", "head": "nn-token-permission-probe..no-such-branch", "base": "main"})]
+    if account in ACCOUNTS_THAT_PUSH:
+        probes.insert(0, ("Contents: Read and write", "git/refs", {"ref": "refs/heads/nn-token-permission-probe", "sha": "0" * 40}))
+    for permission, path, body in probes:
+        status, _, _ = call_github(token, "POST", f"/repos/{REPOSITORY}/{path}", body, open_url)
+        if status in (403, 404):
+            raise TokenRefusedError(
+                f"this token lacks a permission that {account} needs on {REPOSITORY}: {permission}. Either the {GITHUB_ORGANIZATION} "
+                f"organization still has to approve it (signed in as its owner, open https://github.com/organizations/{GITHUB_ORGANIZATION}/settings/"
+                "personal-access-token-requests, approve it, and run this again with the same token), or it was made without that repository or "
+                "permission (make a new one)."
+            )
+        if status != 422:
+            raise TokenStoreError(
+                f"GitHub answered HTTP {status}, not 422, to the test of {permission} on {REPOSITORY}. Nothing was changed. Tell nn-leader this message."
+            )
     return (headers.get("github-authentication-token-expiration") or "never").replace(token, "[token]")
 
 
@@ -195,12 +193,10 @@ def replace_gh_login(account: str, token: str, run: Runner, environment: Mapping
         raise TokenStoreError(f"gh still has another token for {account}")
 
 
-def list_other_token_files(token_folder: Path, account: str, old_token: str | None, token: str) -> tuple[list[str], list[str]]:
-    """Names of the other files in token_folder that hold the token just replaced, and of those that can't be read."""
+def warn_of_other_token_files(token_folder: Path, account: str, old_token: str) -> list[str]:
+    """A warning for the other files in token_folder that hold the token just replaced, and one for those that can't be read."""
     holding: list[str] = []
     unreadable: list[str] = []
-    if old_token in (None, "", token):
-        return holding, unreadable
     own = (token_folder / f"{account}.token").resolve()
     for path in sorted(token_folder.glob("*.token*")):
         if path.resolve() == own:
@@ -212,7 +208,12 @@ def list_other_token_files(token_folder: Path, account: str, old_token: str | No
             continue
         except OSError:
             unreadable.append(path.name)
-    return holding, unreadable
+    warnings = []
+    if holding:
+        warnings.append(f"these files in {token_folder} still hold the old token, so tell nn-leader: {', '.join(holding)}")
+    if unreadable:
+        warnings.append(f"these files in {token_folder} can't be read and may still hold the old token, so tell nn-leader: {', '.join(unreadable)}")
+    return warnings
 
 
 def store_token(
@@ -223,9 +224,10 @@ def store_token(
     open_url: UrlOpener,
     run: Runner,
     environment: Mapping[str, str],
+    warnings: list[str],
     token_file: Path | None = None,
 ) -> dict[str, Any]:
-    """With token_file, only that file is written: gh and the token folder are left alone."""
+    """With token_file, only that file is written: gh and the token folder are left alone. Warnings are added to warnings, so that they outlast an error."""
     expires_at = check_token_at_github(token, account, open_url)
     only_file = token_file is not None
     token_file = token_file or token_folder / f"{account}.token"
@@ -242,7 +244,7 @@ def store_token(
     write_file = bool(actions)
     if saved_login not in (None, token):
         actions.append(f"replace gh's saved login of {account}")
-    result = {"expires_at": expires_at, "changed": bool(actions), "warnings": []}
+    result = {"expires_at": expires_at, "changed": bool(actions)}
     if dry_run:
         return {**result, "planned_actions": actions}
     if write_file:
@@ -252,21 +254,19 @@ def store_token(
             raise TokenStoreError(
                 f"{token_file} couldn't be written ({error.strerror or type(error).__name__}). Nothing was changed. Check that folder's permissions and free space, then run this again."
             ) from None
+    if old_token and old_token != token and not only_file:
+        # Before gh, because after a failure there, a second run no longer knows old_token.
+        warnings += warn_of_other_token_files(token_folder, account, old_token)
     if saved_login not in (None, token):
         try:
             replace_gh_login(account, token, run, environment)
         except TokenStoreError as error:
             raise TokenStoreError(f"the token is stored in {token_file}, but gh's saved login isn't finished: {error}. Tell nn-leader this message.") from None
-    holding, unreadable = ([], []) if only_file else list_other_token_files(token_folder, account, old_token, token)
-    if holding:
-        result["warnings"].append(f"these files in {token_folder} still hold the old token, so tell nn-leader: {', '.join(holding)}")
-    if unreadable:
-        result["warnings"].append(f"these files in {token_folder} can't be read and may still hold the old token, so tell nn-leader: {', '.join(unreadable)}")
     return result
 
 
-def store_token_on_other_machine(destination: str, account: str, dry_run: bool, token: str, run: Runner) -> dict[str, Any]:
-    """Run this tool on another machine, with the token on ssh's standard input; return its result."""
+def store_token_on_other_machine(destination: str, account: str, dry_run: bool, token: str, run: Runner, warnings: list[str]) -> dict[str, Any]:
+    """Run this tool on another machine, with the token on ssh's standard input; return its result. If it didn't store the token, its warnings are added to warnings."""
     remote = f"~/.local/bin/uv run --project ~/NN python -m {MODULE} {'--dry-run ' if dry_run else ''}{account}"
     try:
         done = run(["ssh", "--", destination, remote], input=token + "\n", capture_output=True, text=True, timeout=SSH_TIMEOUT_S)
@@ -275,9 +275,11 @@ def store_token_on_other_machine(destination: str, account: str, dry_run: bool, 
     try:
         answer = json.loads(done.stdout.replace(token, "[token]"))
         state, reasons = answer["output_state"], " ".join(map(str, answer["reasons"]))
+        other_warnings = [f"{destination}: {warning}" for warning in answer["warnings"]]
     except (ValueError, KeyError, TypeError):
         raise TokenStoreError(f"{destination} gave no result (exit {done.returncode}): {done.stderr.replace(token, '[token]').strip()[-300:]}") from None
     if done.returncode != 0 or state != "stored":
+        warnings += other_warnings
         raise TokenStoreError(f"{destination} answered {state}: {reasons}")
     return answer
 
@@ -321,6 +323,7 @@ def build_parser() -> argparse.ArgumentParser:
         description=(
             "Ask for ACCOUNT's new GitHub token without showing it, check with GitHub that it works, and store it on this machine: in "
             "~/.config/nedsnodes/ACCOUNT.token and, if ACCOUNT is signed in to gh here, in gh's saved login. Only the user runs this. "
+            "nn-codex's and nn-agy's tokens belong only in the merge gate, so storing one needs --token_file, which the gate's launcher gives. "
             "Exit 0 if it is stored, 1 if the token was refused and nothing was changed, 2 if the tool could not finish. "
             "With --check, which agents may run: exit 0 if nothing here still uses another token, 1 if something does, 2 if it could not tell."
         ),
@@ -351,12 +354,16 @@ def run_github_account_token_store_cli(
 ) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
-    if args.check and args.also_on:
-        parser.error("--check looks at this machine only, so leave out --also_on")
+    if args.check and (args.also_on or args.token_file):
+        parser.error("--check looks only at the token stored on this machine, so keep --check and leave out --also_on and --token_file")
     if args.also_on and args.account != "nn-claude":  # every PR needs an approval by one of the others
         parser.error(f"--also_on is only for nn-claude: on ned-box, only the merge gate's user may hold {args.account}'s token")
-    if args.token_file and (args.check or args.also_on):
-        parser.error("--token_file goes only with --dry-run or alone")
+    if args.account != "nn-claude" and not (args.check or args.token_file):  # stored elsewhere, the reviews would go on with the old token
+        parser.error(
+            f"only the merge gate may hold {args.account}'s token: store it on ned-box with the launcher's store_{args.account.removeprefix('nn-')}_token"
+        )
+    if args.token_file and args.also_on:
+        parser.error("--token_file stores on this machine only, so leave out --also_on or --token_file")
     environment = os.environ if environment is None else environment
     result: dict[str, Any] = {"output_state": "error", "account": args.account, "reasons": [], "warnings": []}
     if args.dry_run:
@@ -368,11 +375,11 @@ def run_github_account_token_store_cli(
             exit_code = 1 if found else 0
         else:
             token = read_token(f"Paste {args.account}'s new GitHub token (it won't be shown), then press Return: ").strip()
-            result.update(store_token(args.account, args.dry_run, token, token_folder, open_url, run, environment, args.token_file))
+            result.update(store_token(args.account, args.dry_run, token, token_folder, open_url, run, environment, result["warnings"], args.token_file))
             if args.also_on:
                 here = "the token passed the check here, and nothing was stored" if args.dry_run else "this machine is done"
                 try:
-                    other = store_token_on_other_machine(args.also_on, args.account, args.dry_run, token, run)
+                    other = store_token_on_other_machine(args.also_on, args.account, args.dry_run, token, run, result["warnings"])
                 except TokenStoreError as error:
                     raise TokenStoreError(
                         f"{here}, but {args.also_on} didn't finish: {error}. Run the same command again with the same token, which is safe; "
@@ -398,5 +405,5 @@ def run_github_account_token_store_cli(
 
 
 if __name__ == "__main__":
-    print(f"Run it as: {COMMAND} ACCOUNT", file=sys.stderr)
+    print(f"Run it as a module: {COMMAND} --check ACCOUNT. Without --check it stores a token, which only the user does.", file=sys.stderr)
     sys.exit(2)

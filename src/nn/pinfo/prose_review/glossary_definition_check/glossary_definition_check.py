@@ -16,7 +16,9 @@ current wording while a suggestion waits, give that wording as definition. A ter
 suggestion there deletes or renames, also needs names, a list of all the ways it is written, and glossary, the name of the
 glossary that it goes in, unless that is NN_glossary. Readers see all glossaries that glossaries_list.json lists.
 
-For each wording, the output lists the examples that a reader got wrong or called unclear, and by reader what the entry
+names_not_well_formed lists the new terms of which no name follows naming__AA, section 5, each with a likely better name. A term is
+new if it has no row, or only a suggested one. The readers test such a term all the same, because a standard term of software
+development can be a rightful exception. For each wording, the output lists the examples that a reader got wrong or called unclear, and by reader what the entry
 means to it (explained), the words that can be taken in two ways, and the entries that it could be confused with. Nothing
 judges the explanations: read whether they say what you mean. Words that all three readers name deserve the most attention.
 A wrong answer can come from an unclear definition, a mistaken right answer or a slip of the reader. If one reader alone
@@ -30,11 +32,12 @@ import argparse
 import hashlib
 import json
 import random
+import re
 import subprocess
 import sys
 import tempfile
 from collections import Counter
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Collection, Mapping, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, replace
 from pathlib import Path
@@ -47,7 +50,7 @@ from nn.common.nn_gdocs_run__common import NN_GDOCS_TIMEOUT_S, run_nn_gdocs
 from nn.common.prompt_file__common import read_prompt_file
 from nn.pinfo.prose_review.cold_read.codex_reader_run import CODEX_MODEL_START, run_codex_reader
 from nn.pinfo.prose_review.glossary_definition_check.agy_reader_run import AGY_MODEL_START, run_agy_reader
-from nn.pinfo.prose_review.glossary_definition_check.glossary_rows import GlossaryRow, list_lines_with_rows
+from nn.pinfo.prose_review.glossary_definition_check.glossary_rows import GlossaryRow, list_lines_with_rows, parse_glossary_rows
 from nn.pinfo.prose_review.glossary_read__common import (
     GLOSSARY_DOC_ID,
     find_live_read,
@@ -56,6 +59,7 @@ from nn.pinfo.prose_review.glossary_read__common import (
     read_more_glossary_ids,
 )
 from nn.pinfo.prose_review.suggestions_accept__common import accept_suggestions
+from nn.tools.gdocs_tools.remove_suggestion_markers import remove_suggestion_markers
 
 TOOL_NAME = "glossary_definition_check"
 NN_GLOSSARY = "NN_glossary"
@@ -73,6 +77,8 @@ PACK_FOLDER = Path(".local/state/nn-agents/mini-agent-packs")  # in the home fol
 MAX_BATCH_TERMS = 8
 MIN_WORDINGS, MAX_WORDINGS = 2, 5
 READERS_AT_ONCE = 10
+# As naming__AA, section 5, asks: a marker in front, or two or more words joined by underscores, of which NN_ can be the first.
+WELL_FORMED_NAME = re.compile(r"(?:#|\$|__)[^\W_]+(?:_[^\W_]+)*|[^\W_]+(?:_[^\W_]+)+")
 EXIT_CODES = {"clean": 0, "planned": 0, "findings_listed": 1}
 
 JobRunner = Callable[..., dict[str, Any]]
@@ -237,12 +243,13 @@ def _check_names(case: TermCase) -> None:
 # --- The glossary ---
 
 
-def read_glossary(home: Path, runner: Callable[..., subprocess.CompletedProcess]) -> GlossaryPage:
-    """All glossaries as one page, in which a line "# NAME" stands above each but NN_glossary."""
+def read_glossary(home: Path, runner: Callable[..., subprocess.CompletedProcess]) -> tuple[GlossaryPage, set[str]]:
+    """(all glossaries as one page, in which a line "# NAME" stands above each but NN_glossary; the names in their rows as they are without the pending suggestions)."""
     text = run_nn_gdocs(["read", GLOSSARY_DOC_ID], account="claude", nn_gdocs=home / NN_GDOCS, run=runner).get("text")
     page = parse_glossary_page(accept_suggestions(text)) if isinstance(text, str) else []
     if not any(isinstance(line, GlossaryRow) for line in page):
         raise DefinitionCheckError(f"nn-gdocs read gave no row of a term for NN_glossary (doc {GLOSSARY_DOC_ID}). Look whether its tables have changed.")
+    names = _list_names_without_suggestions(text)
     others = read_glossaries_list()[1:]
     ids, problem = read_more_glossary_ids(home) if others else ([], None)
     with ThreadPoolExecutor(max_workers=READERS_AT_ONCE) as pool:
@@ -252,7 +259,12 @@ def read_glossary(home: Path, runner: Callable[..., subprocess.CompletedProcess]
         if read.problem:
             raise DefinitionCheckError(f"can't read {other.name} from its Google Doc: {read.problem}")
         page += [_glossary_heading(other.name), *parse_glossary_page(read.text)]
-    return page
+        names |= _list_names_without_suggestions(read.text_with_markers)
+    return page, names
+
+
+def _list_names_without_suggestions(text: str) -> set[str]:
+    return {name for row in parse_glossary_rows(remove_suggestion_markers(text)) for name in row.names}
 
 
 def _glossary_heading(name: str) -> str:
@@ -305,6 +317,29 @@ def check_terms(cases: Sequence[TermCase], page: GlossaryPage) -> None:
         tested |= {name: case.term for name in names if name not in tested}
     if problems:
         raise DefinitionCheckError(*problems)
+
+
+def find_names_not_well_formed(cases: Sequence[TermCase], page: GlossaryPage, names_without_suggestions: Collection[str]) -> list[dict[str, Any]]:
+    """The new terms of which no name is well formed. A term is new if none of its names has a row without the pending suggestions."""
+    found = []
+    for case in cases:
+        row = find_row(case.term, page)
+        names = row.names if row else case.names or ()
+        if any(name in names_without_suggestions or WELL_FORMED_NAME.fullmatch(name) for name in names):
+            continue
+        problem = (
+            "No name of this new term is well formed, so a search for it also finds other things. naming__AA, section 5: put #, $, __ or NN_ in front of "
+            "one ordinary word, and join two or more words with single underscores. Correct the name, unless it is a standard term of software development "
+            "that means exactly this."
+        )
+        found.append({"term": case.term, "names": list(names), "problem": problem, "likely_name": _suggest_name(names[0])})
+    return found
+
+
+def _suggest_name(name: str) -> str | None:
+    marker = next((marker for marker in ("#", "$", "__") if name.startswith(marker)), "")
+    words = re.findall(r"[^\W_]+", name)
+    return marker + "_".join(words if marker or len(words) > 1 else ["NN", *words]) if words else None
 
 
 def put_in_definitions(cases: Sequence[TermCase], definitions: Mapping[str, str], page: GlossaryPage) -> GlossaryPage:
@@ -512,8 +547,10 @@ def check_definitions(
 ) -> dict[str, Any]:
     cases = read_cases(source, stdin)
     setups, pack = {reader: read_mini_agent_setup(file) for reader, file in SETUP_FILES.items()}, read_system_prompt()
-    batches = build_batches(cases, read_glossary(home, runner))
-    counts = {"terms": len(cases), "examples": sum(len(case.examples) for case in cases)}
+    page, names_without_suggestions = read_glossary(home, runner)
+    batches = build_batches(cases, page)
+    badly_named = find_names_not_well_formed(cases, page, names_without_suggestions)
+    counts = {"terms": len(cases), "examples": sum(len(case.examples) for case in cases), "names_not_well_formed": badly_named}
     if dry_run:
         return {"output_state": "planned", "dry_run": True, **counts, "briefs": [batch.brief for batch in batches]}
     reasons, warnings, definitions, costs = [], [], [], []
@@ -528,7 +565,7 @@ def check_definitions(
                 continue
             warnings += [f"{reader}, {batch.label}: {warning}" for warning in answers[reader].warnings]
         definitions += [report_entry(entry, answers) for entry in batch.entries]
-    state = "error" if reasons else "findings_listed" if any(definition["examples"] for definition in definitions) else "clean"
+    state = "error" if reasons else "findings_listed" if badly_named or any(definition["examples"] for definition in definitions) else "clean"
     return {
         "output_state": state,
         **({"reasons": reasons} if reasons else {}),
@@ -545,8 +582,8 @@ def build_parser() -> ToolArgumentParser:
         tool_name=TOOL_NAME,
         prog=COMMAND,
         formatter_class=argparse.RawDescriptionHelpFormatter,
-        description="Exit 0 if three AI readers applied every wording rightly to all its examples, 1 if a reader got one wrong or called one unclear, 2 if "
-        "anything failed.\n\n" + (__doc__ or ""),
+        description="Exit 0 if three AI readers applied every wording rightly to all its examples, 1 if a reader got one wrong or called one unclear, or a new "
+        "term's name breaks naming__AA, 2 if anything failed.\n\n" + (__doc__ or ""),
     )
     parser.add_argument("--cases", required=True, metavar="CASES", help="a JSON file with the terms and their examples, or - for stdin")
     parser.add_argument("--dry_run", action="store_true", help="give the briefs that the readers would get; run no model and write nothing")

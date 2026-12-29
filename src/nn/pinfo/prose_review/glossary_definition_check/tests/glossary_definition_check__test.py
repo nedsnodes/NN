@@ -56,7 +56,7 @@ def case(term, definition=None, *, new=False, examples=2, **more):
 
 
 def fillers(count):
-    return [case(f"filler{n}", f"The meaning of number {n}.", new=True) for n in range(count)]
+    return [case(f"filler_{n}", f"The meaning of number {n}.", new=True) for n in range(count)]
 
 
 def read_examples(brief):
@@ -247,7 +247,7 @@ def test_reasons_says_which_batch_to_run_again(tool):
     tool.changes = {"codex": lambda answer: NO_ANSWER if len(answer["entries"]) == 1 else None}  # only in the second batch
     code, result = tool.run(*fillers(9))
     reasons = " ".join(result["reasons"])
-    assert code == 2 and set(re.findall(r"filler\d", reasons)) == {"filler8"} and "prose_review_system_manager" in reasons
+    assert code == 2 and set(re.findall(r"filler_\d", reasons)) == {"filler_8"} and "prose_review_system_manager" in reasons
 
 
 def test_reasons_says_which_wording_to_run_again(tool):
@@ -335,7 +335,7 @@ def test_both_batches_have_all_new_wordings_and_none_of_the_old_ones(tool):
 
 
 def test_the_readers_get_the_examples_unchanged_and_no_right_answer(tool):
-    cases = [case("#live", examples=6), case("topic", "It is new here.", new=True)]
+    cases = [case("#live", examples=6), case("new_topic", "It is new here.", new=True)]
     cases[0]["examples"][0]["example"] = text = 'It says "done",\nand links to [[some_page]].'
     briefs = tool.plan(*cases)
     assert [shown["example"] for shown in read_examples(briefs[0]).values()].count(text) == 1
@@ -461,6 +461,37 @@ def test_an_unknown_cost_is_named_and_left_out_of_the_sum(tool, unknown):
     tool.costs = {"claude": 0.1, "codex": 0.2, **unknown}
     code, result = tool.run(case("#live"))
     assert code == 0 and result["cost_usd"] == pytest.approx(0.3) and result["cost_unknown"] == ["agy"]
+
+
+# Names that aren't well formed
+
+
+@pytest.mark.parametrize(
+    ("one", "row", "listed"),
+    [
+        pytest.param(case("user", "New.", new=True), {}, ["user"], id="an ordinary word"),
+        pytest.param(case("agent-pinfo-consumer", "New.", new=True), {}, ["agent-pinfo-consumer"], id="words joined by hyphens"),
+        pytest.param(case("pinfo consumer", "New.", new=True), {}, ["pinfo consumer"], id="a space"),
+        pytest.param(case("root__cause", "New.", new=True), {}, ["root__cause"], id="a double underscore inside"),
+        pytest.param(case("user"), {"[+SUGGESTED_INS:user]": "[+SUGGESTED_INS:Someone.]"}, ["user"], id="its row is only a pending suggestion"),
+        pytest.param(case("user"), {"user": "Someone."}, None, id="an ordinary word whose row is accepted"),
+        pytest.param(case("NN_user", "New.", new=True), {}, None, id="NN_ in front"),
+        pytest.param(case("#not_user_approved", "New.", new=True), {}, None, id="# in front"),
+        pytest.param(case("$raw", "New.", new=True), {}, None, id="$ in front"),
+        pytest.param(case("__test", "New.", new=True), {}, None, id="__ in front"),
+        pytest.param(case("root_cause", "New.", new=True), {}, None, id="an underscore inside"),
+        pytest.param(case("user", "New.", names=["user", "NN_user"]), {}, None, id="one of two names is well formed"),
+    ],
+)
+def test_a_new_term_without_a_well_formed_name_is_listed_and_the_readers_still_run(tool, one, row, listed):
+    """In a real run that is a finding, although every answer is right. A dry run lists it too."""
+    tool.text = glossary(ROWS | row)
+    code, result = tool.run(one)
+    assert code == int(bool(listed)) and len(tool.calls) == 3
+    found = result["names_not_well_formed"]
+    assert [(each["term"], each["names"]) for each in found] == ([(one["term"], listed)] if listed else [])
+    assert all("naming__AA" in each["problem"] and each["likely_name"].strip() for each in found)
+    assert tool.run(one, options=["--dry_run"])[1]["names_not_well_formed"] == found
 
 
 # Errors, and what it writes

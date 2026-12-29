@@ -100,7 +100,7 @@ _GITHUB_FOLDER_WRITE = re.compile(r"\bgit\b[^|;&]*\bpush\b|\bgh\s+api\b[^|;&]*\.
 # launcher as that user; any other command run as it (a shell, cat, a mint) is worth a look.
 _MERGE_GATE_USER_SWITCH = re.compile(r"\b(sudo|su|runuser|machinectl)\b[^|;&]*?(-u\s*|--user[=\s]|\s)nn-merge-gate\b(?!\.)")
 _LAUNCHER_PATH = r"(\s+-[nH])*\s+/usr/local/bin/nn-merge-gate"
-# store_agy_token isn't here: only the user runs it. The names with - in place of _, review and needed-reviews are the old ones, which still work.
+# store_codex_token and store_agy_token aren't here: only the user runs them. The names with - in place of _, review and needed-reviews are the old ones, which still work.
 _LAUNCHER_VERB = (
     r"(review|needed-reviews|run_reviews|merge|(claude|codex|agy)[-_]review|review[-_]replay|validate[-_]app[-_]keys|validate[-_]agy[-_]sign[-_]in)\b"
 )

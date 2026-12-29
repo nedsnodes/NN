@@ -7,6 +7,8 @@ import sys
 from collections.abc import Sequence
 from dataclasses import dataclass
 
+from nn.pinfo.prose_review.cold_read.run_cold_read.message_sections import MessageSection
+
 WRITING_GUIDE_READER = "writing_guide"
 SENTENCE_ID = re.compile(r"\[s\d+\]\s?")
 HARM_LEVELS = ("wrong_action", "stuck", "lost_time")  # as cold_read_answer_format__prompt.md names them, worst first
@@ -29,6 +31,16 @@ class ColdReadTarget:
     suggested: tuple[tuple[int, int], ...] = ()  # where text is only suggested, as (start, end); empty where a deletion is suggested
     owner: str | None = None  # whose glossary the readers get beside NN_glossary
     owner_problem: str | None = None  # why nn-gdocs couldn't tell the owner
+    sections: tuple[MessageSection, ...] = ()  # the messages, if it is a file of messages
+
+
+@dataclass(frozen=True)
+class ReaderFindings:
+    """What one reader found, the most harmful first by its own judgment."""
+
+    reader: str
+    section: MessageSection | None  # the message that it read, in a file of messages
+    findings: list[dict]
 
 
 def clean_anchor(anchor: object) -> str:
@@ -77,14 +89,16 @@ def note_repeated_findings(findings: Sequence[dict], last_findings: Sequence[dic
     return [{**f, "repeated": any(is_same_finding(f, last) for last in last_findings)} for f in findings]
 
 
-def build_doc_change_list(findings_by_reader: dict[str, list[dict]], target: ColdReadTarget, *, zero_context: bool = False) -> tuple[list[dict], list[dict]]:
+def build_doc_change_list(answers: Sequence[ReaderFindings], target: ColdReadTarget, *, zero_context: bool = False) -> tuple[list[dict], list[dict]]:
     """Comment changes (overlapping spans merged) and the findings that could not be placed, both with the most harmful first.
 
-    A finding that note_repeated_findings calls repeated ends with REPEATED_MARK.
+    A finding that note_repeated_findings calls repeated ends with REPEATED_MARK. A quote is looked for in the whole text, also if its reader saw only one
+    section, because nn-gdocs needs a quote that the doc has only once.
     """
     placed, unplaced = [], []
-    for reader, findings in findings_by_reader.items():
-        for position, f in enumerate(findings):
+    for answer in answers:
+        reader = answer.reader
+        for position, f in enumerate(answer.findings):
             harm = f.get("harm")
             # A finding whose reader named no known harm stands in the middle, so that it is neither pushed forward nor lost at the end.
             rank = (HARM_LEVELS.index(harm if harm in HARM_LEVELS else "stuck"), position)
@@ -95,6 +109,7 @@ def build_doc_change_list(findings_by_reader: dict[str, list[dict]], target: Col
             if not isinstance(where, str) and touches_suggestion(*where, target):
                 where = "the quote holds text that is only suggested, or runs across a suggested deletion, and nn-gdocs can't place a comment there"
             if isinstance(where, str):
+                where += f". The finding is about the section {answer.section.name}" if answer.section else ""
                 unplaced.append((rank, {"from_writing_guide": reader == WRITING_GUIDE_READER, "anchor": f.get("anchor"), "problem": problem, "reason": where}))
                 continue
             placed.append((where[0], where[1], rank, f"{build_comment_start(reader, zero_context=zero_context)}{problem}"))

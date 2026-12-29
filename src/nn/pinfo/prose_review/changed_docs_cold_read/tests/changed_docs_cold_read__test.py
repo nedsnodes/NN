@@ -63,6 +63,8 @@ class World:
     def __init__(self, home: Path, capsys: pytest.CaptureFixture[str]) -> None:
         self.home, self.capsys, self.now = home, capsys, NOW
         self.texts: dict[str, str] = {}  # by name; a doc's ID is ID-NAME
+        self.marked_texts: dict[str, str] = {}  # the texts with their pending suggestions marked, for the docs that have any
+        self.suggestions: dict[str, list[str]] = {}  # the text of each pending suggestion of these docs; of a link, only its words
         self.owners: dict[str, str | None] = {}  # tools_manager for every other doc
         self.folders: dict[str, str] = {}  # tools for every other doc
         self.exempt_docs: set[str] = set()
@@ -81,6 +83,7 @@ class World:
         self.checks: set[str] = set()  # the docs for which check_cold_read was called
         self.quick_findings: dict[str, list[dict]] = {}
         self.failing_quick: set[str] = set()  # the docs whose quick read fails
+        self.unreadable: set[str] = set()  # the docs for which nn-gdocs read fails
         self.reads: list[tuple[str, str]] = []  # each doc, and quick, fast or full
         self.notices: list[tuple[str, str]] = []
         self.refused: list[list[str]] = []  # commands that the job must not give nn-gdocs
@@ -133,8 +136,15 @@ class World:
             return 0, {"output_state": "ok", "files": [self._listed(name, "--drive_values" in words) for name in self.texts]}
         (name,) = (word.removeprefix("ID-") for word in words if word.startswith("ID-"))
         text = self.texts[name]
+        if words[0] == "read" and name in self.unreadable:
+            return 2, {"output_state": "error", "reasons": ["Google doesn't answer"]}
         if words[0] == "read":
-            return 0, {"output_state": "ok", "title": name, "text": text, "owner": self.owners.get(name, "tools_manager")}
+            marked = self.marked_texts.get(name, text)
+            if "--link_addresses" not in words:  # then a link to an NN doc by its title shows only the title
+                marked = re.sub(r"\[(\w+)\]\(https://docs\.google\.com/[^)]*\)", r"[[\1]]", marked)
+            answer = {"output_state": "ok", "title": name, "text": marked, "owner": self.owners.get(name, "tools_manager")}
+            kinds = {text: "deletion" if f"[-SUGGESTED_DEL:{text}]" in marked else "insertion" for text in self.suggestions.get(name, [])}
+            return 0, answer | {"suggestions": [{"type": kind, "text": text} for text, kind in kinds.items()]}
         options = dict(zip(words[2::2], words[3::2], strict=False))
         if words[0] == "doc_full_review_record" and {"--time"} <= set(options) <= {"--time", "--fingerprint"}:
             assert re.fullmatch(r"[\d-]{10}T\d\d:\d\dZ", options["--time"])
@@ -293,7 +303,6 @@ def test_a_doc_that_is_due_for_a_day_is_read_and_its_owner_gets_the_findings_wor
             comment("Status: #not_user_approved", "What is not_user_approved?", 'Bad name: "not_user_approved".'),
             comment("Parent: tools__AA", "Missing: the owner.", start="Cold read (writing_guide): "),
             comment(OLD_LINE, "Wrong reader: this is for testers.", start="Cold read (writing_guide): "),
-            comment("New line a__notes 2", "b__notes has no link."),
             comment(f"| {OLD_LINE} | New line a__notes 0. |", "Which row?"),
         ],
         [
@@ -871,10 +880,15 @@ def test_after_three_failed_quick_reads_in_a_row_the_run_starts_no_more(world):
 
 
 def test_every_finding_of_a_quick_read_is_sent(world):
-    """Also those on unchanged text, about a missing link, or without one place in the doc."""
+    """Also those on unchanged text, about a missing link, without one place in the doc, or where Google Docs takes no comment of their own."""
     world.add_doc("a__notes", 48)
     world.add_doc("b__notes", 48)
-    world.texts["a__notes"] += "\nSay it.\nSay it."
+    world.texts["a__notes"] += "\nSay it.\nSay it.\nFirst read b__notes."
+    link = "[b__notes](https://docs.google.com/document/d/ID-b__notes/edit)"
+    marked = world.texts["a__notes"].replace("a__notes 7.", "a__notes[+SUGGESTED_INS: 7].")
+    marked = marked.replace("line a__notes 9.", "line[-SUGGESTED_DEL: of] a__notes 9.")
+    world.marked_texts["a__notes"] = marked.replace("read b__notes.", f"read [+SUGGESTED_INS:{link}].")
+    world.suggestions["a__notes"] = [" 7", " of", "b__notes"]
     world.quick_findings["a__notes"] = [
         quick_finding(OLD_LINE, "It contradicts the change."),
         quick_finding(None, "What is missing?"),
@@ -882,12 +896,16 @@ def test_every_finding_of_a_quick_read_is_sent(world):
         quick_finding("Say it.", "To whom?"),
         quick_finding("New  line a__notes 5.", "Which line?"),  # the reader's quote has other spaces
         quick_finding("New line a__notes 3.", "b__notes has no link."),
+        quick_finding("a__notes 3.", "Why three?"),  # a part of the anchor before it
+        quick_finding("New line a__notes 7.", "Why seven?"),  # a part of it is only suggested
+        quick_finding("read b__notes", "Why first?"),  # the link in it is only suggested
+        quick_finding("New line a__notes 9.", "Why nine?"),  # a deletion is suggested inside it
     ]
     code, output = world.run_quick()
     assert (code, output["output_state"]) == (1, "findings_sent")
     read = {doc["doc"]: (doc["read"], doc["found"], doc["to_send"]) for doc in output["docs_read"]}
-    assert read == {"a__notes": ("quick", 6, 6), "b__notes": ("quick", 0, 0)} and output["cost_usd"] == pytest.approx(0.6)
-    assert output["sent"] == [{"doc": "a__notes", "owner": "tools_manager", "findings": 6}]
+    assert read == {"a__notes": ("quick", 10, 10), "b__notes": ("quick", 0, 0)} and output["cost_usd"] == pytest.approx(0.6)
+    assert output["sent"] == [{"doc": "a__notes", "owner": "tools_manager", "findings": 10}]
     [(owner, notice)] = world.notices
     assert owner == "tools_manager" and "record_taken ID-a__notes" in notice and kind_said(notice, "a__notes") == "quick" and "ID-b__notes" not in notice
     [findings_file] = (world.home / ".local/state/changed_docs_cold_read/findings").iterdir()
@@ -895,7 +913,7 @@ def test_every_finding_of_a_quick_read_is_sent(world):
     found = {finding["text"]: finding for finding in json.loads(findings_file.read_text())}
     placed = {text: (finding["op"], finding["find"]) for text, finding in found.items() if not finding.get("not_placed_because")}
     assert placed == {"It contradicts the change.": ("comment", OLD_LINE), "b__notes has no link.": ("comment", "New line a__notes 3.")}
-    assert {*found} - {*placed} == {"What is missing?", "Which one?", "To whom?", "Which line?"}
+    assert {*found} - {*placed} == {"What is missing?", "Which one?", "To whom?", "Which line?", "Why three?", "Why seven?", "Why first?", "Why nine?"}
 
 
 @pytest.mark.parametrize(
@@ -951,6 +969,18 @@ def test_a_quick_read_that_gives_nothing_does_not_stop_the_next_one(world, probl
     assert problem != "current" or [doc["doc"] for doc in output["docs_read"]] == ["b__notes"]
     world.failing_quick = set()
     assert world.run_quick(minutes_later=120)[0] == 0 and world.reads == ([("a__notes", "quick")] if fails else [])
+
+
+def test_a_doc_that_nn_gdocs_cannot_read_gets_its_quick_read_in_the_next_run(world):
+    world.add_doc("a__notes", 48)
+    world.quick_findings["a__notes"] = [quick_finding("New line a__notes 1.", "Who does this?")]
+    world.unreadable, before = {"a__notes"}, world.read_snapshot("a__notes")
+    code, output = world.run_quick()
+    assert code == 2 and "a__notes" in " ".join(output["reasons"])
+    assert world.reads == world.notices == [] and world.read_snapshot("a__notes") == before
+    world.unreadable = set()
+    assert world.run_quick(minutes_later=120)[0] == 1 and world.reads == [("a__notes", "quick")]
+    assert [owner for owner, _ in world.notices] == ["tools_manager"] and world.sent_findings() == {"a__notes": ["Who does this?"]}
 
 
 def test_while_run_is_going_run_quick_does_nothing(world):
