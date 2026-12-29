@@ -37,6 +37,7 @@ from datetime import datetime
 from pathlib import Path
 
 from nn.common.command_frame__common import ToolArgumentParser, print_tool_output
+from nn.common.json_file__common import append_json_line
 from nn.design_to_main.merge.pull_request_merge.pull_request_merge import GhError, GhRunner, read_pull_request_blockers, run_gh
 from nn.identity_and_security.github_token_mint.github_token_mint import GitHubToken, GitHubTokenMintError, mint_github_token
 from nn.identity_and_security.github_tokens__common import GITHUB_CREDENTIAL_VARIABLES
@@ -226,10 +227,8 @@ def push_pull_request_workflows(
 
 def append_workflow_push_log(log_path: Path, result: PullRequestWorkflowPushResult) -> None:
     """Record a push attempt, whatever its outcome, so every nn-tools push to .github/workflows/ can be traced to this tool."""
-    log_path.parent.mkdir(parents=True, exist_ok=True)
-    line = {"at": datetime.now().astimezone().isoformat(timespec="seconds"), "tool": PULL_REQUEST_WORKFLOW_PUSH_TOOL_NAME, **result.to_json()}
-    with log_path.open("a", encoding="utf-8") as log:
-        log.write(json.dumps(line) + "\n")
+    record = {"at": datetime.now().astimezone().isoformat(timespec="seconds"), "tool": PULL_REQUEST_WORKFLOW_PUSH_TOOL_NAME, **result.to_json()}
+    append_json_line(log_path, record)
 
 
 def run_pull_request_workflow_push_cli(
