@@ -181,6 +181,6 @@ def test_a_check_that_fails_twice_changes_nothing_but_says_what_was_not_compared
     assert [one["anchor"] for one in ran["findings"]] == ["long and stiff"] * reader_finds
     for said in (ran.err, "\n".join(ran["warnings"])):
         assert failure is not NO_ANSWER or NO_ANSWER["reasons"][0] in said
-        [terms] = re.findall(r"glossary_conflict_check ((?:--term (?:'[^']*'|\"[^\"]*\"|\S+) ?)+)", said)
+        [terms] = re.findall(r"glossary_conflict_check (?:--file \S+ )*((?:--term (?:'[^']*'|\"[^\"]*\"|\S+) ?)+)", said)
         split = subprocess.run(["bash", "-c", f"printf '%s\\n' {terms}"], capture_output=True, text=True, check=True).stdout.split()
         assert split[::2] == ["--term"] * 2 and split[1].lstrip("#") == CHANGED[0] and split[3] == CHANGED[1]  # any name of an entry will do

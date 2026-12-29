@@ -479,7 +479,7 @@ def test_an_unknown_cost_is_named_and_left_out_of_the_sum(tool, unknown):
         pytest.param(case("#not_user_approved", "New.", new=True), {}, None, id="# in front"),
         pytest.param(case("$raw", "New.", new=True), {}, None, id="$ in front"),
         pytest.param(case("__test", "New.", new=True), {}, None, id="__ in front"),
-        pytest.param(case("[[root_cause]]", "New.", new=True), {}, None, id="a link to a doc"),
+        pytest.param(case("root_cause", "New.", new=True), {}, None, id="an underscore inside"),
         pytest.param(case("user", "New.", names=["user", "NN_user"]), {}, None, id="one of two names is well formed"),
     ],
 )
