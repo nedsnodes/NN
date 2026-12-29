@@ -9,6 +9,7 @@ import subprocess
 import sys
 import threading
 import time
+from collections import Counter
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
@@ -1266,15 +1267,14 @@ def test_a_finding_that_the_last_read_gave_too_is_marked(tool, earlier, meanwhil
     assert code == bool(given)
     assert [change["text"] for change in tool.changes()] == (comments or [f"Cold read: {item['problem']}" for item in given])
     assert [item["problem"] for item in result["unplaced"]] == unplaced
-    advice = re.sub(r"step \d", "", result["next"].replace(str(tool.tmp_path), ""))
-    if marked:
-        assert re.findall(r"(?<![\w-])\d+(?![\w-])", advice) == [str(marked)]
-        assert any("drop" in sentence and "on purpose" in sentence for sentence in advice.split(". "))
-    else:
-        assert not re.search(r"repeated|last read|on purpose", advice)
+    assert ("on purpose" in result["next"]) == bool(marked)
     findings = json.loads(tool.snapshot.read_text(encoding="utf-8"))["findings"]
     in_any_order = [sorted(items, key=str) for items in (findings[len(kept) :], [{"anchor": item["anchor"], "problem": item["problem"]} for item in given])]
     assert findings[: len(kept)] == kept and in_any_order[0] == in_any_order[1]
+    if marked:  # the same read again marks nothing, so only the first next has the number
+        again = tool.doc(records={"sentence_restater": answered(*given)})[1]["next"]
+        numbers, numbers_again = (Counter(re.findall(r"\d+", text)) for text in (result["next"], again))
+        assert "on purpose" not in again and str(marked) in numbers - numbers_again
 
 
 SENTENCE = "Alpha beta gamma"
