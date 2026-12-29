@@ -964,7 +964,7 @@ def add_waiting(
         else:
             suggestions.append({"suggestionId": entry["id"], "summaryText": entry["on"], **posts})
     drive.add(*comments, doc_id=doc_id, title=f"Page {doc_id}", suggestion_threads=tuple(suggestions))
-    header = f"Parent: x · {f'Owner: {owner} · ' if owner else ''}Status: #raw\n\n"
+    header = f"Parent: x · {f'Owner: {owner} · ' if owner else ''}Status: #not_user_approved\n\n"
     listed = [{name: value for name, value in entry.items() if name != "by"} for entry in threads]
     drive.docs[doc_id] |= {"text": f"{header}---\n\nOwner: quoted_manager\n", "header_before_first_hr": header, "threads_awaiting_agent": listed}
     drive.docs[doc_id]["notified_agents"] = list(notified)
@@ -1039,9 +1039,9 @@ def test_while_a_new_owner_is_only_suggested_the_present_one_counts(drive: Drive
 @pytest.mark.parametrize(
     "header",
     [
-        "[+SUGGESTED_INS:Parent: [[x_y__AA]] · Owner: agy ·] Owner: tools_manager · Status: #raw",
-        "[+SUGGESTED_INS:Parent: [x](https://example.com/x) · Owner: agy · ]Owner: tools_manager · Status: #raw",
-        "Parent: x · Owner: tools_manager[-SUGGESTED_DEL: · Related: [[y__AA]]][+SUGGESTED_INS: · Related: [z] · Owner: agy] · Status: #raw",
+        "[+SUGGESTED_INS:Parent: [[x_y__AA]] · Owner: agy ·] Owner: tools_manager · Status: #not_user_approved",
+        "[+SUGGESTED_INS:Parent: [x](https://example.com/x) · Owner: agy · ]Owner: tools_manager · Status: #not_user_approved",
+        "Parent: x · Owner: tools_manager[-SUGGESTED_DEL: · Related: [[y__AA]]][+SUGGESTED_INS: · Related: [z] · Owner: agy] · Status: #not_user_approved",
     ],
 )
 def test_a_suggestion_with_brackets_in_it_does_not_hide_the_present_owner(drive: Drive, header: str) -> None:

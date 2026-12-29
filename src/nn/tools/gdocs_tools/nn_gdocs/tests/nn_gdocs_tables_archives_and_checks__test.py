@@ -1105,9 +1105,9 @@ def test_words_changed_in_a_header_line_on_what_to_read_need_no_new_cold_read(fo
 
 
 def test_a_pending_line_break_in_the_header_does_not_hide_that_a_cold_read_is_due(folder, run_command, cold_read_line) -> None:
-    folder.add(folder.text("Parent: x · #raw"), folder.text("\n", inserted_by="suggest.a"), folder.text(f" Related: a\n{OLD_TEXT}\n"), title="Page").drive = {
-        "parents": [folder.nn_folder_id]
-    }
+    folder.add(
+        folder.text("Parent: x · #not_user_approved"), folder.text("\n", inserted_by="suggest.a"), folder.text(f" Related: a\n{OLD_TEXT}\n"), title="Page"
+    ).drive = {"parents": [folder.nn_folder_id]}
     _save_cold_read("Another", "")
     assert run_command("check_cold_read", folder.doc_id).state == "never" and cold_read_line()
 

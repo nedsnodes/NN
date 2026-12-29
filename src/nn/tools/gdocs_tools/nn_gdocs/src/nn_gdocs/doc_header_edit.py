@@ -275,13 +275,13 @@ def plan_header_value(raw: dict[str, Any], pattern: re.Pattern[str], new_text: s
     return _edit_in_line(line, first, last, new_text)
 
 
-_STATUS_TAG_RE = re.compile(r"(?<![\w-])#(?:raw|placeholder|live|aspirational)(?![\w-])")
+_STATUS_TAG_RE = re.compile(r"(?<![\w-])#(?:not_user_approved|raw|placeholder|live|aspirational)(?![\w-])")
 
 
 def plan_status_tag(raw: dict[str, Any], tag: str | None) -> list[HeaderEdit]:
     """The edits that put #live or #aspirational (tag, without the #) in the header, in place of the doc's status tag if it has one, or that take such a tag away.
 
-    A new tag stands in front of #edit or #suggest, or else at the end of the first header line. When a tag goes, #raw takes its place behind "Status:", or
+    A new tag stands in front of #edit or #suggest, or else at the end of the first header line. When a tag goes, #not_user_approved takes its place behind "Status:", or
     where the line would be empty.
     """
     lines = _own_header_lines(raw)
@@ -291,9 +291,11 @@ def plan_status_tag(raw: dict[str, Any], tag: str | None) -> list[HeaderEdit]:
             "the tag that says whether the doc is approved can't be changed directly, because a pending suggestion splits a header line; settle it first"
         )
     if len(found) > 1:
-        raise HeaderEntryError("the header has more than one of the tags #raw, #placeholder, #live and #aspirational; leave only the doc's own first")
+        raise HeaderEntryError(
+            "the header has more than one of the tags #not_user_approved, #placeholder, #live and #aspirational; leave only the doc's own first"
+        )
     if tag is None:
-        if not found or found[0][1][0] in ("#raw", "#placeholder"):
+        if not found or found[0][1][0] in ("#not_user_approved", "#raw", "#placeholder"):
             return []
         line, m = found[0]
         first, last = _entry_span(m.string, m)
@@ -302,7 +304,7 @@ def plan_status_tag(raw: dict[str, Any], tag: str | None) -> list[HeaderEdit]:
         first = next((i for i in range(m.start(), first, -1) if ends[i - 1] != starts[i]), first)
         last = next((i for i in range(m.end(), last) if ends[i - 1] != starts[i]), last)
         is_needed = "Status:" in m.string or not (m.string[:first] + m.string[last:]).strip()
-        return [_edit_in_line(line, *m.span(), "#raw") if is_needed else _edit_in_line(line, first, last, "")]
+        return [_edit_in_line(line, *m.span(), "#not_user_approved") if is_needed else _edit_in_line(line, first, last, "")]
     if found:
         line, m = found[0]
         return [] if m[0] == f"#{tag}" else [_edit_in_line(line, *m.span(), f"#{tag}")]
