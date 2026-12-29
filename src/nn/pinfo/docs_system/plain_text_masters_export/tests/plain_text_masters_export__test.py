@@ -167,13 +167,18 @@ def test_a_file_changed_only_in_git_is_reported_and_never_rewritten(setup: Setup
     assert output["changed_only_in_git"] == [ONE]
     assert output["files"] == sorted([ONE, TWO, MERGE] if arguments == ["--check"] else [TWO, MERGE])
     (reason,) = [reason for reason in output["reasons"] if "changed only in Git" in reason]
-    assert ONE in reason
+    assert ONE in reason and "--master_is_right" in reason
     written = {} if arguments else {TWO: "new\n", MERGE: "new\n"}
     assert {path: (setup.repo / path).read_text() for path in FILES} == {**before, **written}
     if not arguments:  # now only ONE differs
-        code, output = setup.run()
-        assert (code, output["output_state"], output["changed"], output["files"]) == (1, "partly_exported", False, [])
-        assert (setup.repo / ONE).read_text() == "third\n"
+        for options in ([], ["--master_is_right", TWO]):
+            code, output = setup.run(*options)
+            assert (code, output["output_state"], output["changed"], output["files"]) == (1, "partly_exported", False, [])
+            assert (setup.repo / ONE).read_text() == "third\n"
+        code, output = setup.run("--master_is_right", ONE)
+        assert (code, output["output_state"], output["changed"], output["files"]) == (0, "exported", True, [ONE])
+        assert output["changed_only_in_git"] == []
+        assert (setup.repo / ONE).read_text() == OLD
 
 
 # Titles
