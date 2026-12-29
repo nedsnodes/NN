@@ -1,0 +1,11 @@
+[Unit]
+Description=Daily, look for maintenance jobs that have silently stopped
+
+[Timer]
+# 08:30 PST, after the daily jobs that it looks at
+OnCalendar=*-*-* 16:30:00 UTC
+RandomizedDelaySec=300
+Persistent=true
+
+[Install]
+WantedBy=timers.target
