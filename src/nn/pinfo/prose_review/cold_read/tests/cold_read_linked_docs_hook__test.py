@@ -640,7 +640,10 @@ def test_a_second_read_in_the_session_gets_its_own_fixes(home):
     assert home.snapshot()["text"] == "Fixed again."
 
 
-QUICK_MOVES, TEXT_MOVES = {"quick_read_text": "Text now.", "quick_read_fixes_included": True}, {"text": "Text now.", "fixes_included": True}
+QUICK_MOVES, TEXT_MOVES = (
+    {"text_at_changed_paragraphs_cold_read": "Text now.", "quick_read_fixes_included": True},
+    {"text": "Text now.", "fixes_included": True},
+)
 
 
 @pytest.mark.parametrize(
@@ -648,13 +651,13 @@ QUICK_MOVES, TEXT_MOVES = {"quick_read_text": "Text now.", "quick_read_fixes_inc
     [
         ({"session": "s0", "fixes_included": True}, "s1", QUICK_MOVES),
         ({"session": "s1"}, "s1", QUICK_MOVES | TEXT_MOVES),
-        ({"session": "s0"}, "s0", TEXT_MOVES | {"quick_read_text": "Text now."}),
+        ({"session": "s0"}, "s0", TEXT_MOVES | {"text_at_changed_paragraphs_cold_read": "Text now."}),
     ],
     ids=["another session made the whole read", "it made the whole read too", "the first stop of the session that made only the whole read"],
 )
 def test_the_fixes_after_a_quick_read_move_its_text_once(home, whole_read, stops, moves):
-    """s1 made the quick read. A quick_read_text goes along when text moves."""
-    before = home.save_snapshot(**whole_read, quick_read_text="Text as read quickly.", quick_read_at=READ_AT, quick_read_session_id="s1")
+    """s1 made the quick read. A text_at_changed_paragraphs_cold_read goes along when text moves."""
+    before = home.save_snapshot(**whole_read, text_at_changed_paragraphs_cold_read="Text as read quickly.", quick_read_at=READ_AT, quick_read_session_id="s1")
     home.docs["DOC1"] = due("changed_a_little")
     home.stop("Fixed.", session="s2")
     assert home.snapshot() == before

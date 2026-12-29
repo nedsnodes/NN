@@ -72,7 +72,7 @@ def save_snapshot(tool, **more):
 
 
 def quick_read(text, at="2026-12-25T19:00:00+00:00", session="s1"):
-    return {"quick_read_text": join(text), "quick_read_at": at, "quick_read_session_id": session}
+    return {"text_at_changed_paragraphs_cold_read": join(text), "quick_read_at": at, "quick_read_session_id": session}
 
 
 FIXED = quick_read(FIRST) | {"quick_read_fixes_included": True}
@@ -189,7 +189,7 @@ def test_what_others_do_during_a_quick_read_is_kept(tool, meanwhile):
     tool.answer = answer
     assert tool.run_doc().code == 0
     if meanwhile == "an edit":
-        assert json.loads(tool.snapshot.read_text(encoding="utf-8"))["quick_read_text"] == join(FIRST)
+        assert json.loads(tool.snapshot.read_text(encoding="utf-8"))["text_at_changed_paragraphs_cold_read"] == join(FIRST)
     else:
         assert tool.snapshot.read_bytes() == left[0]
 
@@ -295,4 +295,4 @@ def test_a_changed_message_of_a_doc_is_read_whole(tool, changed, message):
     assert ran.code == 0 and ran.page_calls == []
     [brief] = ran.calls
     assert [number for number, text in enumerate(plain) if text in brief] == message
-    assert json.loads(tool.snapshot.read_text(encoding="utf-8"))["quick_read_text"] == join(plain)
+    assert json.loads(tool.snapshot.read_text(encoding="utf-8"))["text_at_changed_paragraphs_cold_read"] == join(plain)

@@ -100,7 +100,7 @@ def count(world, pieces):
     """How often a trial says that each piece was seen."""
     world.commit({tool_path("a"): source(pieces)})
     world.verdicts = dict.fromkeys(pieces, "guessed")
-    seen = {finding["message"]: finding["times_seen"] for finding in world.run("--program", tool_path("a"))["findings"]}
+    seen = {finding["message"]: finding["times_seen_at_most"] for finding in world.run("--program", tool_path("a"))["findings"]}
     return [seen[piece] for piece in pieces]
 
 
@@ -254,7 +254,7 @@ def test_when_a_record_holds_a_piece(world, transcripts, code, said, times):
     [[piece]] = world.batches()
     world.verdicts[piece] = "guessed"
     [finding] = world.run("--program", tool_path("a"))["findings"]
-    assert finding["times_seen"] == times
+    assert finding["times_seen_at_most"] == times
 
 
 @pytest.mark.parametrize("machines", [(), ("ned-box",), ("mac",), ("ned-box", "mac")], ids=lambda machines: " and ".join(machines) or "none")
@@ -266,7 +266,7 @@ def test_missing_transcripts_are_a_warning(world, machines):
     world.add(a=1)
     world.verdicts[piece] = "misled"
     ran = world.run()
-    assert ran.code == 1 and ran["findings"][0]["times_seen"] == len(machines)
+    assert ran.code == 1 and ran["findings"][0]["times_seen_at_most"] == len(machines)
     assert bool(ran["warnings"]) == (len(machines) < 2)
 
 
@@ -285,14 +285,14 @@ def test_a_guessed_finding_waits_until_its_message_was_seen_5_times(world, trans
     transcripts.see(piece, 1)
     planned = world.run("--dry_run")
     ran = world.run()
-    assert ran.code == 1 and [(found["message"], found["times_seen"]) for found in ran["findings"]] == [(piece, 5)]
+    assert ran.code == 1 and [(found["message"], found["times_seen_at_most"]) for found in ran["findings"]] == [(piece, 5)]
     assert planned.code == 1 and planned["findings_to_send"] == [ran["findings"][0]["id"]] and planned["changed"] is True
     assert world.calls == [] and len(world.notices) == 1
     assert world.run().code == 0 and world.notices == []
 
 
 @pytest.mark.parametrize(
-    ("counts", "verdict", "times_seen", "sent"),
+    ("counts", "verdict", "times_seen_at_most", "sent"),
     [
         pytest.param({"The first piece of it": 9, "The second piece of it": 5}, "guessed", 5, True, id="9 and 5"),
         pytest.param({"The first piece of it": 9, "The second piece of it": 4}, "guessed", 4, False, id="9 and 4"),
@@ -301,16 +301,16 @@ def test_a_guessed_finding_waits_until_its_message_was_seen_5_times(world, trans
         pytest.param({NOT_COUNTED: 9}, "misled", 0, True, id="misled, none that is counted"),
     ],
 )
-def test_a_message_was_seen_as_often_as_its_rarest_counted_piece(world, transcripts, counts, verdict, times_seen, sent):
+def test_a_message_was_seen_as_often_as_its_rarest_counted_piece(world, transcripts, counts, verdict, times_seen_at_most, sent):
     for piece, times in counts.items():
         transcripts.see(piece, times)
     world.commit({tool_path("a"): source(list(counts))})
     world.messages = [tuple(counts)]
     world.verdicts[" ".join(counts)] = verdict
     [found] = world.run("--program", tool_path("a"))["findings"]
-    assert found["times_seen"] == times_seen
+    assert found["times_seen_at_most"] == times_seen_at_most
     ran = world.run()
-    assert ran.code == sent and [found["times_seen"] for found in ran["findings"]] == [times_seen] * sent and len(world.notices) == sent
+    assert ran.code == sent and [found["times_seen_at_most"] for found in ran["findings"]] == [times_seen_at_most] * sent and len(world.notices) == sent
 
 
 def test_a_waiting_guessed_finding_is_dropped_when_one_of_its_pieces_is_gone_from_main(world, transcripts):
@@ -490,7 +490,7 @@ def test_which_case_the_reader_gets_of_a_message_with_several_pieces(world, tran
     ],
 )
 def test_which_pieces_outside_the_batch_are_the_messages_too(world, transcripts, where, other, times, whole, taken, sent):
-    """The first call can't give them, but the message's text shows them. They decide on times_seen, the real case and the line."""
+    """The first call can't give them, but the message's text shows them. They decide on times_seen_at_most, the real case and the line."""
     transcripts.see(f"CASE-OF-GIVEN {FIRST}", 9, days_ago=1)
     transcripts.see(f"CASE-OF-OTHER {filled_in(other)}", times, days_ago=2)
     if where == "another batch":
@@ -510,7 +510,7 @@ def test_which_pieces_outside_the_batch_are_the_messages_too(world, transcripts,
     world.spoil(LIST, "it", show_the_whole_message)
     world.verdicts[whole] = "guessed"
     ran = world.run()
-    assert [(found["message"], found["times_seen"], found["line"]) for found in ran["findings"]] == ([(whole, *sent)] if sent else [])
+    assert [(found["message"], found["times_seen_at_most"], found["line"]) for found in ran["findings"]] == ([(whole, *sent)] if sent else [])
     [brief] = [call.brief for call in world.calls if call.kind == READ and whole in call.given.values()]
     assert [name for name in ("CASE-OF-GIVEN", "CASE-OF-OTHER") if name in brief] == ["CASE-OF-OTHER" if taken else "CASE-OF-GIVEN"]
 
@@ -523,7 +523,7 @@ def test_a_piece_of_which_the_message_holds_only_the_longest_part_is_not_the_mes
     world.commit({tool_path("a"): source([NO_APPROVAL, APPROVAL])})
     world.verdicts[as_piece(APPROVAL)] = "guessed"
     ran = world.run()
-    assert ran.code == 1 and [(found["times_seen"], found["line"]) for found in ran["findings"]] == [(9, 3)]
+    assert ran.code == 1 and [(found["times_seen_at_most"], found["line"]) for found in ran["findings"]] == [(9, 3)]
 
 
 # Nothing secret gets out
@@ -539,7 +539,7 @@ def test_secrets_the_command_and_distant_text_stay_in_the_transcript(world, tran
     world.add(a=1)
     world.verdicts[piece] = "guessed"
     ran = world.run()
-    assert ran.code == 1 and ran["findings"][0]["times_seen"] == 5
+    assert ran.code == 1 and ran["findings"][0]["times_seen_at_most"] == 5
     written = [text.decode(errors="replace") for name, text in read_tree(world.home).items() if not name.startswith(kept_out)]
     texts_out = [call.brief for call in world.calls] + [text for _, text in world.notices] + [json.dumps(ran)] + written
     assert [word for word in (in_command, in_result, FAR_AWAY) if any(word in text for text in texts_out)] == []

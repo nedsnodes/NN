@@ -1,12 +1,12 @@
-"""Tests of doc_change_list_words_count (prose_review__contract, section 7), with a fake nn-gdocs that knows a few docs."""
+"""Tests of page_growth_check (prose_review__contract, section 7), with a fake nn-gdocs that knows a few docs."""
 
 import itertools
 import json
 import re
 
 import pytest
+from nn.pinfo.prose_review.page_growth_check.page_growth_check import main
 
-from nn.pinfo.prose_review.doc_change_list_words_count.doc_change_list_words_count import main
 from nn.pinfo.prose_review.tests.live_glossary__common import nn_gdocs_result
 
 COMMENT = {"op": "comment", "find": "word", "text": "Cold read: these are five words"}
@@ -94,7 +94,7 @@ def test_the_words_of_each_change_that_counts_and_their_sum(tool, options, accou
         {"op": "replace", "find": "not on the page", "text": "it counts all the same"},
     ]
     code, result = tool.run(changes, "--doc", "Page A", *options)
-    assert code == 0 and result["output_state"] == "within_limit" and result["table_changes_not_counted"] == 2
+    assert code == 0 and result["output_state"] == "within_limit" and result["table_changes_with_text_not_counted"] == 2
     counted = [(6, 6, None), (4, 3, "an anchor of any length"), (5, 3, "anchor"), (1, 2, "three old words")]
     counted += [(12, 1, "not on the page"), (3, -2, "all gone"), (2, -4, "this one takes out six words")]
     assert result["pages"] == [
@@ -126,7 +126,7 @@ def test_the_limit_is_3_percent_rounded_down(tool, changes, code, pages, not_cou
     got, result = tool.run(changes)
     assert got == code and result["output_state"] == ("over_limit" if code else "within_limit")
     assert [tuple(page[field] for field in NUMBERS) for page in result["pages"]] == pages
-    assert result["table_changes_not_counted"] == not_counted
+    assert result["table_changes_with_text_not_counted"] == not_counted
 
 
 def test_which_page_each_change_is_for(tool):

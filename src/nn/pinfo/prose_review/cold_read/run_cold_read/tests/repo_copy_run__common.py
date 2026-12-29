@@ -86,7 +86,7 @@ def main():
         if "--system-prompt-file" in cmd:
             context = Path(cmd[cmd.index("--system-prompt-file") + 1]).read_text(encoding="utf-8")
         given = kwargs["input"]
-        reader = "sentence_restater" if "[s1]" in given else "writing_guide" if GUIDE_MARK in context + given else "defect_hunt"
+        reader = "sentence_restater" if "[s1]" in given else "writing_guide_checker" if GUIDE_MARK in context + given else "defect_hunt"
         with lock:
             is_second_hunt = reader == "defect_hunt" and any(call["reader"] == reader for call in calls)
             calls.append({"reader": reader, "context": context, "input": given})
