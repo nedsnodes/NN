@@ -15,9 +15,9 @@ import json
 import os
 import subprocess
 import sys
-import tempfile
 from pathlib import Path
 
+from nn.common.atomic_file_write__common import write_file_atomically
 from nn.design_to_main.git_and_github.git_hooks_install.git_hook_check import REFUSED
 
 TOOL_NAME = "git_hooks_install"
@@ -39,13 +39,6 @@ python3 "$check" {hook} "$@"
 
 def git(repo: Path, *arguments: str) -> subprocess.CompletedProcess:
     return subprocess.run(["git", "-C", str(repo), *arguments], capture_output=True, text=True, check=False)
-
-
-def write_executable_atomically(path: Path, text: str) -> None:
-    with tempfile.NamedTemporaryFile("w", dir=path.parent, prefix=f".{path.name}.", delete=False, encoding="utf-8") as new_file:
-        new_file.write(text)
-    os.chmod(new_file.name, 0o755)
-    os.replace(new_file.name, path)
 
 
 def install_git_hooks(repo: Path, *, dry_run: bool) -> dict:
@@ -73,7 +66,7 @@ def install_git_hooks(repo: Path, *, dry_run: bool) -> dict:
         result["written"].append(str(path))
         if not dry_run:
             folder.mkdir(exist_ok=True)
-            write_executable_atomically(path, text)
+            write_file_atomically(path, text, 0o755)
     return result
 
 

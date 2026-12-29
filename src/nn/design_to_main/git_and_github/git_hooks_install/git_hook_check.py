@@ -119,8 +119,9 @@ def commit_refusal(agent_name: str | None, worktrees_folder: Path) -> str | None
     if branch_agent(branch) is None and (agent_name or is_worktree):
         return (
             f"the branch {branch} isn't named AGENT/TASK, so nobody can tell whose it is.\n"
-            f"If you made it, rename it, then commit again: git branch --move {branch} {me}/TASK\n"
-            f"If you didn't, make your own from here, which keeps your changes: git switch --create {me}/TASK"
+            f"If you or your subagent made it for your own work, rename it, then commit again: git branch --move {branch} {me}/TASK\n"
+            f"If it was already here or on GitHub when you switched to it, or you can't tell, don't rename it, because another agent may need it "
+            f"under that name. Make your own from here, which keeps your changes, then commit again: git switch --create {me}/TASK"
         )
     return None
 
