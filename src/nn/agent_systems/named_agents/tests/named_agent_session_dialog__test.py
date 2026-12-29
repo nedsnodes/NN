@@ -2,10 +2,8 @@ import json
 
 import pytest
 
-from nn.agent_systems.named_agents.named_agent_session_dialog import (
-    LAUNCH_PROVENANCE_PROMPT_FILE,
-    read_session_dialog,
-)
+from nn.agent_systems.named_agents.named_agent_session_dialog import read_session_dialog
+from nn.agent_systems.named_agents.named_agent_start_inputs import NAMED_AGENT_FIRST_PROMPT_PROVENANCE_FILE
 
 HUMAN = {"kind": "human"}
 
@@ -110,7 +108,7 @@ def test_what_the_agent_sent_a_subagent_later_is_kept_with_its_name(read, report
 
 
 def test_everything_a_program_wrote_is_left_out(read):
-    provenance = LAUNCH_PROVENANCE_PROMPT_FILE.read_text(encoding="utf-8")
+    provenance = NAMED_AGENT_FIRST_PROMPT_PROVENANCE_FILE.read_text(encoding="utf-8")
     dialog = read(
         user(f"Start up as trial.\n\nthe old handoff doc\n\n{provenance}"),
         user("This session is being continued from a previous one", isCompactSummary=True, origin=None),

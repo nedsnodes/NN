@@ -15,6 +15,7 @@ import pytest
 
 from nn.agent_systems.agent_memory.user_decision_check.user_decision_check import UserDecisionCheckPaths, main, run_user_decision_check
 from nn.agent_systems.mini_agents.mini_agent_start.mini_agent_start import run_mini_agent_start_cli
+from nn.agent_systems.tests.claude_terminals__common import RECONNECT_RECORD, type_line_to_go_on
 from nn.common.tests.claude_output__common import claude_output
 
 NOW = datetime(2026, 12, 26, 20, tzinfo=UTC)
@@ -424,6 +425,11 @@ def test_a_message_that_the_session_never_read_counts_as_typed(world):
     world.chat(writes("Working.", OLD), queues("Always use tabs.", OLD + hours(1)))
     assert world.check()["checked"] == [{"agent": TRIAL, "messages": 1}]
     assert "Always use tabs." in world.briefs[0] and world.state() == (OLD + hours(1), 0)
+
+
+def test_what_named_agents_reconnect_and_continue_types_does_not_count_as_typed(world):
+    world.chat({**RECONNECT_RECORD, "timestamp": stamp(OLD)}, types(type_line_to_go_on(), OLD))
+    assert world.check()["output_state"] == "nothing_to_check"
 
 
 def test_a_message_of_only_images_does_not_count_as_typed(world):

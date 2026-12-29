@@ -1,0 +1,361 @@
+"""The promises in section 18 of agent_systems__contract, with fake terminals."""
+
+import json
+import re
+import subprocess
+import sys
+
+import pytest
+
+from nn.agent_systems.named_agents.named_agents_reconnect_and_continue import main
+from nn.agent_systems.tests.claude_terminals__common import (
+    END_OF_THE_LINE,
+    MENU,
+    MENU_WITH_THE_SIGN,
+    NEVER,
+    NOW,
+    RECONNECT,
+    answer,
+    api_error,
+    claude_terminals,
+    notification,
+)
+
+HOUR, DAY = 60, 24 * 60  # in minutes, as check takes them
+DISCONNECTED = {"bridgeSessionId": None}
+
+
+@pytest.fixture
+def trial():
+    with claude_terminals() as machine:
+        yield machine
+
+
+def is_line_to_go_on(text):
+    return text.endswith(END_OF_THE_LINE) and "\n" not in text
+
+
+def assert_got(terminal, *kinds):
+    """The session got exactly these, in this order: reconnect or go_on."""
+    assert ["reconnect" if text == RECONNECT else "go_on" if is_line_to_go_on(text) else text for text in terminal.texts()] == list(kinds)
+
+
+def test_every_session_gets_what_it_lacks_once(trial):
+    disconnected = trial.add("lost", bridgeSessionId=...)
+    stopped = trial.add("halted", api_error())
+    both = [trial.add("lost_and_halted", api_error(), **DISCONNECTED), trial.add("nn-leader", api_error(), in_config=False, **DISCONNECTED)]
+    trial.add("healthy")
+    for terminal in trial.terminals:
+        terminal.works_on = True
+    result = trial.check()
+    assert_got(disconnected, "reconnect")
+    assert_got(stopped, "go_on")
+    for terminal in both:
+        assert_got(terminal, "reconnect", "go_on")
+    assert sorted(result["reconnected"]) == ["lost", "lost_and_halted", "nn-leader"] and sorted(result["continued"]) == [
+        "halted",
+        "lost_and_halted",
+        "nn-leader",
+    ]
+    assert (result["output_state"], result["waiting"], trial.claude_runs()) == ("acted", {}, 1)
+    sent = trial.sent()
+    assert "healthy" not in sent
+    for terminal in trial.terminals:
+        terminal.change(status="idle")
+    assert trial.check(1)["output_state"] == "nothing_to_do" and trial.sent() == sent
+
+
+def test_other_sessions_are_left_alone(trial):
+    lacks = {"records": [api_error()], **DISCONNECTED}
+    records = lacks.pop("records")
+    trial.add("stranger", *records, in_config=False, **lacks)
+    trial.add("agent_b", *records, tmux="elsewhere:@2.%2", **lacks)
+    trial.add("mini", *records, in_config=False, tmux="agent_c:@3.%3", **lacks)
+    trial.agents.append("agent_c")
+    trial.add("agent_d", *records, tmux=..., **lacks)
+    trial.add("agent_e", *records, **lacks).listener.close()
+    assert trial.check()["output_state"] == "nothing_to_do" and trial.sent() == {} and trial.claude_runs() == 0
+
+
+def user_starts_to_write(terminal):
+    def write():
+        terminal.prompt = "h"
+
+    terminal.after_first_look = write
+
+
+OBSTACLES = {  # what keeps the program from typing, and how it goes away
+    "busy": (lambda each: each.change(status="busy"), lambda each: each.change(status="idle")),
+    "waiting": (lambda each: each.change(status="waiting"), lambda each: each.change(status="idle")),
+    "a tmux mode": (lambda each: setattr(each, "in_mode", True), lambda each: setattr(each, "in_mode", False)),
+    "a text": (lambda each: setattr(each, "prompt", "Please"), lambda each: setattr(each, "prompt", "")),
+    "a letter a second later": (user_starts_to_write, lambda each: setattr(each, "prompt", "")),
+    "a text in another color": (lambda each: setattr(each, "prompt", "\x1b[38;5;244mPlease\x1b[39m"), lambda each: setattr(each, "prompt", "")),
+    "a menu": (lambda each: setattr(each, "menu", MENU), lambda each: setattr(each, "menu", None)),
+    "a menu with the prompt's sign": (lambda each: setattr(each, "menu", MENU_WITH_THE_SIGN), lambda each: setattr(each, "menu", None)),
+}
+
+
+@pytest.mark.parametrize(("obstruct", "clear"), OBSTACLES.values(), ids=OBSTACLES)
+def test_nothing_is_typed_while_the_user_or_claude_code_needs_the_terminal(trial, obstruct, clear):
+    disconnected, stopped = trial.add("lost", **DISCONNECTED), trial.add("halted", api_error())
+    for terminal in trial.terminals:
+        obstruct(terminal)
+    result = trial.check()
+    assert trial.sent() == {} and trial.claude_runs() == 0 and result["exit_code"] == 0
+    assert result["waiting"].keys() == {"lost", "halted"} and all(result["waiting"].values())
+    assert {terminal.prompt for terminal in trial.terminals} <= {"", "h", "Please", "\x1b[38;5;244mPlease\x1b[39m"}
+    for terminal in trial.terminals:
+        clear(terminal)
+    trial.check(11)
+    assert_got(disconnected, "reconnect")
+    assert_got(stopped, "go_on")
+
+
+def test_a_background_command_and_grey_text_are_no_obstacle(trial):
+    disconnected = [trial.add("lost_with_command", status="shell", **DISCONNECTED), trial.add("lost_with_grey", **DISCONNECTED)]
+    stopped = [trial.add("halted_with_command", api_error(), status="shell"), trial.add("halted_with_grey", api_error())]
+    disconnected[1].placeholder = stopped[1].placeholder = 'Try "fix the tests"'
+    trial.check()
+    for terminal in disconnected:
+        assert_got(terminal, "reconnect")
+    for terminal in stopped:
+        assert_got(terminal, "go_on")
+
+
+def test_a_session_that_just_started_or_connects_by_itself_is_not_reconnected(trial):
+    trial.add("young", startedAt=trial.milliseconds(-119), **DISCONNECTED)
+    trial.add("older", startedAt=trial.milliseconds(-121), **DISCONNECTED)
+    by_itself = trial.add("by_itself", **DISCONNECTED)
+    by_itself.after_first_look = by_itself.connect
+    assert trial.check()["reconnected"] == ["older"] and trial.sent() == {"older": [RECONNECT]}
+
+
+# --- a reconnect that fails
+
+
+def test_a_failed_reconnect_is_tried_again_after_ten_minutes_and_is_an_error_the_third_time(trial):
+    first, failing, last = (trial.add(name) for name in ("agent_a", "agent_m", "agent_z"))
+    failing.change(bridgeSessionId=None)
+    failing.connects_after = None
+    result = trial.check()
+    [(sent_at, _)] = failing.sent
+    assert trial.clock - sent_at <= 17  # up to 15 seconds for the connection, and one to see that the line was sent
+    assert (result["output_state"], result["reconnected"], list(result["waiting"])) == ("acted", [], ["agent_m"]) and result["waiting"]["agent_m"]
+    trial.check(9)
+    assert_got(failing, "reconnect")
+    assert trial.check(11)["output_state"] == "acted"
+    assert_got(failing, "reconnect", "reconnect")
+    for terminal in (first, last):
+        terminal.change(bridgeSessionId=None)
+    result = trial.check(22)
+    assert result["output_state"] == "error" and sorted(result["reconnected"]) == ["agent_a", "agent_z"] and "agent_m" in result["waiting"]
+    assert_got(failing, "reconnect", "reconnect", "reconnect")
+    assert trial.check(23)["output_state"] == "nothing_to_do"
+
+
+def test_a_success_sets_the_count_of_failed_reconnects_back(trial):
+    terminal = trial.add("lost", **DISCONNECTED)
+    for minute, connects_after in ((0, None), (11, None), (22, 0), (33, None)):
+        terminal.change(bridgeSessionId=None)
+        terminal.connects_after = connects_after
+        result = trial.check(minute)
+        assert (result["output_state"], result["reconnected"]) == ("acted", [] if connects_after is None else ["lost"])
+    assert_got(terminal, *["reconnect"] * 4)
+
+
+def test_a_session_that_connects_after_14_seconds_is_reconnected(trial):
+    trial.add("lost", **DISCONNECTED).connects_after = 14
+    result = trial.check()
+    assert (result["reconnected"], result["waiting"]) == (["lost"], {})
+
+
+def test_a_stopped_session_is_told_to_go_on_though_its_reconnect_fails(trial):
+    terminal = trial.add("lost_and_halted", api_error(), **DISCONNECTED)
+    terminal.connects_after = None
+    result = trial.check()
+    assert_got(terminal, "reconnect", "go_on")
+    assert (result["reconnected"], result["continued"], list(result["waiting"])) == ([], ["lost_and_halted"], ["lost_and_halted"])
+
+
+# --- the usage limit
+
+
+def test_only_a_session_whose_own_last_answer_is_the_limit_is_told_to_go_on(trial):
+    system = {"type": "system", "subtype": "turn_duration", "isSidechain": False, "durationMs": 5}
+    trial.add("answered", api_error(), answer())
+    trial.add("subagent_halted", answer(), api_error(isSidechain=True))
+    trial.add("server_failed", api_error("server_error"))
+    trial.add("talks_about_it", answer('The transcript says "error": "rate_limit".'))
+    assert trial.check()["output_state"] == "nothing_to_do" and trial.claude_runs() == 0
+    trial.add("notified", api_error(), notification(), system)
+    trial.add("subagent_answered", api_error(), answer(isSidechain=True))
+    result = trial.check(1)
+    assert sorted(result["continued"]) == sorted(trial.sent()) == ["notified", "subagent_answered"]
+    for terminal in trial.terminals[-2:]:
+        assert_got(terminal, "go_on")
+
+
+LIMIT_HOLDS = {"exit 1": (1, None), "hangs": (0, subprocess.TimeoutExpired("claude", 60)), "is missing": (0, FileNotFoundError("claude"))}
+
+
+@pytest.mark.parametrize(("exit_code", "error"), LIMIT_HOLDS.values(), ids=LIMIT_HOLDS)
+def test_while_the_limit_holds_nobody_is_told_to_go_on(trial, exit_code, error):
+    disconnected, stopped = trial.add("lost", **DISCONNECTED), trial.add("halted", api_error())
+    trial.claude_exit_code, trial.claude_error = exit_code, error
+    result = trial.check()
+    assert (result["exit_code"], result["reconnected"], result["continued"], trial.claude_runs()) == (0, ["lost"], [], 1)
+    assert_got(disconnected, "reconnect")
+    trial.claude_exit_code, trial.claude_error = 0, None
+    trial.check(4)
+    assert stopped.texts() == [] and trial.claude_runs() == 1
+    trial.check(6)
+    assert_got(stopped, "go_on")
+    assert trial.claude_runs() == 2
+
+
+def test_a_session_is_told_once_for_each_time_it_was_stopped_and_not_twice_in_an_hour(trial):
+    once, again = trial.add("halted_once", api_error()), trial.add("halted_again", api_error())
+    trial.check()
+    again.write(answer("I go on."), api_error())
+    trial.check(59)
+    assert_got(again, "go_on")
+    assert trial.claude_runs() == 1
+    trial.check(61)
+    assert_got(again, "go_on", "go_on")
+    for minute in (2 * HOUR + 2, DAY, 7 * DAY):
+        trial.check(minute)
+    assert_got(once, "go_on")
+    assert_got(again, "go_on", "go_on")
+
+
+# --- typing
+
+
+@pytest.mark.parametrize("ignored_enters", [1, NEVER], ids=["the first Enter", "every Enter"])
+def test_an_enter_that_does_not_send_leaves_nothing_in_the_prompt(trial, ignored_enters):
+    disconnected, stopped = trial.add("lost", **DISCONNECTED), trial.add("halted", api_error())
+    for terminal in trial.terminals:
+        terminal.ignored_enters = ignored_enters
+    result = trial.check()  # it also checks that each prompt is empty afterwards
+    if ignored_enters == NEVER:
+        assert trial.sent() == {} and (result["reconnected"], result["continued"]) == ([], []) and result["waiting"].keys() == {"lost", "halted"}
+        for terminal in trial.terminals:
+            terminal.ignored_enters = 0
+        result = trial.check(11)
+    assert (result["reconnected"], result["continued"], result["waiting"]) == (["lost"], ["halted"], {})
+    assert_got(disconnected, "reconnect")
+    assert_got(stopped, "go_on")
+    assert stopped.texts() == stopped.typed[-1:]
+
+
+# --- failures, a dry run, two runs at once, and the command
+
+
+def test_a_transcript_that_cannot_be_read_is_a_warning_and_the_others_go_on(trial):
+    trial.add("without_transcript").transcript.unlink()
+    trial.add("with_bytes").transcript.write_bytes(b"\xff\xfe\x00\x81\n")
+    stopped = trial.add("halted", api_error())
+    result = trial.check()
+    warnings = "\n".join(result["warnings"])
+    assert "without_transcript" in warnings and "with_bytes" in warnings and result["exit_code"] == 0
+    assert_got(stopped, "go_on")
+
+
+CANNOT_READ = {
+    "no config": lambda paths: paths.config.unlink(),
+    "a config that isn't JSON": lambda paths: paths.config.write_text("{"),
+    "no sessions folder": lambda paths: paths.sessions_folder.rename(paths.sessions_folder.with_name("moved")),
+}
+
+
+@pytest.mark.parametrize("breaking", CANNOT_READ.values(), ids=CANNOT_READ)
+def test_without_the_config_or_the_sessions_the_run_is_an_error_and_types_nothing(trial, breaking):
+    trial.add("lost", **DISCONNECTED)
+    trial.add("halted", api_error())
+    breaking(trial.paths)
+    assert trial.check()["output_state"] == "error" and trial.sent() == {}
+
+
+TMUX_FAILS = {"exit 1": (1, None), "hangs": (0, subprocess.TimeoutExpired("tmux", 10)), "is missing": (0, FileNotFoundError("tmux"))}
+
+
+@pytest.mark.parametrize(("exit_code", "error"), TMUX_FAILS.values(), ids=TMUX_FAILS)
+def test_a_tmux_that_fails_is_an_error(trial, exit_code, error):
+    trial.add("lost", **DISCONNECTED)
+    trial.tmux_exit_code, trial.tmux_error = exit_code, error
+    assert trial.check()["output_state"] == "error"
+
+
+def test_a_dry_run_names_what_a_real_run_does_and_changes_nothing(trial):
+    trial.add("lost", **DISCONNECTED)
+    trial.add("halted", api_error())
+    trial.add("writes", **DISCONNECTED).prompt = "Please"
+    result = trial.check(dry_run=True)
+    planned = {name: [action for action in result["planned_actions"] if name in str(action)] for name in ("lost", "halted", "writes")}
+    assert (result["output_state"], [len(actions) for actions in planned.values()]) == ("would_act", [1, 1, 0])
+    assert re.search(r"\blimit\b", str(planned["halted"])) and not re.search(r"\blimit\b", str(planned["lost"]))
+    assert trial.sent() == {} and trial.claude_runs() == 0 and not any("send-keys" in command for command in trial.commands)
+    assert [path for path in trial.paths.state_folder.rglob("*") if path.is_file()] == []
+    trial.check(1)
+    assert trial.sent().keys() == {"lost", "halted"}
+    assert trial.check(2, dry_run=True)["output_state"] == "nothing_to_do"
+
+
+A_SECOND_RUN = """
+import json, subprocess, sys
+from datetime import datetime
+from pathlib import Path
+from nn.agent_systems.named_agents import named_agents_reconnect_and_continue as program
+
+commands = []
+
+def run(command, **options):
+    commands.append(command)
+    screen = "0\\n" if "display-message" in command else "\\x1b[39m\\u276f\\u00a0\\n"
+    return subprocess.CompletedProcess(command, 0, screen, "")
+
+now, *paths = sys.argv[1:]
+fields = dict(zip(("config", "sessions_folder", "claude_projects_folder", "state_folder"), map(Path, paths)))
+result = program.run_named_agents_reconnect_and_continue(
+    program.NamedAgentsReconnectAndContinuePaths(**fields), datetime.fromisoformat(now), run=run, sleep=lambda seconds: None
+)
+print(json.dumps({"result": result, "commands": commands}))
+"""
+
+
+def test_a_second_run_at_the_same_time_does_nothing(trial):
+    """The second run is a process of its own, with fakes of its own, so it can reach no real terminal."""
+    disconnected, stopped = trial.add("lost", **DISCONNECTED), trial.add("halted", api_error())
+    second = []
+
+    def run_again():
+        paths = [trial.paths.config, trial.paths.sessions_folder, trial.paths.claude_projects_folder, trial.paths.state_folder]
+        arguments = [sys.executable, "-c", A_SECOND_RUN, NOW.isoformat(), *map(str, paths)]
+        second.append(subprocess.run(arguments, capture_output=True, text=True, timeout=60, check=False))
+
+    trial.after(0.1, run_again)  # in the first sleep of the first run
+    trial.check()
+    [process] = second
+    assert process.returncode == 0, process.stderr[-300:]
+    output = json.loads(process.stdout)
+    assert not any("send-keys" in command or "claude" in command[0] for command in output["commands"])
+    result = output["result"]
+    assert (result["output_state"], result["changed"], result["exit_code"]) == ("nothing_to_do", False, 0) and result["warnings"]
+    assert_got(disconnected, "reconnect")
+    assert_got(stopped, "go_on")
+
+
+def test_the_command_prints_one_json_object(trial, capsys):
+    terminal = trial.add("lost", **DISCONNECTED)
+
+    def run_command(*arguments):
+        code = main(list(arguments), paths=trial.paths, run=trial.run, sleep=trial.sleep)
+        output = json.loads(capsys.readouterr().out)
+        assert "exit_code" not in output and trial.violations == []
+        return code, output["output_state"]
+
+    assert run_command("--dry-run") == (0, "would_act") and terminal.typed == []
+    assert run_command() == (0, "acted")
+    assert_got(terminal, "reconnect")
+    assert terminal.record["bridgeSessionId"]
