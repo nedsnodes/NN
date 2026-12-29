@@ -294,7 +294,10 @@ def test_without_a_line_the_fields_below_a_line_of_links_are_found(sweep: Sweep,
     assert fields_that_differ(sweep.run()[1]) == {}
 
 
-@pytest.mark.parametrize("line", ["To use this, open the page.", TO_USE_OR_CHANGE.replace("tools, read", "x" * 61 + ", read")])
+@pytest.mark.parametrize(
+    "line",
+    ["To use this, open the page.", *(TO_USE_OR_CHANGE.replace("tools, read", f"{system}, read") for system in ("x" * 61, "tools: all"))],
+)
 def test_without_a_line_a_sentence_like_a_line_of_links_ends_the_header(sweep: Sweep, line: str) -> None:
     parent, fields = page().split("\n")[0].split(" · ", 1)
     sweep.drive.add("a__HLD", f"{parent}\n\n{line}\n\n{fields}\n\nText.\n")
@@ -1240,7 +1243,7 @@ WRONG_LINK = {"link_for_changing a__HLD"}
     [
         ("b__runbook", f"\n\nRelated: {links_to('tools__AA')}", "", {"related_line"}),
         ("b__runbook", f" · Related: {links_to('tools__AA')}", "", {"related_line"}),
-        ("b__runbook", f"\n\nRead to use: {links_to('tools__AA', *FOR_CHANGING)}", "", {f"link_for_changing {name}" for name in FOR_CHANGING}),
+        ("tools_manager__runbook", f"\n\nRead to use: {links_to('tools__AA', *FOR_CHANGING)}", "", {f"link_for_changing {name}" for name in FOR_CHANGING}),
         ("b__AA", f"\n\n**To use or change tools, read:** {links_to('tools__AA', 'a__HLD')}", "", WRONG_LINK),
         ("b__runbook", f"{USERS_LINK}\n\nRelated: {links_to('tools__AA')}", "", {"related_line", *WRONG_LINK}),
         ("b__runbook", f"\n\nRead to use: {links_to('contract_writing__runbook')}\n\nRead to change: {links_to(*FOR_CHANGING)}", "", set()),
