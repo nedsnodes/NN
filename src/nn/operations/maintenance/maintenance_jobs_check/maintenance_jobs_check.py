@@ -97,6 +97,8 @@ class Check:
         listed = {timer["unit"]: timer for timer in json.loads(self._run("systemctl", "--user", "list-timers", "--all", "--output=json"))}
         for name in sorted(file.name for file in self._list_unit_files("*.timer")):
             due = (listed.get(name) or {}).get("next")
+            if not due and self._run("systemctl", "--user", "show", name, "--property=SubState", "--value").strip() == "running":
+                continue  # its job runs now, and systemd sets the next run only when that has ended
             if not due:
                 yield Problem(f"timer {name}", f"{name} has no next run: it was stopped or never started. Find out why, and start it again.")
             elif self.now - datetime.fromtimestamp(due / 1e6, UTC) > LATE_TIMER:
@@ -157,6 +159,8 @@ class Check:
 
     def find_mac_problems(self) -> Iterator[Problem]:
         for line in _read_lines(self.paths.agents / "mac-state/mac-status.txt"):
+            if line.startswith("unknown"):
+                yield Problem("mac launchd", f"The Mac couldn't say how its jobs ran: {line[:300]}")
             fields = line.split("\t")
             if len(fields) == 3 and fields[2].startswith("com.nedsnodes.") and fields[1] == "2":
                 yield Problem(
@@ -233,6 +237,8 @@ def run_maintenance_jobs_check(check: Check, dry_run: bool) -> dict[str, Any]:
         "new_problems": [problem.text for problem in new],
     }
     if dry_run:
+        told = [f"tell {RECIPIENT} of {len(new)} new problem(s)"] if new else []
+        output["planned_actions"] = [*told, f"update {check.paths.reported_file}"] if output["changed"] else []
         return output
     if new:
         text = f"The daily check of the maintenance jobs found {len(new)} new problem(s) (maintenance_manager__runbook, section 7):\n" + "".join(
