@@ -993,7 +993,9 @@ def test_marked_and_unmarked_lines_when_their_number_changes(google, apply, tag,
 
 # Whole lines that stay the same at the start or the end of the text, while the number of lines changes. Each has: the old lines, the new text, the lines after
 # it, and what is special: a code font for all old lines, in which they have no link, no preserve_link, a second change in the same doc_change_list, which
-# replaces Setup by Install, so that only the word tool stays, or only the second line replaced, where all old lines stay, without a link.
+# replaces Setup by Install, so that only the word tool stays, only the second line replaced, where all old lines stay, without a link, or one link over all
+# old lines. No other line has a link, but a name of a doc is linked to it.
+NAMED_DOC, NAMED_DOC_ID = "named__page", "1NamedDocForTests-0123456789-abcdefghijklmno"
 LINES_THAT_STAY = {
     "heading_above": ([("h2", "Setup"), ("text", "old")], "Setup\nnew\nmore", [("h2", "Setup"), ("any", "new"), ("any", "more")], ""),
     "heading_below": ([("text", "old"), ("h2", "Setup")], "new\nmore\nSetup", [("any", "new"), ("any", "more"), ("h2", "Setup")], ""),
@@ -1032,6 +1034,13 @@ LINES_THAT_STAY = {
         [("number", "wash"), ("number", "rinse"), ("number", "soak"), ("number", "dry")],
         "only the second line",
     ),
+    "one_link_over_a_line_that_stays_and_one_that_changes": (
+        [("h2", "Setup"), ("text", "old")],
+        f"Setup\n{NAMED_DOC}\nmore",
+        [("h2", "Setup"), ("any", NAMED_DOC), ("any", "more")],
+        "one link",
+    ),
+    "numbered_line_above_a_typed_number": ([("text", "2. old")], "1. new\n2. old", [("number", "new"), ("text", "2. old")], ""),
 }
 
 
@@ -1042,7 +1051,7 @@ LINES_THAT_STAY = {
             (way, case, "#edit", False)
             for way in ("edit", "suggest")
             for case, (*_, special) in LINES_THAT_STAY.items()
-            if special in ("", "code", "no preserve_link")
+            if special in ("", "code", "no preserve_link", "one link")
         ),
         ("edit", "item_in_the_middle_of_a_numbered_list", "#edit", False),
         ("doc_change_list", "heading_above", "#edit", False),
@@ -1051,7 +1060,9 @@ LINES_THAT_STAY = {
     ],
     indirect=["write"],
 )
-def test_lines_that_stay_at_either_end_are_not_touched_when_the_number_of_lines_changes(google, write, apply, case, tag, is_second_first) -> None:
+def test_lines_that_stay_at_either_end_are_not_touched_when_the_number_of_lines_changes(google, write, apply, monkeypatch, case, tag, is_second_first) -> None:
+    monkeypatch.setenv("NN_GDOCS_DEFAULT_FOLDER", google.nn_folder_id)
+    google.add(google.text("Text.\n"), doc_id=NAMED_DOC_ID, title=NAMED_DOC).drive = {"parents": [google.nn_folder_id]}
     old, new, after, special = LINES_THAT_STAY[case]
     if special == "second change":
         stay = ["tool"]
@@ -1063,7 +1074,7 @@ def test_lines_that_stay_at_either_end_are_not_touched_when_the_number_of_lines_
     for kind, words in old:
         line = paragraph(google, kind, words)
         for piece in re.split(f"({'|'.join(stay)})", words):
-            parts.append(google.text(piece, font=font, link=link if piece in stay else None))
+            parts.append(google.text(piece, font=font, link=link if piece in stay or special == "one link" else None))
         parts.append(line[-1:])
     doc = google.add(google.text(f"Owner: x · {tag}\n"), *parts, google.text("End.\n"))
     for words in stay:
@@ -1078,6 +1089,9 @@ def test_lines_that_stay_at_either_end_are_not_touched_when_the_number_of_lines_
     else:
         write("replace", find, new, preserve_link=special != "no preserve_link")
     _assert_lines(doc, [before[0], *after, before[-1]], before)
+    links = {words: link for words in stay if link and special != "no preserve_link"} | {NAMED_DOC: f"https://docs.google.com/document/d/{NAMED_DOC_ID}/edit"}
+    in_order = [words for _, line in after for words in links if words in line]
+    assert re.findall(r"\[(.*?)\]\((.*?)\)", doc.view()) == [(words, links[words]) for words in in_order], doc.view()
     for thread, words in zip(doc.comments, stay, strict=True):
         commented = [token for token in doc.tokens if thread["anchorId"] in token.get("anchors", [])]
         wanted = lines_before[words]
@@ -1091,6 +1105,32 @@ def test_lines_that_stay_at_either_end_are_not_touched_when_the_number_of_lines_
         assert commented == wanted, (words, doc.view())  # the same words with their comment, link and font, and no pending change
     if doc.suggestions:
         assert (doc.view(accepted=False), doc.fonts(accepted=False)) == (view_before, fonts_before)
+
+
+@pytest.mark.parametrize("command", ["accept-suggestion", "reject-suggestion"])
+def test_the_suggestion_ids_name_the_suggestion_that_takes_the_link_off_a_line_that_stays_too(google, run_mcp_tool, run_ok, command) -> None:
+    def change(mode: str) -> tuple:
+        words = [google.text("Setup", link=URL), google.text("\n", style="HEADING_2"), google.text("old\nEnd.\n")]
+        doc = google.add(*words)
+        doc.comment_on("Setup", "c1", "The user")
+        before = seen(doc)
+        changes = [{"op": "replace", "find": "Setup\nold", "text": "Setup\nnew\nmore", "preserve_link": False}]
+        out = run_mcp_tool("gdocs_doc_change_list_apply", doc_id_or_url=google.doc_id, changes=changes, mode=mode)
+        assert out["output_state"] == "applied", out
+        return doc, before, out["changes"][0].get("suggestion_ids", [])
+
+    def seen(doc) -> tuple:
+        """The words and links, and the words with a comment."""
+        return doc.view(), "".join(token["unit"] for token in doc.tokens if token.get("anchors"))
+
+    edited, _, _ = change("edit")
+    after_the_edit = seen(edited)
+    assert after_the_edit == ("Setup\nnew\nmore\nEnd.\n", "Setup")
+    doc, before, made = change("suggest")
+    assert made and set(made) == {suggestion["suggestionId"] for suggestion in doc.suggestions}, (made, doc.suggestions)
+    for suggestion in made:
+        run_ok(command, "--suggestion-id", suggestion)
+    assert not doc.suggestions and seen(doc) == (after_the_edit if command == "accept-suggestion" else before), doc.view()
 
 
 @pytest.mark.parametrize("command", ["accept-suggestion", "reject-suggestion"])
