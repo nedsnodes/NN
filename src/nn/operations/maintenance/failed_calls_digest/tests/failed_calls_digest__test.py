@@ -255,7 +255,7 @@ def test_run_posts_new_repeats_once_and_logs_each_run(tmp_path, capsys):
     argv = runner.calls[0]
     assert argv[2] == "nn.agent_systems.named_agents.send_named_agent_message"
     assert argv[argv.index("--from") + 1] == SENDER
-    assert argv[argv.index("--to") + 1] == "maintenance_manager"
+    assert argv[argv.index("--to") + 1] == "maintenance_manager" and "--can_wait" in argv
     assert "guessed paths: 2 calls by ned-box:a, 12-09 12:00Z to 12-09 12:00Z." in argv[-1]
     assert "check whether a fix merged after its last call" in argv[-1]
     assert "Forward each to its owner" in argv[-1]
@@ -560,7 +560,7 @@ def test_a_dry_run_shows_skipped_lines_but_does_not_record_them_as_reported(tmp_
     file = _add_unusable_lines(tmp_path, "bad.jsonl", 37)
     code, result = _run(paths, capsys, "--dry-run", runner=runner)
     assert (code, result["output_state"], runner.calls) == (1, "posted", [])
-    assert file in result["entry"] and result["planned"]
+    assert file in result["entry"] and any(paths.known_file.name in action for action in result["planned"])
     code, _ = _run(paths, capsys, runner=runner)
     assert code == 1 and file in runner.calls[0][-1]
 
@@ -1230,6 +1230,8 @@ def test_a_dry_run_plans_the_counts_file_and_the_post(tmp_path, capsys, signs, c
     planned = "\n".join(result["planned"])
     assert ("root_cause_signs_counts.json" in planned) is counts
     assert (code, any("signs" in action and "counts.json" not in action for action in result["planned"])) == (int(post), post)
+    _run(paths, capsys)
+    assert (paths.known_file.name in planned) == paths.known_file.exists() == (signs is None)  # it keeps the error that was told
 
 
 def test_a_digest_that_was_not_sent_keeps_its_signs_and_counts(tmp_path, capsys):
@@ -1270,3 +1272,86 @@ def test_a_digest_that_stops_before_the_search_leaves_the_counts_alone(tmp_path,
     paths.known_file.parent.mkdir(parents=True, exist_ok=True)
     paths.known_file.write_text("[]")
     assert _run(paths, capsys)[0] == 2 and read_counts(tmp_path) == {}
+
+
+# --- the report of unusual events ---
+
+EVENT_FILE = "src/nn/boiler/boiler.py"
+PLACE = {"owner": "boiler_manager", "id": "0a" * 16, "file": EVENT_FILE, "events": 1}
+
+
+class _EventRunner(_Runner):
+    """A fake send tool that refuses the messages about unusual events for this reason, if there is one."""
+
+    refusal = ""
+
+    def __call__(self, argv, **kwargs):
+        if not (self.refusal and "unusual-events-report" in argv):
+            return super().__call__(argv, **kwargs)
+        answer = json.dumps({"output_state": "not_sent", "sent": [], "refused": {argv[-1]: self.refusal}, "unknown": {}})
+        return subprocess.CompletedProcess(argv, 1, stdout=answer, stderr=self.refusal)
+
+    def recipients(self):
+        return [call[call.index("--to") + 1] for call in self.calls]
+
+
+def _with_an_event(tmp_path, capsys):
+    """A home whose digest has just had a round, so that no search is due for an hour, and which then gets an unusual event."""
+    paths = _home(tmp_path, REPEATED)
+    (tmp_path / ".config/nn-agents/nn-agents.json").write_text(json.dumps({"agents": {"boiler_manager": {}, "maintenance_manager": {}}}))
+    assert _pace(paths, capsys, NOW)[1]["unusual_events"] == []
+    empty = dict.fromkeys(("agent", "session", "run", "program", "error", "error_at"), "")
+    event = {"time": f"{NOW:%Y-%m-%dT%H:%M:%SZ}", "kind": "warning", "message": "The boiler is cold", "values": {}, "checkout": str(tmp_path / "NN")}
+    log = tmp_path / f".local/state/NN_logs/tools/unusual_events/{NOW:%Y-%m-%d}.jsonl"
+    log.parent.mkdir(parents=True)
+    place = {name: PLACE[name] for name in ("owner", "id", "file")}
+    log.write_text(json.dumps({**empty, **event, **place, "function": "heat", "line": 7}) + "\n")
+    return paths
+
+
+def test_the_owner_of_an_unusual_event_is_told_once_though_no_search_is_due(tmp_path, capsys):
+    paths, runner, model = _with_an_event(tmp_path, capsys), _EventRunner(), _JoinAll()
+    before = {path: path.read_bytes() for path in (tmp_path / STATE).iterdir()}
+    at = NOW + HOUR / 2
+    code, result = _pace(paths, capsys, at, "--dry-run", runner=runner, model=model)
+    assert (code, result["output_state"], result["changed"], result["unusual_events"], runner.calls) == (0, "not_due", True, [PLACE], [])
+    _, result = _pace(paths, capsys, at, "--judged", json.loads(before[tmp_path / STATE / ROUNDS])["round"], "found", runner=runner)
+    assert (result["output_state"], runner.calls) == ("recorded", [])
+    before[tmp_path / STATE / ROUNDS] = (tmp_path / STATE / ROUNDS).read_bytes()
+    for changed, places in ((True, [PLACE]), (False, [])):
+        code, result = _pace(paths, capsys, at, runner=runner, model=model)
+        assert (code, result["output_state"], result["changed"], result["unusual_events"]) == (0, "not_due", changed, places)
+    (message,) = runner.calls
+    assert runner.recipients() == ["boiler_manager"] and "The boiler is cold" in message[-1] and "--can_wait" not in message
+    assert model.briefs == [] and {path: path.read_bytes() for path in (tmp_path / STATE).iterdir()} == before
+
+
+def test_a_failed_report_of_unusual_events_is_told_once_for_the_same_error(tmp_path, capsys):
+    paths, runner = _with_an_event(tmp_path, capsys), _EventRunner()
+    log, at = paths.runs_log.read_text(), NOW + HOUR / 2
+    runner.refusal = "claude 4711 stopped at '/home/a/one' with 'red'"
+    code, result = _pace(paths, capsys, at, "--dry-run", runner=runner)  # a dry run sends nothing, so nothing fails
+    assert (code, result["unusual_events"]) == (0, [PLACE])
+    same = "claude 52 stopped at '/srv/b/two/three' with 'green'"
+    for number, (refusal, is_new) in enumerate(((runner.refusal, True), (same, False), ("the box is asleep", True)), start=1):
+        runner.refusal, told = refusal, len(runner.calls)
+        code, result = _pace(paths, capsys, at, runner=runner)
+        assert (code, result["output_state"], len(runner.calls) - told) == ((1, "posted", 1) if is_new else (0, "not_due", 0)), number
+        assert "unusual_events" not in result and any("boiler_manager" in warning for warning in result["warnings"])
+    assert set(runner.recipients()) == {"maintenance_manager"} and all("boiler_manager" in call[-1] and "--can_wait" in call for call in runner.calls)
+    assert paths.runs_log.read_text() == log
+    runner.refusal = ""
+    assert _pace(paths, capsys, at, runner=runner)[1]["unusual_events"] == [PLACE]  # still due
+
+
+def test_a_failed_report_of_unusual_events_does_not_stop_the_digest(tmp_path, capsys):
+    paths, runner = _home(tmp_path, REPEATED), _Runner()
+    record = tmp_path / ".local/state/nn-agents/tools_manager/unusual_events_reported.json"
+    record.parent.mkdir(parents=True)
+    record.write_text("[]")
+    code, result = _run(paths, capsys, "--dry-run")
+    assert (code, any(paths.known_file.name in action for action in result["planned"])) == (1, True) and record.name in result["entry"]
+    code, result = _run(paths, capsys, runner=runner)
+    assert (code, result["output_state"], "unusual_events" in result) == (1, "posted", False)
+    (message,) = runner.calls
+    assert "guessed paths" in message[-1] and record.name in message[-1] and any(record.name in warning for warning in result["warnings"])

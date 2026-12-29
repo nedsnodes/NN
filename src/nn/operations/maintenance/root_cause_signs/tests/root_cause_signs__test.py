@@ -298,6 +298,8 @@ def test_right_silences_a_fixed_problem_until_its_fix_time_changes(tmp_path, cap
     signs = [make_sign(), make_sign("other_sign")]
     code, out = _run(tmp_path, capsys, signs, "--judged", "boom_sign", "right")
     assert (code, out["output_state"], out["changed"]) == (0, "recorded", True)
+    failed_fix = read_counts(tmp_path)["boom_sign"]["failed_fix_made_at"]
+    assert datetime.fromisoformat(failed_fix) == datetime.fromisoformat(signs[0]["fixed"])
     code, out = _run(tmp_path, capsys, signs)
     assert (code, out["hits"]) == (1, {"boom_sign": 1, "other_sign": 1})
     assert "other_sign" in out["entry"] and "boom_sign" not in out["entry"]
