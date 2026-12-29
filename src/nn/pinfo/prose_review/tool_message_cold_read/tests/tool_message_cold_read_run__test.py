@@ -50,8 +50,8 @@ def leave_one_out(answer):
     answer["messages"].pop()
 
 
-def invent_one(answer):
-    answer["messages"].append(answer["messages"][0] | {"id": "m99"})
+def add_one(message_id):
+    return lambda answer: answer["messages"].append(answer["messages"][0] | {"id": message_id})
 
 
 def change_first(**fields):
@@ -61,12 +61,12 @@ def change_first(**fields):
 # When a piece counts as read
 
 
-def test_pieces_with_three_usable_answers_are_not_read_again(world):
+def test_pieces_with_usable_answers_are_not_read_again(world):
     world.add(a=2)
     ran = world.run()
     assert ran.code == 0 and ran["findings"] == [] and ran["pieces_read"] == 2 and ran["new_pieces_left"] == 0
-    assert [call.kind for call in world.calls] == [LIST, READ, COMPARE] and world.batches() == [texts("a", 2)]
-    assert ran["cost_usd"] == pytest.approx(3 * CALL_COST)
+    assert [call.kind for call in world.calls] == [LIST, READ, READ, COMPARE] and world.batches() == [texts("a", 2)]
+    assert ran["cost_usd"] == pytest.approx(4 * CALL_COST)
     ran = world.run()
     assert ran.code == 0 and ran["pieces_read"] == 0 and world.calls == []
 
@@ -83,27 +83,28 @@ def test_pieces_with_three_usable_answers_are_not_read_again(world):
         pytest.param(LIST, lambda answer: answer["not_for_agents"].append(99), id="a number that isn't in the batch"),
         pytest.param(LIST, lambda answer: answer["messages"][0].pop("right_step"), id="a message without right_step"),
         pytest.param(LIST, lambda answer: answer["messages"][1].update(id=answer["messages"][0]["id"]), id="two messages with one id"),
-        pytest.param(READ, leave_one_out, id="call 2 leaves a message out"),
-        pytest.param(READ, invent_one, id="call 2 invents a message"),
-        pytest.param(READ, give_one_twice, id="call 2 gives a message twice"),
+        pytest.param(READ, leave_one_out, id="call 2 leaves its message out"),
+        pytest.param(READ, add_one("m1"), id="call 2 gives the batch's first message too"),
+        pytest.param(READ, give_one_twice, id="call 2 gives its message twice"),
         pytest.param(COMPARE, leave_one_out, id="call 3 leaves a message out"),
-        pytest.param(COMPARE, invent_one, id="call 3 invents a message"),
+        pytest.param(COMPARE, add_one("m99"), id="call 3 invents a message"),
         pytest.param(COMPARE, give_one_twice, id="call 3 gives a message twice"),
         pytest.param(COMPARE, change_first(verdict="unsure"), id="an unknown verdict"),
         pytest.param(COMPARE, change_first(verdict="misled", reason="It misleads.", better_wording=None), id="misled without a better wording"),
     ],
 )
 def test_a_batch_with_a_missing_or_unusable_answer_is_read_again_and_the_other_batch_counts(world, kind, change):
-    world.add(a=2, b=40)
+    """Of the three second calls of the batch, only the one for its second message is changed."""
+    world.add(a=3, b=40)
     misleading = texts("b", 40)[6]
     world.verdicts[misleading] = "misled"
-    world.spoil(kind, "a", change)
+    world.spoil(kind, "a", change, number=2)
     ran = world.run()
     assert ran.code == 1 and ran["pieces_read"] == 40 and messages(ran) == [misleading] and len(world.notices) == 1
     assert "next run" in warning_about(ran, "a") and tool_path("b") not in warning_about(ran, "a")
     world.spoiled.clear()
     ran = world.run()
-    assert ran.code == 0 and ran["pieces_read"] == 2 and world.batches() == [texts("a", 2)] and world.notices == []
+    assert ran.code == 0 and ran["pieces_read"] == 3 and world.batches() == [texts("a", 3)] and world.notices == []
 
 
 def test_a_run_that_changes_nothing_writes_only_its_line(world):
@@ -125,7 +126,9 @@ def test_a_piece_may_be_in_two_messages(world):
     world.messages = [(first, second), (second,)]
     ran = world.run()
     assert ran.code == 0 and ran["pieces_read"] == 2
-    assert [list(call.given.values()) for call in world.calls if call.kind != LIST] == [[f"{first} {second}", second]] * 2
+    both = [f"{first} {second}", second]
+    given = {kind: sorted(list(call.given.values()) for call in world.calls if call.kind == kind) for kind in (READ, COMPARE)}
+    assert given == {READ: sorted([message] for message in both), COMPARE: [both]}
     assert world.run().code == 0 and world.calls == []
 
 
@@ -512,11 +515,11 @@ def test_a_trial_with_a_failed_batch_lists_what_the_other_one_found(world):
 def test_a_trial_reads_all_pieces_of_its_program_and_marks_none_as_read(world):
     everything = texts("a", 13 * 40 + 1)
     world.add(a=len(everything))
-    assert world.run()["pieces_read"] == 400
+    assert world.run()["pieces_read"] == 320
     ran = world.run("--program", tool_path("a"))
     assert ran.code == 0 and ran["findings"] == [] and ran["pieces_read"] == len(everything) and world.batches() == sorted(in_batches(everything))
     ran = world.run()
-    assert ran["pieces_read"] == 121 and world.batches() == sorted(in_batches(everything)[10:])
+    assert ran["pieces_read"] == 201 and world.batches() == sorted(in_batches(everything)[8:])
 
 
 def test_a_trial_reads_the_programs_that_it_is_given_and_no_other(world):
@@ -599,7 +602,7 @@ def test_a_trial_or_a_dry_run_does_not_settle_which_pieces_are_old(fresh):
     assert fresh.run("--program", tool_path("a")).code == 0 and fresh.run("--dry_run")["changed"] is True
     fresh.add(b=160)
     ran = fresh.run()
-    assert ran["pieces_read"] == 81 and ran["old_pieces_left"] == 80 and ran["new_pieces_left"] == 0
+    assert ran["pieces_read"] == 41 and ran["old_pieces_left"] == 120 and ran["new_pieces_left"] == 0
 
 
 # Two at once
