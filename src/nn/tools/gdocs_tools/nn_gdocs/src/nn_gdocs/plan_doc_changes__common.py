@@ -307,9 +307,6 @@ def plan_doc_changes(
     has_numbered_lines = any(o.settled and (o.settled.counted or o.settled.reasons) for o in plan.located)
     items = list_items(raw, tab_id=tab_id, tab_id_only=tab_id_only) if has_numbered_lines else []
     _settle_beside_other_changes(plan.located, items, full_text)
-    restyled = {o.sets_kind_at for o in plan.located if o.kind and o.requests}
-    for loc in (o for o in plan.located if restyled and o.settled):  # a line that stays, but gets another kind, shows no number to compare
-        loc.settled = replace(loc.settled, counted=[line for line in loc.settled.counted if line.line >= 0 or line.place[0] not in restyled])
     for heading in (o for o in plan.located if o.kind and o.makes_heading):  # a number in one is ordinary text, so nobody has to be told
         for words in (o for o in plan.located if o.settled and "\n" not in o.new_text and heading.start <= o.start < heading.paragraph_end):
             words.settled = None
@@ -543,8 +540,8 @@ def _locate_replacement(
                 font=None,
                 without_items=without_items,
             )
-            loc.settled, loc.found_pos = planned.settled, text_pos
-            loc.font, loc.links_off, loc.side = asked.font_to_tell, asked.links_off(), -0.25 if asked.narrowed_offset else 0.25
+            loc.font, loc.side = asked.font_to_tell, -0.25 if asked.narrowed_offset else 0.25
+            loc.links_off, loc.lines_unlinked = asked.links_off(), asked.lines_unlinked
             if loc.side > 0:  # another change can put text in front of the first new line
                 loc.becomes = planned.kind_of_first_line
             if loc.settle_again:
@@ -555,8 +552,9 @@ def _locate_replacement(
     reqs = planned.build_requests(write_mode, leaves_list=leaves_list)  # none if nothing changes, but the change is still placed, so that every check sees it
     new_text = planned.text_in_doc(write_mode)
     loc = _Located(indices, target.start_index, target.end_index, reqs, text_pos=pos, old_len=size, new_text=new_text)
-    loc.starts_line, loc.settled, loc.next_char, loc.links_off = first.at_start, planned.settled, follows, asked.links_off()
-    loc.makes_heading, loc.found_pos = bool(headings), text_pos
+    loc.starts_line, loc.settled, loc.next_char = first.at_start, planned.settled, follows
+    loc.links_off, loc.lines_unlinked = asked.links_off(), asked.lines_unlinked
+    loc.makes_heading = bool(headings)
     loc.items_gone = planned.items_gone
     loc.font = planned.font_to_tell if reqs else None
     if planned.settled.items_beside or planned.settled.items_filled:
@@ -665,8 +663,7 @@ def _clash(a: _Located, b: _Located) -> bool:
         return True
     if a.row_start is not None and a.row_start == b.row_start:
         return True
-    ranges = [(request["updateTextStyle"]["range"], other) for loc, other in ((a, b), (b, a)) for request in loc.links_off]
-    if any(_overlaps((rng["startIndex"], rng["endIndex"]), (other.start, other.end)) for rng, other in ranges):
+    if any(_overlaps(line, (other.start, other.end)) for loc, other in ((a, b), (b, a)) for line in loc.lines_unlinked):
         return True
     if a.start == a.end == b.start == b.end and bool(a.side) != bool(b.side):
         return False  # only the order counts: see span_in_order

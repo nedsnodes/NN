@@ -34,8 +34,6 @@ from nn_gdocs.numbered_lines import (
     NumberMarks,
     SettledText,
     count_lines_joining_above,
-    count_unmarked_items,
-    has_numbered_line,
     items_taken,
     list_items,
     settle_insertion,
@@ -396,21 +394,27 @@ class Replacement:
 
         Google takes off only a link that the range starts in, so each link gets a request of its own.
         """
+        links = [(words.start_index + start, words.start_index + end) for words, start, end in self._links_to_take_off]
+        return [build_link_request(_api_range(start, end, self.target.tab_id), None) for start, end in links]
+
+    @property
+    def lines_unlinked(self) -> list[tuple[int, int]]:
+        """Where the lines of links_off stand in the doc."""
+        return [(words.start_index, words.end_index) for words, *_ in self._links_to_take_off]
+
+    @functools.cached_property
+    def _links_to_take_off(self) -> list[tuple[TextRange, int, int]]:
+        """For links_off: the words of the line, and where the link starts and ends in them."""
         if self.preserve_link or not self.narrowed:
             return []
         changed = self.narrowed.target
-        lines = [
-            (words, typed)
+        return [
+            (words, start, end)
             for words, typed in zip(self._words, self.find.split("\n"), strict=True)
             if not changed.start_index <= words.start_index < changed.end_index
-        ]
-        links = [
-            (words.start_index + start, words.start_index + end)
-            for words, typed in lines
             for start, end, _ in words.link_spans
             if f"[[{words.text.encode('utf-16-le')[2 * start : 2 * end].decode('utf-16-le')}]]" not in typed
         ]
-        return [build_link_request(_api_range(start, end, self.target.tab_id), None) for start, end in links]
 
     def items_gone(self, items: Iterable[ListItem]) -> list[ListItem]:
         """The items that a direct edit takes off their list: their paragraphs go, or become another kind."""
@@ -720,27 +724,7 @@ def plan_replacement(
             verdict=verdict,
             is_inner=True,
         )
-        # A line that stays can show another number than the one typed in it, because items above it come or go.
-        starts = itertools.accumulate((len(line) + 1 for line in target.text.split("\n")), initial=0)
-        lines = zip(starts, planned._words, found.split("\n"), strict=False) if has_numbered_line(found) else ()
-        counted = [
-            replace(item, line=-1 - at)
-            for at, words, line in lines
-            if words.text and not inner.start_index <= words.start_index < inner.end_index
-            for item in settle_replacement(raw, words, line, line, tab_id=tab_id, tab_id_only=tab_id_only).counted
-        ]
-        # In front of a list's first item, a line without a mark is normal text.
-        if counted and narrowed._continues_list and (changed.offset or changed.find or not narrowed.first.starts_list):
-            counted += count_unmarked_items(
-                raw,
-                narrowed.first.paragraph_start,
-                narrowed.plain_text.count("\n") - inner.text.count("\n"),
-                is_above=not changed.offset and not changed.find,
-                tab_id=tab_id,
-                tab_id_only=tab_id_only,
-            )
-        settled = replace(narrowed.settled, counted=sorted([*narrowed.settled.counted, *counted], key=lambda item: item.place))
-        return replace(planned, narrowed=replace(narrowed, settled=settled), narrowed_offset=changed.offset)
+        return replace(planned, narrowed=narrowed, narrowed_offset=changed.offset)
     if not names or is_same:
         return planned
     around = planned._around(target.start_index, target.end_index, first.fence)

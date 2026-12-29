@@ -286,12 +286,7 @@ def _apply_in_one_mode(
             if items_now is None:
                 items_now = list_items(latest, tab_id=tab_id, tab_id_only=tab_id_only)
             line_starts = [found, *(found + n + 1 for n, char in enumerate(loc.new_text) if char == "\n")]
-            places = {
-                line.line: line_starts[line.line] if line.line >= 0 else _pos_after(plan, loc.found_pos - 1 - line.line)
-                for line in loc.settled.counted
-                if line.text and (line.line >= 0 or whole_doc_matches)
-            }
-            at_lines = {n: char_starts[at] for n, at in places.items() if at < len(char_starts)}
+            at_lines = {line.line: char_starts[at] for line in loc.settled.counted if (at := line_starts[line.line]) < len(char_starts)}
             numbers_now[loc.indices[0]] = {n: item.number for n, at in at_lines.items() for item in items_now if item.start <= at < item.end and item.number}
         if found is not None:
             if loc.cells is None:  # where a row was deleted, the next row's text would be taken for it
