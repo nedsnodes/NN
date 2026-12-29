@@ -1,4 +1,5 @@
 import json
+import os
 import re
 import shlex
 import shutil
@@ -444,6 +445,21 @@ def test_a_run_leaves_nothing_behind_and_pushes_nothing(origin, tmp_path, monkey
     assert run(origin, machine, head=head).output_state == "failed"
     assert git(origin.folder, "for-each-ref") == refs
     assert list(temporary.iterdir()) == [] and list(machine.home.iterdir()) == []
+
+
+@needs_timeout
+@pytest.mark.parametrize("stopped", ["sync", "commands"])
+def test_a_stop_ends_the_running_commands_and_deletes_their_folder(origin, tmp_path, stopped):
+    machine = StandInMachine(origin, tmp_path)
+    machine.stop_once_there = tmp_path / "pid-of-the-command"
+    lists = {"sync": [["", "true"]], "commands": [["", PYTEST]]}
+    pid_file = shlex.quote(str(machine.stop_once_there))
+    lists[stopped].append(["", f"echo $$ > {pid_file}.new; mv {pid_file}.new {pid_file}; exec sleep 60"])
+    run_own(origin, tmp_path, lists["commands"], sync=lists["sync"], machine=machine)
+    assert time.monotonic() - machine.stopped_at < 10
+    with pytest.raises(ProcessLookupError):
+        os.kill(int(machine.stop_once_there.read_text()), 0)
+    assert list(machine.home.iterdir()) == []
 
 
 @pytest.mark.parametrize("program", ["git", "sudo"])

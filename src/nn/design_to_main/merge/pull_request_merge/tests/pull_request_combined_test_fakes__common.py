@@ -3,6 +3,8 @@
 import json
 import subprocess
 import sys
+import threading
+import time
 from pathlib import Path
 
 import pytest
@@ -62,6 +64,7 @@ class StandInMachine:
 
     def __init__(self, origin, tmp_path):
         self.origin, self.home, self.bin = origin, tmp_path / "test-home", tmp_path / "bin"
+        self.stop_once_there, self.stopped_at = None, None
         self.home.mkdir()
         self.bin.mkdir()
         bwrap = self.bin / "bwrap"
@@ -76,8 +79,26 @@ class StandInMachine:
         if cmd[0] == "sudo":
             cmd = cmd[cmd.index("nn-merge-test") + 1 :]
             env |= {"HOME": str(self.home), "PATH": f"{self.bin}:{env.get('PATH', '/usr/bin:/bin')}"}
+            if self.stop_once_there:
+                return self.run_and_stop(cmd, env, **options)
         url = f"https://github.com/{REPO}.git"
         return subprocess.run([str(self.origin.folder) if part == url else part for part in cmd], check=check, env=env, **options)
+
+    def run_and_stop(self, cmd, env, input=None, capture_output=True, timeout=60, **options):
+        """Sends SIGTERM to what is started in place of sudo, once a command of the list has made the file."""
+        with subprocess.Popen(cmd, env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, **options) as process:
+            stopper = threading.Thread(target=self.stop, args=[process])
+            stopper.start()
+            stdout, stderr = process.communicate(input, timeout)
+            stopper.join()
+        return subprocess.CompletedProcess(cmd, process.returncode, stdout, stderr)
+
+    def stop(self, process):
+        deadline = time.monotonic() + 15
+        while not self.stop_once_there.exists() and time.monotonic() < deadline:
+            time.sleep(0.02)
+        self.stopped_at = time.monotonic()
+        process.terminate()
 
 
 needs_timeout = pytest.mark.skipif(not Path("/usr/bin/timeout").exists(), reason="the combined test needs /usr/bin/timeout, which a Mac lacks")

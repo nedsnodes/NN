@@ -861,7 +861,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from nn.design_to_main.merge.pull_request_merge import pull_request_merge as node
 from nn.design_to_main.merge.pull_request_merge.pull_request_combined_test import CombinedTestResult
-from nn.design_to_main.merge.pull_request_merge.tests.pull_request_merge_fakes__common import MAIN, GroupGh
+from nn.design_to_main.merge.pull_request_merge.tests.pull_request_merge_fakes__common import MAIN, GroupGh, merged_sha_of
 
 stop_at, *options = sys.argv[1:]
 gh = GroupGh(7, 8)
@@ -890,6 +890,15 @@ def test(point):
     return run
 
 def sleep(_seconds):
+    if stop_at in ("merged", "unknown"):  # the run that has the lock says so in this run's note, right before the stop
+        note = Path(os.environ["HOME"], ".local/state/pull_request_merge/nedsnodes-NN.waiting/7.json")
+        merged_sha = None
+        if stop_at == "merged":
+            gh.set_merged(7)
+            merged_sha = merged_sha_of(7)
+        problem = "" if merged_sha else "HTTP 502"
+        note.write_text(json.dumps(json.loads(note.read_text()) | {"state": stop_at, "group": [8, 7], "merged_sha": merged_sha, "problem": problem}))
+        reach(stop_at)
     reach("the wait")
     if stop_at == "the look after the wait":
         gh.set_merged(7)  # by the run that has the lock
@@ -957,6 +966,20 @@ def test_a_run_that_is_stopped_after_its_wait_has_ended_still_reports_what_anoth
         code, output, github = run_stopped_merge(tmp_path, "the look after the wait")
     assert (code, output["output_state"], output["changed"], output["merged_sha"]) == (0, "merged", True, merged_sha_of(7))
     assert github["merge_calls"] == []
+
+
+@pytest.mark.parametrize("note_state", ["merged", "unknown"])
+def test_a_run_whose_pr_is_settled_in_its_note_when_the_stop_comes_goes_on_to_its_normal_end(tmp_path, state, note_state):
+    with hold(state / "nedsnodes-NN.lock"):
+        code, output, github = run_stopped_merge(tmp_path, note_state)
+    if note_state == "merged":
+        assert (code, output["output_state"], output["changed"], output["merged_sha"]) == (0, "merged", True, merged_sha_of(7))
+        assert github["deleted"] == ["claude/topic-7"]
+    else:  # GitHub says that the PR is still open
+        assert (code, output["output_state"], output["changed"]) == (2, "error", None)
+        assert "HTTP 502" in " ".join(output["reasons"])
+    assert output["group"] == [8, 7] and github["merge_calls"] == []
+    assert not note_of(state, 7).exists() and len(log_of(state).read_text().splitlines()) == 1
 
 
 # Stands in for the program gh. During the merge call it sends SIGTERM to the process group that the merge tool leads.
