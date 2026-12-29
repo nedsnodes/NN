@@ -363,6 +363,13 @@ def test_a_tab_is_named_by_id_or_title(google, run_command, two_tabs, selector) 
     assert two_tabs.text(1) == "Second NEW.\n" and "beta" in two_tabs.text(0)
 
 
+def test_an_append_lands_at_the_end_of_the_tab_that_is_named(google, run_command, run_mcp_tool, two_tabs) -> None:
+    first = two_tabs.text(0)
+    assert run_command("edit-append", google.doc_id, "--tab", "Notes", "--text", "\nONE").state == "ok"
+    assert run_mcp_tool("gdocs_edit_append", doc_id_or_url=google.doc_id, tab_id="t.b", text="\nTWO").get("output_state") == "ok"
+    assert two_tabs.text(1) == "Second beta.\nONE\nTWO\n" and two_tabs.text(0) == first
+
+
 def test_a_link_names_a_tab_by_id_only(google, run_command, two_tabs) -> None:
     link = f"https://docs.google.com/document/d/{google.doc_id}/edit?tab="
     argv = ["--find", "beta", "--replace", "NEW"]
