@@ -103,6 +103,16 @@ def _threads_in_row(raw: dict[str, Any], doc_tab: dict[str, Any], row: dict[str,
     return threads | {sid: suggestions.get(sid) for sid in sorted(_all_suggestion_ids(row))}
 
 
+def _several_rows(i: int, op: str, key: str, count: int, *, is_edit: bool) -> dict[str, Any]:
+    is_made = "Once that is made" if is_edit or op != "table_row_delete" else "Here that replace is a suggestion. Once the user has accepted it"
+    reason = (
+        f"{count} table rows have first cell {key!r}; row keys must be unique. First give the row that you mean another first cell: "
+        "send a replace whose find is the words of that cell, with the occurrence that stands in that row. "
+        f"{is_made}, send this change again in a new list, with the new words as row_key"
+    )
+    return _refuse(i, op, "ambiguous", reason)
+
+
 def _plan_table_row_delete(
     raw: dict[str, Any], doc_tab: dict[str, Any], key: str, i: int, *, is_edit: bool, tab: str | None, char_starts: list[int], names: DocNameLinker | None
 ) -> _Located | dict[str, Any]:
@@ -113,7 +123,7 @@ def _plan_table_row_delete(
     found = _rows_with_key(body, key, is_edit=is_edit) or _rows_with_key(body, key, is_edit=is_edit, with_all_pending=True)
     hits = [(el, r) for el, r in found if r > 0]
     if len(hits) > 1:
-        return _refuse(i, op, "ambiguous", f"{len(hits)} table rows have first cell {key!r}; row keys must be unique")
+        return _several_rows(i, op, key, len(hits), is_edit=is_edit)
     if not hits:
         if found:
             return _refuse(i, op, "refused", f"the row with first cell {key!r} is the first row of its table, which holds the column headings")
@@ -168,7 +178,7 @@ def _plan_table_cell_set(
     if not hits:
         return _no_such_row(i, op, body, key, is_edit=is_edit)
     if len(hits) > 1:
-        return _refuse(i, op, "ambiguous", f"{len(hits)} table rows have first cell {key!r}; row keys must be unique")
+        return _several_rows(i, op, key, len(hits), is_edit=is_edit)
     rows, r = hits[0]
     headers, marked = ([_text_with_chips(c, is_edit=is_edit, as_marks=m) for c in rows[0].get("tableCells") or []] for m in (False, True))
     cells = rows[r]["tableCells"]
