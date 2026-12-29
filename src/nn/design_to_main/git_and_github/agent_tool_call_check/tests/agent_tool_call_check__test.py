@@ -310,6 +310,7 @@ def run_step(refusal, home: Path, message: str, pattern: str, **words: str) -> N
 def test_the_refusal_to_change_a_shared_file_names_the_agents_copy_and_undoes_a_stray_change(refusal, checkouts):
     message = refusal("touch ~/NN/f")
     assert str(checkouts / MINE / "f") in message and f"{ME}/TASK" in message
+    assert "git_and_github_manager" in message  # whom to tell when the change is another agent's
     (checkouts / "NN/f").write_text("stray\n")
     (checkouts / "NN/new").write_text("stray\n")
     run_step(refusal, checkouts, message, r"git -C \S+ restore FILE", FILE="f")
