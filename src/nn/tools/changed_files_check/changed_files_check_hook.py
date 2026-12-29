@@ -23,7 +23,7 @@ session's own file in STATE_FOLDER holds what was judged, how many calls and new
 took, without Python's start.
 
 If it or a rule set fails, it says so in one line, once per session, and the agent's work goes on. If Git is too slow to list the files,
-it only logs that, and the next call looks again. A rule set that failed or
+it only logs that and remembers a command that started others elsewhere, and the next call looks again. A rule set that failed or
 took too long isn't run again in that session. It runs ~/NN's copy, so
 a branch can't change its own check. changed_files_check__HLD gives the reasons.
 """

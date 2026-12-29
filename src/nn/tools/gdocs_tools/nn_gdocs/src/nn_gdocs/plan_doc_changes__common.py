@@ -74,6 +74,24 @@ class ChangesPlan:
         ]
 
 
+_OPS_THAT_MERGE = {"replace", "insert_after", "insert_before", "table_cell_set"}  # one of them can say what two would do
+
+
+def _overlap_reason(other: int, *, can_merge: bool) -> str:
+    start = f"overlaps change {other} in this batch (the first change is 0), so this change was not made. "
+    if not can_merge:
+        return (
+            f"{start}These two can't be one change: once change {other} is made, send this one in a list of its own, written for the doc's new text. "
+            f"If change {other} was refused, first correct what its own reason names"
+        )
+    return (
+        f"{start}In a dry run: merge the two into one change. "
+        f"Otherwise, see what became of change {other}. If it was applied as a direct edit, send only this change again, written for the doc's new text. "
+        "If it was applied as a suggestion, withdraw that with delete-suggestion, and send one change that holds both. "
+        "If it was refused, correct what its own reason names, and then merge the two into one change"
+    )
+
+
 def plan_doc_changes(
     raw: dict[str, Any],
     changes: list[dict[str, Any]],
@@ -297,13 +315,8 @@ def plan_doc_changes(
         clash = next((o for o in plan.located if _clash(loc, o) and not (stacked_rows and o.row_insert)), None)
         if clash is not None:
             other = index_map[clash.indices[0]] if index_map else clash.indices[0]
-            reason = (
-                f"overlaps change {other} in this batch (the first change is 0), so this change was not made. In a dry run: merge the two into one change. "
-                f"Otherwise, see what became of change {other}. If it was applied as a direct edit, send only this change again, written for the doc's new text. "
-                "If it was applied as a suggestion, withdraw that with delete-suggestion, and send one change that holds both. "
-                "If it was refused, correct what its own reason names, and then merge the two into one change"
-            )
-            plan.results.append(_refuse(i, op, "overlaps_other_change", reason))
+            can_merge = {op, changes[clash.indices[0]]["op"]} <= _OPS_THAT_MERGE
+            plan.results.append(_refuse(i, op, "overlaps_other_change", _overlap_reason(other, can_merge=can_merge)))
             continue
         if op in ("replace", "insert_after", "insert_before") and verdict and verdict.staying:
             losing_font[verdict.line_start] = verdict.staying
