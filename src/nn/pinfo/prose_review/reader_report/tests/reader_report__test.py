@@ -213,10 +213,11 @@ def test_same_reports_from_both_halves_belong_to_the_first(trial):
     assert re.search(r"\b(2|two|twice)\b", message.replace(first, ""), re.IGNORECASE)
 
 
-def test_what_send_leaves_out(trial):
+@pytest.mark.parametrize(("own", "same"), [(GUIDE, GUIDE), (".claude/skills/walrus/SKILL.md", SKILL)], ids=["a doc", "a skill by its two paths"])
+def test_what_send_leaves_out(trial, own, same):
     """The owner of a doc can report on it, because save doesn't know the owner. Its report must not hide the same one from another agent."""
-    trial.save(GUIDE, half="A", agent="sea_manager")
-    second = trial.save(GUIDE, half="B")
+    trial.save(own, half="A", agent="sea_manager", cwd=trial.home / "NN")
+    second = trial.save(same, half="B", cwd=trial.home / "NN")
     trial.save("No such guide", half="B")
     assert trial.send() == [second]
     assert trial.count("saved") == {PAGE_A: 1, PAGE_B: 2} and trial.count("left_out") == {PAGE_A: 1, PAGE_B: 1}
