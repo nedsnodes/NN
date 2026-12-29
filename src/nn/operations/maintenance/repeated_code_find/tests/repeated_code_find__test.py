@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import shutil
 import subprocess
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -90,11 +91,10 @@ BLOCK_USERS = [
 class Checkout:
     """A home folder whose NN is a Git repo, and the command run on it."""
 
-    def __init__(self, home: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    def __init__(self, home: Path, capsys: pytest.CaptureFixture[str], empty_repo: Path) -> None:
         self.home, self.repo, self.capsys, self.now = home, home / "NN", capsys, NOW
         self.records = home / ".local/state/nn-agents/maintenance_manager/repeated_code_find"
-        self.repo.mkdir()
-        self.git("init", "--quiet")
+        shutil.copytree(empty_repo, self.repo)
 
     def git(self, *arguments: str) -> None:
         subprocess.run(["git", "-C", str(self.repo), *arguments], check=True, capture_output=True)
@@ -158,9 +158,17 @@ def get_files(repeat: Json) -> list[str]:
     return sorted(place.split(":")[0] for place in repeat["places"])
 
 
+@pytest.fixture(scope="module")
+def empty_repo(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    """A Git repo without files. Each test gets a copy."""
+    repo = tmp_path_factory.mktemp("empty_repo")
+    subprocess.run(["git", "init", "--quiet", str(repo)], check=True, capture_output=True)
+    return repo
+
+
 @pytest.fixture
-def checkout(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> Checkout:
-    return Checkout(tmp_path, capsys)
+def checkout(tmp_path: Path, capsys: pytest.CaptureFixture[str], empty_repo: Path) -> Checkout:
+    return Checkout(tmp_path, capsys, empty_repo)
 
 
 def test_the_ordinary_way_from_list_to_verdict(checkout: Checkout) -> None:
