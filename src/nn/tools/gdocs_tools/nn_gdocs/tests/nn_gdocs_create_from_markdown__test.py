@@ -6,8 +6,8 @@ import pytest
 
 
 def _words(doc) -> str:
-    """The new doc as a reader sees it, without the edges of code blocks and without empty lines, which Google adds."""
-    return "\n".join(line for line in doc.view().replace("\ue907", "").split("\n") if line)
+    """The new doc as a reader sees it, without the edges of code blocks and the empty lines that Google adds, and without the - of an item, which the fake leaves."""
+    return "\n".join(line.removeprefix("- ") for line in doc.view().replace("\ue907", "").split("\n") if line)
 
 
 def _bold(doc) -> str:
@@ -19,7 +19,7 @@ def _bold(doc) -> str:
     [
         ("Give <agent>/<task>, if a < b.", "Give <agent>/<task>, if a < b."),
         ("## About <name> here", "About <name> here"),
-        ("- Ask <name> first", "- Ask <name> first"),
+        ("- Ask <name> first", "Ask <name> first"),
         ("| <name> | b |\n| --- | --- |\n| A <name> | x |", "<name>\nb\nA <name>\nx"),
         ("A \\<name> here", "A <name> here"),
         ("See https://example.com/<id>/edit now", "See https://example.com/<id>/edit now"),
