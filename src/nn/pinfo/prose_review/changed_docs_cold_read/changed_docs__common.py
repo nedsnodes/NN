@@ -28,7 +28,7 @@ ACCOUNT = "claude"
 LEFT_OUT_FILE = Path(__file__).with_name(f"{TOOL_NAME}_left_out.json")
 NOTICE_FILE = Path(__file__).with_name("changed_docs_notice__prompt.md")
 STATE_FOLDER = Path(".local/state") / TOOL_NAME  # in the home folder, like the next one
-SNAPSHOTS_FOLDER = Path(".local/state/nn-agents/cold_reads")  # run_cold_read keeps each doc's text there as last read
+COLD_READ_SNAPSHOTS_FOLDER = Path(".local/state/nn-agents/cold_reads")  # run_cold_read keeps each doc's text there as last read
 READ_KINDS = ("quick", "fast", "full")
 RECORDS_LOCK_WAIT_S = 60  # each holds it for less than a second
 _LEFT_OUT_FOLDER = re.compile(r"(?:temp|archived)(?:/|$)")
@@ -47,7 +47,7 @@ class DocRead:
     name: str
     owner: str
     at: str
-    snapshot_read_at: str  # the read_at of the snapshot that this read left, or for a quick read its quick_read_at
+    snapshot_read_at: str  # the read_at of the cold_read_snapshot that this read left, or for a quick read its quick_read_at
     found: int
     sent: int
     cost_usd: float
@@ -101,11 +101,11 @@ class Outside:
     def kept_texts_file(self) -> Path:
         return self.records_file.with_name("kept_texts.json")
 
-    def snapshot_file(self, doc_id: str) -> Path:
-        return self.home / SNAPSHOTS_FOLDER / f"{doc_id}.json"
+    def cold_read_snapshot_file(self, doc_id: str) -> Path:
+        return self.home / COLD_READ_SNAPSHOTS_FOLDER / f"{doc_id}.json"
 
-    def read_snapshot(self, doc_id: str) -> dict[str, Any]:
-        file = self.snapshot_file(doc_id)
+    def read_cold_read_snapshot(self, doc_id: str) -> dict[str, Any]:
+        file = self.cold_read_snapshot_file(doc_id)
         return json.loads(file.read_text(encoding="utf-8")) if file.exists() else {}
 
     def read_kept_texts(self) -> dict[str, KeptText]:
