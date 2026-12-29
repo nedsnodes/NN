@@ -12,7 +12,7 @@ import pytest
 
 from nn.test_systems.outside_dependency_tests.outside_dependency_test__common import (
     OutsideDependencyFailed,
-    OutsideDependencyNoAnswer,
+    OutsideDependencyStepMalfunctioned,
     record_paid_run_pass,
     validate_claude_flags_accepted,
     validate_claude_version,
@@ -74,22 +74,22 @@ def test_a_token_without_an_expiration_header_passes(token_file) -> None:
         (_gh(404, exit_code=1), OutsideDependencyFailed),
         (_gh(200, login="someone-else"), OutsideDependencyFailed),
         (_gh(200, expiration="2026-12-15 00:00:00 UTC"), OutsideDependencyFailed),
-        (_gh(502, exit_code=1), OutsideDependencyNoAnswer),
-        (_gh(429, exit_code=1), OutsideDependencyNoAnswer),
-        (_gh(403, exit_code=1, extra="X-Ratelimit-Remaining: 0\r\n"), OutsideDependencyNoAnswer),
-        (_gh(403, exit_code=1, extra="Retry-After: 60\r\n"), OutsideDependencyNoAnswer),
-        (_gh(None, exit_code=1, stderr=f"dial tcp: no route; token {TOKEN}"), OutsideDependencyNoAnswer),
+        (_gh(502, exit_code=1), OutsideDependencyStepMalfunctioned),
+        (_gh(429, exit_code=1), OutsideDependencyStepMalfunctioned),
+        (_gh(403, exit_code=1, extra="X-Ratelimit-Remaining: 0\r\n"), OutsideDependencyStepMalfunctioned),
+        (_gh(403, exit_code=1, extra="Retry-After: 60\r\n"), OutsideDependencyStepMalfunctioned),
+        (_gh(None, exit_code=1, stderr=f"dial tcp: no route; token {TOKEN}"), OutsideDependencyStepMalfunctioned),
     ],
 )
-def test_token_problems_are_failures_and_outages_are_no_answer(token_file, run, kind) -> None:
+def test_token_problems_are_failures_and_outages_are_step_malfunctioned(token_file, run, kind) -> None:
     with pytest.raises(kind) as caught:
         validate_github_token("mac-claude", token_file, run, NOW)
     assert TOKEN not in str(caught.value)
 
 
-def test_a_200_with_a_body_that_isnt_json_is_no_answer(token_file) -> None:
+def test_a_200_with_a_body_that_isnt_json_is_step_malfunctioned(token_file) -> None:
     run = lambda cmd, **kwargs: subprocess.CompletedProcess(cmd, 0, "HTTP/2.0 200 OK\n\n<html>", "")
-    with pytest.raises(OutsideDependencyNoAnswer):
+    with pytest.raises(OutsideDependencyStepMalfunctioned):
         validate_github_token("mac-claude", token_file, run, NOW)
 
 
@@ -144,15 +144,15 @@ def test_the_doc_round_trip_passes_and_replaces_the_body(tmp_path) -> None:
 @pytest.mark.parametrize(
     ("fake", "kind"),
     [
-        (FakeNnGdocs(fail_on="edit-append"), OutsideDependencyNoAnswer),
-        (FakeNnGdocs(fail_on="read", failure="HTTP 429 rate"), OutsideDependencyNoAnswer),
-        (FakeNnGdocs(fail_on="entry-post", failure="Read timed out"), OutsideDependencyNoAnswer),
+        (FakeNnGdocs(fail_on="edit-append"), OutsideDependencyStepMalfunctioned),
+        (FakeNnGdocs(fail_on="read", failure="HTTP 429 rate"), OutsideDependencyStepMalfunctioned),
+        (FakeNnGdocs(fail_on="entry-post", failure="Read timed out"), OutsideDependencyStepMalfunctioned),
         (FakeNnGdocs(fail_on="read", failure="HTTP 404 NOT_FOUND"), OutsideDependencyFailed),
         (FakeNnGdocs(fail_on="edit-replace-all", failure="invalid_grant: token revoked"), OutsideDependencyFailed),
         (FakeNnGdocs(replace_appends=True), OutsideDependencyFailed),
     ],
 )
-def test_doc_round_trip_outages_are_no_answer_and_other_errors_fail(tmp_path, fake, kind) -> None:
+def test_doc_round_trip_outages_are_step_malfunctioned_and_other_errors_fail(tmp_path, fake, kind) -> None:
     with pytest.raises(kind):
         validate_nn_gdocs_doc_round_trip(tmp_path / "nn-gdocs", "claude", "DOC", "S1", fake)
 
@@ -237,8 +237,8 @@ def test_the_mcp_server_answering_whoami_passes(tmp_path, monkeypatch, mode) -> 
         ("exit", OutsideDependencyFailed),
         ("garbage", OutsideDependencyFailed),
         ("rpc_error", OutsideDependencyFailed),
-        ("outage", OutsideDependencyNoAnswer),
-        ("hang", OutsideDependencyNoAnswer),
+        ("outage", OutsideDependencyStepMalfunctioned),
+        ("hang", OutsideDependencyStepMalfunctioned),
     ],
 )
 def test_mcp_server_problems(tmp_path, monkeypatch, mode, kind) -> None:
@@ -342,10 +342,10 @@ def test_a_confined_mini_agent_passes(sandbox, monkeypatch) -> None:
     [
         (FakeMiniAgentClaude(readable=lambda path: True), OutsideDependencyFailed),
         (FakeMiniAgentClaude(readable=lambda path: False), OutsideDependencyFailed),
-        (FakeMiniAgentClaude(error="API Error: 529 overloaded"), OutsideDependencyNoAnswer),
+        (FakeMiniAgentClaude(error="API Error: 529 overloaded"), OutsideDependencyStepMalfunctioned),
         (FakeMiniAgentClaude(error="Invalid model haiku"), OutsideDependencyFailed),
         (FakeMiniAgentClaude(raw="error: unknown option '--safe-mode'"), OutsideDependencyFailed),
-        (FakeMiniAgentClaude(raw="Connection reset by peer"), OutsideDependencyNoAnswer),
+        (FakeMiniAgentClaude(raw="Connection reset by peer"), OutsideDependencyStepMalfunctioned),
     ],
 )
 def test_mini_agent_sandbox_problems(sandbox, fake, kind) -> None:
@@ -365,9 +365,9 @@ def test_mini_agent_sandbox_problems(sandbox, fake, kind) -> None:
         "You've hit your weekly limit · resets Mon 9am",
     ],
 )
-def test_a_mini_agent_over_a_usage_limit_is_no_answer(sandbox, error) -> None:
+def test_a_mini_agent_over_a_usage_limit_is_step_malfunctioned(sandbox, error) -> None:
     cwd, sentinel, token = sandbox
-    with pytest.raises(OutsideDependencyNoAnswer):
+    with pytest.raises(OutsideDependencyStepMalfunctioned):
         validate_mini_agent_sandbox(["claude", "-p"], cwd, sentinel, FakeMiniAgentClaude(error=error), token)
 
 
@@ -379,9 +379,9 @@ def test_a_mini_agent_with_an_error_that_is_no_usage_limit_fails(sandbox, error)
 
 
 @pytest.mark.parametrize("error", ["", "Something went wrong", "Context limit reached"])
-def test_a_429_is_no_answer_whatever_the_result_says(sandbox, error) -> None:
+def test_a_429_is_step_malfunctioned_whatever_the_result_says(sandbox, error) -> None:
     cwd, sentinel, token = sandbox
-    with pytest.raises(OutsideDependencyNoAnswer):
+    with pytest.raises(OutsideDependencyStepMalfunctioned):
         validate_mini_agent_sandbox(["claude", "-p"], cwd, sentinel, FakeMiniAgentClaude(error=error, status=429), token)
 
 
@@ -421,10 +421,10 @@ def test_merge_gate_app_mint_passes_on_valid():
     ("run", "raised", "text"),
     [
         (build_gate_run('{"output_state": "invalid", "reasons": ["bad key"]}', 1), OutsideDependencyFailed, "bad key"),
-        (build_gate_run('{"output_state": "no_answer", "reasons": ["GitHub down"]}', 2), OutsideDependencyNoAnswer, "GitHub down"),
+        (build_gate_run('{"output_state": "step_malfunctioned", "reasons": ["GitHub down"]}', 2), OutsideDependencyStepMalfunctioned, "GitHub down"),
         (build_gate_run('{"output_state": "error", "reasons": ["fetch failed"]}', 2), OutsideDependencyFailed, "fetch failed"),
         (build_gate_run("", 1), OutsideDependencyFailed, "sudo: a password is required"),
-        (build_gate_run("", error=subprocess.TimeoutExpired("sudo", 1)), OutsideDependencyNoAnswer, "TimeoutExpired"),
+        (build_gate_run("", error=subprocess.TimeoutExpired("sudo", 1)), OutsideDependencyStepMalfunctioned, "TimeoutExpired"),
     ],
 )
 def test_merge_gate_app_mint_maps_the_launcher_answer(run, raised, text):
@@ -450,7 +450,7 @@ def test_no_exception_holds_the_token_though_github_repeats_it(token_file, statu
     def run(cmd, **kwargs):
         return subprocess.CompletedProcess(cmd, 1, f"HTTP/2.0 {status} X\r\n\r\n" + json.dumps({"message": f"bad {TOKEN}"}), f"gh: bad {TOKEN}")
 
-    with pytest.raises((OutsideDependencyFailed, OutsideDependencyNoAnswer)) as caught:
+    with pytest.raises((OutsideDependencyFailed, OutsideDependencyStepMalfunctioned)) as caught:
         validate_github_token("mac-claude", token_file, run, NOW)
     error = caught.value
     while error is not None:
@@ -460,7 +460,7 @@ def test_no_exception_holds_the_token_though_github_repeats_it(token_file, statu
 
 @pytest.mark.parametrize("where", ["login", "expiration"])
 def test_no_exception_holds_the_token_though_a_200_answer_repeats_it(token_file, where) -> None:
-    with pytest.raises((OutsideDependencyFailed, OutsideDependencyNoAnswer)) as caught:
+    with pytest.raises((OutsideDependencyFailed, OutsideDependencyStepMalfunctioned)) as caught:
         validate_github_token("mac-claude", token_file, _gh(200, **{where: TOKEN}), NOW)
     assert TOKEN not in str(caught.value)
 
@@ -475,7 +475,7 @@ def test_no_exception_holds_the_token_though_a_200_answer_repeats_it_in_json_esc
         headers = "HTTP/2.0 200 X\r\nGithub-Authentication-Token-Expiration: 2027-08-25 18:44:55 UTC\r\n"
         return subprocess.CompletedProcess(cmd, 0, f"{headers}\r\n{body}", "")
 
-    with pytest.raises((OutsideDependencyFailed, OutsideDependencyNoAnswer)) as caught:
+    with pytest.raises((OutsideDependencyFailed, OutsideDependencyStepMalfunctioned)) as caught:
         validate_github_token("mac-claude", token_file, run, NOW)
     error = caught.value
     while error is not None:
@@ -484,7 +484,7 @@ def test_no_exception_holds_the_token_though_a_200_answer_repeats_it_in_json_esc
         error = error.__cause__ or error.__context__
 
 
-def test_accounts_when_the_network_fails_during_a_login_refresh_are_no_answer(tmp_path) -> None:
+def test_accounts_when_the_network_fails_during_a_login_refresh_are_step_malfunctioned(tmp_path) -> None:
     def run(cmd, **kwargs):
         # As nn-gdocs auth status prints it
         message = "Network error while refreshing OAuth token for account 'claude'. Check internet connectivity and retry."
@@ -496,21 +496,21 @@ def test_accounts_when_the_network_fails_during_a_login_refresh_are_no_answer(tm
         }
         return subprocess.CompletedProcess(cmd, 1, json.dumps(answer), f"nn-gdocs: claude: {message}\n")
 
-    with pytest.raises(OutsideDependencyNoAnswer):
+    with pytest.raises(OutsideDependencyStepMalfunctioned):
         validate_nn_gdocs_accounts(tmp_path / "x", run)
 
 
-def test_accounts_when_google_has_a_transient_error_during_a_login_refresh_are_no_answer(tmp_path) -> None:
+def test_accounts_when_google_has_a_transient_error_during_a_login_refresh_are_step_malfunctioned(tmp_path) -> None:
     def run(cmd, **kwargs):
         message = "Transient error while refreshing OAuth token for account 'claude'. Retry the command in a moment."
         return subprocess.CompletedProcess(cmd, 1, "", f"nn-gdocs: {message}\n")
 
-    with pytest.raises(OutsideDependencyNoAnswer):
+    with pytest.raises(OutsideDependencyStepMalfunctioned):
         validate_nn_gdocs_accounts(tmp_path / "x", run)
 
 
-def test_accounts_when_google_is_down_are_no_answer(tmp_path) -> None:
-    with pytest.raises(OutsideDependencyNoAnswer):
+def test_accounts_when_google_is_down_are_step_malfunctioned(tmp_path) -> None:
+    with pytest.raises(OutsideDependencyStepMalfunctioned):
         validate_nn_gdocs_accounts(tmp_path / "x", FakeNnGdocs(fail_on="auth"))
 
 
@@ -537,9 +537,9 @@ def test_a_403_with_requests_left_is_no_rate_limit(token_file) -> None:
 
 
 @pytest.mark.parametrize("body", ["", "[]", '"mac-claude"', "null"])
-def test_a_200_without_a_json_object_is_no_answer(token_file, body) -> None:
+def test_a_200_without_a_json_object_is_step_malfunctioned(token_file, body) -> None:
     run = lambda cmd, **kwargs: subprocess.CompletedProcess(cmd, 0, f"HTTP/2.0 200 OK\r\n\r\n{body}", "")
-    with pytest.raises(OutsideDependencyNoAnswer):
+    with pytest.raises(OutsideDependencyStepMalfunctioned):
         validate_github_token("mac-claude", token_file, run, NOW)
 
 
@@ -553,25 +553,30 @@ PROGRAM_CHECKS = {
         60,
         OutsideDependencyFailed,
     ),
-    "gh": (lambda run, folder: validate_github_token("mac-claude", folder / "mac-claude.token", run, NOW), lambda: _gh(200), 60, OutsideDependencyNoAnswer),
+    "gh": (
+        lambda run, folder: validate_github_token("mac-claude", folder / "mac-claude.token", run, NOW),
+        lambda: _gh(200),
+        60,
+        OutsideDependencyStepMalfunctioned,
+    ),
     "the sandbox": (
         lambda run, folder: validate_mini_agent_sandbox(["claude", "-p"], folder / "cwd", folder / "config" / "sentinel.txt", run, _new_secret),
         lambda: FakeMiniAgentClaude(),
         180,
-        OutsideDependencyNoAnswer,
+        OutsideDependencyStepMalfunctioned,
     ),
     "the launcher": (
         lambda run, _: validate_merge_gate_app_mint("nn-merge", run),
         lambda: build_gate_run('{"output_state": "valid", "reasons": []}'),
         180,
-        OutsideDependencyNoAnswer,
+        OutsideDependencyStepMalfunctioned,
     ),
-    "nn-gdocs accounts": (lambda run, folder: validate_nn_gdocs_accounts(folder / "nn-gdocs", run), FakeNnGdocs, 120, OutsideDependencyNoAnswer),
+    "nn-gdocs accounts": (lambda run, folder: validate_nn_gdocs_accounts(folder / "nn-gdocs", run), FakeNnGdocs, 120, OutsideDependencyStepMalfunctioned),
     "nn-gdocs round trip": (
         lambda run, folder: validate_nn_gdocs_doc_round_trip(folder / "nn-gdocs", "claude", "DOC", "S1", run),
         FakeNnGdocs,
         120,
-        OutsideDependencyNoAnswer,
+        OutsideDependencyStepMalfunctioned,
     ),
 }
 
@@ -612,7 +617,7 @@ def test_a_program_that_cant_start_or_is_too_slow(program_folder, name, error) -
 
 
 @pytest.mark.parametrize("command", ["edit-replace-all", "edit-append", "entry-post"])
-def test_a_later_nn_gdocs_command_that_is_too_slow_is_no_answer(tmp_path, command) -> None:
+def test_a_later_nn_gdocs_command_that_is_too_slow_is_step_malfunctioned(tmp_path, command) -> None:
     fake = FakeNnGdocs()
 
     def run(cmd, **kwargs):
@@ -620,7 +625,7 @@ def test_a_later_nn_gdocs_command_that_is_too_slow_is_no_answer(tmp_path, comman
             raise subprocess.TimeoutExpired(cmd, 120)
         return fake(cmd, **kwargs)
 
-    with pytest.raises(OutsideDependencyNoAnswer):
+    with pytest.raises(OutsideDependencyStepMalfunctioned):
         validate_nn_gdocs_doc_round_trip(tmp_path / "nn-gdocs", "claude", "DOC", "S1", run)
 
 

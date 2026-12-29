@@ -35,10 +35,14 @@ design\_code\_differences\_find lists where the code of an `NN` program and its 
 
 uv run python -m nn.code\_to\_design.design\_code\_differences\_find compare PROGRAM
 
-- One run costs about $0.20 to $1.
-- It takes the sections of the contract whose heading names the program, and compared in its output lists them. Without listing them, it also adds the first section if its heading says that it is shared, sections on known gaps, and sections that the listed ones refer to by number; left\_out names only those that were too long. If the program depends on any other section, run it with --sections and the numbers of all sections that it needs, the listed ones too. If it finds no section, it says so and is an error, not a clean result.
+- One run costs about $0.10 to $1.
+- It takes the sections of the contract whose heading names the program, and compared in its output lists them. Without listing them, it also adds the first section if its heading says that it is shared, sections on known gaps, and sections that the listed ones refer to by number; left\_out names only those that were too long. If the program depends on any other section, run it with --sections and the numbers of all sections that it needs, the listed ones too, such as --sections 1 4 7. If it finds no section, it says so and is an error, not a clean result.
 - Its output says what to do with the findings, and who must not see them. code\_to\_design\_\_contract (Drive only) has the rest.
 
 ## How Far to Trust a Design
 
-We have tested the way to get a design once, on one small and easy program of `NN`, on 2026-12-27. Three agents rebuilt the program from its design alone, and the copies passed 345, 350 and 350 of its 352 tests. But the design left out a reason that stood in the program's docs, and agents who later changed the program with this design got one of three changes wrong. So before you change something that looks odd, search its docs, commits and pull requests for the reason yourself.
+On 2026-12-27 we tested the way to get a design on a small and easy program of `NN`. Three agents rebuilt the program from its design alone, and the copies passed 345, 350 and 350 of its 352 tests. But the design left out a reason that stood in the program's docs, and agents who later changed the program with this design got one of three changes wrong. So before you change something that looks odd, search its docs, commits and pull requests for the reason yourself.
+
+On 2026-12-28 we tested it on JHawk, a map app that isn't part of `NN`. Five agents rebuilt two of the eight files of its track cleaning from the design alone, and each rebuild gave the same output as the old code on all 461 test tracks. When ten other agents made a change with the old code at hand, the five with our design did no better than the five with the project's old docs.
+
+A design helps most when agents build from it without seeing the code. For a small change, expect little from it if everything that the change needs, the reasons too, can be read in the code.

@@ -1,19 +1,27 @@
-"""outside_dependency_test: the claude CLI still runs, still takes the flags NN passes, and still confines a mini-agent.
+"""outside_dependency_test: the claude CLI still runs, still takes the flags NN passes, still confines a mini-agent, and still hands on
+9,000 characters from a hook whole.
 
-One tiny Haiku run, about $0.001.
+Two tiny Haiku runs, together about $0.002.
 """
 
 from __future__ import annotations
 
+import json
+import os
 import secrets
+import shlex
 import subprocess
 from pathlib import Path
 
-from nn.agent_systems.mini_agents.mini_agent_start.mini_agent_start import MiniAgentSetup, build_claude_command
+from nn.agent_systems.mini_agents.mini_agent_start.mini_agent_start import MiniAgentSetup, build_claude_command, build_mini_agent_env
 from nn.agent_systems.named_agents.named_agent_session_record import SessionPlan
 from nn.agent_systems.named_agents.named_agent_start_inside_tmux import build_named_agent_claude_command
 from nn.test_systems.outside_dependency_tests.outside_dependency_test__common import (
     OUTSIDE_DEPENDENCY_CLAUDE_MODEL,
+    OUTSIDE_DEPENDENCY_CLAUDE_TIMEOUT_S,
+    OUTSIDE_DEPENDENCY_CLAUDE_UNAVAILABLE_PATTERN,
+    OutsideDependencyFailed,
+    OutsideDependencyStepMalfunctioned,
     validate_claude_flags_accepted,
     validate_claude_version,
     validate_mini_agent_sandbox,
@@ -54,3 +62,35 @@ def test_mini_agent_sandbox_keeps_reads_in_its_cwd(tmp_path: Path) -> None:
     cwd = tmp_path / "cwd"
     cwd.mkdir()
     validate_mini_agent_sandbox(_mini_agent_command(pack), cwd, SENTINEL, subprocess.run, lambda: f"outside_dependency_test-{secrets.token_hex(6)}")
+
+
+def test_claude_hands_on_9000_characters_from_a_hook_whole(tmp_path: Path) -> None:
+    """NN's hook at a prompt hands on at most this many (agent_systems__contract, section 17). The model has no tools, so it knows only what arrives."""
+    words = [secrets.token_hex(6) for _ in range(3)]
+    first, middle, last = (f"The {place} word is {word}." for place, word in zip(("first", "middle", "last"), words, strict=True))
+    half = (9_000 - len(middle)) // 2
+    text = first.ljust(half, "-") + middle + last.rjust(9_000 - half - len(middle), "-")
+    assert len(text) == 9_000
+    output = tmp_path / "hook_output.json"
+    output.write_text(json.dumps({"hookSpecificOutput": {"hookEventName": "UserPromptSubmit", "additionalContext": text}}), encoding="utf-8")
+    hook = {"type": "command", "command": f"cat {shlex.quote(str(output))}"}
+    command = [
+        "claude", "-p", f"--model={OUTSIDE_DEPENDENCY_CLAUDE_MODEL}", "--tools=", "--setting-sources=", "--strict-mcp-config", "--no-session-persistence",
+        "--output-format=json", f"--settings={json.dumps({'hooks': {'UserPromptSubmit': [{'hooks': [hook]}]}})}",
+    ]  # fmt: skip
+    prompt = "A hook added a text to this prompt, with a first, a middle and a last word. Answer with only these three words, and MISSING for each one that you don't see."
+    options = {"cwd": tmp_path, "env": build_mini_agent_env(dict(os.environ)), "timeout": OUTSIDE_DEPENDENCY_CLAUDE_TIMEOUT_S}
+    try:
+        completed = subprocess.run(command, input=prompt, capture_output=True, text=True, check=False, **options)
+    except (OSError, subprocess.TimeoutExpired) as error:
+        raise OutsideDependencyStepMalfunctioned(f"claude -p failed to finish: {type(error).__name__}") from None
+    try:
+        answer = json.loads(completed.stdout)
+        result, is_error, status = str(answer.get("result", "")), answer.get("is_error"), answer.get("api_error_status")
+    except (ValueError, AttributeError):
+        result, is_error, status = (completed.stderr or completed.stdout)[-300:], True, None
+    if is_error:
+        is_unavailable = status == 429 or OUTSIDE_DEPENDENCY_CLAUDE_UNAVAILABLE_PATTERN.search(result)
+        raise (OutsideDependencyStepMalfunctioned if is_unavailable else OutsideDependencyFailed)(f"claude -p answered with an error: {result[:300]}")
+    if missing := [place for place, word in zip(("first", "middle", "last"), words, strict=True) if word not in result]:
+        raise OutsideDependencyFailed(f"9,000 characters from a UserPromptSubmit hook didn't arrive whole: the {' and '.join(missing)} word is missing")

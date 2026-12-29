@@ -2,7 +2,9 @@ Owner: coordination_manager
 
 Parent: [coordination\_\_AA](../coordination__AA.md)
 
-Related: [peer\_agents\_\_HLD](../peer_agents/docs/peer_agents__HLD.md) · [mini\_agents\_\_HLD](../../mini_agents/docs/mini_agents__HLD.md)
+Read to use: models\_\_AA (Drive only) (which model to ask)
+
+Read to change: [peer\_agents\_\_HLD](../peer_agents/docs/peer_agents__HLD.md) · [mini\_agents\_\_HLD](../../mini_agents/docs/mini_agents__HLD.md)
 
 # NN Second Opinions
 

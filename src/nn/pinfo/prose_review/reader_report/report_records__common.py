@@ -12,6 +12,7 @@ from typing import Any
 
 from nn.common.json_file__common import read_JSON_file
 from nn.common.program_run_log__common import EVENTS_FOLDER
+from nn.pinfo.docs_system.doc_header_sweep.doc_header_sweep import normalize_agent_name
 from nn.pinfo.prose_review.reader_report.report_places__common import CODE, PAGE, normalize_text
 from nn.pinfo.prose_review.records_file__common import RecordsFile
 from nn.tools.unusual_events.unusual_events__common import read_events
@@ -28,15 +29,16 @@ Group = tuple[str, str]  # the kind and the half
 class Report:
     id: str
     group: Group
-    reporter: str
+    reporter: str  # a normalized name, like the next one
     owner: str  # "" if save found none: only nn-gdocs knows the owner of a Google Doc
     where: str
     quote: str
     problem: str
 
     @property
-    def is_doc(self) -> bool:
-        return self.group[0] == PAGE and not self.where.endswith(".md")  # save gives an exported page the title of its doc
+    def needs_lookup(self) -> bool:
+        """Whether it is about a Google Doc whose owner save couldn't know. It knows the owner of the rules of another trial, whatever where says."""
+        return not self.owner and self.group[0] == PAGE and not self.where.endswith(".md")  # save gives an exported page the title of its doc
 
 
 @dataclass
@@ -62,7 +64,7 @@ class Records:
 
     def find_owner(self, report: Report) -> str:
         """ "" if nobody owns the text, or if send hasn't looked up its doc yet."""
-        if report.owner or not report.is_doc:
+        if not report.needs_lookup:
             return report.owner
         return self.docs.get(self.find_place_key(report.where), {}).get("owner", "")
 
@@ -106,7 +108,15 @@ def read_reports(home: Path) -> list[Report]:
 def _read_report(fields: dict[str, Any]) -> Report:
     values, texts = fields["values"], fields["texts"]
     group = (KINDS[fields["kind"]], values["half"])
-    return Report(values["report_id"], group, fields["agent"], fields["owner"], texts["page_or_file"], texts["quote"], texts["problem"])
+    return Report(
+        values["report_id"],
+        group,
+        normalize_agent_name(fields["agent"]),
+        normalize_agent_name(fields["owner"]),
+        texts["page_or_file"],
+        texts["quote"],
+        texts["problem"],
+    )
 
 
 def join_same_reports(reports: list[Report], records: Records) -> list[DistinctReport]:

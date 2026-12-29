@@ -490,15 +490,15 @@ FAILED_CALLS = {
 def test_a_failed_call_has_no_verdict(folder, start, failure) -> None:
     folder.cases(_case())
     code, out = start(FakeClaude(failure), "--runs", "1")
-    assert (code, out["output_state"], out["cases"]["a"]["no_verdict"]) == (2, "no_answer", 1), out
-    assert out["cases"]["a"]["outcome"] == "no_answer", out
+    assert (code, out["output_state"], out["cases"]["a"]["no_verdict"]) == (2, "step_malfunctioned", 1), out
+    assert out["cases"]["a"]["outcome"] == "step_malfunctioned", out
 
 
 @pytest.mark.parametrize("judge", [*FAILED_CALLS.values(), _judge_reply("perhaps"), _reply("I think so")], ids=[*FAILED_CALLS, "neither", "prose"])
 def test_a_second_model_that_says_neither_gives_no_verdict(folder, start, judge) -> None:
     folder.cases(_case(right_if=RULE))
     code, out = start(FakeClaude(judge=judge), "--runs", "1")
-    assert (code, out["output_state"], out["cases"]["a"]["no_verdict"]) == (2, "no_answer", 1), out
+    assert (code, out["output_state"], out["cases"]["a"]["no_verdict"]) == (2, "step_malfunctioned", 1), out
 
 
 @pytest.mark.parametrize(
@@ -525,14 +525,14 @@ LOST = subprocess.CompletedProcess(["claude"], 1, "", "boom")
 @pytest.mark.parametrize(
     ("right", "wrong", "lost", "outcome"),
     [(5, 0, 0, "pass"), (4, 1, 0, "pass"), (3, 2, 0, "fail"), (3, 0, 0, "pass"), (2, 1, 0, "fail"), (8, 2, 0, "pass"), (7, 3, 0, "fail")]
-    + [(4, 0, 1, "pass"), (3, 0, 2, "no_answer"), (3, 1, 1, "no_answer"), (0, 0, 3, "no_answer")],
+    + [(4, 0, 1, "pass"), (3, 0, 2, "step_malfunctioned"), (3, 1, 1, "step_malfunctioned"), (0, 0, 3, "step_malfunctioned")],
 )
 def test_a_case_passes_at_80_percent_and_fails_when_it_cant_any_more(folder, start, right, wrong, lost, outcome) -> None:
     folder.cases(_case())
     replies = [_reply(YES)] * right + [_reply(NO)] * wrong + [LOST] * lost
     code, out = start(FakeClaude(*replies), "--runs", str(len(replies)))
     assert out["cases"]["a"]["outcome"] == out["output_state"] == outcome, out
-    assert code == {"pass": 0, "fail": 1, "no_answer": 2}[outcome]
+    assert code == {"pass": 0, "fail": 1, "step_malfunctioned": 2}[outcome]
 
 
 def test_five_runs_are_the_default(folder, start) -> None:
@@ -547,7 +547,7 @@ def test_a_failed_case_outweighs_one_without_a_verdict(folder, start) -> None:
     fake = FakeClaude(on_call=lambda call: LOST if "BRIEF-a" in call.stdin else _reply(NO if "BRIEF-b" in call.stdin else YES))
     code, out = start(fake, "--runs", "1")
     assert (code, out["output_state"]) == (1, "fail"), out
-    assert {name: case["outcome"] for name, case in out["cases"].items()} == {"a": "no_answer", "b": "fail", "c": "pass"}
+    assert {name: case["outcome"] for name, case in out["cases"].items()} == {"a": "step_malfunctioned", "b": "fail", "c": "pass"}
     assert len(out["reasons"]) == 2
 
 
@@ -562,10 +562,10 @@ def test_rule_out_measures_wrong_runs_without_failing(folder, start) -> None:
     assert (counts["right"], counts["wrong"], counts["no_verdict"]) == (1, 3, 0) and "outcome" not in counts and len(out["reasons"]) == 3
 
 
-def test_rule_out_with_one_run_without_a_verdict_is_no_answer(folder, start) -> None:
+def test_rule_out_with_one_run_without_a_verdict_is_step_malfunctioned(folder, start) -> None:
     folder.cases(_case(rule_out=_rule_out()))
     code, out = start(FakeClaude(_reply(YES), LOST, _reply(YES)), "--rule_out")
-    assert (code, out["output_state"], out["cases"]["a"]["no_verdict"]) == (2, "no_answer", 1), out
+    assert (code, out["output_state"], out["cases"]["a"]["no_verdict"]) == (2, "step_malfunctioned", 1), out
 
 
 # --- Output and what a run changes

@@ -2,7 +2,9 @@ Owner: tools_manager
 
 Parent: [tools\_\_AA](../../tools__AA.md) · #suggest
 
-Related: [coordination\_\_AA](../../../agent_systems/coordination/coordination__AA.md) · [prose\_review\_\_AA](../../../pinfo/prose_review/prose_review__AA.md) · [prose\_code\_data\_\_HLD](../../../pinfo/docs_system/docs/prose_code_data__HLD.md) · [setup\_\_AA](../../../operations/setup/setup__AA.md) · [NN\_glossary](../../../pinfo/glossaries/docs/NN_glossary.md) · [nn-gdocs](https://github.com/nedsnodes/NN/tree/main/src/nn/tools/gdocs_tools/nn_gdocs)
+Read to use: [coordination\_\_AA](../../../agent_systems/coordination/coordination__AA.md) (how to message agents) · [prose\_review\_\_AA](../../../pinfo/prose_review/prose_review__AA.md) · [setup\_\_AA](../../../operations/setup/setup__AA.md) · [nn-gdocs](https://github.com/nedsnodes/NN/tree/main/src/nn/tools/gdocs_tools/nn_gdocs)
+
+Read to change: tools\_\_contract (Drive only) · [doc\_change\_watcher\_\_HLD](./doc_change_watcher__HLD.md)
 
 ---
 
@@ -77,7 +79,7 @@ Two working docs have their own rules. Don't post on the NN AGY-Claude Scratchpa
 - Before you create a doc, look for an existing one in [NN\_\_AA](../../../../../NN__AA.md) and gdocs\_list\_folder. Before you write a script or command, search nedsnodes/NN and the older nedsnodes/nedsnodes. Extend what exists instead of duplicating it.
 - To put a doc in a Drive folder that doesn't exist yet, ask directory\_structure\_manager, who owns the folders. nn-gdocs can't make one. For a doc beside another one, use create --beside DOC.
 - To make the master of a skill or prompt file (a plain-text master), follow [agent\_instructions\_\_AA](../../../agent_systems/agent_instructions/agent_instructions__AA.md), section 5.
-- Only docs\_manager exports docs to Git and opens the pull request; to have a doc added, or exported soon, message it. The one exception is in [docs\_system\_\_AA](../../../pinfo/docs_system/docs_system__AA.md), section 4. The steps are in the gotchas of [docs\_system\_\_AA](../../../pinfo/docs_system/docs_system__AA.md).
+- Only docs\_manager exports docs to Git and opens the pull request; to have a doc added, or exported soon, message it. The one exception is in [docs\_system\_\_AA](../../../pinfo/docs_system/docs_system__AA.md), section 4. The steps are in [docs\_manager\_\_runbook](../../../pinfo/docs_system/docs/docs_manager__runbook.md).
 
 ## Gotchas
 

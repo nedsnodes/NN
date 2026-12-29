@@ -25,11 +25,18 @@ COMMON_PAGE = "src/nn/common/clock__notes.md"  # it names no owner
 COMMON_TEST, RED_TEST = "src/nn/common/tests/clock__test.py", "src/nn/red/tests/doors/car__test.py"
 WHEEL_TEST, GREY_TEST = "src/nn/red/inner/tests/wheel__test.py", "src/nn/grey/tests/fog__test.py"  # blue_test_manager and grey_test_manager don't exist
 LOW_TEMP, TOP_TEMP = "src/nn/red/temp/door.py", "NN-worktrees/blue_manager/temp/draft.py"  # TOP_TEMP is a path from home. Git ignores that folder.
+UNLISTED_OWNER, HYPHEN_OWNER, LEADER_PAGE = "src/nn/grey/fog__notes.md", "src/nn/grey/rain__notes.md", "src/nn/grey/snow__notes.md"
+# What nn-agents.json lists. As in the real one, nn-leader isn't in it.
+AGENTS = ["walrus_manager", "red_manager", "red_test_manager", "green_manager", "blue_manager", "grey_manager", "sea_manager", "docs_manager"]
+AGENTS += ["pinfo_manager", "misc_manager", "code_review_system_manager", "test_systems_manager", "nn-lifecycle-trial"]
 FILES = {
     LOW_TEMP: "",
     "NN__AA.md": "Owner: docs_manager\n",
     "src/nn/grey/grey__AA.md": "Owner: grey_manager\n\nParent: NN__AA\n",
     **dict.fromkeys([COMMON_PAGE, COMMON_TEST, RED_TEST, WHEEL_TEST, GREY_TEST], ""),
+    UNLISTED_OWNER: "Owner: fog_manager\n",
+    HYPHEN_OWNER: "Owner: docs-manager\n",
+    LEADER_PAGE: "Owner: nn_leader\n",
     "src/nn/red/red__AA.md": "Owner: red_manager\n\nParent: NN__AA\n",
     RUNBOOK: "Owner: green_manager\n\nParent: red__AA\n",
     CAR: "",
@@ -79,7 +86,8 @@ class Trial:
         (self.home / "NN/.claude/skills").symlink_to("../.agents/skills")
         self.write(TOP_TEMP, "")
         self.write(self.settings, json.dumps({"start": START.isoformat(), "end": END.isoformat()}))
-        self.write(".config/nn-agents/nn-agents.json", json.dumps({"agents": {"walrus_manager": {}, "red_test_manager": {}, "nn-lifecycle-trial": {}}}))
+        self.agents_file = self.home / ".config/nn-agents/nn-agents.json"
+        self.write(self.agents_file, json.dumps({"agents": {agent: {} for agent in AGENTS}}))
         self.docs = {
             GUIDE: (GUIDE_ID, "sea_manager"),
             "naming__AA": ("1Naming", "pinfo_manager"),

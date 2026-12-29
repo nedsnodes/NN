@@ -21,7 +21,7 @@ from nn.operations.efficiency.codex_transcript_usage_read import read_codex_tran
 from nn.operations.efficiency.run_record__common import HarnessLogError, HarnessLogReading
 from nn.test_systems.outside_dependency_tests.outside_dependency_test__common import (
     OutsideDependencyFailed,
-    OutsideDependencyNoAnswer,
+    OutsideDependencyStepMalfunctioned,
     record_paid_run_pass,
     validate_claude_version,
     why_paid_run_not_due,
@@ -39,7 +39,7 @@ CLAUDE_USAGE = ["input_tokens", "cache_creation_input_tokens", "cache_read_input
 CODEX_USAGE = ["input_tokens", "cached_input_tokens", "cache_write_input_tokens", "output_tokens", "reasoning_output_tokens"]
 AGY_USAGE = ["input_tokens", "cache_read_tokens", "output_tokens"]
 # What a program says when its service, its login or the usage limit is the trouble, and not its output.
-NO_ANSWER = re.compile(
+STEP_MALFUNCTIONED = re.compile(
     r"\b(401|429|50[0-4]|529)\b|\blimit|\bcredit|\bcapacity|\bspend|quota|too many requests|exhausted|overloaded|unavailable"
     r"|log ?in\b|logged (in|out)|sign(ed)? in|unauthori[sz]ed|authenticat|network|connection|disconnected|unable to connect|error sending request|discovery failed|time(d )?out"
     r"|could not resolve|no such host|temporary failure|name or service not known",
@@ -56,7 +56,7 @@ def no_real_harness(monkeypatch):
 
 def stop(program: str, trouble: str) -> None:
     """Raise the exception that fits a run that didn't work."""
-    error = OutsideDependencyNoAnswer if NO_ANSWER.search(trouble) else OutsideDependencyFailed
+    error = OutsideDependencyStepMalfunctioned if STEP_MALFUNCTIONED.search(trouble) else OutsideDependencyFailed
     raise error(f"{program} didn't finish its run: {trouble.strip()[:500]}")
 
 
@@ -76,7 +76,7 @@ def run_program(argv: list[str], cwd: Path, prompt: str = PROMPT) -> subprocess.
     try:
         return subprocess.run(argv, check=False, input=prompt, cwd=cwd, capture_output=True, text=True, encoding="utf-8", timeout=TIMEOUT_S)
     except subprocess.TimeoutExpired:
-        raise OutsideDependencyNoAnswer(f"{argv[0]} didn't finish in {TIMEOUT_S} seconds") from None
+        raise OutsideDependencyStepMalfunctioned(f"{argv[0]} didn't finish in {TIMEOUT_S} seconds") from None
     except OSError as error:
         raise OutsideDependencyFailed(f"can't start {argv[0]}: {error}") from None
 
@@ -164,7 +164,9 @@ def test_claude_keeps_its_subagents_calls_in_the_files_the_contract_names(tmp_pa
     log = the_log("claude", ".claude/projects", f"**/{printed['session_id']}.jsonl")
     records = read_records(log)
     if not subagent_answered(records):
-        raise OutsideDependencyNoAnswer(f"claude's model started no subagent that answered, so nothing was checked: {str(printed.get('result'))[:200]!r}")
+        raise OutsideDependencyStepMalfunctioned(
+            f"claude's model started no subagent that answered, so nothing was checked: {str(printed.get('result'))[:200]!r}"
+        )
 
     require(not any(record.get("isSidechain") for record in records), "claude's log of the session holds lines of its subagent")
     calls = claude_calls("claude's log", records)
@@ -216,7 +218,7 @@ def test_agy_prints_the_stream_the_contract_describes(tmp_path):
     }
     (record,) = run_ab_benchmark(parse_ab_plan(plan), output_jsonl=tmp_path / "out" / "runs.jsonl", logs_dir=tmp_path / "out" / "logs")
     if record.status == "timed_out":
-        raise OutsideDependencyNoAnswer(f"agy didn't finish in {TIMEOUT_S} seconds")
+        raise OutsideDependencyStepMalfunctioned(f"agy didn't finish in {TIMEOUT_S} seconds")
     if record.status != "ok":
         stop("agy", record.error.replace(str(tmp_path), ""))  # a folder named pytest-429 is no HTTP status
     require(record.quality.value == 1, "agy's printed response doesn't hold the model's answer")

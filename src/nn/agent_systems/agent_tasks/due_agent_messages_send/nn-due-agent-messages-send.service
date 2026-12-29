@@ -1,0 +1,12 @@
+# Install on ned-box, after src/nn/operations/maintenance/NN_job.conf: copy this file, nn-due-agent-messages-send.timer and src/nn/operations/maintenance/job_failure_alert/nn-job-failure-alert@.service to ~/.config/systemd/user/, then
+#   systemctl --user daemon-reload && systemctl --user enable --now nn-due-agent-messages-send.timer
+[Unit]
+Description=Tell each agent when what its task in agent_tasks__list waited for has come, and send it the messages that have waited a day for its next prompt
+OnFailure=nn-job-failure-alert@%N.service
+
+[Service]
+Type=oneshot
+ExecStart=%h/.local/bin/uv run --project %h/NN python -m nn.agent_systems.agent_tasks.due_agent_messages_send
+# Each message may wait up to 5 minutes for a parked agent to start.
+TimeoutStartSec=1h
+Nice=10

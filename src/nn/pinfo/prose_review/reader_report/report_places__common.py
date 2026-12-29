@@ -1,29 +1,17 @@
-"""What a report of reader_report is about, a Google Doc or a file of the repo, and who owns that file."""
+"""What a report of reader_report is about: a Google Doc or a file of the repo."""
 
 from __future__ import annotations
 
-import ast
 import json
 import re
 import sys
 from dataclasses import dataclass
-from functools import partial
 from pathlib import Path, PurePosixPath
 
-from nn.common.nn_agents_config__common import nn_agents_config_path, read_nn_agents_config
-from nn.common.page_owner_find__common import find_header_owner, find_owner
-
 PAGE, CODE = "page", "code"
-CODE_FOLDER = PurePosixPath("src/nn")
-SHARED_CODE_FOLDER, SHARED_CODE_OWNER = CODE_FOLDER / "common", "nn-leader"
-OWNER_OUTSIDE_SUBSYSTEMS = "misc_manager"
-DEFAULT_TEST_OWNER = "test_systems_manager"
 WORKTREE_TEMP_FOLDER = "temp"  # at the top of a checkout; Git ignores it
 EXPORT_MANIFEST = "src/nn/pinfo/docs_system/docs_export/docs_export_manifest.json"
 MASTERS_MANIFEST = "src/nn/pinfo/docs_system/plain_text_masters_export/plain_text_masters_export_manifest.json"  # of prompts and skills
-RULES_FILE = "src/nn/design_to_main/git_and_github/task_to_pull_request/code_writer_rules_trial.py"
-RULES_OWNER = "code_review_system_manager"
-MIN_WORDS_IN_RULES = 8  # shorter quotes can stand in another page too
 _DOC_URL = re.compile(r"(?:https?://)?docs\.google\.com/")
 _FILE_ENDING = re.compile(r"\.[A-Za-z]\w*$")
 
@@ -84,51 +72,6 @@ def _find_file(where: str, home: Path, cwd: Path) -> tuple[Path, str] | None:
         if file.is_relative_to(worktrees) and len(parts := file.relative_to(worktrees).parts) > 1:
             return file, "/".join(parts[1:])
     return None
-
-
-def find_place_owner(place: Place, quote: str, home: Path) -> str:
-    """The agent that owns the text, or "" if nobody does or only nn-gdocs knows."""
-    checkout = home / "NN"
-    rules = normalize_text(_read_rules(checkout / RULES_FILE))
-    if rules and (place.where == RULES_FILE or (len(quote.split()) >= MIN_WORDS_IN_RULES and normalize_text(quote) in rules)):
-        return RULES_OWNER
-    if place.file is None:
-        return ""
-    read_page = partial(Path.read_text, encoding="utf-8", errors="replace")
-    if place.kind == PAGE:
-        on_main = checkout / place.where
-        if owner := find_header_owner(read_page(on_main if on_main.is_file() else place.file)):
-            return owner
-    path = PurePosixPath(place.where)
-    folders = [folder for folder in path.parents if folder.is_relative_to(CODE_FOLDER)]
-    pages = [page.relative_to(checkout).as_posix() for folder in folders for page in (checkout / folder).glob("*__AA.md")]
-    if not pages:
-        return SHARED_CODE_OWNER if path.is_relative_to(SHARED_CODE_FOLDER) else OWNER_OUTSIDE_SUBSYSTEMS
-    owners = [find_owner(str(folder / path.name), pages, lambda page: read_page(checkout / page)) or "" for folder in folders]  # the nearest first
-    return _find_test_owner(owners, home) if "tests" in path.parent.parts else owners[0]
-
-
-def _find_test_owner(managers: list[str], home: Path) -> str:
-    """The test manager of the lowest subsystem that has one. The managers themselves may not see tests."""
-    config = nn_agents_config_path(home)
-    agents = read_nn_agents_config(config).get("agents", {}) if config.is_file() else {}
-    test_managers = [f"{manager.removesuffix('_manager')}_test_manager" for manager in managers if manager.endswith("_manager")]
-    return next((test_manager for test_manager in test_managers if test_manager in agents), DEFAULT_TEST_OWNER)
-
-
-def _read_rules(file: Path) -> str:
-    """The text that the file gives to the name RULES, or "". The file is parsed and never run, because it belongs to another trial."""
-    try:
-        statements = ast.parse(file.read_text(encoding="utf-8")).body
-    except (OSError, SyntaxError, ValueError):
-        return ""
-    for statement in statements:
-        targets = statement.targets if isinstance(statement, ast.Assign) else [statement.target] if isinstance(statement, ast.AnnAssign) else []
-        if any(isinstance(target, ast.Name) and target.id == "RULES" for target in targets):
-            value = getattr(statement, "value", None)
-            if isinstance(value, ast.Constant) and isinstance(value.value, str):
-                return value.value
-    return ""
 
 
 def normalize_text(text: str) -> str:
