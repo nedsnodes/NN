@@ -71,6 +71,15 @@ class Home:
     def files(self) -> dict[Path, bytes]:
         return {path: path.read_bytes() for path in self.folder.rglob("*") if path.is_file()}
 
+    def fill_context(self) -> None:
+        """From now on, the context of each session is above its limit, so its first prompt also brings the reminder to hand off."""
+        usage = {"input_tokens": 400_000, "cache_read_input_tokens": 0, "cache_creation_input_tokens": 0, "output_tokens": 5}
+        (self.folder / "session.jsonl").write_text(json.dumps({"type": "assistant", "message": {"usage": usage}}) + "\n")
+
+    def errors(self) -> str:
+        file = self.state / "context-handoff-hook" / "errors.log"
+        return file.read_text().strip() if file.exists() else ""
+
     def log(self) -> list[dict]:
         file = self.state / "waiting_messages_log.jsonl"
         return [json.loads(line) for line in file.read_text().splitlines()] if file.exists() else []
@@ -97,6 +106,8 @@ class Home:
             [change] = json.loads(Path(command[-1]).read_text())
             self.rows[change["row_key"]] = change["text"]
             answer = (0, "{}", "")
+        elif Path(command[0]).name == "gh":
+            answer = (1, "", "no network")
         elif command[:-1] == SEND:
             self.attempts.append((command[-1], options["input"]))
             self.while_sending()
@@ -183,7 +194,7 @@ def test_the_agents_own_next_prompt_gets_its_messages_once_and_logs_them(home, c
     assert in_order(text, "The first text", "The second text") and text.index("sender_one") < text.index("sender_two")
     assert re.search(r"10:05[^\n]*PDT", text) and re.search(r"11:40[^\n]*PST", text)
     assert re.search(r"(\bnot|n't|\bnever|\bnone)\b[^.]*\buser\b|\buser\b[^.]*(\bnot|n't|\bnever)\b", text)
-    assert "A text for other" not in text and home.prompt() == ""
+    assert re.search(r"\bother agents?\b", text) and "A text for other" not in text and home.prompt() == ""
 
     assert all(Path(file).exists() for file in message_files)
     log = home.log()
@@ -196,18 +207,18 @@ def test_the_agents_own_next_prompt_gets_its_messages_once_and_logs_them(home, c
 
 
 def test_a_long_message_comes_as_a_path_so_that_the_reminder_and_a_short_message_fit(home, capsys):
-    usage = {"input_tokens": 400_000, "cache_read_input_tokens": 0, "cache_creation_input_tokens": 0, "output_tokens": 5}
-    (home.folder / "session.jsonl").write_text(json.dumps({"type": "assistant", "message": {"usage": usage}}) + "\n")
+    home.fill_context()
+    long_text = "A long one\n" + "word " * 4_000 + "end"
     reminder = home.prompt("other")  # the same text, but for the name
     assert "--hand-off" in reminder
     capsys.readouterr()
-    home.keep("A long one\n" + "word " * 4_000)
+    home.keep(long_text)
     message_file = json.loads(capsys.readouterr().out)["message_file"]
     home.keep("A short one\nwith two lines", at=KEPT_AT + MINUTE)
     text = home.prompt()
     assert len(text) <= 9_000 and in_order(text, message_file, "A short one\nwith two lines") and "word word" not in text
     assert re.sub(r"\bother\b", "trial", reminder) in re.sub(r"\bother\b", "trial", text)
-    assert [line["how"] for line in home.log()] == ["path", "prompt"]
+    assert [line["how"] for line in home.log()] == ["path", "prompt"] and Path(message_file).read_text().removesuffix("\n") == long_text
 
 
 def test_messages_that_do_not_even_fit_as_paths_wait_for_the_next_prompts(home):
@@ -258,10 +269,11 @@ def test_a_waiting_message_that_cannot_be_read_stays_and_holds_up_no_other(home)
     broken = home.keep("The second text")
     home.keep("The third text")
     broken.write_bytes(b"\xff\xfe\x00\xff")
+    home.fill_context()
     text = home.prompt()
-    assert "The first text" in text and "The third text" in text and "The second text" not in text
+    assert "--hand-off" in text and "The first text" in text and "The third text" in text and "The second text" not in text
     assert home.waiting() == [broken] and broken.read_bytes() == b"\xff\xfe\x00\xff"
-    assert (home.state / "context-handoff-hook" / "errors.log").read_text().strip()
+    assert home.errors()
 
 
 # --- nn-leader, on the Mac
@@ -312,7 +324,7 @@ def test_nn_leader_gets_its_messages_on_the_mac_with_one_ssh_call(mac, home):
 def test_when_ned_box_cannot_be_reached_the_messages_wait_for_the_next_prompt(mac, home, failure):
     home.keep("A text", "nn-leader")
     mac.ssh_failure = failure
-    assert mac.prompt() == ""
+    assert mac.prompt() == "" and mac.home.errors()
     mac.ssh_failure = None
     assert "A text" in mac.prompt()
 
@@ -348,6 +360,26 @@ def test_after_a_day_all_waiting_messages_of_an_agent_are_sent_in_one(home):
     assert (result["output_state"], result["exit_code"], result["changed"], result["waiting_sent"]) == ("told", 0, True, ["trial"])
     assert [(line["to"], line["how"], datetime.fromisoformat(line["delivered_at"])) for line in home.log()] == [("trial", "after_a_day", KEPT_AT + A_DAY)] * 2
     assert home.check(KEPT_AT + 3 * A_DAY)[1] == [] and home.prompt() == ""
+
+
+def test_the_command_finds_the_waiting_messages_without_being_told_where(home):
+    """It runs in a process of its own, so that it can never find those of the real home folder."""
+    home.keep("A waiting text", at=datetime(2020, 1, 3, 18, 5, tzinfo=UTC))
+    program = """
+import json, subprocess, sys
+from nn.agent_systems.agent_tasks.agent_task_waits_check.agent_task_waits_check import main
+def run(command, **options):
+    if "read" in command:
+        return subprocess.CompletedProcess(command, 0, json.dumps({"text": sys.argv[1]}), "")
+    print(json.dumps([command[-1], options["input"]]), file=sys.stderr)
+    return subprocess.CompletedProcess(command, 0, "{}", "")
+sys.exit(main([], run=run))
+"""
+    environment = os.environ | {"HOME": str(home.folder)}
+    done = subprocess.run([sys.executable, "-c", program, TABLE_HEAD], env=environment, capture_output=True, text=True, check=False, timeout=30)
+    [recipient, text] = json.loads(done.stderr)
+    assert done.returncode == 0 and json.loads(done.stdout)["waiting_sent"] == ["trial"]
+    assert recipient == "trial" and "A waiting text" in text
 
 
 FAILURES = {"exit 1": (1, "{}", ""), "exit 2": (2, "{}", ""), "hangs": subprocess.TimeoutExpired("python", 120)}
@@ -408,16 +440,15 @@ def test_messages_for_an_agent_that_left_the_config_go_to_agent_systems_manager(
     assert result["waiting_sent"] == ["other"]
 
 
-@pytest.mark.parametrize("broken", ["no agent_tasks_id", "the table can't be read"])
-def test_without_the_task_table_the_waiting_messages_are_sent_all_the_same(home, broken):
+@pytest.mark.parametrize("broken", ["no agent_tasks_id", "the table can't be read", "gh fails"])
+def test_when_the_task_rows_cannot_be_judged_the_waiting_messages_are_sent_all_the_same(home, broken):
     home.keep("A waiting text")
-    home.rows = {"a-row": "2027-01-04"}
+    home.rows = {"a-row": "PR-700"}
     if broken == "no agent_tasks_id":
         home.write_config("trial")
-    else:
-        home.table_can_be_read = False
+    home.table_can_be_read = broken != "the table can't be read"
     result, [(recipient, text)] = home.check(KEPT_AT + A_DAY)
-    assert recipient == "trial" and "A waiting text" in text and home.rows == {"a-row": "2027-01-04"}
+    assert recipient == "trial" and "A waiting text" in text and home.rows == {"a-row": "PR-700"}
     assert (result["output_state"], result["exit_code"], result["waiting_sent"]) == ("error", 2, ["trial"])
 
 
