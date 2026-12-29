@@ -133,6 +133,7 @@ class Tool:
         self.answer: Callable[[str, int], dict] = lambda brief, start: answered()
         self.name_answer: Callable[[str, int], dict] = no_name_reader
         self.glossary_failure: Exception | None = None  # how the read of the live glossary fails
+        self.more_glossaries: dict[str, object] = {}  # by ID: what nn-gdocs gives for the glossaries besides NN_glossary
         self.git_failure: Exception | subprocess.CompletedProcess | None = None  # what each git call raises or returns, in place of the real git's result
         self.runner_calls: list[list[str]] = []
         self.calls: list[str] = []
@@ -150,7 +151,11 @@ class Tool:
                 return nn_gdocs_result(cmd, self.git_failure)
             check = kwargs.pop("check", False)
             return subprocess.run(cmd, check=check, **kwargs)
-        assert cmd[1:] == ["--account", "claude", *GLOSSARY_CALL] and kwargs["timeout"] == 5
+        assert kwargs["timeout"] == 5
+        if cmd[4] in self.more_glossaries:
+            assert cmd[1:] == ["--account", "claude", "read", cmd[4], "--link_addresses"]
+            return nn_gdocs_result(cmd, self.more_glossaries[cmd[4]])
+        assert cmd[1:] == ["--account", "claude", *GLOSSARY_CALL]
         glossary = live_glossary()
         glossary["text"] += "| seal\\_term | Live: a term whose name is written with a backslash. |\n"
         return nn_gdocs_result(cmd, self.glossary_failure or glossary)
@@ -188,7 +193,8 @@ class Tool:
         shown = self.capsys.readouterr()
         assert "Traceback" not in shown.err
         result = json.loads(shown.out)
-        assert ("warnings" in result) == (self.log_folder.is_file() or self.glossary_failure is not None or self.git_failure is not None), result
+        failures = [self.glossary_failure, self.git_failure, *(one for one in self.more_glossaries.values() if isinstance(one, Exception))]
+        assert ("warnings" in result) == (self.log_folder.is_file() or any(failure is not None for failure in failures)), result
         assert bool(self.name_calls) == bool(result.get("new_names") and "dry_run" not in result), result
         assert result["output_state"] == STATES[code] and ("reasons" in result) == (code == 2), result
         if code == 2:

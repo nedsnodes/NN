@@ -14,6 +14,7 @@ from nn.pinfo.prose_review.changed_paragraphs_cold_read.tests.changed_paragraphs
     paragraph,
     small_checkout,
 )
+from nn.pinfo.prose_review.tests.glossaries_list__common import TERMS, meaning
 from nn.pinfo.prose_review.tests.live_glossary__common import REPO, UNUSED_MEANING, checkout_meanings
 
 # Three places, far apart. The name stands only in the one in the middle.
@@ -76,6 +77,20 @@ def test_the_name_reader_runs_only_for_new_names(tool, new, old, on_main, new_na
     tool.name_answer = lambda brief, start: answered()
     ran = tool.run(new, old)
     assert ran.code == 0 and ran["new_names"] == new_names and len(ran.name_calls) == (1 if new_names else 0)
+
+
+@pytest.mark.parametrize("failure", [None, subprocess.TimeoutExpired("nn-gdocs", 5)], ids=["all reads work", "one read is too slow"])
+def test_a_name_in_any_glossary_is_not_new_and_the_reader_gets_the_one_of_the_owner(tool, three_glossaries, failure):
+    if failure:
+        three_glossaries.fail("heron__glossary", failure)  # its file has the name too
+    tool.name_answer = lambda brief, start: answered()
+    ran = tool.run("Owner: walrus_manager · Status: draft\n\n---\n\nIt has a heron_leg and a crab_claw.\n")
+    assert ran.code == 0 and ran["new_names"] == ["crab_claw"]
+    [brief], [context] = ran.calls, tool.contexts
+    given = context + brief
+    assert UNUSED_MEANING in given and meaning("walrus_whisker") in given
+    assert [term for terms in TERMS["heron__glossary"] for term in terms for source in ("Live", "File") if meaning(term, source) in given] == []
+    assert ("heron__glossary" in " ".join(ran.result.get("warnings", []))) == bool(failure)
 
 
 def test_what_the_name_reader_gets(tool):
