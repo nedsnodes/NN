@@ -1,5 +1,6 @@
 """Tests of doc_change_list_words_count (prose_review__contract, section 7), with a fake nn-gdocs that knows a few docs."""
 
+import itertools
 import json
 import re
 
@@ -12,9 +13,13 @@ COMMENT = {"op": "comment", "find": "word", "text": "Cold read: these are five w
 CELL = {"op": "table_cell_set", "row_key": "Name", "column": "Meaning", "text": "four words are here"}
 
 
+FOUND = ["three old words", "this one takes out six words", "all gone", "an anchor of any length"]  # 16 words, all in Page A
+
+
 def words(count):
-    """A text of this many words, with line breaks and several spaces between them."""
-    return "".join(("word\n\n" if number % 7 == 0 else "word  ") for number in range(count))
+    """A text of this many words, with each kind of white space between them, also several in a row."""
+    spaces = itertools.cycle([" ", "\n\n", "\t", "\u00a0", "  \n\t \u00a0"])
+    return "".join(f"word{space}" for space, _ in zip(spaces, range(count), strict=False))
 
 
 def append(count, **doc):
@@ -22,19 +27,19 @@ def append(count, **doc):
 
 
 class Tool:
-    """Runs the command. docs has each doc's ID and how many words it has, by title."""
+    """Runs the command. docs has each doc's ID and text, by title."""
 
     def __init__(self, folder, capsys):
         self.folder, self.capsys = folder, capsys
         self.list_file = folder / "changes.json"
-        self.docs = {"Page A": ("ID-A", 300), "Page B": ("ID-B", 100), "Page C": ("ID-C", 199)}
+        self.docs = {"Page A": ("ID-A", " ".join(FOUND) + "\n" + words(284)), "Page B": ("ID-B", words(100)), "Page C": ("ID-C", words(199))}
         self.calls = []
 
     def runner(self, cmd, **kwargs):
         self.calls.append(cmd[1:5])
-        for title, (doc_id, count) in self.docs.items():
+        for title, (doc_id, text) in self.docs.items():
             if cmd[4] in (title, doc_id, f"https://docs.google.com/document/d/{doc_id}/edit"):
-                return nn_gdocs_result(cmd, {"output_state": "ok", "text": words(count), "title": title, "document_id": doc_id})
+                return nn_gdocs_result(cmd, {"output_state": "ok", "text": text, "title": title, "document_id": doc_id})
         return nn_gdocs_result(cmd, {"output_state": "not_found", "reasons": ["no Google Doc has that title"]}, 1)
 
     def run(self, changes, *argv):
@@ -55,22 +60,23 @@ def tool(tmp_path, capsys):
 def test_the_words_of_each_change_that_counts_and_their_sum(tool, options, account):
     changes = [
         COMMENT,
-        {"op": "replace", "find": "three old words", "text": "now there are\nfive  words"},
+        {"op": "replace", "find": "three old words", "text": "now there\u00a0are\n\tfive  words"},
         {"op": "replace", "find": "this one takes out six words", "text": "two words"},
         {"op": "replace", "find": "all gone", "text": ""},
         {"op": "insert_after", "find": "an anchor of any length", "text": " three more words"},
         {"op": "insert_before", "find": "anchor", "text": "three\n\nmore words\n"},
-        append(7),
+        append(6),
         {"op": "reply", "comment_id": "C1", "text": "Done: this is a reply"},
         {"op": "paragraph_kind_set", "find": "word", "kind": "h2"},
         {"op": "table_row_insert", "find": "Name", "cells": ["a new", "row of words"]},
         {"op": "table_row_delete", "row_key": "Name"},
         CELL,
+        {"op": "replace", "find": "not on the page", "text": "it counts all the same"},
     ]
     code, result = tool.run(changes, "--doc", "Page A", *options)
     assert code == 0 and result["output_state"] == "within_limit" and result["table_changes_not_counted"] == 2
-    counted = [(6, 7, None), (4, 3, "an anchor of any length"), (5, 3, "anchor"), (1, 2, "three old words"), (3, -2, "all gone")]
-    counted.append((2, -4, "this one takes out six words"))
+    counted = [(6, 6, None), (4, 3, "an anchor of any length"), (5, 3, "anchor"), (1, 2, "three old words")]
+    counted += [(12, 1, "not on the page"), (3, -2, "all gone"), (2, -4, "this one takes out six words")]
     assert result["pages"] == [
         {
             "page": "Page A",
@@ -129,10 +135,14 @@ def test_which_page_each_change_is_for(tool):
         pytest.param(b"[{'op': 'append'}]", ("--doc", "Page A"), "changes.json", id="a list that isn't JSON"),
         pytest.param(append(1), ("--doc", "Page A"), "changes.json", id="an object"),
         pytest.param([append(1)], ("--file", "missing.md"), "missing.md", id="no file"),
+        pytest.param([append(1)], ("--file", "latin1.md"), "latin1.md", id="a file that isn't UTF-8"),
+        pytest.param([COMMENT, "a text"], ("--doc", "Page A"), 1, id="a text in the list"),
         pytest.param([COMMENT, {"text": "more words"}], ("--doc", "Page A"), 1, id="no op"),
         pytest.param([COMMENT, append(1) | {"op": "add"}], ("--doc", "Page A"), 1, id="an unknown op"),
         pytest.param([COMMENT, {"op": "replace", "text": "more words"}], ("--doc", "Page A"), 1, id="a replace without find"),
+        pytest.param([COMMENT, {"op": "insert_after", "find": "", "text": "more words"}], ("--doc", "Page A"), 1, id="an empty find"),
         pytest.param([COMMENT, {"op": "append"}], ("--doc", "Page A"), 1, id="an append without text"),
+        pytest.param([COMMENT, {"op": "append", "text": ""}], ("--doc", "Page A"), 1, id="an append with an empty text"),
         pytest.param([COMMENT, append(1)], (), 1, id="a change that counts, and no doc"),
         pytest.param([append(1, doc="Page A"), append(1, doc="No such page")], (), "No such page", id="a doc that nn-gdocs can't read"),
     ],
@@ -140,6 +150,7 @@ def test_which_page_each_change_is_for(tool):
 def test_what_is_an_error_and_what_its_reasons_name(tool, monkeypatch, changes, argv, named):
     """named is a text, or the place of the wrong change in the list."""
     monkeypatch.chdir(tool.folder)
+    (tool.folder / "latin1.md").write_bytes(b"caf\xe9")
     code, result = tool.run(changes, *argv)
     assert code == 2 and result["output_state"] == "error" and all(isinstance(reason, str) for reason in result["reasons"])
     reasons = " ".join(result["reasons"]).replace(str(tool.folder), "")

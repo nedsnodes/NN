@@ -86,6 +86,7 @@ def test_pieces_with_usable_answers_are_not_read_again(world):
         pytest.param(READ, leave_one_out, id="call 2 leaves its message out"),
         pytest.param(READ, add_one("m1"), id="call 2 gives the batch's first message too"),
         pytest.param(READ, give_one_twice, id="call 2 gives its message twice"),
+        pytest.param(READ, lambda answer: answer["messages"][0].pop("next_step"), id="call 2 without next_step"),
         pytest.param(COMPARE, leave_one_out, id="call 3 leaves a message out"),
         pytest.param(COMPARE, add_one("m99"), id="call 3 invents a message"),
         pytest.param(COMPARE, give_one_twice, id="call 3 gives a message twice"),
