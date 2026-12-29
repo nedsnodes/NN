@@ -282,7 +282,7 @@ TO_CHANGE_ITSELF = READ_TO_CHANGE.replace("Read to change:", "To change how tool
 
 
 @pytest.mark.parametrize(
-    "links",
+    "line",
     [
         "Related: [NN__AA](https://docs.google.com/document/d/id-NN__AA/edit)",
         READ_TO_USE,
@@ -291,11 +291,13 @@ TO_CHANGE_ITSELF = READ_TO_CHANGE.replace("Read to change:", "To change how tool
         TO_USE_OR_CHANGE,
         TO_USE_OR_CHANGE.replace("tools, read", f"{'long name ' * 6}"[:60] + ", read"),
         TO_CHANGE_ITSELF,
+        "cold_read_frequency: never",
+        r"cold\_read\_frequency: never",
     ],
 )
-def test_without_a_line_the_fields_below_a_line_of_links_are_found(sweep: Sweep, links: str) -> None:
+def test_without_a_line_the_fields_below_another_header_line_are_found(sweep: Sweep, line: str) -> None:
     parent, fields = page().split("\n")[0].split(" · ", 1)
-    sweep.drive.add("a__HLD", f"{parent}\n\n{links}\n\n{fields}\n\nText.\n")
+    sweep.drive.add("a__HLD", f"{parent}\n\n{line}\n\n{fields}\n\nText.\n")
     assert fields_that_differ(sweep.run()[1]) == {}
 
 
