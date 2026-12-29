@@ -777,7 +777,7 @@ def test_the_run_itself_records_a_full_read_without_findings(world, problem: str
 
 
 def test_which_docs_get_a_quick_read(world):
-    """A doc must have been quiet for an hour, and only a doc that has changed a little is due."""
+    """A doc must have been quiet for an hour, also when its own read would start, and only a doc that has changed a little is due."""
     for name, new_words, times in (
         ("quiet__notes", 48, activity(61)),
         ("quiet__HLD", 48, activity(61)),
@@ -789,14 +789,18 @@ def test_which_docs_get_a_quick_read(world):
         ("current__notes", 4, activity()),
         ("exempt__notes", 48, activity()),
         ("some__instructions", 48, activity()),
+        ("first__notes", 48, activity(180)),
+        ("edited_meanwhile__notes", 48, activity(62)),
     ):
         world.add_doc(name, new_words)
         world.activity[name] = times
     (world.snapshots / "ID-never__notes.json").unlink()
     world.exempt_docs = {"exempt__notes"}
+    world.while_reading["first__notes"] = lambda: world.edit("edited_meanwhile__notes", "more", 24)
     assert world.run_quick()[0] == 0
-    assert sorted(world.reads) == [("quiet__HLD", "quick"), ("quiet__notes", "quick"), ("unknown_times__notes", "quick")]
+    assert world.docs_read("quick") == ["first__notes", "quiet__HLD", "quiet__notes", "unknown_times__notes"] and len(world.reads) == 4
     assert world.run_quick(minutes_later=15)[0] == 0 and world.reads == [("busy__notes", "quick")]
+    assert world.run_quick(minutes_later=46)[0] == 0 and ("edited_meanwhile__notes", "quick") in world.reads
 
 
 def test_after_a_quick_read_with_findings_every_read_waits_for_record_taken(world):
