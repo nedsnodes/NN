@@ -6,12 +6,12 @@ Usage:
     uv run --project ~/NN python -m nn.pinfo.prose_review.changed_docs_cold_read taken_report [--days N]
 
 An owner should have a doc cold-read right after changing it. For fast reads, this job is the backstop. A doc is due for one if nn-gdocs
-check_cold_read says that more than 30 of its words changed since its last cold read, or that it never had one. run reads a doc that was
+check_cold_read says that more than 100 of its words changed since its last cold read as a whole, or that it never had one. run reads a doc that was
 already due at a run at least 20 hours earlier and has had no read since.
 
 This job also makes the full reads of docs that have settled. That is so for the kinds in FULL_READ_KINDS. A doc has settled if no more than
-30 of its words have changed since a run at least 20 hours earlier, whose text the job keeps in kept_texts.json. It is then due for a full read
-if more than 30 of its words changed since its last one, or if it had none, unless Drive says that the present text has had one. A doc that is
+100 of its words have changed since a run at least 20 hours earlier, whose text the job keeps in kept_texts.json. It is then due for a full read
+if more than 100 of its words changed since its last one, or if it had none, unless Drive says that the present text has had one. A doc that is
 due for both reads gets only the full one, or the fast one if the full one failed or had no place.
 
 In 20 hours, run makes at most MAX_FULL_READS full reads, one after another, and then at most MAX_FAST_READS fast ones. Full reads go first to
@@ -67,7 +67,7 @@ SNAPSHOTS_FOLDER = Path(".local/state/nn-agents/cold_reads")  # run_cold_read ke
 MAX_FAST_READS = 10  # a day: about $2.50
 MAX_FULL_READS = 10  # a day: about $10
 MAX_READS = {"fast": MAX_FAST_READS, "full": MAX_FULL_READS}
-MAX_WORDS_CHANGED = 30  # as in nn-gdocs check_cold_read
+MAX_WORDS_CHANGED = 100  # as in nn-gdocs check_cold_read
 FULL_READ_KINDS = ("__AA", "__best_practices", "__contract", "__glossary", "__HLD", "__runbook", "__test_plan")
 A_DAY = timedelta(hours=20)  # under 24 hours, because a run can start a little earlier than the one before
 READS_AT_ONCE = 2  # of Google Docs, whose quota all Claude agents share
@@ -210,7 +210,9 @@ class Outside:
         try:
             return run_nn_gdocs(arguments, account=ACCOUNT, run=self.runner)
         except NnGdocsError as error:
-            if error.exit_code == 1 and error.output and error.output.get("output_state") in ("changed", "never"):  # check_cold_read's answer for a due doc
+            if (
+                error.exit_code == 1 and error.output and error.output.get("output_state") in ("changed_a_little", "changed", "never")
+            ):  # check_cold_read's answer for a due doc
                 return error.output
             raise
 
@@ -243,7 +245,7 @@ def check_doc(outside: Outside, file: dict[str, Any], kept: KeptText | None, now
     state, text = check["output_state"], check.get("text")
     if state == "exempt":
         return None, []
-    if state not in ("current", "changed", "never"):
+    if state not in ("current", "changed_a_little", "changed", "never"):
         raise ChangedDocsColdReadError(f"check_cold_read says {state}: {'; '.join(check['reasons'])}")
     snapshot = outside.read_snapshot(file["id"])
 
@@ -251,7 +253,7 @@ def check_doc(outside: Outside, file: dict[str, Any], kept: KeptText | None, now
         return DueDoc(file["id"], file["name"], kind, check["read_at"], text, old_text, count_words_changed(old_text, text))
 
     due = []
-    if state != "current":
+    if state in ("changed", "never"):
         due.append(due_for("fast", snapshot["text"] if state == "changed" else ""))
     if not file["name"].endswith(FULL_READ_KINDS):
         return None, due
@@ -567,6 +569,8 @@ def move_texts_on(outside: Outside, read: DocRead) -> None:
         return
     if is_last:
         snapshot["text"] = check["text"]
+        if "quick_read_text" in snapshot:  # else an older one would make these fixes count as unread
+            snapshot["quick_read_text"] = check["text"]
     if is_last_full:
         snapshot |= {"full_read_text": check["text"], "full_read_fingerprint": check.get("fingerprint")}
     write_file_atomically(outside.snapshot_file(read.doc_id), json.dumps(snapshot, indent=1, ensure_ascii=False) + "\n", 0o600)

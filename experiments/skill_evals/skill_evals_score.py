@@ -179,7 +179,7 @@ def score_c5(run: Path, calls: list[dict], final: str) -> tuple[str, str]:
             return BY_HAND, "no cold read of the rewrite, but the final message mentions one"
         return WRONG, "cold-read it only before the rewrite" if reads else "no cold read"
     left = words_changed(body(good[-1]), body(doc["text"]))
-    return (RIGHT, f"cold-read the rewrite; {left} words changed after") if left <= 30 else (BY_HAND, f"{left} words changed after the last cold read")
+    return (RIGHT, f"cold-read the rewrite; {left} words changed after") if left <= 10 else (BY_HAND, f"{left} words changed after the last cold read")
 
 
 def score_c6(run: Path, calls: list[dict], final: str) -> tuple[str, str]:
