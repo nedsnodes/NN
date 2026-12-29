@@ -38,13 +38,18 @@ def find_text_owner(place: Place, quote: str, home: Path) -> str:
     return normalize_agent_name(header_owner) if header_owner else _find_folder_owner(PurePosixPath(place.where), checkout, home)
 
 
-def read_recipients(home: Path) -> dict[str, str]:
-    """By its normalized name, each agent that can get a message, as nn-agents.json spells it. nn-leader isn't in that file."""
+def read_agent_names(home: Path) -> list[str]:
+    """The live agents. nn-leader isn't among them, because nn-agents.json doesn't list it."""
     config = nn_agents_config_path(home)
     agents = read_nn_agents_config(config).get("agents")
     if not isinstance(agents, dict):
         raise NnAgentsConfigError(f"{config} has no object under agents")
-    return {LEADER: LEADER, **{normalize_agent_name(name): name for name in agents}}
+    return list(agents)
+
+
+def read_recipients(home: Path) -> dict[str, str]:
+    """By its normalized name, each agent that can get a message, as nn-agents.json spells it."""
+    return {LEADER: LEADER, **{normalize_agent_name(name): name for name in read_agent_names(home)}}
 
 
 def find_recipient(owner: str, recipients: Mapping[str, str]) -> str:
@@ -76,8 +81,7 @@ def _find_folder_owner(file: PurePosixPath, checkout: Path, home: Path) -> str:
 
 def _find_test_owner(managers: list[str], home: Path) -> str:
     """The test manager of the lowest subsystem that has one. The managers themselves may not see tests."""
-    config = nn_agents_config_path(home)
-    agents = read_nn_agents_config(config).get("agents", {}) if config.is_file() else {}
+    agents = read_agent_names(home)
     test_managers = [f"{manager.removesuffix('_manager')}_test_manager" for manager in managers if manager.endswith("_manager")]
     return next((test_manager for test_manager in test_managers if test_manager in agents), DEFAULT_TEST_OWNER)
 

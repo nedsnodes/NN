@@ -10,8 +10,8 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
-from nn.common.nn_agents_config__common import nn_agents_config_path, read_nn_agents_config
 from nn.pinfo.prose_review.reader_report.reader_report__common import Window, half_of_session
+from nn.pinfo.prose_review.reader_report.report_owners__common import read_agent_names
 from nn.pinfo.prose_review.reader_report.report_records__common import GROUPS, join_same_reports, open_records, read_reports
 
 TRIAL_AGENT = "nn-lifecycle-trial"  # started by tests, so it isn't in the trial
@@ -47,7 +47,7 @@ def count_reports(home: Path, window: Window | None, decisions: tuple[str, ...])
 
 def count_sessions(home: Path, window: Window) -> Counter[str]:
     """How many sessions of named agents began in the week, by half."""
-    agents = read_nn_agents_config(nn_agents_config_path(home)).get("agents", {}).keys() - {TRIAL_AGENT}
+    agents = set(read_agent_names(home)) - {TRIAL_AGENT}
     transcripts = [path for path in (home / ".claude" / "projects").rglob("*.jsonl") if "subagents" not in path.parts]
     return Counter(half_of_session(session) for session in {path.stem for path in transcripts if _is_in_trial(path, window, agents)})
 
