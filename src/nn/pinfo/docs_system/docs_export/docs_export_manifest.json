@@ -45,7 +45,10 @@
     "src/nn/agent_systems/coordination/peer_agents/docs/peer_agents__HLD.md": {
       "applied_suggestion_ids": []
     },
-    "src/nn/agent_systems/docs/agent_systems__runbook.md": {
+    "src/nn/agent_systems/docs/agent_systems_manager__runbook.md": {
+      "applied_suggestion_ids": []
+    },
+    "src/nn/agent_systems/mini_agents/docs/mini_agent_kind_change__runbook.md": {
       "applied_suggestion_ids": []
     },
     "src/nn/agent_systems/mini_agents/docs/mini_agents__HLD.md": {
