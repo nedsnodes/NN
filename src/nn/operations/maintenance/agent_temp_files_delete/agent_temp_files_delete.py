@@ -36,7 +36,7 @@ TMUX_NO_SESSION_ERRORS = ("can't find session", "no server running", "(No such f
 CLOSED_FOR = timedelta(minutes=90)
 NEWEST_SNAPSHOT_MAX_AGE = timedelta(hours=12)  # enough for one every 8 hours that takes over 3
 KEPT_FOR = timedelta(days=90)
-ONLY_IN_SNAPSHOT = "only a Timeshift snapshot holds them (to get one back: maintenance__AA, section 7)"
+ONLY_IN_SNAPSHOT = "only a Timeshift snapshot holds them (to get one back: file_restore__runbook, section 3)"
 KEPT_FILE_MAX_BYTES = 10_000_000
 _AGENT_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]*")
 # Timeshift writes these two lines when a snapshot is complete. A snapshot is named for its start, in local time.

@@ -1,0 +1,15 @@
+# To install, on ned-box: cp ~/NN/src/nn/operations/maintenance/maintenance_jobs_check/nn-maintenance-jobs-check.* ~/.config/systemd/user/
+#   && systemctl --user daemon-reload && systemctl --user enable --now nn-maintenance-jobs-check.timer
+[Unit]
+Description=NN maintenance jobs check: tell maintenance_manager of jobs that have silently stopped (maintenance_manager__runbook, section 7)
+OnFailure=nn-job-failure-alert@%N.service
+
+[Service]
+Type=oneshot
+# Python exits 1 when it can't import the command, and here exit 1 counts as a normal run. So load it first.
+ExecStartPre=/bin/sh -c '%h/.local/bin/uv run --project %h/NN python -m nn.operations.maintenance.maintenance_jobs_check --help >/dev/null || exit 2'
+ExecStart=%h/.local/bin/uv run --project %h/NN python -m nn.operations.maintenance.maintenance_jobs_check
+SuccessExitStatus=1
+TimeoutStartSec=15min
+Nice=10
+IOSchedulingClass=idle

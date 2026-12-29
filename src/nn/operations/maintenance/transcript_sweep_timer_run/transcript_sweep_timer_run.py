@@ -4,7 +4,7 @@ Each hourly run sweeps the last 190 minutes, so the next two runs still see a fl
 whose costs and flag counts are for that whole window and so overlap the runs before it, to
 ~/.local/state/nn-agents/maintenance_manager/transcript-sweep.jsonl. A seen-flags file keeps each flag from being
 reported twice. When a needs_user_approval or denial flag is new, it sends one message to maintenance_manager, which
-judges it (maintenance__AA, section 3). It also messages the author of any open NN PR whose latest head has gone 30+ minutes
+judges it (maintenance_manager__runbook, section 1). It also messages the author of any open NN PR whose latest head has gone 30+ minutes
 after its last commit without a review from another account. Anything whose message failed stays unseen, so the next run
 retries.
 """
@@ -70,7 +70,7 @@ def flag_key(flag: dict[str, str]) -> str:
 
 def build_judge_entry(new_flags: list[dict[str, str]], runs_log: Path) -> str:
     lines = [
-        f"New flags for denials or for actions that need the user's approval, from the hourly transcript sweep ({len(new_flags)}). Please judge them (maintenance__AA, section 3):"
+        f"New flags for denials or for actions that need the user's approval, from the hourly transcript sweep ({len(new_flags)}). Please judge them (maintenance_manager__runbook, section 1):"
     ]
     for flag in new_flags[:MAX_FLAGS_POSTED]:
         lines.append(f"- {flag['kind']}: {flag['agent']} at {flag['time']}, {flag['what']}: {flag['excerpt'][:160]}")

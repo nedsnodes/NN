@@ -83,7 +83,7 @@ def build_warning_message(measured: dict[str, Any], new_warning: dict[str, Any])
     lines.append(
         "Deleted files free their space only when no snapshot holds them any more, about 48 hours later. To free it sooner, delete the oldest snapshots first: "
         "sudo ls /.snapshots lists them, and sudo btrfs subvolume delete /.snapshots/NAME deletes one. The space comes back only after a while: before you delete "
-        "another, run sudo btrfs subvolume sync /, which waits for that, and look at df -h / (maintenance__AA, section 7)."
+        "another, run sudo btrfs subvolume sync /, which waits for that, and look at df -h / (maintenance_manager__runbook, section 6)."
     )
     top_level = WARNING_LEVELS[-1]
     at_top_level = f"at {top_level}%, or " if new_warning["level"] < top_level else ""
