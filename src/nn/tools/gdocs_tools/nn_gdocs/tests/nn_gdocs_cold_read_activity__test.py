@@ -16,13 +16,15 @@ HEADER, EXEMPT_HEADER = "Owner: x · #edit\n", "Owner: x · #placeholder\n"
 
 EDITS = [(USER, 1), (AGENT, 2), (OTHER_AGENT, 3), (NOBODY, 4)]
 AGENTS_EDITS = [(AGENT, 2), (OTHER_AGENT, 3)]
-THREADS = [("comment", (USER, 1)), ("comment", (AGENT, 2), (USER, 5), (OTHER_AGENT, 6))]
+THREADS = [("comment", (USER, 1), (AGENT, 6)), ("comment", (AGENT, 2), (USER, 5), (OTHER_AGENT, 6))]
 AGENTS_THREADS = [("comment", (AGENT, 2), (OTHER_AGENT, 6))]
-SUGGESTION, NEW_THREAD = ("suggestion", (USER, 7)), ("comment", (USER, 8))
+SUGGESTION, NEW_THREAD = ("suggestion", (USER, 7), (AGENT, 9)), ("comment", (USER, 8))
 # A reply can also have an action and other words than usual.
-WORDLESS_IN_COMMENTS = ("comment", (AGENT, 2), (USER, 9, "RESOLVE", ""), (USER, 10, "REOPEN", ""))
+WORDLESS_IN_COMMENTS = ("comment", (USER, 2), (USER, 9, "RESOLVE", ""), (USER, 10, "REOPEN", ""))
 WORDLESS_IN_SUGGESTIONS = [("suggestion", (AGENT, 2), (USER, hour, None, "")) for hour in (9, 10)]  # accepted or rejected
 RESOLVED_WITH_WORDS = ("comment", (AGENT, 2), (USER, 9, "RESOLVE", "Fixed."))
+# A first post can also have the hour in which its author edited it.
+EDITED_COMMENT, EDITED_SUGGESTION = ((kind, (USER, 2, 9), (AGENT, 6)) for kind in ("comment", "suggestion"))
 
 
 def _time(hour: int) -> str:
@@ -37,6 +39,8 @@ CASES = {
     "wordless_in_comments": (EDITS, [*THREADS, WORDLESS_IN_COMMENTS], None, HEADER, True, "never", (4, 1, 5)),
     "wordless_in_suggestions": (EDITS, [*THREADS, *WORDLESS_IN_SUGGESTIONS], None, HEADER, True, "never", (4, 1, 5)),
     "resolved_with_words": (EDITS, [*THREADS, RESOLVED_WITH_WORDS], None, HEADER, True, "never", (4, 1, 9)),
+    "edited_comment": (EDITS, [*THREADS, EDITED_COMMENT], None, HEADER, True, "never", (4, 1, 9)),
+    "edited_suggestion": (EDITS, [*THREADS, EDITED_SUGGESTION], None, HEADER, True, "never", (4, 1, 9)),
     "only_agents": (AGENTS_EDITS, AGENTS_THREADS, None, HEADER, True, "never", (3, None, None)),
     "history_refused": (EDITS, THREADS, "revisions", HEADER, True, "never", (None, None, 5)),
     "comments_refused": (EDITS, THREADS, "comments", HEADER, True, "never", (4, 1, None)),
@@ -58,6 +62,8 @@ def test_the_activity_of_a_doc(google, run_command, monkeypatch, edits, threads,
         doc.add_edit(name, _time(hour))
     for kind, *posts in threads:
         thread = doc.add_posts(*((name, _time(hour)) for name, hour, *_ in posts), kind=kind)
+        for hour in posts[0][2:]:
+            thread["headPost"]["updateTime"] = _time(hour)
         for reply, (_, _, *action_and_words) in zip(thread["replies"], posts[1:], strict=True):
             if action_and_words:
                 action, reply["content"] = action_and_words
