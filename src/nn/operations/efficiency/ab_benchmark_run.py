@@ -358,6 +358,22 @@ class _SubprocessExecutor:
         raise ABPlanError(f"unsupported harness {variant.harness!r}")
 
 
+def _run_program(
+    cmd: list[str], prompt: str, cwd: Path, timeout_s: float, started_at: str
+) -> tuple[subprocess.CompletedProcess[str], float] | ExecutionOutcome:
+    """Run claude or codex with the prompt as its input; return it with its seconds, or the outcome if it timed out or didn't start."""
+    t0 = time.monotonic()
+    try:
+        proc = subprocess.run(cmd, input=prompt, check=False, capture_output=True, text=True, timeout=timeout_s, cwd=str(cwd))
+    except subprocess.TimeoutExpired:
+        status, error = "timed_out", f"{cmd[0]} timed out after {timeout_s}s"
+    except OSError as exc:
+        status, error = "error", f"failed to launch {cmd[0]}: {exc}"
+    else:
+        return proc, round(time.monotonic() - t0, 3)
+    return ExecutionOutcome(status=status, started_at=started_at, wall_s=round(time.monotonic() - t0, 3), error=error)
+
+
 def _run_claude_subprocess(variant: ABVariant, prefix: str, prompt: str, cwd: Path, started_at: str) -> ExecutionOutcome:
     cmd = ["claude", "-p", "--output-format", "json", "--model", variant.model, "--tools", "", "--exclude-dynamic-system-prompt-sections"]
     if variant.tool_mode == "none":
@@ -372,32 +388,10 @@ def _run_claude_subprocess(variant: ABVariant, prefix: str, prompt: str, cwd: Pa
             cmd.extend(["--system-prompt-file", str(system_file)])
         elif prefix:
             prompt = prefix + "\n\n" + prompt
-        t0 = time.monotonic()
-        try:
-            proc = subprocess.run(
-                cmd,
-                input=prompt,
-                check=False,
-                capture_output=True,
-                text=True,
-                timeout=variant.timeout_s,
-                cwd=str(cwd),
-            )
-        except subprocess.TimeoutExpired:
-            return ExecutionOutcome(
-                status="timed_out",
-                started_at=started_at,
-                wall_s=round(time.monotonic() - t0, 3),
-                error=f"claude timed out after {variant.timeout_s}s",
-            )
-        except OSError as exc:
-            return ExecutionOutcome(
-                status="error",
-                started_at=started_at,
-                wall_s=round(time.monotonic() - t0, 3),
-                error=f"failed to launch claude: {exc}",
-            )
-        wall_s = round(time.monotonic() - t0, 3)
+        ran = _run_program(cmd, prompt, cwd, variant.timeout_s, started_at)
+    if isinstance(ran, ExecutionOutcome):
+        return ran
+    proc, wall_s = ran
 
     payload, error = _read_claude_answer(proc)
     if payload is None:
@@ -409,7 +403,7 @@ def _run_claude_subprocess(variant: ABVariant, prefix: str, prompt: str, cwd: Pa
         error=error,
         started_at=started_at,
         wall_s=wall_s,
-        log_path=_find_claude_session_log(sid) if sid else None,
+        log_path=_find_harness_log(".claude/projects", f"{sid}.jsonl") if sid else None,
         response_text=str(payload.get("result", "")),
         cost_usd=float(cost) if is_number_from_0(cost) else None,
     )
@@ -421,32 +415,10 @@ def _run_codex_subprocess(variant: ABVariant, prompt: str, cwd: Path, started_at
         cmd.extend(["-c", f'model_reasoning_effort="{variant.effort}"'])
     cmd.append("-")
 
-    t0 = time.monotonic()
-    try:
-        proc = subprocess.run(
-            cmd,
-            input=prompt,
-            check=False,
-            capture_output=True,
-            text=True,
-            timeout=variant.timeout_s,
-            cwd=str(cwd),
-        )
-    except subprocess.TimeoutExpired:
-        return ExecutionOutcome(
-            status="timed_out",
-            started_at=started_at,
-            wall_s=round(time.monotonic() - t0, 3),
-            error=f"codex timed out after {variant.timeout_s}s",
-        )
-    except OSError as exc:
-        return ExecutionOutcome(
-            status="error",
-            started_at=started_at,
-            wall_s=round(time.monotonic() - t0, 3),
-            error=f"failed to launch codex: {exc}",
-        )
-    wall_s = round(time.monotonic() - t0, 3)
+    ran = _run_program(cmd, prompt, cwd, variant.timeout_s, started_at)
+    if isinstance(ran, ExecutionOutcome):
+        return ran
+    proc, wall_s = ran
     tid: str | None = None
     texts: list[str] = []
     for line in proc.stdout.split("\n"):  # not splitlines(), which also splits at U+2028, U+2029 and U+0085, valid inside JSON
@@ -468,7 +440,7 @@ def _run_codex_subprocess(variant: ABVariant, prompt: str, cwd: Path, started_at
         error=(proc.stderr or proc.stdout or f"codex exit {proc.returncode}")[:400] if failed else None,
         started_at=started_at,
         wall_s=wall_s,
-        log_path=_find_codex_rollout_log(tid) if tid else None,  # also for a failed run, whose log holds the tokens it spent
+        log_path=_find_harness_log(".codex/sessions", f"*{tid}*.jsonl") if tid else None,  # also for a failed run, whose log holds the tokens it spent
         response_text="\n".join(texts),
     )
 
@@ -843,20 +815,9 @@ def _ensure_empty_git_repo() -> Path:
     return repo
 
 
-def _find_claude_session_log(session_id: str) -> Path | None:
-    root = Path.home() / ".claude" / "projects"
-    if not root.exists():
-        return None
-    matches = list(root.glob(f"**/{session_id}.jsonl"))
-    return matches[0] if matches else None
-
-
-def _find_codex_rollout_log(thread_id: str) -> Path | None:
-    root = Path.home() / ".codex" / "sessions"
-    if not root.exists():
-        return None
-    matches = list(root.glob(f"**/*{thread_id}*.jsonl"))
-    return matches[0] if matches else None
+def _find_harness_log(folder: str, file_pattern: str) -> Path | None:
+    """The first file in this folder of the home folder, or below it, whose name matches."""
+    return next((Path.home() / folder).glob(f"**/{file_pattern}"), None)
 
 
 def run_ab_benchmark_cli(argv: list[str] | None = None) -> int:
