@@ -2048,6 +2048,7 @@ def test_the_page_that_the_parent_names_must_link_to_the_doc(sweep: Sweep) -> No
         ("widgets__AA", "widgets", "NN__AA", {}, "agents_roster"),
         ("code_review__AA", "design_to_main/code_review", "design_to_main__AA", {"agents_roster": "first"}, "parent page"),
         ("b__list", "", "NN__AA", {"agents_roster": "first"}, "parent page"),
+        ("other__AA", "", "NN__AA", {"agents_roster": "first"}, "parent page"),
     ],
 )
 def test_a_link_on_the_roster_counts_only_for_the_main_page_of_a_subsystem_right_below_the_top_page(
