@@ -407,7 +407,7 @@ def test_a_note_on_standard_input_is_never_lost(ready, park, give_stdin, helper,
     said = output["next"]
     if code == 0:
         assert str(file) in said and any(re.search(r"\bcorrect\b", part) and re.search(r"\bchang", part) for part in sentences(said)), said
-        asks = [part for part in sentences(baseline[tuple(options)]) if re.search(r"\bwrite\b.*\bnote\b", part)]
+        asks = [part for part in sentences(baseline[tuple(options)]) if str(file) in part]
         assert asks and not any(part in said for part in asks) and not re.search(r"\bwrite (your|the|a)\b[^.;:]*\bnote\b", said), said
     elif PARK not in ready.tmux:  # the park fixture checks what next says while NAME-park runs
         again = [part for part in sentences(said) if re.search(r"\bagain\b", part) and "without --note" in part]

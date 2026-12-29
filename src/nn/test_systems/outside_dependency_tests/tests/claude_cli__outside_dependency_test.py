@@ -1,7 +1,7 @@
 """outside_dependency_test: the claude CLI still runs, still takes the flags NN passes, still confines a mini-agent, and still hands on
 9,000 characters from a hook whole.
 
-Two small Haiku runs, together under $0.02.
+Two tiny Haiku runs, together about $0.002.
 """
 
 from __future__ import annotations
