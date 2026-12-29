@@ -328,7 +328,7 @@ def check_messages(trial, reports):
         (owner, trial.save(where, quote, f"Problem {number}.", half=half), where, f"Problem {number}.")
         for number, (owner, where, quote, half) in enumerate(reports)
     ]
-    assert sorted(trial.send()) == sorted(report for _, report, _, _ in saved)
+    assert sorted(trial.send()) == sorted(report for _, report, _, _ in saved) and trial.count("left_out") == {}
     texts = dict(trial.messages)
     assert len(trial.messages) == len(texts) and set(texts) == {owner for owner, *_ in reports}
     for owner, text in texts.items():
@@ -343,7 +343,7 @@ def test_each_owner_gets_one_message_with_its_own_reports(trial):
         ("green_manager", RUNBOOK, "Its header names another agent than the page above.", "A"),
         ("blue_manager", WHEEL, "The nearest of two pages above it counts.", "A"),
         ("sea_manager", GUIDE, "each walrus in its own small pool.", "A"),  # only seven words of the rules
-        ("code_review_system_manager", "No such guide", "keep  each WALRUS in its own small pool.", "B"),  # eight words, in other capitals and spaces
+        ("code_review_system_manager", "task_to_pull_request", "keep  each WALRUS in its own small pool.", "B"),  # eight words, and no such doc
         ("code_review_system_manager", RULES_FILE, "raise SystemExit", "A"),
         ("pinfo_manager", "Lonely guide", "A doc without an owner.", "B"),
         ("misc_manager", UNOWNED, "The page beside it is above src/nn, so it doesn't count.", "B"),
