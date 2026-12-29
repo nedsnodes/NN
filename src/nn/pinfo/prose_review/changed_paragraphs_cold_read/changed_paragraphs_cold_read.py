@@ -1,13 +1,19 @@
-"""Cold-read a change before it goes into its page, or a short text that belongs to no page, such as a chat reply.
+"""Cold-read a change in a page, before or after it goes in, or a short text that belongs to no page, such as a chat reply.
 
 Usage:
+    uv run python -m nn.pinfo.prose_review.changed_paragraphs_cold_read --doc DOC [--account ACCOUNT] [--dry_run]
     uv run python -m nn.pinfo.prose_review.changed_paragraphs_cold_read --file NEW [--old_file OLD] [--title TITLE] [--dry_run]
 
 Fresh AI readers see each changed paragraph with the one above and the one below, its section heading, the page's title and
-NN_glossary, with the glossary of the subsystem of the page's owner if it has one, and nothing else. The owner is the one in NEW's
-header, or else the named agent that runs the command. They report where a careful reader could take a wrong meaning or do the wrong thing. A
+NN_glossary, with the glossary of the subsystem of the page's owner if it has one, and nothing else. The owner is the doc's
+own with --doc, else the one in NEW's header, or else the named agent that runs the command. They report where a careful reader could take a wrong meaning or do the wrong thing. A
 paragraph is a line with a letter or digit. If the changed paragraphs hold a name that is nowhere on origin/main, one more reader
-checks the new names against naming__AA. Without --old_file, every paragraph counts as changed. The page's header is left out.
+checks the new names against naming__AA. If there is an old text, one more reader, the page reader, gets the whole page, and looks only
+for contradictions between the change and the rest of it. The page's header is left out.
+--doc reads what has changed in a Google Doc since a reader last saw it. If that is more than 100 words since the last read of the whole
+page, or if the doc has had none, it runs no reader and gives the command for a read of the whole page. After its read, it notes in the
+doc's cold_read_snapshot which text was read. It works only on ned-box, which keeps these.
+With --file but without --old_file, every paragraph counts as changed.
 To compare a file with its version on main:
     git show origin/main:PATH | uv run python -m nn.pinfo.prose_review.changed_paragraphs_cold_read --file PATH --old_file -
 This doesn't replace run_cold_read, which reads a whole page. prose_review__contract, section 5, says the rest.
@@ -43,11 +49,19 @@ from nn.agent_systems.mini_agents.mini_agent_start.mini_agent_start import (
 from nn.common.atomic_file_write__common import write_file_atomically
 from nn.common.command_frame__common import ToolArgumentParser, print_tool_output
 from nn.common.prompt_file__common import read_prompt_file
+from nn.pinfo.prose_review.changed_paragraphs_cold_read.doc_quick_read import NN_GDOCS, DocChange, note_quick_read, read_doc_change
 from nn.pinfo.prose_review.changed_paragraphs_cold_read.new_names_find import NamesSearchError, find_name_key, find_new_names, list_names
 from nn.pinfo.prose_review.cold_read.run_cold_read.doc_change_list_build import ANCHOR_TRIM
 from nn.pinfo.prose_review.cold_read.run_cold_read.doc_header_find import find_header
 from nn.pinfo.prose_review.cold_read.run_cold_read.run_cold_read import FENCED_BLOCK, HEADING_MARK, usable_findings
-from nn.pinfo.prose_review.glossary_read__common import Runner, build_glossary_pack, choose_reader_glossary, find_text_owner, read_all_glossaries
+from nn.pinfo.prose_review.glossary_read__common import (
+    Runner,
+    build_glossary_pack,
+    choose_reader_glossary,
+    find_text_owner,
+    read_all_glossaries,
+    warn_of_unknown_owner,
+)
 
 TOOL_NAME = "changed_paragraphs_cold_read"
 COMMAND = f"uv run python -m nn.pinfo.prose_review.{TOOL_NAME}"
@@ -55,16 +69,18 @@ SETUP_FILE = Path(__file__).with_name("changed_paragraphs_cold_read__mini_agent_
 PROMPT_FILE = Path(__file__).with_name("changed_paragraphs_cold_read__prompt.md")
 NAMES_SETUP_FILE = Path(__file__).with_name("changed_paragraphs_new_names__mini_agent_setup.json")
 NAMES_PROMPT_FILE = Path(__file__).with_name("changed_paragraphs_new_names__prompt.md")
+PAGE_SETUP_FILE = Path(__file__).with_name("changed_paragraphs_page__mini_agent_setup.json")
+PAGE_PROMPT_FILE = Path(__file__).with_name("changed_paragraphs_page__prompt.md")
 REPO_ROOT = Path(__file__).resolve().parents[5]
-NN_GDOCS = Path(".local/share/nn-gdocs-venv/bin/nn-gdocs")  # in the home folder
 PACK_FOLDER = Path(".local/state/nn-agents/mini-agent-packs")  # in the home folder
 LOG_FOLDER = Path(".local/state/NN_logs/pinfo/prose_review/changed_paragraphs_cold_read")  # in the home folder
 WORDS_PER_READER = 400
 PROBLEMS_PER_READER = 3
+PROBLEMS_OF_PAGE_READER = 5
 READERS_AT_ONCE = 10
 TRIES_PER_READER = 2
 CHANGED_MARK = ">>> "
-EXIT_CODES = {"clean": 0, "findings_listed": 1}
+EXIT_CODES = {"clean": 0, "current": 0, "exempt": 0, "findings_listed": 1, "whole_read_due": 1}
 
 CODE_BLOCK = re.compile(FENCED_BLOCK, re.MULTILINE)
 CODE_SPAN = re.compile(r"(?<!`)(`+)(?!`).+?(?<!`)\1(?!`)")
@@ -108,8 +124,8 @@ class ReaderResult:
 # --- The text ---
 
 
-def list_lines(text: str) -> list[Line]:
-    """The text's lines that aren't blank, without those of its header."""
+def list_lines(text: str, has_header: bool = True) -> list[Line]:
+    """The text's lines that aren't blank, without those of its header. has_header: False if the header is known to be cut off."""
     without_code = CODE_BLOCK.sub(lambda block: re.sub(r"\S", IN_CODE, block[0]), text)
     lines, heading = [], None
     for line, marked in zip(text.splitlines(), without_code.splitlines(), strict=True):
@@ -119,7 +135,7 @@ def list_lines(text: str) -> list[Line]:
         if not in_code and HEADING_MARK.match(line):
             heading = HEADING_MARK.sub("", line).strip()
         lines.append(Line(line.rstrip(), _words_to_compare(line, in_code), heading))
-    header = (find_header(text) or "").splitlines()
+    header = ((find_header(text) if has_header else None) or "").splitlines()
     as_in_header = [line.text.strip().replace("\\_", "_") for line in lines]  # find_header gives its lines so
     start = next((start for start in range(len(lines)) if as_in_header[start : start + len(header)] == header), 0)
     return lines[:start] + lines[start + len(header) :]
@@ -147,18 +163,20 @@ class Change:
     lines: list[Line]
     paragraphs: list[int]  # for each paragraph, the number of its line
     changed: list[int]
+    gone: list[str]  # the paragraphs of the old text that the new one has less often: deleted, or the old wording of a changed one
 
     def paragraph(self, number: int) -> Line:
         return self.lines[self.paragraphs[number]]
 
 
-def find_change(new: str, old: str | None) -> Change:
-    lines = list_lines(new)
+def find_change(new: str, old: str | None, has_header: bool = True) -> Change:
+    lines, old_lines = list_lines(new, has_header), list_lines(old or "", has_header)
     paragraphs = [number for number, line in enumerate(lines) if line.words]
     copies = Counter(line.words for line in lines)
-    old_copies = Counter(line.words for line in list_lines(old or ""))
+    old_copies = Counter(line.words for line in old_lines)
     changed = [number for number, line in enumerate(paragraphs) if copies[lines[line].words] > old_copies[lines[line].words]]
-    return Change(lines, paragraphs, changed)
+    gone = dict.fromkeys(line.text for line in old_lines if line.words and old_copies[line.words] > copies[line.words])
+    return Change(lines, paragraphs, changed, list(gone))
 
 
 # --- Places: from the first changed paragraph to the last, without the one above and the one below ---
@@ -275,6 +293,30 @@ def place_name_findings(findings: Sequence[dict[str, Any]], new_names: Sequence[
     return placed
 
 
+# --- The page reader ---
+
+
+def needs_page_reader(change: Change) -> bool:
+    return bool(change.changed or change.gone) and len(change.changed) < len(change.paragraphs)
+
+
+def build_page_reader(title: str, change: Change, pack: MiniAgentContextPack) -> Reader:
+    """pack: the one of the other readers, whose first line names their kind. Only if it is the same can Claude's cache give the glossary to both."""
+
+    def list_paragraphs(paragraphs: Sequence[str]) -> str:
+        return "\n".join(f"- {paragraph}" for paragraph in paragraphs) or "(none)"
+
+    brief = read_prompt_file(
+        PAGE_PROMPT_FILE,
+        n=PROBLEMS_OF_PAGE_READER,
+        title=title,
+        page="\n".join(line.text for line in change.lines),
+        changed=list_paragraphs([change.paragraph(number).text for number in change.changed]),
+        gone=list_paragraphs(change.gone),
+    )
+    return Reader(read_mini_agent_setup(PAGE_SETUP_FILE), pack, brief)
+
+
 # --- The readers ---
 
 
@@ -301,9 +343,13 @@ def _plain(text: str) -> str:
     return " ".join(text.replace(CHANGED_MARK, "").split())
 
 
-def place_findings(findings: Sequence[dict[str, Any]], share: Sequence[range], change: Change) -> list[tuple[tuple[int, float], dict[str, Any]]]:
-    """A reader's findings, each with the line and the place in it where its quote starts, or a place after the reader's last line."""
-    shown = [number for part in share for number in find_shown_lines(part, change)]
+def place_findings(
+    findings: Sequence[dict[str, Any]], shown: Sequence[int], first_heading: str | None, change: Change
+) -> list[tuple[tuple[int, float], dict[str, Any]]]:
+    """A reader's findings, each with the line and the place in it where its quote starts, or a place after the reader's last line.
+
+    shown: the numbers of the lines that the reader saw. first_heading: the section of a finding whose quote isn't in them.
+    """
     text, starts = "", []
     for number in shown:
         starts.append(len(text))
@@ -317,7 +363,7 @@ def place_findings(findings: Sequence[dict[str, Any]], share: Sequence[range], c
             index = bisect.bisect_right(starts, text.index(quote)) - 1
             where, section = (shown[index], text.index(quote) - starts[index]), change.lines[shown[index]].heading
         else:
-            where, section = (shown[-1], math.inf), find_first_heading(share[0], change)
+            where, section = (shown[-1], math.inf), first_heading
         placed.append((where, {"section": section, "anchor": anchor, "problem": finding["problem"].strip(), "anchor_found": quote is not None}))
     return placed
 
@@ -336,23 +382,35 @@ def read_change(
     args: argparse.Namespace, *, stdin: TextIO, home: Path, repo: Path, runner: Runner, job_runner: JobRunner, warnings: list[str]
 ) -> dict[str, Any]:
     started = time.monotonic()
-    text = read_text(args.file, stdin)
-    old = read_text(args.old_file, stdin) if args.old_file else None
+    doc: DocChange | None = None
+    if args.doc:
+        found = read_doc_change(args.doc, args.account or "claude", home, runner)
+        if not isinstance(found, DocChange):
+            return found
+        doc, title = found, found.title
+        text, old = doc.mark_headings(doc.text), doc.mark_headings(doc.old_text)
+    else:
+        text = read_text(args.file, stdin)
+        old = read_text(args.old_file, stdin) if args.old_file else None
+        title = args.title or ("text from stdin" if args.file == "-" else Path(args.file).name.removesuffix(".md"))
     if not text.strip():
-        raise ValueError(f"{'stdin' if args.file == '-' else args.file} has no text, so there is nothing to read.")
-    change = find_change(text, old)
+        raise ValueError(f"{'stdin' if args.file == '-' else args.doc or args.file} has no text, so there is nothing to read.")
+    change = find_change(text, old, has_header=doc is None)
     places = group_in_places(change.changed)
     shares = share_out([part for place in places for part in split_place(place, change)], change)
     shown = [[show_part(part, change) for part in share] for share in shares]
     setup = read_mini_agent_setup(SETUP_FILE)
-    title = args.title or ("text from stdin" if args.file == "-" else Path(args.file).name.removesuffix(".md"))
     briefs = [read_prompt_file(PROMPT_FILE, n=PROBLEMS_PER_READER, title=title, places="\n\n".join(parts)) for parts in shown]
-    readers, name_reader, new_names = [], None, []
-    if shares:
-        glossaries = read_all_glossaries(TOOL_NAME, account="claude", nn_gdocs=home / NN_GDOCS, home=home, runner=runner, warnings=warnings)
-        pack = build_glossary_pack(setup, choose_reader_glossary(glossaries, find_text_owner(text, os.environ)))
+    readers, name_reader, page_reader, new_names = [], None, None, []
+    has_page_reader = old is not None and needs_page_reader(change)
+    if shares or has_page_reader:
+        glossaries = read_all_glossaries(TOOL_NAME, account=args.account or "claude", nn_gdocs=home / NN_GDOCS, home=home, runner=runner, warnings=warnings)
+        if doc and doc.owner_problem and not doc.owner and len(glossaries) > 1:
+            warn_of_unknown_owner(TOOL_NAME, doc.owner_problem, warnings)
+        pack = build_glossary_pack(setup, choose_reader_glossary(glossaries, doc.owner if doc else find_text_owner(text, os.environ)))
         readers = [Reader(setup, pack, brief) for brief in briefs]
-        if new_names := find_new_names_of(change, old, [glossary.text for glossary in glossaries], repo, runner, warnings):
+        page_reader = build_page_reader(title, change, pack) if has_page_reader else None
+        if shares and (new_names := find_new_names_of(change, old, [glossary.text for glossary in glossaries], repo, runner, warnings)):
             name_reader = build_name_reader(new_names, title, [part for share in shares for part in share], change)
     output = {
         "title": title,
@@ -360,6 +418,7 @@ def read_change(
         "changed_paragraphs": len(change.changed),
         "places": len(places),
         "readers": len(shares),
+        "page_reader": page_reader is not None,
         "new_names": new_names,
     }
     if args.dry_run:
@@ -373,10 +432,10 @@ def read_change(
             return {"output_state": "error", "reasons": [f"it couldn't start: {error}"]}
 
     with ThreadPoolExecutor(max_workers=READERS_AT_ONCE) as pool:
-        # The name reader first, so that it doesn't wait for a thread.
-        name_job = pool.submit(ask_reader, name_reader, ask) if name_reader else None
+        # These two first, so that they don't wait for a thread.
+        name_job, page_job = (pool.submit(ask_reader, reader, ask) if reader else None for reader in (name_reader, page_reader))
         results = list(pool.map(lambda reader: ask_reader(reader, ask), readers))
-    name_result = name_job.result() if name_job else ReaderResult([], "", 0.0)
+    name_result, page_result = (job.result() if job else ReaderResult([], "", 0.0) for job in (name_job, page_job))
     failures = [
         (f"reader {number} of {len(results)}", result.why_failed, "Its places weren't read.")
         for number, result in enumerate(results, 1)
@@ -384,12 +443,20 @@ def read_change(
     ]
     if name_result.findings is None:
         failures.append(("the reader for new names", name_result.why_failed, "The new names weren't checked."))
+    if page_result.findings is None:
+        failures.append(("the page reader", page_result.why_failed, "The change wasn't checked against the rest of the page."))
     reasons = [
         f"{who} failed {TRIES_PER_READER} times: {why}. {what_is_missing} Run the same command again once. "
         "If it fails the same way, tell prose_review_system_manager."
         for who, why, what_is_missing in failures
     ]
-    placed = [item for share, result in zip(shares, results, strict=True) for item in place_findings(result.findings or [], share, change)]
+    placed = []
+    for share, result in zip(shares, results, strict=True):
+        shown_lines = [number for part in share for number in find_shown_lines(part, change)]
+        placed += place_findings(result.findings or [], shown_lines, find_first_heading(share[0], change), change)
+    # The page reader saw the whole page, but a quote that stands in it twice is meant where the change is.
+    page_lines = [*(change.paragraphs[number] for number in change.changed), *range(len(change.lines))]
+    placed += place_findings(page_result.findings or [], page_lines, change.paragraph(change.changed[0]).heading if change.changed else None, change)
     placed += place_name_findings(name_result.findings or [], new_names, change)
     findings = [finding for _, finding in sorted(placed, key=lambda item: item[0])]
     output = {
@@ -397,10 +464,13 @@ def read_change(
         **({"reasons": reasons} if reasons else {}),
         **output,
         "findings": findings,
-        "cost_usd": round(sum((result.cost_usd for result in [*results, name_result]), 0.0), 4),
+        "cost_usd": round(sum((result.cost_usd for result in [*results, name_result, page_result]), 0.0), 4),
         "wall_s": round(time.monotonic() - started, 1),
     }
-    if shares and (warning := write_log(output, [part for parts in shown for part in parts], home)):
+    problems = [write_log(output, [part for parts in shown for part in parts], home)] if shares or page_reader else []
+    if doc and not reasons:
+        problems.append(note_quick_read(doc))
+    for warning in filter(None, problems):
         print(f"{TOOL_NAME}: {warning}", file=sys.stderr)
         warnings.append(warning)
     return output
@@ -422,13 +492,16 @@ def build_parser() -> ToolArgumentParser:
         tool_name=TOOL_NAME,
         prog=COMMAND,
         formatter_class=argparse.RawDescriptionHelpFormatter,
-        description="Exit 0 if every AI reader of the change answered and found no problem, 1 if one found a problem, 2 if anything failed.\n\n"
+        description="Exit 0 if every AI reader of the change answered and found no problem, or a doc needs no read, 1 if one found a problem or a doc needs a read of the whole page, 2 if anything failed.\n\n"
         + (__doc__ or ""),
     )
-    parser.add_argument("--file", required=True, metavar="NEW", help="a UTF-8 file with the text as it will be, or - for stdin")
+    source = parser.add_mutually_exclusive_group(required=True)
+    source.add_argument("--doc", metavar="DOC", help="a Google Doc, by ID, URL or title: read what changed in it since a reader last saw it")
+    source.add_argument("--file", metavar="NEW", help="a UTF-8 file with the text as it will be, or - for stdin")
+    parser.add_argument("--account", metavar="ACCOUNT", help="for --doc: the Google account that reads the doc: claude, codex or agy (default: claude)")
     parser.add_argument("--old_file", metavar="OLD", help="a UTF-8 file with the text as it was, or - for stdin (default: all of NEW counts as changed)")
     parser.add_argument("--title", help="the page's title, for the reader (default: NEW's file name without .md)")
-    parser.add_argument("--dry_run", action="store_true", help="count what would be read; run no reader and write no log")
+    parser.add_argument("--dry_run", action="store_true", help="count what would be read; run no reader and write nothing")
     return parser
 
 
@@ -443,7 +516,11 @@ def main(
 ) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
-    if args.file == args.old_file == "-":
+    if args.doc and (args.old_file or args.title):
+        parser.error("--doc takes no --old_file and no --title: the doc has its title, and its cold_read_snapshot has the old text")
+    if args.account and not args.doc:
+        parser.error("--account goes only with --doc")
+    if args.file and args.file == args.old_file == "-":
         parser.error("--file and --old_file can't both be -, because there is only one stdin")
     warnings: list[str] = []
     try:

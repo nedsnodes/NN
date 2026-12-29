@@ -58,27 +58,13 @@ def _watch_file() -> Path:
     return Path.home() / ".config/nedsnodes/human-edits-watch.json"
 
 
-def _person(name: str) -> dict:
-    return {"displayName": name, "me": name == AGENT}
-
-
 def _add_edit(doc, name: str, age: timedelta) -> dict:
-    revision = {"id": str(len(doc.revisions)), "modifiedTime": _time(age), "lastModifyingUser": _person(name) | {"emailAddress": f"{name}@example.com"}}
-    doc.revisions.append(revision)
-    return revision
+    return doc.add_edit(name, _time(age))
 
 
-def _add_thread(doc, *posts: tuple[str, timedelta], status: str = "OPEN", kind: str = "comment") -> dict:
-    """Add a comment or suggestion thread: its first post and its replies, each by someone, some time ago."""
-    threads = doc.comments if kind == "comment" else doc.suggestions
-    thread_id = f"{kind}.{len(threads)}"
-    doc.add_thread(kind, thread_id, posts[0][0], status=status)
-    thread = threads[-1]
-    thread["headPost"]["createTime"] = _time(posts[0][1])
-    for number, (name, age) in enumerate(posts[1:], 1):
-        thread["replies"].append({"author": _person(name), "content": "Done.", "createTime": _time(age), "postId": f"{thread_id}.{number}"})
-        thread["headPost"]["updateTime"] = _time(age)  # Google does this for every reply, whoever wrote it
-    return thread
+def _add_thread(doc, *posts: tuple[str, timedelta], **options: str) -> dict:
+    """Add a thread: its first post and its replies, each by someone, some time ago."""
+    return doc.add_posts(*((name, _time(age)) for name, age in posts), **options)
 
 
 def _suggest(doc, *tokens, tab: int = 0, author: str = USER, thread_id: str = "suggest.1") -> None:
@@ -411,10 +397,14 @@ def _recent(doc, kind: str, name: str, age: timedelta) -> dict:
         return _add_thread(doc, (name, age), status="ACCEPTED", kind="suggestion")["headPost"]
     if kind == "comment":
         return _add_thread(doc, (name, age), (AGENT, timedelta(0)))["headPost"]
+    if kind == "edited_comment":
+        head = _add_thread(doc, (name, timedelta(days=9)), (AGENT, timedelta(days=8)))["headPost"]
+        head["updateTime"] = _time(age)
+        return head
     return _add_thread(doc, (AGENT, timedelta(days=9)), (name, age), (AGENT, timedelta(0)))["replies"][0]
 
 
-RECENT_KINDS = ["edit", "comment", "accepted_suggestion", "reply"]
+RECENT_KINDS = ["edit", "comment", "edited_comment", "accepted_suggestion", "reply"]
 
 
 @pytest.mark.parametrize("kind", RECENT_KINDS)

@@ -1022,6 +1022,8 @@ def test_check_cold_read_gives_the_docs_state(folder, run_command, header, title
     _save_cold_read(folder.doc_id if saved else "Another", OLD_TEXT)
     result = run_command("check_cold_read", folder.doc_id)
     assert (result.state, result.exit_code) == (state, exit_code), result
+    if state == "never":
+        assert (result.out["words_changed"], result.out["words_unread"]) == (None, None), result
     for value in ("fast_only", "never #live"):
         if f": {value}\n" in header:
             assert any(value in reason and "never" in reason.replace(value, "") for reason in result.out["reasons"]), result
@@ -1068,10 +1070,10 @@ def test_a_pending_line_beside_the_header_does_not_hide_its_placeholder_tag(fold
     assert run_command("check_cold_read", folder.doc_id).state == "exempt"
 
 
-def _save_cold_read(doc_id: str, words: str) -> None:
+def _save_cold_read(doc_id: str, words: str, **more: str) -> None:
     records = Path(os.environ["HOME"]) / ".local/state/nn-agents/cold_reads"
     records.mkdir(parents=True, exist_ok=True)
-    (records / f"{doc_id}.json").write_text(json.dumps({"read_at": "2026-01-01T00:00:00Z", "text": words}))
+    (records / f"{doc_id}.json").write_text(json.dumps({"read_at": "2026-01-01T00:00:00Z", "text": words, **more}))
 
 
 def test_check_cold_read_counts_the_words_changed_since(folder, run_command) -> None:
@@ -1084,33 +1086,66 @@ def test_check_cold_read_counts_the_words_changed_since(folder, run_command) -> 
     assert run_command("check_cold_read", folder.doc_id).state == "current"
     doc.tokens[-1:-1] = folder.text(MORE, inserted_by="suggest.a")
     result = run_command("check_cold_read", folder.doc_id)
-    assert (result.state, result.exit_code) == ("changed", 1), result
+    assert (result.state, result.exit_code) == ("changed_a_little", 1), result
+
+
+def _replaced(words: list[str], number: int, mark: str, start: int = 0) -> list[str]:
+    """The words, with other ones in place of so many of them."""
+    return [f"{mark}{i}" if start <= i < start + number else word for i, word in enumerate(words)]
+
+
+WORDS = [f"w{i}" for i in range(400)]
 
 
 @pytest.mark.parametrize(
-    ("how", "changed", "state"),
+    ("how", "changed", "state", "numbers"),
     [
-        ("added", 31, "changed"),
-        ("removed", 31, "changed"),
-        ("replaced", 30, "current"),  # a replaced word counts once, not as one removed and one added
-        ("replaced", 31, "changed"),
-        ("scattered", 30, "current"),
-        ("scattered", 31, "changed"),
+        ("replaced", 10, "current", (10, 10)),  # a replaced word counts once, not as one removed and one added
+        ("replaced", 11, "changed_a_little", (11, 11)),
+        ("replaced", 100, "changed_a_little", (100, 11)),
+        ("replaced", 101, "changed", (101, 11)),
+        ("added", 130, "changed", (101, 11)),  # the counting stops there
+        ("removed", 11, "changed_a_little", (11, 11)),
+        ("scattered", 10, "current", (10, 10)),
+        ("scattered", 11, "changed_a_little", (11, 11)),
     ],
 )
-def test_a_doc_needs_a_new_cold_read_after_more_than_30_changed_words(folder, run_command, how, changed, state) -> None:
-    words = [f"w{i}" for i in range(100)]
+def test_a_doc_needs_a_quick_or_a_full_cold_read_after_so_many_changed_words(folder, run_command, how, changed, state, numbers) -> None:
     now = {
-        "added": [*words, *(f"x{i}" for i in range(changed))],
-        "removed": words[changed:],
-        "replaced": [*(f"x{i}" for i in range(changed)), *words[changed:]],
-        "scattered": [f"x{i}" if i % 3 == 0 and i < 3 * changed else word for i, word in enumerate(words)],
+        "added": [*WORDS, *(f"x{i}" for i in range(changed))],
+        "removed": WORDS[changed:],
+        "replaced": _replaced(WORDS, changed, "x"),
+        "scattered": [f"x{i}" if i % 3 == 0 and i < 3 * changed else word for i, word in enumerate(WORDS)],
     }
     between = "\n" if how == "scattered" else " "  # a line break instead of a space changes no word
     doc = folder.add(folder.text("Owner: a changed header · #edit\nRelated: a new line of the header\n" + between.join(now[how]) + "\n"), title="Page")
     doc.drive = {"parents": [folder.nn_folder_id]}
-    _save_cold_read(folder.doc_id, " ".join(words) + "\n")
-    assert run_command("check_cold_read", folder.doc_id).state == state
+    _save_cold_read(folder.doc_id, " ".join(WORDS) + "\n")
+    result = run_command("check_cold_read", folder.doc_id)
+    assert (result.state, result.exit_code) == (state, 0 if state == "current" else 1), result
+    assert (result.out["words_changed"], result.out["words_unread"]) == numbers, result
+
+
+@pytest.mark.parametrize(
+    ("in_quick_read", "in_doc", "later", "state", "numbers"),
+    [
+        (50, 50, 0, "current", (50, 0)),
+        (50, 50, 10, "current", (60, 10)),
+        (50, 50, 11, "changed_a_little", (61, 11)),
+        (50, 0, 0, "current", (0, 0)),
+        (101, 101, 0, "changed", (101, 0)),
+    ],
+    ids=["quickly_read", "10_words_later", "11_words_later", "taken_back", "too_many_for_quick_reads"],
+)
+def test_words_that_a_quick_read_covered_are_not_unread(folder, run_command, in_quick_read, in_doc, later, state, numbers) -> None:
+    """The first two numbers say how many words of the saved text are replaced in quick_read_text and in the doc, and later how many more in the doc."""
+    now = _replaced(_replaced(WORDS, in_doc, "x"), later, "y", start=200)
+    doc = folder.add(folder.text(HEADER + " ".join(now) + "\n"), title="Page")
+    doc.drive = {"parents": [folder.nn_folder_id]}
+    _save_cold_read(folder.doc_id, " ".join(WORDS) + "\n", quick_read_text=" ".join(_replaced(WORDS, in_quick_read, "x")) + "\n")
+    result = run_command("check_cold_read", folder.doc_id)
+    assert (result.state, result.exit_code) == (state, 0 if state == "current" else 1), result
+    assert (result.out["words_changed"], result.out["words_unread"]) == numbers, result
 
 
 @pytest.mark.parametrize(
@@ -1130,7 +1165,7 @@ def test_words_changed_in_a_header_line_on_what_to_read_need_no_new_cold_read(fo
     _save_cold_read(folder.doc_id, OLD_TEXT)
     assert run_command("check_cold_read", folder.doc_id).state == "current" and not cold_read_line()
     doc.someone_inserts("Some words", MORE)
-    assert run_command("check_cold_read", folder.doc_id).state == "changed" and cold_read_line()
+    assert run_command("check_cold_read", folder.doc_id).state == "changed_a_little" and cold_read_line()
 
 
 def test_a_pending_line_break_in_the_header_does_not_hide_that_a_cold_read_is_due(folder, run_command, cold_read_line) -> None:
@@ -1141,7 +1176,7 @@ def test_a_pending_line_break_in_the_header_does_not_hide_that_a_cold_read_is_du
     assert run_command("check_cold_read", folder.doc_id).state == "never" and cold_read_line()
 
 
-@pytest.mark.parametrize("record", ["not JSON", "[]", '{"text": "a"}', '{"read_at": "x", "text": 5}'])
+@pytest.mark.parametrize("record", ["not JSON", "[]", '{"text": "a"}', '{"read_at": "x", "text": 5}', '{"read_at": "x", "text": "a", "quick_read_text": 5}'])
 def test_a_cold_read_record_that_can_not_be_used_is_unknown(folder, run_command, record) -> None:
     folder.add(folder.text(HEADER + "Text.\n")).drive = {"parents": [folder.nn_folder_id]}
     _save_cold_read(folder.doc_id, "Text.\n")
@@ -1173,17 +1208,17 @@ def test_check_cold_read_takes_a_suggested_deletion_as_accepted(folder, run_comm
     _save_cold_read(folder.doc_id, "Kept.\n")
     assert run_command("check_cold_read", folder.doc_id).state == "current"
     _save_cold_read(folder.doc_id, "Kept. " + MORE + "\n")
-    assert run_command("check_cold_read", folder.doc_id).state == "changed"
+    assert run_command("check_cold_read", folder.doc_id).state == "changed_a_little"
 
 
 @pytest.mark.parametrize("parent", [None, "t.0"], ids=["top_tab", "tab_under_another"])
 def test_check_cold_read_counts_the_words_of_every_tab(folder, run_command, parent) -> None:
-    first = OLD_TEXT * 2  # each tab has more than 30 words
+    first = OLD_TEXT * 2  # each tab has more than 10 words
     doc = folder.add(folder.text(HEADER + first + "\n"), title="Page")
     doc.drive = {"parents": [folder.nn_folder_id]}
     _save_cold_read(folder.doc_id, first)
     folder.add_tab(doc, folder.text(MORE + "\n"), parent=parent)
-    assert run_command("check_cold_read", folder.doc_id).state == "changed"
+    assert run_command("check_cold_read", folder.doc_id).state == "changed_a_little"
     _save_cold_read(folder.doc_id, f"{first}\n{MORE}")
     assert run_command("check_cold_read", folder.doc_id).state == "current"
 
@@ -1235,19 +1270,22 @@ def test_every_result_says_that_a_cold_read_is_due(google, cold_read_line, name)
 @pytest.mark.parametrize(
     ("header", "saved", "due"),
     [
-        (HEADER, None, True),
-        (HEADER, "Quite other words. " * 20, True),
-        (HEADER, "Some beta.\n", False),
-        (HEADER + NEVER, None, False),
-        ("", None, False),
+        (HEADER, None, "full"),
+        (HEADER, "Quite other words. " * 40, "full"),
+        (HEADER, "Quite other words. " * 10, "quick"),
+        (HEADER, "Some beta.\n", None),
+        (HEADER + NEVER, None, None),
+        ("", None, None),
     ],
-    ids=["never", "changed", "current", "exempt", "no_header"],
+    ids=["never", "changed", "changed_a_little", "current", "exempt", "no_header"],
 )
 def test_a_read_says_when_a_cold_read_is_due(google, cold_read_line, header, saved, due) -> None:
     google.add(google.text(header + "Some beta.\n"))
     _save_cold_read(google.doc_id if saved else "Another", saved or "")
     line = cold_read_line()
     assert isinstance(line, str) and line if due else line is None, line
+    quick_read = f"uv run --project ~/NN python -m nn.pinfo.prose_review.changed_paragraphs_cold_read --doc {google.doc_id}"
+    assert (quick_read in (line or "")) is (due == "quick"), line
 
 
 def test_a_change_list_that_makes_a_cold_read_due_says_so(google, run_mcp_tool) -> None:
@@ -1296,9 +1334,9 @@ BUILDS = "Builds: some_tool\n"
     ("above", "has_line", "below", "saved", "state", "due"),
     [
         (f"{HEADER}{BUILDS}{MORE}\n", True, OLD_TEXT, OLD_TEXT, "current", False),
-        (f"{HEADER}{BUILDS}A line.\n", True, OLD_TEXT + MORE, OLD_TEXT, "changed", True),
-        (f"{HEADER}{BUILDS}{MORE}\n", False, OLD_TEXT, BUILDS + OLD_TEXT, "changed", True),
-        (f"A title\n{MORE}\n", True, OLD_TEXT, "A title\n" + OLD_TEXT, "changed", False),
+        (f"{HEADER}{BUILDS}A line.\n", True, OLD_TEXT + MORE, OLD_TEXT, "changed_a_little", True),
+        (f"{HEADER}{BUILDS}{MORE}\n", False, OLD_TEXT, BUILDS + OLD_TEXT, "changed_a_little", True),
+        (f"A title\n{MORE}\n", True, OLD_TEXT, "A title\n" + OLD_TEXT, "changed_a_little", False),
     ],
     ids=["changed_above_the_line", "changed_below_it", "no_horizontal_line", "no_header_line"],
 )
@@ -1329,7 +1367,7 @@ def test_a_horizontal_line_that_is_not_early_ends_no_header(folder, run_command,
     doc.drive = {"parents": [folder.nn_folder_id]}
     words = "".join(token["unit"] for token in before if token["kind"] == "char")
     _save_cold_read(folder.doc_id, words + OLD_TEXT)
-    assert run_command("check_cold_read", folder.doc_id).state == "changed" and cold_read_line()
+    assert run_command("check_cold_read", folder.doc_id).state == "changed_a_little" and cold_read_line()
 
 
 @pytest.mark.parametrize("between", NOT_EARLY.values(), ids=NOT_EARLY)

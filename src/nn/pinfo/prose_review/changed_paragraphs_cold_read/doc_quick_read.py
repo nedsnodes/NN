@@ -1,0 +1,121 @@
+"""What changed_paragraphs_cold_read --doc takes from a Google Doc, and what it notes in the doc's cold_read_snapshot after the read.
+
+The text is the one that nn-gdocs check_cold_read compares: plain, without the header, each cell of a table on a line of its own. nn-gdocs
+read tells which of its lines are headings. It gives only the first tab, so a heading in another tab counts as an ordinary line.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import shlex
+import subprocess
+import sys
+from collections.abc import Callable
+from dataclasses import dataclass
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import Any
+
+from nn.common.atomic_file_write__common import write_file_atomically
+from nn.common.nn_gdocs_run__common import NnGdocsError, run_nn_gdocs
+from nn.pinfo.prose_review.cold_read.run_cold_read.run_cold_read import FENCED_BLOCK_OR_LINE, HEADING_MARK, accepted_visible_text
+
+SNAPSHOTS_FOLDER = Path(".local/state/nn-agents/cold_reads")  # in the home folder, like the next one
+NN_GDOCS = Path(".local/share/nn-gdocs-venv/bin/nn-gdocs")
+FIELDS_OF_A_READ = ("read_at", "text", "quick_read_at", "quick_read_text")  # one differs once another read, or the fixes made from one, came in
+WHOLE_READ_COMMAND = "uv run python -m nn.pinfo.prose_review.cold_read.run_cold_read --doc {doc} --account {account} --doc_change_list_file CHANGES.json"
+FULL_READ_BEFORE_USE_KINDS = ("__instructions", "__messages", "__path_scoped_rules", "__prompt", "__skills")  # prose_review__AA, step 2
+
+Runner = Callable[..., subprocess.CompletedProcess]
+
+
+@dataclass(frozen=True)
+class DocChange:
+    """A doc that has changed a little since a reader last saw it."""
+
+    title: str
+    text: str  # as check_cold_read gives it, and as the snapshot keeps it
+    old_text: str
+    headings: frozenset[str]
+    owner: str | None
+    owner_problem: str | None  # why Drive didn't give the owner
+    snapshot_file: Path
+    snapshot: dict[str, Any]
+    fetched_at: str
+
+    def mark_headings(self, text: str) -> str:
+        return "\n".join(f"## {line}" if line.strip() in self.headings else line for line in text.splitlines())
+
+
+def read_doc_change(doc: str, account: str, home: Path, runner: Runner) -> DocChange | dict[str, Any]:
+    """The change to read, or the command's whole output if this doc needs no quick read, or not only one."""
+
+    def nn_gdocs(*arguments: str) -> dict[str, Any]:
+        try:
+            return run_nn_gdocs(arguments, account=account, nn_gdocs=home / NN_GDOCS, run=runner)
+        except NnGdocsError as error:
+            if error.exit_code == 1 and error.output and error.output.get("output_state") in ("never", "changed", "changed_a_little"):
+                return error.output  # check_cold_read's answer for a doc that is due
+            raise ValueError(str(error)) from error
+
+    fetched_at = datetime.now(UTC).isoformat(timespec="seconds")
+    check = nn_gdocs("check_cold_read", doc, "--with_text")
+    state = check["output_state"]
+    if state in ("current", "exempt"):
+        return {"output_state": state, "title": check["title"]}
+    if state in ("never", "changed"):
+        why = "It has had no cold read yet" if state == "never" else "More than 100 of its words have changed since its last read as a whole"
+        # run_cold_read reads only the tab that a URL names, or else the first.
+        command = WHOLE_READ_COMMAND.format(doc=shlex.quote(doc) if "tab=" in doc else check["doc_id"], account=account)
+        command += " --full" if check["title"].endswith(FULL_READ_BEFORE_USE_KINDS) else ""
+        reason = f"{check['title']} needs a read of the whole page. {why}, so a quick read of its changed paragraphs isn't enough. Use the cold-read skill. If the doc has several tabs, run its command once for each tab that needs a read, with the tab's URL after --doc. The command for this doc: {command}"
+        return {"output_state": "whole_read_due", "title": check["title"], "reasons": [reason]}
+    if state != "changed_a_little":
+        raise ValueError(f"nn-gdocs check_cold_read says {state} for {doc}: {'; '.join(check.get('reasons') or []) or 'it gave no reason'}")
+    snapshot_file = home / SNAPSHOTS_FOLDER / f"{check['doc_id']}.json"
+    snapshot = json.loads(snapshot_file.read_text(encoding="utf-8"))
+    page = nn_gdocs("read", check["doc_id"], "--link_addresses")  # without the tab of a URL: the text is that of all tabs
+    return DocChange(
+        title=check["title"],
+        text=check["text"],
+        old_text=snapshot.get("quick_read_text", snapshot["text"]),
+        headings=find_headings(page),
+        owner=page.get("owner"),
+        owner_problem=page.get("drive_values_error"),
+        snapshot_file=snapshot_file,
+        snapshot=snapshot,
+        fetched_at=fetched_at,
+    )
+
+
+def find_headings(page: dict[str, Any]) -> frozenset[str]:
+    """The headings in what nn-gdocs read gave, as they stand in check_cold_read's text."""
+    lines = [part[0] for part in FENCED_BLOCK_OR_LINE.finditer(page["text"]) if HEADING_MARK.match(part[0])]
+    shown, _ = accepted_visible_text("\n".join(lines), page.get("suggestions"))
+    return frozenset(heading for line in shown.splitlines() if (heading := line.strip()))
+
+
+def note_quick_read(change: DocChange) -> str | None:
+    """Note in the snapshot that a reader has seen the doc's text. Return a warning if that failed."""
+    try:
+        snapshot = json.loads(change.snapshot_file.read_text(encoding="utf-8"))
+        if any(snapshot.get(name) != change.snapshot.get(name) for name in FIELDS_OF_A_READ):
+            return None  # its text is at least as new as ours
+        snapshot.pop("quick_read_fixes_included", None)
+        snapshot |= {
+            "quick_read_text": change.text,
+            "quick_read_at": change.fetched_at,
+            "quick_read_session_id": os.environ.get("CLAUDE_CODE_SESSION_ID"),
+        }
+        write_file_atomically(change.snapshot_file, json.dumps(snapshot, indent=1, ensure_ascii=False) + "\n", 0o600)
+    except (OSError, ValueError) as error:
+        return (
+            f"{change.snapshot_file} couldn't be updated: {error}. The findings are complete, but nn-gdocs check_cold_read will ask for this quick read again."
+        )
+    return None
+
+
+if __name__ == "__main__":
+    print("changed_paragraphs_cold_read: run it as: uv run python -m nn.pinfo.prose_review.changed_paragraphs_cold_read", file=sys.stderr)
+    sys.exit(2)

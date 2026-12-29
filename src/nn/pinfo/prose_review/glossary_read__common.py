@@ -153,6 +153,16 @@ def choose_reader_glossary(glossaries: Sequence[Glossary], owner: str | None) ->
     return Glossary(text, [row for glossary in (first, *own) for row in glossary.rows], first.listed)
 
 
+def warn_of_unknown_owner(tool_name: str, problem: str, warnings: list[str]) -> None:
+    """Say on stderr and in warnings that Drive didn't give a doc's owner, so that the readers lack the glossary of the owner's subsystem."""
+    warning = (
+        f"nn-gdocs couldn't read who owns this doc: {problem}. So the readers got NN_glossary, but not the glossary of the owner's subsystem. "
+        "Before you fix a finding that a term is undefined, look the term up with uv run --project ~/NN python -m nn.pinfo.glossaries.glossary_term_find TERM."
+    )
+    print(f"{tool_name}: {warning}", file=sys.stderr)
+    warnings.append(warning)
+
+
 def find_text_owner(text: str, environment: Mapping[str, str]) -> str | None:
     """The owner of a text that comes from a file: the one that its header names, or else the named agent whose session runs the command."""
     match = _OWNER_FIELD.search(extract_header_text(text))

@@ -45,6 +45,7 @@
   "cold_read_linked_docs_hook_missing_link__prompt": "src/nn/pinfo/prose_review/cold_read/cold_read_linked_docs_hook_missing_link__prompt.md",
   "changed_paragraphs_cold_read__prompt": "src/nn/pinfo/prose_review/changed_paragraphs_cold_read/changed_paragraphs_cold_read__prompt.md",
   "changed_paragraphs_new_names__prompt": "src/nn/pinfo/prose_review/changed_paragraphs_cold_read/changed_paragraphs_new_names__prompt.md",
+  "changed_paragraphs_page__prompt": "src/nn/pinfo/prose_review/changed_paragraphs_cold_read/changed_paragraphs_page__prompt.md",
   "tool_message_list__prompt": "src/nn/pinfo/prose_review/tool_message_cold_read/tool_message_list__prompt.md",
   "tool_message_read__prompt": "src/nn/pinfo/prose_review/tool_message_cold_read/tool_message_read__prompt.md",
   "tool_message_compare__prompt": "src/nn/pinfo/prose_review/tool_message_cold_read/tool_message_compare__prompt.md",

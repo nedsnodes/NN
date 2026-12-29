@@ -3,9 +3,10 @@
 This is the one place that counts the changed words and lists the exempt docs. The check_cold_read command, the line that
 reads and edits show, and NN's Stop hook (through the command) all use it, so they can't disagree.
 
-A record is ~/.local/state/nn-agents/cold_reads/DOC_ID.json, with at least "read_at" and "text": the doc's text as
-read, in the form cold_read_text returns. Only the latest read is kept. A machine without that folder keeps no
-records, so there the answer is "unknown", never "never".
+A record is ~/.local/state/nn-agents/cold_reads/DOC_ID.json, with at least "read_at" and "text": the doc's text at the last
+read of the whole doc, in the form cold_read_text returns. "quick_read_text" is its text at the last quick read since then, if
+there was one: a quick read covers only the changed paragraphs. A machine without that folder keeps no records, so there the
+answer is "unknown", never "never".
 """
 
 from __future__ import annotations
@@ -24,14 +25,17 @@ from nn_gdocs.doc_text_index import _build_char_index_map_with_links
 from nn_gdocs.nn_agents_config import scratchpad_id
 
 RECORDS_FOLDER = Path.home() / ".local" / "state" / "nn-agents" / "cold_reads"
-MAX_WORDS_CHANGED = 30
+MAX_WORDS_CHANGED = 100  # with more since the last read of the whole doc, it is read as a whole again
+MAX_WORDS_UNREAD = 10  # with more that no read has covered, the changed paragraphs get a quick read
 # The doc kinds that need no cold read (prose_review__AA, step 2), by the last part of the title, and the header tags that exempt a doc:
 # docs_system__AA says a #placeholder doc needs no cold read yet.
 _EXEMPT_TITLE_RE = re.compile(r"__(?:candidate|cold_read)\s*$")
 _EXEMPT_TAG_RE = re.compile(r"(?<![\w-])#(?:placeholder|writers_own_notes)(?![\w-])")
 # The header line with which a doc says how often it is cold-read. So far, only "never" counts.
 _FREQUENCY_LINE_RE = re.compile(r"cold_read_frequency:(.*)", re.IGNORECASE | re.DOTALL)
-_WHEN = "When you've finished editing, and before you ask the user to read it, cold-read it once with the cold-read skill."
+_WHEN = "When you've finished editing, and before you ask the user to read it,"
+_READ_WHOLE_DOC = f"{_WHEN} cold-read it once with the cold-read skill."
+_READ_CHANGES = f"{_WHEN} run once: uv run --project ~/NN python -m nn.pinfo.prose_review.changed_paragraphs_cold_read --doc"
 
 
 def _tab_bodies(raw: dict[str, Any]) -> list[list[dict[str, Any]]]:
@@ -79,7 +83,7 @@ def _cold_read_frequencies(raw: dict[str, Any]) -> list[str]:
     return [found[1].strip() for line in lines if (found := _FREQUENCY_LINE_RE.match(line))]
 
 
-def count_words_changed(old: str, new: str, *, limit: int = MAX_WORDS_CHANGED) -> int:
+def count_words_changed(old: str, new: str, *, limit: int) -> int:
     """Count the words added, removed or replaced, up to limit + 1, which means "more than limit".
 
     Replacing 5 words with 5 others counts as 5, and line breaks count for nothing. This is the word edit distance: for each
@@ -115,11 +119,12 @@ def _is_exempt(raw: dict[str, Any]) -> bool:
 
 
 def check_cold_read(raw: dict[str, Any], *, in_nn_folder: Callable[[], bool | None], records: Path | None = None) -> dict[str, Any]:
-    """Compare a documents.get result with the doc's record; return output_state, words_changed, read_at, line and reasons.
+    """Compare a documents.get result with the doc's record; return output_state, words_changed, words_unread, read_at, line and reasons.
 
-    output_state is "current", "changed" (more than MAX_WORDS_CHANGED words), "never", "exempt" or "unknown". in_nn_folder is
-    called only when the answer would be "changed" or "never"; None means it can't tell. words_changed stops at
-    MAX_WORDS_CHANGED + 1. line is the sentence to show an agent, or None. reasons also names a cold_read_frequency that doesn't count.
+    output_state is "changed" (words_changed, since the last read of the whole doc, is over MAX_WORDS_CHANGED), "changed_a_little"
+    (words_unread, since that read or the last quick read, whichever is fewer, is over MAX_WORDS_UNREAD), "current", "never", "exempt" or "unknown". in_nn_folder is
+    called only when the answer would be "changed", "changed_a_little" or "never"; None means it can't tell. Each count stops at 1 over
+    its limit. line is the sentence to show an agent, or None. reasons also names a cold_read_frequency that doesn't count.
     """
     records = records or RECORDS_FOLDER
     not_counted = [
@@ -128,20 +133,23 @@ def check_cold_read(raw: dict[str, Any], *, in_nn_folder: Callable[[], bool | No
         if value != "never"
     ]
 
-    def answer(state: str, *, words: int | None = None, read_at: str | None = None, line: str | None = None, reason: str | None = None) -> dict[str, Any]:
-        return {"output_state": state, "words_changed": words, "read_at": read_at, "line": line, "reasons": ([reason] if reason else []) + not_counted}
+    words = unread = read_at = None
+
+    def answer(state: str, *, line: str | None = None, reason: str | None = None) -> dict[str, Any]:
+        reasons = ([reason] if reason else []) + not_counted
+        return {"output_state": state, "words_changed": words, "words_unread": unread, "read_at": read_at, "line": line, "reasons": reasons}
 
     if _is_exempt(raw):
         return answer("exempt", reason="this kind of doc needs no cold read")
     if not records.is_dir():
         return answer("unknown", reason=f"this machine keeps no cold-read records ({records} doesn't exist)")
     path = records / f"{raw['documentId']}.json"
-    words = read_at = None
     try:
         record = json.loads(path.read_text(encoding="utf-8"))
-        read_at, old = record["read_at"], record["text"]
-        if not read_at or not isinstance(read_at, str) or not isinstance(old, str):
-            raise ValueError("read_at and text must be strings")
+        at, old = record["read_at"], record["text"]
+        quick_read_text = record.get("quick_read_text", old)
+        if not at or not all(isinstance(value, str) for value in (at, old, quick_read_text)):
+            raise ValueError("read_at, text and quick_read_text, if it is there, must be strings")
     except FileNotFoundError:
         pass
     except (OSError, ValueError, KeyError, TypeError) as exc:
@@ -150,16 +158,20 @@ def check_cold_read(raw: dict[str, Any], *, in_nn_folder: Callable[[], bool | No
             reason=f"the cold-read record {path} can't be used ({type(exc).__name__}: {exc}), so it can't tell whether the doc needs a cold read. That alone is no reason to run one or to repair the record",
         )
     else:
-        words = count_words_changed(old, cold_read_text(raw))
-        if words <= MAX_WORDS_CHANGED:
-            return answer("current", words=words, read_at=read_at)
+        new, read_at = cold_read_text(raw), at
+        words = count_words_changed(old, new, limit=MAX_WORDS_CHANGED)
+        unread = min(words, count_words_changed(quick_read_text, new, limit=MAX_WORDS_UNREAD))
+        if words <= MAX_WORDS_CHANGED and unread <= MAX_WORDS_UNREAD:
+            return answer("current")
     inside = in_nn_folder()
     if not inside:
         why = "it can't tell whether the doc is in the NN folder (is NN_GDOCS_DEFAULT_FOLDER set?)" if inside is None else "the doc is outside the NN folder"
-        return answer("unknown" if inside is None else "exempt", words=words, read_at=read_at, reason=why)
+        return answer("unknown" if inside is None else "exempt", reason=why)
     if words is None:
-        return answer("never", line=f"No cold read on record. {_WHEN}")
-    return answer("changed", words=words, read_at=read_at, line=f"Changed since its last cold read. {_WHEN}")
+        return answer("never", line=f"No cold read on record. {_READ_WHOLE_DOC}")
+    if words > MAX_WORDS_CHANGED:
+        return answer("changed", line=f"Changed since its last cold read. {_READ_WHOLE_DOC}")
+    return answer("changed_a_little", line=f"Changed a little since anyone read it. {_READ_CHANGES} {raw['documentId']}")
 
 
 def cold_read_line(raw: dict[str, Any]) -> str | None:

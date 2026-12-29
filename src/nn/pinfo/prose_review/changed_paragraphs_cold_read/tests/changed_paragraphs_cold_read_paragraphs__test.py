@@ -130,9 +130,10 @@ HIDES = "Its stripes are **very** dark. They hide it from my_big_lion here."
     ],
 )
 def test_without_a_changed_paragraph_no_reader_runs(tool, new):
-    ran = tool.run(new, OLD)
-    assert (ran.code, ran.counts, ran.calls, ran.logs) == (0, (0, 0, 0), [], [])
-    assert ran["new_names"] == [] and tool.runner_calls == []
+    """Only for a deleted one does the page reader run."""
+    ran, deleted = tool.run(new, OLD), HIDES not in new and "very dark" not in new
+    assert (ran.code, ran.counts, ran.calls, ran["new_names"]) == (0, (0, 0, 0), [], [])
+    assert len(ran.page_calls) == len(ran.logs) == deleted and bool(tool.runner_calls) == deleted
 
 
 @pytest.mark.parametrize("old", [None, "", "\n \n"], ids=["no --old_file", "an empty one", "a blank one"])
@@ -161,7 +162,7 @@ def test_all_copies_of_a_paragraph_are_changed_if_there_are_more_than_before(too
         return join(made)
 
     ran = tool.run(text(in_new), text(in_old))
-    assert ran.counts[:2] == (changed, changed)
+    assert ran.counts[:2] == (changed, changed) and bool(ran.calls) == bool(changed)
     assert sum(place.count("come back often.") for place in (ran.place_texts if changed else [])) == changed
 
 
