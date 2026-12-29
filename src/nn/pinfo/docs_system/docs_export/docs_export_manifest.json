@@ -48,6 +48,9 @@
     "src/nn/agent_systems/coordination/peer_agents/docs/peer_agents__HLD.md": {
       "applied_suggestion_ids": []
     },
+    "src/nn/agent_systems/docs/agent_systems__glossary.md": {
+      "applied_suggestion_ids": []
+    },
     "src/nn/agent_systems/docs/agent_systems_manager__runbook.md": {
       "applied_suggestion_ids": []
     },
@@ -185,6 +188,9 @@
     "src/nn/pinfo/docs/pinfo__HLD.md": {
       "applied_suggestion_ids": []
     },
+    "src/nn/pinfo/docs/pinfo__glossary.md": {
+      "applied_suggestion_ids": []
+    },
     "src/nn/pinfo/docs/pinfo__runbook.md": {
       "applied_suggestion_ids": []
     },
@@ -283,6 +289,9 @@
       "applied_suggestion_ids": []
     },
     "src/nn/tools/docs/tools__HLD.md": {
+      "applied_suggestion_ids": []
+    },
+    "src/nn/tools/docs/tools__glossary.md": {
       "applied_suggestion_ids": []
     },
     "src/nn/tools/docs/tools_manager__runbook.md": {
