@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
@@ -13,7 +14,11 @@ def append_json_line(path: Path, record: Mapping[str, Any]) -> None:
     # json's own ASCII escapes: they can hold any text, also a file name that isn't UTF-8, and no character that splitlines takes for a line's end.
     line = (json.dumps(record) + "\n").encode("ascii")
     path.parent.mkdir(parents=True, exist_ok=True)
-    with path.open("ab") as lines:
+    with path.open("a+b") as lines:
+        if lines.seek(0, os.SEEK_END):
+            lines.seek(-1, os.SEEK_END)
+            if lines.read(1) != b"\n":  # as after an edit that left out the last newline: keep the record off that line
+                line = b"\n" + line
         lines.write(line)
 
 
