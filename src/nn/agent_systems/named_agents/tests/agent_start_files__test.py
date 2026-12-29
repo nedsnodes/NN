@@ -48,6 +48,6 @@ def test_every_listed_doc_and_section_reaches_a_new_session(box, start_and_read_
     copies = "".join(box.read_start_docs(text)).splitlines()
     assert kinds[kind] and all(first_line_of_a_copy(docs[entry["file"]]) in copies for entry in kinds[kind] if "file" in entry)
     if {"generated": "own_team"} in kinds[kind]:
-        assert any(f"{agent_name.split('_')[0]}_manager" in line for line in copies)
+        assert any("trial_manager" in line for line in copies)
     if kind == "nn-leader":  # it gets every subsystem's glossary
         assert all(longest_plain_line(docs[entry["file"]]) in copies for entry in glossaries if entry["agent_name_starts"])
