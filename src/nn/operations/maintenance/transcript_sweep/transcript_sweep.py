@@ -436,11 +436,20 @@ def _has_readable_message(record: dict[str, Any]) -> bool:
     return isinstance(message, dict) and isinstance(message.get("content"), str | list)
 
 
-def sweep_transcript(path: Path, agent: str, since: datetime) -> tuple[TranscriptSummary, list[Flag]]:
-    """The transcript's counts and flags since a time. skipped_lines counts the whole file's unreadable lines, so it is the same in every run."""
+@dataclass
+class _Seen:
+    """What earlier transcripts of a sweep held. A fork or a resumed session copies old records into a new file, and each counts once."""
+
+    records: set[str] = field(default_factory=set)
+    calls: dict[str, tuple[str, dict[str, Any], list[Flag]]] = field(default_factory=dict)
+
+
+def sweep_transcript(path: Path, agent: str, since: datetime, seen: _Seen | None = None) -> tuple[TranscriptSummary, list[Flag]]:
+    """The transcript's counts and flags since a time, without the records in seen. skipped_lines counts the whole file's unreadable lines, so it is the same in every run."""
     summary = TranscriptSummary(agent=agent, file=str(path))
     flags: list[Flag] = []
-    calls: dict[str, tuple[str, dict[str, Any], list[Flag]]] = {}
+    seen = seen or _Seen()
+    calls = seen.calls  # a copied call can get its result only in the new file
     requests: dict[str, _Request] = {}
     with path.open(encoding="utf-8", errors="replace") as lines:
         for line in lines:
@@ -456,8 +465,11 @@ def sweep_transcript(path: Path, agent: str, since: datetime) -> tuple[Transcrip
             if not _has_readable_message(record):
                 summary.skipped_lines += 1
                 continue
-            if when < since:
+            uuid = record.get("uuid")
+            if when < since or uuid in seen.records:
                 continue
+            if uuid:
+                seen.records.add(uuid)
             clock = when.strftime("%H:%MZ")
             kind = record.get("type")
             if kind == "system" and record.get("subtype") == "compact_boundary":
@@ -563,9 +575,11 @@ def sweep_transcripts(roots: list[TranscriptRoot], minutes: int, now: datetime, 
     summaries: list[TranscriptSummary] = []
     flags: list[Flag] = []
     skipped_lines: list[dict[str, Any]] = []
+    seen = _Seen()
     missing = [str(root.path) for root in roots if not root.path.is_dir()]
-    for path, agent in list_transcripts(roots, since):
-        summary, found = sweep_transcript(path, agent, since)
+    # A subagent's transcript repeats records of the session that it came from. The session's own copy goes first, so that it counts.
+    for path, agent in sorted(list_transcripts(roots, since), key=lambda found: "subagents" in found[0].parts):
+        summary, found = sweep_transcript(path, agent, since, seen)
         if summary.skipped_lines:
             skipped_lines.append({"file": str(path), "lines": summary.skipped_lines})
         if summary.turns or summary.tool_calls:
