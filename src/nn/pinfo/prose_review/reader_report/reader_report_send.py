@@ -17,8 +17,11 @@ from typing import Any
 from zoneinfo import ZoneInfo
 
 from nn.agent_systems.named_agents.send_named_agent_message import run_send_named_agent_message
+from nn.common.nn_agents_config__common import nn_agents_config_path, read_nn_agents_config
 from nn.common.nn_gdocs_run__common import NnGdocsError, Runner, run_nn_gdocs
 from nn.common.prompt_file__common import read_prompt_file
+from nn.pinfo.docs_system.doc_header_sweep.doc_header_sweep import normalize_agent_name
+from nn.pinfo.prose_review.reader_report.report_owners__common import find_recipient
 from nn.pinfo.prose_review.reader_report.report_records__common import (
     GROUPS,
     RECORDS_FOLDER,
@@ -34,10 +37,9 @@ from nn.pinfo.prose_review.reader_report.report_records__common import (
 NN_GDOCS = Path(".local/share/nn-gdocs-venv/bin/nn-gdocs")  # in the home folder
 NOTICE_FILE = Path(__file__).with_name("reader_report_notice__prompt.md")
 SENDER = "reader_report"
-DEFAULT_OWNER = "pinfo_manager"
 MAX_SENT_A_DAY, MAX_SENT = 2, 14  # from each group
-# What a browser signed in to several accounts, or a Workspace domain, adds to a doc's address. nn-gdocs refuses such an address.
-ACCOUNT_IN_URL = re.compile(r"(?<=docs\.google\.com/)(?:a/[^/]+/)?document/(?:u/\d+/)?")
+# What a browser signed in to several accounts adds to a doc's address. nn-gdocs refuses such an address.
+ACCOUNT_IN_URL = re.compile(r"(?<=docs\.google\.com/document/)u/\d+/")
 PACIFIC_TIME = ZoneInfo("America/Los_Angeles")
 
 
@@ -104,6 +106,7 @@ class Sending:
     output: dict[str, Any]
 
     def run(self) -> None:
+        agents = read_nn_agents_config(nn_agents_config_path(self.home)).get("agents", {})
         reports = read_reports(self.home)
         found, failed_lookups = self._look_up_docs(reports)
         chosen: list[DistinctReport] = []
@@ -113,7 +116,7 @@ class Sending:
             note_docs(records, reports, found)
             chosen.extend(self._choose(join_same_reports(reports, records), records, failed_lookups))
             for report in chosen:
-                by_owner.setdefault(records.find_owner(report.first) or DEFAULT_OWNER, []).append(report)
+                by_owner.setdefault(find_recipient(records.find_owner(report.first), agents), []).append(report)
 
         self.change(note_docs_and_choose)
         for owner, theirs in by_owner.items():
@@ -138,9 +141,7 @@ class Sending:
     def _look_up_doc(self, where: str) -> FoundDoc | None:
         try:
             # --link_addresses marks a read by a program: another trial counts the reads of the agent that runs this.
-            doc = run_nn_gdocs(
-                ["read", ACCOUNT_IN_URL.sub("document/", where), "--link_addresses"], account="claude", nn_gdocs=self.home / NN_GDOCS, run=self.runner
-            )
+            doc = run_nn_gdocs(["read", ACCOUNT_IN_URL.sub("", where), "--link_addresses"], account="claude", nn_gdocs=self.home / NN_GDOCS, run=self.runner)
         except NnGdocsError as error:
             if error.output is None:
                 raise
@@ -151,7 +152,7 @@ class Sending:
             raise NnGdocsError(f"nn-gdocs gave the output_state {doc.get('output_state')}: {'; '.join(doc.get('reasons') or [])}")
         if doc.get("drive_values_error"):  # the text could be read, but not whose it is
             raise NnGdocsError(f"nn-gdocs doesn't know its owner: {doc['drive_values_error']}")
-        return FoundDoc(doc.get("title") or where, doc["document_id"], doc.get("owner") or "")
+        return FoundDoc(doc.get("title") or where, doc["document_id"], normalize_agent_name(doc.get("owner") or ""))
 
     def _count_room(self, distinct: list[DistinctReport], records: Records) -> Counter[Group]:
         """How many more reports of each group may go out now."""
@@ -181,9 +182,13 @@ class Sending:
     def _send(self, owner: str, reports: list[DistinctReport]) -> None:
         text = build_notice(reports, self.command)
         ids = [report.first.id for report in reports]
-        problem = None if self.dry_run else run_send_named_agent_message(SENDER, owner, text, self.runner, can_wait=True).problem
-        if problem:
-            self.output["reasons"].append(f"the message to {owner} with {', '.join(ids)} didn't go out, so the next run tries it first: {problem}")
+        outcome = None if self.dry_run else run_send_named_agent_message(SENDER, owner, text, self.runner, can_wait=True)
+        problem = outcome.problem if outcome else None
+        if outcome and problem:
+            what_happened = (
+                "wasn't sent. The next run tries it first" if outcome.refused else "may not have been sent. The next run tries it first, which can repeat it"
+            )
+            self.output["reasons"].append(f"the message to {owner} with {', '.join(ids)} {what_happened}: {problem}")
         else:
             self.output["sent"] += ids
             self.output["owners"].append(owner)
