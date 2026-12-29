@@ -28,7 +28,7 @@ OTHER_GUIDE = f"# How to write an __otherkind page\n\nAnother {GUIDE_MARK}, for 
 ONLY = ("--reader", "writing_guide")
 ALL = ("--reader", "sentence_restater", "--reader", "defect_hunt", *ONLY)
 PROMPT = "cold_read_writing_guide__prompt.md"
-EARLIER = "an earlier one"
+EARLIER = json.dumps({"doc_id": "DOC9", "revision_id": "EARLIER", "readers": ["defect_hunt"], "findings": []})  # a snapshot
 
 
 def finding(anchor, problem):
@@ -272,7 +272,7 @@ def test_when_it_fails_the_others_findings_are_kept_and_no_snapshot_is_saved(too
 # Snapshots, and the fields that describe the setting
 
 
-@pytest.mark.parametrize("earlier", [None, EARLIER])
+@pytest.mark.parametrize("earlier", [None, EARLIER], ids=["no snapshot", "an earlier one"])
 def test_alone_it_saves_no_snapshot_and_leaves_an_earlier_one(tool, earlier):
     tool.snapshot.parent.mkdir()
     if earlier:

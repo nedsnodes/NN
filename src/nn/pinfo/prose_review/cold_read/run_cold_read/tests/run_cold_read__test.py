@@ -44,6 +44,17 @@ def answered(*findings, result="the whole reply"):
     return {"output_state": "answered", "answer": {"findings": list(findings)}, "result": result, "cost_usd": 0.1, "wall_s": 60}
 
 
+def snapshot_of(*findings, revision="EARLIER"):
+    """The snapshot that another session's read left, with other readers."""
+    return {"doc_id": "DOC9", "read_at": "2026-12-01T00:00:00+00:00", "revision_id": revision, "text": "Earlier.", "session_id": "session-0"} | {
+        "readers": ["defect_hunt"],
+        "models": ["another-model"],
+        "context": "minimal",
+        "findings": list(findings),
+    }
+
+
+AN_EARLIER_ONE = json.dumps(snapshot_of())
 MARKER = re.compile(r"\[[+-]SUGGESTED_(INS|DEL|LINK):(?:\[([^]]*)\]\(.*?\)|([^]]*))\](\n?)")
 
 
@@ -310,7 +321,7 @@ def test_no_other_read_counts_without_a_reader_or_has_a_stand_in(tool, argv, fai
     tool.names_a_reader = "--model" not in argv
     tool.expects_warnings = len(failing) > len(named)  # about the one defect_hunt that failed
     tool.snapshots.mkdir()
-    tool.snapshot.write_text("an earlier one", encoding="utf-8")
+    tool.snapshot.write_text(AN_EARLIER_ONE, encoding="utf-8")
     findings = {"defect_hunt": ("Alpha beta", "one"), "second defect_hunt": ("Eta theta", "two"), "sentence_restater": ("Kappa lambda", "three")}
     records = {reader: FAILED if reader in failing else answered(finding(*found)) for reader, found in findings.items()}
     code, result = tool.doc(*argv, records=records)
@@ -319,7 +330,7 @@ def test_no_other_read_counts_without_a_reader_or_has_a_stand_in(tool, argv, fai
         (failed,) = (row["reader"] for row in result["readers"] if row["reader"] in FULL[:2] and row["output_state"] != "answered")
         (warning,) = result["warnings"]
         assert names(failed, warning) and not says_not_to_run_again(warning)
-    assert tool.snapshot.read_text(encoding="utf-8") == "an earlier one"
+    assert tool.snapshot.read_text(encoding="utf-8") == AN_EARLIER_ONE
     assert sorted(change["text"] for change in tool.changes()) == [f"Cold read: {problem}" for problem in kept]
     assert tool.started.count("sentence_restater") == ("--full" in argv)
 
@@ -1162,7 +1173,7 @@ def test_a_snapshot_is_saved_whatever_check_cold_read_says_but_exempt(tool, stat
     assert code == 0 and Path(result["snapshot_file"]) == tool.snapshot and tool.snapshot.exists()
 
 
-@pytest.mark.parametrize("earlier", [None, "an earlier one"])
+@pytest.mark.parametrize("earlier", [None, AN_EARLIER_ONE], ids=["the first read", "an earlier one"])
 def test_no_snapshot_of_an_exempt_doc(tool, earlier):
     tool.snapshots.mkdir()
     if earlier:
@@ -1176,9 +1187,9 @@ def test_no_snapshot_of_an_exempt_doc(tool, earlier):
 
 def test_a_failed_reader_leaves_the_earlier_snapshot(tool):
     tool.snapshots.mkdir()
-    tool.snapshot.write_text("an earlier one", encoding="utf-8")
+    tool.snapshot.write_text(AN_EARLIER_ONE, encoding="utf-8")
     assert tool.doc(*BOTH, records={"defect_hunt": FAILED})[0] == 2
-    assert tool.snapshot.read_text(encoding="utf-8") == "an earlier one"
+    assert tool.snapshot.read_text(encoding="utf-8") == AN_EARLIER_ONE
 
 
 def test_no_snapshot_of_a_file(tool):
@@ -1200,16 +1211,6 @@ OVERLAPS_ALPHA = {"anchor": "beta gamma", "problem": "Gamma rays aren't explaine
 KAPPA = {"anchor": "Kappa lambda", "problem": "Readers would delete their files here."}
 ETA = {"anchor": "Eta theta iota", "problem": "This sentence has no verb."}
 LOST = {"anchor": "not in the doc", "problem": "The example contradicts the rule."}
-
-
-def snapshot_of(*findings, revision="EARLIER"):
-    """The snapshot that another session's read left, with other readers."""
-    return {"doc_id": "DOC9", "read_at": "2026-12-01T00:00:00+00:00", "revision_id": revision, "text": "Earlier.", "session_id": "session-0"} | {
-        "readers": ["defect_hunt"],
-        "models": ["another-model"],
-        "context": "minimal",
-        "findings": list(findings),
-    }
 
 
 WITHOUT_FINDINGS = {field: value for field, value in snapshot_of().items() if field != "findings"}
@@ -1265,9 +1266,10 @@ def test_a_finding_that_the_last_read_gave_too_is_marked(tool, earlier, meanwhil
     assert code == bool(given)
     assert [change["text"] for change in tool.changes()] == (comments or [f"Cold read: {item['problem']}" for item in given])
     assert [item["problem"] for item in result["unplaced"]] == unplaced
-    advice = result["next"].replace(str(tool.tmp_path), "")
+    advice = re.sub(r"step \d", "", result["next"].replace(str(tool.tmp_path), ""))
     if marked:
-        assert re.search(rf"(?<![\w.-]){marked}(?![\w.-])", advice) and re.search(r"\bdrop\b[^.]*\bon purpose\b", advice)
+        assert re.findall(r"(?<![\w-])\d+(?![\w-])", advice) == [str(marked)]
+        assert any("drop" in sentence and "on purpose" in sentence for sentence in advice.split(". "))
     else:
         assert not re.search(r"repeated|last read|on purpose", advice)
     findings = json.loads(tool.snapshot.read_text(encoding="utf-8"))["findings"]
