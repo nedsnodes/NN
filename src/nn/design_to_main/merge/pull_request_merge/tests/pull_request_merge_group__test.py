@@ -882,6 +882,12 @@ def ask(args, env):
 
 def test(point):
     def run(*_, **__):
+        if stop_at == point + ", which loses the stop":
+            try:
+                reach(stop_at)
+            except BaseException:
+                pass
+            return CombinedTestResult("not_run", None, ["something else went wrong"])
         reach(point)
         if stop_at is None:
             subprocess.run(["sleep", "20"])  # a test that goes on: the run must end all the same
@@ -938,15 +944,16 @@ CHECK_PR_7 = "gh pr view 7 --repo nedsnodes/NN --json state"
         ("the PR's own test", [], False),
         ("the PR's own test", ["--dry-run"], False),
         ("the group's test", [], False),
+        ("the group's test, which loses the stop", [], False),
         ("the look after the test", [], False),
     ],
 )
 def test_a_run_that_is_stopped_before_its_first_merge_call_merges_nothing(tmp_path, state, wait, stop_at, options, changed):
-    if stop_at == "the group's test":
+    if stop_at.startswith("the group's test"):
         wait(8)
     with hold(state / "nedsnodes-NN.lock") if stop_at == "the wait" else contextlib.nullcontext():
         code, output, github = run_stopped_merge(tmp_path, stop_at, *options)
-    if stop_at == "the group's test":
+    if stop_at.startswith("the group's test"):
         assert read_note(state, 8)["state"] == "waiting"  # so that it can be in the next run's group
     assert (code, output["output_state"], output["changed"], output["merged_sha"]) == (2, "error", changed, None)
     assert output["reasons"] and (CHECK_PR_7 in " ".join(output["reasons"])) == (changed is None)
