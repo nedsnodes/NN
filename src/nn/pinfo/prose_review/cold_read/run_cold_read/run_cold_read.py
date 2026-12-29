@@ -705,13 +705,13 @@ def _run(
                     tab_id=target.tab_id,
                     title=target.title,
                     revision_id=target.revision_id,
-                    text=target.text,
+                    text=target.text.rstrip(),  # as the briefs show it. A suggested deletion of the last paragraph leaves a line break at the end
                     found_problems=output_state == "findings_listed",
                 ).root_cause_named
             except OSError as error:
                 warnings.append(
                     f"the log of rounds, {rounds_file}, couldn't be read or written: {error.strerror or error}. So this read isn't counted among your reads in a row of this doc. "
-                    "The read itself counts, so don't run it again for this. Tell prose_review_system_manager."
+                    "The read itself counts, so don't run it again for this.\nTell prose_review_system_manager what failed, with SendMessage."
                 )
     # Said only now, when nothing can fail any more: after an error, an agent that read this would skip a read that it needs.
     it_counts = "" if reasons else " The read counts, so don't run it again for this."
