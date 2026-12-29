@@ -60,7 +60,7 @@ the tool, so that cold_read_linked_docs_hook knows whose fixes the read covers; 
 the doc's text after those fixes. It also holds the text of the doc's last full read, with that read's time, session and
 fingerprint (FULL_READ_FIELDS): a fast read takes them over from the snapshot that it replaces. Its field findings holds the
 read's findings, so that the next read can mark those that it gives too with "(The last read reported this too.)": the owner
-may have left such a passage as it is on purpose. Nothing is marked if nobody edited the doc between the two reads, because
+may have left such a problem as it is on purpose. Nothing is marked if nobody edited the doc between the two reads, because
 their findings are triaged together; then the snapshot keeps the findings of both. Only a machine that has
 COLD_READ_SNAPSHOTS_DIR keeps snapshots, so that no machine starts a partial set of its own; without the folder the tool
 saves none.
@@ -567,7 +567,8 @@ def _run(
     last_snapshot_file = snapshot_file or snapshots_dir / f"{target.doc_id}.json"  # writing_guide alone saves none, but its findings can be repeated too
     last_snapshot = json.loads(last_snapshot_file.read_text(encoding="utf-8")) if target.doc and last_snapshot_file.is_file() else {}
     last_findings = last_snapshot.get("findings", [])
-    is_unedited = last_snapshot.get("revision_id") == target.revision_id  # since the last read
+    # Since the last read. An account that may only comment on the doc gets no revision_id, so then nobody can tell.
+    is_unedited = target.revision_id is not None and last_snapshot.get("revision_id") == target.revision_id
     findings_by_reader = {reader: note_repeated_findings(findings, [] if is_unedited else last_findings) for reader, findings in findings_by_reader.items()}
     changes, unplaced = build_doc_change_list(findings_by_reader, target, zero_context=args.zero_context)
     _write_mini_agent_file_atomically(args.doc_change_list_file.resolve(), json.dumps(changes, indent=1, ensure_ascii=False) + "\n")
@@ -646,7 +647,7 @@ def _run(
     pointer = f"{ROOT_CAUSE_POINTER} " if names_root_cause else ""
     repeated = sum(f["repeated"] for findings in findings_by_reader.values() for f in findings)
     about_repeated = (
-        f"Findings that end with{REPEATED_MARK}: {repeated}. If you know that the passage of one was left as it is on purpose, drop it without weighing it again. "
+        f"Findings that end with{REPEATED_MARK}: {repeated}. If you know that the problem in one was left as it is on purpose, drop it without weighing it again. "
         if repeated
         else ""
     )
