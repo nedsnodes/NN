@@ -136,7 +136,7 @@ class Machine:
     def write_ignored_keys(self, session_note) -> None:
         """Keys that no tool uses any more, with values of the wrong type."""
         agents = {self.name: {"github_account": ACCOUNT, "session_note": session_note}}
-        self.write_config(agents=agents, scratchpad_id=5, handoffs_folder_id=[], mac_agents="agy")
+        self.write_config(agents=agents, mac_agents="agy")
 
     def session_list(self) -> list[dict]:
         file = self.session_list_file

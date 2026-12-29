@@ -16,7 +16,7 @@ CONFIG = {
     "agents_roster_id": "ROSTER",
     "instructions_folder_id": "INSTRUCTIONS",
 }
-INSTRUCTIONS = "You are NAME. Handoff doc: HANDOFF-DOC-ID. Scratchpad: SCRATCHPAD-ID.\n"  # it must stay as it is
+INSTRUCTIONS = "You are NAME. Handoff doc: HANDOFF-DOC-ID.\n"  # it must stay as it is
 
 
 class FakeWorld:
@@ -539,8 +539,6 @@ def test_nn_gdocs_failure_is_reported_with_its_cause(paths, capsys, verb):
 
 INSTRUCTIONS_TITLE = "docs-manager__instructions"
 IGNORED_KEYS = {
-    "scratchpad_id": 5,
-    "handoffs_folder_id": [],
     "mac_agents": "agy",
     "agents": {"docs-manager": {"github_account": "mac-claude", "session_note": "x"}},
 }
