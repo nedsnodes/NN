@@ -10,9 +10,9 @@ from collections import Counter
 from datetime import datetime, timedelta
 
 import pytest
-from nn.pinfo.prose_review.reader_report.reader_report__common import asks_at_park, half_of_session
 
 from nn.common.transcript_read__common import hide_secrets
+from nn.pinfo.prose_review.reader_report.reader_report__common import asks_at_park, half_of_session
 from nn.pinfo.prose_review.reader_report.tests.reader_report_trial__common import (
     CAR,
     END,

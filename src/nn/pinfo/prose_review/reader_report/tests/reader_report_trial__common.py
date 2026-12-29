@@ -11,7 +11,6 @@ from pathlib import Path
 from zoneinfo import ZoneInfo
 
 from nn.pinfo.prose_review.reader_report.reader_report import run_reader_report_cli
-
 from nn.pinfo.prose_review.tests.live_glossary__common import nn_gdocs_result
 
 START = datetime(2027, 1, 4, 8, tzinfo=ZoneInfo("America/Los_Angeles"))
