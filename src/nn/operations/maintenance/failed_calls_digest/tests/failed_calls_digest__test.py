@@ -319,6 +319,7 @@ def test_dry_run_shows_the_entry_and_writes_nothing(tmp_path, capsys):
     assert "guessed paths" in result["entry"]
     assert runner.calls == []
     assert not paths.runs_log.exists() and not paths.known_file.exists()
+    assert not (tmp_path / STATE / ROUNDS).exists()  # else the next search would come later
 
 
 def test_a_digest_that_no_one_got_is_sent_the_next_day(tmp_path, capsys):
@@ -363,6 +364,7 @@ def test_a_failed_model_still_posts_repeats_by_signature(tmp_path, capsys):
     assert code == 1
     assert any("didn't answer (error: claude exited 1)" in w for w in result["warnings"])
     assert LS_SIGNATURE in runner.calls[0][-1]
+    assert datetime.fromisoformat(result["next_search_at"]) == NOW + HOUR  # it is a round, so the model isn't asked again at once
 
 
 def test_bad_hours_and_a_corrupt_known_file_exit_2(tmp_path, capsys):
@@ -1059,6 +1061,7 @@ def test_no_search_is_due_while_the_runs_of_a_day_cost_a_dollar(tmp_path, capsys
         _pace(paths, capsys, NOW + hours * HOUR, model=model, runner=runner)
     assert (len(model.briefs), runner.calls) == (2, [])
     log = paths.runs_log.read_text()
+    _assert_not_due(paths, capsys, NOW + 3 * HOUR)  # nothing is said about the limit while the wait holds
     code, result = _pace(paths, capsys, NOW + 6 * HOUR, model=model, runner=runner)  # the wait is over
     assert (code, result["output_state"], paths.runs_log.read_text()) == (1, "posted", log)
     (message,) = runner.calls
