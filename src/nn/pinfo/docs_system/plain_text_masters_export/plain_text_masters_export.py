@@ -9,6 +9,9 @@ A master is exported as if its pending suggestions were accepted, because agents
 But someone outside NN could have made the suggestions of a master that anyone with its link can open, so such a master is
 refused while it has any. So is a master with a Docs hyperlink in its body: a read renders it as [text](url), which isn't in the source.
 
+A file whose master still has the text of an earlier version of the file in Git was changed only in Git. It isn't rewritten, because that
+would undo the change: the caller puts the file's text into the master instead. The other files are still written.
+
 Run it as uv run --project ~/NN python -m nn.pinfo.docs_system.plain_text_masters_export from the root of an NN worktree (or pass
 --repo-root). Modes:
   - default: rewrite each file that differs from its master (atomically, keeping its mode); review and merge the
@@ -34,7 +37,7 @@ from nn.common.nn_agents_config__common import NnAgentsConfigError, nn_agents_co
 from nn.common.nn_gdocs_run__common import NnGdocsError, run_nn_gdocs
 
 _TOOL_NAME = "plain_text_masters_export"
-_EXIT_CODES = {"exported": 0, "clean": 0, "differs": 1}
+_EXIT_CODES = {"exported": 0, "clean": 0, "differs": 1, "partly_exported": 1}
 
 # Master title -> file path relative to the repo root. The paths stand in JSON, because affected_tests_run follows the file names in Python code:
 # here, a change to one prompt would run the tests of every module that imports this one.
@@ -99,6 +102,14 @@ def find_master_ids(files: list[dict[str, Any]], masters: dict[str, str] = PLAIN
     return {title: found[0] for title, found in ids.items()}
 
 
+def is_earlier_version(repo_root: Path, relative: str, text: str) -> bool:
+    """Whether a commit in the history of the file, also from before a rename, has exactly this text."""
+    git = ["git", "-C", str(repo_root)]
+    blob = subprocess.run([*git, "hash-object", "--stdin"], input=text.encode(), capture_output=True, check=True).stdout.decode().strip()
+    history = subprocess.run([*git, "log", "--follow", "--raw", "--no-abbrev", "--format=", "--", relative], capture_output=True, check=False)
+    return blob in history.stdout.decode().split()  # a folder that isn't in Git has no history, so nothing is found
+
+
 def write_atomically(path: Path, text: str) -> None:
     with tempfile.NamedTemporaryFile("w", dir=path.parent, delete=False, encoding="utf-8") as tmp:
         tmp.write(text)
@@ -132,25 +143,35 @@ def export_plain_text_masters(repo_root: Path, paths: MastersPaths, docs_account
         if target.read_text(encoding="utf-8") != expected:
             staged[relative] = expected
     differing = sorted(staged)
+    changed_only_in_git = [relative for relative in differing if is_earlier_version(repo_root, relative, staged[relative])]
+    to_write = [relative for relative in differing if relative not in changed_only_in_git]
     if not (check or dry_run):  # every master was read and checked before any file is written
         written: list[str] = []
-        for relative in differing:
+        for relative in to_write:
             try:
                 write_atomically(repo_root / relative, staged[relative])
             except OSError as error:
-                unwritten = [r for r in differing if r not in written]
+                unwritten = [r for r in to_write if r not in written]
                 raise PlainTextMastersError(
                     f"writing {relative} failed ({type(error).__name__}: {error}); already rewritten: {written or 'none'}; "
                     f"not rewritten: {unwritten}. Rerun once fixed; rewriting is safe to repeat."
                 ) from error
             written.append(relative)
     verb = "differs from" if check else "would be rewritten from" if dry_run else "was rewritten from"
-    reasons = [f"{relative} {verb} its master" for relative in differing]
+    titles = {relative: title for title, relative in PLAIN_TEXT_MASTERS.items()}
+    reasons = [f"{relative} {verb} its master" for relative in (differing if check else to_write)]
+    reasons += [
+        f"{relative} was changed only in Git: its master {titles[relative]} still has the text of an earlier version. "
+        + ("" if check else "So the file was left as it is. ")
+        + "If the file is right, put its text into the master, below the horizontal line. If the master is right, copy its text into the file by hand"
+        for relative in changed_only_in_git
+    ]
     return {
-        "output_state": ("differs" if differing else "clean") if check else "exported",
+        "output_state": ("differs" if differing else "clean") if check else "partly_exported" if changed_only_in_git else "exported",
         "dry_run": check or dry_run,
-        "changed": bool(differing) and not check,
-        "files": differing,
+        "changed": bool(to_write) and not check,
+        "files": differing if check else to_write,
+        "changed_only_in_git": changed_only_in_git,
         # A digest of each differing file's master text, so a caller can tell a new master edit from drift it already reported.
         "master_digests": {relative: hashlib.sha256(staged[relative].encode()).hexdigest()[:12] for relative in differing},
         "reasons": reasons,
@@ -164,7 +185,7 @@ def run_plain_text_masters_export_cli(argv: list[str] | None = None, paths: Mast
         description=(
             "Write each mini-agent prompt, skill and tool-instructions file from its plain-text Google Doc master, as if the master's pending suggestions were accepted. "
             "Exit 0 if every file matches or was rewritten (or would be, with --dry-run), 1 with --check if any differs, "
-            "2 if it could not run."
+            "or without it if a file was left as it is because it was changed only in Git (changed_only_in_git), 2 if it could not run."
         ),
     )
     modes = parser.add_mutually_exclusive_group()
