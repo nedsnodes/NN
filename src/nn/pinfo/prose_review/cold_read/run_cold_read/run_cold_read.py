@@ -106,9 +106,10 @@ from nn.agent_systems.mini_agents.mini_agent_start.mini_agent_start import (
 from nn.common.command_frame__common import ToolArgumentParser, print_tool_output
 from nn.common.nn_gdocs_run__common import NnGdocsError, run_nn_gdocs
 from nn.common.prompt_file__common import read_prompt_file
-from nn.pinfo.doc_header__common import is_tag_line
 from nn.pinfo.prose_review.cold_read.codex_reader_run import CODEX_MODEL_START, run_codex_reader
 from nn.pinfo.prose_review.cold_read.run_cold_read.cold_read_rounds import COLD_READ_ROUNDS_LOG, ROOT_CAUSE_POINTER, add_cold_read_round
+from nn.pinfo.prose_review.cold_read.run_cold_read.doc_change_list_build import WRITING_GUIDE_READER, ColdReadTarget, build_doc_change_list
+from nn.pinfo.prose_review.cold_read.run_cold_read.doc_header_find import LINK_TARGET, TAG, find_header
 from nn.pinfo.prose_review.glossary_read__common import GlossaryReadError, build_glossary_pack, read_glossary
 from nn.pinfo.prose_review.suggestions_accept__common import accept_suggestions, split_at_suggestions
 
@@ -119,7 +120,6 @@ COLD_READ_DIR = Path(__file__).resolve().parents[1]
 COLD_READ_SETUP_FILE = COLD_READ_DIR / "cold_read__mini_agent_setup.json"
 COLD_READ_CODEX_SETUP_FILE = COLD_READ_DIR / "cold_read_codex__mini_agent_setup.json"
 COLD_READ_ANSWER_FORMAT_FILE = COLD_READ_DIR / "cold_read_answer_format__prompt.md"
-WRITING_GUIDE_READER = "writing-guide"
 COLD_READ_WRITING_GUIDE_FILE = COLD_READ_DIR / "cold_read_writing_guide__prompt.md"
 FAST_READER = "defect-hunt"
 FAST_READER_STAND_IN = "fast-clarify"
@@ -143,7 +143,6 @@ COLD_READ_ABOUT_DOCUMENT_FILE = COLD_READ_DIR / "cold_read_about_document__promp
 COLD_READ_SNAPSHOTS_DIR = Path.home() / ".local" / "state" / "nn-agents" / "cold_reads"
 WRITING_GUIDES_DIR = REPO_ROOT / "src/nn/pinfo/docs_system/docs"
 COLD_READ_SENTENCE_ID_READERS = frozenset({"fast-clarify"})
-SENTENCE_ID = re.compile(r"\[s\d+\]\s?")
 # A closing quote or bracket after the mark may end only a part of the sentence, as in: ask "why?" until you know; run(now=...) starts it.
 SENTENCE_END = re.compile(r"(?<!\s)(?<!\s\.\.)[.!?](?:(?<!\.\.\.)[\"'”’»)\]}]+\s+(?![a-z])|\s+)(?=\S)")
 FENCED_BLOCK = r"^[ \t]*(?P<fence>`{3,}|~{3,})[^`\n]*\n(?:.*\n)*?[ \t]*(?P=fence)[`~]*[ \t]*$"
@@ -154,20 +153,9 @@ NO_SENTENCE_END = re.compile(r"(?:^\W*\d+(?:\.\d+)*\\?|(?<!\w)(?:e\.g|i\.e|etc|v
 INLINE_LINK = re.compile(r"\[([^\]\n]*)\]\((?:https?://|\.{1,2}/|mailto:)(?:[^()\s]|\([^()\s]*\))*\)")
 HEADING_MARK = re.compile(r"^#{1,6} ", re.MULTILINE)
 SUBTYPE = re.compile(r"__([A-Za-z][A-Za-z0-9_-]*)$")
-HEADER_LINE = re.compile(r"^\W*(?:(?:Index|Parent|Parent Doc|Children|Owner|Status|Builds|Runbooks|Related|Read to use|Read to change):|this doc exports to\b)")
-PARENT_LINE = re.compile(r"^\W*Parent(?: Doc)?:")
-EXPORT_MARKS = re.compile(r"[*`]|\\(?=#)|</?(?:strong|em)>")  # what an exported doc can have around or in a line of tags
 LOG_TITLE_MAX_CHARS = 45  # keeps a log file's name under the 255 bytes a file system allows, in any script
-HEADER_SEARCH_LINES = 5  # how far down a doc without a rule its header may start and run
-HEADER_MAX_LINES = 12  # more lines than this above the first rule are body text, not a header
-HORIZONTAL_RULE = re.compile(r"^---+[ \t]*$", re.MULTILINE)
-LINK_TARGET = re.compile(r"\]\([^)]*\)")
-TAG = re.compile(r"(?<![\w/#])#([A-Za-z][\w-]*)")
-HARM_LEVELS = ("wrong_action", "stuck", "lost_time")  # as cold_read_answer_format__prompt.md names them, worst first
-ANCHOR_TRIM = "\"'“”‘’`…. \n\t"
 # What a snapshot says of the doc's last full read, which may be an earlier read than the one that left it.
 FULL_READ_FIELDS = ("full_read_text", "full_read_at", "full_read_fingerprint", "full_read_session_id")
-COMMENT_START = re.compile(r"Cold read(?: \([^)\n]*\))?: ")  # what build_comment_start writes. No group, because re.split would return it too
 
 Runner = Callable[..., subprocess.CompletedProcess]
 JobRunner = Callable[..., dict]
@@ -175,18 +163,6 @@ JobRunner = Callable[..., dict]
 
 class RunColdReadError(ValueError):
     """An input (doc, file, reader, setup) is unusable; the message says which and what to do."""
-
-
-@dataclass(frozen=True)
-class ColdReadTarget:
-    text: str
-    doc: str | None
-    title: str
-    revision_id: str | None
-    doc_id: str | None = None  # the bare ID, when doc is a URL or a title
-    tab_id: str | None = None  # the tab of the Google Doc that text is from
-    before_rule: str | None = None  # what stands above a Google Doc's first horizontal rule, as nn-gdocs gave it. text has this part too, but not the rule
-    suggested: tuple[tuple[int, int], ...] = ()  # where text is only suggested, as (start, end); empty where a deletion is suggested
 
 
 @dataclass(frozen=True)
@@ -198,33 +174,6 @@ class ColdReadAbout:
     subtype_meaning: str | None
     header: str | None
     tag_meanings: dict[str, str | None]
-
-
-def is_header_line(line: str) -> bool:
-    """Whether a line starts with a header field or holds only tags, as in "#live · #suggest"."""
-    return HEADER_LINE.search(line) is not None or is_tag_line(EXPORT_MARKS.sub("", line))
-
-
-def find_header(text: str, before_rule: str | None = None) -> str | None:
-    """The doc's header lines, without a title line above them, or None if it has no header.
-
-    The header is what stands above the first horizontal rule (before_rule, or found in text). A doc with no rule near
-    its top has as its header the first run of lines that look like header lines. Fields alone make a header only if
-    they name a parent, or are more than one on a line and name an owner or a status.
-    """
-    if before_rule is None:
-        rule = HORIZONTAL_RULE.search(text)
-        before_rule = text[: rule.start()] if rule else ""
-    lines, above_rule = ([line.strip().replace("\\_", "_") for line in part.splitlines() if line.strip()] for part in (text, before_rule))
-    if 0 < len(above_rule) <= HEADER_MAX_LINES:
-        header = list(itertools.dropwhile(lambda line: not is_header_line(line), above_rule))
-    else:
-        rest = itertools.dropwhile(lambda line: not is_header_line(line), lines[:HEADER_SEARCH_LINES])
-        header = list(itertools.takewhile(is_header_line, rest))
-    joined = "\n".join(header)
-    names_owner_or_status = " · " in joined and re.search(r"\b(Owner|Status):", joined)
-    names_parent = any(PARENT_LINE.match(line) for line in header)
-    return joined if names_parent or names_owner_or_status or TAG.search(LINK_TARGET.sub("]", joined)) else None
 
 
 def describe_cold_read_target(target: ColdReadTarget, meanings: dict[str, str]) -> ColdReadAbout:
@@ -285,29 +234,6 @@ def add_sentence_ids(text: str) -> str:
     # nn-gdocs read gives a line break in a table cell as \x0b, which splitlines splits at too, so a row is kept whole.
     lines = [part for line in text.split("\n") for part in ([line] if TABLE_ROW.fullmatch(line) else line.splitlines() or [""])]
     return FENCED_BLOCK_OR_LINE.sub(tag, "\n".join(lines)) + "\n"
-
-
-def clean_anchor(anchor: object) -> str:
-    """The anchor without [sN] ids or surrounding quotes, ellipses and spaces; "" if it is not text."""
-    return SENTENCE_ID.sub("", anchor).strip(ANCHOR_TRIM) if isinstance(anchor, str) else ""
-
-
-def locate_anchor(anchor: str, text: str) -> tuple[int, int] | str:
-    """The anchor's (start, end) in text when it occurs exactly once; otherwise why it can't be placed."""
-    if not anchor:
-        return "the anchor is empty"
-    count = text.count(anchor)
-    if count == 1:
-        start = text.index(anchor)
-        return start, start + len(anchor)
-    if count == 0:
-        return "the anchor is not in the text"
-    return f"the anchor occurs {count} times"
-
-
-def touches_suggestion(start: int, end: int, target: ColdReadTarget) -> bool:
-    """Whether a quote holds suggested text, or a deletion is suggested inside it. A deletion right beside it doesn't matter."""
-    return any(start < suggested_end and suggested_start < end for suggested_start, suggested_end in target.suggested)
 
 
 def read_reader_prompt(path: Path) -> str:
@@ -454,47 +380,6 @@ def build_cold_read_report(reader: str, target: ColdReadTarget, reply: str) -> s
     """The doc's text as the reader saw it (with sentence ids, for readers that get them), then the reader's whole reply."""
     shown = add_sentence_ids(target.text) if reader in COLD_READ_SENTENCE_ID_READERS else target.text
     return f"# Cold read ({reader}) of {target.title}\n\n## The doc as the reader saw it\n\n{shown.rstrip()}\n\n## The reader's report\n\n{reply.rstrip()}\n"
-
-
-def build_comment_start(reader: str, *, zero_context: bool) -> str:
-    """What stands before a finding in its comment. Only writing-guide is named, so that the owner judges the others' findings and not their model."""
-    labels = [*([reader] if reader == WRITING_GUIDE_READER else []), *(["zero-context"] if zero_context else [])]
-    return f"Cold read ({', '.join(labels)}): " if labels else "Cold read: "
-
-
-def build_doc_change_list(findings_by_reader: dict[str, list[dict]], target: ColdReadTarget, *, zero_context: bool = False) -> tuple[list[dict], list[dict]]:
-    """Comment changes (overlapping spans merged) and the findings that could not be placed, both with the most harmful first."""
-    placed, unplaced = [], []
-    for reader, findings in findings_by_reader.items():
-        for position, f in enumerate(findings):
-            harm = f.get("harm")
-            # A finding whose reader named no known harm stands in the middle, so that it is neither pushed forward nor lost at the end.
-            rank = (HARM_LEVELS.index(harm if harm in HARM_LEVELS else "stuck"), position)
-            anchor = clean_anchor(f.get("anchor"))
-            unsure = " (the reader was unsure)" if f.get("confidence") == "unsure" else ""
-            problem = f"{f['problem'].strip()}{unsure}"
-            where = locate_anchor(anchor, target.text)
-            if not isinstance(where, str) and touches_suggestion(*where, target):
-                where = "the quote holds text that is only suggested, or runs across a suggested deletion, and nn-gdocs can't place a comment there"
-            if isinstance(where, str):
-                unplaced.append((rank, {"from_writing_guide": reader == WRITING_GUIDE_READER, "anchor": f.get("anchor"), "problem": problem, "reason": where}))
-                continue
-            placed.append((where[0], where[1], rank, f"{build_comment_start(reader, zero_context=zero_context)}{problem}"))
-    placed.sort()
-    merged: list[list] = []
-    for start, end, rank, comment in placed:
-        if merged and start < merged[-1][1]:
-            merged[-1][1] = max(merged[-1][1], end)
-            merged[-1][2].append((rank, comment))
-        else:
-            merged.append([start, end, [(rank, comment)]])
-    changes = []
-    for start, end, ranked in sorted(merged, key=lambda span: min(span[2])):
-        change = {"op": "comment", "find": target.text[start:end], "text": "\n\n".join(comment for _, comment in sorted(ranked))}
-        if target.doc:
-            change = {"op": "comment", "doc": target.doc, "find": change["find"], "text": change["text"]}
-        changes.append(change)
-    return changes, [finding for _, finding in sorted(unplaced, key=lambda item: item[0])]
 
 
 def usable_findings(answer: dict) -> list[dict] | None:
