@@ -32,6 +32,8 @@ LOCK = {"mode": "compliance", "period": {"duration": 90, "unit": "days"}}
 DAY_MS = 24 * 3600 * 1000
 OLDEST_AGE_VERSION = (1, 3)
 TRIES = 5
+# Backblaze documents no lengths. The keyID in its examples has 25 characters, and the applicationKeys have 27 and 31.
+KEY_ID_MAX_CHARS = 25
 
 
 class UserTerminal:
@@ -56,11 +58,38 @@ class Unsafe(Exception):
 
 
 def ask_master_key(run: Runner, terminal: UserTerminal) -> Backblaze:
-    key_id = terminal.ask("keyID of the master key: ").strip()
-    key = terminal.ask_hidden("applicationKey of the master key (it stays invisible): ").strip()
-    if not key_id or not key:
-        raise CommandFailed("no master key was given")
-    return Backblaze(run, key_id, key)
+    """Ask for both values without showing them, because one of them can be pasted in the other's place."""
+    key_id = ask_key_part(terminal, "keyID", is_key_id=True)
+    return Backblaze(run, key_id, ask_key_part(terminal, "applicationKey", is_key_id=False))
+
+
+def ask_key_part(terminal: UserTerminal, name: str, is_key_id: bool) -> str:
+    for _ in range(TRIES):
+        value = terminal.ask_hidden(f"{name} of the master key (it stays invisible): ").strip()
+        if value and (len(value) <= KEY_ID_MAX_CHARS) == is_key_id:
+            return value
+        if not value:
+            terminal.show(f"Nothing was pasted. Copy the {name} from Backblaze's page, and paste it.")
+        elif is_key_id:
+            terminal.show("This looks like the applicationKey, not the keyID: it is too long. Copy the keyID, the shorter of the two values, and paste it.")
+        else:
+            terminal.show(
+                "This looks like the keyID, not the applicationKey: it is too short. Copy the applicationKey, the longer of the two values, and paste it."
+            )
+    raise CommandFailed(f"the {name} was wrong {TRIES} times, so Backblaze wasn't asked. If you pasted the right value, tell nn-leader, without the value")
+
+
+def list_buckets(master: Backblaze) -> list[dict[str, Any]]:
+    """The first call with the master key, so it is the one that shows whether Backblaze accepts it."""
+    try:
+        return json.loads(master.call("bucket", "list", "--json"))
+    except CommandFailed as error:
+        if not any(words in str(error) for words in ("bad_auth_token", "unable to authorize account")):
+            raise
+        raise CommandFailed(
+            "Backblaze doesn't accept this master key. Run the same command again, and copy both values once more. If you no longer see them, make a new "
+            "master key on Backblaze's page Application Keys: only the newest one works, and it can take a few minutes until it does"
+        ) from None
 
 
 def empty_clipboard(run: Runner) -> None:
@@ -82,7 +111,7 @@ def prepare_bucket(master: Backblaze) -> str:
     """Make the bucket, or take the one that an earlier run made, and check its settings."""
 
     def find() -> dict[str, Any] | None:
-        buckets = [bucket for bucket in json.loads(master.call("bucket", "list", "--json")) if bucket["bucketName"].startswith(BUCKET_PREFIX)]
+        buckets = [bucket for bucket in list_buckets(master) if bucket["bucketName"].startswith(BUCKET_PREFIX)]
         if len(buckets) > 1:
             raise CommandFailed(f"the account has several buckets whose names start with {BUCKET_PREFIX}. Tell nn-leader")
         return buckets[0] if buckets else None
@@ -262,7 +291,7 @@ def restore_all(run: Runner, terminal: UserTerminal, target: Path, on_mac: bool)
         run_command(run, ["age-keygen", "-y"], input=f"{secret}\n")  # a mistyped key has a wrong checksum
     except CommandFailed as error:
         raise CommandFailed(f"this isn't a secret encryption key: {str(error).replace(secret, 'THE_KEY')}. Nothing was downloaded") from None
-    buckets = [bucket["bucketName"] for bucket in json.loads(master.call("bucket", "list", "--json"))]
+    buckets = [bucket["bucketName"] for bucket in list_buckets(master)]
     by_name: dict[str, list[dict[str, Any]]] = {}
     for bucket in buckets:
         if bucket.startswith(BUCKET_PREFIX):
