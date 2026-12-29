@@ -599,9 +599,10 @@ def run_copy(root, folder, *options):
     write_program(home / ".local/share/nn-gdocs-venv/bin/nn-gdocs", f"#!/bin/sh\ncat '{folder}/glossary.json'\n")
     write_program(programs / "claude", CLAUDE.format(python=sys.executable, log=str(logs["claude"]), covered=covered, printed=claude_output("")))
     write_program(programs / "agy", AGY.format(python=sys.executable, log=str(logs["agy"])))
-    for signed_in in (".codex/auth.json", ".gemini/antigravity-cli/antigravity-oauth-token"):  # codex and agy fail without them
+    for signed_in in (".codex/auth.json", ".gemini/antigravity-cli/antigravity-oauth-token-unified"):  # codex and agy fail without them
         (home / signed_in).parent.mkdir(parents=True, exist_ok=True)
         (home / signed_in).write_text("{}", encoding="utf-8")
+    (home / ".gemini/antigravity-cli/antigravity-oauth-token-unified-session").touch()  # agy can leave an empty one, which must not stop the others
     (folder / "glossary.json").write_text(json.dumps({"text": glossary(ROWS), "title": "NN Glossary"}), encoding="utf-8")
     (folder / "cases.json").write_text(json.dumps([one]), encoding="utf-8")
     env = {"PATH": f"{programs}:/usr/bin:/bin", "HOME": str(home), "PYTHONPATH": str(root / "src"), "PYTHONDONTWRITEBYTECODE": "1"}
