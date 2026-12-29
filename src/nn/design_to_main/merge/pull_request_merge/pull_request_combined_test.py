@@ -24,6 +24,7 @@ from pathlib import Path
 from nn import log_unusual_event
 
 COMBINED_TEST_USER = "nn-merge-test"
+COMBINED_TEST_END_TIMEOUT_S = 7  # longer than the 5 seconds after which timeout kills the tests
 COMBINED_TEST_RUN_PATH = Path(__file__).with_name("pull_request_combined_test_run.py")
 COMBINED_TEST_GIT_TIMEOUT_S = 60
 COMBINED_TEST_GIT_IDENTITY = ("-c", "user.name=nn-merge-gate", "-c", "user.email=nn-merge-gate@localhost")  # Git makes no commit without one.
@@ -56,6 +57,29 @@ class CombinedTestResult:
     output_state: str  # "passed", "failed", "conflict" or "not_run"
     base_sha: str | None = None
     reasons: list[str] = field(default_factory=list)
+
+
+def run_and_end_gently(
+    cmd: list[str], *, env: dict[str, str], cwd: str, input: bytes | None, capture_output: bool, timeout: float, check: bool
+) -> subprocess.CompletedProcess:
+    """subprocess.run, but a command that is stopped or out of time first gets SIGTERM, and time to end. subprocess.run
+    sends SIGKILL at once, which ends sudo before it has passed anything on, so the PR's tests would go on without it.
+    The command gets a process group of its own, because some versions of sudo pass on no signal that comes from their own group."""
+    pipe = subprocess.PIPE if capture_output else None
+    with subprocess.Popen(cmd, env=env, cwd=cwd, stdin=None if input is None else subprocess.PIPE, stdout=pipe, stderr=pipe, process_group=0) as process:
+        try:
+            stdout, stderr = process.communicate(input, timeout=timeout)
+        except BaseException:
+            process.terminate()
+            try:
+                process.wait(timeout=COMBINED_TEST_END_TIMEOUT_S)
+            except subprocess.TimeoutExpired:
+                process.kill()
+            raise
+    done = subprocess.CompletedProcess(cmd, process.returncode, stdout, stderr)
+    if check:
+        done.check_returncode()
+    return done
 
 
 def run_step(runner: Runner, cmd: list[str], what: str, timeout: float, stdin: bytes | None = None, conflict_exit: int | None = None) -> bytes:
@@ -107,12 +131,14 @@ def describe_failure(result: dict) -> str:
     return f"{result['command']} {ended}{tests}. The end of its output:\n{result['output_tail'].strip()}"
 
 
-def run_pull_request_combined_test(repo: str, number: int, head: str, base: str, limit_s: float, runner: Runner = subprocess.run) -> CombinedTestResult:
+def run_pull_request_combined_test(repo: str, number: int, head: str, base: str, limit_s: float, runner: Runner = run_and_end_gently) -> CombinedTestResult:
     """Combine the PR's head with the latest base and run the repo's CI commands on the result, within limit_s seconds."""
     return run_pull_request_group_combined_test(repo, {number: head}, base, limit_s, runner)
 
 
-def run_pull_request_group_combined_test(repo: str, heads: dict[int, str], base: str, limit_s: float, runner: Runner = subprocess.run) -> CombinedTestResult:
+def run_pull_request_group_combined_test(
+    repo: str, heads: dict[int, str], base: str, limit_s: float, runner: Runner = run_and_end_gently
+) -> CombinedTestResult:
     """The same for several PRs, given as {number: head}: run the commands once, on the files that merging them all in this order would give."""
     deadline = time.monotonic() + limit_s
     result = CombinedTestResult("not_run")
