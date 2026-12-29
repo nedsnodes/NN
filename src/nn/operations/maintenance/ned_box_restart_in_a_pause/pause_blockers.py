@@ -50,6 +50,10 @@ class PausePaths:
         return self.home / ".claude/sessions"
 
     @property
+    def agents(self) -> Path:
+        return self.home / ".local/state/nn-agents"
+
+    @property
     def transcripts(self) -> Path:
         return self.home / ".claude/projects"
 
@@ -113,10 +117,10 @@ class PauseLook:
 
     def find_user_words(self) -> Iterator[Blocker]:
         """The user wrote to an open session a short while ago, so may be reading its answer or writing the next message. In sessions that have
-        ended, such as those of trials, programs often typed what counts as the user's."""
+        ended, such as those of trials, programs often typed what counts as the user's. The session before a hand-off counts too."""
         since = self.now - USER_WRITES_FOR
-        files = [(session, file) for session in self._open_sessions for file in self.paths.transcripts.glob(f"*/{session['sessionId']}.jsonl")]
-        for session, file in files:
+        ids = [(session, session_id) for session in self._open_sessions for session_id in self._list_recent_session_ids(session, since)]
+        for session, file in ((session, file) for session, session_id in ids for file in self.paths.transcripts.glob(f"*/{session_id}.jsonl")):
             if file.stat().st_mtime < since.timestamp():
                 continue
             times = [
@@ -126,6 +130,16 @@ class PauseLook:
             ]
             if times:
                 yield Blocker("user_writes", f"{session.get('name')} at {max(times).isoformat(timespec='minutes')}")
+
+    def _list_recent_session_ids(self, session: dict[str, Any], since: datetime) -> list[str]:
+        """The open session, and those of the same agent that ended since then."""
+        ids = {session["sessionId"]}
+        session_list = self.paths.agents / str(session.get("name")) / "session_list.jsonl"
+        for line in session_list.read_text(encoding="utf-8").splitlines() if session_list.is_file() else []:
+            event = json.loads(line)
+            if datetime.fromisoformat(event["at"]) >= since:
+                ids.add(event["session_id"])
+        return sorted(ids)
 
     def find_merge_gate_work(self) -> Iterator[Blocker]:
         names = Counter(name_program(process) for process in self.processes if process.uid == self.gate_uid)
@@ -149,6 +163,8 @@ class PauseLook:
             return "test_run", "pytest"
         if name == "claude" and "-p" in options:
             return "model_run", "claude -p"
+        if name == "agy" and {"-p", "--print"} & set(options):
+            return "model_run", "agy -p"
         if "/remote/ccd-cli/" in process.argv[0]:
             return "user_session", "Claude desktop app"
         if name == "codex":

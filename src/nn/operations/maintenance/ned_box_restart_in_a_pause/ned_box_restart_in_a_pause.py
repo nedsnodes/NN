@@ -50,7 +50,8 @@ def run_ned_box_restart_in_a_pause(look: PauseLook, mark: Path, dry_run: bool) -
     }
     if not dry_run:
         append_json_line(look.paths.home / LOG_FILE, record)
-    return {"output_state": "no_pause" if blockers else "pause", "dry_run": dry_run, "changed": not dry_run, **record}
+    output = {"output_state": "no_pause" if blockers else "pause", "dry_run": dry_run, "changed": True, **record}
+    return output | ({"planned_actions": [f"add this look to ~/{LOG_FILE}"]} if dry_run else {})
 
 
 def run_ned_box_restart_in_a_pause_cli(

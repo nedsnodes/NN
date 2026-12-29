@@ -35,10 +35,10 @@ ALERT_SCRIPT = f"on run argv\ndisplay alert (item 1 of argv) message (item 2 of 
 ALERT_TITLE = "ned-box doesn't answer"
 ALERT_TEXT = """It last answered before {since}. Until it is back, NN's agents on it can't work.
 
-Please go to ned-box and look at its screen.
-1. If it shows the Ubuntu desktop, ned-box runs and only its network is down: check its network cable or Wi-Fi.
-2. If the screen is black or shows only text that doesn't change, hold the power button for 10 seconds, until it is off. Then press it once, and wait 3 minutes.
-3. If this doesn't help, or you aren't sure, tell nn-leader in Claude what the screen shows."""
+Please go to ned-box and look at its power light.
+1. If the light is off, press the power button once, and wait 3 minutes.
+2. If it is on, ned-box may be running with its network down: check its network cable or Wi-Fi.
+3. If it still doesn't answer, tell nn-leader in Claude what you see. Please don't switch ned-box off before nn-leader says so, because work may be running on it."""
 EXIT_CODES = {"answers": 0, "not_judged": 0, "no_answer_yet": 0, "told": 0, "told_before": 0}
 
 Runner = Callable[..., subprocess.CompletedProcess]
@@ -55,7 +55,7 @@ class LookState:
 def read_state(file: Path) -> LookState:
     try:
         return LookState(**json.loads(file.read_text(encoding="utf-8")))
-    except (OSError, ValueError, TypeError):
+    except (OSError, ValueError, TypeError):  # a damaged file must not silence the alert for good
         return LookState()
 
 
@@ -117,7 +117,10 @@ def run_ned_box_answer_check(file: Path, now: datetime, run: Runner, dry_run: bo
             except (OSError, RuntimeError):
                 write_state(file, replace(state, told=False))  # so that the next look tries again
                 raise
-    return {"output_state": output_state, "dry_run": dry_run, "changed": not dry_run, "silent_since": state.silent_since}
+    output = {"output_state": output_state, "dry_run": dry_run, "changed": True, "silent_since": state.silent_since}
+    if dry_run:
+        output["planned_actions"] = [f"update {file}", *(["show the alert"] if output_state == "told" else [])]
+    return output
 
 
 def run_ned_box_answer_check_cli(
