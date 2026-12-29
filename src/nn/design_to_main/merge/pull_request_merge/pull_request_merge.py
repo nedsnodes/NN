@@ -533,7 +533,11 @@ def hold_merge_lock(repo: str, wait_deadline: float, is_settled: Callable[[], bo
                 if is_settled() or time.monotonic() >= wait_deadline:
                     yield False
                     return
-                time.sleep(1)
+                try:
+                    time.sleep(1)
+                except MergeStoppedError:
+                    if not is_settled():  # if it is, another run has merged this PR, and this one goes on to report that
+                        raise
         yield True
 
 
