@@ -62,6 +62,7 @@ CONNECT_CHECK_EVERY_S = 0.5
 LINES_TO_DELETE = 20  # Ctrl-U deletes one line of the screen, and on an empty prompt it does nothing
 TMUX_TIMEOUT_S = 10
 LIMIT_CHECK_TIMEOUT_S = 60
+LIMIT_CHECK_FAILURE_CHARACTERS = 200
 LIMIT_CHECK_COMMAND = [
     *("claude", "-p", "--safe-mode", "--restricted", "--tools", "", "--strict-mcp-config", "--no-session-persistence"),
     *("--model", "claude-haiku-5-5", "Answer with the one word yes."),
@@ -396,21 +397,24 @@ class ReconnectAndContinueRun:
             if state.failed_reconnects >= FAILED_RECONNECTS_FOR_AN_ALERT:
                 self.output["reasons"].append(
                     f"{session.name} couldn't be connected to Remote Control in {state.failed_reconnects} tries in a row. "
-                    f"Look at its screen: tmux capture-pane -p -t ={session.name}: . This program tries again every 10 minutes"
+                    f"Look at its screen: tmux capture-pane -p -t '={session.name}:'. This program tries again every 10 minutes"
                 )
 
     def is_connected_now(self, session: AgentSession) -> bool:
         current = read_session(session.name, self.paths.sessions_folder)
         return bool(current and current.is_connected)
 
-    def is_limit_over(self) -> bool:
+    def find_limit_check_failure(self) -> str:
+        """What claude said when it couldn't answer, which is mostly that the usage limit still holds; empty if it answered."""
         self.state.limit_checked_at = self.now.isoformat()
         try:
             done = self.run(LIMIT_CHECK_COMMAND, capture_output=True, text=True, timeout=LIMIT_CHECK_TIMEOUT_S, stdin=subprocess.DEVNULL)
         except (OSError, subprocess.TimeoutExpired) as error:
             self.output["warnings"].append(f"claude couldn't be asked whether the usage limit is over: {type(error).__name__}: {error}")
-            return False
-        return done.returncode == 0 and bool(done.stdout.strip())
+            return type(error).__name__
+        if done.returncode == 0 and done.stdout.strip():
+            return ""
+        return " ".join(f"{done.stdout or ''} {done.stderr or ''}".split())[:LIMIT_CHECK_FAILURE_CHARACTERS] or f"exit {done.returncode} without a word"
 
     def was_limit_just_checked(self, sessions: list[AgentSession]) -> bool:
         """Whether it is too early to ask again; if so, name the sessions in waiting."""
@@ -429,8 +433,9 @@ class ReconnectAndContinueRun:
         quiet = self.find_quiet(stopped)
         if not quiet or self.was_limit_just_checked(quiet):
             return
-        if not self.is_limit_over():
-            self.name_waiting(quiet, "the usage limit stopped it and still holds")
+        failure = self.find_limit_check_failure()
+        if failure:
+            self.name_waiting(quiet, f"the usage limit stopped it, and claude can't answer yet: {failure}")
             return
         # A message that came in meanwhile, as right after the reconnect, may have set the agent going already.
         limit_lines = {session: line for session in quiet if (line := self.find_limit_line(session))}
