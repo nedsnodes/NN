@@ -53,7 +53,7 @@ def kind_said(notice: str, name: str) -> str:
     return kind
 
 
-def activity(text_changed: int | None = 120, user_changed: int | None = None, user_commented: int | None = None) -> dict[str, str | None]:
+def activity(text_changed: float | None = 120, user_changed: int | None = None, user_commented: int | None = None) -> dict[str, str | None]:
     """When a doc was last changed or commented on, each in minutes before NOW. None: unknown, or never."""
     minutes = {"text_changed_at": text_changed, "user_changed_at": user_changed, "user_commented_at": user_commented}
     return {field: None if ago is None else (NOW - timedelta(minutes=ago)).isoformat() for field, ago in minutes.items()}
@@ -790,13 +790,14 @@ def test_which_docs_get_a_quick_read(world):
         ("exempt__notes", 48, activity()),
         ("some__instructions", 48, activity()),
         ("first__notes", 48, activity(180)),
-        ("edited_meanwhile__notes", 48, activity(62)),
+        ("edited_meanwhile__notes", 48, activity(60.5)),  # so it is behind the three others with a known time
     ):
         world.add_doc(name, new_words)
         world.activity[name] = times
     (world.snapshots / "ID-never__notes.json").unlink()
     world.exempt_docs = {"exempt__notes"}
-    world.while_reading["first__notes"] = lambda: world.edit("edited_meanwhile__notes", "more", 24)
+    for name in ("first__notes", "quiet__HLD", "quiet__notes"):  # each of them, because some reads run at the same time
+        world.while_reading[name] = lambda: world.edit("edited_meanwhile__notes", "more", 4)
     assert world.run_quick()[0] == 0
     assert world.docs_read("quick") == ["first__notes", "quiet__HLD", "quiet__notes", "unknown_times__notes"] and len(world.reads) == 4
     assert world.run_quick(minutes_later=15)[0] == 0 and world.reads == [("busy__notes", "quick")]
