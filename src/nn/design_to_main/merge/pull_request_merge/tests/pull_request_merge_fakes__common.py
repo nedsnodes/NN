@@ -110,3 +110,58 @@ class FakeGh:
 
 def move_base(gh):
     gh.responses[f"repos/{REPO}/git/ref/heads/main"] = {"object": {"sha": "e" * 40}}
+
+
+def head_of(number):
+    return HEAD if number == 7 else f"{number:040x}"
+
+
+def merged_sha_of(number):
+    return f"{number:c>40}"
+
+
+class GroupGh(FakeGh):
+    """Answers for several ready PRs, and remembers what was merged. Each run can use the same one."""
+
+    def __init__(self, *numbers):
+        super().__init__(pr(), [], [])
+        self.responses = {f"repos/{REPO}/git/ref/heads/{base}": {"object": {"sha": MAIN}} for base in ("main", "release")}
+        self.merge_calls, self.merged = [], []
+        self.merge_errors = {}  # the errors of a PR's next merge calls, by its number
+        self.after_merge = {}  # what to do right after a PR has merged, by its number
+        self.outdated = set()  # PRs that get main's new commit as their base commit only once they have been read
+        for number in numbers:
+            self.put(number)
+
+    def put(self, number, base="main", head=None, checks=None, reviews=None, **changes):
+        """Add a ready PR, or replace it, with these changes."""
+        head = head or head_of(number)
+        its_head = {"sha": head, "ref": f"claude/topic-{number}", "repo": {"full_name": REPO}}
+        its_base = {"ref": base, "sha": MAIN, "repo": {"full_name": REPO, "node_id": REPO_NODE_ID}}
+        approvals = [review(BOT, "APPROVED", commit=head, body=marker(head, base)), review("nn-codex", "APPROVED", commit=head)]
+        self.responses |= {
+            f"repos/{REPO}/pulls/{number}": pr() | {"number": number, "head": its_head, "base": its_base} | changes,
+            f"repos/{REPO}/pulls/{number}/reviews": [approvals if reviews is None else reviews],
+            f"repos/{REPO}/commits/{head}/check-runs": {"check_runs": [check()] if checks is None else checks},
+        }
+        self.newest_commits[f"claude/topic-{number}"] = head
+
+    def set_merged(self, number):
+        self.responses[f"repos/{REPO}/pulls/{number}"] |= {"state": "closed", "merged": True, "merge_commit_sha": merged_sha_of(number)}
+
+    def __call__(self, args, env):
+        if "PUT" not in args:
+            answer = super().__call__(args, env)
+            for number in [number for number in self.outdated if find_path(args).endswith(f"/pulls/{number}")]:
+                self.responses[find_path(args)]["base"]["sha"] = "e" * 40
+                self.outdated.remove(number)
+            return answer
+        number = int(find_path(args).split("/")[-2])
+        self.merge_calls.append(number)
+        assert f"sha={head_of(number)}" in args and "merge_method=squash" in args, args
+        if self.merge_errors.get(number):
+            raise self.merge_errors[number].pop(0)
+        self.set_merged(number)
+        self.merged.append(number)
+        self.after_merge.get(number, lambda: None)()
+        return json.dumps({"sha": merged_sha_of(number), "merged": True})

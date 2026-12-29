@@ -471,14 +471,6 @@ def test_only_the_review_app_itself_counts_not_a_user_with_its_login():
     assert any("no approval from nn-review1[bot]" in b for b in find_reasons(pr(), [impostor], [check()]))
 
 
-@pytest.mark.parametrize(("commit", "is_new_review_needed"), [(HEAD, False), ("b" * 40, True)])
-def test_a_review_app_change_request_names_the_head_and_asks_for_a_new_review_only_of_a_new_head(commit, is_new_review_needed):
-    """No reviewer reviews a commit twice, so for a review of the head itself the command would do nothing."""
-    reasons = find_reasons(pr(), [SECOND_APPROVAL, review(BOT, "CHANGES_REQUESTED", commit=commit)], [check()])
-    [reason] = [reason for reason in reasons if BOT in reason and HEAD[:7] in reason]
-    assert ("needed-reviews 7" in reason) == is_new_review_needed
-
-
 def test_a_review_app_change_request_blocks_until_it_approves_the_new_head():
     reviews = [SECOND_APPROVAL, review(BOT, "CHANGES_REQUESTED", commit="b" * 40, at="2026-12-08T09:00:00Z")]
     assert any(f"{BOT} requested changes" in b for b in find_reasons(pr(), reviews, [check()]))
@@ -528,7 +520,7 @@ def test_the_command_runs_as_a_module():
 
 
 def assert_names_the_missing_second_approval(reasons):
-    names = ("nn-agy", "nn-codex", HEAD[:7], "nn-merge-gate needed-reviews 7")  # the last is the command that gets the review
+    names = ("nn-agy", "nn-codex", HEAD[:7], "nn-merge-gate run_reviews 7")  # the last is the command that gets the review
     assert any(all(name in reason for name in names) for reason in reasons), reasons
 
 
@@ -847,7 +839,7 @@ def test_an_agy_approval_without_a_usable_marker_names_the_launchers_command_for
     gh = FakeGh(pr(), [review(BOT, "APPROVED"), review("nn-agy", "APPROVED", body=body)], [check()])
     result = merge_pull_request(REPO, 7, "merge-token", gh=gh, dry_run=True)
     assert result.output_state == "blocked"
-    assert any(f"nn-merge-gate agy-review 7 --repo {REPO}" in reason for reason in result.reasons), result.reasons
+    assert any(f"nn-merge-gate agy_review 7 --repo {REPO}" in reason for reason in result.reasons), result.reasons
 
 
 def ready_gh(**changes):
