@@ -6,7 +6,6 @@ The failure alert of a job can't see a timer that has stopped, a log that nobody
 from __future__ import annotations
 
 import json
-import re
 import subprocess
 import sys
 from collections.abc import Callable, Iterator, Sequence
@@ -19,6 +18,17 @@ from nn.agent_systems.named_agents.send_named_agent_message import run_send_name
 from nn.common.atomic_file_write__common import write_file_atomically
 from nn.common.command_frame__common import ToolArgumentParser, print_tool_output
 from nn.operations.maintenance.agent_temp_files_delete.agent_temp_files_delete import find_newest_snapshot_start
+from nn.operations.maintenance.maintenance_jobs_check.job_records import (
+    LogLine,
+    read_last_btrbk_success,
+    read_last_record,
+    read_last_run_time,
+    read_last_saved_moment,
+    read_mac_status,
+    read_save_errors,
+    read_time,
+    read_unconfirmed_alerts,
+)
 from nn.operations.maintenance.reported_items__common import read_reported_items
 
 TOOL_NAME = "maintenance_jobs_check"
@@ -27,6 +37,7 @@ SENDER = "maintenance-jobs-check"
 RECIPIENT = "maintenance_manager"
 REPORTED_KEEP = timedelta(days=7)  # a problem that is still there is told again after this
 LATE_TIMER = timedelta(hours=1)
+UNTESTED_LIMIT = timedelta(hours=6)  # nn-all-tests waits at most 3 hours after its last run
 COMMAND_TIMEOUT_S = 60
 EXIT_CODES = {"nothing_new": 0, "posted": 1}
 
@@ -50,6 +61,18 @@ class CheckPaths:
     @property
     def mac_logs(self) -> Path:
         return self.agents / "mac-state/logs"
+
+    @property
+    def mac_status(self) -> Path:
+        return self.agents / "mac-state/mac-status.txt"
+
+    @property
+    def mac_push_log(self) -> Path:
+        return self.mac_logs / "mac-transcripts-push.log"
+
+    @property
+    def mac_fetch_log(self) -> Path:
+        return self.mac_logs / "ned-box-records-fetch.log"
 
     @property
     def repo(self) -> Path:
@@ -83,8 +106,10 @@ class Check:
             self.find_uninstalled_files,
             self.find_old_records,
             self.find_untested_main,
-            self.find_error_lines,
-            self.find_mac_problems,
+            self.find_unconfirmed_alerts,
+            self.find_save_errors,
+            self.find_failed_mac_jobs,
+            self.find_old_mac_checkout,
             self.find_stale_worktrees,
         ):
             try:
@@ -94,10 +119,10 @@ class Check:
                 yield Problem(f"part {name}", f"The part of this check that looks for {name} couldn't be done ({type(error).__name__}: {error}).")
 
     def find_stopped_timers(self) -> Iterator[Problem]:
-        listed = {timer["unit"]: timer for timer in json.loads(self._run("systemctl", "--user", "list-timers", "--all", "--output=json"))}
+        listed = {timer["unit"]: timer for timer in json.loads(self._run("systemctl", "--user", "list-timers", "--all", "--output=json").stdout)}
         for name in sorted(file.name for file in self._list_unit_files("*.timer")):
             due = (listed.get(name) or {}).get("next")
-            if not due and self._run("systemctl", "--user", "show", name, "--property=SubState", "--value").strip() == "running":
+            if not due and self._run("systemctl", "--user", "show", name, "--property=SubState", "--value").stdout.strip() == "running":
                 continue  # its job runs now, and systemd sets the next run only when that has ended
             if not due:
                 yield Problem(f"timer {name}", f"{name} has no next run: it was stopped or never started. Find out why, and start it again.")
@@ -115,20 +140,16 @@ class Check:
 
     def find_old_records(self) -> Iterator[Problem]:
         paths = self.paths
-        # The limit of a daily job is below 24 hours plus the time from its run to this check's, so that one missed run shows on the same day.
+        # One missed run of a daily job must show on the same day, so its limit is below 24 hours plus the time from its run to this check's.
         records: list[tuple[str, Callable[[], datetime | None], int]] = [
-            ("the last run of the transcript sweep (transcript-sweep.jsonl)", lambda: _read_last_time(paths.state / "transcript-sweep.jsonl"), 3),
-            ("the last failed-calls digest (failed-calls-digest.jsonl)", lambda: _read_last_time(paths.state / "failed-calls-digest.jsonl"), 24),
-            ("the last state that session_state_save_hook saved (moments.jsonl)", self._find_last_moment, 24),
-            (f"the last hourly snapshot that succeeded ({paths.btrbk_log})", lambda: _find_time(paths.btrbk_log, r"^(\S+) finished success"), 2),
+            ("the last run of the transcript sweep (transcript-sweep.jsonl)", lambda: read_last_run_time(paths.state / "transcript-sweep.jsonl"), 3),
+            ("the last failed-calls digest (failed-calls-digest.jsonl)", lambda: read_last_run_time(paths.state / "failed-calls-digest.jsonl"), 24),
+            ("the last state that session_state_save_hook saved (moments.jsonl)", lambda: read_last_saved_moment(paths.agents / "agent_temp_files_kept"), 24),
+            (f"the last hourly snapshot that succeeded ({paths.btrbk_log})", lambda: read_last_btrbk_success(paths.btrbk_log), 2),
             (f"the start of Timeshift's newest finished snapshot ({paths.timeshift_logs})", lambda: find_newest_snapshot_start(paths.timeshift_logs), 12),
-            ("the Mac's status file (mac-status.txt)", lambda: _find_time(paths.agents / "mac-state/mac-status.txt", r"^time: (\S+ \S+)"), 24),
-            ("the Mac's last push of its files (mac-transcripts-push.log)", lambda: _read_last_time(paths.mac_logs / "mac-transcripts-push.log"), 24),
-            (
-                "the Mac's last fetch of ned-box's records (ned-box-records-fetch.log)",
-                lambda: _read_last_time(paths.mac_logs / "ned-box-records-fetch.log"),
-                24,
-            ),
+            ("the Mac's status file (mac-status.txt)", lambda: read_mac_status(paths.mac_status).at, 24),
+            ("the Mac's last good push of its files (mac-transcripts-push.log)", lambda: read_last_run_time(paths.mac_push_log, "pushed"), 24),
+            ("the Mac's last good fetch of ned-box's records (ned-box-records-fetch.log)", lambda: read_last_run_time(paths.mac_fetch_log, "fetched"), 24),
         ]
         for what, find_time, hours in records:
             try:
@@ -140,90 +161,60 @@ class Check:
                 when = f"is from {at.isoformat(timespec='minutes')}" if at else "wasn't found"
                 yield Problem(f"record {what}", f"{what[0].upper()}{what[1:]} {when}. It should be at most {hours} hours old.")
 
-    def _find_last_moment(self) -> datetime | None:
-        times = [file.stat().st_mtime for file in self.paths.agents.glob("agent_temp_files_kept/session_*/moments.jsonl")]
-        return datetime.fromtimestamp(max(times), UTC) if times else None
-
     def find_untested_main(self) -> Iterator[Problem]:
-        last = _read_last_line(self.paths.home / ".local/state/NN_logs/test_systems/all_tests.jsonl")
-        head = self._run("git", "-C", str(self.paths.repo), "rev-parse", "origin/main").strip()
-        if last["main_sha"] != head and self.now - _read_time(last["started_at"]) > timedelta(hours=24):
-            yield Problem("all tests", f"All tests ran last on {last['started_at']}, and main has new commits since. Tell test_systems_manager.")
+        last = read_last_record(self.paths.home / ".local/state/NN_logs/test_systems/all_tests.jsonl")
+        if last is None:
+            yield Problem("all tests", "No run of all tests was found (all_tests.jsonl). Tell test_systems_manager.")
+            return
+        untested = self._run("git", "-C", str(self.paths.repo), "log", "--format=%cI", f"{last['main_sha']}..origin/main").stdout.split()
+        if untested and self.now - min(map(read_time, untested)) > UNTESTED_LIMIT:
+            text = f"Main has {len(untested)} commits since the last run of all tests ({last['started_at']}), and the oldest is from {min(untested, key=read_time)}."
+            yield Problem("all tests", f"{text} Tell test_systems_manager.")
 
-    def find_error_lines(self) -> Iterator[Problem]:
-        failures, errors = self.paths.state / "job-failures.log", self.paths.state / "session_state_save_errors.log"
-        for line in _read_lines(failures):
-            if "not told" in line and self._is_new(line[:19]):
-                text = f"An alert may have reached nobody. See whether its cause was dealt with, and if not, treat it as if it had arrived: {line[:300]}"
-                yield Problem(f"not told {line[:80]}", text)
-        new = [line for line in _read_lines(errors) if self._is_new(line.split()[0])]
-        if new:
-            yield Problem(f"state errors {new[-1][:80]}", f"{errors} has {len(new)} lines of the last {REPORTED_KEEP.days} days. The last one: {new[-1][:300]}")
+    def find_unconfirmed_alerts(self) -> Iterator[Problem]:
+        for line in read_unconfirmed_alerts(self.paths.state / "job-failures.log"):
+            if self._is_recent(line):
+                text = "An alert may have reached nobody. See whether its cause was dealt with, and if not, treat it as if it had arrived"
+                yield Problem(f"not told {line.text[:80]}", f"{text}: {line.text[:300]}")
 
-    def find_mac_problems(self) -> Iterator[Problem]:
-        for line in _read_lines(self.paths.agents / "mac-state/mac-status.txt"):
-            if line.startswith("unknown"):
-                yield Problem("mac launchd", f"The Mac couldn't say how its jobs ran: {line[:300]}")
-            fields = line.split("\t")
-            if len(fields) == 3 and fields[2].startswith("com.nedsnodes.") and fields[1] == "2":
-                log = f"Read its log in {self.paths.mac_logs}, or if it isn't copied there, ask nn-leader, who works on the Mac, to read it."
-                yield Problem(f"mac job {fields[2]}", f"The last run of the Mac's job {fields[2]} ended with exit code 2. {log}")
-        push = _read_last_line(self.paths.mac_logs / "mac-transcripts-push.log")
-        if push.get("nn_update") == "failed":
-            reasons = "; ".join(push.get("reasons") or ["it gave no reason"])
+    def find_save_errors(self) -> Iterator[Problem]:
+        log = self.paths.state / "session_state_save_errors.log"
+        if recent := [line.text for line in read_save_errors(log) if self._is_recent(line)]:
+            text = f"{log} has {len(recent)} errors of the last {REPORTED_KEEP.days} days. The last one: {recent[-1][:300]}"
+            yield Problem(f"save errors {recent[-1][:80]}", text)
+
+    def find_failed_mac_jobs(self) -> Iterator[Problem]:
+        status = read_mac_status(self.paths.mac_status)
+        if status.unknown:
+            yield Problem("mac launchd", f"The Mac couldn't say how its jobs ran: {status.unknown[:300]}")
+        for job, code in status.failed_jobs.items():
+            log = f"Read its log in {self.paths.mac_logs}, or if it isn't copied there, ask nn-leader, who works on the Mac, to read it."
+            yield Problem(f"mac job {job}", f"The last run of the Mac's job {job} ended with exit code {code}. {log}")
+
+    def find_old_mac_checkout(self) -> Iterator[Problem]:
+        last = read_last_record(self.paths.mac_push_log)
+        if last and last.get("nn_update") == "failed":
+            reasons = "; ".join(last.get("reasons") or ["it gave no reason"])
             yield Problem("mac NN update", f"The Mac's ~/NN isn't updated any more: {reasons[:300]}")
 
     def find_stale_worktrees(self) -> Iterator[Problem]:
-        done = self.run(["git", "-C", str(self.paths.repo), "worktree", "prune", "--dry-run", "-v"], **_RUN_OPTIONS)
-        if stale := [line for line in (done.stdout + done.stderr).splitlines() if line.startswith("Removing ")]:
+        listed = self._run("git", "-C", str(self.paths.repo), "worktree", "prune", "--dry-run", "-v").stderr
+        if stale := [line for line in listed.splitlines() if line.startswith("Removing ")]:
             text = f"Git still lists {len(stale)} worktrees whose folder is gone. Run git -C ~/NN worktree prune. The first: {stale[0][:200]}"
             yield Problem("stale worktrees", text)
 
-    def _is_new(self, time: str) -> bool:
-        """Whether a line is recent enough to be told. As long as a told problem is remembered, so that a line is told once, and a failed message again."""
-        return self.now - _read_time(time) < REPORTED_KEEP
+    def _is_recent(self, line: LogLine) -> bool:
+        """Whether to tell a line. As long as a told problem is remembered, so that it is told once, and again only after a message that failed."""
+        return self.now - line.at < REPORTED_KEEP
 
     def _list_unit_files(self, *patterns: str) -> list[Path]:
         return sorted(file for pattern in patterns for file in (self.paths.repo / "src/nn").rglob(pattern) if file.name.startswith(("nn-", "NN_job")))
 
-    def _run(self, *command: str) -> str:
-        done = self.run(list(command), **_RUN_OPTIONS)
+    def _run(self, *command: str) -> subprocess.CompletedProcess:
+        done = self.run(list(command), capture_output=True, text=True, timeout=COMMAND_TIMEOUT_S, check=False)
         if done.returncode != 0:
             raise RuntimeError(f"{' '.join(command)} failed (exit {done.returncode}): {done.stderr.strip()[-300:]}")
-        return done.stdout
-
-
-_RUN_OPTIONS: dict[str, Any] = {"capture_output": True, "text": True, "timeout": COMMAND_TIMEOUT_S, "check": False}
-
-
-def _read_lines(file: Path) -> list[str]:
-    return [line for line in file.read_text(encoding="utf-8").splitlines() if line.strip()] if file.exists() else []
-
-
-def _read_last_line(file: Path) -> dict[str, Any]:
-    lines = _read_lines(file)
-    if not lines:
-        raise ValueError(f"{file} is missing or empty")
-    return json.loads(lines[-1])
-
-
-def _read_last_time(file: Path) -> datetime | None:
-    """The time in the last line of JSON that has one: a run that failed early has none."""
-    for line in reversed(_read_lines(file)):
-        if line.startswith("{") and (time := json.loads(line).get("time")):
-            return _read_time(time)
-    return None
-
-
-def _find_time(file: Path, pattern: str) -> datetime | None:
-    """The time in the last line that the pattern finds."""
-    times = re.findall(pattern, file.read_text(encoding="utf-8"), re.MULTILINE) if file.exists() else []
-    return _read_time(times[-1]) if times else None
-
-
-def _read_time(text: str) -> datetime:
-    """A time without a zone is in this machine's own, which is the Mac's too."""
-    return datetime.fromisoformat(text).astimezone(UTC)
+        return done
 
 
 def run_maintenance_jobs_check(check: Check, dry_run: bool) -> dict[str, Any]:
