@@ -126,7 +126,7 @@ from nn.pinfo.prose_review.cold_read.run_cold_read.doc_change_list_build import 
     note_repeated_findings,
 )
 from nn.pinfo.prose_review.cold_read.run_cold_read.doc_header_find import LINK_TARGET, TAG, find_header
-from nn.pinfo.prose_review.cold_read.run_cold_read.message_sections import (
+from nn.pinfo.prose_review.cold_read.run_cold_read.message_sections__common import (
     NO_MESSAGES,
     ONE_MESSAGE_FILE,
     MessageSection,
@@ -136,7 +136,7 @@ from nn.pinfo.prose_review.cold_read.run_cold_read.message_sections import (
     split_google_doc,
     split_into_sections,
 )
-from nn.pinfo.prose_review.cold_read.run_cold_read.visible_text import accepted_visible_text, add_sentence_ids, visible_text_from_gdocs_read
+from nn.pinfo.prose_review.cold_read.run_cold_read.visible_text__common import accepted_visible_text, add_sentence_ids, visible_text_from_gdocs_read
 from nn.pinfo.prose_review.glossary_read__common import (
     GlossaryReadError,
     build_glossary_pack,

@@ -13,7 +13,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
-from nn.pinfo.prose_review.cold_read.run_cold_read.visible_text import FENCED_BLOCK_OR_LINE, HEADING_MARK, accepted_visible_text
+from nn.pinfo.prose_review.cold_read.run_cold_read.visible_text__common import FENCED_BLOCK_OR_LINE, HEADING_MARK, accepted_visible_text
 
 MESSAGES_SUBTYPE = "__messages"
 MESSAGE_HEADING = "## "
@@ -97,5 +97,5 @@ def find_held_sections(sections: Sequence[MessageSection], text: str, old_text: 
 
 
 if __name__ == "__main__":
-    print("message_sections: a library module. Run this tool as: uv run python -m nn.pinfo.prose_review.cold_read.run_cold_read", file=sys.stderr)
+    print("message_sections__common: a library module. Run this tool as: uv run python -m nn.pinfo.prose_review.cold_read.run_cold_read", file=sys.stderr)
     sys.exit(2)
