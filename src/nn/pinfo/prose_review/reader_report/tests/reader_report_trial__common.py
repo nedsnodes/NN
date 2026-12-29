@@ -21,12 +21,13 @@ RUNBOOK, CAR, WHEEL = "src/nn/red/car__runbook.md", "src/nn/red/car.py", "src/nn
 UNOWNED, NAMING = "start_all.py", "src/nn/pinfo/naming__AA.md"  # NAMING is in the export manifest, so it stands for the doc naming__AA
 SKILL, SKILL_DOC = ".agents/skills/walrus/SKILL.md", "walrus_skill__instructions"
 RULES_FILE = "src/nn/design_to_main/git_and_github/task_to_pull_request/code_writer_rules_trial.py"
+COMMON_PAGE = "src/nn/common/clock__notes.md"  # it names no owner
 COMMON_TEST, RED_TEST = "src/nn/common/tests/clock__test.py", "src/nn/red/tests/doors/car__test.py"
 WHEEL_TEST, GREY_TEST = "src/nn/red/inner/tests/wheel__test.py", "src/nn/grey/tests/fog__test.py"  # blue_test_manager and grey_test_manager don't exist
 FILES = {
     "NN__AA.md": "Owner: docs_manager\n",
     "src/nn/grey/grey__AA.md": "Owner: grey_manager\n\nParent: NN__AA\n",
-    **dict.fromkeys([COMMON_TEST, RED_TEST, WHEEL_TEST, GREY_TEST], ""),
+    **dict.fromkeys([COMMON_PAGE, COMMON_TEST, RED_TEST, WHEEL_TEST, GREY_TEST], ""),
     "src/nn/red/red__AA.md": "Owner: red_manager\n\nParent: NN__AA\n",
     RUNBOOK: "Owner: green_manager\n\nParent: red__AA\n",
     CAR: "",

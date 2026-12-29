@@ -15,6 +15,7 @@ from nn.common.transcript_read__common import hide_secrets
 from nn.pinfo.prose_review.reader_report.reader_report__common import asks_at_park, half_of_session
 from nn.pinfo.prose_review.reader_report.tests.reader_report_trial__common import (
     CAR,
+    COMMON_PAGE,
     COMMON_TEST,
     END,
     FAILURES,
@@ -334,7 +335,7 @@ def test_each_owner_gets_one_message_with_its_own_reports(trial):
         ("green_manager", RUNBOOK, "Its header names another agent than the page above.", "A"),
         ("blue_manager", WHEEL, "The nearest of two pages above it counts.", "A"),
         ("sea_manager", GUIDE, "walrus in its own", "A"),  # only four words of the rules
-        ("code_review_system_manager", "Pool guide", "Each  walrus in its own", "B"),  # five words
+        ("code_review_system_manager", "Pool guide", "each  WALRUS in its own", "B"),  # five words, in other capitals and spaces
         ("code_review_system_manager", RULES_FILE, "raise SystemExit", "A"),
         ("pinfo_manager", "Lonely guide", "A doc without an owner.", "B"),
         ("misc_manager", UNOWNED, "The page beside it is above src/nn, so it doesn't count.", "B"),
@@ -342,8 +343,11 @@ def test_each_owner_gets_one_message_with_its_own_reports(trial):
     check_messages(trial, reports)
 
 
-def test_a_report_on_a_test_goes_to_a_test_manager(trial):
+def test_a_report_on_a_test_or_on_common_code_goes_to_its_owner(trial):
+    """This home has no code_writer_rules_trial.py, whose rules would otherwise be looked at first."""
+    (trial.home / "NN" / RULES_FILE).unlink()
     reports = [
+        ("nn-leader", COMMON_PAGE, "A page of common code.", "A"),
         ("nn-leader", COMMON_TEST, "A test of common code.", "A"),
         ("red_test_manager", RED_TEST, "The nearest page's agent has a test manager.", "A"),
         ("red_test_manager", WHEEL_TEST, "Only the agent of the next page further up has one.", "B"),
