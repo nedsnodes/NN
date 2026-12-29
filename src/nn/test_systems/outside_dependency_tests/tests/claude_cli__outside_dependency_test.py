@@ -11,11 +11,13 @@ import os
 import secrets
 import shlex
 import subprocess
+from collections.abc import Sequence
 from pathlib import Path
 
 from nn.agent_systems.mini_agents.mini_agent_start.mini_agent_start import MiniAgentSetup, build_claude_command, build_mini_agent_env
 from nn.agent_systems.named_agents.named_agent_session_record import SessionPlan
-from nn.agent_systems.named_agents.named_agent_start_inside_tmux import build_named_agent_claude_command
+from nn.agent_systems.named_agents.named_agent_start_inputs import NamedAgentStartPaths
+from nn.agent_systems.named_agents.named_agent_start_inside_tmux import exec_named_agent_claude
 from nn.test_systems.outside_dependency_tests.outside_dependency_test__common import (
     OUTSIDE_DEPENDENCY_CLAUDE_MODEL,
     OUTSIDE_DEPENDENCY_CLAUDE_TIMEOUT_S,
@@ -39,20 +41,35 @@ def _mini_agent_command(pack_file: Path) -> list[str]:
     return build_claude_command(setup, pack_file)
 
 
+def _named_agent_command(name: str, folder: Path, *, is_resume: bool = False) -> list[str]:
+    """The whole command line that named_agent_start gives claude for NAME, with every folder and file in folder, and without gh."""
+    commands: list[list[str]] = []
+
+    def no_program(command: Sequence[str], **_: object) -> subprocess.CompletedProcess[str]:
+        raise FileNotFoundError(command[0])
+
+    paths = NamedAgentStartPaths(
+        worktrees_folder=folder / "worktrees", instructions_folder=folder, github_token_folder=folder, claude_json=folder / "claude.json",
+        nn_gdocs_bin_folder=folder / "bin", state_folder=folder / "state", claude_projects_folder=folder / "projects",
+        transcript_links_folder=folder / "links", reader_report_settings=folder / "reader_report.json", github_app_folder=folder / "app",
+        github_app_state_folder=folder / "app_state",
+    )  # fmt: skip
+    paths.instructions(name).write_text("Start up.\n", encoding="utf-8")
+    paths.github_token("trial").write_text("not-a-token\n", encoding="utf-8")
+    session = SessionPlan("00000000-0000-4000-8000-000000000000", is_resume=is_resume, is_without_prompt=True)
+    exec_named_agent_claude(name, "trial", paths, {}, lambda _, command, __: commands.append(list(command)), no_program, session)
+    return commands[0]
+
+
 def test_claude_version() -> None:
     validate_claude_version(subprocess.run)
 
 
 def test_claude_takes_the_flags_nn_passes(tmp_path: Path) -> None:
     # A coder's name makes named_agent_start add --effort, so one command has one and the other doesn't.
-    session_id = "00000000-0000-4000-8000-000000000000"
     commands = {
-        "named_agent_start": build_named_agent_claude_command(
-            "outside-dependency-trial", tmp_path / "instructions.md", "Start up.", session=SessionPlan(session_id)
-        ),
-        "named_agent_start (resume)": build_named_agent_claude_command(
-            "outside_dependency_trial_coder", tmp_path / "instructions.md", "Start up.", session=SessionPlan(session_id, is_resume=True)
-        ),
+        "named_agent_start": _named_agent_command("outside_dependency_trial", tmp_path),
+        "named_agent_start (resume)": _named_agent_command("outside_dependency_trial_coder", tmp_path, is_resume=True),
         "mini_agent_start": _mini_agent_command(tmp_path / "pack.txt"),
     }
     validate_claude_flags_accepted(commands, subprocess.run)
@@ -68,7 +85,7 @@ def test_mini_agent_sandbox_keeps_reads_in_its_cwd(tmp_path: Path) -> None:
 
 def test_nn_skills_load_with_the_settings_of_a_named_agent(tmp_path: Path) -> None:
     """named_agent_start's --settings turns off skills that aren't NN's (agent_systems__contract, section 2). claude lists the skills it loaded before it calls the model."""
-    named_agent_command = build_named_agent_claude_command("outside-dependency-trial", tmp_path / "instructions.md", None)
+    named_agent_command = _named_agent_command("outside_dependency_trial", tmp_path)
     settings = named_agent_command[named_agent_command.index("--settings") + 1]
     command = [
         "claude", "-p", f"--model={OUTSIDE_DEPENDENCY_CLAUDE_MODEL}", "--settings", settings, "--no-session-persistence", "--output-format=stream-json", "--verbose",
