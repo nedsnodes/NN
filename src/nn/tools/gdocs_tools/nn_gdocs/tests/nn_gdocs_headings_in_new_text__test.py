@@ -98,30 +98,10 @@ def test_an_mcp_tool_makes_headings_too(google, run_mcp_tool) -> None:
     assert out.get("output_state") == "ok" and doc.lines() == [("h1", TOP), *NEW_PARAGRAPHS], out
 
 
-def test_an_entry_after_a_heading_is_normal_text_and_its_marked_lines_are_headings(google, run_ok) -> None:
+def test_unmarked_lines_added_after_a_heading_are_normal_text(google, run_ok) -> None:
     doc = google.add(google.text(TOP + "\n", style="HEADING_1"))
-    run_ok("entry-post", "--to", "agy", "Hi" + NEW_LINES)
-    top, (kind, first), *rest = doc.lines()
-    assert top == ("h1", TOP) and kind == "text" and first.endswith("→ agy] Hi"), doc.lines()
-    assert rest == NEW_PARAGRAPHS
-
-
-@pytest.mark.parametrize("fence", ["```", "~~~"], ids=["backticks", "tildes"])
-def test_a_fence_that_starts_an_entry_has_its_own_line_and_leaves_later_entries_alone(google, run_ok, fence) -> None:
-    doc = google.add(google.text("Text.\n"))
-    run_ok("entry-post", "--to", "agy", f"{fence}\n# run\n{fence}")
-    _, (kind, header), *block = [line for line in doc.lines() if line[1]]
-    assert kind == "text" and header.endswith("→ agy]") and block == [("text", words) for words in (fence, "# run", fence)], doc.lines()
-    run_ok("entry-post", "--to", "agy", "Hi" + NEW_LINES)
-    assert doc.lines()[-3:] == NEW_PARAGRAPHS
-
-
-@pytest.mark.parametrize("name", ["edit-append", "entry-post"])
-def test_unmarked_lines_added_after_a_heading_are_normal_text(google, run_ok, name) -> None:
-    doc = google.add(google.text(TOP + "\n", style="HEADING_1"))
-    run_ok(name, *(["--text", "\nPlain\nMore"] if name == "edit-append" else ["--to", "agy", "Plain\nMore"]))
-    top, (kind, first), *rest = [line for line in doc.lines() if line[1]]
-    assert top == ("h1", TOP) and kind == "text" and first.endswith("Plain") and rest == [("text", "More")], doc.lines()
+    run_ok("edit-append", "--text", "\nPlain\nMore")
+    assert doc.lines() == [("h1", TOP), ("text", "Plain"), ("text", "More")]
 
 
 # Which lines become headings.

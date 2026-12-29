@@ -1,4 +1,4 @@
-"""tools__contract, sections 4, 5, 8 and 9: replacements with the same text, empty replies, the message of a full scratchpad, the docs that need no
+"""tools__contract, sections 4, 5, 8 and 9: replacements with the same text, empty replies, the message of a full doc, the docs that need no
 cold read, Google's own code blocks, and the check of when the sign-in expires.
 """
 

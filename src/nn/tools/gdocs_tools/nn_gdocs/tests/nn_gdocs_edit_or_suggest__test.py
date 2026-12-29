@@ -370,12 +370,6 @@ def test_commands_that_can_not_suggest_work_with_mode_edit(google, run_command) 
     assert result.state == "ok" and "NEW" in doc.view(accepted=False) and "beta" not in doc.view(accepted=False), result
 
 
-def test_entry_post_is_direct_on_a_suggest_doc(google, run_command) -> None:
-    doc = google.add(google.text(SUGGEST_HEADER), google.text(BODY))
-    result = run_command("entry-post", google.doc_id, "--to", "agy", "NEW")
-    assert result.state == "ok" and "NEW" in doc.view(accepted=False) and not doc.suggestions, result
-
-
 # Changes to the header of a #suggest doc.
 
 HEADER = "Parent: up · Owner: x · Status: #not_user_approved · #suggest\nRelated: other\n"

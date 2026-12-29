@@ -9,7 +9,6 @@ from __future__ import annotations
 
 import copy
 import json
-import re
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
@@ -396,13 +395,12 @@ def test_a_damaged_list_of_website_docs_stops_all_color(google, terms, run_mcp_t
     assert _append_to_both(google, run_mcp_tool) == "Text. tester\n" * 2
 
 
-def test_entries_and_comments_color_no_terms(google, terms, run_ok) -> None:
+def test_comments_color_no_terms(google, terms, run_ok) -> None:
     doc = google.add(google.text("Text.\n"))
     run_ok("comment", "--quote", "Text", "--text", "A tester")
-    assert run_ok("entry-post", "--to", "agy", "Ask a tester")["warnings"] == []
     run_ok("edit-append", "--text", "\ntester")
     assert doc.comments[0]["headPost"]["content"] == "A tester"
-    assert re.fullmatch(r"Text\.\n\[[^{}]*\] Ask a tester\n\{tester\}\n", shown(doc)), shown(doc)
+    assert shown(doc) == "Text.\n{tester}\n"
 
 
 def test_link_doc_names_colors_nothing(google, terms, run_ok) -> None:

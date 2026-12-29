@@ -26,7 +26,6 @@ COMMANDS: dict[str, list[str]] = {
     "doc_draft_save": ["--dir", "{folder}"],
     "doc_versions_list": [],
     "doc_version_read": ["--as_of", "2026-12-26T14:00"],
-    "entry-post": ["--to", "agy", "NEW"],
     "create": ["--title", "NN Test — new"],
     "suggest-replace": ["--find", "beta", "--replace", "NEW"],
     "edit-replace": ["--find", "beta", "--replace", "NEW"],
@@ -55,7 +54,6 @@ TOOLS: dict[str, dict[str, Any]] = {
     "gdocs_read": {},
     "gdocs_probe_doc": {},
     "gdocs_export_md": {},
-    "gdocs_entry_post": {"to": ["agy"], "text": "NEW"},
     "gdocs_create": {"title": "NN Test — new"},
     "gdocs_suggest_replace": FIND,
     "gdocs_edit_replace": FIND,
@@ -89,7 +87,6 @@ ONLY_READ = {
 # Their stdout has a form of its own, so stderr says which doc it is. In the test they end at the first failed read.
 SAYS_IT_ON_STDERR = {
     "read": ["--lines_with", "beta"],
-    "watch": ["--once", "--no-state-file", "--interval", "0", "--max-errors", "1"],
     "human-edits-watch": ["--once", "--no-state-file", "--interval", "1", "--max-errors", "1"],
 }
 # These take no single doc: a folder, a draft's file, texts to look for, or nothing. gdocs_replace_all only names the tool that took its place.
@@ -216,30 +213,21 @@ def test_read_lines_with_prints_the_same_by_title_as_by_id(run_with_own_stdout) 
     assert TITLE in by_title[2] and PAGE in by_title[2] and PAGE not in by_id[2]
 
 
-def _post_entry(page: Any, number: int) -> None:
-    page.someone_inserts("End.", f"[2026-12-08 09:0{number} PST — claude → agy] Message {number}.\n")
-
-
 def _comment(page: Any, number: int) -> None:
     page.add_thread("comment", f"comment.new{number}", "Someone", f"Message {number}.")
     page.revision += 1
 
 
-@pytest.mark.parametrize(
-    ("name", "options", "send"),
-    [("watch", ["--to", "agy", "--interval", "0"], _post_entry), ("human-edits-watch", ["--interval", "0.01"], _comment)],
-    ids=["watch", "human-edits-watch"],
-)
-def test_a_watch_by_title_and_one_by_id_share_their_state(google, run_with_own_stdout, name, options, send) -> None:
+def test_a_watch_by_title_and_one_by_id_share_their_state(google, run_with_own_stdout) -> None:
     """Each message is delivered once, whichever of the two runs next, also one that came while neither ran."""
     page = google.docs[PAGE]
-    send(page, 0)  # older than the first run, so it isn't news
+    _comment(page, 0)  # older than the first run, so it isn't news
     came_during_the_first_run = iter([1])
-    google.after_read = lambda: [send(page, number) for number in came_during_the_first_run]
+    google.after_read = lambda: [_comment(page, number) for number in came_during_the_first_run]
     for number, doc in ((1, TITLE), (2, PAGE), (3, TITLE)):
         if number > 1:
-            send(page, number)
-        exit_code, out, err = run_with_own_stdout(name, doc, *options, "--once", "--max-errors", "1")
+            _comment(page, number)
+        exit_code, out, err = run_with_own_stdout("human-edits-watch", doc, "--interval", "0.01", "--once", "--max-errors", "1")
         assert (exit_code, re.findall(r"Message \d", out)) == (0, [f"Message {number}"]), (exit_code, out, err)
         assert TITLE not in out and "nn-gdocs:" not in out and ((TITLE in err and PAGE in err) if doc == TITLE else TITLE not in err), (out, err)
 
@@ -252,10 +240,6 @@ def test_a_watch_whose_title_can_not_be_looked_up_fails_like_a_first_read(google
     elif failure == "no_sign_in":
         for token_file in (Path(os.environ["NN_GDOCS_CONFIG_DIR"]) / "tokens").iterdir():
             token_file.unlink()
-    exit_code, out, err = run_with_own_stdout("watch", title, *SAYS_IT_ON_STDERR["watch"])
-    [line] = out.splitlines()
-    assert exit_code == 1 and line.startswith("nn-gdocs watch: ERROR: first read failed: "), (exit_code, out, err)
-
     exit_code, out, err = run_with_own_stdout("human-edits-watch", title, *SAYS_IT_ON_STDERR["human-edits-watch"])
     [line] = out.splitlines()
     assert exit_code == 1 and json.loads(line)["kind"] == "error", (exit_code, out, err)

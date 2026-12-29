@@ -313,11 +313,8 @@ def test_several_texts_in_one_call(find, add_doc) -> None:
 def test_only_the_text_of_nn_docs_is_searched(google, find, add_doc) -> None:
     google.folders |= {"below": [google.nn_folder_id], "old": [google.nn_folder_id], "older": ["old"], "elsewhere": ["root"]}
     google.folder_names["old"] = "archived"
-    config = Path(os.environ["HOME"]) / ".config/nn-agents/nn-agents.json"
-    config.parent.mkdir(parents=True, exist_ok=True)
     add_doc("Here", "beta\n")
     add_doc("Below", "beta\n", folder="below")
-    config.write_text(json.dumps({"scratchpad_id": add_doc("Scratchpad", "beta\n").doc_id}))
     add_doc("Archived", "beta\n", folder="old")
     add_doc("Archived_below", "beta\n", folder="older")
     add_doc("Elsewhere", "beta\n", folder="elsewhere")

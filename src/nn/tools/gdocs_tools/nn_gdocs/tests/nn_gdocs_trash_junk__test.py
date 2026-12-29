@@ -78,7 +78,7 @@ def junk(google, monkeypatch):
     """A doc deep in the NN folder that may be trashed, although people edited it and commented on it more than 7 days ago."""
     monkeypatch.setenv("NN_GDOCS_DEFAULT_FOLDER", google.nn_folder_id)
     monkeypatch.delenv("NN_AGENT_NAME", raising=False)
-    _configure(website_docs=["AnotherDoc"], scratchpad_id="PAD")
+    _configure(website_docs=["AnotherDoc"], another_setting="x")
     _watch_file().write_text(json.dumps({"ignore_display_names": [AGENT, OTHER_AGENT]}))
     google.folders |= {"middle": [google.nn_folder_id], "deep": ["middle"]}
     harmless_id = "IdHarmless_0123456789-abcdefghijklmnopqrstuv"
@@ -340,13 +340,11 @@ def test_a_linking_doc_counts_on_any_page_of_a_folder_below_the_nn_folder(google
     stops("refused", LINKER_TITLE)
 
 
-@pytest.mark.parametrize("place", ["root", "archive", "scratchpad"])
+@pytest.mark.parametrize("place", ["root", "archive"])
 def test_links_from_these_docs_do_not_count(google, passes, add_linker, place) -> None:
     google.folders |= {"archive": ["middle"]}
     google.folder_names["archive"] = "archived"
-    add_linker(folder=place if place in google.folders else google.nn_folder_id)
-    if place == "scratchpad":
-        _configure(website_docs=[], scratchpad_id=LINKER_ID)
+    add_linker(folder=place)
     passes()
 
 

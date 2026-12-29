@@ -1192,16 +1192,6 @@ def test_without_the_nn_folder_a_doc_that_needs_a_cold_read_is_unknown(google, r
     assert (result.state, result.exit_code) == ("unknown", 2), result
 
 
-def test_the_scratchpad_needs_no_cold_read(folder, run_command) -> None:
-    folder.add(folder.text(HEADER + "Text.\n")).drive = {"parents": [folder.nn_folder_id]}
-    _save_cold_read("Another", "")
-    config = Path(os.environ["HOME"]) / ".config/nn-agents/nn-agents.json"
-    config.parent.mkdir(parents=True)
-    for scratchpad, state in (("AnotherDoc", "never"), (folder.doc_id, "exempt")):
-        config.write_text(json.dumps({"scratchpad_id": scratchpad}))
-        assert run_command("check_cold_read", folder.doc_id).state == state
-
-
 def test_check_cold_read_takes_a_suggested_deletion_as_accepted(folder, run_command) -> None:
     doc = folder.add(folder.text(HEADER + "Kept. "), folder.text(MORE, deleted_by="suggest.a"), folder.text("\n"), title="Page")
     doc.drive = {"parents": [folder.nn_folder_id]}
