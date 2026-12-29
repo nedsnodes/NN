@@ -40,6 +40,7 @@ class QuietBox:
         self.session("alpha_manager", "idle")
         self.said("alpha_manager", 1, user_record(LAUNCH_TEXT), user_record(PEER.format("Please look."), origin="peer"))
         self.said("alpha_manager", 31, user_record("How far are you?"))
+        self.ended("alpha_manager", 20, user_wrote=31)
         self.session("beta_manager", "busy", listens=False, session_id="id-closed")  # it crashed: its file and its socket are still there
         self.said("closed", 1, user_record("Are you there?"))
         self.write(".claude/sessions/7.json", json.dumps({"sessionId": "s7", "name": "beta_manager", "status": "busy"}))
@@ -53,6 +54,7 @@ class QuietBox:
             self.unit("nn-ned-box-restart-in-a-pause.service", "activating"),
             self.unit("nn-old-job.service", "failed"),
             self.unit("nn-maintenance.timer"),
+            self.unit("run-r13.timer", description="[systemd-run] /usr/bin/true"),
             self.unit("gvfs-daemon.service"),
         ]
         self.inhibitors = [["sleep:shutdown", "a", "b", "delay", ME, 5], ["sleep:handle-power-key", "a", "b", "block", ME, 6]]
@@ -84,6 +86,15 @@ class QuietBox:
         lines = [json.dumps({"uuid": f"u{minutes}-{number}", "timestamp": at} | record) for number, record in enumerate(records)]
         old = path.read_text().splitlines() if path.exists() else []
         self.write(str(path.relative_to(self.home)), *sorted([*old, *lines], key=lambda line: str(json.loads(line)["timestamp"])))
+
+    def ended(self, agent: str, minutes: float, user_wrote: float) -> None:
+        """An agent's earlier session, which began long ago and ended so many minutes ago, and when the user last wrote there."""
+        events = [
+            {"at": (self.now - timedelta(minutes=age)).isoformat(), "event": event, "session_id": "id-earlier"}
+            for event, age in (("start", 900), ("end", minutes))
+        ]
+        self.write(f".local/state/nn-agents/{agent}/session_list.jsonl", *map(json.dumps, events))
+        self.said("earlier", user_wrote, user_record("One more thing."))
 
     @staticmethod
     def unit(name: str, active: str = "active", description: str = "A job") -> dict[str, str]:
@@ -165,17 +176,14 @@ def box(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> Iterator[QuietBox
 
 def test_a_pause_is_logged_and_a_dry_run_writes_nothing(box: QuietBox) -> None:
     code, output = box.look("--dry-run")
-    assert (code, output) == (
-        0,
-        {"output_state": "pause", "dry_run": True, "changed": False} | {key: output[key] for key in ("time", "blockers", "restart_reasons")},
-    )
+    assert (code, output["output_state"], output["dry_run"], output["changed"], len(output["planned_actions"])) == (0, "pause", True, True, 1)
     assert output["blockers"] == output["restart_reasons"] == [] and not box.log.exists()
     looks = [box.look()[1]]
     box.containers.append("web")
     box.mark.touch()
     box.livepatch_exit_code = 0
     looks.append(box.look()[1])
-    assert [look["changed"] for look in looks] == [True, True] and [look["output_state"] for look in looks] == ["pause", "no_pause"]
+    assert all(look["changed"] and "planned_actions" not in look for look in looks) and [look["output_state"] for look in looks] == ["pause", "no_pause"]
     reasons = looks[1]["restart_reasons"]
     assert len(reasons) == 2 and str(box.mark) in reasons and any("Livepatch" in reason for reason in reasons)
     lines = [json.loads(line) for line in box.log.read_text().splitlines()]
@@ -197,6 +205,7 @@ BLOCKERS: dict[str, tuple[Change, str, str]] = {
     "an agent parks": (lambda box: box.tmux.append("beta_manager-park"), "agent_parks", "beta_manager"),
     "the user wrote": (lambda box: box.said("alpha_manager", 29, user_record("Go on.")), "user_writes", "alpha_manager"),
     "the user wrote while it worked": (lambda box: box.said("alpha_manager", 29, queued_record("Go on.")), "user_writes", "alpha_manager"),
+    "the user wrote before a hand-off": (lambda box: box.ended("alpha_manager", 5, user_wrote=29), "user_writes", "alpha_manager"),
     "the merge gate": (
         lambda box: (box.run_program("uv", "run", "merge", uid=GATE), box.run_program("codex", "exec", uid=GATE), box.run_program("pytest", uid=GATE)),
         "merge_gate",
@@ -213,6 +222,8 @@ BLOCKERS: dict[str, tuple[Change, str, str]] = {
     "two runs of python -m pytest": (lambda box: [box.run_program(PYTHON, "-m", "pytest", "src") for _ in range(2)], "test_run", "2"),
     "claude -p": (lambda box: box.run_program("/home/u/.local/bin/claude", "--model", "x", "-p"), "model_run", ""),
     "codex exec": (lambda box: box.run_program("/usr/local/lib/codex/bin/codex", "exec", "--disable", "apps"), "model_run", ""),
+    "agy -p": (lambda box: box.run_program("/home/u/.local/bin/agy", "--model", "x", "-p", "Review."), "model_run", ""),
+    "agy --print": (lambda box: box.run_program("agy", "--print", "Review."), "model_run", ""),
     "a codex server": (lambda box: box.run_program("/usr/local/lib/codex/bin/codex", "app-server"), "codex_server", ""),
     "a codex session": (lambda box: box.run_program("codex"), "user_session", ""),
     "a session of the Claude app": (lambda box: box.run_program("/home/u/.claude/remote/ccd-cli/2.1.300", "--resume", "x"), "user_session", ""),

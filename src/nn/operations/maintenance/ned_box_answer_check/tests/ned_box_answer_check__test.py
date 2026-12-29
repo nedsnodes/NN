@@ -142,12 +142,13 @@ def test_without_a_memory_nothing_is_judged_until_ned_box_answers(mac: Mac, cont
 
 
 def test_a_dry_run_remembers_and_shows_nothing(mac: Mac) -> None:
+    assert len(mac.check("--dry-run")[1]["planned_actions"]) == 1
     mac.ssh = NO_ANSWER
     mac.looks(3)
     mac.now += timedelta(minutes=5)
     before = mac.memory.read_bytes()
     code, output = mac.check("--dry-run")
-    assert (code, output["output_state"], output["dry_run"]) == (0, "told", True)
+    assert (code, output["output_state"], output["dry_run"], output["changed"], len(output["planned_actions"])) == (0, "told", True, True, 2)
     assert datetime.fromisoformat(output["silent_since"]) == mac.now - timedelta(minutes=15)
     assert mac.memory.read_bytes() == before and mac.alerts == []
     assert mac.look() == "told"
