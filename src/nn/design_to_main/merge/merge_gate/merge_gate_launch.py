@@ -5,15 +5,17 @@ the tokens of the GitHub users nn-codex and nn-agy (post codex's and agy's revie
 family's approval).
 
 Usage (from any agent session on ned-box):
-    sudo -n -u nn-merge-gate /usr/local/bin/nn-merge-gate review NUMBER [--repo OWNER/REPO] [--dry-run]
+    sudo -n -u nn-merge-gate /usr/local/bin/nn-merge-gate claude_review NUMBER [--repo OWNER/REPO] [--dry-run]
     sudo -n -u nn-merge-gate /usr/local/bin/nn-merge-gate merge NUMBER [--repo OWNER/REPO] [--dry-run]
-    sudo -n -u nn-merge-gate /usr/local/bin/nn-merge-gate codex-review NUMBER [--repo OWNER/REPO] [--dry-run]
-    sudo -n -u nn-merge-gate /usr/local/bin/nn-merge-gate agy-review NUMBER [--repo OWNER/REPO] [--dry-run]
-    sudo -n -u nn-merge-gate /usr/local/bin/nn-merge-gate needed-reviews NUMBER [--repo OWNER/REPO] [--dry-run]
-    sudo -n -u nn-merge-gate /usr/local/bin/nn-merge-gate review-replay NUMBER --head SHA [--effort LEVEL] [--repo OWNER/REPO]
-    sudo -n -u nn-merge-gate /usr/local/bin/nn-merge-gate validate-app-keys [ROLE]
-    sudo -n -u nn-merge-gate /usr/local/bin/nn-merge-gate validate-agy-sign-in
-    sudo -n -u nn-merge-gate /usr/local/bin/nn-merge-gate store-agy-token [--dry-run] < TOKEN_FILE    (only the user runs this one)
+    sudo -n -u nn-merge-gate /usr/local/bin/nn-merge-gate codex_review NUMBER [--repo OWNER/REPO] [--dry-run]
+    sudo -n -u nn-merge-gate /usr/local/bin/nn-merge-gate agy_review NUMBER [--repo OWNER/REPO] [--dry-run]
+    sudo -n -u nn-merge-gate /usr/local/bin/nn-merge-gate run_reviews NUMBER [--repo OWNER/REPO] [--dry-run]
+    sudo -n -u nn-merge-gate /usr/local/bin/nn-merge-gate review_replay NUMBER --head SHA [--effort LEVEL] [--repo OWNER/REPO]
+    sudo -n -u nn-merge-gate /usr/local/bin/nn-merge-gate validate_app_keys [ROLE]
+    sudo -n -u nn-merge-gate /usr/local/bin/nn-merge-gate validate_agy_sign_in
+    sudo -n -u nn-merge-gate /usr/local/bin/nn-merge-gate store_agy_token [--dry-run] < TOKEN_FILE    (only the user runs this one)
+Old names still work, because running sessions and some programs use them: review for claude_review, needed-reviews for
+run_reviews, and the other names with - for _.
 
 merge_gate_install copies this file, root-owned, to /usr/local/bin/nn-merge-gate, and a sudoers rule lets nedlern
 run exactly that file as nn-merge-gate. Agents keep passwordless sudo, so this guards against accidents (an agent
@@ -28,16 +30,18 @@ Each run:
      as it is now, and runs never share a checkout; uv sync gives the worktree its own .venv.
   4. Runs the tool there with python -P, with a clean environment (HOME, PATH, LANG; no GH_TOKEN, GITHUB_TOKEN or
      GH_HOST, whatever sudo passes): pull_request_mini_agent_review,
-     pull_request_merge --app nn-merge, pull_request_mini_agent_review --replay-head (review-replay: how deeply the gate's own claude and
-     login review a commit at a given effort; it posts and logs nothing), pull_request_codex_review (with the token in MERGE_GATE_CODEX_TOKEN_FILE and the gate's own
-     codex login in ~/.codex), pull_request_agy_review (with the token in MERGE_GATE_AGY_TOKEN_FILE and the gate's own agy
-     sign-in, which agy finds and checks itself), pull_request_needed_reviews (which decides which reviews the PR needs now and
+     pull_request_merge --app nn-merge, pull_request_mini_agent_review --review_past_commit (review_replay: how deeply the gate's own claude and
+     login review a commit at a given effort; it posts and logs nothing), pull_request_second_family_review (codex_review: with
+     the token in MERGE_GATE_CODEX_TOKEN_FILE and the gate's own codex login in ~/.codex; agy_review: with the token in
+     MERGE_GATE_AGY_TOKEN_FILE and the gate's own agy sign-in, which agy finds and checks itself), pull_request_needed_reviews (which decides which reviews the PR needs now and
      starts each by calling this launcher, so each has a run, lock and login of its own), github_account_token_store (which reads nn-agy's new token from the launcher's
      stdin and writes MERGE_GATE_AGY_TOKEN_FILE), or merge_gate_app_keys_validate. The tool's output and exit code pass through.
   5. Removes the worktree.
-validate-agy-sign-in does only steps 1 and 2. It then asks agy itself whether Google still accepts the gate's sign-in.
+When an agent stops its merge command, sudo passes the SIGTERM on to this launcher, which passes it on to the merge tool:
+the merge ends if it hasn't begun to merge, and the launcher waits for it. The other commands' tools go on.
+validate_agy_sign_in does only steps 1 and 2. It then asks agy itself whether Google still accepts the gate's sign-in.
 
-review and review-replay need the gate's own claude sign-in, MERGE_GATE_CLAUDE_SIGN_IN_FILE (merge_gate_install says how
+claude_review and review_replay need the gate's own claude sign-in, MERGE_GATE_CLAUDE_SIGN_IN_FILE (merge_gate_install says how
 it is made). claude reads and refreshes it itself, in place and under its own lock, so runs at the same time share one
 refresh; the launcher never reads, copies or passes it on. If the file is missing, or others could read or change it, the
 run stops.
@@ -52,12 +56,14 @@ import fcntl
 import json
 import os
 import pwd
+import signal
 import stat
 import subprocess
 import sys
 import tempfile
 from collections.abc import Callable
 from pathlib import Path
+from types import FrameType
 from typing import NoReturn
 
 MERGE_GATE_USER = "nn-merge-gate"
@@ -67,35 +73,37 @@ MERGE_GATE_REPO = "nedsnodes/NN"
 MERGE_GATE_ROLES = ("nn-merge", "nn-review1")
 MERGE_GATE_EFFORTS = ("low", "medium", "high", "xhigh", "max")
 MERGE_GATE_TIMEOUT_S = {
-    "review": 3600,
-    "review-replay": 3600,
+    "claude_review": 3600,
+    "review_replay": 3600,
     "merge": 2700,
-    "codex-review": 3600,
-    "agy-review": 3600,
-    "needed-reviews": 7500,  # it may run a review twice, each for up to its own limit above
-    "validate-app-keys": 300,
-    "validate-agy-sign-in": 60,
-    "store-agy-token": 300,
+    "codex_review": 3600,
+    "agy_review": 3600,
+    "run_reviews": 7500,  # it may run a review twice, each for up to its own limit above
+    "validate_app_keys": 300,
+    "validate_agy_sign_in": 60,
+    "store_agy_token": 300,
 }
 MERGE_GATE_SETUP_TIMEOUT_S = 600
-# The gate's claude sign-in, relative to its home; review needs it, merge doesn't. claude itself owns the file.
+# The other names with - instead of _ are old names too.
+MERGE_GATE_OLD_NAMES = {"review": "claude_review", "needed-reviews": "run_reviews"}
+# The gate's claude sign-in, relative to its home; claude_review needs it, merge doesn't. claude itself owns the file.
 MERGE_GATE_CLAUDE_SIGN_IN_FILE = Path(".claude") / ".credentials.json"
-# The GitHub user nn-codex's fine-grained token, relative to the gate's home; only codex-review reads it.
+# The GitHub user nn-codex's fine-grained token, relative to the gate's home; only codex_review reads it.
 MERGE_GATE_CODEX_TOKEN_FILE = Path(".config") / "nn-codex" / "github-token"
 # The same for nn-agy's token.
 MERGE_GATE_AGY_TOKEN_FILE = Path(".config") / "nn-agy" / "github-token"
 # How agy's last line starts when it has no sign-in or Google rejects it (agy 1.6.4). When it can't reach Google, it says "could not verify" instead.
 MERGE_GATE_AGY_NOT_SIGNED_IN = "Error: not signed in"
-# Each second-family review: its module, the login files it needs (its GitHub token first), and what they are. agy's
-# sign-in isn't listed, because agy chooses its file's name: validate-agy-sign-in checks it.
+# Each second-family review: its reviewer, the login files it needs (its GitHub token first), and what they are. agy's
+# sign-in isn't listed, because agy chooses its file's name: validate_agy_sign_in checks it.
 MERGE_GATE_SECOND_FAMILY_REVIEWS = {
-    "codex-review": (
-        "nn.design_to_main.code_review.pull_request_codex_review",
+    "codex_review": (
+        "codex",
         (MERGE_GATE_CODEX_TOKEN_FILE, Path(".codex") / "auth.json"),
         "the nn-codex token and the gate's own codex login",
     ),
-    "agy-review": (
-        "nn.design_to_main.code_review.pull_request_agy_review",
+    "agy_review": (
+        "agy",
         (MERGE_GATE_AGY_TOKEN_FILE,),
         "the nn-agy token",
     ),
@@ -123,35 +131,47 @@ def print_merge_gate_error(reason: str) -> None:
     print(f"{MERGE_GATE_TOOL_NAME}: error: {reason}", file=sys.stderr)
 
 
+def read_merge_gate_subcommand(name: str) -> str:
+    """The subcommand's current name, so that an old name takes the same lock and limits."""
+    current = MERGE_GATE_OLD_NAMES.get(name, name.replace("-", "_"))
+    return current if current in MERGE_GATE_TIMEOUT_S else name
+
+
+def pass_merge_stop_on(_signal_number: int, _frame: FrameType | None) -> None:
+    """Pass a SIGTERM on to the launcher's process group, which holds uv and the merge tool. The launcher itself goes on, to wait for them."""
+    signal.signal(signal.SIGTERM, signal.SIG_IGN)
+    os.killpg(0, signal.SIGTERM)
+
+
 def build_merge_gate_parser() -> MergeGateArgumentParser:
     parser = MergeGateArgumentParser(
         prog=MERGE_GATE_COMMAND,
         allow_abbrev=False,
-        description="Exit code: the tool's own (review: 0 approve, 1 changes requested or not reviewed; merge: 0 merged, 1 blocked; "
-        "codex-review and agy-review: 0 approve, 1 changes requested or not reviewed; needed-reviews: 0 all approve or, with --dry-run, planned, 1 changes requested, incomplete, not open or too large; review-replay: 0 answered; validate-app-keys: 0 valid, 1 invalid; "
-        "validate-agy-sign-in: 0 signed in, 1 not signed in; store-agy-token: 0 stored, 1 refused), or 2 on error. " + __doc__.split("\n\n")[0],
+        description="Exit code: the tool's own (claude_review: 0 approve, 1 changes requested or not reviewed; merge: 0 merged, 1 blocked; "
+        "codex_review and agy_review: 0 approve, 1 changes requested or not reviewed; run_reviews: 0 all approve or, with --dry-run, planned, 1 changes requested, incomplete, not open or too large; review_replay: 0 answered; validate_app_keys: 0 valid, 1 invalid; "
+        "validate_agy_sign_in: 0 signed in, 1 not signed in; store_agy_token: 0 stored, 1 refused), or 2 on error. " + __doc__.split("\n\n")[0],
     )
     sub = parser.add_subparsers(dest="subcommand", required=True, parser_class=MergeGateArgumentParser)
     for name, what in (
-        ("review", "review a PR as nn-review1"),
+        ("claude_review", "review a PR as nn-review1"),
         ("merge", "merge a PR as nn-merge"),
-        ("codex-review", "review a PR with codex as nn-codex"),
-        ("agy-review", "review a PR with agy as nn-agy"),
-        ("needed-reviews", "run every review that a PR needs now, at the same time; agy's may still run after the command has ended"),
+        ("codex_review", "review a PR with codex as nn-codex"),
+        ("agy_review", "review a PR with agy as nn-agy"),
+        ("run_reviews", "run every review that a PR needs now, at the same time; agy's may still run after the command has ended"),
     ):
         p = sub.add_parser(name, help=what, description=what, allow_abbrev=False)
         p.add_argument("number", type=int, help="PR number")
         p.add_argument("--repo", default=MERGE_GATE_REPO, choices=(MERGE_GATE_REPO,), help="the only repo the gate serves")
         p.add_argument("--dry-run", action="store_true", help="say what the tool would do; post and merge nothing")
-    p = sub.add_parser("review-replay", help="review one commit of a PR to measure the reviewer; posts and logs nothing", allow_abbrev=False)
+    p = sub.add_parser("review_replay", help="review one commit of a PR to measure the reviewer; posts and logs nothing", allow_abbrev=False)
     p.add_argument("number", type=int, help="PR number, open or merged")
     p.add_argument("--head", required=True, metavar="SHA", help="the commit to review (full SHA)")
     p.add_argument("--effort", choices=MERGE_GATE_EFFORTS, help="claude's effort (default: claude's own default)")
     p.add_argument("--repo", default=MERGE_GATE_REPO, choices=(MERGE_GATE_REPO,), help="the only repo the gate serves")
-    p = sub.add_parser("validate-app-keys", help="mint each gate App's token to show its key works (read-only)", allow_abbrev=False)
+    p = sub.add_parser("validate_app_keys", help="mint each gate App's token to show its key works (read-only)", allow_abbrev=False)
     p.add_argument("role", nargs="?", choices=MERGE_GATE_ROLES, help="one App (default: both)")
-    sub.add_parser("validate-agy-sign-in", help="ask agy whether the gate's agy sign-in still works (read-only)", allow_abbrev=False)
-    p = sub.add_parser("store-agy-token", help="store the nn-agy token given on stdin, once GitHub accepts it; only the user runs this", allow_abbrev=False)
+    sub.add_parser("validate_agy_sign_in", help="ask agy whether the gate's agy sign-in still works (read-only)", allow_abbrev=False)
+    p = sub.add_parser("store_agy_token", help="store the nn-agy token given on stdin, once GitHub accepts it; only the user runs this", allow_abbrev=False)
     p.add_argument("--dry-run", action="store_true", help="check the token with GitHub, but store nothing")
     return parser
 
@@ -162,10 +182,10 @@ def build_merge_gate_tool_command(args: argparse.Namespace, worktree: Path, home
         raise MergeGateError(f"PR number {args.number} is not a positive number")
     dry_run = ["--dry-run"] if getattr(args, "dry_run", False) else []
     python = ["uv", "run", "--frozen", "--project", str(worktree), "python", "-P", "-m"]
-    if args.subcommand in ("review", "review-replay"):
+    if args.subcommand in ("claude_review", "review_replay"):
         replay = []
-        if args.subcommand == "review-replay":
-            replay = [f"--replay-head={args.head}", *([f"--effort={args.effort}"] if args.effort else [])]
+        if args.subcommand == "review_replay":
+            replay = [f"--review_past_commit={args.head}", *([f"--effort={args.effort}"] if args.effort else [])]
         return [
             *python,
             "nn.design_to_main.code_review.pull_request_mini_agent_review",
@@ -178,10 +198,12 @@ def build_merge_gate_tool_command(args: argparse.Namespace, worktree: Path, home
             *dry_run,
         ]
     if args.subcommand in MERGE_GATE_SECOND_FAMILY_REVIEWS:
-        module, (token_file, *_logins), _what = MERGE_GATE_SECOND_FAMILY_REVIEWS[args.subcommand]
+        reviewer, (token_file, *_logins), _what = MERGE_GATE_SECOND_FAMILY_REVIEWS[args.subcommand]
         return [
             *python,
-            module,
+            "nn.design_to_main.code_review.pull_request_second_family_review",
+            "--reviewer",
+            reviewer,
             str(args.number),
             "--repo",
             args.repo,
@@ -191,9 +213,9 @@ def build_merge_gate_tool_command(args: argparse.Namespace, worktree: Path, home
         ]
     if args.subcommand == "merge":
         return [*python, "nn.design_to_main.merge.pull_request_merge", args.repo, str(args.number), "--app", "nn-merge", *dry_run]
-    if args.subcommand == "needed-reviews":
+    if args.subcommand == "run_reviews":
         return [*python, "nn.design_to_main.code_review.pull_request_needed_reviews", str(args.number), "--repo", args.repo, *dry_run]
-    if args.subcommand == "store-agy-token":
+    if args.subcommand == "store_agy_token":
         return [*python, "nn.identity_and_security.github_account_token_store", *dry_run, "--token_file", str(home / MERGE_GATE_AGY_TOKEN_FILE), "nn-agy"]
     return [*python, "nn.design_to_main.merge.merge_gate.merge_gate_app_keys_validate", *([args.role] if args.role else [])]
 
@@ -235,7 +257,7 @@ def build_merge_gate_lock_name(args: argparse.Namespace) -> str:
 
 def run_merge_gate_setup_step(runner: Runner, cmd: list[str], env: dict[str, str], what: str) -> subprocess.CompletedProcess:
     try:
-        # The launcher's stdin is for the tool alone: store-agy-token's holds a token.
+        # The launcher's stdin is for the tool alone: store_agy_token's holds a token.
         done = runner(cmd, env=env, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=MERGE_GATE_SETUP_TIMEOUT_S, check=False)
     except (OSError, subprocess.TimeoutExpired) as exc:
         raise MergeGateError(f"couldn't {what}: {type(exc).__name__}: {exc}") from None
@@ -288,7 +310,7 @@ def validate_merge_gate_agy_sign_in(runner: Runner, home: Path, env: dict[str, s
             cwd=home,
             capture_output=True,
             text=True,
-            timeout=MERGE_GATE_TIMEOUT_S["validate-agy-sign-in"],
+            timeout=MERGE_GATE_TIMEOUT_S["validate_agy_sign_in"],
             check=False,
         )
     except (OSError, subprocess.TimeoutExpired) as exc:
@@ -308,7 +330,8 @@ def validate_merge_gate_agy_sign_in(runner: Runner, home: Path, env: dict[str, s
 
 
 def run_merge_gate_launch(argv: list[str] | None = None, runner: Runner = subprocess.run, user: str | None = None, home: Path | None = None) -> int:
-    args = build_merge_gate_parser().parse_args(argv)
+    argv = sys.argv[1:] if argv is None else argv
+    args = build_merge_gate_parser().parse_args([read_merge_gate_subcommand(name) for name in argv[:1]] + argv[1:])
     if not hasattr(args, "number"):
         args.number = None
     user = user or pwd.getpwuid(os.geteuid()).pw_name
@@ -317,7 +340,7 @@ def run_merge_gate_launch(argv: list[str] | None = None, runner: Runner = subpro
         return 2
     home = home or Path(pwd.getpwnam(MERGE_GATE_USER).pw_dir)
     try:
-        if args.subcommand in ("review", "review-replay"):
+        if args.subcommand in ("claude_review", "review_replay"):
             check_merge_gate_claude_sign_in(home)
     except MergeGateError as exc:
         print_merge_gate_error(str(exc))
@@ -327,11 +350,10 @@ def run_merge_gate_launch(argv: list[str] | None = None, runner: Runner = subpro
         return 2
     env = build_merge_gate_environment(home)
     if args.subcommand in MERGE_GATE_SECOND_FAMILY_REVIEWS:
-        _module, files, what = MERGE_GATE_SECOND_FAMILY_REVIEWS[args.subcommand]
+        reviewer, files, what = MERGE_GATE_SECOND_FAMILY_REVIEWS[args.subcommand]
         missing = [str(home / path) for path in files if not (home / path).is_file()]
         if missing:
-            reviewer = f"nn-{args.subcommand.removesuffix('-review')}"
-            print_merge_gate_error(f"the gate can't review as {reviewer} yet: {', '.join(missing)} is missing ({what}); tell nn-leader")
+            print_merge_gate_error(f"the gate can't review as nn-{reviewer} yet: {', '.join(missing)} is missing ({what}); tell nn-leader")
             return 2
     lock_dir = home / ".local" / "state" / "nn-merge-gate"
     worktree: Path | None = None
@@ -344,14 +366,20 @@ def run_merge_gate_launch(argv: list[str] | None = None, runner: Runner = subpro
                 raise MergeGateError(
                     f"another {args.subcommand} run{'' if args.number is None else ' for this PR'} is still going; wait for it, then run this again"
                 ) from None
-            if args.subcommand == "validate-agy-sign-in":
+            if args.subcommand == "validate_agy_sign_in":
                 return validate_merge_gate_agy_sign_in(runner, home, env)
             worktree = add_merge_gate_worktree(runner, home, env)
             cmd = build_merge_gate_tool_command(args, worktree, home)
+            old_handler = signal.getsignal(signal.SIGTERM)
+            if args.subcommand == "merge":
+                signal.signal(signal.SIGTERM, pass_merge_stop_on)
             try:
                 done = runner(cmd, env=env, cwd=worktree, timeout=MERGE_GATE_TIMEOUT_S[args.subcommand], check=False)
             except (OSError, subprocess.TimeoutExpired) as exc:
                 raise MergeGateError(f"{args.subcommand} failed to finish: {type(exc).__name__}; check the PR before running it again") from None
+            finally:
+                if args.subcommand == "merge":
+                    signal.signal(signal.SIGTERM, old_handler)
             return done.returncode
     except (MergeGateError, OSError) as exc:
         print_merge_gate_error(str(exc))

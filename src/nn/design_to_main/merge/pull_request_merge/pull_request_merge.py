@@ -32,7 +32,8 @@ GH_TOKEN for this process only and never printed. Output is one JSON object on
 stdout: output_state "merged", "blocked" (with the reasons, nothing changed) or
 "error" (with the reasons), plus "changed", "reasons" and "warnings". Exit 0
 for merged, 1 for blocked, 2 for error. Each failure is also summarized in one
-line on stderr. --dry-run runs every readiness check and the combined test, and
+line on stderr. SIGTERM stops a run that hasn't begun to merge (error, changed false); one that has goes on to its
+end, so that every merge is recorded. --dry-run runs every readiness check and the combined test, and
 reports what it would merge and delete, without calling either.
 """
 
@@ -42,6 +43,7 @@ import fcntl
 import json
 import os
 import re
+import signal
 import subprocess
 import sys
 import time
@@ -51,6 +53,7 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from itertools import islice
 from pathlib import Path
+from types import FrameType
 
 from nn import log_unusual_event
 from nn.common.command_frame__common import ToolArgumentParser, print_tool_output
@@ -114,6 +117,26 @@ class MergeUnknownError(GhError):
     """The merge call got no clear answer, so the PR may have merged."""
 
 
+class MergeStoppedError(Exception):
+    """SIGTERM stopped the run before it merged anything. Not a GhError, which some callers take for GitHub's failure and go on."""
+
+
+class MergeStop:
+    """This process's answer to SIGTERM: it stops until it has begun to merge, and not after that."""
+
+    requested = False
+    merge_begun = False
+
+
+def stop_merge_on_sigterm(_signal_number: int, _frame: FrameType | None) -> None:
+    """The command's SIGTERM handler."""
+    if MergeStop.merge_begun:
+        return
+    signal.signal(signal.SIGTERM, signal.SIG_IGN)  # uv passes on its own SIGTERM, so a second one can come during the cleanup
+    MergeStop.requested = True
+    raise MergeStoppedError
+
+
 @dataclass
 class PullRequestMergeResult:
     output_state: str  # "merged", "blocked" or "error"
@@ -143,7 +166,8 @@ class PullRequestMergeResult:
 def run_gh(args: list[str], env: dict[str, str]) -> str:
     """Run gh with the given environment and return stdout; raise GhError on failure."""
     try:
-        done = subprocess.run(["gh", *args], check=False, capture_output=True, text=True, timeout=60, env=env)
+        # In a process group of its own, so that a stop, which goes to the launcher's whole group, can't cut off a merge call.
+        done = subprocess.run(["gh", *args], check=False, capture_output=True, text=True, timeout=60, env=env, process_group=0)
     except FileNotFoundError as exc:
         raise GhError("gh CLI not found") from exc
     except subprocess.TimeoutExpired as exc:
@@ -229,7 +253,7 @@ def find_merge_blockers(pr: dict, reviews: list[dict], checks: list[dict], *, ch
         else:
             blockers.append(
                 f"{REVIEW_APPROVER_LOGIN}'s latest review asks for changes to an older commit, not the head {head[:7]}: "
-                f"run {MERGE_GATE_COMMAND} needed-reviews {pr['number']}"
+                f"run {MERGE_GATE_COMMAND} run_reviews {pr['number']}"
             )
     other_family_approvers = set(OTHER_FAMILY_APPROVERS) & set(approvers)
     agy = PULL_REQUEST_AGY_REVIEW_TOOL
@@ -244,11 +268,11 @@ def find_merge_blockers(pr: dict, reviews: list[dict], checks: list[dict], *, ch
         pinned = SecondFamilyReviewMarker(head, base, "approve", agy.reviewer.model)
         if parse_second_family_review_marker(agy.name, latest[agy.github_login].get("body")) != pinned:
             other_family_approvers.remove(agy.github_login)
-            unpinned += f"; nn-agy's approval has no marker for this head, base and {agy.reviewer.model}, so run {MERGE_GATE_COMMAND} agy-review {pr['number']} --repo {pr['base']['repo']['full_name']}"
+            unpinned += f"; nn-agy's approval has no marker for this head, base and {agy.reviewer.model}, so run {MERGE_GATE_COMMAND} agy_review {pr['number']} --repo {pr['base']['repo']['full_name']}"
     if not other_family_approvers:
         blockers.append(
             f"no approval of head {head[:7]} from another model family ({' or '.join(OTHER_FAMILY_APPROVERS)}) besides {REVIEW_APPROVER_LOGIN}: "
-            f"run {MERGE_GATE_COMMAND} needed-reviews {pr['number']}{unpinned}"
+            f"run {MERGE_GATE_COMMAND} run_reviews {pr['number']}{unpinned}"
         )
     return blockers
 
@@ -282,10 +306,19 @@ def merge_pull_request(
             return result
         merge_in_turn(result, pr, env, gh)
         log_merge_run(result)
+    except MergeStoppedError:
+        report_stopped_merge(result)
     except (GhError, json.JSONDecodeError, KeyError) as exc:
         result.output_state = "error"
         result.reasons.append(str(exc))
     return result
+
+
+def report_stopped_merge(result: PullRequestMergeResult) -> None:
+    result.output_state = "error"
+    result.reasons = ["the run was stopped before it merged anything"]
+    if result.changed is None:
+        result.reasons = [describe_unknown_merge(result.repo, result.number, "this run was stopped while another run could merge its PR in a group")]
 
 
 def get_merge_state_folder() -> Path:
@@ -298,6 +331,7 @@ def merge_in_turn(result: PullRequestMergeResult, pr: dict, env: dict[str, str],
     folder = get_merge_state_folder() / f"{repo.replace('/', '-')}.waiting"
     note = WaitingNote(number, pr["head"]["sha"], pr["base"]["ref"])
     started = time.monotonic()
+    result.changed = None  # while this run waits, another one can merge the PR
 
     def is_settled() -> bool:
         nonlocal note
@@ -308,6 +342,7 @@ def merge_in_turn(result: PullRequestMergeResult, pr: dict, env: dict[str, str],
         with hold_waiting_note(folder, note) as has_note, hold_merge_lock(repo, started + PULL_REQUEST_MERGE_WAIT_LIMIT_S, is_settled) as is_held:
             result.wait_s = round(time.monotonic() - started, 1)
             if is_held and not (has_note and is_settled()):
+                result.changed = False
                 others = find_waiting_notes(folder, note) if has_note and note.state == "waiting" else []
                 if not (others and merge_group(result, note, others, folder, env, gh)):
                     merge_tested_pull_request(result, pr, env, gh)
@@ -318,7 +353,6 @@ def merge_in_turn(result: PullRequestMergeResult, pr: dict, env: dict[str, str],
             finish_merged_pull_request(result, pr, note.merged_sha, env, gh)
             return
         # Another run may have merged it in this very second, or got no clear answer; no other run merges it from here on.
-        result.changed = None
         try:
             pr = json.loads(gh(["api", f"repos/{repo}/pulls/{number}"], env))
         except (GhError, json.JSONDecodeError) as exc:
@@ -530,6 +564,9 @@ def describe_unknown_merge(repo: str, number: int, problem: str) -> str:
 
 def call_squash_merge(repo: str, number: int, head: str, env: dict[str, str], gh: GhRunner) -> str | None:
     """Squash-merge the PR at this head and return the new commit; raise MergeUnknownError if it may have merged."""
+    if MergeStop.requested:  # a stop during the combined test can end as a failed command there, instead of the exception
+        raise MergeStoppedError
+    MergeStop.merge_begun = True
     tries = 0
     while True:
         try:
@@ -656,6 +693,8 @@ def run_pull_request_merge_cli(argv: list[str] | None = None, gh: GhRunner | Non
             result.reasons = [f"can't mint a token for the GitHub App {args.app}: {exc}"]
         else:
             result = merge_pull_request(args.repo, args.number, token, dry_run=args.dry_run, gh=gh or run_gh)
+    except MergeStoppedError:
+        report_stopped_merge(result)
     except Exception as exc:  # noqa: BLE001 - the required top-level catch: JSON error and exit 2
         result.reasons = [f"unexpected {type(exc).__name__}: {exc}"]
         if not args.dry_run:
