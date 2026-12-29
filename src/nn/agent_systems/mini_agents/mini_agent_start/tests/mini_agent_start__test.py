@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 import subprocess
 from datetime import UTC, datetime
 from pathlib import Path
@@ -89,7 +90,7 @@ def test_pack_is_byte_stable_and_changes_with_its_files(tmp_path: Path) -> None:
 @pytest.mark.parametrize(
     ("over", "needle"),
     [
-        ({"kind": "Code Review"}, "kind must be"),
+        *(({"kind": kind}, rf"(?<![\w-]){kind}(?![\w-])") for kind in ("page__test", "page_", "_page", "Code Review")),
         ({"model": ""}, "model must be"),
         ({"files": ["AGENTS.md", " "]}, "files"),
         ({"model": "--dangerously-skip-permissions"}, "must not start with '-'"),
@@ -105,9 +106,10 @@ def test_pack_is_byte_stable_and_changes_with_its_files(tmp_path: Path) -> None:
         ({"files": ["docs/../../x.md"]}, "with no '..'"),
     ],
 )
-def test_setup_rejects_bad_fields(tmp_path: Path, over: dict, needle: str) -> None:
-    with pytest.raises(MiniAgentStartError, match=needle):
-        read_mini_agent_setup(_setup(tmp_path, **over))
+def test_setup_rejects_bad_fields(tmp_path: Path, capsys, over: dict, needle: str) -> None:
+    runner = FakeRunner()
+    code, out = _run(tmp_path, runner, capsys, setup=_setup(tmp_path, **over))
+    assert code == 2 and re.search(needle, out["reasons"][0]) and runner.calls == []
 
 
 def test_setup_rejects_bad_json_and_missing_file(tmp_path: Path) -> None:
@@ -181,7 +183,7 @@ def test_answered_writes_answer_file_and_feeds_brief_on_stdin(
     if callers_cache_ttl:
         monkeypatch.setenv("CLAUDE_CODE_PROMPT_CACHE_TTL", callers_cache_ttl)
     runner = FakeRunner(stdout=claude_output('{"output_state": "approve", "findings": []}'))
-    code, out = _run(tmp_path, runner, capsys, setup=_setup(tmp_path, files=files, cache_ttl=cache_ttl))
+    code, out = _run(tmp_path, runner, capsys, setup=_setup(tmp_path, kind="cold-read_2", files=files, cache_ttl=cache_ttl))
     assert (code, out["state"], out["output_state"]) == (0, "pass", "answered") and out["answer"]["output_state"] == "approve"
     saved = json.loads((tmp_path / "answer.json").read_text(encoding="utf-8"))
     assert (saved["state"], saved["output_state"]) == ("pass", "answered")
@@ -191,7 +193,7 @@ def test_answered_writes_answer_file_and_feeds_brief_on_stdin(
     assert kwargs["env"]["CLAUDE_CODE_PROMPT_CACHE_TTL"] == (cache_ttl or "5m")
     pack_file = Path(cmd[cmd.index("--system-prompt-file") + 1])
     pack = pack_file.read_text(encoding="utf-8")
-    assert pack.startswith("You are a mini-agent of kind code-review.") and ("Always use worktrees." in pack) is bool(files)
+    assert ("Always use worktrees." in pack) is bool(files)
 
 
 def test_answered_keeps_the_reply_text_before_the_json_block(tmp_path: Path, capsys) -> None:
