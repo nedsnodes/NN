@@ -1,9 +1,8 @@
 [Unit]
-Description=Daily, digest the last 24 hours of failed NN tool calls
+Description=Hourly, digest failed NN tool calls if a search is due
 
 [Timer]
-OnCalendar=*-*-* 15:30:00 UTC
-RandomizedDelaySec=300
+OnCalendar=*-*-* *:45:00
 Persistent=true
 
 [Install]

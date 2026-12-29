@@ -178,7 +178,7 @@ def read_counts(path: Path) -> dict[str, dict[str, Any]]:
     return read_JSON_file(path, dict, "delete it to start the counts again") if path.exists() else {}
 
 
-def build_signs_entry(hits: dict[str, SignHits], counts: dict[str, dict[str, Any]], hours: int) -> str:
+def build_signs_entry(hits: dict[str, SignHits], counts: dict[str, dict[str, Any]], since: datetime) -> str:
     """The part of the digest's message on signs, or "" if there is nothing to look at."""
     back = [h for h in hits.values() if h.sign.fixed and h.count and counts[h.sign.id].get("back_after") != h.sign.fixed.isoformat()]
     costly = [h.sign for h in hits.values() if is_worth_fixing(h.sign, counts[h.sign.id])]
@@ -191,7 +191,7 @@ def build_signs_entry(hits: dict[str, SignHits], counts: dict[str, dict[str, Any
         )
     for h in back:
         lines.append(
-            f"- {h.sign.id}: {h.count} hits in the last {hours} hours, all after its fix. {h.sign.problem} Report: {h.sign.report}. Owner: {h.sign.owner}."
+            f"- {h.sign.id}: {h.count} hits since {since:%m-%d %H:%MZ}, all after its fix. {h.sign.problem} Report: {h.sign.report}. Owner: {h.sign.owner}."
         )
         lines += [f"    {example}" for _, example in h.examples]
         lines.append(f"    uv run --project ~/NN python -m nn.operations.maintenance.root_cause_signs --judged {h.sign.id} right")
@@ -216,18 +216,17 @@ def is_worth_fixing(sign: Sign, count: dict[str, Any]) -> bool:
     return price_over_1000_days(count) > sign.fix_cost
 
 
-def search_and_count(paths: SignPaths, now: datetime, hours: int, dry_run: bool) -> tuple[str, dict[str, int]]:
-    """Search the last hours, add the hits to the counts, and return the entry for the digest and each sign's hits."""
+def search_and_count(paths: SignPaths, since: datetime, now: datetime, dry_run: bool) -> tuple[str, dict[str, int]]:
+    """Search the time from since to now, add the hits to the counts, and return the entry for the digest and each sign's hits."""
     signs = read_signs(paths.signs_file)
-    since = now - timedelta(hours=hours)
     # An empty window is fine: a fix of the last hours has nothing to search yet.
     hits = search_signs(default_roots(paths.home), {s.id: (s, (max(since, s.fixed + OLD_COPY_TIME) if s.fixed else since, now)) for s in signs})
     counts = read_counts(paths.counts_file)  # after the search, so that a judgment saved during it isn't lost
     for sign in signs:
         count = counts.setdefault(sign.id, {"days": 0, "hits": 0, "right": 0, "false_alarms": 0})
-        count["days"] += hours / 24
+        count["days"] += (now - since) / timedelta(days=1)
         count["hits"] += hits[sign.id].count
-    entry = build_signs_entry(hits, counts, hours)
+    entry = build_signs_entry(hits, counts, since)
     for sign in signs:
         if is_worth_fixing(sign, counts[sign.id]):
             counts[sign.id]["cost_reported"] = now.isoformat(timespec="seconds")
@@ -291,7 +290,8 @@ def run_root_cause_signs_cli(argv: list[str] | None = None, paths: SignPaths | N
             record_judgment(paths, *args.judged)
             result = {"output_state": "recorded", "changed": True}
         else:
-            entry, hits = search_and_count(paths, now or datetime.now(UTC), args.hours, dry_run=True)
+            until = now or datetime.now(UTC)
+            entry, hits = search_and_count(paths, until - timedelta(hours=args.hours), until, dry_run=True)
             result = {"output_state": "found" if entry else "nothing_new", "changed": False, "hits": hits, "entry": entry}
     except Exception as error:  # noqa: BLE001
         reason = " ".join(f"{type(error).__name__}: {error}".split())

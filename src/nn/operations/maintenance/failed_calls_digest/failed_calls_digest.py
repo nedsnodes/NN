@@ -1,25 +1,25 @@
-"""Digest a day of failed NN tool calls: group them, find the repeats, and post new ones to maintenance_manager and efficiency_manager.
+"""Digest NN's failed tool calls: group them, find the repeats, and send new ones to maintenance_manager.
 
-Reads every tool call whose result came back with is_error in the last --hours (default 24) of ned-box and Mac NN
-transcripts, through transcript_sweep's parser. Code gives each failure a kind and a signature (the tool or command,
-the kind, and the error with its variable parts removed), and a repeat is a signature seen 2 or more times or from 2
-or more agents. Routine kinds are only counted: lint and test failures (the normal edit loop), permission denials
-(transcript_sweep already flags those) and commands that Claude Code killed as it shut down. A cheap model (the
-failed-calls-digest mini-agent, NN Mini-Agent__hld) then merges signatures that are the same mistake, names each repeat, and suggests a fix: a tool change, or a line in the
-agent's instructions. A repeat that it finds to be no mistake, such as a search without a match, is only logged.
-Its answer is checked against the signatures it was given, and code recounts every repeat.
+An hourly timer starts it, and it searches when failed_calls_digest_pace says so. It then reads every tool call whose result came back with is_error
+in the last 24 hours, or since its last run if that is longer, of ned-box and Mac NN transcripts, through transcript_sweep's parser. Code gives each
+failure a kind and a signature (the tool or command, the kind, and the error with its variable parts removed), and a repeat is a signature seen 2 or
+more times or from 2 or more agents. Routine kinds are only counted: lint and test failures (the normal edit loop), permission denials
+(transcript_sweep already flags those) and commands that Claude Code killed as it shut down. A cheap model (the failed-calls-digest mini-agent, NN
+Mini-Agent__hld) then merges signatures that are the same mistake, names each repeat, and suggests a fix: a tool change, or a line in the agent's
+instructions. A repeat that it finds to be no mistake, such as a search without a match, is only logged. Its answer is checked against the signatures
+it was given, and code recounts every repeat.
 
-A known-repeats file (~/.local/state/nn-agents/maintenance_manager/failed-calls-known.json) keeps a repeat from being
-posted again for KNOWN_KEEP. It holds a key coarser than the signature (build_known_key), and a repeat is new only when
-most of its calls have keys not in it, so a mistake already posted stays quiet when its wording drifts. One message lists the new repeats,
-and the transcripts with lines that couldn't be read, each once until its count changes or KNOWN_KEEP passes. It also
-has what the daily search for the signs of solved root causes (root_cause_signs) finds. None is posted on a day without any of these. maintenance_manager forwards each repeat to its owner. Each run appends one
-line to failed-calls-digest.jsonl in the same folder.
+A known-repeats file (failed-calls-known.json) keeps the model from judging a repeat again for KNOWN_KEEP. It holds a key coarser than the signature
+(build_known_key), so a mistake already judged stays quiet when its wording drifts. One message lists the new repeats, and the transcripts with lines
+that couldn't be read, each once until its count changes or KNOWN_KEEP passes. Once a day it also has what the search for the signs of solved root
+causes (root_cause_signs) finds. maintenance_manager forwards each repeat to its owner, and records with --judged whether one was worth fixing, which
+sets the pace. Each run that searched appends one line to failed-calls-digest.jsonl.
 """
 
 from __future__ import annotations
 
 import json
+import math
 import re
 import subprocess
 import sys
@@ -42,8 +42,10 @@ from nn.agent_systems.named_agents.send_named_agent_message import run_send_name
 from nn.common.atomic_file_write__common import write_file_atomically
 from nn.common.command_frame__common import ToolArgumentParser, print_tool_output
 from nn.common.json_file__common import append_json_line
+from nn.common.reviewed_items__common import RoundResult
+from nn.operations.maintenance.failed_calls_digest.failed_calls_digest_pace import SPENDING_LIMIT_USD, DigestPace, DigestPaths, is_over
 from nn.operations.maintenance.reported_items__common import read_reported_items
-from nn.operations.maintenance.root_cause_signs.root_cause_signs import SIGNS_FILE, SignPaths, search_and_count
+from nn.operations.maintenance.root_cause_signs.root_cause_signs import SignPaths, search_and_count
 from nn.operations.maintenance.transcript_sweep.transcript_sweep import (
     FailedCall,
     default_roots,
@@ -55,11 +57,13 @@ from nn.operations.maintenance.transcript_sweep.transcript_sweep import (
 
 _TOOL_NAME = "failed_calls_digest"
 SENDER = "failed-calls-digest"
-FORWARDER = "maintenance_manager"  # forwards each repeat to its owner, so a digest it didn't get is sent again
-RECIPIENTS = f"{FORWARDER},efficiency_manager"
+RECIPIENT = "maintenance_manager"
+PROGRAM = f"uv run --project ~/NN python -m nn.operations.maintenance.{_TOOL_NAME}"
 REPO_ROOT = Path(__file__).resolve().parents[5]
 SETUP_FILE = Path(__file__).resolve().parent / "failed_calls_digest__mini_agent_setup.json"
-KNOWN_KEEP = timedelta(days=14)  # a repeat still happening two weeks after it was posted is posted again
+KNOWN_KEEP = timedelta(days=14)  # a repeat still happening two weeks after it was judged is judged again
+SHORTEST_LOOK_BACK = timedelta(days=1)  # a mistake counts as a repeat if it was made twice in this time
+SIGNS_WAIT = timedelta(days=1)
 MAX_REPEATS_POSTED = 12
 MAX_SKIPPED_FILES_POSTED = 12
 MAX_CALLS_PER_SIGNATURE = 3  # examples per signature in the model's brief
@@ -283,7 +287,7 @@ def group_failures(failures: list[Failure]) -> dict[str, SignatureGroup]:
     return groups
 
 
-def build_brief(groups: dict[str, SignatureGroup], hours: int) -> str:
+def build_brief(groups: dict[str, SignatureGroup], since: datetime) -> str:
     listed = [
         {
             "signature": g.signature,
@@ -294,8 +298,9 @@ def build_brief(groups: dict[str, SignatureGroup], hours: int) -> str:
         for g in sorted(groups.values(), key=lambda g: (-len(g.failures), g.signature))
     ]
     return (
-        f"Failed tool calls by NN agents in the last {hours} hours, grouped by signature (routine lint, test and permission "
-        "failures are left out). Follow your prompt file, and answer with the JSON object it describes.\n\n" + json.dumps(listed, indent=1, ensure_ascii=False)
+        f"Failed tool calls by NN agents since {since:%Y-%m-%d %H:%MZ}, grouped by signature (routine lint, test and permission "
+        "failures, and repeats judged before, are left out). Follow your prompt file, and answer with the JSON object it describes.\n\n"
+        + json.dumps(listed, indent=1, ensure_ascii=False)
     )
 
 
@@ -311,7 +316,7 @@ class Repeat:
     owner: str
     first_seen: str = ""
     last_seen: str = ""
-    new: bool = True
+    new: bool = True  # needs a fix, or may need one
 
 
 def check_answer(answer: Any, groups: dict[str, SignatureGroup]) -> tuple[list[Repeat], list[str]]:
@@ -380,11 +385,11 @@ def _short_time(stamp: str) -> str:
     return f"{stamp[5:10]} {stamp[11:16]}Z" if len(stamp) >= 16 else stamp
 
 
-def build_entry(repeats: list[Repeat], counts: dict[str, Any], total_calls: int, hours: int, runs_log: Path, logged_at: str) -> str:
+def build_entry(repeats: list[Repeat], counts: dict[str, Any], total_calls: int, since: datetime, runs_log: Path, logged_at: str) -> str:
     new = [r for r in repeats if r.new]
     by_kind = ", ".join(f"{k} {n}" for k, n in counts["by_kind"].items())
     lines = [
-        f"Failed-calls digest, last {hours} hours: {counts['failed_calls']} failed calls of {total_calls}. By kind: {by_kind}. "
+        f"Failed-calls digest since {since:%m-%d %H:%MZ}: {counts['failed_calls']} failed calls of {total_calls}. By kind: {by_kind}. "
         + f"{len(new)} new repeats (the same mistake 2+ times or by 2+ agents):"
     ]
     for r in new[:MAX_REPEATS_POSTED]:
@@ -395,9 +400,10 @@ def build_entry(repeats: list[Repeat], counts: dict[str, Any], total_calls: int,
     if len(new) > MAX_REPEATS_POSTED:
         lines.append(f"- … and {len(new) - MAX_REPEATS_POSTED} more")
     lines.append("Before fixing one, check whether a fix merged after its last call (times are UTC).")
-    lines.append(
-        f"maintenance_manager: forward each to its owner. efficiency_manager: for your waste tally. Full run: {runs_log} (the line with time {logged_at})."
-    )
+    lines.append(f"Forward each to its owner. Full run: {runs_log} (the line with time {logged_at}).")
+    lines.append("Then record whether at least one was worth fixing (found) or none was (empty), because that sets how soon the next search comes:")
+    lines.append(f"    {PROGRAM} --judged {logged_at} found")
+    lines.append(f"    {PROGRAM} --judged {logged_at} empty")
     return "\n".join(lines)
 
 
@@ -418,119 +424,191 @@ Runner = Callable[..., subprocess.CompletedProcess]
 JobRunner = Callable[..., dict]
 
 
-@dataclass
-class DigestPaths:
-    home: Path = field(default_factory=Path.home)
-    signs_file: Path = SIGNS_FILE
-
-    @property
-    def state_folder(self) -> Path:
-        return self.home / ".local" / "state" / "nn-agents" / "maintenance_manager"
-
-    @property
-    def runs_log(self) -> Path:
-        return self.state_folder / "failed-calls-digest.jsonl"
-
-    @property
-    def known_file(self) -> Path:
-        return self.state_folder / "failed-calls-known.json"
-
-    @property
-    def unsent_file(self) -> Path:
-        """The digest FORWARDER didn't get, for the next run to send: its calls will be outside that run's window."""
-        return self.known_file.with_name("failed-calls-digest-unsent.md")
-
-    @property
-    def pack_dir(self) -> Path:
-        return self.home / ".local" / "state" / "nn-agents" / "mini-agent-packs"
-
-
 def load_setup() -> tuple[MiniAgentSetup, MiniAgentContextPack]:
     setup = read_mini_agent_setup(SETUP_FILE)
     return setup, build_mini_agent_context_pack(setup, REPO_ROOT)
 
 
-def run_failed_calls_digest(paths: DigestPaths, now: datetime, hours: int, run: Runner, job_runner: JobRunner, dry_run: bool) -> dict[str, Any]:
-    sweep = sweep_transcripts(default_roots(paths.home), hours * 60, now, include_failed_calls=True)
-    total_calls = sum(t["tool_calls"] for t in sweep["transcripts"])
-    failures = build_failures(sweep["failed_calls"])
-    counts = summarize_counts(failures)
-    groups = group_failures([f for f in failures if f.kind not in ROUTINE_KINDS])
-    known = read_reported_items(paths.known_file, now, KNOWN_KEEP)
-    result: dict[str, Any] = {
-        "dry_run": dry_run,
-        "window": sweep["window"],
-        "tool_calls": total_calls,
-        **counts,
-        "skipped_lines": sweep["skipped_lines"],
-        "warnings": list(sweep["warnings"]),
+def choose_groups_to_judge(failures: list[Failure], known: dict[str, str], last_round: datetime | None) -> dict[str, SignatureGroup]:
+    """The signatures that the model hasn't judged lately. One that failed once comes along, because it can be the same mistake as another, but
+    only in the first round after it."""
+    groups = group_failures([f for f in failures if f.kind not in ROUTINE_KINDS and f.known_key not in known])
+    return {
+        name: group for name, group in groups.items() if group.is_repeat or last_round is None or datetime.fromisoformat(group.failures[-1].time) > last_round
     }
-    repeats: list[Repeat] = []
-    if any(g.is_repeat for g in groups.values()):
-        setup, pack = load_setup()
-        with tempfile.TemporaryDirectory() as empty:
-            job = job_runner(setup, pack, build_brief(groups, hours), cwd=Path(empty), pack_dir=paths.pack_dir)
-        result["model"] = {k: job.get(k) for k in ("model", "cost_usd", "wall_s", "output_state")}
-        if job.get("output_state") == "answered":
-            repeats, warnings = check_answer(job.get("answer"), groups)
-            result["warnings"] += warnings
-        else:
-            repeats, _ = check_answer({"repeats": []}, groups)
-            result["warnings"].append(
-                f"the mini-agent didn't answer ({job.get('output_state')}: {'; '.join(job.get('reasons', []))[:300]}); repeats are listed by signature only"
-            )
+
+
+def judge_groups(groups: dict[str, SignatureGroup], since: datetime, paths: DigestPaths, job_runner: JobRunner, result: dict[str, Any]) -> list[Repeat]:
+    """Ask the model, and put what it cost and what went wrong into result."""
+    setup, pack = load_setup()
+    with tempfile.TemporaryDirectory() as empty:
+        job = job_runner(setup, pack, build_brief(groups, since), cwd=Path(empty), pack_dir=paths.pack_dir)
+    result["model"] = {k: job.get(k) for k in ("model", "cost_usd", "wall_s", "output_state")}
+    if job.get("output_state") == "answered":
+        repeats, warnings = check_answer(job.get("answer"), groups)
+        result["warnings"] += warnings
+    else:
+        repeats, _ = check_answer({"repeats": []}, groups)
+        result["warnings"].append(
+            f"the mini-agent didn't answer ({job.get('output_state')}: {'; '.join(job.get('reasons', []))[:300]}); repeats are listed by signature only"
+        )
     for repeat in repeats:
-        keys = [f.known_key for sig in repeat.signatures for f in groups[sig].failures]
-        mostly_unknown = sum(key not in known for key in keys) * 2 > len(keys)  # a known mistake in new wording stays quiet
-        repeat.new = mostly_unknown and repeat.fix_place != NO_MISTAKE
-    new = [r for r in repeats if r.new]
-    new_skipped = [s for s in sweep["skipped_lines"] if skipped_lines_key(s) not in known]
-    stamp = now.isoformat(timespec="seconds")
-    skipped_entry = build_skipped_lines_entry(new_skipped) if new_skipped else None
-    entry = build_entry(repeats, counts, total_calls, hours, paths.runs_log, stamp) if new else None
-    unsent = paths.unsent_file.read_text(encoding="utf-8") if paths.unsent_file.exists() else ""
+        repeat.new = repeat.fix_place != NO_MISTAKE
+    return repeats
+
+
+@dataclass
+class Message:
+    """What this run has to say, and the keys under which it is remembered, so that it is said only once."""
+
+    known: dict[str, str]  # what was judged or said lately
+    parts: list[str] = field(default_factory=list)
+    keys: list[str] = field(default_factory=list)
+    planned: list[str] = field(default_factory=list)  # for --dry-run
+
+    def add(self, text: str, planned: str, keys: list[str] | None = None) -> None:
+        self.parts.append(text)
+        self.planned.append(planned)
+        self.keys += keys or []
+
+
+def send_message(message: Message, paths: DigestPaths, run: Runner, result: dict[str, Any]) -> None:
+    text = "\n\n".join(message.parts)
+    outcome = run_send_named_agent_message(SENDER, RECIPIENT, text, run)
+    if outcome.reached:
+        paths.unsent_file.unlink(missing_ok=True)
+        return
+    # What it says still counts as known: the kept text has it, so a later run mustn't say it again.
+    write_file_atomically(paths.unsent_file, text, 0o600)
+    reason = f"couldn't send the digest to {RECIPIENT} ({outcome.problem}); the next run sends it, from {paths.unsent_file}"
+    result.update({"output_state": "error", "reasons": [reason]})
+
+
+def search_signs_if_due(paths: DigestPaths, pace: DigestPace, now: datetime, dry_run: bool, message: Message, result: dict[str, Any]) -> None:
+    """Once a day, from the moment where the last search ended, so that no hit counts twice."""
+    last = pace.find_last_signs_search()
+    if last and not is_over(last + SIGNS_WAIT, now):
+        return
+    signs = SignPaths(paths.home, paths.signs_file)
     try:
-        signs_entry, result["sign_hits"] = search_and_count(SignPaths(paths.home, paths.signs_file), now, hours, dry_run)
+        entry, result["sign_hits"] = search_and_count(signs, last or now - SIGNS_WAIT, now, dry_run)
     except Exception as error:  # noqa: BLE001 - the digest must go out without the signs
-        signs_entry = f"The search for signs of solved root causes failed (maintenance_manager: find out why): {type(error).__name__}: {error}"
-        result["warnings"].append(signs_entry)
-    text = "\n\n".join(filter(None, [entry, skipped_entry, signs_entry, unsent and f"From an earlier run, whose message failed:\n{unsent}"]))
-    result.update({"output_state": "posted" if text else "nothing_new", "repeats": [asdict(r) for r in repeats]})
+        problem = f"The search for signs of solved root causes failed: {type(error).__name__}: {error}"
+        result["warnings"].append(problem)
+        if problem not in message.known:
+            message.add(
+                f"{problem}\nFind out why. Until it works again, each search of the digest tries it.", "report that the search for signs failed", [problem]
+            )
+        return
+    message.planned.append(f"add this search to {signs.counts_file}")
+    if entry:
+        message.add(entry, "report what the signs of solved root causes found")
+
+
+def run_failed_calls_digest(paths: DigestPaths, now: datetime, hours: int | None, run: Runner, job_runner: JobRunner, dry_run: bool) -> dict[str, Any]:
+    """hours: search now and look that far back, whatever the pace says."""
+    pace = DigestPace(paths)
+    known = read_reported_items(paths.known_file, now, KNOWN_KEEP)
+    stamp = now.isoformat(timespec="seconds")
+    message = Message(known)
+    result: dict[str, Any] = {"output_state": "nothing_new", "dry_run": dry_run, "warnings": []}
+    round_result: RoundResult | None = None
+    is_search = hours is not None or is_over(pace.find_next_search(), now)
+    if is_search:
+        round_result = search_failed_calls(paths, pace, now, hours, job_runner, dry_run, message, result)
+    elif is_over(pace.find_wait_end(), now):  # only the limit holds the search back
+        end = pace.find_spending_limit_end()
+        text = (
+            f"The failed-calls digest's model calls cost ${SPENDING_LIMIT_USD:g} or more in 24 hours, which is its limit, so it searches again only at "
+            f"{end:%Y-%m-%d %H:%MZ}. That search looks back to the last one, so nothing is lost. If this comes often, find out in {paths.runs_log} what costs so much."
+        )
+        if text not in known:
+            message.add(text, "say that the spending limit is reached", [text])
+    if paths.unsent_file.exists():
+        unsent = paths.unsent_file.read_text(encoding="utf-8")
+        message.add(
+            f"From an earlier run, whose message failed:\n{unsent}", f"send the message that an earlier run couldn't send, then delete {paths.unsent_file}"
+        )
+    if message.parts:
+        result["output_state"] = "posted"
+    elif not is_search:
+        result["output_state"] = "not_due"
     if dry_run:
-        result["planned"] = [f"append a run line to {paths.runs_log}"]
-        if new:
-            result["planned"] += [f"post {len(new)} new repeats to {RECIPIENTS}", f"record their signatures in {paths.known_file}"]
-        if new_skipped:
-            result["planned"].append(f"post {len(new_skipped)} transcripts with unreadable lines to {RECIPIENTS}, and record them in {paths.known_file}")
-        if "sign_hits" in result:
-            result["planned"].append(f"add this search to {SignPaths(paths.home).counts_file}")
-        if signs_entry:
-            result["planned"].append(f"post what the signs of solved root causes found to {RECIPIENTS}")
-        if unsent:
-            result["planned"].append(f"post the digest an earlier run couldn't send to {RECIPIENTS}, then delete {paths.unsent_file}")
-        if text:
-            result["entry"] = text
+        result["planned"] = message.planned
+        if message.parts:
+            result["entry"] = "\n\n".join(message.parts)
         return result
-    if text:
-        outcome = run_send_named_agent_message(SENDER, RECIPIENTS, text, run)
-        if FORWARDER in outcome.sent:
-            paths.unsent_file.unlink(missing_ok=True)
-            if outcome.problem:
-                result["warnings"].append(f"not every recipient got the digest ({outcome.problem})")
-        else:
-            write_file_atomically(paths.unsent_file, text, 0o600)
-            reason = f"couldn't send the digest to {FORWARDER} ({outcome.problem}); the next run sends it, from {paths.unsent_file}"
-            result.update({"output_state": "error", "reasons": [reason]})
-        # Known even if the send failed: the unsent file now holds these repeats and files, so a later run must not list them again.
-        known.update({f.known_key: stamp for r in new for sig in r.signatures for f in groups[sig].failures})
-        known.update({skipped_lines_key(s): stamp for s in new_skipped})
+    if message.parts:
+        send_message(message, paths, run, result)
+    if message.keys:
+        known.update(dict.fromkeys(message.keys, stamp))
         write_file_atomically(paths.known_file, json.dumps(known, indent=1, ensure_ascii=False), 0o600)
-    logged = ("output_state", "window", "tool_calls", "failed_calls", "by_kind", "by_agent", "model", "repeats", "skipped_lines", "sign_hits")
-    append_json_line(paths.runs_log, {"time": stamp, **{k: result.get(k) for k in logged}})
+    if round_result:
+        pace.rounds.set_round_result(stamp, round_result, now)
+    if is_search:
+        logged = ("output_state", "window", "tool_calls", "failed_calls", "by_kind", "by_agent", "model", "repeats", "skipped_lines", "sign_hits")
+        line = {"time": stamp, **{k: result.get(k) for k in logged}}
+        append_json_line(paths.runs_log, line)
+        pace.runs.append(line)
+    next_search = pace.find_next_search()
+    result["next_search_at"] = next_search.isoformat(timespec="seconds") if next_search else None
     return result
 
 
-_EXIT_CODES = {"nothing_new": 0, "posted": 1}
+def search_failed_calls(
+    paths: DigestPaths,
+    pace: DigestPace,
+    now: datetime,
+    hours: int | None,
+    job_runner: JobRunner,
+    dry_run: bool,
+    message: Message,
+    result: dict[str, Any],
+) -> RoundResult | None:
+    """Put what the search finds into message and result, and return the round's result, or None if there was nothing to judge."""
+    since = now - timedelta(hours=hours) if hours is not None else min(now - SHORTEST_LOOK_BACK, pace.find_last_run() or now)
+    sweep = sweep_transcripts(default_roots(paths.home), math.ceil((now - since) / timedelta(minutes=1)), now, include_failed_calls=True)
+    failures = build_failures(sweep["failed_calls"])
+    counts = summarize_counts(failures)
+    total_calls = sum(t["tool_calls"] for t in sweep["transcripts"])
+    result |= {"window": sweep["window"], "tool_calls": total_calls, **counts, "skipped_lines": sweep["skipped_lines"]}
+    result["warnings"] += sweep["warnings"]
+    groups = choose_groups_to_judge(failures, message.known, pace.find_last_round())
+    has_repeat = any(group.is_repeat for group in groups.values())
+    repeats = judge_groups(groups, since, paths, job_runner, result) if has_repeat else []
+    result["repeats"] = [asdict(repeat) for repeat in repeats]
+    message.keys += [f.known_key for repeat in repeats for signature in repeat.signatures for f in groups[signature].failures]
+    new = [repeat for repeat in repeats if repeat.new]
+    if repeats:
+        message.planned.append(f"record {len(repeats)} judged repeats in {paths.known_file}, and the round in {paths.rounds_file}")
+    if new:
+        stamp = now.isoformat(timespec="seconds")
+        message.add(build_entry(repeats, counts, total_calls, since, paths.runs_log, stamp), f"send {len(new)} new repeats to {RECIPIENT}")
+    if skipped := [s for s in sweep["skipped_lines"] if skipped_lines_key(s) not in message.known]:
+        planned = f"report {len(skipped)} transcripts with unreadable lines"
+        message.add(build_skipped_lines_entry(skipped), planned, [skipped_lines_key(s) for s in skipped])
+    search_signs_if_due(paths, pace, now, dry_run, message, result)
+    message.planned.append(f"append a run line to {paths.runs_log}")
+    if not has_repeat:
+        return None
+    return "open" if new else "empty"
+
+
+def record_round_result(paths: DigestPaths, round_id: str, round_result: RoundResult, now: datetime) -> dict[str, Any]:
+    pace = DigestPace(paths)
+    rounds = pace.rounds.rounds
+    if round_id not in rounds:
+        still_open = [name for name, past in rounds.items() if past.result == "open"]
+        reason = f"no round {round_id} is in {paths.rounds_file}. Nothing was recorded. Rounds without a result yet: {', '.join(still_open) or 'none'}"
+        return {"output_state": "refused", "changed": False, "reasons": [reason]}
+    changed = rounds[round_id].result != round_result
+    if changed:
+        pace.rounds.set_round_result(round_id, round_result, now)
+    next_search = pace.find_next_search()
+    return {"output_state": "recorded", "changed": changed, "next_search_at": next_search.isoformat(timespec="seconds") if next_search else None}
+
+
+_EXIT_CODES = {"nothing_new": 0, "not_due": 0, "recorded": 0, "posted": 1, "refused": 1}
 
 
 def run_failed_calls_digest_cli(
@@ -544,21 +622,36 @@ def run_failed_calls_digest_cli(
         tool_name=_TOOL_NAME,
         prog="uv run python -m nn.operations.maintenance.failed_calls_digest",
         description=(
-            "Group the last day's failed tool calls in ned-box and Mac NN transcripts by agent and kind, have a cheap model name the "
-            "repeats (the same mistake 2+ times or by 2+ agents), and post new repeats that need a fix, the number of transcript lines that couldn't be read in each file, and "
-            "what the search for signs of solved root causes finds (root_cause_signs), "
-            "to maintenance_manager and efficiency_manager. "
-            "Exit 0 if there was nothing to post, 1 if new repeats, unreadable lines, signs, or a digest that an earlier run couldn't send, were posted "
-            "(or, with --dry-run, would be), 2 if it could not digest or post."
+            "Group the failed tool calls of the last 24 hours, or since the last run if that is longer, in ned-box and Mac NN transcripts, have a "
+            "cheap model name the repeats (the same mistake 2+ times or by 2+ agents) that it hasn't judged in the last 14 days, and send those that "
+            "need a fix to maintenance_manager. The message also has the number of transcript lines that couldn't be read in each file and, once a "
+            "day, what the search for signs of solved root causes finds (root_cause_signs). It searches only when its wait is over: 1 hour at "
+            "first, twice as long after each round without a real find, half as long after each round with one. "
+            "Exit 0 if there was nothing to send, no search is due, or a round's result was recorded; 1 if something was sent (or, with --dry-run, "
+            "would be), or --judged named an unknown round; 2 if it could not search, send or record."
         ),
     )
-    parser.add_argument("--hours", type=int, default=24, help="how far back to look (default 24)")
-    parser.add_argument("--dry-run", action="store_true", help="digest and show the entry, but write no files and post nothing (the model still runs)")
+    parser.add_argument("--hours", type=int, help="search now, whatever the wait and the spending limit say, and look this far back")
+    parser.add_argument(
+        "--dry-run", action="store_true", help="show the message, but write no files and send nothing (if a search is due, the model still runs)"
+    )
+    parser.add_argument(
+        "--judged", nargs=2, metavar=("ROUND", "RESULT"), help="record that a round, named by its time, was 'found' (a repeat worth fixing) or 'empty'"
+    )
     args = parser.parse_args(argv)
+    if args.hours is not None and args.hours <= 0:
+        parser.error(f"--hours must be positive, got {args.hours}")
+    if args.judged and args.judged[1] not in ("found", "empty"):
+        parser.error(f"RESULT must be found or empty, got {args.judged[1]}")
+    if args.judged and (args.hours is not None or args.dry_run):
+        parser.error("--judged goes with no other option")
+    paths = paths or DigestPaths()
+    now = now or datetime.now(UTC)
     try:
-        if args.hours <= 0:
-            raise ValueError(f"--hours must be positive, got {args.hours}")
-        result = run_failed_calls_digest(paths or DigestPaths(), now or datetime.now(UTC), args.hours, run, job_runner, args.dry_run)
+        if args.judged:
+            result = record_round_result(paths, *args.judged, now)
+        else:
+            result = run_failed_calls_digest(paths, now, args.hours, run, job_runner, args.dry_run)
     except Exception as exc:  # noqa: BLE001
         result = {"output_state": "error", "reasons": [f"{type(exc).__name__}: {exc}"]}
     return print_tool_output(_TOOL_NAME, result, _EXIT_CODES)

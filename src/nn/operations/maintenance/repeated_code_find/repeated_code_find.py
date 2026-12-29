@@ -25,7 +25,8 @@ TOOL_NAME = "repeated_code_find"
 PROGRAM = f"uv run --project ~/NN python -m nn.operations.maintenance.{TOOL_NAME}"
 RECORD_FOLDER = Path(".local/state/nn-agents/maintenance_manager/repeated_code_find")  # in the home folder
 CHECK_VERSION = 1  # raise it when the search or the way of judging changes so that it could find more in code that was judged before
-SHORTEST_WAIT = timedelta(days=7)
+SHORTEST_WAIT = timedelta(days=2)
+FIRST_WAIT = timedelta(days=7)
 MANY_REPEATS = 15  # so many due repeats are worth a round before the wait is over
 VERDICTS = ("merge", "leave_apart")
 EXIT_CODES = {"nothing_due": 0, "recorded": 0, "due_listed": 1, "refused": 1}
@@ -88,7 +89,7 @@ def show_group(group: Group, record: ReviewedItems) -> dict[str, Any]:
 
 
 def show_pace(record: ReviewedItems) -> dict[str, Any]:
-    next_round = record.find_next_round_time(SHORTEST_WAIT)
+    next_round = record.find_next_round_time(shortest_wait=SHORTEST_WAIT, first_wait=FIRST_WAIT)
     return {"next_round_at": next_round.isoformat() if next_round else None, "empty_rounds": record.count_empty_rounds()}
 
 
@@ -96,7 +97,8 @@ def show_pace(record: ReviewedItems) -> dict[str, Any]:
 class DueRound:
     due_repeats: int
     last_round_at: datetime | None
-    command: str  # lists them
+    list_command: str
+    record_command: str
 
 
 def find_due_round(home: Path, now: datetime, *, tests: bool) -> DueRound | None:
@@ -104,12 +106,13 @@ def find_due_round(home: Path, now: datetime, *, tests: bool) -> DueRound | None
     After an empty round, the wait holds however many are due, because the search then finds little that is worth a round."""
     record = _open_record(home, tests)
     due_repeats = sum(len(group.repeats) for group in find_due_groups(home / "NN", record, tests))
-    next_round = record.find_next_round_time(SHORTEST_WAIT)
+    next_round = record.find_next_round_time(shortest_wait=SHORTEST_WAIT, first_wait=FIRST_WAIT)
     wait_is_over = next_round is None or now >= next_round
     if not due_repeats or not (wait_is_over or (due_repeats >= MANY_REPEATS and not record.count_empty_rounds())):
         return None
     last_round_at = max((past.ended_at for past in record.rounds.values()), default=None)
-    return DueRound(due_repeats, last_round_at, f"{PROGRAM} list{' --tests' if tests else ''}")
+    option = " --tests" if tests else ""
+    return DueRound(due_repeats, last_round_at, f"{PROGRAM} list{option}", f"{PROGRAM} record_verdicts FILE{option}")
 
 
 def list_due(repo: Path, record: ReviewedItems, tests: bool) -> dict[str, Any]:
