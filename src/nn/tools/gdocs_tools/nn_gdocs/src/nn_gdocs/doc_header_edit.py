@@ -267,9 +267,9 @@ def plan_header_value(raw: dict[str, Any], pattern: re.Pattern[str], new_text: s
             "the header has the field to change twice; make one of the two first"
             if found
             else "the field to change isn't in a header line that can be edited directly. If a pending suggestion splits a header line, have it accepted or "
-            "rejected first. Otherwise move the field, with its old value, into a line that can be edited directly: one that has a #tag and starts with "
-            "Parent:, Index: or Owner:, or that has only #tags, above any table or horizontal line. Then run the same command again. Don't type the new "
-            "value by hand: the value in Drive would stay unwritten."
+            "rejected first. Otherwise move the field, with its old value, into a line that can be edited directly: one above any table or horizontal line "
+            "that starts with Parent:, Index: or Owner: and has a #tag. If there is only a line of #tags, put the field at its start. Then run the same "
+            "command again. Don't type the new value by hand: the value in Drive would stay unwritten."
         )
     line, m = found[0]
     first, last = m.span(m.lastindex or 0)
