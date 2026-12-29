@@ -377,6 +377,9 @@ def run_merge_gate_launch(argv: list[str] | None = None, runner: Runner = subpro
                 done = runner(cmd, env=env, cwd=worktree, timeout=MERGE_GATE_TIMEOUT_S[args.subcommand], check=False)
             except (OSError, subprocess.TimeoutExpired) as exc:
                 raise MergeGateError(f"{args.subcommand} failed to finish: {type(exc).__name__}; check the PR before running it again") from None
+            finally:
+                if args.subcommand == "merge":
+                    signal.signal(signal.SIGTERM, signal.SIG_IGN)  # so that a late stop can't cut off the clean-up
             return done.returncode
     except (MergeGateError, OSError) as exc:
         print_merge_gate_error(str(exc))
@@ -394,6 +397,7 @@ def run_merge_gate_launch(argv: list[str] | None = None, runner: Runner = subpro
 
 
 if __name__ == "__main__":
-    if os.getpgrp() != os.getpid():
+    # Only merge: in a new group, store_agy_token couldn't read the token from the user's terminal.
+    if sys.argv[1:2] == ["merge"] and os.getpgrp() != os.getpid():
         os.setpgid(0, 0)  # so that pass_merge_stop_on reaches no other launcher that the same shell started
     sys.exit(run_merge_gate_launch())
