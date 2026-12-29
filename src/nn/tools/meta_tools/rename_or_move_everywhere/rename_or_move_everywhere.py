@@ -570,7 +570,10 @@ def names_that_stay(plan: Plan, *, exports_later: bool) -> list[str]:
         if path == AGENTS_MD:
             left.append(f"{path} keeps its file name until the user has said yes to a new one")
         elif path.startswith(WORKFLOWS_STAGED):
-            left.append(f"{path} keeps its file name, because pull_request_workflow_push will move it into {WORKFLOWS} under that name. You need do nothing")
+            left.append(
+                f"{path} keeps its file name, because it may replace the workflow of that name in {WORKFLOWS}. If it is a new workflow that should have the new "
+                "name, rename it by hand now. It goes live only when you run pull_request_workflow_push on the approved pull request (git_and_github_rules, section 1)"
+            )
         elif not path.startswith(WORKFLOWS) and not exports_later:
             left.append(
                 f"{path} is a link that leads old paths to the new place. Leave it for now, because other worktrees, settings and running sessions may still "
