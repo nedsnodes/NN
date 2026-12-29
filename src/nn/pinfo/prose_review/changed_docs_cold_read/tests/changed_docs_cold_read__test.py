@@ -539,6 +539,23 @@ def test_the_limits_of_fast_and_full_reads_are_counted_apart(world):
     assert world.docs_read("full") == names and world.docs_read("fast") == notes[1:]
 
 
+@pytest.mark.parametrize(("kind", "limit"), [("fast", FAST_LIMIT), ("full", FULL_LIMIT)])
+def test_a_later_run_reads_the_docs_left_over_only_once_20_hours_are_over(world, kind: str, limit: int):
+    """Each doc is due for this kind of read alone, so the ones left over get no other read, and stay due."""
+    names = [f"doc_{number:02}__HLD" for number in range(limit + 2)]
+    for name in names:
+        world.texts[name] = text = f"{OLD_LINE}\n{lines(name, 120)}"
+        world.save_snapshot(name, FIRST_READ, OLD_LINE if kind == "fast" else text, full_read_text=text if kind == "fast" else OLD_LINE)
+    world.command("run")
+    assert world.run_next_day()[0] == 0
+    first = world.docs_read(kind)
+    assert len(world.reads) == len(first) == limit
+    for hours_later, expected in ((19, []), (2, sorted({*names} - {*first}))):
+        world.now += timedelta(hours=hours_later)
+        world.reads = []
+        assert world.command("run")[0] == 0 and sorted(world.reads) == [(name, kind) for name in expected]
+
+
 def test_a_failed_full_read_takes_a_place_and_its_doc_gets_the_fast_read(world):
     names = add_docs_due_for_both(world, FULL_LIMIT + 1)
     world.findings[names[3]] = ([comment(f"New line {names[3]} 1", "Who does this?")], [])
