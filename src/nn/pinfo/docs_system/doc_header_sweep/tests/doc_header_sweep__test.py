@@ -1435,7 +1435,7 @@ def test_a_doc_whose_record_is_from_before_links_were_checked_is_read_again(swee
 def test_with_a_state_file_that_cannot_be_used_nothing_is_written_or_sent(sweep: Sweep, damage: bytes | None) -> None:
     """With damage None, the file can't be opened, because it is a folder."""
     sweep.drive.has_wrong_owner("a__HLD")
-    sweep.drive.edit("tools__AA", page(parent="NN__AA", more=USERS_LINK).replace("#raw", "#live"))
+    sweep.drive.edit("tools__AA", page(parent="NN__AA", more=USERS_LINK).replace("#not_user_approved", "#live"))
     if damage is None:
         sweep.state.mkdir()
     else:
