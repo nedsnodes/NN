@@ -992,7 +992,8 @@ def test_marked_and_unmarked_lines_when_their_number_changes(google, apply, tag,
 
 
 # Whole lines that stay the same at the start or the end of the text, while the number of lines changes. Each has: the old lines, the new text, the lines after
-# it, and what is special: a code font for all old lines, in which they have no link, or no preserve_link.
+# it, and what is special: a code font for all old lines, in which they have no link, no preserve_link, or a second change in the same doc_change_list, which
+# replaces Setup by Install, so that only the word tool stays.
 LINES_THAT_STAY = {
     "heading_above": ([("h2", "Setup"), ("text", "old")], "Setup\nnew\nmore", [("h2", "Setup"), ("any", "new"), ("any", "more")], ""),
     "heading_below": ([("text", "old"), ("h2", "Setup")], "new\nmore\nSetup", [("any", "new"), ("any", "more"), ("h2", "Setup")], ""),
@@ -1013,28 +1014,45 @@ LINES_THAT_STAY = {
         "code",
     ),
     "link_not_preserved": ([("h2", "Setup"), ("text", "old")], "Setup\nnew\nmore", [("h2", "Setup"), ("any", "new"), ("any", "more")], "no preserve_link"),
+    "word_of_the_line_changed_too": (
+        [("text", "Setup tool")],
+        "Setup tool\nnew\nmore",
+        [("any", "Install tool"), ("any", "new"), ("any", "more")],
+        "second change",
+    ),
 }
 
 
 @pytest.mark.parametrize(
-    ("write", "case"),
-    [*itertools.product(["edit", "suggest"], LINES_THAT_STAY), ("doc_change_list", "heading_above")],
+    ("write", "case", "tag", "is_second_first"),
+    [
+        *((way, case, "#edit", False) for way in ("edit", "suggest") for case in LINES_THAT_STAY if case != "word_of_the_line_changed_too"),
+        ("doc_change_list", "heading_above", "#edit", False),
+        *(("doc_change_list", "word_of_the_line_changed_too", tag, is_second_first) for tag in ("#edit", "#suggest") for is_second_first in (False, True)),
+    ],
     indirect=["write"],
 )
-def test_lines_that_stay_at_either_end_are_not_touched_when_the_number_of_lines_changes(google, write, case) -> None:
+def test_lines_that_stay_at_either_end_are_not_touched_when_the_number_of_lines_changes(google, write, apply, case, tag, is_second_first) -> None:
     old, new, after, special = LINES_THAT_STAY[case]
-    stay = [words for _, words in old if words in new.splitlines()]
+    stay = ["tool"] if special == "second change" else [words for _, words in old if words in new.splitlines()]
     parts = []
     for kind, words in old:
         line = paragraph(google, kind, words)
-        look = google.text(words, font="Courier New") if special == "code" else google.text(words, link=URL if words in stay else None)
-        parts += [look, line[-1:]]
-    doc = google.add(google.text("Above.\n"), *parts, google.text("End.\n"))
+        for piece in re.split(f"({'|'.join(stay)})", words):
+            parts.append(google.text(piece, font="Courier New") if special == "code" else google.text(piece, link=URL if piece in stay else None))
+        parts.append(line[-1:])
+    doc = google.add(google.text(f"Owner: x · {tag}\n"), *parts, google.text("End.\n"))
     for words in stay:
         doc.comment_on(words, f"comment on {words}", "The user")
     before, view_before, fonts_before = doc.lines(), doc.view(accepted=False), doc.fonts()
     lines_before = {words: copy.deepcopy(doc.tokens[slice(*doc.find(words))]) for words in stay}
-    write("replace", "\n".join(words for _, words in old), new, preserve_link=special != "no preserve_link")
+    find = "\n".join(words for _, words in old)
+    if special == "second change":
+        changes = _replacing((find, new), ("Setup", "Install"))
+        apply(*(reversed(changes) if is_second_first else changes))
+        assert bool(doc.suggestions) == (tag == "#suggest"), doc.suggestions
+    else:
+        write("replace", find, new, preserve_link=special != "no preserve_link")
     _assert_lines(doc, [before[0], *after, before[-1]], before)
     for thread, words in zip(doc.comments, stay, strict=True):
         commented = [token for token in doc.tokens if thread["anchorId"] in token.get("anchors", [])]
