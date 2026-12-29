@@ -536,7 +536,7 @@ def test_keep_warm_fetches_after_any_error_and_a_failed_fetch_changes_nothing_el
         return code, output, " ".join(output["reasons"])
 
     def result(output: dict[str, Any]) -> list[Any]:
-        return [output[field] for field in ("action", "why", "changed", "cost_usd")]
+        return [output.get(field) for field in ("action", "why", "changed", "cost_usd")]
 
     expert.ask("q")
     expert.clock += 45 * 60
