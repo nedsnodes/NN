@@ -103,6 +103,10 @@ def test_check_cold_read_exempts_only_docs_outside_it(folder_in_file, run_comman
     (Path.home() / ".local/state/nn-agents/cold_reads").mkdir(parents=True)
     assert run_command("check_cold_read", NAMED_ID).state == "never"
     assert run_command("check_cold_read", OTHER_ID).state == "exempt"
+    for doc_id, state in ((NAMED_ID, "changed_a_little"), (OTHER_ID, "exempt")):
+        record = {"read_at": "2026-01-01T00:00:00Z", "text": "word " * 20}
+        (Path.home() / f".local/state/nn-agents/cold_reads/{doc_id}.json").write_text(json.dumps(record))
+        assert run_command("check_cold_read", doc_id).state == state
 
 
 @pytest.mark.parametrize(
