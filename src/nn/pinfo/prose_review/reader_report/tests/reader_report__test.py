@@ -24,6 +24,7 @@ from nn.pinfo.prose_review.reader_report.tests.reader_report_trial__common impor
     GUIDE_ACCOUNT_URL,
     GUIDE_ID,
     GUIDE_URL,
+    LOW_TEMP,
     NAMING,
     RED_TEST,
     RULES_FILE,
@@ -32,6 +33,7 @@ from nn.pinfo.prose_review.reader_report.tests.reader_report_trial__common impor
     SKILL,
     SKILL_DOC,
     START,
+    TOP_TEMP,
     UNOWNED,
     WHEEL,
     WHEEL_TEST,
@@ -47,7 +49,9 @@ PAGE_A, PAGE_B, CODE_A, CODE_B = ("page", "A"), ("page", "B"), ("code", "A"), ("
 
 
 @pytest.mark.parametrize(
-    ("where", "kind"), [(RUNBOOK, "page"), (GUIDE, "page"), (GUIDE_URL, "page"), (CAR, "code")], ids=["md file", "title", "URL", "py file"]
+    ("where", "kind"),
+    [(RUNBOOK, "page"), (GUIDE, "page"), (GUIDE_URL, "page"), (CAR, "code"), (LOW_TEMP, "code")],
+    ids=["md file", "title", "URL", "py file", "in a folder temp further down"],
 )
 def test_a_report_is_kept_in_its_group(trial, where, kind):
     """The log also has an event of another program."""
@@ -75,6 +79,7 @@ def test_a_report_is_kept_in_its_group(trial, where, kind):
         pytest.param({"quote": " \n"}, 2, id="a blank quote"),
         pytest.param({"problem": " "}, 2, id="a blank problem"),
         pytest.param({"where": "src/nn/red/no_such_file.py"}, 2, id="no such file"),
+        pytest.param({"where": TOP_TEMP}, 2, id="a file in the folder temp at the top of a worktree"),
         pytest.param({"log_works": False}, 2, id="the log can't be written"),
     ],
 )
@@ -334,8 +339,8 @@ def test_each_owner_gets_one_message_with_its_own_reports(trial):
     reports = [
         ("green_manager", RUNBOOK, "Its header names another agent than the page above.", "A"),
         ("blue_manager", WHEEL, "The nearest of two pages above it counts.", "A"),
-        ("sea_manager", GUIDE, "walrus in its own", "A"),  # only four words of the rules
-        ("code_review_system_manager", "Pool guide", "each  WALRUS in its own", "B"),  # five words, in other capitals and spaces
+        ("sea_manager", GUIDE, "each walrus in its own small pool.", "A"),  # only seven words of the rules
+        ("code_review_system_manager", "Pool guide", "keep  each WALRUS in its own small pool.", "B"),  # eight words, in other capitals and spaces
         ("code_review_system_manager", RULES_FILE, "raise SystemExit", "A"),
         ("pinfo_manager", "Lonely guide", "A doc without an owner.", "B"),
         ("misc_manager", UNOWNED, "The page beside it is above src/nn, so it doesn't count.", "B"),

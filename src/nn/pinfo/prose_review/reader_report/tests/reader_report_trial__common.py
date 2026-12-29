@@ -24,7 +24,9 @@ RULES_FILE = "src/nn/design_to_main/git_and_github/task_to_pull_request/code_wri
 COMMON_PAGE = "src/nn/common/clock__notes.md"  # it names no owner
 COMMON_TEST, RED_TEST = "src/nn/common/tests/clock__test.py", "src/nn/red/tests/doors/car__test.py"
 WHEEL_TEST, GREY_TEST = "src/nn/red/inner/tests/wheel__test.py", "src/nn/grey/tests/fog__test.py"  # blue_test_manager and grey_test_manager don't exist
+LOW_TEMP, TOP_TEMP = "src/nn/red/temp/door.py", "NN-worktrees/blue_manager/temp/draft.py"  # TOP_TEMP is a path from home. Git ignores that folder.
 FILES = {
+    LOW_TEMP: "",
     "NN__AA.md": "Owner: docs_manager\n",
     "src/nn/grey/grey__AA.md": "Owner: grey_manager\n\nParent: NN__AA\n",
     **dict.fromkeys([COMMON_PAGE, COMMON_TEST, RED_TEST, WHEEL_TEST, GREY_TEST], ""),
@@ -75,6 +77,7 @@ class Trial:
             self.write(f"NN/{path}", text)
         (self.home / "NN/.claude").mkdir()
         (self.home / "NN/.claude/skills").symlink_to("../.agents/skills")
+        self.write(TOP_TEMP, "")
         self.write(self.settings, json.dumps({"start": START.isoformat(), "end": END.isoformat()}))
         self.write(".config/nn-agents/nn-agents.json", json.dumps({"agents": {"walrus_manager": {}, "red_test_manager": {}, "nn-lifecycle-trial": {}}}))
         self.docs = {
@@ -97,7 +100,7 @@ class Trial:
 
     def runner(self, cmd, **kwargs):
         if str(cmd[0]) == str(self.home / ".local/share/nn-gdocs-venv/bin/nn-gdocs"):
-            assert cmd[1:4] == ["--account", "claude", "read"]
+            assert cmd[1:4] == ["--account", "claude", "read"] and cmd[5:] == ["--link_addresses"]
             self.on_lookup()
             if any("docs.google.com/document/u/" in item for item in cmd[4:]):  # the real one can't read such an address
                 return nn_gdocs_result(cmd, {"output_state": "error", "reasons": ["Invalid Google Doc ID or URL"]}, 2)
