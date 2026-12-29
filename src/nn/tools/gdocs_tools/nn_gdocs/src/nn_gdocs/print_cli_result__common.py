@@ -33,7 +33,7 @@ def _with_output_state(data: dict[str, Any], state: str = "ok") -> dict[str, Any
 
 def _with_how_to_change(result: WriteResult) -> dict[str, Any]:
     """Return a write's result as the command prints it, with the rules for changing the doc near the top, as in a read."""
-    return {"output_state": result.output_state, "how_to_change": result.how_to_change, **result.model_dump()}
+    return {"output_state": result.output_state, "how_to_change": result.how_to_change, **result.to_dict()}
 
 
 def _is_plain_text_read(args: argparse.Namespace) -> bool:
