@@ -1,6 +1,6 @@
 """Digest NN's failed tool calls: group them, find the repeats, and send new ones to maintenance_manager.
 
-An hourly timer starts it, and it searches when failed_calls_digest_pace says so. It then reads every tool call whose result came back with is_error
+An hourly timer starts it, and it searches when failed_calls_digest_pace__common says so. It then reads every tool call whose result came back with is_error
 in the last 24 hours, or since its last run if that is longer, of ned-box and Mac NN transcripts, through transcript_sweep's parser. Code gives each
 failure a kind and a signature (the tool or command, the kind, and the error with its variable parts removed), and a repeat is a signature seen 2 or
 more times or from 2 or more agents. Routine kinds are only counted: lint and test failures (the normal edit loop), permission denials
@@ -43,7 +43,7 @@ from nn.common.atomic_file_write__common import write_file_atomically
 from nn.common.command_frame__common import ToolArgumentParser, print_tool_output
 from nn.common.json_file__common import append_json_line
 from nn.common.reviewed_items__common import RoundResult
-from nn.operations.maintenance.failed_calls_digest.failed_calls_digest_pace import SPENDING_LIMIT_USD, DigestPace, DigestPaths, is_over
+from nn.operations.maintenance.failed_calls_digest.failed_calls_digest_pace__common import SPENDING_LIMIT_USD, DigestPace, DigestPaths, is_over
 from nn.operations.maintenance.reported_items__common import read_reported_items
 from nn.operations.maintenance.root_cause_signs.root_cause_signs import SignPaths, search_and_count
 from nn.operations.maintenance.transcript_sweep.transcript_sweep import (
@@ -511,14 +511,15 @@ def run_failed_calls_digest(paths: DigestPaths, now: datetime, hours: int | None
     message = Message(known)
     result: dict[str, Any] = {"output_state": "nothing_new", "dry_run": dry_run, "warnings": []}
     round_result: RoundResult | None = None
-    is_search = hours is not None or is_over(pace.find_next_search(), now)
+    wait_is_over = is_over(pace.find_wait_end(), now)
+    limit_end = pace.find_spending_limit_end()
+    is_search = hours is not None or (wait_is_over and (limit_end is None or now >= limit_end))
     if is_search:
         round_result = search_failed_calls(paths, pace, now, hours, job_runner, dry_run, message, result)
-    elif is_over(pace.find_wait_end(), now):  # only the limit holds the search back
-        end = pace.find_spending_limit_end()
+    elif wait_is_over:  # only the limit holds the search back
         text = (
             f"The failed-calls digest's model calls cost ${SPENDING_LIMIT_USD:g} or more in 24 hours, which is its limit, so it searches again only at "
-            f"{end:%Y-%m-%d %H:%MZ}. That search looks back to the last one, so nothing is lost. If this comes often, find out in {paths.runs_log} what costs so much."
+            f"{limit_end:%Y-%m-%d %H:%MZ}. That search looks back to the last one, so nothing is lost. If this comes often, find out in {paths.runs_log} what costs so much."
         )
         if text not in known:
             message.add(text, "say that the spending limit is reached", [text])
@@ -535,6 +536,7 @@ def run_failed_calls_digest(paths: DigestPaths, now: datetime, hours: int | None
         result["output_state"] = "posted"
     elif not is_logged:
         result["output_state"] = "not_due"
+    result["changed"] = bool(message.planned)
     if dry_run:
         result["planned"] = message.planned
         if message.parts:
@@ -646,7 +648,7 @@ def run_failed_calls_digest_cli(
     if args.judged and (args.hours is not None or args.dry_run):
         parser.error("--judged goes with no other option")
     paths = paths or DigestPaths()
-    now = now or datetime.now(UTC)
+    now = (now or datetime.now(UTC)).replace(microsecond=0)  # as the log has it, so that the next search for signs starts exactly where this one ended
     try:
         if args.judged:
             result = record_round_result(paths, *args.judged, now)

@@ -20,7 +20,7 @@ from nn.agent_systems.named_agents.send_named_agent_message import run_send_name
 from nn.common.atomic_file_write__common import write_file_atomically
 from nn.common.command_frame__common import ToolArgumentParser, print_tool_output
 from nn.operations.maintenance.agent_temp_files_delete.agent_temp_files_delete import find_newest_snapshot_start
-from nn.operations.maintenance.failed_calls_digest.failed_calls_digest_pace import DigestPace, DigestPaths
+from nn.operations.maintenance.failed_calls_digest.failed_calls_digest_pace__common import DigestPace, DigestPaths
 from nn.operations.maintenance.maintenance_jobs_check.job_records import (
     LogLine,
     read_last_btrbk_success,

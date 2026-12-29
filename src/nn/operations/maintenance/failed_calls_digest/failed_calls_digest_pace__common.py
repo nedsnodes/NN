@@ -102,6 +102,7 @@ class DigestPace:
 
 
 def is_over(end: datetime | None, now: datetime) -> bool:
+    """Whether a wait is over, or so nearly that the next start would come too late."""
     return end is None or now >= end - EARLY_START
 
 
