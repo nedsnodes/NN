@@ -452,13 +452,18 @@ def test_agy_gets_a_refusal_it_understands(run_command, home, tool):
     assert answer["decision"] == "deny" and answer["reason"]
 
 
-def test_without_the_messages_file_what_is_refused_stays_refused(run_command, home, tmp_path):
+def test_without_the_messages_file_what_is_refused_stays_refused_and_the_rest_goes_ahead(run_command, home, tmp_path):
     folder = tmp_path / "git_and_github"
     shutil.copytree(SCRIPT.parent, folder / SCRIPT.parent.name, ignore=shutil.ignore_patterns("tests", "__pycache__"))
     shutil.copy(SCRIPT.parents[1] / MESSAGES_CODE, folder)
-    for command in ("rm ~/NN/f", "git commit --no-verify -m x"):
-        answer = run_command(bash(home, command), script=folder / SCRIPT.parent.name / SCRIPT.name)["hookSpecificOutput"]
-        assert answer["permissionDecision"] == "deny" and MISSING in answer["permissionDecisionReason"]
+    script = folder / SCRIPT.parent.name / SCRIPT.name
+    for command, value in (("rm ~/NN/f", str(home / "NN/f")), ("git commit --no-verify -m x", "commit")):
+        answer = run_command(bash(home, command), script=script)["hookSpecificOutput"]
+        reason = answer["permissionDecisionReason"]
+        assert answer["permissionDecision"] == "deny" and all(part in reason for part in (MISSING, value, "git_and_github_manager")), reason
+    assert run_command(bash(home, "touch f"), script=script) is None
+    corrected = run_command(bash(home, "rm -f $S/*"), script=script, environ={"CLAUDE_PROJECT_DIR": str(home / MINE)})["hookSpecificOutput"]
+    assert corrected["updatedInput"]["command"] == "rm -f ${S:?}/*" and corrected.get("permissionDecision") != "deny"
 
 
 def test_an_allowed_call_prints_and_logs_nothing_and_the_check_never_runs_the_call(run_command, home):

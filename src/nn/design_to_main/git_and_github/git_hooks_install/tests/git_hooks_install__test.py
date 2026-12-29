@@ -499,14 +499,16 @@ def test_the_refusal_in_the_shared_checkout_moves_the_changes_to_the_agents_work
     (machine.nn / "f").write_text("changed\n")
     (machine.nn / "new").write_text("new\n")
     (machine.nn / "binary").write_bytes(bytes(range(256)))
+    (machine.nn / "strangers").write_text("another agent's stray change\n")
     machine.git(machine.nn, "add", "-A")
     done = machine.git(machine.nn, "commit", "-qm", "x", agent=ME, check=False)
     assert refused(done, "pre-commit") and f"{ME}/TASK" in done.stderr
-    changes = machine.git(machine.nn, "diff", "--cached", "--binary", "HEAD").stdout
-    run_step(machine, done, r"git .*diff HEAD --binary \| .*", machine.nn)
+    mine = "f new gone binary"
+    changes = machine.git(machine.nn, "diff", "--cached", "--binary", "HEAD", "--", *mine.split()).stdout
+    run_step(machine, done, r"git .*diff HEAD --binary -- FILES \| .*", machine.nn, FILES=mine)
     assert machine.git(machine.worktree, "diff", "--cached", "--binary", "HEAD").stdout == changes
-    run_step(machine, done, r"git .*restore --staged --worktree FILES", machine.nn, FILES="f new gone binary")
-    assert not machine.git(machine.nn, "status", "--porcelain").stdout
+    run_step(machine, done, r"git .*restore --staged --worktree FILES", machine.nn, FILES=mine)
+    assert machine.git(machine.nn, "status", "--porcelain").stdout == "A  strangers\n"
 
 
 def test_the_refusal_of_a_merge_in_the_shared_checkout_ends_the_merge(machine):
@@ -1016,7 +1018,23 @@ def test_without_the_messages_file_what_is_refused_stays_refused_and_no_secret_s
     commit_files(machine, **{f"backup{SECRET}.json": SECRET})
     for branch in (f"{ME}/task", f"{ME}/x{SECRET}", f"{OTHER}/x{SECRET}"):
         done = machine.push(f"HEAD:refs/heads/{branch}", check=False)
-        assert refused_for_a_secret(done) and MISSING in done.stderr and not machine.remote(branch)
+        assert refused_for_a_secret(done, "git_and_github_manager") and MISSING in done.stderr and not machine.remote(branch)
+
+
+def test_without_the_messages_file_no_private_name_shows_and_what_is_allowed_goes_on(private_machine):
+    machine = private_machine
+    (machine.nn / CHECK).parents[1].joinpath(MESSAGES).unlink()
+    machine.commit(machine.worktree)
+    machine.push(f"{ME}/task")
+    done = machine.push(f"{ME}/task:refs/heads/{OTHER}/x", agent=None, cwd=machine.nn)
+    assert MISSING in done.stderr and machine.remote(f"{OTHER}/x") == machine.head(machine.worktree)
+    before = machine.remote()
+    commit_files(machine, PRIVATE_NAME, **{f"{PRIVATE_NAME}.txt": PRIVATE_NAME})
+    for branch in (f"{ME}/task", f"{ME}/{PRIVATE_NAME}", f"{OTHER}/{PRIVATE_NAME}"):
+        done = machine.push(f"HEAD:refs/heads/{branch}", check=False)
+        assert refused(done, "pre-push") and MISSING in done.stderr
+        assert PRIVATE_NAME.lower() not in done.stderr.lower()
+    assert machine.remote() == before and not machine.remote(f"{ME}/{PRIVATE_NAME}")
 
 
 def test_with_a_git_older_than_2_36_only_pushes_without_new_commits_go_through(machine, tmp_path):
