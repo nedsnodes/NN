@@ -24,6 +24,8 @@ from nn.pinfo.prose_review.reader_report.tests.reader_report_trial__common impor
     GUIDE_ACCOUNT_URL,
     GUIDE_ID,
     GUIDE_URL,
+    HYPHEN_OWNER,
+    LEADER_PAGE,
     LOW_TEMP,
     NAMING,
     RED_TEST,
@@ -34,6 +36,7 @@ from nn.pinfo.prose_review.reader_report.tests.reader_report_trial__common impor
     SKILL_DOC,
     START,
     TOP_TEMP,
+    UNLISTED_OWNER,
     UNOWNED,
     WHEEL,
     WHEEL_TEST,
@@ -348,11 +351,14 @@ def test_each_owner_gets_one_message_with_its_own_reports(trial):
     check_messages(trial, reports)
 
 
-def test_a_report_on_a_test_or_on_common_code_goes_to_its_owner(trial):
+def test_who_gets_a_report_on_a_test_on_common_code_or_with_an_odd_owner(trial):
     """This home has no code_writer_rules_trial.py, whose rules would otherwise be looked at first."""
     (trial.home / "NN" / RULES_FILE).unlink()
     reports = [
         ("nn-leader", COMMON_PAGE, "A page of common code.", "A"),
+        ("nn-leader", LEADER_PAGE, "Its header says nn_leader.", "B"),
+        ("docs_manager", HYPHEN_OWNER, "Its header says docs-manager.", "B"),
+        ("pinfo_manager", UNLISTED_OWNER, "Its header names an agent that nn-agents.json doesn't list.", "A"),
         ("nn-leader", COMMON_TEST, "A test of common code.", "A"),
         ("red_test_manager", RED_TEST, "The nearest page's agent has a test manager.", "A"),
         ("red_test_manager", WHEEL_TEST, "Only the agent of the next page further up has one.", "B"),
@@ -378,6 +384,19 @@ def test_decisions_are_counted_also_after_the_week(trial):
         trial.call("decide", page[1], "--decision", "fixed")
     assert stopped.value.code == 2 and trial.capsys.readouterr().out == ""
     assert [trial.count(field) for field in ("fixed", "mistaken", "undecided")] == decided
+
+
+@pytest.mark.parametrize("content", [None, "no JSON", "{}"], ids=["missing", "no JSON", "no agents"])
+def test_send_waits_for_a_good_list_of_agents(trial, content):
+    ids = [trial.save(CAR), trial.save(GUIDE)]
+    good = trial.agents_file.read_text(encoding="utf-8")
+    trial.agents_file.unlink()
+    if content:
+        trial.write(trial.agents_file, content)
+    trial.run("send", code=2, state="error")
+    assert trial.messages == []
+    trial.write(trial.agents_file, good)
+    assert sorted(trial.send()) == sorted(ids)
 
 
 def test_a_broken_file_of_what_was_sent_is_an_error_and_stays(trial):
