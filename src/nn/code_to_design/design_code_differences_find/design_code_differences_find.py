@@ -28,7 +28,6 @@ from pathlib import Path
 from typing import Any
 
 from nn.agent_systems.mini_agents.mini_agent_start.mini_agent_start import MINI_AGENT_START_MODULE, read_mini_agent_setup
-from nn.agent_systems.named_agents.named_agent_session_dialog import replace_private_file
 from nn.code_to_design.design_code_differences_find.texts_to_compare import (
     CODE_FOLDER,
     CompareInputError,
@@ -45,6 +44,7 @@ from nn.code_to_design.design_code_differences_find.texts_to_compare import (
     pick_sections,
     split_contract,
 )
+from nn.common.atomic_file_write__common import write_file_atomically
 from nn.common.command_frame__common import COULD_NOT_ANSWER_EXIT_CODE, ToolArgumentParser, print_tool_output
 from nn.common.nn_agents_config__common import nn_agents_config_path, read_nn_agents_config
 from nn.common.nn_gdocs_run__common import run_nn_gdocs
@@ -132,7 +132,7 @@ def change_findings(paths: DesignCodeDifferencesPaths) -> Iterator[list[Finding]
                 before = deepcopy(findings)
                 yield findings
                 if findings != before:
-                    replace_private_file(paths.findings_file, "".join(json.dumps(finding, ensure_ascii=False) + "\n" for finding in findings))
+                    write_file_atomically(paths.findings_file, "".join(json.dumps(finding, ensure_ascii=False) + "\n" for finding in findings), 0o600)
                 return
         if time.monotonic() > give_up_at:
             raise CompareError(f"another run has held {paths.state_folder / 'lock'} for {LOCK_WAIT_S} seconds, so nothing was saved; run the command again")

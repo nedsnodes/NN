@@ -12,7 +12,6 @@ It is a helper of named_agent_start and named_agent_park, not a command.
 from __future__ import annotations
 
 import json
-import os
 import re
 import sys
 import time
@@ -20,6 +19,8 @@ import uuid
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
+
+from nn.common.atomic_file_write__common import write_file_atomically
 
 # A resumed session that dies this soon would probably die again, so the next start is fresh.
 RESUME_MIN_LIFETIME_S = 600
@@ -127,10 +128,7 @@ def write_parked_session_record(record: Path, session_id: str) -> None:
 
 
 def replace_session_record(record: Path, fields: dict[str, object]) -> None:
-    record.parent.mkdir(parents=True, exist_ok=True)
-    temporary = record.with_name(f".{record.name}.{uuid.uuid4().hex}")
-    temporary.write_text(json.dumps(fields) + "\n", encoding="utf-8")
-    os.replace(temporary, record)
+    write_file_atomically(record, json.dumps(fields) + "\n", 0o600)
 
 
 if __name__ == "__main__":
