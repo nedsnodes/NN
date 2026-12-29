@@ -20,6 +20,7 @@ from nn.common.reviewed_items__common import hash_content
 MIN_FUNCTION_NODES = 28  # smaller functions aren't compared
 RUN_LENGTH = 5  # nodes in a row that are compared as one
 COMMON_RUN_FUNCTIONS = 40  # a run that is in more functions than this says nothing
+MIN_RARE_SHARE = 0.25  # of the smaller function's runs: in common, and not such runs
 MIN_SIMILARITY = 0.42  # share of runs in common, of all runs of both
 CONTAINED_SHARE, CONTAINED_NODES = 0.8, 80  # or this share of the smaller function's runs, if it has at least so many nodes
 MIN_BLOCK_NODES, MAX_BLOCK_STATEMENTS = 50, 12
@@ -140,10 +141,13 @@ def _find_similar_functions(functions: list[Function]) -> Iterator[Repeat]:
         for run in function.runs:
             holders[run].append(number)
     in_common = Counter(pair for numbers in holders.values() if len(numbers) <= COMMON_RUN_FUNCTIONS for pair in combinations(numbers, 2))
-    for one, other in (sorted((functions[a], functions[b]), key=lambda function: function.id) for a, b in in_common):
+    for (first, second), rare_runs in in_common.items():
+        one, other = sorted((functions[first], functions[second]), key=lambda function: function.id)
         if one.path == other.path and one.line <= other.end and other.line <= one.end:  # one is inside the other
             continue
         shared, smaller = len(one.runs & other.runs), min(len(one.runs), len(other.runs))
+        if rare_runs < MIN_RARE_SHARE * smaller:
+            continue
         similarity = shared / len(one.runs | other.runs)
         contained = shared >= CONTAINED_SHARE * smaller and min(len(one.shape), len(other.shape)) >= CONTAINED_NODES
         if similarity >= MIN_SIMILARITY or contained:
