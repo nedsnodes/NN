@@ -38,8 +38,8 @@ DEFAULT_CONFIG_PATH = Path.home() / ".config" / "nedsnodes" / "docs-export.json"
 MANIFEST_REL_PATH = Path("src/nn/pinfo/docs_system/docs_export/docs_export_manifest.json")
 # The gate looks here, and in the repo's root, for exports missing from the manifest.
 EXPORT_SEARCH_DIRS = ("docs", "src/nn")
-# Markdown under src/nn that isn't a docs export: plain_text_masters_export writes it.
-NON_EXPORT_SUFFIXES = ("__prompt.md", "__instructions.md")
+# Markdown under src/nn that isn't a docs export: plain_text_masters_export writes the first two kinds, and the third is written in Git.
+NON_EXPORT_SUFFIXES = ("__prompt.md", "__instructions.md", "__messages.md")
 _TOOL_NAME = "docs_export"
 _EXIT_CODES = {"ok": 0, "gate_failed": 1}
 

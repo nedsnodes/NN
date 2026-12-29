@@ -162,7 +162,7 @@ def find_second_family_review_verdict(tool: SecondFamilyReviewTool, reviews: lis
     return verdict
 
 
-def build_second_family_review_body(tool: SecondFamilyReviewTool, answer: dict, head_sha: str, base_ref: str, description: str | None) -> str:
+def build_second_family_review_body(tool: SecondFamilyReviewTool, answer: dict, head_sha: str, base_ref: str, description: str | None, *, models: str) -> str:
     """The GitHub review body, from the answer's checked fields only, with every email address removed. The reviewer's
     text is quoted in fenced blocks and file names in code spans, so it can't forge the marker line or format the page."""
 
@@ -182,7 +182,7 @@ def build_second_family_review_body(tool: SecondFamilyReviewTool, answer: dict, 
             where = f"{finding['file']}:{finding['line']}" if finding.get("line") else finding["file"]
             lines += [f"{n}. `{' '.join(remove_email_addresses(where).replace('`', '').split())}`", "", quote(finding["summary"]), ""]
     lines.append(
-        f"_Read-only review by {tool.agent} ({tool.reviewer.model}) on {head_sha[:7]}, posted by {tool.name} through the merge gate. "
+        f"_Read-only review by {tool.agent} ({models}) on {head_sha[:7]}, posted by {tool.name} through the merge gate. "
         f"pull_request_merge counts an {tool.github_login} approval of the head as the other model family's._"
     )
     lines.append(build_description_line(description))
@@ -237,7 +237,8 @@ def review_pull_request_with_second_family(
     if problems:
         raise SecondFamilyReviewError(f"{tool.agent}'s answer can't be used, so nothing was posted: {'; '.join(problems)[:500]}")
     result.summary, result.findings = answer["summary"], answer["findings"]
-    body = build_second_family_review_body(tool, answer, head, base, pr.get("body"))
+    ran = [outcome.find_model] if outcome.candidates is None else [outcome.find_model, outcome.model]  # no suspicion, no second pass
+    body = build_second_family_review_body(tool, answer, head, base, pr.get("body"), models=", then ".join(dict.fromkeys(ran)))
 
     now = json.loads(gh(["api", f"repos/{repo}/pulls/{number}"]))
     # A request for changes is still worth its author's time after a new commit or the merge. An approval isn't.

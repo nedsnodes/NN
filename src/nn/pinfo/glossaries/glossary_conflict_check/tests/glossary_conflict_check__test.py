@@ -54,20 +54,32 @@ def assert_brief_holds(brief, rows):
 
 class Tool:
     def __init__(self, folder, capsys):
-        self.home, self.capsys = folder / "home", capsys
-        self.home.mkdir()
+        self.home, self.repo, self.capsys = folder / "home", folder / "repo", capsys
+        self.list_glossaries(NN_glossary=FIRST)
         self.paths = {}
         for name, text in {"apples": FIRST, "pears": SECOND, "rowless": "## Empty\nNo table here.\n"}.items():
             self.paths[name] = str(folder / f"{name}.md")
             (folder / f"{name}.md").write_text(text, encoding="utf-8")
-        self.live_text = FIRST
         self.answers = []  # what the mini-agent gives, one for each try
         self.doc_reads, self.given = [], []  # given holds all the text that the mini-agent got, one for each try
         self.briefs = []  # the briefs alone
 
+    def list_glossaries(self, **live):
+        """Makes these the only glossaries in the repo's list, NN_glossary first, each with this text in its live doc."""
+        self.live = live
+        folder, config = self.repo / "src/nn/pinfo/glossaries", self.home / ".config/nn-agents/nn-agents.json"
+        for parent in (folder, config.parent):
+            parent.mkdir(parents=True, exist_ok=True)
+        for name in live:
+            (folder / f"{name}.md").write_text(f"## File\n{HEAD}| file_only | From the file. |\n", encoding="utf-8")
+        listed = [{"file": f"src/nn/pinfo/glossaries/{name}.md", "agent_name_starts": []} for name in live]
+        (folder / "glossaries_list.json").write_text(json.dumps({"glossaries": listed}), encoding="utf-8")
+        config.write_text(json.dumps({"more_glossary_ids": [f"{name}_id" for name in live if name != "NN_glossary"]}), encoding="utf-8")
+
     def nn_gdocs(self, command, **_):
         self.doc_reads.append(command)
-        return subprocess.CompletedProcess(command, 0, json.dumps({"text": self.live_text}), "")
+        title = next((name for name in self.live if f"{name}_id" in command), "NN_glossary")
+        return subprocess.CompletedProcess(command, 0, json.dumps({"title": title, "text": self.live[title]}), "")
 
     def job_runner(self, _setup, pack, brief, **_):
         self.given.append(pack.text + brief)
@@ -76,7 +88,8 @@ class Tool:
 
     def run(self, *options, files=(), stdin=""):
         arguments = [word for name in files for word in ("--file", self.paths[name])]
-        code = main([*arguments, *options], stdin=io.StringIO(stdin), home=self.home, runner=self.nn_gdocs, job_runner=self.job_runner)
+        fakes = {"home": self.home, "repo": self.repo, "runner": self.nn_gdocs, "job_runner": self.job_runner}
+        code = main([*arguments, *options], stdin=io.StringIO(stdin), **fakes)
         return code, json.loads(self.capsys.readouterr().out)
 
 
@@ -108,11 +121,22 @@ def test_a_file_and_stdin_are_compared_together_and_each_conflict_shows_its_two_
 
 
 def test_without_a_file_it_reads_the_live_glossary_with_its_suggestions_accepted(tool):
-    tool.live_text = FIRST.replace("A stop before", "A stop [-SUGGESTED_DEL:before][+SUGGESTED_INS:after]")
+    tool.list_glossaries(NN_glossary=FIRST.replace("A stop before", "A stop [-SUGGESTED_DEL:before][+SUGGESTED_INS:after]"))
     tool.answers = [answered(conflict("e1", "e2"))]
     code, result = tool.run()
     assert code == 1 and result["warnings"] == [] and len(tool.doc_reads) == 1
     assert pairs_of(result) == [{READ_1, ("gate, #gate", "A stop after the merge.")}]
+
+
+def test_without_a_file_all_listed_glossaries_are_compared_and_each_place_starts_with_its_glossary(tool):
+    tool.list_glossaries(NN_glossary=FIRST, sea_glossary=SECOND)
+    tool.answers = [answered(conflict("e1", "e4"), conflict("e2", "e3"))]
+    _, result = tool.run()
+    [brief] = tool.briefs
+    assert_brief_holds(brief, ROWS)
+    places = {entry["meaning"]: entry["place"] for one in result["conflicts"] for entry in one["entries"]}
+    for (_, meaning), name in ((READ_1, "NN_glossary"), (GATE_2, "NN_glossary"), (READ_3, "NN_glossary"), (WAVE_4, "sea_glossary")):
+        assert places[meaning].startswith(name)
 
 
 def test_a_dry_run_runs_no_model(tool):

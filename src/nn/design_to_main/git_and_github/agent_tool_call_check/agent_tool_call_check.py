@@ -47,6 +47,9 @@ import sys
 from datetime import datetime, timezone
 from pathlib import Path
 
+sys.path.append(str(Path(__file__).resolve().parents[1]))  # noqa: TID251 - it runs by its path on the system's python3, without the nn package
+from git_and_github_messages__common import fill_message
+
 AGENT_NAME_VARIABLE = "NN_AGENT_NAME"  # named_agent_start sets it
 SHFMT_TIME_LIMIT_S = 5
 PATCH_FILE = re.compile(r"^\*\*\* (?:Add File|Update File|Delete File|Move to): (.+)$", re.MULTILINE)
@@ -109,11 +112,8 @@ class Checkouts:
         """Why this file must not be changed, or None."""
         if not self.is_shared(path):
             return None
-        return (
-            f"this would change {path}. {self.shared} is the shared checkout, which stays on main and is never edited: other agents and running tools use its files.\n"
-            f"Change your own copy, {self.worktrees / self.me / path.relative_to(self.shared)}, on a branch named {self.me}/TASK.\n"
-            f"If you are undoing a stray change in {self.shared}, use git -C {self.shared} restore FILE, or git -C {self.shared} clean -f FILE for a new file.\n"
-            f"To delete ignored files there, such as a cache: git -C {self.shared} clean -ndX -- PATH lists them, and -fdX instead of -ndX deletes them."
+        return fill_message(
+            "change_in_shared_checkout", file=path, shared=self.shared, own_copy=self.worktrees / self.me / path.relative_to(self.shared), agent=self.me
         )
 
 
@@ -245,13 +245,10 @@ class ShellCheck:
                 continue
             name, *others = [part["Param"]["Value"] for part in self.variables(node["Parts"])]
             if NAMED in unguarded[0][1:]:  # $VAR/$NAME
-                rewrite = f'"${{{name}:?}}"/"${{{others[0]}:?}}" instead of ${name}/${others[0]}, with any wildcard outside the quotes'
+                rewrite = fill_message("rm_rewrite_for_two_variables", name=name, second_name=others[0])
             else:
-                rewrite = f'"${{{name}:?}}"/ instead of ${name}/, with the wildcard outside the quotes, as in "${{{name}:?}}"/*'
-            return (
-                f"if ${name} were empty, this rm could delete from /. Claude Code refuses most such commands too, but only after 2 minutes.\n"
-                f"Write {rewrite}, or write the folder's full path."
-            )
+                rewrite = fill_message("rm_rewrite_for_wildcard", name=name)
+            return fill_message("rm_after_variable", name=name, rewrite=rewrite)
         return None
 
     def variables(self, parts: list) -> list[dict]:
@@ -325,11 +322,7 @@ class ShellCheck:
         verb, rest = arguments[0], [word or "" for word in arguments[1:]]
         if folder is None or not self.checkouts.is_nn(folder) or not self.skips_hooks(verb, rest):
             return None
-        return (
-            f"this git {verb} would skip NN's Git hooks, which stop commits to the wrong branch and pushes that publish a secret.\n"
-            "Run it without --no-verify or -n. If a hook then refuses it, do what its message says.\n"
-            "If you think the hook is wrong, tell git_and_github_manager (the call-agent skill says how), and don't work around it."
-        )
+        return fill_message("git_command_skips_hooks", verb=verb)
 
     @staticmethod
     def skips_hooks(verb: str, rest: list) -> bool:
@@ -442,12 +435,7 @@ def correct_call(call: dict, home: Path, environ, shfmt: str | None, hook_folder
     if not names or check_call({**call, "tool_input": corrected}, home, environ, shfmt, hook_folder):
         return None
     guards = " and ".join(f"${{{name}:?}} instead of ${name}" for name in names)
-    return corrected, (
-        f"NN's agent_tool_call_check corrected this command and didn't stop it: its rm now has {guards}. "
-        "The corrected command is the one that ran, although your call still shows your own text.\n"
-        "If such a variable is empty, the shell stopped there with an error, where the rm could have deleted from /: set the variable before you run it again.\n"
-        "From now on, write the :? yourself."
-    )
+    return corrected, fill_message("rm_corrected", guards=guards)
 
 
 def session_marker(call: dict, home: Path, ending: str) -> Path | None:
@@ -478,12 +466,7 @@ def transcript_search_reminder_or_none(call: dict, home: Path, environ, shfmt: s
     if not TranscriptSearchCheck(command, tree).found or not record_session(marker):
         return None
     run = f"ssh nedlern@ned-box '{TRANSCRIPT_SEARCH}'" if platform == "darwin" else TRANSCRIPT_SEARCH
-    return (
-        f"transcript_search finds words in past sessions in one call, also in the copies of the Mac's sessions: {run} "
-        "(raise --days for older sessions; leave out --agent to search all agents; for a pattern, add --regex and write it in place of WORDS). "
-        "To read what stands around a hit, or a time window of one session, use nn.operations.maintenance.transcript_part_read (see its --help). "
-        "If you need counts or raw records, go on by hand."
-    )
+    return fill_message("transcript_search_reminder", command=run)
 
 
 def half_of_session(session_id: str) -> str:
