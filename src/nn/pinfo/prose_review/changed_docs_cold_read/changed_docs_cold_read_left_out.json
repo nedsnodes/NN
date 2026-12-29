@@ -23,8 +23,7 @@
  "goes_away": [
   "agent_memory_to_docs__HLD",
   "agent_reincarnation__runbook",
-  "agent_session_continuity__HLD",
-  "testing_questions__list"
+  "agent_session_continuity__HLD"
  ],
  "changes_all_the_time": [
   "agent_jobs__list",
