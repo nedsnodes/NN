@@ -340,7 +340,14 @@ def check_citation(
         output["output_state"] = "not_found"
         left_out = [*([f"messages from before {since}"] if since else []), *(["messages that the user didn't write"] if only_user else [])]
         searched = f"The source, without {' and '.join(left_out)}," if left_out else "The source"
-        output["reasons"].append(f"{searched} doesn't contain these words now. Look at it yourself before you rely on the citation.")
+        output["reasons"].append(f"{searched} doesn't contain these words now.")
+        if only_user:
+            output["reasons"].append(
+                "So this citation doesn't show that the user said them. Check first that you copied the words exactly. If you did, ask whoever gave you the citation "
+                "for a better one, and until then act as if the user hadn't said it. Don't drop --only_user or --since to find them: older words, or an agent's, don't count."
+            )
+        else:
+            output["reasons"].append("Look at it yourself before you rely on the citation.")
         if DOC_URL_RE.match(source):
             output["reasons"].append(
                 "The tool can't see a doc's footnotes. It sees a smart chip (a person, date or file) as <chip: WORDS>, so write it like that in a quote that goes over one."
