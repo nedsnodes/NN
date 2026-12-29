@@ -192,3 +192,56 @@ def test_what_others_do_during_a_quick_read_is_kept(tool, meanwhile):
         assert json.loads(tool.snapshot.read_text(encoding="utf-8"))["quick_read_text"] == join(FIRST)
     else:
         assert tool.snapshot.read_bytes() == left[0]
+
+
+# Files of messages
+
+ABOVE = [paragraph(20), paragraph(21)]
+MESSAGES = [
+    ["## Zebra one", paragraph(22), paragraph(23)],
+    ["## Zebra two", paragraph(24), paragraph(25, 500), paragraph(26)],
+    ["## Zebra three", paragraph(27), "```\n## No message\n```", paragraph(28)],
+    ["## Zebra four", paragraph(29)],
+]
+MESSAGE_FILE = [*ABOVE, *(text for message in MESSAGES for text in message)]
+
+
+def edited(paragraphs, *changed):
+    """The file as it was: each of these paragraphs had other words."""
+    return join([f"Old words {paragraphs.index(text)}." if text in changed else text for text in paragraphs])
+
+
+def shown_in(brief):
+    """The numbers of the paragraphs of MESSAGE_FILE that a brief holds."""
+    return [number for number, text in enumerate(MESSAGE_FILE) if text.removeprefix("## ") in brief]
+
+
+@pytest.mark.parametrize("title", ["by its file name", "by --title"])
+def test_each_changed_message_of_a_file_is_read_whole_by_a_reader_of_its_own(tool, title):
+    name, options = ("sea__messages.md", []) if title == "by its file name" else ("new.md", ["--title", "sea__messages"])
+
+    def run(new, old):
+        return tool.start("--file", tool.write(name, new), "--old_file", tool.write("old.md", old), *options)
+
+    ran = run(join(MESSAGE_FILE), edited(MESSAGE_FILE, ABOVE[1], MESSAGES[1][2], MESSAGES[2][3]))
+    assert ran.code == 0 and (ran["places"], ran["readers"], ran["page_reader"]) == (2, 2, False) and ran.page_calls == []
+    assert sorted(shown_in(brief) for brief in ran.calls) == [[5, 6, 7, 8], [9, 10, 11, 12]]
+    ran = run(join(MESSAGE_FILE), edited(MESSAGE_FILE, ABOVE[1]))
+    assert ran.code == 0 and ran.calls == ran.page_calls == []
+    without_message = [*ABOVE, "```\n## No message\n```"]
+    ran = run(join(without_message), edited(without_message, ABOVE[1]))
+    assert ran.code == 2 and ran.calls == ran.page_calls == []
+
+
+def test_a_message_of_a_doc_goes_on_after_a_google_code_block(tool):
+    """A line in the block starts with ## and stands above the changed paragraph."""
+    code = "lamp --on\n## No message\nlamp --off\n"
+    marked = [paragraph(30), "## Zebra one", paragraph(31), "## Zebra two", paragraph(32), code.strip(), paragraph(33), "## Zebra three", paragraph(34)]
+    plain = [text.removeprefix("## ") for text in marked]
+    tool.doc |= {"title": "sea__messages", "text": join(plain)}
+    tool.read_text, tool.code_block = join(marked), code
+    save_snapshot(tool, text=edited(plain, plain[6]))
+    ran = tool.run_doc()
+    assert ran.code == 0 and ran.page_calls == []
+    [brief] = ran.calls
+    assert [text in brief for text in plain] == [False, False, False, True, True, True, True, False, False]
