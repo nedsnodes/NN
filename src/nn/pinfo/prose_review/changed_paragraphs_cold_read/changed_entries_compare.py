@@ -1,6 +1,6 @@
 """When one of NN's glossaries changes, compare its changed entries with all entries of all glossaries, with glossary_conflict_check.
 
-Its conflicts are advice, so a check that fails gives a warning, and the quick read goes on without it.
+Its conflicts are advice, so a check that fails gives a warning, and the read goes on without it.
 """
 
 from __future__ import annotations
@@ -95,7 +95,7 @@ def compare_changed_entries(to_compare: EntriesToCompare, home: Path, job_runner
         conflicts, why_failed = None, f"it couldn't start: {error}"
     if conflicts is None and records and records[-1].get("state") == "timed_out":
         # The mini-agent's own reason says to raise timeout_s, but the time left here decides.
-        why_failed = f"it didn't finish within the {TIME_LIMIT_S} seconds that a quick read gives it"
+        why_failed = f"it didn't finish within the {TIME_LIMIT_S} seconds that changed_paragraphs_cold_read gives it"
     cost_usd = sum(record.get("cost_usd") or 0.0 for record in records)
     return ConflictsFound(conflicts or [], cost_usd, why_failed)
 
