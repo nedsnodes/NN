@@ -5,7 +5,7 @@ table, and prints one JSON object listing the tasks that are open (not $agent_ta
 $agent_task_dropped) and unblocked (every #blocked_by task is done or dropped, or no longer in the table,
 because the rows of finished tasks are deleted). The reserved blocker IDs user, meaning "waits on the user's answer",
 and event, meaning "waits on what the row's next step names", always block. So do a date and a pull request: once nothing
-in the cell blocks any more, agent_task_waits_check sets it to none. It lists the tasks of every owner, only those of
+in the cell blocks any more, due_agent_messages_send sets it to none. It lists the tasks of every owner, only those of
 one --owner, or only those --pickable-by one named agent may take (agent_tasks__runbook, Picking a Task: its
 own rows, plus unclaimed rows at $agent_task_priced or later whose ratio passes: above 4 if either price is an
 estimate, marked "about", and at least 1.5 if neither is). Blockers are resolved against the whole table before the
@@ -193,7 +193,7 @@ def _find_blocker_error(blocker: str, task_id: str) -> str | None:
         return None
     return (
         f'Task {task_id}: #blocked_by holds "{blocker}", which is not a kebab-case task ID, user, event, a pull request such as PR-700, '
-        "or a date such as 2027-01-02 or 2027-01-02T14:00. Fix it in the doc."
+        "or a date such as 2027-01-02 or 2027-01-02T14:00. Fix it in the Google Doc agent_tasks__list."
     )
 
 
@@ -201,21 +201,23 @@ def _parse_agent_task_row(cells: list[str], line_number: int) -> AgentTask:
     if len(cells) != len(AGENT_TASKS_TABLE_HEADER):
         raise AgentTasksError(
             f"Line {line_number} of agent_tasks__list, which begins with {_unlink(cells[0])!r}, has {len(cells)} cells, not {len(AGENT_TASKS_TABLE_HEADER)}. "
-            "Fix that row in the doc (a stray | or a missing cell), then run this tool again."
+            "Fix that row in the Google Doc agent_tasks__list (a stray | or a missing cell), then run this tool again."
         )
     raw_id, title, raw_owner, raw_state, raw_blocked_by, raw_savings, raw_cost, next_step = cells
     task_id = _unlink(raw_id)
     if not _TASK_ID_RE.match(task_id) or _PULL_REQUEST_OR_DATE_FORM_RE.fullmatch(task_id):
         raise AgentTasksError(
             f'Line {line_number}: task ID "{task_id}" is not a kebab-case ID (lowercase letters, digits and single hyphens, '
-            "with at least one letter, and not in the form of a pull request or a date). Fix it in the doc."
+            "with at least one letter, and not in the form of a pull request or a date). Fix it in the Google Doc agent_tasks__list."
         )
     owner = _unlink(raw_owner)
     if not owner:
         raise AgentTasksError(f'Task {task_id}: Owner is blank. Write a named agent from agents_roster, or "unclaimed".')
     state = _unlink(raw_state).removeprefix("$")
     if _unlink(raw_state) != f"${state}" or state not in AGENT_TASK_STATES:
-        raise AgentTasksError(f'Task {task_id}: $task_progress "{raw_state}" is not one of {", ".join("$" + s for s in AGENT_TASK_STATES)}. Fix it in the doc.')
+        raise AgentTasksError(
+            f'Task {task_id}: $task_progress "{raw_state}" is not one of {", ".join("$" + s for s in AGENT_TASK_STATES)}. Fix it in the Google Doc agent_tasks__list.'
+        )
     blocked_by_cell = _unlink(raw_blocked_by)
     if blocked_by_cell.lower() in _NO_BLOCKERS:
         blocked_by: tuple[str, ...] = ()
@@ -224,7 +226,7 @@ def _parse_agent_task_row(cells: list[str], line_number: int) -> AgentTask:
     savings = _parse_price(_unlink(raw_savings), task_id, "NN_savings")
     cost = _parse_price(_unlink(raw_cost), task_id, "NN_cost")
     if (savings is None) != (cost is None):
-        raise AgentTasksError(f"Task {task_id}: fill in both NN_savings and NN_cost, or leave both blank. Fix it in the doc.")
+        raise AgentTasksError(f"Task {task_id}: fill in both NN_savings and NN_cost, or leave both blank. Fix it in the Google Doc agent_tasks__list.")
     if savings is None and state not in AGENT_TASK_MAYBE_UNPRICED_STATES:
         raise AgentTasksError(
             f"Task {task_id} is ${state} but has no price; every task past $agent_task_proposed needs NN_savings and NN_cost, unless it is done or dropped. Fill them in."
@@ -260,7 +262,7 @@ def read_agent_tasks_table(text: str) -> AgentTasksTable:
     if header_index is None:
         raise AgentTasksError(
             "No task table found in agent_tasks__list: no table has the header row "
-            f"| {' | '.join(AGENT_TASKS_TABLE_HEADER)} | (case ignored). Restore that header row in the doc, then run this tool again."
+            f"| {' | '.join(AGENT_TASKS_TABLE_HEADER)} | (case ignored). Restore that header row in that Google Doc, then run this tool again."
         )
     tasks: list[AgentTask] = []
     errors: list[str] = []
@@ -282,11 +284,14 @@ def read_agent_tasks_table(text: str) -> AgentTasksTable:
     ids = [task.task_id for task in tasks]
     duplicates = sorted({task_id for task_id in ids if ids.count(task_id) > 1})
     if duplicates:
-        errors.append(f"Task IDs must be unique, but {', '.join(duplicates)} appear more than once. Rename one of each in the doc.")
+        errors.append(f"Task IDs must be unique, but {', '.join(duplicates)} appear more than once. Rename one of each in the Google Doc agent_tasks__list.")
         bad_ids.update(duplicates)
     for reserved in AGENT_TASK_RESERVED_BLOCKERS:
         if reserved in ids:
-            errors.append(f'"{reserved}" is reserved for #blocked_by and cannot be a task ID. Rename that task.')
+            errors.append(
+                f'Task ID "{reserved}" in agent_tasks__list is reserved for #blocked_by. '
+                "Give that task another ID in kebab-case (lowercase letters, digits and single hyphens)."
+            )
             bad_ids.add(reserved)
     tasks_with_bad_blockers = [task for task in tasks if task.blocker_errors and task.task_id not in bad_ids]
     bad_ids.update(task.task_id for task in tasks_with_bad_blockers)
@@ -373,7 +378,11 @@ def find_agent_tasks_next_unblocked(
             next_move = f" Clear a blocker that is your own job; otherwise {park}" if pickable_by else ""
             result.reasons.append(f"No open, unblocked task for {whose}. Blocked: {detail}.{next_move}")
         else:
-            next_move = f"Propose a task there, or {park}" if pickable_by else "Pick an unclaimed task or propose one there."
+            pick = (
+                'In that Google Doc, pick a task whose Owner is "unclaimed" by the rules of agent_tasks__runbook, section "Picking a Task", '
+                "and write your agent name as its Owner, or propose a new task there."
+            )
+            next_move = f"Propose a task there, or {park}" if pickable_by else pick
             result.reasons.append(f"No open task for {whose} in agent_tasks__list. {next_move}")
     return result
 
