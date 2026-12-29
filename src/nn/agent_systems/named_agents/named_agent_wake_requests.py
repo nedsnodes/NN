@@ -46,7 +46,7 @@ def read_wake_requests(folder: Path, now_ts: float) -> list[WakeRequest]:
         except FileNotFoundError:
             continue  # its hook has just withdrawn it
         except (ValueError, KeyError, TypeError) as error:
-            log_unusual_event("0e7e94fe564973bd7904db18fe1c68a3", "unexpected", "A wake request isn't one that the hook writes", error)
+            log_unusual_event("0e7e94fe564973bd7904db18fe1c68a3", "file_unusable", "A wake request isn't one that the hook writes", error)
             expired = True  # not written by the hook, which writes whole files
         if expired:
             file.unlink(missing_ok=True)

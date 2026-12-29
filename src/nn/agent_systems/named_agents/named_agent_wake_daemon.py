@@ -119,7 +119,9 @@ def alert_config_unusable(problem: str, agents: dict[str, str], state_file: Path
         write_file_atomically(alert_config, json.dumps({"agents": {name: {"github_account": account} for name, account in agents.items()}}), 0o600)
     except OSError as error:
         log(f"can't write {alert_config}, so no manager is told: {error}")
-        log_unusual_event("6ebe04e3fa071dc990fb3c44f3c5f06a", "warning", "The wake daemon can't write the config for its alert, so no manager is told", error)
+        log_unusual_event(
+            "6ebe04e3fa071dc990fb3c44f3c5f06a", "file_unusable", "The wake daemon can't write the config for its alert, so no manager is told", error
+        )
         return
     text = f"{TOOL_NAME} goes on with the agents it already knew, because it can't use the changed config. Correct the file: it is then read at once. {problem}"
     start_named_agent_alert(DAEMON_ALERT_SENDER, text, alert_config, log, run=run)

@@ -211,7 +211,7 @@ def _valid_saved_token(raw: dict[str, object]) -> SavedToken | None:
         saved = SavedToken(token, datetime.strptime(expiry.rstrip("Z").split(".")[0], "%Y-%m-%dT%H:%M:%S").replace(tzinfo=UTC))
         return saved if saved.valid else None
     except (ValueError, OverflowError) as error:
-        log_unusual_event("8e7d9b9f6dc4a30b40f1dce1e887b1a7", "unexpected", "The expiry in a saved sign-in isn't a time", error)
+        log_unusual_event("8e7d9b9f6dc4a30b40f1dce1e887b1a7", "data_in_wrong_form", "The expiry in a saved sign-in isn't a time", error)
         return None
 
 

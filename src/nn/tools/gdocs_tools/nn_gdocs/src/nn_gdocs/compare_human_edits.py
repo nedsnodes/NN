@@ -41,7 +41,7 @@ def _version_delta(prev_version: str | None, curr_version: str | None) -> int | 
     try:
         return int(curr_version) - int(prev_version)
     except ValueError as error:
-        log_unusual_event("f19aede04c168dabdf35e74bd97e5f27", "unexpected", "A version that Drive gives for a doc isn't a number", error)
+        log_unusual_event("f19aede04c168dabdf35e74bd97e5f27", "data_in_wrong_form", "A version that Drive gives for a doc isn't a number", error)
         return None
 
 

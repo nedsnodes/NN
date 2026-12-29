@@ -1274,7 +1274,7 @@ class GoogleDocsClient:
                 values: dict[str, Any] = {"status": resp.status_code} if resp is not None else {}
                 if reasons:
                     values["reason"] = reasons[0]
-                log_unusual_event("0a35f176ff8addbbb4b36ce0c2dc0fc1", "warning", "Drive's HTML export of a doc failed", error, **values)
+                log_unusual_event("0a35f176ff8addbbb4b36ce0c2dc0fc1", "outside_service_failed", "Drive's HTML export of a doc failed", error, **values)
             raise
         return resp.text
 
