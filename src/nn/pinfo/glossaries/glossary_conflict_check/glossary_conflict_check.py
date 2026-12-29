@@ -10,10 +10,11 @@ A mini-agent reads all entries at once and lists the pairs that conflict:
     easily_confused  an agent would take one for the other and do something wrong
 Without --file it reads NN_glossary from its Google Doc, as if every pending suggestion were accepted. With --file it reads
 the files instead, all together, one glossary in each. --term compares only that term, with all others: use it for a term
-that you add or change. The findings are advice: read both entries before you change one. A run takes about a minute and
-costs about $0.20 at list prices. The output is one JSON object. Its
-conflicts have a verdict, the two entries with their names, place (glossary and section) and meaning, what_goes_wrong and
-fix. own_terms counts the terms of each section, without #tags, $states and file subtypes.
+that you add or change. A mini-agent that fails or gives no usable answer is started once more. The findings are advice:
+read both entries before you change one. A run takes about a minute and costs about $0.20 at list prices.
+The output is one JSON object. Its conflicts have a verdict, the two entries with their names, place (glossary and
+section) and meaning, what_goes_wrong and fix. own_terms counts the terms of each section, without #tags, $states and
+file subtypes.
 """
 
 from __future__ import annotations
@@ -28,7 +29,7 @@ from collections import Counter
 from collections.abc import Callable, Collection, Sequence
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
+from typing import Any, TextIO
 
 from nn.agent_systems.mini_agents.mini_agent_start.mini_agent_start import MiniAgentContextPack, MiniAgentSetup, read_mini_agent_setup, run_mini_agent_job
 from nn.common.command_frame__common import ToolArgumentParser, print_tool_output
@@ -87,7 +88,11 @@ def read_answer(record: dict[str, Any], entries: Sequence[GlossaryEntry], only: 
     """The conflicts that the mini-agent lists; raise UnusableAnswerError if one of them hasn't the form that the prompt asks for."""
     answer = record.get("answer")
     if record.get("output_state") != "answered" or not isinstance(answer, dict):
+        if record.get("output_state") == "unparsed_answer":  # its reasons tell the caller to change the brief, which only this tool writes
+            raise UnusableAnswerError("its reply held no JSON object with an output_state")
         raise UnusableAnswerError("; ".join(record.get("reasons") or []) or f"it ended as {record.get('output_state')}")
+    if answer.get("output_state") != "answered":
+        raise UnusableAnswerError(f"its answer has the output_state {answer.get('output_state')}, not answered")
     items = answer.get("conflicts")
     if not isinstance(items, list):
         raise UnusableAnswerError("its answer has no list conflicts")
@@ -135,16 +140,17 @@ def show_conflict(conflict: Conflict) -> dict[str, Any]:
 
 def build_parser() -> argparse.ArgumentParser:
     parser = ToolArgumentParser(tool_name=TOOL_NAME, description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("--file", type=Path, action="append", default=[], help="a glossary to read instead of NN_glossary; repeat for several")
+    parser.add_argument("--file", action="append", default=[], help="a glossary to read instead of NN_glossary, or - for stdin; repeat for several")
     parser.add_argument("--term", action="append", default=[], help="compare only this term, as its row writes it; repeat for several")
     parser.add_argument("--dry_run", action="store_true", help="only count the entries, and run no mini-agent")
     return parser
 
 
-def _run(args: argparse.Namespace, *, home: Path, runner: Callable[..., subprocess.CompletedProcess], job_runner: JobRunner) -> dict[str, Any]:
-    warnings: list[str] = []
+def _run(
+    args: argparse.Namespace, *, stdin: TextIO, home: Path, runner: Callable[..., subprocess.CompletedProcess], job_runner: JobRunner, warnings: list[str]
+) -> dict[str, Any]:
     if args.file:
-        glossaries = [(file.stem, file.read_text(encoding="utf-8")) for file in args.file]
+        glossaries = [("stdin", stdin.read()) if file == "-" else (Path(file).stem, Path(file).read_text(encoding="utf-8")) for file in args.file]
     else:
         glossary = read_glossary(TOOL_NAME, account="claude", nn_gdocs=home / NN_GDOCS, runner=runner, warnings=warnings)
         glossaries = [("NN_glossary", glossary.text)]
@@ -166,15 +172,20 @@ def _run(args: argparse.Namespace, *, home: Path, runner: Callable[..., subproce
 def main(
     argv: Sequence[str] | None = None,
     *,
+    stdin: TextIO | None = None,
     home: Path | None = None,
     runner: Callable[..., subprocess.CompletedProcess] = subprocess.run,
     job_runner: JobRunner = run_mini_agent_job,
 ) -> int:
-    args = build_parser().parse_args(argv)
+    parser = build_parser()
+    args = parser.parse_args(argv)
+    if args.file.count("-") > 1:
+        parser.error("--file - can be given only once, because there is only one stdin")
+    warnings: list[str] = []
     try:
-        output = _run(args, home=home or Path.home(), runner=runner, job_runner=job_runner)
+        output = _run(args, stdin=stdin or sys.stdin, home=home or Path.home(), runner=runner, job_runner=job_runner, warnings=warnings)
     except Exception as error:  # noqa: BLE001
-        output = {"output_state": "error", "reasons": [str(error) or type(error).__name__]}
+        output = {"output_state": "error", "reasons": [str(error) or type(error).__name__], "warnings": warnings}
     return print_tool_output(TOOL_NAME, output, EXIT_CODES)
 
 
