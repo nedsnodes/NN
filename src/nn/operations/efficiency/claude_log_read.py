@@ -6,7 +6,12 @@ as several records (one per content block) that share message.id and
 requestId, so each request is counted once, using its last record.
 
 Context filled after a request is its whole input: input_tokens +
-cache_creation_input_tokens + cache_read_input_tokens. Subagent requests
+cache_creation_input_tokens + cache_read_input_tokens. When the agent calls
+the advisor tool, one record holds several requests, listed in
+usage.iterations: the main model's (type "message"), which the record's own
+counts add up, and the advisor's, which they leave out. The advisor's count
+toward tokens spent, and the context is that of the main model's last one.
+Subagent requests
 (isSidechain) have their own context, so they count toward tokens spent but
 not toward context. Claude Code keeps them in files of their own, in a folder
 beside the transcript (SESSION-ID/subagents/, at any depth); older versions
@@ -20,6 +25,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
+from nn.common.claude_api_price__common import list_extra_requests
 from nn.operations.efficiency.run_record__common import (
     HarnessLogError,
     HarnessLogReading,
@@ -61,19 +67,17 @@ def read_claude_log(path: Path) -> HarnessLogReading:
     model = ""
     for request in requests.values():
         usage, where = request["usage"], request["where"]
-        uncached = log_count(usage, "input_tokens", where)
-        write = log_count(usage, "cache_creation_input_tokens", where)
-        read = log_count(usage, "cache_read_input_tokens", where)
-        totals["input"] += uncached
-        totals["write"] += write
-        totals["read"] += read
-        totals["output"] += log_count(usage, "output_tokens", where)
+        for spent in [usage, *(extra for _, extra in list_extra_requests(request["model"], usage))]:
+            totals["input"] += log_count(spent, "input_tokens", where)
+            totals["write"] += log_count(spent, "cache_creation_input_tokens", where)
+            totals["read"] += log_count(spent, "cache_read_input_tokens", where)
+            totals["output"] += log_count(spent, "output_tokens", where)
         details = usage.get("output_tokens_details")
         if isinstance(details, dict) and details.get("thinking_tokens") is not None:
             has_thinking = True
             totals["thinking"] += log_count(details, "thinking_tokens", where)
         if not request["sidechain"]:
-            filled.append(uncached + write + read)
+            filled.append(_context_filled(usage, where))
             model = request["model"] or model
     if not filled:
         raise HarnessLogError(f"{path}: only subagent requests; no main-session context to measure")
@@ -97,6 +101,12 @@ def read_claude_log(path: Path) -> HarnessLogReading:
         window=None,
         source_log=str(path),
     )
+
+
+def _context_filled(usage: dict, where: str) -> int:
+    main_requests = [entry for entry in usage.get("iterations") or [] if entry.get("type") == "message"]
+    last = main_requests[-1] if len(main_requests) > 1 else usage
+    return sum(log_count(last, key, where) for key in ("input_tokens", "cache_creation_input_tokens", "cache_read_input_tokens"))
 
 
 def _usage_request(record: dict, where: str) -> dict | None:

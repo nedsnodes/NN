@@ -21,8 +21,22 @@ _RATES: dict[str, tuple[float, float, float]] = {
 }
 
 
+def list_extra_requests(model: str | None, usage: dict[str, Any]) -> list[tuple[str | None, dict[str, Any]]]:
+    """The model and usage of each request behind a response that the usage block's own counts leave out.
+
+    Those counts add up only the requests of type "message" in usage.iterations. A call of Claude Code's advisor
+    tool is an entry of its own there, with type "advisor_message", its own model and its own tokens.
+    """
+    entries = usage.get("iterations") or []
+    return [(entry.get("model") or model, entry) for entry in entries if entry.get("type") != "message"]
+
+
 def price_turn(model: str | None, usage: dict[str, Any]) -> float:
-    """Dollar cost of one API request from its usage block; 0 for unknown or synthetic models."""
+    """Dollar cost of one API response from its usage block, calls of the advisor included; an unknown or synthetic model costs 0."""
+    return sum(_price_request(*request) for request in [(model, usage), *list_extra_requests(model, usage)])
+
+
+def _price_request(model: str | None, usage: dict[str, Any]) -> float:
     key = next((k for k in sorted(_RATES, key=len, reverse=True) if model and model.startswith(k)), None)
     if key is None:
         return 0.0
