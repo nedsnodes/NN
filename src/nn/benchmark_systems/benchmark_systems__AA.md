@@ -2,7 +2,7 @@ Owner: benchmark_systems_manager
 
 Parent: [NN\_\_AA](../../../NN__AA.md)
 
-Read to use: [NN\_principles](../common/docs/NN_principles.md) · [efficiency\_\_AA](../operations/efficiency/efficiency__AA.md) (how tokens and context are measured)
+Read to use: [NN\_\_AA](../../../NN__AA.md) · [efficiency\_\_AA](../operations/efficiency/efficiency__AA.md) (how tokens and context are measured)
 
 Read to change: [mini\_agents\_\_HLD](../agent_systems/mini_agents/docs/mini_agents__HLD.md) · [peer\_agents\_\_HLD](../agent_systems/coordination/peer_agents/docs/peer_agents__HLD.md)
 

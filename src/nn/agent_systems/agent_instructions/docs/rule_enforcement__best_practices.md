@@ -2,7 +2,7 @@ Owner: tools_manager
 
 Parent: [agent\_instructions\_\_AA](../agent_instructions__AA.md)
 
-To use or change agent\_instructions, read: [NN\_principles](../../../common/docs/NN_principles.md) · [pinfo\_\_runbook](../../../pinfo/docs/pinfo__runbook.md) · [agent\_context\_loading\_\_best\_practices](./agent_context_loading__best_practices.md)
+To use or change agent\_instructions, read: [NN\_\_AA](../../../../../NN__AA.md) · [pinfo\_\_runbook](../../../pinfo/docs/pinfo__runbook.md) · [agent\_context\_loading\_\_best\_practices](./agent_context_loading__best_practices.md)
 
 To change how agent\_instructions itself works (its rules, code or tests), also read: [agent\_instructions\_\_HLD](./agent_instructions__HLD.md) · changed\_files\_check\_\_HLD (Drive only)
 
@@ -10,9 +10,9 @@ To change how agent\_instructions itself works (its rules, code or tests), also 
 
 How to build a check that gets agents to follow a rule: with `undo_and_fix`, which corrects a mistake once it has happened, or `block_and_retry`, which stops it before it happens. For whoever designs or changes such a check.
 
-- Why `undo_and_fix` comes first is in [NN\_principles](../../../common/docs/NN_principles.md), section 7.
+- Why `undo_and_fix` comes first is in [NN\_\_AA](../../../../../NN__AA.md), section 7.
 - Whether the rule needs code at all, or a message, a command's --help or a page will do, is in [pinfo\_\_runbook](../../../pinfo/docs/pinfo__runbook.md), "Get Agents to Follow a Rule".
-- Whether a check is worth its cost is decided by the guard\_worth\_adding\_rule, in [tool\_and\_meta\_tool\_writing\_\_AA](../../../tools/tool_and_meta_tool_writing__AA.md), section 6. If no such mistake has happened and you can't show the case that would cause one ([NN\_principles](../../../common/docs/NN_principles.md), section 2), build nothing.
+- Whether a check is worth its cost is decided by the guard\_worth\_adding\_rule, in [tool\_and\_meta\_tool\_writing\_\_AA](../../../tools/tool_and_meta_tool_writing__AA.md), section 6. If no such mistake has happened and you can't show the case that would cause one ([NN\_\_AA](../../../../../NN__AA.md), section 2), build nothing.
 
 ## 1. Which one to build
 
