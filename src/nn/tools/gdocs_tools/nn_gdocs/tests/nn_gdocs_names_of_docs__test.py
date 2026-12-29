@@ -723,23 +723,6 @@ def test_comments_and_replies_link_no_names(google, titles, run_ok) -> None:
 # create --from-md.
 
 
-@pytest.fixture(params=["command", "mcp"])
-def create(request, google, run_command, run_mcp_tool, tmp_path):
-    """Make a doc from Markdown, as the command or as the MCP tool, and give the doc and the result."""
-
-    def run(markdown: str, title: str = "Fresh page"):
-        if request.param == "mcp":
-            out = run_mcp_tool("gdocs_create", title=title, markdown=markdown)
-        else:
-            page = tmp_path / "page.md"
-            page.write_text(markdown)
-            out = run_command("create", "--title", title, "--from-md", str(page)).out
-        assert out.get("output_state") == "ok", out
-        return google.docs[out["document_id"]], out
-
-    return run
-
-
 @pytest.mark.parametrize(
     ("line", "expected"),
     [
@@ -749,6 +732,8 @@ def create(request, google, run_command, run_mcp_tool, tmp_path):
         ("See `cat tools__contract`", "See cat tools__contract"),
         (f"[all of tools__contract here]({OTHER})", None),
         ("New__page itself", None),
+        ("See <tools__contract> here", "See \ue000tools__contract> here"),
+        ("See `cat tools__contract\nand [[tools__contract]]` here", "See cat tools__contract and [[tools__contract]] here"),
     ],
     ids=[
         "names",
@@ -757,12 +742,15 @@ def create(request, google, run_command, run_mcp_tool, tmp_path):
         "backticks",
         "linked_already",
         "own_title",
+        "angle_brackets",
+        "backticks_on_two_lines",
     ],
 )
 def test_create_links_names_by_the_same_rules_and_none_in_square_brackets(google, titles, create, line, expected) -> None:
     keep_titles(google, {**TITLES, "IdOldPage_0123456789-abcdefghijklmnopqrstuvw": "New__page"})
     doc, out = create(f"{line}\n\nThen {CONTROL}.\n", title="New__page")
-    assert doc.view() == real(f"{expected or line}\n\nThen <{CONTROL}>.\n") and out["warnings"] == []
+    wanted = real(f"{expected or line}\n\nThen <{CONTROL}>.\n").replace("\ue000", "<")  # \ue000 stands for a < that starts no link
+    assert doc.view().replace("contract\nand", "contract and") == wanted and out["warnings"] == []
 
 
 def test_create_links_names_in_a_heading_that_starts_with_a_code_blocks_closing_edge(google, titles, create) -> None:

@@ -188,7 +188,21 @@ def _styled(content: str, *names: str) -> list[Token]:
     return [token | {"text_style": {name: copy.deepcopy(CODE_STYLE[name]) for name in names}} for token in text(content)]
 
 
-CODE_OR_LINK = re.compile(r"(?<!`)(?P<marks>`+)(?!`)(?P<code>.+?)(?<!`)(?P=marks)(?!`)|\[(?P<words>[^\[\]]*)\]\((?P<address>https?://[^()\s]+)\)")
+# What isn't plain words in a line. The part of a bare address before a <...> is a link, and the <...> is dropped even with a backslash before it.
+CODE_LINK_OR_TAG = re.compile(
+    r"""
+    (?<!`)(?P<marks>`+)(?!`)(?P<code>.+?)(?<!`)(?P=marks)(?!`)
+    | \[(?P<words>[^\[\]]*)\]\((?:(?P<address>https?://[^()\s<>]+)|<(?P<address_in_brackets>https?://[^<>\s]+)>)\)
+    | (?P<cut_address>https?://[^\s<>\\]*)\\?<[^<>]*>
+    | (?<!\\)<(?:
+        (?P<line_break>br[ ]?/?)
+        | (?P<linked>(?:https?://|mailto:)[^\s<>]+)
+        | (?P<email>[\w.+-]+@[\w.-]+)
+        | (?P<dropped>!--.*?--|/?[A-Za-z][\w-]*(?:\s[^<>]*)?/?)
+      )>
+    """,
+    re.VERBOSE,
+)
 EMPHASIS = {1: {"italic": True}, 2: {"bold": True}, 3: {"bold": True, "italic": True}}  # by the number of asterisks or underscores
 
 
@@ -202,11 +216,12 @@ def _may_open(line: str, marks: re.Match[str], *, closes: bool = False) -> bool:
 
 
 def _from_markdown_words(line: str) -> list[Token]:
-    """Text between backticks is code, [words](address) is a link, and text between asterisks or underscores is bold or italic.
+    """Text between backticks is code, [words](address) is a link, and text between asterisks or underscores is bold or italic. An address between < and >
+    is a link, <br> ends the paragraph and adds an empty one, and any other tag or comment is dropped.
 
     A backslash before a mark goes outside code, and the rest is typed.
     """
-    taken = [found.span() for found in CODE_OR_LINK.finditer(line)]
+    taken = [found.span() for found in CODE_LINK_OR_TAG.finditer(line)]
     marks = [m for m in re.finditer(r"(?<![\\*])\*{1,3}(?!\*)|(?<![\\_])_{1,3}(?!_)", line) if not any(start <= m.start() < end for start, end in taken)]
     for number, opening in enumerate(marks):
         for closing in marks[number + 1 :] if _may_open(line, opening) else []:
@@ -216,18 +231,33 @@ def _from_markdown_words(line: str) -> list[Token]:
                     token["text_style"] |= EMPHASIS[len(opening[0])]
                 return [*_from_markdown_words(line[: opening.start()]), *inner, *_from_markdown_words(line[closing.end() :])]
     tokens, position = [], 0
-    for found in CODE_OR_LINK.finditer(line):
+    for found in CODE_LINK_OR_TAG.finditer(line):
         tokens += text(_without_backslashes(line[position : found.start()]))
         if found["code"]:
             tokens += _styled(found["code"], *CODE_STYLE)
-        else:
-            tokens += text(_without_backslashes(found["words"]), link=found["address"])
+        elif found["words"] is not None:
+            tokens += text(_without_backslashes(found["words"]), link=found["address"] or found["address_in_brackets"])
+        elif found["line_break"]:
+            tokens += text("\n\n")
+        elif address := found["cut_address"] or found["linked"] or found["email"]:
+            tokens += text(address, link=f"mailto:{address}" if found["email"] else address)
         position = found.end()
     return tokens + text(_without_backslashes(line[position:]))
 
 
 def _without_backslashes(words: str) -> str:
-    return re.sub(r"\\([_\[\]()`*#.-])", r"\1", words)
+    return re.sub(r"\\([_\[\]()`*#.:<-])", r"\1", words)
+
+
+def _with_the_rest_of_its_code(line: str, following: list[str]) -> str:
+    """The line, and the lines of the same paragraph that code between backticks goes on in, which are taken out of ``following``."""
+    in_paragraph = list(itertools.takewhile(lambda below: not re.match(r"\s*$|```|\||#{1,6} |- ", below), following))
+    for count in range(1, len(in_paragraph) + 1):
+        joined = " ".join([line, *in_paragraph[:count]])
+        if any(found["code"] and found.start() < len(line) < found.end() for found in CODE_LINK_OR_TAG.finditer(joined)):
+            del following[:count]
+            return _with_the_rest_of_its_code(joined, following)
+    return line
 
 
 def _ends_with_empty_paragraph(tokens: list[Token]) -> bool:
@@ -235,7 +265,10 @@ def _ends_with_empty_paragraph(tokens: list[Token]) -> bool:
 
 
 def from_markdown(markdown: str) -> list[Token]:
-    """What Google makes of a Markdown file, as far as the tests need it: tables, headings, ``` blocks and what _from_markdown_words does."""
+    """What Google makes of a Markdown file, as far as the tests need it: tables, headings, ``` blocks and what _from_markdown_words does.
+
+    Each line is a paragraph, unless code between backticks goes on in the next one.
+    """
     tokens: list[Token] = []
     lines = markdown.rstrip("\n").split("\n")
     while lines:
@@ -267,6 +300,7 @@ def from_markdown(markdown: str) -> list[Token]:
             tokens += [{"kind": "table_end"}, *(text("\n") if not lines else [])]
         else:
             heading = re.match(r"(#{1,6}) ", line)
+            line = line if heading else _with_the_rest_of_its_code(line, lines)
             tokens += _from_markdown_words(line[heading.end() :] if heading else line)
             tokens += text("\n", style=f"HEADING_{len(heading[1])}" if heading else None)
     return tokens
@@ -1751,6 +1785,23 @@ def run_command(google: FakeGoogle, _tool_modules: tuple[Path, dict[str, Any]], 
         elif result.state == "ok":
             assert exit_code == 0, result
         return result
+
+    return run
+
+
+@pytest.fixture(params=["command", "mcp"])
+def create(request, google: FakeGoogle, run_command, run_mcp_tool, tmp_path: Path) -> Callable[..., tuple[FakeDoc, dict[str, Any]]]:
+    """Make a doc from Markdown, as the command or as the MCP tool, and give the doc and the result."""
+
+    def run(markdown: str, title: str = "Fresh page") -> tuple[FakeDoc, dict[str, Any]]:
+        if request.param == "mcp":
+            out = run_mcp_tool("gdocs_create", title=title, markdown=markdown)
+        else:
+            page = tmp_path / "page.md"
+            page.write_text(markdown)
+            out = run_command("create", "--title", title, "--from-md", str(page)).out
+        assert out.get("output_state") == "ok", out
+        return google.docs[out["document_id"]], out
 
     return run
 

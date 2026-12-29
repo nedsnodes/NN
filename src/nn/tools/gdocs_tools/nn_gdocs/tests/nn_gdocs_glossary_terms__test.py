@@ -289,20 +289,6 @@ def test_terms_in_links_code_and_brackets_get_no_color(google, terms, run_ok, ne
 # create --from-md, where Google itself gives the text between backticks the look of a term.
 
 
-@pytest.fixture
-def create(google, run_command, tmp_path):
-    """Make a doc from Markdown, and give the doc and the result."""
-
-    def run(markdown: str):
-        page = tmp_path / "page.md"
-        page.write_text(markdown)
-        out = run_command("create", "--title", "Fresh page", "--from-md", str(page)).out
-        assert out.get("output_state") == "ok", out
-        return google.docs[out["document_id"]], out
-
-    return run
-
-
 @pytest.mark.parametrize(
     ("line", "expected"),
     [
@@ -312,8 +298,9 @@ def create(google, run_command, tmp_path):
         ("## A tester", "A tester"),
         ("| tester | b |\n| --- | --- |\n| A tester | x |", "{tester}\nb\nA {tester}\nx"),
         (f"[all of tester here]({OTHER}), tools\\_\\_contract", f"[all of tester here]({OTHER}), {LINKS['tools__contract']}"),
+        ("Ask <tester> here", "Ask <tester> here"),
     ],
-    ids=["terms", "backslashes", "in_code", "heading", "table", "links"],
+    ids=["terms", "backslashes", "in_code", "heading", "table", "links", "angle_brackets"],
 )
 def test_create_colors_terms_by_the_same_rules(google, terms, create, line, expected) -> None:
     doc, out = create(f"Intro.\n\n{line}\n\nThen tester.\n")
