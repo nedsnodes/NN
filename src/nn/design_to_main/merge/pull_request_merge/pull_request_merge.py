@@ -371,8 +371,15 @@ def merge_group(result: PullRequestMergeResult, own: WaitingNote, others: list[W
     result.group_state = tested.output_state
     result.group_reasons = tested.reasons
     if tested.output_state == "not_run":
-        numbers = ",".join(str(number) for number in result.group)
-        log_unusual_event("5014f46c2af19f335516388dbb3cda82", "program_failed", "The combined test of a group of PRs didn't run", repo=repo, group=numbers)
+        # Values of over 30 characters aren't logged; merge_runs.jsonl has the whole group and the reasons.
+        log_unusual_event(
+            "5014f46c2af19f335516388dbb3cda82",
+            "other",
+            "The combined test of a group of PRs didn't run",
+            repo=repo,
+            number=result.number,
+            group_size=len(group),
+        )
     if tested.output_state == "passed" and not all(is_ready(note) for note in others):
         result.group_state = "member_not_ready"
     if result.group_state != "passed":
