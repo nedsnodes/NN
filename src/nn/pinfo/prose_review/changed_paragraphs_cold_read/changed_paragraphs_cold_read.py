@@ -404,7 +404,7 @@ def read_change(
     readers, name_reader, page_reader, new_names = [], None, None, []
     has_page_reader = old is not None and needs_page_reader(change)
     if shares or has_page_reader:
-        glossaries = read_all_glossaries(TOOL_NAME, account="claude", nn_gdocs=home / NN_GDOCS, home=home, runner=runner, warnings=warnings)
+        glossaries = read_all_glossaries(TOOL_NAME, account=args.account or "claude", nn_gdocs=home / NN_GDOCS, home=home, runner=runner, warnings=warnings)
         if doc and doc.owner_problem and not doc.owner and len(glossaries) > 1:
             warn_of_unknown_owner(TOOL_NAME, doc.owner_problem, warnings)
         pack = build_glossary_pack(setup, choose_reader_glossary(glossaries, doc.owner if doc else find_text_owner(text, os.environ)))
