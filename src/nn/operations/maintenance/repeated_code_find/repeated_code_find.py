@@ -96,11 +96,14 @@ def read_verdicts(text: str) -> dict[str, dict[str, str]]:
     """The verdicts by group."""
     form = f'a list like [{{"group": ID, "verdict": {" or ".join(json.dumps(verdict) for verdict in VERDICTS)}, "reason": TEXT}}]'
     try:
-        verdicts = {item["group"]: {"verdict": item["verdict"], "reason": item["reason"]} for item in json.loads(text)}
+        items = json.loads(text)
+        verdicts = {item["group"]: {"verdict": item["verdict"], "reason": item["reason"]} for item in items}
     except (ValueError, KeyError, TypeError) as error:
         raise RepeatedCodeFindError(f"the verdicts must be JSON, {form} ({type(error).__name__}: {error}). Nothing was recorded.") from error
     if not verdicts or any(item["verdict"] not in VERDICTS or not item["reason"] for item in verdicts.values()):
         raise RepeatedCodeFindError(f"the verdicts must be {form}, with at least one group and a reason for each. Nothing was recorded.")
+    if len(verdicts) < len(items):
+        raise RepeatedCodeFindError("the verdicts name a group twice. Nothing was recorded. Give one verdict for each group.")
     return verdicts
 
 
