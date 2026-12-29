@@ -226,10 +226,12 @@ class NedBox:
     def not_told(self, job: str, hours: float) -> str:
         return f"{self.ago_in_local_time(hours)} {job} not told: the send's exit code was 2"
 
-    def job_failures(self, *hours: float, other_job: tuple[float, ...] = ()) -> None:
-        """Failures of nn-job-0 and of nn-job-1 that weren't told, the oldest first, and lines that are no problem."""
-        ages = sorted([(age, "nn-job-0") for age in hours] + [(age, "nn-job-1") for age in other_job], reverse=True)
-        not_told = [self.not_told(job, age) for age, job in ages]
+    def job_failures(self, *hours: float, other_job: tuple[float, ...] = (), told: float | None = None) -> None:
+        """Failures of nn-job-0 and of nn-job-1 that weren't told, one of nn-job-0 that was, the oldest first, and lines that are no problem."""
+        lines = [(age, self.not_told("nn-job-0", age)) for age in hours] + [(age, self.not_told("nn-job-1", age)) for age in other_job]
+        if told is not None:
+            lines.append((told, f"{self.ago_in_local_time(told)} nn-job-0 told"))
+        not_told = [line for _, line in sorted(lines, reverse=True)]
         self.write(self.own / "job-failures.log", *not_told, f"{self.ago_in_local_time(1)} nn-other failed", f"{self.ago_in_local_time(1)} nn-other told")
 
     def save_errors(self, *hours: float) -> None:
@@ -532,8 +534,7 @@ def test_what_cannot_be_looked_at_is_a_problem_and_the_rest_is_still_checked(box
         box.mac_status(1, exit_code=3)
     together = box.new_problems()
     assert set(alone) <= set(together)
-    others = ["btrbk", "ned-box-records-fetch.log", "ivepatch"]
-    others += [] if {"systemctl", "updates"} & box.failures.keys() else ["upgrade-stamp"]  # the system's updates are one part
+    others = ["btrbk", "ned-box-records-fetch.log", "upgrade-stamp", "ivepatch"]
     others += ["nn-digest.timer"] if timers_are_readable else []
     others += [] if {"git", "prune"} & box.failures.keys() else ["worktree"]
     others += [] if name == "mac-status.txt" else ["nn-mac-programs-update"]
@@ -603,6 +604,18 @@ def test_what_is_told_together_and_what_apart(box: NedBox) -> None:
     problems = box.new_problems()
     assert sorted("nn-job-0" in problem for problem in problems) == [False, True]
     assert sum("session_state_save_errors.log" in problem for problem in problems) == 1
+
+
+def test_failures_from_before_a_job_was_told_do_not_count(box: NedBox) -> None:
+    box.job_failures(30, 20, other_job=(25,))
+    assert len(box.new_problems()) == 2
+    box.job_failures(30, 20, other_job=(25,), told=10)
+    [problem] = box.check()[1]["problems"]
+    assert "nn-job-1" in problem
+    box.job_failures(30, 20, 5, other_job=(25,), told=10)
+    [problem] = box.new_problems()
+    last = box.not_told("nn-job-0", 5)
+    assert last in problem and not re.search(r"\b3\b", problem.replace(last, "")), problem
 
 
 @pytest.mark.parametrize("failing", ["maintenance_manager", "nn-leader"])
