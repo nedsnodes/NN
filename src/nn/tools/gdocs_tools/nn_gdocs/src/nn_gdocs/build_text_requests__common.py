@@ -103,8 +103,9 @@ def build_list_paragraph_requests(
         has_new_bullet = n not in numbers.lines and bulleted and (is_rebulleted or not place.bulleted)
         bullets = _bullet_requests(rng, starts_list=starts_list) if has_new_bullet else []
         is_restyled = (n in headings or place.in_heading) and (n < last or style != place.named_style)
+        indents = {} if leaves_list else place.indents if bullets else None
         reqs += _paragraph_requests(
-            rng, named_style=style if is_restyled else None, leaves_list=leaves_list, keeps_indent=not leaves_list, is_item=bulleted, bullets=bullets
+            rng, named_style=style if is_restyled else None, leaves_list=leaves_list, indents=indents, is_item=bulleted, bullets=bullets
         )
         if n in numbers.new_lists:
             first_start = start if n - 1 not in numbers.new_lists else first_start
@@ -114,19 +115,23 @@ def build_list_paragraph_requests(
 
 
 def _paragraph_requests(
-    rng: dict[str, Any], *, named_style: str | None, leaves_list: bool, keeps_indent: bool, is_item: bool, bullets: list[dict[str, Any]]
+    rng: dict[str, Any], *, named_style: str | None, leaves_list: bool, indents: dict[str, Any] | None, is_item: bool, bullets: list[dict[str, Any]]
 ) -> list[dict[str, Any]]:
-    """Give a paragraph a new kind. ``named_style`` is None when it has that style already.
+    """Give a paragraph a new kind. ``named_style`` is None when it has that style already. ``indents`` are those that it has before it gets
+    ``bullets``: none if empty, and those that it has now if None, which works only if no bullet is deleted.
+
+    A paragraph can hold a leftover of a list that the API doesn't show. There, Google makes no bullet, without an error, and answers a suggested one
+    with HTTP 500, unless the paragraph's bullet is deleted first. So that goes in front of every new bullet. It also changes the indents.
 
     As a suggestion, all of this is one suggestion only in this order, and only if a named style is set where it changes. Otherwise Google makes
     two that both set the indent, and the result depends on which one is accepted first.
     """
     requests = _named_style_requests(rng, named_style) if named_style else []
-    if leaves_list:
+    if leaves_list or bullets:
         requests.append({"deleteParagraphBullets": {"range": rng}})
     spacing = {"spaceBelow": {"magnitude": LIST_ITEM_SPACE_BELOW_PT, "unit": "PT"}} if is_item else {}
-    fields = "spaceBelow" if keeps_indent else "spaceBelow,indentStart,indentFirstLine"  # a deleted bullet leaves its indent behind
-    requests.append({"updateParagraphStyle": {"range": rng, "paragraphStyle": spacing, "fields": fields}})
+    fields = "spaceBelow" if indents is None else "spaceBelow,indentStart,indentFirstLine"  # a deleted bullet leaves its indent behind
+    requests.append({"updateParagraphStyle": {"range": rng, "paragraphStyle": {**spacing, **(indents or {})}, "fields": fields}})
     return requests + bullets
 
 
@@ -511,7 +516,7 @@ def build_paragraph_kind_requests(place: ParagraphPlace, kind: str, *, start: in
         rng,
         named_style=new.named_style if new.named_style != place.named_style else None,
         leaves_list=place.bulleted and not keeps_bullet,  # new bullets on a numbered item would keep its numbers
-        keeps_indent=keeps_bullet,
+        indents=None if keeps_bullet else {},
         is_item=kind == "bullet",
         bullets=_bullet_requests(rng, starts_list=place.below_nested) if kind == "bullet" and not keeps_bullet else [],
     )
@@ -527,6 +532,7 @@ def place_of_kind(place: ParagraphPlace, kind: str) -> ParagraphPlace:
     return replace(
         place,
         named_style=named_style,
+        indents={},
         bulleted=is_bullet,
         numbered=kind == "number",
         nested=is_bullet and place.nested and not place.numbered,
