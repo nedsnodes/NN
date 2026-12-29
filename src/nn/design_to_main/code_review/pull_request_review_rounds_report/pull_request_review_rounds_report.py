@@ -19,17 +19,16 @@ Exit 0 if at least one merged PR was found, 1 if none, 2 on error.
 
 from __future__ import annotations
 
-import argparse
 import json
-import os
 import statistics
 import subprocess
 import sys
-import tempfile
 from collections.abc import Callable
 from datetime import date, datetime, timedelta
 from pathlib import Path
-from typing import NoReturn
+
+from nn.common.atomic_file_write__common import write_file_atomically
+from nn.common.command_frame__common import ToolArgumentParser, print_tool_output
 
 PULL_REQUEST_REVIEW_ROUNDS_REPORT_TOOL_NAME = "pull_request_review_rounds_report"
 PULL_REQUEST_REVIEW_ROUNDS_REPORT_COMMAND = "uv run python -m nn.design_to_main.code_review.pull_request_review_rounds_report"
@@ -132,25 +131,12 @@ def build_pull_request_review_rounds_totals(rows: list[dict]) -> dict:
     }
 
 
-def write_pull_request_review_rounds_rows(path: Path, rows: list[dict]) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    with tempfile.NamedTemporaryFile("w", dir=path.parent, prefix=f".{path.name}.", delete=False, encoding="utf-8") as tf:
-        tf.write("".join(json.dumps(r) + "\n" for r in rows))
-    os.replace(tf.name, path)
-
-
-class PullRequestReviewRoundsReportArgumentParser(argparse.ArgumentParser):
-    def error(self, message: str) -> NoReturn:
-        self.print_usage(sys.stderr)
-        self.exit(2, f"{PULL_REQUEST_REVIEW_ROUNDS_REPORT_TOOL_NAME}: error: {message}\n")
-
-
 def run_pull_request_review_rounds_report_cli(argv: list[str] | None = None, *, runner: Runner = subprocess.run) -> int:
-    parser = PullRequestReviewRoundsReportArgumentParser(
+    parser = ToolArgumentParser(
+        tool_name=PULL_REQUEST_REVIEW_ROUNDS_REPORT_TOOL_NAME,
         prog=PULL_REQUEST_REVIEW_ROUNDS_REPORT_COMMAND,
         description="Exit 0 if at least one merged PR was found, 1 if none, 2 on error. "
         "Reports each merged PR's turnaround, head updates and reviews, to measure review rounds per PR. Read-only.",
-        allow_abbrev=False,
     )
     parser.add_argument("--repo", default="nedsnodes/NN", help="owner/repo (default nedsnodes/NN)")
     parser.add_argument("--merged-since", type=date.fromisoformat, required=True, help="first merge day, YYYY-MM-DD (UTC)")
@@ -169,7 +155,7 @@ def run_pull_request_review_rounds_report_cli(argv: list[str] | None = None, *, 
         rows.sort(key=lambda r: r["number"])
         result["pull_requests"] = len(rows)
         if args.output:
-            write_pull_request_review_rounds_rows(args.output, rows)
+            write_file_atomically(args.output, "".join(json.dumps(r) + "\n" for r in rows), 0o600)
             result["output"] = str(args.output)
         else:
             result["rows"] = rows
@@ -180,10 +166,7 @@ def run_pull_request_review_rounds_report_cli(argv: list[str] | None = None, *, 
         result["reasons"] = [f"{type(exc).__name__}: {exc}" if not isinstance(exc, PullRequestReviewRoundsReportError) else str(exc)]
     except Exception as exc:  # noqa: BLE001 - the required top-level catch: JSON error and exit 2
         result["reasons"] = [f"unexpected {type(exc).__name__}: {exc}"]
-    if result["output_state"] == "error":
-        print(f"{PULL_REQUEST_REVIEW_ROUNDS_REPORT_TOOL_NAME}: error: {' '.join(result['reasons'][0].split())}", file=sys.stderr)
-    print(json.dumps(result, indent=2))
-    return PULL_REQUEST_REVIEW_ROUNDS_REPORT_EXIT_CODES[result["output_state"]]
+    return print_tool_output(PULL_REQUEST_REVIEW_ROUNDS_REPORT_TOOL_NAME, result, PULL_REQUEST_REVIEW_ROUNDS_REPORT_EXIT_CODES)
 
 
 if __name__ == "__main__":

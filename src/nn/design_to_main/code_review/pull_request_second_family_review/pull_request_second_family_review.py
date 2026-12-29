@@ -22,11 +22,11 @@ request_changes, already_reviewed, not_open, too_large or head_moved (exit 1; al
 
 from __future__ import annotations
 
-import argparse
 import sys
 from collections.abc import Callable
 from pathlib import Path
 
+from nn.common.command_frame__common import ToolArgumentParser
 from nn.design_to_main.code_review.pull_request_review.pull_request_review import review_pull_request
 from nn.design_to_main.code_review.pull_request_second_family_review__common import (
     SECOND_FAMILY_REVIEW_TOOLS,
@@ -37,6 +37,11 @@ from nn.design_to_main.code_review.pull_request_second_family_review__common imp
     build_second_family_review_gh,
     read_second_family_review_token,
     run_second_family_review_cli,
+)
+
+EXIT_CODE_HELP = (
+    " Exit 0 if it approved (with --dry-run: if it got a verdict to post), 1 if it requested changes, or posted nothing because the PR is closed, "
+    "too large, already reviewed or has moved, 2 on an error."
 )
 
 
@@ -54,8 +59,10 @@ def run_pull_request_second_family_review_cli(
     review: Review = review_pull_request,
     build_gh: Callable[[str], GhRunner] = build_second_family_review_gh,
 ) -> int:
-    parser = argparse.ArgumentParser(
-        prog="uv run python -m nn.design_to_main.code_review.pull_request_second_family_review", description=__doc__.split("\n\n")[0]
+    parser = ToolArgumentParser(
+        tool_name="pull_request_second_family_review",
+        prog="uv run python -m nn.design_to_main.code_review.pull_request_second_family_review",
+        description=__doc__.split("\n\n")[0] + EXIT_CODE_HELP,
     )
     parser.add_argument("number", type=int, help="PR number")
     parser.add_argument("--reviewer", required=True, choices=sorted(SECOND_FAMILY_REVIEW_TOOLS), help="who reviews")
