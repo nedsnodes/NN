@@ -3,8 +3,8 @@
 Implements the A/B runner defined in NN Token and Context Efficiency HLD, section 4:
   - Loads a declarative JSON A/B plan (tasks, variants, runs_per_cell).
   - Executes each (variant, run_index, task) cell in a fresh invocation.
-  - Reads tokens and context from the harness's own log reader (claude_log_read,
-    codex_log_read, or agy_log_read) — never from the agent's self-report.
+  - Reads tokens and context from the harness's own log reader (claude_transcript_usage_read,
+    codex_transcript_usage_read, or agy_transcript_usage_read) — never from the agent's self-report.
   - Validates every RunRecord through parse_run_record and appends it to the
     output JSONL immediately so partial runs survive crashes or timeouts.
 """
@@ -29,9 +29,9 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import IO, Protocol
 
-from nn.operations.efficiency.agy_log_read import read_agy_log
-from nn.operations.efficiency.claude_log_read import read_claude_log
-from nn.operations.efficiency.codex_log_read import read_codex_log
+from nn.operations.efficiency.agy_transcript_usage_read import read_agy_transcript_usage
+from nn.operations.efficiency.claude_transcript_usage_read import read_claude_transcript_usage
+from nn.operations.efficiency.codex_transcript_usage_read import read_codex_transcript_usage
 from nn.operations.efficiency.run_record__common import (
     RUN_HARNESSES,
     HarnessLogError,
@@ -137,9 +137,9 @@ QualityScorer = Callable[[ABTask, str], RunQuality]
 
 
 DEFAULT_LOG_READERS: dict[str, LogReader] = {
-    "claude-code": read_claude_log,
-    "codex": read_codex_log,
-    "agy": read_agy_log,
+    "claude-code": read_claude_transcript_usage,
+    "codex": read_codex_transcript_usage,
+    "agy": read_agy_transcript_usage,
 }
 
 

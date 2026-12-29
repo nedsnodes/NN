@@ -15,9 +15,9 @@ import pytest
 
 from nn.identity_and_security.github_tokens__common import GITHUB_CREDENTIAL_VARIABLES
 from nn.operations.efficiency.ab_benchmark_run import parse_ab_plan, run_ab_benchmark
-from nn.operations.efficiency.agy_log_read import read_agy_log
-from nn.operations.efficiency.claude_log_read import read_claude_log
-from nn.operations.efficiency.codex_log_read import read_codex_log
+from nn.operations.efficiency.agy_transcript_usage_read import read_agy_transcript_usage
+from nn.operations.efficiency.claude_transcript_usage_read import read_claude_transcript_usage
+from nn.operations.efficiency.codex_transcript_usage_read import read_codex_transcript_usage
 from nn.operations.efficiency.run_record__common import HarnessLogError, HarnessLogReading
 from nn.test_systems.outside_dependency_tests.outside_dependency_test__common import (
     OutsideDependencyFailed,
@@ -147,7 +147,7 @@ def test_claude_prints_and_logs_the_fields_the_contract_names(tmp_path):
     require_fields("claude's printed answer", printed, ["session_id", "result", "total_cost_usd", "is_error"])
     require("PONG" in printed["result"], "claude's printed result doesn't hold the model's answer")
 
-    _, records = read_log("claude", read_claude_log, the_log("claude", ".claude/projects", f"**/{printed['session_id']}.jsonl"))
+    _, records = read_log("claude", read_claude_transcript_usage, the_log("claude", ".claude/projects", f"**/{printed['session_id']}.jsonl"))
     claude_calls("claude's log", records)
     for record in records:
         if record.get("type") == "assistant":
@@ -173,7 +173,7 @@ def test_claude_keeps_its_subagents_calls_in_the_files_the_contract_names(tmp_pa
         subagent_calls |= claude_calls("a subagent's log", read_records(file))
     require(subagent_calls, f"claude started a subagent, but {len(files)} files named ID/subagents/**/agent-*.jsonl hold no call of it")
     require(any(sum(counts) for counts in subagent_calls.values()), "the calls in claude's subagent files used no tokens")
-    reading, _ = read_log("claude", read_claude_log, log, calls=len(calls))
+    reading, _ = read_log("claude", read_claude_transcript_usage, log, calls=len(calls))
     expected = [sum(counts) for counts in zip(*(calls | subagent_calls).values(), strict=True)]
     require(
         claude_token_counts(reading) == expected, f"the reader counts {claude_token_counts(reading)} tokens, but the session and its subagent used {expected}"
@@ -194,7 +194,7 @@ def test_codex_prints_and_logs_the_fields_the_contract_names(tmp_path):
     answers = [item.get("text") or "" for item in items if item.get("type") == "agent_message"]
     require("PONG" in "\n".join(answers), "codex printed no agent_message that holds the model's answer")
 
-    reading, records = read_log("codex", read_codex_log, the_log("codex", ".codex/sessions", f"**/*{threads[0]}*.jsonl"))
+    reading, records = read_log("codex", read_codex_transcript_usage, the_log("codex", ".codex/sessions", f"**/*{threads[0]}*.jsonl"))
     require(reading.window, "codex's log gives no model_context_window")
     # Without this record the reader still gives a count, but of usage records, and there can be more of those than calls.
     models = [record["payload"].get("model") for record in records if record.get("type") == "token_usage_record"]
@@ -220,7 +220,7 @@ def test_agy_prints_the_stream_the_contract_describes(tmp_path):
         stop("agy", record.error.replace(str(tmp_path), ""))  # a folder named pytest-429 is no HTTP status
     require(record.quality.value == 1, "agy's printed response doesn't hold the model's answer")
 
-    _, records = read_log("agy", read_agy_log, Path(record.source_log))
+    _, records = read_log("agy", read_agy_transcript_usage, Path(record.source_log))
     (result,) = [line["result"] for line in records if line.get("event") == "result"]
     require_fields("agy's result", result, ["status", "response", "duration_seconds", "num_turns", "usage"])
     require_fields("agy's result usage", result["usage"], AGY_USAGE)

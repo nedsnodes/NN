@@ -4,7 +4,7 @@ import json
 
 import pytest
 
-from nn.operations.efficiency.agy_log_read import read_agy_log
+from nn.operations.efficiency.agy_transcript_usage_read import read_agy_transcript_usage
 from nn.operations.efficiency.run_record__common import HarnessLogError, RunTokens
 
 MODEL = "gemini-4-neon-high"
@@ -43,7 +43,7 @@ def read(tmp_path):
     def read_records(records, **kwargs):
         path = tmp_path / "agy.jsonl"
         path.write_text("\n\n".join(json.dumps(r) for r in records) + "\n", encoding="utf-8")
-        reading = read_agy_log(path, **kwargs)
+        reading = read_agy_transcript_usage(path, **kwargs)
         assert (reading.harness, reading.window, reading.source_log) == ("agy", None, str(path))
         assert reading.tokens.cache_write == 0
         return reading
@@ -183,7 +183,7 @@ def test_unescaped_line_separator_in_a_text_does_not_end_the_line(tmp_path, reco
     path = tmp_path / "agy.jsonl"
     lines = [json.dumps(record | {"text": f"before{separator}after"}, ensure_ascii=False) for record in records]
     path.write_text("\n".join(lines) + "\n", encoding="utf-8")
-    reading = read_agy_log(path)
+    reading = read_agy_transcript_usage(path)
     assert (reading.calls, reading.tokens.output) == (2, 6)
 
 
@@ -223,7 +223,7 @@ def test_line_that_is_not_an_object_is_located(tmp_path, bad):
     path = tmp_path / "agy.jsonl"
     path.write_text(json.dumps(call("01:00:00", 1, 1, 1)) + f"\n\n{bad}\n", encoding="utf-8")
     with pytest.raises(HarnessLogError, match=r"agy\.jsonl\D*3"):
-        read_agy_log(path)
+        read_agy_transcript_usage(path)
 
 
 @pytest.mark.parametrize("content", [None, ""])
@@ -232,4 +232,4 @@ def test_missing_or_empty_file_is_named(tmp_path, content):
     if content is not None:
         path.write_text(content, encoding="utf-8")
     with pytest.raises(HarnessLogError, match=r"agy\.jsonl"):
-        read_agy_log(path)
+        read_agy_transcript_usage(path)
