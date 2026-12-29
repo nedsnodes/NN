@@ -223,9 +223,13 @@ def test_only_a_session_whose_own_last_answer_is_the_limit_is_told_to_go_on(tria
     assert trial.check()["output_state"] == "nothing_to_do" and trial.claude_runs() == 0
     trial.add("notified", api_error(), notification(), system)
     trial.add("subagent_answered", api_error(), answer(isSidechain=True))
+    revived = trial.add("revived", api_error(), **DISCONNECTED)
+    connect = revived.connect
+    revived.connect = lambda: (connect(), revived.write(answer()))  # a message that comes with the connection sets it going again
     result = trial.check(1)
-    assert sorted(result["continued"]) == sorted(trial.sent()) == ["notified", "subagent_answered"]
-    for terminal in trial.terminals[-2:]:
+    assert sorted(result["continued"]) == ["notified", "subagent_answered"] and trial.sent().keys() == {"notified", "subagent_answered", "revived"}
+    assert_got(revived, "reconnect")
+    for terminal in trial.terminals[-3:-1]:
         assert_got(terminal, "go_on")
 
 
