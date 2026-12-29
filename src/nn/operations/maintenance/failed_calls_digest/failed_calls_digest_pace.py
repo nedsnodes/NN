@@ -53,12 +53,22 @@ class DigestPaths:
         return self.home / ".local" / "state" / "nn-agents" / "mini-agent-packs"
 
 
+def read_runs_log(path: Path) -> list[dict[str, Any]]:
+    runs = []
+    for number, line in enumerate(path.read_text(encoding="utf-8").split("\n") if path.exists() else [], start=1):
+        if line:
+            try:
+                runs.append(json.loads(line))
+            except ValueError as error:
+                raise ValueError(f"{path}, line {number}, isn't JSON ({error}); correct or delete that line") from error
+    return runs
+
+
 class DigestPace:
     """What the log of runs and the record of rounds say, as they were when this object was made."""
 
     def __init__(self, paths: DigestPaths) -> None:
-        text = paths.runs_log.read_text(encoding="utf-8") if paths.runs_log.exists() else ""
-        self.runs: list[dict[str, Any]] = [json.loads(line) for line in text.split("\n") if line]
+        self.runs = read_runs_log(paths.runs_log)
         self.rounds = ReviewedItems(paths.rounds_file)
 
     def find_last_search(self) -> datetime | None:
