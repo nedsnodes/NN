@@ -12,6 +12,7 @@ from typing import Any
 
 from nn.common.json_file__common import read_JSON_file
 from nn.common.program_run_log__common import EVENTS_FOLDER
+from nn.pinfo.docs_system.doc_header_sweep.doc_header_sweep import normalize_agent_name
 from nn.pinfo.prose_review.reader_report.report_places__common import CODE, PAGE, normalize_text
 from nn.pinfo.prose_review.records_file__common import RecordsFile
 from nn.tools.unusual_events.unusual_events__common import read_events
@@ -28,7 +29,7 @@ Group = tuple[str, str]  # the kind and the half
 class Report:
     id: str
     group: Group
-    reporter: str
+    reporter: str  # a normalized name, like the next one
     owner: str  # "" if save found none: only nn-gdocs knows the owner of a Google Doc
     where: str
     quote: str
@@ -106,7 +107,15 @@ def read_reports(home: Path) -> list[Report]:
 def _read_report(fields: dict[str, Any]) -> Report:
     values, texts = fields["values"], fields["texts"]
     group = (KINDS[fields["kind"]], values["half"])
-    return Report(values["report_id"], group, fields["agent"], fields["owner"], texts["page_or_file"], texts["quote"], texts["problem"])
+    return Report(
+        values["report_id"],
+        group,
+        normalize_agent_name(fields["agent"]),
+        normalize_agent_name(fields["owner"]),
+        texts["page_or_file"],
+        texts["quote"],
+        texts["problem"],
+    )
 
 
 def join_same_reports(reports: list[Report], records: Records) -> list[DistinctReport]:

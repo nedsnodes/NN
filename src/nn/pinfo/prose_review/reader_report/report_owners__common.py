@@ -8,10 +8,10 @@ from __future__ import annotations
 
 import ast
 import sys
-from collections.abc import Container
+from collections.abc import Mapping
 from pathlib import Path, PurePosixPath
 
-from nn.common.nn_agents_config__common import nn_agents_config_path, read_nn_agents_config
+from nn.common.nn_agents_config__common import NnAgentsConfigError, nn_agents_config_path, read_nn_agents_config
 from nn.common.page_owner_find__common import find_header_owner, find_owner
 from nn.pinfo.docs_system.doc_header_sweep.doc_header_sweep import LEADER, normalize_agent_name
 from nn.pinfo.prose_review.reader_report.report_places__common import PAGE, Place, normalize_text
@@ -34,12 +34,22 @@ def find_text_owner(place: Place, quote: str, home: Path) -> str:
         return RULES_OWNER
     if place.file is None:
         return ""
-    return normalize_agent_name(_find_header_owner(place, place.file, checkout) or _find_folder_owner(PurePosixPath(place.where), checkout, home))
+    header_owner = _find_header_owner(place, place.file, checkout)
+    return normalize_agent_name(header_owner) if header_owner else _find_folder_owner(PurePosixPath(place.where), checkout, home)
 
 
-def find_recipient(owner: str, agents: Container[str]) -> str:
-    """The agent that gets the owner's reports. agents has the live agents; nn-leader isn't among them, but can be messaged too."""
-    return owner if owner == LEADER or owner in agents else DEFAULT_RECIPIENT
+def read_recipients(home: Path) -> dict[str, str]:
+    """By its normalized name, each agent that can get a message, as nn-agents.json spells it. nn-leader isn't in that file."""
+    config = nn_agents_config_path(home)
+    agents = read_nn_agents_config(config).get("agents")
+    if not isinstance(agents, dict):
+        raise NnAgentsConfigError(f"{config} has no object under agents")
+    return {LEADER: LEADER, **{normalize_agent_name(name): name for name in agents}}
+
+
+def find_recipient(owner: str, recipients: Mapping[str, str]) -> str:
+    """The agent that gets the owner's reports, whose name must be normalized."""
+    return recipients.get(owner, DEFAULT_RECIPIENT)
 
 
 def _find_header_owner(place: Place, file: Path, checkout: Path) -> str | None:
@@ -58,7 +68,9 @@ def _find_folder_owner(file: PurePosixPath, checkout: Path, home: Path) -> str:
     pages = [page.relative_to(checkout).as_posix() for folder in folders for page in (checkout / folder).glob("*__AA.md")]
     if not pages:
         return OWNER_OUTSIDE_SUBSYSTEMS
-    owners = [find_owner(str(folder / file.name), pages, lambda page: _read_page(checkout / page)) or "" for folder in folders]  # the nearest first
+    owners = [
+        normalize_agent_name(find_owner(str(folder / file.name), pages, lambda page: _read_page(checkout / page)) or "") for folder in folders
+    ]  # the nearest first
     return _find_test_owner(owners, home) if "tests" in file.parent.parts else owners[0]
 
 
