@@ -1,7 +1,7 @@
 """The rule set of changed_files_check for places and names: the rules of directory_structure__AA and naming__AA that code can check on a path alone.
 
 It judges new and moved files in src/nn/. check_new_path holds the rules and reads nothing; judge gives it NN_glossary's subtypes
-and the agents' names as main has them. path_rules__prompt.md says each rule to the agent.
+and the agents' names as main has them. path_rules__messages.md says each rule to the agent.
 """
 
 from __future__ import annotations
@@ -18,7 +18,7 @@ ROSTER = "src/nn/agent_systems/named_agents/agents_roster.md"
 REPO_CODE_FOLDER = "src/nn"
 TEST_SUBTYPES = {"test", "outside_dependency_test"}
 DOCS_SUBTYPES = {"HLD", "contract", "runbook", "test_plan"}
-NOT_DOCS_SUBTYPES = {"AA", "prompt", "instructions", "list", "skills"}
+NOT_DOCS_SUBTYPES = {"AA", "prompt", "messages", "instructions", "list", "skills"}
 OUTSIDE_NAMES = {"__init__.py", "__main__.py", "conftest.py", "package-lock.json", "README.md"}  # a language or outside tool requires them
 TOP_NAMES = {"__init__.py", "conftest.py"}
 RISKY_CASES_LIST = "_risky_cases__list"  # test_systems__runbook puts it in docs/, beside the contract

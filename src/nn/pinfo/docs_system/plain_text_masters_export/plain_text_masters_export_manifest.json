@@ -76,8 +76,8 @@
   "HLD_writing_rules__prompt": "src/nn/tools/gdocs_tools/nn_gdocs/src/nn_gdocs/writing_guides/HLD_writing_rules__prompt.md",
   "AA_writing_rules__prompt": "src/nn/tools/gdocs_tools/nn_gdocs/src/nn_gdocs/writing_guides/AA_writing_rules__prompt.md",
   "runbook_writing_rules__prompt": "src/nn/tools/gdocs_tools/nn_gdocs/src/nn_gdocs/writing_guides/runbook_writing_rules__prompt.md",
-  "path_rules__prompt": "src/nn/pinfo/directory_structure/path_rules/path_rules__prompt.md",
-  "program_file_length__prompt": "src/nn/tools/program_file_length/program_file_length__prompt.md",
+  "path_rules__messages": "src/nn/pinfo/directory_structure/path_rules/path_rules__messages.md",
+  "program_file_length__messages": "src/nn/tools/program_file_length/program_file_length__messages.md",
   "design_code_differences_find__prompt": "src/nn/code_to_design/design_code_differences_find/design_code_differences_find__prompt.md",
   "design_code_differences_find_role__prompt": "src/nn/code_to_design/design_code_differences_find/design_code_differences_find_role__prompt.md"
 }

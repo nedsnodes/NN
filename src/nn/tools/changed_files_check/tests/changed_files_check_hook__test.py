@@ -564,7 +564,7 @@ def make_rule_set(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
             "\n", "\n    "
         )
         (tmp_path / f"{name}.py").write_text(code)
-        (tmp_path / f"{name}__prompt.md").write_text("# Messages\n\n## a_rule\n\nWhy {word}.\n")
+        (tmp_path / f"{name}__messages.md").write_text("# Messages\n\n## a_rule\n\nWhy {word}.\n")
         return RuleSet(name, name, owner, frozenset({"hook"}))
 
     return make
