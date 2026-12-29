@@ -12,7 +12,6 @@ import sys
 from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 
-from nn.agent_systems.named_agents.named_agent_advisor_trial import gets_advisor_trial_line
 from nn.agent_systems.named_agents.named_agent_context_handoff_hook import is_coder
 from nn.agent_systems.named_agents.named_agent_github_app import (
     NAMED_AGENT_GITHUB_APP_VARIABLE,
@@ -27,6 +26,7 @@ from nn.agent_systems.named_agents.named_agent_session_handoff_note import (
 )
 from nn.agent_systems.named_agents.named_agent_session_record import SessionPlan
 from nn.agent_systems.named_agents.named_agent_standing_text import read_at_the_start_part, write_standing_text
+from nn.agent_systems.named_agents.named_agent_standing_text_trials import find_trial_texts
 from nn.agent_systems.named_agents.named_agent_start_context import Runner
 from nn.agent_systems.named_agents.named_agent_start_docs import build_start_docs_section, read_gets_start_docs
 from nn.agent_systems.named_agents.named_agent_start_inputs import (
@@ -196,8 +196,8 @@ def build_named_agent_first_prompt(
 
 
 def write_named_agent_standing_text(name: str, paths: NamedAgentStartPaths, session_id: str) -> bool:
-    with_advisor_trial_line = gets_advisor_trial_line(name, session_id, paths.nn_agents_config, paths.instructions(name))
-    return write_standing_text(name, paths.instructions(name), paths.shared_texts, paths.standing_text(name), with_advisor_trial_line=with_advisor_trial_line)
+    trial_texts = find_trial_texts(name, session_id, paths)
+    return write_standing_text(name, paths.instructions(name), paths.shared_texts, paths.standing_text(name), trial_texts)
 
 
 def read_keeps_claude_ai_plugins(name: str, config: Path) -> tuple[bool, str]:

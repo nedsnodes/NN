@@ -42,6 +42,7 @@ class NamedAgentStartPaths:
     claude_projects_folder: Path = field(default_factory=lambda: Path.home() / ".claude" / "projects")  # Claude Code's transcripts
     transcript_links_folder: Path = field(default_factory=lambda: Path.home() / ".local" / "state" / "NN_logs" / "agent_systems" / "session_records")
     shared_texts: Path = Path(__file__).parents[1] / "agent_instructions"  # what the standing texts of several agents share
+    reader_report_settings: Path = field(default_factory=lambda: Path.home() / ".config" / "nn-agents" / "reader_report_trial.json")
     github_app_folder: Path = GITHUB_APP_FOLDER
     github_app_state_folder: Path = NAMED_AGENT_GITHUB_APP_STATE_FOLDER
 
