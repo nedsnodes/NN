@@ -177,7 +177,7 @@ class Check:
         if last is None:
             yield Problem("failed-calls digest", f"No search of the failed-calls digest was found ({log}).")
             return
-        due = max(filter(None, (last, pace.find_next_search())))
+        due = max(filter(None, (last, pace.find_wait_end())))
         if self.now - due > LATE_DIGEST:
             text = f"The failed-calls digest last searched at {last.isoformat(timespec='minutes')} ({log}), and the next search has been due since {due.isoformat(timespec='minutes')}."
             yield Problem("failed-calls digest", text)

@@ -9,11 +9,12 @@ Mini-Agent__hld) then merges signatures that are the same mistake, names each re
 instructions. A repeat that it finds to be no mistake, such as a search without a match, is only logged. Its answer is checked against the signatures
 it was given, and code recounts every repeat.
 
-A known-repeats file (failed-calls-known.json) keeps the model from judging a repeat again for KNOWN_KEEP. It holds a key coarser than the signature
-(build_known_key), so a mistake already judged stays quiet when its wording drifts. One message lists the new repeats, and the transcripts with lines
-that couldn't be read, each once until its count changes or KNOWN_KEEP passes. Once a day, also when no search
-is due, it has what the search for the signs of solved root causes (root_cause_signs) finds. maintenance_manager forwards each repeat to its owner, and records with --judged whether one was worth fixing, which
-sets the pace. Each run that searched for either appends one line to failed-calls-digest.jsonl.
+A known-repeats file (failed-calls-known.json) keeps the model from judging a repeat again for KNOWN_KEEP. For a mistake it holds a key coarser than
+the signature (build_known_key), so that it stays quiet when its wording drifts; for a result that is no mistake, the signature. One message lists the
+new repeats, and the transcripts with lines that couldn't be read, each once until its count changes or KNOWN_KEEP passes. Once a day, also when no
+search is due, it has what the search for the signs of solved root causes (root_cause_signs) finds. maintenance_manager forwards each repeat to its
+owner, and records with --judged whether one was worth fixing, which sets the pace. Each run that searched for either appends one line to
+failed-calls-digest.jsonl.
 """
 
 from __future__ import annotations
@@ -43,7 +44,7 @@ from nn.common.atomic_file_write__common import write_file_atomically
 from nn.common.command_frame__common import ToolArgumentParser, print_tool_output
 from nn.common.json_file__common import append_json_line
 from nn.common.reviewed_items__common import RoundResult
-from nn.operations.maintenance.failed_calls_digest.failed_calls_digest_pace__common import SIGNS_WAIT, SPENDING_LIMIT_USD, DigestPace, DigestPaths, is_over
+from nn.operations.maintenance.failed_calls_digest.failed_calls_digest_pace__common import SIGNS_WAIT, DigestPace, DigestPaths, is_over
 from nn.operations.maintenance.reported_items__common import read_reported_items
 from nn.operations.maintenance.root_cause_signs.root_cause_signs import SignPaths, search_and_count
 from nn.operations.maintenance.transcript_sweep.transcript_sweep import (
@@ -431,7 +432,7 @@ def load_setup() -> tuple[MiniAgentSetup, MiniAgentContextPack]:
 def choose_groups_to_judge(failures: list[Failure], known: dict[str, str], last_round: datetime | None) -> dict[str, SignatureGroup]:
     """The signatures that the model hasn't judged lately. One that failed once comes along, because it can be the same mistake as another, but
     only in the first round after it."""
-    groups = group_failures([f for f in failures if f.kind not in ROUTINE_KINDS and f.known_key not in known])
+    groups = group_failures([f for f in failures if f.kind not in ROUTINE_KINDS and f.known_key not in known and f.signature not in known])
     return {
         name: group for name, group in groups.items() if group.is_repeat or last_round is None or datetime.fromisoformat(group.failures[-1].time) > last_round
     }
@@ -510,18 +511,9 @@ def run_failed_calls_digest(paths: DigestPaths, now: datetime, hours: int | None
     message = Message(known)
     result: dict[str, Any] = {"output_state": "nothing_new", "dry_run": dry_run, "warnings": []}
     round_result: RoundResult | None = None
-    wait_is_over = is_over(pace.find_wait_end(), now)
-    limit_end = pace.find_spending_limit_end()
-    is_search = hours is not None or (wait_is_over and (limit_end is None or now >= limit_end))
+    is_search = hours is not None or is_over(pace.find_wait_end(), now)
     if is_search:
         round_result = search_failed_calls(paths, pace, now, hours, job_runner, dry_run, message, result)
-    elif wait_is_over:  # only the limit holds the search back
-        text = (
-            f"The failed-calls digest's model calls cost ${SPENDING_LIMIT_USD:g} or more in 24 hours, which is its limit, so it searches again only at "
-            f"{limit_end:%Y-%m-%d %H:%MZ}. That search looks back to the last one, so nothing is lost. If this comes often, find out in {paths.runs_log} what costs so much."
-        )
-        if text not in known:
-            message.add(text, "say that the spending limit is reached", [text])
     search_signs_if_due(paths, pace, now, dry_run, message, result)  # whatever the pace says, because it asks no model
     is_logged = is_search or "sign_hits" in result
     if is_logged:
@@ -553,7 +545,7 @@ def run_failed_calls_digest(paths: DigestPaths, now: datetime, hours: int | None
         line = {"time": stamp, **{k: result.get(k) for k in logged}}
         append_json_line(paths.runs_log, line)
         pace.runs.append(line)
-    next_search = pace.find_next_search()
+    next_search = pace.find_wait_end()
     result["next_search_at"] = next_search.isoformat(timespec="seconds") if next_search else None
     return result
 
@@ -580,7 +572,9 @@ def search_failed_calls(
     has_repeat = any(group.is_repeat for group in groups.values())
     repeats = judge_groups(groups, since, paths, job_runner, result) if has_repeat else []
     result["repeats"] = [asdict(repeat) for repeat in repeats]
-    message.keys += [f.known_key for repeat in repeats for signature in repeat.signatures for f in groups[signature].failures]
+    for repeat in repeats:
+        # A result that is no mistake is remembered by its exact signature: a real mistake can have the same coarse key, such as grep's exit 1.
+        message.keys += [f.known_key if repeat.new else f.signature for signature in repeat.signatures for f in groups[signature].failures]
     new = [repeat for repeat in repeats if repeat.new]
     if repeats:
         message.planned.append(f"record {len(repeats)} judged repeats in {paths.known_file}, and the round in {paths.rounds_file}")
@@ -605,7 +599,7 @@ def record_round_result(paths: DigestPaths, round_id: str, round_result: RoundRe
     changed = rounds[round_id].result != round_result
     if changed:
         pace.rounds.set_round_result(round_id, round_result, now)
-    next_search = pace.find_next_search()
+    next_search = pace.find_wait_end()
     return {"output_state": "recorded", "changed": changed, "next_search_at": next_search.isoformat(timespec="seconds") if next_search else None}
 
 
@@ -632,7 +626,7 @@ def run_failed_calls_digest_cli(
             "would be), or --judged named an unknown round; 2 if it could not search, send or record."
         ),
     )
-    parser.add_argument("--hours", type=int, help="search now, whatever the wait and the spending limit say, and look this far back")
+    parser.add_argument("--hours", type=int, help="search now, whatever the wait says, and look this far back")
     parser.add_argument(
         "--dry-run", action="store_true", help="show the message, but write no files and send nothing (if a search is due, the model still runs)"
     )

@@ -1,6 +1,6 @@
-"""When failed_calls_digest may search next: once the wait since its last round is over, and while a day's model calls stay under a limit.
+"""When failed_calls_digest searches next: once the wait since its last round is over.
 
-A round is a run that asked the model. The rounds are in a record of their own (reviewed_items__common), and the log of runs has what each run cost.
+A round is a run that asked the model. The rounds are in a record of their own (reviewed_items__common).
 """
 
 from __future__ import annotations
@@ -18,9 +18,7 @@ from nn.operations.maintenance.root_cause_signs.root_cause_signs import SIGNS_FI
 SHORTEST_WAIT = timedelta(hours=1)  # as often as the timer starts it
 FIRST_WAIT = timedelta(hours=1)
 EARLY_START = timedelta(minutes=5)  # the timer's starts aren't exactly an hour apart, and one that comes a little early shouldn't lose the hour
-SPENDING_LIMIT_USD = 1.0
 SIGNS_WAIT = timedelta(days=1)  # the search for signs has a pace of its own, because it asks no model
-SPENDING_WINDOW = timedelta(days=1)
 
 
 @dataclass
@@ -88,18 +86,6 @@ class DigestPace:
     def find_wait_end(self) -> datetime | None:
         """None before the first round, which means now."""
         return self.rounds.find_next_round_time(shortest_wait=SHORTEST_WAIT, first_wait=FIRST_WAIT)
-
-    def find_spending_limit_end(self) -> datetime | None:
-        """When the model calls of the 24 hours before cost less than the limit again, or None if they never reached it. It can be in the past."""
-        spent = 0.0
-        for run in reversed(self.runs):  # each older one leaves the 24 hours before the newer ones do
-            spent += (run.get("model") or {}).get("cost_usd") or 0.0
-            if spent >= SPENDING_LIMIT_USD:
-                return datetime.fromisoformat(run["time"]) + SPENDING_WINDOW
-        return None
-
-    def find_next_search(self) -> datetime | None:
-        return max(filter(None, (self.find_wait_end(), self.find_spending_limit_end())), default=None)
 
 
 def is_over(end: datetime | None, now: datetime) -> bool:
