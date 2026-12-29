@@ -88,7 +88,10 @@ def read_commands(repo: str, runner: Runner, git: list[str], tree_sha: str) -> d
         except CombinedTestNotRunError as exc:
             # The PR moves the list, so the running copy's stands.
             log_unusual_event("1858c0e6c7d05ff7f061d08c26aeade7", "program_failed", "Git couldn't give the test commands of a PR", exc, tree=tree_sha[:12])
-    lists = json.loads(text)
+    try:
+        lists = json.loads(text)
+    except ValueError as exc:
+        raise CombinedTestNotRunError(f"{COMBINED_TEST_COMMANDS_PATH.name} isn't valid JSON ({exc}); fix it in the PR") from None
     entry = lists.get(repo) if isinstance(lists, dict) else None
     if not isinstance(entry, dict) or not all(is_command_list(entry.get(name)) for name in ("sync", "commands")):
         raise CombinedTestNotRunError(
