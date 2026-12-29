@@ -1,6 +1,6 @@
 """How a job that reviews many items remembers what it reviewed, so that it reviews only what is due, and less often while it finds nothing.
 
-The rule is in maintenance__AA, section 2. The record is a file of JSON lines that only grows, one line for each review and for each round's result.
+The rule is in maintenance__AA, "Review Only What Is Due". The record is a file of JSON lines that only grows, one line for each review and for each round's result.
 So a run that is cut off loses nothing that it wrote, and an owner can settle a round's result while another run goes on.
 A round is one run that reviewed items. The job keeps two runs of its own from going at the same time.
 """
