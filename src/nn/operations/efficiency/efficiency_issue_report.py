@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import gzip
 import json
+import shlex
 import subprocess
 import sys
 from collections import defaultdict
@@ -156,7 +157,7 @@ def list_open_issues(issues: dict[str, Issue], today: date) -> list[str]:
 def describe_issue(name: str, issue: Issue, today: date) -> str:
     days = (today - date.fromisoformat(issue.last_day)).days
     reason = f" ({issue.reason})" if issue.reason else ""
-    return f"- {name}: {issue.state}{reason}. {issue.what}; last over the limit {days} {'day' if days == 1 else 'days'} ago, first on {issue.first_day}."
+    return f"- {shlex.quote(name)}: {issue.state}{reason}. {issue.what}; last over the limit {days} {'day' if days == 1 else 'days'} ago, first on {issue.first_day}."
 
 
 def build_message(issues: dict[str, Issue], reported: list[str], listed: list[str], today: date) -> str:
@@ -170,8 +171,8 @@ def build_message(issues: dict[str, Issue], reported: list[str], listed: list[st
         parts.append("\n".join(["All other open issues, and those fixed in the last week:", *(describe_issue(name, issues[name], today) for name in others)]))
     if parts:
         parts.append(
-            f"Settle each one, then note it: uv run python -m nn.operations.efficiency.{TOOL_NAME} --set ISSUE STATE --reason TEXT "
-            f"(STATE: {', '.join(STATES)}). efficiency__AA, section 12, says how. No answer needed."
+            f"Settle each one, then note it: uv run python -m nn.operations.efficiency.{TOOL_NAME} --set ISSUE STATE --reason TEXT, with ISSUE as written above, quotes included "
+            f"(STATE: {', '.join(STATES)}). efficiency_manager__runbook, section 2, says how. No answer needed."
         )
     return "\n\n".join(parts)
 
