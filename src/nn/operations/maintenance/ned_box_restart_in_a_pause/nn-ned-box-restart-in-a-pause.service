@@ -1,0 +1,12 @@
+# To install, on ned-box: cp ~/NN/src/nn/operations/maintenance/ned_box_restart_in_a_pause/nn-ned-box-restart-in-a-pause.* ~/.config/systemd/user/
+#   && systemctl --user daemon-reload && systemctl --user enable --now nn-ned-box-restart-in-a-pause.timer
+[Unit]
+Description=NN: log what a restart of ned-box would interrupt now (it restarts nothing yet)
+OnFailure=nn-job-failure-alert@%N.service
+
+[Service]
+Type=oneshot
+ExecStart=%h/.local/bin/uv run --project %h/NN python -m nn.operations.maintenance.ned_box_restart_in_a_pause
+TimeoutStartSec=4min
+Nice=10
+IOSchedulingClass=idle

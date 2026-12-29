@@ -1,0 +1,10 @@
+[Unit]
+Description=Every five minutes, look whether ned-box could be restarted without interrupting anybody
+
+[Timer]
+# Two minutes after the jobs that run every five minutes, so that they don't count as work each time.
+OnCalendar=*:2/5
+AccuracySec=10s
+
+[Install]
+WantedBy=timers.target

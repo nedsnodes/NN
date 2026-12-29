@@ -1,0 +1,5 @@
+import sys
+
+from nn.operations.maintenance.ned_box_restart_in_a_pause.ned_box_restart_in_a_pause import run_ned_box_restart_in_a_pause_cli
+
+sys.exit(run_ned_box_restart_in_a_pause_cli())
