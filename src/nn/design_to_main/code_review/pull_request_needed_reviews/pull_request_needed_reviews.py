@@ -59,11 +59,6 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 from nn.common.command_frame__common import ToolArgumentParser, print_tool_output
-from nn.design_to_main.code_review.pull_request_agy_review.pull_request_agy_review import PULL_REQUEST_AGY_REVIEW_TOOL
-from nn.design_to_main.code_review.pull_request_codex_review.pull_request_codex_review import (
-    PULL_REQUEST_CODEX_REVIEW_TOKEN_FILE,
-    PULL_REQUEST_CODEX_REVIEW_TOOL,
-)
 from nn.design_to_main.code_review.pull_request_mini_agent_review.posted_review__common import (
     PULL_REQUEST_MINI_AGENT_REVIEW_GITHUB_APP,
     hash_description,
@@ -74,6 +69,7 @@ from nn.design_to_main.code_review.pull_request_mini_agent_review.pull_request_m
 from nn.design_to_main.code_review.pull_request_review.pull_request_review import PullRequestReviewError
 from nn.design_to_main.code_review.pull_request_second_family_review__common import (
     SECOND_FAMILY_REVIEW_STANDING_STATES,
+    SECOND_FAMILY_REVIEW_TOOLS,
     GhRunner,
     SecondFamilyReviewError,
     build_second_family_review_gh,
@@ -91,7 +87,7 @@ PULL_REQUEST_NEEDED_REVIEWS_TOOL_NAME = "pull_request_needed_reviews"
 MERGE_GATE_LAUNCHER = "/usr/local/bin/nn-merge-gate"
 # Each reviewer and the launcher's command that runs it, in the order in which one of the last two stands in for the other.
 REVIEW_COMMANDS = {"claude": "review", "codex": "codex-review", "agy": "agy-review"}
-SECOND_FAMILY_TOOLS = {"codex": PULL_REQUEST_CODEX_REVIEW_TOOL, "agy": PULL_REQUEST_AGY_REVIEW_TOOL}
+CODEX_GITHUB_TOKEN_FILE = Path.home() / ".config" / "nn-codex" / "github-token"
 STILL_RUNNING_TEXT = "is still going"  # the launcher's words when the same review of this PR was started elsewhere
 # One line for each commit whose author got the answer before agy's review. late_agy_finding_alert reads it.
 AGY_NOT_AWAITED_LOG_PATH = Path.home() / ".local" / "state" / "nn-agents" / "code-review" / "agy_not_awaited.jsonl"
@@ -195,7 +191,7 @@ def read_posted_reviews(reviews: list[dict]) -> dict[str, list[PostedReview]]:
         standing = review.get("state") in SECOND_FAMILY_REVIEW_STANDING_STATES
         if login == f"{PULL_REQUEST_MINI_AGENT_REVIEW_GITHUB_APP}[bot]" and (marker := parse_pull_request_mini_agent_review_marker(body)):
             posted["claude"].append(PostedReview(*marker, url, order, standing, description))
-        for name, tool in SECOND_FAMILY_TOOLS.items():
+        for name, tool in SECOND_FAMILY_REVIEW_TOOLS.items():
             if login == tool.github_login and (found := parse_second_family_review_marker(tool.name, body)):
                 posted[name].append(PostedReview(found.head_sha, found.base_ref, found.verdict, url, order, standing, description))
     return posted
@@ -204,7 +200,7 @@ def read_posted_reviews(reviews: list[dict]) -> dict[str, list[PostedReview]]:
 def find_author(pr: dict) -> str | None:
     """codex or agy if it wrote the PR, by the account that opened it or the branch AGENT/TASK, else None."""
     login, prefix = (pr.get("user") or {}).get("login"), pr["head"]["ref"].split("/", 1)[0]
-    return next((name for name, tool in SECOND_FAMILY_TOOLS.items() if login == tool.github_login or prefix == name), None)
+    return next((name for name, tool in SECOND_FAMILY_REVIEW_TOOLS.items() if login == tool.github_login or prefix == name), None)
 
 
 @dataclass(frozen=True)
@@ -337,7 +333,7 @@ def build_review_state(pr: dict, reviews: list[dict], description_at_start: str 
     # A new commit makes GitHub dismiss approvals of the old one, so a dismissed review still tells what the reviewer said then.
     before = find_reviews_before(posted, head[0], on_head)
     author = find_author(pr)
-    seconds = tuple(n for n in SECOND_FAMILY_TOOLS if n != author)
+    seconds = tuple(n for n in SECOND_FAMILY_REVIEW_TOOLS if n != author)
     last_round = build_last_round(posted, seconds, head[0])
     current = {hash_description(pr.get("body")), hash_description(description_at_start or pr.get("body"))}
     up_to_date = tuple(name for name, review in on_head.items() if review.description in current)
@@ -713,7 +709,7 @@ def run_needed_reviews(
 
 def build_pull_request_needed_reviews_gh() -> GhRunner:
     """A gh that reads as nn-codex, whose token the merge gate holds."""
-    return build_second_family_review_gh(read_second_family_review_token(PULL_REQUEST_CODEX_REVIEW_TOOL, PULL_REQUEST_CODEX_REVIEW_TOKEN_FILE))
+    return build_second_family_review_gh(read_second_family_review_token(SECOND_FAMILY_REVIEW_TOOLS["codex"], CODEX_GITHUB_TOKEN_FILE))
 
 
 def run_pull_request_needed_reviews_cli(

@@ -4,7 +4,9 @@ Owner: agent_systems_manager
 
 Parent: [NN\_\_AA](../../../../NN__AA.md) · #suggest
 
-Related: [directory\_structure\_\_AA](../../pinfo/directory_structure/directory_structure__AA.md) · [named\_agent\_lifecycle\_\_HLD](./docs/named_agent_lifecycle__HLD.md) · [github\_accounts\_and\_tokens\_\_HLD](../../identity_and_security/docs/github_accounts_and_tokens__HLD.md)
+Read to use: [directory\_structure\_\_AA](../../pinfo/directory_structure/directory_structure__AA.md) (who owns a file or folder)
+
+Read to change: [named\_agent\_lifecycle\_\_HLD](./docs/named_agent_lifecycle__HLD.md)
 
 **Reference (Obsolete):** [nedsnodes-agent-seat-model.md](https://github.com/nedsnodes/nedsnodes/blob/main/docs/nedsnodes-wiki/nedsnodes-agent-seat-model.md)
 
@@ -28,6 +30,7 @@ We use many named agents, so that problems can be solved by agents with focused 
 
 | **Agent Name** | **Area of responsibility (matches name)** | **Live?** |
 | --- | --- | --- |
+| **jhawk\_manager** | **JHawk, the** `user`<strong>'s web app for recorded routes, as</strong> `NN`<strong>'s first outside project: its plan, open work, code and tests. Works for external\_projects\_manager.</strong> | **yes** |
 | `agent_systems_manager` | agent setup, transcripts, pty-capture, warm starts, continuity, crash recovery, rewinds, idle nudges, cleanups, and the agent roster Instructions: agent\_systems\_manager\_\_instructions (Drive only). | yes |
 | `agy-manager` | Gemini and Antigravity specific tools and systems | not yet |
 | `claude-manager` | Claude specific tools and systems | not yet |
@@ -47,7 +50,7 @@ We use many named agents, so that problems can be solved by agents with focused 
 | `tools_manager` | NN tool subsystem, internal NN tools and wrappers/MCP for external tools. Instructions: tools\_manager\_\_instructions (Drive only). | yes |
 | `ubuntu-manager` | Systems and work specific the the ubuntu based Ned-Box | not yet |
 | `user_experience_manager` | How the user and the agents work together, and the interfaces they use (user\_experience\_\_AA). | yes |
-| `pinfo_manager` | All our information that isn’t code or data: docs, prompts, instructions and handoffs, and how we name, organize, write and review it (information\_architecture\_\_AA). Works on the docs with the user directly. | yes |
+| `pinfo_manager` | All our information that isn’t code or data: docs, prompts, instructions and handoffs, and how we name, organize, write and review it ([pinfo\_\_AA](../../pinfo/pinfo__AA.md)). Works on the docs with the user directly. | yes |
 | `code_to_design_manager` | Turning existing code, ours or someone else’s, into a design (code\_to\_design\_\_AA). | yes |
 | `design_to_main_manager` | Taking a design to an implementation on main: branches, pull requests, checks and merging (design\_to\_main\_\_AA). Replaces the planned merge-manager. | yes |
 | `operations_manager` | Keeping NN running (operations\_\_AA). Setup, maintenance and efficiency have their own managers. | yes |

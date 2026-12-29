@@ -12,7 +12,7 @@ ROWS = {
     "__HLD": "Live: how a thing is built.",
     "__contract": "Live: what a thing promises.",
     "NN_handoff, __handoff": "Live: what the next\x0bsession needs.",
-    "#raw": "Live: nobody has [-SUGGESTED_DEL:ever ]approved [the page](https://example.com/raw)[+SUGGESTED_INS: or read it].",
+    "#not_user_approved": "Live: nobody has [-SUGGESTED_DEL:ever ]approved [the page](https://example.com/raw)[+SUGGESTED_INS: or read it].",
     "#edit": "Live: change it directly.",
     "#suggest": "Live: only suggest a change.",
     "NN_deferred,\x0b#deferred\x0b__deferred": "Live: left for later.",
@@ -24,7 +24,11 @@ ROWS = {
 # What a reader sees, as if the suggestions were accepted, with only the words of the link. How it sees a line break inside a cell isn't promised.
 PENDING_ROW = ("#pending_tag", "Live: a row that is only a suggestion.")
 DELETED_ROW = ("#deleted_tag", "Live: a row that a suggestion deletes.")
-LIVE_MEANINGS = ROWS | {"#raw": "Live: nobody has approved the page or read it.", "NN_handoff, __handoff": "session needs.", PENDING_ROW[0]: PENDING_ROW[1]}
+LIVE_MEANINGS = ROWS | {
+    "#not_user_approved": "Live: nobody has approved the page or read it.",
+    "NN_handoff, __handoff": "session needs.",
+    PENDING_ROW[0]: PENDING_ROW[1],
+}
 UNUSED_MEANING = LIVE_MEANINGS["zebra_term"]  # only a reader that gets the whole glossary has it
 
 

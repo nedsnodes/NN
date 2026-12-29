@@ -2,7 +2,7 @@ Owner: agent_systems_manager
 
 Parent: [agent\_systems\_\_AA](../../agent_systems__AA.md)
 
-Read to use: [mini\_agents\_\_HLD](./mini_agents__HLD.md) · [benchmark\_systems\_\_AA](../../../benchmark_systems/benchmark_systems__AA.md)
+Read to use: [benchmark\_systems\_\_AA](../../../benchmark_systems/benchmark_systems__AA.md)
 
 Read to change: [mini\_agents\_\_HLD](./mini_agents__HLD.md) · [cold\_read\_\_HLD](../../../pinfo/prose_review/cold_read/docs/cold_read__HLD.md)
 
@@ -39,7 +39,7 @@ If you changed what the pack of an existing kind holds, compare the new pack wit
 This holds for every kind of mini-agent. The section above lists the checks that some kinds already have, and [cold\_read\_\_HLD](../../../pinfo/prose_review/cold_read/docs/cold_read__HLD.md), section 3, has the cold read's. benchmark\_systems\_manager helps with a larger test.
 
 1. Before the first run, write down what changes, the cases, the score, the pass mark and the most that it may cost. Change one thing at a time: the prompt, the pack, the model or the effort.
-2. Take real past jobs as cases, with an answer that is known: a defect that was fixed later, or something that the user decided. Plant a mistake only for a kind of which there is no real case. Add cases in which there is nothing to find, because they show false alarms: findings that are wrong or far-fetched.
+2. Take real past jobs as cases, with an answer that is known: a defect that was fixed later, or something that the user decided. Invent a mistake only for a kind of which there is no real case. Add cases in which there is nothing to find, because they show false alarms: findings that are wrong or far-fetched.
 3. Give the mini-agent what it would have had then, through the command that really runs it. Check that neither the pack nor the brief gives the answer away: a pull request's description, for example, often names the later fixes.
 4. Run the old and the new version on the same cases, the same number of times. Run the old one at least twice: the difference between its own runs is the noise. A difference no larger than that proves nothing.
 5. Count what each version finds and, apart from that, its false alarms. A real defect that isn't on your list isn't a false alarm. Let code score what code can check. For the rest, [benchmark\_systems\_\_AA](../../../benchmark_systems/benchmark_systems__AA.md), section 2, rule 7, says who judges.
