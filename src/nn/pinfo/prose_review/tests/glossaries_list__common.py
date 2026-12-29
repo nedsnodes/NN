@@ -30,13 +30,14 @@ def tables(name, source="Live"):
     return [{term: meaning(term, source) for term in terms} for terms in TERMS[name]]
 
 
-def two_table_glossary(first, second):
-    """The text of a glossary, from the meanings by names of its two tables."""
+def small_glossary(first, second):
+    """The text of a glossary, from the meanings by names of its two tables. The second one's head is bold. A third table holds no terms, as its head says."""
     first, second = ("".join(f"| {names} | {text} |\n" for names, text in table.items()) for table in (first, second))
-    head = "| Term | Meaning |\n| --- | --- |\n"
+    line = "| --- | --- |\n"
     return (
-        f"Owner: someone\n\nThis page is for everyone who writes here.\n\n## Common\n{head}{first}"
-        f"\nThis line stands between two tables.\n\n## More\n{head}{second}\nThe end.\n"
+        f"Owner: someone\n\nThis page is for everyone who writes here.\n\n## Common\n| Term | Meaning |\n{line}{first}"
+        f"\nThis line stands between two tables.\n\n## More\n| **Term** | **Meaning** |\n{line}{second}"
+        f"\n## Files\n| File | What it holds |\n{line}| walrus_tusk | All that we know of tusks. |\n\nThe end.\n"
     )
 
 
@@ -71,11 +72,11 @@ class ThreeGlossaries:
     def __init__(self, root: Path, home: Path):
         self.home = home
         self.answers: dict[str, object] = {
-            MORE_IDS[name]: {"output_state": "ok", "document_id": MORE_IDS[name], "title": name, "text": two_table_glossary(*tables(name))} for name in MORE_IDS
+            MORE_IDS[name]: {"output_state": "ok", "document_id": MORE_IDS[name], "title": name, "text": small_glossary(*tables(name))} for name in MORE_IDS
         }
         write_glossaries_list(root, {NN_GLOSSARY_FILE: [], MORE_FILES["walrus__glossary"]: ["walrus"], MORE_FILES["heron__glossary"]: ["heron"]})
         for name, file in {"NN_glossary": NN_GLOSSARY_FILE, **MORE_FILES}.items():
-            write_file(root / file, two_table_glossary(*tables(name, "File")))
+            write_file(root / file, small_glossary(*tables(name, "File")))
         self.write_ids("heron__glossary", "walrus__glossary")
 
     def write_ids(self, *names):
