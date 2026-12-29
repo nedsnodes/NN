@@ -29,20 +29,20 @@ Write {rewrite}, or write the folder's full path.
 ## rm_corrected
 
 NN's agent_tool_call_check corrected this command and didn't stop it: its rm now has {guards}. The corrected command is the one that ran, although your call still shows your own text.
-If such a variable is empty, the shell stopped there with an error, where the rm could have deleted from /: set the variable before you run it again.
+If such a variable is empty, the shell stopped there with an error, where the rm could have deleted from /: set the variable in the same command when you run it again, because the next call doesn't keep it.
 From now on, write the :? yourself.
 
 ## transcript_search_exists
 
-transcript_search finds words in past sessions in one call, also in the copies of the Mac's sessions: {command} (raise --days for older sessions; leave out --agent to search all agents; for a pattern, add --regex and write it in place of WORDS). To read what stands around a hit, or a time window of one session, use nn.operations.maintenance.transcript_part_read (see its --help). If you need counts or raw records, go on by hand.
+transcript_search finds a word or phrase in past sessions in one call, also in the copies of the Mac's sessions: {command} (raise --days for older sessions; leave out --agent to search all agents; for a pattern, add --regex and write it in place of WORDS). To read what stands around a hit, or a time window of one session, use nn.operations.maintenance.transcript_part_read (see its --help). If you need counts or raw records, go on by hand.
 
 ## commit_in_shared_checkout
 
 {top} is the shared checkout, which stays on main and is never edited: other agents and running tools use its files.
 Commit in your own worktree, {worktrees}/{agent}, on a branch named {agent}/TASK.
-To take the changes there: git -C {top} diff HEAD --binary | git -C {worktrees}/{agent} apply --index
+If this is a merge, only undo it: git -C {top} merge --abort
+Otherwise take your changes there: git -C {top} diff HEAD --binary -- FILES | git -C {worktrees}/{agent} apply --index
 Then, once they are in your worktree, clear them here: git -C {top} restore --staged --worktree FILES
-If this is a merge, undo it instead: git -C {top} merge --abort
 
 ## commit_on_no_branch
 
@@ -62,7 +62,7 @@ Send {owner} the change, as the call-agent skill says, or push it to your own br
 
 ## branch_owner_not_checked
 
-git_hook_check: didn't check whether the branch {branch} is yours: {variable} isn't set, and this isn't a worktree under {worktrees}. Only a branch's own agent pushes to it.
+git_hook_check: didn't check whether the branch {branch} is yours: {variable} isn't set, and this isn't a worktree under {worktrees}. This check doesn't stop the push. But only a branch's own agent pushes to it.
 
 ## secret_in_push
 
@@ -125,7 +125,7 @@ the search for text of the user's private projects failed ({error_type}), so not
 
 ## start_would_leave_commits_behind
 
-your detached HEAD has commits that no branch has, and this would leave them behind. To keep them: git switch --create {branch}
+your detached HEAD has commits that no branch has, and this would leave them behind. To keep them: git switch --create {branch}, then run this again.
 
 ## shared_checkout_not_on_main
 
@@ -143,7 +143,7 @@ gh is signed in as {login}, but this worktree's git author is {author}, so the p
 
 this pull request may change how NN uses Git or GitHub, because it changes {files}, and its description says nothing about the Git & GitHub docs. This is only a reminder: it stopped nothing. But needed-reviews starts no review until the description does.
 {step}
-If the pull request is already open, gh pr edit NUMBER --body-file FILE changes its description.
+If the pull request is already open, gh pr edit NUMBER --body-file FILE replaces its whole description, so FILE must hold the old text too.
 
 ## git_docs_step
 
@@ -168,7 +168,7 @@ GitHub has no branch {base} to build on. Name one it has with --base, or leave -
 
 ## changes_already_in_base
 
-{base} already has everything {branch} changes, so there is nothing to merge and it needs no pull request. For new work: start TASK.
+{base} already has everything {branch} changes, so there is nothing to merge and it needs no pull request. For new work, run task_to_pull_request start TASK.
 
 ## github_has_more_commits
 
