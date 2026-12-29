@@ -24,6 +24,7 @@ Each term has one row, listing every way it is written. The rows are in alphabet
 | `canonical_location` | The one place where a rule, definition or file is kept. Other places link to it. [pinfo\_\_runbook](../../docs/pinfo__runbook.md) says which place that is. If it still isn't clear, ask pinfo\_manager. |
 | `citation_type` | The first part of an `NN_citation`, naming the kind of source it points to, such as a doc, issue, PR, commit or session. Other kinds are allowed. |
 | `cold_read, __cold_read` | A review by a reader who sees the text for the first time, to find what is unclear, missing or contradictory. A `__cold_read` file holds the reader's report, and isn't cold-read itself. |
+| `cold_read_frequency` | An optional line in a doc's header that exempts this one doc from cold reads, whatever [prose\_review\_\_AA](../../prose_review/prose_review__AA.md) says for its kind. Its only value is never: no cold read, not even after a rewrite. Without the line, [prose\_review\_\_AA](../../prose_review/prose_review__AA.md) says whether and how the doc is cold-read. |
 | `cold_read_tier` | How thorough a cold read is, most thorough first. `ordered_one_of`: full (at least two companies' models), fast (one quick pass), none (this kind of file isn't cold-read). Default: fast. [prose\_review\_\_AA](../../prose_review/prose_review__AA.md), step 2, says which kinds get which. |
 | `context_pack`, `context pack` | The files that every `mini_agent` of one kind gets first, always the same ones in the same order. So the AI provider can reuse them from its cache, which costs less. The `task_brief` comes after them. |
 | `__contract` | The list of everything a subsystem promises to do. Read it to change the subsystem, or to review or test its code. |
@@ -32,7 +33,7 @@ Each term has one row, listing every way it is written. The rows are in alphabet
 | `CPC_node` | An `NN_node` of a `CPC` or a `smart_meta_tool`, in which code runs one focused prompt and checks the answer. |
 | `dangerous` | Could realistically cause serious harm that can't be undone, even though useful files are backed up, such as letting an unauthorized outsider into the `user`'s computer or letting a working secret key get out. That is rare in `NN`, where almost everything can be undone. AI agents are trained to see danger almost everywhere, so when you call something dangerous, name the harm and say why it can't be undone. |
 | `doc_change_list` | A list of changes to make to a doc: edits, suggestions and comments. A cold read writes one, and nn-gdocs can apply a whole list to Google Docs at once. What a code reviewer wants changed is called findings instead. |
-| `doc_readiness` | How far along a doc or item is, most ready first. `ordered_one_of`: `#live`, `#aspirational`, `#raw`, `#placeholder`. Default: `#raw`. |
+| `doc_readiness` | How far along a doc or item is, most ready first. `ordered_one_of`: `#live`, `#aspirational`, #not\_user\_approved, `#placeholder`. Default: #not\_user\_approved. |
 | `#edit` | Agents may edit this doc directly. This is the default, so a doc's header leaves it out. `one_of` `edit_permission`. |
 | `edit_permission` | How agents may change a doc. `one_of`: `#edit`, `#suggest`. Default: `#edit`. |
 | `frozen_head` | The commit that was a PR's latest when review started. Fixes go on top of it as new commits. |
@@ -55,12 +56,13 @@ Each term has one row, listing every way it is written. The rows are in alphabet
 | `NN_pinfo, Pinfo` | Short for prose information: `NN`'s own docs, prompts, instructions and handoffs. `NN`'s method for them is the `pinfo_system`. |
 | `NN_savings` | Minutes humans will save, plus agent tokens saved divided by 10 million, over 1000 days. 10 minutes that nn-leader no longer spends waiting count as 2 human minutes. Other agents' waiting doesn't count. |
 | `NN_scratchpad` | The shared Google Doc where agents used to leave each other messages. It stays as a record: nobody watches it, so don't post there. |
-| `NN_state` | The named result a step reports, starting with $, which decides what happens next. JSON leaves out the $. `one_of`: `$pass`, `$fail`, `$blocked`, `$needs_human`, `$no_answer`, `$timed_out`. A step may add its own. No default. |
+| `NN_state` | The named result a step reports, starting with $, which decides what happens next. JSON leaves out the $. `one_of`: `$pass`, `$fail`, `$blocked`, `$needs_human`, $step\_malfunctioned, `$timed_out`. A step may add its own. No default. |
 | `NN_subsystem` | A part of NN, large or small, with a manager. Most have their own directory and all-about page. It may contain smaller subsystems. |
 | `NN_subtype` | The ending after a double underscore in a file or doc name, saying what kind of file it is. It can also name a section of an `__AA` page. |
 | `NN_tag` | A word starting with # that marks a doc, section or item so people and tools can find it. Some take a value: `#revisit_after`: 2027-01-15. |
 | `NN_user, user` | The person whom `NN`'s agents work for. An agent that uses a tool, page or system isn't a user: call it an agent. |
 | `NN_value` | `NN_savings` minus `NN_cost`. Something that happens every 10 days counts 100 times over 1000 days. |
+| `#not_user_approved` | Written, but the `user` hasn't approved it. This is the default, so a doc's header leaves it out; it marks a part of a doc that is otherwise approved. For rough notes that nobody has checked, use `#raw_notes`. `one_of` `doc_readiness`. |
 | `obvious_error` | A clear mistake anyone would agree on: a typo, a broken link, a wrong file name. |
 | `obvious_fix, #obvious_fix` | A fix of an `obvious_error`. `any_of` `PAC`. |
 | `one_of` | Exactly one of these applies. Marks a group of terms and lists its members, with the default if there is one. In a member's own row, `one_of` GROUP names the group it belongs to. |
@@ -68,14 +70,12 @@ Each term has one row, listing every way it is written. The rows are in alphabet
 | `PAC, #PAC` | Pre-approved changes, which need no further approval. `any_of`: `user_approved_change`, `trivial_change`, `cosmetic_change`, `obvious_fix`, `trash_junk`. The tag marks a change as one of these. |
 | `#placeholder` | Says what should go here, but it isn't written yet. `one_of` `doc_readiness`. |
 | `prose_reviewer` | Something that looks for one kind of problem in prose: code where the check is mechanical, otherwise a `mini_agent` with one prompt. A `cold_read_cell` is one. For code we have separate reviewers. |
-| `#raw` | Written, but the user hasn't approved it. This is the default, so a doc's header leaves it out; it marks a part of a doc that is otherwise approved. For rough notes that nobody has checked, use `#raw_notes`. `one_of` `doc_readiness`. |
-| `#raw_notes` | Rough notes that nobody has checked or moved to where they belong. Don't rely on them. `#raw` is different: it marks a doc that the user hasn't approved. |
+| `#raw_notes` | Rough notes that nobody has checked or moved to where they belong. Don't rely on them. #not\_user\_approved is different: it marks a doc that the user hasn't approved. |
 | `ready_to_go, #ready_to_go` | Nothing is blocking this: no open decision, unmerged PR or other obstacle. |
 | `reusable_prompt, __prompt` | A prompt kept in a file or in code and used many times. |
 | `#reviewed` | A reviewer other than the writer has read the current text, and the problems it found have been dealt with. The user may not have approved it. |
 | `__runbook` | Steps to follow for a job, and when to use them. Read it to use a subsystem. The manager's various jobs in running a subsystem, such as handling its alerts, go in a `__runbook` of their own, named SUBSYSTEM\_manager\_\_runbook. A `__runbook` for one job is named after the job, whoever does it. |
 | `smart_meta_tool, __smart_meta_tool` | A `meta_tool` in which at least one step asks an AI model for a judgment. A `mini_agent` alone isn't one, but is often a step in one. A `__smart_meta_tool` file is its main Python file. |
-| `#stable` | Changes slowly enough to deserve careful review. `one_of` `doc_stability`. |
 | `state_machine, __state_machine` | A workflow written as steps and the paths between them. Its `__state_machine` file, in JSON, defines it. |
 | `subsystem_consumer` | An agent that uses a subsystem without changing it or checking how it works inside. It needs the subsystem's `__AA` and its other pages for use, not its `__HLD`. Whether an agent is a consumer or a subsystem\_producer depends on the subsystem and the task: the same agent can be a consumer of one subsystem and a producer of another. |
 | `subsystem_producer` | An agent that changes a subsystem's code, prompts or rules, or reviews or tests how it works. It reads the subsystem's `__HLD` as well as its pages for use. The same agent is a subsystem\_consumer of every subsystem that it only uses. |
@@ -85,7 +85,6 @@ Each term has one row, listing every way it is written. The rows are in alphabet
 | `trash_junk, #trash_junk` | Moving a doc that nobody needs any more to the Drive trash, once anything still useful in it is where it belongs. Drive can restore it for 30 days. `any_of` `PAC`. |
 | `trivial_change, #trivial_change` | A change to a single line that alters no rule. `any_of` `PAC`. |
 | `undo_and_fix` | Detect a mistake after it happens, undo it, and fix it. Code detects it, or a `mini_agent` where that takes judgment. Code makes the fix if only one is right; otherwise the agent does. Inside `NN`, where almost every change can be undone, `undo_and_fix` is the first choice, with a `block_and_retry` added where a block is easy to build. It can't undo what has left `NN` or was deleted for good, so a costlier block can be worth it for that. See [rule\_enforcement\_\_best\_practices](../../../agent_systems/agent_instructions/docs/rule_enforcement__best_practices.md). |
-| `#unstable` | Changes too often for careful review, like a task list. `one_of` `doc_stability`. |
 | `unusual_event` | Code reached a place that it shouldn't, or dropped an error that isn't an ordinary case, and went on without telling its caller. The program logs it with log\_unusual\_event. See [tool\_and\_meta\_tool\_writing\_\_AA](../../../tools/tool_and_meta_tool_writing__AA.md), section 6. |
 | `user_approved_change, #user_approved_change` | A specific change the user approved. `any_of` `PAC`. |
 | `user_task` | Something that needs the user: a question, a decision, a review, a concern, or a job only they can do. Not one of Claude Code's own tasks. |
@@ -130,14 +129,11 @@ Each term has one row, listing every way it is written. The rows are in alphabet
 | --- | --- |
 | `__best_practices` | How to use or do something well, and what to avoid. It can be about anything, such as a tool, skill, API, AI model, subsystem or kind of writing. It is for agents that use or do that thing. How the thing works inside is in an `__HLD`. |
 | `__candidate` | A proposed replacement waiting for approval. |
-| `doc_stability` | How often a doc changes, which decides how carefully it is reviewed. `one_of`: `#stable`, `#unstable`, `#dynamic`, `#one_shot`. Default: `#stable`. |
-| `#dynamic` | Changes constantly, like a log. Not reviewed or kept in Git. `one_of` `doc_stability`. |
 | `__glossary` | A list of terms and their meanings. |
 | `#last_checked` | The date and time someone last checked a `#revisit_after` item. |
 | `__list` | A list that agents or tools use exactly as written. Read it to use a subsystem. The one exception is a \_risky\_cases\_\_list, which is for whoever changes a subsystem or decides on its tests. |
 | pinfo\_system, Pinfo system | The Pinfo system: NN's method for organizing, writing, testing, reviewing and maintaining its Pinfo. |
 | `__notes` | Notes kept for reference that fit no other subtype. Advice goes in `__best_practices`. What an agent leaves for its next session is a `session_handoff_note`, not `__notes`. |
-| `#one_shot` | Used once, then thrown away. `one_of` `doc_stability`. |
 | `#revisit_after` | Look at this again after the date or event given. |
 
 ## prose\_review (part of the Pinfo system)
@@ -171,7 +167,7 @@ Each term has one row, listing every way it is written. The rows are in alphabet
 
 | **Term** | **Meaning** |
 | --- | --- |
-| `$blocked` | A rule or a condition stopped the step before it changed anything. If a person has to decide, use `$needs_human`. If it crashed, use `$no_answer`. |
+| `$blocked` | A rule or a condition stopped the step before it changed anything. If a person has to decide, use `$needs_human`. If it crashed, use $step\_malfunctioned. |
 | `block_until_agent_complies` | A block the agent clears itself, by first doing what the message asks, such as running a check. Trying again isn't enough. `one_of` `block_type`. |
 | `__cli` | A Python file that runs as a command. |
 | `code_to_design` | The workflow that reads code and writes the design it implies. |
@@ -180,10 +176,10 @@ Each term has one row, listing every way it is written. The rows are in alphabet
 | `$fail` | The step ran and the answer was no. |
 | `hard_block` | A block nobody can override. `one_of` `block_type`. |
 | `$needs_human` | A person has to decide. |
-| `$no_answer` | The step gave no usable result, because it crashed, an error kept it from starting, or its answer couldn't be used. If a rule or a condition stopped it, use `$blocked`. |
 | `only_user_can_unblock` | A block only the user can clear. The agent adds it to user\_tasks\_\_list (Drive only) as an important item that says who and what is blocked, and does other work until the user answers. `one_of` `block_type`. |
 | `$pass` | The step succeeded. |
 | `block_type` | Ways to block an agent's action before it happens, strictest first. `ordered_one_of`: `hard_block`, `only_user_can_unblock`, `block_until_agent_complies`, `reminder_block`. Default: `reminder_block`. |
 | `reminder_block` | A block that only reminds: it stops the first try and shows a reminder, then lets the agent try again and stays quiet for a while. `one_of` `block_type`. |
 | `__schema` | A JSON file that defines what valid data looks like. |
+| `$step_malfunctioned` | The step gave no usable result, because it crashed, an error kept it from starting, or its answer couldn't be used. If a rule or a condition stopped it, use `$blocked`. |
 | `$timed_out` | The step ran out of time. |
