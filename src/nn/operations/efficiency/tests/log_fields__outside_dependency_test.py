@@ -166,7 +166,8 @@ def test_claude_keeps_its_subagents_calls_in_the_files_the_contract_names(tmp_pa
     if not subagent_answered(records):
         raise OutsideDependencyNoAnswer(f"claude's model started no subagent that answered, so nothing was checked: {str(printed.get('result'))[:200]!r}")
 
-    calls = claude_calls("claude's log", [record for record in records if not record.get("isSidechain")])
+    require(not any(record.get("isSidechain") for record in records), "claude's log of the session holds lines of its subagent")
+    calls = claude_calls("claude's log", records)
     files = list((log.with_suffix("") / "subagents").glob("**/agent-*.jsonl"))
     subagent_calls = {}
     for file in files:

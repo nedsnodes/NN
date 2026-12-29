@@ -18,3 +18,12 @@ def test_price_turn_5_6_models_have_their_own_rates_not_the_5_0_prefix_match(mod
     # Without their own rows, "claude-opus-5-6" would prefix-match "claude-opus-5" and be priced at Opus 5's rates.
     usage = {"input_tokens": 1_000_000, "output_tokens": 1_000_000, "cache_read_input_tokens": 1_000_000}
     assert price_turn(model, usage) == pytest.approx(expected)
+
+
+def test_price_turn_adds_the_requests_that_are_not_in_the_usages_own_counts():
+    own = {"input_tokens": 1_000_000, "output_tokens": 1_000_000}
+    messages = [{"type": "message", "input_tokens": 400_000}, {"type": "message", "input_tokens": 600_000, "output_tokens": 1_000_000}]
+    advisor = {"type": "advisor_message", "model": "claude-fable-5-2", "input_tokens": 1_000_000, "output_tokens": 1_000_000}
+    unnamed = {"type": "another_kind", "input_tokens": 1_000_000}
+    assert price_turn("claude-opus-5-6", own | {"iterations": messages}) == pytest.approx(4 + 20)
+    assert price_turn("claude-opus-5-6", own | {"iterations": [messages[0], advisor, unnamed, messages[1]]}) == pytest.approx((4 + 20) + (8 + 40) + 4)

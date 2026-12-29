@@ -80,6 +80,22 @@ def test_same_message_id_with_another_request_id_is_another_call(read):
     assert read([call("1", "10:00:01", usage(5, output=1)), second]).calls == 2
 
 
+def test_a_call_that_used_the_advisor_adds_its_tokens_and_has_the_context_of_its_last_message(read):
+    def advised(first, advisor, last):
+        own = {name: first[name] + last[name] for name in first}
+        others = {"type": "advisor_message", "model": "claude-fable-5-2"}
+        return own | {"iterations": [first | {"type": "message"}, advisor | others, last | {"type": "message"}]}
+
+    start = advised(usage(1, 10, 1000, 5), usage(7000, 100, 300, 600), usage(2, 20, 1010, 6))
+    end = advised(usage(3, 30, 1100, 7), usage(9000, 0, 0, 800), usage(4, 40, 1130, 8))
+    records = [call("1", "10:00:00", start), call("2", "10:00:01", usage(5, 50, 1500, 9))]
+    reading = read([*records, call("3", "10:00:02", end), call("3", "10:00:03", end)])
+    tokens = reading.tokens
+    assert (tokens.input_uncached, tokens.cache_write, tokens.cache_read, tokens.output) == (16015, 250, 6040, 1435)
+    assert (reading.filled_start, reading.filled_end, reading.filled_peak) == (1032, 1174, 1555)
+    assert (reading.calls, reading.model) == (3, "claude-opus-5-5")
+
+
 def test_subagent_calls_count_only_as_tokens(read):
     reading = read(
         [

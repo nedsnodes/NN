@@ -156,6 +156,12 @@ def read_doc(title: str, text: str = "Text of the doc.", **options: Any) -> list
     return tool_call(f"read-{title}", "Read", {"file_path": f"/repo/src/nn/x/docs/{title}.md"}, text=text, **options)
 
 
+def loaded_doc(title: str, text: str, at: str = IN_WEEK) -> JSONObject:
+    """A doc that Claude Code loads by itself."""
+    file = {"type": "file", "filename": f"/repo/src/nn/x/docs/{title}.md", "content": {"file": {"content": text}}}
+    return {"type": "attachment", "timestamp": at, "entrypoint": "cli", "attachment": file}
+
+
 def requests(prefix: str, count: int, **options: Any) -> list[JSONObject]:
     """Requests that use no skill or doc."""
     return [line for number in range(count) for line in bash_call(f"{prefix}-{number}", "true", **options)]
