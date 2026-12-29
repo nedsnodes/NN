@@ -992,8 +992,8 @@ def test_marked_and_unmarked_lines_when_their_number_changes(google, apply, tag,
 
 
 # Whole lines that stay the same at the start or the end of the text, while the number of lines changes. Each has: the old lines, the new text, the lines after
-# it, and what is special: a code font for all old lines, in which they have no link, no preserve_link, or a second change in the same doc_change_list, which
-# replaces Setup by Install, so that only the word tool stays.
+# it, and what is special: a code font for all old lines, in which they have no link, no preserve_link, a second change in the same doc_change_list, which
+# replaces Setup by Install, so that only the word tool stays, or only the second line replaced, where all old lines stay, without a link.
 LINES_THAT_STAY = {
     "heading_above": ([("h2", "Setup"), ("text", "old")], "Setup\nnew\nmore", [("h2", "Setup"), ("any", "new"), ("any", "more")], ""),
     "heading_below": ([("text", "old"), ("h2", "Setup")], "new\nmore\nSetup", [("any", "new"), ("any", "more"), ("h2", "Setup")], ""),
@@ -1020,33 +1020,57 @@ LINES_THAT_STAY = {
         [("any", "Install tool"), ("any", "new"), ("any", "more")],
         "second change",
     ),
+    "word_of_the_line_below_changed_too": (
+        [("text", "Setup tool")],
+        "new\nmore\nSetup tool",
+        [("any", "new"), ("any", "more"), ("any", "Install tool")],
+        "second change",
+    ),
+    "item_in_the_middle_of_a_numbered_list": (
+        [("number", "wash"), ("number", "rinse"), ("number", "dry")],
+        "rinse\n3. soak",
+        [("number", "wash"), ("number", "rinse"), ("number", "soak"), ("number", "dry")],
+        "only the second line",
+    ),
 }
 
 
 @pytest.mark.parametrize(
     ("write", "case", "tag", "is_second_first"),
     [
-        *((way, case, "#edit", False) for way in ("edit", "suggest") for case in LINES_THAT_STAY if case != "word_of_the_line_changed_too"),
+        *(
+            (way, case, "#edit", False)
+            for way in ("edit", "suggest")
+            for case, (*_, special) in LINES_THAT_STAY.items()
+            if special in ("", "code", "no preserve_link")
+        ),
+        ("edit", "item_in_the_middle_of_a_numbered_list", "#edit", False),
         ("doc_change_list", "heading_above", "#edit", False),
         *(("doc_change_list", "word_of_the_line_changed_too", tag, is_second_first) for tag in ("#edit", "#suggest") for is_second_first in (False, True)),
+        *(("doc_change_list", "word_of_the_line_below_changed_too", tag, False) for tag in ("#edit", "#suggest")),
     ],
     indirect=["write"],
 )
 def test_lines_that_stay_at_either_end_are_not_touched_when_the_number_of_lines_changes(google, write, apply, case, tag, is_second_first) -> None:
     old, new, after, special = LINES_THAT_STAY[case]
-    stay = ["tool"] if special == "second change" else [words for _, words in old if words in new.splitlines()]
+    if special == "second change":
+        stay = ["tool"]
+    else:
+        stay = [words for _, words in old if special == "only the second line" or words in new.splitlines()]
+    link = None if special in ("code", "only the second line") else URL
+    font = "Courier New" if special == "code" else None
     parts = []
     for kind, words in old:
         line = paragraph(google, kind, words)
         for piece in re.split(f"({'|'.join(stay)})", words):
-            parts.append(google.text(piece, font="Courier New") if special == "code" else google.text(piece, link=URL if piece in stay else None))
+            parts.append(google.text(piece, font=font, link=link if piece in stay else None))
         parts.append(line[-1:])
     doc = google.add(google.text(f"Owner: x · {tag}\n"), *parts, google.text("End.\n"))
     for words in stay:
         doc.comment_on(words, f"comment on {words}", "The user")
     before, view_before, fonts_before = doc.lines(), doc.view(accepted=False), doc.fonts()
     lines_before = {words: copy.deepcopy(doc.tokens[slice(*doc.find(words))]) for words in stay}
-    find = "\n".join(words for _, words in old)
+    find = old[1][1] if special == "only the second line" else "\n".join(words for _, words in old)
     if special == "second change":
         changes = _replacing((find, new), ("Setup", "Install"))
         apply(*(reversed(changes) if is_second_first else changes))
