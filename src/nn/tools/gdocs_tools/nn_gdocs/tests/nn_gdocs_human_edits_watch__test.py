@@ -251,7 +251,7 @@ def _person_types_just_before_a_post_lands(world: SimpleNamespace) -> None:
         ADDED(world)
 
     world.google.before_write = type_once
-    _agent("entry-post", "--to", "agy", "The last line.")(world)
+    _agent("edit-append", "--mode", "edit", "--text", "\nThe last line.")(world)
     assert world.google.before_write is None and world.doc.text().endswith("The last line.\n"), world.doc.text()
 
 
@@ -292,7 +292,6 @@ WHEN = pytest.mark.parametrize("while_running", [True, False], ids=["while_it_ru
         [_agent_replaces("four", "4")],
         [_agent("edit-append", "--text", "\nThe last line.")],
         [_agent("edit-append", "--mode", "edit", "--text", "\nThe last line.")],
-        [_agent("entry-post", "--to", "agy", "The last line.")],
         [_agent_makes_two_changes],
         [_agent_applies_a_draft],
         [_agent_replaces("four", "4"), _agent_replaces("Delta 4", "Delta 5")],
@@ -303,7 +302,6 @@ WHEN = pytest.mark.parametrize("while_running", [True, False], ids=["while_it_ru
         "edit-replace",
         "edit-append",
         "edit-append_--mode_edit",
-        "entry-post",
         "doc_change_list_apply",
         "doc_draft_apply",
         "the_same_line_twice",

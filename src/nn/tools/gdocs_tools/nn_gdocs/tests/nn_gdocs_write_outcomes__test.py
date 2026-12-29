@@ -44,7 +44,6 @@ WRITING_COMMANDS = [
     *FINDING_COMMANDS,
     _write("format-tables", []),
     _write("edit-append", ["--text", "NEW"], text="NEW"),
-    _write("entry-post", ["--to", "agy", "NEW"], to=["agy"], text="NEW"),
     _write(
         "edit-replace-all", ["--text", "NEW", "--expected-revision-id", "rev-1"], "gdocs_overwrite_body_below_rule", text="NEW", expected_revision_id="rev-1"
     ),

@@ -137,15 +137,10 @@ def test_only_a_deletion_inside_a_link_keeps_it_as_it_is(google, add, target, li
     assert result.out["links_left"] == result.out["docs_failed"] == []
 
 
-def test_the_scratchpad_archives_and_docs_outside_the_nn_folder_stay(google, add, target, link, run_command) -> None:
-    config = Path.home() / ".config/nn-agents/nn-agents.json"
-    config.parent.mkdir(parents=True)
-    config.write_text(json.dumps({"scratchpad_id": PAGE}))
+def test_archived_docs_and_docs_outside_the_nn_folder_stay(google, add, target, link, run_command) -> None:
     google.folders |= {"old_docs": [google.nn_folder_id], "elsewhere": ["root"]}
     google.folder_names["old_docs"] = "archived"
     docs = [
-        add(PAGE, "NN Scratchpad", link(), google.text("\n")),
-        add(OTHER_PAGE, "NN Scratchpad Archive 2026-12-01", link(), google.text("\n")),
         add(SECOND, "an old page", link(), google.text("\n"), parent="old_docs"),
         add(THIRD, "a page elsewhere", link(), google.text("\n"), parent="elsewhere"),
     ]

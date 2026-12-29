@@ -700,7 +700,7 @@ def test_a_title_that_two_docs_have_stays_plain_and_a_warning_says_so(google, ti
 # Docs and commands that are left out. The same titles make a link elsewhere, so the list of titles is in use.
 
 
-@pytest.mark.parametrize("ending", ["__prompt", "__instructions", "__handoff"])
+@pytest.mark.parametrize("ending", ["__prompt", "__instructions"])
 def test_no_names_are_linked_in_a_doc_with_such_a_title(google, titles, run_mcp_tool, ending) -> None:
     left_out = google.add(google.text("Text.\n"), title=f"some{ending}")
     other = google.add(google.text("Text.\n"), doc_id="Other_0123456789-abcdefghijklmnopqrstuvwxyz", title=f"some{ending}_notes")
@@ -720,33 +720,7 @@ def test_comments_and_replies_link_no_names(google, titles, run_ok) -> None:
     assert doc.view().endswith(real(f"Text. <{CONTROL}>\n"))
 
 
-def test_entries_link_no_names(google, titles, run_ok) -> None:
-    doc = google.add(google.text("Text.\n"), title=OWN_TITLE)
-    run_ok("entry-post", "--to", "agy", NEW)
-    entry = doc.view().splitlines()[-1]
-    assert entry.endswith(f"→ agy] {NEW}"), entry
-    run_ok("edit-append", "--text", f"\n{CONTROL}")
-    assert doc.view().endswith(real(f"{entry}\n<{CONTROL}>\n"))
-
-
 # create --from-md.
-
-
-@pytest.fixture(params=["command", "mcp"])
-def create(request, google, run_command, run_mcp_tool, tmp_path):
-    """Make a doc from Markdown, as the command or as the MCP tool, and give the doc and the result."""
-
-    def run(markdown: str, title: str = "Fresh page"):
-        if request.param == "mcp":
-            out = run_mcp_tool("gdocs_create", title=title, markdown=markdown)
-        else:
-            page = tmp_path / "page.md"
-            page.write_text(markdown)
-            out = run_command("create", "--title", title, "--from-md", str(page)).out
-        assert out.get("output_state") == "ok", out
-        return google.docs[out["document_id"]], out
-
-    return run
 
 
 @pytest.mark.parametrize(
@@ -758,6 +732,8 @@ def create(request, google, run_command, run_mcp_tool, tmp_path):
         ("See `cat tools__contract`", "See cat tools__contract"),
         (f"[all of tools__contract here]({OTHER})", None),
         ("New__page itself", None),
+        ("See <tools__contract> here", "See \ue000tools__contract> here"),
+        ("See `cat tools__contract\nand [[tools__contract]]` here", "See cat tools__contract and [[tools__contract]] here"),
     ],
     ids=[
         "names",
@@ -766,12 +742,15 @@ def create(request, google, run_command, run_mcp_tool, tmp_path):
         "backticks",
         "linked_already",
         "own_title",
+        "angle_brackets",
+        "backticks_on_two_lines",
     ],
 )
 def test_create_links_names_by_the_same_rules_and_none_in_square_brackets(google, titles, create, line, expected) -> None:
     keep_titles(google, {**TITLES, "IdOldPage_0123456789-abcdefghijklmnopqrstuvw": "New__page"})
     doc, out = create(f"{line}\n\nThen {CONTROL}.\n", title="New__page")
-    assert doc.view() == real(f"{expected or line}\n\nThen <{CONTROL}>.\n") and out["warnings"] == []
+    wanted = real(f"{expected or line}\n\nThen <{CONTROL}>.\n").replace("\ue000", "<")  # \ue000 stands for a < that starts no link
+    assert doc.view().replace("contract\nand", "contract and") == wanted and out["warnings"] == []
 
 
 def test_create_links_names_in_a_heading_that_starts_with_a_code_blocks_closing_edge(google, titles, create) -> None:
@@ -1037,25 +1016,6 @@ def test_short_links_in_a_doc_change_list_become_links(google, titles, apply, op
     assert doc.view() == real(before.replace(old, new)) and out["warnings"] == []
 
 
-@pytest.fixture(params=["command", "mcp"])
-def post_entry(request, google, run_command, run_mcp_tool):
-    """Post an entry to the doc, as the command or as the MCP tool."""
-
-    def run(words: str) -> dict:
-        if request.param == "command":
-            return run_command("entry-post", google.doc_id, "--to", "agy", words).out
-        return run_mcp_tool("gdocs_entry_post", doc_id_or_url=google.doc_id, to=["agy"], text=words)
-
-    return run
-
-
-def test_short_links_in_an_entry_become_links_but_names_do_not(google, titles, post_entry) -> None:
-    doc = google.add(google.text("Text.\n"), title=OWN_TITLE)
-    out = post_entry(f"{SHORT} tools__contract")
-    assert out.get("output_state") == "ok" and out["warnings"] == [], out
-    assert doc.view().endswith(real("→ agy] <tools__contract>, or <NN Glossary>. tools__contract\n"))
-
-
 def test_comments_and_replies_keep_a_short_link_as_typed(google, titles, run_ok) -> None:
     doc = google.add(google.text("Text.\n"), title=OWN_TITLE)
     doc.add_thread("comment", "comment.a", "The user")
@@ -1108,14 +1068,12 @@ def test_a_short_link_to_no_doc_or_to_two_is_an_error_and_nothing_is_written(goo
     assert is_error(out) and words in reasons(out) and doc.snapshot() == before and google.writes_received == 0, out
 
 
-def test_an_entry_and_a_new_doc_with_a_short_link_to_no_doc_are_not_written(google, titles, post_entry, run_command, tmp_path) -> None:
-    doc = google.add(google.text("Text.\n"), title=OWN_TITLE)
-    before, docs = doc.snapshot(), set(google.docs)
+def test_a_new_doc_with_a_short_link_to_no_doc_is_not_made(google, titles, run_command, tmp_path) -> None:
+    docs = set(google.docs)
     page = tmp_path / "page.md"
     page.write_text("See [[no__page]].\n")
-    assert is_error(post_entry("See [[no__page]]."))
     assert run_command("create", "--title", "Fresh page", "--from-md", str(page)).state == "error"
-    assert doc.snapshot() == before and set(google.docs) == docs and google.writes_received == 0
+    assert set(google.docs) == docs and google.writes_received == 0
 
 
 def test_in_a_doc_change_list_only_the_change_with_a_short_link_to_no_doc_is_invalid(google, folder, run_mcp_tool) -> None:
@@ -1459,7 +1417,7 @@ SOURCE = [
     (OWN_TITLE, address("IdSource_0123456789-abcdefghijklmnopqrstuvwx")),
 ]
 SOURCE += [(", ", None), *(part for pair in LONG_ONLY.values() for part in (pair, ("; ", None))), ("NN Glossary Words, plain [[Meeting notes]]", None)]
-WRITERS = ["edit-replace-all", "table_cell_set", "entry-post", "create"]
+WRITERS = ["edit-replace-all", "table_cell_set", "create"]
 
 
 @pytest.mark.parametrize("name", WRITERS)
@@ -1474,8 +1432,6 @@ def test_text_copied_from_a_read_gives_the_same_links(google, titles, run_comman
         page = tmp_path / "page.md"
         page.write_text(f"{copied}\n")
         doc = google.docs[run_command("create", "--title", "fresh__prompt", "--from-md", str(page)).out["document_id"]]
-    elif name == "entry-post":
-        assert run_command(name, google.doc_id, "--to", "agy", copied).state == "ok"
     elif name in CHANGES:
         apply(json.loads(json.dumps(CHANGES[name][0]).replace(NEW, json.dumps(copied)[1:-1])))
     else:
@@ -1797,18 +1753,13 @@ def test_unattended_has_nothing_to_link_in_a_doc_with_such_a_title(google, unatt
     unattended("nothing_to_link")
 
 
-@pytest.mark.parametrize("why", ["suggest_doc", "website_doc", "outside_the_folder", "scratchpad", "scratchpad_archive"])
+@pytest.mark.parametrize("why", ["suggest_doc", "website_doc", "outside_the_folder"])
 def test_unattended_leaves_such_docs_alone(google, unattended, folder, why) -> None:
     google.add(google.text((SUGGEST if why == "suggest_doc" else "") + PLAIN), title=OWN_TITLE)
     if why == "website_doc":
         _configure(website_docs=["another", google.doc_id])
     if why == "outside_the_folder":
         keep_titles(google, TITLES)
-    if why == "scratchpad":
-        _configure(website_docs=["another"], scratchpad_id=google.doc_id)
-    if why == "scratchpad_archive":
-        google.docs[google.doc_id].title = "NN Scratchpad Archive 2026-12"
-        keep_titles(google, {**TITLES, google.doc_id: "NN Scratchpad Archive 2026-12"})
     unattended("left_alone")
 
 

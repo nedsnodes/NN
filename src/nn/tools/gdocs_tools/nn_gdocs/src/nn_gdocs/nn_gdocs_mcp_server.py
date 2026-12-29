@@ -16,7 +16,6 @@ from typing import Any, Literal
 from mcp.server.mcpserver import MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
 
-from nn_gdocs.coordination_doc_entry_post import post_entry
 from nn_gdocs.doc_change_list_apply import apply_doc_change_list
 from nn_gdocs.doc_read_trim import trim_doc_read
 from nn_gdocs.google_docs_client import (
@@ -292,7 +291,7 @@ def gdocs_suggest_replace(
     Supports inline ``[Title](https://...)`` links. When ``preserve_link=True`` (default),
     replacing a uniformly linked span keeps its existing URL—pass ``preserve_link=False``
     or an inline ``[Title](url)`` when changing the link target. New text that is exactly one NN doc's title links to that
-    doc, except in code and in __prompt, __instructions and __handoff docs; [[TITLE]] links to it everywhere.
+    doc, except in code and in __prompt and __instructions docs; [[TITLE]] links to it everywhere.
     """
     with _client() as client:
         res = client.replace_text(
@@ -400,7 +399,7 @@ def gdocs_edit_replace(
     Supports inline ``[Title](https://...)`` links. When ``preserve_link=True`` (default),
     replacing a uniformly linked span keeps its existing URL—pass ``preserve_link=False``
     or an inline ``[Title](url)`` when changing the link target. New text that is exactly one NN doc's title links to that
-    doc, except in code and in __prompt, __instructions and __handoff docs; [[TITLE]] links to it everywhere.
+    doc, except in code and in __prompt and __instructions docs; [[TITLE]] links to it everywhere.
     """
     with _client() as client:
         res = client.replace_text(
@@ -622,7 +621,7 @@ def gdocs_trash(
     "NN Test —", "trial_" or "[EXP COPY]". Two other ways skip the title and sole-editor rules, need expect_title
     (its exact title), are logged first, and save the text of the doc's first tab in ~/.local/state/NN_logs/tools/gdocs_tools/trashed_docs/, unless the title
     starts with one of those three. junk (the reason): a doc nobody needs any more; takes half a minute, and is refused if the doc is
-    published, linked from other NN docs (the scratchpad and folders named archived aside), has an unanswered comment or pending
+    published, linked from other NN docs (folders named archived aside), has an unanswered comment or pending
     suggestion, or a person touched it in the last 7 days. Drive can credit a person's edit to an agent that edited within half a minute.
     approved_by_user: the user's words, quoted, approving the trash of this very doc; general words about junk don't count.
     dry_run runs every check without trashing.
@@ -671,39 +670,6 @@ def gdocs_delete_suggestion(
             doc_id_or_url,
             suggestion_id=suggestion_id,
         ).to_dict()
-
-
-@_tool
-def gdocs_entry_post(
-    doc_id_or_url: str,
-    to: str | list[str],
-    text: str,
-    sender: str | None = None,
-    tab_id: str | None = None,
-    dry_run: bool = False,
-    all_must_act: bool = False,
-) -> dict[str, Any]:
-    """Append a dated addressed entry (``[YYYY-MM-DD HH:MM TZ — SENDER → RECIPIENTS]``) to a coordination doc.
-
-    Builds the header from the system clock, the active ``NN_GDOCS_ACCOUNT`` (or optional lowercase
-    ``sender`` override for named agents sharing one Docs account, such as ``nn-leader`` on
-    ``claude``), and required lowercase ``to`` recipient handle(s) (comma-separated string or list).
-    Refuses empty bodies and any body line starting with a dated entry header. Pass ``dry_run=True``
-    to validate and preview the header without writing. Supports inline ``[Title](https://...)``
-    links in ``text``. Refuses more than 3 recipients unless ``all_must_act=True``: every addressed
-    agent wakes, so address only the agents who must act on the entry.
-    """
-    with _client() as client:
-        return post_entry(
-            client,
-            doc_id_or_url,
-            recipients=to,
-            body=text,
-            sender=sender,
-            tab_id=tab_id,
-            dry_run=dry_run,
-            all_must_act=all_must_act,
-        )
 
 
 @_tool

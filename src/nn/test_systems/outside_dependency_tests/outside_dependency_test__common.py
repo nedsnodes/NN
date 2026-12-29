@@ -158,7 +158,6 @@ def validate_github_token(account: str, token_file: Path, run: Runner, now: date
 
 OUTSIDE_DEPENDENCY_NN_GDOCS_TIMEOUT_S = 120
 OUTSIDE_DEPENDENCY_MCP_TIMEOUT_S = 60
-OUTSIDE_DEPENDENCY_DOCS_SENDER = "outside-dependency-tests-run"
 # An outage, not a verdict: a Google 5xx or 429, or a network failure.
 OUTSIDE_DEPENDENCY_DOCS_OUTAGE_PATTERN = re.compile(
     r"HTTP (5\d\d|429)|timed? ?out|Temporary failure|Connection (reset|refused|aborted)|Name or service not known|Network error|Transient error", re.IGNORECASE
@@ -196,7 +195,7 @@ def validate_nn_gdocs_accounts(nn_gdocs: Path, run: Runner) -> list[str]:
 
 
 def validate_nn_gdocs_doc_round_trip(nn_gdocs: Path, account: str, doc_id: str, stamp: str, run: Runner) -> None:
-    """Rewrite the outside_dependency_test doc's body, append to it and post an entry, then read all three back.
+    """Rewrite the outside_dependency_test doc's body and append to it, then read both back.
 
     The body below the doc's horizontal rule is replaced on every run, so the doc doesn't grow.
     """
@@ -206,14 +205,11 @@ def validate_nn_gdocs_doc_round_trip(nn_gdocs: Path, account: str, doc_id: str, 
     texts = {
         "baseline": f"Outside dependency baseline {stamp}.",
         "append": f"Outside dependency append {stamp}.",
-        "entry": f"Outside dependency entry {stamp}.",
     }
     run_nn_gdocs_for_outside_dependency_test(
         nn_gdocs, account, ["edit-replace-all", doc_id, "--text", texts["baseline"], "--expected-revision-id", revision], run
     )
     run_nn_gdocs_for_outside_dependency_test(nn_gdocs, account, ["edit-append", doc_id, "--text", texts["append"]], run)
-    entry_post = ["entry-post", doc_id, "--from", OUTSIDE_DEPENDENCY_DOCS_SENDER, "--to", OUTSIDE_DEPENDENCY_DOCS_SENDER, texts["entry"]]
-    run_nn_gdocs_for_outside_dependency_test(nn_gdocs, account, entry_post, run)
     text = run_nn_gdocs_for_outside_dependency_test(nn_gdocs, account, ["read", doc_id], run).get("text")
     if not isinstance(text, str):
         raise OutsideDependencyFailed(f"nn-gdocs read {doc_id} returned no text")

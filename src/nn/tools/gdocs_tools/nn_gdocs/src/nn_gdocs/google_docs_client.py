@@ -19,7 +19,7 @@ from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime
 from pathlib import Path
 from time import sleep
-from typing import Any, Literal, Self
+from typing import Any, Literal, NamedTuple, Self
 
 import httpx
 
@@ -95,6 +95,7 @@ from nn_gdocs.plan_table_column_widths__common import (
     build_pageless_and_table_width_requests,
     plan_table_column_widths,
 )
+from nn_gdocs.prepare_markdown_import__common import keep_angle_brackets
 from nn_gdocs.render_doc_read__common import collect_tab_suggestion_ids, render_document_markdown
 from nn_gdocs.write_contained_file import _validate_contained_relative_parts, _write_contained_file
 from nn_gdocs.write_mode__common import DirectWriteMode, RequestedWriteMode, WriteMode, _pick_write_mode, _refuse_direct_on_suggest, how_to_change
@@ -122,7 +123,7 @@ RATE_LIMIT_WAITS_S = (5, 15, 25)
 NO_CONNECTION_ERRORS = (httpx.ConnectTimeout, httpx.ConnectError)  # nothing was sent; a failed TLS handshake is one of these too
 NO_CONNECTION_WAITS_S = (1, 3)
 READ_NO_ANSWER_WAITS_S = (1,)
-# Google gives no reason when it refuses an insert into a full doc. NN's scratchpad was refused at 1.55 million
+# Google gives no reason when it refuses an insert into a full doc. A doc was refused at 1.55 million
 # characters, so a precondition refusal on a doc past this size is reported as a full doc.
 FULL_DOC_MIN_CHARS = 1_000_000
 GOOGLE_DOC_MIME_TYPE = "application/vnd.google-apps.document"
@@ -148,6 +149,19 @@ def _same_in_accepted_text(raw: dict[str, Any], find: str, target: TextRange, *,
     except ValueError:  # not there, or split by a pending insertion
         return False
     return (live.start_index, live.end_index) == (target.start_index, target.end_index)
+
+
+class _OpenEdit(NamedTuple):
+    """A doc as an edit read it, with the text that the edit is about."""
+
+    doc_id: str
+    effective_tab: str | None
+    tab_id_only: bool
+    raw: dict[str, Any]
+    how_to_change: str
+    write_mode: WriteMode
+    mode_reason: str | None
+    found: TextRange
 
 
 @dataclasses.dataclass(kw_only=True)
@@ -818,6 +832,7 @@ class GoogleDocsClient:
         names = doc_name_linker(self, doc_id=None, doc_title=title)
         if markdown is not None:
             markdown = names.color_terms_in_markdown(names.link_names_in_markdown(names.write_out_short_links(markdown, markdown=True)))
+            markdown = keep_angle_brackets(markdown)  # last, because the steps before it skip text between < and >
         guide = names.writing_guide()  # before the new doc makes the kept list of titles out of date
         with _titles_change():
             created = self._create_file(metadata, markdown)
@@ -980,6 +995,24 @@ class GoogleDocsClient:
             replies=resp.get("replies", []),
         )
 
+    def _open_for_edit(
+        self, doc_id_or_url: str, tab_id: str | None, requested: RequestedWriteMode, *, find: str, occurrence: int | None, finds_suggested_text: bool = True
+    ) -> _OpenEdit:
+        """Read the doc, pick the write mode and find the text that the edit is about. Only a suggestion can be about text that is itself only suggested."""
+        doc_id, effective_tab, tab_id_only = self._resolve_doc_and_tab(doc_id_or_url, tab_id)
+        raw = self.get_raw_doc(doc_id, include_comments=False)
+        how = how_to_change(raw, effective_tab, tab_id_only)
+        write_mode, mode_reason = _pick_write_mode(raw, requested, effective_tab, tab_id_only)
+        found = find_text_range(
+            raw,
+            find,
+            occurrence=occurrence,
+            tab_id=effective_tab,
+            tab_id_only=tab_id_only,
+            skip_suggested_insertions=write_mode == "EDIT" or not finds_suggested_text,
+        )
+        return _OpenEdit(doc_id, effective_tab, tab_id_only, raw, how, write_mode, mode_reason, found)
+
     def replace_text(
         self,
         doc_id_or_url: str,
@@ -993,18 +1026,9 @@ class GoogleDocsClient:
         dry_run: bool = False,
     ) -> WriteResult:
         """Replace text either as a native Suggested Edit (default) or direct Edit."""
-        doc_id, effective_tab, tab_id_only = self._resolve_doc_and_tab(doc_id_or_url, tab_id)
-        raw = self.get_raw_doc(doc_id, include_comments=False)
-        how = how_to_change(raw, effective_tab, tab_id_only)
         requested = write_mode
-        write_mode, mode_reason = _pick_write_mode(raw, write_mode, effective_tab, tab_id_only)
-        target = find_text_range(
-            raw,
-            find,
-            occurrence=occurrence,
-            tab_id=effective_tab,
-            tab_id_only=tab_id_only,
-            skip_suggested_insertions=(write_mode == "EDIT"),
+        doc_id, effective_tab, tab_id_only, raw, how, write_mode, mode_reason, target = self._open_for_edit(
+            doc_id_or_url, tab_id, requested, find=find, occurrence=occurrence
         )
         doc_tab, _ = select_tab(raw, tab_id=effective_tab, id_only=tab_id_only)
         if any(_overlaps((target.start_index, target.end_index), pending) for pending in _suggestion_spans(doc_tab)):
@@ -1075,18 +1099,9 @@ class GoogleDocsClient:
         dry_run: bool = False,
     ) -> WriteResult:
         """Insert text immediately after ``after`` as a Suggested Edit (default) or direct Edit."""
-        doc_id, effective_tab, tab_id_only = self._resolve_doc_and_tab(doc_id_or_url, tab_id)
-        raw = self.get_raw_doc(doc_id, include_comments=False)
-        how = how_to_change(raw, effective_tab, tab_id_only)
         requested = write_mode
-        write_mode, mode_reason = _pick_write_mode(raw, write_mode, effective_tab, tab_id_only)
-        anchor = find_text_range(
-            raw,
-            after,
-            occurrence=occurrence,
-            tab_id=effective_tab,
-            tab_id_only=tab_id_only,
-            skip_suggested_insertions=(write_mode == "EDIT"),
+        doc_id, effective_tab, tab_id_only, raw, how, write_mode, mode_reason, anchor = self._open_for_edit(
+            doc_id_or_url, tab_id, requested, find=after, occurrence=occurrence
         )
         place = paragraph_at(raw, anchor.end_index, tab_id=effective_tab, tab_id_only=tab_id_only)
         at_start = place.at_start
@@ -1141,7 +1156,6 @@ class GoogleDocsClient:
         effective_tab: str | None,
         tab_id_only: bool,
         names: DocNameLinker,
-        link_names: bool,
     ) -> tuple[dict[str, Any], list[str]]:
         """The write, and why numbered lines stay typed or get other numbers."""
         end_idx, _ = body_end_index(raw, tab_id=effective_tab, tab_id_only=tab_id_only)
@@ -1154,8 +1168,7 @@ class GoogleDocsClient:
         trailing_link = body_ends_in_link(raw, tab_id=effective_tab, tab_id_only=tab_id_only)
 
         def find_names_at(index: int) -> NameFinder:
-            beside = text_around(body, index, index)
-            return names.at(beside) if link_names else names.only_font_at(beside)
+            return names.at(text_around(body, index, index))
 
         find_names = find_names_at(end_idx)
         at_item_above, text = split_append(raw, settled, write_mode=write_mode, find_names_at=find_names_at, tab_id=effective_tab, tab_id_only=tab_id_only)
@@ -1195,9 +1208,8 @@ class GoogleDocsClient:
         write_mode: RequestedWriteMode = "EDIT",
         tab_id: str | None = None,
         dry_run: bool = False,
-        link_names: bool = True,
     ) -> WriteResult:
-        """Append text to the end of a doc/tab (supports inline ``[label](https://...)`` links); ``link_names`` also links the names of NN docs."""
+        """Append text to the end of a doc/tab (supports inline ``[label](https://...)`` links)."""
         doc_id, effective_tab, tab_id_only = self._resolve_doc_and_tab(doc_id_or_url, tab_id)
         requested = write_mode
         number_warnings: list[str] = []
@@ -1216,7 +1228,6 @@ class GoogleDocsClient:
                 effective_tab=effective_tab,
                 tab_id_only=tab_id_only,
                 names=names,
-                link_names=link_names,
             )
             if requested == "AUTO" and raw.get("revisionId"):  # the tag that chose the mode must still be there when the write lands
                 payload.setdefault("writeControl", {})["requiredRevisionId"] = raw["revisionId"]
@@ -1768,18 +1779,9 @@ class GoogleDocsClient:
         dry_run: bool = False,
     ) -> WriteResult:
         """Turn an existing text span into a clickable hyperlink; AUTO suggests it on a #suggest doc, except in the header."""
-        doc_id, effective_tab, tab_id_only = self._resolve_doc_and_tab(doc_id_or_url, tab_id)
-        raw = self.get_raw_doc(doc_id, include_comments=False)
-        how = how_to_change(raw, effective_tab, tab_id_only)
         requested = write_mode
-        write_mode, mode_reason = _pick_write_mode(raw, write_mode, effective_tab, tab_id_only)
-        target = find_text_range(
-            raw,
-            text,
-            occurrence=occurrence,
-            tab_id=effective_tab,
-            tab_id_only=tab_id_only,
-            skip_suggested_insertions=True,  # never link text that is still only suggested
+        doc_id, effective_tab, tab_id_only, raw, how, write_mode, mode_reason, target = self._open_for_edit(
+            doc_id_or_url, tab_id, requested, find=text, occurrence=occurrence, finds_suggested_text=False
         )
         main_range = (target.start_index, target.end_index)
         body = _tab_body(raw, effective_tab, tab_id_only)

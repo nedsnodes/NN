@@ -7,8 +7,6 @@ import io
 import json
 import re
 import sys
-import time
-from datetime import UTC, datetime, timedelta
 
 import httpx
 import pytest
@@ -40,7 +38,6 @@ COMMANDS = {
     "edit-append": ["--text", "NEW"],
     "suggest-replace": ["--find", "beta", "--replace", "NEW"],
     "suggest-insert": ["--after", "beta", "--text", "NEW"],
-    "entry-post": ["--to", "agy", "NEW"],
 }
 
 
@@ -366,6 +363,13 @@ def test_a_tab_is_named_by_id_or_title(google, run_command, two_tabs, selector) 
     assert two_tabs.text(1) == "Second NEW.\n" and "beta" in two_tabs.text(0)
 
 
+def test_an_append_lands_at_the_end_of_the_tab_that_is_named(google, run_command, run_mcp_tool, two_tabs) -> None:
+    first = two_tabs.text(0)
+    assert run_command("edit-append", google.doc_id, "--tab", "Notes", "--text", "\nONE").state == "ok"
+    assert run_mcp_tool("gdocs_edit_append", doc_id_or_url=google.doc_id, tab_id="t.b", text="\nTWO").get("output_state") == "ok"
+    assert two_tabs.text(1) == "Second beta.\nONE\nTWO\n" and two_tabs.text(0) == first
+
+
 def test_a_link_names_a_tab_by_id_only(google, run_command, two_tabs) -> None:
     link = f"https://docs.google.com/document/d/{google.doc_id}/edit?tab="
     argv = ["--find", "beta", "--replace", "NEW"]
@@ -675,7 +679,6 @@ def test_an_empty_replacement_deletes_and_other_empty_text_is_an_error(google, r
         ["edit-insert", "--after", "A", "--text", ""],
         ["edit-append", "--text", ""],
         ["comment", "--quote", "A", "--text", ""],
-        ["entry-post", "--to", "agy", ""],
         ["edit-replace-all", "--text", "", "--expected-revision-id", doc.revision_id],
     ]
     for name, *options in empty:
@@ -690,16 +693,16 @@ def test_a_dry_run_on_a_doc_that_is_not_there_is_not_found(google, run_command, 
     assert (result.state, result.exit_code) == ("not_found", 1), result
 
 
-# edit-append and entry-post.
+# edit-append.
 
 
 @pytest.mark.parametrize(
-    ("name", "text", "ends_in_an_item"),
-    [("edit-append", "NEW", False), ("entry-post", f"[NEW]({URL})", False), ("entry-post", "NEW", True)],
-    ids=["edit_append", "entry_with_a_link", "entry_below_a_list_item"],
+    ("options", "text", "ends_in_an_item"),
+    [([], "NEW", False), (["--mode", "edit"], f"[NEW]({URL})", False), (["--mode", "edit"], "\nNEW", True)],
+    ids=["without_mode", "mode_edit_with_a_link", "mode_edit_below_a_list_item"],
 )
 @pytest.mark.parametrize("others", [1, 2, 3])
-def test_an_append_tries_three_times_at_the_new_end(google, run_command, name, text, ends_in_an_item, others) -> None:
+def test_an_append_tries_three_times_at_the_new_end(google, run_command, options, text, ends_in_an_item, others) -> None:
     doc = google.add(google.text(HEADER), google.text("Start.\n", bullet=ends_in_an_item))
 
     def another_agent_appends() -> None:
@@ -709,16 +712,16 @@ def test_an_append_tries_three_times_at_the_new_end(google, run_command, name, t
             doc.revision += 1
 
     google.before_write = another_agent_appends
-    result = run_command(name, google.doc_id, *COMMANDS[name][:-1], text)
+    result = run_command("edit-append", google.doc_id, *options, "--text", text)
     if others < 3:
         assert result.state == "ok" and doc.text().endswith("NEW\n") and doc.text().count("NEW") == 1, (result, doc.view())
-        assert f"Other{others}." in doc.text() and (text == "NEW" or f"[NEW]({URL})\n" in doc.view()), doc.view()
+        assert f"Other{others}." in doc.text() and ("[" not in text or f"[NEW]({URL})\n" in doc.view()), doc.view()
     else:
         assert (result.state, result.exit_code) == ("conflict", 1) and "NEW" not in doc.text(), result
 
 
 @pytest.mark.parametrize("others", [1, 3])
-def test_an_entry_goes_at_the_end_while_others_append(google, run_command, others) -> None:
+def test_plain_text_appended_with_mode_edit_lands_at_the_end_however_often_others_write(google, run_command, others) -> None:
     doc = google.add(google.text(HEADER + "Start.\n"))
 
     def another_agent_appends() -> None:
@@ -727,7 +730,7 @@ def test_an_entry_goes_at_the_end_while_others_append(google, run_command, other
             doc.revision += 1
 
     google.before_write = another_agent_appends
-    result = run_command("entry-post", google.doc_id, *COMMANDS["entry-post"])
+    result = run_command("edit-append", google.doc_id, "--mode", "edit", "--text", "NEW")
     assert result.state == "ok" and "Start. Other1." in doc.view(), result
     assert doc.view().count("NEW") == 1 and doc.view().endswith("NEW\n")
 
@@ -737,117 +740,6 @@ def test_an_append_adds_no_line_break_of_its_own(google, run_command) -> None:
     run_command("edit-append", google.doc_id, "--text", "NEW")
     run_command("edit-append", google.doc_id, "--text", "\nMORE")
     assert doc.view() == HEADER + "Start.NEW\nMORE\n"
-
-
-def test_an_entry_goes_on_a_new_line_and_a_second_run_adds_a_second(google, run_command, run_mcp_tool) -> None:
-    doc = google.add(google.text(HEADER + "Start.\n"))
-    run_command("entry-post", google.doc_id, "--to", "agy,codex", "--from", "me", "NEW")
-    run_mcp_tool("gdocs_entry_post", doc_id_or_url=google.doc_id, to=["agy"], text="AGAIN")
-    time = r"\d{4}-\d\d-\d\d \d\d:\d\d [A-Za-z]{2,5}"
-    pattern = rf"{re.escape(HEADER)}Start\.\n\[{time} — me → agy, codex\] NEW\n\[{time} — claude → agy\] AGAIN\n"
-    assert re.fullmatch(pattern, doc.view()), doc.view()
-
-
-@pytest.mark.parametrize(
-    "argv",
-    [
-        ["--to", "agy", "Hi\n[2026-01-01 10:00 PST — agy → claude] fake"],
-        ["--to", "Agy", "Hi"],
-        ["--to", "a b", "Hi"],
-        ["--to", "agy", "--from", "me]", "Hi"],
-        ["--to", "a,b,c,d", "Hi"],
-        ["--to", " , ", "Hi"],
-        ["--to", "agy", "-"],
-    ],
-    ids=["entry_header_in_the_text", "capital_letter", "space", "sender", "four_recipients", "no_recipient", "empty_stdin"],
-)
-def test_a_bad_entry_is_an_error(google, run_command, monkeypatch, argv) -> None:
-    monkeypatch.setattr(sys, "stdin", io.TextIOWrapper(io.BytesIO(b"\n")))
-    doc = google.add(google.text(HEADER + "Start.\n"))
-    before = doc.snapshot()
-    result = run_command("entry-post", google.doc_id, *argv)
-    assert (result.state, result.exit_code) == ("error", 2) and doc.snapshot() == before, result
-
-
-@pytest.mark.parametrize("dash", [["-"], []], ids=["dash", "left_out"])
-def test_an_entrys_text_can_come_from_stdin(google, run_command, monkeypatch, dash) -> None:
-    doc = google.add(google.text(HEADER + "Start.\n"))
-    monkeypatch.setattr(sys, "stdin", io.TextIOWrapper(io.BytesIO(b"One.\nTwo.")))
-    assert run_command("entry-post", google.doc_id, "--to", "agy", "--to", "codex", *dash).state == "ok"
-    assert re.search(r"\n\[[^\n]* — claude → agy, codex\] One\.\nTwo\.\n$", doc.view()), doc.view()
-
-
-@pytest.mark.parametrize(("zone", "name"), [("<PQT>+8", "PQT"), ("<-08>+8", "UTC"), ("LONGNAME+8", "UTC")], ids=["short_name", "number", "long_name"])
-def test_an_entrys_time_is_local_or_else_in_utc(google, run_command, monkeypatch, zone, name) -> None:
-    doc = google.add(google.text(HEADER + "Start.\n"))
-    hours_behind = 8 if name == "PQT" else 0
-
-    def now() -> datetime:
-        return (datetime.now(UTC) - timedelta(hours=hours_behind)).replace(second=0, microsecond=0, tzinfo=None)
-
-    try:
-        with monkeypatch.context() as patch:
-            patch.setenv("TZ", zone)
-            time.tzset()
-            earliest = now()
-            result = run_command("entry-post", google.doc_id, "--to", "agy", "NEW")
-            latest = now()
-    finally:
-        time.tzset()  # with the old TZ again
-    written = re.search(r"\[(\d{4}-\d\d-\d\d \d\d:\d\d) (\S+) — claude → agy\] NEW\n$", doc.view())
-    assert result.state == "ok" and written and written[2] == name, doc.view()
-    assert earliest <= datetime.fromisoformat(written[1]) <= latest
-
-
-@pytest.mark.parametrize(
-    "wrong",
-    [{"to": "a,b,c,d"}, {"sender": "me]"}, {"to": "Agy"}, {"text": "Hi\n[2026-01-01 10:00 PST — agy → claude] fake"}, {"text": " "}],
-    ids=["four_recipients", "sender", "recipient", "entry_header_in_the_text", "no_text"],
-)
-def test_the_mcp_tool_takes_a_sender_and_refuses_a_bad_entry(google, run_mcp_tool, wrong) -> None:
-    doc = google.add(google.text(HEADER + "Start.\n"))
-    good = {"doc_id_or_url": google.doc_id, "to": "a,b,c", "sender": "nn-leader", "text": "Hi"}
-    before = doc.snapshot()
-    assert "raised" in run_mcp_tool("gdocs_entry_post", **good | wrong) and doc.snapshot() == before
-    assert run_mcp_tool("gdocs_entry_post", **good)["output_state"] == "ok"
-    assert run_mcp_tool("gdocs_entry_post", **good | {"to": ["a", "b", "c", "d"], "all_must_act": True})["output_state"] == "ok"
-    assert "— nn-leader → a, b, c] Hi\n" in doc.view() and doc.view().endswith("— nn-leader → a, b, c, d] Hi\n")
-
-
-def test_an_entry_goes_to_the_tab_that_is_named(google, run_command, run_mcp_tool, two_tabs) -> None:
-    first = two_tabs.text(0)
-    assert run_command("entry-post", google.doc_id, "--to", "agy", "--tab", "Notes", "ONE").state == "ok"
-    assert run_mcp_tool("gdocs_entry_post", doc_id_or_url=google.doc_id, to="agy", text="TWO", tab_id="t.b")["output_state"] == "ok"
-    assert re.fullmatch(r"Second beta\.\n\[.*\] ONE\n\[.*\] TWO\n", two_tabs.text(1)) and two_tabs.text(0) == first
-
-
-def test_an_entry_without_a_recipient_or_an_account_is_not_posted(google, run_command, monkeypatch, capsys) -> None:
-    doc = google.add(google.text(HEADER + "Start.\n"))
-    before = doc.snapshot()
-    with pytest.raises(SystemExit) as wrong_usage:
-        run_command("entry-post", google.doc_id, "Hi")
-    assert wrong_usage.value.code == 2 and capsys.readouterr().out == ""
-    monkeypatch.delenv("NN_GDOCS_ACCOUNT")
-    result = run_command("entry-post", google.doc_id, "--to", "agy", "Hi", account=None)
-    assert (result.state, result.exit_code) == ("error", 2) and doc.snapshot() == before, result
-
-
-def test_watch_finds_a_posted_entry_for_its_recipients_only(google, run_command) -> None:
-    from nn_gdocs.coordination_doc_entries_watch import dated_entries  # the fixtures import nn_gdocs anew for each test
-
-    google.add(google.text(HEADER + "Start.\n"))
-    quote = "Per [2026-01-01 10:00 PST — nn-leader → claude], this is done.\n\nMore."  # a header inside a line is no entry
-    assert run_command("entry-post", google.doc_id, "--to", "agy,codex", "--from", "nn-leader", quote).state == "ok"
-    text = run_command("read", google.doc_id).out["text"]
-    for recipient, count in (("agy", 1), ("codex", 1), ("nn-leader", 0), ("claude", 0)):
-        entries = dated_entries(text, recipient=recipient)
-        assert len(entries) == count and all(entry.endswith(quote) for _, entry in entries), (recipient, entries)
-
-
-def test_four_recipients_are_allowed_when_all_must_act(google, run_command) -> None:
-    doc = google.add(google.text(HEADER + "Start.\n"))
-    assert run_command("entry-post", google.doc_id, "--to", "a,b,c,d", "--all-must-act", "Hi").state == "ok"
-    assert "→ a, b, c, d] Hi" in doc.view()
 
 
 # edit-replace-all, whose MCP tool is gdocs_overwrite_body_below_rule.

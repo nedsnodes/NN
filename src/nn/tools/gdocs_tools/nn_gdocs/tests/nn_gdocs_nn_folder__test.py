@@ -34,7 +34,7 @@ def docs(google):
 
 @pytest.fixture
 def folder_in_file(google, docs) -> None:
-    write_config(json.dumps({"scratchpad_id": "PAD", "folder_id": google.nn_folder_id}))
+    write_config(json.dumps({"another_setting": "x", "folder_id": google.nn_folder_id}))
 
 
 @pytest.fixture(params=["command", "mcp"])
@@ -160,7 +160,7 @@ NO_FOLDER = {
     "not_json": "{folder_id",
     "not_utf_8": "\udcff",
     "not_an_object": '["folder_id"]',
-    "no_folder_id": '{"scratchpad_id": "PAD"}',
+    "no_folder_id": '{"another_setting": "x"}',
     "a_number": '{"folder_id": 7}',
     "null": '{"folder_id": null}',
     "a_list": f'{{"folder_id": ["{OTHER_FOLDER_ID}"]}}',

@@ -12,7 +12,7 @@ import pytest
 
 from nn_gdocs import nn_gdocs__cli as cli
 from nn_gdocs import nn_gdocs_mcp_server as mcp_mod
-from nn_gdocs import run_watch_commands
+from nn_gdocs import run_human_edits_watch
 from nn_gdocs.doc_header_lines__common import header_lines_in_text
 from nn_gdocs.google_docs_client import GoogleDocsClient
 from nn_gdocs.human_edits_doc_snapshot__common import parse_doc_snapshot
@@ -758,7 +758,7 @@ def test_resolve_ignored_accounts_cli_single_line_errors_print_state_and_mcp_pro
     assert any("/comments" in u for u in calls)
 
     # CLI probe-doc and --print-state
-    for module in (cli, run_watch_commands):
+    for module in (cli, run_human_edits_watch):
         monkeypatch.setattr(
             module,
             "GoogleDocsClient",

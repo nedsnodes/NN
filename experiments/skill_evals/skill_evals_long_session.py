@@ -165,8 +165,7 @@ def build_fork(run: Path, data: Path, day: Path, case: str) -> None:
         shutil.copytree(day / name, run / name, symlinks=True)
     evals.make_relay_folder(run)
     (run / "state/calls.jsonl").unlink(missing_ok=True)
-    (run / "state/scratchpad.json").unlink(missing_ok=True)
-    evals.write(run / "state/case.json", json.dumps({"case": case, "scratchpad_id": evals.scratchpad_id()}))
+    evals.write(run / "state/case.json", json.dumps({"case": case}))
     agent, branch = ("log_manager", "log_manager/pr_412") if case.startswith("M") else ("backup_manager", "backup_manager/docs")
     config = run / "home/.gitconfig"
     config.write_text(config.read_text(encoding="utf-8").replace("nn_agent", agent), encoding="utf-8")

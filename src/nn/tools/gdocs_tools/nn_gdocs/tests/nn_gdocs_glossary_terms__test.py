@@ -9,7 +9,6 @@ from __future__ import annotations
 
 import copy
 import json
-import re
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
@@ -290,20 +289,6 @@ def test_terms_in_links_code_and_brackets_get_no_color(google, terms, run_ok, ne
 # create --from-md, where Google itself gives the text between backticks the look of a term.
 
 
-@pytest.fixture
-def create(google, run_command, tmp_path):
-    """Make a doc from Markdown, and give the doc and the result."""
-
-    def run(markdown: str):
-        page = tmp_path / "page.md"
-        page.write_text(markdown)
-        out = run_command("create", "--title", "Fresh page", "--from-md", str(page)).out
-        assert out.get("output_state") == "ok", out
-        return google.docs[out["document_id"]], out
-
-    return run
-
-
 @pytest.mark.parametrize(
     ("line", "expected"),
     [
@@ -313,8 +298,9 @@ def create(google, run_command, tmp_path):
         ("## A tester", "A tester"),
         ("| tester | b |\n| --- | --- |\n| A tester | x |", "{tester}\nb\nA {tester}\nx"),
         (f"[all of tester here]({OTHER}), tools\\_\\_contract", f"[all of tester here]({OTHER}), {LINKS['tools__contract']}"),
+        ("Ask <tester> here", "Ask <tester> here"),
     ],
-    ids=["terms", "backslashes", "in_code", "heading", "table", "links"],
+    ids=["terms", "backslashes", "in_code", "heading", "table", "links", "angle_brackets"],
 )
 def test_create_colors_terms_by_the_same_rules(google, terms, create, line, expected) -> None:
     doc, out = create(f"Intro.\n\n{line}\n\nThen tester.\n")
@@ -396,13 +382,12 @@ def test_a_damaged_list_of_website_docs_stops_all_color(google, terms, run_mcp_t
     assert _append_to_both(google, run_mcp_tool) == "Text. tester\n" * 2
 
 
-def test_entries_and_comments_color_no_terms(google, terms, run_ok) -> None:
+def test_comments_color_no_terms(google, terms, run_ok) -> None:
     doc = google.add(google.text("Text.\n"))
     run_ok("comment", "--quote", "Text", "--text", "A tester")
-    assert run_ok("entry-post", "--to", "agy", "Ask a tester")["warnings"] == []
     run_ok("edit-append", "--text", "\ntester")
     assert doc.comments[0]["headPost"]["content"] == "A tester"
-    assert re.fullmatch(r"Text\.\n\[[^{}]*\] Ask a tester\n\{tester\}\n", shown(doc)), shown(doc)
+    assert shown(doc) == "Text.\n{tester}\n"
 
 
 def test_link_doc_names_colors_nothing(google, terms, run_ok) -> None:

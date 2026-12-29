@@ -12,7 +12,6 @@ from typing import TYPE_CHECKING, Any
 
 from nn_gdocs.doc_activity__common import list_thread_posts
 from nn_gdocs.doc_read_trim import threads_awaiting_agent
-from nn_gdocs.nn_agents_config import scratchpad_id
 
 if TYPE_CHECKING:
     from nn_gdocs.google_docs_client import GoogleDocsClient
@@ -24,11 +23,11 @@ EXPORTS_AT_ONCE = 8
 
 
 def docs_to_search(client: GoogleDocsClient, folder_id: str) -> list[dict[str, Any]]:
-    """The folder's docs in which a link to another doc counts: not the scratchpad, or what is in a folder named archived."""
+    """The folder's docs in which a link to another doc counts: not what is in a folder named archived."""
     return [
         file
         for file in client.list_folder(folder_id)
-        if file["mimeType"] == "application/vnd.google-apps.document" and file["id"] != scratchpad_id() and ARCHIVE_FOLDER not in file["folder"].split("/")
+        if file["mimeType"] == "application/vnd.google-apps.document" and ARCHIVE_FOLDER not in file["folder"].split("/")
     ]
 
 
@@ -37,7 +36,7 @@ def titles_of_docs_linking_to(client: GoogleDocsClient, doc_id: str, folder_id: 
 
     Reads Drive's exports, because reading every doc with the Docs API uses up the quota that all the Claude agents share.
     An export leaves out a link that is only a pending suggestion.
-    Leaves out the scratchpad and what is in a folder named archived. A doc that can be neither exported nor read raises, so that no link is missed.
+    Leaves out what is in a folder named archived. A doc that can be neither exported nor read raises, so that no link is missed.
     """
     in_address = re.compile(rf'href="[^"]*{re.escape(doc_id)}')  # an export also holds the text of open comments, which don't count
     docs = [file for file in docs_to_search(client, folder_id) if file["id"] != doc_id]
