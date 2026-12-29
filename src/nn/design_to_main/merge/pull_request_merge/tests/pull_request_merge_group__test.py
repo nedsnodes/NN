@@ -970,29 +970,32 @@ if "PUT" in sys.argv:
 print(GroupGh(7)(sys.argv[1:], {{}}))
 """
 
-MERGE_RUN_WITH_GH_PROGRAM = """
-import os, signal, sys
+# Runs the real command, which installs its SIGTERM handler itself. Only the token and the combined test are fakes, set before it starts.
+REAL_COMMAND_WITH_GH_PROGRAM = """
+import os, runpy, sys
 from pathlib import Path
 from types import SimpleNamespace
+from nn.identity_and_security.github_token_mint import github_token_mint
+github_token_mint.mint_github_token = lambda *_: SimpleNamespace(token="t")
 from nn.design_to_main.merge.pull_request_merge import pull_request_merge as node
 from nn.design_to_main.merge.pull_request_merge.pull_request_combined_test import CombinedTestResult
 from nn.design_to_main.merge.pull_request_merge.tests.pull_request_merge_fakes__common import MAIN
 
 Path(os.environ["HOME"], "merge-tool-pid").write_text(str(os.getpid()))
 node.run_pull_request_combined_test = lambda *_, **__: CombinedTestResult("passed", MAIN)
-signal.signal(signal.SIGTERM, node.stop_merge_on_sigterm)
-sys.exit(node.run_pull_request_merge_cli(["nedsnodes/NN", "7", "--app", "nn-merge"], mint_token=lambda *_: SimpleNamespace(token="t")))
+sys.argv = ["pull_request_merge", "nedsnodes/NN", "7", "--app", "nn-merge"]
+runpy.run_module("nn.design_to_main.merge.pull_request_merge", run_name="__main__")
 """
 
 
-def test_a_stop_of_the_whole_process_group_does_not_reach_the_merge_call(tmp_path):
-    """If it did, the PR would be merged and the run couldn't tell."""
+def test_a_stop_of_the_real_commands_whole_process_group_does_not_reach_the_merge_call(tmp_path):
+    """If it did, or if the command didn't handle the stop, the PR would be merged and nobody told."""
     programs = tmp_path / "programs"
     programs.mkdir()
     (programs / "gh").write_text(GH_PROGRAM.format(python=sys.executable, home=str(tmp_path)))
     (programs / "gh").chmod(0o755)
     env = os.environ | {"HOME": str(tmp_path), "PATH": f"{programs}:{os.environ['PATH']}"}
-    command = [sys.executable, "-c", MERGE_RUN_WITH_GH_PROGRAM]
+    command = [sys.executable, "-c", REAL_COMMAND_WITH_GH_PROGRAM]
     run = subprocess.run(command, check=False, capture_output=True, text=True, timeout=30, start_new_session=True, env=env)
     output = json.loads(run.stdout)
     assert (run.returncode, output["output_state"], output["changed"]) == (0, "merged", True), output["reasons"]
