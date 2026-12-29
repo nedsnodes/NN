@@ -1,7 +1,8 @@
 """Once a day, look for maintenance jobs that have silently stopped, and tell maintenance_manager only what is wrong.
 
 The failure alert of a job can't see a timer that has stopped, a log that nobody writes any more, or an alert that wasn't delivered.
-The check also tells whoever judges repeated code when a round of that is due, because no timer starts one.
+The check also tells whoever judges repeated code when a round of that is due, because no timer starts one. And it looks at Ubuntu's
+own updates, which aren't a job of NN's: whether they still run, and whether they wait for a restart, which only the user may decide.
 """
 
 from __future__ import annotations
@@ -15,6 +16,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
+from nn.agent_systems.named_agents.named_agent_park import NN_LEADER
 from nn.agent_systems.named_agents.named_agent_session_dialog import PACIFIC
 from nn.agent_systems.named_agents.send_named_agent_message import run_send_named_agent_message
 from nn.common.atomic_file_write__common import write_file_atomically
@@ -32,6 +34,7 @@ from nn.operations.maintenance.maintenance_jobs_check.job_records import (
     read_time,
     read_unconfirmed_alerts,
 )
+from nn.operations.maintenance.maintenance_jobs_check.system_updates import read_kernel_needs_restart, read_pending_restart
 from nn.operations.maintenance.repeated_code_find.repeated_code_find import find_due_round
 from nn.operations.maintenance.reported_items__common import read_reported_items
 
@@ -44,7 +47,10 @@ REPORTED_KEEP = timedelta(days=7)  # a problem that is still there is told again
 LATE_TIMER = timedelta(hours=1)
 LATE_DIGEST = timedelta(hours=3)  # it looks every hour whether a search is due
 UNTESTED_LIMIT = timedelta(hours=6)  # nn-all-tests waits at most 3 hours after its last run
+RESTART_WAIT = timedelta(days=7)  # Livepatch mends the running kernel meanwhile
+UPDATES_LIMIT = timedelta(days=3)  # they run daily
 COMMAND_TIMEOUT_S = 60
+ASK_FOR_RESTART = "Please ask the user for a time. Nobody restarts it without the user, because a restart ends every agent's session there."
 EXIT_CODES = {"nothing_new": 0, "posted": 1}
 
 Runner = Callable[..., subprocess.CompletedProcess]
@@ -55,6 +61,8 @@ class CheckPaths:
     home: Path = field(default_factory=Path.home)
     btrbk_log: Path = Path("/var/log/btrbk.log")
     timeshift_logs: Path = Path("/var/log/timeshift")
+    apt_stamps: Path = Path("/var/lib/apt/periodic")
+    restart_mark: Path = Path("/run/reboot-required")
 
     @property
     def agents(self) -> Path:
@@ -120,6 +128,9 @@ class Check:
             self.find_old_mac_checkout,
             self.find_stale_worktrees,
             self.find_due_rounds,
+            self.find_stopped_updates,
+            self.find_pending_restart,
+            self.find_kernel_restart,
         ):
             try:
                 yield from part()
@@ -197,10 +208,16 @@ class Check:
             yield Problem("all tests", f"{text} Tell test_systems_manager.")
 
     def find_unconfirmed_alerts(self) -> Iterator[Problem]:
+        """One problem for each job: a job that runs every two minutes writes dozens of these lines while no message can be sent."""
+        by_job: dict[str, list[LogLine]] = {}
         for line in read_unconfirmed_alerts(self.paths.state / "job-failures.log"):
             if self._is_recent(line):
-                text = "An alert may have reached nobody. See whether its cause was dealt with, and if not, treat it as if it had arrived"
-                yield Problem(f"not told {line.text[:80]}", f"{text}: {line.text[:300]}")
+                by_job.setdefault(line.text.split()[2], []).append(line)
+        for job, lines in by_job.items():
+            count = f"{len(lines)} alerts about {job} may have" if len(lines) > 1 else f"An alert about {job} may have"
+            text = "reached nobody. See whether its cause was dealt with, and if not, treat it as if it had arrived"
+            last = "The last one: " if len(lines) > 1 else ""
+            yield Problem(f"not told {lines[-1].text[:80]}", f"{count} {text}. {last}{lines[-1].text[:300]}")
 
     def find_save_errors(self) -> Iterator[Problem]:
         log = self.paths.state / "session_state_save_errors.log"
@@ -240,6 +257,31 @@ class Check:
                 )
                 # The time makes the next round a new problem, also if no run of this check falls between the two.
                 yield Problem(f"round {what} after {due.last_round_at}", text, recipient)
+
+    def find_stopped_updates(self) -> Iterator[Problem]:
+        result = self._run("systemctl", "show", "apt-daily-upgrade.service", "--property=Result", "--value").stdout.strip()
+        if result != "success":
+            yield Problem("updates failed", f"The last run of ned-box's system updates failed ({result}). Read journalctl -u apt-daily-upgrade.service.")
+        # upgrade-stamp and not unattended-upgrades-stamp, which is also written after a run in which a package failed.
+        for stamp, what in (("update-success-stamp", "fetched the lists of updates"), ("upgrade-stamp", "installed its system updates")):
+            file = self.paths.apt_stamps / stamp
+            at = datetime.fromtimestamp(file.stat().st_mtime, UTC) if file.is_file() else None
+            if at is None or self.now - at > UPDATES_LIMIT:
+                when = f"at {at.isoformat(timespec='minutes')}" if at else "at an unknown time"
+                text = f"ned-box last {what} without an error {when} ({file}). It should do so daily. Read /var/log/unattended-upgrades and journalctl -u 'apt-daily*'."
+                yield Problem(f"updates {stamp}", text)
+
+    def find_pending_restart(self) -> Iterator[Problem]:
+        pending = read_pending_restart(self.paths.restart_mark, self._run)
+        if pending and self.now - pending.since > RESTART_WAIT:
+            packages = f" Packages that need it: {', '.join(pending.packages)[:300]}." if pending.packages else ""
+            text = f"ned-box has needed a restart since {pending.since.astimezone(PACIFIC):%Y-%m-%d} to finish its system updates.{packages}"
+            yield Problem("restart pending", f"{text} {ASK_FOR_RESTART}", NN_LEADER)
+
+    def find_kernel_restart(self) -> Iterator[Problem]:
+        if read_kernel_needs_restart(self.run):
+            text = "Livepatch says that ned-box needs a restart, because it can't mend the running kernel any more without one."
+            yield Problem("kernel restart", f"{text} {ASK_FOR_RESTART}", NN_LEADER)
 
     def _is_recent(self, line: LogLine) -> bool:
         """Whether to tell a line. As long as a told problem is remembered, so that it is told once, and again only after a message that failed."""
@@ -283,7 +325,7 @@ def run_maintenance_jobs_check(check: Check, dry_run: bool) -> dict[str, Any]:
     for recipient, theirs in group_by_recipient(new).items():
         page = " (maintenance_manager__runbook, section 7)" if recipient == RECIPIENT else ""
         text = f"The daily check of the maintenance jobs has {len(theirs)} new point(s) for you{page}:\n" + "".join(f"- {problem.text}\n" for problem in theirs)
-        outcome = run_send_named_agent_message(SENDER, recipient, text, check.run)
+        outcome = run_send_named_agent_message(SENDER, recipient, text, check.run, can_wait=recipient == NN_LEADER)  # a program reaches it only so
         if outcome.reached:
             remembered |= {problem.key: check.now.isoformat() for problem in theirs}
         else:
@@ -302,9 +344,9 @@ def run_maintenance_jobs_check_cli(
         tool_name=TOOL_NAME,
         prog=PROGRAM,
         description=(
-            f"Look on ned-box for maintenance jobs that have silently stopped, and tell {RECIPIENT} each problem once, and again after "
+            f"Look on ned-box for maintenance jobs and system updates that have silently stopped, and tell {RECIPIENT} each problem once, and again after "
             f"{REPORTED_KEEP.days} days if it is still there. Also tell {RECIPIENT}, or {TESTS_RECIPIENT} for tests, when a round of "
-            f"repeated_code_find is due. Exit 0 if there is no new problem, 1 if there was one and it was told, 2 if it couldn't be told."
+            f"repeated_code_find is due, and {NN_LEADER} when ned-box has long needed a restart. Exit 0 if there is no new problem, 1 if there was one and it was told, 2 if it couldn't be told."
         ),
     )
     parser.add_argument("--dry-run", action="store_true", help="only print the problems: send nothing and remember nothing")
