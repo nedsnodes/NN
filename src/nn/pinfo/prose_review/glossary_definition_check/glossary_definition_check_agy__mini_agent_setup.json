@@ -1,0 +1,6 @@
+{
+  "kind": "glossary-definition-check-agy",
+  "model": "gemini-4-neon-medium",
+  "tools": [],
+  "timeout_s": 300
+}
