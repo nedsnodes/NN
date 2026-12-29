@@ -1,6 +1,6 @@
 """Send a message from a timer or tool to named agents running on this machine.
 
-Usage (TEXT may come on stdin instead):
+Usage (without TEXT, or with - as TEXT, the message is read from stdin):
     uv run --project ~/NN python -m nn.agent_systems.named_agents.send_named_agent_message --from SENDER --to AGENT1,AGENT2 [--can_wait] [TEXT] [--dry-run]
 
 Agents message each other with Claude Code's SendMessage tool. A plain program has no such tool, so this one saves
@@ -309,7 +309,7 @@ def build_parser() -> argparse.ArgumentParser:
         help="the timer's or tool's name, or the agent that set the timer",
     )
     parser.add_argument("--to", dest="recipients", required=True, type=build_argparse_type(parse_recipients), help="agents who must act, comma-separated")
-    parser.add_argument("text", nargs="?", metavar="TEXT", help="the message (default: stdin)")
+    parser.add_argument("text", nargs="?", metavar="TEXT", help="the message; - or no TEXT reads it from stdin")
     parser.add_argument(
         "--can_wait",
         action="store_true",
@@ -333,7 +333,7 @@ def main(
     wake_paths = wake_paths or WakePaths()
     output: dict[str, Any]
     try:
-        text = args.text if args.text is not None else sys.stdin.read()
+        text = sys.stdin.read() if args.text in (None, "-") else args.text
         if not text.strip():
             parser.error("the message is empty: pass TEXT or pipe it on stdin")
         if args.can_wait:
