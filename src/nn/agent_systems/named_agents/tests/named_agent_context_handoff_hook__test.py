@@ -100,8 +100,8 @@ def test_the_reminder_says_what_nn_leader_does_in_the_desktop_app_where_the_comm
 
 
 def test_an_entry_with_several_requests_counts_only_the_last_one(home):
-    assert run(home, write_transcript(home, assistant_after_advice(320_000, 329_999))) == ""
-    assert "35%" in run(home, write_transcript(home, assistant_after_advice(20_000, 350_000)))
+    assert run(home, write_transcript(home, assistant_after_advice(183_355, 184_175))) == ""
+    assert run(home, write_transcript(home, assistant_after_advice(329_999, 330_001))) != ""
 
 
 def test_past_threshold_reminds_once_per_session(home):
@@ -118,6 +118,10 @@ def test_sidechain_and_zero_usage_entries_are_skipped(home):
     zero = json.dumps({"type": "assistant", "message": {"usage": {"input_tokens": 0}}})
     transcript = write_transcript(home, assistant(100_000), assistant(500_000, sidechain=True), zero, '{"type":"user"}')
     assert run(home, transcript) == ""
+    # An entry copied from before a compaction: its own numbers are 0, but iterations still holds the old ones.
+    old = json.loads(assistant(498_084))["message"]["usage"]
+    copied = json.dumps({"type": "assistant", "message": {"usage": dict.fromkeys(old, 0) | {"iterations": [{"type": "message", **old}]}}})
+    assert run(home, write_transcript(home, assistant(54_808), copied)) == ""
 
 
 @pytest.mark.parametrize("project_dir", ["forks/trial-manager", "NN-worktrees/agent_systems_manager-some-task", "NN-test"])

@@ -1103,6 +1103,10 @@ API_ERROR = {  # Claude Code writes this entry itself when a request fails
         "usage": {"input_tokens": 0, "cache_read_input_tokens": 0, "cache_creation_input_tokens": 0, "output_tokens": 0},
     },
 }
+COPIED_BEFORE_COMPACTION = {  # its own numbers are 0, but iterations still holds the old ones
+    "type": "assistant",
+    "message": {"usage": API_ERROR["message"]["usage"] | {"iterations": [{"type": "message", **said(498_084)["message"]["usage"]}]}},
+}
 
 
 def write_entries(box, *entries, session_id=OLD_ID):
@@ -1143,8 +1147,9 @@ def test_a_coders_record_stays_only_if_its_context_has_room(ready, close_session
         ([WITH_ROOM, API_ERROR], True),
         ([FULL, API_ERROR], False),
         ([API_ERROR], False),
-        ([FULL, said_after_advice(298_000, 299_999)], True),
-        ([WITH_ROOM, said_after_advice(20_000, 300_000)], False),
+        ([FULL, said_after_advice(183_355, 184_175)], True),
+        ([WITH_ROOM, said_after_advice(299_999, 300_000)], False),
+        ([said(54_808), COPIED_BEFORE_COMPACTION], True),
         ([said(20_000, isSidechain=True)], False),
         ([USER], False),
         ([], False),
@@ -1158,6 +1163,7 @@ def test_a_coders_record_stays_only_if_its_context_has_room(ready, close_session
         "only an API error",
         "two requests in one entry, the last with room",
         "two requests in one entry, the last full",
+        "an entry copied from before a compaction",
         "only a subagent",
         "no assistant entry",
         "an empty transcript",
