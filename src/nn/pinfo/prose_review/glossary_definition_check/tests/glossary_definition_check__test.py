@@ -594,12 +594,13 @@ def write_program(path, text):
 
 
 def run_copy(root, folder, *options):
-    """Runs the command as a process. The nn-gdocs under its home is a fake that gives the glossary. On its PATH, claude answers everything right,
-    agy overwrites the sign-in in its own HOME and prints nothing, and there is no codex. The last value returned holds, by program, where each start of it began: the folder and what was in it."""
+    """Runs the command as a process. The nn-gdocs under its home is a fake that gives the glossary. Its PATH has only fakes: claude answers
+    everything right, agy overwrites the sign-in in its own HOME and prints nothing, and there is no codex. The last value returned holds, by program,
+    where each start of it began: the folder and what was in it."""
     home, programs, one = folder / "home", folder / "programs", case("#live")
     logs = {name: folder / f"{name}_starts" for name in ("claude", "agy")}
     covered = [shown["example"] for shown in one["examples"] if shown["covered"]]
-    write_program(home / ".local/share/nn-gdocs-venv/bin/nn-gdocs", f"#!/bin/sh\ncat '{folder}/glossary.json'\n")
+    write_program(home / ".local/share/nn-gdocs-venv/bin/nn-gdocs", f"#!/bin/sh\n/bin/cat '{folder}/glossary.json'\n")
     write_program(programs / "claude", CLAUDE.format(python=sys.executable, log=str(logs["claude"]), covered=covered, printed=claude_output("")))
     write_program(programs / "agy", AGY.format(python=sys.executable, log=str(logs["agy"]), sign_in=AGY_SIGN_IN))
     for signed_in in (".codex/auth.json", AGY_SIGN_IN):  # codex and agy fail without them
@@ -608,7 +609,7 @@ def run_copy(root, folder, *options):
     (home / f"{AGY_SIGN_IN}-session").touch()  # agy can leave an empty one, which must not stop the others
     (folder / "glossary.json").write_text(json.dumps({"text": glossary(ROWS), "title": "NN Glossary"}), encoding="utf-8")
     (folder / "cases.json").write_text(json.dumps([one]), encoding="utf-8")
-    env = {"PATH": f"{programs}:/usr/bin:/bin", "HOME": str(home), "PYTHONPATH": str(root / "src"), "PYTHONDONTWRITEBYTECODE": "1"}
+    env = {"PATH": str(programs), "HOME": str(home), "PYTHONPATH": str(root / "src"), "PYTHONDONTWRITEBYTECODE": "1"}
     cmd = [sys.executable, "-m", "nn.pinfo.prose_review.glossary_definition_check", "--cases", str(folder / "cases.json"), *options]
     done = subprocess.run(cmd, check=False, cwd=root, env=env, capture_output=True, text=True, timeout=60)
     assert "Traceback" not in done.stderr
