@@ -49,6 +49,8 @@
   "tool_message_compare__prompt": "src/nn/pinfo/prose_review/tool_message_cold_read/tool_message_compare__prompt.md",
   "tool_message_notice__prompt": "src/nn/pinfo/prose_review/tool_message_cold_read/tool_message_notice__prompt.md",
   "changed_docs_notice__prompt": "src/nn/pinfo/prose_review/changed_docs_cold_read/changed_docs_notice__prompt.md",
+  "glossary_conflict_check__prompt": "src/nn/pinfo/glossaries/glossary_conflict_check/glossary_conflict_check__prompt.md",
+  "glossary_conflict_check_judge__prompt": "src/nn/pinfo/glossaries/glossary_conflict_check/glossary_conflict_check_judge__prompt.md",
   "reader_report_notice__prompt": "src/nn/pinfo/prose_review/reader_report/reader_report_notice__prompt.md",
   "glossary_definition_check__prompt": "src/nn/pinfo/prose_review/glossary_definition_check/glossary_definition_check__prompt.md",
   "glossary_definition_check_reader__prompt": "src/nn/pinfo/prose_review/glossary_definition_check/glossary_definition_check_reader__prompt.md",
