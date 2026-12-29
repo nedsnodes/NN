@@ -492,7 +492,7 @@ def build_decision_step(review_round: int, number: int, *, has_open_findings: bo
     return (
         f"{build_root_cause_step(number)}Round {review_round} of reviews, which a new commit needs, starts only when the author's manager has decided how this PR goes on. Ask it before you fix anything more:\n"
         "1. Send it the PR's link, what the findings of all rounds have in common, and what you propose. A coder or test_coder asks its manager. "
-        "A manager asks the manager one level up in the list on NN__AA, or nn-leader if it is at the top level itself.\n"
+        "A manager asks the manager one level up in the list at the top of agents_roster, or nn-leader if it is at the top level itself.\n"
         f"2. It answers with one of these and a reason: {', '.join(DECISIONS)}. (take out: the part that draws the findings leaves this PR.) "
         "Put its answer in the PR description, on a line of its own, in this form:\n"
         f"Round {review_round} decision by AGENT: DECISION: REASON\n"
