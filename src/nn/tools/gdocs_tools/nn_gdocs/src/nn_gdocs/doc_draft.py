@@ -206,9 +206,11 @@ def apply_draft(client: GoogleDocsClient, draft: Path, *, mode: ChangeMode = "au
         ]
         changes = [*found.changes, *comments]
         if changes and not raw.get("revisionId"):
+            options = (f" --mode {mode}" if mode != "auto" else "") + (" --dry-run" if dry_run else "")
+            again = f"nn-gdocs --account NAME doc_draft_apply {shlex.quote(str(draft))}{options}"
             raise ValueError(
                 f"Google gives the account {client.account} no revision ID of doc {doc_id}, as for an account that may not edit the doc, so nothing was written. "
-                "Run doc_draft_apply again with --account NAME, where NAME is an account that may edit it. That must be your own agent account (agy, claude or codex), never the user's. "
+                f"Run it again with an account that may edit it in place of NAME: {again}. That must be your own agent account (agy, claude or codex), never the user's. "
                 "If your own account may not edit the doc, tell whoever gave you the task."
             )
         if changes:

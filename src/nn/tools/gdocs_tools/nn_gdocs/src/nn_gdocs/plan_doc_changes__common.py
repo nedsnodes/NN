@@ -84,6 +84,8 @@ def _overlap_reason(other: int, doc_id: str, *, can_merge: bool) -> str:
         return (
             f"{start} These two can't be one change:\n"
             f"- Once change {other} is made, send this one in a list of its own, written for the doc's new text.\n"
+            f"- If change {other} was applied as a suggestion, and this one is then refused because it touches that suggestion, send it again once the user has "
+            f"accepted the suggestion. But if this one is a comment, post it at once: nn-gdocs --account NAME reply {doc_id} --suggestion-id ID --text COMMENT\n"
             f"- {correct}"
         )
     return (

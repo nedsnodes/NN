@@ -473,7 +473,8 @@ class DocNameLinker:
             first = bold[0] if len(bold[0]) <= 60 else f"{bold[0][:57]}..."
             more = f" and {len(bold) - 1} more like it" if len(bold) > 1 else ""
             self._warn_once(
-                f"The stars in {first!r}{more} are in the doc as characters, not as bold: nn-gdocs can't make bold. Take the stars out, unless they are meant."
+                f"The stars in {first!r}{more} go into the doc as characters, not as bold: nn-gdocs can't make bold. "
+                "Leave them out, or take them out if the text is written already, unless they are meant."
             )
 
     def _warn_of_title_without_link(self, typed: str, title: str) -> None:
