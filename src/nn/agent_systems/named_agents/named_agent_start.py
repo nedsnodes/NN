@@ -19,8 +19,10 @@ itself with
     claude --remote-control=NAME --name=NAME --remote-control-session-name-prefix=NAME
            --append-system-prompt-file STANDING-TEXT --autocompact=645000 --session-id ID "FIRST PROMPT"
 
-and --effort=high for a coder, a test_coder or nn-leader. Unless claude_ai_plugins_agents in nn-agents.json names the agent, --settings also turns off
-the plugins and skills that the user's claude.ai account syncs to Claude Code, because they fill about 6,000 tokens at every start.
+and --effort=high for a coder, a test_coder or nn-leader. --settings turns off what the agent doesn't use, because the lists of
+tools and skills fill about 23,000 tokens at every start: the plugins and skills that the user's claude.ai account syncs to Claude Code, unless
+claude_ai_plugins_agents in nn-agents.json names the agent; and, for every agent but nn-leader, the claude.ai connectors, workflows, Claude Code's bundled
+skills, the tools ReportFindings and ScheduleWakeup, and, unless claude_ai_artifacts_agents names the agent, the tools for claude.ai artifacts.
 
 If NAME's last session ended without named_agent_park (a crash or a kill), it resumes that session instead, with
 --resume ID and the standing text as it is now, and leaves the worktree where it is (named_agent_session_record.py). --fresh starts a new session anyway.
@@ -113,11 +115,11 @@ from nn.agent_systems.named_agents.named_agent_start_inputs import (
 )
 from nn.agent_systems.named_agents.named_agent_start_inside_tmux import (
     NAMED_AGENT_START_INSIDE_TMUX_FLAG,
+    build_named_agent_claude_settings,
     build_named_agent_first_prompt,
     build_named_agent_github_environment,
     exec_named_agent_claude,
     read_inside_tmux_arguments,
-    read_keeps_claude_ai_plugins,
     write_named_agent_standing_text,
 )
 from nn.agent_systems.named_agents.named_agent_transcript_links import link_transcripts
@@ -198,9 +200,9 @@ def start_named_agent(
     )
     gets_start_docs, start_docs_warning = read_gets_start_docs(name, paths.nn_agents_config)
     result.gets_start_docs = gets_start_docs and not session.is_resume
-    _, claude_ai_plugins_warning = read_keeps_claude_ai_plugins(name, paths.nn_agents_config)
+    _, claude_settings_warnings = build_named_agent_claude_settings(name, paths.nn_agents_config)
     _, advisor_trial_warning = read_is_advisor_trial_on(paths.nn_agents_config)
-    result.warnings += filter(None, [start_docs_warning, claude_ai_plugins_warning, advisor_trial_warning])
+    result.warnings += filter(None, [start_docs_warning, *claude_settings_warnings, advisor_trial_warning])
     try:
         result.automatic_park_wait_s = read_automatic_park_quiet_wait_s(name, session, paths.nn_agents_config)
     except NamedAgentParkError as error:
@@ -426,11 +428,11 @@ def write_first_prompt_and_report(args: argparse.Namespace, paths: NamedAgentSta
     name = args.name
     previous = write_named_agent_first_prompt(name, args.account, paths, run=run, dry_run=args.dry_run, previous_transcript=args.previous_transcript)
     gets_start_docs, start_docs_warning = read_gets_start_docs(name, paths.nn_agents_config)
-    _, claude_ai_plugins_warning = read_keeps_claude_ai_plugins(name, paths.nn_agents_config)
+    _, claude_settings_warnings = build_named_agent_claude_settings(name, paths.nn_agents_config)
     output.update(
         output_state="first_prompt_written",
         changed=True,
-        warnings=list(filter(None, [start_docs_warning, claude_ai_plugins_warning])),
+        warnings=list(filter(None, [start_docs_warning, *claude_settings_warnings])),
         first_prompt_file=str(paths.first_prompt(name)),
         previous_transcript=str(previous) if previous else None,
     )
