@@ -1,4 +1,4 @@
-"""A made-up sign for the tests of root_cause_signs and of the digest that runs its search."""
+"""A made-up sign for the tests of recurrence_patterns and of the digest that runs its search."""
 
 import json
 from pathlib import Path
@@ -25,5 +25,5 @@ def write_signs(path: Path, *signs) -> Path:
 
 
 def read_counts(home: Path) -> dict:
-    path = home / ".local/state/nn-agents/maintenance_manager/root_cause_signs_counts.json"
+    path = home / ".local/state/nn-agents/maintenance_manager/recurrence_patterns_counts.json"
     return json.loads(path.read_text()) if path.exists() else {}

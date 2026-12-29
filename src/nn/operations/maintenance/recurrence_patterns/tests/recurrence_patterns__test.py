@@ -5,8 +5,8 @@ from pathlib import Path
 
 import pytest
 
-from nn.operations.maintenance.root_cause_signs import root_cause_signs
-from nn.operations.maintenance.root_cause_signs.root_cause_signs import SignPaths, run_root_cause_signs_cli
+from nn.operations.maintenance.recurrence_patterns import recurrence_patterns
+from nn.operations.maintenance.recurrence_patterns.recurrence_patterns import SignPaths, run_recurrence_patterns_cli
 from nn.operations.maintenance.tests.command_output__common import read_command_output
 from nn.operations.maintenance.tests.root_cause_sign__common import make_sign, read_counts, write_signs
 from nn.operations.maintenance.transcript_part_read.transcript_part_read import run_transcript_part_read_cli
@@ -14,7 +14,7 @@ from nn.operations.maintenance.transcript_search.transcript_search import run_tr
 
 NOW = datetime(2026, 12, 20, 12, 0, tzinfo=UTC)
 RECENT = NOW - timedelta(hours=1)
-COUNTS_FILE = ".local/state/nn-agents/maintenance_manager/root_cause_signs_counts.json"
+COUNTS_FILE = ".local/state/nn-agents/maintenance_manager/recurrence_patterns_counts.json"
 
 
 def _record(time, kind, content, number):
@@ -57,8 +57,8 @@ def _run(home, capsys, signs, *argv):
 
 
 def _run_paths(paths, capsys, *argv):
-    code = run_root_cause_signs_cli(list(argv), paths=paths, now=NOW)
-    return code, read_command_output("root_cause_signs", code, *capsys.readouterr())
+    code = run_recurrence_patterns_cli(list(argv), paths=paths, now=NOW)
+    return code, read_command_output("recurrence_patterns", code, *capsys.readouterr())
 
 
 def _hits(home, capsys, **fields):
@@ -122,10 +122,10 @@ def test_spaces_in_a_transcripts_json_make_no_difference(tmp_path, capsys, separ
 
 def test_a_text_about_the_signs_never_hits(tmp_path, capsys):
     texts = [
-        "boom, says root_cause_signs",
+        "boom, says recurrence_patterns",
         'boom {"known_case": 1}',
         '{"by_kind": {}} boom',
-        "boom " + "x" * 3500 + " root_cause_signs " + "x" * 1500,
+        "boom " + "x" * 3500 + " recurrence_patterns " + "x" * 1500,
         "boom, a known_case",
     ]
     records = [record for n, text in enumerate(texts) for record in _call(RECENT, text, n)]
@@ -224,7 +224,7 @@ def test_the_entry_gives_the_command_that_judges_each_fixed_sign(tmp_path, capsy
     _write(tmp_path, _call(RECENT))
     _, out = _run(tmp_path, capsys, [make_sign(), make_sign("other_sign")])
     for sign in ("boom_sign", "other_sign"):
-        assert f"nn.operations.maintenance.root_cause_signs --judged {sign}" in out["entry"]
+        assert f"nn.operations.maintenance.recurrence_patterns --judged {sign}" in out["entry"]
 
 
 def test_the_entry_says_what_is_back_and_shows_the_last_3_hits(tmp_path, capsys):
@@ -393,7 +393,7 @@ def test_an_unusable_file_of_counts_is_named_and_kept(tmp_path, capsys, argv, te
     counts = tmp_path / COUNTS_FILE
     counts.parent.mkdir(parents=True, exist_ok=True)
     counts.write_text(text)
-    _assert_error(_run(tmp_path, capsys, [make_sign()], *argv), "root_cause_signs_counts.json")
+    _assert_error(_run(tmp_path, capsys, [make_sign()], *argv), "recurrence_patterns_counts.json")
     assert counts.read_text() == text
 
 
@@ -424,14 +424,14 @@ def test_missing_transcripts_are_an_error(tmp_path, capsys, argv):
 def test_usage_errors(tmp_path, capsys, argv):
     paths = SignPaths(home=tmp_path, signs_file=write_signs(tmp_path / "signs.json", make_sign()))
     with pytest.raises(SystemExit) as exit_info:
-        run_root_cause_signs_cli(argv, paths=paths, now=NOW)
+        run_recurrence_patterns_cli(argv, paths=paths, now=NOW)
     printed = capsys.readouterr()
     assert exit_info.value.code == 2 and printed.out == "" and "usage" in printed.err
 
 
 def test_the_signs_in_the_repo_can_be_read(tmp_path, capsys):
     _write(tmp_path, [])
-    signs_file = Path(root_cause_signs.__file__).with_name("root_cause_signs.json")
+    signs_file = Path(recurrence_patterns.__file__).with_name("recurrence_patterns.json")
     code, out = _run_paths(SignPaths(home=tmp_path, signs_file=signs_file), capsys)
     assert (code, out["output_state"], out["hits"]) == (0, "nothing_new", {})
 

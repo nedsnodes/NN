@@ -13,7 +13,7 @@ from pathlib import Path
 from typing import Any
 
 from nn.common.reviewed_items__common import ReviewedItems
-from nn.operations.maintenance.root_cause_signs.root_cause_signs import SIGNS_FILE
+from nn.operations.maintenance.recurrence_patterns.recurrence_patterns import SIGNS_FILE
 from nn.tools.unusual_events.unusual_events__common import UnusualEventPaths
 
 SHORTEST_WAIT = timedelta(hours=1)  # as often as the timer starts it

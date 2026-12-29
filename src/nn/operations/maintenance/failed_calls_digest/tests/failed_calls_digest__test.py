@@ -1270,7 +1270,7 @@ def test_a_dry_run_plans_the_counts_file_and_the_post(tmp_path, capsys, signs, c
         paths.signs_file.write_text("{oops")
     code, result = _run(paths, capsys, "--dry-run")
     planned = "\n".join(result["planned"])
-    assert ("root_cause_signs_counts.json" in planned) is counts
+    assert ("recurrence_patterns_counts.json" in planned) is counts
     assert (code, any("signs" in action and "counts.json" not in action for action in result["planned"])) == (int(post), post)
     _run(paths, capsys)
     assert (paths.known_file.name in planned) == paths.known_file.exists() == (signs is None)  # it keeps the error that was told
@@ -1289,7 +1289,7 @@ def test_a_digest_that_was_not_sent_keeps_its_signs_and_counts(tmp_path, capsys)
 @pytest.mark.parametrize("broken", ["signs", "counts"])
 def test_a_search_that_fails_does_not_stop_the_digest(tmp_path, capsys, broken):
     paths, runner = _with_signs(tmp_path, REPEATED, BACK), _Runner()
-    counts = tmp_path / ".local/state/nn-agents/maintenance_manager/root_cause_signs_counts.json"
+    counts = tmp_path / ".local/state/nn-agents/maintenance_manager/recurrence_patterns_counts.json"
     counts.parent.mkdir(parents=True, exist_ok=True)
     counts.write_text("[]" if broken == "counts" else "{}")
     if broken == "signs":

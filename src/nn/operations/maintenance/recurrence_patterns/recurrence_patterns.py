@@ -1,6 +1,6 @@
 """Search NN's transcripts for the signs of problems whose root cause is known: is a fixed one back, and what do the others cost?
 
-root_cause_signs.json holds the signs. Each has:
+recurrence_patterns.json holds the signs. Each has:
   id, problem   a name for it, and what went wrong
   report        where its root cause is written, such as a pull request
   owner         the agent who gets the report again
@@ -34,8 +34,8 @@ from nn.common.command_frame__common import ToolArgumentParser, print_tool_outpu
 from nn.common.json_file__common import read_JSON_file
 from nn.common.transcript_read__common import EventKind, TranscriptRoot, default_roots, list_record_events, list_transcripts, read_records, redact
 
-TOOL_NAME = "root_cause_signs"
-SIGNS_FILE = Path(__file__).with_name("root_cause_signs.json")
+TOOL_NAME = "recurrence_patterns"
+SIGNS_FILE = Path(__file__).with_name("recurrence_patterns.json")
 KINDS = frozenset({"FAIL", "OUT", "RUN", "SAY", "USER"})
 CHECK_MARGIN = timedelta(seconds=1)
 OLD_COPY_TIME = timedelta(hours=2)  # after a merge, agents still run the old code for a while
@@ -83,7 +83,7 @@ class SignPaths:
     def counts_file(self) -> Path:
         """Per sign: days searched, hits, how often it was judged right or a false alarm, the fix after which its problem is known to be
         back, and whether the cost of an unfixed one was reported."""
-        return self.home / ".local" / "state" / "nn-agents" / "maintenance_manager" / "root_cause_signs_counts.json"
+        return self.home / ".local" / "state" / "nn-agents" / "maintenance_manager" / "recurrence_patterns_counts.json"
 
 
 def parse_utc(text: str) -> datetime:
@@ -185,7 +185,7 @@ def build_signs_entry(hits: dict[str, SignHits], counts: dict[str, dict[str, Any
     lines = []
     if back:
         lines.append(
-            "Signs of fixed problems (root_cause_signs). maintenance_manager: look at the hits, because a text about a problem can hit too. If one "
+            "Signs of fixed problems (recurrence_patterns). maintenance_manager: look at the hits, because a text about a problem can hit too. If one "
             "is real, send the owner the report and the new case. Either way, record it with the command under the sign; put false_alarm for right if "
             "it isn't real."
         )
@@ -194,7 +194,7 @@ def build_signs_entry(hits: dict[str, SignHits], counts: dict[str, dict[str, Any
             f"- {h.sign.id}: {h.count} hits since {since:%m-%d %H:%MZ}, all after its fix. {h.sign.problem} Report: {h.sign.report}. Owner: {h.sign.owner}."
         )
         lines += [f"    {example}" for _, example in h.examples]
-        lines.append(f"    uv run --project ~/NN python -m nn.operations.maintenance.root_cause_signs --judged {h.sign.id} right")
+        lines.append(f"    uv run --project ~/NN python -m nn.operations.maintenance.recurrence_patterns --judged {h.sign.id} right")
     if costly:
         lines.append("Known problems that we don't fix, and that now cost more than a fix (minutes over 1,000 days). Tell each owner once:")
     for sign in costly:
@@ -257,12 +257,12 @@ def record_judgment(paths: SignPaths, sign_id: str, judgment: str) -> None:
     write_file_atomically(paths.counts_file, json.dumps(counts, indent=1), 0o600)
 
 
-def run_root_cause_signs_cli(argv: list[str] | None = None, paths: SignPaths | None = None, now: datetime | None = None) -> int:
+def run_recurrence_patterns_cli(argv: list[str] | None = None, paths: SignPaths | None = None, now: datetime | None = None) -> int:
     parser = ToolArgumentParser(
         tool_name=TOOL_NAME,
-        prog="uv run python -m nn.operations.maintenance.root_cause_signs",
+        prog="uv run python -m nn.operations.maintenance.recurrence_patterns",
         description=(
-            "Search NN's Claude transcripts for the signs of problems whose root cause is known (root_cause_signs.json). Without an option, search "
+            "Search NN's Claude transcripts for the signs of problems whose root cause is known (recurrence_patterns.json). Without an option, search "
             "the last --hours and change nothing; failed_calls_digest runs the search that counts, daily. Exit 0 if nothing needs a look, every "
             "checked sign finds its known case, or the judgment is recorded; 1 if a fixed problem may be back, an unfixed one costs more than its "
             "fix, or a sign misses its known case; 2 on an error."
@@ -272,7 +272,7 @@ def run_root_cause_signs_cli(argv: list[str] | None = None, paths: SignPaths | N
     what.add_argument(
         "--check",
         metavar="ID",
-        help="check that a sign, or with 'all' every sign, finds its known case; do it once a new sign is in root_cause_signs.json, before you commit it",
+        help="check that a sign, or with 'all' every sign, finds its known case; do it once a new sign is in recurrence_patterns.json, before you commit it",
     )
     what.add_argument("--judged", nargs=2, metavar=("ID", "JUDGMENT"), help="record that a sign's hits were 'right' or a 'false_alarm'")
     parser.add_argument("--hours", type=int, default=24, help="how far back to search (default 24)")
@@ -300,5 +300,5 @@ def run_root_cause_signs_cli(argv: list[str] | None = None, paths: SignPaths | N
 
 
 if __name__ == "__main__":
-    sys.stderr.write(f"{TOOL_NAME}: Run the package instead: uv run python -m nn.operations.maintenance.root_cause_signs\n")
+    sys.stderr.write(f"{TOOL_NAME}: Run the package instead: uv run python -m nn.operations.maintenance.recurrence_patterns\n")
     sys.exit(2)
