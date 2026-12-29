@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 import subprocess
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -166,9 +167,9 @@ def test_show_alert_only_shows_the_alert(mac: Mac) -> None:
 
 
 @pytest.mark.parametrize(
-    ("failure", "minutes"),  # an alert that hangs holds up the next look for its hour
-    [(1, 5), (FileNotFoundError("osascript"), 5), (subprocess.TimeoutExpired("osascript", 3700), 63)],
-    ids=["exit 1", "missing", "hangs"],
+    ("failure", "minutes"),  # launchd skips a look while an alert hangs, so the next one can come after 10 minutes
+    [(1, 5), (FileNotFoundError("osascript"), 5), (subprocess.TimeoutExpired("osascript", 300), 5), (subprocess.TimeoutExpired("osascript", 300), 10)],
+    ids=["exit 1", "missing", "hangs", "hangs, a look skipped"],
 )
 def test_an_alert_that_fails_is_an_error_and_the_next_look_tries_again(mac: Mac, failure: int | Exception, minutes: float) -> None:
     mac.ssh = NO_ANSWER
@@ -182,13 +183,24 @@ def test_an_alert_that_fails_is_an_error_and_the_next_look_tries_again(mac: Mac,
     assert [mac.look(minutes), mac.look(5)] == ["told", "told_before"]
 
 
-def test_an_alert_that_nobody_clicked_is_shown_again_after_its_hour(mac: Mac) -> None:
+@pytest.mark.parametrize("minutes", [5, 10], ids=["next look", "a look skipped"])
+def test_an_alert_that_nobody_clicked_is_shown_again_at_the_next_look(mac: Mac, minutes: float) -> None:
     mac.ssh = NO_ANSWER
     mac.looks(3)
     mac.somebody_clicks = False
-    assert [mac.look(minutes) for minutes in (5, 63, 63)] == ["told"] * 3
+    assert [mac.look(wait) for wait in (5, minutes, minutes)] == ["told"] * 3
     mac.somebody_clicks = True
-    assert [mac.look(minutes) for minutes in (63, 5)] == ["told", "told_before"]
+    assert [mac.look(wait) for wait in (minutes, 5)] == ["told", "told_before"]
+
+
+def test_an_alert_that_nobody_clicked_is_not_shown_again_once_ned_box_answers(mac: Mac) -> None:
+    mac.ssh = NO_ANSWER
+    mac.somebody_clicks = False
+    assert mac.looks(4)[-1] == "told"
+    stands = re.search(r"giving up after (\d+)", mac.alerts[0])
+    assert stands and int(stands[1]) <= 240  # launchd starts no look while the alert stands, so it must go by itself
+    mac.ssh = ANSWERS
+    assert mac.looks(2) == ["answers"] * 2 and len(mac.alerts) == 1
 
 
 def test_when_ssh_is_missing_it_is_an_error(mac: Mac) -> None:
