@@ -21,7 +21,7 @@ from nn.test_systems.outside_dependency_tests.outside_dependency_test__common im
     OUTSIDE_DEPENDENCY_CLAUDE_TIMEOUT_S,
     OUTSIDE_DEPENDENCY_CLAUDE_UNAVAILABLE_PATTERN,
     OutsideDependencyFailed,
-    OutsideDependencyNoAnswer,
+    OutsideDependencyStepMalfunctioned,
     validate_claude_flags_accepted,
     validate_claude_version,
     validate_mini_agent_sandbox,
@@ -83,7 +83,7 @@ def test_claude_hands_on_9000_characters_from_a_hook_whole(tmp_path: Path) -> No
     try:
         completed = subprocess.run(command, input=prompt, capture_output=True, text=True, check=False, **options)
     except (OSError, subprocess.TimeoutExpired) as error:
-        raise OutsideDependencyNoAnswer(f"claude -p failed to finish: {type(error).__name__}") from None
+        raise OutsideDependencyStepMalfunctioned(f"claude -p failed to finish: {type(error).__name__}") from None
     try:
         answer = json.loads(completed.stdout)
         result, is_error, status = str(answer.get("result", "")), answer.get("is_error"), answer.get("api_error_status")
@@ -91,6 +91,6 @@ def test_claude_hands_on_9000_characters_from_a_hook_whole(tmp_path: Path) -> No
         result, is_error, status = (completed.stderr or completed.stdout)[-300:], True, None
     if is_error:
         is_unavailable = status == 429 or OUTSIDE_DEPENDENCY_CLAUDE_UNAVAILABLE_PATTERN.search(result)
-        raise (OutsideDependencyNoAnswer if is_unavailable else OutsideDependencyFailed)(f"claude -p answered with an error: {result[:300]}")
+        raise (OutsideDependencyStepMalfunctioned if is_unavailable else OutsideDependencyFailed)(f"claude -p answered with an error: {result[:300]}")
     if missing := [place for place, word in zip(("first", "middle", "last"), words, strict=True) if word not in result]:
         raise OutsideDependencyFailed(f"9,000 characters from a UserPromptSubmit hook didn't arrive whole: the {' and '.join(missing)} word is missing")
