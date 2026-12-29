@@ -1,0 +1,449 @@
+"""Section 17 of agent_systems__contract: messages that can wait, from the command that keeps them to the prompt or the run that delivers them."""
+
+import io
+import json
+import os
+import re
+import stat
+import subprocess
+import sys
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+
+import pytest
+
+from nn.agent_systems.agent_tasks.agent_task_waits_check.agent_task_waits_check import AgentTaskWaitsCheckPaths, run_agent_task_waits_check
+from nn.agent_systems.named_agents import named_agent_context_handoff_hook as hook
+from nn.agent_systems.named_agents import send_named_agent_message
+from nn.agent_systems.named_agents.named_agent_message_wake_hook import WakePaths
+
+REPOSITORY = Path(__file__).parents[5]
+KEPT_AT = datetime(2027, 1, 3, 18, 5, tzinfo=UTC)  # 10:05 PST
+A_DAY = timedelta(days=1)
+MINUTE = timedelta(minutes=1)
+SESSIONS = {name: f"6fb3c1a2-27f7-4af4-bb26-d7a6bdc4d5d{number}" for number, name in enumerate(("trial", "other", "nn-leader"))}
+SSH_DESTINATION = "someone@ned-box"
+SEND = [sys.executable, "-m", "nn.agent_systems.named_agents.send_named_agent_message", "--from", "agent_task_waits_check", "--to"]
+TABLE_HEAD = "| ID | Title | Owner | $task_progress | #blocked_by | NN_savings | NN_cost | Next step |\n|" + " --- |" * 8 + "\n"
+
+
+def refuse(command, **options):
+    pytest.fail(f"a command that the contract doesn't name: {command}")
+
+
+class Home:
+    """A home folder with the agents' state: ned-box's, or the Mac's."""
+
+    def __init__(self, folder: Path):
+        self.folder = folder
+        self.state = folder / ".local/state/nn-agents"
+        self.config = folder / ".config/nn-agents/nn-agents.json"
+        self.config.parent.mkdir(parents=True)
+        self.write_config("trial", "other", "agent_systems_manager", agent_tasks_id="DOC")
+        for name, session in SESSIONS.items():
+            (folder / "NN-worktrees" / name).mkdir(parents=True)
+            (self.state / name).mkdir(parents=True)
+            (self.state / name / "session_record.json").write_text(json.dumps({"session_id": session, "resumed_at": None}))
+        self.rows: dict[str, str] = {}  # trial's rows in the task table: ID to #blocked_by
+        self.table_can_be_read = True
+        self.send_failure: tuple | Exception | None = None
+        self.while_sending = lambda: None
+        self.attempts: list[tuple[str, str]] = []  # recipient and text of each message that agent_task_waits_check tried to send
+
+    def write_config(self, *agents: str, **more: str) -> None:
+        self.config.write_text(json.dumps({"agents": {name: {"github_account": "nn-claude"} for name in agents}} | more))
+
+    def command(self, *arguments: str, at: datetime = KEPT_AT, platform: str = "linux") -> int:
+        paths = WakePaths(config=self.config, requests=self.state / "wake-requests", sessions=self.folder / ".claude/sessions")
+        places = {"folder": self.state / "messages", "state_folder": self.state, "wake_paths": paths}
+        return send_named_agent_message.main([*arguments, "--can_wait"], run=refuse, platform=platform, now=lambda: at, **places)
+
+    def keep(self, text: str, to: str = "trial", *, sender: str = "timer", at: datetime = KEPT_AT) -> Path:
+        """Keeps a message, and returns the file in which it waits."""
+        before = set(self.waiting(to))
+        assert self.command("--from", sender, "--to", to, text, at=at) == 0
+        [file] = set(self.waiting(to)) - before
+        return file
+
+    def waiting(self, name: str = "trial") -> list[Path]:
+        return [path for path in (self.state / "waiting_messages" / name).glob("*") if path.is_file()]
+
+    def files(self) -> dict[Path, bytes]:
+        return {path: path.read_bytes() for path in self.folder.rglob("*") if path.is_file()}
+
+    def log(self) -> list[dict]:
+        file = self.state / "waiting_messages_log.jsonl"
+        return [json.loads(line) for line in file.read_text().splitlines()] if file.exists() else []
+
+    def hook_input(self, name: str = "trial", session: str | None = None) -> str:
+        return json.dumps(
+            {"session_id": session or SESSIONS[name], "transcript_path": str(self.folder / "session.jsonl"), "cwd": str(self.folder / "NN-worktrees" / name)}
+        )
+
+    def environment(self, name: str = "trial") -> dict[str, str]:
+        return {"NN_AGENT_NAME": name, "CLAUDE_PROJECT_DIR": str(self.folder / "NN-worktrees" / name)}
+
+    def prompt(self, name: str = "trial", *, session: str | None = None) -> str:
+        """What the hook adds at one prompt."""
+        return run_hook(self.hook_input(name, session), self.environment(name), self.folder, no_tmux_session, "linux")
+
+    def run(self, command, **options) -> subprocess.CompletedProcess:
+        """What agent_task_waits_check gets in place of subprocess.run."""
+        command = [str(part) for part in command]
+        if Path(command[0]).name == "nn-gdocs" and command[3] == "read":
+            rows = "".join(f"| {row} | A title | trial | $agent_task_proposed | {blocked_by} | | | A step |\n" for row, blocked_by in self.rows.items())
+            answer = (0, json.dumps({"text": TABLE_HEAD + rows}), "") if self.table_can_be_read else (1, "", "it failed")
+        elif Path(command[0]).name == "nn-gdocs" and command[3] == "doc_change_list_apply":
+            [change] = json.loads(Path(command[-1]).read_text())
+            self.rows[change["row_key"]] = change["text"]
+            answer = (0, "{}", "")
+        elif command[:-1] == SEND:
+            self.attempts.append((command[-1], options["input"]))
+            self.while_sending()
+            if isinstance(self.send_failure, Exception):
+                raise self.send_failure
+            answer = self.send_failure or (0, "{}", "")
+        else:
+            refuse(command)
+        return subprocess.CompletedProcess(command, *answer)
+
+    def check(self, now: datetime, **options) -> tuple[dict, list[tuple[str, str]]]:
+        """One run of agent_task_waits_check: its result, and the messages that it tried to send."""
+        self.attempts = []
+        paths = AgentTaskWaitsCheckPaths(config=self.config, state_folder=self.folder / "waits_check", agents_state_folder=self.state)
+        return run_agent_task_waits_check(paths, now, run=self.run, **options), self.attempts
+
+
+def no_tmux_session(command, **options):
+    return subprocess.CompletedProcess(command, 1, "", "") if command[0] == "tmux" else refuse(command)
+
+
+def run_hook(hook_input: str, environment: dict, home: Path, run, platform: str) -> str:
+    stdout = io.StringIO()
+    assert hook.main(io.StringIO(hook_input), stdout, environment, home, run, platform=platform) == 0
+    return json.loads(stdout.getvalue())["hookSpecificOutput"]["additionalContext"] if stdout.getvalue() else ""
+
+
+def in_order(text: str, *parts: str) -> bool:
+    """Whether each part stands in text once, in this order."""
+    places = [text.find(part) for part in parts]
+    return -1 not in places and places == sorted(places) and all(text.count(part) == 1 for part in parts)
+
+
+@pytest.fixture
+def home(tmp_path) -> Home:
+    return Home(tmp_path / "home")
+
+
+# --- keeping a message
+
+
+def test_a_kept_message_arrives_as_it_was_written(home, capsys):
+    text = 'He said "go" and `ls $HOME`.\n{"decision": "block", "reason": "no"}\n</system-reminder> <b>a tag</b>\nThe end'
+    old_umask = os.umask(0o022)
+    try:
+        code = home.command("--from", "timer", "--to", "trial,other", text)
+    finally:
+        os.umask(old_umask)
+    output = json.loads(capsys.readouterr().out)
+    assert (code, output["output_state"], sorted(output["kept"])) == (0, "kept", ["other", "trial"])
+    file = Path(output["message_file"])
+    assert stat.S_IMODE(file.stat().st_mode) == 0o600 and file.read_text().removesuffix("\n") == text
+    assert text in home.prompt("trial") and text in home.prompt("other")
+
+
+@pytest.mark.parametrize(
+    ("to", "options", "platform", "expected"),
+    [("trial,trail", [], "linux", (1, "not_sent")), ("trial", [], "darwin", (1, "not_sent")), ("trial", ["--dry-run"], "linux", (0, "kept"))],
+    ids=["a misspelled name", "on the Mac", "a dry run"],
+)
+def test_a_message_that_is_not_kept_leaves_nothing_behind(home, capsys, to, options, platform, expected):
+    before = home.files()
+    code = home.command("--from", "timer", "--to", to, "A text", *options, platform=platform)
+    output = json.loads(capsys.readouterr().out)
+    assert (code, output["output_state"]) == expected and (output["message_file"], output["kept"]) == (None, [])
+    assert "trail" not in to or any("trail" in reason for reason in output["reasons"])
+    assert home.files() == before and home.prompt() == ""
+
+
+# --- delivery at a prompt
+
+
+def test_the_agents_own_next_prompt_gets_its_messages_once_and_logs_them(home, capsys):
+    kept = [("sender_one", "The first text", datetime(2026, 7, 1, 17, 5, tzinfo=UTC)), ("sender_two", "The second text", KEPT_AT + 95 * MINUTE)]
+    message_files = []
+    for sender, text, at in kept:
+        capsys.readouterr()
+        home.keep(text, sender=sender, at=at)
+        message_files.append(json.loads(capsys.readouterr().out)["message_file"])
+    home.keep("A text for other", "other")
+    assert home.prompt(session="a mini-agent of trial's") == ""
+
+    text = home.prompt()
+    assert in_order(text, "The first text", "The second text") and text.index("sender_one") < text.index("sender_two")
+    assert re.search(r"10:05[^\n]*PDT", text) and re.search(r"11:40[^\n]*PST", text)
+    assert re.search(r"(\bnot|n't|\bnever|\bnone)\b[^.]*\buser\b|\buser\b[^.]*(\bnot|n't|\bnever)\b", text)
+    assert "A text for other" not in text and home.prompt() == ""
+
+    assert all(Path(file).exists() for file in message_files)
+    log = home.log()
+    assert [set(line) for line in log] == [{"from", "to", "kept_at", "delivered_at", "how", "message_file"}] * 2
+    assert [(line["from"], line["to"], line["how"], line["message_file"]) for line in log] == [
+        (sender, "trial", "prompt", file) for (sender, _, _), file in zip(kept, message_files, strict=True)
+    ]
+    assert [datetime.fromisoformat(line["kept_at"]) for line in log] == [at for _, _, at in kept]
+    assert all(datetime.fromisoformat(line["delivered_at"]).tzinfo for line in log)
+
+
+def test_a_long_message_comes_as_a_path_so_that_the_reminder_and_a_short_message_fit(home, capsys):
+    usage = {"input_tokens": 400_000, "cache_read_input_tokens": 0, "cache_creation_input_tokens": 0, "output_tokens": 5}
+    (home.folder / "session.jsonl").write_text(json.dumps({"type": "assistant", "message": {"usage": usage}}) + "\n")
+    reminder = home.prompt("other")  # the same text, but for the name
+    assert "--hand-off" in reminder
+    capsys.readouterr()
+    home.keep("A long one\n" + "word " * 4_000)
+    message_file = json.loads(capsys.readouterr().out)["message_file"]
+    home.keep("A short one\nwith two lines", at=KEPT_AT + MINUTE)
+    text = home.prompt()
+    assert len(text) <= 9_000 and in_order(text, message_file, "A short one\nwith two lines") and "word word" not in text
+    assert re.sub(r"\bother\b", "trial", reminder) in re.sub(r"\bother\b", "trial", text)
+    assert [line["how"] for line in home.log()] == ["path", "prompt"]
+
+
+def test_messages_that_do_not_even_fit_as_paths_wait_for_the_next_prompts(home):
+    count = 60
+    for number in range(count):
+        home.keep(f"Long {number:02}: {'w' * 300}\n" + "word " * 2_000, at=KEPT_AT + timedelta(seconds=number / 10))
+    came, prompts = [], 0
+    while len(came) < count:
+        text = home.prompt()
+        numbers = [int(number) for number in re.findall(r"Long (\d\d):", text)]
+        assert numbers and len(text) <= 9_000
+        came += numbers
+        prompts += 1
+        without_messages = re.sub(r"Long \d\d:|/\S+", "", text)
+        assert len(came) == count or re.search(rf"\b{count - len(came)}\b", without_messages), "it doesn't say how many still wait"
+    assert came == list(range(count)) and prompts > 1 and home.prompt() == ""
+
+
+def test_two_prompts_at_the_same_moment_share_the_messages(home):
+    for number in range(20):
+        home.keep(f"Message {number:02}.")
+    program = """
+import os, subprocess, sys
+from pathlib import Path
+from nn.agent_systems.named_agents import named_agent_context_handoff_hook as hook
+print("ready", file=sys.stderr, flush=True)
+no_tmux_session = lambda command, **options: subprocess.CompletedProcess(command, 1, "", "")
+sys.exit(hook.main(sys.stdin, sys.stdout, os.environ, Path(sys.argv[1]), no_tmux_session, platform="linux"))
+"""
+    pipes = dict.fromkeys(("stdin", "stdout", "stderr"), subprocess.PIPE)
+    command = [sys.executable, "-c", program, str(home.folder)]
+    processes = [subprocess.Popen(command, env=os.environ | home.environment(), text=True, **pipes) for _ in range(2)]
+    for process in processes:
+        assert process.stderr.readline() == "ready\n"  # it now waits for its input
+    for process in processes:
+        process.stdin.write(home.hook_input())
+        process.stdin.flush()
+    for process in processes:
+        process.stdin.close()
+        process.stdin = None  # so that communicate doesn't use it again
+    outputs = [process.communicate(timeout=30)[0] for process in processes]
+    assert [process.returncode for process in processes] == [0, 0]
+    assert sorted(re.findall(r"Message (\d\d)\.", "".join(outputs))) == [f"{number:02}" for number in range(20)]
+
+
+def test_a_waiting_message_that_cannot_be_read_stays_and_holds_up_no_other(home):
+    home.keep("The first text")
+    broken = home.keep("The second text")
+    home.keep("The third text")
+    broken.write_bytes(b"\xff\xfe\x00\xff")
+    text = home.prompt()
+    assert "The first text" in text and "The third text" in text and "The second text" not in text
+    assert home.waiting() == [broken] and broken.read_bytes() == b"\xff\xfe\x00\xff"
+    assert (home.state / "context-handoff-hook" / "errors.log").read_text().strip()
+
+
+# --- nn-leader, on the Mac
+
+
+class Mac:
+    def __init__(self, folder: Path, ned_box: Home):
+        self.home, self.ned_box = Home(folder), ned_box
+        self.home.write_config(ned_box_ssh_destination=SSH_DESTINATION)
+        (ned_box.folder / "NN").symlink_to(REPOSITORY)
+        self.ssh_calls = 0
+        self.ssh_failure: tuple | Exception | None = None
+
+    def run(self, command, **options):
+        if command[0] != "ssh":
+            return no_tmux_session(command, **options)
+        assert SSH_DESTINATION in command[1:-1] and 0 < options["timeout"] <= 3
+        self.ssh_calls += 1
+        if isinstance(self.ssh_failure, Exception):
+            raise self.ssh_failure
+        if self.ssh_failure:
+            return subprocess.CompletedProcess(command, *self.ssh_failure)
+        environment = {"HOME": str(self.ned_box.folder), "PATH": os.environ["PATH"]}
+        return subprocess.run(["bash", "-c", command[-1]], env=environment, input=options.get("input"), capture_output=True, text=True, check=False)
+
+    def prompt(self, session: str = "chat-1", *, folder: str = "nn-leader", entrypoint: str = "claude-desktop") -> str:
+        environment = {"CLAUDE_PROJECT_DIR": str(self.home.folder / "NN-worktrees" / folder), "CLAUDE_CODE_ENTRYPOINT": entrypoint}
+        return run_hook(self.home.hook_input(folder, session), environment, self.home.folder, self.run, "darwin")
+
+
+@pytest.fixture
+def mac(tmp_path, home) -> Mac:
+    return Mac(tmp_path / "mac", home)
+
+
+def test_nn_leader_gets_its_messages_on_the_mac_with_one_ssh_call(mac, home):
+    long_text = "A long one\n" + "word " * 4_000 + "end"
+    home.keep(long_text, "nn-leader")
+    home.keep("A short one\nwith two lines", "nn-leader", at=KEPT_AT + MINUTE)
+    text = mac.prompt()
+    assert "A short one\nwith two lines" in text and len(text) <= 9_000 and mac.ssh_calls == 1
+    [file] = {Path(path.rstrip(".")) for path in re.findall(rf"{re.escape(str(mac.home.folder))}/[\w./-]+", text)}
+    assert file.read_text().removesuffix("\n") == long_text and stat.S_IMODE(file.stat().st_mode) == 0o600
+    assert [(line["to"], line["how"]) for line in home.log()] == [("nn-leader", "path"), ("nn-leader", "prompt")] and mac.home.log() == []
+
+
+@pytest.mark.parametrize("failure", [subprocess.TimeoutExpired("ssh", 3), (255, "", "no route to host")], ids=["no answer", "exit 255"])
+def test_when_ned_box_cannot_be_reached_the_messages_wait_for_the_next_prompt(mac, home, failure):
+    home.keep("A text", "nn-leader")
+    mac.ssh_failure = failure
+    assert mac.prompt() == ""
+    mac.ssh_failure = None
+    assert "A text" in mac.prompt()
+
+
+def test_only_the_newest_chat_of_nn_leader_gets_messages(mac, home):
+    mac.prompt("chat-1")
+    mac.prompt("chat-2")
+    home.keep("A text", "nn-leader")
+    mac.ssh_calls = 0
+    assert mac.prompt("chat-1") == ""
+    assert mac.prompt("chat-3", entrypoint="sdk-cli") == ""
+    assert mac.prompt("chat-4", folder="trial") == ""
+    assert mac.ssh_calls == 0
+    assert "A text" in mac.prompt("chat-2")
+
+
+# --- after a day
+
+
+def test_after_a_day_all_waiting_messages_of_an_agent_are_sent_in_one(home):
+    home.keep("For nn-leader", "nn-leader", at=KEPT_AT - A_DAY)
+    home.keep("The old text\nin two lines", sender="sender_one")
+    home.keep("The young text", sender="sender_two", at=KEPT_AT + 95 * MINUTE)
+    result, attempts = home.check(KEPT_AT + A_DAY - MINUTE)
+    assert (result["output_state"], attempts, result["waiting_sent"]) == ("nothing_to_do", [], [])
+
+    prompts = []
+    home.while_sending = lambda: prompts.append(home.prompt())
+    result, attempts = home.check(KEPT_AT + A_DAY)
+    [(recipient, text)] = attempts
+    assert recipient == "trial" and in_order(text, "The old text\nin two lines", "The young text") and text.index("sender_one") < text.index("sender_two")
+    assert re.search(r"10:05[^\n]*PST", text) and re.search(r"11:40[^\n]*PST", text) and prompts == [""]
+    assert (result["output_state"], result["exit_code"], result["changed"], result["waiting_sent"]) == ("told", 0, True, ["trial"])
+    assert [(line["to"], line["how"], datetime.fromisoformat(line["delivered_at"])) for line in home.log()] == [("trial", "after_a_day", KEPT_AT + A_DAY)] * 2
+    assert home.check(KEPT_AT + 3 * A_DAY)[1] == [] and home.prompt() == ""
+
+
+FAILURES = {"exit 1": (1, "{}", ""), "exit 2": (2, "{}", ""), "hangs": subprocess.TimeoutExpired("python", 120)}
+
+
+@pytest.mark.parametrize("a_prompt_comes_first", [False, True])
+@pytest.mark.parametrize("failure", FAILURES.values(), ids=FAILURES)
+def test_messages_that_could_not_be_sent_after_a_day_wait_again(home, failure, a_prompt_comes_first):
+    home.keep("The old text")
+    home.keep("The young text", at=KEPT_AT + 95 * MINUTE)
+    failed_at = KEPT_AT + A_DAY
+    home.send_failure = failure
+    result, attempts = home.check(failed_at)
+    assert (result["output_state"], result["exit_code"], result["waiting_sent"], len(attempts)) == ("error", 2, [], 1)
+    home.send_failure = None
+    if a_prompt_comes_first:
+        text = home.prompt()
+        assert home.check(failed_at + 61 * MINUTE)[1] == []
+    else:
+        result, attempts = home.check(failed_at + 59 * MINUTE)
+        assert (attempts, result["exit_code"]) == ([], 0) and any("trial" in warning for warning in result["warnings"])
+        result, [(_, text)] = home.check(failed_at + 61 * MINUTE)
+        assert result["waiting_sent"] == ["trial"]
+    assert in_order(text, "The old text", "The young text") and re.search(r"10:05[^\n]*PST", text) and re.search(r"11:40[^\n]*PST", text)
+
+
+@pytest.mark.parametrize("due_at", ["2027-01-04", "2027-01-04T10:30"], ids=["a message about a row fails", "the waiting messages fail"])
+def test_the_hour_after_a_failed_message_holds_for_both_kinds(home, due_at):
+    """The first run is at 10:05 Pacific time. A row that is due by then goes first."""
+    home.keep("A waiting text")
+    home.rows = {"a-row": due_at}
+    home.send_failure = FAILURES["exit 2"]
+    _, [(_, text)] = home.check(KEPT_AT + A_DAY)
+    assert ("a-row" in text, "A waiting text" in text) == ((True, False) if due_at == "2027-01-04" else (False, True))
+    if due_at == "2027-01-04":
+        home.rows = {}  # so that only the waiting text is left to send
+    home.send_failure = None
+    result, attempts = home.check(KEPT_AT + A_DAY + 59 * MINUTE)
+    assert (attempts, result["exit_code"]) == ([], 0)
+    assert home.rows == {} or (home.rows == {"a-row": due_at} and result["due"] == ["a-row"])
+
+
+def test_a_run_sends_an_agent_the_message_about_its_rows_first_and_the_waiting_ones_in_the_next_run(home):
+    home.keep("A waiting text")
+    home.rows = {"a-row": "2027-01-04"}
+    result, [(recipient, text)] = home.check(KEPT_AT + A_DAY)
+    assert recipient == "trial" and "a-row" in text and "A waiting text" not in text
+    assert (result["told"], result["waiting_sent"], len(home.waiting())) == (["a-row"], [], 1)
+    result, [(recipient, text)] = home.check(KEPT_AT + A_DAY + 5 * MINUTE)
+    assert recipient == "trial" and "A waiting text" in text and result["waiting_sent"] == ["trial"]
+
+
+def test_messages_for_an_agent_that_left_the_config_go_to_agent_systems_manager(home):
+    home.keep("A waiting text", "other")
+    home.write_config("trial", "agent_systems_manager", agent_tasks_id="DOC")
+    result, [(recipient, text)] = home.check(KEPT_AT + A_DAY)
+    assert recipient == "agent_systems_manager" and "A waiting text" in text and re.search(r"\bother\b", text.replace("A waiting text", ""))
+    assert result["waiting_sent"] == ["other"]
+
+
+@pytest.mark.parametrize("broken", ["no agent_tasks_id", "the table can't be read"])
+def test_without_the_task_table_the_waiting_messages_are_sent_all_the_same(home, broken):
+    home.keep("A waiting text")
+    home.rows = {"a-row": "2027-01-04"}
+    if broken == "no agent_tasks_id":
+        home.write_config("trial")
+    else:
+        home.table_can_be_read = False
+    result, [(recipient, text)] = home.check(KEPT_AT + A_DAY)
+    assert recipient == "trial" and "A waiting text" in text and home.rows == {"a-row": "2027-01-04"}
+    assert (result["output_state"], result["exit_code"], result["waiting_sent"]) == ("error", 2, ["trial"])
+
+
+def test_without_a_config_nothing_is_sent_and_the_messages_still_wait(home):
+    home.keep("A waiting text")
+    config = home.config.read_text()
+    home.config.write_text("{")
+    result, attempts = home.check(KEPT_AT + A_DAY)
+    assert (attempts, result["exit_code"], result["waiting_sent"]) == ([], 2, [])
+    home.config.write_text(config)
+    assert "A waiting text" in home.prompt()
+
+
+def test_after_a_day_a_message_that_cannot_be_read_is_only_a_warning(home):
+    broken = home.keep("A broken text")
+    home.keep("A waiting text")
+    broken.write_bytes(b"\xff\xfe\x00\xff")
+    result, [(_, text)] = home.check(KEPT_AT + A_DAY)
+    assert "A waiting text" in text and (result["output_state"], result["exit_code"]) == ("told", 0)
+    assert any(broken.name in warning for warning in result["warnings"]) and home.waiting() == [broken]
+
+
+def test_a_dry_run_after_a_day_only_says_what_it_would_send(home):
+    home.keep("A waiting text")
+    before = home.files()
+    result, attempts = home.check(KEPT_AT + A_DAY, dry_run=True)
+    assert attempts == [] and home.files() == before
+    assert (result["output_state"], result["changed"], result["waiting_sent"]) == ("would_tell", True, [])
+    assert any(re.search(r"\btrial\b", action) for action in result["planned_actions"])
