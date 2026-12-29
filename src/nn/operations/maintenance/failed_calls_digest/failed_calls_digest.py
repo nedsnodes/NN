@@ -57,7 +57,7 @@ from nn.operations.maintenance.transcript_sweep.transcript_sweep import (
     sweep_transcripts,
 )
 from nn.tools.unusual_events.unusual_events__common import UnusualEventPaths
-from nn.tools.unusual_events.unusual_events_report import report_unusual_events
+from nn.tools.unusual_events.unusual_events_report import RECORD_FILE, report_unusual_events
 
 _TOOL_NAME = "failed_calls_digest"
 SENDER = "failed-calls-digest"
@@ -522,7 +522,9 @@ def report_events(paths: DigestPaths, now: datetime, run: Runner, dry_run: bool,
             message.add(f"{problem}\nFind out why. Until it works again, each hourly run tries it.", "say that the report of unusual events failed", [key])
         return
     if result["unusual_events"]:
-        message.planned.append(f"tell the owners of {len(result['unusual_events'])} places in the log of unusual events")
+        message.planned.append(
+            f"tell the owners of {len(result['unusual_events'])} places in the log of unusual events, and record them in {paths.home / RECORD_FILE}"
+        )
 
 
 def run_failed_calls_digest(paths: DigestPaths, now: datetime, hours: int | None, run: Runner, job_runner: JobRunner, dry_run: bool) -> dict[str, Any]:
@@ -648,8 +650,8 @@ def run_failed_calls_digest_cli(
             "day, what the search for signs of solved root causes finds (root_cause_signs). Each run also tells the owners of the code about new places in the "
             "log of unusual events (unusual_events_report). It searches the failed calls only when its wait is over: 1 hour at "
             "first, twice as long after each round without a real find, half as long after each round with one. "
-            "Exit 0 if there was nothing to send, no search is due, or a round's result was recorded; 1 if something was sent (or, with --dry-run, "
-            "would be), or --judged named an unknown round; 2 if it could not search, send or record."
+            "Exit 0 if there was nothing to send to maintenance_manager, no search is due, or a round's result was recorded; 1 if something was sent "
+            "to maintenance_manager (or, with --dry-run, would be), or --judged named an unknown round; 2 if it could not search, send or record."
         ),
     )
     parser.add_argument("--hours", type=int, help="search now, whatever the wait says, and look this far back")
