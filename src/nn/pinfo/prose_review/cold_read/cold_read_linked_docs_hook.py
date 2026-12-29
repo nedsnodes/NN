@@ -293,12 +293,14 @@ def is_asked_to_read(reply: str, sentences: list[str]) -> bool:
 
 
 def describe_due_doc(doc_id: str, result: dict) -> str:
-    since = {
-        "never": "no cold read on record",
-        "changed": "more than 100 words changed since its last cold read",
-        "changed_a_little": f"more than 10 words changed that no reader has seen; for this doc, a quick read of the changed paragraphs is enough: {QUICK_READ_COMMAND} {doc_id}",
+    """One line of the list in the message: the doc, why it is due, and the read that it needs."""
+    whole_read = "It needs a cold read of the whole doc: run the /cold-read skill on it"
+    needs = {
+        "never": f"no cold read on record. {whole_read}",
+        "changed": f"more than 100 words changed since its last cold read. {whole_read}",
+        "changed_a_little": f"more than 10 words changed that no reader has seen. It needs only a quick read of the changed paragraphs: run {QUICK_READ_COMMAND} {doc_id}",
     }
-    return f'"{result.get("title") or doc_id}" ({doc_id}: {since[result["output_state"]]})'
+    return f'- "{result.get("title") or doc_id}" ({doc_id}): {needs[result["output_state"]]}'
 
 
 def block_reason_or_none(
@@ -339,7 +341,7 @@ def block_reason_or_none(
     logged = {"at": utc_now(), "session_id": hook_input["session_id"], "agent": project_dir.name}
     reasons = []
     if due:
-        reasons.append(read_reason(REASON_FILE).format(docs=", ".join(describe_due_doc(*doc) for doc in due.items())))
+        reasons.append(read_reason(REASON_FILE).format(docs="\n".join(describe_due_doc(*doc) for doc in due.items())))
         docs = {doc_id: result["output_state"] for doc_id, result in due.items()}
         revisions = {doc_id: result.get("revision_id") for doc_id, result in due.items()}
         append_log_line(state_folder / BLOCKS_LOG, {**logged, "event": "block", "docs": docs, "revisions": revisions})
