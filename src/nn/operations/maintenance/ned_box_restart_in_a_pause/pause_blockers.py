@@ -27,6 +27,7 @@ OWN_UNIT = "nn-ned-box-restart-in-a-pause.service"
 USER_WRITES_FOR = timedelta(minutes=30)
 HOUR_START_MINUTES = 10  # the backup and most hourly jobs start then
 COMMAND_TIMEOUT_S = 30
+AGENT_START_MODULE = "nn.agent_systems.named_agents.named_agent_start"
 SHELLS = {"bash", "sh", "zsh", "dash", "fish"}
 UPDATERS = {"apt", "apt-get", "dpkg", "unattended-upgrade"}
 SNAPSHOT_PROGRAMS = {"timeshift", "btrbk"}
@@ -138,12 +139,14 @@ class PauseLook:
                 yield Blocker("user_writes", f"{session.get('name')} at {max(times).isoformat(timespec='minutes')}")
 
     def _list_recent_session_ids(self, session: dict[str, Any], since: datetime) -> list[str]:
-        """The open session, and those of the same agent that ended since then. A crashed one has no end, only a successor that names it."""
+        """The open session, and those of the same agent that ended since then. A crashed one has no end, only a successor that names it.
+
+        After a /clear, the open session has an ID that isn't in the list, and the newest one there is the talk before it."""
         ids = {session["sessionId"]}
         session_list = self.paths.agents / str(session.get("name")) / "session_list.jsonl"
-        for line in session_list.read_text(encoding="utf-8").splitlines() if session_list.is_file() else []:
-            event = json.loads(line)
-            if datetime.fromisoformat(event["at"]) >= since:
+        events = [json.loads(line) for line in session_list.read_text(encoding="utf-8").splitlines()] if session_list.is_file() else []
+        for event in events:
+            if event is events[-1] or datetime.fromisoformat(event["at"]) >= since:
                 ids |= {event.get("session_id"), event.get("previous_session_id")} - {None}
         return sorted(ids)
 
@@ -159,6 +162,8 @@ class PauseLook:
 
     def _name_work(self, process: Process) -> tuple[str, str] | None:
         name, options = name_program(process), process.argv[1:]
+        if AGENT_START_MODULE in options:  # before the agent has a tmux session
+            return "agent_starts", "named_agent_start"
         if name in UPDATERS:
             return "update", name
         if name in SNAPSHOT_PROGRAMS:

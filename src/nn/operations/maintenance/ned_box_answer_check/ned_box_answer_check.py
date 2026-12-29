@@ -16,9 +16,9 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
+from nn import log_unusual_event
 from nn.common.atomic_file_write__common import write_file_atomically
 from nn.common.command_frame__common import ToolArgumentParser, print_tool_output
-from nn.common.program_run_log__common import log_unusual_event
 
 TOOL_NAME = "ned_box_answer_check"
 PROGRAM = f"uv run --project ~/NN python -m nn.operations.maintenance.{TOOL_NAME}"
@@ -87,11 +87,13 @@ def does_ned_box_answer(run: Runner) -> bool:
     return done.returncode != SSH_COULD_NOT_CONNECT or any(refusal in done.stderr for refusal in REFUSALS)
 
 
-def show_alert(since: datetime, run: Runner, title: str = ALERT_TITLE) -> None:
+def show_alert(since: datetime, run: Runner, title: str = ALERT_TITLE) -> bool:
+    """Whether somebody clicked it. If nobody does, macOS takes it away after ALERT_STAYS_S."""
     text = ALERT_TEXT.format(since=f"{since.astimezone():%H:%M}")
     done = run(["osascript", "-e", ALERT_SCRIPT, title, text], capture_output=True, text=True, timeout=ALERT_STAYS_S + 60, check=False)
     if done.returncode != 0:
         raise RuntimeError(f"the alert couldn't be shown: osascript exited {done.returncode}: {(done.stderr or '').strip()[-300:]}")
+    return "gave up:true" not in (done.stdout or "")
 
 
 def look(state: LookState, now: datetime, run: Runner) -> tuple[str, LookState]:
@@ -118,10 +120,12 @@ def run_ned_box_answer_check(file: Path, now: datetime, run: Runner, dry_run: bo
         write_state(file, state)  # first, because the alert stays until somebody clicks
         if output_state == "told" and state.silent_since:
             try:
-                show_alert(datetime.fromisoformat(state.silent_since), run)
+                was_seen = show_alert(datetime.fromisoformat(state.silent_since), run)
             except (OSError, RuntimeError, subprocess.TimeoutExpired):
                 write_state(file, replace(state, told=False))  # so that the next look tries again
                 raise
+            if not was_seen:  # the user may be asleep or away, so the next look shows it again
+                write_state(file, replace(state, told=False, last_look=(now + timedelta(seconds=ALERT_STAYS_S)).isoformat()))
     output = {"output_state": output_state, "dry_run": dry_run, "changed": True, "silent_since": state.silent_since}
     if dry_run:
         output["planned_actions"] = [f"update {file}", *(["show the alert"] if output_state == "told" else [])]
