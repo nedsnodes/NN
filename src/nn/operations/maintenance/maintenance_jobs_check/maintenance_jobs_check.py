@@ -2,7 +2,7 @@
 
 The failure alert of a job can't see a timer that has stopped, a log that nobody writes any more, or an alert that wasn't delivered.
 The check also tells whoever judges repeated code when a round of that is due, because no timer starts one. And it looks at Ubuntu's
-own updates, which aren't a job of NN's: whether they still run, and whether they wait for a restart, which only the user may decide.
+own updates, which aren't a job of NN's: whether they still run, and whether they have long waited for a restart.
 """
 
 from __future__ import annotations
@@ -50,7 +50,7 @@ UNTESTED_LIMIT = timedelta(hours=6)  # nn-all-tests waits at most 3 hours after 
 RESTART_WAIT = timedelta(days=7)  # Livepatch mends the running kernel meanwhile
 UPDATES_LIMIT = timedelta(days=3)  # they run daily
 COMMAND_TIMEOUT_S = 60
-ASK_FOR_RESTART = "Please ask the user for a time. Nobody restarts it without the user, because a restart ends every agent's session there."
+ASK_FOR_RESTART = "Please agree on a time with operations_manager, who restarts ned-box as ned_box_restart__runbook says."
 EXIT_CODES = {"nothing_new": 0, "posted": 1}
 
 Runner = Callable[..., subprocess.CompletedProcess]

@@ -480,7 +480,7 @@ PROBLEMS: dict[str, tuple[Callable[[NedBox], object], str]] = {
     "old updates": (lambda box: box.apt_stamp("upgrade-stamp", 3 * 24 + A_BIT), "upgrade-stamp"),
     "no updates": (lambda box: (box.apt_stamps / "upgrade-stamp").unlink(), "upgrade-stamp"),
     "a restart is pending": (lambda box: box.restart_pending(WEEK_OF_HOURS + A_BIT), "restart"),
-    "the kernel needs a restart": (lambda box: setattr(box, "livepatch_exit_code", 0), "ivepatch"),
+    "only the kernel needs a restart": (lambda box: (box.restart_mark.unlink(), setattr(box, "livepatch_exit_code", 0)), "ivepatch"),
 }
 
 
