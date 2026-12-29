@@ -57,7 +57,7 @@ from datetime import datetime
 from pathlib import Path
 
 from nn.agent_systems.named_agents.named_agent_session_record import find_claude_project_folder, find_newest_session_transcript
-from nn.common.claude_api_price__common import price_turn
+from nn.common.claude_api_price__common import list_extra_requests, price_turn
 from nn.common.command_frame__common import ToolArgumentParser, print_tool_output
 from nn.identity_and_security.github_tokens__common import GITHUB_CREDENTIAL_VARIABLES
 
@@ -129,7 +129,7 @@ def read_assistant_responses(transcript: Path) -> dict[str, tuple[str | None, di
 
 
 def measure_fork_own_usage(fork_transcript: Path, source_transcript: Path | None) -> tuple[dict, list[str]]:
-    """The fork's own tokens and cost: responses in the fork transcript that the source transcript doesn't have.
+    """The fork's own tokens and cost: responses in the fork transcript that the source transcript doesn't have, calls of the advisor included.
 
     claude's total_cost_usd for a fork also counts the source session's earlier
     responses, which the fork transcript replays; this counts only the new ones.
@@ -144,8 +144,9 @@ def measure_fork_own_usage(fork_transcript: Path, source_transcript: Path | None
         if message_id in source_ids or model == "<synthetic>":  # Claude Code's placeholder messages make no model call
             continue
         usage["requests"] += 1
-        for key in ("input_tokens", "cache_creation_input_tokens", "cache_read_input_tokens", "output_tokens"):
-            usage[key] += int(response_usage.get(key) or 0)
+        for spent in [response_usage, *(extra for _, extra in list_extra_requests(model, response_usage))]:
+            for key in ("input_tokens", "cache_creation_input_tokens", "cache_read_input_tokens", "output_tokens"):
+                usage[key] += int(spent.get(key) or 0)
         if price_turn(model, {"output_tokens": 1_000_000}) == 0:
             unpriced.add(str(model))
         usage["cost_usd"] += price_turn(model, response_usage)
