@@ -714,7 +714,8 @@ def record_end_to_end_test_result(output: dict, paths: EndToEndTestPaths, run: R
     where = f"on {output.get('sha', '')[:12] or 'an unknown SHA'}, at step {output.get('failed_step')},"
     details = (
         f"Park log: {paths.park_log(output['name'])}. "
-        f"Rerun by hand on ned-box: uv run --project ~/NN python -m nn.test_systems.named_agent_lifecycle_end_to_end_test --config {output['config']}"
+        f"Rerun by hand on ned-box: uv run --project ~/NN python -m nn.test_systems.named_agent_lifecycle_end_to_end_test --config {output['config']}. "
+        "If this was the check of a commit before its merge, no timer repeats it: whoever started it runs it again in a worktree at that commit, with --sha."
     )
     record_test_result(
         output,

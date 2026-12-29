@@ -19,7 +19,7 @@ TEST_ALERT_RECIPIENT = "maintenance_manager"  # it passes each failure to the ag
 TEST_ALERT_STATES = ("fail", "step_malfunctioned", "error")
 TEST_ALERT_KINDS = {
     "fail": "FAILED",
-    "step_malfunctioned": "could not reach a verdict (step_malfunctioned: something outside NN was unavailable, so this is not a code regression. The timer runs it again by itself: act only if the next run ends the same way)",
+    "step_malfunctioned": "could not reach a verdict (step_malfunctioned: something outside NN was unavailable, so this is not a code regression. The timer runs it again on main by itself: act only if that run ends the same way)",
     "error": "could not run (error: its inputs or setup on ned-box are broken)",
 }
 
