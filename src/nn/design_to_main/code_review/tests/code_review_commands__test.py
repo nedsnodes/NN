@@ -18,8 +18,8 @@ COMMANDS = [
     "claude_limit_alert",
 ]
 LAUNCHER_COMMANDS = {  # run by the merge gate's launcher
-    "pull_request_second_family_review": "codex-review",
-    "pull_request_needed_reviews": "needed-reviews",
+    "pull_request_second_family_review": "codex_review",
+    "pull_request_needed_reviews": "run_reviews",
 }
 NAMED_IN_ERRORS = [
     "pull_request_mini_agent_review",

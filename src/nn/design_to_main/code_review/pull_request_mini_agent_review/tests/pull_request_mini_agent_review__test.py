@@ -739,11 +739,6 @@ def test_a_replay_lists_a_finding_without_evidence_in_dropped_and_not_in_the_ans
     assert replay["answer"]["findings"] == [kept] and [found["summary"] for found in replay["dropped"]] == ["Only a guess."]
 
 
-def test_the_options_old_name_which_the_merge_gates_launcher_passes_still_works(world):
-    code, result = world.run(f"--replay-head={world.head}")
-    assert (code, result["output_state"], result["head_sha"], world.github.posts) == (0, "replayed", world.head, [])
-
-
 @pytest.mark.parametrize("which", [1, 2])
 def test_a_replay_whose_reviewer_gives_no_answer_is_an_error(world, which):
     world.claude = [Raw("words"), answer()] if which == 1 else [answer(), Raw("words")]

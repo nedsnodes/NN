@@ -10,7 +10,7 @@ description as it was then. Only the title is today's. It also fetches the PR's 
 run needs only that file and the local commits, so many can run at once. For a made-up PR, commit it locally and write
 the file by hand: {"case": {repo, number, title, body, branch, base_ref, head_sha}}.
 
-run has the code of the checkout that it runs from, and claude as its caller is signed in. The merge gate's review-replay
+run has the code of the checkout that it runs from, and claude as its caller is signed in. The merge gate's review_replay
 instead tests main's code with the gate's own sign-in.
   --prompts FOLDER    holds all five pull_request_mini_agent_review*__prompt.md files.
   --review_rules_commit REF    the commit whose rules the second pass gets, instead of origin/main. Its setup file also sets the model,

@@ -1,7 +1,7 @@
 """Run every review that a pull request's latest commit still needs, Claude's only once codex has approved it, and print one answer.
 
 Usage (only through the merge gate's launcher):
-    sudo -n -u nn-merge-gate /usr/local/bin/nn-merge-gate needed-reviews NUMBER [--repo OWNER/REPO] [--dry-run]
+    sudo -n -u nn-merge-gate /usr/local/bin/nn-merge-gate run_reviews NUMBER [--repo OWNER/REPO] [--dry-run]
 
 It reads the PR's reviews from GitHub, and decides by code_review__runbook who must review the head:
   - First round: Claude, codex and agy, except the one that wrote the PR.
@@ -16,8 +16,8 @@ answered: a repeated request doesn't hold it up. It starts at once if codex wrot
 doesn't have to review because agy has done so in its place. The other reviews run at the same time.
 It waits for agy only if codex wrote the PR or can't review, in a tie-break, and if agy takes a second look. Otherwise agy runs on after the answer,
 and AGY_NOT_AWAITED_LOG_PATH gets a line, from which late_agy_finding_alert tells the author if agy requests changes.
-Nobody else who has already reviewed the head is run again. Each review is the launcher's own command (review, codex-review,
-agy-review), which posts it. A review that it waits for is run once more if it fails. If codex or agy still can't review, the other one
+Nobody else who has already reviewed the head is run again. Each review is the launcher's own command (claude_review, codex_review,
+agy_review), which posts it. A review that it waits for is run once more if it fails. If codex or agy still can't review, the other one
 reviews in its place, unless it has already reviewed the head or wrote the PR. codex's approval settles agy's repeated
 request. agy's settles codex's only as a tie-break, never when both reviewed in the same round. A request by agy on an
 earlier commit that came too late for codex to read the author's answer doesn't hold up an approved head: next_step has
@@ -86,7 +86,7 @@ from nn.design_to_main.git_and_github.git_doc_named__common import (
 PULL_REQUEST_NEEDED_REVIEWS_TOOL_NAME = "pull_request_needed_reviews"
 MERGE_GATE_LAUNCHER = "/usr/local/bin/nn-merge-gate"
 # Each reviewer and the launcher's command that runs it, in the order in which one of the last two stands in for the other.
-REVIEW_COMMANDS = {"claude": "review", "codex": "codex-review", "agy": "agy-review"}
+REVIEW_COMMANDS = {"claude": "claude_review", "codex": "codex_review", "agy": "agy_review"}
 CODEX_GITHUB_TOKEN_FILE = Path.home() / ".config" / "nn-codex" / "github-token"
 STILL_RUNNING_TEXT = "is still going"  # the launcher's words when the same review of this PR was started elsewhere
 # One line for each commit whose author got the answer before agy's review. late_agy_finding_alert reads it.
@@ -400,7 +400,7 @@ class UnawaitedReview:
         code = self.process.wait()
         with self.output:
             self.output.seek(0)
-            return read_answer(subprocess.CompletedProcess(["agy-review"], code, self.output.read(), ""))
+            return read_answer(subprocess.CompletedProcess(["agy_review"], code, self.output.read(), ""))
 
 
 def is_agy_awaited(state: ReviewState) -> bool:
@@ -742,6 +742,6 @@ def run_pull_request_needed_reviews_cli(
 
 if __name__ == "__main__":
     sys.stderr.write(
-        f"{PULL_REQUEST_NEEDED_REVIEWS_TOOL_NAME}: Run it through the launcher instead: sudo -n -u nn-merge-gate {MERGE_GATE_LAUNCHER} needed-reviews NUMBER\n"
+        f"{PULL_REQUEST_NEEDED_REVIEWS_TOOL_NAME}: Run it through the launcher instead: sudo -n -u nn-merge-gate {MERGE_GATE_LAUNCHER} run_reviews NUMBER\n"
     )
     sys.exit(2)

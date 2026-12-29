@@ -309,7 +309,7 @@ def review_pull_request_with_mini_agent(
                 raise PullRequestMiniAgentReviewError(
                     "the merge gate's Claude account has hit its usage limit, so nn-review1 can't review any PR, and nothing was posted. "
                     "Claude's words, at the end here, say when the limit resets: don't run it again before. If they name no time, run it again once an hour. "
-                    f"claude_limit_alert tells nn-leader, so nobody needs to be told. Claude says: {limit[0]}"  # last, because needed-reviews passes these words on
+                    f"claude_limit_alert tells nn-leader, so nobody needs to be told. Claude says: {limit[0]}"  # last, because run_reviews passes these words on
                 )
             if record["output_state"] == "error" and CLAUDE_SIGN_IN_FAILURE_PATTERN.search(what_failed):
                 raise PullRequestMiniAgentReviewError(
@@ -405,7 +405,6 @@ def run_pull_request_mini_agent_review_cli(
     parser.add_argument("--dry-run", action="store_true", help="read the PR and build the brief; run no mini-agent and post nothing")
     parser.add_argument(
         "--review_past_commit",
-        "--replay-head",  # the old name, which the merge gate's launcher still passes: remove it once the launcher passes the new one
         type=parse_commit_sha,
         metavar="SHA",
         help="review this commit of the PR, post nothing, add nothing to the review log, and print the run; exit 0 if it gave a usable answer, 1 if the diff is too large, 2 on error",
