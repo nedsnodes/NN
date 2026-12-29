@@ -50,8 +50,9 @@ def _any_of_these(texts: Collection[str]) -> str:
     return rf"(?:\[(?:{words})\]\(\S*?\)|\[\[(?:{words})\]\]|(?:{words}))" if shown else "(?!)"
 
 
-def accept_suggestions(text: str) -> str:
-    return "".join(part.text for part in split_at_suggestions(text))
+def accept_suggestions(text: str, suggested_texts: Collection[str] | None = None) -> str:
+    """suggested_texts: as split_at_suggestions takes them."""
+    return "".join(part.text for part in split_at_suggestions(text, suggested_texts))
 
 
 if __name__ == "__main__":

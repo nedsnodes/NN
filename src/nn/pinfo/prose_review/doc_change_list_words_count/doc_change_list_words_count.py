@@ -122,7 +122,8 @@ def read_doc(doc: str, account: str, nn_gdocs: Path, runner: Runner) -> tuple[st
     document_id, text = answer.get("document_id"), answer.get("text")
     if not isinstance(document_id, str) or not isinstance(text, str):
         raise NnGdocsError(f"nn-gdocs read {doc} gave no document_id or no text")
-    return document_id, accept_suggestions(text)
+    suggestions = answer.get("suggestions")  # with these, a marker that the doc only quotes stays as it is
+    return document_id, accept_suggestions(text, None if suggestions is None else [suggestion["text"] for suggestion in suggestions])
 
 
 def count_changes(args: argparse.Namespace, home: Path, runner: Runner) -> dict[str, Any]:
