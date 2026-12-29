@@ -21,7 +21,7 @@ How the `user`'s steps are done:
 
 ## When transcript\_sweep Raises a Flag
 
-maintenance\_manager gets the flags and judges them as [maintenance\_\_AA](../../operations/maintenance/maintenance__AA.md), section 3, says: from the transcript, and by whether the `user` had approved the action. If a key or token got out, follow "When a Key Leaks". An agent that runs one of this page's sign-in commands, or the check of claude's or codex's sign-in, runs it directly as nn-merge-gate, so that raises a flag too. It isn't a misuse if the `user` had approved it, and both the commands and these two checks need that approval. agy's check goes through the launcher and raises no flag. transcript\_sweep flags these uses of the GitHub keys:
+maintenance\_manager gets the flags and judges them as [maintenance\_manager\_\_runbook](../../operations/maintenance/docs/maintenance_manager__runbook.md), section 1, says: from the transcript, and by whether the `user` had approved the action. If a key or token got out, follow "When a Key Leaks". An agent that runs one of this page's sign-in commands, or the check of claude's or codex's sign-in, runs it directly as nn-merge-gate, so that raises a flag too. It isn't a misuse if the `user` had approved it, and both the commands and these two checks need that approval. agy's check goes through the launcher and raises no flag. transcript\_sweep flags these uses of the GitHub keys:
 
 - any nn-merge or `nn-review1` mint, or read of their keys, outside the merge and review tools
 - any command run as nn-merge-gate other than its launcher
@@ -50,11 +50,11 @@ Reads of other key files raise no flag. To look for a misuse, search the agents'
 - The gate is signed in to a different account from the agents'. Which account matters: Anthropic sends some accounts an experiment setting, `atis`, that makes reviews deeper, and can change that at any time. Before the gate moves to another account, test its reviews there as the comment at the top of merge\_gate\_install.py says.
 - The gate's earlier setup-token is valid until December 2027. It is deleted from ned-box but not revoked, because no other copy is known. If a copy turns up, ask nn-leader to have the `user` revoke it.
 
-**codex's sign-in.** The gate has its own, in nn-merge-gate's `~/.codex`. pull\_request\_codex\_review saves it back when codex renews it. The check, on ned-box, which the `user` runs or approves first: sudo -n -H -u nn-merge-gate codex login status. It must say that it is logged in using ChatGPT. To sign in again:
+**codex's sign-in.** The gate has its own, in nn-merge-gate's `~/.codex`. pull\_request\_second\_family\_review saves it back when codex renews it. The check, on ned-box, which the `user` runs or approves first: sudo -n -H -u nn-merge-gate codex login status. It must say that it is logged in using ChatGPT. To sign in again:
 
 1. The `user` runs in the Mac's Terminal: ssh -t nedlern@ned-box 'cd / && sudo -n -H -u nn-merge-gate codex login --device-auth'
 2. The `user` opens the address that it prints, signs in to ChatGPT and types in the code that it prints. Neither goes into a chat.
-3. Run the check again. Then the launcher's codex-review verb must post a review on a PR that needs one.
+3. Run the check again. Then the launcher's codex\_review verb must post a review on a PR that needs one.
 
 ## Token End Dates
 
@@ -86,11 +86,11 @@ The `user` makes the new token on GitHub. A browser agent can open the page and 
 
 **nn-agy:**
 
-1. The `user` stores it in the `merge gate` on ned-box, not on the Mac. The `user` runs in the Mac's Terminal: ssh -t nedlern@ned-box 'cd / && sudo -n -u nn-merge-gate /usr/local/bin/nn-merge-gate store-agy-token'. It asks for the token without showing it, and stores it with github\_account\_token\_store.
-2. `--check` can't answer for a token that only the gate holds. Instead, a run of the launcher's agy-review verb that started after the new token was stored must have posted a review on a PR as nn-agy. A run that started earlier proves nothing, even if it posts later, because each run reads the token from its file once, at its start.
+1. The `user` stores it in the `merge gate` on ned-box, not on the Mac. The `user` runs in the Mac's Terminal: ssh -t nedlern@ned-box 'cd / && sudo -n -u nn-merge-gate /usr/local/bin/nn-merge-gate store\_agy\_token'. It asks for the token without showing it, and stores it with github\_account\_token\_store.
+2. `--check` can't answer for a token that only the gate holds. Instead, a run of the launcher's agy\_review verb that started after the new token was stored must have posted a review on a PR as nn-agy. A run that started earlier proves nothing, even if it posts later, because each run reads the token from its file once, at its start.
 3. Then the `user` deletes the old token.
 
-**nn-codex:** a new token can't be stored yet; see "What Isn't Done Yet". The current one has the owner nedsnodes and covers only `NN` and nn-gdocs, with Pull requests read and write, and Contents and Metadata read. The check is the same as step 2 for nn-agy, with codex-review and nn-codex.
+**nn-codex:** a new token can't be stored yet; see "What Isn't Done Yet". The current one has the owner nedsnodes and covers only `NN` and nn-gdocs, with Pull requests read and write, and Contents and Metadata read. The check is the same as step 2 for nn-agy, with codex\_review and nn-codex.
 
 ## When a Key Leaks
 
@@ -105,7 +105,7 @@ Any agent on a machine can read the key files there, except the `merge gate`'s o
 After a leak of an account's token:
 
 1. The `user` signs in to GitHub as that account and deletes the leaked token before making a new one. If the `user` can't sign in to that account, they revoke the token's access as nedlern, in the nedsnodes organization's settings, under the active fine-grained tokens.
-2. The `user` makes a new token and stores it with the command for that account in "When a Family Account's Token Must Be Replaced". For nn-codex that isn't possible yet. Until it is, codex-review doesn't work, and neither does needed-reviews, which reads the pull request with nn-codex's token. So nn-leader tells the agents to run the launcher's verbs review and agy-review themselves, and only nn-agy can give the second approval. Once the new token is stored, needed-reviews NUMBER --dry-run must work again. Then make the check that the section gives for that account.
+2. The `user` makes a new token and stores it with the command for that account in "When a Family Account's Token Must Be Replaced". For nn-codex that isn't possible yet. Until it is, codex\_review doesn't work, and neither does run\_reviews, which reads the pull request with nn-codex's token. So nn-leader tells the agents to run the launcher's verbs claude\_review and agy\_review themselves, and only nn-agy can give the second approval. Once the new token is stored, run\_reviews NUMBER --dry-run must work again. Then make the check that the section gives for that account.
 3. For nn-claude, nn-leader gets the Mac's agents restarted. Until the new token is stored, no agent that acts as nn-claude can push or comment. On ned-box, agents use the new one as soon as it is stored.
 4. identity\_and\_security\_manager looks on GitHub at what the account did since the leak, or since the token was made if nobody knows when it leaked: pushes, PR changes, comments, issues and approvals that none of our agents or tools made. It tells nn-leader what it finds, and nn-leader tells the `user`. For nn-agy and nn-codex, it checks every PR that merged with that account's approval since then.
 
@@ -123,7 +123,7 @@ Every key goes to every machine that runs its tools. Key and token files have mo
 
 - Keys move between machines only by a script over SSH from the Mac.
 - When you clear out old token files, keep every file named here, and `mac-claude.token`, which `nn-claude.token` links to.
-- The launcher's verb for the gate's App keys is `validate-app-keys`.
+- The launcher's verb for the gate's App keys is `validate_app_keys`.
 
 ## When an Agent or Tool Needs a New App
 

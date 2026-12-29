@@ -14,7 +14,7 @@ This page is for every agent with a change to merge: what the pull request (PR) 
 
 Work in your own worktree on your own branch and open a PR. Push fixes as new commits; never rewrite a pushed one.
 
-Start all the reviews that the PR needs with one command, nn-merge-gate needed-reviews NUMBER. [code\_review\_\_runbook](../code_review/docs/code_review__runbook.md) gives it in full (step 2). If its output\_state is git\_doc\_needed, it started no review: see section 3.
+Start all the reviews that the PR needs with one command, nn-merge-gate run\_reviews NUMBER. [code\_review\_\_runbook](../code_review/docs/code_review__runbook.md) gives it in full (step 2). If its output\_state is git\_doc\_needed, it started no review: see section 3.
 
 The PR needs two approvals of its head commit (its latest commit), so each new commit needs new reviews:
 
@@ -57,7 +57,7 @@ Before the PR merges, correct each of these docs that the change makes wrong, an
 
 For the Google Docs, editing the live doc is enough: its export to Git can follow later. The two skills are the exceptions: agents read them from Git, so a change to them reaches agents only through a PR. To change one of them, edit its master, the Google Doc merge\_skill\_\_instructions (Drive only) or git\_and\_github\_skill\_\_instructions (Drive only), not SKILL.md; it is exported to Git through a reviewed PR.
 
-If the PR's changed files suggest that it changes how `NN` uses Git or GitHub, needed-reviews starts no first review until one of these is true:
+If the PR's changed files suggest that it changes how `NN` uses Git or GitHub, run\_reviews starts no first review until one of these is true:
 
 - The description names the doc that you updated: [git\_and\_github\_rules](./git_and_github_rules.md), [merge\_\_HLD](../merge/docs/merge__HLD.md), [code\_review\_\_HLD](../code_review/docs/code_review__HLD.md), [github\_accounts\_and\_tokens\_\_HLD](../../identity_and_security/docs/github_accounts_and_tokens__HLD.md), [github\_accounts\_and\_tokens\_\_runbook](../../identity_and_security/docs/github_accounts_and_tokens__runbook.md) or [identity\_and\_security\_manager\_\_runbook](../../identity_and_security/docs/identity_and_security_manager__runbook.md).
 - The PR itself updates the merge skill or the git-and-github skill.

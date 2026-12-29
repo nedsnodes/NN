@@ -1,6 +1,6 @@
 Owner: marketing_manager
 
-Parent: [NN\_\_AA](../../../NN__AA.md)
+Parent: [NN\_\_AA](../../../NN__AA.md) · #suggest
 
 ---
 
@@ -10,7 +10,7 @@ The page source and build of each site are in NN: NedsNodes.com in src/nn/market
 
 The user must approve all text before it is published, including one-line changes and typo fixes. Agents ask through nn-leader: send a link to the draft and say exactly what changes. The yes comes back through nn-leader in the user’s exact words, which you check yourself before you publish. Only fixing a broken link needs no approval, on either site: correct or remove the link, and leave the words as they are. For NedsNodes.com, don’t export the manifesto Doc for a link fix: the export would publish every unapproved change in it. Follow “Fix a broken link” in website\_publishing\_\_runbook (Drive only). For the biography, make a link fix directly in the first tab, after checking the limits in website\_publishing\_\_runbook (Drive only). Other public writing has no such exception. Draft it in a Google Doc in the marketing folder of the `NN` Drive folder.
 
-Never draft in the first tab of ned\_lerner\_biography (Drive only), even as a suggestion: a script publishes that tab to Lerner1.com every day, with no approval step. This covers small wording fixes and cold-read fixes too, so leave that Doc out of cold-read runs and cold-read the draft instead. Don't add a header or tags to that first tab. For each change to its words, make a new draft Google Doc in the marketing folder of the NN Drive folder, kept in Drive only. Once the user approves it, check whether the first tab has changed since you made the draft. If it has, update the draft and ask for approval again. If not, make the approved changes in the tab.
+Never draft in the first tab of ned\_lerner\_biography (Drive only), even as a suggestion: a script publishes that tab to Lerner1.com every day, with no approval step. This covers small wording fixes and cold-read fixes too, so leave that Doc out of cold-read runs and cold-read the draft instead. That tab’s only tag is the line `#suggest` below its title, in the paragraph style Subtitle, which the script skips. Keep it that way, and add no other header or tag. For each change to its words, make a new draft Google Doc in the marketing folder of the NN Drive folder, kept in Drive only. Once the user approves it, check whether the first tab has changed since you made the draft. If it has, update the draft and ask for approval again. If not, make the approved changes in the tab.
 
 NN’s image, the one to use wherever we show a picture for NN itself, such as on its README or website, is balloons.png (Drive only), in the marketing folder of the NN Drive folder. Don’t propose another image, and don’t trash the file.
 

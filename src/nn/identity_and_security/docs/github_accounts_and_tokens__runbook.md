@@ -62,13 +62,13 @@ Reviews and merges go through the `merge gate`'s launcher on ned-box. [git\_and\
 
 | **VERB** | **What it does** |
 | --- | --- |
-| `needed-reviews` | runs every review that the PR needs now, each as a launcher run of its own |
-| `review` | runs the Claude reviewer, which posts as `nn-review1` |
-| `codex-review` | posts codex's review of the PR's head, as nn-codex |
-| `agy-review` | posts agy's review, as nn-agy; the PR's author starts it |
+| `run_reviews` | runs every review that the PR needs now, each as a launcher run of its own |
+| `claude_review` | runs the Claude reviewer, which posts as `nn-review1` |
+| `codex_review` | posts codex's review of the PR's head, as nn-codex |
+| `agy_review` | posts agy's review, as nn-agy; the PR's author starts it |
 | `merge` | merges the PR |
 
-To measure the gate's reviewer on one commit, use the verb `review-replay NUMBER --head SHA [--effort LEVEL]`. It uses a read-only GitHub token, posts nothing and adds nothing to the review log.
+To measure the gate's reviewer on one commit, use the verb `review_replay NUMBER --head SHA [--effort LEVEL]`. It uses a read-only GitHub token, posts nothing and adds nothing to the review log.
 
 Every agent can read the gate's review cost logs in /var/lib/nn-merge-gate/code-review, its merge log in /var/lib/nn-merge-gate/merge and its log of unusual events in /var/lib/nn-merge-gate/unusual\_events. Only the gate can write them.
 
@@ -76,7 +76,7 @@ Every agent can read the gate's review cost logs in /var/lib/nn-merge-gate/code-
 
 Any agent may run this on ned-box. It asks agy whether Google still accepts the gate's sign-in:
 
-`sudo -n -u nn-merge-gate /usr/local/bin/nn-merge-gate validate-agy-sign-in`
+`sudo -n -u nn-merge-gate /usr/local/bin/nn-merge-gate validate_agy_sign_in`
 
 - `signed_in`: Google accepts the sign-in.
 - `not_signed_in`: tell nn-leader, who asks the `user` to sign in again. Only the `user` can.
@@ -106,5 +106,5 @@ If it fails:
 
 - Never pass a key through a chat, a doc, a PR or a model's context.
 - Never mint a token for nn-merge or `nn-review1`, or read their keys, unless the `user` has approved it. Only the merge and review tools do that.
-- Never run a command as nn-merge-gate other than its launcher, even where your sudo rights would allow it, unless the `user` has approved it. The launcher's verb `store-agy-token` is for the `user` only.
+- Never run a command as nn-merge-gate other than its launcher, even where your sudo rights would allow it, unless the `user` has approved it. The launcher's verb `store_agy_token` is for the `user` only.
 - Never use an nn-tools token on `.github/`. Only `pull_request_workflow_push` may.

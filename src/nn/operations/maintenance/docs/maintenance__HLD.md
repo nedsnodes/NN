@@ -63,7 +63,7 @@ The transcript sweep runs in two tiers, because a Fable judge costs $2.77 a run 
 
 The failed-calls digest sets its own pace (maintenance\_\_contract (Drive only), section 4). An hourly timer starts it, and code looks whether a search is due.
 
-- Only maintenance\_manager can say whether a repeat was worth fixing, so a round stays open, and the wait as it is, until --judged is run.
+- Only maintenance\_manager can say whether a repeat was worth fixing, so a round that sent new repeats stays open, and the wait as it is, until --judged is run. A round without any closes by itself as empty.
 - The model gets only what it hasn't judged in 14 days. If it got every repeat of the last 24 hours in each round, an hourly pace would pay up to 24 times for the same answers.
 - It looks back at least 24 hours in each search, and to the last search if that was longer ago, because the two calls of a repeat can be hours apart.
 - The signs of solved root causes keep a daily pace of their own, and run also while the digest waits, because their search asks no model, counts hits per day, and each message about them has to be judged by hand.
@@ -72,7 +72,7 @@ The failed-calls digest's prompt is changed only in its Google Doc, failed\_call
 
 ## 6. How the Mac's Files Reach ned-box
 
-ned-box agents need some Mac files, mainly transcripts, and ned-box gets no access to the Mac, so the Mac pushes them. Every minute its launchd job com.nedsnodes.nn-mac-transcripts-push runs mac\_files\_push --apply, which copies them over SSH to \~/.local/state/nn-agents/ on ned-box. Only nedlern can open the copies.
+ned-box agents need some Mac files, mainly transcripts, and ned-box can't read the Mac's files, so the Mac pushes them. Every minute its launchd job com.nedsnodes.nn-mac-transcripts-push runs mac\_files\_push --apply, which copies them over SSH to \~/.local/state/nn-agents/ on ned-box. Only nedlern can open the copies.
 
 It chooses sessions by folder, not by what is in them. So a copied session can still hold something from outside `NN` that a command in it read. It copies:
 
