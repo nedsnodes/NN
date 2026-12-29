@@ -1,0 +1,175 @@
+"""List code that stands in several places of a repo and that nobody has judged yet, and keep the verdicts, so that nothing is judged twice.
+
+Usage:
+    uv run --project ~/NN python -m nn.operations.maintenance.repeated_code_find list [--tests] [--repo PATH]
+    uv run --project ~/NN python -m nn.operations.maintenance.repeated_code_find record_verdicts FILE [--tests] [--repo PATH]
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import sys
+from collections import defaultdict
+from collections.abc import Callable, Sequence
+from dataclasses import dataclass
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+from typing import Any, Literal
+
+from nn.common.command_frame__common import ToolArgumentParser, print_tool_output
+from nn.common.reviewed_items__common import ReviewedItems, RoundResult, hash_content
+from nn.operations.maintenance.repeated_code_find.repeated_code import Repeat, find_repeats
+
+TOOL_NAME = "repeated_code_find"
+PROGRAM = f"uv run --project ~/NN python -m nn.operations.maintenance.{TOOL_NAME}"
+RECORD_FOLDER = Path(".local/state/nn-agents/maintenance_manager/repeated_code_find")  # in the home folder
+CHECK_VERSION = 1  # raise it when the search or the way of judging changes so that it could find more in code that was judged before
+SHORTEST_WAIT = timedelta(days=7)
+VERDICTS = ("merge", "leave_apart")
+EXIT_CODES = {"nothing_due": 0, "recorded": 0, "due_listed": 1, "refused": 1}
+
+
+class RepeatedCodeFindError(Exception):
+    """The command can't go on; the message says why and what to do."""
+
+
+@dataclass(frozen=True)
+class Group:
+    """Due repeats that share functions, to be judged as one."""
+
+    repeats: tuple[Repeat, ...]
+
+    @property
+    def id(self) -> str:
+        return hash_content(*sorted(f"{repeat.key} {repeat.content_hash}" for repeat in self.repeats))[:10]
+
+
+def group_repeats(repeats: list[Repeat]) -> list[Group]:
+    """Repeats that share a function, also through others, are one group."""
+    leader: dict[str, str] = {}
+
+    def find_leader(function: str) -> str:
+        while leader.setdefault(function, function) != function:
+            function = leader[function]
+        return function
+
+    for repeat in repeats:
+        for function in repeat.functions[1:]:
+            leader[find_leader(function)] = find_leader(repeat.functions[0])
+    groups: dict[str, list[Repeat]] = defaultdict(list)
+    for repeat in repeats:
+        groups[find_leader(repeat.functions[0])].append(repeat)
+    return [Group(tuple(members)) for members in groups.values()]
+
+
+def find_due_groups(repo: Path, record: ReviewedItems, tests: bool) -> list[Group]:
+    return group_repeats([r for r in find_repeats(repo, tests=tests) if record.why_due(r.key, r.content_hash, CHECK_VERSION)])
+
+
+def show_group(group: Group, record: ReviewedItems) -> dict[str, Any]:
+    repeats = []
+    for repeat in group.repeats:
+        earlier = record.reviews.get(repeat.key)
+        repeats.append(
+            {
+                "why_due": record.why_due(repeat.key, repeat.content_hash, CHECK_VERSION),
+                "places": list(repeat.places),
+                "similarity": repeat.similarity,
+                **({"earlier_verdict": earlier.result} if earlier else {}),
+            }
+        )
+    return {"group": group.id, "repeats": repeats}
+
+
+def show_pace(record: ReviewedItems) -> dict[str, Any]:
+    next_round = record.find_next_round_time(SHORTEST_WAIT)
+    return {"next_round_at": next_round.isoformat() if next_round else None, "empty_rounds": record.count_empty_rounds()}
+
+
+def list_due(repo: Path, record: ReviewedItems, tests: bool) -> dict[str, Any]:
+    groups = find_due_groups(repo, record, tests)
+    return {"output_state": "due_listed" if groups else "nothing_due", "groups": [show_group(group, record) for group in groups], **show_pace(record)}
+
+
+def read_verdicts(text: str) -> dict[str, dict[str, str]]:
+    """The verdicts by group."""
+    form = f'a list like [{{"group": ID, "verdict": {" or ".join(json.dumps(verdict) for verdict in VERDICTS)}, "reason": TEXT}}]'
+    try:
+        verdicts = {item["group"]: {"verdict": item["verdict"], "reason": item["reason"]} for item in json.loads(text)}
+    except (ValueError, KeyError, TypeError) as error:
+        raise RepeatedCodeFindError(f"the verdicts must be JSON, {form} ({type(error).__name__}: {error}). Nothing was recorded.") from error
+    if not verdicts or any(item["verdict"] not in VERDICTS or not item["reason"] for item in verdicts.values()):
+        raise RepeatedCodeFindError(f"the verdicts must be {form}, with at least one group and a reason for each. Nothing was recorded.")
+    return verdicts
+
+
+def record_verdicts(repo: Path, record: ReviewedItems, tests: bool, verdicts: dict[str, dict[str, str]], now: datetime) -> dict[str, Any]:
+    groups = {group.id: group for group in find_due_groups(repo, record, tests)}
+    if unknown := sorted(verdicts.keys() - groups.keys()):
+        reason = (
+            f"no due group has the ID {', '.join(unknown)}: its code changed since it was listed, or it was recorded already. "
+            f"Nothing was recorded. Run list again, and give the verdicts with the IDs that it prints."
+        )
+        return {"output_state": "refused", "changed": False, "reasons": [reason]}
+    for group_id, verdict in verdicts.items():
+        for repeat in groups[group_id].repeats:
+            record.add_review(repeat.key, repeat.content_hash, CHECK_VERSION, verdict, now)
+    left = len(groups) - len(verdicts)
+    result: RoundResult = "found" if any(item["verdict"] == "merge" for item in verdicts.values()) else "cut_off" if left else "empty"
+    record.set_round_result(now.isoformat(), result, now)
+    return {"output_state": "recorded", "changed": True, "round_result": result, "groups_left": left, **show_pace(record)}
+
+
+def _build_parser() -> ToolArgumentParser:
+    parser = ToolArgumentParser(
+        tool_name=TOOL_NAME,
+        prog=PROGRAM,
+        description=(
+            "List code that stands in several places of a repo and that nobody has judged yet, and keep the verdicts. It calls no AI model: "
+            "whoever runs it reads the places and judges. Exit 0 if nothing is due or the verdicts are recorded, 1 if list has due groups or "
+            "record_verdicts was refused, 2 if it couldn't tell."
+        ),
+    )
+    commands = parser.add_subparsers(dest="command", required=True, metavar="COMMAND")
+    list_parser = commands.add_parser("list", help="print the groups of repeated code that are new or changed since they were judged")
+    record_parser = commands.add_parser(
+        "record_verdicts",
+        help="keep the verdicts on groups that list printed",
+        description=(
+            'Keep the verdicts on groups that list printed. FILE holds JSON: [{"group": ID, "verdict": "merge" or "leave_apart", "reason": TEXT}]. '
+            "Each call counts as one round of the search, so give all verdicts of a round in one call. Each merge or leave_apart holds until "
+            "one of the places changes."
+        ),
+    )
+    record_parser.add_argument("file", metavar="FILE", help="the verdicts; - reads them from stdin")
+    for command in (list_parser, record_parser):
+        command.add_argument("--tests", action="store_true", help="compare tests with tests, with a record of their own, instead of all other code")
+        command.add_argument("--repo", type=Path, metavar="PATH", help="the checkout to search; the default is ~/NN")
+    return parser
+
+
+def run_repeated_code_find_cli(argv: Sequence[str] | None = None, *, home: Path | None = None, now: Callable[[], datetime] = lambda: datetime.now(UTC)) -> int:
+    args = _build_parser().parse_args(argv)
+    home = home or Path.home()
+    try:
+        output = _run_command(args, home, now())
+    except Exception as error:  # noqa: BLE001
+        problem = str(error) if isinstance(error, RepeatedCodeFindError) else f"{type(error).__name__}: {error}"
+        output = {"output_state": "error", "reasons": [problem]}
+    return print_tool_output(TOOL_NAME, output, EXIT_CODES)
+
+
+def _run_command(args: argparse.Namespace, home: Path, now: datetime) -> dict[str, Any]:
+    kind: Literal["tests", "code"] = "tests" if args.tests else "code"
+    record = ReviewedItems(home / RECORD_FOLDER / f"{kind}.jsonl")
+    repo = args.repo or home / "NN"
+    if args.command == "list":
+        return list_due(repo, record, args.tests)
+    text = sys.stdin.read() if args.file == "-" else Path(args.file).read_text(encoding="utf-8")
+    return record_verdicts(repo, record, args.tests, read_verdicts(text), now)
+
+
+if __name__ == "__main__":
+    print(f"{TOOL_NAME}: Run the package instead: {PROGRAM}", file=sys.stderr)
+    sys.exit(2)
