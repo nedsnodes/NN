@@ -260,7 +260,7 @@ def test_the_session_that_sends_is_not_named_like_the_sender_even_if_an_agent_wr
 
 
 @pytest.mark.parametrize("options", [[], ["--can_wait"]], ids=["sent now", "can wait"])
-def test_a_dash_as_text_means_the_text_on_stdin_and_without_one_nothing_is_sent_or_kept(tmp_path, capsys, monkeypatch, options):
+def test_a_dash_as_text_means_the_text_on_stdin_and_a_blank_message_is_a_bad_argument(tmp_path, capsys, monkeypatch, options):
     config = tmp_path / "nn-agents.json"
     config.write_text(json.dumps({"agents": {"a": {}}}))
     state = tmp_path / "state"
@@ -272,20 +272,18 @@ def test_a_dash_as_text_means_the_text_on_stdin_and_without_one_nothing_is_sent_
         commands.append(command)
         return answer(command, **more)
 
-    def send_stdin(text):
+    def send_with_stdin(text, *arguments):
         monkeypatch.setattr("sys.stdin", io.TextIOWrapper(io.BytesIO(text.encode()), encoding="utf-8"))
-        arguments = ["--from", "timer", "--to", "a", "-", *options]
         places = {"folder": state / "messages", "state_folder": state, "wake_paths": paths}
-        try:
-            return main(arguments, run=run, platform="linux", now=lambda: NOW.astimezone(), **places)
-        except SystemExit as stopped:
-            return stopped.code
+        return main(["--from", "timer", "--to", "a", *arguments, *options], run=run, platform="linux", now=lambda: NOW.astimezone(), **places)
 
-    for nothing in ("", " \n\t\n"):
-        assert send_stdin(nothing) == 2
+    for text_on_stdin, arguments in [("", ["-"]), (" \n\t\n", ["-"]), ("", []), (" \n\t\n", []), ("not used", [""])]:
+        with pytest.raises(SystemExit) as stopped:
+            send_with_stdin(text_on_stdin, *arguments)
+        assert stopped.value.code == 2
         assert commands == [] and not [path for path in state.rglob("*") if path.is_file()]
     capsys.readouterr()
-    assert send_stdin("piped é") == 0
+    assert send_with_stdin("piped é", "-") == 0
     output = json.loads(capsys.readouterr().out)
     assert output["kept" if options else "sent"] == ["a"] and len(commands) == (0 if options else 1)
     with open(output["message_file"], encoding="utf-8") as file:
