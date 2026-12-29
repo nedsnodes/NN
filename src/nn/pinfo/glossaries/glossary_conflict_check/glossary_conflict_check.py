@@ -13,7 +13,7 @@ the files instead, all together, one glossary in each. --term compares only that
 that you add or change. A mini-agent that fails or gives no usable answer is started once more. The findings are advice:
 read both entries before you change one. In a test, a run missed about a third of the known conflicts, so clean is no proof. A run takes about a minute and costs about $0.20 at list prices.
 The output is one JSON object. Its conflicts have a verdict, the two entries with their names, place (glossary and
-section) and meaning, what_goes_wrong and fix. own_terms counts the terms of each section, without #tags, $states and
+section) and meaning, what_goes_wrong and fix, which call each entry by its first name, with its place if several entries have that name. own_terms counts the terms of each section, without #tags, $states and
 file subtypes. cost_usd is null if the cost of a try isn't known, as after a timeout.
 """
 
@@ -90,6 +90,9 @@ def replace_IDs(text: str, entries: Sequence[GlossaryEntry]) -> str:
     """The text with the first name of an entry in place of its ID, which only the brief explains. If several entries have that name, its place follows."""
     count = Counter(name for entry in entries for name in set(entry.names))
     shown = {f"e{e.number}": e.names[0] if count[e.names[0]] == 1 else f"{e.names[0]} ({e.place})" for e in entries}
+    for entry in entries:  # the mini-agent may write the name beside the ID: e5 (NAME) or NAME (e5)
+        id_, name = f"e{entry.number}", entry.names[0]
+        text = text.replace(f"{name} ({id_})", id_).replace(f"{id_} ({name})", id_)
     return ENTRY_ID.sub(lambda match: shown.get(match[0], match[0]), text)
 
 
