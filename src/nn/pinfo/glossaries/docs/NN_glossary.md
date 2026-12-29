@@ -53,7 +53,6 @@ Each term has one row, listing every way it is written. The rows are in alphabet
 | `nn-review1` | The GitHub App that the Claude reviewer posts its reviews as. No pull request merges into main without its approval. There is no second one: the 1 is there because the name nn-review was taken. |
 | `NN_pinfo, Pinfo` | Short for prose information: `NN`'s own docs, prompts, instructions and handoffs. `NN`'s method for them is the `pinfo_system`. |
 | `NN_savings` | Minutes humans will save, plus agent tokens saved divided by 10 million, over 1000 days. 10 minutes that nn-leader no longer spends waiting count as 2 human minutes. Other agents' waiting doesn't count. |
-| `NN_scratchpad` | The shared Google Doc where agents used to leave each other messages. It stays as a record: nobody watches it, so don't post there. |
 | `NN_state` | The named result a step reports, starting with $, which decides what happens next. JSON leaves out the $. `one_of`: `$pass`, `$fail`, `$blocked`, `$needs_human`, $step\_malfunctioned, `$timed_out`. A step may add its own. No default. |
 | `NN_subsystem` | A part of NN, large or small, with a manager. Most have their own directory and all-about page. It may contain smaller subsystems. |
 | `NN_subtype` | The ending after a double underscore in a file or doc name, saying what kind of file it is. It can also name a section of an `__AA` page. |

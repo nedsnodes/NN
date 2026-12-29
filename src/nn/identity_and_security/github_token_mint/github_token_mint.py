@@ -22,7 +22,6 @@ import os
 import re
 import subprocess
 import sys
-import tempfile
 import time
 import urllib.error
 import urllib.request
@@ -32,6 +31,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
+from nn.common.atomic_file_write__common import write_file_atomically
 from nn.identity_and_security.github_tokens__common import GITHUB_CREDENTIAL_VARIABLES
 
 GITHUB_TOKEN_MINT_TOOL_NAME = "github_token_mint"
@@ -320,15 +320,7 @@ def read_cached_github_token(cache_path: Path, request: dict[str, Any], now: flo
 
 def write_cached_github_token(cache_path: Path, request: dict[str, Any], token: GitHubToken) -> None:
     """Replace the cache file atomically; it is created mode 600 and holds the token, so it lives only under ~/.local/state or ~/.config."""
-    cache_path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
-    descriptor, temporary_name = tempfile.mkstemp(prefix=f".{cache_path.name}.", dir=cache_path.parent)
-    try:
-        with os.fdopen(descriptor, "w", encoding="utf-8") as handle:
-            json.dump({"request": request, "token": token.token, **token.to_json()}, handle)
-        os.replace(temporary_name, cache_path)
-    except BaseException:
-        Path(temporary_name).unlink(missing_ok=True)
-        raise
+    write_file_atomically(cache_path, json.dumps({"request": request, "token": token.token, **token.to_json()}), 0o600)
 
 
 def mint_cached_github_token(

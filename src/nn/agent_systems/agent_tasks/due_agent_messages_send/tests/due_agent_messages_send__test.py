@@ -17,6 +17,7 @@ from nn.agent_systems.agent_tasks.due_agent_messages_send.due_agent_messages_sen
 
 NOW = datetime(2027, 1, 3, 18, 0, tzinfo=UTC)  # 10:00 in Pacific time
 COME = "2027-01-02"
+TOMORROW = "2027-01-04"
 TO_COME = "2027-02-01"
 HEADER = ("ID", "Title", "Owner", "$task_progress", "#blocked_by", "NN_savings", "NN_cost", "Next step")
 SEND = [sys.executable, "-m", "nn.agent_systems.named_agents.send_named_agent_message", "--from", "due_agent_messages_send", "--to"]
@@ -53,6 +54,7 @@ class Row:
 class Message:
     recipient: str
     text: str
+    can_wait: bool = False
 
 
 @dataclass
@@ -106,6 +108,10 @@ class Machine:
         """What somebody else does in the doc when the task is finished or dropped."""
         del self.rows[task_id]
 
+    def date_log(self) -> list[dict]:
+        file = self.paths.state_folder / "date_log.jsonl"
+        return [json.loads(line) for line in file.read_text().splitlines()] if file.exists() else []
+
     def saved_state(self) -> dict[str, bytes]:
         folder = self.paths.state_folder
         return {str(path.relative_to(folder)): path.read_bytes() for path in folder.rglob("*") if path.is_file()}
@@ -123,8 +129,8 @@ class Machine:
                 return self._answer(command, self._pull(int(pull[1])))
             if dry_run:
                 pytest.fail(f"a dry run ran {command}")
-            if command[:-1] == SEND:
-                return self._answer(command, self._send(Message(command[-1], options["input"])))
+            if command[: len(SEND)] == SEND and command[len(SEND) + 1 :] in ([], ["--can_wait"]):
+                return self._answer(command, self._send(Message(command[len(SEND)], options["input"], can_wait="--can_wait" in command)))
             if program == "nn-gdocs" and command[1:-1] == ["--account", "claude", "doc_change_list_apply", "DOC", "--changes"]:
                 return self._answer(command, self._set_cell(json.loads(Path(command[-1]).read_text())))
             return pytest.fail(f"a command that the contract doesn't name: {command}")
@@ -356,7 +362,7 @@ def test_a_row_whose_cell_cannot_be_set_gets_no_second_message_and_the_next_runs
     assert result.rows("cleared") == ["first", "second"] and machine.cell("first") == machine.cell("second") == "none"
 
 
-CHANGES = pytest.mark.parametrize(("new_text", "is_due"), [("user", False), (TO_COME, False), ("2027-01-01", True)])
+CHANGES = pytest.mark.parametrize(("new_text", "is_due"), [("user", False), (TOMORROW, False), ("2027-01-01", True)])
 
 
 @CHANGES
@@ -559,7 +565,7 @@ def test_a_dry_run_plans_each_message_and_each_cell_that_the_real_run_then_sends
     machine.set_failure, machine.send_failures = EXIT_2, {"third": EXIT_2}
     assert machine.check().output["told"] == ["cell-only"]
     machine.set_failure = None
-    machine.add(Row("due-now", COME), Row("mistyped", "PR-9999", owner="fourth"), Row("not-due", TO_COME, owner="agent_systems_manager"))
+    machine.add(Row("due-now", COME), Row("mistyped", "PR-9999", owner="fourth"), Row("not-due", TOMORROW, owner="agent_systems_manager"))
 
     actions = machine.check(after(minutes=5), dry_run=True).output["planned_actions"]
     about = {task_id: [action for action in actions if names(action, task_id)] for task_id in machine.rows}
@@ -571,6 +577,134 @@ def test_a_dry_run_plans_each_message_and_each_cell_that_the_real_run_then_sends
     result = machine.check(after(minutes=5))
     sent = {message.recipient: [task_id for task_id in machine.rows if names(message.text, task_id)] for message in result.attempts}
     assert sent == {"trial": ["due-now"], "fourth": ["mistyped"]} and result.rows("cleared") == ["cell-only", "due-now"]
+
+
+# --- dates without a reason
+
+
+NIGHT = datetime(2027, 1, 4, 7, 30, tzinfo=UTC)  # 23:30 on 2027-01-03 in Pacific time, so tomorrow is 2027-01-04
+MINUTE = timedelta(minutes=1)
+REASON = "Date because: the limit resets then"
+
+
+def rows_named(machine: Machine, message: Message) -> list[str]:
+    return sorted(task_id for task_id in machine.rows if names(message.text, task_id))
+
+
+def test_the_reason_of_each_new_date_later_than_tomorrow_is_asked_for_once(machine, tmp_path):
+    machine.add(Row("old-date", "2027-01-13"))
+    first = machine.check(NIGHT)
+    assert first.state == ("nothing_to_do", 0) and first.attempts == [] and machine.date_log() == []
+
+    machine.add(
+        Row("one-date", "2027-01-05"),
+        Row("two-dates", "2027-01-08, 2027-01-04, user"),
+        Row("dated-tomorrow", "2027-01-04"),
+        Row("has-its-reason", "2027-01-08", next_step="Look again, date because: the limit resets then"),
+    )
+    cells = {task_id: row.blocked_by for task_id, row in machine.rows.items()}
+    result = machine.check(NIGHT + MINUTE)
+    asked = ["one-date", "two-dates"]
+    assert result.state == ("told", 0) and (result.output["due"], result.rows("told"), result.output["cleared"]) == ([], asked, [])
+    [message] = result.sent
+    assert message.recipient == "trial" and not message.can_wait and rows_named(machine, message) == asked
+    assert all(machine.rows[task_id].title in message.text and machine.rows[task_id].next_step in message.text for task_id in asked)
+    assert names(message.text, "2027-01-05") and names(message.text, "2027-01-08")
+    again = machine.check(NIGHT + 2 * MINUTE)
+    assert again.state == ("nothing_to_do", 0) and again.attempts == []
+    assert {task_id: row.blocked_by for task_id, row in machine.rows.items()} == cells
+
+    machine.add(
+        Row("due-row", COME),
+        Row("new-date", "2027-01-09"),
+        Row("of-leader", "2027-01-09", owner="nn-leader"),
+        Row("due-of-leader", COME, owner="nn-leader"),
+        Row("of-nobody", "2027-01-09", owner="unclaimed"),
+    )
+    result = machine.check(NIGHT + 3 * MINUTE)
+    due = ["due-of-leader", "due-row"]
+    assert result.state == ("told", 0) and result.rows("due") == result.rows("cleared") == due
+    assert result.rows("told") == sorted([*due, "new-date", "of-leader", "of-nobody"])
+    sent = {message.recipient: (rows_named(machine, message), message.can_wait) for message in result.sent}
+    assert sent == {
+        "trial": (["due-row", "new-date"], False),
+        "nn-leader": (["of-leader"], True),
+        "agent_systems_manager": (["due-of-leader", "of-nobody"], False),
+    }
+
+    log = {line["row"]: line for line in machine.date_log()}
+    dates = {"one-date": "2027-01-05", "two-dates": "2027-01-08", "has-its-reason": "2027-01-08"}
+    dates |= dict.fromkeys(["new-date", "of-leader", "of-nobody"], "2027-01-09")
+    assert len(machine.date_log()) == len(log) and {task_id: line["date"] for task_id, line in log.items()} == dates
+    for task_id, line in log.items():
+        row, has_reason = machine.rows[task_id], task_id == "has-its-reason"
+        assert (line["owner"], line["next_step"], line["has_reason"], line["asked"]) == (row.owner, row.next_step, has_reason, not has_reason)
+        assert line["times_moved_later"] == 0
+    assert datetime.fromisoformat(log["one-date"]["at"]) == NIGHT + MINUTE
+
+    (tmp_path / "no dates").mkdir()
+    without_dates = Machine(tmp_path / "no dates")
+    without_dates.add(Row("no-date", "user"))
+    without_dates.check(NIGHT)
+    without_dates.add(Row("one-date", "2027-01-05"))
+    assert without_dates.check(NIGHT + MINUTE).output["told"] == ["one-date"]
+
+
+def test_a_date_that_is_moved_later_for_the_second_time_is_asked_about_whatever_the_next_step_says(machine):
+    """Every cell also holds user, so that no row comes due."""
+
+    def move(now, **cells):
+        """Changes these rows' dates. Returns the rows and the texts of the messages, and what the run adds to the log."""
+        for task_id, date in cells.items():
+            machine.change_cell(task_id.replace("_", "-"), f"{date}, user")
+        lines_before = len(machine.date_log())
+        result = machine.check(now)
+        assert result.output["exit_code"] == 0 and result.output["due"] == result.output["cleared"] == []
+        told = [task_id for message in result.sent for task_id in rows_named(machine, message)]
+        assert result.rows("told") == sorted(told)
+        added = [(line["row"], line["date"], line["times_moved_later"], line["asked"]) for line in machine.date_log()[lines_before:]]
+        return told, " ".join(message.text for message in result.sent), sorted(added)
+
+    machine.add(
+        Row("moved-twice", "2027-01-10, user", next_step=REASON),
+        Row("over-tomorrow", "2027-01-03T23:58, user", next_step=REASON),
+        Row("came-between", "2027-01-03T23:58, user", next_step=REASON),
+    )
+    assert move(NIGHT) == ([], "", [])
+    later_once = [("came-between", "2027-01-05", 1, False), ("moved-twice", "2027-01-12", 1, False)]
+    assert move(NIGHT + MINUTE, moved_twice="2027-01-12", over_tomorrow="2027-01-04", came_between="2027-01-05") == ([], "", later_once)
+    assert move(NIGHT + 2 * MINUTE, moved_twice="2027-01-12T15:00") == ([], "", [])
+    assert move(NIGHT + 3 * MINUTE, moved_twice="2027-01-08") == ([], "", [("moved-twice", "2027-01-08", 1, False)])
+    told, text, added = move(NIGHT + 4 * MINUTE, moved_twice="2027-01-20")
+    assert told == ["moved-twice"] and added == [("moved-twice", "2027-01-20", 2, True)]
+    assert all(date in text for date in ("2027-01-10", "2027-01-08"))  # the dates that later ones replaced
+    told, text, added = move(NIGHT + 5 * MINUTE, over_tomorrow="2027-01-11")
+    assert told == ["over-tomorrow"] and added == [("over-tomorrow", "2027-01-11", 2, True)]
+
+    after_it_came = datetime(2027, 1, 5, 20, 0, tzinfo=UTC)
+    assert move(after_it_came) == ([], "", [])
+    assert move(after_it_came + MINUTE, came_between="2027-01-12") == ([], "", [("came-between", "2027-01-12", 0, False)])
+    assert move(after_it_came + 2 * MINUTE, came_between="2027-01-14") == ([], "", [("came-between", "2027-01-14", 1, False)])
+
+
+@pytest.mark.parametrize("gets_a_reason", [False, True], ids=["still no reason", "a reason meanwhile"])
+def test_a_question_that_could_not_be_sent_waits_an_hour_and_is_then_judged_afresh(machine, gets_a_reason):
+    machine.check(NIGHT)
+    machine.add(Row("new-date", "2027-01-10"))
+    machine.send_failures = {"trial": EXIT_2}
+    result = machine.check(NIGHT + MINUTE)
+    assert result.state == ("error", 2) and len(result.attempts) == 1 and result.output["told"] == [] and machine.date_log() == []
+
+    machine.send_failures = {}
+    result = machine.check(NIGHT + 60 * MINUTE)
+    assert result.state == ("nothing_to_do", 0) and result.attempts == [] and result.output["due"] == [] and result.warns_about("new-date")
+    if gets_a_reason:
+        machine.rows["new-date"].next_step = REASON
+    result = machine.check(NIGHT + 62 * MINUTE)
+    assert result.output["exit_code"] == 0 and result.output["told"] == ([] if gets_a_reason else ["new-date"])
+    assert [rows_named(machine, message) for message in result.sent] == ([] if gets_a_reason else [["new-date"]])
+    [line] = machine.date_log()
+    assert (line["row"], line["has_reason"], line["asked"]) == ("new-date", gets_a_reason, not gets_a_reason)
 
 
 # --- the command

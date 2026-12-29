@@ -50,12 +50,13 @@ CLAUDE_AI_PLUGINS_AGENTS_KEY = "claude_ai_plugins_agents"
 CLAUDE_AI_ARTIFACTS_AGENTS_KEY = "claude_ai_artifacts_agents"
 # What the user's claude.ai account syncs to Claude Code. NN's own skills load all the same.
 CLAUDE_AI_PLUGINS_OFF_SETTINGS = {"syncClaudeAiPlugins": False, "syncClaudeAiSkills": False}
-# Tools and skills of Claude Code that no agent but nn-leader uses. disableClaudeAiConnectors turns off the claude.ai connectors, such as Gmail.
+# Tools, skills and kinds of subagent of Claude Code that no agent but nn-leader uses.
+# disableClaudeAiConnectors turns off the claude.ai connectors, such as Gmail.
 UNUSED_CLAUDE_TOOLS_OFF_SETTINGS = {
     "disableClaudeAiConnectors": True,
     "disableWorkflows": True,
     "disableBundledSkills": True,
-    "permissions": {"deny": ["ReportFindings", "ScheduleWakeup"]},
+    "permissions": {"deny": ["ReportFindings", "ScheduleWakeup", "Agent(Plan)", "Agent(statusline-setup)"]},
 }
 CLAUDE_AI_ARTIFACTS_OFF_SETTINGS = {"disableArtifact": True}
 
@@ -93,10 +94,12 @@ def exec_named_agent_claude(
     run: Runner = subprocess.run,
     session: SessionPlan | None = None,
 ) -> None:
-    """Inside the tmux session: set GH_TOKEN if gh isn't signed in as account, NN_AGENT_NAME, IS_DEMO, nn-gdocs on PATH and the default Drive folder, build the
-    first prompt (named_agent_session_handoff_note), then become claude."""
+    """Inside the tmux session: set GH_TOKEN if gh isn't signed in as account, NN_AGENT_NAME, NN_GDOCS_ACCOUNT, AGENT_STATE, IS_DEMO, nn-gdocs on PATH and the
+    default Drive folder, build the first prompt (named_agent_session_handoff_note), then become claude."""
     child_environment = build_named_agent_github_environment(name, account, paths, environment, run)
     child_environment["NN_AGENT_NAME"] = name  # most agents share one Google account, so tools record the agent from this
+    child_environment["NN_GDOCS_ACCOUNT"] = "claude"  # this and AGENT_STATE make the commands that agents type shorter
+    child_environment["AGENT_STATE"] = str((paths.state_folder / name).absolute())
     child_environment["IS_DEMO"] = "1"  # skips Claude Code's first-run onboarding screens
     set_claude_temporary_folder(child_environment, paths.claude_temporary_folder(name))
     if paths.nn_gdocs_bin_folder.is_dir():  # so instructions can say plain `nn-gdocs`; the CLI lives in its own venv

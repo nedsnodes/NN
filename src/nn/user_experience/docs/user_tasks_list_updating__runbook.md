@@ -20,13 +20,13 @@ Why: the user wants to see what matters most without reading anything else.
 
 1\. The page lives in Drive only and is never exported to Git. The user and agents edit it directly.
 
-2\. Top of the doc, one short paragraph: when it was refreshed (from the system clock), what the page is, how to answer, and a link to this runbook.
+2\. Top of the doc, one short paragraph: when it was refreshed (from the system clock), what the page is, how to answer, that what the `user` types stays until an agent has replied, and a link to this runbook.
 
 3\. Two Heading 2 sections: "Needs You" for items that block work, then "When Convenient". Within each, put what blocks the most work first, whether it is a question, a review or a job.
 
 4\. No digest of what agents did, and no finished items. Results belong in the doc, PR or task they are about.
 
-5\. When an item is finished, delete it. If its result isn't recorded anywhere yet, record it first in the doc it is about. If the `user` answered in a doc made only for these questions, save a copy with the answers where the agent that uses them keeps its data, check that it holds every answer, and move the doc to the Drive trash. The `user` has agreed to this for all such docs.
+5\. When an item is finished, delete all of it, from its heading to the line above the next heading, and tell the `user` in chat (section 4, point 4). Then read the page: no stars, empty heading or row of blank lines may be left. If its result isn't recorded anywhere yet, record it first in the doc it is about. If the `user` answered in a doc made only for these questions, save a copy with the answers where the agent that uses them keeps its data, check that it holds every answer, and move the doc to the Drive trash, as [gdocs\_tools\_\_runbook](../../tools/gdocs_tools/docs/gdocs_tools__runbook.md), section 4, says. The `user` has agreed to this for all such docs.
 
 ## 2. Item Format
 
@@ -36,13 +36,13 @@ Why: the user reads each item without any background, so it must make sense to a
 
 2\. Cold-read each new or reworded item before the user sees it: one fast cold read with --zero\_context, as the cold-read skill says, after a batch of changes, and none when an item is only removed. Below the heading, in plain words for someone who knows nothing about it: what it is, why it needs the user, and what to do or decide. Say what each NN name or term means, or leave it out. Leave out what the user doesn't need, but never what they need to understand it.
 
-3\. If the user has to decide something, also say what each choice does, any lasting cost (in money, only if it is over $200), and our recommendation, and end with "Answer:". Several questions about one thing go in one item, numbered, each with its own "Answer:" line right below it. Always write the label exactly so, because human-edits-watch looks for it. If a question is about another doc, ask it here and link to that doc; put no "Answer:" line there, so that there is one place to type an answer. The user may still answer with a comment in the doc. For a review, link the doc to be reviewed, and say what that doc is for and what has changed or needs a yes. Put a concern as the question it raises.
+3\. If the user has to decide something, also say what each choice does, any lasting cost (in money, only if it is over $200), and our recommendation. Several questions about one thing go in one item, numbered, each with its own "Answer:" line right below it (point 6). If a question is about another doc, ask it here and link to that doc; put no "Answer:" line there, so that there is one place to type an answer. The user may still answer with a comment in the doc. For a review, link the doc to be reviewed, and say what that doc is for and what has changed or needs a yes. Put a concern as the question it raises.
 
 4\. For a job, give the steps, or a link to the doc that has them. If no doc fits, the item holds the whole task. Give a command whole, ready to copy, and link any doc to edit or trash.
 
 5\. Name every doc and PR by its title, as a link, never by a bare number. Add "By: DATE" only for a real deadline.
 
-6\. The user answers by typing after "Answer:", in the linked doc, or in chat.
+6\. Every item ends with a line that holds only "Answer:", also a review and a job, because the `user` comments on those too and needs to see where to type. In an item with numbered questions, the line below the last question is that line. Write the label exactly so, without stars, because human-edits-watch looks for it.
 
 ## 3. Formatting
 
@@ -50,7 +50,7 @@ Why: a plain list is the fastest to scan.
 
 1\. Real bullets with half-line spacing, which nn-gdocs makes from lines that start with "- ".
 
-2\. No italics, colour or tables. Use bold only for labels such as "Recommendation:" and "Answer:".
+2\. No bold, italics, colour or tables. Never type \*\* around a word: nn-gdocs writes the stars into the page as they are, and the `user` sees them.
 
 3\. Headings keep their defaults.
 
@@ -62,7 +62,9 @@ Why: a plain list is the fastest to scan.
 
 2\. There is no "all yes" line, and nn-leader doesn't offer one in chat either. Every irreversible or security item needs its own answer.
 
-3\. When the user answers with a question, or only in part, reply below it and keep the question on the page. When they decide, act on it or send it to the agents who will. If the answer makes a rule, also write the rule in the doc it belongs to. If they answered in a comment, reply there ("Done: …") without resolving it. Until the work is done, a row in agent\_tasks\_\_list (Drive only) says who is doing it. Send each agent the user's exact words and what they were answering. Then take the item off the page, without waiting for the work. Before you take a typed answer off, read the page in your session: that puts the answer in your session's record, which is copied to ned-box within about a minute, so an agent that must check the words can still find them there. Tell the agent to look there.
+3\. When the `user` answers with a question, a comment, or only in part, reply on the page (point 4) and keep the item there. When they decide, act on it or send it to the agents who will. If the answer makes a rule, also write the rule in the doc it belongs to. If they answered in a comment, reply there ("Done: …") without resolving it. Until the work is done, a row in agent\_tasks\_\_list (Drive only) says who is doing it. Send each agent the user's exact words and what they were answering. Then take the whole item off the page, without waiting for the work, and tell the `user` (point 4). Before you take a typed answer off, read the page in your session: that puts the answer in your session's record, which is copied to ned-box within about a minute, so an agent that must check the words can still find them there. Tell the agent to look there.
+
+4\. Nothing that the `user` typed disappears without a trace. While its item stays on the page, never delete or change the `user`'s words. Whoever acts on them, nn-leader or another agent, writes a short reply on the line right below them, which starts with the agent's name and the date, such as "nn-leader, December 29, 2026: ", and puts a new line "Answer:" below the reply. A reply only in chat isn't enough. The `user`'s words and the reply may go in two cases: the whole item goes, or the `user` has shown that they saw the reply, by answering it or by saying so in chat. When a whole item goes in which the `user` typed something, nn-leader tells the `user` in chat, in one line, which item it was and what was done with their answer.
 
 ## 5. Steps
 

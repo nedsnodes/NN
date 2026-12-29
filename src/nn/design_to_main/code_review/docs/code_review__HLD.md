@@ -92,7 +92,7 @@ pull\_request\_needed\_reviews decides this from the posted reviews, and its nex
 - The models of codex and agy are set in pull\_request\_review.py.
 - The runbook, AGENTS.md and the other files in code\_review\_\_mini\_agent\_setup.json are part of the second pass. A change to one of them changes every review. So don't write in the runbook how well a reviewer does.
 - Study other companies' published review prompts and skills, such as Anthropic's, but never copy their text into `NN`'s repo, which is public.
-- The five prompts are the prompt files beside the review tool. Each prompt file has a master, the Google Doc with the same title. Change both alike, or the next export undoes the change in Git. codex and agy get the same ones, except that pull\_request\_review has its own check\_role prompt, and gives agy a short brief of its own in place of the opening prompt.
+- The five prompts are the prompt files beside the review tool. Each prompt file has a master, the Google Doc with the same title. Change both alike. If you change only the file, the export stops at it and asks which text is right, and once the master is changed too, the export undoes your change in Git. codex and agy get the same ones, except that pull\_request\_review has its own check\_role prompt, and gives agy a short brief of its own in place of the opening prompt.
 - code\_review\_system\_manager owns the tools, the prompts and these pages. code\_review\_system\_test\_manager owns their tests. design\_to\_main\_manager owns the launcher and the merge tool.
 
 ## 8. Not Built Yet

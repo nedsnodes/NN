@@ -59,6 +59,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 from nn.common.command_frame__common import ToolArgumentParser, print_tool_output
+from nn.common.json_file__common import append_json_line
 from nn.design_to_main.code_review.pull_request_mini_agent_review.posted_review__common import (
     PULL_REQUEST_MINI_AGENT_REVIEW_GITHUB_APP,
     hash_description,
@@ -93,6 +94,9 @@ STILL_RUNNING_TEXT = "is still going"  # the launcher's words when the same revi
 AGY_NOT_AWAITED_LOG_PATH = Path.home() / ".local" / "state" / "nn-agents" / "code-review" / "agy_not_awaited.jsonl"
 AGY_NOT_AWAITED_NOTE = " agy's review is still running. Don't wait for it: if it requests changes, you get a message that says what to do."
 AGY_BUSY_REASON = "agy was still busy with a review of this PR that began earlier, so it wasn't started again. Don't wait for it: the merge doesn't need it."
+AGY_EARLIER_RUN_POSTED_REASON = (
+    "agy's review of this commit was posted by a run that began earlier, so its findings aren't in this answer: read them on the PR."
+)
 VERDICTS = ("approve", "request_changes")
 MERGEABLE_READS = 5  # GitHub often works out whether a PR conflicts only after the first question
 MERGEABLE_READ_WAIT_S = 3
@@ -416,9 +420,7 @@ def has_reviewed(name: str, reviews: list[dict], head: str, base: str) -> bool:
 
 def log_agy_not_awaited(log_path: Path, repo: str, pr: dict, head: str) -> None:
     line = {"at": datetime.now(UTC).isoformat(timespec="seconds"), "repo": repo, "number": pr["number"], "head_sha": head, "branch": pr["head"]["ref"]}
-    log_path.parent.mkdir(parents=True, exist_ok=True)
-    with log_path.open("a", encoding="utf-8") as log:
-        log.write(json.dumps(line) + "\n")
+    append_json_line(log_path, line)
 
 
 def run_reviews(reviewers: list[str], repo: str, number: int, run: Runner, started: UnawaitedReview | None = None) -> dict[str, dict]:
@@ -480,10 +482,15 @@ def build_late_request_step(late: PostedReview) -> str:
     )
 
 
-def build_decision_step(review_round: int, *, has_open_findings: bool) -> str:
+def build_root_cause_step(number: int) -> str:
+    """Only half of the PRs get this sentence. The halves don't follow even and odd numbers, which decide other things in reviews."""
+    return "Load the root-cause skill before you fix anything more. " if number % 4 in (0, 1) else ""
+
+
+def build_decision_step(review_round: int, number: int, *, has_open_findings: bool) -> str:
     next_due = review_round + DECISION_HOLDS_ROUNDS - (review_round - DECISION_ROUND) % DECISION_HOLDS_ROUNDS
     return (
-        f"Round {review_round} of reviews, which a new commit needs, starts only when the author's manager has decided how this PR goes on. Ask it before you fix anything more:\n"
+        f"{build_root_cause_step(number)}Round {review_round} of reviews, which a new commit needs, starts only when the author's manager has decided how this PR goes on. Ask it before you fix anything more:\n"
         "1. Send it the PR's link, what the findings of all rounds have in common, and what you propose. A coder or test_coder asks its manager. "
         "A manager asks the manager one level up in the list on NN__AA, or nn-leader if it is at the top level itself.\n"
         f"2. It answers with one of these and a reason: {', '.join(DECISIONS)}. (take out: the part that draws the findings leaves this PR.) "
@@ -494,9 +501,9 @@ def build_decision_step(review_round: int, *, has_open_findings: bool) -> str:
     )
 
 
-def build_rework_step(review_round: int) -> str:
+def build_rework_step(review_round: int, number: int) -> str:
     return (
-        f"This was round {review_round} of reviews, so don't just patch again. First write in the PR description, in one line, what the findings of all rounds have in common. "
+        f"{build_root_cause_step(number)}This was round {review_round} of reviews, so don't just patch again. First write in the PR description, in one line, what the findings of all rounds have in common. "
         "If most of them are about one part, take that part out of this PR if the job didn't ask for it, or else have it rewritten from scratch (three_round_rewrite in NN_glossary).\n"
     )
 
@@ -526,7 +533,7 @@ def list_steps_without_push(state: ReviewState, failed: list[str], claude_comman
     return steps
 
 
-def build_open_request_step(state: ReviewState, failed: list[str], description: str | None, claude_command: str) -> str:
+def build_open_request_step(state: ReviewState, number: int, failed: list[str], description: str | None, claude_command: str) -> str:
     without_push = [f"{step[0].upper()}{step[1:]}" for step in list_steps_without_push(state, failed, claude_command)]
     # agy has read the declines of what codex repeats, so where it agrees with codex, that is decided. If agy repeats its request too, nn-leader decides.
     both_ask = {"codex", "agy"} <= {*state.open_requests}
@@ -538,9 +545,9 @@ def build_open_request_step(state: ReviewState, failed: list[str], description: 
     )
     fix = "put all fixes in one new commit, push, and run this command again."
     if is_decision_missing(description, state.round + 1):
-        fix = f"{build_decision_step(state.round + 1, has_open_findings=True)}\nFor what stays in this PR: {fix}"
+        fix = f"{build_decision_step(state.round + 1, number, has_open_findings=True)}\nFor what stays in this PR: {fix}"
     elif state.round >= REWORK_ROUND:
-        fix = f"{build_rework_step(state.round)}Then {fix}"
+        fix = f"{build_rework_step(state.round, number)}Then {fix}"
     # What needs no new commit comes first, or the author asks for a decision or a rewrite that nobody needs.
     when = "If you fix anything" + (", also after a decision by nn-leader" if any("nn-leader" in step for step in without_push) else "")
     return "\n".join([*without_push, decline, f"{when}: {fix}"])
@@ -569,7 +576,7 @@ def build_next_step(result: NeededReviewsResult, state: ReviewState, unread: Pos
         return f"Wait until the review by {' and '.join(result.still_running)} that is already running has ended, then run this command again. Push nothing before that."
     if state.open_requests:
         claude_command = f"sudo -n -u nn-merge-gate {' '.join(build_review_command('claude', result.repo, result.number))}"
-        step = build_open_request_step(state, failed, description, claude_command)
+        step = build_open_request_step(state, result.number, failed, description, claude_command)
         return f"{note}{step}\n{claude_step}" if "claude" in failed else f"{note}{step}"
     if "claude" in failed:
         return claude_step
@@ -612,7 +619,7 @@ def run_needed_reviews(
     if not has_begun and last and last.leaves_request_open and is_decision_missing(pr.get("body"), state.round):
         result.output_state = "decision_needed"
         result.reasons.append(f"PR {number} has had {state.round - 1} rounds of reviews, and its description has no decision for round {state.round}")
-        result.next_step = build_decision_step(state.round, has_open_findings=False)
+        result.next_step = build_decision_step(state.round, number, has_open_findings=False)
         return
     is_first_review = not has_begun and last is None
     if is_first_review and not says_what_happens_to_git_docs(pr.get("body") or "") and (git_files := read_git_files(gh, repo, number)):
@@ -663,8 +670,8 @@ def run_needed_reviews(
             answers["agy"] = agy.wait_for_answer()  # having posted, it is about to end
             if answers["agy"]["output_state"] != "still_running":
                 result.add_answer("agy", answers["agy"])
-            elif not agy_posted:
-                result.reasons.append(AGY_BUSY_REASON)
+            else:
+                result.reasons.append(AGY_EARLIER_RUN_POSTED_REASON if agy_posted else AGY_BUSY_REASON)
         else:
             result.not_awaited.append("agy")
             log_agy_not_awaited(not_awaited_log, repo, pr, head)

@@ -1,6 +1,6 @@
 Owner: glossaries_manager
 
-Parent: [glossaries\_\_AA](../glossaries/glossaries__AA.md) · #live
+Parent: [pinfo\_\_AA](../pinfo__AA.md) · #live
 
 ---
 

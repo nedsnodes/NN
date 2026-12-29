@@ -16,4 +16,4 @@ jobs:
       - run: uv run pytest --collect-only -q -o addopts=--import-mode=importlib $(git ls-files '*__outside_dependency_test.py')
       # Only the tests that the change can affect. On ned-box, all_tests_timer_run runs all of them on main every few hours.
       - run: uv run python -m nn.test_systems.affected_tests_run --base HEAD^
-      - run: uv run python -m nn.PIA.prose_info.docs_export --verify-gate
+      - run: uv run python -m nn.pinfo.docs_system.docs_export --verify-gate

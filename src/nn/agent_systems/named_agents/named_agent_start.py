@@ -13,8 +13,8 @@ builds the agent's standing text from it (named_agent_standing_text.py),
 moves the worktree to origin/main if that loses nothing (named_agent_worktree_refresh.py), and
 starts a detached tmux session named NAME in the worktree. Inside it, this module runs again with --inside-tmux (named_agent_start_inside_tmux.py): it
 leaves GitHub to gh's saved sign-in if that is GITHUB_ACCOUNT's, and otherwise reads the token into GH_TOKEN, sets
-IS_DEMO=1 and CLAUDE_CODE_TMPDIR (a folder of NAME's own on disk, because ned-box keeps /tmp in memory), and replaces
-itself with
+IS_DEMO=1, NN_GDOCS_ACCOUNT=claude, AGENT_STATE (NAME's folder in ~/.local/state/nn-agents) and CLAUDE_CODE_TMPDIR (a folder
+of NAME's own on disk, because ned-box keeps /tmp in memory), and replaces itself with
 
     claude --remote-control=NAME --name=NAME --remote-control-session-name-prefix=NAME
            --append-system-prompt-file STANDING-TEXT --autocompact=645000 --session-id ID "FIRST PROMPT"
@@ -22,7 +22,8 @@ itself with
 and --effort=high for a coder, a test_coder or nn-leader. --settings turns off what the agent doesn't use, because the lists of
 tools and skills fill about 23,000 tokens at every start: the plugins and skills that the user's claude.ai account syncs to Claude Code, unless
 claude_ai_plugins_agents in nn-agents.json names the agent; and, for every agent but nn-leader, the claude.ai connectors, workflows, most of Claude Code's
-bundled skills, the tools ReportFindings and ScheduleWakeup, and, unless claude_ai_artifacts_agents names the agent, the tools for claude.ai artifacts.
+bundled skills, the tools ReportFindings and ScheduleWakeup, the subagents Plan and
+statusline-setup, and, unless claude_ai_artifacts_agents names the agent, the tools for claude.ai artifacts.
 
 If NAME's last session ended without named_agent_park (a crash or a kill), it resumes that session instead, with
 --resume ID and the standing text as it is now, and leaves the worktree where it is (named_agent_session_record.py). --fresh starts a new session anyway.

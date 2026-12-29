@@ -55,7 +55,7 @@ STATE_FOLDER = ".local/state/changed_files_check"
 PROCESSES = Path("/proc")
 # What these start doesn't inherit the session's ID, so is_command_running can't see it.
 STARTS_ELSEWHERE = re.compile(r"\bsystemd-run\b|\btmux\b(?:\\;|';'|\";\"|[^|;&\n])*\s(?:new|split|respawn|run|send|if)[\w-]*")
-OWN_SCRIPTS = {Path(__file__).name, "new_file_check_hook.py"}  # the second is the old name, which some worktrees' settings still run
+OWN_SCRIPT = Path(__file__).name
 OWN_LAUNCHER = "could not start. Your call is not affected"  # in the command in .claude/settings.json
 
 
@@ -65,7 +65,7 @@ def find_worktree(project: str, home: Path) -> Path | None:
 
 
 def is_own_run(command: list[str]) -> bool:
-    return any(OWN_LAUNCHER in part for part in command) or (len(command) > 1 and "python" in command[0] and Path(command[1]).name in OWN_SCRIPTS)
+    return any(OWN_LAUNCHER in part for part in command) or (len(command) > 1 and "python" in command[0] and Path(command[1]).name == OWN_SCRIPT)
 
 
 def is_command_running(session_id: str) -> bool:
