@@ -2,7 +2,9 @@ Owner: git_and_github_manager
 
 Parent: [git\_and\_github\_\_AA](../git_and_github__AA.md)
 
-Read to use: git\_and\_github\_\_contract (Drive only) (section 3: agent\_tool\_call\_check)
+Read to use: [git\_and\_github\_rules](../git_and_github_rules.md)
+
+Read to change: git\_and\_github\_\_contract (Drive only) (section 3: agent\_tool\_call\_check)
 
 ---
 
@@ -16,7 +18,7 @@ On ned-box, run:
 
 `python3 ~/.local/state/nn-agents/git_and_github_manager_replay/replay.py FOLDER`
 
-FOLDER holds the changed `agent_tool_call_check.py`. The command replays about 10,000 recorded calls through it.
+FOLDER holds the changed `agent_tool_call_check.py`. The command replays about 10,000 recorded calls through it. It must report 0 CRASHED: when the check crashes, the hook lets the call through.
 
 Main's version refuses 5 of these calls, all of the form `rm $VAR/*` or `rm $VAR/$NAME` (counted on 2026-12-28). Any other refusal must be one that the change is meant to add.
 
