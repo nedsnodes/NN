@@ -38,7 +38,7 @@ What belongs to one machine isn't in Git. On ned-box it goes in these folders:
 - \~/.local/state/TOOL/: what a tool must remember between runs.
 - \~/.local/state/nn-agents/NAME: an agent's own files that must outlive its worktree.
 - \~/.local/share/: installed environments.
-- \~/.cache/: only what can be made again, because it isn't backed up.
+- \~/.cache/: only what can be made again, because it isn't backed up. This includes a repo that you clone for an experiment: elsewhere in the home folder it would make each backup slower. Save what can't be cloned again, such as results, logs and your own changes, in NN\_logs/, or where the experiment's subsystem says.
 - \~/Projects/PROJECT/: the checkout of a project other than `NN`. Its worktrees go in \~/Projects/PROJECT-worktrees/. Keep the project's files, and anything private about it, out of `NN`'s repo, which is public.
 
 \~/NN, \~/NN-worktrees and \~/NN-test hold only checkouts of the repo.
@@ -48,4 +48,4 @@ What belongs to one machine isn't in Git. On ned-box it goes in these folders:
 - Scratch files go in the temporary folder that your session's instructions name, not in /tmp. Delete each one as soon as it isn't needed, even after a failure. The folder is emptied after your session closes.
 - Working files that you need after the session go in your worktree. Commit what belongs in the repo, and put the rest in the worktree's temp/, which Git ignores. What must outlive the worktree goes in \~/.local/state/nn-agents/NAME.
 - A text that only agents read, and only while a task lasts, is a Markdown file, not a Google Doc. Don't commit it: keep it in your session's temporary folder, your worktree's temp/ or \~/.local/state/nn-agents/NAME, by the same rules.
-- A Google Doc for one task goes in Drive's temp/, in the same folders as the tree, such as temp/pinfo/docs\_system/. When the task ends, the owner named in the doc's header puts it in the Drive trash. Drive's temp/ also holds `NN_scratchpad` and its archives, which stay as a record.
+- A Google Doc for one task goes in Drive's temp/, in the same folders as the tree, such as temp/pinfo/docs\_system/. When the task ends, the owner named in the doc's header puts it in the Drive trash.
