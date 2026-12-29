@@ -632,6 +632,28 @@ class FakeDoc:
         threads = self.comments if kind == "comment" else self.suggestions
         threads.append({f"{kind}Id": thread_id, "status": status, "headPost": post, "replies": []})
 
+    def add_posts(self, *posts: tuple[str, str], status: str = "OPEN", kind: str = "comment") -> dict[str, Any]:
+        """Add a comment or suggestion thread: its first post and its replies, each by someone at some time."""
+        threads = self.comments if kind == "comment" else self.suggestions
+        thread_id = f"{kind}.{len(threads)}"
+        self.add_thread(kind, thread_id, posts[0][0], status=status)
+        thread = threads[-1]
+        thread["headPost"]["createTime"] = posts[0][1]
+        for number, (name, time) in enumerate(posts[1:], 1):
+            author = {"displayName": name, "me": name == AGENT}
+            thread["replies"].append({"author": author, "content": "Done.", "createTime": time, "postId": f"{thread_id}.{number}"})
+            thread["headPost"]["updateTime"] = time  # Google does this for every reply, whoever wrote it
+        return thread
+
+    def add_edit(self, name: str | None, time: str) -> dict[str, Any]:
+        """Add a version to ``revisions``. Without a name, Drive doesn't say whose it is."""
+        assert self.revisions is not None
+        revision: dict[str, Any] = {"id": str(len(self.revisions)), "modifiedTime": time}
+        if name:
+            revision["lastModifyingUser"] = {"displayName": name, "me": name == AGENT, "emailAddress": f"{name}@example.com"}
+        self.revisions.append(revision)
+        return revision
+
     def find(self, words: str) -> tuple[int, int]:
         """Where the first ``words`` in the first tab start and end."""
         units, wanted = [t.get("unit", "") for t in self.tokens], _units(words)

@@ -58,27 +58,13 @@ def _watch_file() -> Path:
     return Path.home() / ".config/nedsnodes/human-edits-watch.json"
 
 
-def _person(name: str) -> dict:
-    return {"displayName": name, "me": name == AGENT}
-
-
 def _add_edit(doc, name: str, age: timedelta) -> dict:
-    revision = {"id": str(len(doc.revisions)), "modifiedTime": _time(age), "lastModifyingUser": _person(name) | {"emailAddress": f"{name}@example.com"}}
-    doc.revisions.append(revision)
-    return revision
+    return doc.add_edit(name, _time(age))
 
 
-def _add_thread(doc, *posts: tuple[str, timedelta], status: str = "OPEN", kind: str = "comment") -> dict:
-    """Add a comment or suggestion thread: its first post and its replies, each by someone, some time ago."""
-    threads = doc.comments if kind == "comment" else doc.suggestions
-    thread_id = f"{kind}.{len(threads)}"
-    doc.add_thread(kind, thread_id, posts[0][0], status=status)
-    thread = threads[-1]
-    thread["headPost"]["createTime"] = _time(posts[0][1])
-    for number, (name, age) in enumerate(posts[1:], 1):
-        thread["replies"].append({"author": _person(name), "content": "Done.", "createTime": _time(age), "postId": f"{thread_id}.{number}"})
-        thread["headPost"]["updateTime"] = _time(age)  # Google does this for every reply, whoever wrote it
-    return thread
+def _add_thread(doc, *posts: tuple[str, timedelta], **options: str) -> dict:
+    """Add a thread: its first post and its replies, each by someone, some time ago."""
+    return doc.add_posts(*((name, _time(age)) for name, age in posts), **options)
 
 
 def _suggest(doc, *tokens, tab: int = 0, author: str = USER, thread_id: str = "suggest.1") -> None:
