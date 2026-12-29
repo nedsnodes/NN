@@ -1119,7 +1119,7 @@ def test_the_suggestion_ids_name_the_suggestion_that_takes_the_link_off_a_line_t
         changes += [{"op": "insert_before", "find": "old", "text": other}] if other else []
         out = run_mcp_tool("gdocs_doc_change_list_apply", doc_id_or_url=google.doc_id, changes=changes, mode=mode)
         assert out["output_state"] == "applied", out
-        return doc, before, {suggestion for change in out["changes"] for suggestion in change.get("suggestion_ids", [])}
+        return doc, before, [set(change.get("suggestion_ids", [])) for change in out["changes"]]
 
     def seen(doc) -> tuple:
         """The words and links, and the words with a comment."""
@@ -1128,8 +1128,12 @@ def test_the_suggestion_ids_name_the_suggestion_that_takes_the_link_off_a_line_t
     edited, _, _ = change("edit")
     after_the_edit = seen(edited)
     assert after_the_edit == (f"Setup\n{other}new\nmore\nEnd.\n", "Setup")
-    doc, before, made = change("suggest")
-    assert made and made == {suggestion["suggestionId"] for suggestion in doc.suggestions}, (made, doc.suggestions)
+    doc, before, (of_the_replacement, *of_the_insert) = change("suggest")
+    link_taken_off = {suggestion for token in doc.tokens if token.get("anchors") for suggestion in token["style_changes"]}
+    assert link_taken_off and link_taken_off <= of_the_replacement, (link_taken_off, of_the_replacement)
+    assert not link_taken_off & set().union(*of_the_insert), (link_taken_off, of_the_insert)
+    made = of_the_replacement.union(*of_the_insert)
+    assert made == {suggestion["suggestionId"] for suggestion in doc.suggestions}, (made, doc.suggestions)
     for suggestion in made:
         run_ok(command, "--suggestion-id", suggestion)
     assert not doc.suggestions and seen(doc) == (after_the_edit if command == "accept-suggestion" else before), doc.view()
