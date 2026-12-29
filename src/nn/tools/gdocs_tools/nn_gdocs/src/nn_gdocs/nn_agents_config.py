@@ -12,6 +12,8 @@ import sys
 from pathlib import Path
 from typing import Any
 
+from nn_gdocs import log_unusual_event
+
 AGENTS_CONFIG = Path.home() / ".config" / "nn-agents" / "nn-agents.json"
 AGENTS_ROSTER = Path(__file__).resolve().parents[5] / "agent_systems" / "named_agents" / "agents_roster.md"
 _LIVE_AGENT_ROW_RE = re.compile(r"^\| `([\w-]+)` \|.*\| yes \|$", re.MULTILINE)
@@ -30,7 +32,10 @@ def _setting(key: str, default: Any = None) -> Any:
     """The value in the agents' config file, or the default if the file can't be used or has no such key."""
     try:
         return json.loads(AGENTS_CONFIG.read_text(encoding="utf-8"))[key]
-    except (OSError, ValueError, KeyError, TypeError):
+    except (FileNotFoundError, KeyError):
+        return default
+    except (OSError, ValueError, TypeError) as error:
+        log_unusual_event("f70207c0478cef82313f74b8cef00b07", "file_unusable", "nn-agents.json is there but can't be used", error)
         return default
 
 

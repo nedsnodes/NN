@@ -15,6 +15,8 @@ from collections.abc import Mapping
 from functools import partial
 from typing import Any, NoReturn
 
+from nn import log_output_state
+
 COULD_NOT_ANSWER_EXIT_CODE = 2
 
 
@@ -50,4 +52,5 @@ def print_tool_output(
         print(f"{tool_name}: {' '.join(summary.split())}", file=sys.stderr)
     # A lone surrogate, as in a file name that isn't UTF-8, can't be printed; backslashreplace makes it a JSON escape.
     print(json.dumps(output, indent=None if one_line else 2, ensure_ascii=False).encode("utf-8", "backslashreplace").decode("utf-8"))
+    log_output_state(state)
     return exit_code

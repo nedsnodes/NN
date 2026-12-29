@@ -13,6 +13,7 @@ import sys
 from dataclasses import dataclass
 from pathlib import Path
 
+from nn import log_unusual_event
 from nn.agent_systems.named_agents.named_agent_message_wake_hook import DAEMON_PID_FILE_NAME, REPLY_SUFFIX, REQUEST_SUFFIX, write_json_atomically
 
 
@@ -44,7 +45,8 @@ def read_wake_requests(folder: Path, now_ts: float) -> list[WakeRequest]:
             expired = now_ts >= float(raw["expires_at"])
         except FileNotFoundError:
             continue  # its hook has just withdrawn it
-        except (ValueError, KeyError, TypeError):
+        except (ValueError, KeyError, TypeError) as error:
+            log_unusual_event("0e7e94fe564973bd7904db18fe1c68a3", "file_unusable", "A wake request isn't one that the hook writes", error)
             expired = True  # not written by the hook, which writes whole files
         if expired:
             file.unlink(missing_ok=True)

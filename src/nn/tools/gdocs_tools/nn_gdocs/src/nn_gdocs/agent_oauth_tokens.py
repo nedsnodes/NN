@@ -25,6 +25,8 @@ from typing import TYPE_CHECKING, TypeVar
 
 import httpx
 
+from nn_gdocs import log_unusual_event
+
 if TYPE_CHECKING:
     import google.auth.transport.requests
     from google.oauth2.credentials import Credentials
@@ -208,7 +210,8 @@ def _valid_saved_token(raw: dict[str, object]) -> SavedToken | None:
     try:
         saved = SavedToken(token, datetime.strptime(expiry.rstrip("Z").split(".")[0], "%Y-%m-%dT%H:%M:%S").replace(tzinfo=UTC))
         return saved if saved.valid else None
-    except (ValueError, OverflowError):
+    except (ValueError, OverflowError) as error:
+        log_unusual_event("8e7d9b9f6dc4a30b40f1dce1e887b1a7", "data_in_wrong_form", "The expiry in a saved sign-in isn't a time", error)
         return None
 
 

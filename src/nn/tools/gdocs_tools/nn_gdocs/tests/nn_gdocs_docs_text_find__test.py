@@ -374,6 +374,19 @@ def test_a_doc_that_drive_does_not_export_is_read(google, find, add_doc, failure
     assert _names(out) == ["Large", "Small"] and not out.get("docs_failed"), out
 
 
+def test_an_export_that_drive_refuses_is_logged_unless_the_doc_is_too_large(google, find, add_doc, monkeypatch) -> None:
+    for name, reason in (("Refused", "insufficientFilePermissions"), ("Large", "exportSizeLimitExceeded")):
+        answer = {"code": 403, "message": "Something about the export.", "errors": [{"domain": "global", "reason": reason, "message": "Something."}]}
+        google.drive_failures[add_doc(name, "beta\n").doc_id, "export"] = json.dumps({"error": answer}).encode()
+    monkeypatch.delenv("PYTEST_VERSION", raising=False)  # with it, nothing is logged
+    out = find("beta")
+    assert _names(out) == ["Large", "Refused"] and not out.get("docs_failed"), out
+    log = Path(os.environ["HOME"]) / ".local/state/NN_logs/tools/unusual_events"
+    (event,) = [json.loads(line) for file in log.glob("*") for line in file.read_text().splitlines()]
+    assert (event["kind"], event["values"]) == ("outside_service_failed", {"status": "403", "reason": "insufficientFilePermissions"}), event
+    assert all(event[name].startswith("src/nn/tools/gdocs_tools/nn_gdocs/") for name in ("file", "error_at")), event
+
+
 @pytest.mark.parametrize("is_exported", [False, True], ids=["not_exported", "exported"])
 def test_a_doc_that_can_not_be_read_is_named_and_the_others_are_searched(google, find, add_doc, is_exported) -> None:
     broken = add_doc("Broken", "beta\n")

@@ -8,6 +8,8 @@ import subprocess
 import sys
 from pathlib import Path
 
+import pytest
+
 import nn_gdocs
 
 
@@ -22,13 +24,15 @@ def test_a_run_of_nn_gdocs_is_logged(tmp_path: Path) -> None:
     assert (last["run"], last["exit_code"]) == (first["run"], 0)
 
 
-def test_a_broken_program_run_log_does_not_stop_nn_gdocs(tmp_path: Path) -> None:
+@pytest.mark.parametrize("broken", ["def (", "raise RuntimeError('broken')", ""], ids=["syntax", "exception", "no_function"])
+def test_a_broken_program_run_log_does_not_stop_nn_gdocs(tmp_path: Path, broken: str) -> None:
     copy = tmp_path / "copy/nn_gdocs"
     shutil.copytree(Path(str(nn_gdocs.__file__)).parent, copy, ignore=shutil.ignore_patterns("__pycache__"))
     (copy / "program_run_log__common.py").unlink()
-    (copy / "program_run_log__common.py").write_text("def (")
+    (copy / "program_run_log__common.py").write_text(broken)
     script = tmp_path / "trial_script.py"
-    script.write_text("import nn_gdocs, sys\nprint(nn_gdocs.__file__)\nsys.exit(3)\n")
+    call = f"from nn_gdocs import log_unusual_event\nlog_unusual_event({'0a' * 16!r}, 'warning', 'The red car is late')"
+    script.write_text(f"import nn_gdocs, sys\n{call}\nprint(nn_gdocs.__file__)\nsys.exit(3)\n")
     environment = {"PATH": "/usr/bin:/bin", "HOME": str(tmp_path), "PYTHONPATH": str(copy.parent)}
     done = subprocess.run([sys.executable, str(script)], env=environment, capture_output=True, text=True, check=False)
     assert (done.returncode, done.stdout, done.stderr) == (3, f"{copy / '__init__.py'}\n", "")

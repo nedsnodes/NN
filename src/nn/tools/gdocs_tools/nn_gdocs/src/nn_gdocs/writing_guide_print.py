@@ -18,6 +18,8 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, NamedTuple
 
+from nn_gdocs import log_unusual_event
+
 
 class Guide(NamedTuple):
     file: str  # below ~/NN
@@ -53,7 +55,8 @@ def _text_to_print(kind: str) -> str | None:
     path = Path.home() / "NN" / GUIDES[kind].file
     try:
         guide = path.read_text(encoding="utf-8")
-    except (OSError, ValueError):
+    except (OSError, ValueError) as error:
+        log_unusual_event("23137c9e98e460f1238eda2453323984", "file_unusable", "The writing guide to print can't be read", error)
         return None
     links = " Its links start from that file's folder." if _RELATIVE_LINK_RE.search(guide) else ""
     return (
