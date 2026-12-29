@@ -102,7 +102,9 @@ def test_nothing_is_typed_while_the_user_or_claude_code_needs_the_terminal(trial
     for terminal in trial.terminals:
         obstruct(terminal)
     result = trial.check()
-    assert trial.sent() == {} and trial.claude_runs() == 0 and result["exit_code"] == 0
+    assert trial.sent() == {} and not any(terminal.typed for terminal in trial.terminals) and result["exit_code"] == 0
+    if obstruct is not user_starts_to_write:  # the program may ask claude before it looks at the prompt for the last time
+        assert trial.claude_runs() == 0
     assert result["waiting"].keys() == {"lost", "halted"} and all(result["waiting"].values())
     assert {terminal.prompt for terminal in trial.terminals} <= {"", "h", "Please", "\x1b[38;5;244mPlease\x1b[39m"}
     for terminal in trial.terminals:
