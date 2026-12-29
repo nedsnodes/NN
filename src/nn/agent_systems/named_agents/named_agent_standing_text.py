@@ -2,7 +2,7 @@
 
 It is built from the agent's instructions file. If that file has the heading "Durable", the standing text is that part, then the
 shared text for the agent's kind, the one for all named agents, the paragraphs of the trials that the session is in
-(named_agent_standing_text_trials.py), and a line on the hook that renews all this after a compaction
+(named_agent_standing_text_trials__common.py), and a line on the hook that renews all this after a compaction
 (named_agent_standing_text_hook.py). The part "At the Start" goes into the first prompt of a new session instead. A file without
 the heading "Durable" is the standing text as it is.
 

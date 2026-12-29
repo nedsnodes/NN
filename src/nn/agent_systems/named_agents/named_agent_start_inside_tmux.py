@@ -26,7 +26,7 @@ from nn.agent_systems.named_agents.named_agent_session_handoff_note import (
 )
 from nn.agent_systems.named_agents.named_agent_session_record import SessionPlan
 from nn.agent_systems.named_agents.named_agent_standing_text import read_at_the_start_part, write_standing_text
-from nn.agent_systems.named_agents.named_agent_standing_text_trials import find_trial_texts
+from nn.agent_systems.named_agents.named_agent_standing_text_trials__common import find_trial_texts
 from nn.agent_systems.named_agents.named_agent_start_context import Runner
 from nn.agent_systems.named_agents.named_agent_start_docs import build_start_docs_section, read_gets_start_docs
 from nn.agent_systems.named_agents.named_agent_start_inputs import (
