@@ -47,7 +47,7 @@ class Tool:
         return self.run("--file", str(path), *argv, answers=answers)
 
     def doc(self, *argv, title=GUIDED, answers=None):
-        read = {"text": TEXT, "title": title, "document_id": "DOC9", "revision_id": "REV", "header_before_first_hr": None}
+        read = {"text": TEXT, "title": title, "document_id": "DOC9", "tab_id": "t.0", "revision_id": "REV", "header_before_first_hr": None}
         return self.run("--doc", "DOC9", *argv, read=read, answers=answers)
 
     def run(self, *argv, read=None, answers=None):
