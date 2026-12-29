@@ -13,6 +13,10 @@ PULL_REQUEST_MINI_AGENT_REVIEW_MARKER_PATTERN = re.compile(
     re.escape(PULL_REQUEST_MINI_AGENT_REVIEW_MARKER_PREFIX) + r"([0-9a-f]{40}) base=(\S+) verdict=(approve|request_changes) -->"
 )
 PULL_REQUEST_MINI_AGENT_REVIEW_SEVERITIES = ("blocking", "important", "minor")
+OPTIONAL_FINDINGS_NOTE = (
+    "Optional: nothing here has to be fixed before the merge. A new commit cancels the approvals and costs a new round of reviews, "
+    "so if nothing else needs one, fix only a plain bug that is worth it, and decline the rest in the PR description."
+)
 
 
 def parse_pull_request_mini_agent_review_marker(body: str | None) -> tuple[str, str, str] | None:
@@ -75,6 +79,15 @@ def remove_email_addresses(text: str) -> str:
     return EMAIL_PATTERN.sub("(email removed)", text)
 
 
+def build_severity_heading(severity: str, output_state: str) -> list[str]:
+    """The lines above a posted review's findings of one severity. An approval says that they are optional: beside "Fix: ...",
+    a reader took them for required, and a needless commit cancels the approvals and costs a new round of reviews."""
+    lines = [f"### {severity.capitalize()}", ""]
+    if output_state == "approve":
+        lines += [OPTIONAL_FINDINGS_NOTE, ""]
+    return lines
+
+
 def build_pull_request_mini_agent_review_body(answer: dict, head_sha: str, base_ref: str, description: str | None, *, model: str, scrub: list[str]) -> str:
     """The GitHub review body, from the answer's checked fields only, with each scrub path (the temp folders) and every
     email address removed."""
@@ -91,7 +104,7 @@ def build_pull_request_mini_agent_review_body(answer: dict, head_sha: str, base_
         group = [f for f in answer["findings"] if f["severity"] == severity]
         if not group:
             continue
-        lines += [f"### {severity.capitalize()}", ""]
+        lines += build_severity_heading(severity, answer["output_state"])
         for n, finding in enumerate(group, 1):
             where = f"{finding['file']}:{finding['line']}" if finding.get("line") else finding["file"]
             lines.append(f"{n}. `{clean(where)}`: {clean(finding['summary'])}")

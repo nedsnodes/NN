@@ -30,6 +30,7 @@ from nn.design_to_main.code_review.pull_request_mini_agent_review.posted_review_
     PULL_REQUEST_MINI_AGENT_REVIEW_SEVERITIES,
     build_code_fence,
     build_description_line,
+    build_severity_heading,
     hash_description,
     parse_description_line,
     remove_email_addresses,
@@ -177,7 +178,7 @@ def build_second_family_review_body(tool: SecondFamilyReviewTool, answer: dict, 
         group = [f for f in answer["findings"] if f["severity"] == severity]
         if not group:
             continue
-        lines += [f"### {severity.capitalize()}", ""]
+        lines += build_severity_heading(severity, answer["output_state"])
         for n, finding in enumerate(group, 1):
             where = f"{finding['file']}:{finding['line']}" if finding.get("line") else finding["file"]
             lines += [f"{n}. `{' '.join(remove_email_addresses(where).replace('`', '').split())}`", "", quote(finding["summary"]), ""]
