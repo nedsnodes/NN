@@ -7,8 +7,9 @@ __all__ = ["log_output_state", "log_unusual_event"]
 atexit.register(gc.freeze)
 
 
-def _do_nothing(*_arguments: object, **_values: object) -> None:
-    """Stands in for the functions of a log that can't be loaded."""
+def _do_nothing(*_arguments: object, **_values: object) -> bool:
+    """Stands in for the functions of a log that can't be loaded: nothing was written."""
+    return False
 
 
 log_unusual_event = log_output_state = _do_nothing

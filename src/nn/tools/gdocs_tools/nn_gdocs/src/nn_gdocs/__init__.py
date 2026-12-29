@@ -9,8 +9,9 @@ __version__ = "0.1.0"
 atexit.register(gc.freeze)  # this and the next lines as in nn/__init__.py
 
 
-def log_unusual_event(*_arguments: object, **_values: object) -> None:
-    """Stands in for the real one if the log can't be loaded."""
+def log_unusual_event(*_arguments: object, **_values: object) -> bool:
+    """Stands in for the real one if the log can't be loaded: nothing was written."""
+    return False
 
 
 try:
