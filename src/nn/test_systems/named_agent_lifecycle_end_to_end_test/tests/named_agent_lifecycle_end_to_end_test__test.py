@@ -426,10 +426,10 @@ def test_a_start_whose_model_never_finishes_a_turn_fails_its_step(paths, capsys,
         ({"api_error_on_request": True}, "late_message"),
     ],
 )
-def test_a_failed_model_call_is_no_answer_not_a_regression(paths, capsys, fault, step) -> None:
+def test_a_failed_model_call_is_step_malfunctioned_not_a_regression(paths, capsys, fault, step) -> None:
     world = FakeLifecycle(**fault)
     code, out = _run(paths, world, capsys)
-    assert code == 2 and out["output_state"] == "no_answer" and out["failed_step"] == step and out["reasons"], out
+    assert code == 2 and out["output_state"] == "step_malfunctioned" and out["failed_step"] == step and out["reasons"], out
     assert "unavailable" in world.alerts[0] and NAME not in world.sessions
 
 
@@ -623,18 +623,18 @@ def _is_tool(module: str):
 @pytest.mark.parametrize(
     ("override", "state", "step"),
     [
-        (_when(lambda c: c[0] == "git" and "fetch" in c, _answer(1)), "no_answer", "preflight"),
+        (_when(lambda c: c[0] == "git" and "fetch" in c, _answer(1)), "step_malfunctioned", "preflight"),
         (_when(lambda c: c[0] == "git" and "checkout" in c, _answer(1)), "error", "preflight"),
-        (_when(lambda c: c[:2] == ["uv", "sync"], _answer(1)), "no_answer", "preflight"),
-        (_when(lambda c: c[0] == "git" and "fetch" in c, _raise(subprocess.TimeoutExpired("git", 120))), "no_answer", "preflight"),
-        (_when(lambda c: c[0] == "tmux" and c[1] == "has-session", _raise(OSError("no tmux"))), "no_answer", "preflight"),
+        (_when(lambda c: c[:2] == ["uv", "sync"], _answer(1)), "step_malfunctioned", "preflight"),
+        (_when(lambda c: c[0] == "git" and "fetch" in c, _raise(subprocess.TimeoutExpired("git", 120))), "step_malfunctioned", "preflight"),
+        (_when(lambda c: c[0] == "tmux" and c[1] == "has-session", _raise(OSError("no tmux"))), "step_malfunctioned", "preflight"),
         (_when(_is_tool("named_agent_start"), _answer(2, json.dumps({"output_state": "error", "reasons": ["no token"]}))), "fail", "start"),
-        (_at_message(1, _raise(subprocess.TimeoutExpired("uv", 60))), "no_answer", "late_message"),
-        (_at_message(2, _raise(FileNotFoundError("uv"))), "no_answer", "resume"),
+        (_at_message(1, _raise(subprocess.TimeoutExpired("uv", 60))), "step_malfunctioned", "late_message"),
+        (_at_message(2, _raise(FileNotFoundError("uv"))), "step_malfunctioned", "resume"),
         (_at_message(1, _answer(1)), "fail", "late_message"),
         (_at_message(2, _answer(0, "not json")), "fail", "resume"),
         (_when(lambda c: c[:2] == ["tmux", "new-session"], _answer(1)), "fail", "late_message"),
-        (_when(lambda c: c[:2] == ["tmux", "new-session"], _raise(OSError("no tmux"))), "no_answer", "late_message"),
+        (_when(lambda c: c[:2] == ["tmux", "new-session"], _raise(OSError("no tmux"))), "step_malfunctioned", "late_message"),
     ],
 )
 def test_each_outside_failure_gets_the_right_state_and_step(paths, capsys, override, state, step) -> None:
@@ -757,8 +757,8 @@ def test_the_real_daemon_accepts_its_command(paths, capsys) -> None:
 @pytest.mark.parametrize(
     ("message", "answer", "state"),
     [
-        (1, {"output_state": "error", "refused": {}, "unknown": {NAME: "WHY"}}, "no_answer"),
-        (2, {"output_state": "error", "refused": {}, "unknown": {NAME: "WHY"}}, "no_answer"),
+        (1, {"output_state": "error", "refused": {}, "unknown": {NAME: "WHY"}}, "step_malfunctioned"),
+        (2, {"output_state": "error", "refused": {}, "unknown": {NAME: "WHY"}}, "step_malfunctioned"),
         (1, {"output_state": "error", "refused": {NAME: "WHY"}, "unknown": {}}, "fail"),
         (2, {"output_state": "error", "refused": {NAME: "WHY"}}, "fail"),
         (1, {"output_state": "not_sent", "refused": {NAME: "WHY"}, "unknown": {}}, "fail"),
@@ -770,7 +770,7 @@ def test_a_message_that_isnt_sent_has_the_right_result_and_says_why(paths, capsy
     step = {1: "late_message", 2: "resume"}[message]
     world = FakeLifecycle(override=_at_message(message, _answer(2 if answer["output_state"] == "error" else 1, json.dumps(answer))))
     code, out = _run(paths, world, capsys)
-    assert (code, out["output_state"], out["failed_step"]) == ({"fail": 1, "no_answer": 2}[state], state, step), out
+    assert (code, out["output_state"], out["failed_step"]) == ({"fail": 1, "step_malfunctioned": 2}[state], state, step), out
     assert "WHY" in " ".join(out["reasons"]) and not world.sessions, out
 
 
@@ -922,9 +922,9 @@ def test_a_busy_run_kills_and_records_nothing(paths, capsys) -> None:
 
 
 @pytest.mark.parametrize("error", [FileNotFoundError("uv"), subprocess.TimeoutExpired("uv", 60)])
-def test_an_nn_tool_that_cant_run_is_no_answer(paths, capsys, error) -> None:
+def test_an_nn_tool_that_cant_run_is_step_malfunctioned(paths, capsys, error) -> None:
     code, out = _run(paths, FakeLifecycle(override=_when(_is_tool("named_agent_start"), _raise(error))), capsys)
-    assert (code, out["output_state"], out["failed_step"]) == (2, "no_answer", "start"), out
+    assert (code, out["output_state"], out["failed_step"]) == (2, "step_malfunctioned", "start"), out
 
 
 def test_each_run_adds_a_line(paths, capsys) -> None:
@@ -937,7 +937,7 @@ def test_each_run_adds_a_line(paths, capsys) -> None:
         recorded = json.loads(lines[-1])
         assert recorded["output_state"] == out["output_state"] and recorded["started_at"] == out["started_at"]
     (alert,) = (paths.results_folder / "alerts").iterdir()
-    assert "named_agent_lifecycle" in alert.name and json.loads(alert.read_text(encoding="utf-8"))["output_state"] == "no_answer" and code == 2
+    assert "named_agent_lifecycle" in alert.name and json.loads(alert.read_text(encoding="utf-8"))["output_state"] == "step_malfunctioned" and code == 2
 
 
 def test_the_message_names_the_suite_what_happened_the_results_and_how_to_run_it_again(paths, capsys) -> None:

@@ -333,13 +333,13 @@ def test_a_term_that_replaces_a_heading_stays_plain(google, terms, replace, styl
 
 
 def test_a_term_in_the_docs_header_stays_plain(google, terms, insert) -> None:
-    doc = google.add(google.text("Parent: x · Owner: y · #raw\nRelated: z\nText\n"))
+    doc = google.add(google.text("Parent: x · Owner: y · #not_user_approved\nRelated: z\nText\n"))
     for after in ("y", "z", "Text"):
         insert(after, " tester")
-    assert shown(doc) == "Parent: x · Owner: y tester · #raw\nRelated: z tester\nText {tester}\n"
+    assert shown(doc) == "Parent: x · Owner: y tester · #not_user_approved\nRelated: z tester\nText {tester}\n"
 
 
-@pytest.mark.parametrize("header", ["Parent: x · #raw", "Parent: x", "#live · #edit"], ids=["long", "untagged", "only_tags"])
+@pytest.mark.parametrize("header", ["Parent: x · #not_user_approved", "Parent: x", "#live · #edit"], ids=["long", "untagged", "only_tags"])
 def test_a_term_in_the_header_lines_on_what_to_read_stays_plain_and_a_name_becomes_a_link(google, terms, insert, replace, header) -> None:
     doc = google.add(google.text(f"{header}\nRead to use: one\nRead to change: two\nText\n"))
     insert("one", " tester, tools__contract")
@@ -349,7 +349,7 @@ def test_a_term_in_the_header_lines_on_what_to_read_stays_plain_and_a_name_becom
     assert shown(doc) == f"{header}\nRead to use: one tester, {link}\nRead to change: tester or {link}\nText {{tester}}\n"
 
 
-@pytest.mark.parametrize(("way", "first"), [("create", "Parent: x · #raw\n"), ("gdocs_create", ""), ("edit-replace-all", "")])
+@pytest.mark.parametrize(("way", "first"), [("create", "Parent: x · #not_user_approved\n"), ("gdocs_create", ""), ("edit-replace-all", "")])
 def test_a_term_in_the_header_lines_on_what_to_read_of_a_new_text_stays_plain(google, terms, create, run_ok, run_mcp_tool, way, first) -> None:
     text = f"{first}Read to use: tester, tools__contract\nRead to change: a tester\nText tester\n"
     if way == "create":

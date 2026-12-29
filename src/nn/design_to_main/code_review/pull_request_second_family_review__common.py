@@ -1,7 +1,7 @@
-"""What the second-family review tools share: review a PR's head with one non-Claude reviewer and post its verdict.
+"""What the programs that make, read or count the second family's reviews share: review a PR's head with one non-Claude reviewer and post its verdict.
 
-pull_request_codex_review (as nn-codex) and pull_request_agy_review (as nn-agy) each describe themselves with a
-SecondFamilyReviewTool and call review_pull_request_with_second_family with a gh that acts as that login. It:
+pull_request_second_family_review calls review_pull_request_with_second_family with one of SECOND_FAMILY_REVIEW_TOOLS and
+a gh that acts as its login. It:
   1. Stops if the PR isn't open, or if the login already has a standing review of this head against this base branch, with
      the description as it is now (so a rerun after a failed post doesn't post twice, and a PR with another base or description is reviewed again).
   2. Runs that one reviewer of pull_request_review on the head commit, with the same brief and context pack as nn-review1.
@@ -36,6 +36,7 @@ from nn.design_to_main.code_review.pull_request_mini_agent_review.posted_review_
 )
 from nn.design_to_main.code_review.pull_request_mini_agent_review.review_answer_check__common import validate_pull_request_mini_agent_review_answer
 from nn.design_to_main.code_review.pull_request_review.pull_request_review import (
+    REVIEWERS,
     PullRequestReviewError,
     PullRequestReviewResult,
     Reviewer,
@@ -63,10 +64,16 @@ class SecondFamilyReviewError(RuntimeError):
 
 @dataclass(frozen=True)
 class SecondFamilyReviewTool:
-    name: str  # the tool's name, which also starts its marker line
+    name: str  # starts its marker line, so it stays although no program has this name any more: pull_request_merge finds standing reviews by it
     github_login: str  # the GitHub user it posts as
     agent: str  # the reviewer's name in the posted text: codex or agy
     reviewer: Reviewer
+
+
+SECOND_FAMILY_REVIEW_TOOLS = {
+    "codex": SecondFamilyReviewTool("pull_request_codex_review", "nn-codex", "codex", next(r for r in REVIEWERS if r.family == "gpt")),
+    "agy": SecondFamilyReviewTool("pull_request_agy_review", "nn-agy", "agy", next(r for r in REVIEWERS if r.family == "gemini")),
+}
 
 
 @dataclass(frozen=True)

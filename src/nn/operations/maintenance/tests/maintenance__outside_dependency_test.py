@@ -11,7 +11,7 @@ import tempfile
 from datetime import datetime
 from typing import Any
 
-from nn.test_systems.outside_dependency_tests.outside_dependency_test__common import OutsideDependencyFailed, OutsideDependencyNoAnswer
+from nn.test_systems.outside_dependency_tests.outside_dependency_test__common import OutsideDependencyFailed, OutsideDependencyStepMalfunctioned
 
 REPO, NUMBER, COMMIT = "nedsnodes/nn-gdocs", 52, "a717baf573a5c4ce631ef6c17282b7a1275e4fb2"
 PR_FIELDS = "number,title,url,isDraft,headRefName,headRefOid,author,reviews"
@@ -34,10 +34,10 @@ def _run_gh(*arguments: str) -> Any:
     except OSError as error:
         raise OutsideDependencyFailed(f"gh doesn't run: {type(error).__name__}: {error}") from error
     except subprocess.TimeoutExpired as error:
-        raise OutsideDependencyNoAnswer(f"{what} didn't finish in 60 seconds") from error
+        raise OutsideDependencyStepMalfunctioned(f"{what} didn't finish in 60 seconds") from error
     if done.returncode:
         reason = f"{what} exited {done.returncode}: {done.stderr.strip()[:300]}"
-        raise (OutsideDependencyNoAnswer if UNREACHABLE.search(done.stderr) else OutsideDependencyFailed)(reason)
+        raise (OutsideDependencyStepMalfunctioned if UNREACHABLE.search(done.stderr) else OutsideDependencyFailed)(reason)
     try:
         return json.loads(done.stdout)
     except json.JSONDecodeError as error:

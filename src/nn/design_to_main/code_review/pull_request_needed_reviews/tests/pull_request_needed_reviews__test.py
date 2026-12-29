@@ -11,12 +11,11 @@ from pathlib import Path
 
 import pytest
 
-from nn.design_to_main.code_review.pull_request_agy_review.pull_request_agy_review import run_pull_request_agy_review_cli
-from nn.design_to_main.code_review.pull_request_codex_review.pull_request_codex_review import run_pull_request_codex_review_cli
 from nn.design_to_main.code_review.pull_request_mini_agent_review.posted_review__common import build_description_line
 from nn.design_to_main.code_review.pull_request_mini_agent_review.tests.review_tool_test_helpers__common import ClaudeError, World
 from nn.design_to_main.code_review.pull_request_needed_reviews.pull_request_needed_reviews import run_pull_request_needed_reviews_cli
 from nn.design_to_main.code_review.pull_request_review.pull_request_review import review_pull_request
+from nn.design_to_main.code_review.pull_request_second_family_review.pull_request_second_family_review import run_pull_request_second_family_review_cli
 from nn.design_to_main.code_review.tests.code_review_test_helpers__common import (
     HEAD,
     NUMBER,
@@ -1407,10 +1406,10 @@ def test_it_reads_what_the_real_review_tools_print_and_post(run, tmp_path, capsy
     def review(repo, number, **asked):
         return review_pull_request(repo, number, **asked | {"nn_dir": nn_dir, "runner": reviewers, "environ": environ, "log_path": tmp_path / "log.jsonl"})
 
-    for reviewer, cli in {"codex": run_pull_request_codex_review_cli, "agy": run_pull_request_agy_review_cli}.items():
+    for reviewer in ("codex", "agy"):
         github = FakeGitHub(login=ACCOUNTS[reviewer][0], head=world.head)
-        argv = [str(NUMBER), "--token-file", str(token_file)]
-        code, result = run_command(cli, argv, capsys, review=review, build_gh=lambda _, github=github: github)
+        argv = [str(NUMBER), "--reviewer", reviewer, "--token-file", str(token_file)]
+        code, result = run_command(run_pull_request_second_family_review_cli, argv, capsys, review=review, build_gh=lambda _, github=github: github)
         does[reviewer] = (code, result, *github.reviews)
 
     code, result, _ = run(github=FakeGitHub(head=world.head), claude=does["claude"], codex=does["codex"])

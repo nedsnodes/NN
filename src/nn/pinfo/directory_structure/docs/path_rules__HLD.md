@@ -2,7 +2,9 @@ Owner: directory_structure_manager
 
 Parent: [directory\_structure\_\_AA](../directory_structure__AA.md)
 
-Related: changed\_files\_check\_\_HLD (Drive only) · [naming\_\_AA](../../naming__AA.md) · [NN\_glossary](../../glossaries/docs/NN_glossary.md) · path\_rules\_\_prompt (Drive only)
+Read to use: [directory\_structure\_\_AA](../directory_structure__AA.md) · [naming\_\_AA](../../naming__AA.md)
+
+Read to change: changed\_files\_check\_\_HLD (Drive only) · path\_rules\_\_prompt (Drive only)
 
 ---
 

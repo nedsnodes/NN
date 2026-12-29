@@ -1,23 +1,21 @@
-"""What codex's and agy's tools both promise, in section 3 of the contract. Each test runs both commands,
+"""What codex's and agy's reviews both promise, in section 3 of the contract. Each test runs the command for both,
 with the real review_pull_request behind them."""
 
 from __future__ import annotations
 
 import json
 import subprocess
+import sys
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 
 import pytest
 
-from nn.design_to_main.code_review.pull_request_agy_review.pull_request_agy_review import run_pull_request_agy_review_cli
-from nn.design_to_main.code_review.pull_request_codex_review.pull_request_codex_review import (
-    build_pull_request_codex_review_gh,
-    run_pull_request_codex_review_cli,
-)
 from nn.design_to_main.code_review.pull_request_mini_agent_review.posted_review__common import build_description_line
 from nn.design_to_main.code_review.pull_request_review.pull_request_review import PullRequestReviewError, review_pull_request
+from nn.design_to_main.code_review.pull_request_second_family_review.pull_request_second_family_review import run_pull_request_second_family_review_cli
+from nn.design_to_main.code_review.pull_request_second_family_review__common import build_second_family_review_gh
 from nn.design_to_main.code_review.tests.code_review_test_helpers__common import (
     DIFF_LIMIT_BYTES,
     GITHUB_TOKEN_NAMES,
@@ -63,14 +61,14 @@ AGY = Tool("pull_request_agy_review", "nn-agy", "gemini", "gemini-4-neon-high")
 
 
 class Setting:
-    """Runs one of the two commands with a fake GitHub and a fake codex or agy, in temporary folders."""
+    """Runs the command for one of the two reviewers with a fake GitHub and a fake codex or agy, in temporary folders."""
 
     def __init__(self, tool: Tool, tmp_path: Path, capsys) -> None:
         self.tool, self.capsys, self.log = tool, capsys, tmp_path / "logs" / "review.jsonl"
         self.nn_dir, self.environ = write_nn_files(tmp_path / "NN"), make_codex_environ(tmp_path)
         self.token_file = tmp_path / "github-token"
         self.token_file.write_text(f"{TOKEN}\n")
-        self.token_argv = ["--token-file", str(self.token_file)]
+        self.token_argv = ["--reviewer", tool.login.removeprefix("nn-"), "--token-file", str(self.token_file)]
         self.built: list[str] = []  # the token that each gh of the runs was made from
 
     def github(self, **more) -> FakeGitHub:
@@ -90,8 +88,7 @@ class Setting:
             self.built.append(token)
             return github
 
-        cli = run_pull_request_codex_review_cli if self.tool is CODEX else run_pull_request_agy_review_cli
-        return cli, {"review": review, "build_gh": build_gh}
+        return run_pull_request_second_family_review_cli, {"review": review, "build_gh": build_gh}
 
     def run(self, github=None, reviewers=None, *argv: str) -> tuple[int, dict]:
         cli, fakes = self.command(github or self.github(), reviewers or self.reviewers())
@@ -414,7 +411,7 @@ def test_every_call_uses_only_the_files_token_which_is_never_shown(setting, monk
         monkeypatch.setenv(name, "the-callers-token")
     program, reviewers = FakeGhProgram(setting.github(**problem)), setting.reviewers()
     cli, fakes = setting.command(program.github, reviewers)
-    fakes["build_gh"] = lambda token: build_pull_request_codex_review_gh(token, run=program)
+    fakes["build_gh"] = lambda token: build_second_family_review_gh(token, run=program)
     code = cli([str(NUMBER), *setting.token_argv], **fakes)
     out, err = setting.capsys.readouterr()
     assert code == (2 if problem else 0) and program.calls and TOKEN not in out + err
@@ -438,3 +435,26 @@ def test_codexs_second_answer_is_the_one_posted(codex):
     reviewers = codex.reviewers([answer("request_changes", finding("blocking", summary="A wrong guess.")), answer(summary="Checked.")])
     assert codex.run(github, reviewers)[0] == 0
     assert "Checked." in github.posts[0]["body"] and "A wrong guess." not in github.posts[0]["body"]
+
+
+# The arguments
+
+
+@pytest.mark.parametrize("left_out", ["--reviewer", "--token-file"])
+def test_leaving_out_the_reviewer_or_the_token_file_is_a_bad_argument(setting, left_out):
+    at = setting.token_argv.index(left_out)
+    argv = [str(NUMBER), *setting.token_argv[:at], *setting.token_argv[at + 2 :]]
+    assert_bad_argument(run_pull_request_second_family_review_cli, argv, setting.capsys, review=None, build_gh=None)
+
+
+def test_another_users_token_is_an_error_before_the_pr_is_read(setting):
+    github = setting.github(login="nedlern")
+    code, result = setting.run(github)
+    assert (code, result["changed"]) == (2, False) and [call[:2] for call in github.calls] == [["api", "user"]]
+    assert_reasons_say(result, setting.tool.login)
+
+
+def test_the_installed_launchers_old_module_names_still_start_the_review(setting):
+    old_module = f"nn.design_to_main.code_review.{setting.tool.name}"
+    done = subprocess.run([sys.executable, "-m", old_module, "0", *setting.token_argv[2:]], check=False, capture_output=True, text=True, timeout=60)
+    assert done.returncode == 2 and f"{setting.tool.name}: error: PR number 0" in done.stderr  # so nothing is reviewed

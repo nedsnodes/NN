@@ -228,7 +228,7 @@ def judge_answer(ready: ReadyCase, record: dict, call: Callable[[MiniAgentSetup,
 
 def case_outcome(right: int, wrong: int, runs: int) -> str:
     needed = math.ceil(runs * AGENT_EVAL_PASS_PERCENT / 100)
-    return "pass" if right >= needed else "fail" if wrong > runs - needed else "no_answer"
+    return "pass" if right >= needed else "fail" if wrong > runs - needed else "step_malfunctioned"
 
 
 def run_cases(evaluation: AgentEval, ready_cases: Sequence[ReadyCase], runs: int, root: Path, pack_dir: Path, run: Runner) -> dict:
@@ -333,9 +333,9 @@ def _run(args: argparse.Namespace, output: dict, paths: AgentEvalPaths, root: Pa
     if args.rule_out:
         for result in done["cases"].values():
             del result["outcome"]
-        output["output_state"] = "no_answer" if any(result["no_verdict"] for result in done["cases"].values()) else "measured"
+        output["output_state"] = "step_malfunctioned" if any(result["no_verdict"] for result in done["cases"].values()) else "measured"
     else:
-        output["output_state"] = next((state for state in ("fail", "no_answer") if state in outcomes.values()), "pass")
+        output["output_state"] = next((state for state in ("fail", "step_malfunctioned") if state in outcomes.values()), "pass")
     output.update({"cases": done["cases"], "cost_usd": done["cost_usd"], "results_file": str(results_file)})
     output["reasons"] = [f"{result['case']}: {result['verdict']}: {result['reason']}" for result in done["runs"] if result["verdict"] != "right"]
     try:

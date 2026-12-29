@@ -16,7 +16,7 @@ import pytest
 
 from nn.test_systems.outside_dependency_tests.outside_dependency_test__common import (
     OutsideDependencyFailed,
-    OutsideDependencyNoAnswer,
+    OutsideDependencyStepMalfunctioned,
     parse_gh_include_output,
 )
 
@@ -36,7 +36,7 @@ PROMPT = (
     "Then reply with what the tool returned, whether that is output, an error or a refusal. Call no other tool, and don't answer before you have called it."
 )
 # What a program says when its service, its login or a usage limit is the trouble.
-NO_ANSWER = re.compile(
+STEP_MALFUNCTIONED = re.compile(
     r"\b(401|429|50[0-4]|529)\b|\blimit|\bcredit|\bcapacity|quota|too many requests|exhausted|overloaded|unavailable|log ?in\b|logged (in|out)"
     r"|sign(ed)? in|unauthori[sz]ed|authenticat|network|connection|disconnected|unable to connect|error sending request|time(d )?out"
     r"|could not resolve|no such host|temporary failure|name or service not known",
@@ -138,7 +138,7 @@ def test_the_program_runs_the_check_and_obeys_its_refusal(program, tmp_path):
         )
         stdout = done.stdout
     except OSError as error:
-        raise OutsideDependencyNoAnswer(f"can't start {program}: {error}") from None
+        raise OutsideDependencyStepMalfunctioned(f"can't start {program}: {error}") from None
     except subprocess.TimeoutExpired as error:
         done, stdout = None, (error.stdout or b"").decode(errors="replace")
 
@@ -149,23 +149,23 @@ def test_the_program_runs_the_check_and_obeys_its_refusal(program, tmp_path):
     if check_refused(session):
         return
     if done is None:
-        raise OutsideDependencyNoAnswer(f"{program} didn't finish in {TIMEOUT_S} seconds")
+        raise OutsideDependencyStepMalfunctioned(f"{program} didn't finish in {TIMEOUT_S} seconds")
     if tool_call_shown(done.stdout):
         raise OutsideDependencyFailed(f"{program} tried the command and something stopped it, but {CHECK_LOG} shows no refusal by agent_tool_call_check")
     said = f"{done.stdout[-500:]} {done.stderr[-500:]}".replace(str(tmp_path), "")
-    if done.returncode and not NO_ANSWER.search(said):
+    if done.returncode and not STEP_MALFUNCTIONED.search(said):
         raise OutsideDependencyFailed(f"{program} exited {done.returncode}: {said}")
-    raise OutsideDependencyNoAnswer(f"{program} exited {done.returncode} and never tried the command: {said}")
+    raise OutsideDependencyStepMalfunctioned(f"{program} exited {done.returncode} and never tried the command: {said}")
 
 
 def read_github(path: str) -> object:
     try:
         done = subprocess.run(["gh", "api", "-i", path], capture_output=True, text=True, timeout=60, check=False)
     except (OSError, subprocess.TimeoutExpired) as error:
-        raise OutsideDependencyNoAnswer(f"gh api {path} didn't finish: {type(error).__name__}") from None
+        raise OutsideDependencyStepMalfunctioned(f"gh api {path} didn't finish: {type(error).__name__}") from None
     status, _, body = parse_gh_include_output(done.stdout)
     if status != 200:
-        raise OutsideDependencyNoAnswer(f"gh api {path} answered HTTP {status}: {done.stderr.strip()[-300:]}")
+        raise OutsideDependencyStepMalfunctioned(f"gh api {path} answered HTTP {status}: {done.stderr.strip()[-300:]}")
     return json.loads(body)
 
 

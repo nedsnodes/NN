@@ -197,7 +197,7 @@ def run_find_pass(run_job: Callable[[MiniAgentContextPack, str], dict], find_bri
         return {
             **{k: v for k, v in first.items() if k != "answer"},
             "output_state": "error",
-            "state": "no_answer",
+            "state": "step_malfunctioned",
             "reasons": [f"first pass: {p}" for p in problems],
         }
     return first
