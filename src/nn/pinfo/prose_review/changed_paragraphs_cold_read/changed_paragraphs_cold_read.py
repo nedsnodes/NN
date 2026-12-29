@@ -9,7 +9,8 @@ NN_glossary, with the glossary of the subsystem of the page's owner if it has on
 own with --doc, else the one in NEW's header, or else the named agent that runs the command. They report where a careful reader could take a wrong meaning or do the wrong thing. A
 paragraph is a line with a letter or digit. If the changed paragraphs hold a name that is nowhere on origin/main, one more reader
 checks the new names against naming__AA. If there is an old text, one more reader, the page reader, gets the whole page, and looks only
-for contradictions between the change and the rest of it. The page's header is left out.
+for contradictions between the change and the rest of it. The page's header is left out. If the page is one of NN's glossaries,
+glossary_conflict_check compares its changed entries with all entries of all glossaries.
 --doc reads what has changed in a Google Doc since a reader last saw it. If that is more than 100 words since the last read of the whole
 page, or if the doc has had none, it runs no reader and gives the command for a read of the whole page. After its read, it notes in the
 doc's cold_read_snapshot which text was read. It works only on ned-box, which keeps these.
@@ -23,6 +24,7 @@ from __future__ import annotations
 
 import argparse
 import bisect
+import itertools
 import json
 import math
 import os
@@ -34,7 +36,7 @@ import time
 from collections import Counter
 from collections.abc import Callable, Collection, Sequence
 from concurrent.futures import ThreadPoolExecutor
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, TextIO
@@ -49,12 +51,24 @@ from nn.agent_systems.mini_agents.mini_agent_start.mini_agent_start import (
 from nn.common.atomic_file_write__common import write_file_atomically
 from nn.common.command_frame__common import ToolArgumentParser, print_tool_output
 from nn.common.prompt_file__common import read_prompt_file
+from nn.pinfo.prose_review.changed_paragraphs_cold_read.changed_entries_compare import (
+    ConflictsFound,
+    EntriesToCompare,
+    build_failure_warning,
+    compare_changed_entries,
+    find_changed_entries,
+    list_conflict_findings,
+)
 from nn.pinfo.prose_review.changed_paragraphs_cold_read.doc_quick_read import NN_GDOCS, DocChange, note_quick_read, read_doc_change
 from nn.pinfo.prose_review.changed_paragraphs_cold_read.new_names_find import NamesSearchError, find_name_key, find_new_names, list_names
 from nn.pinfo.prose_review.cold_read.run_cold_read.doc_change_list_build import ANCHOR_TRIM
 from nn.pinfo.prose_review.cold_read.run_cold_read.doc_header_find import find_header
-from nn.pinfo.prose_review.cold_read.run_cold_read.run_cold_read import FENCED_BLOCK, HEADING_MARK, usable_findings
+from nn.pinfo.prose_review.cold_read.run_cold_read.message_sections import MESSAGE_HEADING, NO_MESSAGES, ONE_MESSAGE_FILE, is_file_of_messages
+from nn.pinfo.prose_review.cold_read.run_cold_read.run_cold_read import usable_findings
+from nn.pinfo.prose_review.cold_read.run_cold_read.visible_text import FENCED_BLOCK, HEADING_MARK
+from nn.pinfo.prose_review.glossary_definition_check.glossary_rows import show_link_words
 from nn.pinfo.prose_review.glossary_read__common import (
+    Glossary,
     Runner,
     build_glossary_pack,
     choose_reader_glossary,
@@ -102,6 +116,7 @@ class Line:
     text: str
     words: str  # what is compared with the old text; empty if the line holds no letter or digit
     heading: str | None  # the nearest one at or above this line
+    is_heading: bool
 
 
 @dataclass(frozen=True)
@@ -135,9 +150,10 @@ def list_lines(text: str, headings: Collection[str] | None = None) -> list[Line]
         if not line.strip():
             continue
         in_code = IN_CODE in marked
-        if not in_code and HEADING_MARK.match(line) and (headings is None or line.removeprefix("## ").strip() in headings):
+        is_heading = not in_code and bool(HEADING_MARK.match(line)) and (headings is None or line.removeprefix("## ").strip() in headings)
+        if is_heading:
             heading = HEADING_MARK.sub("", line).strip()
-        lines.append(Line(line.rstrip(), _words_to_compare(line, in_code), heading))
+        lines.append(Line(line.rstrip(), _words_to_compare(line, in_code), heading, is_heading))
     header = ((find_header(text) if headings is None else None) or "").splitlines()
     as_in_header = [line.text.strip().replace("\\_", "_") for line in lines]  # find_header gives its lines so
     start = next((start for start in range(len(lines)) if as_in_header[start : start + len(header)] == header), 0)
@@ -167,6 +183,8 @@ class Change:
     paragraphs: list[int]  # for each paragraph, the number of its line
     changed: list[int]
     gone: list[str]  # the paragraphs of the old text that the new one has less often: deleted, or the old wording of a changed one
+    messages: tuple[range, ...] = ()  # in a file of messages, the numbers of each message's lines
+    old_messages: frozenset[tuple[str, ...]] = frozenset()  # the words of each one's paragraphs in the old text
 
     def paragraph(self, number: int) -> Line:
         return self.lines[self.paragraphs[number]]
@@ -180,6 +198,33 @@ def find_change(new: str, old: str | None, headings: Collection[str] | None = No
     changed = [number for number, line in enumerate(paragraphs) if copies[lines[line].words] > old_copies[lines[line].words]]
     gone = dict.fromkeys(line.text for line in old_lines if line.words and old_copies[line.words] > copies[line.words])
     return Change(lines, paragraphs, changed, list(gone))
+
+
+def split_into_messages(change: Change, title: str, old: str | None, doc: DocChange | None) -> Change:
+    """The change in a file of messages, without what changed above its first message, because no agent gets that."""
+
+    def starts_message(line: Line) -> bool:
+        # In a Google Doc's text, every heading has "## " before it.
+        return line.is_heading and bool(line.heading) and line.text.startswith(MESSAGE_HEADING) and (doc is None or line.heading in doc.message_headings)
+
+    def find_messages(lines: Sequence[Line]) -> tuple[range, ...]:
+        starts = [number for number, line in enumerate(lines) if starts_message(line)]
+        return tuple(range(start, end) for start, end in itertools.pairwise([*starts, len(lines)]))
+
+    messages = find_messages(change.lines)
+    if not messages:
+        raise ValueError(f"{title} {NO_MESSAGES}")
+    old_lines = list_lines(old or "", doc.headings if doc else None)
+    return replace(
+        change,
+        messages=messages,
+        old_messages=frozenset(_list_words(old_lines, message) for message in find_messages(old_lines)),
+        changed=[number for number in change.changed if change.paragraphs[number] >= messages[0].start],
+    )
+
+
+def _list_words(lines: Sequence[Line], message: range) -> tuple[str, ...]:
+    return tuple(lines[number].words for number in message if lines[number].words)
 
 
 # --- Places: from the first changed paragraph to the last, without the one above and the one below ---
@@ -223,19 +268,36 @@ def share_out(parts: Sequence[range], change: Change) -> list[list[range]]:
     return shares
 
 
+def find_changed_messages(change: Change) -> list[range]:
+    """The places in a file of messages: whole, each message with a changed paragraph, or that the old text has with other paragraphs or in another order."""
+    places = []
+    for message in change.messages:
+        numbers = [number for number, line in enumerate(change.paragraphs) if line in message]
+        if numbers and (not set(numbers).isdisjoint(change.changed) or _list_words(change.lines, message) not in change.old_messages):
+            places.append(range(numbers[0], numbers[-1] + 1))
+    return places
+
+
 def find_shown_lines(part: range, change: Change) -> range:
-    """The numbers of the lines that a reader sees: the part, with the paragraph above and the one below."""
+    """The numbers of the lines that a reader sees: the part, with the paragraph above and the one below. A message is shown alone."""
+    if change.messages:
+        return next(message for message in change.messages if change.paragraphs[part.start] in message)
     first, last = max(0, part.start - 1), min(len(change.paragraphs) - 1, part.stop)
     return range(change.paragraphs[first], change.paragraphs[last] + 1)
 
 
+def list_marked(part: range, change: Change) -> list[int]:
+    """The paragraphs that the reader is asked about. A message from which some were only deleted or moved has no changed one, so there it is all of them."""
+    return [number for number in part if number in change.changed] or list(part)
+
+
 def find_first_heading(part: range, change: Change) -> str | None:
-    return next(change.paragraph(number).heading for number in part if number in change.changed)
+    return change.paragraph(list_marked(part, change)[0]).heading
 
 
 def show_part(part: range, change: Change) -> str:
     """The prompt was tested with this layout. Only the part's own changes are marked, so that two readers don't report the same one."""
-    marked = {change.paragraphs[number] for number in part if number in change.changed}
+    marked = {change.paragraphs[number] for number in list_marked(part, change)}
     lines = [f"{CHANGED_MARK if number in marked else ''}{change.lines[number].text}" for number in find_shown_lines(part, change)]
     return "\n".join([f"--- Section: {find_first_heading(part, change) or '(top of the page)'} ---", *lines])
 
@@ -252,7 +314,10 @@ def find_new_names_of(change: Change, old: str | None, glossaries: Sequence[str]
     try:
         return find_new_names(names, [old or "", *glossaries], repo, runner)
     except NamesSearchError as error:
-        warning = f"can't search origin/main for the names in the changed paragraphs: {error}. So no name was checked against naming__AA. The rest of the result is complete."
+        warning = (
+            f"can't search origin/main for the names in the changed paragraphs: {error}. So this run checks no name against naming__AA. "
+            f"If your change has a new name, check it against naming__AA yourself, or run this command again once git works in {repo}."
+        )
         print(f"{TOOL_NAME}: {warning}", file=sys.stderr)
         warnings.append(warning)
         return []
@@ -318,6 +383,34 @@ def build_page_reader(title: str, change: Change, pack: MiniAgentContextPack) ->
         gone=list_paragraphs(change.gone),
     )
     return Reader(read_mini_agent_setup(PAGE_SETUP_FILE), pack, brief)
+
+
+# --- Glossary conflicts ---
+
+
+def find_entries_to_compare(title: str, text: str, doc: DocChange | None, change: Change, glossaries: Sequence[Glossary]) -> EntriesToCompare | None:
+    """None if the page is no glossary of NN's, or no entry of it has changed."""
+    if title not in [glossary.name for glossary in glossaries]:
+        return None
+    texts = [(glossary.name, glossary.text if glossary.name != title else doc.page_text if doc else text) for glossary in glossaries]
+
+    def words_of(line: str) -> str:
+        return _words_to_compare(show_link_words(line), in_code=False)  # the rows are read without the links' addresses
+
+    to_compare = find_changed_entries(
+        title,
+        texts,
+        [words_of(line.text) for line in change.lines],
+        {words_of(change.paragraph(number).text) for number in change.changed},
+        words_of=words_of,
+        cells_are_lines=doc is not None,
+    )
+    return to_compare if to_compare.changed else None
+
+
+def list_glossary_files(title: str, file: str, glossaries: Sequence[Glossary]) -> list[str]:
+    """The files that glossary_conflict_check needs to see a change that is only in this file."""
+    return [file if glossary.name == title else str(REPO_ROOT / glossary.listed.file) for glossary in glossaries]
 
 
 # --- The readers ---
@@ -399,13 +492,22 @@ def read_change(
     if not text.strip():
         raise ValueError(f"{'stdin' if args.file == '-' else args.doc or args.file} has no text, so there is nothing to read.")
     change = find_change(text, old, doc.headings if doc else None)
-    places = group_in_places(change.changed)
-    shares = share_out([part for place in places for part in split_place(place, change)], change)
+    about_message = ""
+    if is_file_of_messages(title):
+        change = split_into_messages(change, title, old, doc)
+        places = find_changed_messages(change)
+        shares = [[place] for place in places]  # an agent gets only one message at a time, so a reader does too
+        about_message = read_prompt_file(ONE_MESSAGE_FILE) + "\n\n"
+    else:
+        places = group_in_places(change.changed)
+        shares = share_out([part for place in places for part in split_place(place, change)], change)
     shown = [[show_part(part, change) for part in share] for share in shares]
     setup = read_mini_agent_setup(SETUP_FILE)
-    briefs = [read_prompt_file(PROMPT_FILE, n=PROBLEMS_PER_READER, title=title, places="\n\n".join(parts)) for parts in shown]
+    briefs = [read_prompt_file(PROMPT_FILE, n=PROBLEMS_PER_READER, title=title, places=about_message + "\n\n".join(parts)) for parts in shown]
     readers, name_reader, page_reader, new_names = [], None, None, []
-    has_page_reader = old is not None and needs_page_reader(change)
+    glossaries: list[Glossary] = []
+    to_compare: EntriesToCompare | None = None
+    has_page_reader = old is not None and needs_page_reader(change) and not change.messages
     if shares or has_page_reader:
         glossaries = read_all_glossaries(TOOL_NAME, account=args.account or "claude", nn_gdocs=home / NN_GDOCS, home=home, runner=runner, warnings=warnings)
         if doc and doc.owner_problem and not doc.owner and len(glossaries) > 1:
@@ -413,6 +515,7 @@ def read_change(
         pack = build_glossary_pack(setup, choose_reader_glossary(glossaries, doc.owner if doc else find_text_owner(text, os.environ)))
         readers = [Reader(setup, pack, brief) for brief in briefs]
         page_reader = build_page_reader(title, change, pack) if has_page_reader else None
+        to_compare = find_entries_to_compare(title, text, doc, change, glossaries)
         if shares and (new_names := find_new_names_of(change, old, [glossary.text for glossary in glossaries], repo, runner, warnings)):
             name_reader = build_name_reader(new_names, title, [part for share in shares for part in share], change)
     output = {
@@ -423,6 +526,7 @@ def read_change(
         "readers": len(shares),
         "page_reader": page_reader is not None,
         "new_names": new_names,
+        "glossary_conflict_check": to_compare is not None,
     }
     if args.dry_run:
         return {"output_state": "clean", "dry_run": True, **output}
@@ -435,7 +539,8 @@ def read_change(
             return {"output_state": "error", "reasons": [f"it couldn't start: {error}"]}
 
     with ThreadPoolExecutor(max_workers=READERS_AT_ONCE) as pool:
-        # These two first, so that they don't wait for a thread.
+        # These three first, so that they don't wait for a thread.
+        conflicts_job = pool.submit(compare_changed_entries, to_compare, home, job_runner) if to_compare else None
         name_job, page_job = (pool.submit(ask_reader, reader, ask) if reader else None for reader in (name_reader, page_reader))
         results = list(pool.map(lambda reader: ask_reader(reader, ask), readers))
     name_result, page_result = (job.result() if job else ReaderResult([], "", 0.0) for job in (name_job, page_job))
@@ -453,6 +558,7 @@ def read_change(
         "If it fails the same way, tell prose_review_system_manager."
         for who, why, what_is_missing in failures
     ]
+    conflicts_found = conflicts_job.result() if conflicts_job else ConflictsFound([])
     placed = []
     for share, result in zip(shares, results, strict=True):
         shown_lines = [number for part in share for number in find_shown_lines(part, change)]
@@ -461,16 +567,21 @@ def read_change(
     page_lines = [*(change.paragraphs[number] for number in change.changed), *range(len(change.lines))]
     placed += place_findings(page_result.findings or [], page_lines, change.paragraph(change.changed[0]).heading if change.changed else None, change)
     placed += place_name_findings(name_result.findings or [], new_names, change)
+    if to_compare:
+        for line, finding in list_conflict_findings(conflicts_found, to_compare):
+            placed.append(((line, math.inf), {"section": change.lines[line].heading, **finding}))
     findings = [finding for _, finding in sorted(placed, key=lambda item: item[0])]
     output = {
         "output_state": "error" if reasons else "findings_listed" if findings else "clean",
         **({"reasons": reasons} if reasons else {}),
         **output,
         "findings": findings,
-        "cost_usd": round(sum((result.cost_usd for result in [*results, name_result, page_result]), 0.0), 4),
+        "cost_usd": round(sum((result.cost_usd for result in [*results, name_result, page_result]), conflicts_found.cost_usd), 4),
         "wall_s": round(time.monotonic() - started, 1),
     }
     problems = [write_log(output, [part for parts in shown for part in parts], home)] if shares or page_reader else []
+    if to_compare and conflicts_found.why_failed:
+        problems.append(build_failure_warning(conflicts_found, to_compare, [] if doc else list_glossary_files(title, args.file, glossaries)))
     if doc and not reasons:
         problems.append(note_quick_read(doc))
     for warning in filter(None, problems):
