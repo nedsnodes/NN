@@ -124,13 +124,13 @@ class NedBox:
     def refresh(self) -> None:
         """Everything has run, each job as long ago as it may."""
         self.sweep(3 - A_BIT)
-        self.digest(26 - A_BIT)
+        self.digest(24 - A_BIT)
         self.moments(24 - A_BIT)
         self.btrbk_success(2 - A_BIT)
         self.snapshot(12 - A_BIT)
         self.mac_status(24 - A_BIT)
         self.push(24 - A_BIT)
-        self.fetch(30 - A_BIT)
+        self.fetch(24 - A_BIT)
         self.tests_run(24 - A_BIT)
         self.job_failures(WEEK_OF_HOURS + A_BIT)
         self.save_errors(WEEK_OF_HOURS + A_BIT)
@@ -248,7 +248,7 @@ PROBLEMS: dict[str, tuple[Callable[[NedBox], object], str]] = {
     "other settings in a folder": (lambda box: box.write(box.units / "nn-.service.d/NN_job.conf", "# old"), "NN_job.conf"),
     "an old sweep": (lambda box: box.sweep(3 + A_BIT), "transcript-sweep.jsonl"),
     "no sweep": (lambda box: (box.own / "transcript-sweep.jsonl").unlink(), "transcript-sweep.jsonl"),
-    "an old digest": (lambda box: box.digest(26 + A_BIT), "failed-calls-digest.jsonl"),
+    "an old digest": (lambda box: box.digest(24 + A_BIT), "failed-calls-digest.jsonl"),
     "old moments": (lambda box: box.moments(24 + A_BIT), "moments.jsonl"),
     "an old btrbk success": (lambda box: box.btrbk_success(2 + A_BIT), "btrbk"),
     "no digest": (lambda box: (box.own / "failed-calls-digest.jsonl").unlink(), "failed-calls-digest.jsonl"),
@@ -260,7 +260,7 @@ PROBLEMS: dict[str, tuple[Callable[[NedBox], object], str]] = {
     "an old snapshot": (lambda box: (shutil.rmtree(box.timeshift), box.snapshot(12 + A_BIT)), "imeshift"),
     "an old Mac status": (lambda box: box.mac_status(24 + A_BIT), "mac-status.txt"),
     "an old push": (lambda box: box.push(24 + A_BIT), "mac-transcripts-push.log"),
-    "an old fetch": (lambda box: box.fetch(30 + A_BIT), "ned-box-records-fetch.log"),
+    "an old fetch": (lambda box: box.fetch(24 + A_BIT), "ned-box-records-fetch.log"),
     "main not tested": (lambda box: box.tests_run(24 + A_BIT), "ests ran last"),
     "a failure not told": (lambda box: box.job_failures(WEEK_OF_HOURS - A_BIT), "nn-job-0"),
     "errors of the hook": (lambda box: box.save_errors(WEEK_OF_HOURS - A_BIT, 1), "session_state_save_errors.log"),
