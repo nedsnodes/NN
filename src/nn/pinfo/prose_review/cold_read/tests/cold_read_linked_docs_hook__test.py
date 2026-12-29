@@ -640,20 +640,31 @@ def test_a_second_read_in_the_session_gets_its_own_fixes(home):
     assert home.snapshot()["text"] == "Fixed again."
 
 
-@pytest.mark.parametrize("whole_read_by", ["s0", "s1"], ids=["after another session's whole read", "after its own whole read"])
-def test_the_fixes_after_a_quick_read_move_its_text_once(home, whole_read_by):
-    quick = {"quick_read_text": "Text as read quickly.", "quick_read_at": READ_AT, "quick_read_session_id": "s1"}
-    before = home.save_snapshot(session=whole_read_by, **quick)
+QUICK_MOVES, TEXT_MOVES = {"quick_read_text": "Text now.", "quick_read_fixes_included": True}, {"text": "Text now.", "fixes_included": True}
+
+
+@pytest.mark.parametrize(
+    ("whole_read", "stops", "moves"),
+    [
+        ({"session": "s0", "fixes_included": True}, "s1", QUICK_MOVES),
+        ({"session": "s1"}, "s1", QUICK_MOVES | TEXT_MOVES),
+        ({"session": "s0"}, "s0", TEXT_MOVES | {"quick_read_text": "Text now."}),
+    ],
+    ids=["another session made the whole read", "it made the whole read too", "the first stop of the session that made only the whole read"],
+)
+def test_the_fixes_after_a_quick_read_move_its_text_once(home, whole_read, stops, moves):
+    """s1 made the quick read. A quick_read_text goes along when text moves."""
+    before = home.save_snapshot(**whole_read, quick_read_text="Text as read quickly.", quick_read_at=READ_AT, quick_read_session_id="s1")
     home.docs["DOC1"] = due("changed_a_little")
     home.stop("Fixed.", session="s2")
     assert home.snapshot() == before
-    home.stop("Fixed.", session="s1")
-    whole = {"text": "Text now.", "fixes_included": True} if whole_read_by == "s1" else {}
-    after = {**before, "quick_read_text": "Text now.", "quick_read_fixes_included": True, **whole}
-    assert home.snapshot() == after
-    home.docs["DOC1"] = due("changed_a_little", text="Later text.")
-    home.stop("More.", session="s1")
-    assert home.snapshot() == after
+    for text in ("Text now.", "Later text."):
+        home.docs["DOC1"] = due("changed_a_little", text=text)
+        home.stop("Fixed.", session=stops)
+        after = home.snapshot()
+        if stops == "s0":
+            after.pop("quick_read_fixes_included", None)  # the contract doesn't say whether it is set then
+        assert after == before | moves
 
 
 @pytest.mark.parametrize(

@@ -12,7 +12,7 @@ from nn.pinfo.prose_review.changed_paragraphs_cold_read.changed_paragraphs_cold_
 from nn.pinfo.prose_review.tests.live_glossary__common import GLOSSARY_CALL, REPO, live_glossary, nn_gdocs_result
 
 STATES = {0: ["clean", "exempt", "current"], 1: ["findings_listed", "whole_read_due"], 2: ["error"]}
-PLAN_FIELDS = {"output_state", "title", "model", "changed_paragraphs", "places", "readers", "new_names"}
+PLAN_FIELDS = {"output_state", "title", "model", "changed_paragraphs", "places", "readers", "page_reader", "new_names"}
 FIELDS = PLAN_FIELDS | {"findings", "cost_usd", "wall_s"}
 GAP = 3  # so many unchanged paragraphs between two places that the middle one is in neither
 NAME_READER = "changed-paragraphs-new-names"  # the kind of its setup
@@ -125,7 +125,8 @@ def no_name_reader(brief, start):
 
 class Tool:
     """answer(brief, start) is what the fake reader gives, name_answer what the name reader gives, and page_answer what the page reader gives. start is 1
-    at the first start with a brief, and 2 at the second. doc is the Google Doc that --doc reads, by its ID, DOC9. repo is the checkout in which the command looks for names with the real git. If a test sets it to None, main gets none."""
+    at the first start with a brief, and 2 at the second. doc is the answer of check_cold_read for the Google Doc that --doc reads. read_text is its text
+    as nn-gdocs read gives it, with heading marks and table rows, if that differs, and doc_argument is how a test names the doc. repo is the checkout in which the command looks for names with the real git. If a test sets it to None, main gets none."""
 
     def __init__(self, folder: Path, capsys, repo: Path | None):
         self.folder, self.capsys, self.repo = folder, capsys, repo
@@ -136,6 +137,8 @@ class Tool:
         self.name_answer: Callable[[str, int], dict] = no_name_reader
         self.page_answer: Callable[[str, int], dict] = lambda brief, start: answered(cost=0)
         self.doc = {"output_state": "changed_a_little", "doc_id": "DOC9", "title": "Sea page", "revision_id": "R2", "text": "", "reasons": []}
+        self.read_text: str | None = None
+        self.doc_argument = "DOC9"
         self.snapshot = self.home / ".local/state/nn-agents/cold_reads/DOC9.json"
         self.glossary_failure: Exception | None = None  # how the read of the live glossary fails
         self.git_failure: Exception | subprocess.CompletedProcess | None = None  # what each git call raises or returns, in place of the real git's result
@@ -157,10 +160,11 @@ class Tool:
                 return nn_gdocs_result(cmd, self.git_failure)
             check = kwargs.pop("check", False)
             return subprocess.run(cmd, check=check, **kwargs)
-        if cmd[3:] == ["check_cold_read", "DOC9", "--with_text"]:
+        if cmd[3] == "check_cold_read" and cmd[4] in ("DOC9", self.doc["title"]) and cmd[5:] == ["--with_text"]:
             return nn_gdocs_result(cmd, self.doc, int(self.doc["output_state"] not in ("current", "exempt")))
-        if cmd[3:] == ["read", "DOC9", "--link_addresses"]:
-            return nn_gdocs_result(cmd, {"output_state": "ok", "document_id": "DOC9", "title": self.doc["title"], "text": self.doc["text"], "owner": None})
+        if cmd[3] == "read" and cmd[4] in ("DOC9", self.doc["title"]) and cmd[5:] == ["--link_addresses"]:
+            text = self.read_text or self.doc["text"]
+            return nn_gdocs_result(cmd, {"output_state": "ok", "document_id": "DOC9", "title": self.doc["title"], "text": text, "owner": None})
         assert cmd[1:] == ["--account", "claude", *GLOSSARY_CALL] and kwargs["timeout"] == 5
         glossary = live_glossary()
         glossary["text"] += "| seal\\_term | Live: a term whose name is written with a backslash. |\n"
@@ -195,7 +199,7 @@ class Tool:
         return self.start(*argv, *options, stdin=old if on_stdin else "")
 
     def run_doc(self, *options):
-        return self.start("--doc", "DOC9", *options)
+        return self.start("--doc", self.doc_argument, *options)
 
     def start(self, *argv, stdin=""):
         self.runner_calls, self.calls, self.contexts, self.name_calls, self.name_contexts, self.most_running = [], [], [], [], [], 0

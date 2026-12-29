@@ -160,7 +160,7 @@ def test_all_copies_of_a_paragraph_are_changed_if_there_are_more_than_before(too
         return join(made)
 
     ran = tool.run(text(in_new), text(in_old))
-    assert ran.counts[:2] == (changed, changed)
+    assert ran.counts[:2] == (changed, changed) and bool(ran.calls) == bool(changed)
     assert sum(place.count("come back often.") for place in (ran.place_texts if changed else [])) == changed
 
 

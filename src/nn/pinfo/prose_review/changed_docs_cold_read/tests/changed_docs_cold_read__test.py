@@ -513,7 +513,7 @@ def test_a_full_read_sends_the_findings_on_text_that_is_new_since_the_last_full_
     middle = f"{OLD_LINE}\n{lines('middle', 120)}"
     for name, more in (("a__HLD", {"full_read_text": OLD_LINE}), ("b__HLD", {})):
         world.save_snapshot(name, FIRST_READ, middle, **more)
-        world.texts[name] = f"{middle}\n{lines('last', 8)}"
+        world.texts[name] = f"{middle}\n{lines('last', 120)}"
     world.add_doc("c__notes", 120)
     world.add_doc("leaders__notes", 120)
     world.add_doc("strangers__notes", 120)
@@ -599,7 +599,7 @@ def test_record_taken_refuses_a_doc_on_which_the_job_sent_nothing(world):
 @pytest.mark.parametrize(
     ("read_since", "taken", "text", "full_read_text", "gives_fingerprint"),
     [
-        (None, 1, "now", "now", True),
+        ("quick", 1, "now", "now", True),
         (None, 0, "read", "read", True),
         (None, 0, "read", "read", False),
         ("fast", 1, "since", "now", True),
@@ -618,7 +618,9 @@ def test_record_taken_after_a_full_read(world, read_since: str | None, taken: in
     texts["since"] = f"{texts['read']}\n{lines('since', 120)}"
     texts["now"] = f"{texts['since']}\n{lines('fix', 148)}"
     world.now += timedelta(hours=1)
-    if read_since == "fast":
+    if read_since == "quick":
+        world.save_snapshot("a__HLD", read_at.isoformat(), texts["read"], **full_read_fields(world.read_snapshot("a__HLD")), quick_read_text=texts["since"])
+    elif read_since == "fast":
         world.save_snapshot("a__HLD", world.now.isoformat(), texts["since"], **full_read_fields(world.read_snapshot("a__HLD")))
     elif read_since == "full":
         world.save_snapshot("a__HLD", world.now.isoformat(), texts["since"], readers=FULL, full_read_text=texts["since"], full_read_at=world.now.isoformat())
@@ -630,6 +632,7 @@ def test_record_taken_after_a_full_read(world, read_since: str | None, taken: in
     assert record_taken(world, "a__HLD", taken) == 0 and state(world, "a__HLD") == expected
     world.texts["a__HLD"] += f"\n{lines('later', 148)}"
     assert record_taken(world, "a__HLD", taken) == 0 and state(world, "a__HLD") == expected
+    assert world.read_snapshot("a__HLD").get("quick_read_text") == (texts["now"] if read_since == "quick" else None)
 
 
 def test_a_recorded_doc_is_not_due_again_and_the_report_counts_full_and_fast_reads_apart(fully_read):

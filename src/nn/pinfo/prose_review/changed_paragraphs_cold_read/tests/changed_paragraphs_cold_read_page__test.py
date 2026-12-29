@@ -6,42 +6,45 @@ from datetime import UTC, datetime, timedelta
 import pytest
 
 from nn.pinfo.prose_review.changed_paragraphs_cold_read.tests.changed_paragraphs_cold_read_fakes__common import NO_ANSWER, answered, finding, join, paragraph
+from nn.pinfo.prose_review.tests.live_glossary__common import UNUSED_MEANING
 
 # The page reader
 
 HEADER = "Parent: walrus__AA · Owner: walrus_manager · Status: #live\n\n---\n\n"
 PAGE = [paragraph(number) for number in range(14)]
-PAGE[4], PAGE[10] = "# Zebra one", "## Zebra two"
+PAGE[0], PAGE[10] = "# Zebra one", "## Zebra two"
 DELETED = "It was here before."
 
 
 def test_the_page_reader_sees_the_whole_page_and_its_findings_stand_beside_the_others(tool):
-    """Its first finding is about the deletion: no other reader gets the paragraph that no longer fits."""
+    """Its second finding is about the deletion: no other reader gets the paragraph that no longer fits. The quote of its first one is nowhere."""
     old = [*PAGE[:6], DELETED, *PAGE[6:]]
     old[2], old[9] = "It had other words.", "It was different too."  # paragraphs 2 and 8 of PAGE
     tool.answer = lambda brief, start: answered(finding("p08w1 p08w2"))
-    tool.page_answer = lambda brief, start: answered(finding("p12w1 p12w2"), finding("p02w1 p02w2"))
-    ran = tool.run(HEADER + join(PAGE), HEADER + join(old))
+    tool.page_answer = lambda brief, start: answered(finding("p99w1"), finding("p12w1 p12w2"), finding("p02w1 p02w2"))
+    ran = tool.run(HEADER + join(PAGE), HEADER + join(old), "--title", "The sea guide")
     [given] = ran.page_calls
-    assert join(PAGE).strip() in given and DELETED in given and "walrus__AA" not in given
+    assert join(PAGE).strip() in given and "walrus__AA" not in given
+    assert all(text in given for text in (DELETED, old[2], old[9], "The sea guide", UNUSED_MEANING))
     assert all(given.count(PAGE[number]) >= 2 for number in (2, 8))  # in the page, and as what changed
     assert [brief for brief in ran.calls if PAGE[12] in brief or DELETED in brief] == []
-    assert ran.code == 1 and ran.counts == (2, 2, 1)
+    assert ran.code == 1 and ran.counts == (2, 2, 1) and ran["page_reader"] is True
     found = [(one["anchor"], one["anchor_found"], one["section"]) for one in ran["findings"]]
-    assert found == [("p02w1 p02w2", True, None), ("p08w1 p08w2", True, "Zebra one"), ("p12w1 p12w2", True, "Zebra two")]
+    assert found[:3] == [("p02w1 p02w2", True, "Zebra one"), ("p08w1 p08w2", True, "Zebra one"), ("p12w1 p12w2", True, "Zebra two")]
+    assert found[3:] == [("p99w1", False, "Zebra one")]
 
 
 @pytest.mark.parametrize(
-    ("new", "old", "options"),
+    ("new", "old"),
     [
-        pytest.param(join(PAGE), None, [], id="no OLD"),
-        pytest.param(join(PAGE[:2]), "It had other words.\n", [], id="every paragraph changed"),
-        pytest.param(join([*PAGE[1:], PAGE[0]]), join(PAGE), [], id="a paragraph only moved"),
-        pytest.param(f"## One\n\n{join(PAGE[:2])}", f"## One\n\n{join(['It had other words.', PAGE[1]])}", ["--title", "sea__messages"], id="messages"),
+        pytest.param(join(PAGE), None, id="no OLD"),
+        pytest.param(join(PAGE[:2]), "It had other words.\n", id="every paragraph changed"),
+        pytest.param(join([PAGE[0], *PAGE[2:], PAGE[1]]), join(PAGE), id="a paragraph only moved"),
     ],
 )
-def test_when_no_page_reader_runs(tool, new, old, options):
-    assert tool.run(new, old, *options).page_calls == []
+def test_when_no_page_reader_runs(tool, new, old):
+    ran = tool.run(new, old)
+    assert ran.page_calls == [] and ran["page_reader"] is False
 
 
 # --doc
@@ -67,14 +70,21 @@ def quick_read(text, at="2026-12-25T19:00:00+00:00", session="s1"):
 
 
 FIXED = quick_read(FIRST) | {"quick_read_fixes_included": True}
+# As check_cold_read gives it: a heading without its mark, and each cell of a table as a line of its own
+PLAIN = ["Zebra one", *BASE[1:7], "Lamp name", "Lamp size", "Small lamp", "Two feet", *BASE[7:]]
+PLAIN_NEW = [*PLAIN[:3], "The change is here.", *PLAIN[4:10], "Three feet", *PLAIN[11:]]
+AS_READ = join(["# Zebra one", *PLAIN_NEW[1:7], "| Lamp name | Lamp size |\n| --- | --- |\n| Small lamp | Three feet |", *BASE[7:]])
 FINDS, FAILS = answered(finding("p01w1 p01w2")), NO_ANSWER
 
 
 @pytest.mark.parametrize(
-    ("new", "earlier", "answers", "options", "code", "changed", "page_starts", "saved"),
+    ("new", "earlier", "given", "options", "code", "changed", "page_starts", "saved"),
     [
         pytest.param(FIRST, {}, {}, [], 0, FIRST[2:3], 1, True, id="changed since the whole read"),
-        pytest.param(BOTH, FIXED, {}, [], 0, BOTH[8:9], 1, True, id="changed since the last quick read"),
+        pytest.param(BOTH, FIXED, {"doc_argument": "Sea page"}, [], 0, BOTH[8:9], 1, True, id="changed since the last quick read, and given by its title"),
+        pytest.param(
+            PLAIN_NEW, {"text": join(PLAIN)}, {"read_text": AS_READ}, [], 0, ["The change is here.", "Three feet"], 1, True, id="below a heading and in a table"
+        ),
         pytest.param(FIRST, {}, {"answer": FINDS}, [], 1, FIRST[2:3], 1, True, id="a finding"),
         pytest.param([*BASE[1:], BASE[0]], {}, {}, [], 0, [], 0, True, id="only moved"),
         pytest.param(BASE[1:], {}, {}, [], 0, [], 1, True, id="only deleted"),
@@ -84,18 +94,20 @@ FINDS, FAILS = answered(finding("p01w1 p01w2")), NO_ANSWER
         pytest.param(FIRST, {}, {}, ["--dry_run"], 0, [], 0, False, id="a dry run"),
     ],
 )
-def test_what_a_quick_read_of_a_doc_reads_and_saves(tool, monkeypatch, new, earlier, answers, options, code, changed, page_starts, saved):
+def test_what_a_quick_read_of_a_doc_reads_and_saves(tool, monkeypatch, new, earlier, given, options, code, changed, page_starts, saved):
     monkeypatch.setenv("CLAUDE_CODE_SESSION_ID", "s2")
     tool.doc["text"] = join(new)
     before, bytes_before = save_snapshot(tool, **earlier), tool.snapshot.read_bytes()
-    for name, given in answers.items():
-        setattr(tool, name, lambda brief, start, given=given: given)
+    for name, value in given.items():
+        setattr(tool, name, (lambda brief, start, record=value: record) if isinstance(value, dict) else value)
     started = datetime.now(UTC)
     ran = tool.run_doc(*options)
     assert ran.code == code and ran["output_state"] == {0: "clean", 1: "findings_listed", 2: "error"}[code] and ran["title"] == "Sea page"
     assert bool(ran.calls) == bool(changed) and (ran.marked(new) if ran.calls else []) == changed and len(ran.page_calls) == page_starts
+    assert ran["page_reader"] == bool(page_starts or options)
+    assert "read_text" not in given or "Zebra one" in ran.calls[0]
     if new == BASE[1:]:
-        assert ran["changed_paragraphs"] == 0 and all(BASE[0] in given for given in ran.page_calls)
+        assert ran["changed_paragraphs"] == 0 and all(BASE[0] in call for call in ran.page_calls)
     if not saved:
         assert tool.snapshot.read_bytes() == bytes_before
         return
