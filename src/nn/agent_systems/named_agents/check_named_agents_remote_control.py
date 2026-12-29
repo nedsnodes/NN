@@ -3,10 +3,11 @@
 Usage:
     uv run --project ~/NN python -m nn.agent_systems.named_agents.check_named_agents_remote_control
 
-Remote Control is how agents on another machine, and the user's phone, reach a session. named_agent_start turns it on;
-this finds a session that has lost it. An agent is running if the tmux session with its name exists. Claude Code
-records each session in ~/.claude/sessions/PID.json, where bridgeSessionId is the Remote Control session's ID, or
-null when it's disconnected. It reads /proc, so it runs on Linux only. That field isn't documented, so a Claude Code update may change it.
+Remote Control is how agents on another machine, and the user's phone, reach a session. named_agent_start turns it on, and
+named_agents_reconnect_and_continue turns it on again where it was lost; this finds a session where it is still off. An agent is
+running if the tmux session with its name exists. Claude Code records each session in ~/.claude/sessions/PID.json, where
+bridgeSessionId is the Remote Control session's ID, or null when it's disconnected. That field isn't documented, so a Claude Code
+update may change it. It reads /proc, so it runs on Linux only.
 
 Output is one JSON object on stdout: output_state "all_connected", "not_connected" (names in not_connected, with
 what to do in reasons) or "error". Exit 0, 1 or 2 in that order. It changes nothing.
@@ -22,6 +23,7 @@ from collections.abc import Callable, Iterable, Sequence
 from pathlib import Path
 from typing import Any
 
+from nn.agent_systems.named_agents import named_agents_reconnect_and_continue
 from nn.agent_systems.named_agents.named_agent_park import NAMED_AGENT_PARK_COMMAND
 from nn.common.nn_agents_config__common import nn_agents_config_path, read_nn_agents_config
 
@@ -30,6 +32,7 @@ COMMAND = f"uv run --project ~/NN python -m nn.agent_systems.named_agents.{TOOL_
 DEFAULT_CONFIG = nn_agents_config_path()
 DEFAULT_SESSIONS_FOLDER = Path.home() / ".claude" / "sessions"
 INSTRUCTIONS_SUFFIX = "__instructions.md"
+RECONNECT_UNIT = "nn-named-agents-reconnect-and-continue"
 EXIT_CODES = {"all_connected": 0, "not_connected": 1}
 # What tmux prints when its server has stopped, and when it hasn't run since the last reboot.
 NO_TMUX_SERVER = ("no server running", "No such file or directory")
@@ -71,6 +74,22 @@ def read_connected_tmux_sessions(sessions_folder: Path, proc: Path) -> set[str]:
     return connected
 
 
+def describe_reconnecting(name: str, agents: dict[str, dict[str, Any]]) -> str:
+    """What to do about an agent without Remote Control, the cheapest first."""
+    account = agents.get(name, {}).get("github_account", "GITHUB_ACCOUNT")
+    hand_off = f"{NAMED_AGENT_PARK_COMMAND} {name} {account} --hand-off"
+    steps = [
+        f"type /remote-control in {name}'s terminal: tmux attach -t '={name}'",
+        f"only if that fails, ask {name} to hand off, which turns Remote Control on but costs a whole new start: {hand_off}",
+    ]
+    if name in agents:  # the program looks after no others
+        steps[:0] = [
+            f"wait two minutes and run this check again: {named_agents_reconnect_and_continue.TOOL_NAME} runs every minute and connects it",
+            f"if {name} is still listed, read why in the field waiting of that program's last runs: journalctl --user -u {RECONNECT_UNIT} -n 20 -o cat",
+        ]
+    return "\n".join([f"{name} is running but not on Remote Control. Do these in order until it is:", *(f"{n}. {step}" for n, step in enumerate(steps, 1))])
+
+
 def check_named_agents_remote_control(config: Path, sessions_folder: Path, proc: Path, run: Runner) -> dict[str, Any]:
     if not proc.is_dir():
         raise RuntimeError(f"this check reads {proc}, so run it on ned-box")
@@ -84,13 +103,7 @@ def check_named_agents_remote_control(config: Path, sessions_folder: Path, proc:
         "output_state": "not_connected" if missing else "all_connected",
         "connected": [name for name in running if name in connected],
         "not_connected": missing,
-        "reasons": [
-            f"{name} is running but not on Remote Control. Run this check again first, and act only if {name} is still listed.\n"
-            f"If {name} answers SendMessage, ask it to hand off, which turns Remote Control on: "
-            f"{NAMED_AGENT_PARK_COMMAND} {name} {agents.get(name, {}).get('github_account', 'GITHUB_ACCOUNT')} --hand-off\n"
-            f"If it can't, type /remote-control in its terminal: tmux attach -t '={name}'"
-            for name in missing
-        ],
+        "reasons": [describe_reconnecting(name, agents) for name in missing],
     }
 
 

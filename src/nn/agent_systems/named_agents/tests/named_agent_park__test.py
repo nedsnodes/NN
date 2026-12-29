@@ -908,9 +908,20 @@ def test_without_a_quiet_wait_the_worktree_is_not_checked_again(ready, helper, h
     assert helper(hand_off=hand_off)[0] == 0 and ready.killed_at is not None and ready.alerts == []
 
 
-@pytest.mark.parametrize("quiet_wait_s", [0, 60])
-def test_a_session_that_ended_by_itself_is_no_failure(ready, helper, quiet_wait_s):
-    ready.at(5, ready.end_session)
+def end_after_the_limit(box, *before):
+    """The usage limit ended the session's last turn, and the session ends by itself 195 seconds later. A helper that never stops waiting fails the test."""
+    write_entries(box, *before, api_error())
+    busy(box, 0, 5)
+    box.at(200, box.end_session)
+    box.at(20_000, lambda: pytest.fail("the helper waits for a session that has ended"))
+
+
+@pytest.mark.parametrize(("quiet_wait_s", "is_stopped"), [(0, False), (60, False), (60, True)], ids=["no wait", "a wait", "stopped by the limit"])
+def test_a_session_that_ended_by_itself_is_no_failure(ready, helper, quiet_wait_s, is_stopped):
+    if is_stopped:
+        end_after_the_limit(ready)
+    else:
+        ready.at(5, ready.end_session)
     assert_parked(ready, helper(quiet_wait_s=quiet_wait_s))
 
 
@@ -1551,15 +1562,18 @@ def test_an_automatic_park_checks_the_worktree_even_after_the_first_turn_alone(r
     assert code == 1 and output["reasons"] and all(reason in message for reason in output["reasons"])
 
 
-GONE_AT = {"the first turn": 3, "the wait": 30, "the last 20 seconds": 75}
+GONE_AT = {"the first turn": 3, "the wait": 30, "the last 20 seconds": 75, "the usage limit": 200}
 
 
 @A_CODER
 @pytest.mark.parametrize("moment", GONE_AT.values(), ids=GONE_AT)
 def test_a_session_that_ends_before_an_automatic_park_closes_it_counts_as_crashed(ready, automatic, capsys, moment):
-    busy(ready, 0, 5)
-    ready.events = [event for event in ready.events if event[0] < moment]
-    ready.at(moment, ready.end_session)
+    if moment == GONE_AT["the usage limit"]:
+        end_after_the_limit(ready, WITH_ROOM)
+    else:
+        busy(ready, 0, 5)
+        ready.events = [event for event in ready.events if event[0] < moment]
+        ready.at(moment, ready.end_session)
     before = ready.record.read_bytes()
     automatic()
     assert [name for _, name in ready.renames] == (["park"] if moment == GONE_AT["the last 20 seconds"] else [])

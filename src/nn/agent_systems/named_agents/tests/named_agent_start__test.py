@@ -24,6 +24,7 @@ from nn.agent_systems.named_agents.named_agent_start import (
     start_named_agent,
 )
 from nn.agent_systems.tests.claude_terminals__common import RECONNECT_RECORD, api_error, type_line_to_go_on
+from nn.pinfo.prose_review.reader_report.reader_report__common import half_of_session
 
 
 @pytest.fixture
@@ -2350,6 +2351,60 @@ def test_in_the_advisor_trial_sessions_whose_id_ends_in_an_even_digit_get_one_mo
             assert (output["resumed"], output["session_id"]) == (True, session_id) and "advisor_trial_half" not in line
 
 
+READER_REPORT_PARAGRAPH = "SAY WHAT MISLED YOU before you park."
+
+
+@A_CODER
+def test_in_the_trial_of_reader_reports_only_sessions_in_half_b_get_its_paragraph(box, start):
+    box.instruct(WITH_BOTH_PARTS)
+    box.write_reader_report_window(-1, 1)
+    (box.start_paths.shared_texts / "reader_report_at_park__prompt.md").write_text(READER_REPORT_PARAGRAPH + "\n")
+    (box.start_paths.shared_texts / "advisor_trial_line__prompt.md").write_text(ADVISOR_PARAGRAPH + "\n")
+    ids = [f"{OLD_ID[:-2]}{number:02x}" for number in range(256)]
+    in_a, in_b = (next(each for each in ids if half_of_session(each) == half and each[-1] in "02468ace") for half in "AB")
+
+    def start_and_read_text(*options):
+        box.tmux.clear()
+        code, output, _ = start(*options)
+        assert (code, output["output_state"], output["warnings"]) == (0, "started", [])
+        return output, box.standing_text.read_text()
+
+    def reopen(session_id):
+        box.write_record(session_id, parked=True)
+        write_noted_transcript(box, session_id)
+        output, text = start_and_read_text()
+        assert (output["resumed"], output["session_id"]) == (True, session_id)
+        return text
+
+    assert_is_standing_text(box, reopen(in_b), "coder", last_paragraphs=[READER_REPORT_PARAGRAPH])
+    assert_is_standing_text(box, reopen(in_a), "coder")
+    box.write_config(advisor_trial_is_on=True)
+    assert_is_standing_text(box, reopen(in_b), "coder", last_paragraphs=[READER_REPORT_PARAGRAPH, ADVISOR_PARAGRAPH])
+    box.write_config()
+
+    halves = set()
+    for _ in range(20):  # the start draws the ID of a new session
+        output, text = start_and_read_text("--fresh")
+        half = half_of_session(output["session_id"])
+        assert_is_standing_text(box, text, "coder", last_paragraphs=[READER_REPORT_PARAGRAPH] if half == "B" else [])
+        halves.add(half)
+        if len(halves) == 2:
+            break
+    assert halves == {"A", "B"}
+
+    settings = box.start_paths.reader_report_settings
+    for end_the_trial in (lambda: box.write_reader_report_window(-2, -1), settings.unlink, lambda: settings.write_text("{")):
+        end_the_trial()
+        assert_is_standing_text(box, reopen(in_b), "coder")
+    box.write_reader_report_window(-1, 1)
+    box.instruct(INTRODUCTION + START_PART + LAST_PART)  # no heading "Durable"
+    assert reopen(in_b).strip() == box.instructions.read_text().strip()
+
+    defaults = NamedAgentStartPaths()  # with another default, no session would get the paragraph, and nothing would say so
+    assert defaults.reader_report_settings == defaults.instructions_folder / "reader_report_trial.json"
+    assert defaults.instructions_folder.parts[-2:] == (".config", "nn-agents")
+
+
 @CODERS
 def test_a_coders_parked_session_is_opened_again_on_the_newest_main_every_time(stocked, start, close, start_and_read_prompt):
     """Three sessions in a row that end at once: after a crash, the third would be a new session."""
@@ -2601,6 +2656,55 @@ def test_after_a_park_a_new_session_is_told_everything_whatever_these_keys_of_th
     _, text = start_and_read_prompt()
     assert text.startswith(f"Start up as {agent_name}.") and all(part in text for part in ("untracked_file", PULL, "OWN FREE TITLE"))
     assert_holds_the_last_session(stocked, text)
+
+
+# --- --resume_without_prompt, after a program ended an idle session on purpose
+
+
+NOTHING_TO_RESUME = {  # how to leave the agent, and which of the three causes the reasons then give
+    "no record": (lambda box: (crash(box), box.record.unlink()), "no usable record"),
+    "a damaged record": (lambda box: (crash(box), box.record.write_text("{damaged")), "no usable record"),
+    "parked": (park_with_room, "parked"),
+    "no transcript": (lambda box: crash(box).unlink(), "no transcript"),
+    "an empty transcript": (lambda box: crash(box, text=""), "no transcript"),
+}
+
+
+@A_CODER
+def test_resume_without_prompt_opens_the_session_again_and_starts_no_turn(box, start, read_command):
+    option = "--resume_without_prompt"
+    crash(box)
+    *ordinary, prompt = read_command(start()[1]["tmux_command"])
+    assert f"--resume={OLD_ID}" in ordinary and "crash" in prompt
+    box.tmux.clear()
+    # After the first two crashes, a start without the option would begin a new session. Then nobody writes to the session, so its transcript stays the same.
+    for written_at, options in ((9_999, [option]), (10_599, [option]), (None, [option]), (None, [])):
+        if written_at:
+            crash(box, resumed_at=10_000, written_at=written_at)
+        listed = len(box.session_list())
+        code, output, _ = start(*options)
+        assert (code, output["output_state"], output["resumed"], output["session_id"]) == (0, "started", True, OLD_ID)
+        command = read_command(output["tmux_command"])
+        if options:
+            assert command == ordinary and json.loads(box.record.read_text()) == {"session_id": OLD_ID, "resumed_at": None}
+        else:
+            assert command[:-1] == ordinary and "crash" in command[-1]
+        [line] = box.session_list()[listed:]
+        assert_start_line(line, OLD_ID, resumed=True)
+        box.tmux.clear()
+
+    box.docs[INSTRUCTIONS_ID] = "You are trial, and this is new."  # a start would write it to the instructions file
+    started, reasons = len(box.started()), {}
+    for leave, cause in NOTHING_TO_RESUME.values():
+        leave(box)
+        before = box.files_and_contents()
+        for options in ([option], [option, "--dry-run"]):
+            code, output, _ = start(*options)
+            assert (code, output["output_state"], output["changed"]) == (1, "nothing_to_resume", False) and output["reasons"]
+            assert box.files_and_contents() == before and len(box.started()) == started
+            reasons.setdefault(cause, set()).add(" ".join(output["reasons"]))
+    causes = list(reasons.values())
+    assert len(causes) == 3 and not (causes[0] & causes[1] or causes[0] & causes[2] or causes[1] & causes[2]), reasons
 
 
 # --- --first_prompt_only, for a session that is already open
