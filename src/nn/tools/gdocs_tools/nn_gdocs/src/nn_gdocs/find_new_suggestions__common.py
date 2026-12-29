@@ -6,11 +6,12 @@ import sys
 from collections import Counter
 from collections.abc import Callable
 from dataclasses import dataclass
-from typing import Any, Self
+from typing import Any, NamedTuple, Self
 
 from nn_gdocs.doc_body_elements__common import select_tab, utf16_len
 from nn_gdocs.doc_change_parts__common import INLINE_CONTENT, PARAGRAPH_REQUESTS, _Located, _overlaps
 from nn_gdocs.doc_text_index import _build_char_index_map_with_links
+from nn_gdocs.write_mode__common import WriteMode
 
 
 def _visible_text(raw: dict[str, Any], tab_id: str | None, tab_id_only: bool, *, skip_insertions: bool) -> str:
@@ -132,9 +133,10 @@ class _NewSuggestions:
             return _ids_in(self.runs if loc.cells is None else self.rows, [gap])
         if loc.row_insert:
             return _ids_in(self.runs, [(char_starts[found], char_ends[found + len(loc.new_text) - 1])])
-        written, styled, first_char = _follow_requests(loc)
-        shift = char_starts[found] - first_char  # from the changes in front of this one
-        written, styled = ([(start + shift, end + shift) for start, end in spans] for spans in (written, styled))
+        followed = follow_requests(loc, "SUGGEST")
+        shift = char_starts[found] - followed.first_char  # from the changes in front of this one
+        written = [(start + shift, end + shift) for start, end in followed.written]
+        styled = [(start + shift, end + shift) for start, end, _ in followed.styled]
         # In a paragraph of a new kind, a reset text style belongs to the change that gives it that kind.
         in_old_kinds = [run for run in self.text_styles if not any(_overlaps(run[:2], paragraph[:2]) for paragraph in self.paragraphs)]
         return _ids_in([*self.runs, *in_old_kinds], written) | self.ids_of_restyled(styled)
@@ -149,18 +151,23 @@ def _ids_in(suggestions: list[tuple[int, int, set[str]]], spans: list[tuple[int,
     return {sid for start, end, ids in suggestions if any(_overlaps((start, end), span) for span in spans) for sid in ids}
 
 
-def _follow_requests(loc: _Located) -> tuple[list[tuple[int, int]], list[tuple[int, int]], int]:
-    """Where the text that a suggested change inserts or deletes, the paragraphs that it restyles and the first character of its new text are.
+class _FollowedRequests(NamedTuple):
+    """Where a change's requests did what, in the indexes that hold after these requests alone."""
 
-    The indexes are those after its requests alone. Text of the doc that it deletes stays until the suggestion is accepted.
-    """
+    written: list[tuple[int, int]]  # text that it inserts or suggests to delete
+    styled: list[tuple[int, int, dict[str, Any]]]  # paragraphs that it restyles, with the request, in the order of the requests
+    first_char: int  # of its new text
+
+
+def follow_requests(loc: _Located, write_mode: WriteMode) -> _FollowedRequests:
+    """Follow what the requests of a change do. As a suggestion, text of the doc that it deletes stays until the suggestion is accepted."""
     inserted: list[tuple[int, int]] = []
     deleted: list[tuple[int, int]] = []
-    styled: list[tuple[int, int]] = []
+    styled: list[tuple[int, int, dict[str, Any]]] = []
 
     def move(index: Callable[[int, bool], int]) -> None:
         for spans in (inserted, deleted, styled):
-            spans[:] = [(a, b) for start, end in spans if (a := index(start, True)) < (b := index(end, False))]
+            spans[:] = [(a, b, *more) for start, end, *more in spans if (a := index(start, True)) < (b := index(end, False))]
 
     for request in loc.requests:
         for kind, value in request.items():
@@ -170,17 +177,17 @@ def _follow_requests(loc: _Located) -> tuple[list[tuple[int, int]], list[tuple[i
                 inserted.append((at, at + size))
             elif kind == "deleteContentRange":
                 start, end = value["range"]["startIndex"], value["range"]["endIndex"]
-                if any(a <= start and end <= b for a, b in inserted):  # its own new text goes at once
+                if write_mode == "EDIT" or any(a <= start and end <= b for a, b in inserted):  # its own new text goes at once
                     move(lambda i, _, start=start, end=end: i - max(0, min(i, end) - start))
                 else:
                     deleted.append((start, end))
             elif kind in PARAGRAPH_REQUESTS:
-                styled.append((value["range"]["startIndex"], value["range"]["endIndex"]))
+                styled.append((value["range"]["startIndex"], value["range"]["endIndex"], request))
     first_char = loc.start
     for start, end in sorted(deleted):
         if start <= first_char < end:
             first_char = end
-    return [*inserted, *deleted], styled, first_char
+    return _FollowedRequests([*inserted, *deleted], styled, first_char)
 
 
 def _size_by_suggestion_id(runs: list[tuple[int, int, set[str]]]) -> Counter[str]:

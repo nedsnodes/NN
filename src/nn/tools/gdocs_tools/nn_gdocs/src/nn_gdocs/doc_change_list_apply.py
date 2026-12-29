@@ -18,8 +18,8 @@ Every change is located against the same read. A change that can't be placed saf
 found several times with no occurrence given, touching a pending suggestion or another change in the
 batch) is refused and reported; the rest go out in one documents.batchUpdate pinned to the read's
 revision, so nothing lands on text the tool did not see. The doc is then re-read and compared with the
-text the plan predicts, which confirms every text change and returns each edited paragraph, so the
-caller needs no separate verify read.
+text the plan predicts, and each new bullet, numbered item and heading is looked for. That confirms every
+change and returns each edited paragraph, so the caller needs no separate verify read.
 """
 
 from __future__ import annotations
@@ -40,6 +40,7 @@ from nn_gdocs.doc_paragraph_place__common import paragraph_at
 from nn_gdocs.doc_text_index import _all_positions, _build_char_index_map_with_links, find_text_range
 from nn_gdocs.find_new_suggestions__common import _ids_in, _NewSuggestions, _visible_text
 from nn_gdocs.google_docs_client import FOUND_DOC_FIELDS, GoogleDocsClient, doc_name_linker, found_by_title, is_thread_of_a_person, thread_settle_refusals
+from nn_gdocs.new_line_kinds import lines_without_kind
 from nn_gdocs.nn_agents_config import nn_folder
 from nn_gdocs.nn_gdocs_errors import ApiNotFoundError, RevisionConflictError, TargetNotFoundError, WriteUnconfirmedError
 from nn_gdocs.notified_agents import asks_something, note_calling_agent
@@ -108,6 +109,15 @@ def _predict_text(plan: ChangesPlan) -> tuple[str, dict[int, int]]:
             where[i] = pos
         shift += len(o.new_text) - o.old_len
     return text, where
+
+
+def _missing_kind_warning(index: int, missing: list[str], *, may_set_kind: bool) -> str:
+    what_to_do = (
+        "To make such a line a bullet or a heading, send a paragraph_kind_set for it. If that is unverified too, or a numbered item is missing, tell tools_manager."
+        if may_set_kind
+        else "Tell tools_manager."
+    )
+    return f"change {index}: the write went through and the words are in the doc, but {'; '.join(missing)}. Don't send the words again. {what_to_do}"
 
 
 def _pos_after(plan: ChangesPlan, pos: int) -> int:
@@ -273,12 +283,15 @@ def _apply_in_one_mode(
         found = pos if whole_doc_matches else _find_landed(expected, after_text, pos, loc.new_text)
         if not whole_doc_matches and _lines_are_back(plan.visible_text[loc.text_pos : loc.text_pos + loc.old_len], loc.new_text, expected, after_text):
             found = None
+        missing: list[str] = []
+        if found is not None and loc.requests and written and found < len(char_starts):
+            missing = lines_without_kind(loc, select_tab(latest, tab_id=tab_id, id_only=tab_id_only)[0], char_starts[found], plan.write_mode)
         if found is not None and loc.kind and loc.requests and written:
             at = char_starts[found] if found < len(char_starts) else -1
             ids = suggestions.ids_of_restyled([(at, at + 1)]) if suggestions else set()
-            if not ids and paragraph_at(latest, at, tab_id=tab_id, tab_id_only=tab_id_only).kind != loc.kind:
-                found = None
-            elif suggestions:  # a paragraph that a suggested line break ends has the new style already, as part of that suggestion
+            if not (ids or missing) and paragraph_at(latest, at, tab_id=tab_id, tab_id_only=tab_id_only).kind != loc.kind:
+                missing = [f'"{_paragraph_at(after_text, found)}" is not {loc.kind}']
+            if suggestions:  # a paragraph that a suggested line break ends has the new style already, as part of that suggestion
                 paragraph_end = paragraph_at(latest, at, tab_id=tab_id, tab_id_only=tab_id_only).paragraph_end
                 ids = ids or {sid for start, end, new in suggestions.runs if start < paragraph_end <= end for sid in new}
                 res["suggestion_ids"] = sorted(ids)
@@ -305,6 +318,9 @@ def _apply_in_one_mode(
                     first, last = (paragraph_at(latest, at, tab_id=tab_id, tab_id_only=tab_id_only) for at in ends)
                     ids |= _ids_in(suggestions.text_styles, [(first.paragraph_start, last.paragraph_end)])
                 res["suggestion_ids"] = sorted(ids)
+            if missing:
+                res["status"] = "unverified"
+                warnings.append(_missing_kind_warning(res["index"], missing, may_set_kind=plan.write_mode == "EDIT" and not loc.kind))
         else:
             res["status"] = "unverified"
             is_as_planned = False
