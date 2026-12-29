@@ -527,7 +527,7 @@ def test_the_fields_for_a_file_given_by_a_relative_path(tool, monkeypatch):
     )
 
 
-def test_only_after_a_full_read_of_a_google_doc_next_says_to_record_it(tool):
+def test_only_after_a_full_read_of_a_google_doc_steps_after_the_read_says_to_record_it(tool):
     """It gives the fingerprint of the text that the readers saw, and how to get the one after fixes, also on a machine without snapshots."""
     tool.while_reading = lambda: tool.check.update(fingerprint="v1:later")
     code, result = tool.run("--doc", "https://docs.google.com/document/d/DOC9/edit?tab=t.second", "--full")
@@ -545,7 +545,7 @@ LISTED = [[finding("Kappa lambda")], [finding("nowhere")], [finding("Kappa lambd
 
 @pytest.mark.parametrize("findings", LISTED)
 @pytest.mark.parametrize(("argv", "account"), [([], "claude"), (["--account", "codex"], "codex")])
-def test_next_gives_the_commands_that_count_the_words_of_a_google_docs_doc_change_list_and_apply_it(tool, argv, account, findings):
+def test_steps_after_the_read_gives_the_commands_that_count_the_words_of_a_google_docs_doc_change_list_and_apply_it(tool, argv, account, findings):
     code, result = tool.doc(*argv, records={"sentence_restater": answered(*findings)})
     (count,) = re.finditer(r"nn\.pinfo\.prose_review\.page_growth_check ([^`\n]*)", result["steps_after_the_read"])
     (apply,) = re.finditer(r"nn-gdocs[^`\n]*doc_change_list_apply[^`\n]*", result["steps_after_the_read"])
@@ -558,7 +558,7 @@ def test_next_gives_the_commands_that_count_the_words_of_a_google_docs_doc_chang
 
 
 @pytest.mark.parametrize("findings", LISTED)
-def test_next_for_a_file_says_to_change_the_file_or_the_google_doc_it_is_exported_from(tool, findings):
+def test_steps_after_the_read_for_a_file_says_to_change_the_file_or_the_google_doc_it_is_exported_from(tool, findings):
     code, result = tool.file(records={"sentence_restater": answered(*findings)})
     assert code == 1 and str(tool.tmp_path / "doc.md") in result["steps_after_the_read"]
     assert "yourself" in result["steps_after_the_read"] and re.search(r"exported from a Google Doc.*change that doc", result["steps_after_the_read"])
@@ -567,7 +567,7 @@ def test_next_for_a_file_says_to_change_the_file_or_the_google_doc_it_is_exporte
 
 @pytest.mark.parametrize("findings", LISTED)
 @pytest.mark.parametrize("source", ["doc", "file"])
-def test_next_says_to_triage_the_unplaced_findings_too(tool, source, findings):
+def test_steps_after_the_read_says_to_triage_the_unplaced_findings_too(tool, source, findings):
     _, result = getattr(tool, source)(records={"sentence_restater": answered(*findings)})
     assert re.search(r"triage[^.:]*doc_change_list[^.:]*unplaced", result["steps_after_the_read"])
 
@@ -1192,13 +1192,13 @@ def test_a_snapshot_records_the_read_and_replaces_the_earlier_one(tool, monkeypa
     if session:
         monkeypatch.setenv("CLAUDE_CODE_SESSION_ID", session)
     tool.snapshots.mkdir()
-    quick = {
+    changed_paragraphs = {
         "text_at_changed_paragraphs_cold_read": "E.",
-        "quick_read_at": "2026-12-01T00:00:00+00:00",
-        "quick_read_session_id": "session-0",
-        "quick_read_fixes_included": True,
+        "changed_paragraphs_cold_read_at": "2026-12-01T00:00:00+00:00",
+        "changed_paragraphs_cold_read_session_id": "session-0",
+        "changed_paragraphs_cold_read_fixes_included": True,
     }
-    tool.snapshot.write_text(json.dumps({"text": "Earlier.", "readers": ["defect_hunt"], "context": "minimal", **quick}), encoding="utf-8")
+    tool.snapshot.write_text(json.dumps({"text": "Earlier.", "readers": ["defect_hunt"], "context": "minimal", **changed_paragraphs}), encoding="utf-8")
     tool.check["text"] = "As it was.\n"
     # Someone edits the doc while the readers run.
     tool.while_reading = lambda: tool.check.update(text="Edited.\n", revision_id="LATER")

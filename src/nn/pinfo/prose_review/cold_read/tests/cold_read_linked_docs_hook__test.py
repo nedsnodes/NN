@@ -274,7 +274,7 @@ def test_the_text_says_whether_the_doc_was_never_read_or_has_changed(home, state
     assert re.search(why, after_the_id) and not re.search(not_why, after_the_id)
 
 
-def test_the_text_gives_the_quick_read_for_a_doc_that_has_changed_a_little(home):
+def test_the_text_gives_the_changed_paragraphs_cold_read_for_a_doc_that_has_changed_a_little(home):
     home.docs["DOC1"] = due("changed_a_little")
     command = "changed_paragraphs_cold_read --doc DOC"
     text = home.stop(link("DOC1"))
@@ -640,8 +640,8 @@ def test_a_second_read_in_the_session_gets_its_own_fixes(home):
     assert home.snapshot()["text"] == "Fixed again."
 
 
-QUICK_MOVES, TEXT_MOVES = (
-    {"text_at_changed_paragraphs_cold_read": "Text now.", "quick_read_fixes_included": True},
+CHANGED_PARAGRAPHS_MOVES, TEXT_MOVES = (
+    {"text_at_changed_paragraphs_cold_read": "Text now.", "changed_paragraphs_cold_read_fixes_included": True},
     {"text": "Text now.", "fixes_included": True},
 )
 
@@ -649,15 +649,20 @@ QUICK_MOVES, TEXT_MOVES = (
 @pytest.mark.parametrize(
     ("whole_read", "stops", "moves"),
     [
-        ({"session": "s0", "fixes_included": True}, "s1", QUICK_MOVES),
-        ({"session": "s1"}, "s1", QUICK_MOVES | TEXT_MOVES),
+        ({"session": "s0", "fixes_included": True}, "s1", CHANGED_PARAGRAPHS_MOVES),
+        ({"session": "s1"}, "s1", CHANGED_PARAGRAPHS_MOVES | TEXT_MOVES),
         ({"session": "s0"}, "s0", TEXT_MOVES | {"text_at_changed_paragraphs_cold_read": "Text now."}),
     ],
     ids=["another session made the whole read", "it made the whole read too", "the first stop of the session that made only the whole read"],
 )
-def test_the_fixes_after_a_quick_read_move_its_text_once(home, whole_read, stops, moves):
-    """s1 made the quick read. A text_at_changed_paragraphs_cold_read goes along when text moves."""
-    before = home.save_snapshot(**whole_read, text_at_changed_paragraphs_cold_read="Text as read quickly.", quick_read_at=READ_AT, quick_read_session_id="s1")
+def test_the_fixes_after_a_changed_paragraphs_cold_read_move_its_text_once(home, whole_read, stops, moves):
+    """s1 made the changed_paragraphs_cold_read. A text_at_changed_paragraphs_cold_read goes along when text moves."""
+    before = home.save_snapshot(
+        **whole_read,
+        text_at_changed_paragraphs_cold_read="Text as read then.",
+        changed_paragraphs_cold_read_at=READ_AT,
+        changed_paragraphs_cold_read_session_id="s1",
+    )
     home.docs["DOC1"] = due("changed_a_little")
     home.stop("Fixed.", session="s2")
     assert home.snapshot() == before
@@ -666,7 +671,7 @@ def test_the_fixes_after_a_quick_read_move_its_text_once(home, whole_read, stops
         home.stop("Fixed.", session=stops)
         after = home.snapshot()
         if stops == "s0":
-            after.pop("quick_read_fixes_included", None)  # the contract doesn't say whether it is set then
+            after.pop("changed_paragraphs_cold_read_fixes_included", None)  # the contract doesn't say whether it is set then
         assert after == before | moves
 
 
@@ -749,10 +754,10 @@ def test_a_doc_read_after_the_block_is_logged_as_cold_read(home):
     assert home.blocks()[1]["docs"] == {"DOC1": "cold_read", "DOC2": "not_read"}
 
 
-@pytest.mark.parametrize("field", ["read_at", "quick_read_at"])
+@pytest.mark.parametrize("field", ["read_at", "changed_paragraphs_cold_read_at"])
 @pytest.mark.parametrize(("seconds", "logged"), [(0, "cold_read"), (-1, "not_read")])
 def test_a_read_at_the_very_time_of_the_block_counts_and_an_earlier_one_does_not(home, field, seconds, logged):
-    """Beside a quick read, the whole read is older."""
+    """Beside a changed_paragraphs_cold_read, the whole read is older."""
     home.stop(link("DOC1"))
     blocked_at = datetime.fromisoformat(home.blocks()[0]["at"])
     home.save_snapshot("DOC1", session="s0", **{field: (blocked_at + timedelta(seconds=seconds)).isoformat()})
