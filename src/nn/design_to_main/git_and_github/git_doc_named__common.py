@@ -8,7 +8,14 @@ from __future__ import annotations
 import re
 from fnmatch import fnmatchcase
 
-GIT_DOCS = ("git_and_github_rules", "merge__HLD", "github_accounts_and_tokens__HLD", "code_review__HLD")  # those that the reviewers accept
+GIT_DOCS = (  # those that the reviewers accept
+    "git_and_github_rules",
+    "merge__HLD",
+    "code_review__HLD",
+    "github_accounts_and_tokens__HLD",
+    "github_accounts_and_tokens__runbook",
+    "identity_and_security_manager__runbook",
+)
 NO_GIT_DOC_LINE = "No Git & GitHub doc changes: WHY"  # what to write if the pull request makes none of them wrong
 NO_GIT_DOC_LINE_WITH_REASON = re.compile(r"(?i:no git (?:&|and) github doc changes)[^\w\n]*:[^\w\n]*(?!WHY\b)\w")
 GIT_SKILLS = (".agents/skills/merge/*", ".agents/skills/git-and-github/*")  # a pull request that updates one of them needs to name no doc
