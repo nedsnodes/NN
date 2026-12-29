@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import shutil
 import subprocess
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
@@ -38,6 +39,7 @@ class NedBox:
         self.btrbk, self.timeshift = folder / "btrbk.log", folder / "timeshift"
         self.told = self.own / "maintenance-jobs-check-reported.json"
         self.timers: dict[str, float | None] = {}  # each listed timer, and the hours until its next run
+        self.next_run_is_0: set[str] = set()  # the other way in which systemctl says that a timer has no next run
         self.failures: dict[str, Exception | tuple[int, str]] = {}  # a program, and how it fails
         self.messages: list[str] = []
         self.refresh()
@@ -152,6 +154,7 @@ class NedBox:
         if program == "systemctl":
             assert "--user" in command and "list-timers" in command and "--output=json" in command
             listed = [{"next": None if left is None else round(self.ago(-left).timestamp() * 1e6), "unit": unit} for unit, left in self.timers.items()]
+            listed += [{"next": 0, "unit": unit} for unit in self.next_run_is_0]
             return subprocess.CompletedProcess(command, 0, json.dumps(listed), "")
         assert program == "git"
         options.pop("check", None)
@@ -201,6 +204,7 @@ def test_when_every_job_ran_within_its_limit_nothing_is_said(box: NedBox) -> Non
 PROBLEMS: dict[str, tuple[Callable[[NedBox], object], str]] = {
     "a timer that isn't listed": (lambda box: box.timers.pop("nn-digest.timer"), "nn-digest.timer"),
     "a timer without a next run": (lambda box: box.timers.update({"nn-sweep.timer": None}), "nn-sweep.timer"),
+    "a timer whose next run is 0": (lambda box: (box.timers.pop("nn-digest.timer"), box.next_run_is_0.add("nn-digest.timer")), "nn-digest.timer"),
     "a timer whose run is overdue": (lambda box: box.timers.update({"nn-sweep.timer": -1 - A_BIT}), "nn-sweep.timer"),
     "another timer installed": (lambda box: box.write(box.units / "nn-sweep.timer", "[Timer]", "# old"), "nn-sweep.timer"),
     "another service installed": (lambda box: box.write(box.units / "nn-sweep.service", "[Service]", "# old"), "nn-sweep.service"),
@@ -210,8 +214,13 @@ PROBLEMS: dict[str, tuple[Callable[[NedBox], object], str]] = {
     "an old digest": (lambda box: box.digest(26 + A_BIT), "failed-calls-digest.jsonl"),
     "old moments": (lambda box: box.moments(24 + A_BIT), "moments.jsonl"),
     "an old btrbk success": (lambda box: box.btrbk_success(2 + A_BIT), "btrbk"),
+    "no digest": (lambda box: (box.own / "failed-calls-digest.jsonl").unlink(), "failed-calls-digest.jsonl"),
+    "no moments": (lambda box: shutil.rmtree(box.state / "agent_temp_files_kept"), "moments.jsonl"),
+    "no snapshot": (lambda box: shutil.rmtree(box.timeshift), "imeshift"),
+    "no Mac status": (lambda box: (box.mac / "mac-status.txt").unlink(), "mac-status.txt"),
+    "no fetch": (lambda box: (box.mac / "logs/ned-box-records-fetch.log").unlink(), "ned-box-records-fetch.log"),
     "no btrbk log": (lambda box: box.btrbk.unlink(), "btrbk"),
-    "an old snapshot": (lambda box: box.snapshot(12 + A_BIT), "imeshift"),
+    "an old snapshot": (lambda box: (shutil.rmtree(box.timeshift), box.snapshot(12 + A_BIT)), "imeshift"),
     "an old Mac status": (lambda box: box.mac_status(24 + A_BIT), "mac-status.txt"),
     "an old push": (lambda box: box.push(24 + A_BIT), "mac-transcripts-push.log"),
     "an old fetch": (lambda box: box.fetch(30 + A_BIT), "ned-box-records-fetch.log"),
@@ -226,9 +235,6 @@ PROBLEMS: dict[str, tuple[Callable[[NedBox], object], str]] = {
 
 @pytest.mark.parametrize(("break_it", "words"), PROBLEMS.values(), ids=PROBLEMS.keys())
 def test_each_kind_of_problem_is_told_once(box: NedBox, break_it: Callable[[NedBox], object], words: str) -> None:
-    if words == "imeshift":
-        for log in box.timeshift.iterdir():
-            log.unlink()
     break_it(box)
     [problem] = box.new_problems()
     assert words in problem
@@ -244,6 +250,7 @@ UNREADABLE: dict[str, Callable[[NedBox], object]] = {
     "a test log that isn't JSON": lambda box: box.write(box.all_tests, "{half"),
     "a test log without a time": lambda box: box.write(box.all_tests, "{}"),
     "a push log that isn't UTF-8": lambda box: (box.mac / "logs/mac-transcripts-push.log").write_bytes(b"\xff\n"),
+    "no push log": lambda box: (box.mac / "logs/mac-transcripts-push.log").unlink(),
     "a sweep that isn't JSON": lambda box: box.write(box.own / "transcript-sweep.jsonl", "{half"),
 }
 
