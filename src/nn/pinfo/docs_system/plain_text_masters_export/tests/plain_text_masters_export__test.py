@@ -140,6 +140,42 @@ def test_check_and_dry_run_together_are_a_bad_argument(setup: Setup) -> None:
     assert setup.capsys.readouterr().out == ""
 
 
+# A file that was changed only in Git
+
+
+def commit_all(repo: Path, message: str) -> None:
+    settings = ["-c", "user.name=test", "-c", "user.email=test@example.com", "-c", "core.hooksPath=/dev/null", "-c", "commit.gpgsign=false"]
+    for arguments in (["add", "--all"], ["commit", "--quiet", "--message", message]):
+        subprocess.run(["git", *settings, *arguments], cwd=repo, check=True, capture_output=True)
+
+
+@pytest.mark.parametrize(
+    "arguments, result", [([], (1, "partly_exported", True)), (["--dry-run"], (1, "partly_exported", True)), (["--check"], (1, "differs", False))]
+)
+def test_a_file_changed_only_in_git_is_reported_and_never_rewritten(setup: Setup, arguments: list[str], result: tuple[int, str, bool]) -> None:
+    subprocess.run(["git", "init", "--quiet"], cwd=setup.repo, check=True, capture_output=True)
+    commit_all(setup.repo, "Old text")
+    for text in ("second\n", "third\n"):  # ONE's master still holds the text from two commits ago
+        for path in (ONE, MERGE):
+            (setup.repo / path).write_text(text)
+        commit_all(setup.repo, text)
+    setup.docs[TWO] = doc("new\n")  # changed only in its master
+    setup.docs[MERGE] = doc("new\n")  # changed in Git and in its master, so no commit has the master's text
+    before = {path: (setup.repo / path).read_text() for path in FILES}
+    code, output = setup.run(*arguments)
+    assert (code, output["output_state"], output["changed"]) == result
+    assert output["changed_only_in_git"] == [ONE]
+    assert output["files"] == sorted([ONE, TWO, MERGE] if arguments == ["--check"] else [TWO, MERGE])
+    (reason,) = [reason for reason in output["reasons"] if "changed only in Git" in reason]
+    assert ONE in reason
+    written = {} if arguments else {TWO: "new\n", MERGE: "new\n"}
+    assert {path: (setup.repo / path).read_text() for path in FILES} == {**before, **written}
+    if not arguments:  # now only ONE differs
+        code, output = setup.run()
+        assert (code, output["output_state"], output["changed"], output["files"]) == (1, "partly_exported", False, [])
+        assert (setup.repo / ONE).read_text() == "third\n"
+
+
 # Titles
 
 
