@@ -9,10 +9,10 @@ When an agent finishes a reply, it:
      and test folders stay silent);
   2. looks for our docs that the reply asks the user to open without linking them (find_docs_without_link), and blocks the reply
      with the finished links. Their addresses come from nn-gdocs' kept list of titles (read_doc_ids);
-  3. only if this machine keeps cold-read snapshots (ned-box does, the Mac doesn't), asks `nn-gdocs check_cold_read`, in
+  3. only if this machine keeps cold_read_snapshots (ned-box does, the Mac doesn't), asks `nn-gdocs check_cold_read`, in
      parallel, about each doc that a line of the reply asks the user to read, with a link (docs_linked_for_reading says how it
      tells) or as one of step 2's docs. Agents link most docs for other reasons. The command compares
-     the doc with the snapshot its last cold read left (run_cold_read saves it), and decides which docs
+     the doc with the cold_read_snapshot its last cold read left (run_cold_read saves it), and decides which docs
      are exempt;
   4. blocks the reply if any doc has no cold read on record, or changed too much since its last one. The reason tells the agent to
      cold-read the doc now, or to answer that it isn't ready, or that it is linked only for reference. For a doc that changed only
@@ -28,10 +28,10 @@ blocks.jsonl, in the folder that holds errors.log, gets a line for each block (t
 and one for how it ended: for each doc cold_read or not_read, and the start of the answer.
 A block with no ending was interrupted. link_reminders.jsonl, beside it, gets a line for each reply that was given a missing link.
 
-One cold read covers the fixes made from it before the agent next stops. Each snapshot in
+One cold read covers the fixes made from it before the agent next stops. Each cold_read_snapshot in
 ~/.local/state/nn-agents/cold_reads/ names the session that ran the read. At that session's first stop after the read,
-the hook replaces the snapshot's text with the doc's text as it is then (if it can't be fetched, the text that was read
-stays), and sets fixes_included. A quick read, which changed_paragraphs_cold_read --doc notes in the same snapshot, has fields of its
+the hook replaces the cold_read_snapshot's text with the doc's text as it is then (if it can't be fetched, the text that was read
+stays), and sets fixes_included. A quick read, which changed_paragraphs_cold_read --doc notes in the same cold_read_snapshot, has fields of its
 own for this: quick_read_text, quick_read_session_id and quick_read_fixes_included. If the doc's last full read was that session's too, its text, full_read_text, moves on
 with it, once: the hook then removes full_read_session_id. From then on
 check_cold_read counts every change, whoever makes it. So fixes made after a stop can call for one more cold read, and a
@@ -61,7 +61,7 @@ NAMED_AGENT_NAME_PATTERN = re.compile(
     r"[a-z][a-z0-9]*(?:_[a-z0-9]+)*_(?:manager|expert|coder)(?:_\d+)?|[a-z][a-z0-9]*(?:-[a-z0-9]+)*-(?:leader|manager|expert)(?:-\d+)?"
 )
 DOC_LINK = re.compile(r"docs\.google\.com/document/(?:u/\d+/)?d/([A-Za-z0-9_-]+)")
-CHECK_TIMEOUT_S = 20  # the hook's timeout in settings.json must allow this once per new snapshot and once per 8 linked docs
+CHECK_TIMEOUT_S = 20  # the hook's timeout in settings.json must allow this once per new cold_read_snapshot and once per 8 linked docs
 MAX_PARALLEL_CHECKS = 8
 BLOCKS_LOG, LINK_REMINDERS_LOG = "blocks.jsonl", "link_reminders.jsonl"
 READ_WORD = r"\b(?:ready(?: for \w+)? to read|(?:re)?ready?)\b(?!-)"  # not "read-only"
@@ -142,7 +142,7 @@ def revisions_that_blocked(agent: str, state_folder: Path) -> set[tuple[str, str
     return {(doc_id, revision) for entry in blocks for doc_id, revision in entry.get("revisions", {}).items() if revision}
 
 
-def log_block_ending(hook_input: dict, agent: str, snapshots_folder: Path, state_folder: Path) -> None:
+def log_block_ending(hook_input: dict, agent: str, cold_read_snapshots_folder: Path, state_folder: Path) -> None:
     """Log how this session's last block for a cold read ended, if that isn't logged yet."""
 
     def last_entry(log_name: str) -> dict | None:
@@ -157,10 +157,10 @@ def log_block_ending(hook_input: dict, agent: str, snapshots_folder: Path, state
     answer = hook_input.get("last_assistant_message") or ""
 
     def ending(doc_id: str) -> str:
-        snapshot_file = snapshots_folder / f"{doc_id}.json"
-        if not snapshot_file.exists():
+        cold_read_snapshot_file = cold_read_snapshots_folder / f"{doc_id}.json"
+        if not cold_read_snapshot_file.exists():
             return "not_read"
-        snapshot = json.loads(snapshot_file.read_text(encoding="utf-8"))
+        snapshot = json.loads(cold_read_snapshot_file.read_text(encoding="utf-8"))
         read_at = max(datetime.fromisoformat(snapshot[name]) for name in ("read_at", "quick_read_at") if name in snapshot)
         return "cold_read" if read_at >= blocked_at.replace(microsecond=0) else "not_read"  # both have whole seconds
 
@@ -190,10 +190,10 @@ def check_doc(doc_id: str, nn_gdocs_bin: Path, runner: Runner, options: tuple[st
     return {"output_state": "error", "reasons": [f"exit {proc.returncode}, no output_state; stdout: {proc.stdout[:200]!r}; stderr: {proc.stderr[-300:]!r}"]}
 
 
-def include_fixes_in_snapshots(session_id: str, snapshots_folder: Path, check: Callable[..., dict]) -> None:
-    """Move each snapshot of a read this session ran on to the doc's text after the session's fixes, once per read."""
-    for snapshot_file in sorted(snapshots_folder.glob("*.json")):
-        snapshot = json.loads(snapshot_file.read_text(encoding="utf-8"))
+def include_fixes_in_cold_read_snapshots(session_id: str, cold_read_snapshots_folder: Path, check: Callable[..., dict]) -> None:
+    """Move each cold_read_snapshot of a read this session ran on to the doc's text after the session's fixes, once per read."""
+    for cold_read_snapshot_file in sorted(cold_read_snapshots_folder.glob("*.json")):
+        snapshot = json.loads(cold_read_snapshot_file.read_text(encoding="utf-8"))
         read_whole = snapshot.get("session_id") == session_id and not snapshot.get("fixes_included")
         read_quickly = snapshot.get("quick_read_session_id") == session_id and not snapshot.get("quick_read_fixes_included")
         if not (read_whole or read_quickly):
@@ -213,7 +213,7 @@ def include_fixes_in_snapshots(session_id: str, snapshots_folder: Path, check: C
                 del snapshot["full_read_session_id"]
                 if has_text:
                     snapshot |= {"full_read_text": result["text"], "full_read_fingerprint": result.get("fingerprint")}
-        replace_private_file(snapshot_file, json.dumps(snapshot, indent=1, ensure_ascii=False) + "\n")
+        replace_private_file(cold_read_snapshot_file, json.dumps(snapshot, indent=1, ensure_ascii=False) + "\n")
 
 
 def asks_to_read(line: str) -> bool:
@@ -307,7 +307,7 @@ def block_reason_or_none(
     hook_input: dict,
     project_dir: Path,
     worktrees_folder: Path,
-    snapshots_folder: Path,
+    cold_read_snapshots_folder: Path,
     state_folder: Path,
     titles_folder: Path,
     nn_gdocs_bin: Path,
@@ -324,12 +324,12 @@ def block_reason_or_none(
             log_problem(state_folder, f"couldn't check {doc_id} ({project_dir.name}): {result['output_state']}: {why}")
         return result
 
-    keeps_snapshots = snapshots_folder.is_dir()
+    keeps_snapshots = cold_read_snapshots_folder.is_dir()
     if keeps_snapshots:
-        include_fixes_in_snapshots(hook_input["session_id"], snapshots_folder, check)
+        include_fixes_in_cold_read_snapshots(hook_input["session_id"], cold_read_snapshots_folder, check)
     if hook_input.get("stop_hook_active"):
         if keeps_snapshots:
-            log_block_ending(hook_input, project_dir.name, snapshots_folder, state_folder)
+            log_block_ending(hook_input, project_dir.name, cold_read_snapshots_folder, state_folder)
         return None
     reply = hook_input.get("last_assistant_message") or ""
     doc_ids = read_doc_ids(titles_folder, state_folder / "doc_titles.json")
@@ -375,14 +375,16 @@ def find_due_docs(doc_ids: list[str], agent: str, state_folder: Path, check: Cal
 
 def main(stdin=sys.stdin, stdout=sys.stdout, environ=os.environ, home: Path | None = None, runner: Runner = subprocess.run) -> int:
     home = home or Path.home()
-    snapshots_folder = home / ".local" / "state" / "nn-agents" / "cold_reads"
-    state_folder = snapshots_folder.with_name("cold_read_linked_docs_hook")
+    cold_read_snapshots_folder = home / ".local" / "state" / "nn-agents" / "cold_reads"
+    state_folder = cold_read_snapshots_folder.with_name("cold_read_linked_docs_hook")
     titles_folder = home / ".local" / "state" / "nn-gdocs" / "doc-titles"
     nn_gdocs_bin = home / ".local" / "share" / "nn-gdocs-venv" / "bin" / "nn-gdocs"
     try:
         hook_input = json.load(stdin)
         project_dir = Path(environ.get("CLAUDE_PROJECT_DIR") or hook_input.get("cwd") or "")
-        reason = block_reason_or_none(hook_input, project_dir, home / "NN-worktrees", snapshots_folder, state_folder, titles_folder, nn_gdocs_bin, runner)
+        reason = block_reason_or_none(
+            hook_input, project_dir, home / "NN-worktrees", cold_read_snapshots_folder, state_folder, titles_folder, nn_gdocs_bin, runner
+        )
         if reason:
             stdout.write(json.dumps({"decision": "block", "reason": reason}))
     except Exception:  # noqa: BLE001 - fail open: a broken hook must never hold back a reply

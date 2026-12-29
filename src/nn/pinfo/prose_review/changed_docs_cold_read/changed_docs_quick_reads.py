@@ -104,8 +104,8 @@ def save_state(file: Path, state: Any) -> None:
 
 
 def look_at(outside: Outside, file: dict[str, Any]) -> Look:
-    snapshot_file = outside.snapshot_file(file["id"])
-    return [file.get("modifiedTime"), snapshot_file.stat().st_mtime_ns if snapshot_file.exists() else None]
+    cold_read_snapshot_file = outside.cold_read_snapshot_file(file["id"])
+    return [file.get("modifiedTime"), cold_read_snapshot_file.stat().st_mtime_ns if cold_read_snapshot_file.exists() else None]
 
 
 def check_doc(outside: Outside, file: dict[str, Any], counted: KeptText | None, now: datetime) -> tuple[bool, QuickDoc | None]:
@@ -122,7 +122,7 @@ def check_doc(outside: Outside, file: dict[str, Any], counted: KeptText | None, 
     last_activity = max(filter(None, (changed_at, by_user_at, commented_at)), default=None)
     if last_activity and now - last_activity < QUIET_TIME:
         return True, None
-    snapshot = outside.read_snapshot(file["id"])
+    snapshot = outside.read_cold_read_snapshot(file["id"])
     old_text = snapshot.get("quick_read_text", snapshot["text"])
     last_read = max(datetime.fromisoformat(snapshot[name]) for name in ("read_at", "quick_read_at") if snapshot.get(name))
     is_counted_last = counted is not None and datetime.fromisoformat(counted.since) > last_read
@@ -216,7 +216,7 @@ def read_quickly(outside: Outside, doc: QuickDoc) -> tuple[DocRead | None, list[
         name=doc.name,
         owner=owner,
         at=now.isoformat(),
-        snapshot_read_at=outside.read_snapshot(doc.doc_id).get("quick_read_at") or "",
+        snapshot_read_at=outside.read_cold_read_snapshot(doc.doc_id).get("quick_read_at") or "",
         found=len(changes),
         sent=len(changes),
         cost_usd=output["cost_usd"],

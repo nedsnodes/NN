@@ -118,7 +118,7 @@ def check_doc(outside: Outside, file: dict[str, Any], kept: KeptText | None, now
         return None, []
     if state not in ("current", "changed_a_little", "changed", "never"):
         raise ChangedDocsColdReadError(f"check_cold_read says {state}: {'; '.join(check['reasons'])}")
-    snapshot = outside.read_snapshot(file["id"])
+    snapshot = outside.read_cold_read_snapshot(file["id"])
 
     def due_for(kind: str, old_text: str) -> DueDoc:
         return DueDoc(file["id"], file["name"], kind, check["read_at"], text, old_text, count_words_changed(old_text, text))
@@ -261,7 +261,7 @@ def read_doc(outside: Outside, doc: DueDoc) -> tuple[DocRead, bool, list[str]]:
         name=doc.name,
         owner=owner,
         at=now.isoformat(),
-        snapshot_read_at=outside.read_snapshot(doc.doc_id)["read_at"],
+        snapshot_read_at=outside.read_cold_read_snapshot(doc.doc_id)["read_at"],
         found=count_findings(changes) + len(output["unplaced"]),
         sent=count_findings(findings),
         cost_usd=round(sum(reader.get("cost_usd") or 0 for reader in output["readers"]), 4),
@@ -275,7 +275,7 @@ def read_doc(outside: Outside, doc: DueDoc) -> tuple[DocRead, bool, list[str]]:
 
 def record_in_drive(outside: Outside, read: DocRead) -> None:
     """Record a full read in Drive as the doc's last one, unless someone has made another since."""
-    snapshot = outside.read_snapshot(read.doc_id)
+    snapshot = outside.read_cold_read_snapshot(read.doc_id)
     if snapshot.get("full_read_at") == read.snapshot_read_at:
         time = f"{datetime.fromisoformat(read.snapshot_read_at).astimezone(UTC):%Y-%m-%dT%H:%MZ}"
         fingerprint = snapshot.get("full_read_fingerprint")
@@ -398,7 +398,7 @@ def move_texts_on(outside: Outside, read: DocRead) -> None:
 
     After a quick read only quick_read_text moves: its fixes still count as changes since the last read of the whole doc.
     """
-    snapshot = outside.read_snapshot(read.doc_id)
+    snapshot = outside.read_cold_read_snapshot(read.doc_id)
     is_last_quick = read.kind == "quick" and snapshot.get("quick_read_at") == read.snapshot_read_at
     is_last = read.kind != "quick" and snapshot.get("read_at") == read.snapshot_read_at
     is_last_full = read.kind == "full" and snapshot.get("full_read_at") == read.snapshot_read_at
@@ -416,7 +416,7 @@ def move_texts_on(outside: Outside, read: DocRead) -> None:
         snapshot["quick_read_text"] = check["text"]
     if is_last_full:
         snapshot |= {"full_read_text": check["text"], "full_read_fingerprint": check.get("fingerprint")}
-    write_file_atomically(outside.snapshot_file(read.doc_id), json.dumps(snapshot, indent=1, ensure_ascii=False) + "\n", 0o600)
+    write_file_atomically(outside.cold_read_snapshot_file(read.doc_id), json.dumps(snapshot, indent=1, ensure_ascii=False) + "\n", 0o600)
 
 
 def record_taken(outside: Outside, doc_id: str, taken: int, real_faults: int) -> dict[str, Any]:
