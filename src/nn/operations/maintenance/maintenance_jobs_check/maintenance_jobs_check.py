@@ -164,12 +164,12 @@ class Check:
                 yield Problem("mac launchd", f"The Mac couldn't say how its jobs ran: {line[:300]}")
             fields = line.split("\t")
             if len(fields) == 3 and fields[2].startswith("com.nedsnodes.") and fields[1] == "2":
-                yield Problem(
-                    f"mac job {fields[2]}", f"The last run of the Mac's job {fields[2]} ended with exit code 2. Read its log in {self.paths.mac_logs}."
-                )
+                log = f"Read its log in {self.paths.mac_logs}, or if it isn't copied there, ask nn-leader, who works on the Mac, to read it."
+                yield Problem(f"mac job {fields[2]}", f"The last run of the Mac's job {fields[2]} ended with exit code 2. {log}")
         push = _read_last_line(self.paths.mac_logs / "mac-transcripts-push.log")
-        if str(push.get("nn_update", "")).startswith("failed"):
-            yield Problem("mac NN update", f"The Mac's ~/NN isn't updated any more: {str(push['nn_update'])[:300]}")
+        if push.get("nn_update") == "failed":
+            reasons = "; ".join(push.get("reasons") or ["it gave no reason"])
+            yield Problem("mac NN update", f"The Mac's ~/NN isn't updated any more: {reasons[:300]}")
 
     def find_stale_worktrees(self) -> Iterator[Problem]:
         done = self.run(["git", "-C", str(self.paths.repo), "worktree", "prune", "--dry-run", "-v"], **_RUN_OPTIONS)

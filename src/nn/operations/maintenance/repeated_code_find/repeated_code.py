@@ -26,7 +26,7 @@ CONTAINED_SHARE, CONTAINED_NODES = 0.8, 80  # or this share of the smaller funct
 MIN_BLOCK_NODES, MAX_BLOCK_STATEMENTS = 50, 12
 MIN_SHARED_CALLS = 0.5  # of the functions that a block's copies call
 GIT_TIMEOUT_S = 60
-_TEST_FILE = re.compile(r"(^|/)tests/|_test\.py$|(^|/)conftest\.py$")
+_TEST_FILE = re.compile(r"(^|/)tests/|__test\.py$|(^|/)conftest\.py$")
 
 
 type _SyntaxByNode = dict[ast.AST, tuple[str, frozenset[str]]]
@@ -113,6 +113,15 @@ def _list_functions(path: str, tree: ast.Module) -> Iterator[Function]:
                 yield Function(name, path, node.lineno, node.end_lineno or node.lineno, shape, runs)
 
 
+def _list_statements(node: ast.AST, field: str) -> list[ast.stmt]:
+    """The statements in this field of the node, without a function's docstring."""
+    statements = getattr(node, field, None)
+    if not isinstance(statements, list):  # such as the body of a lambda
+        return []
+    has_docstring = field == "body" and isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef) and ast.get_docstring(node) is not None
+    return statements[1:] if has_docstring else statements
+
+
 def _list_shape(function: ast.FunctionDef | ast.AsyncFunctionDef) -> tuple[str, ...]:
     shape: list[str] = []
 
@@ -130,7 +139,7 @@ def _list_shape(function: ast.FunctionDef | ast.AsyncFunctionDef) -> tuple[str, 
         for child in ast.iter_child_nodes(node):
             add(child)
 
-    for statement in function.body[1:] if ast.get_docstring(function) else function.body:
+    for statement in _list_statements(function, "body"):
         add(statement)
     return tuple(shape)
 
@@ -168,10 +177,8 @@ def _find_repeated_blocks(trees: dict[str, ast.Module]) -> Iterator[Repeat]:
             if isinstance(node, ast.Module | ast.ClassDef):
                 continue
             for field in ("body", "orelse", "finalbody"):
-                statements = getattr(node, field, None)
-                if isinstance(statements, list):
-                    for shape, block in _list_blocks(path, function, statements, syntax):
-                        found[shape].append(block)
+                for shape, block in _list_blocks(path, function, _list_statements(node, field), syntax):
+                    found[shape].append(block)
     kept: list[list[_Block]] = []
     repeated = ((shape, blocks) for shape, blocks in found.items() if len(blocks) > 1)
     for shape, blocks in sorted(repeated, key=lambda item: -item[1][0].size):  # the largest first, so that its parts are left out
