@@ -53,6 +53,7 @@ class Drive:
         self.with_suggestions: dict[str, str] = {}
         self.failures: dict[tuple[str, str], list[str]] = {}
         self.drive_values: dict[str, dict[str, Any] | None] = {}  # by title; for a doc that isn't here, Drive has no values
+        self.chosen_since_listed: dict[str, str] = {}  # by title: an owner that somebody sets on purpose after the folder was listed
         self.other_tabs: dict[str, dict[str, str]] = {}  # the text of each tab after the first, by doc and tab ID
         self.when_called: Callable[[], None] = lambda: None
         self.calls: list[tuple[str, str]] = []
@@ -126,9 +127,12 @@ class Drive:
         command = "dry run" if arguments[4:] else "write"
         self.calls.append((command, title))
         self._fail_if_told(command, title)
+        if title in self.chosen_since_listed:
+            self.drive_values[title] = in_drive(self.chosen_since_listed[title], chosen=True)
         if command == "write":
             self._set_folder_owner(title, arguments[3])
-        return {}
+        values = self.drive_values.get(title) or in_drive()
+        return {"owner": values["owner"] if values["owner_is_chosen"] else arguments[3]}
 
     def _set_folder_owner(self, title: str, owner: str) -> None:
         """Drive gets the owner, unless one was set on purpose, and an Owner in the header is corrected."""
@@ -1303,22 +1307,28 @@ def test_each_owner_is_told_once_of_its_own_docs_and_again_if_the_message_failed
 
 
 @pytest.mark.parametrize(
-    "values, failure, told",
+    "values, failure, chosen_since_listed, told",
     [
-        (in_drive("second_manager"), None, "writer_manager"),  # the run gives the doc its folder's owner
-        (in_drive("second_manager"), REFUSAL, "second_manager"),
-        (in_drive("nn-leader", chosen=True), None, "nn-leader"),  # not in the agents field
+        (in_drive("nn-leader"), None, None, "writer_manager"),  # the run gives the doc its folder's owner
+        (in_drive("second_manager"), REFUSAL, None, "second_manager"),
+        (in_drive("nn-leader"), None, "second_manager", "second_manager"),  # doc_owner_set keeps that one
+        (in_drive("nn-leader", chosen=True), None, None, "nn-leader"),  # not in the agents field
     ],
 )
-def test_the_owner_that_a_doc_has_after_the_run_is_told_of_its_wrong_links(sweep: Sweep, values: dict[str, Any], failure: str | None, told: str) -> None:
+def test_the_owner_that_a_doc_has_after_the_run_is_told_of_its_wrong_links(
+    sweep: Sweep, values: dict[str, Any], failure: str | None, chosen_since_listed: str | None, told: str
+) -> None:
     add_link_targets(sweep.drive)
     sweep.drive.add("writer__AA", page("writer_manager", parent="NN__AA"), "writer")
     sweep.drive.add("b__runbook", page("second_manager", parent="writer__AA", more=USERS_LINK), "writer/docs")
     sweep.drive.drive_values["b__runbook"] = values
     sweep.drive.failures["write", "b__runbook"] = [failure] if failure else []
+    if chosen_since_listed:
+        sweep.drive.chosen_since_listed["b__runbook"] = chosen_since_listed
     code, output = sweep.apply()
     assert (code, problems(output)) == (1 if failure else 0, {("b__runbook", "link_for_changing a__HLD")})
     assert [recipient(message) for message in sweep.messages] == [told]
+    assert [entry["owner"] for entry in output["written"]] == ([] if failure or values["owner_is_chosen"] else [told])
 
 
 @pytest.mark.parametrize("wrong", [USERS_LINK, f"\n\nRelated: {links_to('tools__AA')}"])
