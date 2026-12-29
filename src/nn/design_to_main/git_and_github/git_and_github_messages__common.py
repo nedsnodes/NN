@@ -18,13 +18,13 @@ def read_messages(messages_file: Path) -> dict[str, str]:
     return {name.strip(): text.strip("\n") for name, _, text in sections}
 
 
-def fill_message(name: str, messages_file: Path = MESSAGES_FILE, **values: object) -> str:
-    """The message with each {word} replaced by its value. Never raises: a check whose message can't be read must still refuse."""
+def fill_message(section: str, /, **values: object) -> str:
+    """The section's text with each {word} replaced by its value. Never raises: a check whose message can't be read must still refuse."""
     try:
-        return re.sub(r"\{(\w+)\}", lambda word: str(values[word[1]]), read_messages(messages_file)[name])
+        return re.sub(r"\{(\w+)\}", lambda word: str(values[word[1]]), read_messages(MESSAGES_FILE)[section])
     except (OSError, ValueError, KeyError) as error:
         shown = ", ".join(f"{word}: {value}" for word, value in values.items())
-        return f"{name.replace('_', ' ')} ({shown}). The text that says what to do is missing ({error!r}): tell git_and_github_manager."
+        return f"{section.replace('_', ' ')} ({shown}). The text that says what to do is missing ({error!r}): tell git_and_github_manager."
 
 
 if __name__ == "__main__":
