@@ -17,7 +17,7 @@ import pytest
 from nn.identity_and_security.github_account_token_store.github_account_token_store import run_github_account_token_store_cli
 
 ACCOUNT = "nn-claude"
-ACCOUNTS = ["nn-claude", "nn-codex", "nn-agy"]
+GATE_ACCOUNTS = ["nn-codex", "nn-agy"]  # only the merge gate may hold their tokens
 # Every token is made up, and none is part of another.
 NEW = "github_pat_NEWmadeupmadeupmadeupmadeup1"
 OLD = "github_pat_OLDmadeupmadeupmadeupmadeup2"
@@ -305,21 +305,14 @@ def used_machine(machine: Machine) -> Machine:
 # Storing: the file
 
 
-@pytest.mark.parametrize("account", ACCOUNTS)
-def test_stores_the_token_of_each_account(machine: Machine, account: str):
-    """nn-codex's token may lack write access to contents, so GitHub isn't asked about it."""
-    machine.github.answers[GET_USER] = (200, {"login": account})
-    calls = set(ALL_CALLS)
-    if account == "nn-codex":
-        machine.github.answers[POST_CONTENTS] = 403
-        calls.remove(POST_CONTENTS)
-    others = {other: machine.write_token(CODEX, f"{other}.token") for other in ACCOUNTS if other != account}
-    result = machine.run(account)
+def test_stores_the_token_and_leaves_the_other_accounts_alone(machine: Machine):
+    others = [machine.write_token(CODEX, f"{account}.token") for account in GATE_ACCOUNTS]
+    result = machine.run(ACCOUNT)
     assert (result["output_state"], result["changed"]) == ("stored", True)
-    machine.assert_stored(account)
-    assert [path.read_text() for path in others.values()] == [CODEX, CODEX]
+    machine.assert_stored()
+    assert [path.read_text() for path in others] == [CODEX, CODEX]
     assert machine.prompts == 1
-    assert set(machine.github.calls) == calls
+    assert set(machine.github.calls) == set(ALL_CALLS)
 
 
 def test_creates_a_missing_folder_and_file(machine: Machine):
@@ -979,12 +972,14 @@ def test_token_file_replaces_only_that_file(own_file: OwnFile):
     assert (again["output_state"], again["changed"]) == ("stored", False)
 
 
-def test_token_file_for_nn_codex_needs_no_write_access_to_contents(own_file: OwnFile):
+@pytest.mark.parametrize(("account", "contents", "calls"), [("nn-codex", 403, [GET_USER, POSTS[1]]), ("nn-agy", 422, ALL_CALLS)])
+def test_token_file_stores_the_tokens_of_the_merge_gate(own_file: OwnFile, account: str, contents: int, calls: list[tuple[str, str]]):
+    """nn-codex's token may lack write access to contents, so GitHub isn't asked about it."""
     own_file.write()
-    own_file.machine.github.answers.update({GET_USER: (200, {"login": "nn-codex"}), POST_CONTENTS: 403})
-    assert own_file.run(account="nn-codex")["output_state"] == "stored"
+    own_file.machine.github.answers.update({GET_USER: (200, {"login": account}), POST_CONTENTS: contents})
+    assert own_file.run(account=account)["output_state"] == "stored"
     own_file.assert_stored()
-    assert set(own_file.machine.github.calls) == set(ALL_CALLS) - {POST_CONTENTS}
+    assert set(own_file.machine.github.calls) == set(calls)
 
 
 def test_token_file_that_holds_the_token_already_is_made_private(own_file: OwnFile):
@@ -1039,8 +1034,8 @@ def test_token_file_with_dry_run_writes_nothing(own_file: OwnFile, content: str 
 # --check
 
 
-def check(machine: Machine) -> dict:
-    result = machine.run("--check", ACCOUNT)
+def check(machine: Machine, account: str = ACCOUNT) -> dict:
+    result = machine.run("--check", account)
     machine.assert_nothing_written()
     assert (machine.prompts, machine.github.calls) == (0, [])
     return result
@@ -1054,12 +1049,14 @@ def checked_machine(machine: Machine) -> Machine:
     return machine
 
 
-def test_check_finds_nothing(checked_machine: Machine):
+@pytest.mark.parametrize("account", [ACCOUNT, *GATE_ACCOUNTS])
+def test_check_finds_nothing(checked_machine: Machine, account: str):
+    checked_machine.write_token(GH_SAVED, "nn-agy.token")
     checked_machine.add_process(101, {"GH_TOKEN": NEW, "GITHUB_TOKEN": CODEX})
     checked_machine.add_process(102, {"GH_TOKEN": CLASSIC, "GITHUB_TOKEN": "", "OTHER": STRAY, "MY_GH_TOKEN": STRAY})
     checked_machine.add_process(103, {})
     checked_machine.gh.sign_in(ACCOUNT, NEW)
-    assert check(checked_machine)["output_state"] == "unused"
+    assert check(checked_machine, account)["output_state"] == "unused"
 
 
 @pytest.mark.parametrize("variable", CREDENTIAL_VARIABLES)
@@ -1165,16 +1162,24 @@ def test_bad_arguments_show_the_usage(used_machine: Machine, arguments: list[str
     assert (used_machine.prompts, used_machine.github.calls, used_machine.gh.calls, used_machine.ssh.calls) == (0, [], [], [])
 
 
-def assert_bad_arguments(machine: Machine, *arguments: str) -> None:
+def assert_bad_arguments(machine: Machine, *arguments: str) -> str:
+    """What stderr says."""
     code, out, err = machine.run_raw(*arguments)
     assert (code, out) == (2, "")
     assert "usage" in err.lower()
     machine.assert_nothing_written()
     assert (machine.prompts, machine.github.calls, machine.gh.calls, machine.ssh.calls) == (0, [], [], [])
+    return err
 
 
 @pytest.mark.parametrize("option", [[], ["--dry-run"]], ids=["real", "dry run"])
-@pytest.mark.parametrize("account", ["nn-codex", "nn-agy"])
+@pytest.mark.parametrize(("account", "command"), [("nn-codex", "store_codex_token"), ("nn-agy", "store_agy_token")])
+def test_the_merge_gates_tokens_are_not_stored_in_the_usual_place(used_machine: Machine, account: str, command: str, option: list[str]):
+    assert command in assert_bad_arguments(used_machine, *option, account)
+
+
+@pytest.mark.parametrize("option", [[], ["--dry-run"]], ids=["real", "dry run"])
+@pytest.mark.parametrize("account", GATE_ACCOUNTS)
 def test_the_other_accounts_tokens_never_go_to_another_machine(used_machine: Machine, account: str, option: list[str]):
     assert_bad_arguments(used_machine, *option, "--also_on", OTHER_MACHINE, account)
 
