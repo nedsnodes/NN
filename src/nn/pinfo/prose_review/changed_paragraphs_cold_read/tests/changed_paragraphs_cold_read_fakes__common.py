@@ -162,9 +162,9 @@ class Tool:
                 return nn_gdocs_result(cmd, self.git_failure)
             check = kwargs.pop("check", False)
             return subprocess.run(cmd, check=check, **kwargs)
-        if cmd[3] == "check_cold_read" and cmd[4] in ("DOC9", self.doc["title"]) and cmd[5:] == ["--with_text"]:
+        if cmd[3] == "check_cold_read" and cmd[4] in ("DOC9", self.doc["title"], self.doc_argument) and cmd[5:] == ["--with_text"]:
             return nn_gdocs_result(cmd, self.doc, int(self.doc["output_state"] not in ("current", "exempt")))
-        if cmd[3] == "read" and cmd[4] in ("DOC9", self.doc["title"]) and cmd[5:] == ["--link_addresses"]:
+        if cmd[3] == "read" and cmd[4] in ("DOC9", self.doc["title"], self.doc_argument) and cmd[5:] == ["--link_addresses"]:
             text = self.read_text or self.doc["text"]
             return nn_gdocs_result(cmd, {"output_state": "ok", "document_id": "DOC9", "title": self.doc["title"], "text": text, "owner": self.owner})
         assert kwargs["timeout"] == 5

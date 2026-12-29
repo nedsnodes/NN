@@ -1,6 +1,8 @@
 """The page reader, and the quick read of a Google Doc with --doc (prose_review__contract, section 5)."""
 
 import json
+import re
+import shlex
 from datetime import UTC, datetime, timedelta
 
 import pytest
@@ -123,11 +125,21 @@ def test_what_a_quick_read_of_a_doc_reads_and_saves(tool, monkeypatch, new, earl
 
 
 @pytest.mark.parametrize(
-    ("state", "code", "output_state"),
-    [("never", 1, "whole_read_due"), ("changed", 1, "whole_read_due"), ("exempt", 0, "exempt"), ("current", 0, "current"), ("unknown", 2, None)],
+    ("state", "code", "output_state", "is_prompt_in_tab"),
+    [
+        ("never", 1, "whole_read_due", False),
+        ("changed", 1, "whole_read_due", False),
+        ("changed", 1, "whole_read_due", True),
+        ("exempt", 0, "exempt", False),
+        ("current", 0, "current", False),
+        ("unknown", 2, None, False),
+    ],
 )
-def test_a_doc_that_needs_no_quick_read_reaches_no_reader(tool, state, code, output_state):
+def test_a_doc_that_needs_no_quick_read_reaches_no_reader(tool, state, code, output_state, is_prompt_in_tab):
+    """reasons gives the command of the read that is due: of the tab that DOC names, and with --full only for a kind of doc that needs a full read."""
     tool.doc |= {"output_state": state, "text": join(FIRST), "reasons": ["why"]}
+    if is_prompt_in_tab:
+        tool.doc["title"], tool.doc_argument = "sea__prompt", "https://docs.google.com/document/d/DOC9/edit?tab=t.second"
     save_snapshot(tool)
     before = tool.snapshot.read_bytes()
     if state == "never":
@@ -135,8 +147,11 @@ def test_a_doc_that_needs_no_quick_read_reaches_no_reader(tool, state, code, out
     ran = tool.run_doc()
     assert (ran.code, ran.calls, ran.page_calls) == (code, [], []) and output_state in (None, ran["output_state"])
     assert (tool.snapshot.read_bytes() if tool.snapshot.exists() else None) == (None if state == "never" else before)
-    reasons = " ".join(ran.result.get("reasons", []))
-    assert code != 1 or ("run_cold_read" in reasons and "DOC9" in reasons)
+    if code == 1:
+        [options] = re.findall(r"run_cold_read (--.+)", "\n".join(ran["reasons"]))
+        words = shlex.split(options)
+        doc = words[words.index("--doc") + 1]
+        assert "DOC9" in doc and ("t.second" in doc) == ("--full" in words) == is_prompt_in_tab
 
 
 @pytest.mark.parametrize("meanwhile", ["an edit", "a whole read", "a quick read"])
