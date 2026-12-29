@@ -683,6 +683,16 @@ def test_a_secret_in_a_link_to_a_missing_file_is_never_repeated(setup: Setup, se
     assert secret.lower() not in setup.printed.lower()
 
 
+def test_the_gate_alone_finds_a_docs_address_with_escaped_underscores(setup: Setup) -> None:
+    """No part of the ID between two backslashes is as long as an ID, so the gate has to read the escaped form as one ID."""
+    parts = ["1abcdefgh", "ijklmnopq", "rstuvwxyz"]
+    write(setup.repo / "src/nn/a.md", "# A\n\nsee " + DOC_URL + "\\_".join(parts) + "/edit\n")
+    setup.manifest("src/nn/a.md")
+    code, output = setup.run("--verify-gate")
+    assert (code, found_on_line_3(output, "src/nn/a.md")) == (1, True)
+    assert not any(part in setup.printed for part in parts)
+
+
 ALLOWED = {
     "an ID of 14 characters": f"{DOC_URL}abcdefghij1234/edit",
     "path placeholders": "/Users/... and /Volumes/<name> and /home/...",
@@ -741,7 +751,16 @@ def test_a_manifest_that_does_not_match_fails_the_gate(setup: Setup, problem: st
 
 
 CHECKED = ["AGENTS.md", "root.md", "docs/README.md", "docs/deep/x__prompt.md", "src/nn/p/x.md", "src/nn/p/docs/README.md"]
-SKIPPED = ["README.md", "src/nn/p/README.md", "src/nn/p/x__prompt.md", "src/nn/p/x__instructions.md", "src/nn/.hidden/x.md", "src/other/x.md", "src/nn/p/x.txt"]
+SKIPPED = [
+    "README.md",
+    "src/nn/p/README.md",
+    "src/nn/p/x__prompt.md",
+    "src/nn/p/x__instructions.md",
+    "src/nn/p/x__messages.md",
+    "src/nn/.hidden/x.md",
+    "src/other/x.md",
+    "src/nn/p/x.txt",
+]
 
 
 @pytest.mark.parametrize("path, checked", [*((path, True) for path in CHECKED), *((path, False) for path in SKIPPED)])
@@ -763,7 +782,7 @@ def test_a_file_by_hand_where_exports_go_fails_the_gate_whatever_list_it_is_in(s
     assert (code, any(path in error for error in output["gate"]["errors"])) == (int(fails), fails)
 
 
-@pytest.mark.parametrize("path", ["src/nn/p/README.md", "src/nn/p/x__prompt.md", "src/nn/p/x__instructions.md"])
+@pytest.mark.parametrize("path", ["src/nn/p/README.md", "src/nn/p/x__prompt.md", "src/nn/p/x__instructions.md", "src/nn/p/x__messages.md"])
 def test_the_gate_checks_a_file_it_would_skip_when_the_manifest_lists_it(setup: Setup, path: str) -> None:
     write(setup.repo / path, "# A\n\nMail alice@example.com\n")
     setup.manifest(path)
