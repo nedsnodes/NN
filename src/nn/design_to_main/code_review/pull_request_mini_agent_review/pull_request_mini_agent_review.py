@@ -62,6 +62,7 @@ from nn.agent_systems.mini_agents.mini_agent_start.mini_agent_start import (
     run_mini_agent_job,
 )
 from nn.common.command_frame__common import ToolArgumentParser, print_tool_output
+from nn.common.json_file__common import append_json_line
 from nn.design_to_main.code_review.pull_request_mini_agent_review.posted_review__common import (
     PULL_REQUEST_MINI_AGENT_REVIEW_GITHUB_APP,
     PULL_REQUEST_MINI_AGENT_REVIEW_SEVERITIES,
@@ -177,9 +178,7 @@ def check_pull_request_mini_agent_review_source_is_main(
 def append_pull_request_mini_agent_review_log(log_path: Path, entry: dict) -> str | None:
     """Append one JSON line to the cost log; return a warning instead of failing the review if it can't."""
     try:
-        log_path.parent.mkdir(parents=True, exist_ok=True)
-        with log_path.open("a", encoding="utf-8") as f:
-            f.write(json.dumps(entry) + "\n")
+        append_json_line(log_path, entry)
     except OSError as exc:
         return f"the review is done, but its cost line wasn't logged to {log_path}: {exc}; make that folder writable"
     return None
