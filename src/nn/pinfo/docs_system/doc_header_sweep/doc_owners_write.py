@@ -29,6 +29,7 @@ from typing import Any
 
 from nn.common.atomic_file_write__common import write_file_atomically
 from nn.pinfo.docs_system.doc_header_sweep.doc_header_sweep import (
+    LEADER,
     PARALLEL_READS,
     Doc,
     DocHeaderSweepConfig,
@@ -95,10 +96,14 @@ def update_read_records(
     def read_record(doc: Doc) -> dict[str, Any] | str:
         try:
             markdown = run(["export", doc.doc_id, "--pending-suggestions", "exclude"])["markdown"]
+            link_problems = find_link_line_problems(doc, markdown, all_docs)
+            if link_problems:  # a pending suggestion may already correct them, and agents follow it
+                suggested = run(["export", doc.doc_id, "--pending-suggestions", "apply"])["markdown"]
+                link_problems = find_link_line_problems(doc, suggested, all_docs)
             return {
                 "modified_time": doc.modified_time,
                 "approval_tag": parse_doc_header(markdown).approval_tag,
-                "link_problems": find_link_line_problems(doc, markdown, all_docs),
+                "link_problems": link_problems,
             }
         except Exception as error:  # noqa: BLE001 - one unreadable doc must not stop the others; it is listed and the run exits 2
             return f"Not read: {doc.name} ({doc.doc_id}): {' '.join(str(error).split())}. The next run tries again."
@@ -174,9 +179,12 @@ def write_doc_owners(
             problems = [build_problem_text(doc, kind, read.get(doc.doc_id, {}).get("approval_tag", "")) for doc, kind in news]
             text = "\n".join(["Please settle the owner or the approval of these Google Docs. Each problem is reported to you only once.", "", *problems])
             messages.append((PROBLEM_RECIPIENT, text, news))
+        new_owners = {row["doc_id"]: row["owner"] for row in output["written"]}  # those that this run wrote to Drive
         by_owner: dict[str, list[tuple[Doc, str]]] = {}
         for doc in docs:
-            owner = doc.drive_owner if doc.drive_owner in config.named_agents else PROBLEM_RECIPIENT
+            owner = new_owners.get(doc.doc_id, doc.drive_owner)
+            if owner != LEADER and owner not in config.named_agents:  # named_agents leaves out nn-leader, whom a message that can wait reaches too
+                owner = PROBLEM_RECIPIENT
             by_owner.setdefault(owner, []).extend((doc, kind) for kind in link_problems[doc.doc_id] if kind not in told[doc.doc_id])
         messages += [(owner, build_link_line_message(problems), problems) for owner, problems in sorted(by_owner.items()) if problems]
 
