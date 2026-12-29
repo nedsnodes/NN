@@ -10,7 +10,7 @@ Read to change: [named\_agent\_lifecycle\_\_HLD](./named_agents/docs/named_agent
 
 # NN's agents: which kinds there are, and what you do with them
 
-NN's work is done by AI agents. A named agent is long-lived: it has a name, an area that it owns, and a session handoff note that carries its work from session to session. Use one for work that goes on for weeks and needs an owner; [agents\_roster](./named_agents/agents_roster.md) says which agent owns what. A mini-agent does one small job with little context, for the tool or agent that started it, and then ends. Any agent can also work as another's peer: it does its part in its own session, with its own GitHub and Google accounts. So the other's context doesn't fill with briefs and findings, as it would with a subagent.
+NN's work is done by AI agents. A named agent is long-lived: it has a name, an area that it owns, and a session handoff note that carries its work from session to session. Use one for work that goes on for weeks and needs an owner; [agents\_roster](./named_agents/agents_roster.md) says which agent owns what. A mini-agent does one small job with little context, for the tool or agent that started it, and then ends. Any agent can also work as another's peer: it does its part in its own session, with its own GitHub and Google accounts. So the other's context doesn't fill with briefs and findings, as it would with a subagent. The terms of this subsystem are in [agent\_systems\_\_glossary](./docs/agent_systems__glossary.md).
 
 ## What You Do
 
