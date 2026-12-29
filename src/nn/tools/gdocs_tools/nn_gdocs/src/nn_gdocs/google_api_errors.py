@@ -54,7 +54,9 @@ def _api_error(resp: httpx.Response) -> dict[str, Any]:
     except ValueError as error:
         if _IS_LOGGED not in resp.extensions:
             resp.extensions[_IS_LOGGED] = True
-            log_unusual_event("7ed1703aa5ffe913c510acc4de942eb4", "warning", "Google's answer to a refused request isn't JSON", error, status=resp.status_code)
+            log_unusual_event(
+                "7ed1703aa5ffe913c510acc4de942eb4", "outside_service_failed", "Google's answer to a refused request isn't JSON", error, status=resp.status_code
+            )
         return {}
     err = body.get("error") if isinstance(body, dict) else None
     return err if isinstance(err, dict) else {}

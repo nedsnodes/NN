@@ -35,7 +35,7 @@ def _setting(key: str, default: Any = None) -> Any:
     except (FileNotFoundError, KeyError):
         return default
     except (OSError, ValueError, TypeError) as error:
-        log_unusual_event("f70207c0478cef82313f74b8cef00b07", "unexpected", "nn-agents.json is there but can't be used", error)
+        log_unusual_event("f70207c0478cef82313f74b8cef00b07", "file_unusable", "nn-agents.json is there but can't be used", error)
         return default
 
 

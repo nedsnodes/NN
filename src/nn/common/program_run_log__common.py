@@ -97,12 +97,15 @@ def find_starting_run(session: str) -> str:
     return run if its_session == session else ""
 
 
-def write_line(fields: str, *, log_folder: str = FOLDER, folder_mode: int = 0o700, file_mode: int = 0o600) -> None:
+def write_line(fields: str, *, time_field: str = "at", log_folder: str = FOLDER, folder_mode: int = 0o700, file_mode: int = 0o600) -> None:
     """Append one line in one write, so that the lines of programs that run at the same time don't mix. The modes are for a new folder and file."""
     now = time.time()
-    folder = os.path.join(os.path.expanduser("~"), log_folder)
+    home = os.path.expanduser("~")
+    if not os.path.isabs(home):  # Python found none and left the ~, which would become a folder of that name here
+        raise FileNotFoundError("there is no home folder")
+    folder = os.path.join(home, log_folder)
     path = os.path.join(folder, time.strftime("%Y-%m-%d.jsonl", time.gmtime(now)))
-    line = f'{{"at": "{time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(now))}", {fields}}}\n'.encode()
+    line = f'{{"{time_field}": "{time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(now))}", {fields}}}\n'.encode()
     flags = os.O_WRONLY | os.O_APPEND
     try:
         file = os.open(path, flags)
@@ -188,12 +191,26 @@ def find_error_line(error: BaseException) -> str:
     return found
 
 
-def log_unusual_event(place_id: str, kind: str, message: str, /, error: BaseException | None = None, **values: object) -> None:
+EVENT_KINDS = ("outside_service_failed", "program_failed", "file_unusable", "data_in_wrong_form", "unexpected", "warning", "other")
+
+
+def log_unusual_event(place_id: str, kind: str, message: str, /, error: BaseException | None = None, *, owner: str = "", **values: object) -> None:
     """Log that the code reached a place that it shouldn't, or dropped an error. It never raises.
 
     place_id: 32 hexadecimal characters from python3 -c 'import secrets; print(secrets.token_hex(16))', new for each place.
-    kind: "unexpected" if we believe that this never happens; "warning" if it can happen, but someone should know when it does.
+    kind: the first of EVENT_KINDS that fits, as a plain string:
+        outside_service_failed: an outside service refused, failed or gave an answer of which nothing can be used
+        program_failed: a program that we started failed or ran out of time
+        file_unusable: a file can't be read or written, or its whole content can't be used, such as broken JSON
+        data_in_wrong_form: one value or record isn't what it should be
+        unexpected: none of these, and we believe that it never happens
+        warning: none of these, and it can happen, but someone should know when it does
+        other: none of these, or it isn't clear which
+    owner: the agent that should look at the event, if it isn't the owner of the calling file.
     message: always the same text for one place. What differs goes into the values, and never a secret, because a short value is logged as it is.
+
+    If waiting a day for the digest could lose work, let something private out or spend money without a limit, ask tools_manager for report_at_once,
+    which isn't built yet.
     """
     try:
         if "PYTEST_VERSION" in os.environ:
@@ -201,11 +218,13 @@ def log_unusual_event(place_id: str, kind: str, message: str, /, error: BaseExce
         caller = sys._getframe(1)
         shown = ", ".join(f"{to_json(name)}: {to_json(shown_value(str(value)))}" for name, value in values.items())
         write_line(
-            f'"id": {to_json(place_id)}, "kind": {to_json(kind)}, "message": {to_json(message)}, "values": {{{shown}}}, '
-            f'"error": {to_json(type(error).__name__ if error else "")}, "error_at": {to_json(find_error_line(error) if error else "")}, '
-            f'"program": {to_json(_this_run["program"])}, "run": {to_json(_this_run["run"])}, '
-            f'"session": {to_json(os.environ.get(SESSION_VARIABLE, ""))}, "checkout": {to_json(checkout_of_the_code())}, '
-            f'"file": {to_json(shown_path(caller.f_code.co_filename))}, "function": {to_json(caller.f_code.co_name)}, "line": {caller.f_lineno}',
+            f'"agent": {to_json(os.environ.get("NN_AGENT_NAME", ""))}, "session": {to_json(os.environ.get(SESSION_VARIABLE, ""))}, '
+            f'"run": {to_json(_this_run["run"])}, "program": {to_json(_this_run["program"])}, "kind": {to_json(kind)}, "owner": {to_json(owner)}, '
+            f'"id": {to_json(place_id)}, "message": {to_json(message)}, "values": {{{shown}}}, '
+            f'"error": {to_json(type(error).__name__ if error is not None else "")}, "error_at": {to_json(find_error_line(error) if error is not None else "")}, '
+            f'"checkout": {to_json(checkout_of_the_code())}, "file": {to_json(shown_path(caller.f_code.co_filename))}, '
+            f'"function": {to_json(caller.f_code.co_name)}, "line": {caller.f_lineno}',
+            time_field="time",
             log_folder=EVENTS_FOLDER,
             folder_mode=0o755,
             file_mode=0o644,
