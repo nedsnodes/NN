@@ -34,7 +34,7 @@ from nn.operations.efficiency.run_record__common import (
 )
 
 
-def read_agy_log(path: Path, *, started_at: str = "") -> HarnessLogReading:
+def read_agy_transcript_usage(path: Path, *, started_at: str = "") -> HarnessLogReading:
     """Read an agy transcript.jsonl or stream-json NDJSON log into a HarnessLogReading.
 
     Raises HarnessLogError naming `path` (and line number on malformed JSON or

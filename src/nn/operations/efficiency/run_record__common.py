@@ -1,7 +1,7 @@
 """The run record every efficiency node reads and writes: one A/B benchmark run.
 
 Defined in NN Token and Context Efficiency HLD, section 4. Each harness's log
-reader (claude_log_read, codex_log_read, agy_log_read) fills tokens and context
+reader (claude_transcript_usage_read, codex_transcript_usage_read, agy_transcript_usage_read) fills tokens and context
 from that harness's own logs, never from the agent's report; the A/B runner
 fills the rest. Records are stored one JSON object per line (JSONL).
 
@@ -200,7 +200,7 @@ def _number(data: dict, name: str, where: str = "", optional: bool = False) -> f
 class HarnessLogReading:
     """What one harness log says about one session: the part of a RunRecord a log reader fills.
 
-    Every log reader (claude_log_read, codex_log_read, agy_log_read) returns one,
+    Every log reader (claude_transcript_usage_read, codex_transcript_usage_read, agy_transcript_usage_read) returns one,
     so the A/B runner treats all harnesses the same way.
     """
 

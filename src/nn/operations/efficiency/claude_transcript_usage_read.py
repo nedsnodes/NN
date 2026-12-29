@@ -11,9 +11,9 @@ the advisor tool, one record holds several requests, listed in
 usage.iterations: the main model's (type "message"), which the record's own
 counts add up, and the advisor's, which they leave out. The advisor's count
 toward tokens spent, and the context is that of the main model's last one.
-Subagent requests
-(isSidechain) have their own context, so they count toward tokens spent but
-not toward context. Claude Code keeps them in files of their own, in a folder
+
+Subagent requests (isSidechain) have their own context, so they count toward
+tokens spent but not toward context. Claude Code keeps them in files of their own, in a folder
 beside the transcript (SESSION-ID/subagents/, at any depth); older versions
 wrote them in the transcript itself. A forked subagent's file repeats a request
 of its parent, which is counted once, as the parent's. A compaction is a
@@ -36,7 +36,7 @@ from nn.operations.efficiency.run_record__common import (
 )
 
 
-def read_claude_log(path: Path) -> HarnessLogReading:
+def read_claude_transcript_usage(path: Path) -> HarnessLogReading:
     requests: dict[tuple[str, str], dict] = {}
     compactions = 0
     timestamps: list[str] = []

@@ -4,7 +4,7 @@ import json
 
 import pytest
 
-from nn.operations.efficiency.codex_log_read import read_codex_log
+from nn.operations.efficiency.codex_transcript_usage_read import read_codex_transcript_usage
 from nn.operations.efficiency.run_record__common import HarnessLogError
 
 # Characters that some programs treat as line ends. JSON may hold them unescaped, and only a newline ends a line of JSONL.
@@ -39,7 +39,7 @@ def read(tmp_path):
     def read_records(records):
         path = tmp_path / "rollout.jsonl"
         path.write_text("\n\n".join(json.dumps(r) for r in records) + "\n", encoding="utf-8")
-        reading = read_codex_log(path)
+        reading = read_codex_transcript_usage(path)
         assert (reading.harness, reading.source_log) == ("codex", str(path))
         return reading
 
@@ -203,7 +203,7 @@ def test_unescaped_line_separator_in_a_text_does_not_end_the_line(tmp_path, sepa
     records = [simple("10:00:05"), count("10:00:06", usage(50, out=5), usage(150, out=15))]
     lines = [json.dumps(record | {"text": f"before{separator}after"}, ensure_ascii=False) for record in records]
     path.write_text("\n".join(lines) + "\n", encoding="utf-8")
-    reading = read_codex_log(path)
+    reading = read_codex_transcript_usage(path)
     assert (reading.calls, reading.tokens.output) == (2, 15)
 
 
@@ -212,9 +212,9 @@ def test_line_that_is_not_an_object_is_located(tmp_path, bad):
     path = tmp_path / "rollout.jsonl"
     path.write_text(json.dumps(simple()) + f"\n\n{bad}\n", encoding="utf-8")
     with pytest.raises(HarnessLogError, match=r"rollout\.jsonl\D*3"):
-        read_codex_log(path)
+        read_codex_transcript_usage(path)
 
 
 def test_missing_file_is_named(tmp_path):
     with pytest.raises(HarnessLogError, match=r"gone\.jsonl"):
-        read_codex_log(tmp_path / "gone.jsonl")
+        read_codex_transcript_usage(tmp_path / "gone.jsonl")
