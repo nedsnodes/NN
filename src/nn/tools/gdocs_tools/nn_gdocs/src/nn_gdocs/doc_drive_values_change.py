@@ -81,7 +81,9 @@ def _later(old: DatedValue | None, new: DatedValue) -> DatedValue:
 
 
 def _plan_date(raw: dict[str, Any], name: str, time: str) -> list[HeaderEdit]:
-    return [] if header_date(raw, name) in (None, time) else [plan_header_value(raw, HEADER_TAG_RES[name], time)]
+    if header_date(raw, name) in (None, time):
+        return []
+    return [plan_header_value(raw, f"#last_{name.removeprefix('nn_').removeprefix('last_')}", HEADER_TAG_RES[name], time)]
 
 
 def _unchanged(state: str, reason: str, found: dict[str, Any], values: DriveValues) -> dict[str, Any]:
@@ -227,7 +229,7 @@ def set_doc_owner(
         if folder_owner and old.owner_is_chosen:
             return old, []
         in_header = doc_owner(raw)
-        edits = [plan_header_value(raw, OWNER_RE, agent or "", first_name_only=True)] if in_header and in_header != agent else []
+        edits = [plan_header_value(raw, "Owner", OWNER_RE, agent or "", first_name_only=True)] if in_header and in_header != agent else []
         return replace(old, owner=agent, owner_is_chosen=bool(owner)), edits
 
     return _change(client, doc, plan, command="doc_owner_set", why={}, dry_run=dry_run)

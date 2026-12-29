@@ -1049,6 +1049,17 @@ def test_a_tag_under_a_builds_line_counts_only_above_an_early_horizontal_line(fo
     assert run_command("check_cold_read", folder.doc_id).state == state
 
 
+@pytest.mark.parametrize(("in_first_tab", "state"), [(True, "exempt"), (False, "never")], ids=["first_tab", "another_tab"])
+def test_a_line_against_cold_reads_counts_only_in_the_first_tab_above_its_early_horizontal_line(folder, run_command, in_first_tab, state) -> None:
+    header = f"{HEADER}Builds: some_tool\nStatus of the tool: new.\n"
+    first, second = (header + NEVER, header) if in_first_tab else (header, header + NEVER)
+    doc = folder.add(folder.text(first), folder.horizontal_line(), folder.text("Text.\n"))
+    folder.add_tab(doc, folder.text(second), folder.horizontal_line(), folder.text("Text.\n"))
+    doc.drive = {"parents": [folder.nn_folder_id]}
+    _save_cold_read("Another", "")
+    assert run_command("check_cold_read", folder.doc_id).state == state
+
+
 @pytest.mark.parametrize("above", [False, True], ids=["after", "above"])
 def test_a_pending_line_beside_the_header_does_not_hide_its_placeholder_tag(folder, run_command, above) -> None:
     header, pending = folder.text("Owner: x · #placeholder\n"), folder.text("Related: a\n", inserted_by="suggest.a")
