@@ -4,7 +4,7 @@ Parent: [pinfo\_\_AA](../pinfo__AA.md) `· #live`
 
 Pinfo system runbook: what a subsystem's page contains, how to find something, and where to put it
 
-Terms are defined in [NN\_glossary](../glossaries/docs/NN_glossary.md).
+Terms are defined in [NN\_glossary](../glossaries/docs/NN_glossary.md), and those that mainly one subsystem uses in that subsystem's own glossary, if it has one.
 
 ## What Is on a Subsystem's Page
 
@@ -38,7 +38,7 @@ Whoever changes the summary or the child reads the other one too, and changes bo
 
 A small subsystem that [NN\_\_AA](../../../../NN__AA.md) doesn't list needs no `__AA`, only its row in the Subsystems section. When a row isn't enough, give it a directory and an `__AA` page of its own.
 
-The first line of every doc links to its parent, the doc above it, and the parent links back to it. Instructions and prompts need no link back. Nor do a subsystem's SUBSYSTEM\_\_test\_plan and SUBSYSTEM\_risky\_cases\_\_list, which its test\_manager's instructions name instead. Docs in the Drive folder temp/ hold only work in progress: they need no link back either, and only the handoffs, in temp/handoffs/, need a parent. Outside temp/, only the home page, [NN\_\_AA](../../../../NN__AA.md), has no parent.
+The first line of every doc links to its parent, the doc above it, and the parent links back to it. Instructions and prompts need no link back. Nor do a subsystem's SUBSYSTEM\_\_test\_plan and SUBSYSTEM\_risky\_cases\_\_list, which its test\_manager's instructions name instead. Docs in the Drive folder temp/ hold only work in progress: they need no parent and no link back. Outside temp/, only the home page, [NN\_\_AA](../../../../NN__AA.md), has no parent.
 
 ### Which Kind of Page Is for Whom
 
@@ -73,7 +73,7 @@ Agents forget most of what they read once on a page. So before you write a rule 
 
 4\. A page says it: the `__AA` of its subsystem, the `__HLD` if the rule is only for those who change the subsystem, or AGENTS.md if every named agent needs the rule for all its work.
 
-A message that code sends to agents needs as much care as a page. When more than 30 words of it are new or changed since its last cold read, cold-read it, as the cold-read skill says. For a smaller change, check that an agent who hasn't seen the code would know what to do next. Keep a message that is longer than a line or two in a file of its own, not inside the code. Test the messages that matter most, and any that an agent has misunderstood: give a fresh agent only the message and the situation, not the design, and see whether it does the right thing.
+A message that code sends to agents needs as much care as a page. When more than 10 words of it are new or changed, give it the read that [prose\_review\_\_AA](../prose_review/prose_review__AA.md), step 2, asks for. For a smaller change, check that an agent who hasn't seen the code would know what to do next. Keep a message that is longer than a line or two in a file of its own, not inside the code. Test the messages that matter most, and any that an agent has misunderstood: give a fresh agent only the message and the situation, not the design, and see whether it does the right thing.
 
 To build a check that stops or undoes a mistake, read [rule\_enforcement\_\_best\_practices](../../agent_systems/agent_instructions/docs/rule_enforcement__best_practices.md).
 
@@ -100,7 +100,7 @@ If something isn't where you expected it, tell the manager of the subsystem wher
 | --- | --- |
 | What NN values and how it decides | [NN\_principles](../../common/docs/NN_principles.md) |
 | What every named agent needs to know for all its work | [AGENTS](../../../../AGENTS.md) |
-| The meaning of a word | [NN\_glossary](../glossaries/docs/NN_glossary.md). A project that NN builds may need a glossary of its own |
+| The meaning of a word | [NN\_glossary](../glossaries/docs/NN_glossary.md), or the glossary of the one subsystem that mainly uses it. [glossaries\_\_AA](../glossaries/glossaries__AA.md) says which. A project that `NN` builds may need a glossary of its own |
 | A decision the user made | We don't store decisions, because each one depends on its context, time and situation. Change the text it affects, so that it says how things work now, and leave out the story behind it. If the user tells you something that contradicts a doc, follow the user in the work in front of you. Later work follows the doc. So, unless it is a one-time exception, change the doc too, in the way that its `#edit` or `#suggest` tag allows |
 | Something the user needs to answer or do (a `user_task`) | A comment in the doc it is about, on the text it concerns. It also needs an item on user\_tasks\_\_list (Drive only): add it yourself, as [user\_tasks\_list\_updating\_\_runbook](../../user_experience/docs/user_tasks_list_updating__runbook.md) says. If no doc fits, put the question or job itself in the item |
 | Work for a named agent to do later (an `agent_task`) | agent\_tasks\_\_list (Drive only) |
@@ -114,7 +114,7 @@ If something isn't where you expected it, tell the manager of the subsystem wher
 | What some research found | Only a rule, a setting or a fact that we go by from now on, written as such on the page it is about. Delete the rest |
 | What a test found | Only a rule, a setting or a fact that we go by from now on, written as such on the page it is about. The rest stays in the logs |
 | Logs, raw test results and session records | Outside the repo and Drive, kept for good. [directory\_structure\_\_AA](../directory_structure/directory_structure__AA.md) says where |
-| A doc nobody needs any more | The Drive trash, once anything still useful in it is in its place. This is `PAC`, so don't ask first. [gdocs\_tools\_\_runbook](../../tools/gdocs_tools/docs/gdocs_tools__runbook.md), section 6, says how |
+| A doc nobody needs any more | The Drive trash, once anything still useful in it is in its place. This is `PAC`, so don't ask first. [gdocs\_tools\_\_runbook](../../tools/gdocs_tools/docs/gdocs_tools__runbook.md), section 4, says how |
 
 If you still can't tell, ask pinfo\_manager.
 

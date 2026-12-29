@@ -46,7 +46,7 @@ If you change an ID, change it in the other rows in the same write.
 | `2027-01-02` or `2027-01-02T14:00` | a date, or a time in Pacific time | Nothing. A date without a time means 09:00 Pacific time. |
 
 - `user` and `event` block until the row's owner removes them. If you own the row, do that once the answer or the event is in.
-- The cell clears itself when all its pull requests and dates have come, all the tasks it names are over and nothing else blocks the row. agent\_task\_waits\_check then messages the owner and sets the cell to `none`.
+- The cell clears itself when all its pull requests and dates have come, all the tasks it names are over and nothing else blocks the row. due\_agent\_messages\_send then messages the owner and sets the cell to `none`.
 
 ## The Cost-Benefit Line
 
@@ -59,11 +59,11 @@ In the table, the cells `NN_savings` and `NN_cost` replace the line, and the rea
 Example: "`NN_savings`: about 600 (saves two re-reads of [NN\_glossary](../../../pinfo/glossaries/docs/NN_glossary.md) per session) · `NN_cost`: about 40 (about 40 lines to maintain) · Ratio: 15."
 
 - [NN\_glossary](../../../pinfo/glossaries/docs/NN_glossary.md) says what counts in `NN_savings` and in `NN_cost`.
-- Ignore the initial implementation, except as lines of code. They carry a maintenance cost every day they exist.
+- Leave the one-time cost of building out of `NN_cost`: it counts below, under "When it passes". But count the upkeep of the lines of code, because they cost something every day they exist.
 - If you know only what the agents' work costs in dollars, count $5 as 10 million tokens, so $1 a day is 200 minutes. (Measured on 2026-12-26: about $4.55 per 10 million tokens in the managers' sessions on ned-box.)
 - Estimate again whenever a stage produces new evidence. The order of work follows the latest estimate.
 
-**When it passes:** a task passes if its `NN_value` is clearly above 0. An estimate must still pass if the savings turn out to be half as large and the cost twice as high. So the ratio must be:
+**When it passes:** a task passes if its `NN_value` is clearly more than it costs to build, test and review once, counted in the same minutes ([NN\_principles](../../../common/docs/NN_principles.md), section 10). The programs don't check that, so whoever prices the task does, and writes that one-time cost in Next step. The ratio of `NN_savings` to `NN_cost` must pass too. An estimate must still pass if the savings turn out to be half as large and the cost twice as high. So the ratio must be:
 
 - above 4 when either number is an estimate, marked "about";
 - 1.5 or more when both numbers were measured.

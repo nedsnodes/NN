@@ -1,10 +1,7 @@
 {
   "files": {
     "NN__AA.md": {
-      "applied_suggestion_ids": [
-        "suggest.d0lsvnz8e42m",
-        "suggest.w7pid4xd48w4"
-      ]
+      "applied_suggestion_ids": []
     },
     "src/nn/agent_systems/agent_instructions/agent_instruction_masters__list.md": {
       "applied_suggestion_ids": []
@@ -19,12 +16,6 @@
       "applied_suggestion_ids": []
     },
     "src/nn/agent_systems/agent_instructions/docs/rule_enforcement__best_practices.md": {
-      "applied_suggestion_ids": []
-    },
-    "src/nn/agent_systems/agent_memory/docs/agent_memory_to_docs__HLD.md": {
-      "applied_suggestion_ids": []
-    },
-    "src/nn/agent_systems/agent_memory/docs/agent_session_continuity__HLD.md": {
       "applied_suggestion_ids": []
     },
     "src/nn/agent_systems/agent_systems__AA.md": {
@@ -61,15 +52,6 @@
       "applied_suggestion_ids": []
     },
     "src/nn/agent_systems/named_agents/agents_roster.md": {
-      "applied_suggestion_ids": [
-        "suggest.adaiqr6un9fb",
-        "suggest.kok2m0kh3of5",
-        "suggest.n9dp1vahh0q6",
-        "suggest.r75t2mv0hxff",
-        "suggest.tktvbsqojleh"
-      ]
-    },
-    "src/nn/agent_systems/named_agents/docs/agent_reincarnation__runbook.md": {
       "applied_suggestion_ids": []
     },
     "src/nn/agent_systems/named_agents/docs/named_agent_lifecycle__HLD.md": {
@@ -138,13 +120,17 @@
       "applied_suggestion_ids": []
     },
     "src/nn/marketing/marketing__AA.md": {
-      "applied_suggestion_ids": []
+      "applied_suggestion_ids": [
+        "suggest.30tu9m4jhrxf"
+      ]
     },
     "src/nn/operations/docs/ned_box_restart__runbook.md": {
       "applied_suggestion_ids": []
     },
     "src/nn/operations/efficiency/docs/efficiency__contract.md": {
-      "applied_suggestion_ids": []
+      "applied_suggestion_ids": [
+        "suggest.9bwwdng2j72t"
+      ]
     },
     "src/nn/operations/efficiency/docs/efficiency_manager__runbook.md": {
       "applied_suggestion_ids": []
@@ -225,10 +211,7 @@
       "applied_suggestion_ids": []
     },
     "src/nn/pinfo/pinfo__AA.md": {
-      "applied_suggestion_ids": [
-        "suggest.9yreui1phc88",
-        "suggest.l7x1sbhpkhq9"
-      ]
+      "applied_suggestion_ids": []
     },
     "src/nn/pinfo/prose_review/cold_read/docs/cold_read__HLD.md": {
       "applied_suggestion_ids": []
@@ -291,21 +274,7 @@
       "applied_suggestion_ids": []
     },
     "src/nn/tools/gdocs_tools/docs/gdocs_tools__runbook.md": {
-      "applied_suggestion_ids": [
-        "suggest.7kvz9d7tqteu",
-        "suggest.7m2n6m3h34vo",
-        "suggest.cofjqwxhu06j",
-        "suggest.cr75qejl2cie",
-        "suggest.df6zhmby3kfk",
-        "suggest.e9z2asaaye9e",
-        "suggest.jv1w2o3wonds",
-        "suggest.lp41tl23ko4d",
-        "suggest.ot25g95pb639",
-        "suggest.pxzfh5ty5ki4",
-        "suggest.sa7tvkxkqqw",
-        "suggest.xdzq4aoswetm",
-        "suggest.xgzrks4jq5sv"
-      ]
+      "applied_suggestion_ids": []
     },
     "src/nn/tools/meta_tools/docs/meta_tool_adoption__HLD.md": {
       "applied_suggestion_ids": []
@@ -317,10 +286,7 @@
       "applied_suggestion_ids": []
     },
     "src/nn/tools/python_tooling/docs/python_tooling__HLD.md": {
-      "applied_suggestion_ids": [
-        "suggest.mlz1qmypz05j",
-        "suggest.ngm42x7ks516"
-      ]
+      "applied_suggestion_ids": []
     },
     "src/nn/tools/skills__list.md": {
       "applied_suggestion_ids": []
