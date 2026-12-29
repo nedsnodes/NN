@@ -129,7 +129,7 @@ class Sending:
         may_go = [report for one in distinct if room[one.first.group] and not one.find_in(records.sent) for report in one.reports]
         found: dict[str, FoundDoc | None] = {}
         failed: set[str] = set()
-        for where in dict.fromkeys(report.where for report in may_go if report.is_doc):
+        for where in dict.fromkeys(report.where for report in may_go if report.needs_lookup):
             try:
                 found[where] = self._look_up_doc(where)
             except NnGdocsError as error:
@@ -171,7 +171,9 @@ class Sending:
             waiting = [
                 report
                 for report in distinct
-                if report.first.group == group and not report.find_in(records.sent) and failed_lookups.isdisjoint(same.where for same in report.reports)
+                if report.first.group == group
+                and not report.find_in(records.sent)
+                and failed_lookups.isdisjoint(same.where for same in report.reports if same.needs_lookup)
             ]
             first = [report for report in waiting if report.find_in(records.failed)][: room[group]]
             others = [report for report in waiting if not report.find_in(records.failed)]
@@ -217,7 +219,7 @@ def note_docs(records: Records, reports: list[Report], found: dict[str, FoundDoc
     for report in reports:
         if report.id in records.left_out or report.id in records.sent:
             continue
-        is_missing = report.where in found and found[report.where] is None
+        is_missing = report.needs_lookup and report.where in found and found[report.where] is None
         if is_missing or records.find_owner(report) == report.reporter:
             records.left_out.append(report.id)
 
@@ -233,7 +235,7 @@ def build_notice(reports: list[DistinctReport], command: str) -> str:
         first = report.first
         lines = [
             f"## {first.id}",
-            f"- Where: {first.where}{' (Google Doc)' if first.is_doc else ''}",
+            f"- Where: {first.where}{' (Google Doc)' if first.needs_lookup else ''}",
             f"- Reports of the same: {len(report.reports)}",
             "- Quote:",
             mark_as_quoted(first.quote),

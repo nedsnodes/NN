@@ -36,8 +36,9 @@ class Report:
     problem: str
 
     @property
-    def is_doc(self) -> bool:
-        return self.group[0] == PAGE and not self.where.endswith(".md")  # save gives an exported page the title of its doc
+    def needs_lookup(self) -> bool:
+        """Whether it is about a Google Doc whose owner save couldn't know. It knows the owner of the rules of another trial, whatever where says."""
+        return not self.owner and self.group[0] == PAGE and not self.where.endswith(".md")  # save gives an exported page the title of its doc
 
 
 @dataclass
@@ -63,7 +64,7 @@ class Records:
 
     def find_owner(self, report: Report) -> str:
         """ "" if nobody owns the text, or if send hasn't looked up its doc yet."""
-        if report.owner or not report.is_doc:
+        if not report.needs_lookup:
             return report.owner
         return self.docs.get(self.find_place_key(report.where), {}).get("owner", "")
 
