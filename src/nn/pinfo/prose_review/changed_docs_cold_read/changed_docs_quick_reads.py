@@ -184,7 +184,11 @@ def build_changes(findings: Sequence[dict[str, Any]], doc: QuickDoc) -> list[dic
 
 
 def read_quickly(outside: Outside, doc: QuickDoc) -> tuple[DocRead | None, list[str]]:
-    """The read, or None if the doc has changed meanwhile so that it needs none or a whole one, and the reader command's warnings."""
+    """The read, or None if the doc has changed meanwhile so that it isn't due for a quick read now, and the reader command's warnings."""
+    _, due_now = check_doc(outside, {"id": doc.doc_id, "name": doc.name}, None, outside.now())
+    if due_now is None:  # the doc can have waited long for its turn, and someone can be editing it again
+        return None, []
+    doc = due_now
     owner = find_doc_owner(outside, doc.doc_id)  # first, because a failure after the read would lose its findings
     command = [sys.executable, "-m", "nn.pinfo.prose_review.changed_paragraphs_cold_read", "--doc", doc.doc_id, "--account", ACCOUNT]
     done = outside.run_reader_command(command, READ_TIMEOUT_S)
