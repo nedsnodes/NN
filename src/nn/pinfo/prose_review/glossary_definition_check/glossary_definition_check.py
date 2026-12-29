@@ -1,4 +1,4 @@
-"""Test whether definitions in NN_glossary are clear: one fresh AI reader each from Claude, OpenAI and Google explains them and applies them to examples.
+"""Test whether definitions in NN's glossaries are clear: one fresh AI reader each from Claude, OpenAI and Google explains them and applies them to examples.
 
 Usage:
     uv run --project ~/NN python -m nn.pinfo.prose_review.glossary_definition_check --cases CASES [--dry_run]
@@ -11,8 +11,8 @@ To choose between two to five wordings of one term, give wordings instead of def
 gets readers of its own, who don't know of the others:
     [{"term": "#live", "wordings": ["The user approved it, and all of it is running.", "Approved by the user, and in use."],
       "examples": [the same as above]}]
-Without both, the wording in NN_glossary is tested, as if every pending suggestion there were accepted. To test a row's
-current wording while a suggestion waits, give that wording as definition. A term that isn't in NN_glossary yet, or that a
+Without both, the wording in the glossary is tested, as if every pending suggestion there were accepted. To test a row's
+current wording while a suggestion waits, give that wording as definition. A term that isn't in any glossary yet, or that a
 suggestion there deletes or renames, also needs names, a list of all the ways it is written, and glossary, the name of the
 glossary that it goes in, unless that is NN_glossary. Readers see all glossaries that glossaries_list.json lists.
 
@@ -214,7 +214,7 @@ def _check_wordings(case: TermCase) -> None:
     if case.wordings is not None and not MIN_WORDINGS <= len(case.wordings) <= MAX_WORDINGS:
         raise ExternalToolTypeError(f"wordings needs {MIN_WORDINGS} to {MAX_WORDINGS} wordings, got {len(case.wordings)}; give a single one as definition")
     if any("|" in wording for wording in given):
-        raise ExternalToolTypeError("a wording holds a |, which would break its row in NN_glossary's table")
+        raise ExternalToolTypeError("a wording holds a |, which would break its row in the glossary's table")
     if len({"".join(wording.split()) for wording in given}) < len(given):
         raise ExternalToolTypeError("two of the wordings are the same, apart from spaces and line breaks; leave one out")
 
