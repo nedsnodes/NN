@@ -2,9 +2,9 @@ Owner: agent_instructions_manager
 
 Parent: [agent\_systems\_\_AA](../agent_systems__AA.md)
 
-Read to use: [agent\_instruction\_masters\_\_list](./agent_instruction_masters__list.md) · [agent\_context\_loading\_\_best\_practices](./docs/agent_context_loading__best_practices.md) · [rule\_enforcement\_\_best\_practices](./docs/rule_enforcement__best_practices.md)
+To use or change agent\_instructions, read: [agent\_instruction\_masters\_\_list](./agent_instruction_masters__list.md) · [agent\_context\_loading\_\_best\_practices](./docs/agent_context_loading__best_practices.md) · [rule\_enforcement\_\_best\_practices](./docs/rule_enforcement__best_practices.md)
 
-Read to change: [agent\_instructions\_\_HLD](./docs/agent_instructions__HLD.md) · agent\_start\_docs\_\_HLD (Drive only)
+To change how agent\_instructions itself works (its rules, code or tests), also read: [agent\_instructions\_\_HLD](./docs/agent_instructions__HLD.md) · agent\_start\_docs\_\_HLD (Drive only)
 
 ---
 

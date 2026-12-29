@@ -2,9 +2,9 @@ Owner: meta_tools_manager
 
 Parent: [tools\_\_AA](../tools__AA.md)
 
-Read to use: [tools\_\_list](../tools__list.md) · [technique\_choice\_\_runbook](../docs/technique_choice__runbook.md) · [NN\_glossary](../../pinfo/glossaries/docs/NN_glossary.md)
+To use or change meta\_tools, read: [tools\_\_list](../tools__list.md) · [technique\_choice\_\_runbook](../docs/technique_choice__runbook.md) · [NN\_glossary](../../pinfo/glossaries/docs/NN_glossary.md)
 
-Read to change: [meta\_tools\_\_HLD](./docs/meta_tools__HLD.md) · [meta\_tool\_adoption\_\_HLD](./docs/meta_tool_adoption__HLD.md) · [tool\_and\_meta\_tool\_writing\_\_AA](../tool_and_meta_tool_writing__AA.md)
+To change how meta\_tools itself works (its rules, code or tests), also read: [meta\_tools\_\_HLD](./docs/meta_tools__HLD.md) · [meta\_tool\_adoption\_\_HLD](./docs/meta_tool_adoption__HLD.md) · [tool\_and\_meta\_tool\_writing\_\_AA](../tool_and_meta_tool_writing__AA.md)
 
 ---
 

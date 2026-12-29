@@ -40,4 +40,4 @@ Run any test or trial that is worth its cost, without asking the user. For it, y
 ## Limits
 
 - Nothing tests the instructions of named agents, skills other than merge and cold-read, or prompts whose model has tools or isn't Claude.
-- Nothing runs on the Mac. If you change named\_agent\_park's notification or named\_agent\_start's Mac part, have it tried there by hand before you merge.
+- On the Mac, only one check runs, daily: whether codex obeys our hook. If you change named\_agent\_park's notification or named\_agent\_start's Mac part, have it tried there by hand before you merge.
