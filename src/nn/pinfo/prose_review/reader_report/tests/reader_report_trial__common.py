@@ -18,10 +18,15 @@ END = START + timedelta(days=7)
 SECOND = timedelta(seconds=1)
 
 RUNBOOK, CAR, WHEEL = "src/nn/red/car__runbook.md", "src/nn/red/car.py", "src/nn/red/inner/wheel.py"
-UNOWNED, NAMING = "src/nn/plain/run.py", "src/nn/pinfo/naming__AA.md"  # NAMING is in the export manifest, so it stands for the doc naming__AA
+UNOWNED, NAMING = "start_all.py", "src/nn/pinfo/naming__AA.md"  # NAMING is in the export manifest, so it stands for the doc naming__AA
 SKILL, SKILL_DOC = ".agents/skills/walrus/SKILL.md", "walrus_skill__instructions"
 RULES_FILE = "src/nn/design_to_main/git_and_github/task_to_pull_request/code_writer_rules_trial.py"
+COMMON_TEST, RED_TEST = "src/nn/common/tests/clock__test.py", "src/nn/red/tests/doors/car__test.py"
+WHEEL_TEST, GREY_TEST = "src/nn/red/inner/tests/wheel__test.py", "src/nn/grey/tests/fog__test.py"  # blue_test_manager and grey_test_manager don't exist
 FILES = {
+    "NN__AA.md": "Owner: docs_manager\n",
+    "src/nn/grey/grey__AA.md": "Owner: grey_manager\n\nParent: NN__AA\n",
+    **dict.fromkeys([COMMON_TEST, RED_TEST, WHEEL_TEST, GREY_TEST], ""),
     "src/nn/red/red__AA.md": "Owner: red_manager\n\nParent: NN__AA\n",
     RUNBOOK: "Owner: green_manager\n\nParent: red__AA\n",
     CAR: "",
@@ -37,6 +42,7 @@ FILES = {
 }
 GUIDE, GUIDE_ID = "Walrus guide", "1WalrusGuide00000000000000000000000000000000"
 GUIDE_URL = f"https://docs.google.com/document/d/{GUIDE_ID}/edit"
+GUIDE_ACCOUNT_URL = f"https://docs.google.com/document/u/0/d/{GUIDE_ID}/edit"
 FAILURES = {"OSError": OSError(2, "No such file or directory"), "timeout": subprocess.TimeoutExpired(["a program"], 5)}
 
 
@@ -69,7 +75,7 @@ class Trial:
         (self.home / "NN/.claude").mkdir()
         (self.home / "NN/.claude/skills").symlink_to("../.agents/skills")
         self.write(self.settings, json.dumps({"start": START.isoformat(), "end": END.isoformat()}))
-        self.write(".config/nn-agents/nn-agents.json", json.dumps({"agents": {"walrus_manager": {}, "nn-lifecycle-trial": {}}}))
+        self.write(".config/nn-agents/nn-agents.json", json.dumps({"agents": {"walrus_manager": {}, "red_test_manager": {}, "nn-lifecycle-trial": {}}}))
         self.docs = {
             GUIDE: (GUIDE_ID, "sea_manager"),
             "naming__AA": ("1Naming", "pinfo_manager"),
@@ -92,6 +98,8 @@ class Trial:
         if str(cmd[0]) == str(self.home / ".local/share/nn-gdocs-venv/bin/nn-gdocs"):
             assert cmd[1:4] == ["--account", "claude", "read"]
             self.on_lookup()
+            if any("docs.google.com/document/u/" in item for item in cmd[4:]):  # the real one can't read such an address
+                return nn_gdocs_result(cmd, {"output_state": "error", "reasons": ["Invalid Google Doc ID or URL"]}, 2)
             for title, (doc_id, owner) in self.docs.items():
                 if {title, doc_id, f"https://docs.google.com/document/d/{doc_id}/edit"} & set(cmd[4:]):
                     answer = {"output_state": "ok", "document_id": doc_id, "title": title, "owner": owner, "text": ""}

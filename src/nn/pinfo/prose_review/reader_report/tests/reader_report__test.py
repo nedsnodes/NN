@@ -15,12 +15,16 @@ from nn.common.transcript_read__common import hide_secrets
 from nn.pinfo.prose_review.reader_report.reader_report__common import asks_at_park, half_of_session
 from nn.pinfo.prose_review.reader_report.tests.reader_report_trial__common import (
     CAR,
+    COMMON_TEST,
     END,
     FAILURES,
+    GREY_TEST,
     GUIDE,
+    GUIDE_ACCOUNT_URL,
     GUIDE_ID,
     GUIDE_URL,
     NAMING,
+    RED_TEST,
     RULES_FILE,
     RUNBOOK,
     SECOND,
@@ -29,6 +33,7 @@ from nn.pinfo.prose_review.reader_report.tests.reader_report_trial__common impor
     START,
     UNOWNED,
     WHEEL,
+    WHEEL_TEST,
     half_of,
     session_of,
     utc_text,
@@ -171,7 +176,7 @@ QUOTE = "The walrus_tusk is long."
     ("reports", "distinct"),
     [
         pytest.param([(CAR, QUOTE), (CAR, "the  walrus_tusk\nis long."), (CAR, r"The WALRUS\_TUSK is long.")], 1, id="spaces, capitals and backslashes"),
-        pytest.param([(GUIDE, QUOTE), (GUIDE_ID, QUOTE), (GUIDE_URL, QUOTE)], 1, id="a doc's title, ID and URL"),
+        pytest.param([(GUIDE, QUOTE), (GUIDE_ID, QUOTE), (GUIDE_URL, QUOTE), (GUIDE_ACCOUNT_URL, QUOTE)], 1, id="a doc's title, ID and URLs"),
         pytest.param([(CAR, QUOTE), ("car.py", QUOTE), ("../NN-worktrees/blue_manager/" + CAR, QUOTE)], 1, id="three paths of a file"),
         pytest.param([(NAMING, QUOTE), ("naming__AA", QUOTE)], 1, id="an exported page and its doc"),
         pytest.param([(CAR, QUOTE), (CAR, "The walrus_tusk is short.")], 2, id="another quote"),
@@ -308,17 +313,8 @@ def test_a_doc_that_cannot_be_looked_up_waits_for_the_next_run(trial, failure):
     assert owner == "sea_manager" and on_doc in text
 
 
-def test_each_owner_gets_one_message_with_its_own_reports(trial):
-    trial.docs |= {"Lonely guide": ("1Lonely", None), "Pool guide": ("1Pool", "sea_manager")}
-    reports = [
-        ("green_manager", RUNBOOK, "Its header names another agent than the page above.", "A"),
-        ("blue_manager", WHEEL, "The nearest of two pages above it counts.", "A"),
-        ("sea_manager", GUIDE, "walrus in its own", "A"),  # only four words of the rules
-        ("code_review_system_manager", "Pool guide", "Each  walrus in its own", "B"),  # five words
-        ("code_review_system_manager", RULES_FILE, "raise SystemExit", "A"),
-        ("pinfo_manager", "Lonely guide", "A doc without an owner.", "B"),
-        ("pinfo_manager", UNOWNED, "A file without an owner.", "B"),
-    ]
+def check_messages(trial, reports):
+    """Each of the reports, given by its owner, place, quote and half, is in the one message to its owner, and in no other."""
     saved = [
         (owner, trial.save(where, quote, f"Problem {number}.", half=half), where, f"Problem {number}.")
         for number, (owner, where, quote, half) in enumerate(reports)
@@ -330,6 +326,30 @@ def test_each_owner_gets_one_message_with_its_own_reports(trial):
         assert {report for _, report, _, _ in saved if report in text} == {report for one, report, _, _ in saved if one == owner}
         assert all(where in text and problem in text for one, _, where, problem in saved if one == owner) and "decide" in text
         assert all(" ".join(quote.split()) in " ".join(text.split()) for one, _, quote, _ in reports if one == owner)
+
+
+def test_each_owner_gets_one_message_with_its_own_reports(trial):
+    trial.docs |= {"Lonely guide": ("1Lonely", None), "Pool guide": ("1Pool", "sea_manager")}
+    reports = [
+        ("green_manager", RUNBOOK, "Its header names another agent than the page above.", "A"),
+        ("blue_manager", WHEEL, "The nearest of two pages above it counts.", "A"),
+        ("sea_manager", GUIDE, "walrus in its own", "A"),  # only four words of the rules
+        ("code_review_system_manager", "Pool guide", "Each  walrus in its own", "B"),  # five words
+        ("code_review_system_manager", RULES_FILE, "raise SystemExit", "A"),
+        ("pinfo_manager", "Lonely guide", "A doc without an owner.", "B"),
+        ("misc_manager", UNOWNED, "The page beside it is above src/nn, so it doesn't count.", "B"),
+    ]
+    check_messages(trial, reports)
+
+
+def test_a_report_on_a_test_goes_to_a_test_manager(trial):
+    reports = [
+        ("nn-leader", COMMON_TEST, "A test of common code.", "A"),
+        ("red_test_manager", RED_TEST, "The nearest page's agent has a test manager.", "A"),
+        ("red_test_manager", WHEEL_TEST, "Only the agent of the next page further up has one.", "B"),
+        ("test_systems_manager", GREY_TEST, "No page above gives one.", "B"),
+    ]
+    check_messages(trial, reports)
 
 
 # decide and count
