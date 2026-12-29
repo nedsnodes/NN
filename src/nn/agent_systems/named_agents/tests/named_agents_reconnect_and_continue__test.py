@@ -133,6 +133,37 @@ def test_a_session_that_just_started_or_connects_by_itself_is_not_reconnected(tr
     assert trial.check()["reconnected"] == ["older"] and trial.sent() == {"older": [RECONNECT]}
 
 
+def test_a_window_too_small_for_the_prompt_is_enlarged_and_gets_its_size_back(trial):
+    """check also sees after each run that every window has its size back."""
+    disconnected, stopped = trial.add("lost", **DISCONNECTED), trial.add("halted", api_error())
+    trial.add("writes", **DISCONNECTED).prompt = "Please"
+    trial.add("asks", **DISCONNECTED).menu = MENU
+    for terminal in trial.terminals:
+        terminal.is_small = True
+    trial.add("wide", **DISCONNECTED)
+    small = {"lost", "halted", "writes", "asks"}
+
+    assert trial.check(dry_run=True)["output_state"] == "would_act" and trial.sent() == {} and set(trial.enlarged) == small
+    trial.enlarged.clear()
+    result = trial.check(1)
+    assert_got(disconnected, "reconnect")
+    assert_got(stopped, "go_on")
+    assert (result["output_state"], result["waiting"].keys(), set(trial.enlarged)) == ("acted", {"writes", "asks"}, small)
+    assert trial.sent().keys() == {"lost", "halted", "wide"}
+
+    disconnected.change(bridgeSessionId=None)
+    disconnected.connects_after = None
+    for minute, output_state in ((12, "acted"), (23, "acted"), (34, "error")):  # the third failed reconnect in a row
+        trial.enlarged.clear()
+        assert trial.check(minute)["output_state"] == output_state and "lost" in trial.enlarged
+    disconnected.connect()
+
+    stopped.change(bridgeSessionId=None)
+    trial.failing_tmux_command = "send-keys"
+    trial.enlarged.clear()
+    assert trial.check(45)["output_state"] == "error" and "halted" in trial.enlarged
+
+
 # --- a reconnect that fails
 
 
@@ -267,6 +298,7 @@ def test_a_transcript_that_cannot_be_read_is_a_warning_and_the_others_go_on(tria
 CANNOT_READ = {
     "no config": lambda paths: paths.config.unlink(),
     "a config that isn't JSON": lambda paths: paths.config.write_text("{"),
+    "a list of agents": lambda paths: paths.config.write_text('{"folder_id": "FOLDER", "agents": ["lost", "halted"]}'),
     "no sessions folder": lambda paths: paths.sessions_folder.rename(paths.sessions_folder.with_name("moved")),
 }
 
@@ -277,6 +309,12 @@ def test_without_the_config_or_the_sessions_the_run_is_an_error_and_types_nothin
     trial.add("halted", api_error())
     breaking(trial.paths)
     assert trial.check()["output_state"] == "error" and trial.sent() == {}
+
+
+def test_a_config_without_agents_still_leaves_nn_leader(trial):
+    trial.add("nn-leader", in_config=False, **DISCONNECTED)
+    trial.paths.config.write_text('{"folder_id": "FOLDER"}')
+    assert trial.check()["reconnected"] == ["nn-leader"]
 
 
 TMUX_FAILS = {"exit 1": (1, None), "hangs": (0, subprocess.TimeoutExpired("tmux", 10)), "is missing": (0, FileNotFoundError("tmux"))}

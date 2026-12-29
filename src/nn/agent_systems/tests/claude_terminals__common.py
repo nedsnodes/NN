@@ -27,6 +27,8 @@ DEFAULT_COLOR, GREY = "\x1b[39m", "\x1b[38;5;240m"
 SIGN = "❯\N{NO-BREAK SPACE}"
 SCREEN_ABOVE = [f"{GREY}❯{DEFAULT_COLOR} An older message of the user's", "", "● An older answer.", "", "─" * 80]
 SCREEN_BELOW = ["─" * 80, "  ⏵⏵ bypass permissions on (shift+tab to cycle)"]
+SMALL_SCREEN = ["  An older answer.", "─" * 36, "  ⏵⏵ bypass permissions on"]  # a window of 36 by 3, which has no room for the prompt
+REDRAWN_AFTER = 0.4  # seconds from a change of the window's size
 MENU = ["● May I run this command?", "", "  1. Yes", "  2. No", "", "  Esc to cancel"]
 MENU_WITH_THE_SIGN = [*SCREEN_ABOVE, "May I run this command?", "", "❯ 1. Yes", "  2. No", "", "  Esc to cancel"]
 
@@ -87,6 +89,8 @@ class Terminal:
         self.is_the_programs = False  # whether the program typed what stands in the prompt
         self.menu: list[str] | None = None  # the whole screen while Claude Code asks something
         self.in_mode = False
+        self.is_small = False  # whether the terminal that shows the window is too small for the prompt
+        self.enlarged_at: float | None = None  # when the program enlarged the window, or None if it has the size of that terminal
         self.ignored_enters = 0.0
         self.connects_after: float | None = 0.0  # seconds from the Enter of /remote-control, or None if it fails
         self.works_on = False  # whether a line that it gets starts a turn, as with the real Claude Code
@@ -113,7 +117,12 @@ class Terminal:
         middle = self.prompt.rfind(" ", 0, len(self.prompt) // 2)
         return [self.prompt[:middle], self.prompt[middle + 1 :]] if len(self.prompt) > 80 and middle > 0 else [self.prompt]
 
+    def has_room(self) -> bool:
+        return not self.is_small or (self.enlarged_at is not None and self.trial.clock >= self.enlarged_at + REDRAWN_AFTER)
+
     def screen(self) -> str:
+        if not self.has_room():
+            return "\n".join(SMALL_SCREEN) + "\n"
         if self.menu is not None:
             return "\n".join(self.menu) + "\n"
         color = GREY if self.record["status"] in ("busy", "waiting") else DEFAULT_COLOR
@@ -123,7 +132,9 @@ class Terminal:
 
     def press(self, keys: list[str]) -> None:
         """tmux send-keys with these arguments."""
-        assert self.record["status"] in ("idle", "shell") and not self.in_mode and self.menu is None, f"{keys} into {self.name}, which can't take them"
+        assert self.record["status"] in ("idle", "shell") and not self.in_mode and self.menu is None and self.has_room(), (
+            f"{keys} into {self.name}, which can't take them"
+        )
         assert not self.prompt or self.is_the_programs, f"{keys} into the prompt of {self.name}, in which the user is writing"
         if keys[0] == "-l":
             assert len(keys) == 2, keys
@@ -188,6 +199,8 @@ class ClaudeTerminals:
         self.claude_error: Exception | None = None
         self.tmux_exit_code = 0
         self.tmux_error: Exception | None = None
+        self.failing_tmux_command: str | None = None  # the only tmux command that fails, such as send-keys
+        self.enlarged: list[str] = []  # the sessions whose windows the program enlarged
 
     # --- setting things up
 
@@ -253,8 +266,8 @@ class ClaudeTerminals:
         assert program == "tmux", f"the contract lists no such command: {command}"
         if self.tmux_error:
             raise self.tmux_error
-        if self.tmux_exit_code:
-            return subprocess.CompletedProcess(command, self.tmux_exit_code, "", "no server running")
+        if self.tmux_exit_code or command[1] == self.failing_tmux_command:
+            return subprocess.CompletedProcess(command, self.tmux_exit_code or 1, "", "no server running")
         return subprocess.CompletedProcess(command, 0, self.tmux(command[1:]), "")
 
     def tmux(self, arguments: list[str]) -> str:
@@ -268,6 +281,13 @@ class ClaudeTerminals:
                     self.after(1, terminal.after_first_look)
                     terminal.after_first_look = None
                 return terminal.screen()
+            case ["resize-window", "-t", pane, "-x", "160", "-y", "50"] if pane in panes:
+                panes[pane].enlarged_at = self.clock
+                self.enlarged.append(panes[pane].name)
+                return ""
+            case ["set-option", "-w", "-u", "-t", pane, "window-size"] if pane in panes:
+                panes[pane].enlarged_at = None
+                return ""
             case ["send-keys", "-t", pane, *keys] if pane in panes and keys:
                 panes[pane].press(keys)
                 return ""
@@ -290,6 +310,7 @@ class ClaudeTerminals:
         if not dry_run:
             assert result["changed"] is typed and (result["output_state"] in ("error", "acted" if typed else "nothing_to_do")), result
         assert [terminal.name for terminal in self.terminals if terminal.is_the_programs and terminal.prompt] == []  # the program left nothing there
+        assert [terminal.name for terminal in self.terminals if terminal.enlarged_at is not None] == []  # each window has its size back
         return result
 
     def claude_runs(self) -> int:
