@@ -32,7 +32,7 @@ import sys
 import tempfile
 import time
 from collections import Counter
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Collection, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -124,18 +124,21 @@ class ReaderResult:
 # --- The text ---
 
 
-def list_lines(text: str, has_header: bool = True) -> list[Line]:
-    """The text's lines that aren't blank, without those of its header. has_header: False if the header is known to be cut off."""
+def list_lines(text: str, headings: Collection[str] | None = None) -> list[Line]:
+    """The text's lines that aren't blank, without those of its header.
+
+    headings: those of a Google Doc, whose text has "## " before each of them, and no header. No other line of it is a heading, whatever it starts with.
+    """
     without_code = CODE_BLOCK.sub(lambda block: re.sub(r"\S", IN_CODE, block[0]), text)
     lines, heading = [], None
     for line, marked in zip(text.splitlines(), without_code.splitlines(), strict=True):
         if not line.strip():
             continue
         in_code = IN_CODE in marked
-        if not in_code and HEADING_MARK.match(line):
+        if not in_code and HEADING_MARK.match(line) and (headings is None or line.removeprefix("## ").strip() in headings):
             heading = HEADING_MARK.sub("", line).strip()
         lines.append(Line(line.rstrip(), _words_to_compare(line, in_code), heading))
-    header = ((find_header(text) if has_header else None) or "").splitlines()
+    header = ((find_header(text) if headings is None else None) or "").splitlines()
     as_in_header = [line.text.strip().replace("\\_", "_") for line in lines]  # find_header gives its lines so
     start = next((start for start in range(len(lines)) if as_in_header[start : start + len(header)] == header), 0)
     return lines[:start] + lines[start + len(header) :]
@@ -169,8 +172,8 @@ class Change:
         return self.lines[self.paragraphs[number]]
 
 
-def find_change(new: str, old: str | None, has_header: bool = True) -> Change:
-    lines, old_lines = list_lines(new, has_header), list_lines(old or "", has_header)
+def find_change(new: str, old: str | None, headings: Collection[str] | None = None) -> Change:
+    lines, old_lines = list_lines(new, headings), list_lines(old or "", headings)
     paragraphs = [number for number, line in enumerate(lines) if line.words]
     copies = Counter(line.words for line in lines)
     old_copies = Counter(line.words for line in old_lines)
@@ -395,7 +398,7 @@ def read_change(
         title = args.title or ("text from stdin" if args.file == "-" else Path(args.file).name.removesuffix(".md"))
     if not text.strip():
         raise ValueError(f"{'stdin' if args.file == '-' else args.doc or args.file} has no text, so there is nothing to read.")
-    change = find_change(text, old, has_header=doc is None)
+    change = find_change(text, old, doc.headings if doc else None)
     places = group_in_places(change.changed)
     shares = share_out([part for place in places for part in split_place(place, change)], change)
     shown = [[show_part(part, change) for part in share] for share in shares]

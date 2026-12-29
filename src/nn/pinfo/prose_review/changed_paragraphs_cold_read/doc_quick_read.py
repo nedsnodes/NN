@@ -91,7 +91,10 @@ def read_doc_change(doc: str, account: str, home: Path, runner: Runner) -> DocCh
 
 def find_headings(page: dict[str, Any]) -> frozenset[str]:
     """The headings in what nn-gdocs read gave, as they stand in check_cold_read's text."""
-    lines = [part[0] for part in FENCED_BLOCK_OR_LINE.finditer(page["text"]) if HEADING_MARK.match(part[0])]
+    # A code block that Google itself makes has no fence in the text; read gives its place instead.
+    code_blocks = page.get("code_blocks") or []
+    parts = [part for part in FENCED_BLOCK_OR_LINE.finditer(page["text"]) if not any(start <= part.start() < end for start, end in code_blocks)]
+    lines = [part[0] for part in parts if HEADING_MARK.match(part[0])]
     shown, _ = accepted_visible_text("\n".join(lines), page.get("suggestions"))
     return frozenset(heading for line in shown.splitlines() if (heading := line.strip()))
 

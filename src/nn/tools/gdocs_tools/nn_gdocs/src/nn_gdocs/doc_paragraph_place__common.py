@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import itertools
 import sys
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any
 
 from nn_gdocs.doc_body_elements__common import CODE_BLOCK_EDGE, _iter_paragraph_elements, select_tab, utf16_len
@@ -29,6 +29,7 @@ class ParagraphPlace:
     paragraph_start: int = -1
     paragraph_end: int = -1  # just behind its line break
     named_style: str = ""  # of the paragraph, such as HEADING_2
+    indents: dict[str, Any] = field(default_factory=dict, hash=False)  # the paragraph's own indentStart and indentFirstLine, if it has any
     in_table: bool = False
     in_code_block: bool = False  # one of Google's own, not a typed fence
     takes_headings: bool = False  # a "# " line written here becomes a heading, unless a code fence is open
@@ -62,7 +63,8 @@ def paragraph_at(
         for el in _iter_paragraph_elements([block]):
             bulleted = isinstance(el["paragraph"].get("bullet"), dict)
             level = int(el["paragraph"]["bullet"].get("nestingLevel") or 0) if bulleted else 0
-            named_style = str((el["paragraph"].get("paragraphStyle") or {}).get("namedStyleType") or "")
+            style = el["paragraph"].get("paragraphStyle") or {}
+            named_style = str(style.get("namedStyleType") or "")
             start, end = el.get("startIndex"), el.get("endIndex")
             if not (isinstance(start, int) and isinstance(end, int) and start <= index < end):
                 above_is_list_item = bulleted and named_style not in _HEADING_STYLES
@@ -90,6 +92,7 @@ def paragraph_at(
                 paragraph_start=start,
                 paragraph_end=end,
                 named_style=named_style,
+                indents={name: style[name] for name in ("indentStart", "indentFirstLine") if name in style},
                 in_table=in_table,
                 in_code_block=(in_code_block := any(first < index <= last for first, last in blocks)),
                 takes_headings=not in_table and not _keeps_marks_as_typed(doc) and not in_code_block,
