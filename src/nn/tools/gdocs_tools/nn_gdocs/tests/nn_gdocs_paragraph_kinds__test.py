@@ -387,15 +387,22 @@ def test_a_kind_that_someone_changes_back_during_the_write_is_unverified(google,
             ["number: Alpha words", "text: Beta words", "text: Here.", "text: Below."],
         ),
         ({"op": "append", "text": "\n- Alpha words\n- Beta words"}, ["text: Here.", "text: Below.", "bullet: Alpha words", "text: Beta words"]),
+        (None, ["text: Here.", "bullet: Alpha words", "text: Beta words", "text: Below."]),
     ],
-    ids=["replace_bullet", "insert_after_heading", "insert_before_number", "append_bullet"],
+    ids=["replace_bullet", "insert_after_heading", "insert_before_number", "append_bullet", "draft"],
 )
-def test_a_new_line_that_did_not_get_its_kind_is_unverified_and_named(google, apply, header, change, body) -> None:
+def test_a_new_line_that_did_not_get_its_kind_is_unverified_and_named(google, apply, run_command, tmp_path, header, change, body) -> None:
     doc = _doc(google, google.text("Here.\n"), header=header)
     _line_stays_normal_text(google, doc, "Beta words")
-    result = apply({"op": "replace", "find": "Above", "text": "Over"}, change)
+    if change:
+        result = apply({"op": "replace", "find": "Above", "text": "Over"}, change)
+    else:
+        draft = Path(run_command("doc_draft_save", google.doc_id, "--dir", str(tmp_path / "draft")).out["draft"])
+        draft.write_text(draft.read_text().replace("Above", "Over").replace("Here.\n", "Here.\n- Alpha words\n- Beta words\n"))
+        result = run_command("doc_draft_apply", str(draft))
     assert [f"{kind}: {words}" for kind, words in doc.lines()[1:] if words] == ["text: Over.", *body]
-    assert _statuses(result) == ["applied", "unverified"], result
+    statuses = _statuses(result)  # those of a draft are in no promised order
+    assert (statuses if change else sorted(statuses)) == ["applied", "unverified"], result
     assert (result.state, result.exit_code, result.out["changed"]) == ("partly_applied", 1, True), result
     warnings = result.out["warnings"]
     assert _says_that_the_words_are_in_the_doc(warnings, "Beta words") and not any("Alpha words" in warning for warning in warnings), result
