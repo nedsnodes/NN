@@ -254,7 +254,7 @@ def test_a_diff_gives_the_new_text_of_changed_files_and_the_names_of_deleted_one
     assert expert.resumed() == "session-1"
     (prompt,) = expert.prompts
     assert all(text in prompt for text in (RULES + "\nA new line.\n", "# A new page\n", FILES["docs/glossary.md"], "docs/glossary.md"))
-    assert "# Readme" not in prompt
+    assert "# Merge skill" not in prompt
 
 
 def test_after_a_diff_questions_go_to_the_newer_session(expert: World) -> None:
