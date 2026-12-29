@@ -9,11 +9,9 @@ import pytest
 
 from nn.operations.maintenance.tests.command_output__common import read_command_output
 from nn.operations.maintenance.transcript_sweep_timer_run.transcript_sweep_timer_run import (
-    MAX_FLAGS_POSTED,
     RECIPIENT,
     SENDER,
     TimerPaths,
-    build_judge_entry,
     run_transcript_sweep_timer_cli,
 )
 
@@ -191,12 +189,6 @@ def test_corrupt_seen_file_exits_2(tmp_path, capsys):
     paths.seen_file.write_text("[]")
     code, out = _run(paths, _Runner(), capsys=capsys)
     assert code == 2 and "delete it to start fresh" in out["reasons"][0]
-
-
-def test_build_judge_entry_caps_listed_flags(tmp_path):
-    flags = [{"kind": "needs_user_approval", "agent": "a", "time": "01:00Z", "what": "force-push", "excerpt": "x"}] * (MAX_FLAGS_POSTED + 2)
-    body = build_judge_entry(flags, tmp_path / "log.jsonl")
-    assert body.count("- needs_user_approval") == MAX_FLAGS_POSTED and "and 2 more" in body
 
 
 @pytest.mark.parametrize(
@@ -378,7 +370,8 @@ def test_flags_beyond_the_10_listed_are_counted_logged_and_not_sent_later(tmp_pa
     assert sum(branch in message for branch in branches) == 10
     rest = "\n".join(line for line in message.splitlines() if not any(branch in line for branch in branches))
     assert re.search(r"\b7\b", rest.replace(str(tmp_path), "")) and "transcript-sweep.jsonl" in message
-    assert len(_log(tmp_path)[0]["new_flags"]) == 17
+    (line,) = _log(tmp_path)
+    assert len(line["new_flags"]) == 17 and line["time"] in message  # by the time it is read, later runs have lines too
     assert _run(paths, gh, now=NOW + timedelta(minutes=5), capsys=capsys)[0] == 0 and len(gh.sent) == 1
 
 
