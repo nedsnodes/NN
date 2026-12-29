@@ -177,10 +177,10 @@ def _find_repeated_blocks(trees: dict[str, ast.Module]) -> Iterator[Repeat]:
     for shape, blocks in sorted(repeated, key=lambda item: -item[1][0].size):  # the largest first, so that its parts are left out
         if all(any(block.is_inside(larger) for others in kept for larger in others) for block in blocks):
             continue
-        kept.append(blocks)
         called_by_all, called = frozenset.intersection(*(b.calls for b in blocks)), frozenset.union(*(b.calls for b in blocks))
         if len(called_by_all) < MIN_SHARED_CALLS * len(called):
             continue
+        kept.append(blocks)
         functions = tuple(sorted(block.function for block in blocks))
         content_hash = hash_content(shape)
         yield Repeat(f"block {content_hash[:12]}: {' | '.join(functions)}", content_hash, functions, tuple(block.place for block in blocks), None)

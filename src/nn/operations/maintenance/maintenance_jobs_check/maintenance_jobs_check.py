@@ -107,7 +107,8 @@ class Check:
     def find_uninstalled_files(self) -> Iterator[Problem]:
         for file in self._list_unit_files("*.timer", "*.service", "NN_job.conf"):
             for installed in self.paths.units.rglob(file.name):
-                if installed.is_file() and installed.read_bytes() != file.read_bytes():
+                # systemctl enable makes links to the installed files, which are not copies of their own.
+                if installed.is_file() and not installed.is_symlink() and installed.read_bytes() != file.read_bytes():
                     yield Problem(
                         f"unit {installed}", f"{installed} isn't the same as {file}. Copy the repo's file there, and run systemctl --user daemon-reload."
                     )
