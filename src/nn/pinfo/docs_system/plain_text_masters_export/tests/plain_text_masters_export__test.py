@@ -182,6 +182,10 @@ def test_a_file_changed_only_in_git_is_reported_and_never_rewritten(setup: Setup
         assert (code, output["output_state"], output["changed"], output["files"]) == (0, "exported", True, [ONE])
         assert output["changed_only_in_git"] == []
         assert (setup.repo / ONE).read_text() == OLD
+        commit_all(setup.repo, "ONE as in its master")
+        (setup.repo / ONE).write_text("not committed\n")
+        assert setup.run()[1]["changed_only_in_git"] == [ONE]
+        assert (setup.repo / ONE).read_text() == "not committed\n"
 
 
 # Titles
