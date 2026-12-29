@@ -368,6 +368,7 @@ def test_the_logs_of_reviews_and_of_documentation_expert_count_with_their_tokens
         "output_tokens": 10_000,
         "reasoning_output_tokens": 5_000,
     }
+    half_usage = {key: count // 2 for key, count in gpt_usage.items()}
     gemini_usage = {
         "input_tokens": 100_000,
         "output_tokens": 20_000,
@@ -379,6 +380,8 @@ def test_the_logs_of_reviews_and_of_documentation_expert_count_with_their_tokens
         machine.gate_logs / "pull_request_review.jsonl",
         {**other_review, "family": "gemini", "model": "gemini-4-neon-high", "usage": gemini_usage},
         {**other_review, "family": "gpt", "model": "gpt-6.3-astra", "usage": gpt_usage, "cost_usd": 9.0},
+        # A cheaper model did the first pass, with half of the tokens.
+        {**other_review, "family": "gpt", "model": "gpt-6.3-astra", "usage": gpt_usage, "find_model": "gpt-6.2-sol", "find_usage": half_usage},
         {**other_review, "family": "claude", "model": MODEL, "usage": {}},
     )
     machine.write_log(
@@ -399,7 +402,7 @@ def test_the_logs_of_reviews_and_of_documentation_expert_count_with_their_tokens
     found = [(name, entry["uses"], entry["tokens_each"], entry["price"], entry["states"]) for name, entry in entries.items()]
     assert found == [
         ("code-review by claude", 3, 614, 2.75, {"approve": 1, "error": 1, "unusable answer": 1}),
-        ("code-review by gpt", 1, 1_010_000, 1.56, {"request_changes": 1}),
+        ("code-review by gpt", 2, 2_020_000, 1.56 + 0.975, {"request_changes": 2}),
         ("code-review by gemini", 1, 520_000, 0.66, {"request_changes": 1}),
         ("documentation_expert", 1, 4000, 0.5, {"answered": 1}),
     ]

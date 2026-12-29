@@ -39,7 +39,8 @@ from nn.design_to_main.code_review.tests.code_review_test_helpers__common import
 )
 
 MODELS = {"gpt": "gpt-6.3-astra", "gemini": "gemini-4-neon-high"}
-OUTCOME_FIELDS = ["family", "model", "output_state", "summary", "findings", "candidates", "wall_s", "usage", "problems"]
+FIND_MODELS = {"gpt": "gpt-6.2-sol", "gemini": "gemini-4-neon-high"}  # of the first pass
+OUTCOME_FIELDS = ["family", "model", "find_model", "find_usage", "output_state", "summary", "findings", "candidates", "wall_s", "usage", "problems"]
 
 
 class Setting:
@@ -136,7 +137,11 @@ def test_a_reviewer_runs_again_with_its_findings_and_only_the_second_answer_coun
     (outcome,) = setting.run(family, reviewers).reviewers
     assert (outcome.output_state, outcome.summary, outcome.findings, outcome.candidates) == ("approve", "Checked.", second["findings"], 2)
     assert outcome.usage == {"gpt": {"input_tokens": 400, "output_tokens": 28}, "gemini": {"total_tokens": 18}}[family]
+    assert outcome.find_usage == {"gpt": {"input_tokens": 200, "output_tokens": 14}, "gemini": {"total_tokens": 9}}[family]
     assert len(reviewers.calls) == 2
+    option = {"gpt": "-m", "gemini": "--model"}[family]
+    assert [values_after(call.argv, option) for call in reviewers.calls] == [[FIND_MODELS[family]], [MODELS[family]]]
+    assert (outcome.find_model, outcome.model) == (FIND_MODELS[family], MODELS[family])
     assert RULES.strip() not in reviewers.calls[0].request
     request = reviewers.calls[1].request
     assert "Suspect one." in request and "Suspect two." in request and "11" in request and "docs/a.md" in request
@@ -317,7 +322,7 @@ def test_codex_runs_in_bwrap_and_writes_only_to_its_login_folder(setting):
     assert any(review_folder == Path(source) or review_folder in Path(source).parents for source, _ in values_after(bwrap, "--ro-bind", 2))
     assert len(values_after(bwrap, "--bind", 2)) == 1 and not call.cwd.is_relative_to(codex_login_copy(call).parent)
     assert codex[1] == "exec" and codex[-1] == "-" and {"--ignore-user-config", "--ephemeral", "--json"} <= set(codex)
-    assert values_after(codex, "-m") == ["gpt-6.3-astra"] and len(values_after(codex, "--output-schema")) == 1
+    assert values_after(codex, "-m") == [FIND_MODELS["gpt"]] and len(values_after(codex, "--output-schema")) == 1
     assert {"model_reasoning_effort=high", "project_doc_max_bytes=0"} <= set(values_after(codex, "-c"))
     assert {"apps", "plugins"} <= set(values_after(codex, "--disable"))  # the ChatGPT account's connectors, such as Gmail
 
