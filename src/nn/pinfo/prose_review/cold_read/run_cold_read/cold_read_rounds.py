@@ -13,7 +13,7 @@ from dataclasses import asdict, dataclass, fields
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
-ROUNDS_LOG_NAME = "cold_read_rounds.jsonl"
+COLD_READ_ROUNDS_LOG = Path.home() / ".local" / "state" / "NN_logs" / "pinfo" / "prose_review" / "cold_read" / "cold_read_rounds.jsonl"
 ROOT_CAUSE_ROUND = 3
 ROOT_CAUSE_POINTER = (
     "This is at least your third read in a row of this doc that found problems. Before you change it or suggest changes, "
@@ -85,6 +85,7 @@ def add_cold_read_round(
         round=round_number,
         root_cause_named=round_number == ROOT_CAUSE_ROUND,
     )
+    log_file.parent.mkdir(parents=True, exist_ok=True)
     with log_file.open("a", encoding="utf-8") as log:
         log.write(json.dumps(asdict(read)) + "\n")
     return read

@@ -66,9 +66,9 @@ On such a machine each report, of a --file too, is also saved in the log of all 
 beside COLD_READ_SNAPSHOTS_DIR, as UTC-TIME__TITLE__READER.md. No later read replaces it. The reports hold the text of
 docs that aren't public, so never put them in Git.
 
-A read that saves a snapshot, has a context pack and is run by a named agent in a Claude session also adds a line to cold_read_rounds.jsonl
-beside COLD_READ_SNAPSHOTS_DIR, which counts the agent's reads in a row of a doc that find problems (cold_read_rounds.py). In
-the third one, next begins by naming the root-cause skill.
+A read that saves a snapshot, has a context pack and is run by a named agent in a Claude session also adds a line to the log of rounds,
+COLD_READ_ROUNDS_LOG, which counts the agent's reads in a row of a doc that find problems (cold_read_rounds.py). In the third
+one, next begins by naming the root-cause skill.
 
 The doc_change_list is raw: triage it (the cold-read skill, step 2) before applying it. Stdout is one JSON object.
 Exit 0 if the doc read clean (no findings), 1 if findings were written to the doc_change_list, 2 on any error,
@@ -108,7 +108,7 @@ from nn.common.nn_gdocs_run__common import NnGdocsError, run_nn_gdocs
 from nn.common.prompt_file__common import read_prompt_file
 from nn.pinfo.doc_header__common import is_tag_line
 from nn.pinfo.prose_review.cold_read.codex_reader_run import CODEX_MODEL_START, run_codex_reader
-from nn.pinfo.prose_review.cold_read.run_cold_read.cold_read_rounds import ROOT_CAUSE_POINTER, ROUNDS_LOG_NAME, add_cold_read_round
+from nn.pinfo.prose_review.cold_read.run_cold_read.cold_read_rounds import COLD_READ_ROUNDS_LOG, ROOT_CAUSE_POINTER, add_cold_read_round
 from nn.pinfo.prose_review.glossary_read__common import GlossaryReadError, build_glossary_pack, read_glossary
 from nn.pinfo.prose_review.suggestions_accept__common import accept_suggestions, split_at_suggestions
 
@@ -563,7 +563,15 @@ def build_run_cold_read_parser() -> ToolArgumentParser:
 
 
 def _run(
-    args: argparse.Namespace, *, runner: Runner, job_runner: JobRunner, nn_gdocs_bin: Path, pack_dir: Path, snapshots_dir: Path, warnings: list[str]
+    args: argparse.Namespace,
+    *,
+    runner: Runner,
+    job_runner: JobRunner,
+    nn_gdocs_bin: Path,
+    pack_dir: Path,
+    snapshots_dir: Path,
+    rounds_log: Path,
+    warnings: list[str],
 ) -> dict:
     glossary = read_glossary(RUN_COLD_READ_TOOL_NAME, account=args.account, nn_gdocs=nn_gdocs_bin, runner=runner, warnings=warnings)
     setup, codex_setup = read_mini_agent_setup(COLD_READ_SETUP_FILE), read_mini_agent_setup(COLD_READ_CODEX_SETUP_FILE)
@@ -599,7 +607,7 @@ def _run(
     )
     snapshot_file = snapshots_dir / f"{cold_read_text_snapshot['doc_id']}.json" if keeps_snapshot and cold_read_text_snapshot else None
     agent, session_id = os.environ.get("NN_AGENT_NAME"), os.environ.get("CLAUDE_CODE_SESSION_ID")
-    rounds_file = snapshots_dir.with_name(ROUNDS_LOG_NAME) if snapshot_file and not args.zero_context and agent and session_id else None
+    counts_rounds = snapshot_file and not args.zero_context and agent and session_id
     if args.dry_run:
         planned = [f"run the {r} reader ({len(briefs[r])} characters of brief)" for r in readers]
         planned += [f"write the {r} reader's brief to {cold_read_brief_file(args.doc_change_list_file, r)}" for r in readers]
@@ -609,8 +617,8 @@ def _run(
             planned.append(f"save a copy of each report in {snapshots_dir.with_name('cold_read_reports')}")
         if snapshot_file:
             planned.append(f"save what was read to {snapshot_file}")
-        if rounds_file:
-            planned.append(f"add a line for this read to {rounds_file}")
+        if counts_rounds:
+            planned.append(f"add a line for this read to {rounds_log}")
         return {**base, "output_state": "clean", "dry_run": True, "changed": True, "planned_actions": planned, "pack_sha256": pack.sha256}
 
     def run_reader(reader: str) -> dict:
@@ -695,10 +703,10 @@ def _run(
         }
         _write_mini_agent_file_atomically(snapshot_file, json.dumps(saved, indent=1, ensure_ascii=False) + "\n")
         result["snapshot_file"] = str(snapshot_file)
-        if rounds_file:
+        if counts_rounds:
             try:
                 names_root_cause = add_cold_read_round(
-                    rounds_file,
+                    rounds_log,
                     agent=agent,
                     session_id=session_id,
                     doc_id=cold_read_text_snapshot["doc_id"],
@@ -710,7 +718,7 @@ def _run(
                 ).root_cause_named
             except OSError as error:
                 warnings.append(
-                    f"the log of rounds, {rounds_file}, couldn't be read or written: {error.strerror or error}. So this read isn't counted among your reads in a row of this doc. "
+                    f"the log of rounds, {rounds_log}, couldn't be read or written: {error.strerror or error}. So this read isn't counted among your reads in a row of this doc. "
                     "The read itself counts, so don't run it again for this.\nTell prose_review_system_manager what failed, with SendMessage."
                 )
     # Said only now, when nothing can fail any more: after an error, an agent that read this would skip a read that it needs.
@@ -761,6 +769,7 @@ def run_cold_read_cli(
     nn_gdocs_bin: Path = NN_GDOCS_DEFAULT_BIN,
     pack_dir: Path = MINI_AGENT_PACK_DIR,
     snapshots_dir: Path = COLD_READ_SNAPSHOTS_DIR,
+    rounds_log: Path = COLD_READ_ROUNDS_LOG,
 ) -> int:
     parser = build_run_cold_read_parser()
     args = parser.parse_args(list(sys.argv[1:] if argv is None else argv))
@@ -772,7 +781,16 @@ def run_cold_read_cli(
         parser.error(f"--model: {check_mini_agent_model(args.model)}")
     warnings: list[str] = []
     try:
-        result = _run(args, runner=runner, job_runner=job_runner, nn_gdocs_bin=nn_gdocs_bin, pack_dir=pack_dir, snapshots_dir=snapshots_dir, warnings=warnings)
+        result = _run(
+            args,
+            runner=runner,
+            job_runner=job_runner,
+            nn_gdocs_bin=nn_gdocs_bin,
+            pack_dir=pack_dir,
+            snapshots_dir=snapshots_dir,
+            rounds_log=rounds_log,
+            warnings=warnings,
+        )
     except (RunColdReadError, GlossaryReadError, MiniAgentStartError) as exc:
         result = {"output_state": "error", "reasons": [str(exc)]}
     except Exception as exc:  # noqa: BLE001
