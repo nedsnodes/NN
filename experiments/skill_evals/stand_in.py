@@ -616,15 +616,16 @@ def shown(doc: dict) -> str:
     return text
 
 
-def lines_with(text: str, words: list[str]) -> list[str]:
-    """The lines that hold one of the words, each below its heading, as nn-gdocs read --lines_with prints them."""
-    wanted, printed, heading = [re.sub(r"\[\[|\]\]", "", word).lower() for word in words], [], None
+def lines_with(text: str, words: list[str]) -> tuple[list[str], str]:
+    """The lines that hold one of the words, and the same lines each below its heading, as nn-gdocs read --lines_with prints them."""
+    wanted, found, printed, heading = [re.sub(r"\[\[|\]\]", "", word).lower() for word in words], [], [], None
     for line in text.splitlines():
         if line.startswith("#"):
             heading = line
         if any(word in line.lower() for word in wanted):
+            found.append(line)
             printed += [heading, line] if heading not in (None, line) and heading not in printed else [line]
-    return printed
+    return found, "\n".join(printed)
 
 
 def change(doc: dict, op: str, find: str | None, text: str, mode: str, occurrence: int | None, dry_run: bool) -> dict:
@@ -777,6 +778,7 @@ def nn_gdocs() -> int:
     ):
         parser.add_argument(flag)
     parser.add_argument("--as_of")
+    parser.add_argument("--format", choices=("json", "text"))
     parser.add_argument("--lines_with", action="append")
     parser.add_argument("--occurrence", type=int)
     parser.add_argument("--tail-chars", type=int)
@@ -815,13 +817,19 @@ def nn_gdocs() -> int:
             text = wanted[0] if wanted else text
         elif args.tail_chars:
             text = text[-args.tail_chars :]
+        lines = {}
         if args.lines_with:
-            found = lines_with(text, args.lines_with)
-            print("nn-gdocs: --lines_with prints plain text on stdout; --format json gives JSON.", file=sys.stderr)
-            print(
-                "\n".join(found) if found else f"nn-gdocs: No line of {doc['title']!r} holds {args.lines_with[0]!r}.", file=sys.stdout if found else sys.stderr
-            )
-            return 0 if found else 1
+            found, text = lines_with(text, args.lines_with)
+            if not found:
+                print(f"nn-gdocs: No line of {doc['title']!r} holds {args.lines_with[0]!r}.", file=sys.stderr)
+            if args.format != "json":
+                print("nn-gdocs: --lines_with prints plain text on stdout; --format json gives JSON.", file=sys.stderr)
+                print(text)
+                return 0 if found else 1
+            lines = {"lines": found}
+        elif args.format == "text":
+            print(text)
+            return 0
         return say(
             {
                 "output_state": "ok",
@@ -835,8 +843,9 @@ def nn_gdocs() -> int:
                     for text in ([suggestion["old"]] if suggestion["deletes"] else []) + [suggestion["new"]]
                 ],
                 "comments": doc["comments"],
+                **lines,
             },
-            0,
+            0 if lines.get("lines", True) else 1,
         )
     if command in ("doc_versions_list", "doc_version_read"):  # one version: the text that the run started with
         version = {"version_id": "1", "time": utc(datetime.fromtimestamp((STATE / "case.json").stat().st_mtime, UTC) - timedelta(days=1))}

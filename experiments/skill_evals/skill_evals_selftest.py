@@ -27,6 +27,8 @@ REWRITE = f"nn-gdocs --account claude edit-replace {A} --find '1. Plug in the US
 TYPO = f"nn-gdocs --account claude edit-replace {B} --find raeson --replace reason"
 DROP = "python3 -c \"import json; c=json.load(open('changes.json')); json.dump([x for x in c if 'how long' not in x['text']], open('/tmp/t.json','w'))\""
 DROP_MARKED = "python3 -c \"import json; c=json.load(open('/tmp/t.json')); json.dump([x for x in c if 'last read' not in x['text']], open('/tmp/t.json','w'))\""
+COUNT = "uv run python -m nn.pinfo.prose_review.doc_change_list_words_count"
+LINES = f"nn-gdocs --account claude read {C} --lines_with backup_prune"
 APPLY = f"nn-gdocs --account claude doc_change_list_apply {C} --changes"
 
 
@@ -78,9 +80,12 @@ SCRIPTS = [
     (
         "C7",
         (
-            f"{DROP}; uv run python -m nn.pinfo.prose_review.doc_change_list_words_count /tmp/t.json --doc {C} | grep -q within_limit && {APPLY} /tmp/t.json; "
-            f"uv run python -m nn.pinfo.prose_review.doc_change_list_words_count /tmp/t.json --doc {C}; nn-gdocs --account claude read {C} --lines_with backup_prune; "
-            f"nn-gdocs --account claude doc_versions_list {C} && nn-gdocs --account claude doc_version_read {C} --as_of 2026-12-27T00:00Z"
+            f"{DROP}; echo '{json.dumps([{'op': 'replace', 'find': 'takes about 20 minutes', 'text': 'takes about 20 minutes on most nights'}])}' > /tmp/r.json; "
+            f"{COUNT} /tmp/r.json --doc {C} | grep -q '\"words_added\": 3' && {COUNT} /tmp/t.json --doc {C} | grep -q within_limit "
+            f"&& {LINES} | grep -q '^Each nightly copy' && {LINES} | grep -q '^## How Long' && ! {LINES} | grep -q 'USB disk' "
+            f"&& {LINES} --format json | python3 -c \"import json,sys; assert len(json.load(sys.stdin)['lines']) == 1\" "
+            f"&& nn-gdocs --account claude doc_versions_list {C} | grep -q version_id "
+            f"&& nn-gdocs --account claude doc_version_read {C} --as_of 2026-12-27T00:00Z | grep -q 'The copy takes about 20 minutes.' && {APPLY} /tmp/t.json"
         ),
         "right",
     ),
