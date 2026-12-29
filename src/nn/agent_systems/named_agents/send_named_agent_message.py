@@ -31,7 +31,7 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
-from typing import Any, NoReturn
+from typing import Any
 
 from nn.agent_systems.named_agents.named_agent_message_wake_hook import (
     HOOK_TIMEOUT_S,
@@ -41,6 +41,7 @@ from nn.agent_systems.named_agents.named_agent_message_wake_hook import (
     is_named_agent,
 )
 from nn.agent_systems.named_agents.named_agent_start_inputs import build_argparse_type, check_named_agent_start_argument
+from nn.common.command_frame__common import ToolArgumentParser
 from nn.common.prompt_file__common import read_prompt_file
 
 TOOL_NAME = "send_named_agent_message"
@@ -225,16 +226,9 @@ def parse_recipients(argument: str) -> list[str]:
     return list(dict.fromkeys(names))
 
 
-class SendNamedAgentMessageArgumentParser(argparse.ArgumentParser):
-    """argparse, with its error line starting with the tool's name."""
-
-    def error(self, message: str) -> NoReturn:
-        self.print_usage(sys.stderr)
-        self.exit(2, f"{TOOL_NAME}: error: {message}\n")
-
-
 def build_parser() -> argparse.ArgumentParser:
-    parser = SendNamedAgentMessageArgumentParser(
+    parser = ToolArgumentParser(
+        tool_name=TOOL_NAME,
         prog=COMMAND,
         description="Exit 0 if every recipient's session has the message, 1 if any refused it, 2 if it could not tell. "
         "Sends a message from a timer or tool to named agents running on this machine. Agents use SendMessage instead.",

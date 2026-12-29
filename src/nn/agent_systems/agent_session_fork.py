@@ -55,10 +55,10 @@ from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
-from typing import NoReturn
 
 from nn.agent_systems.named_agents.named_agent_session_record import find_claude_project_folder, find_newest_session_transcript
 from nn.common.claude_api_price__common import price_turn
+from nn.common.command_frame__common import ToolArgumentParser, print_tool_output
 from nn.identity_and_security.github_tokens__common import GITHUB_CREDENTIAL_VARIABLES
 
 AGENT_SESSION_FORK_TOOL_NAME = "agent_session_fork"
@@ -302,18 +302,10 @@ def fork_agent_session(
     return "forked"
 
 
-class AgentSessionForkArgumentParser(argparse.ArgumentParser):
-    """argparse, with its error line starting with the tool's name."""
-
-    def error(self, message: str) -> NoReturn:
-        self.print_usage(sys.stderr)
-        self.exit(2, f"{AGENT_SESSION_FORK_TOOL_NAME}: error: {message}\n")
-
-
 def build_agent_session_fork_parser() -> argparse.ArgumentParser:
-    parser = AgentSessionForkArgumentParser(
+    parser = ToolArgumentParser(
+        tool_name=AGENT_SESSION_FORK_TOOL_NAME,
         prog=AGENT_SESSION_FORK_COMMAND,
-        allow_abbrev=False,
         description=(
             "Exit 0 if the fork ran, 1 if claude reported an error, 2 if the fork could not be set up. Forks a warm agent "
             "session in a throwaway worktree and runs one prompt there, with GitHub (and, unless --allow-docs, Google Docs) cut off."
@@ -336,14 +328,6 @@ def build_agent_session_fork_parser() -> argparse.ArgumentParser:
     parser.add_argument("--dry-run", action="store_true", help="report the source and the command; write nothing")
     parser.add_argument("claude_arguments", nargs=argparse.REMAINDER, help="after --: more arguments for claude, e.g. -- --model sonnet")
     return parser
-
-
-def print_agent_session_fork_output(output: dict, summary: str | None = None) -> int:
-    if summary is not None:
-        print(f"{AGENT_SESSION_FORK_TOOL_NAME}: {' '.join(summary.split())}", file=sys.stderr)
-    json.dump(output, sys.stdout, indent=2, ensure_ascii=False)
-    sys.stdout.write("\n")
-    return AGENT_SESSION_FORK_EXIT_CODES.get(output["output_state"], 2)
 
 
 def main(
@@ -382,13 +366,13 @@ def main(
             )
         except AgentSessionForkError as error:
             output["reasons"].append(str(error))
-            return print_agent_session_fork_output(output, f"error: {error}")
+            return print_tool_output(AGENT_SESSION_FORK_TOOL_NAME, output, AGENT_SESSION_FORK_EXIT_CODES)
         output["output_state"] = state
-        return print_agent_session_fork_output(output, f"fork_failed: {output['reasons'][-1]}" if state == "fork_failed" else None)
+        return print_tool_output(AGENT_SESSION_FORK_TOOL_NAME, output, AGENT_SESSION_FORK_EXIT_CODES)
     except Exception as error:  # noqa: BLE001 - the required top-level catch: JSON error and exit 2
         reason = f"unexpected {type(error).__name__}: {error}. Check {paths.forks_folder} for a worktree left behind (git -C ~/NN worktree list)."
         output.update(output_state="error", reasons=[*output["reasons"], reason])
-        return print_agent_session_fork_output(output, f"error: {reason}")
+        return print_tool_output(AGENT_SESSION_FORK_TOOL_NAME, output, AGENT_SESSION_FORK_EXIT_CODES)
 
 
 if __name__ == "__main__":

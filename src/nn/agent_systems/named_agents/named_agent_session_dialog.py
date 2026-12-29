@@ -18,16 +18,15 @@ from __future__ import annotations
 
 import json
 import math
-import os
 import re
 import sys
-import tempfile
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 from zoneinfo import ZoneInfo
 
+from nn.common.atomic_file_write__common import write_file_atomically
 from nn.common.prompt_file__common import read_prompt_file
 from nn.common.transcript_read__common import SUBAGENT_REPORT_OPENING
 
@@ -269,23 +268,10 @@ def write_previous_dialog(transcript: Path, dialog_file: Path, *, has_note: bool
     dialog = read_session_dialog(transcript)
     text = format_previous_dialog(dialog, transcript, has_note=has_note)
     if text:
-        replace_private_file(dialog_file, text)
+        write_file_atomically(dialog_file, text, 0o600)  # readable only by its owner, like the transcript that it comes from
     else:
         dialog_file.unlink(missing_ok=True)
     return dialog, len(text)
-
-
-def replace_private_file(path: Path, text: str) -> None:
-    """Write text to path in one step, readable only by its owner, like the transcript that it comes from."""
-    path.parent.mkdir(parents=True, exist_ok=True)
-    with tempfile.NamedTemporaryFile("w", encoding="utf-8", dir=path.parent, prefix=f".{path.name}.", delete=False) as file:
-        temporary = Path(file.name)
-        try:
-            file.write(text)
-            file.flush()
-            os.replace(temporary, path)
-        finally:
-            temporary.unlink(missing_ok=True)
 
 
 if __name__ == "__main__":

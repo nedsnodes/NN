@@ -82,7 +82,6 @@ from nn.agent_systems.named_agents.named_agent_park_helper_start import (
     read_automatic_park_quiet_wait_s,
     start_named_agent_park_helper,
 )
-from nn.agent_systems.named_agents.named_agent_session_dialog import replace_private_file
 from nn.agent_systems.named_agents.named_agent_session_handoff_note import add_session_list_line, find_last_session_transcript, would_write_previous_dialog
 from nn.agent_systems.named_agents.named_agent_session_record import SessionPlan, find_newest_session_transcript, plan_session, write_session_record
 from nn.agent_systems.named_agents.named_agent_start_context import Runner
@@ -113,6 +112,7 @@ from nn.agent_systems.named_agents.named_agent_transcript_links import link_tran
 from nn.agent_systems.named_agents.named_agent_worktree_git_author_write import NamedAgentWorktreeGitAuthorError, write_named_agent_worktree_git_author
 from nn.agent_systems.named_agents.named_agent_worktree_refresh import refresh_named_agent_worktree
 from nn.agent_systems.named_agents.send_named_agent_alert import ALERTS_LOG_NAME, start_named_agent_alert
+from nn.common.atomic_file_write__common import write_file_atomically
 from nn.common.command_frame__common import ToolArgumentParser, print_tool_output
 
 NAMED_AGENT_START_EXIT_CODES = {"started": 0, "first_prompt_written": 0, "already_running": 1}
@@ -303,7 +303,7 @@ def write_named_agent_first_prompt(
         environment = build_named_agent_github_environment(name, account, paths, os.environ, run)
         session = SessionPlan("", previous_transcript=previous_transcript)
         prompt = build_named_agent_first_prompt(name, account, paths, session, environment, run, open_session_environment=os.environ)
-        replace_private_file(paths.first_prompt(name), prompt)
+        write_file_atomically(paths.first_prompt(name), prompt, 0o600)
     return previous_transcript
 
 

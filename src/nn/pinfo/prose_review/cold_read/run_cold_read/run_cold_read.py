@@ -98,11 +98,11 @@ from nn.agent_systems.mini_agents.mini_agent_start.mini_agent_start import (
     MiniAgentContextPack,
     MiniAgentSetup,
     MiniAgentStartError,
-    _write_mini_agent_file_atomically,
     check_mini_agent_model,
     read_mini_agent_setup,
     run_mini_agent_job,
 )
+from nn.common.atomic_file_write__common import write_file_atomically
 from nn.common.command_frame__common import ToolArgumentParser, print_tool_output
 from nn.common.nn_gdocs_run__common import NnGdocsError, run_nn_gdocs
 from nn.common.prompt_file__common import read_prompt_file
@@ -528,13 +528,13 @@ def _run(
             "wall_s": record.get("wall_s"),
             "brief_file": str(cold_read_brief_file(args.doc_change_list_file, reader)),
         }
-        _write_mini_agent_file_atomically(cold_read_brief_file(args.doc_change_list_file, reader), f"{packs[reader].text.rstrip()}\n\n{briefs[reader]}")
+        write_file_atomically(cold_read_brief_file(args.doc_change_list_file, reader), f"{packs[reader].text.rstrip()}\n\n{briefs[reader]}", 0o600)
         reply, log_file = record.get("result"), cold_read_log_file(snapshots_dir, read_at, target.title, reader)
         if isinstance(reply, str) and reply.strip():
             report_file, report = cold_read_report_file(args.doc_change_list_file, reader), build_cold_read_report(reader, target, reply)
-            _write_mini_agent_file_atomically(report_file, report)
+            write_file_atomically(report_file, report, 0o600)
             if snapshots_dir.is_dir():
-                _write_mini_agent_file_atomically(log_file, report)
+                write_file_atomically(log_file, report, 0o600)
             row["report_file"] = str(report_file)
         reader_rows.append(row)
         if findings is None and reader == excused:
@@ -555,7 +555,7 @@ def _run(
                     f"look for them in its report, {cold_read_report_file(args.doc_change_list_file, reader)}{lasting_copy}."
                 )
     changes, unplaced = build_doc_change_list(findings_by_reader, target, zero_context=args.zero_context)
-    _write_mini_agent_file_atomically(args.doc_change_list_file.resolve(), json.dumps(changes, indent=1, ensure_ascii=False) + "\n")
+    write_file_atomically(args.doc_change_list_file.resolve(), json.dumps(changes, indent=1, ensure_ascii=False) + "\n", 0o600)
     result = {
         **base,
         "readers": reader_rows,
@@ -578,7 +578,7 @@ def _run(
             "models": sorted({setups[reader].model for reader in findings_by_reader}),
             "context": base["context"],
         }
-        _write_mini_agent_file_atomically(snapshot_file, json.dumps(saved, indent=1, ensure_ascii=False) + "\n")
+        write_file_atomically(snapshot_file, json.dumps(saved, indent=1, ensure_ascii=False) + "\n", 0o600)
         result["snapshot_file"] = str(snapshot_file)
         if counts_rounds:
             try:

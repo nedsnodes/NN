@@ -127,7 +127,9 @@ def build_message(recipient: str, due: dict[str, dict[str, str]], wrong: dict[st
     if unreachable := sorted({*owners.values()} - {recipient, AGENT_TASK_UNCLAIMED_OWNER}):
         lines += [f"No program can message {' or '.join(unreachable)}: pass on what stands above about their rows."]
     if AGENT_TASK_UNCLAIMED_OWNER in owners.values():
-        lines += ["You don't have to do an unclaimed task or give it to anyone: agents pick it by the rules of agent_tasks__HLD, section 4."]
+        lines += [
+            'You don\'t have to do an unclaimed task or give it to anyone: agents pick it by the rules of agent_tasks__runbook, section "Picking a Task".'
+        ]
     return "\n".join(lines)
 
 
