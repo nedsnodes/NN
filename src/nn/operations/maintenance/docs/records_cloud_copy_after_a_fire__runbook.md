@@ -7,6 +7,7 @@ Parent: records\_cloud\_copy\_\_HLD (Drive only)
 # How to get NN's records back after a fire: the steps
 
 - When to read this: when ned-box, the Mac and their backup disks are all lost, and you need the agents' sessions, logs and experiments. If one of them still works, first look there: [file\_restore\_\_runbook](./file_restore__runbook.md), in the folder src/nn/operations/maintenance/docs of github.com/nedsnodes/NN, says how.
+- This works only once the `user` has set up the cloud copy (records\_cloud\_copy\_set\_up\_\_runbook (Drive only)) and a first upload has succeeded. Before that, there is nothing at Backblaze.
 - Who does it: the `user`, or someone who has what the `user` prepared for this case.
 - Done when: every pack is restored, and the cap is set and the master key replaced again (step 8).
 

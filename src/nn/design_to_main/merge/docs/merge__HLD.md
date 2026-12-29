@@ -6,9 +6,9 @@ Builds: NN's merge subsystem: the local gate script, the merge tool (pull\_reque
 
 Runbooks: the merge skill (.agents/skills/merge/SKILL.md)
 
-Read to use: [design\_to\_main\_\_AA](../../design_to_main__AA.md)
+To use or change merge, read: [design\_to\_main\_\_AA](../../design_to_main__AA.md)
 
-Read to change: design\_to\_main\_\_contract (Drive only) · [code\_review\_\_HLD](../../code_review/docs/code_review__HLD.md) · [github\_accounts\_and\_tokens\_\_HLD](../../../identity_and_security/docs/github_accounts_and_tokens__HLD.md) · test\_systems\_\_contract (Drive only)
+To change how merge itself works (its rules, code or tests), also read: design\_to\_main\_\_contract (Drive only) · [code\_review\_\_HLD](../../code_review/docs/code_review__HLD.md) · [github\_accounts\_and\_tokens\_\_HLD](../../../identity_and_security/docs/github_accounts_and_tokens__HLD.md) · test\_systems\_\_contract (Drive only)
 
 ---
 

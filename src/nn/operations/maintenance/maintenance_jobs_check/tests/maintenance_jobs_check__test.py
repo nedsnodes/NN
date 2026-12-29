@@ -95,6 +95,10 @@ class NedBox:
         self.units = self.home / ".config/systemd/user"
         self.repo = self.home / "NN"
         self.btrbk, self.timeshift = folder / "btrbk.log", folder / "timeshift"
+        self.apt_stamps, self.restart_mark = folder / "apt_periodic", folder / "reboot-required"
+        self.restart_mark_made = self.now
+        self.updates_result = "success"  # of the last run of apt-daily-upgrade.service
+        self.livepatch_exit_code = 1  # 0: the kernel needs a restart
         self.told = self.own / "maintenance-jobs-check-reported.json"
         self.timers: dict[str, float | None] = {}  # each listed timer, and the hours until its next run
         self.next_run_is_0: set[str] = set()  # the other way in which systemctl says that a timer has no next run
@@ -219,14 +223,35 @@ class NedBox:
     def tests_run(self, hours: float, sha: str) -> None:
         self.write(self.all_tests, json.dumps({"started_at": self.ago(hours).isoformat(), "main_sha": sha}))
 
-    def job_failures(self, *hours: float) -> None:
-        not_told = [f"{self.ago_in_local_time(age)} nn-job-{number} not told: the send's exit code was 2" for number, age in enumerate(hours)]
+    def not_told(self, job: str, hours: float) -> str:
+        return f"{self.ago_in_local_time(hours)} {job} not told: the send's exit code was 2"
+
+    def job_failures(self, *hours: float, other_job: tuple[float, ...] = (), told: float | None = None) -> None:
+        """Failures of nn-job-0 and of nn-job-1 that weren't told, one of nn-job-0 that was, the oldest first, and lines that are no problem."""
+        lines = [(age, self.not_told("nn-job-0", age)) for age in hours] + [(age, self.not_told("nn-job-1", age)) for age in other_job]
+        if told is not None:
+            lines.append((told, f"{self.ago_in_local_time(told)} nn-job-0 told"))
+        not_told = [line for _, line in sorted(lines, reverse=True)]
         self.write(self.own / "job-failures.log", *not_told, f"{self.ago_in_local_time(1)} nn-other failed", f"{self.ago_in_local_time(1)} nn-other told")
 
     def save_errors(self, *hours: float) -> None:
         """Errors whose text goes on over more lines."""
         errors = [f"{self.ago(age).isoformat()} some-session some-call CalledProcessError: git\nfatal: no such commit\n" for age in hours]
         self.write(self.own / "session_state_save_errors.log", *errors)
+
+    def apt_stamp(self, name: str, hours: float) -> None:
+        self.write(self.apt_stamps / name)
+        os.utime(self.apt_stamps / name, (self.ago(hours).timestamp(),) * 2)
+
+    def restart_pending(self, hours: float, *packages: str) -> None:
+        """A restart has been pending for this long. The last package that needs it wrote the file again an hour ago."""
+        self.restart_mark_made = self.ago(hours)
+        self.write(self.restart_mark, "*** System restart required ***")
+        os.utime(self.restart_mark, (self.ago(1).timestamp(),) * 2)
+        package_list = self.restart_mark.with_name("reboot-required.pkgs")
+        package_list.unlink(missing_ok=True)
+        if packages:
+            self.write(package_list, *packages)
 
     def refresh(self) -> None:
         """Everything has run, each job as long ago as it may."""
@@ -241,6 +266,9 @@ class NedBox:
         self.tests_run(100, self.main_sha())  # main hasn't changed since
         self.job_failures(WEEK_OF_HOURS + A_BIT)
         self.save_errors(WEEK_OF_HOURS + A_BIT)
+        self.apt_stamp("update-success-stamp", 3 * 24 - A_BIT)
+        self.apt_stamp("upgrade-stamp", 3 * 24 - A_BIT)
+        self.restart_pending(WEEK_OF_HOURS - A_BIT, "libc6")
         self.timers = {"nn-sweep.timer": A_BIT - 1, "nn-digest.timer": 20, "reminder.timer": None, "nn-of-another-repo.timer": None}
         source = self.repo / "src/nn/operations"
         for folder in (source / "sweep", self.units):
@@ -298,15 +326,28 @@ class NedBox:
             assert command[command.index("--from") + 1] == "maintenance-jobs-check"
             receiver = command[command.index("--to") + 1]
             assert receiver not in self.messages
+            assert receiver != "nn-leader" or "--can_wait" in command  # a program reaches nn-leader only so
             self.messages[receiver] = options["input"]
             program = f"send to {receiver}" if f"send to {receiver}" in self.failures else program
+        if "apt-daily-upgrade.service" in command and "updates" in self.failures:
+            program = "updates"
         failure = self.failures.get("prune" if "prune" in command and "prune" in self.failures else program)
         if isinstance(failure, Exception):
             raise failure
         if failure:
             return subprocess.CompletedProcess(command, *failure, "it failed")
         if sends:
-            return subprocess.CompletedProcess(command, 0, json.dumps({"sent": [receiver]}), "")
+            return subprocess.CompletedProcess(command, 0, json.dumps({"kept" if "--can_wait" in command else "sent": [receiver]}), "")
+        if program == "canonical-livepatch":
+            assert command == ["/snap/bin/canonical-livepatch", "kernel-upgrade-required"]
+            return subprocess.CompletedProcess(command, self.livepatch_exit_code, "", "")
+        if program == "stat":
+            assert "--format=%W" in command and str(self.restart_mark) in command
+            return subprocess.CompletedProcess(command, 0, f"{int(self.restart_mark_made.timestamp())}\n", "")
+        if "apt-daily-upgrade.service" in command:
+            assert command[:2] == ["systemctl", "show"] and {"--property=Result", "--value"} <= set(command)
+            assert "--user" not in command  # it is the system's service, and --user says success for one that it doesn't know
+            return subprocess.CompletedProcess(command, 0, f"{self.updates_result}\n", "")
         if program == "systemctl":
             assert "--user" in command
             if "show" in command:
@@ -331,13 +372,13 @@ class NedBox:
         """Run the command. It must mend nothing, and each new problem must be in the one message to the agent that it is for."""
         self.messages = {}
         before, told = self.files(), self.told.read_bytes() if self.told.exists() else None
-        paths = CheckPaths(home=self.home, btrbk_log=self.btrbk, timeshift_logs=self.timeshift)
+        paths = CheckPaths(home=self.home, btrbk_log=self.btrbk, timeshift_logs=self.timeshift, apt_stamps=self.apt_stamps, restart_mark=self.restart_mark)
         code = run_maintenance_jobs_check_cli(list(arguments), paths=paths, now=self.now, run=self.run)
         output = read_command_output("maintenance_jobs_check", code, *self.capsys.readouterr())
         assert self.files() == before
         if "new_problems" in output:
             assert set(output["new_problems"]) <= set(output["problems"])
-            receivers = {problem: "test_systems_manager" if ROUND_FOR_TESTS in problem else "maintenance_manager" for problem in output["new_problems"]}
+            receivers = {problem: self.receiver(problem) for problem in output["new_problems"]}
             assert set(self.messages) == (set() if arguments else set(receivers.values()))
             for receiver, message in self.messages.items():
                 assert {problem for problem in receivers if problem in message} == {problem for problem in receivers if receivers[problem] == receiver}
@@ -348,6 +389,14 @@ class NedBox:
         if arguments or (code == 2 and not self.one_send_fails()):
             assert (self.told.read_bytes() if self.told.exists() else None) == told
         return code, output
+
+    def receiver(self, problem: str) -> str:
+        """Whom a problem is for. A part that can't be looked at is for maintenance_manager, also if it is about a restart."""
+        if ROUND_FOR_TESTS in problem:
+            return "test_systems_manager"
+        restart_was_read = " restart" in problem and "stat" not in self.failures and "ivepatch" not in problem
+        kernel_was_read = "ivepatch" in problem and self.livepatch_exit_code == 0 and "canonical-livepatch" not in self.failures
+        return "nn-leader" if restart_was_read or kernel_was_read else "maintenance_manager"
 
     def one_send_fails(self) -> bool:
         return any(program.startswith("send to ") for program in self.failures)
@@ -379,6 +428,9 @@ def test_when_every_job_ran_within_its_limit_nothing_is_said(box: NedBox) -> Non
     box.merge(6 - A_BIT, 1)  # the tests of these commits aren't late yet
     (box.own / "job-failures.log").unlink()
     (box.own / "session_state_save_errors.log").unlink()
+    box.restart_pending(1)  # without a list of packages
+    box.restart_mark.unlink()
+    box.livepatch_exit_code = 2
     box.timers = {"nn-sweep.timer": None}  # systemd gives a timer no next run while its job runs
     box.next_run_is_0 = {"nn-digest.timer"}
     box.running = {"nn-sweep.timer", "nn-digest.timer"}
@@ -422,6 +474,13 @@ PROBLEMS: dict[str, tuple[Callable[[NedBox], object], str]] = {
     "the Mac's launchctl failed": (lambda box: box.mac_status(1, launchctl_works=False), "unknown"),
     "the Mac's NN isn't updated": (lambda box: box.push(1, "a merge conflict"), "a merge conflict"),
     "a worktree is gone": (lambda box: box.add_worktree("gone"), "worktree"),
+    "the system's updates failed": (lambda box: setattr(box, "updates_result", "exit-code"), "apt-daily-upgrade"),
+    "old lists of updates": (lambda box: box.apt_stamp("update-success-stamp", 3 * 24 + A_BIT), "update-success-stamp"),
+    "no lists of updates": (lambda box: (box.apt_stamps / "update-success-stamp").unlink(), "update-success-stamp"),
+    "old updates": (lambda box: box.apt_stamp("upgrade-stamp", 3 * 24 + A_BIT), "upgrade-stamp"),
+    "no updates": (lambda box: (box.apt_stamps / "upgrade-stamp").unlink(), "upgrade-stamp"),
+    "a restart is pending": (lambda box: box.restart_pending(WEEK_OF_HOURS + A_BIT), "restart"),
+    "only the kernel needs a restart": (lambda box: (box.restart_mark.unlink(), setattr(box, "livepatch_exit_code", 0)), "ivepatch"),
 }
 
 
@@ -449,6 +508,10 @@ UNREADABLE: dict[str, tuple[Callable[[NedBox], object], str]] = {
     "no push log": (lambda box: (box.mac / "logs/mac-transcripts-push.log").unlink(), "mac-transcripts-push.log"),
     "code that isn't Python": (lambda box: box.add_code("orders", "a", "(", file="broken.py"), "broken.py"),
     "the digest's rounds aren't JSON": (lambda box: box.write(box.own / "failed-calls-digest-rounds.jsonl", "{half"), "digest"),
+    "systemctl can't show the updates": (lambda box: box.failures.update({"updates": (1, "")}), "apt-daily-upgrade"),
+    "stat fails": (lambda box: box.failures.update({"stat": (1, "")}), "reboot-required"),
+    "Livepatch fails": (lambda box: setattr(box, "livepatch_exit_code", 3), "ivepatch"),
+    "no Livepatch": (lambda box: box.failures.update({"canonical-livepatch": FileNotFoundError("canonical-livepatch")}), "ivepatch"),
     "a sweep that isn't JSON": (lambda box: box.write(box.own / "transcript-sweep.jsonl", "{half"), "transcript-sweep.jsonl"),
 }
 
@@ -462,13 +525,16 @@ def test_what_cannot_be_looked_at_is_a_problem_and_the_rest_is_still_checked(box
     if timers_are_readable:
         box.timers.pop("nn-digest.timer")
     box.btrbk_success(5)
+    box.apt_stamp("upgrade-stamp", 100)
+    if name != "ivepatch":
+        box.livepatch_exit_code = 0
     box.fetch(50)
     box.add_worktree("gone")
     if name != "mac-status.txt":
         box.mac_status(1, exit_code=3)
     together = box.new_problems()
     assert set(alone) <= set(together)
-    others = ["btrbk", "ned-box-records-fetch.log"]
+    others = ["btrbk", "ned-box-records-fetch.log", "upgrade-stamp", "ivepatch"]
     others += ["nn-digest.timer"] if timers_are_readable else []
     others += [] if {"git", "prune"} & box.failures.keys() else ["worktree"]
     others += [] if name == "mac-status.txt" else ["nn-mac-programs-update"]
@@ -510,23 +576,65 @@ def test_a_problem_is_told_again_after_a_week_or_when_it_comes_back(box: NedBox)
         box.timers["nn-sweep.timer"] = -5 - 24 * day
         if day == 4:
             box.timers["nn-sweep.timer"] = 1  # mended, for one day
-        told.append(sorted("digest" if "digest" in problem else "sweep" for problem in box.new_problems()))
-        assert len(box.check()[1]["problems"]) == (1 if day == 4 else 2)
+        box.apt_stamp("upgrade-stamp", 80 + 24 * day)
+        problems = box.new_problems()
+        told.append([name for name in ("digest", "nn-sweep", "upgrade-stamp") if any(name in problem for problem in problems)])
+        assert len(box.check()[1]["problems"]) == (2 if day == 4 else 3)
         box.now += DAY + timedelta(minutes=1)
-    assert told == [["digest", "sweep"], [], [], [], [], ["sweep"], [], ["digest"], []]
+    assert told == [["digest", "nn-sweep", "upgrade-stamp"], [], [], [], [], ["nn-sweep"], [], ["digest", "upgrade-stamp"], []]
 
 
 def test_what_is_told_together_and_what_apart(box: NedBox) -> None:
-    box.job_failures(30, 2)
+    box.job_failures(WEEK_OF_HOURS - 1, 30, 2, other_job=(5,))
     box.save_errors(5)
     box.add_worktree("one")
-    assert len(box.new_problems()) == 4
-    box.job_failures(30, 2, 1)
-    box.save_errors(5, 1)
+    problems = box.new_problems()
+    assert len(problems) == 4
+    [problem] = [problem for problem in problems if "nn-job-0" in problem]
+    last = box.not_told("nn-job-0", 2)
+    assert last in problem and re.search(r"\b3\b", problem.replace(last, "")), problem
+    box.now += timedelta(hours=2)
+    box.refresh()
+    box.job_failures(WEEK_OF_HOURS + 1, 32, 4, other_job=(7,))
+    box.save_errors(7)
+    assert box.new_problems() == []  # the oldest line doesn't count any more, but none was added
+    box.job_failures(WEEK_OF_HOURS + 1, 32, 4, 1, other_job=(7,))
+    box.save_errors(7, 1)
     box.add_worktree("two")
     problems = box.new_problems()
-    assert sorted("nn-job-2" in problem for problem in problems) == [False, True]
+    assert sorted("nn-job-0" in problem for problem in problems) == [False, True]
     assert sum("session_state_save_errors.log" in problem for problem in problems) == 1
+
+
+def test_failures_from_before_a_job_was_told_do_not_count(box: NedBox) -> None:
+    box.job_failures(30, 20, other_job=(25,))
+    assert len(box.new_problems()) == 2
+    box.job_failures(30, 20, other_job=(25,), told=10)
+    [problem] = box.check()[1]["problems"]
+    assert "nn-job-1" in problem
+    box.job_failures(30, 20, 5, other_job=(25,), told=10)
+    [problem] = box.new_problems()
+    last = box.not_told("nn-job-0", 5)
+    assert last in problem and not re.search(r"\b3\b", problem.replace(last, "")), problem
+
+
+@pytest.mark.parametrize("failing", ["maintenance_manager", "nn-leader"])
+def test_a_restart_is_told_to_nn_leader_alone_in_one_message(box: NedBox, failing: str) -> None:
+    box.digest(30)
+    box.livepatch_exit_code = 0
+    box.restart_pending(WEEK_OF_HOURS + 12, "linux-base", "libc6", "linux-base")  # made on the 21st in UTC, and on the 20th in Pacific time
+    box.failures[f"send to {failing}"] = (2, "")
+    code, output = box.check()
+    assert (code, output["output_state"], output["changed"]) == (2, "error", True) and output["reasons"]
+    assert set(box.messages) == {"maintenance_manager", "nn-leader"}
+    message = box.messages["nn-leader"]
+    assert [message.count(package) for package in ("linux-base", "libc6")] == [1, 1]
+    assert re.search(r"\b20\b", message) and not re.search(r"\b21\b", message), message
+    box.failures.clear()
+    assert len(box.new_problems()) == (2 if failing == "nn-leader" else 1)
+    assert set(box.messages) == {failing}
+    box.restart_pending(WEEK_OF_HOURS + 12, "linux-base", "libc6", "linux-base", "dbus")
+    assert box.new_problems() == []  # one more package is no new problem
 
 
 @pytest.mark.parametrize(

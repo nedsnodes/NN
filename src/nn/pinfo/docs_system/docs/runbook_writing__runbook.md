@@ -2,7 +2,7 @@ Owner: docs_manager
 
 Parent: [docs\_system\_\_AA](../docs_system__AA.md)
 
-Read to use: [AA\_writing\_\_runbook](./AA_writing__runbook.md) · [HLD\_writing\_\_runbook](./HLD_writing__runbook.md) · [tool\_and\_meta\_tool\_writing\_\_AA](../../../tools/tool_and_meta_tool_writing__AA.md) · [naming\_\_AA](../../naming__AA.md)
+To use or change docs\_system, read: [AA\_writing\_\_runbook](./AA_writing__runbook.md) · [HLD\_writing\_\_runbook](./HLD_writing__runbook.md) · [tool\_and\_meta\_tool\_writing\_\_AA](../../../tools/tool_and_meta_tool_writing__AA.md) · [naming\_\_AA](../../naming__AA.md)
 
 ---
 
