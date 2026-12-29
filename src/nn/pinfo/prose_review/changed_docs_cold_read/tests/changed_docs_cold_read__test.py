@@ -982,6 +982,7 @@ def test_run_waits_for_a_run_quick_that_is_going(world):
 
 
 def test_count_only_logs_each_doc_once_for_each_change_and_leaves_it_to_be_read(world):
+    """Each run counts on from the one before, as if that one had read the doc."""
     world.add_doc("a__notes", 48)
     world.add_doc("b__notes", 72, quick_read_text=f"{OLD_LINE}\n{lines('b__notes', 40)}")
     world.activity["a__notes"] = activity(120, user_changed=120)
@@ -1003,6 +1004,6 @@ def test_count_only_logs_each_doc_once_for_each_change_and_leaves_it_to_be_read(
     assert [datetime.fromisoformat(line["at"]) for line in logged] == [world.now] * 2
     assert count(15) == []
     world.edit("b__notes", "more", 24)
-    assert count(120) == [("b__notes", 56, False)] and len(log.read_text().splitlines()) == 3
+    assert count(120) == [("b__notes", 24, False)] and len(log.read_text().splitlines()) == 3
     assert [world.read_snapshot(name) for name in world.texts] == snapshots
     assert world.run_quick(minutes_later=15)[0] == 0 and world.docs_read("quick") == ["a__notes", "b__notes"]
