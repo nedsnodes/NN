@@ -46,8 +46,8 @@ from nn.common.command_frame__common import ToolArgumentParser, print_tool_outpu
 from nn.common.json_file__common import append_json_line
 from nn.common.reviewed_items__common import RoundResult
 from nn.operations.maintenance.failed_calls_digest.failed_calls_digest_pace__common import SIGNS_WAIT, DigestPace, DigestPaths, is_over
-from nn.operations.maintenance.reported_items__common import read_reported_items
 from nn.operations.maintenance.recurrence_patterns.recurrence_patterns import SignPaths, search_and_count
+from nn.operations.maintenance.reported_items__common import read_reported_items
 from nn.operations.maintenance.transcript_sweep.transcript_sweep import (
     FailedCall,
     default_roots,
@@ -229,7 +229,8 @@ def classify(tool: str, error: str) -> tuple[str, str]:
     if code := _EXIT_CODE.match(error):
         body = error[code.end() :].strip(" ⏎")
         # The end of our tools' JSON output is the same for every state. Most tools print "TOOL: STATE: reason" before it.
-        before, *output = _TOOL_OUTPUT_START.split(body, maxsplit=1)
+        # If the result goes on after that output, a later command of the same call failed.
+        before, *output = _TOOL_OUTPUT_START.split(body, maxsplit=1) if body.endswith("}") else [body]
         if output and not before.strip():
             state, reason = output[0].split('"', 1)[0], _REASON.search(output[0])
             before = f"{state}: {reason.group(1)}" if reason else state
@@ -499,14 +500,16 @@ def send_message(message: Message, paths: DigestPaths, run: Runner, result: dict
     result.update({"output_state": "error", "reasons": [reason]})
 
 
-def search_signs_if_due(paths: DigestPaths, pace: DigestPace, now: datetime, dry_run: bool, message: Message, result: dict[str, Any]) -> None:
+def search_signs_if_due(
+    paths: DigestPaths, pace: DigestPace, now: datetime, job_runner: JobRunner, dry_run: bool, message: Message, result: dict[str, Any]
+) -> None:
     """Once a day, from the moment where the last search ended, so that no hit counts twice."""
     last = pace.find_last_signs_search()
     if last and not is_over(last + SIGNS_WAIT, now):
         return
     signs = SignPaths(paths.home, paths.signs_file)
     try:
-        entry, result["sign_hits"] = search_and_count(signs, last or now - SIGNS_WAIT, now, dry_run)
+        entry, result["sign_hits"] = search_and_count(signs, last or now - SIGNS_WAIT, now, dry_run, job_runner)
     except Exception as error:  # noqa: BLE001 - the digest must go out without the signs
         problem = f"The search for recurrence patterns failed: {type(error).__name__}: {error}"
         result["warnings"].append(problem)
@@ -547,7 +550,7 @@ def run_failed_calls_digest(paths: DigestPaths, now: datetime, hours: int | None
     is_search = hours is not None or is_over(pace.find_wait_end(), now)
     if is_search:
         round_result = search_failed_calls(paths, pace, now, hours, job_runner, dry_run, message, result)
-    search_signs_if_due(paths, pace, now, dry_run, message, result)  # whatever the pace says, because it asks no model
+    search_signs_if_due(paths, pace, now, job_runner, dry_run, message, result)  # whatever the pace says
     report_events(paths, now, run, dry_run, message, result)
     is_logged = is_search or "sign_hits" in result
     if is_logged:

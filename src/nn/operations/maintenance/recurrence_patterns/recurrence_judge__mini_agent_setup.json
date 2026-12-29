@@ -1,0 +1,7 @@
+{
+  "kind": "recurrence-judge",
+  "model": "claude-sonnet-5-6",
+  "files": ["src/nn/operations/maintenance/recurrence_patterns/recurrence_judge__prompt.md"],
+  "tools": [],
+  "timeout_s": 400
+}

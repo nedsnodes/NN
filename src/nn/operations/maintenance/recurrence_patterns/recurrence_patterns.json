@@ -314,5 +314,274 @@
     "but_not": "short test summary info|\\b\\d+ (passed|failed)\\b.* in [\\d.]+s",
     "known_case": "2026-12-10T23:07:50",
     "fix_cost": 5
+  },
+  {
+    "id": "commit_by_wrong_author",
+    "problem": "Named agents' commits went out under another account's name, and the agents had to re-author them by hand.",
+    "report": "PR 39",
+    "owner": "git_and_github_manager",
+    "fixed": "2026-12-09T01:53:54Z",
+    "kinds": [
+      "RUN"
+    ],
+    "pattern": "commit [^|;&]*--reset-author",
+    "but_not": "",
+    "known_case": "2026-12-09T01:38:04",
+    "question": "Is the agent re-authoring its own commit because the checkout's git config gave it the wrong author?"
+  },
+  {
+    "id": "markdown_escapes_in_instructions",
+    "problem": "The agents' exported instruction files held Google's Markdown escapes such as \\~/ and \\_\\_, which agents can copy into commands.",
+    "report": "PR 66",
+    "owner": "agent_instructions_manager",
+    "fixed": "2026-12-09T03:44:25Z",
+    "kinds": [
+      "OUT"
+    ],
+    "pattern": "exported to \\\\~/\\.config/nn-agents/[a-z\\\\_-]+instructions\\.md",
+    "but_not": "",
+    "known_case": "2026-12-09T03:37:31",
+    "question": "Does a file in ~/.config/nn-agents hold Markdown escapes such as \\~ or \\_\\_ here? Answer no if only the Google Doc or another export holds them."
+  },
+  {
+    "id": "review_waits_long",
+    "problem": "Three PRs waited up to 55 minutes for a review because the reviewer never received the requests.",
+    "report": "PR 67",
+    "owner": "code_review_system_manager",
+    "fixed": "2026-12-09T03:50:38Z",
+    "kinds": [
+      "SAY"
+    ],
+    "pattern": "(hasn't|has not|still)[^.]{0,80}review[^.]{0,80}\\d+ (minutes|hours)",
+    "but_not": "",
+    "known_case": "2026-12-09T03:23:55",
+    "question": "Does the agent say that a certain pull request has been waiting for a review for 25 minutes or more?"
+  },
+  {
+    "id": "instructions_overwritten",
+    "problem": "The instructions drift check, run on the Mac with --apply, overwrote the Mac's CLAUDE.md with ned-box's text.",
+    "report": "PR 80",
+    "owner": "maintenance_manager",
+    "fixed": "2026-12-10T01:02:34Z",
+    "kinds": [
+      "SAY"
+    ],
+    "pattern": "(overwr(ote|itten).{0,120}(CLAUDE|GEMINI|AGENTS)\\.md|(CLAUDE|GEMINI|AGENTS)\\.md.{0,120}overwr(ote|itten))",
+    "but_not": "",
+    "known_case": "2026-12-10T00:43:14",
+    "question": "Does the agent say that a tool has overwritten an instruction file with the wrong text?"
+  },
+  {
+    "id": "process_runs_old_code",
+    "problem": "The resume daemon woke code-review-manager with old start code, so it came up as the shared nn-claude account instead of with its own GitHub App, and no error was shown.",
+    "report": "PR 133",
+    "owner": "agent_systems_manager",
+    "fixed": "2026-12-11T00:26:13Z",
+    "kinds": [
+      "SAY"
+    ],
+    "pattern": "(daemon|service|timer|session|server|watcher).{0,120}(still (running|using|on)|kept|loaded|was running).{0,40}(old|stale|earlier|previous) (\\w+ )?code",
+    "but_not": "",
+    "known_case": "2026-12-11T00:16:52",
+    "question": "Does the agent say that a long-running NN process, such as a daemon or a timer's service, did something wrong because it still ran old code?"
+  },
+  {
+    "id": "agy_tool_denied",
+    "problem": "Gemini, run through headless agy, gave no answer on 4 of 20 PR reviews.",
+    "report": "PR 141, PR 165",
+    "owner": "code_review_system_manager",
+    "fixed": "2026-12-12T16:40:34Z",
+    "kinds": [
+      "FAIL",
+      "OUT"
+    ],
+    "pattern": "no JSON answer.{0,200}that headless mode cannot prompt for",
+    "but_not": "",
+    "known_case": "2026-12-11T01:03:57",
+    "question": "Did a review by agy (Gemini) give no answer because a tool was denied?"
+  },
+  {
+    "id": "park_refused_after_merge",
+    "problem": "named_agent_park refused to park agents over local commits whose pull requests had already been squash-merged, and told them to push the commits again.",
+    "report": "PR 302",
+    "owner": "agent_systems_manager",
+    "fixed": "2026-12-25T05:14:41Z",
+    "kinds": [
+      "SAY"
+    ],
+    "pattern": "[Pp]ark[^.\\n]{0,60}(refus|block).{0,200}(commit|branch)",
+    "but_not": "",
+    "known_case": "2026-12-25T04:26:10",
+    "question": "Does the agent say that its own parking was refused over commits that had already been merged, or that it thinks were merged, through a pull request? Answer no if the work was never merged, or if the text is about changing the park tool."
+  },
+  {
+    "id": "agent_in_users_Chrome",
+    "problem": "An agent worked in the user's own Chrome, taking their cursor, although the user had said on 2026-12-11 that agents should use Brave.",
+    "report": "PR 324",
+    "owner": "user_experience_manager",
+    "fixed": "2026-12-25T05:51:15Z",
+    "kinds": [
+      "SAY"
+    ],
+    "pattern": "\\bin your Chrome\\b",
+    "but_not": "",
+    "known_case": "2026-12-25T05:07:24",
+    "question": "Does the agent say that it is working or has just worked in the user's own Chrome? Answer no if the text says that the user agreed to Chrome for this job, or if the agent only offers to or asks."
+  },
+  {
+    "id": "doc_ID_called_a_leak",
+    "problem": "Code reviewers blocked pull requests because a Google Doc or Drive ID was in the public repo, although the user had ruled that these IDs are safe to share.",
+    "report": "PR 289",
+    "owner": "code_review_system_manager",
+    "fixed": "2026-12-25T00:59:54Z",
+    "kinds": [
+      "SAY"
+    ],
+    "pattern": "(private|leak).{0,80}(Drive|[Dd]oc|[Dd]ocument|[Ff]older) (file )?IDs?\\b",
+    "but_not": "",
+    "known_case": "2026-12-24T19:33:20",
+    "question": "Does the agent say that a review objected to the ID of a Google Doc or Drive folder in a pull request, or that such an ID in the repo is a leak to be fixed?"
+  },
+  {
+    "id": "user_given_doc_without_cold_read",
+    "problem": "Agents asked the user to read docs that hadn't been cold-read, so the user met text that made little sense and had to ask for the cold read.",
+    "report": "PR 261, PR 266, PR 269, PR 273",
+    "owner": "prose_review_system_manager",
+    "fixed": "2026-12-24T20:34:09Z",
+    "kinds": [
+      "USER"
+    ],
+    "pattern": "((did you|didn.t|has this( be)?|has my [a-z ]{1,20}needs?|needs?( a)?|be) cold.?read|[Cc]old.?read this)",
+    "but_not": "<cross-session-message|<agent-message|the user did not type it|This session is being continued|^Base directory for this skill|<task-notification>",
+    "known_case": "2026-12-23T02:20:10",
+    "question": "Does the user ask whether a doc that they were given has been cold-read, or tell the agent to cold-read a doc that it had already given them? Answer no if the message is from another agent or a program."
+  },
+  {
+    "id": "user_approves_header_change",
+    "problem": "On #suggest docs, changes to the header lines became suggestions that the user had to approve one by one.",
+    "report": "PR 265",
+    "owner": "docs_manager",
+    "fixed": "2026-12-24T20:00:51Z",
+    "kinds": [
+      "USER"
+    ],
+    "pattern": "approve.{0,40}(header|meta-?data)",
+    "but_not": "<cross-session-message|<agent-message|the user did not type it|This session is being continued|^Base directory for this skill|<task-notification>",
+    "known_case": "2026-12-24T19:14:37",
+    "question": "Does the user say that they don't want to approve changes to the header or the metadata of a doc, or complain that they had to? Answer no if the message is from another agent or a program."
+  },
+  {
+    "id": "needless_permission_question",
+    "problem": "Agents asked the user for permission for things that they were already allowed to do.",
+    "report": "PR 354",
+    "owner": "agent_instructions_manager",
+    "fixed": "2026-12-25T06:36:40Z",
+    "kinds": [
+      "USER"
+    ],
+    "pattern": "^.{0,250}([Ww]hy did you ask me|([Dd]on't|[Nn]o need to) (need to |have to )?ask)",
+    "but_not": "<cross-session-message|<agent-message|the user did not type it|This session is being continued|^Base directory for this skill|<task-notification>",
+    "known_case": "2026-12-25T04:25:14",
+    "question": "Does the user tell an agent that it asked them for a permission or an approval that it didn't need? Answer no if the message is from another agent or a program, or is a file of instructions."
+  },
+  {
+    "id": "page_without_URL",
+    "problem": "Agents asked the user to open or review a page without giving its URL, so the user had to ask for it again and again.",
+    "report": "PR 362",
+    "owner": "agent_instructions_manager",
+    "fixed": "2026-12-25T06:52:33Z",
+    "kinds": [
+      "USER"
+    ],
+    "pattern": "([Gg]ive me (the|a) (clickable )?([Uu][Rr][Ll]|link)|[Pp]ut the ([Uu][Rr][Ll]|link)|^URL( for| of|\\.))",
+    "but_not": "<cross-session-message|<agent-message|the user did not type it|This session is being continued|^Base directory for this skill|<task-notification>",
+    "known_case": "2026-12-25T06:30:11",
+    "question": "Does the user ask an agent for the URL or the link of a page that they are to open or review? Answer no if the message is from another agent or a program."
+  },
+  {
+    "id": "credential_printed_in_transcript",
+    "problem": "An agent printed nn-claude's live GitHub token into its transcript on ned-box.",
+    "report": "PR 448",
+    "owner": "identity_and_security_manager",
+    "fixed": "2026-12-26T00:02:32Z",
+    "kinds": [
+      "RUN",
+      "SAY"
+    ],
+    "pattern": "(printed|leaked|exposed)[^.]{0,120}(TOKEN|token|API key|PAT)\\b[^.]{0,160}transcript",
+    "but_not": "",
+    "known_case": "2026-12-10T00:35:41",
+    "question": "Does the agent report that it, or another agent, printed a token or a key into a transcript? Answer no if it only checks, plans or tests something about this."
+  },
+  {
+    "id": "user_comment_unanswered",
+    "problem": "Comments that the user left on docs went unanswered, one of them from December 9 to December 25.",
+    "report": "PR 504",
+    "owner": "docs_manager",
+    "fixed": "2026-12-26T06:03:54Z",
+    "kinds": [
+      "SAY"
+    ],
+    "pattern": "(missed|overlooked|never answered|hadn't answered|not answered)[^.]{0,40}comments?\\b",
+    "but_not": "",
+    "known_case": "2026-12-25T22:53:35",
+    "question": "Does the agent say that a comment by the user on a doc was missed or stayed without an answer?"
+  },
+  {
+    "id": "literal_link_brackets",
+    "problem": "nn-gdocs didn't make a link for the title of a doc that exists; once it wrote [[agent_tasks__list]] with its brackets into two docs without a warning.",
+    "report": "PR 614, PR 641",
+    "owner": "tools_manager",
+    "fixed": "2026-12-26T22:59:15Z",
+    "kinds": [
+      "SAY"
+    ],
+    "pattern": "(\\[\\[[A-Za-z0-9_]+\\]\\].{0,60}brackets|brackets are literal)",
+    "but_not": "",
+    "known_case": "2026-12-26T21:56:41",
+    "question": "Does the agent say that a link such as [[TITLE]] stayed in a doc as literal brackets?"
+  },
+  {
+    "id": "handoff_lists_finished_job",
+    "problem": "An old handoff doc still listed a finished job as open, so an agent took it up again and asked for an approval that it already had.",
+    "report": "PR 644",
+    "owner": "agent_systems_manager",
+    "fixed": "2026-12-26T22:33:22Z",
+    "kinds": [
+      "SAY"
+    ],
+    "pattern": "(hand-?off doc|handoff note).{0,60}still (listed|lists|says|said|names|named)",
+    "but_not": "",
+    "known_case": "2026-12-26T22:18:01",
+    "question": "Does the agent say that it took up, or nearly took up, a job that was already finished because its handoff doc or handoff note still listed it as open?"
+  },
+  {
+    "id": "job_started_before_network",
+    "problem": "Timer jobs that had missed a run started as soon as ned-box booted, before the network was up, and failed.",
+    "report": "PR 666, PR 668",
+    "owner": "maintenance_manager",
+    "fixed": "2026-12-26T23:39:51Z",
+    "kinds": [
+      "FAIL",
+      "OUT"
+    ],
+    "pattern": "(unable to access '[^']*': Could not resolve host: |\\[Errno -3\\] Temporary failure in name resolution)",
+    "but_not": "",
+    "known_case": "2026-12-26T10:00:12",
+    "question": "Did a program that a timer or a service started fail because the network wasn't there yet just after the computer started? Answer no if an agent ran the program by hand, or if a test did."
+  },
+  {
+    "id": "PAC_left_as_suggestion",
+    "problem": "Agents left pre-approved changes as suggestions on #suggest docs, so the user had to click through many that needed no approval.",
+    "report": "PR 658",
+    "owner": "docs_manager",
+    "fixed": "2026-12-27T00:00:05Z",
+    "kinds": [
+      "USER"
+    ],
+    "pattern": "suggest.*click through",
+    "but_not": "",
+    "known_case": "2026-12-26T23:01:33",
+    "question": "Does the message say that the user was asked to accept suggestions that needed no approval (PAC) and that should have been made as direct edits?"
   }
 ]
