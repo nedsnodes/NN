@@ -21,6 +21,7 @@ from nn.common.atomic_file_write__common import write_file_atomically
 from nn.common.nn_gdocs_run__common import NnGdocsError, run_nn_gdocs
 from nn.pinfo.prose_review.cold_read.run_cold_read.message_sections import MESSAGE_HEADING
 from nn.pinfo.prose_review.cold_read.run_cold_read.visible_text import FENCED_BLOCK_OR_LINE, HEADING_MARK, accepted_visible_text
+from nn.pinfo.prose_review.suggestions_accept__common import accept_suggestions
 
 COLD_READ_SNAPSHOTS_FOLDER = Path(".local/state/nn-agents/cold_reads")  # in the home folder, like the next one
 NN_GDOCS = Path(".local/share/nn-gdocs-venv/bin/nn-gdocs")
@@ -40,6 +41,7 @@ class DocChange:
     old_text: str
     headings: frozenset[str]
     message_headings: frozenset[str]  # those of them that start a message, if the doc is a file of messages
+    page_text: str  # as nn-gdocs read gives it, with table rows, and with every pending suggestion accepted
     owner: str | None
     owner_problem: str | None  # why Drive didn't give the owner
     cold_read_snapshot_file: Path
@@ -84,6 +86,7 @@ def read_doc_change(doc: str, account: str, home: Path, runner: Runner) -> DocCh
         old_text=snapshot.get("quick_read_text", snapshot["text"]),
         headings=find_headings(page),
         message_headings=find_headings(page, MESSAGE_HEADING),
+        page_text=accept_suggestions(page["text"], None if page.get("suggestions") is None else [suggestion["text"] for suggestion in page["suggestions"]]),
         owner=page.get("owner"),
         owner_problem=page.get("drive_values_error"),
         cold_read_snapshot_file=cold_read_snapshot_file,
