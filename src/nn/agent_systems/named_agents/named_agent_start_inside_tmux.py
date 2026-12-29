@@ -233,7 +233,7 @@ def build_named_agent_claude_settings(name: str, config: Path) -> tuple[dict[str
 
 
 def build_named_agent_claude_command(
-    name: str, system_prompt_addition: Path, first_prompt: str | None, session: SessionPlan | None, settings: Mapping[str, object]
+    name: str, system_prompt_addition: Path, first_prompt: str | None, session: SessionPlan | None = None, settings: Mapping[str, object] | None = None
 ) -> list[str]:
     return [
         "claude",
