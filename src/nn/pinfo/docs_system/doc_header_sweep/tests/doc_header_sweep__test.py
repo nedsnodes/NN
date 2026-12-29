@@ -319,7 +319,7 @@ TAGS = "#live · #suggest"
 SHORT_HEADERS = {  # the doc's text, and which of an Owner and the tag #live its header has
     "one line": (f"{TAGS}\n\nText.\n", {"tag"}),
     "two lines and dated tags": ("#suggest · #last_edit: 2026-12-20T20:00Z · #last_full_review: pending\n#live\n\nText.\n", {"tag"}),
-    "other separators": ("#suggest, #live | #zero_context #stable\n\nText.\n", {"tag"}),
+    "other separators": ("#suggest, #live | #zero_context #reviewed\n\nText.\n", {"tag"}),
     "hyphens, marks and a backslash": ("**#live** · `#suggest` · <em>#minimal-context</em> · #zero\\_context\n\nText.\n", {"tag"}),
     "4 lines above": ("x\n\n" * 4 + f"{TAGS}\n\nText.\n", {"tag"}),
     "5 lines above": ("x\n\n" * 5 + f"{TAGS}\n\nText.\n", set()),
@@ -390,12 +390,12 @@ NO_APPROVAL, NO_TAG = "no approval in Drive", "no #live or #aspirational"
         ("Status: #live", "#live", NO_APPROVAL, None),
         ("Status: #aspirational", "#aspirational", NO_APPROVAL, None),
         ("#live", "#live", NO_APPROVAL, None),
-        ("#stable · #aspirational", "#aspirational", NO_APPROVAL, None),
+        ("#reviewed · #aspirational", "#aspirational", NO_APPROVAL, None),
         ("Status: #live · #not_user_approved", "#live", NO_APPROVAL, None),
         ("Status: #not_user_approved · #live", "", None, NO_TAG),
         ("Status: #not_user_approved", "", None, NO_TAG),
         ("Status: #placeholder", "", None, NO_TAG),
-        ("#stable", "", None, NO_TAG),
+        ("#reviewed", "", None, NO_TAG),
     ],
 )
 def test_a_live_or_aspirational_doc_has_an_approval_in_drive_and_no_other_doc_has(
