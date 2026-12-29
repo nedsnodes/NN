@@ -1,3 +1,4 @@
+import hashlib
 import json
 import os
 import re
@@ -2386,6 +2387,61 @@ def test_in_the_advisor_trial_sessions_whose_id_ends_in_an_even_digit_get_one_mo
             write_noted_transcript(box, session_id)
             output, line, _ = start_and_check_text()
             assert (output["resumed"], output["session_id"]) == (True, session_id) and "advisor_trial_half" not in line
+
+
+@pytest.mark.parametrize(
+    ("agent_name", "trial_is_on", "has_halves"),
+    [(NAME, True, True), (NAME, None, False), (NAME, "true", False), ("nn-leader", True, False)],
+    ids=["on", "no key", "a text as value", "nn-leader"],
+)
+def test_in_the_compaction_trial_the_sessions_of_one_half_are_compacted_earlier(box, start, read_command, trial_is_on, has_halves):
+    box.write_config(compaction_trial_is_on=trial_is_on)  # None leaves the key out
+
+    def find_half(session_id):
+        return "late" if hashlib.sha256(f"compaction_trial:{session_id}".encode()).digest()[0] % 2 else "early"
+
+    def start_and_read(*options):
+        """Returns the start's JSON object, the half in its line in the session list, and the sizes at which claude is told to compact."""
+        box.tmux.clear()
+        code, output, _ = start(*options)
+        assert (code, output["output_state"]) == (0, "started")
+        assert any("compaction_trial_is_on" in warning for warning in output["warnings"]) is (trial_is_on == "true")
+        line = box.session_list()[-1]
+        assert (line["event"], line["session_id"]) == ("start", output["session_id"])
+        sizes = [part for part in read_command(output["tmux_command"])[:-1] if part.startswith("--autocompact")]
+        return output, line.get("compaction_trial_half", "no key"), sizes
+
+    early, late = ["--autocompact=332500"], ["--autocompact=645000"]
+    session_ids = {}
+    for _ in range(20):  # the start draws the ID of a new session
+        output, half, sizes = start_and_read("--fresh")
+        expected = find_half(output["session_id"])
+        assert output["resumed"] is False
+        assert (half, sizes) == ((expected, early if expected == "early" else late) if has_halves else ("no key", late))
+        session_ids[expected] = output["session_id"]
+        if len(session_ids) == 2:
+            break
+    assert len(session_ids) == 2
+    if not has_halves:
+        return
+
+    def resume_after_a_crash(session_id):
+        box.write_record(session_id)
+        box.write_transcript(session_id)
+        output, half, sizes = start_and_read()
+        assert (output["resumed"], output["session_id"], half) == (True, session_id, "no key")
+        return sizes
+
+    assert resume_after_a_crash(session_ids["early"]) == early
+    assert resume_after_a_crash(session_ids["early"]) == early  # the newest line of this session has no half
+    assert resume_after_a_crash(session_ids["late"]) == late
+    older = next(each for each in (f"{OLD_ID[:-2]}{number:02x}" for number in range(256)) if find_half(each) == "early")
+    line = {"event": "start", "at": "2026-12-28T10:00:00-08:00", "session_id": older, "resumed": False, "previous_session_id": None}
+    with box.session_list_file.open("a") as file:
+        file.write(json.dumps(line) + "\n")
+    assert resume_after_a_crash(older) == late
+    box.write_config(compaction_trial_is_on=False)
+    assert resume_after_a_crash(session_ids["early"]) == late
 
 
 READER_REPORT_PARAGRAPH = "SAY WHAT MISLED YOU before you park."
