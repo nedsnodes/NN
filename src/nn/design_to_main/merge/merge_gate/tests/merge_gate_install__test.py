@@ -15,7 +15,11 @@ from nn.design_to_main.merge.merge_gate.merge_gate_install import MergeGateInsta
 GATE, TESTER = "nn-merge-gate", "nn-merge-test"
 KEY_FOLDER = Path(".config/nedsnodes/github-apps")
 # Each link in the gate's home, and the shared folder that it leads to.
-LOG_LINKS = {Path(".local/state/nn-agents/code-review"): "code-review", Path(".local/state/NN_logs/design_to_main/merge"): "merge"}
+LOG_LINKS = {
+    Path(".local/state/nn-agents/code-review"): "code-review",
+    Path(".local/state/NN_logs/design_to_main/merge"): "merge",
+    Path(".local/state/NN_logs/tools/unusual_events"): "unusual_events",
+}
 FAILURES = (MergeGateInstallError, OSError)
 OLD_RULE = "# the old rule\n"
 

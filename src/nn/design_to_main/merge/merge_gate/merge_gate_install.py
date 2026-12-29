@@ -58,6 +58,7 @@ MERGE_GATE_SHARED_FOLDER = Path("/var/lib/nn-merge-gate")
 MERGE_GATE_SHARED_LOGS = {
     "code-review": Path(".local/state/nn-agents/code-review"),
     "merge": Path(".local/state/NN_logs/design_to_main/merge"),
+    "unusual_events": Path(".local/state/NN_logs/tools/unusual_events"),
 }
 MERGE_GATE_REPO_URL = "https://github.com/nedsnodes/NN.git"
 MERGE_GATE_BINARIES = ("uv", "claude", "agy")
