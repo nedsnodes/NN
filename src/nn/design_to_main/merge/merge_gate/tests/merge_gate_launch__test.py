@@ -1,10 +1,13 @@
 from __future__ import annotations
 
+import contextlib
 import json
 import os
 import re
+import signal
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 import pytest
@@ -764,3 +767,124 @@ def test_store_agy_token_runs_mains_tool_for_nn_agys_token_file(tmp_path, option
     assert without_options == ["--token_file", str(tmp_path / ".config/nn-agy/github-token"), "nn-agy"]
     assert find_tool_call(runner)[1]["timeout"] == 300
     assert not (tmp_path / ".config" / "nn-agy").exists()  # writing the file is the tool's job
+
+
+# Runs the launcher with a tool that is a real process: LAUNCHER_RUN HOME TOOL ENDING SUBCOMMAND ...
+LAUNCHER_RUN = """
+import os, signal, subprocess, sys
+from pathlib import Path
+from nn.design_to_main.merge.merge_gate.merge_gate_launch import run_merge_gate_launch
+
+home, tool, ending, *argv = sys.argv[1:]
+
+def runner(cmd, **kwargs):
+    if "-m" in cmd:
+        given = {name: kwargs[name] for name in ("pass_fds", "start_new_session", "process_group", "preexec_fn") if name in kwargs}
+        process = subprocess.Popen([sys.executable, "-c", tool, home, ending], **given)
+        if ending == "time limit":
+            while not Path(home, "tool-started").exists():
+                pass
+            raise subprocess.TimeoutExpired(cmd, kwargs["timeout"])
+        return subprocess.CompletedProcess(cmd, process.wait())
+    if "remove" in cmd:
+        if ending == "stop at the removal":
+            os.kill(os.getpid(), signal.SIGTERM)
+        Path(home, "checkout-removed").touch()
+    return subprocess.CompletedProcess(cmd, 0, "", "")
+
+sys.exit(run_merge_gate_launch(argv, runner=runner, user="nn-merge-gate", home=Path(home)))
+"""
+
+# On SIGTERM it takes a moment, as the merge tool does, prints how its own child ended, and exits with 7.
+STOPPABLE_TOOL = """
+import signal, subprocess, sys, time
+from pathlib import Path
+home, ending = sys.argv[1:]
+child = subprocess.Popen(["sleep", "30"])
+
+def stop(*_):
+    signal.signal(signal.SIGTERM, signal.SIG_IGN)
+    time.sleep(0.3)
+    print("its child ended with", child.wait(5), flush=True)
+    sys.exit(7)
+
+signal.signal(signal.SIGTERM, stop)
+Path(home, "tool-started").touch()
+if ending == "stop at the removal":
+    child.terminate()
+    stop()
+time.sleep(30)
+"""
+
+# Ends once the test says so, whatever happens to the launcher.
+LASTING_TOOL = """
+import sys, time
+from pathlib import Path
+home, _ = sys.argv[1:]
+Path(home, "tool-started").touch()
+deadline = time.monotonic() + 30
+while not Path(home, "tool-may-end").exists() and time.monotonic() < deadline:
+    time.sleep(0.02)
+"""
+
+
+@pytest.fixture
+def start_launcher(tmp_path):
+    """start_launcher(tool, ending, argv) starts the launcher in a session of its own, and returns once its tool runs."""
+    (tmp_path / "NN").mkdir()
+    sign_the_gate_in(tmp_path)
+    processes = []
+
+    def start(tool, ending, argv):
+        command = [sys.executable, "-c", LAUNCHER_RUN, str(tmp_path), tool, ending, *argv]
+        process = subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, start_new_session=True)
+        processes.append(process)
+        wait_until((tmp_path / "tool-started").exists)
+        return process
+
+    yield start
+    for process in processes:
+        with contextlib.suppress(ProcessLookupError):
+            os.killpg(process.pid, signal.SIGKILL)
+        process.communicate()
+
+
+def wait_until(is_so):
+    deadline = time.monotonic() + 15
+    while not is_so():
+        assert time.monotonic() < deadline, "it never happened"
+        time.sleep(0.02)
+
+
+@pytest.mark.parametrize("ending", ["stop while the tool runs", "stop at the removal"])
+def test_a_stopped_merge_ends_its_tool_and_reports_what_the_tool_said(tmp_path, start_launcher, ending):
+    process = start_launcher(STOPPABLE_TOOL, ending, ["merge", "5"])
+    if ending == "stop while the tool runs":
+        process.send_signal(signal.SIGTERM)
+        time.sleep(0.1)
+        process.send_signal(signal.SIGTERM)  # changes nothing
+    stdout, stderr = process.communicate(timeout=15)
+    assert (process.returncode, stdout) == (7, f"its child ended with {-signal.SIGTERM}\n"), stderr
+    assert (tmp_path / "checkout-removed").exists()
+
+
+@pytest.mark.parametrize(
+    ("argv", "again", "ending"),
+    [
+        (["claude_review", "5"], ["review", "5"], "stopped"),
+        (["run_reviews", "5"], ["run_reviews", "5"], "stopped"),
+        (["merge", "5"], ["merge", "5"], "killed"),
+        (["claude_review", "5"], ["claude_review", "5"], "time limit"),
+    ],
+)
+def test_a_job_cannot_start_again_until_the_tool_of_a_launcher_that_is_gone_has_ended(tmp_path, capsys, start_launcher, argv, again, ending):
+    process = start_launcher(LASTING_TOOL, ending, argv)
+    if ending != "time limit":
+        process.send_signal(signal.SIGTERM if ending == "stopped" else signal.SIGKILL)
+    assert process.wait(timeout=15) != 0
+    runner = FakeRunner()
+    assert run(tmp_path, again, runner) == 2
+    assert "is still going" in " ".join(json.loads(capsys.readouterr().out)["reasons"])
+    assert not any("-m" in cmd for cmd, _ in runner.calls)
+    (tmp_path / "tool-may-end").touch()
+    wait_until(lambda: run(tmp_path, again, FakeRunner()) == 0)

@@ -6,6 +6,8 @@ import itertools
 import json
 import os
 import re
+import subprocess
+import sys
 import threading
 import time
 from datetime import datetime, timedelta
@@ -850,3 +852,147 @@ def test_two_runs_that_wait_at_the_same_time_both_get_their_pr_merged(monkeypatc
     assert (results[second].group, results[second].group_state) == ((group, "passed") if group_state == "passed" else ([], None))
     assert sorted(alone) == ([7] if group_state == "passed" else [7, 8, 9])
     assert len(read_log(state)) == 3
+
+
+# Merges PR 7 with fakes, and sends itself SIGTERM twice at one point of the run: MERGE_RUN STOP_AT OPTIONS ...
+MERGE_RUN = """
+import json, os, signal, subprocess, sys, time
+from pathlib import Path
+from types import SimpleNamespace
+from nn.design_to_main.merge.pull_request_merge import pull_request_merge as node
+from nn.design_to_main.merge.pull_request_merge.pull_request_combined_test import CombinedTestResult
+from nn.design_to_main.merge.pull_request_merge.tests.pull_request_merge_fakes__common import MAIN, GroupGh
+
+stop_at, *options = sys.argv[1:]
+gh = GroupGh(7, 8)
+now = {"point": "the first look at the PR"}
+
+def reach(point):
+    global stop_at
+    if point == stop_at:
+        stop_at = None
+        try:
+            os.kill(os.getpid(), signal.SIGTERM)
+        finally:
+            os.kill(os.getpid(), signal.SIGTERM)
+
+def ask(args, env):
+    reach("the merge call" if "PUT" in args else now["point"])
+    return gh(args, env)
+
+def test(point):
+    def run(*_, **__):
+        reach(point)
+        if stop_at is None:
+            subprocess.run(["sleep", "20"])  # a test that goes on: the run must end all the same
+        now["point"] = "the look after the test"
+        return CombinedTestResult("passed", MAIN)
+    return run
+
+def sleep(_seconds):
+    reach("the wait")
+    if stop_at == "the look after the wait":
+        gh.set_merged(7)  # by the run that has the lock
+        time.sleep(node.PULL_REQUEST_MERGE_WAIT_LIMIT_S)
+    now["point"] = "the look after the wait"
+    time.sleep(0.01)
+
+node.run_pull_request_combined_test = test("the PR's own test")
+node.run_pull_request_group_combined_test = test("the group's test")
+node.time = SimpleNamespace(monotonic=time.monotonic, sleep=sleep)
+node.PULL_REQUEST_MERGE_WAIT_LIMIT_S = 0.3 if stop_at == "the look after the wait" else 20
+signal.signal(signal.SIGTERM, node.stop_merge_on_sigterm)
+code = node.run_pull_request_merge_cli(["nedsnodes/NN", "7", "--app", "nn-merge", *options], gh=ask, mint_token=lambda *_: SimpleNamespace(token="t"))
+Path(os.environ["HOME"], "github.json").write_text(json.dumps({"stopped": stop_at is None, "merge_calls": gh.merge_calls, "merged": gh.merged, "deleted": gh.deleted}))
+sys.exit(code)
+"""
+
+
+def run_stopped_merge(home, stop_at, *options):
+    """Returns the exit code, the JSON on stdout, and what the fake GitHub saw."""
+    command = [sys.executable, "-c", MERGE_RUN, stop_at, *options]
+    run = subprocess.run(command, check=False, capture_output=True, text=True, timeout=15, start_new_session=True, env=os.environ | {"HOME": str(home)})
+    github = json.loads((home / "github.json").read_text())
+    assert github.pop("stopped"), "the run never got to the point of the stop"
+    return run.returncode, json.loads(run.stdout), github
+
+
+CHECK_PR_7 = "gh pr view 7 --repo nedsnodes/NN --json state"
+
+
+@pytest.mark.parametrize(
+    ("stop_at", "options", "changed"),
+    [
+        ("the first look at the PR", [], False),
+        ("the wait", [], None),  # the run that has the lock may be merging this PR
+        ("the wait", ["--dry-run"], False),
+        ("the PR's own test", [], False),
+        ("the PR's own test", ["--dry-run"], False),
+        ("the group's test", [], False),
+        ("the look after the test", [], False),
+    ],
+)
+def test_a_run_that_is_stopped_before_its_first_merge_call_merges_nothing(tmp_path, state, wait, stop_at, options, changed):
+    if stop_at == "the group's test":
+        wait(8)
+    with hold(state / "nedsnodes-NN.lock") if stop_at == "the wait" else contextlib.nullcontext():
+        code, output, github = run_stopped_merge(tmp_path, stop_at, *options)
+    assert (code, output["output_state"], output["changed"], output["merged_sha"]) == (2, "error", changed, None)
+    assert output["reasons"] and (CHECK_PR_7 in " ".join(output["reasons"])) == (changed is None)
+    assert github == {"merge_calls": [], "merged": [], "deleted": []}
+    assert not note_of(state, 7).exists() and not log_of(state).exists()
+
+
+def test_a_run_that_is_stopped_during_its_merge_call_finishes_its_group_and_its_branch(tmp_path, state, wait):
+    wait(8)
+    code, output, github = run_stopped_merge(tmp_path, "the merge call")
+    assert (code, output["output_state"], output["changed"], output["merged_sha"]) == (0, "merged", True, merged_sha_of(7))
+    assert github == {"merge_calls": [7, 8], "merged": [7, 8], "deleted": ["claude/topic-7"]}
+    assert read_note(state, 8)["state"] == "merged"
+    assert not note_of(state, 7).exists() and len(log_of(state).read_text().splitlines()) == 1
+
+
+def test_a_run_that_is_stopped_after_its_wait_has_ended_still_reports_what_another_run_did(tmp_path, state):
+    with hold(state / "nedsnodes-NN.lock"):
+        code, output, github = run_stopped_merge(tmp_path, "the look after the wait")
+    assert (code, output["output_state"], output["changed"], output["merged_sha"]) == (0, "merged", True, merged_sha_of(7))
+    assert github["merge_calls"] == []
+
+
+# Stands in for the program gh. During the merge call it sends SIGTERM to the process group that the merge tool leads.
+GH_PROGRAM = """#!{python}
+import json, os, signal, sys, time
+from pathlib import Path
+from nn.design_to_main.merge.pull_request_merge.tests.pull_request_merge_fakes__common import GroupGh
+if "PUT" in sys.argv:
+    os.killpg(int(Path({home!r}, "merge-tool-pid").read_text()), signal.SIGTERM)
+    time.sleep(0.5)
+print(GroupGh(7)(sys.argv[1:], {{}}))
+"""
+
+MERGE_RUN_WITH_GH_PROGRAM = """
+import os, signal, sys
+from pathlib import Path
+from types import SimpleNamespace
+from nn.design_to_main.merge.pull_request_merge import pull_request_merge as node
+from nn.design_to_main.merge.pull_request_merge.pull_request_combined_test import CombinedTestResult
+from nn.design_to_main.merge.pull_request_merge.tests.pull_request_merge_fakes__common import MAIN
+
+Path(os.environ["HOME"], "merge-tool-pid").write_text(str(os.getpid()))
+node.run_pull_request_combined_test = lambda *_, **__: CombinedTestResult("passed", MAIN)
+signal.signal(signal.SIGTERM, node.stop_merge_on_sigterm)
+sys.exit(node.run_pull_request_merge_cli(["nedsnodes/NN", "7", "--app", "nn-merge"], mint_token=lambda *_: SimpleNamespace(token="t")))
+"""
+
+
+def test_a_stop_of_the_whole_process_group_does_not_reach_the_merge_call(tmp_path):
+    """If it did, the PR would be merged and the run couldn't tell."""
+    programs = tmp_path / "programs"
+    programs.mkdir()
+    (programs / "gh").write_text(GH_PROGRAM.format(python=sys.executable, home=str(tmp_path)))
+    (programs / "gh").chmod(0o755)
+    env = os.environ | {"HOME": str(tmp_path), "PATH": f"{programs}:{os.environ['PATH']}"}
+    command = [sys.executable, "-c", MERGE_RUN_WITH_GH_PROGRAM]
+    run = subprocess.run(command, check=False, capture_output=True, text=True, timeout=30, start_new_session=True, env=env)
+    output = json.loads(run.stdout)
+    assert (run.returncode, output["output_state"], output["changed"]) == (0, "merged", True), output["reasons"]
