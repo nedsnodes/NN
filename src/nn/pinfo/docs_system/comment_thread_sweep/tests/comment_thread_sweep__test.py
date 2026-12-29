@@ -833,6 +833,10 @@ def test_a_run_on_one_doc_uses_the_kept_list_for_an_hour_and_only_if_it_has_the_
     assert run("--apply", *one) == (0, True)
     assert (command.kept_lists / "FOLDER.json").exists()
     assert run("--apply", *one, after=59) == run(*one) == (0, False)
+    command.drive.docs["DOC_1"]["title"] = "What is NedsNodes (NN)"  # a title to skip, newer than the list
+    assert (run("--apply", *one), command.calls("python")) == ((0, False), [])
+    command.drive.docs["DOC_1"]["title"] = "Page 1"
+    assert (run("--apply", *one)[1], len(command.calls("python"))) == (False, 1)
     assert run() == run("--apply") == (0, True)  # a run on all docs
     del command.drive.docs["DOC_2"]
     command.drive.add(doc_id="DOC_3", title="Page 3")
