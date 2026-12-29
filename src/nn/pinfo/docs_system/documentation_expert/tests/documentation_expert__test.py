@@ -961,7 +961,7 @@ def test_the_usage_line_and_the_help_name_ask_docs_instead_of_the_long_command(a
 
 FAKE_CLAUDE = """#!{python}
 import json, os, pathlib, re, sys
-sys.stdin.read()
+sys.stdin.buffer.read()
 folder = pathlib.Path.home() / ".claude/projects" / re.sub(r"[^A-Za-z0-9]", "-", os.getcwd())
 folder.mkdir(parents=True, exist_ok=True)
 session = "copy" if "--resume" in sys.argv else "first"
@@ -984,17 +984,20 @@ def test_the_commands_as_real_processes_use_the_promised_places(world: World, tm
     environment = {name: value for name, value in os.environ.items() if name != "TMUX_PANE"}
     environment |= {"HOME": str(home), "PATH": f"{programs}{os.pathsep}{os.environ['PATH']}"}
     outputs = []
-    for command in (["refresh"], ["ask", "--no-refresh", "q"]):
+    not_utf8 = "Is \udcff a code?"  # the byte 0xFF, as Python has it in an argument
+    for command in (["refresh"], ["ask", "--no-refresh", "q"], ["ask", "--no-refresh", not_utf8]):
         module = f"nn.pinfo.docs_system.documentation_expert.documentation_expert_{command[0]}"
         call = [sys.executable, "-m", module, *command[1:]]
-        done = subprocess.run(call, check=False, cwd=REPO, env=environment, capture_output=True, text=True, timeout=60)
-        assert done.returncode == 0
-        outputs.append(json.loads(done.stdout))
+        done = subprocess.run(call, check=False, cwd=REPO, env=environment, capture_output=True, timeout=60)
+        outputs.append(json.loads(done.stdout.decode("utf-8")))
+        assert done.returncode == (2 if outputs[-1]["output_state"] == "error" else 0)
         assert (expert_home / "state.json").exists()
-    assert [output["output_state"] for output in outputs] == ["refreshed", "answered"]
+    assert [output["output_state"] for output in outputs[:2]] == ["refreshed", "answered"]
+    assert outputs[2]["output_state"] in ("answered", "error")  # never that the docs don't say
     assert outputs[1]["warnings"] == []  # it built no second session
     (log,) = (home / ".local/state/nn-agents").rglob("asks.jsonl")
     assert log.parent == expert_home
+    assert [json.loads(line)["question"] for line in log.read_text(encoding="utf-8").splitlines()] == ["q", not_utf8]
 
 
 def test_the_files_that_the_expert_reads_by_name_are_in_the_repo() -> None:
