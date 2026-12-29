@@ -2,7 +2,7 @@
 
 Plain code, no model. This module only reads; doc_owners_write.py, run by --apply, writes the owners to Drive. For each doc it lists each field that differs
 from the value below, and whether a pending suggestion already corrects it (suggestion_pending). It leaves out archived/,
-"NN Test —" and trial_ docs, the scratchpad (many agents write to it at once), and docs whose export docs_export never overwrites (the manifesto).
+"NN Test —" and trial_ docs, and docs whose export docs_export never overwrites (the manifesto).
   - Parent: the __AA page of the nearest system folder (for that page itself, the one above it). A named agent's handoff
     and instructions belong to the roster, which they may name without a link. A parent below that __AA page's folder that isn't an __AA page is
     deliberate, and is kept, as is a second __AA page in the doc's own system folder.
@@ -21,7 +21,7 @@ Run via:
     uv run python -m nn.pinfo.docs_system.doc_header_sweep [--field FIELD ...]
     uv run python -m nn.pinfo.docs_system.doc_header_sweep --apply [--dry_run]
 
-IDs come from ~/.config/nn-agents/nn-agents.json (folder_id, agents_roster_id, scratchpad_id, agents) and ~/.config/nedsnodes/docs-export.json.
+IDs come from ~/.config/nn-agents/nn-agents.json (folder_id, agents_roster_id, agents) and ~/.config/nedsnodes/docs-export.json.
 """
 
 from __future__ import annotations
@@ -112,7 +112,6 @@ class DocHeader:
 class DocHeaderSweepConfig:
     folder_id: str
     roster_id: str
-    scratchpad_id: str
     export: ExportConfig
     named_agents: frozenset[str]  # the agents that can be sent a message
 
@@ -321,9 +320,9 @@ def load_doc_header_sweep_config(agents_path: Path, export_path: Path) -> DocHea
         agents = read_nn_agents_config(agents_path)
     except NnAgentsConfigError as error:
         raise DocHeaderSweepError(str(error)) from error
-    ids = [agents.get(key) for key in ("folder_id", "agents_roster_id", "scratchpad_id")]
+    ids = [agents.get(key) for key in ("folder_id", "agents_roster_id")]
     if not all(isinstance(value, str) and value for value in ids):
-        raise DocHeaderSweepError(f"{agents_path} must hold folder_id, agents_roster_id and scratchpad_id, each a non-empty string")
+        raise DocHeaderSweepError(f"{agents_path} must hold folder_id and agents_roster_id, each a non-empty string")
     if not isinstance(agents.get("agents"), dict) or not agents["agents"]:
         raise DocHeaderSweepError(f"{agents_path} must hold agents, an object with a key for each named agent")
     return DocHeaderSweepConfig(
@@ -386,7 +385,6 @@ def read_doc_tree(run: GdocsRunner, config: DocHeaderSweepConfig) -> DocTree:
         if file.get("mimeType") == GOOGLE_DOC_MIME_TYPE
         and (file.get("folder") or "").split("/")[0] != "archived"
         and not file["name"].startswith(TEST_DOC_PREFIXES)
-        and file["id"] != config.scratchpad_id
         and export_paths.get(file["id"]) not in config.export.never_overwrite_files
     }
     if roster_id not in docs:
