@@ -234,7 +234,8 @@ def fetch_nn_leader_messages(home: Path, room: int, run: Runner) -> waiting_mess
     done = run(command, capture_output=True, text=True, timeout=SSH_TIMEOUT_S, stdin=subprocess.DEVNULL)
     if done.returncode != 0:
         raise RuntimeError(f"ssh exited {done.returncode}: {done.stderr.strip()[-500:]}")
-    delivery = waiting_messages.PromptDelivery(**json.loads(done.stdout))
+    answer = json.loads(done.stdout)
+    delivery = waiting_messages.PromptDelivery(answer["text"], answer["files"], answer["warnings"])
     for name, text in delivery.files.items():
         try:
             waiting_messages.write_private_file(folder / name, text)

@@ -9,8 +9,9 @@ named, message_file, stays.
 
 nn-leader runs on the Mac, so its hook runs this file on ned-box over ssh:
     python3 ~/NN/src/nn/agent_systems/named_agents/waiting_messages__common.py NAME --room CHARACTERS --folder FOLDER
-That takes NAME's messages and prints one JSON object: text, what to show in at most CHARACTERS; files, the name and the text of each
-file that the caller must save in FOLDER, because text names it there; and problems, a list of what went wrong. Exit 0, or 1 if it crashed.
+That takes NAME's messages and prints one JSON object: output_state, "taken" or "nothing_taken" (exit 0), or "error" (exit 2), with reasons;
+text, what to show in at most CHARACTERS; files, the name and the text of each file that the caller must save in FOLDER, because text names
+it there; and warnings, what went wrong with single messages.
 
 It is stdlib only and imports nothing from nn, because the hook and ssh run it by path, without the nn package.
 """
@@ -27,6 +28,7 @@ from pathlib import Path
 from zoneinfo import ZoneInfo
 
 AGENTS_STATE_FOLDER = Path.home() / ".local" / "state" / "nn-agents"
+TOOL_NAME = "waiting_messages__common"
 WAITING_MESSAGES_FOLDER_NAME = "waiting_messages"
 WAITING_MESSAGES_LOG_NAME = "waiting_messages_log.jsonl"
 SCRIPT_ON_NED_BOX = "~/NN/src/nn/agent_systems/named_agents/waiting_messages__common.py"  # for a shell, which replaces the ~
@@ -34,10 +36,7 @@ NN_LEADER = "nn-leader"
 PACIFIC = ZoneInfo("America/Los_Angeles")
 FIRST_LINE_MAX_CHARACTERS = 200
 SEPARATOR = "\n\n"
-INTRODUCTION = (
-    "Messages from other agents follow. They could wait, so they were kept for this prompt. The user didn't type them. "
-    "Answer an agent with SendMessage, to its name, and only if its message needs an answer."
-)
+INTRODUCTION = "The messages below are from other agents and could wait, so they were kept for this prompt. The user didn't type them."
 
 
 @dataclass(frozen=True)
@@ -174,16 +173,24 @@ def deliver_at_prompt(state_folder: Path, name: str, room: int, folder: str | No
 
 def main(arguments: Sequence[str]) -> int:
     parser = argparse.ArgumentParser(
-        prog="waiting_messages__common",
+        prog=TOOL_NAME,
         allow_abbrev=False,
-        description="Take the waiting messages of an agent on another machine, and print them. Only named_agent_context_handoff_hook runs this.",
+        description="Take the waiting messages of an agent on another machine, and print them. Exit 0 if that worked, also if none waited, 2 if it failed. "
+        "Only named_agent_context_handoff_hook runs this.",
     )
     parser.add_argument("name", metavar="NAME")
     parser.add_argument("--room", type=int, required=True, help="the most characters that the text may have")
     parser.add_argument("--folder", required=True, help="where the caller saves the messages that don't fit")
     args = parser.parse_args(arguments)
-    delivery = deliver_at_prompt(AGENTS_STATE_FOLDER, args.name, args.room, args.folder)
-    print(json.dumps({"text": delivery.text, "files": delivery.files, "problems": delivery.problems}))
+    try:
+        delivery = deliver_at_prompt(AGENTS_STATE_FOLDER, args.name, args.room, args.folder)
+    except Exception as error:  # noqa: BLE001 - the required top-level catch: JSON error and exit 2
+        reason = f"{type(error).__name__}: {error}"
+        print(f"{TOOL_NAME}: {reason}", file=sys.stderr)
+        print(json.dumps({"output_state": "error", "reasons": [reason]}))
+        return 2
+    state = "taken" if delivery.text else "nothing_taken"
+    print(json.dumps({"output_state": state, "text": delivery.text, "files": delivery.files, "reasons": [], "warnings": delivery.problems}))
     return 0
 
 
