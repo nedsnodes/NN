@@ -67,7 +67,8 @@ class Tool:
         self.snapshots = tmp_path / "snapshots"
         self.snapshot = self.snapshots / "DOC9.json"
         self.logs = tmp_path / "cold_read_reports"
-        self.read = {"text": TEXT, "title": "a__nonsuch", "document_id": "DOC9", "revision_id": "REV", "header_before_first_hr": None}
+        self.rounds = tmp_path / "NN_logs" / "cold_read" / "cold_read_rounds.jsonl"
+        self.read = {"text": TEXT, "title": "a__nonsuch", "document_id": "DOC9", "tab_id": "t.0", "revision_id": "REV", "header_before_first_hr": None}
         self.check = {"output_state": "never", "doc_id": "DOC9", "revision_id": "REV", "text": TEXT, "fingerprint": "v1:abc"}
         self.check_exit = 1
         self.glossary_failure = None  # or how the read of the live glossary fails
@@ -113,6 +114,7 @@ class Tool:
             nn_gdocs_bin=Path("/fake/nn-gdocs"),
             pack_dir=self.tmp_path / "packs",
             snapshots_dir=self.snapshots,
+            rounds_log=self.rounds,
         )
 
     def run(self, *argv, records=None):
@@ -1189,6 +1191,141 @@ def test_a_missing_snapshots_directory_is_not_created_and_nothing_is_logged(tool
     got, result = tool.doc(records=records)
     assert got == code and result.get("snapshot_file") is None
     assert not tool.snapshots.exists() and not tool.logs.exists()
+
+
+# Rounds
+
+ROOT_CAUSE = (
+    "This is at least your third read in a row of this doc that found problems. Before you change it or suggest changes, "
+    "load the root-cause skill and ask whether one cause lies behind the findings of these reads."
+)
+
+
+def round_line(round, *, hours=23, **fields):
+    """A line of the log of rounds, for a read of another text that many hours ago."""
+    line = {
+        "at": (datetime.now(UTC) - timedelta(hours=hours)).isoformat(),
+        "agent": "some_agent",
+        "session_id": "session-0",
+        "doc_id": "DOC9",
+        "tab_id": "t.0",
+        "title": "a__nonsuch",
+        "revision_id": "REV",
+        "text_sha256": "0" * 64,
+        "round": round,
+        "root_cause_named": round == 3,
+    }
+    return json.dumps(line | fields)
+
+
+@pytest.fixture
+def agent(tool, monkeypatch):
+    """The tool in the session of an agent, whose fast reads of the text Now. find a problem."""
+    monkeypatch.setenv("NN_AGENT_NAME", "some_agent")
+    monkeypatch.setenv("CLAUDE_CODE_SESSION_ID", "session-1")
+    tool.names_a_reader = False
+    tool.snapshots.mkdir()
+    tool.read["text"] = tool.check["text"] = "Now."
+    return tool
+
+
+FOUND = {"defect-hunt": answered(finding("Now"))}
+
+
+def names_root_cause(result):
+    """Whether next begins with the text about the root-cause skill. It must be nowhere else, and the rest of next must follow it."""
+    said = result.get("next", "")
+    assert said.count("root-cause") == said.startswith(ROOT_CAUSE) and (not said or "undefined" in said.removeprefix(ROOT_CAUSE))
+    return said.startswith(ROOT_CAUSE)
+
+
+def test_the_round_of_each_read_in_a_row(agent):
+    lines, hashes = [], {}
+    for text, argv, records, round in (
+        ("A.", [], FOUND, 1),
+        ("A.", ["--full"], FOUND, 1),  # after a change in another tab
+        ("B.", [], FOUND, 2),
+        ("B.", ["--zero_context"], FOUND, None),
+        ("B.", ["--zero_context"], {}, None),
+        ("C.", [], FOUND, 3),
+        ("C.", [], FOUND, 3),
+        ("D.", [], FOUND, 1),
+        ("E.", [], FOUND, 2),
+        ("F.", [], {}, 0),
+        ("F.", [], FOUND, 1),
+    ):
+        agent.read["text"] = text
+        agent.check["text"] = f"{text}\nAnother tab.\n" if argv == ["--full"] else text
+        code, result = agent.doc(*argv, records=records)
+        assert code == bool(records) and names_root_cause(result) == (round == 3), text
+        earlier, lines = lines, agent.rounds.read_text(encoding="utf-8").splitlines()
+        if round is None:
+            assert lines == earlier
+            continue
+        assert lines[:-1] == earlier
+        line, expected = json.loads(lines[-1]), json.loads(round_line(round, session_id="session-1"))
+        at = datetime.fromisoformat(line["at"])
+        assert at.utcoffset() == timedelta(0) and abs(datetime.now(UTC) - at) < timedelta(minutes=1)
+        assert hashes.setdefault(text, line["text_sha256"]) == line["text_sha256"]
+        assert line == expected | {"at": line["at"], "text_sha256": line["text_sha256"]}
+    assert len(set(hashes.values())) == len(hashes)
+
+
+# expected is the round of the read, or "none" if it adds no line, or "failed" if the log can't be used
+@pytest.mark.parametrize(
+    ("log", "argv", "change", "expected"),
+    [
+        pytest.param([round_line(2)], [], None, 3, id="23 hours old"),
+        pytest.param([round_line(2, hours=25)], [], None, 1, id="25 hours old"),
+        pytest.param(
+            [
+                round_line(2),
+                *(round_line(1, hours=1, **other) for other in ({"agent": "another_agent"}, {"doc_id": "DOC8"}, {"tab_id": "t.1"})),
+                "not JSON",
+                json.dumps({"agent": "some_agent", "doc_id": "DOC9", "tab_id": "t.0", "round": 1}),
+            ],
+            [],
+            None,
+            3,
+            id="below it, others' lines and broken ones",
+        ),
+        pytest.param([round_line(3, text_sha256="THE SAME", hours=25)], [], None, 1, id="round 3 of the same text, 25 hours old"),
+        pytest.param([round_line(2)], [], lambda agent, env: env.delenv("NN_AGENT_NAME"), "none", id="no agent's name"),
+        pytest.param([round_line(2)], [], lambda agent, env: env.setenv("NN_AGENT_NAME", ""), "none", id="an empty agent's name"),
+        pytest.param([round_line(2)], [], lambda agent, env: env.delenv("CLAUDE_CODE_SESSION_ID"), "none", id="no session"),
+        pytest.param([round_line(2)], [], lambda agent, env: env.setenv("CLAUDE_CODE_SESSION_ID", ""), "none", id="an empty session"),
+        pytest.param([round_line(2)], ["--file"], None, "none", id="a file"),
+        pytest.param([round_line(2)], ["--reader", "writing-guide"], lambda agent, env: agent.read.update(title="a__HLD"), "none", id="writing-guide alone"),
+        pytest.param([round_line(2)], ["--reader", "defect-hunt", "--reader", "fast-clarify"], None, "none", id="a failed reader"),
+        pytest.param([round_line(2)], [], lambda agent, env: agent.check.update(output_state="exempt"), "none", id="an exempt doc"),
+        pytest.param([round_line(2)], [], lambda agent, env: agent.snapshots.rmdir(), "none", id="no snapshots directory"),
+        pytest.param([round_line(2)], ["--zero_context"], None, "none", id="zero context"),
+        pytest.param([round_line(2)], ["--dry_run"], None, "none", id="a dry run"),
+        pytest.param([round_line(2)], [], lambda agent, env: agent.rounds.chmod(0o444), "failed", id="the log is read-only"),
+        pytest.param(None, [], lambda agent, env: agent.rounds.mkdir(parents=True), "failed", id="a directory has the log's name"),
+    ],
+)
+def test_which_reads_have_a_round_and_what_it_depends_on(agent, monkeypatch, log, argv, change, expected):
+    if log and "THE SAME" in log[0]:  # a first read shows the hash of the text
+        agent.doc(records=FOUND)
+        log = [log[0].replace("THE SAME", json.loads(agent.rounds.read_text(encoding="utf-8"))["text_sha256"])]
+    if log:
+        agent.rounds.parent.mkdir(parents=True, exist_ok=True)
+        agent.rounds.write_text("".join(f"{line}\n" for line in log), encoding="utf-8")
+    if change:
+        change(agent, monkeypatch)
+    agent.expects_warnings = expected == "failed"
+    records = FOUND | {"fast-clarify": FAILED}
+    code, result = agent.file(records=records) if argv == ["--file"] else agent.doc(*argv, records=records)
+    assert code == (0 if "--dry_run" in argv else 2 if "fast-clarify" in argv else 1) and names_root_cause(result) == (expected == 3)
+    if expected == "failed":
+        (warning,) = result["warnings"]
+        assert agent.rounds.name in warning and json.loads(agent.snapshot.read_text(encoding="utf-8"))["text"] == "Now."
+    if log:
+        lines = agent.rounds.read_text(encoding="utf-8").splitlines()
+        assert lines[: len(log)] == log
+        added = [(line["round"], line["root_cause_named"]) for line in map(json.loads, lines[len(log) :])]
+        assert added == ([] if expected in ("none", "failed") else [(expected, expected == 3)])
 
 
 # The log of reports

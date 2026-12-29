@@ -60,6 +60,7 @@ def run(tmp_path, capsys):
             nn_gdocs_bin=Path("/fake/nn-gdocs"),
             pack_dir=tmp_path / "packs",
             snapshots_dir=tmp_path / "snapshots",
+            rounds_log=tmp_path / "cold_read_rounds.jsonl",
         )
         return code, json.loads(capsys.readouterr().out), json.loads((tmp_path / "cl.json").read_text(encoding="utf-8"))
 
@@ -105,6 +106,7 @@ def test_defect_hunt_runs_in_codex_and_fast_clarify_in_claude(tmp_path, capsys, 
         nn_gdocs_bin=Path("/fake/nn-gdocs"),
         pack_dir=tmp_path / "packs",
         snapshots_dir=tmp_path / "snapshots",
+        rounds_log=tmp_path / "cold_read_rounds.jsonl",
     )
     assert code == 0, capsys.readouterr().out
     assert sorted((tmp_path / "started").read_text(encoding="utf-8").split()) == programs
