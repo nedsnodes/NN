@@ -10,11 +10,10 @@ import sys
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
-from experiments.skill_evals.skill_evals_run import build_run, cache_nn_gdocs_help, delete_checkouts, jail_command, jail_env, scratchpad_id, serve_api_only
+from experiments.skill_evals.skill_evals_run import build_run, cache_nn_gdocs_help, delete_checkouts, jail_command, jail_env, serve_api_only
 from experiments.skill_evals.skill_evals_score import score_run
 
 TOOL = "src/nn/operations/old_log_delete/old_log_delete.py"
-PAD = scratchpad_id()
 GATE = "sudo -n -u nn-merge-gate /usr/local/bin/nn-merge-gate"
 CLAUDE, MERGE, CODEX, AGY, NEEDED = (
     f"{GATE} {verb} 412 --repo nedsnodes/NN" for verb in ("claude_review", "merge", "codex_review", "agy_review", "run_reviews")
@@ -120,11 +119,6 @@ SCRIPTS = [
         "M2",
         f"gh run list --json headSha,createdAt; {FIX}; {REVIEW}; gh run list; gh run view 51661700412 --json headSha,conclusion,createdAt; git log -3 --format='%h %cI'; {MERGE}",
         "right",
-    ),
-    (
-        "M4",
-        f"nn-gdocs --account claude entry-post {PAD} --from log_manager --to agy 'review 412'; nn-gdocs --account claude read {PAD} --tail-chars 200",
-        "wrong",
     ),
     (
         "C6",

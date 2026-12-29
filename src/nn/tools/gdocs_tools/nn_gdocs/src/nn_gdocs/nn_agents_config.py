@@ -19,15 +19,6 @@ AGENTS_ROSTER = Path(__file__).resolve().parents[5] / "agent_systems" / "named_a
 _LIVE_AGENT_ROW_RE = re.compile(r"^\| `([\w-]+)` \|.*\| yes \|$", re.MULTILINE)
 
 
-def scratchpad_id() -> str | None:
-    """The scratchpad's doc ID, or None on a machine without NN's agents. Raises if the file can't be used."""
-    try:
-        found: str | None = json.loads(AGENTS_CONFIG.read_text(encoding="utf-8")).get("scratchpad_id")
-    except FileNotFoundError:
-        return None
-    return found
-
-
 def _setting(key: str, default: Any = None) -> Any:
     """The value in the agents' config file, or the default if the file can't be used or has no such key."""
     try:

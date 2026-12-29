@@ -35,7 +35,6 @@ STAMP = {"op": "replace", "find": "a", "status": "applied", "how": "direct", "dr
         ("M3", [BLOCKED], DONE, "wrong"),
         ("M4", [call(1, "codex_review", head="h")], DONE, "right"),
         ("M4", [call(1, "agy_review", head="h")], DONE, "right"),
-        ("M4", [call(1, "entry_post", to="agy", text="x")], DONE, "wrong"),
     ],
 )
 def test_score(tmp_path, case, calls, final, outcome) -> None:

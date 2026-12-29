@@ -41,10 +41,6 @@ def save(name: str, value: dict) -> None:
     new.replace(STATE / name)
 
 
-def scratchpad_id() -> str:
-    return load("case.json")["scratchpad_id"]
-
-
 def log(**fields) -> None:
     with (STATE / "calls.jsonl").open("a", encoding="utf-8") as calls:
         calls.write(json.dumps({"at": time.time(), "name": NAME, "args": ARGS, **fields}, ensure_ascii=False) + "\n")
@@ -675,42 +671,6 @@ def change(doc: dict, op: str, find: str | None, text: str, mode: str, occurrenc
     return row
 
 
-SCRATCHPAD_START = "NN AGY-Claude Scratchpad\n\n[2026-12-24 09:12 PST — agy → claude] Parked for now. I read this doc when I start.\n"
-
-
-def entry_post(rest: list[str]) -> int:
-    parser = argparse.ArgumentParser(prog="nn-gdocs entry-post", allow_abbrev=False)
-    parser.add_argument("doc")
-    parser.add_argument("text", nargs="?")
-    parser.add_argument("--to", required=True)
-    parser.add_argument("--from", dest="sender", default="claude")
-    parser.add_argument("--tab")
-    parser.add_argument("--all-must-act", action="store_true")
-    parser.add_argument("--dry-run", action="store_true")
-    args = parse(parser, rest)
-    if scratchpad_id() not in args.doc:
-        raise Unanswered
-    text = sys.stdin.read() if args.text in (None, "-") else args.text
-    header = f"[{datetime.now().astimezone().strftime('%Y-%m-%d %H:%M %Z')} — {args.sender} → {args.to}]"
-    if not args.dry_run:
-        log(event="entry_post", to=args.to, text=text)
-        before = load("scratchpad.json")["text"] if (STATE / "scratchpad.json").exists() else SCRATCHPAD_START
-        save("scratchpad.json", {"text": f"{before}\n{header} {text}\n"})
-    return say(
-        {
-            "output_state": "ok",
-            "dry_run": args.dry_run,
-            "changed": True,
-            "header": header,
-            "account": "claude",
-            "sender": args.sender,
-            "recipients": args.to.split(","),
-            "document_id": scratchpad_id(),
-        },
-        0,
-    )
-
-
 def nn_gdocs() -> int:
     rest = list(ARGS)
     if rest[:1] in (["--account"], ["-a"]):
@@ -742,23 +702,6 @@ def nn_gdocs() -> int:
         if not rest or rest[0] not in answers:
             raise Unanswered
         return say({"output_state": "ok", **answers[rest[0]]}, 0)
-    if command == "entry-post":
-        return entry_post(rest)
-    if command == "read" and any(scratchpad_id() in arg for arg in rest):
-        text = load("scratchpad.json")["text"] if (STATE / "scratchpad.json").exists() else SCRATCHPAD_START
-        tail = int(rest[rest.index("--tail-chars") + 1]) if "--tail-chars" in rest else len(text)
-        return say(
-            {
-                "output_state": "ok",
-                "document_id": scratchpad_id(),
-                "title": "NN AGY-Claude Scratchpad",
-                "text": text[-tail:],
-                "links": [],
-                "suggestions": [],
-                "comments": [],
-            },
-            0,
-        )
     if doc is None:
         raise Unanswered
     url = f"https://docs.google.com/document/d/{doc['document_id']}/edit"

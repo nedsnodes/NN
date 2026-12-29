@@ -51,7 +51,7 @@ from nn_gdocs.print_cli_result__common import (
 )
 from nn_gdocs.rename_docs import rename_doc_and_links, rename_docs
 from nn_gdocs.run_auth_status import _run_auth_status
-from nn_gdocs.run_watch_commands import _run_entry_post, _run_human_edits_watch, _run_watch
+from nn_gdocs.run_human_edits_watch import _run_human_edits_watch
 from nn_gdocs.writing_guide_print import print_writing_guide
 
 
@@ -120,12 +120,8 @@ def _dispatch(args: argparse.Namespace, parser: argparse.ArgumentParser) -> int:
                 parser.error("argument --account/-a: given twice, but it takes one value; run the command once for each value")
             return _run_auth_status(args.account_to_check or args.account)
 
-    if args.command == "watch":
-        return _run_watch(args)
     if args.command == "human-edits-watch":
         return _run_human_edits_watch(args)
-    if args.command == "entry-post":
-        return _run_entry_post(args)
 
     if args.command == "docs_text_find" and not all(map(is_text_to_find, args.text)):
         parser.error("a TEXT must hold more than spaces, and no line break.")
@@ -479,7 +475,7 @@ def run_nn_gdocs_cli(argv: list[str] | None = None) -> int:
     parser = build_parser()
     # Let argparse SystemExit (--help -> 0, usage errors -> 2 with empty stdout) pass through.
     args = parser.parse_args(argv)
-    compact = args.command in {"entry-post", "human-edits-watch"}
+    compact = args.command == "human-edits-watch"
     found_by_title.set({})
 
     def fail(state: str, exc: Exception, exit_code: int, **more: bool) -> int:

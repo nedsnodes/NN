@@ -24,10 +24,11 @@ from nn_gdocs.doc_header_lines__common import header_lines_in_text
 from nn_gdocs.doc_paragraph_marks__common import fence_after
 from nn_gdocs.doc_paragraph_place__common import TextAround
 from nn_gdocs.doc_text_index import SHORT_LINK_RE, build_char_index_map
+from nn_gdocs.prepare_markdown_import__common import markdown_code_spans
 
 KEPT_MAX_AGE = timedelta(hours=1)
 # Many of these docs hold a file's exact source, or belong to one agent that rewrites them often.
-_TITLE_ENDINGS_WITHOUT_LINKS = ("__prompt", "__instructions", "__handoff")
+_TITLE_ENDINGS_WITHOUT_LINKS = ("__prompt", "__instructions")
 _DOC_ADDRESS_START = "https://docs.google.com/document/d/"
 _NOT_AFTER = r"(?<![\w/\\.\-#$@=~])"
 _NOT_BEFORE = r"(?![\w/\\\-(=]|\.\w|\]\()"
@@ -247,8 +248,9 @@ def _fenced_ranges(text: str, fence: str | None) -> list[tuple[int, int]]:
     return ranges
 
 
-def _paragraphs_with_lone_backtick(markdown: str, code: list[tuple[int, int]]) -> Iterator[tuple[int, int]]:
-    """The paragraphs with a backtick outside the code found on one line: backticks added there could pair with it."""
+def _paragraphs_with_lone_backtick(markdown: str) -> Iterator[tuple[int, int]]:
+    """The paragraphs with a backtick that has no partner on its line: backticks added there could pair with it."""
+    code = _code_spans(markdown, TextAround())
     for paragraph in _MARKDOWN_PARAGRAPH_RE.finditer(markdown):
         if any(not _overlaps_any(at, at + 1, code) for at in (paragraph.start() + tick.start() for tick in re.finditer("`", paragraph[0]))):
             yield paragraph.span()
@@ -420,7 +422,7 @@ class DocNameLinker:
         """
         if not SHORT_LINK_RE.search(text):
             return text
-        code = _code_spans(text, around)
+        code = markdown_code_spans(text) if markdown else _code_spans(text, around)
         in_code_font = around.is_code and not self.takes_green(around)
 
         def as_link(match: re.Match[str]) -> str:
@@ -477,10 +479,6 @@ class DocNameLinker:
         """The same place, for text that counts as ordinary text and must not take the font of code there, but for its lines in a code fence."""
         return replace(around, is_code=False, drops_font=True) if self.takes_code_font(around) else around
 
-    def only_font_at(self, around: TextAround) -> NameFinder:
-        """The NameFinder for text whose names and terms stay plain, but that mustn't take the font of a green term before it."""
-        return lambda _text, _typed_links, _in_headings: NamesFound(clears_font=self.takes_green(around))
-
     def _find_names(
         self, around: TextAround, text: str, typed_links: list[InlineLinkSpan], in_headings: Collection[int], *, links_names: bool = True
     ) -> NamesFound:
@@ -530,7 +528,7 @@ class DocNameLinker:
 
     def link_names_in_markdown(self, markdown: str) -> str:
         """The Markdown with each name written as a link, for Drive to import."""
-        code = _code_spans(markdown, TextAround())
+        code = markdown_code_spans(markdown)
         pattern = self._name_pattern(markdown=True) if self._may_link(markdown, code) else None
         if pattern is None:
             return markdown
@@ -546,10 +544,10 @@ class DocNameLinker:
 
     def color_terms_in_markdown(self, markdown: str) -> str:
         """The Markdown with backticks around each glossary term, which Drive imports as green text. Names must be links already."""
-        code = _code_spans(markdown, TextAround())
+        code = markdown_code_spans(markdown)
         regexes = (_MARKDOWN_BRACKETS_RE, _BARE_URL_RE, SHORT_LINK_RE, _MARKDOWN_HEADING_RE, _MARKDOWN_UNDERSCORE_BOLD_RE)
         header = self._lines_without_color(markdown, TextAround(is_whole_text=True), ())
-        taken = [*header, *code, *_paragraphs_with_lone_backtick(markdown, code), *(m.span() for regex in regexes for m in regex.finditer(markdown))]
+        taken = [*header, *code, *_paragraphs_with_lone_backtick(markdown), *(m.span() for regex in regexes for m in regex.finditer(markdown))]
         pattern = self._term_pattern(markdown, taken, markdown=True)
         if pattern is None:
             return markdown

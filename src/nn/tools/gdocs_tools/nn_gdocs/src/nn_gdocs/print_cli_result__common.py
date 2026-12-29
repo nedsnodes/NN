@@ -51,7 +51,7 @@ def _replace_titles_by_ids(args: argparse.Namespace) -> None:
                 setattr(args, argument, doc_id)
                 found |= zip(fields, (title, doc_id), strict=True)
     found_by_title.set(found)
-    if found and (args.command in {"watch", "human-edits-watch"} or _is_plain_text_read(args)):  # their stdout has a form of its own
+    if found and (args.command == "human-edits-watch" or _is_plain_text_read(args)):  # their stdout has a form of its own
         print(f"{_TOOL_NAME}: {found['resolved_from_title']!r} is the doc {found['document_id']}", file=sys.stderr)
         found_by_title.set({})
 

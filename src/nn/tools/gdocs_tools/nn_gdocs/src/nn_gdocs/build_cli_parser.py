@@ -151,11 +151,11 @@ def build_parser() -> argparse.ArgumentParser:
             "Shared Google Docs CLI with native Suggested Edits and anchored comments. "
             "Exit 0 if the command succeeded, 1 if the target was not found / check failed / "
             "write was refused, 2 on usage, config, auth, API, or unexpected error "
-            "(watch streams events and may exit 130 on Ctrl-C)."
+            "(human-edits-watch streams events and may exit 130 on Ctrl-C)."
         ),
         epilog=(
             "Read a doc before you change it, and follow how_to_change, which says what the doc's #edit or #suggest tag allows. read gives it, and so does the result of each command that "
-            "places a change or a comment in a doc's text, except entry-post and link_doc_names, for a doc that you haven't read. Before your first change in a "
+            "places a change or a comment in a doc's text, except link_doc_names, for a doc that you haven't read. Before your first change in a "
             "session, auth whoami must show your own agent account (agy, claude or codex) and its email, never the user's; if it doesn't, change nothing and tell "
             "whoever gave you the task."
         ),
@@ -346,54 +346,6 @@ def build_parser() -> argparse.ArgumentParser:
     )
     lc.add_argument("--since", metavar="TOKEN", help="The next_token of an earlier call. Without it, no change is listed, and next_token stands for now.")
 
-    # watch
-    wt = sub.add_parser(
-        "watch",
-        help="Print each new dated entry ([YYYY-MM-DD HH:MM ... — sender] or [... — sender → recipient]) added to a doc.",
-        description=(
-            "Stream new dated coordination entries as they settle (streaming exception to single-JSON stdout). "
-            "Exit 0 after emitting with --once, 1 after read failure(s), 2 on invalid arguments, 130 on Ctrl-C."
-        ),
-    )
-    wt.add_argument("doc", help=DOC_HELP)
-    wt.add_argument("--tab", help="Optional tab ID or title.")
-    wt.add_argument(
-        "--from",
-        dest="sender",
-        help="Only report entries whose header names this sender, e.g. agy.",
-    )
-    wt.add_argument(
-        "--to",
-        dest="recipient",
-        help="Only report entries addressed to this recipient (after → or ->), e.g. agy.",
-    )
-    wt.add_argument("--interval", type=float, default=60.0, help="Seconds between reads (default: 60).")
-    wt.add_argument(
-        "--once",
-        action="store_true",
-        help="Exit 0 after the first read that finds new entries (prints every entry it found).",
-    )
-    wt.add_argument(
-        "--state-file",
-        type=Path,
-        help=(
-            "JSON file recording the entries already printed, so a restart (--once, a re-armed watcher) delivers "
-            "entries that were still settling or arrived in between, instead of skipping them "
-            "(default: ~/.local/state/nn-gdocs/watch/<doc>__tab-__from-__to-<recipient>.json)."
-        ),
-    )
-    wt.add_argument(
-        "--no-state-file",
-        action="store_true",
-        help="Start fresh from the live doc on every launch (entries posted while no watch ran are not printed).",
-    )
-    wt.add_argument(
-        "--max-errors",
-        type=int,
-        default=5,
-        help="Exit 1 after this many failed reads in a row (default: 5).",
-    )
-
     # human-edits-watch
     wh = sub.add_parser(
         "human-edits-watch",
@@ -465,53 +417,6 @@ def build_parser() -> argparse.ArgumentParser:
         help="Also emit Answer: edits with settled=false before they settle (default: emit only once settled).",
     )
 
-    # entry-post
-    ep = sub.add_parser(
-        "entry-post",
-        help=(
-            "Append a dated addressed entry ([YYYY-MM-DD HH:MM TZ — SENDER → RECIPIENTS]) built from "
-            "the clock and active account; refuses empty bodies or body lines starting with a dated header."
-        ),
-        description=(
-            "Append a dated addressed coordination entry built from the system clock and active account, "
-            "printing one JSON line. Exit 0 if posted (or dry-run previewed), 1 if target doc/tab not found, "
-            "2 on usage, invalid handle/body, auth, or API error."
-        ),
-    )
-    ep.add_argument("doc", help=DOC_HELP)
-    ep.add_argument(
-        "text",
-        nargs="?",
-        default=None,
-        help="Entry body text (omit or pass '-' to read body from stdin; body lines must not start with a dated header).",
-    )
-    ep.add_argument(
-        "--to",
-        dest="recipients",
-        action="append",
-        required=True,
-        help="Lowercase recipient handle(s), comma-separated or repeated (e.g. --to agy or --to agy,codex).",
-    )
-    ep.add_argument(
-        "--from",
-        dest="sender",
-        default=None,
-        help="Optional lowercase sender handle override for named agents sharing one Docs account (defaults to the signed-in account).",
-    )
-    ep.add_argument("--tab", help="Optional tab ID or title.")
-    ep.add_argument(
-        "--all-must-act",
-        action="store_true",
-        help=(
-            "Allow more than 3 recipients: says each of them has work in this entry. Every addressed agent wakes, so without it entry-post refuses more than 3."
-        ),
-    )
-    ep.add_argument(
-        "--dry-run",
-        action="store_true",
-        help="Validate inputs and print the formatted header JSON without appending to the doc.",
-    )
-
     # export
     ex = sub.add_parser(
         "export",
@@ -548,7 +453,11 @@ def build_parser() -> argparse.ArgumentParser:
     cr_place = cr.add_mutually_exclusive_group()
     cr_place.add_argument("--folder", help="Folder ID or URL (defaults to the NN folder).")
     cr_place.add_argument("--beside", metavar="DOC", help="Put the new doc in the same folder as this one (document ID, URL or exact title).")
-    cr.add_argument("--from-md", type=Path, help="Optional Markdown file to import with formatting & links.")
+    cr.add_argument(
+        "--from-md",
+        type=Path,
+        help="Optional Markdown file to import with formatting & links. Text such as <name> stays as typed; only <ADDRESS>, <EMAIL> and <br> keep their Markdown meaning.",
+    )
     cr.add_argument(
         "--no-pageless",
         action="store_true",
@@ -904,7 +813,7 @@ def build_parser() -> argparse.ArgumentParser:
         "docs_text_find",
         help="Find texts in all NN docs, with what doc_change_list_apply needs to change them.",
         description=(
-            "Find texts in every tab of the docs in the NN folder, in any letter case. Writes nothing. Leaves out the scratchpad, docs in a folder named archived, comments, "
+            "Find texts in every tab of the docs in the NN folder, in any letter case. Writes nothing. Leaves out docs in a folder named archived, comments, "
             "footnotes, page headers, page footers, tab titles, smart chips and tables of contents. docs has one object for each doc with a match; give its revision_id to doc_change_list_apply as --expected-revision-id, so that nothing is written if the doc has changed since. In its hits, occurrence is the number to give "
             "doc_change_list_apply for that text with the same --mode, or null for text that no change can reach: it is pending deletion, only suggested (in a direct edit), or has a picture in its middle; one with overlaps_pending_suggestion true can be changed only once that suggestion is settled, even if it has a number; beside_suggestion is true also if a suggestion of a link or format is on the hit, which a change would drop, or if one ends right beside it, as in red_car with a deleted _manager; start_in_paragraph "
             "tells a whole name from a part of a longer one; link is the address that all of it leads to, and holds_link is true with link null if only a part of it is a link, or it leads to a heading, bookmark or tab of the same doc. link_hits has the links whose address holds a TEXT; change those with edit-link, whose --occurrence is their occurrence, or null for a link it can't reach, because it is pending deletion or only suggested. write_mode says how a hit's tab is changed; in a #suggest doc, doc_change_list_apply still edits the header directly. A doc whose only "
@@ -1062,7 +971,7 @@ def build_parser() -> argparse.ArgumentParser:
             "Why nobody needs the doc any more. Needs no approval by the user, and takes about half a minute. First make sure that what is still "
             "useful in the doc is where it belongs. Goes with --expect-title. Skips the throwaway-title and sole-editor rules, but refuses a doc "
             "that is outside the NN folder or published on a website; that other NN docs link to (it lists them); that has a comment no agent "
-            "has answered, or a pending suggestion; or that a person edited or commented on in the last 7 days. Links from the scratchpad and from folders "
+            "has answered, or a pending suggestion; or that a person edited or commented on in the last 7 days. Links from folders "
             "named archived don't count. Drive can credit a person's edit to an agent that edited within the same half minute, so if you know "
             "of such an edit, ask the user. The text of the doc's first tab is saved in ~/.local/state/NN_logs/tools/gdocs_tools/trashed_docs/, unless its title is a throwaway one, and the trash is logged to "
             "~/.local/state/nn-gdocs/trash-junk.jsonl first. If your own session's permission check blocks trashing, stop and say so: "

@@ -21,13 +21,11 @@ from nn_gdocs.doc_paragraph_place__common import TextAround, _code_block_ranges,
 from nn_gdocs.doc_text_index import text_snippet
 from nn_gdocs.doc_text_styles__common import _is_monospace_font
 from nn_gdocs.google_docs_client import WriteResult, doc_name_linker
-from nn_gdocs.nn_agents_config import nn_folder, scratchpad_id, website_docs
+from nn_gdocs.nn_agents_config import nn_folder, website_docs
 from nn_gdocs.nn_gdocs_errors import SuggestTagRefusedError
 
 if TYPE_CHECKING:
     from nn_gdocs.google_docs_client import GoogleDocsClient
-
-SCRATCHPAD_ARCHIVE_TITLE = "NN Scratchpad Archive"
 
 
 @dataclass(frozen=True)
@@ -114,12 +112,10 @@ def _find_names(body: list[dict[str, Any]], names: DocNameLinker) -> list[_NameT
     return to_link
 
 
-def _why_left_alone(doc_id: str, title: str, names: DocNameLinker, *, is_suggest: bool) -> str | None:
+def _why_left_alone(doc_id: str, names: DocNameLinker, *, is_suggest: bool) -> str | None:
     """Why an unattended run mustn't touch the doc, or None."""
     if doc_id in website_docs():
         return "it is published on a website (website_docs in nn-agents.json)"
-    if doc_id == scratchpad_id() or title.startswith(SCRATCHPAD_ARCHIVE_TITLE):
-        return "it holds scratchpad entries, which stay as they were posted"
     if not names.knows_doc(doc_id):
         delete_kept_titles(extract_folder_id(nn_folder() or ""))  # someone may have made the doc by hand since the list was kept
         if not names.knows_doc(doc_id):
@@ -149,7 +145,7 @@ def link_doc_names(
     title = str(raw.get("title") or "")
     names = doc_name_linker(client, doc_id=doc_id, doc_title=title, colors_terms=False)
     result = WriteResult(changed=False, dry_run=dry_run, document_id=doc_id, url=doc_url(doc_id), write_mode="EDIT", revision_id=raw.get("revisionId"))
-    if unattended and (why := _why_left_alone(doc_id, title, names, is_suggest=is_suggest)):
+    if unattended and (why := _why_left_alone(doc_id, names, is_suggest=is_suggest)):
         reason = f"No names are linked in {doc_id}, because {why}. Nothing needs to be done."
         return {**result.to_dict(), "output_state": "refused", "reasons": [reason], "link_state": "left_alone", "links": [], "warnings": []}
 
