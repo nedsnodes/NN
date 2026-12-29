@@ -33,24 +33,18 @@ def read_is_advisor_trial_on(config: Path) -> tuple[bool, str]:
     return False, f"the advisor trial is off, because {ADVISOR_TRIAL_IS_ON_KEY} in {config} is {is_on!r}. Make it true or false"
 
 
-def find_advisor_trial_half(name: str, session_id: str, config: Path) -> str | None:
-    """The half of NAME's session, or None if the trial is off or NAME takes no part in it."""
+def find_advisor_trial_half(name: str, session_id: str, config: Path, instructions_file: Path) -> str | None:
+    """The half of NAME's session, or None if the trial is off or NAME takes no part in it. Raises OSError or UnicodeDecodeError if it can't read NAME's file."""
     if name == "nn-leader" or not read_is_advisor_trial_on(config)[0]:
+        return None
+    # Without this part, the instructions file is the whole standing text, so no session of NAME ever gets the paragraph.
+    if find_instructions_part(instructions_file.read_text(encoding="utf-8"), DURABLE_HEADING) is None:
         return None
     return WITH_LINE if session_id.endswith(EVEN_HEX_DIGITS) else WITHOUT_LINE
 
 
-def gets_advisor_trial_line(name: str, session_id: str, config: Path) -> bool:
-    return find_advisor_trial_half(name, session_id, config) == WITH_LINE
-
-
-def build_advisor_trial_record(name: str, session_id: str, config: Path, instructions_file: Path) -> dict[str, str]:
-    """What the start line of a new session in NAME's session list says about the trial; {} if the session doesn't count in it."""
-    half = find_advisor_trial_half(name, session_id, config)
-    # Without this part, the instructions file is the whole standing text, so no session of NAME ever gets the paragraph.
-    if half is None or find_instructions_part(instructions_file.read_text(encoding="utf-8"), DURABLE_HEADING) is None:
-        return {}
-    return {"advisor_trial_half": half}
+def gets_advisor_trial_line(name: str, session_id: str, config: Path, instructions_file: Path) -> bool:
+    return find_advisor_trial_half(name, session_id, config, instructions_file) == WITH_LINE
 
 
 if __name__ == "__main__":

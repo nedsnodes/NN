@@ -57,13 +57,13 @@ def is_head_detached(worktree: Path, run: Runner) -> bool:
 
 def describe_current_standing_text(name: str, session_id: str, paths: NamedAgentStartPaths, run: Runner) -> str:
     instructions_file = paths.instructions(name)
-    with_advisor_trial_line = gets_advisor_trial_line(name, session_id, paths.nn_agents_config)
     warning = ""
     try:
         export_named_agent_instructions(name, instructions_file, paths.nn_gdocs_program, run)
     except InstructionsExportError as error:
         warning = f"Your instructions doc could not be exported, so what follows is from {instructions_file} as it was: {error}\n\n"
     try:
+        with_advisor_trial_line = gets_advisor_trial_line(name, session_id, paths.nn_agents_config, instructions_file)
         text = build_standing_text(name, instructions_file, paths.shared_texts, with_advisor_trial_line=with_advisor_trial_line)
     except (OSError, ValueError) as error:
         return cut_to_hook_limit(f"Your current instructions could not be put together. Read {instructions_file} before you go on.\n\nThe cause: {error}")

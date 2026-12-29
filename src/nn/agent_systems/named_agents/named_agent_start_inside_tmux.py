@@ -196,7 +196,7 @@ def build_named_agent_first_prompt(
 
 
 def write_named_agent_standing_text(name: str, paths: NamedAgentStartPaths, session_id: str) -> bool:
-    with_advisor_trial_line = gets_advisor_trial_line(name, session_id, paths.nn_agents_config)
+    with_advisor_trial_line = gets_advisor_trial_line(name, session_id, paths.nn_agents_config, paths.instructions(name))
     return write_standing_text(name, paths.instructions(name), paths.shared_texts, paths.standing_text(name), with_advisor_trial_line=with_advisor_trial_line)
 
 
