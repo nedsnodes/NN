@@ -302,11 +302,11 @@ class ClaudeTerminals:
         if minute is not None:
             assert minute * MINUTE >= self.clock
             self.sleep(minute * MINUTE - self.clock)
-        first = len(self.commands)
+        typed_before = sum(len(terminal.typed) for terminal in self.terminals)
         result = run_named_agents_reconnect_and_continue(self.paths, NOW + timedelta(seconds=self.clock), dry_run=dry_run, run=self.run, sleep=self.sleep)
         assert self.violations == []
         assert result.keys() >= FIELDS and result["exit_code"] == EXIT_CODES[result["output_state"]] and result["dry_run"] is dry_run, result
-        typed = any("-l" in command for command in self.commands[first:])
+        typed = sum(len(terminal.typed) for terminal in self.terminals) > typed_before
         if not dry_run:
             assert result["changed"] is typed and (result["output_state"] in ("error", "acted" if typed else "nothing_to_do")), result
         assert [terminal.name for terminal in self.terminals if terminal.is_the_programs and terminal.prompt] == []  # the program left nothing there
