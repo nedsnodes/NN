@@ -18,7 +18,7 @@ EDITS = [(USER, 1), (AGENT, 2), (OTHER_AGENT, 3), (NOBODY, 4)]
 AGENTS_EDITS = [(AGENT, 2), (OTHER_AGENT, 3)]
 THREADS = [("comment", (USER, 1)), ("comment", (AGENT, 2), (USER, 5), (OTHER_AGENT, 6))]
 AGENTS_THREADS = [("comment", (AGENT, 2), (OTHER_AGENT, 6))]
-SUGGESTION = ("suggestion", (USER, 7))
+SUGGESTION, NEW_THREAD = ("suggestion", (USER, 7)), ("comment", (USER, 8))
 
 
 def _time(hour: int) -> str:
@@ -29,6 +29,7 @@ def _time(hour: int) -> str:
 CASES = {
     "all": (EDITS, THREADS, None, HEADER, True, "never", (4, 1, 5)),
     "suggestion": (EDITS, [*THREADS, SUGGESTION], None, HEADER, True, "never", (4, 1, 7)),
+    "new_thread": (EDITS, [*THREADS, NEW_THREAD], None, HEADER, True, "never", (4, 1, 8)),
     "only_agents": (AGENTS_EDITS, AGENTS_THREADS, None, HEADER, True, "never", (3, None, None)),
     "history_refused": (EDITS, THREADS, "revisions", HEADER, True, "never", (None, None, 5)),
     "comments_refused": (EDITS, THREADS, "comments", HEADER, True, "never", (4, 1, None)),
