@@ -47,10 +47,6 @@ class Glossary:
     def name(self) -> str:
         return self.listed.name
 
-    def list_meanings(self) -> dict[str, str]:
-        """The meaning of each name, in lower case."""
-        return {name.lower(): row.meaning for row in self.rows for name in row.names}
-
 
 @dataclass(frozen=True)
 class LiveRead:
@@ -145,6 +141,11 @@ def _build_glossary(listed: ListedGlossary, live: LiveRead, tool_name: str, warn
     except (OSError, UnicodeDecodeError) as error:
         raise GlossaryReadError(f"can't read {listed.name}, neither live nor from {file}: {error}. Restore the file from main, or try again later.") from error
     return Glossary(text, parse_glossary_rows(text), listed)
+
+
+def list_meanings(glossaries: Sequence[Glossary]) -> dict[str, str]:
+    """The meaning of each name, in lower case. If two glossaries have the name, the first one's counts."""
+    return {name.lower(): row.meaning for glossary in reversed(glossaries) for row in glossary.rows for name in row.names}
 
 
 def choose_reader_glossary(glossaries: Sequence[Glossary], owner: str | None) -> Glossary:

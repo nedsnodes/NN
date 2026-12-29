@@ -120,7 +120,14 @@ from nn.pinfo.prose_review.cold_read.run_cold_read.doc_change_list_build import 
     note_repeated_findings,
 )
 from nn.pinfo.prose_review.cold_read.run_cold_read.doc_header_find import LINK_TARGET, TAG, find_header
-from nn.pinfo.prose_review.glossary_read__common import GlossaryReadError, build_glossary_pack, choose_reader_glossary, find_text_owner, read_all_glossaries
+from nn.pinfo.prose_review.glossary_read__common import (
+    GlossaryReadError,
+    build_glossary_pack,
+    choose_reader_glossary,
+    find_text_owner,
+    list_meanings,
+    read_all_glossaries,
+)
 from nn.pinfo.prose_review.suggestions_accept__common import accept_suggestions, split_at_suggestions
 
 RUN_COLD_READ_TOOL_NAME = "run_cold_read"
@@ -472,7 +479,7 @@ def _run(
     target = read_cold_read_target(args, runner=runner, nn_gdocs_bin=nn_gdocs_bin)
     glossary = choose_reader_glossary(glossaries, target.owner)
     pack = no_context_pack if args.zero_context else build_glossary_pack(setup, glossary)
-    about = describe_cold_read_target(target, glossary.list_meanings())
+    about = describe_cold_read_target(target, list_meanings(glossaries))
     readers = choose_readers(args.reader, about, zero_context=args.zero_context, full=args.full)
     has_stand_in = not (args.reader or args.full or args.model)
     may_run = [*readers, FAST_READER_STAND_IN] if has_stand_in else readers
