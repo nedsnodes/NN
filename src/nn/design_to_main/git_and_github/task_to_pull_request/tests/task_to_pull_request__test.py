@@ -502,7 +502,14 @@ def test_open_again_after_a_failed_create_opens_one_pull_request_without_a_secon
 
 # The reminder to name a Git & GitHub doc
 
-GIT_DOCS = ["git_and_github_rules", "merge__HLD", "code_review__HLD", "github_accounts_and_tokens__HLD"]
+GIT_DOCS = [
+    "git_and_github_rules",
+    "merge__HLD",
+    "code_review__HLD",
+    "github_accounts_and_tokens__HLD",
+    "github_accounts_and_tokens__runbook",
+    "identity_and_security_manager__runbook",
+]
 WORKFLOW = ".github/workflows/x.yml"
 
 

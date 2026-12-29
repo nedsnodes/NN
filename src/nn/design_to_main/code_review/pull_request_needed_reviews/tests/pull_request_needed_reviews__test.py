@@ -496,6 +496,7 @@ def test_no_review_starts_before_the_description_says_something_about_the_git_do
         code, result, launcher = run(*reviews, github=FakeGitHub(**pr), argv=argv)
         assert (code, result["output_state"], result["changed"], launcher.ran) == (1, "git_doc_needed", False, [])
         docs = ["git_and_github_rules", "merge__hld", "code_review__hld", "github_accounts_and_tokens__hld"]
+        docs += ["github_accounts_and_tokens__runbook", "identity_and_security_manager__runbook"]
         assert_says(result, "no git & github doc changes: why", *docs, "run this command again")
         reasons = " ".join(result["reasons"])
         assert 1 <= sum(name in reasons for name in causes) <= 5 and "harmless.py" not in reasons

@@ -414,7 +414,7 @@ def rename_machine(machine: Machine, job: Job) -> dict[str, Any]:
         )
         machine.by_hand += [
             f"{name} works without its GitHub App; once the user has renamed the App, rename its files in {GITHUB_APPS}, put the new name into the JSON there, "
-            "check the sign-in as github_accounts_and_tokens__HLD says, and set github_app to true"
+            "check the sign-in as identity_and_security_manager__runbook says, and set github_app to true"
             for name in _renamed_with_app(first_text, job)
             if not json.loads(old_text)["agents"].get(name, {}).get("github_app")  # it is on again
         ]
