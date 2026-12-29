@@ -124,14 +124,16 @@ HIDES = "Its stripes are **very** dark. They hide it from my_big_lion here."
         pytest.param(edit("says hello", "says _hello_"), id="italics with _ added"),
         pytest.param(edit("Take the red box", "**Take the red box**"), id="a bold list item"),
         pytest.param(move(OLD, HIDES, "## Second zebra part"), id="moved to another section"),
+        pytest.param(edit(f"{HIDES}\n\n", ""), id="deleted"),
         pytest.param(edit("| --- | --- |", "| :-- | ----- |"), id="a line without words"),
         pytest.param(edit("## Second", "---\n\n## Second"), id="a rule added"),
     ],
 )
 def test_without_a_changed_paragraph_no_reader_runs(tool, new):
-    ran = tool.run(new, OLD)
-    assert (ran.code, ran.counts, ran.calls, ran.logs) == (0, (0, 0, 0), [], [])
-    assert ran["new_names"] == [] and tool.runner_calls == []
+    """Only for a deleted one does the page reader run."""
+    ran, deleted = tool.run(new, OLD), HIDES not in new and "very dark" not in new
+    assert (ran.code, ran.counts, ran.calls, ran["new_names"]) == (0, (0, 0, 0), [], [])
+    assert len(ran.page_calls) == len(ran.logs) == deleted and bool(tool.runner_calls) == deleted
 
 
 @pytest.mark.parametrize("old", [None, "", "\n \n"], ids=["no --old_file", "an empty one", "a blank one"])

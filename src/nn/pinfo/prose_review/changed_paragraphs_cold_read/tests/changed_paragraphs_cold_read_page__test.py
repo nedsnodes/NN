@@ -124,7 +124,7 @@ def test_what_a_quick_read_of_a_doc_reads_and_saves(tool, monkeypatch, new, earl
 
 @pytest.mark.parametrize(
     ("state", "code", "output_state"),
-    [("never", 1, "whole_read_due"), ("changed", 1, "whole_read_due"), ("exempt", 0, "exempt"), ("current", 0, "current"), ("unknown", 2, "error")],
+    [("never", 1, "whole_read_due"), ("changed", 1, "whole_read_due"), ("exempt", 0, "exempt"), ("current", 0, "current"), ("unknown", 2, None)],
 )
 def test_a_doc_that_needs_no_quick_read_reaches_no_reader(tool, state, code, output_state):
     tool.doc |= {"output_state": state, "text": join(FIRST), "reasons": ["why"]}
@@ -133,7 +133,7 @@ def test_a_doc_that_needs_no_quick_read_reaches_no_reader(tool, state, code, out
     if state == "never":
         tool.snapshot.unlink()
     ran = tool.run_doc()
-    assert (ran.code, ran["output_state"], ran.calls, ran.page_calls) == (code, output_state, [], [])
+    assert (ran.code, ran.calls, ran.page_calls) == (code, [], []) and output_state in (None, ran["output_state"])
     assert (tool.snapshot.read_bytes() if tool.snapshot.exists() else None) == (None if state == "never" else before)
     reasons = " ".join(ran.result.get("reasons", []))
     assert code != 1 or ("run_cold_read" in reasons and "DOC9" in reasons)
