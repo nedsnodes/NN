@@ -2,7 +2,7 @@
 
 Usage:
     uv run python -m nn.pinfo.prose_review.cold_read.run_cold_read (--doc DOC | --file PATH) --doc_change_list_file OUT
-        [--full | --reader sentence_restater | --reader defect_hunt | --reader writing_guide] [--title TITLE] [--zero_context]
+        [--full | --reader sentence_restater | --reader defect_hunt | --reader writing_guide_checker] [--title TITLE] [--zero_context]
         [--account claude] [--model MODEL] [--dry_run]
 
 --doc reads a Google Doc through nn-gdocs (as --account) and reviews its visible text, as if every pending suggestion were
@@ -15,13 +15,13 @@ the harm, then by the place in the reader's own list. Findings whose spans overl
 stands where its worst finding would, and findings whose anchor is missing
 from the text, occurs more than once or touches a pending suggestion are listed under unplaced instead.
 
-writing_guide checks a doc whose title ends in __SUBTYPE against the guide for that kind of doc, WRITING_GUIDES_DIR/
+writing_guide_checker checks a doc whose title ends in __SUBTYPE against the guide for that kind of doc, WRITING_GUIDES_DIR/
 SUBTYPE_writing__runbook.md, and gets no context pack.
 
 Without --reader, the tool makes a fast cold read: defect_hunt runs. With --full it makes a full one: defect_hunt runs
 twice, the second time under the name defect_hunt_2, and sentence_restater once, so that models of two companies read the
-doc. In both, writing_guide runs too if the doc has a guide and --zero_context isn't given. defect_hunt runs on a GPT
-model through codex (cold_read_codex__mini_agent_setup.json, codex_reader_run.py), and sentence_restater and writing_guide on a Claude model (cold_read__mini_agent_setup.json). --model puts every reader on that model, so it can't go with --full.
+doc. In both, writing_guide_checker runs too if the doc has a guide and --zero_context isn't given. defect_hunt runs on a GPT
+model through codex (cold_read_codex__mini_agent_setup.json, codex_reader_run.py), and sentence_restater and writing_guide_checker on a Claude model (cold_read__mini_agent_setup.json). --model puts every reader on that model, so it can't go with --full.
 A read takes about 5 minutes, and up to 20 for a very long page.
 
 If defect_hunt fails in a fast read, for example because codex has no credits left, sentence_restater reads the doc in its
@@ -35,7 +35,7 @@ read has already seen word for word is left out, unless --reader or --zero_conte
 section_N. A full read of 40 messages takes about ten minutes and costs about $6.
 
 A comment starts "Cold read: ", so that whoever sorts the findings doesn't see which reader gave one; the reports show it.
-Only writing_guide's comments name their reader, because they are checked against the guide: "Cold read (writing_guide): ".
+Only writing_guide_checker's comments name their reader, because they are checked against the guide: "Cold read (writing_guide_checker): ".
 With --zero_context, the brackets hold "zero-context" too.
 
 Every brief opens the document with its metadata (cold_read_about_document__prompt.md): its title, what the subtype
@@ -57,7 +57,7 @@ Everything each reader was given (its context pack, then its brief) is written t
 A full cold read gives that one file to another company's model, so that every reader gets the same context.
 
 For --doc, once every file is written, the tool saves a cold_read_snapshot if the read counts: every reader has
-answered, or the read can do without the one that failed. A read by writing_guide alone saves none, because writing_guide
+answered, or the read can do without the one that failed. A read by writing_guide_checker alone saves none, because writing_guide_checker
 doesn't check whether the doc can be understood. The cold_read_snapshot is
 COLD_READ_SNAPSHOTS_DIR/DOC-ID.json (the last read only): the text with every pending suggestion applied and the header
 left out, as nn-gdocs check_cold_read --with_text gives it. check_cold_read later compares the doc with it to say
@@ -472,14 +472,14 @@ def build_run_cold_read_parser() -> ToolArgumentParser:
     which.add_argument(
         "--full",
         action="store_true",
-        help="make a full cold read: defect_hunt twice (the second run is called defect_hunt_2) and sentence_restater, on models of two companies, and writing_guide "
+        help="make a full cold read: defect_hunt twice (the second run is called defect_hunt_2) and sentence_restater, on models of two companies, and writing_guide_checker "
         "as without this option. If only one of the two defect_hunt runs fails, the read still counts as full",
     )
     which.add_argument(
         "--reader",
         action="append",
         choices=sorted(COLD_READ_READERS),
-        help="reader prompt; repeat for several (default: defect_hunt, and writing_guide if the doc's kind has a writing guide and --zero_context isn't given)",
+        help="reader prompt; repeat for several (default: defect_hunt, and writing_guide_checker if the doc's kind has a writing guide and --zero_context isn't given)",
     )
     p.add_argument(
         "--zero_context",
@@ -527,11 +527,13 @@ def _run(
         "title": about.title,
         "subtype": about.subtype,
         "header": about.header,
-        "undefined": [t for t, m in {**({about.subtype: about.subtype_meaning} if about.subtype else {}), **about.tag_meanings}.items() if m is None],
+        "undefined_header_terms": [
+            t for t, m in {**({about.subtype: about.subtype_meaning} if about.subtype else {}), **about.tag_meanings}.items() if m is None
+        ],
         "full": args.full,
         "context": "zero" if args.zero_context else "minimal",
     }
-    # writing_guide alone doesn't check whether the doc can be understood, so it doesn't count as a cold read.
+    # writing_guide_checker alone doesn't check whether the doc can be understood, so it doesn't count as a cold read.
     is_cold_read = readers != [WRITING_GUIDE_READER]
     keeps_snapshot = target.doc and cold_read_snapshots_dir.is_dir() and is_cold_read
     # Fetched before the readers run, so that the cold_read_snapshot holds the text they read, not the author's later fixes.
@@ -640,7 +642,7 @@ def _run(
                 f"look for them in its report, {report_file}{lasting_copy}."
             )
     # Read only now: another read of the doc may have ended while these readers ran.
-    # writing_guide alone saves none, but its findings can be repeated too
+    # writing_guide_checker alone saves none, but its findings can be repeated too
     last_snapshot_file = cold_read_snapshot_file or cold_read_snapshots_dir / f"{target.doc_id}.json"
     last_snapshot = read_last_cold_read_snapshot(last_snapshot_file) if target.doc else {}
     last_findings = last_snapshot.get("findings", [])
@@ -700,7 +702,7 @@ def _run(
     if reasons:
         return {**result, "output_state": "error", "reasons": reasons}
     finish = "" if due else "A reader has already seen every message as it is now, so no reader ran. "
-    finish += "If the undefined list names a tag or a subtype, replace it with one that NN_glossary defines, or ask pinfo_manager to define it."
+    finish += "If the undefined_header_terms list names a tag or a subtype, replace it with one that NN_glossary defines, or ask pinfo_manager to define it."
     if is_cold_read:
         kind = "full" if args.full else "fast"
         finish += f" When every read that step 1 of the cold-read skill asks for is done and its findings are settled, a {kind} read is finished."
@@ -716,18 +718,19 @@ def _run(
             else:
                 finish += f"FINGERPRINT is what {check} prints after your fixes."
     if output_state == "clean":
-        return {**result, "output_state": output_state, "next": finish}
+        return {**result, "output_state": output_state, "steps_after_the_read": finish}
+    sources = "Each statement that a fix adds needs a source: code, a doc or a message, or yourself, if it is an instruction that is yours to give. "
     if target.doc:
         changes_file = shlex.quote(str(args.doc_change_list_file))
         apply = (
-            "Each statement that a fix adds needs a source: a file, a doc or a command's output that you have looked at. If any change is left, first count the words that "
-            f"the fixes add, with `uv run python -m nn.pinfo.prose_review.doc_change_list_words_count {changes_file} --doc {shlex.quote(target.doc)} --account {args.account}`. "
-            "If it says over_limit, shorten the fixes once, without losing a condition or a limit. Then apply them, even if they are still over it, with "
+            f"{sources}If any change is left, first count the words that the fixes add, with `uv run python -m nn.pinfo.prose_review.page_growth_check {changes_file} --doc {shlex.quote(target.doc)} --account {args.account}`. "
+            "If it says over_limit, shorten the fixes once, without losing a condition or a limit. "
+            "Then check every replacement against the text that it replaces, as the end of step 2 of the skill says. Then apply them, even if they are still over the limit, with "
             f"`nn-gdocs --account {args.account} doc_change_list_apply {shlex.quote(target.doc)} --changes {changes_file}`."
         )
     else:
         apply = (
-            f"Make the changes in {args.file} yourself, because the applier writes only to Google Docs. "
+            f"{sources}Check every replacement against the text that it replaces, as the end of step 2 of the skill says. Then make the changes in {args.file} yourself, because the applier writes only to Google Docs. "
             "If the file is exported from a Google Doc, change that doc instead."
         )
     pointer = f"{ROOT_CAUSE_POINTER} " if names_root_cause else ""
@@ -737,7 +740,7 @@ def _run(
         if repeated
         else ""
     )
-    result["next"] = (
+    result["steps_after_the_read"] = (
         f"{pointer}First triage the doc_change_list and the unplaced findings, which both start with the most harmful, as step 2 of the cold-read skill says: drop only "
         f"those that it lets you drop, and turn clear fixes into replace changes. {about_repeated}{apply} {finish}"
     )
