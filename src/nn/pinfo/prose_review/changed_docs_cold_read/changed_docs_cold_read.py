@@ -30,7 +30,6 @@ is going: each of them holds the lock on the records only while it changes them 
 from __future__ import annotations
 
 import copy
-import difflib
 import json
 import os
 import re
@@ -40,7 +39,7 @@ import tempfile
 from collections import Counter
 from collections.abc import Callable, Collection, Mapping, Sequence
 from concurrent.futures import ThreadPoolExecutor, as_completed
-from dataclasses import asdict, dataclass, field
+from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -48,22 +47,27 @@ from typing import Any
 from nn.agent_systems.named_agents.send_named_agent_message import run_send_named_agent_message
 from nn.common.atomic_file_write__common import write_file_atomically
 from nn.common.command_frame__common import ToolArgumentParser, print_tool_output
-from nn.common.nn_agents_config__common import nn_agents_config_path, read_nn_agents_config
-from nn.common.nn_gdocs_run__common import NnGdocsError, run_nn_gdocs
-from nn.common.prompt_file__common import read_prompt_file
-from nn.pinfo.docs_system.comment_thread_sweep.unanswered_comments import find_recipient
+from nn.common.nn_gdocs_run__common import NnGdocsError
 from nn.pinfo.docs_system.documentation_expert.documentation_expert_shared import hold_lock
+from nn.pinfo.prose_review.changed_docs_cold_read.changed_docs__common import (
+    ACCOUNT,
+    COMMAND,
+    STATE_FOLDER,
+    TOOL_NAME,
+    ChangedDocsColdReadError,
+    DocRead,
+    KeptText,
+    Outside,
+    Records,
+    Runner,
+    count_words_changed,
+    list_docs,
+    send_notices,
+)
 from nn.pinfo.prose_review.cold_read.run_cold_read.doc_change_list_build import COMMENT_START, WRITING_GUIDE_READER
 from nn.pinfo.prose_review.cold_read.run_cold_read.run_cold_read import FAST_READER, SECOND_FAST_READER, find_last_full_read
 
-TOOL_NAME = "changed_docs_cold_read"
-COMMAND = f"uv run --project ~/NN python -m nn.pinfo.prose_review.{TOOL_NAME}"
-ACCOUNT = "claude"
-LEFT_OUT_FILE = Path(__file__).with_name(f"{TOOL_NAME}_left_out.json")
-NOTICE_FILE = Path(__file__).with_name("changed_docs_notice__prompt.md")
-STATE_FOLDER = Path(".local/state") / TOOL_NAME  # in the home folder, like the next two
-USE_COUNTS_FOLDER = Path(".local/state/NN_logs/operations/skill_mini_agent_doc_uses")
-SNAPSHOTS_FOLDER = Path(".local/state/nn-agents/cold_reads")  # run_cold_read keeps each doc's text there as last read
+USE_COUNTS_FOLDER = Path(".local/state/NN_logs/operations/skill_mini_agent_doc_uses")  # in the home folder
 MAX_FAST_READS = 10  # a day: about $2.50
 MAX_FULL_READS = 10  # a day: about $10
 MAX_READS = {"fast": MAX_FAST_READS, "full": MAX_FULL_READS}
@@ -71,57 +75,14 @@ MAX_WORDS_CHANGED = 100  # as in nn-gdocs check_cold_read
 FULL_READ_KINDS = ("__AA", "__best_practices", "__contract", "__glossary", "__HLD", "__runbook", "__test_plan")
 A_DAY = timedelta(hours=20)  # under 24 hours, because a run can start a little earlier than the one before
 READS_AT_ONCE = 2  # of Google Docs, whose quota all Claude agents share
-RECORDS_LOCK_WAIT_S = 60  # each holds it for less than a second
 READ_TIMEOUT_S = 1800  # more than run_cold_read needs if its first reader times out and another one stands in
 EXIT_CODES = {"nothing_sent": 0, "planned": 0, "recorded": 0, "reported": 0, "findings_sent": 1, "findings_to_send": 1, "refused": 1}
 _WEEK_FILE = re.compile(r"(\d{4}-\d\d-\d\d)_to_(\d{4}-\d\d-\d\d)\.json")
-_LEFT_OUT_FOLDER = re.compile(r"(?:temp|archived)(?:/|$)")
-_LEFT_OUT_NAME = re.compile(r"trial_.*|.*__(?:prompt|instructions|handoff)|.*\W.*", re.DOTALL)  # NN's own docs have no spaces in their names
 _MISSES_LINK = re.compile(r"\bno (?:path, file name or |path or )?link\b", re.IGNORECASE)
-
-Runner = Callable[..., subprocess.CompletedProcess]
-
-
-class ChangedDocsColdReadError(Exception):
-    """The command can't go on; the message says why and what to do."""
 
 
 class BothDefectHuntsFailedError(ChangedDocsColdReadError):
     """A full read failed in a way that says that codex is probably out of credits."""
-
-
-@dataclass
-class DocRead:
-    doc_id: str
-    name: str
-    owner: str
-    at: str
-    snapshot_read_at: str  # the read_at of the snapshot that this read left
-    found: int
-    sent: int
-    cost_usd: float
-    findings_file: str | None
-    notice_sent: bool = False  # a read without findings to send needs no notice
-    taken: int | None = None  # null until the owner records it
-    real_faults: int | None = None
-    readers: list[str] = field(default_factory=list)  # those that gave findings, or found nothing
-    kind: str = "fast"  # or full
-    is_in_drive: bool = False  # whether a full read needs no record in Drive any more
-
-    @property
-    def team(self) -> str:
-        return " + ".join(sorted(self.readers)) or "not recorded"
-
-    @property
-    def is_open(self) -> bool:
-        return self.sent > 0 and self.taken is None
-
-
-@dataclass
-class Records:
-    due_since: dict[str, list[str | None]] = field(default_factory=dict)  # by doc: when a run first saw it due, and the read that this counts from
-    reads: list[DocRead] = field(default_factory=list)
-    failed_full_reads: list[str] = field(default_factory=list)  # when each failed
 
 
 @dataclass(frozen=True)
@@ -137,106 +98,7 @@ class DueDoc:
     words_changed: int
 
 
-@dataclass(frozen=True)
-class KeptText:
-    """A doc's text at an earlier run, to see whether the doc has settled."""
-
-    text: str
-    since: str
-
-
-@dataclass(frozen=True)
-class Outside:
-    """What the command works with outside itself, so that tests can replace it."""
-
-    home: Path
-    now: Callable[[], datetime]
-    runner: Runner
-    send: Callable[[str, str], str | None]
-
-    @property
-    def records_file(self) -> Path:
-        return self.home / STATE_FOLDER / "records.json"
-
-    @property
-    def kept_texts_file(self) -> Path:
-        return self.records_file.with_name("kept_texts.json")
-
-    def snapshot_file(self, doc_id: str) -> Path:
-        return self.home / SNAPSHOTS_FOLDER / f"{doc_id}.json"
-
-    def read_snapshot(self, doc_id: str) -> dict[str, Any]:
-        file = self.snapshot_file(doc_id)
-        return json.loads(file.read_text(encoding="utf-8")) if file.exists() else {}
-
-    def read_kept_texts(self) -> dict[str, KeptText]:
-        file = self.kept_texts_file
-        return {doc_id: KeptText(**kept) for doc_id, kept in json.loads(file.read_text(encoding="utf-8")).items()} if file.exists() else {}
-
-    def save_kept_texts(self, kept_texts: dict[str, KeptText]) -> None:
-        text = json.dumps({doc_id: asdict(kept) for doc_id, kept in kept_texts.items()}, indent=1, ensure_ascii=False) + "\n"
-        write_file_atomically(self.kept_texts_file, text, 0o600)
-
-    def read_records(self) -> Records:
-        if not self.records_file.exists():
-            return Records()
-        data = json.loads(self.records_file.read_text(encoding="utf-8"))
-        return Records(**{**data, "reads": [DocRead(**read) for read in data["reads"]]})
-
-    def change_records(self, change: Callable[[Records], None]) -> bool:
-        """Read the records, change and save them, while no other process does. Return whether anything changed."""
-        with hold_lock(self.records_file.with_name("records_lock"), RECORDS_LOCK_WAIT_S) as is_held:
-            if not is_held:
-                raise ChangedDocsColdReadError("another process has held the lock on the records for a minute. Run this again in 10 minutes.")
-            records = self.read_records()
-            before = copy.deepcopy(records)
-            change(records)
-            if records == before:
-                return False
-            write_file_atomically(self.records_file, json.dumps(asdict(records), indent=1, ensure_ascii=False) + "\n", 0o600)
-            return True
-
-    def change_read(self, read: DocRead, **fields: Any) -> bool:
-        """Change these fields of one read in the records."""
-
-        def change(records: Records) -> None:
-            saved = next(saved for saved in records.reads if (saved.doc_id, saved.at) == (read.doc_id, read.at))
-            for name, value in fields.items():
-                setattr(saved, name, value)
-
-        return self.change_records(change)
-
-    def nn_gdocs(self, *arguments: str) -> dict[str, Any]:
-        try:
-            return run_nn_gdocs(arguments, account=ACCOUNT, run=self.runner)
-        except NnGdocsError as error:
-            if (
-                error.exit_code == 1 and error.output and error.output.get("output_state") in ("changed_a_little", "changed", "never")
-            ):  # check_cold_read's answer for a due doc
-                return error.output
-            raise
-
-
 # --- Which docs are next ---
-
-
-def list_docs(outside: Outside) -> list[dict[str, Any]]:
-    left_out = {name for names in json.loads(LEFT_OUT_FILE.read_text(encoding="utf-8")).values() for name in names}
-    return [
-        file
-        for file in outside.nn_gdocs("list-folder", "--drive_values")["files"]
-        if file["mimeType"] == "application/vnd.google-apps.document"
-        and file["name"] not in left_out
-        and not _LEFT_OUT_FOLDER.match(file["folder"])
-        and not _LEFT_OUT_NAME.fullmatch(file["name"])
-    ]
-
-
-def count_words_changed(old: str, new: str) -> int:
-    if old == new:
-        return 0
-    changes = difflib.SequenceMatcher(None, old.split(), new.split(), autojunk=False).get_opcodes()
-    return sum(max(old_end - old_start, new_end - new_start) for kind, old_start, old_end, new_start, new_end in changes if kind != "equal")
 
 
 def check_doc(outside: Outside, file: dict[str, Any], kept: KeptText | None, now: datetime) -> tuple[KeptText | None, list[DueDoc]]:
@@ -425,31 +287,6 @@ def record_in_drive(outside: Outside, read: DocRead) -> None:
 
 def list_reads_for_drive(records: Records) -> list[DocRead]:
     return [read for read in records.reads if read.kind == "full" and not read.is_in_drive and not read.is_open]
-
-
-# --- Telling the owners ---
-
-
-def build_notice(reads: Sequence[DocRead]) -> str:
-    docs = "\n".join(f"- {read.name} (owner: {read.owner or 'none'}): {read.kind} read, {read.sent} finding(s) in {read.findings_file}" for read in reads)
-    commands = "\n".join(f"- {read.name}: {COMMAND} record_taken {read.doc_id} --taken N --real_faults N" for read in reads)
-    return read_prompt_file(NOTICE_FILE, docs=docs, commands=commands)
-
-
-def send_notices(outside: Outside, output: dict[str, Any]) -> None:
-    agents = read_nn_agents_config(nn_agents_config_path(outside.home))["agents"]
-    by_recipient: dict[str, list[DocRead]] = {}
-    for read in outside.read_records().reads:
-        if read.is_open and not read.notice_sent:
-            by_recipient.setdefault(find_recipient(read.owner, agents), []).append(read)
-    for owner, reads in by_recipient.items():
-        if problem := outside.send(owner, build_notice(reads)):
-            names = ", ".join(read.name for read in reads)
-            output["reasons"].append(f"the notice to {owner} about {names} may not have arrived: {problem}. The next run sends it again, which can repeat it.")
-            continue
-        for read in reads:
-            output["changed"] |= outside.change_read(read, notice_sent=True)
-        output["sent"] += [{"doc": read.name, "owner": owner, "findings": read.sent} for read in reads]
 
 
 # --- The commands ---
