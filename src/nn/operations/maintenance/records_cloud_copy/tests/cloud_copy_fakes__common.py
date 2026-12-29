@@ -18,7 +18,7 @@ import pytest
 from nn.operations.maintenance.records_cloud_copy.records_cloud_copy import run_records_cloud_copy_cli
 from nn.operations.maintenance.tests.command_output__common import read_command_output
 
-MASTER_ID, MASTER_KEY = "0051masterkeyid", "K005masterapplicationkey"
+MASTER_ID, MASTER_KEY = "0051masterkeyid", "K005masterapplicationkeyabcdefg"
 SECRET = "AGE-SECRET-KEY-PQ-1" + "QPZRY9X8GF2TVDW0S3JN54KHCE6MUA7L" + "QPZRY9X8GF2TVDW0S3JN54KHCE"
 OTHER_SECRET = SECRET[:-1] + "Q"
 PUBLIC_KEYS = {secret: "age1pq1" + hashlib.sha256(secret.encode()).hexdigest() * 30 for secret in (SECRET, OTHER_SECRET)}

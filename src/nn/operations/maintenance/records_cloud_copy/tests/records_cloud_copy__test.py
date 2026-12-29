@@ -230,11 +230,33 @@ def test_storage_set_up_makes_a_locked_bucket_and_a_narrow_key(mac: Mac, earlier
     assert sorted(rights) == RIGHTS and key_bucket == name
     assert {name, key_id, key} <= set(json.loads(mac.storage_key_file.read_text()).values())
     assert MASTER_ID not in mac.storage_key_file.read_text() and mac.clipboard == ""
-    assert mac.terminal_calls.count("hidden") == 1
+    assert mac.terminal_calls.count("hidden") == 2
 
     before = mac.files()
     assert _run(mac, "storage_set_up") == (1, "exists")
     assert mac.files() == before and len(mac.cloud.keys) == 1 and not mac.asked
+
+
+@pytest.mark.parametrize("command", ["storage_set_up", "restore_all"])
+def test_a_master_key_of_the_wrong_length_is_asked_for_again_five_times(mac: Mac, command: str) -> None:
+    mac.cloud.add_bucket()
+    mac.cloud.add_version(f"{SMALL}.age", seal(_zstd("sessions")))
+    argv = [command, *(["--to", str(mac.home / "restored")] if command == "restore_all" else [])]
+    secret = [SECRET] if command == "restore_all" else []
+    long_id, short_key, refused_key = "i" * 26, "k" * 25, "K005" + "w" * 27
+    for answers in ([MASTER_KEY, long_id] * 2 + [MASTER_KEY], [MASTER_ID, *[MASTER_ID, short_key] * 2, short_key]):
+        mac.answers = list(answers)
+        code, output = mac.run(*argv)
+        assert (code, output["output_state"], mac.answers, mac.cloud.calls, mac.clipboard) == (2, "error", [], [], "")
+        seen = json.dumps(output) + "".join(mac.asked + mac.shown)
+        assert mac.terminal_calls.count("hidden") == len(answers) and not any(answer in seen for answer in answers)
+
+    mac.answers = [MASTER_ID, refused_key, *secret]
+    code, output = mac.run(*argv)
+    assert (code, output["output_state"]) == (2, "error") and refused_key not in json.dumps(output) + "".join(mac.shown)
+
+    mac.answers = [*[MASTER_KEY] * 4, f" {MASTER_ID} ", *[short_key] * 4, f" {MASTER_KEY} ", *secret]
+    assert mac.run(*argv)[0] == 0 and not mac.answers
 
 
 @pytest.mark.parametrize(
