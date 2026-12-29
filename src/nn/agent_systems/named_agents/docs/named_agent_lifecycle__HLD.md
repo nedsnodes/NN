@@ -2,7 +2,7 @@ Owner: agent_systems_manager
 
 **Parent:** [**agent\_systems\_\_AA**](../../agent_systems__AA.md)
 
-Read to use: [agent\_systems\_\_AA](../../agent_systems__AA.md) · [agent\_systems\_\_runbook](../../docs/agent_systems__runbook.md)
+Read to use: [agent\_systems\_\_AA](../../agent_systems__AA.md) · [agent\_systems\_manager\_\_runbook](../../docs/agent_systems_manager__runbook.md)
 
 Read to change: agent\_systems\_\_contract (Drive only) · coders\_and\_test\_managers\_\_HLD (Drive only) · [agent\_messaging\_\_HLD](../../coordination/agent_messaging/docs/agent_messaging__HLD.md) · [agent\_tasks\_\_HLD](../../agent_tasks/docs/agent_tasks__HLD.md) · [github\_accounts\_and\_tokens\_\_HLD](../../../identity_and_security/docs/github_accounts_and_tokens__HLD.md)
 
@@ -10,7 +10,7 @@ Read to change: agent\_systems\_\_contract (Drive only) · coders\_and\_test\_ma
 
 # The life of a named agent, from start to retirement: the design
 
-For whoever changes, reviews or tests how named agents are created, started, handed off, parked, woken, resumed after a crash and retired, and what one session leaves to the next. If you only use this, [agent\_systems\_\_AA](../../agent_systems__AA.md) is enough; the steps for creating, retiring and rescuing an agent are in [agent\_systems\_\_runbook](../../docs/agent_systems__runbook.md). All of it is built and in use, except what section 11 lists. Coders, test\_managers and test\_coders have a design of their own, coders\_and\_test\_managers\_\_HLD (Drive only).
+For whoever changes, reviews or tests how named agents are created, started, handed off, parked, woken, resumed after a crash and retired, and what one session leaves to the next. If you only use this, [agent\_systems\_\_AA](../../agent_systems__AA.md) is enough; the steps for creating, retiring and rescuing an agent are in [agent\_systems\_manager\_\_runbook](../../docs/agent_systems_manager__runbook.md). All of it is built and in use, except what section 11 lists. Coders, test\_managers and test\_coders have a design of their own, coders\_and\_test\_managers\_\_HLD (Drive only).
 
 ## 1. The Idea
 
@@ -20,7 +20,7 @@ Why: a fresh start costs little beside a long session (for a test\_coder $1.26 i
 
 What makes it happen without anyone remembering it: named\_agent\_context\_handoff\_hook reminds an agent whose context passes its limit. Its instructions tell it to park when it has no work. The answer of named\_agent\_park says how to end the turn. The first prompt gives the next session everything that was left for it. And the wake daemon starts a parked agent when a message comes. Two things nobody is reminded of: a session that crashed or hangs (section 5), and an agent that had work in hand when the machine restarted (section 11).
 
-Who reads about it: an agent that hands off or parks needs only those messages. Whoever creates, retires or rescues an agent reads [agent\_systems\_\_runbook](../../docs/agent_systems__runbook.md).
+Who reads about it: an agent that hands off or parks needs only those messages. Whoever creates, retires or rescues an agent reads [agent\_systems\_manager\_\_runbook](../../docs/agent_systems_manager__runbook.md).
 
 The goal is a stateless agent: a new session, given a few files, should know all the useful things that the ended one knew. It doesn't have to be perfect, but efficient. Losing a detail is fine when a log can give it back.
 
@@ -201,7 +201,7 @@ An `agent_binary`'s task list helps an agent plan complicated work, but it isn't
 ## 9. Machines, Worktrees and Accounts
 
 - Each agent runs on one machine, where its worktree and its tmux session are. Almost all named agents, and all the managers, run on ned-box, which has 16 cores and 59 GB of memory; the Mac has 16 GB. A Claude Code session used about 350 to 550 MB (measured on 2026-12-08).
-- nn-leader runs on the Mac, usually in the Claude desktop app, where no named\_agent\_start runs. So it starts its next session itself, and gets the same first prompt with named\_agent\_start nn-leader nn-claude --first\_prompt\_only. When a message for it arrives while it is closed, nn\_leader\_open\_job on the Mac starts it with named\_agent\_start. So a change to the start concerns nn-leader too. Its steps are in [agent\_systems\_\_runbook](../../docs/agent_systems__runbook.md).
+- nn-leader runs on the Mac, usually in the Claude desktop app, where no named\_agent\_start runs. So it starts its next session itself, and gets the same first prompt with named\_agent\_start nn-leader nn-claude --first\_prompt\_only. When a message for it arrives while it is closed, nn\_leader\_open\_job on the Mac starts it with named\_agent\_start. So a change to the start concerns nn-leader too. Its steps are in [agent\_systems\_manager\_\_runbook](../../docs/agent_systems_manager__runbook.md).
 - Each agent has one permanent worktree, \~/NN-worktrees/AGENT-NAME, with its own .venv/. Each pull request gets a new topic branch inside it, normally from origin/main, and can join several tasks, as the git-and-github skill says: never commit directly on main. A task needs no throwaway worktree.
 - When more than one agent shares an area, each has its own roster row and worktree, and each after the first gets an underscore and a number: code\_review\_system\_manager\_2.
 - named\_agent\_start gives the session its GitHub sign-in, and sets the worktree's git author to match. An agent with "github\_app": true in nn-agents.json acts as its own GitHub App; the others act as their GitHub account ([github\_accounts\_and\_tokens\_\_HLD](../../../identity_and_security/docs/github_accounts_and_tokens__HLD.md)). A new agent's first session also acts as its GitHub account if named\_agent\_create starts it at once, because the agent isn't in that file yet. All Claude agents share one Google Docs account.

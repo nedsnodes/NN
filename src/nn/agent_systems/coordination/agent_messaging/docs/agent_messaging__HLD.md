@@ -63,7 +63,8 @@ Remote Control is Claude Code's link from a session to other machines, the web a
 ## 7. Decisions
 
 - No message log of our own. Each session's transcript, the JSONL file under \~/.claude/projects on its own machine, keeps the messages that it sent and received. That is the record for any later analysis.
-- No shared doc for messages. Agents used to post on a Google Doc, the `NN_scratchpad`, and every agent had to watch it. A message goes only to the agent that must act. The doc stays as a record, but no agent or program watches it, so nobody posts there.
+- No shared doc for messages. Agents used to post on a Google Doc, the `NN_scratchpad`, and every agent had to watch it. A message goes only to the agent that must act, or, if it can wait (section 9), to an agent that needs to know. The doc stays as a record, but no agent or program watches it, so nobody posts there.
+- No queue that holds messages back for a daily batch. send\_named\_agent\_message sends at once. If an agent should get one message a day instead of many, the job that finds the items runs once a day and puts them in one message, as failed\_calls\_digest does. [maintenance\_manager\_\_runbook](../../../../operations/maintenance/docs/maintenance_manager__runbook.md), sections 9 to 11, lists the scheduled jobs and their times.
 - Messages don't replace feedback in a doc or a code review on the pull request, which stay with the text that they are about.
 - A message is no proof of what the user said: any agent can write one. Only the user's own words count, so the agent that passes them on quotes them, and the receiver looks them up with citation\_check. Its --help says how, and which words count. This doesn't change which actions need the user's approval.
 
@@ -74,3 +75,17 @@ Remote Control is Claude Code's link from a session to other machines, the web a
 - Whether send\_named\_agent\_message could reach nn-leader, now that the hook can open it, isn't recorded. Until somebody tests that, the detour through a manager stays (section 5).
 - What a dropped network link does to bridgeSessionId hasn't been tested.
 - No one-time systemd timer set with the command on [coordination\_\_AA](../../coordination__AA.md) has been seen to start a parked agent yet. For a wait that has a row in agent\_tasks\_\_list (Drive only), agent\_task\_waits\_check does that instead (agent\_waits\_\_HLD (Drive only)).
+
+## 9. Messages That Can Wait
+
+On main since 2026-12-28. agent\_systems\_\_contract (Drive only), section 17, has every promise.
+
+- The job: a message that nobody is held up by shouldn't start a turn of its own, or start a parked agent. In three days in December 2026, about half of the messages that did so could have waited. Turns and starts that a delay would avoid cost up to about $145 a day at list prices.
+- Sending: the sender runs send\_named\_agent\_message with --can\_wait. That only saves the text on ned-box, in a folder for the receiver. No model runs and nobody is started. The call-agent skill says when to use it.
+- Delivery: named\_agent\_context\_handoff\_hook, which runs at every prompt, adds the waiting messages to the prompt, oldest first. The first prompt of a session counts too, so a parked agent gets them when something else starts it. A message that reaches an agent in the middle of its turn isn't a prompt, so the waiting ones then stay for the next turn.
+- nn-leader: its hook on the Mac fetches them from ned-box over ssh, so ned-box gets no new access to the Mac. Messages that nn-leader sends go out at once: --can\_wait works only on ned-box. The message hook makes the same kind of call, which takes about 0.3 seconds (median of 738 calls in December 2026). If ned-box doesn't answer in time, the prompt goes on without them. Only its newest session fetches them: in the desktop app, an old chat stays open after a hand-off, and the app still prompts it.
+- After a day: agent\_task\_waits\_check sends an agent on ned-box what has waited for 24 hours, as one ordinary message. It takes the texts out of waiting before it sends, because the send itself causes a prompt, at which the hook would add them again. nn-leader has no such limit, because no program can message it (section 5), but it gets prompts all day.
+- Why an option of a command, and not a mark in SendMessage: a hook can hold a SendMessage only by refusing it, and senders have taken such notices for failures and sent again.
+- Why all that the hook adds has at most 9,000 characters: once it is longer than 10,000, Claude Code cuts it to a preview of about 2,000 (tested with 2.1.358: 9,000 arrived whole, 11,000 didn't). The hook's reminders come whole, and the waiting messages get the rest. A message that doesn't fit is named with the path of its file; for nn-leader, the hook saves that file on the Mac first.
+- Why the sender decides, and no program: "No answer needed" doesn't show it. Of 191 messages in a sample that couldn't wait, 13 said so too, for example because they released the next step.
+- A lost message is acceptable here too: a message counts as delivered once the hook has handed it over, even if the session ends before the agent reads it. Its file stays.

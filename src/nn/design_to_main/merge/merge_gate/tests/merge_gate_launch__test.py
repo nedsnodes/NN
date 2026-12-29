@@ -562,7 +562,7 @@ def validate_agy_sign_in(home, capfd, runner) -> tuple[int, dict, str]:
     captured = capfd.readouterr()
     output = json.loads(captured.out)
     assert output["tool"] == "merge_gate_launch"
-    if output["output_state"] in ("not_signed_in", "no_answer"):
+    if output["output_state"] in ("not_signed_in", "step_malfunctioned"):
         [line] = captured.err.splitlines()
         assert line.startswith("merge_gate_launch") and output["output_state"] in line and output["reasons"][0] in line
     return code, output, captured.out + captured.err
@@ -622,9 +622,9 @@ def test_an_agy_whose_last_line_says_not_signed_in_is_not_signed_in(tmp_path, ca
         ("", f"Warning: {NOT_SIGNED_IN}\n", f"Warning: {NOT_SIGNED_IN}"),
     ],
 )
-def test_an_agy_that_fails_with_any_other_last_line_gives_no_answer(tmp_path, capfd, stdout, stderr, reason):
+def test_an_agy_that_fails_with_any_other_last_line_gives_step_malfunctioned(tmp_path, capfd, stdout, stderr, reason):
     code, output, _ = validate_agy_sign_in(tmp_path, capfd, GateWithAgy(tmp_path, 1, stdout, stderr))
-    assert (code, output["output_state"], output["reasons"]) == (2, "no_answer", [reason])
+    assert (code, output["output_state"], output["reasons"]) == (2, "step_malfunctioned", [reason])
 
 
 @pytest.mark.parametrize("failure", ["time-out", "missing"])

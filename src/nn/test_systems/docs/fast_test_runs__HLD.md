@@ -14,7 +14,7 @@ For whoever changes how the unit tests run. If you only run them, [test\_systems
 
 ## 1. What Runs Where
 
-- An agent in its own worktree: affected\_tests\_run, only the tests that its change can affect, with those of nn\_gdocs if a file there changed. The agent has to remember this one. The others start by themselves.
+- An agent in its own worktree: affected\_tests\_run, only the tests that its change can affect, with those of nn\_gdocs if a file there changed. It leaves out those that have passed in this worktree if nothing that they depend on has changed since. The agent has to remember this one. The others start by themselves.
 - GitHub, on a pull request: affected\_tests\_run --base HEAD^. GitHub tests the pull request merged into its base as it was when the run began. The base is main, except for a stacked pull request or a test\_coder's draft. A merge into main waits for the run to pass. A coder merges a test\_coder's draft into its own branch without waiting.
 - The merge gate, on the change combined with the newest main: affected\_tests\_run --base HEAD^.
 - ned-box, on the newest main: all tests, `NN`'s and those of nn\_gdocs, with all\_tests\_timer\_run. It runs them when main has new merges, and at least 3 hours, or 20 times as long as the last run took, have passed. When a test fails, it tries it again, and then looks by halves for the merge that broke it and tells its author.
@@ -44,7 +44,9 @@ Replayed on 150 merges, the affected tests held 27% of the test time in the medi
 - No waiting for free CPU or memory. The old project did that, and its tests mostly waited, because the agents' own work kept the machine above the limit. In NN, one test command ran alone for 69% of the testing time, and a full run took 48 seconds alone, 47 beside one other and 70 beside two (2026-12-24 to 26). Memory never ran short.
 - No low priority for tests that somebody waits for. (The scheduled run of all tests has Nice=10, as other jobs do.) On a machine with every CPU busy, it saved a short program at most a few seconds.
 - No limit on the number of runs at once. It was tried, and would only have hidden the trouble with the disk.
-- No memory of which tests have passed. The old project had one, in about 2,000 lines of code. tools\_manager is measuring how much time NN spends on repeated tests, and nn-leader then decides (affected-tests-measured-again on agent\_tasks\_\_list (Drive only)).
+- An agent's worktree remembers which test files have passed, to save CPU time. An agent tests its branch several times, and each time most of the affected tests depend on nothing that is new. Replayed on 30 pull requests with 222 commits, with one passed run at each commit, the memory saved 55% of the CPU time of `NN`'s tests (2026-12-28; nn\_gdocs left out).
+- A test also runs again when any file was added, deleted or renamed. Without that, the memory would save up to 63%, but would miss a test that lists a folder, and one that leads to a JSON file which names the added or deleted file.
+- The memory is a file in the worktree's own Git folder. So it goes when the worktree goes, and GitHub and the `merge gate`, which test in a clone, have none. They run every affected test, and catch what the memory wrongly leaves out.
 
 ## 5. What to Do When You Change This
 

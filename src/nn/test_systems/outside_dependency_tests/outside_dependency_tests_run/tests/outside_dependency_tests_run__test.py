@@ -23,8 +23,8 @@ OTHER_FILES = [
 ]
 PASS = '<testcase classname="github_tokens__outside_dependency_test" name="test_github_token[mac-claude]" />'
 FAIL = '<testcase classname="x.github_tokens__outside_dependency_test" name="test_github_token[x]"><failure message="nn.test_systems.outside_dependency_tests.outside_dependency_test__common.OutsideDependencyFailed: token gone">tb</failure></testcase>'
-NO_ANSWER = '<testcase classname="nn_gdocs__outside_dependency_test" name="t"><failure message="nn.test_systems.outside_dependency_tests.outside_dependency_test__common.OutsideDependencyNoAnswer: HTTP 502">tb</failure></testcase>'
-NAMED_NO_ANSWER = '<testcase classname="c" name="n"><failure message="nn.test_systems.outside_dependency_tests.outside_dependency_test__common.OutsideDependencyFailed: about OutsideDependencyNoAnswer">tb</failure></testcase>'
+STEP_MALFUNCTIONED = '<testcase classname="nn_gdocs__outside_dependency_test" name="t"><failure message="nn.test_systems.outside_dependency_tests.outside_dependency_test__common.OutsideDependencyStepMalfunctioned: HTTP 502">tb</failure></testcase>'
+NAMED_STEP_MALFUNCTIONED = '<testcase classname="c" name="n"><failure message="nn.test_systems.outside_dependency_tests.outside_dependency_test__common.OutsideDependencyFailed: about OutsideDependencyStepMalfunctioned">tb</failure></testcase>'
 SKIPPED = '<testcase classname="c" name="s"><skipped message="no reason" /></testcase>'
 
 
@@ -80,9 +80,14 @@ def test_every_check_passing_is_pass_recorded_with_no_alert(paths, capsys) -> No
 
 @pytest.mark.parametrize(
     ("cases", "state", "code"),
-    [((PASS, FAIL), "fail", 1), ((PASS, NO_ANSWER), "no_answer", 2), ((FAIL, NO_ANSWER), "fail", 1), ((NAMED_NO_ANSWER,), "fail", 1)],
+    [
+        ((PASS, FAIL), "fail", 1),
+        ((PASS, STEP_MALFUNCTIONED), "step_malfunctioned", 2),
+        ((FAIL, STEP_MALFUNCTIONED), "fail", 1),
+        ((NAMED_STEP_MALFUNCTIONED,), "fail", 1),
+    ],
 )
-def test_failures_and_no_answers_alert_maintenance_manager(paths, capsys, cases, state, code) -> None:
+def test_failures_and_step_malfunctions_alert_maintenance_manager(paths, capsys, cases, state, code) -> None:
     fake = FakePytestAndGdocs(exit_code=1, cases=cases)
     exit_code, out = _run(paths, fake, capsys)
     assert exit_code == code and out["output_state"] == state and out["reasons"]
@@ -99,7 +104,7 @@ def test_a_skipped_check_is_a_failure_though_pytest_exits_0(paths, capsys, cases
     assert len(out["reasons"]) == 1 and "skipped" in out["reasons"][0] and fake.posts
 
 
-@pytest.mark.parametrize("other", [FAIL, NO_ANSWER], ids=["failed", "no answer"])
+@pytest.mark.parametrize("other", [FAIL, STEP_MALFUNCTIONED], ids=["failed", "no answer"])
 def test_a_skipped_check_beside_another_that_didnt_pass_is_a_failure(paths, capsys, other) -> None:
     code, out = _run(paths, FakePytestAndGdocs(exit_code=1, cases=(PASS, SKIPPED, other)), capsys)
     assert (code, out["output_state"]) == (1, "fail") and len(out["reasons"]) == 2, out
@@ -129,7 +134,7 @@ def test_a_check_that_isnt_due_is_shown_and_neither_fails_the_run_nor_alerts(pat
 
 @pytest.mark.parametrize(
     ("other", "pytest_exit", "expected"),
-    [(FAIL, 1, (1, "fail")), (NO_ANSWER, 1, (2, "no_answer")), (SKIPPED, 0, (1, "fail"))],
+    [(FAIL, 1, (1, "fail")), (STEP_MALFUNCTIONED, 1, (2, "step_malfunctioned")), (SKIPPED, 0, (1, "fail"))],
     ids=["failed", "no answer", "skipped for another reason"],
 )
 def test_a_check_that_isnt_due_hides_no_other_result(paths, capsys, other, pytest_exit, expected) -> None:
@@ -250,16 +255,18 @@ def test_a_bad_argument_and_help(paths, capsys, arguments, code) -> None:
     assert stop.value.code == code and (captured.out if code == 0 else captured.out == "" and "usage" in captured.err.lower()) and not fake.pytest_calls
 
 
-BARE_NO_ANSWER = '<testcase classname="c" name="b"><failure message="OutsideDependencyNoAnswer: HTTP 502">tb</failure></testcase>'
+BARE_STEP_MALFUNCTIONED = '<testcase classname="c" name="b"><failure message="OutsideDependencyStepMalfunctioned: HTTP 502">tb</failure></testcase>'
 ERROR = '<testcase classname="c" name="e"><error message="RuntimeError: fixture broke">tb</error></testcase>'
-ERROR_NO_ANSWER = '<testcase classname="c" name="f"><error message="OutsideDependencyNoAnswer: HTTP 502">tb</error></testcase>'
+ERROR_STEP_MALFUNCTIONED = '<testcase classname="c" name="f"><error message="OutsideDependencyStepMalfunctioned: HTTP 502">tb</error></testcase>'
 
 
-@pytest.mark.parametrize(("case", "state"), [(BARE_NO_ANSWER, "no_answer"), (ERROR, "fail"), (ERROR_NO_ANSWER, "no_answer")])
+@pytest.mark.parametrize(
+    ("case", "state"), [(BARE_STEP_MALFUNCTIONED, "step_malfunctioned"), (ERROR, "fail"), (ERROR_STEP_MALFUNCTIONED, "step_malfunctioned")]
+)
 def test_how_one_check_is_counted(paths, capsys, case, state) -> None:
     fake = FakePytestAndGdocs(exit_code=1, cases=(PASS, case))
     code, out = _run(paths, fake, capsys)
-    assert (code, out["output_state"]) == ({"fail": 1, "no_answer": 2}[state], state), out
+    assert (code, out["output_state"]) == ({"fail": 1, "step_malfunctioned": 2}[state], state), out
     assert sorted(out["checks"].values()) == sorted(["pass", state]) and len(out["reasons"]) == 1
 
 
@@ -272,7 +279,9 @@ def test_the_output_has_the_promised_fields_and_earlier_lines_stay(paths, capsys
     assert "outside_dependency_tests" in alert.name and json.loads(alert.read_text(encoding="utf-8"))["output_state"] == "fail"
 
 
-@pytest.mark.parametrize("fake", [FakePytestAndGdocs(exit_code=1, cases=(NO_ANSWER,)), FakePytestAndGdocs(exit_code=2, cases=())], ids=["no_answer", "error"])
+@pytest.mark.parametrize(
+    "fake", [FakePytestAndGdocs(exit_code=1, cases=(STEP_MALFUNCTIONED,)), FakePytestAndGdocs(exit_code=2, cases=())], ids=["step_malfunctioned", "error"]
+)
 def test_no_record_writes_no_result_and_sends_no_message(paths, capsys, fake) -> None:
     code, _ = _run(paths, fake, capsys, "--no_record")
     assert code == 2 and not fake.posts

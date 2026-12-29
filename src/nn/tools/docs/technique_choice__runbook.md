@@ -2,7 +2,9 @@ Owner: meta_tools_manager
 
 Parent: [tools\_\_AA](../tools__AA.md)
 
-Related: [tool\_and\_meta\_tool\_writing\_\_AA](../tool_and_meta_tool_writing__AA.md) · [efficiency\_\_AA](../../operations/efficiency/efficiency__AA.md) · [agent\_instructions\_\_AA](../../agent_systems/agent_instructions/agent_instructions__AA.md) · [agent\_context\_loading\_\_best\_practices](../../agent_systems/agent_instructions/docs/agent_context_loading__best_practices.md) · [runbook\_writing\_\_runbook](../../pinfo/docs_system/docs/runbook_writing__runbook.md) · [meta\_tools\_\_HLD](../meta_tools/docs/meta_tools__HLD.md)
+Read to use: [tool\_and\_meta\_tool\_writing\_\_AA](../tool_and_meta_tool_writing__AA.md) · [runbook\_writing\_\_runbook](../../pinfo/docs_system/docs/runbook_writing__runbook.md) · [agent\_context\_loading\_\_best\_practices](../../agent_systems/agent_instructions/docs/agent_context_loading__best_practices.md) · [efficiency\_\_AA](../../operations/efficiency/efficiency__AA.md)
+
+Read to change: [meta\_tools\_\_HLD](../meta_tools/docs/meta_tools__HLD.md)
 
 ---
 

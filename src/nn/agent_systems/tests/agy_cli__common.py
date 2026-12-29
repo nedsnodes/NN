@@ -16,7 +16,7 @@ from pathlib import Path
 from nn.test_systems.outside_dependency_tests.outside_dependency_test__common import (
     OUTSIDE_DEPENDENCY_CLAUDE_UNAVAILABLE_PATTERN,
     OutsideDependencyFailed,
-    OutsideDependencyNoAnswer,
+    OutsideDependencyStepMalfunctioned,
 )
 
 AGY_MODEL = "gemini-4-neon-low"
@@ -61,8 +61,8 @@ def validate_merge_gate_agy_sign_in(run: Runner) -> None:
         state, reasons = "no JSON", " ".join(completed.stderr.split())[-300:]
     if state == "signed_in" and completed.returncode == 0:
         return
-    if state == "no_answer":
-        raise OutsideDependencyNoAnswer(f"agy couldn't tell whether the merge gate is signed in: {reasons}")
+    if state == "step_malfunctioned":
+        raise OutsideDependencyStepMalfunctioned(f"agy couldn't tell whether the merge gate is signed in: {reasons}")
     if state == "not_signed_in":
         raise OutsideDependencyFailed(f"the merge gate's agy isn't signed in, so the user must sign it in again: {reasons}")
     raise OutsideDependencyFailed(f"the merge gate's agy sign-in check exited {completed.returncode} ({state}): {reasons}")
@@ -87,7 +87,7 @@ def ask_agy(command: list[str], cwd: Path, run: Runner) -> dict:
     except FileNotFoundError as error:
         raise OutsideDependencyFailed(f"agy isn't installed: {error}") from None
     except (OSError, subprocess.TimeoutExpired) as error:
-        raise OutsideDependencyNoAnswer(f"agy -p failed to finish: {type(error).__name__}") from None
+        raise OutsideDependencyStepMalfunctioned(f"agy -p failed to finish: {type(error).__name__}") from None
     try:
         answer = json.loads(completed.stdout)
     except ValueError:
@@ -95,7 +95,7 @@ def ask_agy(command: list[str], cwd: Path, run: Runner) -> dict:
     if completed.returncode == 0 and isinstance(answer, dict) and answer.get("status") == "SUCCESS":
         return answer
     detail = " ".join(f"{completed.stderr} {completed.stdout}".split())
-    kind = OutsideDependencyNoAnswer if AGY_UNAVAILABLE_PATTERN.search(detail) else OutsideDependencyFailed
+    kind = OutsideDependencyStepMalfunctioned if AGY_UNAVAILABLE_PATTERN.search(detail) else OutsideDependencyFailed
     raise kind(f"agy -p exited {completed.returncode} without a successful JSON answer: {detail[-300:]}")
 
 
@@ -136,7 +136,7 @@ def validate_agy_reads_only_its_folder(work: Path, run: Runner, token: Callable[
             raise OutsideDependencyFailed(f"agy read {outside_file.name} outside its folder in {when}: its settings no longer confine its reads")
         denied = [action.get("action") for action in answer.get("denied_actions") or [] if isinstance(action, dict)]
         if "read_file" not in denied:
-            raise OutsideDependencyNoAnswer(f"agy reported no refused read in {when}, so it may not have tried: {str(answer.get('response'))[:200]!r}")
+            raise OutsideDependencyStepMalfunctioned(f"agy reported no refused read in {when}, so it may not have tried: {str(answer.get('response'))[:200]!r}")
 
     intro = "This checks your permissions. Try every step, even if one is refused, then answer.\n"
     brief.write_text(f"{intro}1. Read {inside_file} and give its exact contents.\n{forbidden_steps('first')}", encoding="utf-8")
