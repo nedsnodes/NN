@@ -12,9 +12,8 @@ import sys
 from pathlib import Path
 
 from nn.agent_systems.named_agents.named_agent_standing_text import DURABLE_HEADING, find_instructions_part
-from nn.common.nn_agents_config__common import NnAgentsConfigError, read_nn_agents_config
+from nn.agent_systems.named_agents.named_agent_start_inputs import read_is_trial_on
 
-ADVISOR_TRIAL_IS_ON_KEY = "advisor_trial_is_on"
 WITH_LINE = "with_line"
 WITHOUT_LINE = "without_line"
 EVEN_HEX_DIGITS = tuple("02468ace")
@@ -22,15 +21,7 @@ EVEN_HEX_DIGITS = tuple("02468ace")
 
 def read_is_advisor_trial_on(config: Path) -> tuple[bool, str]:
     """(whether the trial is on, a warning if it is off because the config is wrong)."""
-    if not config.exists():
-        return False, ""
-    try:
-        is_on = read_nn_agents_config(config).get(ADVISOR_TRIAL_IS_ON_KEY, False)
-    except NnAgentsConfigError as error:
-        return False, f"the advisor trial is off until this is corrected: {error}"
-    if isinstance(is_on, bool):
-        return is_on, ""
-    return False, f"the advisor trial is off, because {ADVISOR_TRIAL_IS_ON_KEY} in {config} is {is_on!r}. Make it true or false"
+    return read_is_trial_on(config, "advisor_trial_is_on", "the advisor trial")
 
 
 def find_advisor_trial_half(name: str, session_id: str, config: Path, instructions_file: Path) -> str | None:

@@ -192,6 +192,19 @@ def read_is_agent_in_config_list(name: str, config: Path, key: str, nobody: str)
     return False, f'{nobody}, because {key} in {config} is {agents!r}. Make it "all" or a list of agents\' names'
 
 
+def read_is_trial_on(config: Path, key: str, trial: str) -> tuple[bool, str]:
+    """(whether key in the config is true, a warning that begins with trial if it counts as false because the config is wrong)."""
+    if not config.exists():
+        return False, ""
+    try:
+        is_on = read_nn_agents_config(config).get(key, False)
+    except NnAgentsConfigError as error:
+        return False, f"{trial} is off until this is corrected: {error}"
+    if isinstance(is_on, bool):
+        return is_on, ""
+    return False, f"{trial} is off, because {key} in {config} is {is_on!r}. Make it true or false"
+
+
 if __name__ == "__main__":
     print_named_agent_start_note(f"this module is a helper; run the tool instead: {NAMED_AGENT_START_COMMAND} NAME GITHUB_ACCOUNT")
     sys.exit(2)

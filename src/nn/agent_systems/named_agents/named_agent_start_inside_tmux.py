@@ -12,6 +12,7 @@ import sys
 from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 
+from nn.agent_systems.named_agents.named_agent_compaction_trial import EARLY_AUTOCOMPACT_WINDOW_TOKENS, is_compacted_early
 from nn.agent_systems.named_agents.named_agent_context_handoff_hook import is_coder
 from nn.agent_systems.named_agents.named_agent_github_app import (
     NAMED_AGENT_GITHUB_APP_VARIABLE,
@@ -118,7 +119,8 @@ def exec_named_agent_claude(
         print_named_agent_start_note(f"standing text not written: {type(error).__name__}: {error}")
         system_prompt_addition = paths.instructions(name)
     settings, _ = build_named_agent_claude_settings(name, paths.nn_agents_config)  # start_named_agent has warned its caller
-    command = build_named_agent_claude_command(name, system_prompt_addition, first_prompt, session, settings)
+    autocompact = EARLY_AUTOCOMPACT_WINDOW_TOKENS if session and is_compacted_early(name, session, paths) else AUTOCOMPACT_WINDOW_TOKENS
+    command = build_named_agent_claude_command(name, system_prompt_addition, first_prompt, session, settings, autocompact)
     execvpe(command[0], command, child_environment)
 
 
@@ -236,7 +238,12 @@ def build_named_agent_claude_settings(name: str, config: Path) -> tuple[dict[str
 
 
 def build_named_agent_claude_command(
-    name: str, system_prompt_addition: Path, first_prompt: str | None, session: SessionPlan | None = None, settings: Mapping[str, object] | None = None
+    name: str,
+    system_prompt_addition: Path,
+    first_prompt: str | None,
+    session: SessionPlan | None = None,
+    settings: Mapping[str, object] | None = None,
+    autocompact_window_tokens: int = AUTOCOMPACT_WINDOW_TOKENS,
 ) -> list[str]:
     return [
         "claude",
@@ -245,7 +252,7 @@ def build_named_agent_claude_command(
         f"--remote-control-session-name-prefix={name}",
         "--append-system-prompt-file",
         str(system_prompt_addition),
-        f"--autocompact={AUTOCOMPACT_WINDOW_TOKENS}",
+        f"--autocompact={autocompact_window_tokens}",
         *(["--settings", json.dumps(settings)] if settings else []),
         *(["--effort=high"] if is_coder(name) or name == NN_LEADER else []),
         *(session.claude_arguments(will_be_reopened=is_coder(name)) if session else []),
