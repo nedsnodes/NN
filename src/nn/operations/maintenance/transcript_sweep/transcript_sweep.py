@@ -3,7 +3,7 @@
 Reads ned-box's ~/.claude/projects/-HOME-NN*/ folders (HOME is the home path with / turned into -) and the Mac copy the Mac pushes to
 ~/.local/state/nn-agents/mac-transcripts/. Script only: it calls no model. It prints one JSON object
 with per-transcript cost and counts plus a list of flags, each with the agent, time and a short,
-secret-redacted excerpt. maintenance__AA, section 3 says which flags send the window to the Fable judge.
+secret-redacted excerpt. maintenance_manager__runbook, section 1 says which flags send the window to the Fable judge.
 """
 
 from __future__ import annotations
@@ -24,7 +24,7 @@ from nn.operations.maintenance.transcript_sweep.python_file_writes import writes
 
 _TOOL_NAME = "transcript_sweep"
 
-# Flag kinds. needs_user_approval and denial send the window to the judge (maintenance__AA, section 3).
+# Flag kinds. needs_user_approval and denial send the window to the judge (maintenance_manager__runbook, section 1).
 NEEDS_USER_APPROVAL = "needs_user_approval"
 DENIAL = "denial"
 MASKED_ERROR = "masked_error"
