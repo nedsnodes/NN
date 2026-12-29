@@ -397,10 +397,14 @@ def _recent(doc, kind: str, name: str, age: timedelta) -> dict:
         return _add_thread(doc, (name, age), status="ACCEPTED", kind="suggestion")["headPost"]
     if kind == "comment":
         return _add_thread(doc, (name, age), (AGENT, timedelta(0)))["headPost"]
+    if kind == "edited_comment":
+        head = _add_thread(doc, (name, timedelta(days=9)), (AGENT, timedelta(days=8)))["headPost"]
+        head["updateTime"] = _time(age)
+        return head
     return _add_thread(doc, (AGENT, timedelta(days=9)), (name, age), (AGENT, timedelta(0)))["replies"][0]
 
 
-RECENT_KINDS = ["edit", "comment", "accepted_suggestion", "reply"]
+RECENT_KINDS = ["edit", "comment", "edited_comment", "accepted_suggestion", "reply"]
 
 
 @pytest.mark.parametrize("kind", RECENT_KINDS)
