@@ -10,7 +10,7 @@ To change how meta\_tools itself works (its rules, code or tests), also read: [m
 
 # Meta-tools: find one, run one, or decide whether NN needs one
 
-For agents that use meta-tools, or wonder whether `NN` should get one. The partner page, for agents that change or design them, is [meta\_tools\_\_HLD](./docs/meta_tools__HLD.md).
+For agents that use meta-tools, or wonder whether `NN` should get one.
 
 ## 1. You are about to make several tool calls for one job
 
@@ -30,7 +30,7 @@ Call it as you would any tool. You get back one short result, and the steps in b
 
 If a meta-tool of either kind can't finish, its result says so: output\_state names the outcome, and reasons says what failed and why, and what was and wasn't done. Don't make again the changes that were already made. If the result doesn't say what was changed, look before you run it again. What else a tool returns is in its --help or its contract.
 
-For doc\_change\_list\_apply: fix the refused changes and resend only those. If a change is reported as unverified, or the call ends without a result, read the doc before you resend anything ([meta\_tools\_\_HLD](./docs/meta_tools__HLD.md) §7).
+For doc\_change\_list\_apply: fix the refused changes and resend only those. A change with the status unverified may have been written, and reasons doesn't name it. So unless output\_state is applied, look at the status of each change and at warnings too. If a change is unverified, or the call ends without a result, read the doc before you resend anything.
 
 ## 3. You wonder whether NN should get a new one
 
@@ -40,7 +40,7 @@ A meta-tool doesn't pay for:
 - short chains
 - results with so little detail that the calling agent has to read the original files or docs again.
 
-[meta\_tools\_\_HLD](./docs/meta_tools__HLD.md) §2 says how to work out whether one pays, and §4 has the candidates already judged. The jobs that agents do, which are the candidates for new meta-tools, are in agent\_jobs\_\_list (Drive only).
+If your idea is none of these, ask meta\_tools\_manager, who works out whether it pays and knows which ideas were already judged. The jobs that agents do, which are the candidates for new meta-tools, are in agent\_jobs\_\_list (Drive only).
 
 Then choose the form. These four differ in what they replace and in whether they need a model:
 

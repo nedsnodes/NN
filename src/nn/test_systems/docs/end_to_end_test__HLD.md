@@ -35,10 +35,10 @@ Not tested: an ordinary park first waits until the session has been quiet for 10
 
 ## 3. What Happens After a Run
 
-Each run, except a dry run and one that reports busy (section 4), adds one line to \~/.local/state/nn-tests/named\_agent\_lifecycle.jsonl on ned-box, with its result: pass, fail, no\_answer or error.
+Each run, except a dry run and one that reports busy (section 4), adds one line to \~/.local/state/nn-tests/named\_agent\_lifecycle.jsonl on ned-box, with its result: pass, fail, step\_malfunctioned or error.
 
 - fail means that a step didn't do what it should, or was still waiting at its time limit or at the 30-minute limit of the run, and the driver saw no sign that something outside NN was the cause. Usually NN's code is wrong.
-- no\_answer means that something outside NN was unavailable, such as Claude because of a usage limit, or the network, also before the first step. It is reported too, but it never counts as a fault in NN's code.
+- step\_malfunctioned means that something outside NN was unavailable, such as Claude because of a usage limit, or the network, also before the first step. It is reported too, but it never counts as a fault in NN's code.
 - error means that the driver's checks before the first step found something wrong, such as the test config, a tmux session left by an earlier run, the trial agent's instructions, or a start that would write \~/.claude.json (section 4). It also means that the driver itself hit an error it didn't expect.
 
 After a pass, nobody is told. After any other result, the driver sends one message to maintenance\_manager, with the step, the reason and where to find the report, a file in \~/.local/state/nn-tests/alerts/. The driver does this after an error of its own too, but not if it is killed. When the timer started the run, a second message covers that: systemd tells maintenance\_manager, at most once a day, about any run that didn't pass or was killed. If neither message can be sent, the report and systemd's log of failed jobs are still on ned-box, and maintenance\_manager looks through that log once a week. After a run by hand, whoever started it sees the result. maintenance\_manager passes each failure to the agent who can fix it. If only the user can act, maintenance\_manager adds it to user\_tasks\_\_list (Drive only). The driver never alerts the user.
