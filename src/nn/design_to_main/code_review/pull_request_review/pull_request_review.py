@@ -1,6 +1,6 @@
 """Run codex or agy on a pull request's head commit in a jail, and return what it found.
 
-pull_request_second_family_review calls review_pull_request with one of the two and posts the answer. This module posts nothing. codex is Astra 6.3 (gpt-6.3-astra at high effort, via codex exec), and agy runs Gemini
+pull_request_second_family_review calls review_pull_request with one of the two and posts the answer. This module posts nothing. codex (codex exec at high effort) runs the models in REVIEWERS: Sol suspects and Astra decides. agy runs Gemini
 Neon High (gemini-4-neon-high). Both get the same brief as pull_request_mini_agent_review (its prompt and the code_review
 setup's context pack), and both review in two passes. The first gets no context pack, and a prompt that asks for
 every defect it suspects. The second gets the pack and the brief, checks each of those findings, and drops the wrong and
@@ -119,10 +119,12 @@ class PullRequestReviewError(RuntimeError):
 class Reviewer:
     family: str  # gpt (codex) or gemini (agy)
     model: str
+    find_model: str | None = None  # runs the first pass; None: model runs both
 
 
 REVIEWERS = (
-    Reviewer("gpt", "gpt-6.3-astra"),
+    # A trial from 2026-12-29 to 2027-01-05: at list prices Sol costs a quarter of Astra. To end it, take out find_model here.
+    Reviewer("gpt", "gpt-6.3-astra", find_model="gpt-6.2-sol"),
     Reviewer("gemini", "gemini-4-neon-high"),
 )
 
@@ -131,9 +133,11 @@ REVIEWERS = (
 class ReviewerOutcome:
     family: str
     model: str
+    find_model: str  # ran the first pass; model ran the second
     output_state: str = "error"  # approve, request_changes, timeout or error
     wall_s: float = 0.0
-    usage: dict | None = None  # the CLI's own token counts, the quota a flat-rate plan spends
+    usage: dict | None = None  # the CLI's own token counts of both passes, the quota a flat-rate plan spends
+    find_usage: dict | None = None  # those of the first pass
     summary: str | None = None
     findings: list[dict] = field(default_factory=list)
     candidates: int | None = None  # how many findings the first pass handed to the second
@@ -235,15 +239,17 @@ def build_reviewer_jail(review_dir: Path, start_dir: Path, mounts: list[str], va
 
 def build_reviewer_command(reviewer: Reviewer, review_dir: Path, environ: dict[str, str]) -> tuple[list[str], str, dict[str, str]]:
     """Return (argv, stdin text, env) for one reviewer's first pass. review_dir holds tree/, pack.md, brief.md, find-brief.md and
-    schema.json. The second pass has the same argv: codex reads its brief on stdin, and agy from the files its prompt names."""
+    schema.json. The second pass has the same argv, but with reviewer.model:
+    codex reads its brief on stdin, and agy from the files its prompt names."""
     tree, schema = review_dir / "tree", review_dir / "schema.json"
     env = build_mini_agent_env(environ)
+    model = reviewer.find_model or reviewer.model
     if reviewer.family == "gpt":
         codex_home = review_dir / "codex-home"
         codex_home.mkdir(mode=0o700)
         shutil.copy2(find_codex_auth_file(environ), codex_home / "auth.json")
         jail = build_reviewer_jail(review_dir, tree, ["--bind", str(codex_home), str(codex_home)], {"CODEX_HOME": str(codex_home)})
-        argv = jail + ["codex", "exec", "-m", reviewer.model, "-c", "model_reasoning_effort=high", "-c", "approval_policy=never"]
+        argv = jail + ["codex", "exec", "-m", model, "-c", "model_reasoning_effort=high", "-c", "approval_policy=never"]
         # The tree is the PR's, so its AGENTS.md is data to review. The setting stops codex loading it as instructions,
         # and the opening prompt stops codex obeying it when it reads the file itself, which the setting alone doesn't.
         argv += ["-c", "project_doc_max_bytes=0"]
@@ -272,7 +278,7 @@ def build_reviewer_command(reviewer: Reviewer, review_dir: Path, environ: dict[s
         "-p",
         read_reviewer_prompt(AGY_BRIEF_PROMPT_FILE),
         "--model",
-        reviewer.model,
+        model,
         "--sandbox",
         "--settings",
         json.dumps(settings),
@@ -446,11 +452,14 @@ def run_reviewers_in_parallel(
 
     def run_one(job: tuple) -> ReviewerOutcome:
         reviewer, review_dir, argv, _, env = job
-        outcome = ReviewerOutcome(family=reviewer.family, model=reviewer.model)
+        find_model = reviewer.find_model or reviewer.model
+        outcome = ReviewerOutcome(family=reviewer.family, model=reviewer.model, find_model=find_model)
         pack, brief, find_brief = ((review_dir / name).read_text(encoding="utf-8") for name in ("pack.md", "brief.md", "find-brief.md"))
         if reviewer.family == "gemini":
             write_agy_pass(review_dir, AGY_FIND_PACK, find_brief)
-        if not run_pass(job, outcome, timeout_s):
+        has_answer = run_pass(job, outcome, timeout_s)
+        outcome.find_usage = outcome.usage
+        if not has_answer:
             return outcome
         if not outcome.findings:
             outcome.output_state = "approve"
@@ -464,6 +473,7 @@ def run_reviewers_in_parallel(
         else:
             (review_dir / "codex-home" / "answer.json").unlink()  # so a second pass that writes no answer can't pass off the first's
             stdin_text = "\n\n".join((read_reviewer_prompt(PULL_REQUEST_MINI_AGENT_REVIEW_OPENING_PROMPT_PATH), pack, check_brief))
+        argv = [reviewer.model if arg == find_model else arg for arg in argv]
         if run_pass((reviewer, review_dir, argv, stdin_text, env), outcome, max(timeout_s - outcome.wall_s, 1)):
             answer = {"findings": outcome.findings}
             outcome.dropped = drop_findings_without_evidence(answer, head_dir=review_dir / "tree", pack_text=pack, description=description)

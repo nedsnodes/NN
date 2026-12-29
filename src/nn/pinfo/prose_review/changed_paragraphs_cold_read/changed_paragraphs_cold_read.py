@@ -5,7 +5,8 @@ Usage:
     uv run python -m nn.pinfo.prose_review.changed_paragraphs_cold_read --file NEW [--old_file OLD] [--title TITLE] [--dry_run]
 
 Fresh AI readers see each changed paragraph with the one above and the one below, its section heading, the page's title and
-NN_glossary (live from its Google Doc if it can be read), and nothing else. They report where a careful reader could take a wrong meaning or do the wrong thing. A
+NN_glossary, with the glossary of the subsystem of the page's owner if it has one, and nothing else. The owner is the doc's
+own with --doc, else the one in NEW's header, or else the named agent that runs the command. They report where a careful reader could take a wrong meaning or do the wrong thing. A
 paragraph is a line with a letter or digit. If the changed paragraphs hold a name that is nowhere on origin/main, one more reader
 checks the new names against naming__AA. If there is an old text, one more reader, the page reader, gets the whole page, and looks only
 for contradictions between the change and the rest of it. The page's header is left out.
@@ -24,6 +25,7 @@ import argparse
 import bisect
 import json
 import math
+import os
 import re
 import subprocess
 import sys
@@ -52,7 +54,14 @@ from nn.pinfo.prose_review.changed_paragraphs_cold_read.new_names_find import Na
 from nn.pinfo.prose_review.cold_read.run_cold_read.doc_change_list_build import ANCHOR_TRIM
 from nn.pinfo.prose_review.cold_read.run_cold_read.doc_header_find import find_header
 from nn.pinfo.prose_review.cold_read.run_cold_read.run_cold_read import FENCED_BLOCK, HEADING_MARK, usable_findings
-from nn.pinfo.prose_review.glossary_read__common import Runner, build_glossary_pack, read_glossary
+from nn.pinfo.prose_review.glossary_read__common import (
+    Runner,
+    build_glossary_pack,
+    choose_reader_glossary,
+    find_text_owner,
+    read_all_glossaries,
+    warn_of_unknown_owner,
+)
 
 TOOL_NAME = "changed_paragraphs_cold_read"
 COMMAND = f"uv run python -m nn.pinfo.prose_review.{TOOL_NAME}"
@@ -235,10 +244,10 @@ def list_names_of(number: int, change: Change) -> list[str]:
     return list_names(change.paragraph(number).words)
 
 
-def find_new_names_of(change: Change, old: str | None, glossary: str, repo: Path, runner: Runner, warnings: list[str]) -> list[str]:
+def find_new_names_of(change: Change, old: str | None, glossaries: Sequence[str], repo: Path, runner: Runner, warnings: list[str]) -> list[str]:
     names = [name for number in change.changed for name in list_names_of(number, change)]
     try:
-        return find_new_names(names, [old or "", glossary], repo, runner)
+        return find_new_names(names, [old or "", *glossaries], repo, runner)
     except NamesSearchError as error:
         warning = f"can't search origin/main for the names in the changed paragraphs: {error}. So no name was checked against naming__AA. The rest of the result is complete."
         print(f"{TOOL_NAME}: {warning}", file=sys.stderr)
@@ -395,11 +404,13 @@ def read_change(
     readers, name_reader, page_reader, new_names = [], None, None, []
     has_page_reader = old is not None and needs_page_reader(change)
     if shares or has_page_reader:
-        glossary = read_glossary(TOOL_NAME, account="claude", nn_gdocs=home / NN_GDOCS, runner=runner, warnings=warnings)
-        pack = build_glossary_pack(setup, glossary)
+        glossaries = read_all_glossaries(TOOL_NAME, account="claude", nn_gdocs=home / NN_GDOCS, home=home, runner=runner, warnings=warnings)
+        if doc and doc.owner_problem and not doc.owner and len(glossaries) > 1:
+            warn_of_unknown_owner(TOOL_NAME, doc.owner_problem, warnings)
+        pack = build_glossary_pack(setup, choose_reader_glossary(glossaries, doc.owner if doc else find_text_owner(text, os.environ)))
         readers = [Reader(setup, pack, brief) for brief in briefs]
         page_reader = build_page_reader(title, change, pack) if has_page_reader else None
-        if shares and (new_names := find_new_names_of(change, old, glossary.text, repo, runner, warnings)):
+        if shares and (new_names := find_new_names_of(change, old, [glossary.text for glossary in glossaries], repo, runner, warnings)):
             name_reader = build_name_reader(new_names, title, [part for share in shares for part in share], change)
     output = {
         "title": title,

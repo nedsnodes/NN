@@ -23,6 +23,7 @@ from nn.agent_systems.named_agents.named_agent_start import (
     main,
     start_named_agent,
 )
+from nn.agent_systems.tests.claude_terminals__common import RECONNECT_RECORD, api_error, type_line_to_go_on
 
 
 @pytest.fixture
@@ -1916,8 +1917,8 @@ USER_TALK = {  # the file holds the texts that begin with KEPT, once each and in
 }  # fmt: skip
 
 
-@pytest.mark.parametrize("records", USER_TALK.values(), ids=USER_TALK)
-def test_after_a_session_with_a_note_the_file_holds_only_the_users_talk(box, start_and_read_prompt, records):
+def assert_the_file_holds_only_the_users_talk(box, start_and_read_prompt, records):
+    """The next start of an agent that left a note, after a session with these records."""
     written = "".join(json.dumps(record) + "\n" for record in records)
     transcript = box.write_transcript(OLD_ID, text=written)
     box.write_note(OLD_ID, NOTE)
@@ -1931,6 +1932,16 @@ def test_after_a_session_with_a_note_the_file_holds_only_the_users_talk(box, sta
     else:
         assert not box.dialog.exists() and str(box.dialog) not in text and str(transcript) in text
         assert any(re.search(r"\bdialog\b", line) and re.search(r"\b(no|not|nothing)\b|n't\b", line) for line in text.splitlines()), text
+
+
+@pytest.mark.parametrize("records", USER_TALK.values(), ids=USER_TALK)
+def test_after_a_session_with_a_note_the_file_holds_only_the_users_talk(box, start_and_read_prompt, records):
+    assert_the_file_holds_only_the_users_talk(box, start_and_read_prompt, records)
+
+
+def test_what_named_agents_reconnect_and_continue_types_is_not_the_users_talk(box, start_and_read_prompt):
+    records = [api_error(), RECONNECT_RECORD, types(type_line_to_go_on()), writes("GONE")]
+    assert_the_file_holds_only_the_users_talk(box, start_and_read_prompt, records)
 
 
 def assert_says_how_much_is_left_out(dialog, kept, gone):
@@ -3069,6 +3080,51 @@ def test_what_is_missing_from_the_start_docs_is_said_and_the_rest_is_there(box, 
     copies = box.read_start_docs(text)
     assert len(copies) == len(copied) and all(words in copy for words, copy in zip(copied, copies))
     assert sorted(file for file in box.start_docs.rglob("*") if file.is_file()) == sorted(box.start_doc_copies(text))
+
+
+GLOSSARIES_LIST = "src/nn/pinfo/glossaries/glossaries_list.json"
+SHARED = "src/nn/pinfo/glossaries/docs/NN_glossary.md"
+OF_TRIAL, OF_OTHER, OF_PINFO = "src/nn/trial/docs/trial__glossary.md", "src/nn/other/docs/other__glossary.md", "src/nn/pinfo/docs/pinfo__glossary.md"
+GLOSSARIES = {SHARED: "THE SHARED GLOSSARY\n", OF_TRIAL: "OF TRIAL, see [the rules](../rules.md).\n", OF_OTHER: "OF OTHER\n", OF_PINFO: "OF PINFO\n"}
+STARTS = {SHARED: [], OF_TRIAL: ["trial_"], OF_OTHER: ["other_", "trial_co"], OF_PINFO: ["pinfo_"]}
+GETS = {  # which start docs each agent gets, in this order. Only the kind test_manager doesn't get the shared glossary
+    "trial_manager": [FIRST, SHARED, OF_TRIAL, SECOND],
+    "trial_coder": [FIRST, SHARED, OF_TRIAL, OF_OTHER, SECOND],
+    "trial": [FIRST, SHARED, SECOND],
+    "nn-leader": [FIRST, SHARED, OF_TRIAL, OF_OTHER, OF_PINFO, SECOND],
+    "pinfo_manager": [FIRST, SHARED, OF_TRIAL, OF_OTHER, OF_PINFO, SECOND],
+    "glossaries_manager": [FIRST, SHARED, OF_TRIAL, OF_OTHER, OF_PINFO, SECOND],
+    "trial_test_manager": [FIRST, SECOND, OF_TRIAL],
+}
+WITHOUT_GLOSSARIES = {  # what breaks, and what the prompt then names
+    "no list": ({GLOSSARIES_LIST: None}, [GLOSSARIES_LIST, "glossaries_manager"]),
+    "a list that isn't JSON": ({GLOSSARIES_LIST: "{"}, [GLOSSARIES_LIST, "glossaries_manager"]),
+    "glossaries that aren't a list": ({GLOSSARIES_LIST: '{"glossaries": {}}'}, [GLOSSARIES_LIST, "glossaries_manager"]),
+    "a glossary that isn't there": ({OF_TRIAL: None}, [OF_TRIAL]),
+}
+
+
+@pytest.mark.parametrize(("agent_name", "gets"), GETS.items(), ids=GETS)
+def test_an_agent_gets_the_glossary_of_its_own_subsystem_too(box, start_and_read_prompt, agent_name, gets):
+    box.push_to_main({GLOSSARIES_LIST: json.dumps({"glossaries": [{"file": SHARED, "agent_name_starts": []}]})})
+    box.git("switch", "-q", "-c", f"{agent_name}/task", "origin/main")  # the worktree keeps this older list
+    box.commit("own")
+    kinds = {kind: [{"file": path} for path in (FIRST, SHARED, SECOND) if (kind, path) != ("test_manager", SHARED)] for kind in KINDS}
+    docs = {**DOCS, **GLOSSARIES}
+    copies = {**docs, OF_TRIAL: "OF TRIAL, see the rules.\n"}
+    glossaries = [{"file": path, "agent_name_starts": starts} for path, starts in STARTS.items()]
+    box.push_start_docs(docs, kinds, glossaries)
+    healthy = start_and_read_prompt()[1]
+    assert box.read_start_docs(healthy) == [copies[path] for path in gets]
+    if agent_name != "trial_manager":
+        return
+    for broken, named in WITHOUT_GLOSSARIES.values():
+        box.tmux.clear()
+        box.push_start_docs({**docs, **broken}, kinds, glossaries)
+        text = start_and_read_prompt("--fresh")[1]
+        told = "\n".join(line for line in text.splitlines() if line not in healthy.splitlines() and not line.startswith("@/"))
+        assert all(name in told for name in named), told
+        assert box.read_start_docs(text) == [copies[path] for path in (FIRST, SHARED, SECOND)]
 
 
 @pytest.mark.parametrize(("agent_name", "leave"), [(NAME, crash), (CODER, park_with_room)], ids=["after a crash", "reopened"])

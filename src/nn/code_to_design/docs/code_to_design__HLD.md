@@ -2,9 +2,9 @@ Owner: code_to_design_manager
 
 Parent: [code\_to\_design\_\_AA](../code_to_design__AA.md)
 
-Read to use: [code\_to\_design\_\_AA](../code_to_design__AA.md)
+To use or change code\_to\_design, read: [code\_to\_design\_\_AA](../code_to_design__AA.md)
 
-Read to change: [pinfo\_\_HLD](../../pinfo/docs/pinfo__HLD.md) · doc\_writing\_\_HLD (Drive only)
+To change how code\_to\_design itself works (its rules, code or tests), also read: [pinfo\_\_HLD](../../pinfo/docs/pinfo__HLD.md) · doc\_writing\_\_HLD (Drive only)
 
 ---
 

@@ -2,9 +2,9 @@ Owner: meta_tools_manager
 
 Parent: [meta\_tools\_\_AA](../meta_tools__AA.md)
 
-Read to use: [meta\_tools\_\_AA](../meta_tools__AA.md) · [tools\_\_list](../../tools__list.md) · [benchmark\_systems\_\_AA](../../../benchmark_systems/benchmark_systems__AA.md) · [efficiency\_\_AA](../../../operations/efficiency/efficiency__AA.md)
+To use or change meta\_tools, read: [meta\_tools\_\_AA](../meta_tools__AA.md) · [tools\_\_list](../../tools__list.md) · [benchmark\_systems\_\_AA](../../../benchmark_systems/benchmark_systems__AA.md) · [efficiency\_\_AA](../../../operations/efficiency/efficiency__AA.md)
 
-Read to change: [meta\_tool\_adoption\_\_HLD](./meta_tool_adoption__HLD.md) · [tool\_and\_meta\_tool\_writing\_\_AA](../../tool_and_meta_tool_writing__AA.md) · [mini\_agents\_\_HLD](../../../agent_systems/mini_agents/docs/mini_agents__HLD.md) · [agent\_tasks\_\_runbook](../../../agent_systems/agent_tasks/docs/agent_tasks__runbook.md)
+To change how meta\_tools itself works (its rules, code or tests), also read: [meta\_tool\_adoption\_\_HLD](./meta_tool_adoption__HLD.md) · [tool\_and\_meta\_tool\_writing\_\_AA](../../tool_and_meta_tool_writing__AA.md) · [mini\_agents\_\_HLD](../../../agent_systems/mini_agents/docs/mini_agents__HLD.md) · [agent\_tasks\_\_runbook](../../../agent_systems/agent_tasks/docs/agent_tasks__runbook.md)
 
 ---
 

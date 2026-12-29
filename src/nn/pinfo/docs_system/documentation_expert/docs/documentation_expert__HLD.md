@@ -2,9 +2,9 @@ Owner: docs_manager
 
 Parent: [docs\_system\_\_AA](../../docs_system__AA.md)
 
-Read to use: [docs\_system\_\_AA](../../docs_system__AA.md) (the rules for the docs that it answers from)
+To use or change documentation\_expert, read: [docs\_system\_\_AA](../../docs_system__AA.md) (the rules for the docs that it answers from)
 
-Read to change: docs\_system\_\_contract (Drive only) · [mini\_agents\_\_HLD](../../../../agent_systems/mini_agents/docs/mini_agents__HLD.md)
+To change how documentation\_expert itself works (its rules, code or tests), also read: docs\_system\_\_contract (Drive only) · [mini\_agents\_\_HLD](../../../../agent_systems/mini_agents/docs/mini_agents__HLD.md)
 
 ---
 
@@ -27,7 +27,7 @@ It runs on ned-box, on Opus 5.6: documentation\_expert\_ask, documentation\_expe
 
 ## 3. The Corpus and the Warm Session
 
-The corpus (section 2) is read as exported to Git, not from the Google Docs. The export is plain Markdown, has no suggestion markup, and needs no Docs login. The export lags the Drive until the next docs export, and the expert lags origin/main by up to 10 minutes, because an ask looks for new commits only in the clone, which the timer fetches every 10 minutes. It lags longer if a refresh fails or an ask is made with --no-refresh. Every answer names the commit it comes from. It hasn't read docs that stay in Drive, so not\_in\_docs doesn't mean that no Drive doc has the answer. It has read no code either: every file in the corpus is Markdown, so its citations name only docs.
+The corpus (section 2) is read as exported to Git, not from the Google Docs. The export is plain Markdown, has no suggestion markup, and needs no Docs login. The export lags the Drive until the next docs export, and the expert lags origin/main by up to 10 minutes, because an ask looks for new commits only in the clone, which the timer fetches every 10 minutes. (If the ask then has to refresh the expert, that fetches first.) It lags longer if a refresh fails or an ask is made with --no-refresh. Every answer names the commit it comes from. It hasn't read docs that stay in Drive, so not\_in\_docs doesn't mean that no Drive doc has the answer. It has read no code either: every file in the corpus is Markdown, so its citations name only docs.
 
 Measured on 2026-12-08: 46 files and 470,000 characters, which is 184,000 tokens (the escaped Markdown tables come to about 2.5 characters per token, so a word count underestimates the tokens by half).
 
@@ -91,7 +91,7 @@ When the docs don't answer a question, or conflict on it, the tool passes it on 
 
 The expert is refreshed only when someone asks. Before it answers, an ask refreshes the expert if a commit on origin/main has touched the corpus, if the provider's cache of the warm session has expired, if Claude Code has compacted the session, if there is no session, or if the expert's prompt, answer schema, reading list or default model has changed since it was built. That takes about 10 seconds. Refreshing after each merge instead cost more than all the questions, because most refreshes were replaced before anyone asked. A lock lets only one ask refresh. Asks that arrive meanwhile wait for it, up to 60 seconds, so that they don't each pay for the whole context.
 
-A `user` systemd timer on ned-box runs documentation\_expert\_refresh --keep\_warm every 10 minutes. It fetches origin main, so that asks see new docs. For two hours after the last ask, it also sends a short prompt to a throwaway fork of the session whenever the cache is about to expire, which renews it. It never refreshes. The reading list is the files, folders and manifest that the expert's config (DOCUMENTATION\_EXPERT\_CONFIG in documentation\_expert\_shared.py) names; a newly exported doc doesn't change it, and comes in with a diff refresh. If the config names another manifest, the next ask builds a new session too. If a refresh fails, the ask answers from the old warm session, with a warning, and the next ask tries again. There are two exceptions, in which the ask exits 2 and the next ask tries again: that session was compacted, or it was built with another prompt, schema or reading list. maintenance\_manager is told when the timer's run fails (exit 2), by nn-job-failure-alert, and passes the failure on to docs\_manager. The reason is in refresh.log in the expert's home folder. A refresh that an ask ran is in asks.jsonl, with its cost. A run that finds another refresh running (exit 1) isn't a failure.
+A `user` systemd timer on ned-box runs documentation\_expert\_refresh --keep\_warm every 10 minutes. It fetches origin main, so that asks see new docs. For two hours after the last ask, it also sends a short prompt to a throwaway fork of the session whenever the cache is about to expire, which renews it. It never refreshes. The reading list is the files, folders and manifest that the expert's config (DOCUMENTATION\_EXPERT\_CONFIG in documentation\_expert\_shared.py) names; a newly exported doc doesn't change it, and comes in with a diff refresh. If the config names another manifest, the next ask builds a new session too. If a refresh fails, the ask answers from the old warm session, with a warning, and the next ask tries again. There are two exceptions, in which the ask exits 2 and the next ask tries again: that session was compacted, or it was built with another prompt, schema, reading list or default model. maintenance\_manager is told when the timer's run fails (exit 2), by nn-job-failure-alert, and passes the failure on to docs\_manager. The reason is in refresh.log in the expert's home folder. A refresh that an ask ran is in asks.jsonl, with its cost; if it failed, only the ask's own output says so. A run that finds another refresh running (exit 1) isn't a failure.
 
 There are two kinds of refresh. Past a set size, the expert is rebuilt from the docs instead of handed off, so that no old versions of docs stay in its context.
 

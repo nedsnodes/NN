@@ -36,6 +36,8 @@ class DocChange:
     text: str  # as check_cold_read gives it, and as the snapshot keeps it
     old_text: str
     headings: frozenset[str]
+    owner: str | None
+    owner_problem: str | None  # why Drive didn't give the owner
     snapshot_file: Path
     snapshot: dict[str, Any]
     fetched_at: str
@@ -75,6 +77,8 @@ def read_doc_change(doc: str, account: str, home: Path, runner: Runner) -> DocCh
         text=check["text"],
         old_text=snapshot.get("quick_read_text", snapshot["text"]),
         headings=find_headings(page),
+        owner=page.get("owner"),
+        owner_problem=page.get("drive_values_error"),
         snapshot_file=snapshot_file,
         snapshot=snapshot,
         fetched_at=fetched_at,

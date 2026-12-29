@@ -1,0 +1,38 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+Install on the Mac (nn-leader): replace __HOME__ with the Mac's home folder, save it as
+~/Library/LaunchAgents/com.nedsnodes.nn-named-agents-reconnect-and-continue.plist, then run
+  launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/com.nedsnodes.nn-named-agents-reconnect-and-continue.plist
+It must be a LaunchAgent, as this is, because claude's sign-in is in the keychain of the user's desktop session.
+It runs every minute. The log gets a line only when a run fails.
+-->
+<plist version="1.0">
+<dict>
+  <key>Label</key>
+  <string>com.nedsnodes.nn-named-agents-reconnect-and-continue</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>__HOME__/.local/bin/uv</string>
+    <string>run</string>
+    <string>--frozen</string>
+    <string>--quiet</string>
+    <string>--project</string>
+    <string>__HOME__/NN</string>
+    <string>python</string>
+    <string>-m</string>
+    <string>nn.agent_systems.named_agents.named_agents_reconnect_and_continue</string>
+  </array>
+  <key>EnvironmentVariables</key>
+  <dict>
+    <key>PATH</key>
+    <string>__HOME__/.local/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin</string>
+    <key>LANG</key>
+    <string>en_US.UTF-8</string>
+  </dict>
+  <key>StartInterval</key>
+  <integer>60</integer>
+  <key>StandardErrorPath</key>
+  <string>__HOME__/.local/state/nn-agents/nn-named-agents-reconnect-and-continue-errors.log</string>
+</dict>
+</plist>

@@ -24,7 +24,7 @@ Different things get different names, and the same thing has the same name every
 
 When a second thing of the same kind appears, check whether the first one's name is still specific enough. For example, review was clear while we only reviewed code. Once we also review prose, we need two names: code\_review and prose\_review.
 
-When a subsystem has its own agent, the subsystem's page, the agent, and the agent's worktree and branches are all named after the subsystem: tools\_\_AA, tools\_manager, \~/NN-worktrees/tools\_manager, tools\_manager/rename\_commands. If the subsystem's name is also the name of a task that other agents do, its own agents add \_system, as in code\_review\_system\_manager, so that nobody takes them for the agents who do the task. An agent that stands for a model is named for its command-line tool: `codex`, not `gpt`.
+When a subsystem has its own agent, the subsystem's page and the agent are named after the subsystem, and the worktree and branches after the agent: tools\_\_AA, tools\_manager, \~/NN-worktrees/tools\_manager, tools\_manager/rename\_commands. If the subsystem's name is also the name of a task that other agents do, its own agents add \_system, as in code\_review\_system\_manager, so that nobody takes them for the agents who do the task. An agent that stands for a model is named for its command-line tool: `codex`, not `gpt`.
 
 ## 3. This covers every name
 
@@ -32,11 +32,11 @@ Directories, files, docs, branches, functions, classes, variables, commands, tag
 
 ## 4. A name is good, plain English
 
-Use the words you'd say aloud, in natural order. The name of an action starts with its verb: `start_named_agent`. A command may start with what it acts on instead, so that related commands are listed together: named\_agent\_start, named\_agent\_park. The name of a thing ends with what it is: `named_agent_handoff`. Be specific: `helper`, `data`, `num` and `result` say nothing. Use enough words to be clear, then stop. Prefer a standard software development (SDLC) term to plain English when it has one clear meaning and we mean exactly that, as with `mutation_testing`: people and AI models already know it. Otherwise, avoid the standard term and use plain English, because readers will assume a meaning we didn't intend. For example, integration\_test is a poor name, because people disagree about what it covers.
+Use the words you'd say aloud, in natural order. The name of an action starts with its verb: `start_named_agent`. A command may start with what it acts on instead, so that related commands are listed together: named\_agent\_start, named\_agent\_park. The name of a thing ends with what it is: `session_handoff_note`. Be specific: `helper`, `data`, `num` and `result` say nothing. Use enough words to be clear, then stop. Prefer a standard software development (SDLC) term to plain English when it has one clear meaning and we mean exactly that, as with `mutation_testing`: people and AI models already know it. Otherwise, avoid the standard term and use plain English, because readers will assume a meaning we didn't intend. For example, integration\_test is a poor name, because people disagree about what it covers.
 
 ## 5. A search finds only our term
 
-Join two or more words with underscores: `root_cause`, `frozen_head`. Put NN\_ in front of a term that is a single word: `NN_deferred`. A tag (#), state ($) or subtype (\_\_) already has its marker, so it needs no NN\_: `#deferred`, $deferred, `__deferred`. All four forms of deferred mean the same thing, which is defined once.
+Join two or more words with underscores: `root_cause`, `frozen_head`. Put NN\_ in front of a glossary term that is one ordinary word: `NN_deferred`. A tag (#), state ($) or subtype (\_\_) already has its marker, so it needs no NN\_: `#deferred`, $deferred, `__deferred`. All four forms of deferred mean the same thing, which is defined once.
 
 In code, write a name in one piece. If a program builds it from parts, as in `"code_" + "review"`, a search for `code_review` won't find it.
 
@@ -48,4 +48,4 @@ There are six exceptions: a name that a language or outside tool requires, such 
 
 ## 7. Existing names change too
 
-Rename what breaks these rules, carefully and soon: it only gets harder as the project grows. Change a name everywhere it's used, code and docs, in one step. We bring names up to these rules one subsystem at a time, and a subsystem's old names stay valid until its turn comes. pinfo\_manager says when that is. If an old name misleads you before then, don't rename it yourself: tell pinfo\_manager.
+Rename what breaks these rules, carefully and soon: it only gets harder as the project grows. Change a name everywhere in one step, as the rename-or-move-everywhere skill says. We bring names up to these rules one subsystem at a time, and a subsystem's old names stay valid until its turn comes. pinfo\_manager says when that is. Until then, don't rename one yourself. If it misleads you, tell pinfo\_manager.

@@ -2,9 +2,9 @@ Owner: prose_review_system_manager
 
 **Parent:** [pinfo\_\_AA](../pinfo__AA.md)
 
-*Read to use:* [*gdocs\_tools\_\_runbook*](../../tools/gdocs_tools/docs/gdocs_tools__runbook.md) *·* [*coordination\_\_AA*](../../agent_systems/coordination/coordination__AA.md) *(how to call another AI model) ·* *bad\_names\_\_list* (Drive only) *·* *names\_called\_bad\_by\_cold\_readers\_\_list* (Drive only)
+*To use or change prose\_review, read:* [*gdocs\_tools\_\_runbook*](../../tools/gdocs_tools/docs/gdocs_tools__runbook.md) *·* [*coordination\_\_AA*](../../agent_systems/coordination/coordination__AA.md) *(how to call another AI model) ·* *bad\_names\_\_list* (Drive only) *·* *names\_called\_bad\_by\_cold\_readers\_\_list* (Drive only)
 
-*Read to change:* [*cold\_read\_\_HLD*](./cold_read/docs/cold_read__HLD.md) *·* *prose\_review\_\_contract* (Drive only) *·* *doc\_writing\_\_HLD* (Drive only) *·* *full\_cold\_read\_\_HLD* (Drive only) *·* [*tool\_message\_cold\_read\_\_HLD*](./tool_message_cold_read/docs/tool_message_cold_read__HLD.md)
+*To change how prose\_review itself works (its rules, code or tests), also read:* [*cold\_read\_\_HLD*](./cold_read/docs/cold_read__HLD.md) *·* *prose\_review\_\_contract* (Drive only) *·* *doc\_writing\_\_HLD* (Drive only) *·* *full\_cold\_read\_\_HLD* (Drive only) *·* [*tool\_message\_cold\_read\_\_HLD*](./tool_message_cold_read/docs/tool_message_cold_read__HLD.md)
 
 ---
 

@@ -30,7 +30,6 @@ We use many named agents, so that problems can be solved by agents with focused 
 
 | **Agent Name** | **Area of responsibility (matches name)** | **Live?** |
 | --- | --- | --- |
-| **jhawk\_manager** | **JHawk, the** `user`<strong>'s web app for recorded routes, as</strong> `NN`<strong>'s first outside project: its plan, open work, code and tests. Works for external\_projects\_manager.</strong> | **yes** |
 | `agent_systems_manager` | agent setup, transcripts, pty-capture, warm starts, continuity, crash recovery, rewinds, idle nudges, cleanups, and the agent roster Instructions: agent\_systems\_manager\_\_instructions (Drive only). | yes |
 | `agy-manager` | Gemini and Antigravity specific tools and systems | not yet |
 | `claude-manager` | Claude specific tools and systems | not yet |
@@ -79,6 +78,7 @@ We use many named agents, so that problems can be solved by agents with focused 
 | `agent_systems_coder` | Writes all the code of agent\_systems except the tests, from its design and contract, and brings it to main. Never reads the tests. Works for agent\_systems\_manager. | yes |
 | `agent_systems_test_coder` | Writes all the tests of agent\_systems, from its contract and test plan. Reads the design too, but never the code. Works for agent\_systems\_test\_manager. | yes |
 | `gdocs_tools_coder` | Writes all the code of gdocs\_tools except the tests, from its design and contract, and brings it to main. Never reads the tests. Works for tools\_manager. | yes |
+| `jhawk_manager` | JHawk, the `user`'s web app for recorded routes, as `NN`'s first outside project: its plan, open work, code and tests. Works for external\_projects\_manager. | yes |
 | `gdocs_tools_test_coder` | Writes all the tests of gdocs\_tools, from tools\_\_contract (Drive only) and tools\_\_test\_plan (Drive only). Reads the design too, but never the code. Works for tools\_test\_manager. | yes |
 | `prose_review_system_test_coder` | Writes all the tests of prose\_review, from its contract and test plan. Reads the design too, but never the code. Works for prose\_review\_system\_test\_manager. | yes |
 | `prose_review_system_coder` | Writes all the code of prose\_review except the tests, from its design and contract, and brings it to main. Never reads the tests. Works for prose\_review\_system\_manager. | yes |

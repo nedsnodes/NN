@@ -79,8 +79,13 @@ def _find_log_lines(log: Path, start: str) -> list[LogLine]:
 
 
 def read_unconfirmed_alerts(log: Path) -> list[LogLine]:
-    """job_failure_alert writes "DATE TIME JOB not told: REASON" when its message was refused, or when it can't tell whether it arrived."""
-    return _find_log_lines(log, r"(\S+ \S+) \S+ not told")
+    """job_failure_alert writes "DATE TIME JOB not told: REASON" when its message was refused, or when it can't tell whether it arrived.
+
+    A later "DATE TIME JOB told" says that somebody has since heard that the job fails, so the lines before it no longer count.
+    """
+    told = {line.text.split()[2]: line.at for line in _find_log_lines(log, r"(\S+ \S+) \S+ told")}
+    missed = _find_log_lines(log, r"(\S+ \S+) \S+ not told")
+    return [line for line in missed if (job := line.text.split()[2]) not in told or line.at > told[job]]
 
 
 def read_save_errors(log: Path) -> list[LogLine]:

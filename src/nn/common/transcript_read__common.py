@@ -4,7 +4,7 @@ Claude Code writes one JSON object per line and can change the form. What this m
 - A message that starts a turn is a line of type "user". One that arrived during a turn is an "attachment" of type "queued_command".
 - origin.kind says who wrote it: "human", "peer" (another agent) or "task-notification". A line without an origin, such as a
   reminder or a skill's text, was written by a program, except a slash command: the user typed what stands in its <command-args>.
-- named_agent_start's launch text has the origin "human", like the user's own words.
+- What a program types into a session, such as named_agent_start's launch text, has the origin "human", like the user's own words.
 - An "assistant" line from the model "<synthetic>" is Claude Code's own text, such as an API error.
 - A resumed or forked session copies old lines into a new file, with the same uuid. A subagent has a file of its own.
 - What hooks told the agent is in "attachment" lines. A hook_success has it in content if the hook printed plain text; its stdout is raw output.
@@ -26,7 +26,10 @@ from nn.design_to_main.git_and_github.git_hooks_install.git_hook_check import TO
 # A subagent's report has the origin "peer", like another agent's message. Claude Code may put a line in front, whose wording varies.
 SUBAGENT_REPORT_OPENING = re.compile(r"(?:Another Claude session sent a message[^\n]*:\n)?<agent-message")
 _DAY = re.compile(r'"timestamp"\s*:\s*"(\d{4}-\d\d-\d\d)')
-_LAUNCH_TEXT = re.compile(r"Start up as [\w-]+\.|.*the user did not type it\.?\s*$", re.DOTALL)
+# How a program ends the text that it types into a session, because Claude Code records such text as the user's.
+PROGRAM_TEXT_ENDING = re.compile(r"the user did not type it\.?\s*\Z")
+_TYPIST = re.compile(r"program (\w+) typed this line; the user did not type it")
+_LAUNCH_OPENING = re.compile(r"Start up as [\w-]+\.")
 _APP_REMINDER = re.compile(r"\s*<system-reminder>.*?</system-reminder>\s*", re.DOTALL)
 _PEER_MESSAGE = re.compile(r"<cross-session-message\b.*</cross-session-message>", re.DOTALL)
 _SENDER = re.compile(r'<cross-session-message [^>]*?from-name="([^"]*)"')
@@ -70,7 +73,7 @@ class TranscriptRoot:
 class TranscriptEvent:
     kind: EventKind
     text: str
-    speaker: str = ""  # of PEER: the agent that sent it; of PROGRAM: named_agent_start, or ""
+    speaker: str = ""  # of PEER: the agent that sent it; of PROGRAM: the program that typed it, such as named_agent_start, or ""
     tool: str = ""  # of CALL
     call_id: str = ""  # of CALL, RESULT, FAILED and HOOK: the same for a call and all that answers it
 
@@ -203,8 +206,9 @@ def _read_incoming(text: str, origin: Any) -> TranscriptEvent:
     if source == "human":
         while reminder := _APP_REMINDER.match(text):  # the app puts these before the user's words
             text = text[reminder.end() :]
-        if _LAUNCH_TEXT.match(text):
-            return TranscriptEvent(EventKind.PROGRAM, text, speaker="named_agent_start")
+        if _LAUNCH_OPENING.match(text) or PROGRAM_TEXT_ENDING.search(text):
+            typist = _TYPIST.search(text)
+            return TranscriptEvent(EventKind.PROGRAM, text, speaker=typist[1] if typist else "named_agent_start")
         return TranscriptEvent(EventKind.USER, text)
     if source == "peer" and not SUBAGENT_REPORT_OPENING.match(text):
         if element := _PEER_MESSAGE.search(text):  # Claude Code puts its own notices before and after it
