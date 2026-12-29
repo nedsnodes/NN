@@ -322,13 +322,22 @@ def keep_expert_warm(
     """
     if dry_run:
         output["planned_actions"] = []
+    problems = []
     try:
-        return renew_expert_cache(paths, config, output, dry_run=dry_run, run=run, environment=environment, clock=clock)
-    finally:
-        if fetch and dry_run:
-            output["planned_actions"].append("fetch origin main")
-        elif fetch:
+        renew_expert_cache(paths, config, output, dry_run=dry_run, run=run, environment=environment, clock=clock)
+    except DocumentationExpertError as error:
+        output["changed"] = False
+        problems.append(str(error))
+    if fetch and dry_run:
+        output["planned_actions"].append("fetch origin main")
+    elif fetch:
+        try:
             run_git(paths, ["fetch", "--quiet", "origin", "main"], run)
+        except DocumentationExpertError as error:
+            problems.append(str(error))
+    if problems:
+        raise DocumentationExpertError(" ".join(problems))
+    return "current"
 
 
 def renew_expert_cache(
@@ -340,7 +349,7 @@ def renew_expert_cache(
     run: Runner,
     environment: Mapping[str, str],
     clock: Callable[[], float],
-) -> str:
+) -> None:
     """Send the warm session one short prompt if its cache is about to expire and someone asked lately; output says what was done and why."""
     state = read_state(paths, config)
     last, started = read_last_use(paths), clock()
@@ -354,7 +363,7 @@ def renew_expert_cache(
         output.update(action="keep_warm", why="the cache was about to expire, and someone asked in the last two hours", changed=True)
         if dry_run:
             output["planned_actions"].append("send the warm session one short prompt")
-            return "current"
+            return
         source = paths.transcript(state["warm_session_id"])
         if not source.is_file():
             raise DocumentationExpertError(f"the warm session's transcript {source} is missing; rebuild with {DOCUMENTATION_EXPERT_REFRESH_COMMAND} --rebuild")
@@ -384,9 +393,8 @@ def renew_expert_cache(
                 "If the cache expires first, the next ask rebuilds the expert, which takes longer and costs more."
             )
         record_last_use(paths, cache_used_at=started)
-        return "current"
+        return
     output.update(action="none", why=why)
-    return "current"
 
 
 class DocumentationExpertRefreshArgumentParser(argparse.ArgumentParser):
