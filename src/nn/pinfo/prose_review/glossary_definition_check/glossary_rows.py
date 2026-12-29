@@ -28,19 +28,27 @@ def parse_glossary_rows(text: str) -> list[GlossaryRow]:
 
 
 def list_section_rows(text: str) -> Iterator[tuple[str, GlossaryRow]]:
-    """Every term's row with the heading above it, in the doc's order and with only the words of each link. The text holds no suggestion markers.
-
-    A row without names is left out, and so is a table whose first column isn't Term.
-    """
-    section, is_term_table = "", True
-    lines = show_link_words(text).split("\n")
-    for line, next_line in zip(lines, [*lines[1:], ""], strict=True):
-        if _TABLE_RULE_RE.match(next_line):  # so this line is the table's header
-            is_term_table = _TERM_HEADER_RE.match(line) is not None
+    """Every term's row with the heading above it, in the doc's order. A row without names is left out."""
+    section = ""
+    for line, row in list_lines_with_rows(text):
+        if row and row.names:
+            yield section, row
         elif line.startswith("#") and (heading := line.lstrip("#")).startswith(" "):
             section = heading.strip().replace(r"\_", "_")  # as in the export in Git
-        elif is_term_table and (row := parse_glossary_row(line)) and row.names:
-            yield section, row
+
+
+def list_lines_with_rows(text: str) -> Iterator[tuple[str, GlossaryRow | None]]:
+    """Each line, with only the words of each link, and the row in it, or None if it is no term's row. The text holds no suggestion markers.
+
+    A table whose first column isn't headed Term holds no terms.
+    """
+    is_term_table = True
+    lines = show_link_words(text).split("\n")
+    for line, next_line in zip(lines, [*lines[1:], ""], strict=True):
+        is_header = _TABLE_RULE_RE.match(next_line) is not None
+        if is_header:
+            is_term_table = _TERM_HEADER_RE.match(line) is not None
+        yield line, parse_glossary_row(line) if is_term_table and not is_header else None
 
 
 def parse_glossary_row(line: str) -> GlossaryRow | None:

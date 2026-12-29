@@ -47,7 +47,7 @@ from nn.common.nn_gdocs_run__common import NN_GDOCS_TIMEOUT_S, run_nn_gdocs
 from nn.common.prompt_file__common import read_prompt_file
 from nn.pinfo.prose_review.cold_read.codex_reader_run import CODEX_MODEL_START, run_codex_reader
 from nn.pinfo.prose_review.glossary_definition_check.agy_reader_run import AGY_MODEL_START, run_agy_reader
-from nn.pinfo.prose_review.glossary_definition_check.glossary_rows import GlossaryRow, parse_glossary_row, show_link_words
+from nn.pinfo.prose_review.glossary_definition_check.glossary_rows import GlossaryRow, list_lines_with_rows
 from nn.pinfo.prose_review.glossary_read__common import (
     GLOSSARY_DOC_ID,
     find_live_read,
@@ -262,8 +262,7 @@ def _glossary_heading(name: str) -> str:
 def parse_glossary_page(text: str) -> GlossaryPage:
     """The text's lines, with only the words of each link. A row without names is left out: its term is deleted by a suggestion."""
     page: GlossaryPage = []
-    for line in show_link_words(text).split("\n"):
-        row = parse_glossary_row(line)
+    for line, row in list_lines_with_rows(text):
         if row is None:
             page.append(line)
         elif row.names:
