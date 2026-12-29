@@ -22,7 +22,7 @@ Without --reader, the tool makes a fast cold read: defect_hunt runs. With --full
 twice, the second time under the name defect_hunt_2, and sentence_restater once, so that models of two companies read the
 doc. In both, writing_guide runs too if the doc has a guide and --zero_context isn't given. defect_hunt runs on a GPT
 model through codex (cold_read_codex__mini_agent_setup.json, codex_reader_run.py), and sentence_restater and writing_guide on a Claude model (cold_read__mini_agent_setup.json). --model puts every reader on that model, so it can't go with --full.
-A read takes about 5 minutes, and up to 12.
+A read takes about 5 minutes, and up to 20 for a very long page.
 
 If defect_hunt fails in a fast read, for example because codex has no credits left, sentence_restater reads the doc in its
 place, and stderr and the list warnings say so. No other read has a stand-in. If only one of the two defect_hunt runs of a
@@ -91,6 +91,7 @@ import hashlib
 import json
 import os
 import re
+import shlex
 import subprocess
 import sys
 import tempfile
@@ -717,7 +718,13 @@ def _run(
     if output_state == "clean":
         return {**result, "output_state": output_state, "next": finish}
     if target.doc:
-        apply = f"If any change is left, apply it with `nn-gdocs --account {args.account} doc_change_list_apply {target.doc} --changes {args.doc_change_list_file}`."
+        changes_file = shlex.quote(str(args.doc_change_list_file))
+        apply = (
+            "Each statement that a fix adds needs a source: a file, a doc or a command's output that you have looked at. If any change is left, first count the words that "
+            f"the fixes add, with `uv run python -m nn.pinfo.prose_review.doc_change_list_words_count {changes_file} --doc {shlex.quote(target.doc)} --account {args.account}`. "
+            "If it says over_limit, shorten the fixes once, without losing a condition or a limit. Then apply them, even if they are still over it, with "
+            f"`nn-gdocs --account {args.account} doc_change_list_apply {shlex.quote(target.doc)} --changes {changes_file}`."
+        )
     else:
         apply = (
             f"Make the changes in {args.file} yourself, because the applier writes only to Google Docs. "

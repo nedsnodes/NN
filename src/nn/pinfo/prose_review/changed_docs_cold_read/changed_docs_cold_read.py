@@ -84,7 +84,7 @@ A_DAY = timedelta(hours=20)  # under 24 hours, because a run can start a little 
 READS_AT_ONCE = 2  # of Google Docs, whose quota all Claude agents share
 QUICK_READS_LOCK = "quick_reads_lock"  # run and run_quick hold it while they work
 QUICK_READS_WAIT_S = 1800  # how long run waits for a run_quick that is going
-READ_TIMEOUT_S = 1800  # more than run_cold_read needs if its first reader times out and another one stands in
+READ_TIMEOUT_S = 2400  # more than run_cold_read needs if its first reader times out and another one stands in
 EXIT_CODES = {"nothing_sent": 0, "counted": 0, "planned": 0, "recorded": 0, "reported": 0, "findings_sent": 1, "findings_to_send": 1, "refused": 1}
 _WEEK_FILE = re.compile(r"(\d{4}-\d\d-\d\d)_to_(\d{4}-\d\d-\d\d)\.json")
 _MISSES_LINK = re.compile(r"\bno (?:path, file name or |path or )?link\b", re.IGNORECASE)

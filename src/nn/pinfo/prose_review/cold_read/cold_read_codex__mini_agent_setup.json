@@ -3,6 +3,6 @@
   "model": "gpt-6.2-sol",
   "files": ["src/nn/pinfo/glossaries/docs/NN_glossary.md"],
   "tools": [],
-  "timeout_s": 720,
+  "timeout_s": 1200,
   "effort": "high"
 }
