@@ -2647,6 +2647,55 @@ def test_after_a_park_a_new_session_is_told_everything_whatever_these_keys_of_th
     assert_holds_the_last_session(stocked, text)
 
 
+# --- --resume_without_prompt, after a program ended an idle session on purpose
+
+
+NOTHING_TO_RESUME = {  # how to leave the agent, and which of the three causes the reasons then give
+    "no record": (lambda box: (crash(box), box.record.unlink()), "no usable record"),
+    "a damaged record": (lambda box: (crash(box), box.record.write_text("{damaged")), "no usable record"),
+    "parked": (park_with_room, "parked"),
+    "no transcript": (lambda box: crash(box).unlink(), "no transcript"),
+    "an empty transcript": (lambda box: crash(box, text=""), "no transcript"),
+}
+
+
+@A_CODER
+def test_resume_without_prompt_opens_the_session_again_and_starts_no_turn(box, start, read_command):
+    option = "--resume_without_prompt"
+    crash(box)
+    *ordinary, prompt = read_command(start()[1]["tmux_command"])
+    assert f"--resume={OLD_ID}" in ordinary and "crash" in prompt
+    box.tmux.clear()
+    # After the first two crashes, a start without the option would begin a new session. Then nobody writes to the session, so its transcript stays the same.
+    for written_at, options in ((9_999, [option]), (10_599, [option]), (None, [option]), (None, [])):
+        if written_at:
+            crash(box, resumed_at=10_000, written_at=written_at)
+        listed = len(box.session_list())
+        code, output, _ = start(*options)
+        assert (code, output["output_state"], output["resumed"], output["session_id"]) == (0, "started", True, OLD_ID)
+        command = read_command(output["tmux_command"])
+        if options:
+            assert command == ordinary and json.loads(box.record.read_text()) == {"session_id": OLD_ID, "resumed_at": None}
+        else:
+            assert command[:-1] == ordinary and "crash" in command[-1]
+        [line] = box.session_list()[listed:]
+        assert_start_line(line, OLD_ID, resumed=True)
+        box.tmux.clear()
+
+    box.docs[INSTRUCTIONS_ID] = "You are trial, and this is new."  # a start would write it to the instructions file
+    started, reasons = len(box.started()), {}
+    for leave, cause in NOTHING_TO_RESUME.values():
+        leave(box)
+        before = box.files_and_contents()
+        for options in ([option], [option, "--dry-run"]):
+            code, output, _ = start(*options)
+            assert (code, output["output_state"], output["changed"]) == (1, "nothing_to_resume", False) and output["reasons"]
+            assert box.files_and_contents() == before and len(box.started()) == started
+            reasons.setdefault(cause, set()).add(" ".join(output["reasons"]))
+    causes = list(reasons.values())
+    assert len(causes) == 3 and not (causes[0] & causes[1] or causes[0] & causes[2] or causes[1] & causes[2]), reasons
+
+
 # --- --first_prompt_only, for a session that is already open
 
 
