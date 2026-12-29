@@ -513,7 +513,7 @@ def search_signs_if_due(paths: DigestPaths, pace: DigestPace, now: datetime, dry
 def report_events(paths: DigestPaths, now: datetime, run: Runner, dry_run: bool, message: Message, result: dict[str, Any]) -> None:
     """Tell the owners of new places in the log of unusual events, each in a message of its own."""
     try:
-        result["unusual_events"] = report_unusual_events(UnusualEventPaths(home=paths.home), now, run, dry_run)
+        result["unusual_events"] = report_unusual_events(UnusualEventPaths(paths.home, paths.merge_gate_events_folder), now, run, dry_run)
     except Exception as error:  # noqa: BLE001 - the digest must go out without the events
         problem = f"The report of unusual events failed: {type(error).__name__}: {error}"
         result["warnings"].append(problem)
