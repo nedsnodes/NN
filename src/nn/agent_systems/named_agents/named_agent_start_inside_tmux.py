@@ -47,8 +47,17 @@ GH_CONFIG_TIMEOUT_S = 10
 # With CLAUDE_AUTOCOMPACT_PCT_OVERRIDE=80 in ~/.claude/settings.json, Claude Code compacts at 80% of this less 20,000: about 500,000 tokens.
 AUTOCOMPACT_WINDOW_TOKENS = 645_000
 CLAUDE_AI_PLUGINS_AGENTS_KEY = "claude_ai_plugins_agents"
-# What the user's claude.ai account syncs to Claude Code. NN's own skills and the claude.ai connectors, such as Gmail, load all the same.
+CLAUDE_AI_ARTIFACTS_AGENTS_KEY = "claude_ai_artifacts_agents"
+# What the user's claude.ai account syncs to Claude Code. NN's own skills load all the same.
 CLAUDE_AI_PLUGINS_OFF_SETTINGS = {"syncClaudeAiPlugins": False, "syncClaudeAiSkills": False}
+# Tools and skills of Claude Code that no agent but nn-leader uses. disableClaudeAiConnectors turns off the claude.ai connectors, such as Gmail.
+UNUSED_CLAUDE_TOOLS_OFF_SETTINGS = {
+    "disableClaudeAiConnectors": True,
+    "disableWorkflows": True,
+    "disableBundledSkills": True,
+    "permissions": {"deny": ["ReportFindings", "ScheduleWakeup"]},
+}
+CLAUDE_AI_ARTIFACTS_OFF_SETTINGS = {"disableArtifact": True}
 
 
 def read_inside_tmux_arguments(arguments: Sequence[str]) -> tuple[str, str, SessionPlan]:
@@ -105,8 +114,8 @@ def exec_named_agent_claude(
     except (OSError, ValueError) as error:  # start_named_agent has warned its caller
         print_named_agent_start_note(f"standing text not written: {type(error).__name__}: {error}")
         system_prompt_addition = paths.instructions(name)
-    keeps_claude_ai_plugins, _ = read_keeps_claude_ai_plugins(name, paths.nn_agents_config)  # start_named_agent has warned its caller
-    command = build_named_agent_claude_command(name, system_prompt_addition, first_prompt, session, keeps_claude_ai_plugins=keeps_claude_ai_plugins)
+    settings, _ = build_named_agent_claude_settings(name, paths.nn_agents_config)  # start_named_agent has warned its caller
+    command = build_named_agent_claude_command(name, system_prompt_addition, first_prompt, session, settings)
     execvpe(command[0], command, child_environment)
 
 
@@ -205,13 +214,26 @@ def write_named_agent_standing_text(name: str, paths: NamedAgentStartPaths, sess
     return write_standing_text(name, paths.instructions(name), paths.shared_texts, paths.standing_text(name), trial_texts)
 
 
-def read_keeps_claude_ai_plugins(name: str, config: Path) -> tuple[bool, str]:
-    """(whether NAME's sessions load the plugins and skills of the user's claude.ai account, a warning if nobody's do because the config is wrong)."""
-    return read_is_agent_in_config_list(name, config, CLAUDE_AI_PLUGINS_AGENTS_KEY, "no agent loads the plugins and skills of the user's claude.ai account")
+def build_named_agent_claude_settings(name: str, config: Path) -> tuple[dict[str, object], list[str]]:
+    """(the settings that turn off what NAME's sessions don't use, a warning for each key of the config that is wrong, so that it counts for no agent)."""
+    keeps_plugins, plugins_warning = read_is_agent_in_config_list(
+        name, config, CLAUDE_AI_PLUGINS_AGENTS_KEY, "no agent loads the plugins and skills of the user's claude.ai account"
+    )
+    keeps_artifacts, artifacts_warning = read_is_agent_in_config_list(
+        name, config, CLAUDE_AI_ARTIFACTS_AGENTS_KEY, "no agent but nn-leader keeps the tools for claude.ai artifacts"
+    )
+    settings: dict[str, object] = {}
+    if not keeps_plugins:
+        settings |= CLAUDE_AI_PLUGINS_OFF_SETTINGS
+    if name != NN_LEADER:
+        settings |= UNUSED_CLAUDE_TOOLS_OFF_SETTINGS
+        if not keeps_artifacts:
+            settings |= CLAUDE_AI_ARTIFACTS_OFF_SETTINGS
+    return settings, [warning for warning in (plugins_warning, artifacts_warning) if warning]
 
 
 def build_named_agent_claude_command(
-    name: str, system_prompt_addition: Path, first_prompt: str | None, session: SessionPlan | None = None, *, keeps_claude_ai_plugins: bool = False
+    name: str, system_prompt_addition: Path, first_prompt: str | None, session: SessionPlan | None = None, settings: Mapping[str, object] | None = None
 ) -> list[str]:
     return [
         "claude",
@@ -221,7 +243,7 @@ def build_named_agent_claude_command(
         "--append-system-prompt-file",
         str(system_prompt_addition),
         f"--autocompact={AUTOCOMPACT_WINDOW_TOKENS}",
-        *([] if keeps_claude_ai_plugins else ["--settings", json.dumps(CLAUDE_AI_PLUGINS_OFF_SETTINGS)]),
+        *(["--settings", json.dumps(settings)] if settings else []),
         *(["--effort=high"] if is_coder(name) or name == NN_LEADER else []),
         *(session.claude_arguments(will_be_reopened=is_coder(name)) if session else []),
         *([] if first_prompt is None else [first_prompt]),

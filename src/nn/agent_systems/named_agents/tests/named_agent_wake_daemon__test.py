@@ -414,11 +414,9 @@ def test_a_request_that_meets_a_broken_tmux_is_refused_and_the_daemon_goes_on(da
 
 
 IGNORED_KEYS = {
-    "missing": {"scratchpad_id": None, "folder_id": None},
+    "missing": {"folder_id": None},
     "of the wrong type": {
-        "scratchpad_id": 5,
         "mac_agents": "agy",
-        "handoffs_folder_id": [],
         "note": {},
         "agents": {"a": {"github_account": ACCOUNT, "harness": "claude", "github_app": False, "session_note": "x"}},
     },
@@ -434,7 +432,7 @@ def test_keys_that_the_daemon_does_not_use_are_ignored(daemon, change):
 
 
 STATE_FILES = {
-    "an older daemon's": '{"scratchpad_id": "ANOTHER", "seen_header_counts": {}, "pending_wakes": {"b": "[2026-12-08 16:01 PST — x → b]"}}',
+    "an older daemon's": '{"seen_header_counts": {}, "pending_wakes": {"b": "[2026-12-08 16:01 PST — x → b]"}}',
     "damaged": "{",
     "not an object": "[]",
     "empty": "",

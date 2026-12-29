@@ -1018,20 +1018,46 @@ def test_claude_gets_the_options_for_a_coder_or_a_resumed_session_and_one_compac
     assert [part for part in command[:-1] if part.startswith("--system-prompt-snapshot")] == ["--system-prompt-snapshot=off"] * has_no_snapshot
 
 
-def read_claude_ai_sync(command):
-    """For each --settings before the first prompt, whether it lets Claude Code load the plugins and the skills of the user's claude.ai account."""
-    settings = [json.loads(command[place + 1]) for place, part in enumerate(command[:-1]) if part.startswith("--settings")]
-    return [(each["syncClaudeAiPlugins"], each["syncClaudeAiSkills"]) for each in settings]
+NO_CLAUDE_AI_PLUGINS = {"syncClaudeAiPlugins": False, "syncClaudeAiSkills": False}
+NO_UNUSED_TOOLS = {
+    "disableClaudeAiConnectors": True,
+    "disableWorkflows": True,
+    "disableBundledSkills": True,
+    "permissions": {"deny": ["ReportFindings", "ScheduleWakeup"]},
+}
+NO_ARTIFACTS = {"disableArtifact": True}
+
+
+def read_settings(command):
+    """The JSON object after each --settings before the first prompt."""
+    return [json.loads(command[place + 1]) for place, part in enumerate(command[:-1]) if part.startswith("--settings")]
 
 
 @pytest.mark.parametrize("is_resume", [False, True], ids=["new", "resumed"])
-@pytest.mark.parametrize("agent_name", [NAME, "trial_coder"])
-def test_only_the_agents_that_the_config_names_get_the_claude_ai_plugins(box, launch, is_resume):
+@pytest.mark.parametrize("agent_name", [NAME, "trial_coder", "nn-leader"])
+def test_claude_loads_only_the_plugins_and_tools_that_the_config_gives_the_agent(box, launch, agent_name, is_resume):
     found = {}
-    for case, agents in {"no key": None, "another agent": ["other"], "all": "all", "this agent": ["other", box.name]}.items():
-        box.write_config(claude_ai_plugins_agents=agents)  # None leaves the key out
-        found[case] = read_claude_ai_sync(launch(session=SessionPlan(NEW_ID, is_resume=is_resume))[0])
-    assert found == {"no key": [(False, False)], "another agent": [(False, False)], "all": [], "this agent": []}
+    for case, plugins_agents, artifacts_agents in [
+        ("no keys", None, None),  # None leaves the key out
+        ("another agent", ["other"], ["other"]),
+        ("plugins", "all", None),
+        ("artifacts", None, "all"),
+        ("both", ["other", box.name], ["other", box.name]),
+    ]:
+        box.write_config(claude_ai_plugins_agents=plugins_agents, claude_ai_artifacts_agents=artifacts_agents)
+        found[case] = read_settings(launch(session=SessionPlan(NEW_ID, is_resume=is_resume))[0])
+    if agent_name == "nn-leader":  # it keeps every tool
+        without_plugins = [NO_CLAUDE_AI_PLUGINS]
+        assert found == {"no keys": without_plugins, "another agent": without_plugins, "plugins": [], "artifacts": without_plugins, "both": []}
+    else:
+        nothing_given = [NO_CLAUDE_AI_PLUGINS | NO_UNUSED_TOOLS | NO_ARTIFACTS]
+        assert found == {
+            "no keys": nothing_given,
+            "another agent": nothing_given,
+            "plugins": [NO_UNUSED_TOOLS | NO_ARTIFACTS],
+            "artifacts": [NO_CLAUDE_AI_PLUGINS | NO_UNUSED_TOOLS],
+            "both": [NO_UNUSED_TOOLS],
+        }
 
 
 def test_claude_gets_the_token_and_drive_folder_in_its_environment_only(launch):
@@ -3048,7 +3074,7 @@ def test_an_unusable_list_of_agents_in_the_config_is_a_warning_at_every_start(op
     for key in ("start_docs_agents", "claude_ai_plugins_agents"):
         assert any(key in warning for warning in output["warnings"])
     if not case.startswith("--"):
-        assert read_claude_ai_sync(read_command(output["tmux_command"])) == [(False, False)]
+        assert read_settings(read_command(output["tmux_command"])) == [NO_CLAUDE_AI_PLUGINS | NO_UNUSED_TOOLS | NO_ARTIFACTS]
 
 
 @pytest.mark.parametrize(
