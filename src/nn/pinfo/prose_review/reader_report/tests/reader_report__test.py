@@ -317,15 +317,17 @@ def test_a_broken_file_of_what_was_sent_is_an_error_and_stays(trial):
 
 
 def test_only_sessions_of_named_agents_that_began_in_the_week_are_counted(trial):
-    def add(session, *times, agent="walrus_manager", folder="-home-NN", last=""):
+    def add(session, *times, agent="walrus_manager", folder="-home-NN", entrypoint="cli", last=""):
         """A transcript begins with entries without a time."""
         entries = [{"type": "custom-title", "customTitle": "A title"}, *([{"type": "agent-name", "agentName": agent}] if agent else [])]
-        entries += [{"type": "user", "timestamp": utc_text(time).replace("Z", ".000Z"), "message": {"content": "Hello"}} for time in times]
+        entries += [
+            {"type": "user", "timestamp": utc_text(time).replace("Z", ".000Z"), "entrypoint": entrypoint, "message": {"content": "Hello"}} for time in times
+        ]
         lines = [json.dumps(entry | {"sessionId": session}) for entry in entries]
         name = "agent-1" if "subagents" in folder else session
         trial.write(trial.projects / folder / f"{name}.jsonl", "\n".join([*lines, last]) + "\n")
 
-    a, b = ([session_of(half, number) for number in range(7)] for half in "AB")
+    a, b = ([session_of(half, number) for number in range(8)] for half in "AB")
     add(a[0], START)
     add(a[1], END - SECOND, END + DAY, last='{"type": "us')
     add(b[0], START + DAY)
@@ -334,6 +336,7 @@ def test_only_sessions_of_named_agents_that_began_in_the_week_are_counted(trial)
     add(a[4], START + DAY, folder=f"-home-NN/{a[0]}/subagents")
     add(a[5], START + DAY, agent="nn-lifecycle-trial")
     add(a[6], START + DAY, agent="some_other_agent")
+    add(a[7], START + DAY, entrypoint="sdk-cli")  # claude -p
     add(b[1], START + DAY, agent="")
     trial.save(CAR, session=a[2])
     assert trial.count("sessions") == {("page", "A"): 2, ("code", "A"): 2, ("page", "B"): 1, ("code", "B"): 1}
