@@ -29,6 +29,11 @@ place, and stderr and the list warnings say so. No other read has a stand-in. If
 full read fails, the read still counts as full, and stderr and the list warnings name the run that failed. Any other
 reader that fails makes the read an error.
 
+A doc or file whose title ends in __messages holds messages of which an agent gets only one at a time, one in each "## " section. There, each
+section goes to readers of its own, who see only that section, and a reader that fails is started once more. With --doc, a section that the last
+read has already seen word for word is left out, unless --reader or --zero_context is given. sections_read says how many were read, and the names of the files beside OUT hold
+section_N. A full read of 40 messages takes about ten minutes and costs about $6.
+
 A comment starts "Cold read: ", so that whoever sorts the findings doesn't see which reader gave one; the reports show it.
 Only writing_guide's comments name their reader, because they are checked against the guide: "Cold read (writing_guide): ".
 With --zero_context, the brackets hold "zero-context" too.
