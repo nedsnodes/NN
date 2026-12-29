@@ -165,6 +165,7 @@ def unknown_entry(brief):
     [
         pytest.param(NO_ANSWER, False, True, id="error, with --doc"),
         pytest.param(answered_with({}), True, False, id="no conflicts in the answer, and a reader's finding"),
+        pytest.param(answered_with({"output_state": "error", "conflicts": []}), False, False, id="the answer says error, and lists no conflict"),
         pytest.param(unknown_entry, False, False, id="an entry that isn't in the brief"),
         pytest.param(OSError(28, "No space left on device"), True, False, id="OSError, and a reader's finding"),
     ],

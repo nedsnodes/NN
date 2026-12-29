@@ -1340,6 +1340,7 @@ STOP_NOW = STOP.replace("walks sideways.", f"walks sideways.\nIt is [+SUGGESTED_
 OLD = without_marks(message_file(GONE, ASK, WAIT, STOP))
 NOW = message_file(WAIT, ASK, STOP_NOW)
 MOVED = message_file(WAIT, ASK, STOP)
+ASK_SWAPPED = "## Ask the heron\n\nIt answers at noon.\nThe heron has long legs."
 ALL = ["ask", "stop", "wait"]
 
 
@@ -1350,6 +1351,8 @@ ALL = ["ask", "stop", "wait"]
         pytest.param(
             [], {"text": without_marks(message_file(ASK + "\nBe brief.", WAIT, STOP))}, message_file(ASK, WAIT, STOP), ["ask"], id="a last line deleted"
         ),
+        pytest.param([], {"text": OLD.replace("long legs.", "long legs.\nIt is grey.")}, MOVED, ["ask"], id="a line in the middle deleted"),
+        pytest.param([], {"text": without_marks(message_file(WAIT, ASK_SWAPPED, STOP))}, MOVED, ["ask"], id="a line moved within its section"),
         pytest.param([], {"text": without_marks(NOW), "full_read_text": OLD}, NOW, [], id="fast, and only a full read hasn't seen the change"),
         pytest.param(["--full"], {"text": without_marks(NOW), "full_read_text": OLD}, NOW, ["stop"], id="full, and only a fast read has seen the change"),
         pytest.param(["--full"], {"text": without_marks(MOVED)}, MOVED, ALL, id="full, and there was no full read"),
