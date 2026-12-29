@@ -699,7 +699,7 @@ def test_the_hook_updates_a_snapshot_that_run_cold_read_saved(home, monkeypatch,
             job_runner=lambda *args, **kwargs: {"output_state": "answered", "answer": {"findings": []}, "result": "r", "cost_usd": 0, "wall_s": 1},
             nn_gdocs_bin=Path("/fake/nn-gdocs"),
             pack_dir=home.path / "packs",
-            snapshots_dir=home.snapshots,
+            cold_read_snapshots_dir=home.snapshots,
             rounds_log=home.path / "cold_read_rounds.jsonl",
         )
         assert code == 0

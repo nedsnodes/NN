@@ -55,6 +55,7 @@ class LiveRead:
     title: str | None = None
     text: str = ""
     problem: str | None = None
+    text_with_markers: str = ""  # as nn-gdocs gave it, with the suggestion markers
 
 
 def read_glossaries_list(repo: Path | None = None) -> list[ListedGlossary]:
@@ -115,10 +116,10 @@ def read_live_glossary_doc(doc_id: str, account: str, nn_gdocs: Path, runner: Ru
     title = title if isinstance(title, str) else None
     if not isinstance(text, str):
         return LiveRead(title, problem="nn-gdocs read gave no text")
-    text = show_link_words(accept_suggestions(text))
+    text_with_markers, text = text, show_link_words(accept_suggestions(text))
     if not parse_glossary_rows(text):
         return LiveRead(title, problem="no line of its text is a term's row, so look whether its tables have changed")
-    return LiveRead(title, text)
+    return LiveRead(title, text, text_with_markers=text_with_markers)
 
 
 def _build_glossary(listed: ListedGlossary, live: LiveRead, tool_name: str, warnings: list[str], repo: Path | None = None) -> Glossary:

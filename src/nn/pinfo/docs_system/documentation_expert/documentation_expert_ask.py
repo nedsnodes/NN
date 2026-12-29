@@ -317,7 +317,7 @@ def ask_documentation_expert(
     output["stale_files"] = [path for _, path in stale]
     if stale:
         output["warnings"].append(
-            f"the expert read {config.source} at {state['corpus_commit'][:12]}; {len(stale)} file(s) changed since. Check those files yourself if your answer depends on them."
+            f"the expert read {config.source} at {state['corpus_commit'][:12]}; {len(stale)} file(s) changed since, listed in stale_files. If your answer depends on one of them, check that file yourself."
         )
     return output_state
 

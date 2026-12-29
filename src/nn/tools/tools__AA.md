@@ -6,7 +6,7 @@ Read to change: [tools\_\_HLD](./docs/tools__HLD.md) · [tools\_manager\_\_runbo
 
 ---
 
-The tools we build, the outside tools we use, and how to write one. A tool is a program that an agent, another program or a person runs. To find one, look in [tools\_\_list](./tools__list.md) first; it says how to run it.
+The tools we build, the outside tools we use, and how to write one. A tool is a program that an agent, another program or a person runs. To find one, look in [tools\_\_list](./tools__list.md) first; it says how to run it. The terms of this subsystem are in [tools\_\_glossary](./docs/tools__glossary.md).
 
 In the table, [python\_tooling\_\_HLD](./python_tooling/docs/python_tooling__HLD.md) and [browser\_use\_\_runbook](./browser_use/docs/browser_use__runbook.md) are about outside tools. Two things in the table aren't about tools: [skills\_\_list](./skills__list.md), which is there because a skill often tells an agent which tool to run, and the part of [python\_tooling\_\_HLD](./python_tooling/docs/python_tooling__HLD.md) on hooks. The rest is about our own tools. If a tool fails, [operations\_\_AA](../operations/operations__AA.md) says whom to tell.
 

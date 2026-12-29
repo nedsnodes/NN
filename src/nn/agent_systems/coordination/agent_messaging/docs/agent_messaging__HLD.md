@@ -64,7 +64,7 @@ Remote Control is Claude Code's link from a session to other machines, the web a
 ## 7. Decisions
 
 - No message log of our own. Each session's transcript, the JSONL file under \~/.claude/projects on its own machine, keeps the messages that it sent and received. That is the record for any later analysis.
-- No shared doc for messages. Agents used to post on a Google Doc, the `NN_scratchpad`, and every agent had to watch it. A message goes only to the agent that must act, or, if it can wait (section 9), to an agent that needs to know. The doc stays as a record, but no agent or program watches it, so nobody posts there.
+- No shared doc for messages, because every agent would have to watch it. A message goes only to the agent that must act, or, if it can wait (section 9), to an agent that needs to know.
 - No queue that holds messages back for a daily batch. send\_named\_agent\_message sends at once, or with --can\_wait at the receiver's next prompt. If an agent should get one message a day instead of many, the job that finds the items runs once a day and puts them in one message. [maintenance\_manager\_\_runbook](../../../../operations/maintenance/docs/maintenance_manager__runbook.md), sections 9 to 11, lists the scheduled jobs and their times.
 - Messages don't replace feedback in a doc or a code review on the pull request, which stay with the text that they are about.
 - A message is no proof of what the user said: any agent can write one. Only the user's own words count, so the agent that passes them on quotes them, and the receiver looks them up with citation\_check. Its --help says how, and which words count. This doesn't change which actions need the user's approval.
