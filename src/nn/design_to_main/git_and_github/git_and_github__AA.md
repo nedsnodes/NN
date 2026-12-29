@@ -2,41 +2,83 @@ Owner: git_and_github_manager
 
 Parent: [design\_to\_main\_\_AA](../design_to_main__AA.md)
 
-Children: [merge\_\_HLD](../merge/docs/merge__HLD.md) · [git\_and\_github\_rules](./git_and_github_rules.md) (best practices for Git and GitHub) · git\_and\_github\_\_contract (Drive only) (what its tools promise) · git\_and\_github\_\_test\_plan (Drive only) (how the testers test them) · git\_and\_github\_risky\_cases\_\_list (Drive only) (the cases most likely to go wrong; testers read it only after working out their own) · the merge skill (.agents/skills/merge/SKILL.md, the git\_and\_github subsystem's runbook)
+Read to use: [git\_and\_github\_rules](./git_and_github_rules.md) (rules and best practices for Git and GitHub: read-only reference checkouts, one worktree per agent, one branch per pull request, which can join several tasks, forward-only branches, syncing with main only on conflict, how worktrees stay current with main, subagents and stacked PRs, HTTPS remotes, the one way onto main; also a list of mechanisms worth porting from nedsnodes v1, NN's predecessor) · the merge skill (.agents/skills/merge/SKILL.md: when a PR may merge, the merge command, what to do after) · [code\_review\_\_runbook](../code_review/docs/code_review__runbook.md) (getting reviews)
 
-Related: [github\_accounts\_and\_tokens\_\_HLD](../../identity_and_security/docs/github_accounts_and_tokens__HLD.md) · [code\_review\_\_AA](../code_review/code_review__AA.md)
+Read to change: [merge\_\_HLD](../merge/docs/merge__HLD.md) (the design: when a PR may merge and who merges it, what pull\_request\_merge checks, the combined test of the PR together with the latest main, what GitHub's rulesets enforce, which GitHub App and Unix user does each step, who can read the Apps' keys) · git\_and\_github\_\_contract (Drive only) (what the tools promise)
 
-## 1. What the git\_and\_github Subsystem Is
+# Getting your change onto main
 
-The Git & GitHub subsystem is how a change gets from an agent's branch onto main. It covers the Git habits every agent follows, what a pull request needs before it may merge, and the merge tool. Two other subsystems own what it relies on. Code Review decides whether a change is good. Security decides who holds which GitHub account, App and key ([github\_accounts\_and\_tokens\_\_HLD](../../identity_and_security/docs/github_accounts_and_tokens__HLD.md)).
+This page is for every agent with a change to merge: what the pull request (PR) needs, how to merge it, and which docs to correct. git\_and\_github\_manager's own checks are in [git\_and\_github\_manager\_\_runbook](./docs/git_and_github_manager__runbook.md).
 
-Owners: git\_and\_github\_manager owns branches, worktrees, commits and opening pull requests, and this page, [git\_and\_github\_rules](./git_and_github_rules.md) and git\_and\_github\_\_contract (Drive only). design\_to\_main\_manager owns the merge gate, the merge tool, [merge\_\_HLD](../merge/docs/merge__HLD.md) and the merge skill.
+## 1. Get your PR approved
 
-## 2. What a Pull Request Needs to Merge
+Work in your own worktree on your own branch and open a PR. Push fixes as new commits; never rewrite a pushed one.
 
-- An agent works in its own worktree on its own branch, opens a PR, and pushes fixes as new commits, never rewriting a pushed one.
-- The Claude reviewer, pull\_request\_mini\_agent\_review, approves or requests changes as the GitHub App nn-review1. Every PR needs its approval of the head commit (the PR's latest commit), so each new commit needs a new review.
-- Every PR also needs one approval of the head from codex or agy, which post on GitHub as nn-codex and nn-agy. Neither can approve its own PR: if one of the two wrote it, the other approves. If no agent that may give this approval can review the PR, it waits, and its author tells nn-leader. The author starts all the reviews that the PR needs with one command, nn-merge-gate needed-reviews NUMBER, and settles every request for changes before the merge, even if the PR has its approvals: the same reviewer approves a later commit, or the tie-break or nn-leader decides in the author's favor. [code\_review\_\_runbook](../code_review/docs/code_review__runbook.md) gives the command in full (step 2), and says what to do if a review can't run (step 4), and how to get a new commit reviewed and how the tie-break works (both step 6).
-- Once the PR has its approvals, every request for changes is settled and CI is green, the author runs the merge command in section 5. It runs the merge tool, pull\_request\_merge, which merges as the GitHub App nn-merge, pinned to the reviewed head. If it refuses, its output says why, and the merge skill says what to do.
-- No finished PR waits for the user ([merge\_\_HLD](../merge/docs/merge__HLD.md) §2.1). Rulesets, App permissions, keys, secrets and token scopes are changed outside PRs, and only the user changes them: an agent asks through nn-leader.
+Start all the reviews that the PR needs with one command, nn-merge-gate needed-reviews NUMBER. [code\_review\_\_runbook](../code_review/docs/code_review__runbook.md) gives it in full (step 2). If its output\_state is git\_doc\_needed, it started no review: see section 3.
 
-## 3. Rules for Git and GitHub ([git\_and\_github\_rules](./git_and_github_rules.md))
+The PR needs two approvals of its head commit (its latest commit), so each new commit needs new reviews:
 
-The day-to-day rules: read-only reference checkouts, one worktree per agent and one branch per pull request, which can join several tasks, forward-only branches, syncing with main only on conflict, how worktrees stay current with main, subagent and stacked-PR handling, HTTPS remotes, and the one way onto main. It also lists the mechanisms worth porting from nedsnodes v1, NN's predecessor.
+- The Claude reviewer, pull\_request\_mini\_agent\_review, which approves or requests changes as the GitHub App `nn-review1`.
+- codex or agy, which post on GitHub as nn-codex and nn-agy. Neither can approve its own PR: if one of the two wrote it, the other approves. Don't wait for agy to approve too, unless codex wrote the PR or can't review.
 
-## 4. How Merging Works ([merge\_\_HLD](../merge/docs/merge__HLD.md))
+What can come up:
 
-The design: when a PR may merge and who merges it; what pull\_request\_merge checks; the combined test, which tests the PR together with the latest main; what GitHub's rulesets enforce; which GitHub App and Unix user does each step; and who can read the Apps' keys.
+- A reviewer requests changes: settle every request before the merge, even if the PR has its approvals. The merge skill, under "When a PR may merge", says what settles a request.
+- You pushed a new commit, or need the tie-break: see [code\_review\_\_runbook](../code_review/docs/code_review__runbook.md), step 6.
+- A review can't run: see [code\_review\_\_runbook](../code_review/docs/code_review__runbook.md), step 4.
+- No agent that may give the codex or agy approval can review the PR: the PR waits, and you tell nn-leader.
 
-## 5. Merging a PR (the merge skill)
+## 2. Merge it
 
-The step list is the merge skill, .agents/skills/merge/SKILL.md: when a PR may merge, the one command (on ned-box, sudo -n -u nn-merge-gate /usr/local/bin/nn-merge-gate merge NUMBER --repo OWNER/REPO), and what to do after. In that command, the first nn-merge-gate is the Unix user on ned-box that holds the Apps' keys, and the second is the program that agents run as that user. nn-merge is the GitHub App that does the merge. The skill's master is the Google Doc merge\_skill\_\_instructions (Drive only), exported to Git through a reviewed PR: edit the doc, not SKILL.md. Since it is the runbook, the git\_and\_github subsystem has no separate `__runbook` page.
+Once the PR has its approvals, every request for changes is settled and CI is green, run the one merge command, on ned-box:
 
-## 6. Keeping These Docs Current
+sudo -n -u nn-merge-gate /usr/local/bin/nn-merge-gate merge NUMBER --repo OWNER/REPO
 
-Keep the GitHub rules, overview, best practices, design and runbook up to date as the setup changes. Those are [git\_and\_github\_rules](./git_and_github_rules.md) (rules and best practices), this page (overview), [merge\_\_HLD](../merge/docs/merge__HLD.md) (design) and the merge skill (runbook). git\_and\_github\_\_contract (Drive only), [code\_review\_\_HLD](../code_review/docs/code_review__HLD.md) and [github\_accounts\_and\_tokens\_\_HLD](../../identity_and_security/docs/github_accounts_and_tokens__HLD.md) are kept up to date in the same way. The first two points below do it. The last two are other upkeep:
+The first nn-merge-gate is the Unix `user` on ned-box that holds the Apps' keys. The second is the program that agents run as that `user`. It runs the merge tool, pull\_request\_merge, which merges as the GitHub App nn-merge, pinned to the reviewed head.
 
-- Before a PR that changes how NN uses Git or GitHub merges, its author corrects each of these docs that the change makes wrong, and names them in the PR's description. Editing the live Google Doc is enough: its export to Git can follow later. The merge skill is the exception: agents read it from Git, so a change to it reaches them only through a PR. The review tools block a PR that changes how NN uses Git or GitHub unless its description names an update of [git\_and\_github\_rules](./git_and_github_rules.md), [merge\_\_HLD](../merge/docs/merge__HLD.md), [code\_review\_\_HLD](../code_review/docs/code_review__HLD.md) or [github\_accounts\_and\_tokens\_\_HLD](../../identity_and_security/docs/github_accounts_and_tokens__HLD.md), or the PR itself updates the merge skill or the git-and-github skill.
-- A GitHub admin change outside a PR (rulesets, Apps, keys) is made by the user, and comes with an update of these docs. The agent that asked for the change, or that the user told about it, updates them.
-- Before a change to agent\_tool\_call\_check (the hook that checks agents' tool calls, git\_and\_github\_\_contract (Drive only), section 3) merges, git\_and\_github\_manager replays about 10,000 recorded calls through the changed script, on ned-box: python3 \~/.local/state/nn-agents/git\_and\_github\_manager\_replay/replay.py FOLDER, where FOLDER holds the changed agent\_tool\_call\_check.py. Main's version refuses 5 of these calls, all of the form rm $VAR/\* or rm $VAR/$NAME (counted on 2026-12-28). Any other refusal must be one that the change is meant to add. Before a change to .codex/hooks.json merges, its author tells nn-leader, as that file's description says. After it is merged and \~/NN is pulled, git\_and\_github\_manager runs python3 \~/.local/state/nn-agents/git\_and\_github\_manager/codex\_hooks\_list.py \~/NN. If it doesn't say trusted, the user must trust the hook again on each machine, in codex with /hooks: ask through nn-leader.
-- The archived repo nedsnodes/nn-gdocs has no ruleset against force-pushes. If it is ever unarchived, it needs one like NN's nn-all-branches-no-force-push first.
+If it refuses, its output says why, and the merge skill says what to do.
+
+Don't hold a finished PR for the `user`: none waits for the `user` ([merge\_\_HLD](../merge/docs/merge__HLD.md) §2.1).
+
+## 3. If your change alters how NN uses Git or GitHub
+
+Before the PR merges, correct each of these docs that the change makes wrong, and name them in the PR's description:
+
+- [git\_and\_github\_rules](./git_and_github_rules.md)
+- this page
+- [merge\_\_HLD](../merge/docs/merge__HLD.md)
+- git\_and\_github\_\_contract (Drive only)
+- [code\_review\_\_HLD](../code_review/docs/code_review__HLD.md)
+- [github\_accounts\_and\_tokens\_\_HLD](../../identity_and_security/docs/github_accounts_and_tokens__HLD.md)
+- [github\_accounts\_and\_tokens\_\_runbook](../../identity_and_security/docs/github_accounts_and_tokens__runbook.md)
+- [identity\_and\_security\_manager\_\_runbook](../../identity_and_security/docs/identity_and_security_manager__runbook.md)
+- the merge skill
+- the git-and-github skill
+
+For the Google Docs, editing the live doc is enough: its export to Git can follow later. The two skills are the exceptions: agents read them from Git, so a change to them reaches agents only through a PR. To change one of them, edit its master, the Google Doc merge\_skill\_\_instructions (Drive only) or git\_and\_github\_skill\_\_instructions (Drive only), not SKILL.md; it is exported to Git through a reviewed PR.
+
+If the PR's changed files suggest that it changes how `NN` uses Git or GitHub, needed-reviews starts no first review until one of these is true:
+
+- The description names the doc that you updated: [git\_and\_github\_rules](./git_and_github_rules.md), [merge\_\_HLD](../merge/docs/merge__HLD.md), [code\_review\_\_HLD](../code_review/docs/code_review__HLD.md), [github\_accounts\_and\_tokens\_\_HLD](../../identity_and_security/docs/github_accounts_and_tokens__HLD.md), [github\_accounts\_and\_tokens\_\_runbook](../../identity_and_security/docs/github_accounts_and_tokens__runbook.md) or [identity\_and\_security\_manager\_\_runbook](../../identity_and_security/docs/identity_and_security_manager__runbook.md).
+- The PR itself updates the merge skill or the git-and-github skill.
+- The change makes none of those six docs wrong, and the description has the line "No Git & GitHub doc changes: WHY", with the reason in place of WHY.
+
+Even with that line, the reviewers block the PR if it makes a passage in one of the six docs wrong, even if only in some cases.
+
+## 4. If your change touches the agents' hooks
+
+- agent\_tool\_call\_check (the hook that checks agents' tool calls): tell git\_and\_github\_manager, who replays recorded calls through the changed script. Merge only after they say that the replay is fine.
+- .codex/hooks.json: tell nn-leader before the PR merges, as that file's description says.
+
+## 5. If you need a GitHub admin change
+
+Rulesets, Apps, App permissions, keys, secrets and token scopes are changed outside PRs, and only the `user` changes them. Ask through nn-leader.
+
+The agent that asked for the change, or that the `user` told about it, updates the docs in section 3 along with it.
+
+## 6. Who owns what
+
+- git\_and\_github\_manager: branches, worktrees, commits and opening PRs; this page, [git\_and\_github\_rules](./git_and_github_rules.md) and git\_and\_github\_\_contract (Drive only).
+- design\_to\_main\_manager: the `merge gate`, the merge tool, [merge\_\_HLD](../merge/docs/merge__HLD.md) and the merge skill.
+- Code Review ([code\_review\_\_AA](../code_review/code_review__AA.md)): whether a change is good.
+- Security ([github\_accounts\_and\_tokens\_\_HLD](../../identity_and_security/docs/github_accounts_and_tokens__HLD.md)): who holds which GitHub account, App and key.

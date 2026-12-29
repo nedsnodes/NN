@@ -249,13 +249,16 @@
     "src/nn/tools/gdocs_tools/docs/gdocs_tools__runbook.md": {
       "applied_suggestion_ids": [
         "suggest.3qj8sa8yd9mm",
+        "suggest.7kvz9d7tqteu",
         "suggest.7m2n6m3h34vo",
         "suggest.cofjqwxhu06j",
         "suggest.cr75qejl2cie",
         "suggest.e9z2asaaye9e",
         "suggest.jv1w2o3wonds",
         "suggest.lp41tl23ko4d",
+        "suggest.ot25g95pb639",
         "suggest.pxzfh5ty5ki4",
+        "suggest.xdzq4aoswetm",
         "suggest.xgzrks4jq5sv",
         "suggest.xxhqug7aitev"
       ]
@@ -288,6 +291,24 @@
       "applied_suggestion_ids": []
     },
     "src/nn/user_experience/user_experience__AA.md": {
+      "applied_suggestion_ids": []
+    },
+    "src/nn/identity_and_security/docs/identity_and_security_manager__runbook.md": {
+      "applied_suggestion_ids": []
+    },
+    "src/nn/operations/setup/docs/machine_setup__runbook.md": {
+      "applied_suggestion_ids": []
+    },
+    "src/nn/identity_and_security/docs/github_accounts_and_tokens__runbook.md": {
+      "applied_suggestion_ids": []
+    },
+    "src/nn/agent_systems/agent_tasks/docs/agent_tasks__runbook.md": {
+      "applied_suggestion_ids": []
+    },
+    "src/nn/design_to_main/git_and_github/docs/git_and_github_manager__runbook.md": {
+      "applied_suggestion_ids": []
+    },
+    "src/nn/tools/docs/tools_manager__runbook.md": {
       "applied_suggestion_ids": []
     }
   },
