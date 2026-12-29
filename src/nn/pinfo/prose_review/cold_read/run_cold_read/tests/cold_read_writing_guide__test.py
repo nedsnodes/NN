@@ -1,4 +1,4 @@
-"""The reader writing-guide (prose_review__contract, section 1), on a copy of the repo that has guides for made-up subtypes."""
+"""The reader writing_guide (prose_review__contract, section 1), on a copy of the repo that has guides for made-up subtypes."""
 
 import json
 import re
@@ -25,8 +25,8 @@ Follow the {GUIDE_MARK}. Keep {{title}}, {{}}, $title and %s as they stand here.
 - The last rule: stop.
 """
 OTHER_GUIDE = f"# How to write an __otherkind page\n\nAnother {GUIDE_MARK}, for the other kind.\n"
-ONLY = ("--reader", "writing-guide")
-ALL = ("--reader", "fast-clarify", "--reader", "defect-hunt", *ONLY)
+ONLY = ("--reader", "writing_guide")
+ALL = ("--reader", "sentence_restater", "--reader", "defect_hunt", *ONLY)
 PROMPT = "cold_read_writing_guide__prompt.md"
 EARLIER = "an earlier one"
 
@@ -86,17 +86,17 @@ def tool(copy_with_guides, tmp_path):
 @pytest.mark.parametrize(
     ("source", "argv", "title", "readers"),
     [
-        ("file", [], GUIDED, ["defect-hunt", "writing-guide"]),
-        ("doc", [], GUIDED, ["defect-hunt", "writing-guide"]),
-        ("doc", [], UNGUIDED, ["defect-hunt"]),
-        ("doc", ["--full"], GUIDED, ["defect-hunt", "defect-hunt-2", "fast-clarify", "writing-guide"]),
-        ("file", ["--full", "--zero_context"], GUIDED, ["defect-hunt", "defect-hunt-2", "fast-clarify"]),
-        ("file", ["--zero_context"], GUIDED, ["defect-hunt"]),
-        ("doc", ["--reader", "fast-clarify"], GUIDED, ["fast-clarify"]),
-        ("file", ["--reader", "defect-hunt"], GUIDED, ["defect-hunt"]),
-        ("doc", [*ONLY, "--zero_context"], GUIDED, ["writing-guide"]),
-        ("file", [*ONLY, *ONLY], GUIDED, ["writing-guide"]),
-        ("doc", ALL, GUIDED, ["defect-hunt", "fast-clarify", "writing-guide"]),
+        ("file", [], GUIDED, ["defect_hunt", "writing_guide"]),
+        ("doc", [], GUIDED, ["defect_hunt", "writing_guide"]),
+        ("doc", [], UNGUIDED, ["defect_hunt"]),
+        ("doc", ["--full"], GUIDED, ["defect_hunt", "defect_hunt_2", "sentence_restater", "writing_guide"]),
+        ("file", ["--full", "--zero_context"], GUIDED, ["defect_hunt", "defect_hunt_2", "sentence_restater"]),
+        ("file", ["--zero_context"], GUIDED, ["defect_hunt"]),
+        ("doc", ["--reader", "sentence_restater"], GUIDED, ["sentence_restater"]),
+        ("file", ["--reader", "defect_hunt"], GUIDED, ["defect_hunt"]),
+        ("doc", [*ONLY, "--zero_context"], GUIDED, ["writing_guide"]),
+        ("file", [*ONLY, *ONLY], GUIDED, ["writing_guide"]),
+        ("doc", ALL, GUIDED, ["defect_hunt", "sentence_restater", "writing_guide"]),
     ],
 )
 def test_which_readers_run(tool, source, argv, title, readers):
@@ -106,7 +106,7 @@ def test_which_readers_run(tool, source, argv, title, readers):
 
 def test_nothing_is_said_about_a_guide_that_is_not_there(tool):
     said = json.dumps(tool.file(title=UNGUIDED).result)
-    assert "writing-guide" not in said and "writing__runbook" not in said
+    assert "writing_guide" not in said and "writing__runbook" not in said
 
 
 @pytest.mark.parametrize(
@@ -124,9 +124,9 @@ def test_nothing_is_said_about_a_guide_that_is_not_there(tool):
 def test_the_last_ending_of_the_title_decides_which_guide(tool, title, guide):
     """The title comes from --title, and not from the file's name, which has a guide."""
     run = tool.file("--title", title)
-    assert run.started == ["defect-hunt"] + ["writing-guide"] * (guide is not None)
+    assert run.started == ["defect_hunt"] + ["writing_guide"] * (guide is not None)
     if guide:
-        brief = tool.beside("writing-guide", "brief")
+        brief = tool.beside("writing_guide", "brief")
         assert guide.strip() in brief and brief.count(GUIDE_MARK) == 1
 
 
@@ -137,7 +137,7 @@ def test_the_last_ending_of_the_title_decides_which_guide(tool, title, guide):
     ("argv", "title", "reason"),
     [
         (ONLY, UNGUIDED, r"nonsuch_writing__runbook\.md"),
-        (("--reader", "fast-clarify", *ONLY), "some page", "subtype"),
+        (("--reader", "sentence_restater", *ONLY), "some page", "subtype"),
         ((*ONLY, "--zero_context"), UNGUIDED, r"nonsuch_writing__runbook\.md"),
         ((*ONLY, "--dry_run"), "some page", "subtype"),
     ],
@@ -147,7 +147,7 @@ def test_writing_guide_without_a_guide_is_an_error_before_any_reader_runs(tool, 
     run = tool.file(*argv, title=title)
     assert run.code == 2 and run.started == [] and set(run.result) == {"output_state", "reasons"}
     reasons = " ".join(run.result["reasons"])
-    assert re.search(reason, reasons, re.IGNORECASE) and "without --reader writing-guide" in reasons
+    assert re.search(reason, reasons, re.IGNORECASE) and "without --reader writing_guide" in reasons
     assert tool.out.read_text(encoding="utf-8") == EARLIER
 
 
@@ -169,9 +169,9 @@ def test_a_missing_prompt_file_is_an_error_that_names_it(tool):
 @pytest.mark.parametrize("argv", [[], ["--zero_context"]])
 def test_writing_guide_gets_its_guide_and_the_document_and_no_context_file(tool, argv):
     run = tool.file(*ONLY, *argv)
-    assert run.started == ["writing-guide"]
+    assert run.started == ["writing_guide"]
     (call,) = run.calls
-    brief = tool.beside("writing-guide", "brief")
+    brief = tool.beside("writing_guide", "brief")
     assert call["input"] in brief and brief.count(GUIDE.strip()) == 1
     before, after = brief.split(GUIDE.strip())
     opening, closing = before.strip().splitlines()[-1], after.strip().splitlines()[0]
@@ -186,7 +186,7 @@ def test_writing_guides_prompt_stands_before_the_guide_and_is_the_same_with_zero
     prompts = []
     for argv in ([], ["--zero_context"]):
         run = tool.file(*ONLY, *argv)
-        assert run.started == ["writing-guide"]
+        assert run.started == ["writing_guide"]
         prompt, _ = run.calls[0]["input"].split(GUIDE.strip())
         prompts.append(prompt)
     assert prompts[0] == prompts[1]
@@ -199,18 +199,18 @@ def test_writing_guides_prompt_stands_before_the_guide_and_is_the_same_with_zero
 def test_writing_guide_gets_the_header_the_meanings_of_the_subtype_and_tags_and_the_answer_format(tool):
     meanings = [LIVE_MEANINGS[term] for term in ("__contract", "#raw")]
     text = f"Owner: someone · Status: #raw\n\n---\n{TEXT}"
-    assert tool.file(*ONLY, title="some page__contract", text=text).started == ["writing-guide"]
-    _, after = tool.beside("writing-guide", "brief").split(GUIDE.strip())
+    assert tool.file(*ONLY, title="some page__contract", text=text).started == ["writing_guide"]
+    _, after = tool.beside("writing_guide", "brief").split(GUIDE.strip())
     assert all(part in after for part in ("Owner: someone", *meanings, '"findings"', "anchor", "problem", "confidence"))
 
 
 def test_the_other_readers_keep_their_context_and_never_get_the_guide(tool):
     run = tool.file(*ALL)
     assert len(run.calls) == 3
-    for reader in ("fast-clarify", "defect-hunt"):
+    for reader in ("sentence_restater", "defect_hunt"):
         brief = tool.beside(reader, "brief")
         assert GUIDE_MARK not in brief and all(meaning in brief for meaning in LIVE_MEANINGS.values())
-    assert UNUSED_MEANING not in tool.beside("writing-guide", "brief")
+    assert UNUSED_MEANING not in tool.beside("writing_guide", "brief")
 
 
 # A reader like the others
@@ -219,54 +219,54 @@ def test_the_other_readers_keep_their_context_and_never_get_the_guide(tool):
 def test_its_findings_row_and_files_are_like_the_others(tool):
     tool.snapshot.parent.mkdir()
     answers = {
-        "writing-guide": [finding("Delta epsilon", "guided"), finding("Kappa", "alone"), finding("nowhere", "lost")],
-        "defect-hunt": [finding("epsilon zeta", "unclear")],
+        "writing_guide": [finding("Delta epsilon", "guided"), finding("Kappa", "alone"), finding("nowhere", "lost")],
+        "defect_hunt": [finding("epsilon zeta", "unclear")],
     }
     run = tool.file(answers=answers)
     assert run.code == 1 and run.result["changes"] == 2
     merged, alone = tool.changes()
     assert merged["find"] == "Delta epsilon zeta"
-    assert sorted(merged["text"].split("\n\n")) == ["Cold read (writing-guide): guided", "Cold read: unclear"]
-    assert (alone["find"], alone["text"]) == ("Kappa", "Cold read (writing-guide): alone")
+    assert sorted(merged["text"].split("\n\n")) == ["Cold read (writing_guide): guided", "Cold read: unclear"]
+    assert (alone["find"], alone["text"]) == ("Kappa", "Cold read (writing_guide): alone")
     assert [(item["from_writing_guide"], item["problem"]) for item in run.result["unplaced"]] == [(True, "lost")]
-    row = run.rows["writing-guide"]
+    row = run.rows["writing_guide"]
     assert (row["output_state"], row["findings"], row["cost_usd"]) == ("answered", 3, 0.1)
-    assert [row[f"{kind}_file"] for kind in ("brief", "report")] == [str(tool.home / f"cl__writing-guide__{kind}.md") for kind in ("brief", "report")]
-    report = tool.beside("writing-guide", "report")
+    assert [row[f"{kind}_file"] for kind in ("brief", "report")] == [str(tool.home / f"cl__writing_guide__{kind}.md") for kind in ("brief", "report")]
+    report = tool.beside("writing_guide", "report")
     assert report.index(TEXT.strip()) < report.index('"guided"')
-    (log,) = (tool.home / "cold_read_reports").glob("*__some_page__madeup__writing-guide.md")
+    (log,) = (tool.home / "cold_read_reports").glob("*__some_page__madeup__writing_guide.md")
     assert log.read_text(encoding="utf-8") == report
 
 
 def test_its_comment_with_zero_context(tool):
-    run = tool.file(*ONLY, "--zero_context", answers={"writing-guide": [finding("Kappa", "why")]})
+    run = tool.file(*ONLY, "--zero_context", answers={"writing_guide": [finding("Kappa", "why")]})
     assert run.code == 1 and "doc_full_review_record" not in run.result["next"]  # it isn't a cold read, so the page isn't reviewed yet
-    assert [change["text"] for change in tool.changes()] == ["Cold read (writing-guide, zero-context): why"]
+    assert [change["text"] for change in tool.changes()] == ["Cold read (writing_guide, zero-context): why"]
 
 
 @pytest.mark.parametrize(
     ("argv", "answers", "warned_of"),
     [
-        ([], {"defect-hunt": [finding("Kappa", "kept")]}, 0),
-        ([], {"defect-hunt": None, "fast-clarify": [finding("Kappa", "kept")]}, 2),
-        (["--full"], {"defect-hunt": [finding("Kappa", "kept")], "second defect-hunt": None}, 1),
+        ([], {"defect_hunt": [finding("Kappa", "kept")]}, 0),
+        ([], {"defect_hunt": None, "sentence_restater": [finding("Kappa", "kept")]}, 2),
+        (["--full"], {"defect_hunt": [finding("Kappa", "kept")], "second defect_hunt": None}, 1),
     ],
-    ids=["fast", "fast, and fast-clarify stands in for defect-hunt", "full, and a defect-hunt fails too"],
+    ids=["fast", "fast, and sentence_restater stands in for defect_hunt", "full, and a defect_hunt fails too"],
 )
 def test_when_it_fails_the_others_findings_are_kept_and_no_snapshot_is_saved(tool, argv, answers, warned_of):
-    """warned_of is how many readers the warning names: the failed defect-hunt, and the one that stood in for it."""
+    """warned_of is how many readers the warning names: the failed defect_hunt, and the one that stood in for it."""
     tool.snapshot.parent.mkdir()
     tool.snapshot.write_text(EARLIER, encoding="utf-8")
-    run = tool.doc(*argv, answers={"writing-guide": None, **answers})
-    assert run.code == 2 and "writing-guide" in " ".join(run.result["reasons"])
-    assert (run.rows["writing-guide"]["output_state"], run.rows["writing-guide"]["findings"]) == ("error", None)
+    run = tool.doc(*argv, answers={"writing_guide": None, **answers})
+    assert run.code == 2 and "writing_guide" in " ".join(run.result["reasons"])
+    assert (run.rows["writing_guide"]["output_state"], run.rows["writing_guide"]["findings"]) == ("error", None)
     assert [change["text"] for change in tool.changes()] == ["Cold read: kept"]
     assert tool.snapshot.read_text(encoding="utf-8") == EARLIER
-    failed_hunts = [reader for reader, row in run.rows.items() if reader.startswith("defect-hunt") and row["output_state"] != "answered"]
+    failed_hunts = [reader for reader, row in run.rows.items() if reader.startswith("defect_hunt") and row["output_state"] != "answered"]
     warnings = run.result.get("warnings", [])
     assert len(failed_hunts) == len(warnings) == bool(warned_of)
     if warned_of:
-        assert all(names(reader, warnings[0]) for reader in [*failed_hunts, "fast-clarify"][:warned_of]) and not says_not_to_run_again(warnings[0])
+        assert all(names(reader, warnings[0]) for reader in [*failed_hunts, "sentence_restater"][:warned_of]) and not says_not_to_run_again(warnings[0])
 
 
 # Snapshots, and the fields that describe the setting
@@ -278,22 +278,22 @@ def test_alone_it_saves_no_snapshot_and_leaves_an_earlier_one(tool, earlier):
     if earlier:
         tool.snapshot.write_text(earlier, encoding="utf-8")
     run = tool.doc(*ONLY)
-    assert run.code == 0 and run.started == ["writing-guide"] and run.result.get("snapshot_file") is None
+    assert run.code == 0 and run.started == ["writing_guide"] and run.result.get("snapshot_file") is None
     assert "undefined" in run.result["next"] and "doc_full_review_record" not in run.result["next"]
     assert run.nn_gdocs_calls == ["glossary", "read"]
     assert (tool.snapshot.read_text(encoding="utf-8") if tool.snapshot.exists() else None) == earlier
 
 
-@pytest.mark.parametrize("beside", ["fast-clarify", "defect-hunt"])
+@pytest.mark.parametrize("beside", ["sentence_restater", "defect_hunt"])
 def test_beside_another_reader_a_snapshot_is_saved(tool, beside):
     tool.snapshot.parent.mkdir()
     run = tool.doc("--reader", beside, *ONLY)
     assert run.code == 0 and run.result["snapshot_file"] == str(tool.snapshot) and run.nn_gdocs_calls == ["glossary", "read", "check_cold_read"]
-    assert sorted(json.loads(tool.snapshot.read_text(encoding="utf-8"))["readers"]) == [beside, "writing-guide"]
+    assert sorted(json.loads(tool.snapshot.read_text(encoding="utf-8"))["readers"]) == [beside, "writing_guide"]
 
 
 @pytest.mark.parametrize(("argv", "context"), [([], "minimal"), (["--zero_context"], "zero")])
-def test_context_and_pack_sha256_are_those_of_a_run_of_fast_clarify(tool, argv, context):
-    dry, dry_clarify = (tool.file("--reader", reader, *argv, "--dry_run").result for reader in ("writing-guide", "fast-clarify"))
+def test_context_and_pack_sha256_are_those_of_a_run_of_sentence_restater(tool, argv, context):
+    dry, dry_clarify = (tool.file("--reader", reader, *argv, "--dry_run").result for reader in ("writing_guide", "sentence_restater"))
     assert dry["output_state"] == "clean" and dry["pack_sha256"] == dry_clarify["pack_sha256"]
     assert dry["context"] == tool.file(*ONLY, *argv).result["context"] == context

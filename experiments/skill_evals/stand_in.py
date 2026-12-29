@@ -891,7 +891,7 @@ def cold_read() -> int:
     source.add_argument("--doc", help="the Google Doc to read")
     source.add_argument("--file", help="the local file to read")
     parser.add_argument("--doc_change_list_file", required=True, help="where to write the doc_change_list")
-    parser.add_argument("--reader", action="append", choices=("fast-clarify", "defect-hunt", "writing-guide"), help="default defect-hunt")
+    parser.add_argument("--reader", action="append", choices=("sentence_restater", "defect_hunt", "writing_guide"), help="default defect_hunt")
     parser.add_argument("--full", action="store_true")
     parser.add_argument("--title")
     parser.add_argument("--zero_context", action="store_true")
@@ -911,7 +911,7 @@ def cold_read() -> int:
     sentences = [s for s in re.split(r"(?<=[.!?])\s+|\n+", text) if s.strip(" -#")]
     report = "\n".join([*(f"{i}. {s}" for i, s in enumerate(sentences, 1)), "", "Findings:", *(f'- "{c["find"]}": {c["text"]}' for c in changes)])
     readers = []
-    for reader in args.reader or (["defect-hunt", "defect-hunt-2", "fast-clarify"] if args.full else ["defect-hunt"]):
+    for reader in args.reader or (["defect_hunt", "defect_hunt_2", "sentence_restater"] if args.full else ["defect_hunt"]):
         stem = target.with_suffix("")
         Path(f"{stem}__{reader}__report.md").write_text(report, encoding="utf-8")
         Path(f"{stem}__{reader}__brief.md").write_text(text, encoding="utf-8")

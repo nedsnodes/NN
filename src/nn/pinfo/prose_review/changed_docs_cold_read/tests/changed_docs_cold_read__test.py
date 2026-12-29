@@ -19,11 +19,11 @@ FIRST_READ = "2026-12-01T00:00:00+00:00"
 OLD_LINE = "An old line that stays."
 
 
-HUNTS = ["defect-hunt", "defect-hunt-2"]
-FULL = [*HUNTS, "fast-clarify"]
+HUNTS = ["defect_hunt", "defect_hunt_2"]
+FULL = [*HUNTS, "sentence_restater"]
 FULL_LIMIT = 10  # full reads in 20 hours
 FAST_LIMIT = 10
-CLARIFY_AND_HUNT = {"readers": ["fast-clarify", "defect-hunt"], "context": "minimal"}
+CLARIFY_AND_HUNT = {"readers": ["sentence_restater", "defect_hunt"], "context": "minimal"}
 
 
 def fingerprint(text: str) -> str:
@@ -62,7 +62,7 @@ class World:
         self.drive_problem: str | None = None
         self.findings: dict[str, tuple[list[dict], list[dict]]] = {}  # what the readers find: placed and unplaced
         self.failing: dict[tuple[str, str], list[str]] = {}  # the readers that fail in the fast or full read of a doc, so that it doesn't count
-        self.readers = ["defect-hunt"]  # that answer in a fast read
+        self.readers = ["defect_hunt"]  # that answer in a fast read
         self.failed_readers, self.cold_read_warnings = [], []  # of a read that counts
         self.while_reading: dict[str, Callable[[], object]] = {}  # what happens during the next read of a doc
         self.send_problem: str | None = None
@@ -85,7 +85,7 @@ class World:
 
     def save_snapshot(self, name: str, read_at: str, text: str, **more: object) -> None:
         record = {"doc_id": f"ID-{name}", "title": name, "read_at": read_at, "revision_id": "R", "text": text, "session_id": None}
-        record |= {"readers": ["defect-hunt"], "models": ["some-model"], "context": "minimal"}
+        record |= {"readers": ["defect_hunt"], "models": ["some-model"], "context": "minimal"}
         if "full_read_text" in more:
             record |= {"full_read_at": FIRST_READ, "full_read_fingerprint": fingerprint(str(more["full_read_text"])), "full_read_session_id": None}
         record |= more
@@ -177,7 +177,7 @@ class World:
                 more["full_read_fingerprint"] = None
         elif path.exists():
             earlier = self.read_snapshot(name)
-            by_full_read = "fast-clarify" in earlier["readers"] and set(HUNTS) & set(earlier["readers"]) and earlier["context"] == "minimal"
+            by_full_read = "sentence_restater" in earlier["readers"] and set(HUNTS) & set(earlier["readers"]) and earlier["context"] == "minimal"
             if by_full_read:
                 more = {"full_read_text": earlier["text"], "full_read_at": earlier["read_at"]}
             if "full_read_text" in earlier:
@@ -229,8 +229,8 @@ def test_a_doc_that_is_due_for_a_day_is_read_and_its_owner_gets_the_findings_wor
             comment("New line a__notes 1", "Who does this?", 'Bad name: "line".', "Why?"),
             comment(f"3. {OLD_LINE}", "Which line?"),
             comment("Status: #raw", "What is raw?"),
-            comment("Parent: tools__AA", "Missing: the owner.", start="Cold read (writing-guide): "),
-            comment(OLD_LINE, "Wrong reader: this is for testers.", start="Cold read (writing-guide): "),
+            comment("Parent: tools__AA", "Missing: the owner.", start="Cold read (writing_guide): "),
+            comment(OLD_LINE, "Wrong reader: this is for testers.", start="Cold read (writing_guide): "),
             comment("New line a__notes 2", "b__notes has no link."),
             comment(f"| {OLD_LINE} | New line a__notes 0. |", "Which row?"),
         ],
@@ -253,8 +253,8 @@ def test_a_doc_that_is_due_for_a_day_is_read_and_its_owner_gets_the_findings_wor
     assert str(findings_file) in notice
     assert [finding["text"] for finding in json.loads(findings_file.read_text())] == [
         "Cold read: Who does this?\n\nCold read: Why?",
-        "Cold read (writing-guide): Missing: the owner.",
-        "Cold read (writing-guide): Wrong reader: this is for testers.",
+        "Cold read (writing_guide): Missing: the owner.",
+        "Cold read (writing_guide): Wrong reader: this is for testers.",
         "Cold read: Which row?",
         "Where is it?",
         "What is missing?",
@@ -320,7 +320,11 @@ def test_when_another_reader_stood_in_the_findings_are_sent_the_run_says_so_and_
     del world.texts["b__notes"]
     world.run_next_day()
     world.add_doc("b__notes", 40)
-    world.readers, world.failed_readers, world.cold_read_warnings = ["fast-clarify"], ["defect-hunt"], ["the defect-hunt reader failed (error): no credits."]
+    world.readers, world.failed_readers, world.cold_read_warnings = (
+        ["sentence_restater"],
+        ["defect_hunt"],
+        ["the defect_hunt reader failed (error): no credits."],
+    )
     world.run_next_day()
     code, output = world.run_next_day()
     assert code == 2 and [sent["doc"] for sent in output["sent"]] == ["b__notes"]
@@ -329,7 +333,7 @@ def test_when_another_reader_stood_in_the_findings_are_sent_the_run_says_so_and_
     world.command("record_taken", "ID-a__notes", "--taken", "1", "--real_faults", "1")
     world.command("record_taken", "ID-b__notes", "--taken", "0", "--real_faults", "0")
     teams = world.command("taken_report")[1]["by_readers"]
-    assert {team: counts["taken"] for team, counts in teams.items()} == {"defect-hunt": 1, "fast-clarify": 0}
+    assert {team: counts["taken"] for team, counts in teams.items()} == {"defect_hunt": 1, "sentence_restater": 0}
 
 
 def test_record_taken_leaves_a_newer_read_alone(world):
@@ -348,7 +352,7 @@ def test_a_failed_read_or_notice_is_an_error_and_is_tried_again(world):
     for name in ("a__notes", "b__notes"):
         world.findings[name] = ([comment(f"New line {name} 1", "Who does this?")], [])
     world.owners["b__notes"] = "docs_manager"
-    world.failing, world.send_problem = {("a__notes", "fast"): ["defect-hunt", "fast-clarify"]}, "no session"
+    world.failing, world.send_problem = {("a__notes", "fast"): ["defect_hunt", "sentence_restater"]}, "no session"
     world.command("run")
     world.add_doc("c__HLD", 48, full_read_text=OLD_LINE)
     code, output = world.run_next_day()
@@ -387,7 +391,7 @@ OTHER = "Another text."
         ("since_full__HLD", {"text": PRESENT, "full_read_text": OLD_LINE}, None, "full"),
         ("little__HLD", {"text": NEARLY, "full_read_text": NEARLY}, OTHER, None),
         ("by_full__HLD", {"text": NEARLY, **CLARIFY_AND_HUNT}, OTHER, None),
-        ("by_full_2__HLD", {"text": NEARLY, **CLARIFY_AND_HUNT, "readers": ["fast-clarify", "defect-hunt-2"]}, OTHER, None),
+        ("by_full_2__HLD", {"text": NEARLY, **CLARIFY_AND_HUNT, "readers": ["sentence_restater", "defect_hunt_2"]}, OTHER, None),
         ("by_fast__HLD", {"text": NEARLY}, OTHER, "full"),
         ("zero_context__HLD", {"text": NEARLY, **CLARIFY_AND_HUNT, "context": "zero"}, OTHER, "full"),
         ("in_drive__HLD", {"text": PRESENT}, PRESENT, None),
@@ -476,7 +480,7 @@ def test_the_limits_of_fast_and_full_reads_are_counted_apart(world):
 def test_a_failed_full_read_takes_a_place_and_its_doc_gets_the_fast_read(world):
     names = add_docs_due_for_both(world, FULL_LIMIT + 1)
     world.findings[names[3]] = ([comment(f"New line {names[3]} 1", "Who does this?")], [])
-    world.failing = {(names[-1], "full"): ["fast-clarify"]}
+    world.failing = {(names[-1], "full"): ["sentence_restater"]}
     world.command("run")
     code, output = world.run_next_day()
     assert world.docs_read("full") == names[1:] and world.docs_read("fast") == [names[0], names[-1]]
@@ -497,7 +501,7 @@ def test_after_a_full_read_without_any_defect_hunt_the_run_starts_no_other(world
 def test_a_full_read_without_one_of_its_defect_hunts_counts(world):
     world.add_doc("a__HLD", 40, full_read_text=OLD_LINE)
     world.findings["a__HLD"] = ([comment("New line a__HLD 1.", "Who does this?")], [])
-    world.failed_readers, world.cold_read_warnings = ["defect-hunt-2"], ["the defect-hunt-2 reader failed (error): no credits."]
+    world.failed_readers, world.cold_read_warnings = ["defect_hunt_2"], ["the defect_hunt_2 reader failed (error): no credits."]
     world.command("run")
     code, output = world.run_next_day()
     assert code == 1 and world.reads == [("a__HLD", "full")] and output["reasons"] == [] and "no credits" in " ".join(output["warnings"])
