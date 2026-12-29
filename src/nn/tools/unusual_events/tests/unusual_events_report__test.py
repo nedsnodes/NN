@@ -33,6 +33,7 @@ class ReportTrial:
 
     def send(self, command: list[str], **options: Any) -> subprocess.CompletedProcess[str]:
         assert command[-4:-1] == ["--from", "unusual-events-report", "--to"]
+        assert any("send_named_agent_message" in part for part in command[:-4])
         reached = command[-1] != self.not_reached
         if reached:
             self.sent.append((command[-1], options["input"]))
