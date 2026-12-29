@@ -28,6 +28,7 @@ LOGS = [
     "ned-box-records-fetch.log",
     "nn-follow-agent-tabs.log",
     "nn-leader-park.log",
+    "records-cloud-copy.log",
 ]
 LOG_SOURCES = {name: name for name in LOGS} | {"nn-leader-park.log": "nn-leader/park.log"}  # the copy's name: the log on the Mac
 PROGRAM_RUNS = ".local/state/NN_logs/tools/program_runs"
