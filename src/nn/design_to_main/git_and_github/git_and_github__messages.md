@@ -68,7 +68,7 @@ git_hook_check: didn't check whether the branch {branch} is yours: {variable} is
 
 this push would publish what looks like a secret, and GitHub keeps every pushed commit, so it couldn't be taken back:
 {places}
-If it is real, never repeat it anywhere. Nothing was pushed, so nobody needs to be told. If it is made up, as in a test, build it from two strings in the code, so that no line holds all of it.
+If it is real, tell nn-leader and identity_and_security_manager at once which credential it is and in which commit and file, but never repeat the secret itself anywhere. If it is made up, as in a test, build it from two strings in the code, so that no line holds all of it.
 Either way, {steps}
 
 ## steps_to_take_out_of_commits
