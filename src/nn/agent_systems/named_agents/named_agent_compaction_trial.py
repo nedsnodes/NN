@@ -15,6 +15,7 @@ import json
 import sys
 from pathlib import Path
 
+from nn import log_unusual_event
 from nn.agent_systems.named_agents.named_agent_session_record import SessionPlan
 from nn.agent_systems.named_agents.named_agent_start_inputs import NamedAgentStartPaths, read_is_trial_on
 from nn.agent_systems.named_agents.waiting_messages__common import NN_LEADER
@@ -50,7 +51,16 @@ def read_recorded_half(session_id: str, session_list: Path) -> str | None:
     try:
         lines = [json.loads(line) for line in session_list.read_text(encoding="utf-8").splitlines()]
         return next((line.get(COMPACTION_TRIAL_HALF_KEY) for line in lines if line.get("session_id") == session_id and line.get("resumed") is False), None)
-    except (OSError, ValueError, AttributeError):
+    except FileNotFoundError:
+        return None
+    except (OSError, ValueError, AttributeError) as error:
+        log_unusual_event(
+            "a843560dc8a1eba8f9e133274ca02c48",
+            "file_unusable",
+            "A session list can't be read, so the resumed session counts as late",
+            error,
+            session_list=session_list,
+        )
         return None
 
 
