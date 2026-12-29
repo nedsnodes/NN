@@ -2,7 +2,7 @@ Owner: pinfo_manager
 
 Parent: [docs\_system\_\_AA](../docs_system__AA.md)
 
-Read to use: [pinfo\_\_runbook](../../docs/pinfo__runbook.md) · [HLD\_writing\_\_runbook](./HLD_writing__runbook.md) · [runbook\_writing\_\_runbook](./runbook_writing__runbook.md)
+To use or change docs\_system, read: [pinfo\_\_runbook](../../docs/pinfo__runbook.md) · [HLD\_writing\_\_runbook](./HLD_writing__runbook.md) · [runbook\_writing\_\_runbook](./runbook_writing__runbook.md)
 
 ---
 
@@ -29,7 +29,7 @@ An `__AA` is read by someone who has a job to do with the system: use it, not ch
    - What the code promises: the `__contract`. If the reader needs to know one of its promises, such as a limit, say it on the `__AA` too, in a few words.
    - History, such as who decided what, or how it worked before: delete it. Keep what the reader still needs: how far to trust a step, such as that a restore has never been tested, or that two names in use mean the same thing.
    - Before you cut a rule, search for it in the docs (nn-gdocs docs\_text\_find) and in the code and prompts (git grep). If another manager's page, prompt or code relies on it, tell that manager, and wait until the other place is changed. Then correct the links and section numbers that pointed to the text you moved.
-   - The text links only to other pages on using a system. Links to designs stand only in the header, in the line for those who change the system ("Read to change:", or "To change how SYSTEM itself works" while that wording is tested): the system's own design, and every other design that has this page as its parent. In the line for users ("Read to use:" or "To use or change SYSTEM, read:") stand only the pages on using a system that this reader needs next. Leave out a header line that would have no links.
+   - The text links only to other pages on using a system. Links to designs stand only in the header, in the line for those who change the system ("Read to change:", or "To change how SYSTEM itself works (its rules, code or tests), also read:" while that wording is tested): the system's own design, and every other design that has this page as its parent. In the line for each `subsystem_consumer` ("Read to use:" or "To use or change SYSTEM, read:") stand only the pages on using a system that this reader needs next. Leave out a header line that would have no links.
 7. Test it.
    - If your page has rules and examples, put the examples through the rules. If the rules give another answer than the example does, one of them is wrong.
    - Give a mini-agent (the call-agent skill says how) only the page, the pages that it links for these jobs, the messages and --help texts that it relies on, and three or four real jobs from the last week, and ask what it would do. If there were fewer than three, add likely ones, and always include a job whose text you wrote or changed. Where it goes wrong, fix the text that misled it, or ask the owner of that message or --help text to fix it, and test again with a new mini-agent. The page passes when the mini-agent would do every job right.

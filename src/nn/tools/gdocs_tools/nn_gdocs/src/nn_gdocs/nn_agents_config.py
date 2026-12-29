@@ -39,16 +39,19 @@ def _setting(key: str, default: Any = None) -> Any:
         return default
 
 
-def green_glossary_id(doc_id: str | None) -> str | None:
-    """The doc ID of NN_glossary if its terms become green in this doc, or None.
+def green_glossary_ids(doc_id: str | None) -> list[str]:
+    """The doc IDs of the glossaries whose terms become green in this doc, NN_glossary's first: glossary_id, then more_glossary_ids.
 
     Docs in website_docs are published on websites, so if that setting can't be used, nothing becomes green anywhere.
     """
     left_out = _setting("website_docs", [])
     if not isinstance(left_out, list) or not all(isinstance(left, str) for left in left_out) or doc_id in left_out:
-        return None
-    found = _setting("glossary_id")
-    return found.strip() or None if isinstance(found, str) else None
+        return []
+    first, more = _setting("glossary_id"), _setting("more_glossary_ids", [])
+    if not isinstance(more, list) or not all(isinstance(glossary, str) for glossary in more):
+        more = []
+    found = [glossary.strip() for glossary in (first, *more) if isinstance(glossary, str)]
+    return list(dict.fromkeys(glossary for glossary in found if glossary))
 
 
 def website_docs() -> list[str]:

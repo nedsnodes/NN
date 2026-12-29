@@ -22,10 +22,10 @@ Whoever makes a mess, whether an agent, a tool or a hook, cleans it up right awa
 ## 2. What the Jobs Delete, Stop or Flag
 
 - Temporary files: after your session closes, an hourly job deletes your folder in \~/.local/state/nn-agents/claude\_tmp on ned-box. It waits until 90 minutes after it first found the session closed and after the folder's last change, and until a Timeshift snapshot that started after that change has finished. That can take 8 hours or more. It doesn't touch /tmp. [directory\_structure\_\_AA](../../pinfo/directory_structure/directory_structure__AA.md), "Temporary files", says where to put these files.
-- Programs left running for nothing on ned-box: an hourly job stops them with a normal stop signal (maintenance\_\_contract (Drive only), section 13, has the rules). If it stops one that you were using, tell maintenance\_manager.
-- Your transcript: an hourly sweep flags actions that may need the `user`'s approval, and permission denials (maintenance\_\_contract (Drive only), section 2). It never blocks or changes anything. You hear from maintenance\_manager only if a flag is real.
-- Your open pull request: if its latest head has had no non-author review for 30 minutes, you get a message, and again after 4 hours if it is still stuck. Run the reviews.
-- Space on ned-box's main disk: hourly snapshots keep a deleted file for 48 hours, so its space isn't free before that. If you need it sooner, ask maintenance\_manager.
+- Programs left running for nothing on ned-box: an hourly job stops them with a normal stop signal. If it stops one that you were using, tell maintenance\_manager.
+- Your transcript: an hourly sweep flags actions that may need the `user`'s approval, and permission denials. It never blocks or changes anything. You hear from maintenance\_manager only if a flag is real.
+- Your open pull request, unless it is a draft or has DO NOT MERGE in its title: if its latest head has had no non-author review for 30 minutes, you get a message, and again after 4 hours if it is still stuck. Run the reviews.
+- Space on ned-box's main disk: if an hourly snapshot holds a file, its space becomes free only up to 48 hours after you delete it. If you need it sooner, ask maintenance\_manager.
 - Large folders and merged worktrees: maintenance\_manager may ask you to clear a folder, or whether a worktree can go.
 
 If you need a file that was lost, or a file as it was earlier, go to [file\_restore\_\_runbook](./docs/file_restore__runbook.md).
@@ -42,21 +42,21 @@ uv run --project \~/NN python -m nn.operations.maintenance.run\_when\_ned\_box\_
 
 It waits until ned-box was under 35% busy for 5 minutes, or 2 hours at most (--start\_anyway\_after MINUTES changes that). Its last line on stderr says how busy others kept ned-box meanwhile.
 
-- Timing: keep the limit of 35%. If others\_too\_busy is true, time it once more. If it is true again, give the result with the words "measured on a busy ned-box".
+- Timing: keep the limit of 35%. If others\_too\_busy is true, time it once more. If it is true again, give the result with the words "measured on a busy ned-box". If your command fills nearly all processors by itself, as a run of all tests does, also time it again if others\_busy\_percent is above 10.
 - Batch: never run it again because of that line. If you know roughly what percentage of all processors it uses, set --busy\_limit to 80 minus that, such as 60 for 20%. If that gives less than 35, or you don't know the percentage, keep 35 or run fewer items at a time. After an earlier run, the percentage is busy\_percent minus others\_busy\_percent, in that last line or in \~/.local/state/NN\_logs/operations/maintenance/run\_when\_ned\_box\_is\_quiet/runs.jsonl.
 
 ## 4. Files From the Mac, and New Access
 
 The Mac copies `NN` files to \~/.local/state/nn-agents/ on ned-box every minute while it is awake: transcripts to mac-transcripts/, codex sessions to mac-codex-sessions/, logs to mac-state/logs/. If yours isn't there, ask maintenance\_manager; [maintenance\_\_HLD](./docs/maintenance__HLD.md), section 6, says what is copied and who approves more.
 
-ned-box has no access to the Mac. Any new access from ned-box into the Mac is the `user`'s call.
+ned-box can't read the Mac's files or run commands of its choice there, only the few fixed requests that the `user` approved, such as opening nn-leader. Any new access from ned-box into the Mac is the `user`'s call.
 
 ## 5. Your Own Scheduled Job or Tool
 
 - Failure alert for a job on ned-box: let the job exit 2 when it can't do its work, and add this to the \[Unit\] section of its .service file: OnFailure=nn-job-failure-alert@%N.service. maintenance\_manager gets the alert and passes it on to you.
 - A check with many items: section 6.
 - `NN` job on the Mac: if you add, change or remove one, tell maintenance\_manager.
-- Tool that will keep a key, token or sign-in file in \~/.local/state: before the first copy, add that file or folder to CHANGING\_FOLDERS in ned\_box\_records\_fetch.py, the list of what is left out, and tell identity\_and\_security\_manager. The nightly copies on the Mac, called packs, are never deleted.
+- Tool that will keep a key, token or sign-in file in \~/.local/state: before the first copy, see that it is left out. In CHANGING\_FOLDERS in ned\_box\_records\_fetch.py, find the entry of the folder that holds it, and add its name to the names in brackets there: those are left out. A new entry would do the opposite, and copy it. Then tell identity\_and\_security\_manager. The nightly copies on the Mac, called packs, are never deleted.
 
 ## 6. A Job or Check With Many Items: Review Only What Is Due
 

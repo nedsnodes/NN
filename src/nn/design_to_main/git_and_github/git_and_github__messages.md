@@ -1,0 +1,203 @@
+# What the programs of git_and_github tell agents, one section for each message or part of one. The program puts its own values in place of the words in {braces} and shows the rest as it stands here, line breaks included. If you change a text, keep its {words}. Short error messages without a next step are in the code.
+
+## change_in_shared_checkout
+
+this would change {file}. {shared} is the shared checkout, which stays on main and is never edited: other agents and running tools use its files.
+Change your own copy, {own_copy}, on a branch named {agent}/TASK.
+If you are undoing a stray change of your own in {shared}, use git -C {shared} restore FILE, or git -C {shared} clean -f FILE for a new file. If the change isn't yours, tell git_and_github_manager instead.
+To delete ignored files there, such as a cache: git -C {shared} clean -ndX -- PATH lists them, and -fdX instead of -ndX deletes them.
+
+## git_command_skips_hooks
+
+this git {verb} would skip NN's Git hooks, which stop commits to the wrong branch and pushes that publish a secret.
+Run it without --no-verify or -n. If a hook then refuses it, do what its message says.
+If you think the hook is wrong, tell git_and_github_manager (the call-agent skill says how), and don't work around it.
+
+## rm_after_variable
+
+if ${name} were empty, this rm could delete from /. Claude Code refuses most such commands too, but only after 2 minutes.
+Write {rewrite}, or write the folder's full path.
+
+## rm_rewrite_for_wildcard
+
+"${{name}:?}"/ instead of ${name}/, with the wildcard outside the quotes, as in "${{name}:?}"/*
+
+## rm_rewrite_for_two_variables
+
+"${{name}:?}"/"${{second_name}:?}" instead of ${name}/${second_name}, with any wildcard outside the quotes
+
+## rm_corrected
+
+NN's agent_tool_call_check corrected this command and didn't stop it: its rm now has {guards}. The corrected command is the one that ran, although your call still shows your own text.
+If such a variable is empty, the shell stopped there with an error, where the rm could have deleted from /: set the variable in the same command when you run it again, because the next call doesn't keep it.
+From now on, write the :? yourself.
+
+## transcript_search_reminder
+
+transcript_search finds a word or phrase in past sessions in one call, also in the copies of the Mac's sessions: {command} (raise --days for older sessions; leave out --agent to search all agents; for a pattern, add --regex and write it in place of WORDS). To read what stands around a hit, or a time window of one session, use nn.operations.maintenance.transcript_part_read (see its --help). If you need counts or raw records, go on by hand.
+
+## commit_in_shared_checkout
+
+{top} is the shared checkout, which stays on main and is never edited: other agents and running tools use its files.
+Commit in your own worktree, {worktrees}/{agent}, on a branch named {agent}/TASK.
+If this is a merge, only undo it: git -C {top} merge --abort
+Otherwise take your changes there: git -C {top} diff HEAD --binary -- FILES | git -C {worktrees}/{agent} apply --index
+Then, once they are in your worktree, clear them here: git -C {top} restore --staged --worktree FILES
+
+## commit_on_no_branch
+
+{top} is on a detached HEAD, so this commit would be on no branch, and the worktree wouldn't move to the new main.
+Make a branch here, which keeps your changes, then commit again: git switch --create {agent}/TASK
+
+## commit_on_badly_named_branch
+
+the branch {branch} isn't named AGENT/TASK, so nobody can tell whose it is.
+If you or your subagent made it for your own work, rename it, then commit again: git branch --move {branch} {agent}/TASK
+Otherwise, as when you checked out a branch that someone else pushed, or if you can't tell, don't rename it, because another agent may need it under that name. Make your own from here, which keeps your changes, then commit again: git switch --create {agent}/TASK
+
+## push_to_another_agents_branch
+
+the branch {branch} belongs to {owner}, and {caller}. Only a branch's own agent pushes to it.
+Send {owner} the change, as the call-agent skill says, or push it to your own branch: git push {remote} {commit}:refs/heads/{agent}/TASK
+
+## branch_owner_not_checked
+
+git_hook_check: didn't check whether the branch {branch} is yours: {variable} isn't set, and this isn't a worktree under {worktrees}. This check doesn't stop the push. But only a branch's own agent pushes to it.
+
+## secret_in_push
+
+this push would publish what looks like a secret, and GitHub keeps every pushed commit, so it couldn't be taken back:
+{places}
+If it is real, tell nn-leader and identity_and_security_manager at once which credential it is and in which commit and file, but never repeat the secret itself anywhere. If it is made up, as in a test, build it from two strings in the code, so that no line holds all of it.
+Either way, {steps}
+
+## steps_to_take_out_of_commits
+
+a new commit that removes it isn't enough: take it out of every commit named above. On the branch you are pushing, with no uncommitted changes:
+  git reset --soft {commit}
+which undoes the commits after that one and keeps your files as they are, with every change staged. Take {what} out of the files, and rename a file that is named after it. Then
+(the second command only for files you renamed):
+  git add --update
+  git add -- NEW_NAMES
+  git commit
+with a message that doesn't hold it either. If you had merged origin/main after that commit, merge it again.
+Then push again. The git-and-github skill says more.
+
+## ref_name_reveals_private_project
+
+Push under another name: the name of the branch or tag gives the project away.
+
+## secret_search_failed
+
+the search for secrets failed, so nothing was pushed: {error}. It needs git 2.36 or newer. If yours is, tell git_and_github_manager.
+
+## private_project_search_failed
+
+the search for text of the user's private projects failed ({error_type}), so nothing was pushed. Run the push again once. If it fails the same way, tell identity_and_security_manager.
+
+## not_in_an_agents_worktree
+
+{worktree} is not an agent's worktree. Run this again from your own: cd {own_worktree}
+
+## in_another_agents_worktree
+
+{worktree} is another agent's worktree; you are {agent}. Run this again from your own: cd {own_worktree}
+
+## unusable_task_name
+
+{task} can't be a task name: use lowercase letters, digits, _ and -, without the agent's name
+
+## uv_sync_left_to_do
+
+{error}. You are on {branch}, and only uv sync is left: run it, or this command, again.
+
+## branch_exists
+
+{branch} already exists. To go on with it: git switch {branch}. For a new task, choose another name.
+
+## branch_is_on_github
+
+{branch} is already on GitHub. To go on with it: git switch {branch}. For a new task, choose another name.
+
+## new_task_with_uncommitted_changes
+
+{branch} has uncommitted changes. Commit them there, then run this again.
+
+## new_task_would_leave_commits_behind
+
+your detached HEAD has commits that no branch has, and this would leave them behind. To keep them: git switch --create {branch}, then run this again.
+
+## shared_checkout_not_on_main
+
+{shared} is on {branch}, not main. Tell git_and_github_manager; don't fix it yourself, since someone may be using it.
+
+## shared_checkout_has_changes
+
+{shared} has changed files ({files}). If you made them, move them to your worktree; if not, tell git_and_github_manager.
+
+## wrong_github_account
+
+gh is signed in as {login}, but this worktree's git author is {author}, so the pull request would be under the wrong account. Set GH_TOKEN to {author}'s own token for this command, and run it again.
+
+## git_docs_not_mentioned
+
+this pull request may change how NN uses Git or GitHub, because it changes {files}, and its description says nothing about the Git & GitHub docs. This is only a reminder: it stopped nothing. But needed-reviews starts no review until the description does.
+{step}
+If the pull request is already open, gh pr edit NUMBER --body-file FILE replaces its whole description, so FILE must hold the old text too.
+
+## git_docs_step
+
+If the pull request changes how NN uses Git or GitHub (branches, worktrees, commits, merging, reviews, CI, or GitHub accounts and tokens), update the Google Doc that it makes out of date ({docs}), and name that doc in the description.
+If it makes none of these docs wrong, put this line in the description, with your reason in place of WHY: {line}
+
+## pull_request_from_wrong_branch
+
+you are {where}, not on a branch named {agent}/TASK. To make one from here: git switch --create {agent}/TASK
+
+## pull_request_with_uncommitted_changes
+
+there are uncommitted changes, which the pull request would lack: {files}. Commit them, or move them out of the worktree (the description file too, if it is one of them), then run this again.
+
+## base_not_on_github
+
+GitHub has no branch {base} to build on. Name one it has with --base, or leave --base out for main.
+
+## conflict_with_base
+
+{branch} conflicts with {base}. Run git merge origin/{base}, resolve and commit, then run this again. Don't rebase pushed commits.
+
+## changes_already_in_base
+
+{base} already has everything {branch} changes, so there is nothing to merge and it needs no pull request. For new work, run uv run python -m nn.design_to_main.git_and_github.task_to_pull_request start TASK
+
+## github_has_more_commits
+
+GitHub's {branch} has commits yours lacks. Run git merge {remote_branch}, then run this again. Never force-push.
+
+## pull_request_already_open
+
+the pull request was already open, so its title, description and base are unchanged; gh pr edit changes them
+
+## draft_option_did_nothing
+
+--draft did nothing, for the same reason; to make it a draft: gh pr ready {number} --undo
+
+## pull_request_not_opened
+
+{error}. The branch is pushed; run this again to open its pull request.
+
+## after_pull_request_opened
+
+get it reviewed, then merge it, as the merge skill says: PR {number}
+
+## push_may_have_landed
+
+{error}, so {branch} may or may not have moved. Check before running this again: git ls-remote {remote_url} refs/heads/{branch} prints {commit} if the push landed
+
+## hooks_path_is_set
+
+core.hooksPath is {path}, so git ignores .git/hooks. Find out who set it, and unset it before running this again.
+
+## other_hooks_in_the_way
+
+another program's hooks are in the way, and nothing was written: {files}. Move them away if nothing needs them, then run this again.

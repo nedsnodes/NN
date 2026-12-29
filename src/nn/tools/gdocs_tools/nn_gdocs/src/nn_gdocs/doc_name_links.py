@@ -293,7 +293,7 @@ class DocNameLinker:
     """Finds the names of NN docs and the glossary terms in the new text that one command writes to one doc.
 
     The titles and the terms are each loaded at most once, and only when some text could hold one. ``warnings`` then says what went wrong.
-    Without ``load_terms`` no term gets a color.
+    ``load_terms`` gives the terms of one of the ``glossaries``, by its doc ID. Without glossaries no term gets a color.
     """
 
     def __init__(
@@ -302,7 +302,8 @@ class DocNameLinker:
         *,
         doc_id: str | None,
         doc_title: str,
-        load_terms: Callable[[], list[str]] | None = None,
+        load_terms: Callable[[str], list[str]] | None = None,
+        glossaries: Collection[str] = (),
         forget_titles: Callable[[], None] | None = None,
     ) -> None:
         self.warnings: list[str] = []
@@ -312,7 +313,8 @@ class DocNameLinker:
         self._forget_titles = forget_titles  # makes the next load list the folder again; None once that was done
         is_left_alone = doc_title.strip().endswith(_TITLE_ENDINGS_WITHOUT_LINKS)
         self._links_names = load_titles is not None and not is_left_alone
-        self._load_terms = None if is_left_alone else load_terms
+        self._load_terms = None if is_left_alone or not glossaries else load_terms
+        self._glossaries = glossaries
         self.load_error: str | None = None
 
     @functools.cached_property
@@ -339,15 +341,18 @@ class DocNameLinker:
     def _terms(self) -> frozenset[str]:
         if self._load_terms is None:
             return frozenset()
-        try:
-            return frozenset(self._load_terms())
-        except Exception as exc:  # noqa: BLE001 - a missing color is no reason to lose the caller's write
-            why = f"{type(exc).__name__}: {' '.join(str(exc).split())}"
-            self.warnings.append(
-                f"The glossary couldn't be read ({why}), so its terms in the new text may not be green, and text put beside a green term may look like code. "
-                "Leave the text as it is; if the next writes warn too, check that glossary_id in nn-agents.json names a doc you can read."
-            )
-            return frozenset()
+        terms: set[str] = set()
+        for glossary in self._glossaries:
+            try:
+                terms.update(self._load_terms(glossary))
+            except Exception as exc:  # noqa: BLE001 - a missing color is no reason to lose the caller's write
+                why = f"{type(exc).__name__}: {' '.join(str(exc).split())}"
+                self.warnings.append(
+                    f"The glossary {glossary} couldn't be read ({why}), so its terms in the new text may not be green, and text put beside a green term may "
+                    "look like code. Leave the text as it is; if the next writes warn too, check that you can read the doc with this ID, which "
+                    "glossary_id or more_glossary_ids in nn-agents.json names."
+                )
+        return frozenset(terms)
 
     def _term_pattern(self, text: str, code: list[tuple[int, int]], *, markdown: bool = False) -> re.Pattern[str] | None:
         """Matches any glossary term, the longest first; None if the text outside ``code`` can't hold one."""

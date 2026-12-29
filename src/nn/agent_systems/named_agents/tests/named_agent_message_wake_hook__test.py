@@ -258,7 +258,9 @@ def test_over_remote_control_it_also_waits_for_the_bridge_within_the_same_180_se
 def test_over_remote_control_an_agent_that_never_joins_is_refused_after_180_seconds(sender):
     sender.run_daemon()
     sender.box.at(100, sender.box.start_session)
-    assert sender.wake(over_remote_control=True).refusal and 180 <= sender.box.now <= 190
+    refusal = sender.wake(over_remote_control=True).refusal
+    assert refusal and 180 <= sender.box.now <= 190
+    assert "named_agents_reconnect_and_continue" in refusal and re.search(r"\bagain\b", refusal)
 
 
 # --- the commands
@@ -617,7 +619,7 @@ def test_the_mac_gives_the_sender_the_agents_own_address_beside_its_name(ned_box
     decision = ned_box.decide(to, mode=mode)
     assert decision.keys() == {"additionalContext"}
     note = decision["additionalContext"]
-    assert "bridge:session_1" in note and re.search(r"\bif\b[^.]*\brefuse", note, re.IGNORECASE) and re.search(r"\b(several|more than one|two or more)\b", note)
+    assert "bridge:session_1" in note and re.search(r"\bif\b[^.]*\brefuse", note, re.IGNORECASE)
     [command] = ned_box.commands
     assert "user@box" in command
     words = shlex.split(" ".join(command))

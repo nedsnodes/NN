@@ -2,9 +2,9 @@ Owner: meta_tools_manager
 
 Parent: [meta\_tools\_\_AA](../meta_tools__AA.md)
 
-Read to use: [meta\_tools\_\_AA](../meta_tools__AA.md)
+To use or change meta\_tool\_adoption, read: [meta\_tools\_\_AA](../meta_tools__AA.md)
 
-Read to change: [meta\_tools\_\_HLD](./meta_tools__HLD.md)
+To change how meta\_tool\_adoption itself works (its rules, code or tests), also read: [meta\_tools\_\_HLD](./meta_tools__HLD.md)
 
 ---
 

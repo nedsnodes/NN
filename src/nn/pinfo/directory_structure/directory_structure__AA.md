@@ -1,10 +1,10 @@
 Owner: directory_structure_manager
 
-Parent: [pinfo\_\_AA](../pinfo__AA.md) · #live · #suggest #stable
+Parent: [pinfo\_\_AA](../pinfo__AA.md) · #live · #suggest
 
-Read to use: [naming\_\_AA](../naming__AA.md) · [docs\_system\_\_AA](../docs_system/docs_system__AA.md) · [agents\_roster](../../agent_systems/named_agents/agents_roster.md) · [setup\_\_AA](../../operations/setup/setup__AA.md) (what is where on our machines)
+To use or change directory\_structure, read: [naming\_\_AA](../naming__AA.md) · [docs\_system\_\_AA](../docs_system/docs_system__AA.md) · [agents\_roster](../../agent_systems/named_agents/agents_roster.md) · [setup\_\_AA](../../operations/setup/setup__AA.md) (what is where on our machines)
 
-Read to change: [path\_rules\_\_HLD](./docs/path_rules__HLD.md) · [python\_tooling\_\_HLD](../../tools/python_tooling/docs/python_tooling__HLD.md)
+To change how directory\_structure itself works (its rules, code or tests), also read: [path\_rules\_\_HLD](./docs/path_rules__HLD.md) · [python\_tooling\_\_HLD](../../tools/python_tooling/docs/python_tooling__HLD.md)
 
 ---
 

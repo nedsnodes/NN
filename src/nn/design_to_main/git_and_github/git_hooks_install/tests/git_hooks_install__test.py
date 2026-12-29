@@ -12,6 +12,7 @@ from pathlib import Path
 import pytest
 
 from nn.design_to_main.git_and_github.git_hooks_install.git_hooks_install import install_git_hooks, run_git_hooks_install_cli
+from nn.design_to_main.git_and_github.tests.missing_message__common import MESSAGES, MESSAGES_CODE, MISSING, assert_no_message_missing
 from nn.design_to_main.git_and_github.tests.scratch_repo_copy__common import copy_scratch_repos
 from nn.pinfo.directory_structure.path_rules.path_rules import GLOSSARY, ROSTER
 
@@ -52,7 +53,10 @@ class Machine:
         self.git(self.nn, "remote", "add", "origin", str(self.origin))
         (self.nn / CHECK).parent.mkdir(parents=True)
         shutil.copy(FOLDER / "git_hook_check.py", self.nn / CHECK)
+        for name in (MESSAGES_CODE, MESSAGES):
+            shutil.copy(FOLDER.parent / name, (self.nn / CHECK).parents[1] / name)
         (self.nn / "f").write_text("0\n")
+        (self.nn / ".gitignore").write_text("__pycache__/\n")  # as in the real repo, because the hooks' Python writes one
         self.git(self.nn, "add", ".")
         self.git(self.nn, "commit", "-qm", "first")
         self.git(self.nn, "push", "-q", "origin", "main")
@@ -62,6 +66,8 @@ class Machine:
         environment = {**os.environ, **environment} | ({SESSION_NAME: agent} if agent is not None else {})
         done = subprocess.run(["git", *arguments], cwd=cwd, env=environment, capture_output=True, text=True, errors="replace", check=False)
         assert done.returncode == 0 or not check, done.stderr
+        if (self.nn / CHECK).parents[1].joinpath(MESSAGES).exists():
+            assert_no_message_missing(done.stderr)
         return done
 
     def add_worktree(self, path: str, branch: str | None, start: str = "main") -> Path:
@@ -114,6 +120,7 @@ def install(capsys, *arguments: str) -> tuple[int, dict]:
     capsys.readouterr()
     code = run_git_hooks_install_cli([str(argument) for argument in arguments])
     printed = capsys.readouterr()
+    assert_no_message_missing(printed.out + printed.err)
     result = json.loads(printed.out)
     assert isinstance(result["reasons"], list) and "Traceback" not in printed.err
     if code:
@@ -492,14 +499,29 @@ def test_the_refusal_in_the_shared_checkout_moves_the_changes_to_the_agents_work
     (machine.nn / "f").write_text("changed\n")
     (machine.nn / "new").write_text("new\n")
     (machine.nn / "binary").write_bytes(bytes(range(256)))
+    (machine.nn / "strangers").write_text("another agent's stray change\n")
     machine.git(machine.nn, "add", "-A")
     done = machine.git(machine.nn, "commit", "-qm", "x", agent=ME, check=False)
     assert refused(done, "pre-commit") and f"{ME}/TASK" in done.stderr
-    changes = machine.git(machine.nn, "diff", "--cached", "--binary", "HEAD").stdout
-    run_step(machine, done, r"git .*diff HEAD --binary \| .*", machine.nn)
+    mine = "f new gone binary"
+    changes = machine.git(machine.nn, "diff", "--cached", "--binary", "HEAD", "--", *mine.split()).stdout
+    run_step(machine, done, r"git .*diff HEAD --binary -- FILES \| .*", machine.nn, FILES=mine)
     assert machine.git(machine.worktree, "diff", "--cached", "--binary", "HEAD").stdout == changes
-    run_step(machine, done, r"git .*restore --staged --worktree FILES", machine.nn, FILES="f new gone binary")
-    assert not machine.git(machine.nn, "status", "--porcelain").stdout
+    run_step(machine, done, r"git .*restore --staged --worktree FILES", machine.nn, FILES=mine)
+    assert machine.git(machine.nn, "status", "--porcelain").stdout == "A  strangers\n"
+
+
+def test_changes_that_do_not_fit_the_agents_worktree_stay_whole_in_the_shared_checkout(machine):
+    machine.prepare_commit(machine.worktree, "the agent's own line")
+    (machine.nn / "f").write_text("changed\n")
+    (machine.nn / "new").write_text("new\n")
+    machine.git(machine.nn, "add", "f", "new")
+    done = machine.git(machine.nn, "commit", "-qm", "x", agent=ME, check=False)
+    changes = machine.git(machine.nn, "diff", "--cached", "HEAD").stdout
+    with pytest.raises(subprocess.CalledProcessError):
+        run_step(machine, done, r"git .*diff HEAD --binary -- FILES \| .*", machine.nn, FILES="f new")
+    assert not machine.git(machine.worktree, "status", "--porcelain").stdout
+    assert machine.git(machine.nn, "diff", "--cached", "HEAD").stdout == changes and (machine.nn / "f").read_text() == "changed\n"
 
 
 def test_the_refusal_of_a_merge_in_the_shared_checkout_ends_the_merge(machine):
@@ -852,7 +874,7 @@ def test_every_kind_of_file_is_read_whatever_the_git_settings(machine, setting):
 def test_a_secret_in_a_commit_message_is_refused_until_it_is_amended_out(machine):
     commit = commit_files(machine, f"subject\n\nbody\n{SECRET}", a="x\n")
     done = machine.push(f"{ME}/task", check=False)
-    assert refused_for_a_secret(done, commit[:7], "commit message", "two strings")
+    assert refused_for_a_secret(done, commit[:7], "commit message", "two strings", "nn-leader", "identity_and_security_manager")
     take_out_the_secret(machine, done, commit)
 
 
@@ -1000,6 +1022,32 @@ def test_when_the_search_for_secrets_fails_the_push_is_refused(machine):
     (machine.nn / ".git/objects" / blob[:2] / blob[2:]).unlink()
     done = machine.push(f"{ME}/task", check=False)
     assert refused_for_a_secret(done) and "2.36" in done.stderr
+
+
+def test_without_the_messages_file_what_is_refused_stays_refused_and_no_secret_shows(machine):
+    (machine.nn / CHECK).parents[1].joinpath(MESSAGES).unlink()
+    done = machine.commit(machine.nn, check=False)
+    assert refused(done, "pre-commit") and done.returncode == 1 and MISSING in done.stderr
+    commit = commit_files(machine, **{f"backup{SECRET}.json": SECRET})
+    for branch in (f"{ME}/task", f"{ME}/x{SECRET}", f"{OTHER}/x{SECRET}"):
+        done = machine.push(f"HEAD:refs/heads/{branch}", check=False)
+        assert refused_for_a_secret(done, commit[:7], "git_and_github_manager") and MISSING in done.stderr and not machine.remote(branch)
+
+
+def test_without_the_messages_file_no_private_name_shows_and_what_is_allowed_goes_on(private_machine):
+    machine = private_machine
+    (machine.nn / CHECK).parents[1].joinpath(MESSAGES).unlink()
+    machine.commit(machine.worktree)
+    machine.push(f"{ME}/task")
+    done = machine.push(f"{ME}/task:refs/heads/{OTHER}/x", agent=None, cwd=machine.nn)
+    assert MISSING in done.stderr and machine.remote(f"{OTHER}/x") == machine.head(machine.worktree)
+    before = machine.remote()
+    commit_files(machine, PRIVATE_NAME, **{f"{PRIVATE_NAME}.txt": PRIVATE_NAME})
+    for branch in (f"{ME}/task", f"{ME}/{PRIVATE_NAME}", f"{OTHER}/{PRIVATE_NAME}"):
+        done = machine.push(f"HEAD:refs/heads/{branch}", check=False)
+        assert refused(done, "pre-push") and MISSING in done.stderr
+        assert PRIVATE_NAME.lower() not in done.stderr.lower()
+    assert machine.remote() == before and not machine.remote(f"{ME}/{PRIVATE_NAME}")
 
 
 def test_with_a_git_older_than_2_36_only_pushes_without_new_commits_go_through(machine, tmp_path):

@@ -1,6 +1,9 @@
 import pytest
 
 from nn.pinfo.prose_review.changed_paragraphs_cold_read.tests.changed_paragraphs_cold_read_fakes__common import KNOWN_NAMES, Tool, small_checkout
+from nn.pinfo.prose_review.tests.glossaries_list__common import one_glossary, root_with_one_glossary, three_glossaries
+
+__all__ = ["one_glossary", "root_with_one_glossary", "three_glossaries"]
 
 
 @pytest.fixture(scope="session")

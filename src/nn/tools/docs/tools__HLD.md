@@ -2,7 +2,9 @@ Owner: tools_manager
 
 Parent: [tools\_\_AA](../tools__AA.md)
 
-Read to use: [tool\_and\_meta\_tool\_writing\_\_AA](../tool_and_meta_tool_writing__AA.md) · [gdocs\_tools\_\_runbook](../gdocs_tools/docs/gdocs_tools__runbook.md)
+Read to use: [tools\_\_AA](../tools__AA.md) · [tool\_and\_meta\_tool\_writing\_\_AA](../tool_and_meta_tool_writing__AA.md) · [gdocs\_tools\_\_runbook](../gdocs_tools/docs/gdocs_tools__runbook.md)
+
+Read to change: tools\_\_contract (Drive only)
 
 ---
 
