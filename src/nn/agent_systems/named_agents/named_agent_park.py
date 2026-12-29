@@ -349,13 +349,14 @@ def wait_until_ready_to_close(
     waiting, closing = f"{name}{find_waiting_park_suffix(automatic=automatic)}", f"{name}{PARK_SESSION_SUFFIX}"
     # A command that ran before the park, such as a watcher, doesn't hold it up; one that a later turn starts does.
     ignores_background_command = not automatic and read_session_status(name, paths) == SESSION_BACKGROUND_COMMAND_STATUS
+    transcripts: dict[str, Path] = {}  # by session ID, because finding one takes long for a check in every second
     had_new_turn = automatic  # nothing has checked the worktree since the session was reopened
 
     def is_quiet() -> bool:
         status = read_session_status(name, paths)
         if status in SESSION_BUSY_STATUSES or (status == SESSION_BACKGROUND_COMMAND_STATUS and had_new_turn and not ignores_background_command):
             return False
-        return not is_stopped_by_usage_limit(name, paths)
+        return not is_stopped_by_usage_limit(name, paths, transcripts)
 
     def stays_quiet(seconds: int) -> bool:
         for _ in range(seconds):
@@ -429,10 +430,13 @@ def choose_quiet_wait_s(name: str, quiet_wait_s: int, paths: NamedAgentParkPaths
     return NAMED_AGENT_PARK_USER_QUIET_WAIT_S if user_wrote else quiet_wait_s
 
 
-def is_stopped_by_usage_limit(name: str, paths: NamedAgentParkPaths) -> bool:
-    """Whether NAME is in the middle of its work, until named_agents_reconnect_and_continue tells it to go on."""
+def is_stopped_by_usage_limit(name: str, paths: NamedAgentParkPaths, transcripts: dict[str, Path]) -> bool:
+    """Whether NAME is in the middle of its work, until named_agents_reconnect_and_continue tells it to go on. transcripts: those found before, by session ID."""
     try:
-        return find_usage_limit_line(find_running_session_transcript(name, paths)) is not None
+        session_id = find_running_session_id(name, paths)
+        if session_id not in transcripts:
+            transcripts[session_id] = find_running_session_transcript(name, paths)
+        return find_usage_limit_line(transcripts[session_id]) is not None
     except (OSError, ValueError, KeyError, TypeError):  # choose_quiet_wait_s logs a transcript that can't be read
         return False
 

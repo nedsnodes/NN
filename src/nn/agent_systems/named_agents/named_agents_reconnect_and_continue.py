@@ -48,6 +48,10 @@ WAIT_BEFORE_TELLING_AGAIN = timedelta(hours=1)
 STATE_OF_ENDED_SESSION_IS_KEPT = timedelta(days=1)
 
 PROMPT_MUST_STAY_EMPTY_S = 2
+NO_PROMPT = "its screen shows no prompt"
+# The user's terminal tabs are attached to the agents' windows and can make them only three rows high, too few to show the prompt.
+WINDOW_SIZE = ("-x", "160", "-y", "50")
+REDRAW_WAIT_S = 0.5
 PAUSE_BEFORE_ENTER_S = 0.5  # in one tmux call, Claude Code takes the Enter for a part of a long text
 CHECK_AFTER_ENTER_S = 1
 FURTHER_ENTERS = 3
@@ -190,11 +194,12 @@ class ReconnectAndContinueRun:
     sleep: Callable[[float], None]
     output: dict[str, Any]
     state: RunState
+    enlarged: list[AgentSession] = field(default_factory=list)  # whose windows this run made larger
 
     def list_sessions(self) -> list[AgentSession]:
-        agents = read_nn_agents_config(self.paths.config).get("agents")
+        agents = read_nn_agents_config(self.paths.config).get("agents", {})  # the Mac may have none
         if not isinstance(agents, dict):
-            raise NnAgentsConfigError(f"{self.paths.config} needs agents, an object")
+            raise NnAgentsConfigError(f"{self.paths.config} has agents that aren't an object")
         next(self.paths.sessions_folder.iterdir(), None)  # raises if it can't be read; find_live_session would find no session there
         return [session for name in dict.fromkeys([*agents, NN_LEADER]) if (session := read_session(name, self.paths.sessions_folder))]
 
@@ -289,7 +294,7 @@ class ReconnectAndContinueRun:
                 return "its tmux pane is in a mode, such as scrolling back"
             prompt = self.show_prompt(session)
             if prompt is None:
-                return "its screen shows no prompt"
+                return NO_PROMPT
             return "something stands in its prompt, which the user may be writing" if prompt else ""
 
         obstacle = self.use_pane(session, find_obstacle)
@@ -297,9 +302,27 @@ class ReconnectAndContinueRun:
             self.output["waiting"][session.name] = obstacle
         return obstacle == ""
 
+    def enlarge_window(self, session: AgentSession) -> bool:
+        """Whether the window was enlarged, which this run does at most once."""
+        if session in self.enlarged:
+            return False
+        self.run_tmux("resize-window", "-t", session.pane, *WINDOW_SIZE)
+        self.enlarged.append(session)
+        return True
+
+    def give_sizes_back(self) -> None:
+        for session in self.enlarged:
+            self.use_pane(session, lambda session: self.run_tmux("set-option", "-w", "-u", "-t", session.pane, "window-size"))
+
     def find_quiet(self, sessions: list[AgentSession]) -> list[AgentSession]:
         """Those whose prompt is empty now, after the wait that a second look needs."""
         quiet = [session for session in sessions if self.may_type(session)]
+        hidden = [session for session in sessions if self.output["waiting"].get(session.name) == NO_PROMPT and self.use_pane(session, self.enlarge_window)]
+        if hidden:
+            self.sleep(REDRAW_WAIT_S)
+            for session in hidden:
+                del self.output["waiting"][session.name]
+            quiet += [session for session in hidden if self.may_type(session)]
         if quiet:
             self.sleep(PROMPT_MUST_STAY_EMPTY_S)
         return quiet
@@ -416,14 +439,16 @@ class ReconnectAndContinueRun:
         self.forget_ended_sessions(sessions)
         disconnected = [session for session in sessions if self.needs_reconnect(session)]
         limit_lines = {session: line for session in sessions if (line := self.find_untold_limit_line(session))}
-        if self.output["dry_run"]:
-            self.plan(disconnected, limit_lines)
-            return
         try:
-            self.reconnect(disconnected)
-            self.tell_to_go_on(limit_lines)
+            if self.output["dry_run"]:
+                self.plan(disconnected, limit_lines)
+            else:
+                self.reconnect(disconnected)
+                self.tell_to_go_on(limit_lines)
         finally:
-            self.save_state()
+            self.give_sizes_back()
+            if not self.output["dry_run"]:
+                self.save_state()
 
 
 def run_named_agents_reconnect_and_continue(
