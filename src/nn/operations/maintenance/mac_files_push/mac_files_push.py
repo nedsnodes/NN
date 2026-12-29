@@ -34,7 +34,7 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import unquote, urlsplit
 
-from nn.common.command_frame__common import ToolArgumentParser
+from nn.common.command_frame__common import ToolArgumentParser, print_tool_output
 from nn.common.program_run_log__common import FOLDER as PROGRAM_RUNS
 
 _TOOL_NAME = "mac_files_push"
@@ -517,12 +517,9 @@ def run_mac_files_push_cli(
     if problem:
         result["output_state"] = "error"
         result.setdefault("reasons", []).append(problem)
-    if result["output_state"] == "error":
-        sys.stderr.write(f"{_TOOL_NAME}: {' '.join('; '.join(result['reasons']).split())}\n")
     if args.quiet and result["output_state"] != "error" and not result["warnings"] and nn_update != "updated":
         result = {name: result[name] for name in ("output_state", "time", "nn_update") if name in result}
-    print(json.dumps(result, indent=None if args.apply else 2, ensure_ascii=False))
-    return 2 if result["output_state"] == "error" else 0
+    return print_tool_output(_TOOL_NAME, result, {"pushed": 0}, one_line=args.apply)
 
 
 if __name__ == "__main__":
