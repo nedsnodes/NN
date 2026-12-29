@@ -31,7 +31,7 @@ ASK = ["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=10", "-o", "ControlPa
 SSH_COULD_NOT_CONNECT = 255  # also when ned-box answered and refused the sign-in, which these words show
 REFUSALS = ("Permission denied", "Host key verification failed")
 COMMAND_TIMEOUT_S = 30
-ALERT_STAYS_S = 3600
+ALERT_STAYS_S = 240  # launchd starts no look while the alert stands, so it ends before the next one, which sees whether ned-box is back
 ALERT_SCRIPT = f"on run argv\ndisplay alert (item 1 of argv) message (item 2 of argv) as critical giving up after {ALERT_STAYS_S}\nend run"
 ALERT_TITLE = "ned-box doesn't answer"
 TRIAL_TITLE = "Only a trial: ned-box is fine, and there is nothing to do. A real alert looks like this:"
@@ -69,7 +69,7 @@ def write_state(file: Path, state: LookState) -> None:
 
 
 def hold_open(state: LookState, now: datetime) -> LookState:
-    """So that the next look shows the alert again: the hour in which this one may have stood there is no sleep of the Mac."""
+    """So that the next look shows the alert again: the minutes in which this one stood there are no sleep of the Mac."""
     return replace(state, told=False, last_look=(now + timedelta(seconds=ALERT_STAYS_S)).isoformat())
 
 
@@ -132,7 +132,7 @@ def run_ned_box_answer_check(file: Path, now: datetime, run: Runner, dry_run: bo
             except (OSError, RuntimeError):
                 write_state(file, replace(state, told=False))
                 raise
-            if not was_seen:  # the user may be asleep or away, so the next look shows it again
+            if not was_seen:  # the user may be asleep or away, so the next look shows it again if ned-box is still silent
                 write_state(file, hold_open(state, now))
     output = {"output_state": output_state, "dry_run": dry_run, "changed": True, "silent_since": state.silent_since}
     if dry_run:
