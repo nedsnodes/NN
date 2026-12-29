@@ -37,12 +37,13 @@ sys.exit(subprocess.run([sys.executable, *sys.argv[command + 1:]], env={**os.env
 # Both the documentation_expert_ask in ~/NN and the ask_docs that ssh reaches: it prints what it was given.
 REPORTER = """
 import json, os, sys
-print(json.dumps({"program": sys.argv[0], "arguments": sys.argv[1:], "folder": os.getcwd(), "path": os.environ["PATH"], "stdin": sys.stdin.read()}))
+print(json.dumps({"program": sys.argv[0], "arguments": sys.argv[1:], "folder": os.getcwd(), "path": os.environ["PATH"], "stdin": sys.stdin.read(), "asker": os.environ.get("NN_AGENT_NAME")}))
 print("a warning", file=sys.stderr)
 sys.exit(int(os.environ["FAKE_EXIT"]))
 """
 
-# Like the real one, it joins the words after the host into one string for the other machine's shell, and reads all of stdin unless told not to.
+# Like the real one, it joins the words after the host into one string for the other machine's shell, reads all of stdin unless told not to,
+# and doesn't pass on NN_AGENT_NAME.
 SSH = """
 import os, subprocess, sys
 if os.environ["FAKE_SSH_ERROR"]:
@@ -53,7 +54,8 @@ unread = "StdinNull=yes" in " ".join(options) or any(word[0] == "-" and word[1:]
 stdin = b"" if unread else sys.stdin.buffer.read()
 home = os.environ["FAKE_REMOTE_HOME"]
 command = ["/bin/bash", "-c", " ".join(sys.argv[host + 1:])]
-sys.exit(subprocess.run(command, input=stdin, cwd=home, env={**os.environ, "HOME": home}).returncode)
+environment = {name: value for name, value in os.environ.items() if name != "NN_AGENT_NAME"}
+sys.exit(subprocess.run(command, input=stdin, cwd=home, env={**environment, "HOME": home}).returncode)
 """
 
 
@@ -78,14 +80,19 @@ class Machine:
             (folder_with_nn / "nn").mkdir(exist_ok=True)
             (folder_with_nn / "nn/__init__.py").write_text(code, encoding="utf-8")
 
-    def run(self, *arguments: str, host: str, exits: int = 0, ssh_error: str = "") -> tuple[subprocess.CompletedProcess[str], str]:
-        """Asks with "typed" on stdin, and also returns what is left unread of it."""
+    def run(
+        self, *arguments: str, host: str, exits: int = 0, ssh_error: str = "", agent_name: str | None = None, folder: Path | None = None
+    ) -> tuple[subprocess.CompletedProcess[str], str]:
+        """Asks with "typed" on stdin, in folder or else beside the home folder, and also returns what is left unread of stdin."""
         self.typed.write_text("typed", encoding="utf-8")
         fake = {"FAKE_HOST": host, "FAKE_EXIT": str(exits), "FAKE_SSH_ERROR": ssh_error, "FAKE_REMOTE_HOME": str(self.remote_home)}
         environment = {"HOME": str(self.home), "PATH": f"{self.programs}:/usr/bin:/bin", "LANG": "C.UTF-8", **fake}
+        environment |= {} if agent_name is None else {"NN_AGENT_NAME": agent_name}
+        folder = folder or self.typed.parent
+        folder.mkdir(parents=True, exist_ok=True)
         with self.typed.open("rb") as stdin:
             done = subprocess.run(
-                [self.command, *arguments], check=False, stdin=stdin, capture_output=True, encoding="utf-8", env=environment, cwd=self.typed.parent, timeout=30
+                [self.command, *arguments], check=False, stdin=stdin, capture_output=True, encoding="utf-8", env=environment, cwd=folder, timeout=30
             )
             return done, os.read(stdin.fileno(), 100).decode()
 
@@ -145,6 +152,27 @@ def test_stdin_is_passed_on_only_if_an_argument_is_a_hyphen(machine: Machine, ar
     done, unread = machine.run(*arguments, host="Neds-Mac")
     got = report(done, 0)
     assert (got["arguments"], got["stdin"], unread) == (arguments, *(("typed", "") if passed_on else ("", "typed")))
+
+
+@pytest.mark.parametrize(
+    "agent_name, folder, passed_on",
+    [
+        ("tools_manager", "NN-worktrees/docs_manager", "tools_manager"),
+        (None, "NN-worktrees/docs_manager", "docs_manager"),
+        ("", "NN-worktrees/docs-manager2/src/nn", "docs-manager2"),
+        (None, "NN-worktrees", ""),
+        (None, "NN-worktrees-old/docs_manager", ""),
+        (None, "Projects/NN-worktrees/docs_manager", ""),
+        (None, "NN-worktrees/docs manager", ""),
+        ("$(touch ran)", "NN-worktrees/docs_manager", ""),
+        ("tools_manager\ntouch ran", "NN-worktrees/docs_manager", ""),
+    ],
+)
+def test_another_machine_passes_on_who_asks(machine: Machine, agent_name: str | None, folder: str, passed_on: str) -> None:
+    done, _ = machine.run("Who?", host="Neds-Mac", agent_name=agent_name, folder=machine.home / folder)
+    got = report(done, 0)
+    assert (got["asker"], got["arguments"]) == (passed_on, ["Who?"])
+    assert not list(machine.typed.parent.rglob("ran"))
 
 
 def test_when_ssh_fails_the_asker_is_told_to_search_the_docs(machine: Machine) -> None:

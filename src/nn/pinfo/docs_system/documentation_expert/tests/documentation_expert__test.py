@@ -62,7 +62,8 @@ class World:
         self.origin = folder / "origin.git"
         self.files: dict[str, str] = {}
         self.answer: Any = answer()
-        self.asker: str | None = None
+        self.asker: str | None = None  # the agent in whose tmux session the question is asked
+        self.agent_name: str | None = None  # NN_AGENT_NAME
         self.agents = ["tools_manager", "docs_manager"]
         self.clock = CLOCK
         self.sessions = count(1)
@@ -173,7 +174,7 @@ class World:
             list(arguments),
             paths=self.paths,
             run=self.run,
-            environment={"TMUX_PANE": "%1"} if self.asker else {},
+            environment=({"TMUX_PANE": "%1"} if self.asker else {}) | ({} if self.agent_name is None else {"NN_AGENT_NAME": self.agent_name}),
             spawn=self.spawn,
             stdin=lambda: stdin,
             now=lambda: datetime.fromtimestamp(self.clock, UTC),
@@ -181,8 +182,10 @@ class World:
         )
         code, output = self.output(code)
         logged = json.loads((self.home / "asks.jsonl").read_text(encoding="utf-8").rstrip("\n").split("\n")[-1])
-        named = self.asker in self.agents and self.fails != "tmux"
-        assert (logged["output_state"], logged["asker"], logged["answer"]) == (output["output_state"], self.asker if named else None, output.get("answer"))
+        asker = self.asker if self.asker in self.agents and self.fails != "tmux" else None
+        if self.asker is None and self.agent_name in ("nn-leader", *self.agents):
+            asker = self.agent_name
+        assert (logged["output_state"], logged["asker"], logged["answer"]) == (output["output_state"], asker, output.get("answer"))
         assert "asker" not in output
         return code, output
 
@@ -736,6 +739,7 @@ def test_a_citation_is_verified_only_if_the_expert_read_it_there(expert: World, 
     else:
         (warning,) = output["warnings"]
         assert all(words in warning for words in ("unverified citation", citation["doc"], why_not))
+        assert why_not != "does not contain the quote" or "The rest of the answer stands" in warning
 
 
 def test_a_citation_of_a_file_that_is_no_md_file_needs_its_exact_words(expert: World) -> None:
@@ -846,6 +850,24 @@ def test_a_question_is_not_passed_on_when_answered_or_unwanted_or_the_managers_o
     output = expert.ask("q")[1]
     assert output["passed_on"] is False and "Settle it" in output["reasons"][-1]
     assert expert.spawned == []
+
+
+@pytest.mark.parametrize(
+    "in_tmux, agent_name, asker",
+    [
+        (None, "nn-leader", "nn-leader"),
+        (None, "tools_manager", "tools_manager"),
+        (None, "someone", None),
+        (None, "", None),
+        ("tools_manager", "nn-leader", "tools_manager"),
+    ],
+)
+def test_without_a_tmux_pane_the_asker_is_the_agent_that_the_environment_names(expert: World, in_tmux: str | None, agent_name: str, asker: str | None) -> None:
+    expert.answer, expert.asker, expert.agent_name = answer("not-in-docs"), in_tmux, agent_name
+    code, output = expert.ask("q")  # which also checks the asker in the log line
+    assert (code, output["passed_on"], len(expert.spawned)) == (1, True, 1)
+    assert [name for name in ("nn-leader", "tools_manager", "someone") if name in expert.spawned[0][-1]] == ([asker] if asker else [])
+    assert ("will message you" in output["reasons"][-1]) is (asker is not None)
 
 
 def test_without_tmux_the_asker_is_told_that_no_message_comes(expert: World) -> None:

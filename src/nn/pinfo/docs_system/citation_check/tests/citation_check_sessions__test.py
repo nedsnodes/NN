@@ -306,6 +306,8 @@ def test_a_no_says_what_the_options_left_out(sessions: Sessions, source: str) ->
     without, since, only_user, both = reasons(), reasons(since=day), reasons(only_user=True), reasons(since=day, only_user=True)
     for words, has_day, has_user in ((since, True, False), (only_user, False, True), (both, True, True)):
         assert (str(day) in words, words.count("the user") > without.count("the user")) == (has_day, has_user), words
+        assert [advice in words for advice in ("--only_user", "--since", "for up to 5 minutes")] == [has_user] * 3, words
+    assert not any(advice in without for advice in ("--only_user", "--since", "for up to 5 minutes"))
 
 
 NOTICE_BEFORE = "Another Claude session sent a message:"

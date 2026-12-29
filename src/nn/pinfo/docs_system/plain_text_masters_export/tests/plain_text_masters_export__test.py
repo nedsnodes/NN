@@ -167,7 +167,10 @@ def test_a_file_changed_only_in_git_is_reported_and_never_rewritten(setup: Setup
     assert output["changed_only_in_git"] == [ONE]
     assert output["files"] == sorted([ONE, TWO, MERGE] if arguments == ["--check"] else [TWO, MERGE])
     (reason,) = [reason for reason in output["reasons"] if "changed only in Git" in reason]
-    assert ONE in reason and "--master_is_right" in reason
+    command = reason.partition("plain_text_masters_export ")[2]
+    assert f"--repo-root {setup.repo}" in command and f"--master_is_right {ONE}" in command
+    assert "--check" not in command and "--dry-run" not in command
+    assert ("would leave the file as it is" in reason) is (arguments == ["--dry-run"])
     written = {} if arguments else {TWO: "new\n", MERGE: "new\n"}
     assert {path: (setup.repo / path).read_text() for path in FILES} == {**before, **written}
     if not arguments:  # now only ONE differs
