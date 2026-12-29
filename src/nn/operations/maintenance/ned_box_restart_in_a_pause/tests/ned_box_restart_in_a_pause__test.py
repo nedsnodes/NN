@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import socket
 import subprocess
+import tempfile
 from collections.abc import Callable, Iterator
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -25,8 +26,8 @@ LAUNCH_TEXT = "Start up as alpha_manager.\n\nThe text above this line came from 
 class QuietBox:
     """ned-box in a pause: only what always runs there, or doesn't count. The fakes accept only commands that look."""
 
-    def __init__(self, folder: Path, capsys: pytest.CaptureFixture[str]) -> None:
-        self.home, self.capsys = folder / "h", capsys
+    def __init__(self, folder: Path, sockets_folder: Path, capsys: pytest.CaptureFixture[str]) -> None:
+        self.home, self.sockets_folder, self.capsys = folder / "home", sockets_folder, capsys
         self.now = datetime(2026, 12, 28, 16, 10, tzinfo=UTC)
         self.log = self.home / ".local/state/NN_logs/operations/maintenance/ned_box_restart_in_a_pause/looks.jsonl"
         self.mark = folder / "reboot-required"
@@ -67,7 +68,7 @@ class QuietBox:
         (self.home / path).write_text("".join(f"{line}\n" for line in lines))
 
     def session(self, name: str, status: str, *, listens: bool = True, session_id: str = "") -> None:
-        path = self.home.parent / f"{len(self.sockets)}.sock"
+        path = self.sockets_folder / f"{len(self.sockets)}.sock"
         opened = socket.socket(socket.AF_UNIX)
         opened.bind(str(path))
         if listens:
@@ -155,10 +156,11 @@ class QuietBox:
 
 @pytest.fixture
 def box(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> Iterator[QuietBox]:
-    quiet = QuietBox(tmp_path, capsys)
-    yield quiet
-    for opened in quiet.sockets:
-        opened.close()
+    with tempfile.TemporaryDirectory() as sockets_folder:  # a socket's path must be short, and tmp_path may not be
+        quiet = QuietBox(tmp_path, Path(sockets_folder), capsys)
+        yield quiet
+        for opened in quiet.sockets:
+            opened.close()
 
 
 def test_a_pause_is_logged_and_a_dry_run_writes_nothing(box: QuietBox) -> None:
