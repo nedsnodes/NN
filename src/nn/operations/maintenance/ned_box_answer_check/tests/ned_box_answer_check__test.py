@@ -28,7 +28,7 @@ class Mac:
         self.ssh: SshResult = ANSWERS
         self.router: str | None = HOME_ROUTER  # None: no network
         self.alerts: list[str] = []
-        self.alert_failure: int | Exception = 0  # the exit code of osascript, or why it can't be started
+        self.alert_failure: int | Exception = 0  # the exit code of osascript, or why it gives none
         assert self.look() == "answers"
 
     def run(self, command: list[str], **_: Any) -> subprocess.CompletedProcess[str]:
@@ -158,9 +158,12 @@ def test_show_alert_only_shows_the_alert(mac: Mac) -> None:
     before = mac.memory.read_bytes()
     assert mac.check("--show_alert")[0] == 0
     assert len(mac.alerts) == 1 and mac.memory.read_bytes() == before
+    mac.ssh = NO_ANSWER
+    mac.looks(4)
+    assert ["trial" in alert.lower() for alert in mac.alerts] == [True, False]  # the user can tell it from a real one
 
 
-@pytest.mark.parametrize("failure", [1, FileNotFoundError("osascript")], ids=["exit 1", "missing"])
+@pytest.mark.parametrize("failure", [1, FileNotFoundError("osascript"), subprocess.TimeoutExpired("osascript", 30)], ids=["exit 1", "missing", "hangs"])
 def test_an_alert_that_fails_is_an_error_and_the_next_look_tries_again(mac: Mac, failure: int | Exception) -> None:
     mac.ssh = NO_ANSWER
     mac.looks(3)

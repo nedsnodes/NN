@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 import socket
 import subprocess
 import tempfile
@@ -69,14 +70,14 @@ class QuietBox:
         (self.home / path).parent.mkdir(parents=True, exist_ok=True)
         (self.home / path).write_text("".join(f"{line}\n" for line in lines))
 
-    def session(self, name: str, status: str, *, listens: bool = True, session_id: str = "") -> None:
+    def session(self, name: str, status: str, *, listens: bool = True, session_id: str = "", tmux: str = "") -> None:
         path = self.sockets_folder / f"{len(self.sockets)}.sock"
         opened = socket.socket(socket.AF_UNIX)
         opened.bind(str(path))
         if listens:
             opened.listen(8)
         self.sockets.append(opened)
-        fields = {"sessionId": session_id or f"id-{name}", "name": name, "status": status, "messagingSocketPath": str(path)}
+        fields = {"sessionId": session_id or f"id-{name}", "name": name, "status": status, "messagingSocketPath": str(path), "tmux": tmux}
         self.write(f".claude/sessions/{len(self.sockets)}.json", json.dumps(fields))
 
     def said(self, session: str, minutes: float, *records: Record) -> None:
@@ -89,12 +90,31 @@ class QuietBox:
 
     def ended(self, agent: str, minutes: float, user_wrote: float) -> None:
         """An agent's earlier session, which began long ago and ended so many minutes ago, and when the user last wrote there."""
-        events = [
-            {"at": (self.now - timedelta(minutes=age)).isoformat(), "event": event, "session_id": "id-earlier"}
-            for event, age in (("start", 900), ("end", minutes))
-        ]
-        self.write(f".local/state/nn-agents/{agent}/session_list.jsonl", *map(json.dumps, events))
+        self.list_sessions(agent, minutes, {"event": "end", "session_id": "id-earlier"})
         self.said("earlier", user_wrote, user_record("One more thing."))
+
+    def crashed(self, agent: str, minutes: float, user_wrote: float, **new_session: str | None) -> None:
+        """An agent's earlier session, which crashed: only the start of the next one, so many minutes ago, tells of it."""
+        self.list_sessions(agent, minutes, {"event": "start", "previous_session_id": "id-earlier"} | new_session)
+        self.said("earlier", user_wrote, user_record("One more thing."))
+
+    def list_sessions(self, agent: str, minutes: float, last_event: dict[str, str | None]) -> None:
+        """Write an agent's session list: a session that began long ago, lines without IDs, and what happened so many minutes ago."""
+        events: list[tuple[float, dict[str, str | None]]] = [
+            (900, {"event": "start", "session_id": "id-earlier", "previous_session_id": None}),
+            (minutes, {"event": "start", "session_id": None, "previous_session_id": None}),
+            (minutes, {"event": "end"}),
+            (minutes, last_event),
+        ]
+        lines = [json.dumps({"at": (self.now - timedelta(minutes=age)).isoformat()} | event) for age, event in events]
+        self.write(f".local/state/nn-agents/{agent}/session_list.jsonl", *lines)
+
+    def copy_transcript(self, session: str, folder: str, *, minutes_old: float) -> None:
+        """Copy a session's transcript, as it is now, to another folder, last written so many minutes ago."""
+        path = f".claude/projects/{folder}/id-{session}.jsonl"
+        self.write(path, *(self.home / f".claude/projects/-h-{session}/id-{session}.jsonl").read_text().splitlines())
+        written = (self.now - timedelta(minutes=minutes_old)).timestamp()
+        os.utime(self.home / path, (written, written))
 
     @staticmethod
     def unit(name: str, active: str = "active", description: str = "A job") -> dict[str, str]:
@@ -194,6 +214,15 @@ def test_a_pause_is_logged_and_a_dry_run_writes_nothing(box: QuietBox) -> None:
 Change = Callable[[QuietBox], object]
 
 
+def the_user_wrote_in_a_session_with_copies(box: QuietBox) -> None:
+    """The user wrote in the current session and the one before it. Copies of the transcript lie in folders before and after its own."""
+    box.copy_transcript("alpha_manager", "-a", minutes_old=60)
+    box.copy_transcript("alpha_manager", "-z", minutes_old=60)
+    box.said("alpha_manager", 12, user_record("Go on."))
+    box.copy_transcript("alpha_manager", "-b", minutes_old=12)
+    box.ended("alpha_manager", 15, user_wrote=29)
+
+
 # What would be interrupted, the kind of its one blocker, and words that the blocker must have.
 BLOCKERS: dict[str, tuple[Change, str, str]] = {
     "a full hour": (lambda box: setattr(box, "now", box.now + timedelta(minutes=50)), "hour_start", ""),
@@ -202,10 +231,27 @@ BLOCKERS: dict[str, tuple[Change, str, str]] = {
     "an agent whose shell runs": (lambda box: box.session("beta_manager", "shell"), "session_shell", "beta_manager"),
     "an agent that waits": (lambda box: box.session("beta_manager", "waiting"), "session_waiting", "beta_manager"),
     "an idle session of no agent": (lambda box: box.session("my-own", "idle"), "session_of_no_agent", ""),
+    "an agent starts": (lambda box: box.tmux.append("beta_manager"), "agent_starts", "beta_manager"),
+    "another session in an agent's tmux": (
+        lambda box: (box.tmux.append("beta_manager"), box.session("my-own", "idle", tmux="beta_manager:@46.%46")),
+        "session_of_no_agent",
+        "",
+    ),
     "an agent parks": (lambda box: box.tmux.append("beta_manager-park"), "agent_parks", "beta_manager"),
     "the user wrote": (lambda box: box.said("alpha_manager", 29, user_record("Go on.")), "user_writes", "alpha_manager"),
     "the user wrote while it worked": (lambda box: box.said("alpha_manager", 29, queued_record("Go on.")), "user_writes", "alpha_manager"),
     "the user wrote before a hand-off": (lambda box: box.ended("alpha_manager", 5, user_wrote=29), "user_writes", "alpha_manager"),
+    "the user wrote before a crash": (
+        lambda box: box.crashed("alpha_manager", 5, user_wrote=29, session_id="id-alpha_manager"),
+        "user_writes",
+        "alpha_manager",
+    ),
+    "the same, and the new session has no ID": (
+        lambda box: box.crashed("alpha_manager", 5, user_wrote=29, session_id=None),
+        "user_writes",
+        "alpha_manager",
+    ),
+    "the user wrote in two sessions of an agent, one with copies": (the_user_wrote_in_a_session_with_copies, "user_writes", "alpha_manager"),
     "the merge gate": (
         lambda box: (box.run_program("uv", "run", "merge", uid=GATE), box.run_program("codex", "exec", uid=GATE), box.run_program("pytest", uid=GATE)),
         "merge_gate",
