@@ -11,6 +11,7 @@ import socket
 import subprocess
 import tempfile
 from collections.abc import Sequence
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import pytest
@@ -52,6 +53,7 @@ class Machine:
             "claude_projects_folder": folder / "projects",
             "nn_gdocs_bin_folder": folder / "gdocs-bin",
             "shared_texts": folder / "shared-texts",
+            "reader_report_settings": folder / "reader_report_trial.json",  # not there unless a test writes it
         }
         self.config = folder / "instructions" / "nn-agents.json"
         self.sessions_folder = folder / "sessions"
@@ -125,6 +127,11 @@ class Machine:
         """The instructions doc says this now, and so does the file from the last export."""
         self.docs[INSTRUCTIONS_ID] = text
         self.instructions.write_text(text)
+
+    def write_reader_report_window(self, first_day: int, last_day: int) -> None:
+        """The trial of reader reports runs between these days, counted from now."""
+        start, end = ((datetime.now(UTC) + timedelta(days=day)).isoformat() for day in (first_day, last_day))
+        self.start_paths.reader_report_settings.write_text(json.dumps({"start": start, "end": end}))
 
     def write_ignored_keys(self, session_note) -> None:
         """Keys that no tool uses any more, with values of the wrong type."""

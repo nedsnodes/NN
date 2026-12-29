@@ -8,7 +8,9 @@ import sys
 
 from nn.pinfo.doc_header__common import LINK_LINE_STARTS, is_tag_line
 
-HEADER_LINE = re.compile(rf"^\W*(?:(?:Index|Parent|Parent Doc|Children|Owner|Status|Builds|Runbooks|Related|{LINK_LINE_STARTS}):|this doc exports to\b)")
+HEADER_LINE = re.compile(
+    rf"^\W*(?:(?:Index|Parent|Parent Doc|Children|Owner|Status|Builds|Runbooks|Related|cold_read_frequency|{LINK_LINE_STARTS}):|this doc exports to\b)"
+)
 PARENT_LINE = re.compile(r"^\W*Parent(?: Doc)?:")
 EXPORT_MARKS = re.compile(r"[*`]|\\(?=#)|</?(?:strong|em)>")  # what an exported doc can have around or in a line of tags
 HEADER_SEARCH_LINES = 5  # how far down a doc without a rule its header may start and run

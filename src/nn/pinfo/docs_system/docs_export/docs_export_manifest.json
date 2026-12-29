@@ -48,6 +48,9 @@
     "src/nn/agent_systems/coordination/peer_agents/docs/peer_agents__HLD.md": {
       "applied_suggestion_ids": []
     },
+    "src/nn/agent_systems/docs/agent_systems__glossary.md": {
+      "applied_suggestion_ids": []
+    },
     "src/nn/agent_systems/docs/agent_systems_manager__runbook.md": {
       "applied_suggestion_ids": []
     },
@@ -82,10 +85,7 @@
       "applied_suggestion_ids": []
     },
     "src/nn/common/docs/NN_principles.md": {
-      "applied_suggestion_ids": [
-        "suggest.iz82q3l2d4sn",
-        "suggest.uiuidv1ksh2y"
-      ]
+      "applied_suggestion_ids": []
     },
     "src/nn/common/docs/root_cause.md": {
       "applied_suggestion_ids": []
@@ -185,6 +185,9 @@
     "src/nn/pinfo/docs/pinfo__HLD.md": {
       "applied_suggestion_ids": []
     },
+    "src/nn/pinfo/docs/pinfo__glossary.md": {
+      "applied_suggestion_ids": []
+    },
     "src/nn/pinfo/docs/pinfo__runbook.md": {
       "applied_suggestion_ids": []
     },
@@ -219,14 +222,7 @@
       "applied_suggestion_ids": []
     },
     "src/nn/pinfo/naming__AA.md": {
-      "applied_suggestion_ids": [
-        "suggest.142cojrakv9h",
-        "suggest.6amb7ffit6gl",
-        "suggest.8jc6anex433b",
-        "suggest.hr96xzl3dpkl",
-        "suggest.ojuqwolmnsca",
-        "suggest.t52xj2e5td2p"
-      ]
+      "applied_suggestion_ids": []
     },
     "src/nn/pinfo/pinfo__AA.md": {
       "applied_suggestion_ids": [
@@ -283,6 +279,9 @@
       "applied_suggestion_ids": []
     },
     "src/nn/tools/docs/tools__HLD.md": {
+      "applied_suggestion_ids": []
+    },
+    "src/nn/tools/docs/tools__glossary.md": {
       "applied_suggestion_ids": []
     },
     "src/nn/tools/docs/tools_manager__runbook.md": {

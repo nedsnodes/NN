@@ -31,6 +31,21 @@ PROGRAM_ENTRYPOINT = "sdk-cli"
 FIRST_TAIL_BYTES = 1 << 18  # of a transcript, which can have tens of megabytes: enough for the last answer, unless long lines follow it
 
 
+class NothingToResumeError(Exception):
+    """The session record names no session that can be resumed; the message says why."""
+
+
+@dataclass(frozen=True)
+class RecordedSession:
+    """What the session record and the session's transcript say."""
+
+    session_id: str
+    resumed_at: float  # 0 if it wasn't resumed
+    was_parked: bool
+    transcript: Path
+    last_write: float
+
+
 @dataclass(frozen=True)
 class SessionPlan:
     """Which Claude Code session a start uses: a new one, or the crashed or parked one that it resumes."""
@@ -40,6 +55,7 @@ class SessionPlan:
     crashed_transcript: Path | None = None  # new session only: the resumed session that soon died again
     previous_transcript: Path | None = None  # new session only: the session that came before it
     was_parked: bool = False  # resumed session only: it was parked and didn't crash
+    is_without_prompt: bool = False  # resumed session only: no turn starts, so the agent waits for a message
 
     def claude_arguments(self, *, will_be_reopened: bool) -> list[str]:
         """will_be_reopened: the agent's sessions are resumed after a park, as a coder's are, so this one starts with the options of a resume.
@@ -56,6 +72,7 @@ class SessionPlan:
         """The arguments that carry this plan to named_agent_start --inside-tmux."""
         arguments = ["--resume" if self.is_resume else "--session-id", self.session_id]
         arguments += ["--was_parked"] if self.was_parked else []
+        arguments += ["--without_prompt"] if self.is_without_prompt else []
         arguments += ["--crashed_transcript", str(self.crashed_transcript)] if self.crashed_transcript else []
         return arguments + (["--previous_transcript", str(self.previous_transcript)] if self.previous_transcript else [])
 
@@ -119,25 +136,49 @@ def plan_session(record: Path, claude_projects_folder: Path, *, fresh: bool = Fa
     if fresh:
         return new_session
     try:
-        recorded = json.loads(record.read_text(encoding="utf-8"))
-        session_id = str(uuid.UUID(recorded["session_id"]))
-        resumed_at = float(recorded.get("resumed_at") or 0)
-        was_parked = recorded.get("parked") is True
-        transcript = find_session_transcript(session_id, claude_projects_folder)
-        if transcript is None or not transcript.stat().st_size:  # it died before its first turn, and claude --resume would exit at once
-            return new_session
-        last_write = transcript.stat().st_mtime
-    except (OSError, ValueError, KeyError, TypeError, AttributeError, OverflowError):
+        recorded = read_recorded_session(record, claude_projects_folder)
+    except NothingToResumeError:
         return new_session
-    if was_parked:
-        return SessionPlan(session_id, is_resume=True, was_parked=True)
-    if resumed_at and last_write - resumed_at < RESUME_MIN_LIFETIME_S:
-        return SessionPlan(new_session.session_id, crashed_transcript=transcript)
-    return SessionPlan(session_id, is_resume=True)
+    if recorded.was_parked:
+        return SessionPlan(recorded.session_id, is_resume=True, was_parked=True)
+    if recorded.resumed_at and recorded.last_write - recorded.resumed_at < RESUME_MIN_LIFETIME_S:
+        return SessionPlan(new_session.session_id, crashed_transcript=recorded.transcript)
+    return SessionPlan(recorded.session_id, is_resume=True)
+
+
+def plan_resume_without_prompt(record: Path, claude_projects_folder: Path) -> SessionPlan:
+    """Resume the recorded session, however soon it ended after its last resume: without a turn, it writes nothing that shows how long it lived.
+
+    Raise NothingToResumeError if it was parked, or if there is none."""
+    recorded = read_recorded_session(record, claude_projects_folder)
+    if recorded.was_parked:
+        raise NothingToResumeError(f"session {recorded.session_id} was parked, so it was closed on purpose")
+    return SessionPlan(recorded.session_id, is_resume=True, is_without_prompt=True)
+
+
+def read_recorded_session(record: Path, claude_projects_folder: Path) -> RecordedSession:
+    try:
+        fields = json.loads(record.read_text(encoding="utf-8"))
+        session_id = str(uuid.UUID(fields["session_id"]))
+        resumed_at = float(fields.get("resumed_at") or 0)
+        was_parked = fields.get("parked") is True
+    except FileNotFoundError as error:
+        raise NothingToResumeError(f"there is no session record {record}: the last session was parked, or there was none") from error
+    except (OSError, ValueError, KeyError, TypeError, AttributeError, OverflowError) as error:
+        raise NothingToResumeError(f"the session record {record} can't be used ({type(error).__name__}: {error})") from error
+    try:
+        transcript = find_session_transcript(session_id, claude_projects_folder)
+        status = transcript.stat() if transcript else None
+    except OSError as error:
+        raise NothingToResumeError(f"the transcript of session {session_id} can't be read ({error})") from error
+    if not status or not status.st_size:  # it died before its first turn, and claude --resume would exit at once
+        raise NothingToResumeError(f"session {session_id} has no transcript in {claude_projects_folder}, or an empty one")
+    return RecordedSession(session_id, resumed_at, was_parked, transcript, status.st_mtime)
 
 
 def write_session_record(record: Path, plan: SessionPlan, clock: Callable[[], float] = time.time) -> None:
-    replace_session_record(record, {"session_id": plan.session_id, "resumed_at": clock() if plan.is_resume else None})
+    resumed_at = clock() if plan.is_resume and not plan.is_without_prompt else None
+    replace_session_record(record, {"session_id": plan.session_id, "resumed_at": resumed_at})
 
 
 def write_parked_session_record(record: Path, session_id: str) -> None:

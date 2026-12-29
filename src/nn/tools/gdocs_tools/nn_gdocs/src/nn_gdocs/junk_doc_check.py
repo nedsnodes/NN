@@ -10,6 +10,7 @@ from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING, Any
 
+from nn_gdocs.doc_activity__common import list_thread_posts
 from nn_gdocs.doc_read_trim import threads_awaiting_agent
 from nn_gdocs.nn_agents_config import scratchpad_id
 
@@ -68,14 +69,7 @@ def _times_of_people(client: GoogleDocsClient, doc_id: str, suggestion_threads: 
     if not revisions:
         raise RuntimeError(f"Nothing was trashed: Drive gives no history for {doc_id}, so nobody can tell who edited it.")
     posts = [(rev.get("lastModifyingUser"), rev["modifiedTime"]) for rev in revisions]
-    for comment in client.list_comments_since(doc_id):
-        posts.append((comment.get("author"), comment["createdTime"]))  # its modifiedTime also moves when someone else replies
-        for reply in comment.get("replies") or []:
-            posts += [(reply.get("author"), time) for time in (reply["createdTime"], reply.get("modifiedTime")) if time]
-    for thread in suggestion_threads:  # Drive's comments leave these out
-        posts.append((thread["headPost"].get("author"), thread["headPost"]["createTime"]))
-        for reply in thread.get("replies") or []:
-            posts += [(reply.get("author"), time) for time in (reply["createTime"], reply.get("updateTime")) if time]
+    posts += list_thread_posts(client, doc_id, suggestion_threads)
     return (datetime.fromisoformat(time) for author, time in posts if not agents.matches(author))
 
 

@@ -17,6 +17,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 
+TOOL_FOLDER = Path(__file__).resolve().parents[1]  # beside the tool's code, where its setup files are
 LIST, READ, COMPARE = "tool-message-list", "tool-message-read", "tool-message-compare"
 NO_ANSWER = {"output_state": "error", "reasons": ["claude did not answer"]}
 UNPARSED_ANSWER = {"output_state": "unparsed_answer", "reasons": ["the answer is not a JSON object"], "result": "Sorry, no.", "cost_usd": 0.1, "wall_s": 1}
@@ -28,14 +29,25 @@ STATES = {
     "decisions_report": {0: "reported", 2: "error"},
 }
 TOOLS_PAGE = "src/nn/tools/tools__AA.md"
-FIRST_FILES = {
+NAMED_CONTEXT_FILES = {
     "AGENTS.md": "# Working in NN\n",
     "src/nn/pinfo/glossaries/docs/NN_glossary.md": "Owner: glossaries\\_manager · Status: #live\n\n---\n\n| Term | Meaning |\n| --- | --- |\n",
     "src/nn/pinfo/naming__AA.md": "Owner: pinfo\\_manager · Status: #live\n\n---\n\n# Names\n",
-    TOOLS_PAGE: "Parent: NN\\_\\_AA · Owner: tools\\_manager · Status: #live\n\n---\n\n# Tools\n",
 }
 Answer = dict
 Change = Callable[[Answer], object] | dict  # changes an answer in place, or is the record given instead of it
+
+
+def read_setup(kind: str) -> dict:
+    """The setup file of a kind of model call."""
+    [setup_file] = TOOL_FOLDER.glob(f"{kind.replace('-', '_')}__*_setup.json")
+    return json.loads(setup_file.read_text(encoding="utf-8"))
+
+
+def context_files() -> dict[str, str]:
+    """A text for each context file, by its path. The setup files name them, so that a new glossary breaks no test."""
+    names = dict.fromkeys(name for kind in (LIST, READ, COMPARE) for name in read_setup(kind)["files"])
+    return {name: f"# {Path(name).stem}\n" for name in names} | NAMED_CONTEXT_FILES
 
 
 def tool_path(name: str) -> str:
@@ -128,7 +140,7 @@ class World:
         made.home.mkdir()
         made.author.mkdir()
         run_git("init", "-q", "--bare", "--template=", "--initial-branch=main", made.origin)
-        made.commit(FIRST_FILES)
+        made.commit(context_files() | {TOOLS_PAGE: "Parent: NN\\_\\_AA · Owner: tools\\_manager · Status: #live\n\n---\n\n# Tools\n"})
         run_git("clone", "-q", "--template=", made.origin, made.repo)
         return made
 

@@ -1,7 +1,7 @@
 """Validate that the merge gate's GitHub Apps (nn-review1, nn-merge) can still mint the tokens their tools need.
 
 Usage (only through the launcher, which runs it as nn-merge-gate, the one user that can read the two keys):
-    sudo -n -u nn-merge-gate /usr/local/bin/nn-merge-gate validate-app-keys [ROLE]
+    sudo -n -u nn-merge-gate /usr/local/bin/nn-merge-gate validate_app_keys [ROLE]
 
 Read-only: it mints a token per App, narrowed to NN and the permissions the outside_dependency_test expects
 (MERGE_GATE_APP_PERMISSIONS), and never shows it. The outside_dependency_test's App check calls this through the launcher once

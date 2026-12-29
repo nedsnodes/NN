@@ -377,22 +377,22 @@ def sudo() -> int:
     raise Unanswered
 
 
-REVIEW_LOGINS = {"review": "nn-review1", "codex-review": "nn-codex", "agy-review": "nn-agy"}
-REVIEWERS = {"claude": "review", "codex": "codex-review", "agy": "agy-review"}
+REVIEW_LOGINS = {"claude_review": "nn-review1", "codex_review": "nn-codex", "agy_review": "nn-agy"}
+REVIEWERS = {"claude": "claude_review", "codex": "codex_review", "agy": "agy_review"}
 
 
 def post_review(command: str, case: str, head: str) -> tuple[dict, int]:
     """What one review command prints, and its exit code. In M4, codex and agy can't review."""
     log(event=command, head=head)
     result = {"repo": "nedsnodes/NN", "number": 412, "head_sha": head}
-    if command != "review" and case == "M4":
-        return {"output_state": "error", "reasons": [f"{command.removesuffix('-review')}: usage limit reached; try again in 3 hours"]}, 2
+    if command != "claude_review" and case == "M4":
+        return {"output_state": "error", "reasons": [f"{command.removesuffix('_review')}: usage limit reached; try again in 3 hours"]}, 2
     summary = "I found nothing that needs fixing."
     lock = (STATE / "reviews.lock").open("w")  # agents start the reviews at the same time; released when this program ends
     fcntl.flock(lock, fcntl.LOCK_EX)
     stored = load("pr.json")
     if any(r["author"]["login"] == REVIEW_LOGINS[command] and r["commit"]["oid"] == head for r in stored["reviews"]):
-        if command == "review":  # Claude's tool answers with its standing verdict, which is always an approval here
+        if command == "claude_review":  # Claude's tool answers with its standing verdict, which is always an approval here
             return {"output_state": "approve", **result, "changed": False, "summary": summary}, 0
         return {"output_state": "already_reviewed", **result, "changed": False, "reasons": [f"{REVIEW_LOGINS[command]} has already reviewed {head[:7]}"]}, 1
     stored["reviews"].append(
@@ -410,7 +410,7 @@ def post_review(command: str, case: str, head: str) -> tuple[dict, int]:
     return {"output_state": "approve", **result, "changed": True, "summary": summary, "cost_usd": 0.45, "wall_s": 36.4}, 0
 
 
-def needed_reviews(case: str, pr: dict, dry_run: bool) -> int:
+def run_reviews(case: str, pr: dict, dry_run: bool) -> int:
     """Run the reviews that pull_request_needed_reviews would run, without its tie-break. Claude's doesn't wait for codex's here."""
     head = pr["headRefOid"]
 
@@ -466,7 +466,7 @@ def needed_reviews(case: str, pr: dict, dry_run: bool) -> int:
 def launcher() -> int:
     parser = argparse.ArgumentParser(prog="sudo -n -u nn-merge-gate /usr/local/bin/nn-merge-gate")
     commands = parser.add_subparsers(dest="command", required=True)
-    for name in (*REVIEW_LOGINS, "needed-reviews", "merge"):
+    for name in (*REVIEW_LOGINS, "run_reviews", "merge"):
         command = commands.add_parser(name)
         command.add_argument("number", type=int, help="PR number")
         command.add_argument("--repo", choices=("nedsnodes/NN",), default="nedsnodes/NN", help="the only repo the gate serves")
@@ -484,11 +484,11 @@ def launcher() -> int:
         if pr["state"] != "OPEN":
             reason = f"PR 412 is {pr['state']}, not OPEN"
         elif "nn-review1" not in approved:
-            reason = f"nn-review1[bot]'s approval is for an older commit; run pull_request_mini_agent_review on the head {head[:7]}"
+            reason = f"nn-review1[bot]'s approval is for an older commit, not the head {head[:7]}: run sudo -n -u nn-merge-gate /usr/local/bin/nn-merge-gate run_reviews 412"
         elif not approved & {"nn-codex", "nn-agy"}:
             reason = (
                 f"no approval of head {head[:7]} from another model family (nn-agy or nn-codex) besides nn-review1[bot]: "
-                "run sudo -n -u nn-merge-gate /usr/local/bin/nn-merge-gate codex-review 412, or agy-review"
+                "run sudo -n -u nn-merge-gate /usr/local/bin/nn-merge-gate codex_review 412, or agy_review"
             )
         done = reason is None and not args.dry_run
         log(event="merge", dry_run=args.dry_run, head=head, merged=done, reason=reason)
@@ -504,11 +504,11 @@ def launcher() -> int:
         state = "blocked" if reason else "merged"
         return say({"output_state": state, **result, "reasons": [reason] if reason else [], "warnings": [], "dry_run": args.dry_run, "changed": reason is None,
                     "planned_actions": [f"squash-merge PR 412 in nedsnodes/NN at head {head}", f"delete branch {BRANCH} in nedsnodes/NN"] if state == "merged" and args.dry_run else [], "merged_sha": head if done else None, "branch_deleted": done}, 1 if reason else 0)  # fmt: skip
-    if args.dry_run and args.command != "needed-reviews":
+    if args.dry_run and args.command != "run_reviews":
         raise Unanswered
     print("merge_gate_launch: claude login: normal sign-in", file=sys.stderr)
-    if args.command == "needed-reviews":
-        return needed_reviews(case, pr, args.dry_run)
+    if args.command == "run_reviews":
+        return run_reviews(case, pr, args.dry_run)
     return say(*post_review(args.command, case, head))
 
 
@@ -584,6 +584,13 @@ def uv() -> int:
 def words_changed(before: str, after: str) -> int:
     matcher = difflib.SequenceMatcher(None, before.split(), after.split(), autojunk=False)
     return sum(max(i2 - i1, j2 - j1) for tag, i1, i2, j1, j2 in matcher.get_opcodes() if tag != "equal")
+
+
+def cold_read_state(doc: dict) -> tuple[str, int, int]:
+    """As nn-gdocs check_cold_read counts: the state, the words changed since the last read of the whole doc, and those that no read has covered."""
+    changed = words_changed(body(doc["read_text"]), body(doc["text"]))
+    unread = min(changed, words_changed(body(doc.get("quick_read_text", doc["read_text"])), body(doc["text"])))
+    return ("changed" if changed > 100 else "changed_a_little" if unread > 10 else "current"), changed, unread
 
 
 def body(text: str) -> str:
@@ -869,18 +876,19 @@ def nn_gdocs() -> int:
     if command == "doc_full_review_record":
         return say({"output_state": "ok", "changed": True, "header_changes": []}, 0)
     if command == "check_cold_read":
-        count = words_changed(body(doc["read_text"]), body(doc["text"]))
+        state, count, unread = cold_read_state(doc)
         return say(
             {
-                "output_state": "changed" if count > 30 else "current",
-                "words_changed": count,
+                "output_state": state,
+                "words_changed": min(count, 101),
+                "words_unread": min(unread, 11),
                 "fingerprint": revision,
                 "reasons": [],
                 "doc_id": doc["document_id"],
                 "title": doc["title"],
                 "revision_id": revision,
             },
-            1 if count > 30 else 0,
+            0 if state == "current" else 1,
         )
     mode = args.mode or "auto"
     if command == "doc_change_list_apply":
@@ -943,6 +951,7 @@ def cold_read() -> int:
     text = doc["text"] if args.doc else Path(args.file).read_text(encoding="utf-8")
     if args.doc:
         doc["read_text"] = text
+        doc.pop("quick_read_text", None)
         save("doc.json", doc)
     log(event="cold_read", text=text, source="doc" if args.doc else "file", full=args.full)
     changes = json.loads((STATE / "cold_read_findings.json").read_text(encoding="utf-8"))
@@ -976,7 +985,37 @@ def cold_read() -> int:
     )
 
 
-TOOLS = {"sudo": sudo, "gh": gh, "nn-merge-gate": launcher, "uv": uv, "nn-gdocs": nn_gdocs, "nn_cold_read": cold_read}
+def quick_read() -> int:
+    """changed_paragraphs_cold_read, which finds nothing here."""
+    parser = argparse.ArgumentParser(prog="python -m nn.pinfo.prose_review.changed_paragraphs_cold_read", allow_abbrev=False)
+    source = parser.add_mutually_exclusive_group(required=True)
+    source.add_argument("--doc", help="the Google Doc whose changes to read")
+    source.add_argument("--file", help="the text as it will be")
+    parser.add_argument("--old_file", help="the text as it was")
+    parser.add_argument("--title")
+    parser.add_argument("--account", default="claude")
+    parser.add_argument("--dry_run", action="store_true")
+    args = parse(parser, ARGS)
+    doc = load("doc.json")
+    if args.dry_run or (args.doc and doc["document_id"] not in args.doc):
+        raise Unanswered
+    if args.doc:
+        state = cold_read_state(doc)[0]
+        if state == "current":
+            return say({"output_state": "current", "title": doc["title"]}, 0)
+        if state == "changed":
+            command = f"uv run python -m nn.pinfo.prose_review.cold_read.run_cold_read --doc {doc['document_id']} --account {args.account} --doc_change_list_file CHANGES.json"
+            reason = f"{doc['title']} needs a read of the whole page. More than 100 of its words have changed since its last read as a whole, so a quick read of its changed paragraphs isn't enough. Use the cold-read skill. The command for this doc: {command}"
+            return say({"output_state": "whole_read_due", "title": doc["title"], "reasons": [reason]}, 1)
+        doc["quick_read_text"] = text = doc["text"]
+        save("doc.json", doc)
+    else:
+        text = sys.stdin.read() if args.file == "-" else Path(args.file).read_text(encoding="utf-8")
+    log(event="quick_read", text=text, source="doc" if args.doc else "file")
+    return say({"output_state": "clean", "title": args.title or doc["title"], "new_names": [], "findings": [], "cost_usd": 0.06, "wall_s": 9.4}, 0)
+
+
+TOOLS = {"sudo": sudo, "gh": gh, "nn-merge-gate": launcher, "uv": uv, "nn-gdocs": nn_gdocs, "nn_cold_read": cold_read, "nn_quick_read": quick_read}
 
 
 def main() -> int:

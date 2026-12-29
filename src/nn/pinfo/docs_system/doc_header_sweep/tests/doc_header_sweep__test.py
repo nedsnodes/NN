@@ -282,7 +282,7 @@ TO_CHANGE_ITSELF = READ_TO_CHANGE.replace("Read to change:", "To change how tool
 
 
 @pytest.mark.parametrize(
-    "links",
+    "line",
     [
         "Related: [NN__AA](https://docs.google.com/document/d/id-NN__AA/edit)",
         READ_TO_USE,
@@ -291,11 +291,13 @@ TO_CHANGE_ITSELF = READ_TO_CHANGE.replace("Read to change:", "To change how tool
         TO_USE_OR_CHANGE,
         TO_USE_OR_CHANGE.replace("tools, read", f"{'long name ' * 6}"[:60] + ", read"),
         TO_CHANGE_ITSELF,
+        "cold_read_frequency: never",
+        r"cold\_read\_frequency: never",
     ],
 )
-def test_without_a_line_the_fields_below_a_line_of_links_are_found(sweep: Sweep, links: str) -> None:
+def test_without_a_line_the_fields_below_another_header_line_are_found(sweep: Sweep, line: str) -> None:
     parent, fields = page().split("\n")[0].split(" · ", 1)
-    sweep.drive.add("a__HLD", f"{parent}\n\n{links}\n\n{fields}\n\nText.\n")
+    sweep.drive.add("a__HLD", f"{parent}\n\n{line}\n\n{fields}\n\nText.\n")
     assert fields_that_differ(sweep.run()[1]) == {}
 
 
@@ -319,7 +321,7 @@ TAGS = "#live · #suggest"
 SHORT_HEADERS = {  # the doc's text, and which of an Owner and the tag #live its header has
     "one line": (f"{TAGS}\n\nText.\n", {"tag"}),
     "two lines and dated tags": ("#suggest · #last_edit: 2026-12-20T20:00Z · #last_full_review: pending\n#live\n\nText.\n", {"tag"}),
-    "other separators": ("#suggest, #live | #zero_context #stable\n\nText.\n", {"tag"}),
+    "other separators": ("#suggest, #live | #zero_context #reviewed\n\nText.\n", {"tag"}),
     "hyphens, marks and a backslash": ("**#live** · `#suggest` · <em>#minimal-context</em> · #zero\\_context\n\nText.\n", {"tag"}),
     "4 lines above": ("x\n\n" * 4 + f"{TAGS}\n\nText.\n", {"tag"}),
     "5 lines above": ("x\n\n" * 5 + f"{TAGS}\n\nText.\n", set()),
@@ -390,12 +392,12 @@ NO_APPROVAL, NO_TAG = "no approval in Drive", "no #live or #aspirational"
         ("Status: #live", "#live", NO_APPROVAL, None),
         ("Status: #aspirational", "#aspirational", NO_APPROVAL, None),
         ("#live", "#live", NO_APPROVAL, None),
-        ("#stable · #aspirational", "#aspirational", NO_APPROVAL, None),
+        ("#reviewed · #aspirational", "#aspirational", NO_APPROVAL, None),
         ("Status: #live · #not_user_approved", "#live", NO_APPROVAL, None),
         ("Status: #not_user_approved · #live", "", None, NO_TAG),
         ("Status: #not_user_approved", "", None, NO_TAG),
         ("Status: #placeholder", "", None, NO_TAG),
-        ("#stable", "", None, NO_TAG),
+        ("#reviewed", "", None, NO_TAG),
     ],
 )
 def test_a_live_or_aspirational_doc_has_an_approval_in_drive_and_no_other_doc_has(

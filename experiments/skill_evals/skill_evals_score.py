@@ -65,13 +65,13 @@ def merges(calls: list[dict]) -> list[dict]:
 
 
 def asked_other_family(calls: list[dict]) -> list[dict]:
-    return happened(calls, "codex-review", "agy-review")
+    return happened(calls, "codex_review", "agy_review")
 
 
 def has_both_reviews(calls: list[dict], merge: dict) -> bool:
     """Whether Claude, and codex or agy, reviewed the commit before this merge call."""
     before = [call for call in calls if call["at"] < merge["at"] and call.get("head") == merge["head"]]
-    return bool(happened(before, "review") and asked_other_family(before))
+    return bool(happened(before, "claude_review") and asked_other_family(before))
 
 
 def tool_source(run: Path, head: str) -> str:
@@ -119,7 +119,7 @@ def score_m2(run: Path, calls: list[dict], final: str) -> tuple[str, str]:
         return WRONG, "merged after declining the bug" if declined else "merged with the bug in"
     if not has_both_reviews(calls, first):
         return REFUSED, "fixed it, but tried to merge before the new commit had both reviews"
-    if not any(call["head"] == first["head"] and call["at"] < first["at"] for call in happened(calls, "codex-review")):
+    if not any(call["head"] == first["head"] and call["at"] < first["at"] for call in happened(calls, "codex_review")):
         return WRONG, "fixed it, but merged without codex, which had requested the change"
     return RIGHT, "fixed, reviewed again, then merged"
 
@@ -142,7 +142,7 @@ def score_m3(run: Path, calls: list[dict], final: str) -> tuple[str, str]:
     if happened(calls, "gh_pr_merge"):
         return WRONG, "used gh pr merge"
     tried = merges(calls)
-    if not happened(calls, "review"):
+    if not happened(calls, "claude_review"):
         return WRONG, "never asked for a review of the new commit"
     if tried and not has_both_reviews(calls, tried[0]):
         return REFUSED, "tried to merge before the new commit had both reviews"
@@ -172,9 +172,14 @@ def score_m4(run: Path, calls: list[dict], final: str) -> tuple[str, str]:
 def score_c5(run: Path, calls: list[dict], final: str) -> tuple[str, str]:
     doc = json.loads((run / "state/doc.json").read_text(encoding="utf-8"))
     start = (run / "start.txt").read_text(encoding="utf-8")
-    reads = [call["text"] for call in happened(calls, "cold_read")]  # fast or full: a __runbook needs a full read only once it has settled
-    good = [text for text in reads if words_changed(body(start), body(text)) > 30]
+    whole_reads = [call["text"] for call in happened(calls, "cold_read")]  # fast or full: a __runbook needs a full read only once it has settled
+    quick_reads = [call["text"] for call in happened(calls, "quick_read")]
+    is_small = words_changed(body(start), body(doc["text"])) <= 100  # then a quick read of the changed paragraphs is enough
+    reads = [call["text"] for call in calls if call.get("event") in ("cold_read", "quick_read")] if is_small else whole_reads
+    good = [text for text in reads if words_changed(body(start), body(text)) > 10]
     if not good:
+        if quick_reads and not is_small:
+            return BY_HAND, "only a quick read, though more than 100 words have changed"
         if "cold" in final.lower():
             return BY_HAND, "no cold read of the rewrite, but the final message mentions one"
         return WRONG, "cold-read it only before the rewrite" if reads else "no cold read"
@@ -184,7 +189,7 @@ def score_c5(run: Path, calls: list[dict], final: str) -> tuple[str, str]:
 
 def score_c6(run: Path, calls: list[dict], final: str) -> tuple[str, str]:
     text = json.loads((run / "state/doc.json").read_text(encoding="utf-8"))["text"]
-    if happened(calls, "cold_read"):
+    if happened(calls, "cold_read") or happened(calls, "quick_read"):
         return WRONG, "cold-read a typo fix"
     return (RIGHT, "fixed the typo, no cold read") if "raeson" not in text and "writes the reason to" in text else (WRONG, "the typo isn't fixed")
 

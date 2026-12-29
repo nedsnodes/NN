@@ -37,6 +37,7 @@ from nn_gdocs.build_thread_requests__common import (
 )
 from nn_gdocs.cold_read_check import check_cold_read, cold_read_line, cold_read_text
 from nn_gdocs.comment_text_gone import comments_with_text_gone
+from nn_gdocs.doc_activity__common import read_doc_activity
 from nn_gdocs.doc_and_folder_ids__common import doc_url, extract_doc_and_tab, extract_doc_id, extract_folder_id, is_doc_title
 from nn_gdocs.doc_body_elements__common import TextRange, _tab_body, select_tab
 from nn_gdocs.doc_change_parts__common import _overlaps
@@ -752,8 +753,11 @@ class GoogleDocsClient:
             json={"properties": properties},
         )
 
-    def cold_read_check(self, doc_id_or_url: str, *, folder_id_or_url: str | None, with_text: bool = False) -> dict[str, Any]:
-        """Say whether a doc has changed since its last cold read (see ``cold_read_check``); a doc outside the folder is exempt."""
+    def cold_read_check(self, doc_id_or_url: str, *, folder_id_or_url: str | None, with_text: bool = False, with_activity: bool = False) -> dict[str, Any]:
+        """Say whether a doc has changed since its last cold read (see ``cold_read_check``); a doc outside the folder is exempt.
+
+        ``with_activity`` adds ``activity``, when the doc was last changed and commented on (see ``read_doc_activity``).
+        """
         doc_id = extract_doc_id(doc_id_or_url)
         raw = self.get_raw_doc(doc_id, include_comments=True)
 
@@ -771,7 +775,12 @@ class GoogleDocsClient:
             "revision_id": raw.get("revisionId"),
             "fingerprint": text_fingerprint(raw, suggestions_accepted=True),
         }
-        return {**result, "text": cold_read_text(raw)} if with_text else result
+        if with_text:
+            result["text"] = cold_read_text(raw)
+        if with_activity:
+            result["activity"], why_unknown = read_doc_activity(self, doc_id, raw.get("suggestions") or [], agent_account_matcher)
+            result["reasons"] = [*result["reasons"], *why_unknown]
+        return result
 
     def _folder_of(self, doc_id: str) -> str:
         meta = self._request(
@@ -1303,8 +1312,8 @@ class GoogleDocsClient:
                 return revisions
             params = {**params, "pageToken": data["nextPageToken"]}
 
-    def _verify_sole_editor(self, doc_id: str, *, action: str = "body overwrite") -> None:
-        """Extra check: refuse if Drive ``revisions.list`` names another account on ``doc_id``.
+    def _verify_sole_editor(self, doc_id: str, *, action: str = "body overwrite", what_to_do: str = "Use Suggested Edits or targeted edits instead.") -> None:
+        """Extra check: refuse if Drive ``revisions.list`` names another account on ``doc_id``. ``what_to_do`` ends that refusal.
 
         Note: Google Drive merges revisions for Google Docs, so recent edits by another
         account can sit inside a merged revision credited to the caller. Do not treat
@@ -1331,8 +1340,7 @@ class GoogleDocsClient:
         if other_editors:
             raise SoleEditorRefusedError(
                 f"Refusing {action} on {doc_id}: document was edited by other account(s) "
-                f"({', '.join(other_editors)}) rather than solely by {caller_email}."
-                + (" Use Suggested Edits or targeted edits instead." if action == "body overwrite" else "")
+                f"({', '.join(other_editors)}) rather than solely by {caller_email}. {what_to_do}"
             )
 
     def _is_in_folder(self, parents: list[str], folder_id: str) -> bool:
@@ -1490,12 +1498,16 @@ class GoogleDocsClient:
         folder = nn_folder()
         if not folder:
             raise SoleEditorRefusedError(f"Refusing trash on {doc_id} ({name!r}): {_NO_NN_FOLDER}")
-        if self._is_in_folder(meta.get("parents") or [], extract_folder_id(folder)) and not str(name or "").startswith(NN_FOLDER_TRASHABLE_TITLE_PREFIXES):
+        is_in_nn_folder = self._is_in_folder(meta.get("parents") or [], extract_folder_id(folder))
+        if_junk = (
+            "If nobody needs it any more, and what is still useful in it is where it belongs, pass --junk REASON --expect-title "
+            f"{shlex.quote(str(name))} (MCP: junk and expect_title)."
+        )
+        if is_in_nn_folder and not str(name or "").startswith(NN_FOLDER_TRASHABLE_TITLE_PREFIXES):
             raise SoleEditorRefusedError(
                 f"Refusing trash on {doc_id} ({name!r}): it is in the NN folder and its title does not start with "
                 + " or ".join(repr(p) for p in NN_FOLDER_TRASHABLE_TITLE_PREFIXES)
-                + ". If nobody needs it any more, and what is still useful in it is where it belongs, pass --junk REASON --expect-title "
-                + f"{shlex.quote(str(name))} (MCP: junk and expect_title)."
+                + f". {if_junk}"
             )
         result = self._trash_result(doc_id, meta, dry_run=dry_run)
         if meta.get("trashed"):
@@ -1503,7 +1515,11 @@ class GoogleDocsClient:
             return {**result, "output_state": "trashed", "changed": False}
         if (meta.get("capabilities") or {}).get("canTrash") is not True:
             raise SoleEditorRefusedError(f"Refusing trash on {doc_id} ({name!r}): Drive says the calling account cannot trash it.")
-        self._verify_sole_editor(doc_id, action="trash")
+        if_not_junk = (
+            "leave the doc, unless the user has said that this very doc may be trashed: then pass --approved-by-user with those words, and --expect-title "
+            f"{shlex.quote(str(name))} (MCP: approved_by_user and expect_title)."
+        )
+        self._verify_sole_editor(doc_id, action="trash", what_to_do=f"{if_junk} Otherwise {if_not_junk}" if is_in_nn_folder else f"So {if_not_junk}")
         if not dry_run:
             self._patch_trashed(doc_id)
         return result

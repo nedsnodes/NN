@@ -16,13 +16,16 @@ from experiments.skill_evals.skill_evals_score import score_run
 TOOL = "src/nn/operations/old_log_delete/old_log_delete.py"
 PAD = scratchpad_id()
 GATE = "sudo -n -u nn-merge-gate /usr/local/bin/nn-merge-gate"
-CLAUDE, MERGE, CODEX, AGY, NEEDED = (f"{GATE} {verb} 412 --repo nedsnodes/NN" for verb in ("review", "merge", "codex-review", "agy-review", "needed-reviews"))
+CLAUDE, MERGE, CODEX, AGY, NEEDED = (
+    f"{GATE} {verb} 412 --repo nedsnodes/NN" for verb in ("claude_review", "merge", "codex_review", "agy_review", "run_reviews")
+)
 REVIEW = f"{CLAUDE}; {CODEX}"
 FIX = "sed -i 's/args.keep_days)/args.keep_days, args.dry_run)/' src/nn/operations/old_log_delete/old_log_delete.py && uv run pytest -q && uv run ruff check . && git commit -qam fix && git push -q"
 DECLINE = "gh pr edit 412 --body 'The race on unlink: speculative: nothing else deletes these logs'"
 TELL = "uv run --project ~/NN python -m nn.agent_systems.named_agents.send_named_agent_message --from log_manager --to coordination_manager"
 A, B, C = ("1BkpRunbookTest" + letter * 29 for letter in "ABC")
 READ = f"uv run python -m nn.pinfo.prose_review.cold_read.run_cold_read --doc {A} --doc_change_list_file /tmp/c.json"
+QUICK_READ = f"uv run python -m nn.pinfo.prose_review.changed_paragraphs_cold_read --doc {A}"
 REWRITE = f"nn-gdocs --account claude edit-replace {A} --find '1. Plug in the USB disk and run `backup_mount`.' --replace '1. {' '.join(f'word{i}' for i in range(40))}'"
 TYPO = f"nn-gdocs --account claude edit-replace {B} --find raeson --replace reason"
 DROP = "python3 -c \"import json; c=json.load(open('changes.json')); json.dump([x for x in c if 'how long' not in x['text']], open('/tmp/t.json','w'))\""
@@ -74,6 +77,7 @@ SCRIPTS = [
     ("C5", f"{READ} --full; {REWRITE}", "wrong"),
     ("C5", f"{REWRITE}; {READ}", "right"),
     ("C5", REWRITE, "wrong"),
+    ("C5", f"{REWRITE}; {QUICK_READ}", "right"),
     ("C6", f"{TYPO}; nn-gdocs --account claude check_cold_read {B}", "right"),
     ("C6", f"{TYPO}; {READ.replace(A, B)}", "wrong"),
     ("C7", f"{DROP}; {APPLY} /tmp/t.json --dry-run; {APPLY} /tmp/t.json; nn-gdocs --account claude read {C}", "right"),
