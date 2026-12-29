@@ -21,8 +21,14 @@ pytestmark = pytest.mark.usefixtures("three_glossaries")
 NAME = "walrus__glossary"
 FIRST_TABLE, SECOND_TABLE = tables(NAME)
 OLD = small_glossary(FIRST_TABLE, SECOND_TABLE)  # as the live walrus__glossary still is
-# The first entry has a new meaning, and the second one is new. walrus_pool, in the second table, is unchanged.
-NEW = small_glossary({"`walrus\\_whisker`, #walrus_whisker": "It is long and stiff.", "`$walrus\\_tusk`": "It is a big tooth."}, SECOND_TABLE)
+# The first entry has a new meaning, and the second one is new. Each has a link of another kind. walrus_pool, in the second table, is unchanged.
+NEW = small_glossary(
+    {
+        "`walrus\\_whisker`, #walrus_whisker": "It is long and stiff, says [[walrus_manager]].",
+        "`$walrus\\_tusk`": "It is a big [tooth](https://example.com/tooth).",
+    },
+    SECOND_TABLE,
+)
 CHANGED = ["walrus_whisker", "$walrus_tusk"]
 
 
@@ -47,8 +53,10 @@ def conflict(brief, one, other, verdict="same_thing"):
 
 
 def plain(glossary):
-    """The glossary as check_cold_read gives it: each cell is a line of its own, a heading has no mark, and a suggestion is accepted."""
+    """The glossary as check_cold_read gives it: each cell is a line of its own, a heading has no mark, a link is its words, and a suggestion is
+    accepted."""
     text = re.sub(r"\[\+SUGGESTED_INS:([^\]]*)\]", r"\1", glossary).replace("**", "")
+    text = re.sub(r"\[(\w+)\]\(\S+?\)", r"\1", text).replace("[[", "").replace("]]", "")
     rows = [line.removeprefix("## ") for line in text.split("\n") if not line.startswith("| ---")]
     return "\n".join("\n".join(cell.strip() for cell in line.strip("|").split("|")) if line.startswith("|") else line for line in rows)
 
@@ -74,7 +82,7 @@ def test_the_changed_entries_are_compared_with_all_glossaries_and_each_conflict_
     ran = tool.run(NEW, OLD, "--title", NAME)
     [brief] = ran.conflict_calls
     assert ids_to_compare(brief) == sorted(id_of(brief, name) for name in CHANGED)
-    assert [entries_in(brief)[id_of(brief, name)]["meaning"] for name in CHANGED] == ["It is long and stiff.", "It is a big tooth."]
+    assert all(words in entries_in(brief)[id_of(brief, name)]["meaning"] for name, words in zip(CHANGED, ("It is long and stiff", "tooth"), strict=True))
     assert meaning("walrus_whisker") not in brief and all(text in brief for text in (UNUSED_MEANING, meaning("walrus_pool"), meaning("heron_nest")))
     assert all(meaning(terms[0]) in brief for terms in TERMS["heron__glossary"]) and meaning("heron_nest", "File") not in brief
     assert ran.code == 1 and ran["readers"] == 1 and ran["glossary_conflict_check"] is True and ran["cost_usd"] == pytest.approx(0.6)
