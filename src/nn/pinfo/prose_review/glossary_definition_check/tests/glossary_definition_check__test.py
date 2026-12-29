@@ -567,6 +567,7 @@ def test_it_writes_nothing_but_the_readers_system_prompt(tool, monkeypatch):
 # As a process, on a copy of the repo, with fake programs
 
 FOLDER = "src/nn/pinfo/prose_review/glossary_definition_check"
+AGY_SIGN_IN = ".gemini/antigravity-cli/antigravity-oauth-token-unified"
 CLAUDE = """#!{python}
 import json, os, re, sys
 with open({log!r}, "a") as log:
@@ -578,7 +579,9 @@ reply = json.dumps({{"output_state": "answered", "entries": entries, "answers": 
 print(json.dumps(json.loads({printed!r}) | {{"result": reply}}))
 """
 AGY = """#!{python}
-import json, os
+import json, os, pathlib
+for sign_in in [*pathlib.Path.home().glob({sign_in!r} + "*")] or [None]:
+    sign_in.write_text('{{"token": "another"}}')  # fails, and so logs no start, if agy got no sign-in
 with open({log!r}, "a") as log:
     print(json.dumps([os.getcwd(), os.listdir()]), file=log)
 """
@@ -592,17 +595,17 @@ def write_program(path, text):
 
 def run_copy(root, folder, *options):
     """Runs the command as a process. The nn-gdocs under its home is a fake that gives the glossary. On its PATH, claude answers everything right,
-    agy prints nothing, and there is no codex. The last value returned holds, by program, where each start of it began: the folder and what was in it."""
+    agy overwrites the sign-in in its own HOME and prints nothing, and there is no codex. The last value returned holds, by program, where each start of it began: the folder and what was in it."""
     home, programs, one = folder / "home", folder / "programs", case("#live")
     logs = {name: folder / f"{name}_starts" for name in ("claude", "agy")}
     covered = [shown["example"] for shown in one["examples"] if shown["covered"]]
     write_program(home / ".local/share/nn-gdocs-venv/bin/nn-gdocs", f"#!/bin/sh\ncat '{folder}/glossary.json'\n")
     write_program(programs / "claude", CLAUDE.format(python=sys.executable, log=str(logs["claude"]), covered=covered, printed=claude_output("")))
-    write_program(programs / "agy", AGY.format(python=sys.executable, log=str(logs["agy"])))
-    for signed_in in (".codex/auth.json", ".gemini/antigravity-cli/antigravity-oauth-token-unified"):  # codex and agy fail without them
+    write_program(programs / "agy", AGY.format(python=sys.executable, log=str(logs["agy"]), sign_in=AGY_SIGN_IN))
+    for signed_in in (".codex/auth.json", AGY_SIGN_IN):  # codex and agy fail without them
         (home / signed_in).parent.mkdir(parents=True, exist_ok=True)
         (home / signed_in).write_text("{}", encoding="utf-8")
-    (home / ".gemini/antigravity-cli/antigravity-oauth-token-unified-session").touch()  # agy can leave an empty one, which must not stop the others
+    (home / f"{AGY_SIGN_IN}-session").touch()  # agy can leave an empty one, which must not stop the others
     (folder / "glossary.json").write_text(json.dumps({"text": glossary(ROWS), "title": "NN Glossary"}), encoding="utf-8")
     (folder / "cases.json").write_text(json.dumps([one]), encoding="utf-8")
     env = {"PATH": f"{programs}:/usr/bin:/bin", "HOME": str(home), "PYTHONPATH": str(root / "src"), "PYTHONDONTWRITEBYTECODE": "1"}
@@ -623,6 +626,8 @@ def test_with_the_programs_of_the_readers(repo_copy, tmp_path):
     claude, agy = ({Path(where) for where, _ in starts[name]} for name in ("claude", "agy"))
     assert claude.isdisjoint(agy) and not any(where.is_relative_to(repo_copy) for where in claude | agy)
     assert [names for started in starts.values() for _, names in started if "AGENTS.md" in names] == []
+    sign_in = tmp_path / "home" / AGY_SIGN_IN
+    assert {path.name: path.read_bytes() for path in sign_in.parent.iterdir()} == {sign_in.name: b"{}", f"{sign_in.name}-session": b""}
 
 
 @pytest.mark.parametrize(
