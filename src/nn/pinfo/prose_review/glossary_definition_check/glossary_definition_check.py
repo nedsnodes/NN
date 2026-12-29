@@ -13,7 +13,8 @@ gets readers of its own, who don't know of the others:
       "examples": [the same as above]}]
 Without both, the wording in NN_glossary is tested, as if every pending suggestion there were accepted. To test a row's
 current wording while a suggestion waits, give that wording as definition. A term that isn't in NN_glossary yet, or that a
-suggestion there deletes or renames, also needs names, a list of all the ways it is written.
+suggestion there deletes or renames, also needs names, a list of all the ways it is written, and glossary, the name of the
+glossary that it goes in, unless that is NN_glossary. Readers see all glossaries that glossaries_list.json lists.
 
 For each wording, the output lists the examples that a reader got wrong or called unclear, and by reader what the entry
 means to it (explained), the words that can be taken in two ways, and the entries that it could be confused with. Nothing
@@ -42,15 +43,22 @@ from typing import Any, TextIO
 from nn.agent_systems.mini_agents.mini_agent_start.mini_agent_start import MiniAgentContextPack, MiniAgentSetup, read_mini_agent_setup, run_mini_agent_job
 from nn.common.command_frame__common import ToolArgumentParser, print_tool_output
 from nn.common.external_tool_wrapper__common import ExternalToolTypeError, read_external_tool_input
-from nn.common.nn_gdocs_run__common import run_nn_gdocs
+from nn.common.nn_gdocs_run__common import NN_GDOCS_TIMEOUT_S, run_nn_gdocs
 from nn.common.prompt_file__common import read_prompt_file
 from nn.pinfo.prose_review.cold_read.codex_reader_run import CODEX_MODEL_START, run_codex_reader
 from nn.pinfo.prose_review.glossary_definition_check.agy_reader_run import AGY_MODEL_START, run_agy_reader
 from nn.pinfo.prose_review.glossary_definition_check.glossary_rows import GlossaryRow, parse_glossary_row, show_link_words
-from nn.pinfo.prose_review.glossary_read__common import GLOSSARY_DOC_ID
+from nn.pinfo.prose_review.glossary_read__common import (
+    GLOSSARY_DOC_ID,
+    find_live_read,
+    read_glossaries_list,
+    read_live_glossary_doc,
+    read_more_glossary_ids,
+)
 from nn.pinfo.prose_review.suggestions_accept__common import accept_suggestions
 
 TOOL_NAME = "glossary_definition_check"
+NN_GLOSSARY = "NN_glossary"
 COMMAND = f"uv run --project ~/NN python -m nn.pinfo.prose_review.{TOOL_NAME}"
 FOLDER = Path(__file__).parent
 SETUP_FILES = {
@@ -68,7 +76,7 @@ READERS_AT_ONCE = 10
 EXIT_CODES = {"clean": 0, "planned": 0, "findings_listed": 1}
 
 JobRunner = Callable[..., dict[str, Any]]
-GlossaryPage = list[str | GlossaryRow]  # NN_glossary's lines, with each term's row read
+GlossaryPage = list[str | GlossaryRow]  # the lines of all glossaries, NN_glossary's first, with each term's row read
 
 
 class DefinitionCheckError(Exception):
@@ -98,6 +106,7 @@ class CaseInput:
     definition: str | None = None
     wordings: tuple[str, ...] | None = None
     names: tuple[str, ...] | None = None
+    glossary: str | None = None
 
 
 @dataclass(frozen=True)
@@ -107,6 +116,7 @@ class TermCase:
     definition: str | None
     wordings: tuple[str, ...] | None
     names: tuple[str, ...] | None
+    glossary: str | None  # where a new term goes; None is NN_glossary
 
 
 @dataclass(frozen=True)
@@ -179,10 +189,11 @@ def _read_case(item: Any) -> TermCase:
         # Else a caller whose new wording got lost would have the old one tested, and not notice.
         raise ExternalToolTypeError(f"{nulls[0]} is null; give it a value, or leave it out")
     examples = tuple(read_external_tool_input(Example, example) for example in given.examples)
-    case = TermCase(given.term, examples, given.definition, given.wordings, given.names)
+    case = TermCase(given.term, examples, given.definition, given.wordings, given.names, given.glossary)
     texts = [
         ("term", case.term),
         ("definition", case.definition),
+        ("glossary", case.glossary),
         *(("wordings", wording) for wording in case.wordings or ()),
         *(("names", name) for name in case.names or ()),
         *(("example", e.example) for e in case.examples),
@@ -210,6 +221,8 @@ def _check_wordings(case: TermCase) -> None:
 
 def _check_names(case: TermCase) -> None:
     if case.names is None:
+        if case.glossary is not None:
+            raise ExternalToolTypeError("glossary is only for a new term, which also needs names")
         return
     if case.term not in case.names:
         raise ExternalToolTypeError(f"names must hold the term itself, got {list(case.names)}")
@@ -225,11 +238,25 @@ def _check_names(case: TermCase) -> None:
 
 
 def read_glossary(home: Path, runner: Callable[..., subprocess.CompletedProcess]) -> GlossaryPage:
+    """All glossaries as one page, in which a line "# NAME" stands above each but NN_glossary."""
     text = run_nn_gdocs(["read", GLOSSARY_DOC_ID], account="claude", nn_gdocs=home / NN_GDOCS, run=runner).get("text")
     page = parse_glossary_page(accept_suggestions(text)) if isinstance(text, str) else []
     if not any(isinstance(line, GlossaryRow) for line in page):
         raise DefinitionCheckError(f"nn-gdocs read gave no row of a term for NN_glossary (doc {GLOSSARY_DOC_ID}). Look whether its tables have changed.")
+    others = read_glossaries_list()[1:]
+    ids, problem = read_more_glossary_ids(home) if others else ([], None)
+    with ThreadPoolExecutor(max_workers=READERS_AT_ONCE) as pool:
+        reads = list(pool.map(lambda doc_id: read_live_glossary_doc(doc_id, "claude", home / NN_GDOCS, runner, NN_GDOCS_TIMEOUT_S), ids))
+    for other in others:
+        read = find_live_read(other.name, reads, problem)
+        if read.problem:
+            raise DefinitionCheckError(f"can't read {other.name} from its Google Doc: {read.problem}")
+        page += [_glossary_heading(other.name), *parse_glossary_page(read.text)]
     return page
+
+
+def _glossary_heading(name: str) -> str:
+    return f"# {name}"
 
 
 def parse_glossary_page(text: str) -> GlossaryPage:
@@ -262,10 +289,10 @@ def check_terms(cases: Sequence[TermCase], page: GlossaryPage) -> None:
         if case.term in tested:
             problems.append(f"{case.term} stands in the cases twice, perhaps under another of its names. Put all its examples in one object.")
         elif row and case.names:
-            problems.append(f"{case.term} has names, but NN_glossary already has the row {', '.join(row.names)}. Leave names out.")
+            problems.append(f"{case.term} has names, but there already is the row {', '.join(row.names)}. Leave names out.")
         elif not names:
             problems.append(
-                f"{case.term} has no row in NN_glossary. Write the term exactly as its row does, with its #, $ or __. "
+                f"{case.term} has no row in a glossary. Write the term exactly as its row does, with its #, $ or __. "
                 "For a new term, give names, and definition or wordings."
             )
         elif row is None:
@@ -274,30 +301,35 @@ def check_terms(cases: Sequence[TermCase], page: GlossaryPage) -> None:
                     problems.append(f"{case.term} is new, but one of its names, {name}, already belongs to {', '.join(other.names)}. Correct {name} in names.")
                 elif name in tested:
                     problems.append(f"the name {name} is given to two terms, {tested[name]} and {case.term}. Correct names.")
+        if case.glossary and case.glossary != NN_GLOSSARY and _glossary_heading(case.glossary) not in page:
+            problems.append(f"{case.term} has the glossary {case.glossary}, which glossaries_list.json doesn't list. Correct glossary.")
         tested |= {name: case.term for name in names if name not in tested}
     if problems:
         raise DefinitionCheckError(*problems)
 
 
 def put_in_definitions(cases: Sequence[TermCase], definitions: Mapping[str, str], page: GlossaryPage) -> GlossaryPage:
-    """The page with these definitions, by term, in place of the old ones, and the new terms' rows right below the first table's last row."""
-    changed, new_rows = list(page), []
+    """The page with these definitions, by term, in place of the old ones, and each new term's row right below the last row of its glossary's first table."""
+    changed = list(page)
+    new_rows: dict[str, list[GlossaryRow]] = {}  # by the glossary's name
     for case in cases:
         if case.term not in definitions:
             continue
         meaning = " ".join(definitions[case.term].split())  # a line break would end the row
         row = find_row(case.term, page)
         if row is None:
-            new_rows.append(GlossaryRow(case.names or (), meaning))
+            new_rows.setdefault(case.glossary or NN_GLOSSARY, []).append(GlossaryRow(case.names or (), meaning))
         else:
             changed[page.index(row)] = replace(row, meaning=meaning)
-    end = _find_first_table_end(page)
-    return [*changed[:end], *new_rows, *changed[end:]]
+    for glossary, rows in new_rows.items():
+        end = _find_first_table_end(changed, 0 if glossary == NN_GLOSSARY else changed.index(_glossary_heading(glossary)))
+        changed[end:end] = rows
+    return changed
 
 
-def _find_first_table_end(page: GlossaryPage) -> int:
+def _find_first_table_end(page: GlossaryPage, start: int) -> int:
     """The place after its last row. A row whose deletion is suggested is an empty line, so an empty line doesn't end the table."""
-    end = next(place for place, line in enumerate(page) if isinstance(line, GlossaryRow))
+    end = next(place for place, line in enumerate(page[start:], start) if isinstance(line, GlossaryRow))
     for place, line in enumerate(page[end:], end + 1):
         if isinstance(line, GlossaryRow):
             end = place

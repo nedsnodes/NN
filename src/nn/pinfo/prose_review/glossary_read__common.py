@@ -112,11 +112,11 @@ def find_live_read(name: str, reads: Sequence[LiveRead], problem: str | None) ->
     return LiveRead(problem="; ".join(problems) or f"no doc in {MORE_GLOSSARY_IDS_KEY} of nn-agents.json has the title {name}")
 
 
-def read_live_glossary_doc(doc_id: str, account: str, nn_gdocs: Path, runner: Runner) -> LiveRead:
+def read_live_glossary_doc(doc_id: str, account: str, nn_gdocs: Path, runner: Runner, timeout_s: float = LIVE_READ_TIMEOUT_S) -> LiveRead:
     # Without --link_addresses, nn-gdocs now and then lists the whole NN folder first, for the links' titles, which takes 4 seconds.
     command = ["read", doc_id, "--link_addresses"]
     try:
-        output = run_nn_gdocs(command, account=account, nn_gdocs=nn_gdocs, timeout_s=LIVE_READ_TIMEOUT_S, run=runner)
+        output = run_nn_gdocs(command, account=account, nn_gdocs=nn_gdocs, timeout_s=timeout_s, run=runner)
     except NnGdocsError as error:
         return LiveRead(problem=str(error))
     title, text = output.get("title"), output.get("text")

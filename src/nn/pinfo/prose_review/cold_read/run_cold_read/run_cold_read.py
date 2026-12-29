@@ -345,7 +345,9 @@ def build_full_read_fields(snapshot: dict, session_id: str | None) -> dict:
 def read_cold_read_target(args: argparse.Namespace, *, runner: Runner, nn_gdocs_bin: Path) -> ColdReadTarget:
     if args.file:
         text = args.file.read_text(encoding="utf-8")
-        return ColdReadTarget(text=text, doc=None, title=args.title or args.file.name.removesuffix(".md"), revision_id=None, owner=find_text_owner(text, os.environ))
+        return ColdReadTarget(
+            text=text, doc=None, title=args.title or args.file.name.removesuffix(".md"), revision_id=None, owner=find_text_owner(text, os.environ)
+        )
     data = _run_nn_gdocs(["read", args.doc, "--link_addresses"], "text", args, runner=runner, nn_gdocs_bin=nn_gdocs_bin)
     text, suggested = accepted_visible_text(data["text"], data.get("suggestions"))
     return ColdReadTarget(

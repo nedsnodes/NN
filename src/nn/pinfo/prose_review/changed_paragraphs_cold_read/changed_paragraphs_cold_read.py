@@ -4,7 +4,8 @@ Usage:
     uv run python -m nn.pinfo.prose_review.changed_paragraphs_cold_read --file NEW [--old_file OLD] [--title TITLE] [--dry_run]
 
 Fresh AI readers see each changed paragraph with the one above and the one below, its section heading, the page's title and
-NN_glossary (live from its Google Doc if it can be read), and nothing else. They report where a careful reader could take a wrong meaning or do the wrong thing. A
+NN_glossary, with the glossary of the subsystem of the page's owner if it has one, and nothing else. The owner is the one in NEW's
+header, or else the named agent that runs the command. They report where a careful reader could take a wrong meaning or do the wrong thing. A
 paragraph is a line with a letter or digit. If the changed paragraphs hold a name that is nowhere on origin/main, one more reader
 checks the new names against naming__AA. Without --old_file, every paragraph counts as changed. The page's header is left out.
 To compare a file with its version on main:
