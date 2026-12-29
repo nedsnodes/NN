@@ -18,7 +18,7 @@ from zoneinfo import ZoneInfo
 from nn.agent_systems.named_agents.send_named_agent_message import run_send_named_agent_message
 from nn.common.nn_gdocs_run__common import NnGdocsError, Runner, run_nn_gdocs
 from nn.common.prompt_file__common import read_prompt_file
-from nn.pinfo.prose_review.reader_report.report_records import (
+from nn.pinfo.prose_review.reader_report.report_records__common import (
     GROUPS,
     RECORDS_FOLDER,
     DistinctReport,
@@ -143,6 +143,8 @@ class Sending:
             return None
         if doc.get("output_state") != "ok" or not doc.get("document_id"):
             raise NnGdocsError(f"nn-gdocs gave the output_state {doc.get('output_state')}: {'; '.join(doc.get('reasons') or [])}")
+        if doc.get("drive_values_error"):  # the text could be read, but not whose it is
+            raise NnGdocsError(f"nn-gdocs doesn't know its owner: {doc['drive_values_error']}")
         return FoundDoc(doc.get("title") or where, doc["document_id"], doc.get("owner") or "")
 
     def _count_room(self, distinct: list[DistinctReport], records: Records) -> Counter[Group]:

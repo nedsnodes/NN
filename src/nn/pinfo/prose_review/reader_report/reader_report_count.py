@@ -12,7 +12,7 @@ from typing import Any
 
 from nn.common.nn_agents_config__common import nn_agents_config_path, read_nn_agents_config
 from nn.pinfo.prose_review.reader_report.reader_report__common import Window, half_of_session
-from nn.pinfo.prose_review.reader_report.report_records import GROUPS, join_same_reports, open_records, read_reports
+from nn.pinfo.prose_review.reader_report.report_records__common import GROUPS, join_same_reports, open_records, read_reports
 
 TRIAL_AGENT = "nn-lifecycle-trial"  # started by tests, so it isn't in the trial
 

@@ -27,7 +27,7 @@ from nn import log_unusual_event
 from nn.common.command_frame__common import ToolArgumentParser, print_tool_output
 from nn.common.transcript_read__common import hide_secrets
 from nn.pinfo.prose_review.reader_report.reader_report__common import half_of_session, read_window
-from nn.pinfo.prose_review.reader_report.report_places import PAGE, NoSuchFileError, find_place, find_place_owner
+from nn.pinfo.prose_review.reader_report.report_places__common import PAGE, NoSuchFileError, find_place, find_place_owner
 
 TOOL_NAME = "reader_report"
 COMMAND = f"uv run --project ~/NN python -m nn.pinfo.prose_review.{TOOL_NAME}"
@@ -103,7 +103,7 @@ def _refuse(state: str, *reasons: str) -> dict[str, Any]:
 
 
 def record_decision(ids: list[str], decision: str, reason: str | None, home: Path) -> dict[str, Any]:
-    from nn.pinfo.prose_review.reader_report.report_records import Records, open_records
+    from nn.pinfo.prose_review.reader_report.report_records__common import Records, open_records
 
     unknown: list[str] = []
 

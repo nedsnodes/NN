@@ -12,7 +12,7 @@ from typing import Any
 
 from nn.common.json_file__common import read_JSON_file
 from nn.common.program_run_log__common import EVENTS_FOLDER
-from nn.pinfo.prose_review.reader_report.report_places import CODE, PAGE, normalize_text
+from nn.pinfo.prose_review.reader_report.report_places__common import CODE, PAGE, normalize_text
 from nn.pinfo.prose_review.records_file__common import RecordsFile
 from nn.tools.unusual_events.unusual_events__common import read_events
 
