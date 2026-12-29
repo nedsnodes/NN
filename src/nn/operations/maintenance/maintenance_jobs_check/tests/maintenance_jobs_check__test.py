@@ -241,25 +241,26 @@ def test_each_kind_of_problem_is_told_once(box: NedBox, break_it: Callable[[NedB
     assert box.new_problems() == []
 
 
-UNREADABLE: dict[str, Callable[[NedBox], object]] = {
-    "timers that aren't JSON": lambda box: box.failures.update({"systemctl": (0, "no JSON")}),
-    "systemctl fails": lambda box: box.failures.update({"systemctl": (1, "")}),
-    "systemctl hangs": lambda box: box.failures.update({"systemctl": subprocess.TimeoutExpired("systemctl", 60)}),
-    "no git": lambda box: box.failures.update({"git": FileNotFoundError("git")}),
-    "a Mac status without a time": lambda box: box.write(box.mac / "mac-status.txt", "nothing"),
-    "a test log that isn't JSON": lambda box: box.write(box.all_tests, "{half"),
-    "a test log without a time": lambda box: box.write(box.all_tests, "{}"),
-    "a push log that isn't UTF-8": lambda box: (box.mac / "logs/mac-transcripts-push.log").write_bytes(b"\xff\n"),
-    "no push log": lambda box: (box.mac / "logs/mac-transcripts-push.log").unlink(),
-    "a sweep that isn't JSON": lambda box: box.write(box.own / "transcript-sweep.jsonl", "{half"),
+# What can't be looked at, and a word that names it.
+UNREADABLE: dict[str, tuple[Callable[[NedBox], object], str]] = {
+    "timers that aren't JSON": (lambda box: box.failures.update({"systemctl": (0, "no JSON")}), "timer"),
+    "systemctl fails": (lambda box: box.failures.update({"systemctl": (1, "")}), "timer"),
+    "systemctl hangs": (lambda box: box.failures.update({"systemctl": subprocess.TimeoutExpired("systemctl", 60)}), "timer"),
+    "no git": (lambda box: box.failures.update({"git": FileNotFoundError("git")}), "worktree"),
+    "a Mac status without a time": (lambda box: box.write(box.mac / "mac-status.txt", "nothing"), "mac-status.txt"),
+    "a test log that isn't JSON": (lambda box: box.write(box.all_tests, "{half"), "test"),
+    "a test log without a time": (lambda box: box.write(box.all_tests, "{}"), "test"),
+    "a push log that isn't UTF-8": (lambda box: (box.mac / "logs/mac-transcripts-push.log").write_bytes(b"\xff\n"), "mac-transcripts-push.log"),
+    "no push log": (lambda box: (box.mac / "logs/mac-transcripts-push.log").unlink(), "mac-transcripts-push.log"),
+    "a sweep that isn't JSON": (lambda box: box.write(box.own / "transcript-sweep.jsonl", "{half"), "transcript-sweep.jsonl"),
 }
 
 
-@pytest.mark.parametrize("break_it", UNREADABLE.values(), ids=UNREADABLE.keys())
-def test_what_cannot_be_looked_at_is_a_problem_and_the_rest_is_still_checked(box: NedBox, break_it: Callable[[NedBox], object]) -> None:
+@pytest.mark.parametrize(("break_it", "name"), UNREADABLE.values(), ids=UNREADABLE.keys())
+def test_what_cannot_be_looked_at_is_a_problem_and_the_rest_is_still_checked(box: NedBox, break_it: Callable[[NedBox], object], name: str) -> None:
     break_it(box)
     alone = box.check("--dry-run")[1]["problems"]
-    assert alone
+    assert any(name in problem for problem in alone), alone
     box.timers.pop("nn-digest.timer")
     box.btrbk_success(5)
     box.fetch(50)
