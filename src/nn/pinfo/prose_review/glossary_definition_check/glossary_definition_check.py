@@ -1,4 +1,4 @@
-"""Test whether definitions in NN_glossary are clear: three fresh AI readers apply each one to examples.
+"""Test whether definitions in NN_glossary are clear: one fresh AI reader each from Claude, OpenAI and Google explains them and applies them to examples.
 
 Usage:
     uv run --project ~/NN python -m nn.pinfo.prose_review.glossary_definition_check --cases CASES [--dry_run]
@@ -7,12 +7,20 @@ CASES is a JSON file, or - for stdin: a list with one object for each term. This
     [{"term": "#live", "definition": "The user approved it, and all of it is running. one_of doc_readiness.",
       "examples": [{"example": "The user approved a doc, and all that it describes runs. Is #live right?", "covered": true},
                    {"example": "Nobody has asked the user about a new doc yet. Is #live right?", "covered": false}]}]
-Without definition, the wording in NN_glossary is tested, as if every pending suggestion there were accepted. To test a
-row's current wording while a suggestion waits, give that wording as definition. A term that isn't in NN_glossary yet, or
-that a suggestion there deletes or renames, also needs names, a list of all the ways it is written. The output lists each
-example that a reader got wrong or called unclear.
-The cause can be an unclear definition, a mistaken right answer or a slip of the reader: if two or three readers got it
-wrong, look first at the definition and the right answer. prose_review__contract, section 4, says the rest.
+To choose between two to five wordings of one term, give wordings instead of definition, and no second term. Each wording
+gets readers of its own, who don't know of the others:
+    [{"term": "#live", "wordings": ["The user approved it, and all of it is running.", "Approved by the user, and in use."],
+      "examples": [the same as above]}]
+Without both, the wording in NN_glossary is tested, as if every pending suggestion there were accepted. To test a row's
+current wording while a suggestion waits, give that wording as definition. A term that isn't in NN_glossary yet, or that a
+suggestion there deletes or renames, also needs names, a list of all the ways it is written.
+
+For each wording, the output lists the examples that a reader got wrong or called unclear, and by reader what the entry
+means to it (explained), the words that can be taken in two ways, and the entries that it could be confused with. Nothing
+judges the explanations: read whether they say what you mean. Words that all three readers name deserve the most attention.
+A wrong answer can come from an unclear definition, a mistaken right answer or a slip of the reader. If one reader alone
+got an example wrong, test that wording once more. A run takes about a minute, and one wording costs about $0.30 at list
+prices. prose_review__contract, section 4, says the rest.
 """
 
 from __future__ import annotations
@@ -25,7 +33,7 @@ import subprocess
 import sys
 import tempfile
 from collections import Counter
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, replace
 from pathlib import Path
@@ -36,22 +44,31 @@ from nn.common.command_frame__common import ToolArgumentParser, print_tool_outpu
 from nn.common.external_tool_wrapper__common import ExternalToolTypeError, read_external_tool_input
 from nn.common.nn_gdocs_run__common import run_nn_gdocs
 from nn.common.prompt_file__common import read_prompt_file
-from nn.pinfo.prose_review.glossary_definition_check.glossary_rows import GlossaryRow, find_needed_rows, read_glossary_rows
+from nn.pinfo.prose_review.cold_read.codex_reader_run import CODEX_MODEL_START, run_codex_reader
+from nn.pinfo.prose_review.glossary_definition_check.agy_reader_run import AGY_MODEL_START, run_agy_reader
+from nn.pinfo.prose_review.glossary_definition_check.glossary_rows import GlossaryRow, parse_glossary_row, show_link_words
 from nn.pinfo.prose_review.glossary_read__common import GLOSSARY_DOC_ID
+from nn.pinfo.prose_review.suggestions_accept__common import accept_suggestions
 
 TOOL_NAME = "glossary_definition_check"
 COMMAND = f"uv run --project ~/NN python -m nn.pinfo.prose_review.{TOOL_NAME}"
 FOLDER = Path(__file__).parent
-SETUP_FILE = FOLDER / "glossary_definition_check__mini_agent_setup.json"
+SETUP_FILES = {
+    "claude": FOLDER / "glossary_definition_check_claude__mini_agent_setup.json",
+    "codex": FOLDER / "glossary_definition_check_codex__mini_agent_setup.json",
+    "agy": FOLDER / "glossary_definition_check_agy__mini_agent_setup.json",
+}
 PROMPT_FILE = FOLDER / "glossary_definition_check__prompt.md"
+SYSTEM_PROMPT_FILE = FOLDER / "glossary_definition_check_reader__prompt.md"
 NN_GDOCS = Path(".local/share/nn-gdocs-venv/bin/nn-gdocs")  # in the home folder
 PACK_FOLDER = Path(".local/state/nn-agents/mini-agent-packs")  # in the home folder
 MAX_BATCH_TERMS = 8
-READERS = 3
+MIN_WORDINGS, MAX_WORDINGS = 2, 5
 READERS_AT_ONCE = 10
 EXIT_CODES = {"clean": 0, "planned": 0, "findings_listed": 1}
 
 JobRunner = Callable[..., dict[str, Any]]
+GlossaryPage = list[str | GlossaryRow]  # NN_glossary's lines, with each term's row read
 
 
 class DefinitionCheckError(Exception):
@@ -79,6 +96,7 @@ class CaseInput:
     term: str
     examples: tuple[object, ...]
     definition: str | None = None
+    wordings: tuple[str, ...] | None = None
     names: tuple[str, ...] | None = None
 
 
@@ -87,19 +105,45 @@ class TermCase:
     term: str
     examples: tuple[Example, ...]
     definition: str | None
+    wordings: tuple[str, ...] | None
     names: tuple[str, ...] | None
 
 
 @dataclass(frozen=True)
+class TestedEntry:
+    case: TermCase
+    definition: str  # as the readers see it
+
+
+@dataclass(frozen=True)
 class Batch:
+    """What one reader of each company gets."""
+
+    label: str  # for messages: the terms, or which wording of the term it is
     brief: str
-    examples: dict[str, tuple[str, Example]]  # by id: the term and the example
+    entries: tuple[TestedEntry, ...]
+    examples: dict[str, tuple[str, int]]  # by the id in the brief: the term, and the example's place in its case
+    is_wording: bool
+
+
+@dataclass(frozen=True)
+class ExampleAnswer:
+    covered: bool
+    unclear: str | None
+
+
+@dataclass(frozen=True)
+class Explanation:
+    explained: str
+    two_meanings: list[dict[str, Any]]
+    confused_with: list[dict[str, Any]]
 
 
 @dataclass(frozen=True)
 class ReaderAnswer:
-    covered: bool
-    unclear: str | None
+    explanations: dict[str, Explanation]  # by term
+    answers: dict[tuple[str, int], ExampleAnswer]  # by the term and the example's place in its case
+    warnings: list[str]
 
 
 # --- The cases ---
@@ -118,7 +162,12 @@ def read_cases(source: str, stdin: TextIO) -> list[TermCase]:
             cases.append(_read_case(item))
         except ExternalToolTypeError as error:
             term = item.get("term") if isinstance(item, dict) else None
-            problems.append(f"case {number}{f' ({term})' if term else ''}: {error}")
+            problems.append(f"case {number}{f' ({term})' if isinstance(term, str) and term.strip() else ''}: {error}")
+    problems += [
+        f"{case.term} has wordings, so it must be the only term in the cases. Test the other terms in a run of their own."
+        for case in cases
+        if case.wordings and len(data) > 1
+    ]
     if problems:
         raise DefinitionCheckError(*problems)
     return cases
@@ -129,10 +178,12 @@ def _read_case(item: Any) -> TermCase:
     if nulls := [name for name, value in item.items() if value is None]:
         # Else a caller whose new wording got lost would have the old one tested, and not notice.
         raise ExternalToolTypeError(f"{nulls[0]} is null; give it a value, or leave it out")
-    case = TermCase(given.term, tuple(read_external_tool_input(Example, example) for example in given.examples), given.definition, given.names)
+    examples = tuple(read_external_tool_input(Example, example) for example in given.examples)
+    case = TermCase(given.term, examples, given.definition, given.wordings, given.names)
     texts = [
         ("term", case.term),
         ("definition", case.definition),
+        *(("wordings", wording) for wording in case.wordings or ()),
         *(("names", name) for name in case.names or ()),
         *(("example", e.example) for e in case.examples),
     ]
@@ -140,133 +191,286 @@ def _read_case(item: Any) -> TermCase:
         raise ExternalToolTypeError(f"{blank[0]} holds an empty text")
     if {example.covered for example in case.examples} != {True, False}:
         raise ExternalToolTypeError("examples needs at least one example that is covered and one that isn't")
-    if case.names is not None and case.term not in case.names:
-        raise ExternalToolTypeError(f"names must hold the term itself, got {list(case.names)}")
-    if case.names is not None and case.definition is None:
-        raise ExternalToolTypeError("a term with names needs a definition")
+    _check_wordings(case)
+    _check_names(case)
     return case
+
+
+def _check_wordings(case: TermCase) -> None:
+    given = case.wordings or (() if case.definition is None else (case.definition,))
+    if case.wordings is not None and case.definition is not None:
+        raise ExternalToolTypeError("give definition or wordings, not both")
+    if case.wordings is not None and not MIN_WORDINGS <= len(case.wordings) <= MAX_WORDINGS:
+        raise ExternalToolTypeError(f"wordings needs {MIN_WORDINGS} to {MAX_WORDINGS} wordings, got {len(case.wordings)}; give a single one as definition")
+    if any("|" in wording for wording in given):
+        raise ExternalToolTypeError("a wording holds a |, which would break its row in NN_glossary's table")
+    if len({"".join(wording.split()) for wording in given}) < len(given):
+        raise ExternalToolTypeError("two of the wordings are the same, apart from spaces and line breaks; leave one out")
+
+
+def _check_names(case: TermCase) -> None:
+    if case.names is None:
+        return
+    if case.term not in case.names:
+        raise ExternalToolTypeError(f"names must hold the term itself, got {list(case.names)}")
+    if case.definition is None and case.wordings is None:
+        raise ExternalToolTypeError("a term with names needs definition or wordings")
+    if broken := [name for name in case.names if any(sign in name for sign in "|,\n\r\x0b")]:
+        raise ExternalToolTypeError(f"the name {broken[0]!r} holds a |, a comma or a line break; give each name as a text of its own in names")
+    if twice := [name for name, count in Counter(case.names).items() if count > 1]:
+        raise ExternalToolTypeError(f"{twice[0]} stands twice in names")
 
 
 # --- The glossary ---
 
 
-def read_glossary(home: Path, runner: Callable[..., subprocess.CompletedProcess]) -> list[GlossaryRow]:
+def read_glossary(home: Path, runner: Callable[..., subprocess.CompletedProcess]) -> GlossaryPage:
     text = run_nn_gdocs(["read", GLOSSARY_DOC_ID], account="claude", nn_gdocs=home / NN_GDOCS, run=runner).get("text")
-    rows = read_glossary_rows(text) if isinstance(text, str) else []
-    if not rows:
+    page = parse_glossary_page(accept_suggestions(text)) if isinstance(text, str) else []
+    if not any(isinstance(line, GlossaryRow) for line in page):
         raise DefinitionCheckError(f"nn-gdocs read gave no row of a term for NN_glossary (doc {GLOSSARY_DOC_ID}). Look whether its tables have changed.")
-    return rows
+    return page
 
 
-def put_cases_in_rows(cases: Sequence[TermCase], rows: Sequence[GlossaryRow]) -> tuple[list[GlossaryRow], list[GlossaryRow]]:
-    """All rows with the wordings to test in place of the old ones, and new terms at the end; and each case's own row."""
-    table, places, problems = list(rows), [], []
+def parse_glossary_page(text: str) -> GlossaryPage:
+    """The text's lines, with only the words of each link. A row without names is left out: its term is deleted by a suggestion."""
+    page: GlossaryPage = []
+    for line in show_link_words(text).split("\n"):
+        row = parse_glossary_row(line)
+        if row is None:
+            page.append(line)
+        elif row.names:
+            page.append(replace(row, meaning=row.meaning.replace("\x0b", " ")))  # a line break in the cell
+    return page
+
+
+def show_glossary_page(page: GlossaryPage) -> str:
+    return "\n".join(line if isinstance(line, str) else f"| {', '.join(line.names)} | {line.meaning} |" for line in page)
+
+
+def find_row(term: str, page: GlossaryPage) -> GlossaryRow | None:
+    return next((line for line in page if isinstance(line, GlossaryRow) and term in line.names), None)
+
+
+def check_terms(cases: Sequence[TermCase], page: GlossaryPage) -> None:
+    """Raise DefinitionCheckError unless each case is about another term, which has a row, or names that no other term has."""
+    problems = []
+    tested: dict[str, str] = {}  # each name of the terms so far, with the term as its case writes it
     for case in cases:
-        place = next((place for place, row in enumerate(table) if case.term in row.names), None)
-        taken = next(((name, row) for row in table for name in case.names or () if name in row.names), None)
-        if place is None and case.names is None:
-            problems.append(
-                f"{case.term} has no row in NN_glossary. Write the term exactly as its row does, with its #, $ or __. For a new term, give names and definition."
-            )
-        elif place in places:
+        row = find_row(case.term, page)
+        names = row.names if row else case.names or ()
+        if case.term in tested:
             problems.append(f"{case.term} stands in the cases twice, perhaps under another of its names. Put all its examples in one object.")
-        elif place is None and taken is not None:
-            name, row = taken
-            problems.append(f"{case.term} is new, but one of its names, {name}, already belongs to {', '.join(row.names)}. Correct {name} in names.")
-        elif place is None:
-            places.append(len(table))
-            table.append(GlossaryRow(case.names, _show_in_one_line(case.definition)))
-        elif case.names is not None:
-            problems.append(f"{case.term} has names, but NN_glossary already has the row {', '.join(table[place].names)}. Leave names out.")
-        else:
-            places.append(place)
-            if case.definition is not None:
-                table[place] = replace(table[place], meaning=_show_in_one_line(case.definition))
+        elif row and case.names:
+            problems.append(f"{case.term} has names, but NN_glossary already has the row {', '.join(row.names)}. Leave names out.")
+        elif not names:
+            problems.append(
+                f"{case.term} has no row in NN_glossary. Write the term exactly as its row does, with its #, $ or __. "
+                "For a new term, give names, and definition or wordings."
+            )
+        elif row is None:
+            for name in names:
+                if other := find_row(name, page):
+                    problems.append(f"{case.term} is new, but one of its names, {name}, already belongs to {', '.join(other.names)}. Correct {name} in names.")
+                elif name in tested:
+                    problems.append(f"the name {name} is given to two terms, {tested[name]} and {case.term}. Correct names.")
+        tested |= {name: case.term for name in names if name not in tested}
     if problems:
         raise DefinitionCheckError(*problems)
-    return table, [table[place] for place in places]
 
 
-def _show_in_one_line(text: str) -> str:
-    return " ".join(text.split())
+def put_in_definitions(cases: Sequence[TermCase], definitions: Mapping[str, str], page: GlossaryPage) -> GlossaryPage:
+    """The page with these definitions, by term, in place of the old ones, and the new terms' rows right below the first table's last row."""
+    changed, new_rows = list(page), []
+    for case in cases:
+        if case.term not in definitions:
+            continue
+        meaning = " ".join(definitions[case.term].split())  # a line break would end the row
+        row = find_row(case.term, page)
+        if row is None:
+            new_rows.append(GlossaryRow(case.names or (), meaning))
+        else:
+            changed[page.index(row)] = replace(row, meaning=meaning)
+    end = _find_first_table_end(page)
+    return [*changed[:end], *new_rows, *changed[end:]]
+
+
+def _find_first_table_end(page: GlossaryPage) -> int:
+    """The place after its last row. A row whose deletion is suggested is an empty line, so an empty line doesn't end the table."""
+    end = next(place for place, line in enumerate(page) if isinstance(line, GlossaryRow))
+    for place, line in enumerate(page[end:], end + 1):
+        if isinstance(line, GlossaryRow):
+            end = place
+        elif line.strip():
+            break
+    return end
 
 
 # --- The briefs ---
 
 
-def build_batches(cases: Sequence[TermCase], rows: Sequence[GlossaryRow]) -> list[Batch]:
-    table, tested = put_cases_in_rows(cases, rows)
-    return [
-        _build_batch(cases[start : start + MAX_BATCH_TERMS], tested[start : start + MAX_BATCH_TERMS], table) for start in range(0, len(cases), MAX_BATCH_TERMS)
-    ]
+def build_batches(cases: Sequence[TermCase], page: GlossaryPage) -> list[Batch]:
+    check_terms(cases, page)
+    if wordings := cases[0].wordings:
+        term = cases[0].term
+        return [
+            _build_batch(cases, put_in_definitions(cases, {term: wording}, page), f"wording {number} of {term}", is_wording=True)
+            for number, wording in enumerate(wordings, 1)
+        ]
+    page = put_in_definitions(cases, {case.term: case.definition for case in cases if case.definition is not None}, page)
+    parts = [cases[start : start + MAX_BATCH_TERMS] for start in range(0, len(cases), MAX_BATCH_TERMS)]
+    return [_build_batch(part, page, ", ".join(case.term for case in part), is_wording=False) for part in parts]
 
 
-def _build_batch(cases: Sequence[TermCase], tested: Sequence[GlossaryRow], table: Sequence[GlossaryRow]) -> Batch:
-    needed = {row for own_row in tested for row in find_needed_rows(own_row, table)}
-    examples = [(case.term, example) for case in cases for example in _shuffle(case)]
-    by_id = {str(number): example for number, example in enumerate(examples, 1)}
-    definitions = "\n".join(f"- {', '.join(row.names)}: {row.meaning}" for row in table if row in needed)
-    shown = "\n".join(f"{id_}: {json.dumps({'term': term, 'example': example.example}, ensure_ascii=False)}" for id_, (term, example) in by_id.items())
-    return Batch(read_prompt_file(PROMPT_FILE, definitions=definitions, examples=shown), by_id)
+def _build_batch(cases: Sequence[TermCase], page: GlossaryPage, label: str, *, is_wording: bool) -> Batch:
+    entries = tuple(TestedEntry(case, row.meaning) for case in cases if (row := find_row(case.term, page)))
+    places = {str(number): place for number, place in enumerate((place for case in cases for place in _shuffle_examples(case)), 1)}
+    texts = {(case.term, number): example.example for case in cases for number, example in enumerate(case.examples)}
+    shown = [f"{id_}: {json.dumps({'term': place[0], 'example': texts[place]}, ensure_ascii=False)}" for id_, place in places.items()]
+    brief = read_prompt_file(PROMPT_FILE, terms=", ".join(case.term for case in cases), glossary=show_glossary_page(page), examples="\n".join(shown))
+    return Batch(label, brief, entries, places, is_wording)
 
 
-def _shuffle(case: TermCase) -> list[Example]:
+def _shuffle_examples(case: TermCase) -> list[tuple[str, int]]:
     """In an order that is the same in every run, so that a changed answer comes from a changed wording."""
-    return random.Random(case.term).sample(case.examples, len(case.examples))
+    places = [(case.term, number) for number in range(len(case.examples))]
+    return random.Random(case.term).sample(places, len(places))
 
 
 # --- The readers ---
 
 
-def read_reader_setup() -> tuple[MiniAgentSetup, MiniAgentContextPack]:
-    """The readers' setup, and their whole system prompt: one sentence, because a reader must know nothing of NN but the definitions."""
-    setup = read_mini_agent_setup(SETUP_FILE)
-    text = read_prompt_file(FOLDER / setup.files[0]) + "\n"
-    return setup, MiniAgentContextPack(text=text, sha256=hashlib.sha256(text.encode("utf-8")).hexdigest())
+def read_system_prompt() -> MiniAgentContextPack:
+    """The readers' whole system prompt: one sentence, because a reader must know nothing of NN but the glossary."""
+    text = read_prompt_file(SYSTEM_PROMPT_FILE) + "\n"
+    return MiniAgentContextPack(text=text, sha256=hashlib.sha256(text.encode("utf-8")).hexdigest())
 
 
-def ask_readers(batches: Sequence[Batch], setup: MiniAgentSetup, pack: MiniAgentContextPack, home: Path, job_runner: JobRunner) -> list[list[dict[str, Any]]]:
-    """For each batch, the records of its readers."""
+def run_reader(setup: MiniAgentSetup, pack: MiniAgentContextPack, brief: str, *, cwd: Path, pack_dir: Path) -> dict[str, Any]:
+    """Run one reader with the program of its model's company. Its whole reply is in the record's result."""
+    if setup.model.startswith(CODEX_MODEL_START):
+        return run_codex_reader(setup, pack, brief, cwd=cwd)
+    if setup.model.startswith(AGY_MODEL_START):
+        return run_agy_reader(setup, pack, brief, cwd=cwd)
+    return run_mini_agent_job(setup, pack, brief, cwd=cwd, pack_dir=pack_dir)
 
-    def ask(brief: str) -> dict[str, Any]:
+
+def ask_readers(
+    batches: Sequence[Batch], setups: Mapping[str, MiniAgentSetup], pack: MiniAgentContextPack, home: Path, job_runner: JobRunner
+) -> list[dict[str, dict[str, Any]]]:
+    """For each batch, the record of each reader."""
+
+    def ask(brief: str, setup: MiniAgentSetup) -> dict[str, Any]:
         with tempfile.TemporaryDirectory(prefix="nn_glossary_definition_check_") as empty:
             return job_runner(setup, pack, brief, cwd=Path(empty), pack_dir=home / PACK_FOLDER)
 
     with ThreadPoolExecutor(max_workers=READERS_AT_ONCE) as pool:
-        records = list(pool.map(ask, [batch.brief for batch in batches for _ in range(READERS)]))
-    return [records[start : start + READERS] for start in range(0, len(records), READERS)]
+        asked = [{reader: pool.submit(ask, batch.brief, setup) for reader, setup in setups.items()} for batch in batches]
+        return [{reader: record.result() for reader, record in records.items()} for records in asked]
 
 
-def read_answers(record: dict[str, Any], batch: Batch) -> dict[str, ReaderAnswer]:
-    """The reader's answers by the example's id; raise UnusableAnswerError if one is missing or the form is another."""
+# --- The answers ---
+
+
+def read_answer(record: dict[str, Any], batch: Batch) -> ReaderAnswer:
+    """The reader's answer; raise UnusableAnswerError if an example or a term is missing or the form is another."""
     if record.get("output_state") == "unparsed_answer":
         raise UnusableAnswerError("its reply held no JSON object with an output_state")
     if record.get("output_state") != "answered":
         raise UnusableAnswerError("; ".join(record.get("reasons") or []) or f"it ended as {record.get('output_state')}")
     answer = record.get("answer")
-    if not isinstance(answer, dict) or answer.keys() != {"output_state", "answers"} or answer["output_state"] != "answered":
-        raise UnusableAnswerError("its answer isn't an object with only output_state answered and answers")
-    items = answer["answers"]
-    if not isinstance(items, list) or not all(isinstance(item, dict) and isinstance(item.get("id"), str) for item in items):
-        raise UnusableAnswerError("its answers aren't a list of objects, each with a text as id")
-    counts = Counter(item["id"] for item in items)
-    if wrong := [id_ for id_ in [*batch.examples, *(counts.keys() - batch.examples.keys())] if counts[id_] != 1 or id_ not in batch.examples]:
-        raise UnusableAnswerError(f"its answer leaves out, repeats or invents the ids {', '.join(wrong)}")
-    for item in items:
+    if not isinstance(answer, dict) or answer.get("output_state") != "answered":
+        raise UnusableAnswerError("its answer isn't an object with output_state answered")
+    items = _index_items(answer, "entries", "term", [entry.case.term for entry in batch.entries])
+    warnings: list[str] = []
+    explanations = {}
+    for term, item in items.items():
+        if not _is_text(item.get("explained")):
+            raise UnusableAnswerError(f"its entry {term} has no text in explained")
+        two_meanings = _read_list(item, "two_meanings", _read_two_meanings, warnings)
+        confused_with = _read_list(item, "confused_with", _read_confused_with, warnings)
+        explanations[term] = Explanation(item["explained"], two_meanings, confused_with)
+    answers = {}
+    for id_, item in _index_items(answer, "answers", "id", list(batch.examples)).items():
         if item.keys() != {"id", "covered", "unclear"} or not isinstance(item["covered"], bool) or not isinstance(item["unclear"], str | None):
-            raise UnusableAnswerError(f"its answer {item['id']} needs only id, covered, true or false, and unclear, a text or null")
-    return {item["id"]: ReaderAnswer(item["covered"], (item["unclear"] or "").strip() or None) for item in items}
+            raise UnusableAnswerError(f"its answer {id_} needs only id, covered, true or false, and unclear, a text or null")
+        answers[batch.examples[id_]] = ExampleAnswer(item["covered"], (item["unclear"] or "").strip() or None)
+    return ReaderAnswer(explanations, answers, warnings)
 
 
-def list_findings(batch: Batch, readings: Sequence[dict[str, ReaderAnswer]]) -> list[dict[str, Any]]:
-    findings = []
-    for id_, (term, example) in batch.examples.items():
-        answers = [reading[id_] for reading in readings]
-        wrong = sum(answer.covered != example.covered for answer in answers)
-        unclear = [answer.unclear for answer in answers if answer.unclear]
+def _index_items(answer: dict[str, Any], field: str, key: str, asked: Sequence[str]) -> dict[str, dict[str, Any]]:
+    """The objects in this list by their key, of which there must be exactly those asked for."""
+    items = answer.get(field)
+    if not isinstance(items, list) or not all(isinstance(item, dict) and isinstance(item.get(key), str) for item in items):
+        raise UnusableAnswerError(f"its {field} aren't a list of objects, each with a text as {key}")
+    counts = Counter(item[key] for item in items)
+    if wrong := [name for name in dict.fromkeys([*asked, *counts]) if counts[name] != 1 or name not in asked]:
+        raise UnusableAnswerError(f"its {field} leave out, repeat or invent the {key} {', '.join(wrong)}")
+    return {item[key]: item for item in items}
+
+
+def _is_text(value: object) -> bool:
+    return isinstance(value, str) and bool(value.strip())
+
+
+def _read_list(entry: dict[str, Any], field: str, read_item: Callable[[Any], dict[str, Any] | None], warnings: list[str]) -> list[dict[str, Any]]:
+    """The usable items of a list that nobody's answers depend on. What is left out gets a warning."""
+    items = entry.get(field)
+    if not isinstance(items, list):
+        warnings.append(f"{field} of {entry['term']} is missing or isn't a list, so it counts as empty")
+        return []
+    usable = [read for item in items if (read := read_item(item)) is not None]
+    if len(usable) < len(items):
+        warnings.append(f"{len(items) - len(usable)} of the {len(items)} items in {field} of {entry['term']} had another form and were left out")
+    return usable
+
+
+def _read_two_meanings(item: Any) -> dict[str, Any] | None:
+    if not isinstance(item, dict) or not _is_text(item.get("words")) or not isinstance(item.get("meanings"), list):
+        return None
+    meanings = [meaning for meaning in item["meanings"] if _is_text(meaning)]
+    return {"words": item["words"], "meanings": meanings} if len(meanings) > 1 else None
+
+
+def _read_confused_with(item: Any) -> dict[str, Any] | None:
+    if not isinstance(item, dict) or not _is_text(item.get("entry")) or not _is_text(item.get("why")):
+        return None
+    return {"entry": item["entry"], "why": item["why"]}
+
+
+def report_entry(entry: TestedEntry, answers: Mapping[str, ReaderAnswer]) -> dict[str, Any]:
+    """What the readers said of one wording. answers: by reader, of those that answered."""
+    term = entry.case.term
+    examples = []
+    for number, example in enumerate(entry.case.examples):
+        given = {reader: answer.answers[term, number] for reader, answer in answers.items()}
+        wrong = [reader for reader, one in given.items() if one.covered != example.covered]
+        unclear = [{"reader": reader, "text": one.unclear} for reader, one in given.items() if one.unclear]
         if wrong or unclear:
-            findings.append({"term": term, "example": example.example, "covered": example.covered, "wrong": wrong, "answers": len(answers), "unclear": unclear})
-    return findings
+            examples.append({"example": example.example, "covered": example.covered, "wrong_readers": wrong, "unclear": unclear})
+    explanations = {reader: answer.explanations[term] for reader, answer in answers.items()}
+    return {
+        "term": term,
+        "definition": entry.definition,
+        "answered_by": list(answers),
+        "wrong_answers": sum(len(example["wrong_readers"]) for example in examples),
+        "examples": examples,
+        "explained": {reader: one.explained for reader, one in explanations.items()},
+        "two_meanings": {reader: one.two_meanings for reader, one in explanations.items()},
+        "confused_with": {reader: one.confused_with for reader, one in explanations.items()},
+    }
+
+
+def _say_reader_failed(reader: str, batch: Batch, cause: str) -> str:
+    again = (
+        "the same term, names and examples, with this one wording in definition instead of wordings"
+        if batch.is_wording
+        else "the objects of these terms, in cases of their own"
+    )
+    return (
+        f"{reader} failed on {batch.label}: {cause.rstrip('.')}. Run only this again, once: {again}. "
+        f"If {reader} fails again, go on with the other readers' answers, and tell prose_review_system_manager."
+    )
 
 
 # --- The command ---
@@ -276,27 +480,33 @@ def check_definitions(
     source: str, dry_run: bool, *, stdin: TextIO, home: Path, runner: Callable[..., subprocess.CompletedProcess], job_runner: JobRunner
 ) -> dict[str, Any]:
     cases = read_cases(source, stdin)
-    setup, pack = read_reader_setup()
+    setups, pack = {reader: read_mini_agent_setup(file) for reader, file in SETUP_FILES.items()}, read_system_prompt()
     batches = build_batches(cases, read_glossary(home, runner))
-    counts = {"terms": len(cases), "examples": sum(len(batch.examples) for batch in batches)}
+    counts = {"terms": len(cases), "examples": sum(len(case.examples) for case in cases)}
     if dry_run:
         return {"output_state": "planned", "dry_run": True, **counts, "briefs": [batch.brief for batch in batches]}
-    findings, reasons, cost_usd = [], [], 0.0
-    for number, (batch, records) in enumerate(zip(batches, ask_readers(batches, setup, pack, home, job_runner), strict=True), 1):
-        readings = []
-        for record in records:
-            cost_usd += record.get("cost_usd") or 0.0
+    reasons, warnings, definitions, costs = [], [], [], []
+    for batch, records in zip(batches, ask_readers(batches, setups, pack, home, job_runner), strict=True):
+        answers = {}
+        for reader, record in records.items():
+            costs.append((reader, record.get("cost_usd")))
             try:
-                readings.append(read_answers(record, batch))
+                answers[reader] = read_answer(record, batch)
             except UnusableAnswerError as error:
-                terms = ", ".join(dict.fromkeys(term for term, _ in batch.examples.values()))
-                reasons.append(
-                    f"a reader of batch {number} ({terms}) failed: {error}. Run this again once, with the same cases. "
-                    "If it fails the same way, tell prose_review_system_manager."
-                )
-        findings += list_findings(batch, readings)
-    state = "error" if reasons else "findings_listed" if findings else "clean"
-    return {"output_state": state, **({"reasons": reasons} if reasons else {}), "findings": findings, **counts, "cost_usd": round(cost_usd, 4)}
+                reasons.append(_say_reader_failed(reader, batch, str(error)))
+                continue
+            warnings += [f"{reader}, {batch.label}: {warning}" for warning in answers[reader].warnings]
+        definitions += [report_entry(entry, answers) for entry in batch.entries]
+    state = "error" if reasons else "findings_listed" if any(definition["examples"] for definition in definitions) else "clean"
+    return {
+        "output_state": state,
+        **({"reasons": reasons} if reasons else {}),
+        "warnings": warnings,
+        "definitions": definitions,
+        **counts,
+        "cost_usd": round(sum(cost for _, cost in costs if cost is not None), 4),
+        "cost_unknown": list(dict.fromkeys(reader for reader, cost in costs if cost is None)),
+    }
 
 
 def build_parser() -> ToolArgumentParser:
@@ -304,7 +514,7 @@ def build_parser() -> ToolArgumentParser:
         tool_name=TOOL_NAME,
         prog=COMMAND,
         formatter_class=argparse.RawDescriptionHelpFormatter,
-        description="Exit 0 if three AI readers applied every definition rightly to all its examples, 1 if a reader got one wrong or called one unclear, 2 if "
+        description="Exit 0 if three AI readers applied every wording rightly to all its examples, 1 if a reader got one wrong or called one unclear, 2 if "
         "anything failed.\n\n" + (__doc__ or ""),
     )
     parser.add_argument("--cases", required=True, metavar="CASES", help="a JSON file with the terms and their examples, or - for stdin")
@@ -318,7 +528,7 @@ def main(
     stdin: TextIO | None = None,
     home: Path | None = None,
     runner: Callable[..., subprocess.CompletedProcess] = subprocess.run,
-    job_runner: JobRunner = run_mini_agent_job,
+    job_runner: JobRunner = run_reader,
 ) -> int:
     args = build_parser().parse_args(argv)
     try:

@@ -1,0 +1,7 @@
+{
+  "kind": "glossary-definition-check-codex",
+  "model": "gpt-6.3-astra",
+  "effort": "high",
+  "tools": [],
+  "timeout_s": 300
+}
