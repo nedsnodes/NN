@@ -15,8 +15,8 @@
           "Be impossible to misunderstand",
           "Fix the root cause of real problems, and ignore speculative ones",
           "Speak up",
-          "Keep everything small and simple, and prune it",
-          "Let agents act, and put right what breaks a rule"
+          "Keep designs, code and prose modular and syntactically simple, and pruned.",
+          "Let agents act, and put right what is wrong."
         ]
       },
       {"file": "src/nn/pinfo/glossaries/docs/NN_glossary.md"},
@@ -31,8 +31,8 @@
           "Be impossible to misunderstand",
           "Fix the root cause of real problems, and ignore speculative ones",
           "Speak up",
-          "Keep everything small and simple, and prune it",
-          "Let agents act, and put right what breaks a rule"
+          "Keep designs, code and prose modular and syntactically simple, and pruned.",
+          "Let agents act, and put right what is wrong."
         ]
       },
       {"file": "src/nn/pinfo/glossaries/docs/NN_glossary.md"},
@@ -48,8 +48,8 @@
           "Fix the root cause of real problems, and ignore speculative ones",
           "Speak up",
           "Give each step to whoever does it best",
-          "Keep everything small and simple, and prune it",
-          "Let agents act, and put right what breaks a rule"
+          "Keep designs, code and prose modular and syntactically simple, and pruned.",
+          "Let agents act, and put right what is wrong."
         ]
       },
       {"file": "src/nn/pinfo/glossaries/docs/NN_glossary.md"},
