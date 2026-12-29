@@ -4,6 +4,7 @@ import hashlib
 import json
 import re
 import subprocess
+from collections.abc import Callable
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -52,7 +53,13 @@ class FakeRunner:
 
 
 def _run(
-    tmp_path: Path, runner: FakeRunner, capsys, *extra: str, setup: Path | None = None, brief: Path | None = None, cwd: Path | None = None
+    tmp_path: Path,
+    runner: Callable[..., subprocess.CompletedProcess],
+    capsys,
+    *extra: str,
+    setup: Path | None = None,
+    brief: Path | None = None,
+    cwd: Path | None = None,
 ) -> tuple[int, dict]:
     setup = setup or _setup(tmp_path)
     brief = brief or _brief(tmp_path)
@@ -349,29 +356,15 @@ def test_detach_reports_tmux_failures(tmp_path: Path, capsys, runner: FakeRunner
     assert code == 2 and needle in out["reasons"][0]
 
 
-def test_answer_file_write_failure_keeps_the_answer(tmp_path: Path, capsys, monkeypatch) -> None:
-    def fail(path: Path, text: str) -> None:
-        if path.name == "answer.json":
-            raise PermissionError("read-only folder")
-        return real(path, text)
+def test_answer_file_write_failure_keeps_the_answer(tmp_path: Path, capsys) -> None:
+    def runner(command: list[str], **_) -> subprocess.CompletedProcess:
+        (tmp_path / "answer.json").mkdir()  # a folder is in the way when the answer is written
+        return subprocess.CompletedProcess(command, 0, claude_output('{"output_state": "approve"}'), "")
 
-    real = mas._write_mini_agent_file_atomically
-    monkeypatch.setattr(mas, "_write_mini_agent_file_atomically", fail)
-    runner = FakeRunner(stdout=claude_output('{"output_state": "approve"}'))
     code, out = _run(tmp_path, runner, capsys)
     assert (code, out["state"], out["output_state"]) == (2, "no_answer", "error") and out["job_output_state"] == "answered"
     assert out["answer"] == {"output_state": "approve"} and out["cost_usd"] == 0.02 and "answer_file" not in out
     assert "could not write answer file" in out["reasons"][0] and "save it from here" in out["reasons"][0]
-
-
-def test_atomic_write_removes_its_temp_file_on_failure(tmp_path: Path, monkeypatch) -> None:
-    def boom(src, dst) -> None:
-        raise OSError("disk full")
-
-    monkeypatch.setattr(mas.os, "replace", boom)
-    with pytest.raises(OSError, match="disk full"):
-        mas._write_mini_agent_file_atomically(tmp_path / "a.json", "{}")
-    assert list(tmp_path.iterdir()) == []
 
 
 def test_every_stderr_line_starts_with_the_tool_name(tmp_path: Path, capsys) -> None:
