@@ -126,6 +126,19 @@ def test_what_the_name_reader_gets(tool):
     assert sorted((first in other, second in other) for other in ran.calls) == [(False, True), (True, False)]
 
 
+def test_one_name_reader_gets_all_new_names_and_every_place_that_has_one(tool):
+    text, names = list(TEXT), ["sea_lion", "#wet", "$much", "walrus_tusk"]
+    text[1], text[6], text[11] = "A sea_lion is #wet.", paragraph(6), "It costs $much with a walrus_tusk."
+    tool.name_answer = lambda brief, start: answered()
+    ran = tool.run_changes(text, [1, 11])
+    [brief] = ran.name_calls
+    places = ran.place_texts
+    assert ran.code == 0 and ran["new_names"] == names and len(places) == 2 and all(place in brief for place in places)
+    for place in places:
+        brief = brief.replace(place, "")
+    assert all(name in brief for name in names)  # in the list of the new names
+
+
 def test_the_name_reader_gets_only_the_part_of_a_split_place_that_has_the_name(tool):
     """The part's first paragraph is also the last one that the first part shows, so the name stands below it."""
     text = [paragraph(number, {1: 300, 2: 200}.get(number, 8)) for number in range(6)]
