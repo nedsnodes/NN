@@ -1,7 +1,7 @@
-"""outside_dependency_test: the claude CLI still runs, still takes the flags NN passes, still confines a mini-agent, and still hands on
-9,000 characters from a hook whole.
+"""outside_dependency_test: the claude CLI still runs, still takes the flags NN passes, still confines a mini-agent, still loads
+NN's skills with a named agent's settings, and still hands on 9,000 characters from a hook whole.
 
-Two tiny Haiku runs, together about $0.002.
+Three tiny Haiku runs, together about $0.005.
 """
 
 from __future__ import annotations
@@ -30,6 +30,8 @@ from nn.test_systems.outside_dependency_tests.outside_dependency_test__common im
 # Outside the cwd and outside every MINI_AGENT_DENIED_PATHS entry, so only the cwd fence (--restricted) can stop the
 # read: a deny rule would hide a broken fence.
 SENTINEL = Path.home() / ".local" / "state" / "nn-tests" / "outside-dependency-test-sentinel.txt"
+
+CHECKOUT = Path(__file__).resolve().parents[5]
 
 
 def _mini_agent_command(pack_file: Path) -> list[str]:
@@ -62,6 +64,30 @@ def test_mini_agent_sandbox_keeps_reads_in_its_cwd(tmp_path: Path) -> None:
     cwd = tmp_path / "cwd"
     cwd.mkdir()
     validate_mini_agent_sandbox(_mini_agent_command(pack), cwd, SENTINEL, subprocess.run, lambda: f"outside_dependency_test-{secrets.token_hex(6)}")
+
+
+def test_nn_skills_load_with_the_settings_of_a_named_agent(tmp_path: Path) -> None:
+    """named_agent_start's --settings turns off skills that aren't NN's (agent_systems__contract, section 2). claude lists the skills it loaded before it calls the model."""
+    named_agent_command = build_named_agent_claude_command("outside-dependency-trial", tmp_path / "instructions.md", None)
+    settings = named_agent_command[named_agent_command.index("--settings") + 1]
+    command = [
+        "claude", "-p", f"--model={OUTSIDE_DEPENDENCY_CLAUDE_MODEL}", "--settings", settings, "--no-session-persistence", "--output-format=stream-json", "--verbose",
+    ]  # fmt: skip
+    options = {"cwd": CHECKOUT, "env": build_mini_agent_env(dict(os.environ)), "timeout": OUTSIDE_DEPENDENCY_CLAUDE_TIMEOUT_S}
+    try:
+        completed = subprocess.run(command, input="Answer with only: OK", capture_output=True, text=True, check=False, **options)
+    except (OSError, subprocess.TimeoutExpired) as error:
+        raise OutsideDependencyStepMalfunctioned(f"claude -p failed to finish: {type(error).__name__}") from None
+    events = [json.loads(line) for line in completed.stdout.splitlines() if line.startswith("{")]
+    loaded = next((event["skills"] for event in events if event.get("subtype") == "init" and "skills" in event), None)
+    if loaded is None:
+        said = (completed.stderr or completed.stdout)[-300:]
+        is_unavailable = OUTSIDE_DEPENDENCY_CLAUDE_UNAVAILABLE_PATTERN.search(said)
+        raise (OutsideDependencyStepMalfunctioned if is_unavailable else OutsideDependencyFailed)(f"claude -p listed no skills: {said}")
+    expected = {file.parent.name for file in (CHECKOUT / ".claude" / "skills").glob("*/SKILL.md")}
+    assert expected, "the checkout has no skills, so this test shows nothing"
+    if missing := sorted(expected - set(loaded)):
+        raise OutsideDependencyFailed(f"with the settings of a named agent, claude doesn't load these skills of NN: {', '.join(missing)}")
 
 
 def test_claude_hands_on_9000_characters_from_a_hook_whole(tmp_path: Path) -> None:
