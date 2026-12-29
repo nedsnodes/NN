@@ -191,16 +191,14 @@ def test_a_place_stays_due_when_its_owner_is_not_reached(reports: ReportTrial) -
     assert (places, list(texts)) == ([place(GREEN, files[GREEN])], [GREEN])
 
 
-def test_a_place_of_an_unknown_owner_goes_to_maintenance_manager(reports: ReportTrial) -> None:
-    lost, own, leaders = "src/nn/a_lost/car.py", "src/nn/b_own/car.py", "src/nn/c_leader/car.py"
-    reports.add(hours(1), owner="wrong_manager", file=lost)
-    reports.add(hours(1), owner="maintenance_manager", file=own)
-    reports.add(hours(1), owner="nn-leader", file=leaders)
+def test_a_place_of_an_owner_who_is_not_listed_goes_to_maintenance_manager(reports: ReportTrial) -> None:
+    files = {"wrong_manager": "src/nn/a_lost/car.py", "maintenance_manager": "src/nn/b_own/car.py", "nn-leader": "src/nn/c_leader/car.py"}
+    for owner, file in files.items():
+        reports.add(hours(1), owner=owner, file=file)
     places, texts = reports.report()
-    assert places == [place("maintenance_manager", lost), place("maintenance_manager", own), place("nn-leader", leaders)]
-    assert texts.keys() == {"maintenance_manager", "nn-leader"}
-    assert all(words in texts["maintenance_manager"] for words in (lost, own, "wrong_manager"))
-    assert "wrong_manager" not in texts["nn-leader"]
+    assert places == [place("maintenance_manager", file) for file in files.values()]
+    assert list(texts) == ["maintenance_manager"]
+    assert all(words in texts["maintenance_manager"] for words in (*files.values(), "wrong_manager", "nn-leader"))
 
 
 @pytest.mark.parametrize("agents", [None, "no JSON"], ids=["missing", "no_json"])
