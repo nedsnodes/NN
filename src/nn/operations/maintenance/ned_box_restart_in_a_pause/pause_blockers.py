@@ -17,6 +17,7 @@ from pathlib import Path
 from typing import Any
 
 from nn.agent_systems.named_agents.named_agent_message_wake_hook import has_open_socket
+from nn.agent_systems.named_agents.named_agent_session_record import find_session_transcript
 from nn.common.nn_agents_config__common import nn_agents_config_path, read_nn_agents_config
 from nn.common.transcript_read__common import EventKind, list_record_events, read_records
 from nn.operations.maintenance.leftover_processes_stop.ned_box_processes import Process
@@ -81,7 +82,7 @@ class PauseLook:
         for part in (
             self.find_hour_start,
             self.find_working_sessions,
-            self.find_parking_agents,
+            self.find_starting_and_parking_agents,
             self.find_user_words,
             self.find_merge_gate_work,
             self.find_working_programs,
@@ -109,9 +110,14 @@ class PauseLook:
             elif status != "idle":
                 yield Blocker(f"session_{status}", str(name))
 
-    def find_parking_agents(self) -> Iterator[Blocker]:
+    def find_starting_and_parking_agents(self) -> Iterator[Blocker]:
         """NAME-park closes an agent right now. NAME-quiet-park and NAME-automatic-park only wait until it is quiet."""
+        agents = read_nn_agents_config(nn_agents_config_path(self.paths.home))["agents"]
+        # A session can have been renamed since, and then only its tmux field still says whose it is.
+        answering = {name for session in self._open_sessions for name in (session.get("name"), str(session.get("tmux")).partition(":")[0])}
         for name in self._run("tmux", "list-sessions", "-F", "#{session_name}").splitlines():
+            if name in agents and name not in answering:
+                yield Blocker("agent_starts", name)
             if name.endswith("-park") and not name.endswith(("-quiet-park", "-automatic-park")):
                 yield Blocker("agent_parks", name)
 
@@ -119,12 +125,12 @@ class PauseLook:
         """The user wrote to an open session a short while ago, so may be reading its answer or writing the next message. In sessions that have
         ended, such as those of trials, programs often typed what counts as the user's. The session before a hand-off counts too."""
         since = self.now - USER_WRITES_FOR
-        ids = [(session, session_id) for session in self._open_sessions for session_id in self._list_recent_session_ids(session, since)]
-        for session, file in ((session, file) for session, session_id in ids for file in self.paths.transcripts.glob(f"*/{session_id}.jsonl")):
-            if file.stat().st_mtime < since.timestamp():
-                continue
+        for session in self._open_sessions:
+            files = [find_session_transcript(session_id, self.paths.transcripts) for session_id in self._list_recent_session_ids(session, since)]
             times = [
                 when
+                for file in files
+                if file and file.stat().st_mtime >= since.timestamp()
                 for _, when, record in read_records(file, since, self.now + timedelta(minutes=1))
                 if any(event.kind is EventKind.USER and event.text.strip() for event in list_record_events(record))
             ]
@@ -132,13 +138,13 @@ class PauseLook:
                 yield Blocker("user_writes", f"{session.get('name')} at {max(times).isoformat(timespec='minutes')}")
 
     def _list_recent_session_ids(self, session: dict[str, Any], since: datetime) -> list[str]:
-        """The open session, and those of the same agent that ended since then."""
+        """The open session, and those of the same agent that ended since then. A crashed one has no end, only a successor that names it."""
         ids = {session["sessionId"]}
         session_list = self.paths.agents / str(session.get("name")) / "session_list.jsonl"
         for line in session_list.read_text(encoding="utf-8").splitlines() if session_list.is_file() else []:
             event = json.loads(line)
             if datetime.fromisoformat(event["at"]) >= since:
-                ids.add(event["session_id"])
+                ids |= {event.get("session_id"), event.get("previous_session_id")} - {None}
         return sorted(ids)
 
     def find_merge_gate_work(self) -> Iterator[Blocker]:

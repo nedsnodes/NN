@@ -18,6 +18,7 @@ from typing import Any
 
 from nn.common.atomic_file_write__common import write_file_atomically
 from nn.common.command_frame__common import ToolArgumentParser, print_tool_output
+from nn.common.program_run_log__common import log_unusual_event
 
 TOOL_NAME = "ned_box_answer_check"
 PROGRAM = f"uv run --project ~/NN python -m nn.operations.maintenance.{TOOL_NAME}"
@@ -33,6 +34,7 @@ COMMAND_TIMEOUT_S = 30
 ALERT_STAYS_S = 3600
 ALERT_SCRIPT = f"on run argv\ndisplay alert (item 1 of argv) message (item 2 of argv) as critical giving up after {ALERT_STAYS_S}\nend run"
 ALERT_TITLE = "ned-box doesn't answer"
+TRIAL_TITLE = "Only a trial: ned-box is fine, and there is nothing to do. A real alert looks like this:"
 ALERT_TEXT = """It last answered before {since}. Until it is back, NN's agents on it can't work.
 
 Please go to ned-box and look at its power light.
@@ -55,7 +57,10 @@ class LookState:
 def read_state(file: Path) -> LookState:
     try:
         return LookState(**json.loads(file.read_text(encoding="utf-8")))
-    except (OSError, ValueError, TypeError):  # a damaged file must not silence the alert for good
+    except FileNotFoundError:
+        return LookState()
+    except (OSError, ValueError, TypeError) as error:  # a damaged file must not silence the alert for good
+        log_unusual_event("f21eb0df695b9899ce98c6e204f31fca", "file_unusable", "The memory of the last looks can't be read, so it counts as empty", error)
         return LookState()
 
 
@@ -82,9 +87,9 @@ def does_ned_box_answer(run: Runner) -> bool:
     return done.returncode != SSH_COULD_NOT_CONNECT or any(refusal in done.stderr for refusal in REFUSALS)
 
 
-def show_alert(since: datetime, run: Runner) -> None:
+def show_alert(since: datetime, run: Runner, title: str = ALERT_TITLE) -> None:
     text = ALERT_TEXT.format(since=f"{since.astimezone():%H:%M}")
-    done = run(["osascript", "-e", ALERT_SCRIPT, ALERT_TITLE, text], capture_output=True, text=True, timeout=ALERT_STAYS_S + 60, check=False)
+    done = run(["osascript", "-e", ALERT_SCRIPT, title, text], capture_output=True, text=True, timeout=ALERT_STAYS_S + 60, check=False)
     if done.returncode != 0:
         raise RuntimeError(f"the alert couldn't be shown: osascript exited {done.returncode}: {(done.stderr or '').strip()[-300:]}")
 
@@ -114,7 +119,7 @@ def run_ned_box_answer_check(file: Path, now: datetime, run: Runner, dry_run: bo
         if output_state == "told" and state.silent_since:
             try:
                 show_alert(datetime.fromisoformat(state.silent_since), run)
-            except (OSError, RuntimeError):
+            except (OSError, RuntimeError, subprocess.TimeoutExpired):
                 write_state(file, replace(state, told=False))  # so that the next look tries again
                 raise
     output = {"output_state": output_state, "dry_run": dry_run, "changed": True, "silent_since": state.silent_since}
@@ -140,7 +145,7 @@ def run_ned_box_answer_check_cli(
     moment = now or datetime.now(UTC)
     try:
         if args.show_alert:
-            show_alert(moment, run)
+            show_alert(moment, run, TRIAL_TITLE)
             output: dict[str, Any] = {"output_state": "told", "dry_run": False, "changed": False}
         else:
             output = run_ned_box_answer_check((home or Path.home()) / STATE_FILE, moment, run, args.dry_run)
