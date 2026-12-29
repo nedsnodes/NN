@@ -59,6 +59,10 @@ def read_state(file: Path) -> LookState:
         return LookState()
 
 
+def write_state(file: Path, state: LookState) -> None:
+    write_file_atomically(file, json.dumps(asdict(state)) + "\n", 0o600)
+
+
 def find_router(run: Runner) -> str | None:
     """The hardware address of the router that the Mac uses now, or None without a network. Its IP address is the same in many homes."""
     route = run(["route", "-n", "get", "default"], capture_output=True, text=True, timeout=COMMAND_TIMEOUT_S, check=False)
@@ -80,7 +84,9 @@ def does_ned_box_answer(run: Runner) -> bool:
 
 def show_alert(since: datetime, run: Runner) -> None:
     text = ALERT_TEXT.format(since=f"{since.astimezone():%H:%M}")
-    run(["osascript", "-e", ALERT_SCRIPT, ALERT_TITLE, text], capture_output=True, text=True, timeout=ALERT_STAYS_S + 60, check=True)
+    done = run(["osascript", "-e", ALERT_SCRIPT, ALERT_TITLE, text], capture_output=True, text=True, timeout=ALERT_STAYS_S + 60, check=False)
+    if done.returncode != 0:
+        raise RuntimeError(f"the alert couldn't be shown: osascript exited {done.returncode}: {(done.stderr or '').strip()[-300:]}")
 
 
 def look(state: LookState, now: datetime, run: Runner) -> tuple[str, LookState]:
@@ -104,9 +110,13 @@ def look(state: LookState, now: datetime, run: Runner) -> tuple[str, LookState]:
 def run_ned_box_answer_check(file: Path, now: datetime, run: Runner, dry_run: bool) -> dict[str, Any]:
     output_state, state = look(read_state(file), now, run)
     if not dry_run:
-        write_file_atomically(file, json.dumps(asdict(state)) + "\n", 0o600)  # first, because the alert stays until somebody clicks
+        write_state(file, state)  # first, because the alert stays until somebody clicks
         if output_state == "told" and state.silent_since:
-            show_alert(datetime.fromisoformat(state.silent_since), run)
+            try:
+                show_alert(datetime.fromisoformat(state.silent_since), run)
+            except (OSError, RuntimeError):
+                write_state(file, replace(state, told=False))  # so that the next look tries again
+                raise
     return {"output_state": output_state, "dry_run": dry_run, "changed": not dry_run, "silent_since": state.silent_since}
 
 
