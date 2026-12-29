@@ -26,6 +26,7 @@ from typing import Any
 from nn import log_unusual_event
 from nn.common.command_frame__common import ToolArgumentParser, print_tool_output
 from nn.common.transcript_read__common import hide_secrets
+from nn.pinfo.docs_system.doc_header_sweep.doc_header_sweep import normalize_agent_name
 from nn.pinfo.prose_review.reader_report.reader_report__common import half_of_session, read_window
 from nn.pinfo.prose_review.reader_report.report_owners__common import find_text_owner
 from nn.pinfo.prose_review.reader_report.report_places__common import PAGE, NoSuchFileError, find_place
@@ -62,7 +63,7 @@ def save_report(
             errors.append(str(error))
         else:
             owner = find_text_owner(place, quote, home)
-            if owner == agent:
+            if owner == normalize_agent_name(agent):
                 return _refuse("blocked", f"you own {place.where} yourself. Nothing was saved. Correct the file instead.")
     if errors:
         return _refuse("error", *errors, "Nothing was saved. Correct the command and run it again once.")

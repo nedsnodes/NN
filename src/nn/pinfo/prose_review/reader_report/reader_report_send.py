@@ -17,11 +17,10 @@ from typing import Any
 from zoneinfo import ZoneInfo
 
 from nn.agent_systems.named_agents.send_named_agent_message import run_send_named_agent_message
-from nn.common.nn_agents_config__common import nn_agents_config_path, read_nn_agents_config
 from nn.common.nn_gdocs_run__common import NnGdocsError, Runner, run_nn_gdocs
 from nn.common.prompt_file__common import read_prompt_file
 from nn.pinfo.docs_system.doc_header_sweep.doc_header_sweep import normalize_agent_name
-from nn.pinfo.prose_review.reader_report.report_owners__common import find_recipient
+from nn.pinfo.prose_review.reader_report.report_owners__common import find_recipient, read_recipients
 from nn.pinfo.prose_review.reader_report.report_records__common import (
     GROUPS,
     RECORDS_FOLDER,
@@ -106,7 +105,7 @@ class Sending:
     output: dict[str, Any]
 
     def run(self) -> None:
-        agents = read_nn_agents_config(nn_agents_config_path(self.home)).get("agents", {})
+        recipients = read_recipients(self.home)
         reports = read_reports(self.home)
         found, failed_lookups = self._look_up_docs(reports)
         chosen: list[DistinctReport] = []
@@ -116,7 +115,7 @@ class Sending:
             note_docs(records, reports, found)
             chosen.extend(self._choose(join_same_reports(reports, records), records, failed_lookups))
             for report in chosen:
-                by_owner.setdefault(find_recipient(records.find_owner(report.first), agents), []).append(report)
+                by_owner.setdefault(find_recipient(records.find_owner(report.first), recipients), []).append(report)
 
         self.change(note_docs_and_choose)
         for owner, theirs in by_owner.items():
