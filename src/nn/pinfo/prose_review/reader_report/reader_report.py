@@ -47,7 +47,9 @@ def save_report(
     if window is None or not window.holds(now):
         return _refuse("blocked", "the trial that collects these reports isn't running now. Nothing was saved. Go on with your work.")
     if missing := [name for name in (AGENT_VARIABLE, SESSION_VARIABLE) if not env.get(name)]:
-        return _refuse("blocked", f"only a named agent can report, and this shell doesn't have {' and '.join(missing)}. Nothing was saved. Go on with your work.")
+        return _refuse(
+            "blocked", f"only a named agent can report, and this shell doesn't have {' and '.join(missing)}. Nothing was saved. Go on with your work."
+        )
     agent, half = env[AGENT_VARIABLE], half_of_session(env[SESSION_VARIABLE])
     where = where.strip().replace("\\_", "_")  # Markdown's way to write it, which is in no file's name
     errors = [f"--{name} is blank" for name, text in (("where", where), ("quote", quote), ("problem", problem)) if not text.strip()]
