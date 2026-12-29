@@ -5,16 +5,16 @@ Usage (the timer runs it daily; run it by hand the same way):
 
 outside_dependency_tests (*__outside_dependency_test.py; test_systems__HLD, section 3) check that the outside programs and APIs NN relies on
 still behave as NN's code expects. Plain uv run pytest skips them; this job finds every one under
-src/nn, runs them with pytest and reads pytest's JUnit report. A check that raises OutsideDependencyNoAnswer couldn't reach a verdict; any
+src/nn, runs them with pytest and reads pytest's JUnit report. A check that raises OutsideDependencyStepMalfunctioned couldn't reach a verdict; any
 other failure is a verdict. A check that needn't run every day skips with a reason that starts with "not due: ", which counts as not_due
 and changes no verdict; any other skip counts as a failure.
 
-Every run appends a results line to ~/.local/state/nn-tests/outside_dependency_tests.jsonl. On fail, no_answer or error it also
+Every run appends a results line to ~/.local/state/nn-tests/outside_dependency_tests.jsonl. On fail, step_malfunctioned or error it also
 writes an alert file to ~/.local/state/nn-tests/alerts/ and sends TEST_ALERT_RECIPIENT one message.
 
 Output is one JSON object on stdout. output_state: "pass" (every check passed or wasn't due), "fail" (a check failed),
-"no_answer" (no check failed, but some couldn't reach a verdict), "error" (pytest couldn't run or collect the
-outside_dependency_tests, or its report was unreadable). Exit 0 for pass, 1 for fail, 2 for no_answer and error.
+"step_malfunctioned" (no check failed, but some couldn't reach a verdict), "error" (pytest couldn't run or collect the
+outside_dependency_tests, or its report was unreadable). Exit 0 for pass, 1 for fail, 2 for step_malfunctioned and error.
 
 --dry-run runs and writes nothing: it lists the planned actions, with output_state "planned" and exit 0,
 or "error" if there is no outside_dependency_test to run. --no_record runs
@@ -48,7 +48,7 @@ OUTSIDE_DEPENDENCY_SUITE = "outside_dependency_tests"
 OUTSIDE_DEPENDENCY_SENDER = "outside-dependency-tests-run"
 OUTSIDE_DEPENDENCY_EXIT_CODES = {"pass": 0, "planned": 0, "fail": 1}
 OUTSIDE_DEPENDENCY_PYTEST_TIMEOUT_S = 20 * 60
-OUTSIDE_DEPENDENCY_NO_ANSWER_EXCEPTION = "OutsideDependencyNoAnswer"
+OUTSIDE_DEPENDENCY_STEP_MALFUNCTIONED_EXCEPTION = "OutsideDependencyStepMalfunctioned"
 OUTSIDE_DEPENDENCY_NOT_DUE_PREFIX = "not due: "
 OUTSIDE_DEPENDENCY_FOLDER = Path(__file__).resolve().parents[3]  # src/nn
 OUTSIDE_DEPENDENCY_TEST_PATTERN = "*__outside_dependency_test.py"
@@ -81,7 +81,7 @@ def build_outside_dependency_pytest_command(python: str, files: Sequence[Path], 
 
 
 def read_outside_dependency_junit(junit: Path) -> dict[str, dict]:
-    """Each test's outcome ("pass", "fail", "no_answer" or "not_due") and reason, keyed by file::test."""
+    """Each test's outcome ("pass", "fail", "step_malfunctioned" or "not_due") and reason, keyed by file::test."""
     try:
         root = ElementTree.parse(junit).getroot()
     except (OSError, ElementTree.ParseError) as error:
@@ -95,7 +95,7 @@ def read_outside_dependency_junit(junit: Path) -> dict[str, dict]:
             continue
         message = " ".join((problem.get("message") or problem.text or problem.tag).split())[:400]
         raised = message.split(":", 1)[0]  # pytest's message starts with the exception's qualified name
-        outcome = "no_answer" if problem.tag != "skipped" and raised.rsplit(".", 1)[-1] == OUTSIDE_DEPENDENCY_NO_ANSWER_EXCEPTION else "fail"
+        outcome = "step_malfunctioned" if problem.tag != "skipped" and raised.rsplit(".", 1)[-1] == OUTSIDE_DEPENDENCY_STEP_MALFUNCTIONED_EXCEPTION else "fail"
         if problem.tag == "skipped" and message.startswith(OUTSIDE_DEPENDENCY_NOT_DUE_PREFIX):
             outcome = "not_due"
         checks[name] = {"outcome": outcome, "reason": message if problem.tag != "skipped" else f"skipped: {message}"}
@@ -123,7 +123,7 @@ def run_outside_dependency_tests(paths: OutsideDependencyPaths, run: Runner, pyt
     if not checks:
         raise OutsideDependencyRunError("pytest's report lists no outside_dependency_test checks")
     outcomes = {check["outcome"] for check in checks.values()}
-    state = "fail" if "fail" in outcomes else "no_answer" if "no_answer" in outcomes else "pass"
+    state = "fail" if "fail" in outcomes else "step_malfunctioned" if "step_malfunctioned" in outcomes else "pass"
     reasons = [f"{name}: {check['reason']}" for name, check in checks.items() if check["outcome"] not in ("pass", "not_due")]
     return {"output_state": state, "checks": {name: check["outcome"] for name, check in checks.items()}, "reasons": reasons}
 

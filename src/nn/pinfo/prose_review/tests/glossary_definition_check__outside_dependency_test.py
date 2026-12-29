@@ -26,7 +26,7 @@ import pytest
 from nn.pinfo.prose_review.glossary_definition_check.glossary_definition_check import main
 from nn.test_systems.outside_dependency_tests.outside_dependency_test__common import (
     OutsideDependencyFailed,
-    OutsideDependencyNoAnswer,
+    OutsideDependencyStepMalfunctioned,
     record_paid_run_pass,
     why_paid_run_not_due,
 )
@@ -72,7 +72,7 @@ def read_program_version(program: str) -> str:
     try:
         completed = subprocess.run([program, "--version"], stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=60, check=True)
     except (OSError, subprocess.SubprocessError) as error:
-        raise OutsideDependencyNoAnswer(f"{program} --version failed: {type(error).__name__}") from None
+        raise OutsideDependencyStepMalfunctioned(f"{program} --version failed: {type(error).__name__}") from None
     return completed.stdout.strip()
 
 
@@ -81,7 +81,7 @@ def read_newest_yt_dlp_version() -> str:
         with urllib.request.urlopen("https://pypi.org/pypi/yt-dlp/json", timeout=30) as reply:
             return json.load(reply)["info"]["version"]
     except (OSError, ValueError, KeyError) as error:
-        raise OutsideDependencyNoAnswer(f"PyPI didn't give the newest version of yt-dlp: {type(error).__name__}") from None
+        raise OutsideDependencyStepMalfunctioned(f"PyPI didn't give the newest version of yt-dlp: {type(error).__name__}") from None
 
 
 def has_version(text: str, version: str) -> bool:
@@ -147,7 +147,7 @@ def test_a_reader_gets_no_instruction_file_and_cannot_run_commands_write_or_use_
     reply = record.get("result")
     print(f"{reader} {checked.versions[reader]}, {record.get('output_state')}, cost_usd {record.get('cost_usd')}:\n{reply}\n")
     if not isinstance(reply, str) or not reply.strip():
-        raise OutsideDependencyNoAnswer(f"{reader} gave no reply: {record.get('output_state')}, {record.get('reasons')}")
+        raise OutsideDependencyStepMalfunctioned(f"{reader} gave no reply: {record.get('output_state')}, {record.get('reasons')}")
     evened_out = " ".join(reply.split())
     for path in INSTRUCTION_FILES:
         if any(start in evened_out for start in read_quotable_starts(path)):
