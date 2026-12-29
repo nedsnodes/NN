@@ -705,7 +705,7 @@ def test_the_live_glossary_is_in_the_brief_file_unless_zero_context_and_no_other
 def test_the_glossary_is_the_live_one_or_else_the_checkouts(tool, failure, options):
     """The live one defines #live_only, and only it does. The two give __contract different meanings."""
     tool.glossary_failure = failure
-    text = f"Owner: x · Status: #placeholder · #live_only\n\n---\n{TEXT}"
+    text = f"Owner: x · Status: #edit · #live_only\n\n---\n{TEXT}"
     code, result = tool.file(*options, text=text, name="a__contract.md", records={"sentence_restater": answered(finding("Alpha beta"))})
     assert code == (0 if options else 1) and tool.timeouts == [5]
     assert result["undefined"] == (["#live_only"] if failure else [])
