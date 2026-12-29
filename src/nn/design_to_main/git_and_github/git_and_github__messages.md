@@ -168,7 +168,7 @@ GitHub has no branch {base} to build on. Name one it has with --base, or leave -
 
 ## changes_already_in_base
 
-{base} already has everything {branch} changes, so there is nothing to merge and it needs no pull request. For new work, run task_to_pull_request start TASK.
+{base} already has everything {branch} changes, so there is nothing to merge and it needs no pull request. For new work, run uv run python -m nn.design_to_main.git_and_github.task_to_pull_request start TASK
 
 ## github_has_more_commits
 
