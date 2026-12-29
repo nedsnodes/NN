@@ -157,7 +157,6 @@ def test_a_new_line_below_an_item_that_leaves_its_list_is_normal_text(google, ap
         {"op": "replace", "find": "Some words here.", "text": "## Some words here."},
         {"op": "replace", "find": "here.\n", "text": ""},
         {"op": "replace", "find": "here.\nBel", "text": "here. Bel"},
-        {"op": "replace", "find": "Above.\nSome", "text": "Some"},
         {"op": "replace", "find": "Above.\n", "text": "New above.\n"},
         {"op": "replace", "find": "ve.\n", "text": ""},
         {"op": "insert_after", "find": "words", "text": "\nand"},
@@ -171,7 +170,6 @@ def test_a_new_line_below_an_item_that_leaves_its_list_is_normal_text(google, ap
         "heading mark",
         "line break",
         "line break and more",
-        "line break above",
         "whole line above",
         "end of the line above",
         "split",
@@ -198,9 +196,10 @@ def test_what_can_not_get_a_kind_is_refused(google, apply) -> None:
     assert doc.text() == before
 
 
-def test_a_line_above_can_go_while_a_paragraph_gets_its_kind(google, apply) -> None:
+@pytest.mark.parametrize(("find", "new"), [("Above.\n", ""), ("Above.\nSome", "Some")], ids=["the_line_alone", "with_words_below_it_that_stay"])
+def test_a_line_above_can_go_while_a_paragraph_gets_its_kind(google, apply, find, new) -> None:
     doc = _doc(google, google.text("Some words here.\n"))
-    result = apply({"op": "replace", "find": "Above.\n", "text": ""}, _set("Some", "h2"))
+    result = apply({"op": "replace", "find": find, "text": new}, _set("Some", "h2"))
     assert result.state == "applied" and doc.lines()[1:] == [("h2", "Some words here."), ("text", "Below.")], (result, doc.lines())
 
 
@@ -223,7 +222,7 @@ def test_a_second_suggestion_of_a_kind_is_refused_while_the_first_is_pending(goo
     assert apply(_set("Some", "h2")).state == "applied"
     result = apply(_set("Some", kind))
     assert result.state == "refused" and _statuses(result) == ["overlaps_pending_suggestion"], result
-    assert "resolve that suggestion first" in result.out["changes"][0]["reason"], result
+    assert all(command in result.out["changes"][0]["reason"] for command in ("delete-suggestion", "reply")), result
 
 
 @pytest.mark.parametrize("suggested", ["words", "break inserted", "break deleted", "break above inserted", "break above deleted"])

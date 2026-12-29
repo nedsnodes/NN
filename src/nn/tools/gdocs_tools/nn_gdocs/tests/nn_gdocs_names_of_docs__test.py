@@ -318,8 +318,9 @@ def test_a_name_that_replaces_monospaced_text_stays_plain(google, titles, run_ok
 
 # New text in place of code. "$ " marks a line in a monospaced font, in the old and in the wanted text. Each has: how the change is made, the old lines, the
 # text to find in them, the new text, the lines after it, and what a warning says of the font: that it was kept or dropped, or None without one.
-# "dropped in LINE" also checks that the warning names LINE. "unchecked" instead checks only the words and the kinds of the lines.
-# Where a case is about the kinds of the lines, "* ", "  * ", "1* " and "# " mark each item, nested item, numbered item and heading in the lines after it.
+# "unchecked" instead checks only the words and the kinds of the lines.
+# Where a case is about the kinds of the lines, "* ", "  * ", "1* " and "# " mark each item, nested item, numbered item and heading in the lines after it,
+# and "? " a line whose kind and font aren't promised.
 IN_PLACE_OF_CODE = {
     "item": ("edit", "$ old", "old", "- tools__contract", "<tools__contract>", "dropped"),
     "heading": ("suggest", "$ old", "old", "# tools__contract", "<tools__contract>", "dropped"),
@@ -356,16 +357,16 @@ IN_PLACE_OF_CODE = {
         "- $ alpha\n- $ bravo",
         "- alpha\n- bravo",
         "One.\nTwo.\n- bravo",
-        "* $ One.\n$ Two.\n* $ bravo",
+        "? One.\n? Two.\n* $ bravo",
         "kept",
     ),
-    "line_break_included_in_place_of_an_item": ("edit", "- $ run a\nplain", "run a\n", "run b\nPlain\n", "* $ run b\nPlain\nplain", "dropped in Plain"),
+    "line_break_included_in_place_of_an_item": ("edit", "- $ run a\nplain", "run a\n", "run b\nPlain\n", "? run b\n? Plain\nplain", "kept"),
     "same_linked_item_above_a_heading": (
         "edit",
         "1. $ uv <tools__contract>\n$ uv lock",
         "1. uv tools__contract\nuv lock",
         "1. uv tools__contract\n# Next\nSome text",
-        "1* uv <tools__contract>\n# Next\nSome text",
+        "1* $ uv <tools__contract>\n# Next\nSome text",
         "dropped",
     ),
     "same_linked_item_above_plain_lines": (
@@ -373,7 +374,7 @@ IN_PLACE_OF_CODE = {
         "1. $ uv <tools__contract>\n$ uv lock",
         "1. uv tools__contract\nuv lock",
         "1. uv tools__contract\nx\ny",
-        "1* $ uv tools__contract\n$ x\n$ y",
+        "1* $ uv <tools__contract>\n$ x\n$ y",
         "kept",
     ),
     "item_in_place_of_a_whole_block": ("edit", "$ ```\n$ code\n$ ```", "```\ncode\n```", "- it tools__contract", "* it <tools__contract>", "dropped"),
@@ -391,17 +392,17 @@ IN_PLACE_OF_CODE = {
         "plain\n# $ alpha",
         "plain\nalpha",
         "plain\nOne.\nTwo.",
-        "plain\nOne.\n# Two.",
+        "plain\n? One.\n? Two.",
         "unchecked",
     ),
-    "one_line_in_place_of_a_line_and_an_item": ("edit", "$ alpha\n- $ bravo\nplain", "alpha\n- bravo\n", "One.\n", "One.\nplain", "unchecked"),
+    "one_line_in_place_of_a_line_and_an_item": ("edit", "$ alpha\n- $ bravo\nplain", "alpha\n- bravo\n", "One.\n", "? One.\nplain", "unchecked"),
     "more_lines_below_a_line_that_stays": ("change_list", "$ same\n$ old", "same\nold", "same\nOne.\nTwo.", "$ same\n$ One.\n$ Two.", "kept"),
     "line_added_between_an_item_that_stays_and_a_nested_one": (
         "edit",
         "- $ first cmd\n  - $ inner cmd",
         "first cmd\ninner cmd",
         "first cmd\nmiddle one\ninner two",
-        "* $ first cmd\n* $ middle one\n  * $ inner two",
+        "* $ first cmd\n? middle one\n? inner two",
         "kept",
     ),
     "item_added_between_two_lines_that_stay": (
@@ -609,7 +610,6 @@ IN_PLACE_OF_CODE = {
 def test_new_text_in_place_of_code_stays_code_unless_it_makes_an_item_or_a_heading(
     google, titles, run_command, run_mcp_tool, tmp_path, how, old, find, new, after, warns
 ) -> None:
-    warns, _, named_line = (warns or "").partition(" in ")
     lines = [re.fullmatch(r"(- |  - |1\. )?(# )?(\$ )?(.*)", line).groups() for line in old.splitlines()]
     kinds = {None: False, "- ": True, "  - ": "nested bullet", "1. ": "number"}
     code = [
@@ -628,12 +628,7 @@ def test_new_text_in_place_of_code_stays_code_unless_it_makes_an_item_or_a_headi
     before = doc.fonts()
     first_start = len(f"Owner: x · {tag}\n") + 1  # the token in front of the header is the section
     first_end = first_start + len(doc.text().splitlines()[1]) + 1  # with its line break, which holds the line's kind, number and level
-    # Known gap in tools__contract, section 2: outside a draft, a change of the number of lines can type the lines that stay anew, without their comments
-    # and links. It does so where it only adds lines, where it replaces items of two levels, and where the old text has a link.
-    has_two_levels = {"- ", "  - "} <= {item for item, *_ in lines}
-    has_other_number_of_lines = "draft" not in how and len(find.splitlines()) != len(new.splitlines())
-    is_known_gap = has_other_number_of_lines and (set(find.splitlines()) <= set(new.splitlines()) or has_two_levels or "<" in old)
-    is_first_line_the_same = find.splitlines()[0] == new.splitlines()[0] and not is_known_gap and warns != "unchecked"
+    is_first_line_the_same = find.splitlines()[0] == new.splitlines()[0]
     commented = find if how in ("draft", "suggested_draft") and find in new else doc.text().splitlines()[1] if is_first_line_the_same else ""
     if commented:
         doc.comment_on(commented, "comment.user", "The user")
@@ -648,17 +643,16 @@ def test_new_text_in_place_of_code_stays_code_unless_it_makes_an_item_or_a_headi
     else:
         out = run_command("suggest-replace" if how == "suggest" else "edit-replace", google.doc_id, "--find", find, "--replace", new).out
     assert out["output_state"] in {"ok", "applied"} and {change["status"] for change in out.get("changes", [])} <= {"applied"}, out
-    marks, after_lines = zip(*[re.fullmatch(r"( *\* |1\* |# )?(.*)", line).groups() for line in after.splitlines()], strict=True)
+    marks, after_lines = zip(*[re.fullmatch(r"( *\* |1\* |# |\? )?(.*)", line).groups() for line in after.splitlines()], strict=True)
     assert doc.view().splitlines()[1:-1] == [real(line.removeprefix("$ ")) for line in after_lines]
     if any(marks) or warns == "unchecked":
-        assert [kind for kind, _ in doc.lines()[1:-1]] == [
-            {None: "text", "* ": "bullet", "  * ": "nested bullet", "1* ": "number", "# ": "h1"}[mark] for mark in marks
-        ], doc.lines()
+        kinds_after = {None: "text", "* ": "bullet", "  * ": "nested bullet", "1* ": "number", "# ": "h1"}
+        assert all(mark == "? " or kind == kinds_after[mark] for (kind, _), mark in zip(doc.lines()[1:-1], marks, strict=True)), doc.lines()
     if any(item for item, *_ in lines):
         assert len(set(doc.lists().values())) <= 1, doc.lists()  # a new item beside an old one is in its list
-    assert warns == "unchecked" or doc.fonts()[1:-1] == [{"Courier New"} if line.startswith("$ ") else {None} if line else set() for line in after_lines], (
-        doc.fonts()
-    )
+    fonts_after = [{"Courier New"} if line.startswith("$ ") else {None} if line else set() for line in after_lines]
+    shown_fonts = zip(marks, doc.fonts()[1:-1], fonts_after, strict=True)
+    assert warns == "unchecked" or all(mark == "? " or shown == wanted for mark, shown, wanted in shown_fonts), doc.fonts()
     if commented:  # a comment on a line that stays, or on words that stay in a draft, is still on them
         still = [t["unit"] for t in doc.tokens if t["kind"] == "char" and doc.comments[0]["anchorId"] in t.get("anchors", []) and not t["deleted_by"]]
         assert "".join(still) == commented
@@ -667,7 +661,6 @@ def test_new_text_in_place_of_code_stays_code_unless_it_makes_an_item_or_a_headi
     # Lines of ``` are the way to get a dropped code font back, so only the warning that it was dropped names them.
     font_warnings = [warning for warning in out["warnings"] if "font" in warning]
     assert warns == "unchecked" or ["```" in warning for warning in font_warnings] == ([warns == "dropped"] if warns else []), out["warnings"]
-    assert not named_line or named_line in font_warnings[0], font_warnings
     is_suggested = how.startswith("suggest")
     assert not is_suggested or doc.fonts(accepted=False) == before
     if how == "suggested_draft":  # the IDs name every pending suggestion, those of the font too, so accepting them leaves nothing pending

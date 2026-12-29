@@ -66,7 +66,7 @@ def build_doc_change_watcher_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument("--account", default="claude", help="The nn-gdocs account (default: %(default)s).")
     parser.add_argument("--state", type=Path, default=DEFAULT_STATE_PATH, help="The JSON file that remembers where it stopped (default: %(default)s).")
-    parser.add_argument("--interval_s", type=float, default=10.0, help="Seconds between two looks at Drive's changes (default: %(default)s).")
+    parser.add_argument("--interval_s", type=float, default=30.0, help="Seconds between two looks at Drive's changes (default: %(default)s).")
     parser.add_argument("--nn-gdocs-bin", help="Path to nn-gdocs (default: NN_GDOCS_BIN or the local venv).")
     parser.add_argument("--once", action="store_true", help="Do one round, then exit.")
     parser.add_argument(

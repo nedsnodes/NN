@@ -30,7 +30,7 @@ from nn_gdocs.doc_text_index import (
     needs_chip,
     text_snippet,
 )
-from nn_gdocs.find_new_suggestions__common import _style_suggestions, _suggestion_spans
+from nn_gdocs.find_new_suggestions__common import _style_suggestions, _suggestion_spans, suggestion_ids_at
 from nn_gdocs.nn_gdocs_errors import PendingSuggestionRefusedError
 from nn_gdocs.numbered_lines import ListItem, list_items, settle_insertion
 from nn_gdocs.parse_new_text__common import parse_new_text
@@ -65,7 +65,7 @@ class ChangesPlan:
 
     def number_warnings(self, shown: Mapping[int, dict[int, int]]) -> list[str]:
         """shown has the numbers that the doc shows after the write, by the index of the change and the line of its new text, where they are known."""
-        located = sorted((o for o in self.located if o.settled), key=lambda o: (o.start, o.end))
+        located = sorted((o for o in self.located if o.settled), key=lambda o: o.span_in_order)
         return [
             warning
             for loc in located
@@ -279,13 +279,12 @@ def plan_doc_changes(
             plan.results.append(_refuse(i, op, "invalid", " ".join(str(exc).split())))
             continue
         first, end = loc.sets_kind_at or 0, loc.paragraph_end
-        touches_kind = loc.kind and (
-            any(_overlaps(line_break, p) for p in pending for line_break in ((first - 1, first), (end - 1, end)))  # settling it joins two paragraphs
-            or any(_overlaps((first, end), p) for p in pending_kinds)
-        )
+        line_breaks = [(first - 1, first), (end - 1, end)] if loc.kind else []  # settling a suggestion of one joins two paragraphs
+        touches_kind = loc.kind and any(_overlaps((first, end), p) for p in pending_kinds)
         is_unchanged_cell = op == "table_cell_set" and not loc.requests
-        if touches_kind or (any(_overlaps(span, p) for p in pending) and not is_unchanged_cell):
-            plan.results.append(_refuse(i, op, "overlaps_pending_suggestion", str(PendingSuggestionRefusedError(find))))
+        if touches_kind or (any(_overlaps(s, p) for p in pending for s in [span, *line_breaks]) and not is_unchanged_cell):
+            ids = suggestion_ids_at(doc_tab, span, *line_breaks, kind_of=(first, end) if loc.kind else None)
+            plan.results.append(_refuse(i, op, "overlaps_pending_suggestion", str(PendingSuggestionRefusedError(find, ids))))
             continue
         if header_only and loc.text_pos is not None and not (op in ("replace", "insert_after", "insert_before") and _may_edit_directly(body, [loc])):
             plan.results.append(_refuse(i, op, "not_in_header", "the doc is #suggest and this is no longer a change to its header alone; send it again"))
@@ -363,8 +362,8 @@ def plan_doc_changes(
         for deletion in (o for o in plan.located if o.cells is not None and o.row_start == start):
             deletion.requests[0]["deleteTableRow"]["tableCellLocation"]["rowIndex"] += len(new_rows)
     key = lambda o: (
-        o.start,
-        o.start + 0.5 if o.kind else math.inf if o.fill_above_row else o.end,
+        o.span_in_order[0],
+        o.start + 0.5 if o.kind else math.inf if o.fill_above_row else o.span_in_order[1],
         bool(appended & set(o.indices)),
         o.row_insert and o.indices[0],
     )
@@ -380,6 +379,7 @@ def plan_doc_changes(
             )
         ]
         ordered.insert(made, _Located([], line_start, line_start, clears))
+    plan.requests += [request for loc in ordered for request in loc.links_off]
     for loc in ordered:
         plan.requests.extend(loc.requests)
     plan.requests.extend(replies)
@@ -523,14 +523,37 @@ def _locate_replacement(
     asked = plan_it(without_items=without_items)
     planned, pos, size, follows = asked.narrowed or asked, text_pos, old_len, next_char
     if asked.narrowed:
-        pos += sum(len(line) + 1 for line in asked.target.text.split("\n")[: asked.lines_above])
-        size, follows = len(planned.target.text), "\n" if asked.lines_below else next_char
+        pos, size = text_pos + asked.narrowed_offset, len(planned.target.text)
+        follows = (asked.target.text + next_char)[asked.narrowed_offset + size :][:1]
+        if not planned.find:  # only new lines, beside one that stays
+            loc = _locate_insertion(
+                planned.raw,
+                planned.target,
+                planned.new_lines,
+                indices,
+                pos,
+                write_mode=write_mode,
+                find_names_at=lambda start, _end: planned.names_for_new_lines(start),
+                ends_list=False,
+                tab_id=planned.tab_id,
+                tab_id_only=planned.tab_id_only,
+                font=None,
+                without_items=without_items,
+            )
+            loc.font, loc.side = asked.font_to_tell, -0.25 if asked.narrowed_offset else 0.25
+            loc.links_off, loc.lines_unlinked = asked.links_off(), asked.lines_unlinked
+            if loc.side > 0:  # another change can put text in front of the first new line
+                loc.becomes = planned.kind_of_first_line
+            if loc.settle_again:
+                loc.settle_again = lambda starts: _locate_replacement(plan_it, indices, text_pos, old_len, next_char, write_mode, starts)
+            return loc
     target, first, last, headings = planned.target, planned.first, planned.last, planned.headings
     leaves_list = "\n" in planned.plain_text and first.paragraph_start in without_items
     reqs = planned.build_requests(write_mode, leaves_list=leaves_list)  # none if nothing changes, but the change is still placed, so that every check sees it
     new_text = planned.text_in_doc(write_mode)
     loc = _Located(indices, target.start_index, target.end_index, reqs, text_pos=pos, old_len=size, new_text=new_text)
     loc.starts_line, loc.settled, loc.next_char = first.at_start, planned.settled, follows
+    loc.links_off, loc.lines_unlinked = asked.links_off(), asked.lines_unlinked
     loc.makes_heading = bool(headings)
     loc.items_gone = planned.items_gone
     loc.font = planned.font_to_tell if reqs else None
@@ -549,7 +572,7 @@ def _locate_replacement(
         loc.sets_kind_at = first.paragraph_start
         # One suggested line for several paragraphs goes in the last one, so until it is accepted the first one keeps its kind.
         if write_mode == "EDIT" or "\n" not in target.text or "\n" in planned.plain_text:
-            loc.becomes = f"h{headings[0]}" if 0 in headings else "bullet" if 0 in planned.list_lines else "number"
+            loc.becomes = planned.kind_of_first_line
     last_line = planned.plain_text.count("\n")
     if reqs and "\n" in target.text and (last_line in becomes_item or last_line in headings or planned.restyles_last_paragraph):
         loc.sets_last_kind_at = last.paragraph_start
@@ -619,8 +642,9 @@ def _stays_beside(item: ListItem, loc: _Located, others: list[_Located], items: 
             old_breaks != new_breaks and (o.start < found.end <= o.end or (not is_above and o.start < found.start < o.end))
         ):
             return False
-        is_behind = not loc.is_append and loc.end <= o.start  # what goes in at the end of loc's place comes after its new lines
-        is_between = found.start < o.end < found.end and not is_behind if is_above else loc.end <= o.start == o.end <= found.start
+        comes_after = loc.span_in_order[1] <= o.span_in_order[0]
+        is_behind = not loc.is_append and comes_after  # what goes in at the end of loc's place comes after its new lines
+        is_between = found.start < o.end < found.end and not is_behind if is_above else comes_after and o.start == o.end <= found.start
         continues_list = is_above and o.build_off_list is not None  # lines without a mark below an item are items too
         if is_between and not is_above and o.start < found.start and o.new_text.partition("\n")[0]:
             return False  # words for the end of loc's last line, which would be written before that line goes in above the item
@@ -639,6 +663,10 @@ def _clash(a: _Located, b: _Located) -> bool:
         return True
     if a.row_start is not None and a.row_start == b.row_start:
         return True
+    if any(_overlaps(line, (other.start, other.end)) for loc, other in ((a, b), (b, a)) for line in loc.lines_unlinked):
+        return True
+    if a.start == a.end == b.start == b.end and bool(a.side) != bool(b.side):
+        return False  # only the order counts: see span_in_order
     if not a.kind and not b.kind:
         return _overlaps((a.start, a.end), (b.start, b.end))
     kind_set, other = (a, b) if a.kind else (b, a)

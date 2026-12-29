@@ -53,6 +53,7 @@ from typing import Any
 from nn.agent_systems.named_agents.named_agent_message_wake_hook import WakePaths
 from nn.common.command_frame__common import ToolArgumentParser, print_tool_output
 from nn.common.nn_gdocs_run__common import NN_GDOCS_TIMEOUT_S, NnGdocsError, find_nn_gdocs, run_nn_gdocs
+from nn.pinfo.docs_system.comment_thread_sweep.docs_in_folder import list_docs_in_folder, load_docs_in_folder
 from nn.pinfo.docs_system.comment_thread_sweep.notified_agents_entry import (
     ASKS_RE,
     SweepError,
@@ -73,9 +74,9 @@ DEFAULT_CONFIG_PATH = Path.home() / ".config" / "nedsnodes" / "comment-thread-sw
 DEFAULT_UNANSWERED_STATE_PATH = Path.home() / ".local" / "state" / "nn-agents" / "comment_thread_sweep" / "unanswered_told.json"
 DEFAULT_DECISIONS_STATE_PATH = DEFAULT_UNANSWERED_STATE_PATH.with_name("decisions_told.json")
 DEFAULT_NOTIFIED_STATE_PATH = DEFAULT_UNANSWERED_STATE_PATH.with_name("notified_idle_since.json")
+DEFAULT_KEPT_LISTS = DEFAULT_UNANSWERED_STATE_PATH.with_name("folder_docs")
 DEFAULT_MIN_AGE_HOURS = 48.0
 DEFAULT_MAX_CLOSE = 20
-_GOOGLE_DOC_MIME = "application/vnd.google-apps.document"
 _ALWAYS_SKIP_TITLES = frozenset({"what is nedsnodes (nn)"})
 _TOOL_NAME = "comment_thread_sweep"
 _EXIT_CODES = {"swept": 0, "not_found": 1}
@@ -524,26 +525,25 @@ def sweep_comment_threads(
     doc_ids: list[str] | None = None,
     now: datetime | None = None,
     closed_out: list[dict[str, Any]] | None = None,
+    kept_lists: Path | None = None,
 ) -> dict[str, Any]:
-    """Scan docs in ``config.folder_id`` and dry-run (default) or apply comment resolution."""
+    """Scan docs in ``config.folder_id`` and dry-run (default) or apply comment resolution.
+
+    With doc_ids and kept_lists, a folder, the list of docs may be one that an earlier run kept there (load_docs_in_folder).
+    """
     run_now = now or datetime.now(UTC)
     run_at_utc = run_now.astimezone(UTC).isoformat().replace("+00:00", "Z")
 
-    files = run_gdocs(["list-folder", config.folder_id])["files"]
-    docs_in_folder = [(file["id"], file["name"].strip()) for file in files if file.get("mimeType") == _GOOGLE_DOC_MIME]
-
-    # Deterministic order so capped runs are repeatable.
-    docs_in_folder.sort(key=lambda pair: (pair[1].casefold(), pair[1], pair[0]))
-
-    if doc_ids:
-        requested = {d.strip() for d in doc_ids if d.strip()}
-        folder_id_set = {fid for fid, _ in docs_in_folder}
-        outside = sorted(requested - folder_id_set)
-        if outside:
-            raise SweepNotFoundError(f"Requested --doc ID(s) not found as Google Docs in folder {config.folder_id}: {', '.join(outside)}")
-        docs_to_scan = [(fid, name) for fid, name in docs_in_folder if fid in requested]
+    requested = {d.strip() for d in doc_ids or [] if d.strip()}
+    if requested and kept_lists:
+        titles = load_docs_in_folder(config.folder_id, run_gdocs, requested, kept_lists, run_now, dry_run=dry_run)
     else:
-        docs_to_scan = docs_in_folder
+        titles = list_docs_in_folder(config.folder_id, run_gdocs)
+    if outside := sorted(requested - titles.keys()):
+        raise SweepNotFoundError(f"Requested --doc ID(s) not found as Google Docs in folder {config.folder_id}: {', '.join(outside)}")
+    # Deterministic order so capped runs are repeatable.
+    docs_in_folder = sorted(titles.items(), key=lambda pair: (pair[1].casefold(), pair[1], pair[0]))
+    docs_to_scan = [(doc_id, title) for doc_id, title in docs_in_folder if doc_id in requested] if doc_ids else docs_in_folder
 
     skipped_docs: list[dict[str, str]] = []
     candidates: list[dict[str, Any]] = []
@@ -707,7 +707,13 @@ def _build_parser() -> argparse.ArgumentParser:
         dest="doc_ids",
         action="append",
         default=None,
-        help="Optional doc ID filter (repeatable; must belong to the configured folder).",
+        help="Optional doc ID filter (repeatable; must belong to the configured folder, by a list of its docs that is at most an hour old).",
+    )
+    parser.add_argument(
+        "--kept_lists",
+        type=Path,
+        default=DEFAULT_KEPT_LISTS,
+        help=f"With --doc: the folder that keeps the list of the NN folder's docs for an hour, so that not every run asks Drive (default: {DEFAULT_KEPT_LISTS}).",
     )
     parser.add_argument(
         "--max-close",
@@ -805,6 +811,7 @@ def run_comment_thread_sweep_cli(
             doc_ids=args.doc_ids,
             now=run_time,
             closed_out=closed_so_far,
+            kept_lists=args.kept_lists,
         )
         agents_config = args.agents_config or WakePaths().config
         problems: list[str] = []

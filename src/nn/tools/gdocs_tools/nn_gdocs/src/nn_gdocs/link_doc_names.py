@@ -7,7 +7,7 @@ from __future__ import annotations
 
 import sys
 from collections.abc import Iterator
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING, Any
 
 from nn_gdocs.build_text_requests__common import _api_range
@@ -151,7 +151,7 @@ def link_doc_names(
     result = WriteResult(changed=False, dry_run=dry_run, document_id=doc_id, url=doc_url(doc_id), write_mode="EDIT", revision_id=raw.get("revisionId"))
     if unattended and (why := _why_left_alone(doc_id, title, names, is_suggest=is_suggest)):
         reason = f"No names are linked in {doc_id}, because {why}. Nothing needs to be done."
-        return {**result.model_dump(), "output_state": "refused", "reasons": [reason], "link_state": "left_alone", "links": [], "warnings": []}
+        return {**result.to_dict(), "output_state": "refused", "reasons": [reason], "link_state": "left_alone", "links": [], "warnings": []}
 
     doc_tab, resolved_tab_id = select_tab(raw, tab_id=effective_tab, id_only=tab_id_only)
     links = _find_names(doc_tab.get("body", {}).get("content", []), names)
@@ -170,9 +170,9 @@ def link_doc_names(
             for link in links
         ]
         written = client.batch_update(doc_id, {"requests": requests, "writeControl": {"requiredRevisionId": raw["revisionId"], "writeMode": "EDIT"}})
-        result = written.model_copy(update={"cold_read": cold_read_line(raw)})
+        result = replace(written, cold_read=cold_read_line(raw))
     return {
-        **result.model_dump(),
+        **result.to_dict(),
         "links": [{"title": link.title, "url": link.url, "context": link.context} for link in links],
         **({"link_state": "linked" if links else "nothing_to_link"} if unattended else {}),
         "warnings": names.warnings,

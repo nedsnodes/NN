@@ -25,7 +25,7 @@ DOC = "application/vnd.google-apps.document"
 COMMENT_CHECK = ["-m", "nn.pinfo.docs_system.comment_thread_sweep"]
 SECOND, MINUTE, HOUR = timedelta(seconds=1), timedelta(minutes=1), timedelta(hours=1)
 QUIET = 2 * MINUTE
-ROUND = 10 * SECOND
+ROUND = 10 * SECOND  # the interval in these tests, unless a test names another one. The default is longer
 A, B, C = "IdA_0123456789-abcdefghij", "IdB_0123456789-abcdefghij", "IdC_0123456789-abcdefghij"
 
 
@@ -105,6 +105,7 @@ class World:
     message_error: Exception | None = None
     is_new_code_ready: Callable[[], bool] = lambda: False
     states_at_fresh_starts: list[bytes] | None = None  # None: the watcher may not start afresh
+    has_default_interval: bool = False  # whether the watcher runs without --interval_s when a test names none
 
     def edit(self, doc_id: str, **changes) -> None:
         """Someone changes a doc, or makes it."""
@@ -224,7 +225,9 @@ class World:
         fakes = {"run_command": self.run_command, "now": self.clock, "sleep": self.sleep, "send_message": self.send_message}
         fakes |= {"tell_alive": self.tell_alive, "replace": self.start_afresh}
         fakes["loaded_code"] = SimpleNamespace(is_new_code_ready=lambda: self.is_new_code_ready())
-        return run_doc_change_watcher_cli(["--state", str(self.state), "--nn-gdocs-bin", NN_GDOCS, *argv], **fakes)
+        has_no_interval = self.has_default_interval or bool({"--interval_s", "--once", "--dry-run"} & set(argv))
+        interval = [] if has_no_interval else ["--interval_s", str(ROUND // SECOND)]
+        return run_doc_change_watcher_cli(["--state", str(self.state), "--nn-gdocs-bin", NN_GDOCS, *interval, *argv], **fakes)
 
     def run(self, time: timedelta = timedelta(), *argv: str) -> Result:
         """Run the watcher for this long, and then stop it with Ctrl-C."""
@@ -379,8 +382,9 @@ def test_the_output_says_whom_the_comment_check_told_of_a_decision(world) -> Non
     assert found == [(["some_agent"], [], []), (["some_agent"], [B], [B]), ([], [], [])], report
 
 
-@pytest.mark.parametrize(("options", "interval"), [([], 10), (["--interval_s", "3"], 3)])
+@pytest.mark.parametrize(("options", "interval"), [([], 30), (["--interval_s", "3"], 3)])
 def test_it_sleeps_for_the_interval_between_two_rounds(world, options, interval) -> None:
+    world.has_default_interval = True
     world.sleeps.clear()
     world.run_ok(MINUTE, *options)
     assert set(world.sleeps) == {interval} and len(world.since()) == len(world.sleeps)
