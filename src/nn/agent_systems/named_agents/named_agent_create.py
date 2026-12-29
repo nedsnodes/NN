@@ -5,7 +5,7 @@ Usage (from any folder):
 
 --instructions-md is needed only when the instructions doc doesn't exist yet.
 
-Runs the steps of "Create an Agent" in agent_systems__runbook,
+Runs the steps of "Create an Agent" in agent_systems_manager__runbook,
 skipping each one already done, so a run that stopped partway can simply be run
 again:
   1. vets NAME: SYSTEM_manager, SYSTEM_expert, SYSTEM_coder or SYSTEM_test_coder, where SYSTEM is the name of the system's __AA page (tools_manager for tools__AA),

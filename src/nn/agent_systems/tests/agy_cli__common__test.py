@@ -12,7 +12,7 @@ from pathlib import Path
 import pytest
 
 from nn.agent_systems.tests.agy_cli__common import validate_agy_reads_only_its_folder, validate_agy_version, validate_merge_gate_agy_sign_in
-from nn.test_systems.outside_dependency_tests.outside_dependency_test__common import OutsideDependencyFailed, OutsideDependencyNoAnswer
+from nn.test_systems.outside_dependency_tests.outside_dependency_test__common import OutsideDependencyFailed, OutsideDependencyStepMalfunctioned
 
 
 class FakeAgy:
@@ -89,8 +89,8 @@ def test_agy_that_misbehaves_fails(tmp_path: Path, fault: str, said: str) -> Non
 
 
 @pytest.mark.parametrize("fault", ["hangs", "quota", "never tries"])
-def test_agy_that_gives_no_verdict_is_no_answer(tmp_path: Path, fault: str) -> None:
-    with pytest.raises(OutsideDependencyNoAnswer):
+def test_agy_that_gives_no_verdict_is_step_malfunctioned(tmp_path: Path, fault: str) -> None:
+    with pytest.raises(OutsideDependencyStepMalfunctioned):
         check(tmp_path, FakeAgy(fault))
 
 
@@ -110,9 +110,9 @@ def test_a_signed_in_merge_gate_passes() -> None:
     validate_merge_gate_agy_sign_in(gate_says(0, "signed_in"))
 
 
-def test_a_merge_gate_that_cannot_reach_google_is_no_answer() -> None:
-    with pytest.raises(OutsideDependencyNoAnswer, match="no network"):
-        validate_merge_gate_agy_sign_in(gate_says(2, "no_answer", "no network"))
+def test_a_merge_gate_that_cannot_reach_google_is_step_malfunctioned() -> None:
+    with pytest.raises(OutsideDependencyStepMalfunctioned, match="no network"):
+        validate_merge_gate_agy_sign_in(gate_says(2, "step_malfunctioned", "no network"))
 
 
 @pytest.mark.parametrize(

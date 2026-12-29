@@ -1122,6 +1122,8 @@ def test_a_private_name_of_a_branch_or_tag_counts_only_on_the_remote_and_can_be_
     private_machine.push("--no-verify", branch)
     private_machine.push("--delete", branch)
     assert private_machine.remote(f"{ME}/clean") and not private_machine.remote(branch)
+    commit = commit_files(private_machine, a__txt=f"{PRIVATE_NAME}\n")
+    assert refused_as_private(private_machine.push(branch, check=False), commit[:7], "git reset --soft", "another name")
 
 
 def test_harmless_and_published_text_goes_through_and_without_the_list_everything_does(private_machine):

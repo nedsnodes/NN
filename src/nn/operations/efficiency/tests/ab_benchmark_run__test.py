@@ -950,6 +950,8 @@ def test_codex_gets_its_model_and_its_effort_unless_empty(program, run_variant, 
     assert argv[argv.index("-m") + 1] == MODELS["codex"]
     settings = [value for name, value in itertools.pairwise(argv) if name == "-c" and value.startswith("model_reasoning_effort")]
     assert settings == ([f'model_reasoning_effort="{effort}"'] if effort else [])
+    disabled = {value for name, value in itertools.pairwise(argv) if name == "--disable"}
+    assert {"apps", "plugins", "remote_plugin"} <= disabled  # the ChatGPT account's connectors, such as Gmail
 
 
 def test_codex_run_that_prints_no_id_has_no_log(program, run_variant):

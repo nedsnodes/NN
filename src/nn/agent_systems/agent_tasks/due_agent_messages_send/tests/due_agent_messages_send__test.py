@@ -13,13 +13,13 @@ from pathlib import Path
 
 import pytest
 
-from nn.agent_systems.agent_tasks.agent_task_waits_check.agent_task_waits_check import AgentTaskWaitsCheckPaths, main, run_agent_task_waits_check
+from nn.agent_systems.agent_tasks.due_agent_messages_send.due_agent_messages_send import DueAgentMessagesSendPaths, main, run_due_agent_messages_send
 
 NOW = datetime(2027, 1, 3, 18, 0, tzinfo=UTC)  # 10:00 in Pacific time
 COME = "2027-01-02"
 TO_COME = "2027-02-01"
 HEADER = ("ID", "Title", "Owner", "$task_progress", "#blocked_by", "NN_savings", "NN_cost", "Next step")
-SEND = [sys.executable, "-m", "nn.agent_systems.named_agents.send_named_agent_message", "--from", "agent_task_waits_check", "--to"]
+SEND = [sys.executable, "-m", "nn.agent_systems.named_agents.send_named_agent_message", "--from", "due_agent_messages_send", "--to"]
 
 HANG = subprocess.TimeoutExpired("fake", 1)
 EXIT_2 = (2, "", "it failed")
@@ -87,7 +87,7 @@ class Machine:
     sent: list[Message] = field(default_factory=list)
 
     def __post_init__(self):
-        self.paths = AgentTaskWaitsCheckPaths(config=self.folder / "nn-agents.json", state_folder=self.folder / "state")
+        self.paths = DueAgentMessagesSendPaths(config=self.folder / "nn-agents.json", state_folder=self.folder / "state")
         agents = {name: {"github_account": "nn-claude"} for name in ("trial", "other", "third", "fourth", "agent_systems_manager")}
         self.paths.config.write_text(json.dumps({"folder_id": "FOLDER", "agent_tasks_id": "DOC", "agents": agents}))
 
@@ -134,7 +134,7 @@ class Machine:
     def check(self, now: datetime = NOW, *, dry_run: bool = False) -> Result:
         """Runs the program once, and checks what every run must keep to."""
         attempts_before, sent_before, asked = len(self.attempts), len(self.sent), []
-        output = run_agent_task_waits_check(self.paths, now, dry_run=dry_run, run=self.runner(asked, dry_run=dry_run))
+        output = run_due_agent_messages_send(self.paths, now, dry_run=dry_run, run=self.runner(asked, dry_run=dry_run))
         result = Result(output, self.attempts[attempts_before:], self.sent[sent_before:])
         assert len(asked) == len(set(asked)), "a pull request was asked for twice in a run"
         recipients = [message.recipient for message in result.attempts]

@@ -1,15 +1,16 @@
 """Park a named NN agent, or hand it off (park, then start a fresh session), as its last act.
 
 Usage (the agent runs it as its last tool call, from any folder):
-    uv run --project ~/NN python -m nn.agent_systems.named_agents.named_agent_park NAME GITHUB_ACCOUNT [--hand-off] [--config PATH] [--dry-run]
+    uv run --project ~/NN python -m nn.agent_systems.named_agents.named_agent_park NAME GITHUB_ACCOUNT [--hand-off] [--note -] [--config PATH] [--dry-run]
 
-It checks, in plain code, and refuses unless every check passes:
+With --note -, it first saves the session handoff note, which it reads on standard input, to the running session's note file, whatever the
+checks then find. It checks, in plain code, and refuses unless every check passes:
   - NAME's tmux session is running and no park helper is ending it (NAME-park);
   - NAME's instructions file and GITHUB_ACCOUNT's token file exist, so the session can be started again;
   - the worktree ~/NN-worktrees/NAME has no uncommitted changes, and neither its HEAD nor any NAME/* branch has a
     commit missing from origin's branches and pull requests (other agents' branches in the shared repository don't count);
   - NAME isn't nn-leader, unless --hand-off: nn-leader hands off but never parks.
-It then tells the agent to write its session handoff note to a file and end its turn; the next session gets the note
+It then tells the agent to write its session handoff note to a file, unless --note saved it, and to end its turn; the next session gets the note
 (named_agent_session_handoff_note.py) and the agent's talk with the user, but not its messages with other agents. It starts a helper tmux session, which outlives the agent. It waits up to 30 minutes for the
 agent's turn to end (a message that arrived just before the
 park keeps it working, and killing it then would lose the message; after 30 minutes it leaves the session running and
@@ -109,6 +110,7 @@ from nn.agent_systems.named_agents.named_agent_start_inputs import (
 )
 from nn.agent_systems.named_agents.send_named_agent_alert import ALERTS_LOG_NAME, start_named_agent_alert
 from nn.agent_systems.named_agents.send_named_agent_message import run_send_named_agent_message
+from nn.common.atomic_file_write__common import write_file_atomically
 from nn.common.command_frame__common import ToolArgumentParser, print_tool_output
 from nn.common.nn_agents_config__common import nn_agents_config_path
 from nn.common.prompt_file__common import read_prompt_file
@@ -116,6 +118,7 @@ from nn.common.prompt_file__common import read_prompt_file
 NAMED_AGENT_PARK_TOOL_NAME = "named_agent_park"
 NAMED_AGENT_PARK_COMMAND = f"uv run --project ~/NN python -m {NAMED_AGENT_PARK_MODULE}"
 NEXT_PROMPT_FILE = Path(__file__).with_name("named_agent_park_next__prompt.md")
+NEXT_NOTE_SAVED_PROMPT_FILE = Path(__file__).with_name("named_agent_park_next_note_saved__prompt.md")
 NEXT_HAND_OFF_PROMPT_FILE = Path(__file__).with_name("named_agent_park_next_hand_off__prompt.md")
 NAMED_AGENT_PARK_EXIT_CODES = {"parking": 0, "handing_off": 0, "not_ready_to_park": 1}
 NN_LEADER = "nn-leader"
@@ -547,6 +550,12 @@ def build_named_agent_park_parser() -> argparse.ArgumentParser:
     parser.add_argument("account", metavar="GITHUB_ACCOUNT", type=build_argparse_type(check_named_agent_start_argument))
     parser.add_argument("--hand-off", action="store_true", help="hand off: start a fresh session after this one ends")
     parser.add_argument(
+        "--note",
+        choices=["-"],
+        help="read your session handoff note on standard input and save it for your next session, also if a check then fails, "
+        "so that you need no further step after this command; with --dry-run, only say where it would be saved",
+    )
+    parser.add_argument(
         "--config",
         type=absolute_path,
         help="the config to read instead of ~/.config/nn-agents/nn-agents.json, e.g. an end_to_end_test's nn-agents__test.json",
@@ -611,7 +620,12 @@ def main(arguments: Sequence[str], paths: NamedAgentParkPaths | None = None, run
         "reasons": [],
         "warnings": [],
     }
+    saved_note = None
     try:
+        if args.note:  # before anything that can fail
+            note_file, warning = save_session_handoff_note(args.name, sys.stdin.read(), paths, dry_run=args.dry_run)
+            saved_note = None if args.dry_run else note_file
+            output.update(changed=saved_note is not None, warnings=[warning] if warning else [], note_file=str(note_file) if note_file else None)
         if not args.dry_run:
             end_waiting_park_helpers(args.name, run)
         read_named_agent_park_config(paths.config)  # a hand-off needs a usable config too, for the helper's alerts
@@ -619,7 +633,8 @@ def main(arguments: Sequence[str], paths: NamedAgentParkPaths | None = None, run
         reasons = check_named_agent_park(args.name, args.account, hand_off=args.hand_off, paths=paths, run=run)
         if reasons:
             already_runs = build_already_runs_reason(args.name, paths) in reasons
-            output.update(output_state="not_ready_to_park", reasons=reasons, next=build_next_step_after_failure(args.name, already_runs=already_runs))
+            next_step = build_next_step_after_failure(args.name, saved_note, already_runs=already_runs)
+            output.update(output_state="not_ready_to_park", reasons=reasons, next=next_step)
             return print_tool_output(NAMED_AGENT_PARK_TOOL_NAME, output, NAMED_AGENT_PARK_EXIT_CODES)
         command = build_named_agent_park_helper_command(
             args.name,
@@ -630,7 +645,7 @@ def main(arguments: Sequence[str], paths: NamedAgentParkPaths | None = None, run
             python=python,
         )
         state = "handing_off" if args.hand_off else "parking"
-        output.update(output_state=state, changed=args.dry_run, helper_command=command, log=str(paths.log(args.name)))
+        output.update(output_state=state, changed=args.dry_run or saved_note is not None, helper_command=command, log=str(paths.log(args.name)))
         if args.dry_run:
             plays_chime = plays_hand_off_chime(args.name, hand_off=args.hand_off, platform=sys.platform)
             output["planned_actions"] = [
@@ -644,8 +659,8 @@ def main(arguments: Sequence[str], paths: NamedAgentParkPaths | None = None, run
                 + (" and starts a fresh one" if args.hand_off else "")
             ]
             return print_tool_output(NAMED_AGENT_PARK_TOOL_NAME, output, NAMED_AGENT_PARK_EXIT_CODES)
-        note = find_running_session_note(args.name, paths)
-        next_step = build_named_agent_park_next_step(args.name, note, hand_off=args.hand_off, quiet_wait_s=quiet_wait_s)
+        note = saved_note or find_running_session_note(args.name, paths)
+        next_step = build_named_agent_park_next_step(args.name, note, is_note_saved=saved_note is not None, hand_off=args.hand_off, quiet_wait_s=quiet_wait_s)
         start_named_agent_park_helper(command, run)
         output["changed"] = True
         output["next"] = next_step
@@ -654,16 +669,16 @@ def main(arguments: Sequence[str], paths: NamedAgentParkPaths | None = None, run
                 note.parent.mkdir(parents=True, exist_ok=True)
         return print_tool_output(NAMED_AGENT_PARK_TOOL_NAME, output, NAMED_AGENT_PARK_EXIT_CODES)
     except NamedAgentParkError as error:
-        output.update(output_state="error", reasons=[str(error)], next=build_next_step_after_failure(args.name))
+        output.update(output_state="error", reasons=[str(error)], next=build_next_step_after_failure(args.name, saved_note))
         return print_tool_output(NAMED_AGENT_PARK_TOOL_NAME, output, NAMED_AGENT_PARK_EXIT_CODES)
     except Exception as error:  # noqa: BLE001 - the required top-level catch
         output.update(
             output_state="error",
-            changed=None,
+            changed=True if saved_note else None,
             reasons=[
                 f"unexpected {type(error).__name__}: {error}; check tmux ls for {args.name}-park, {args.name}-quiet-park and {args.name}-automatic-park before retrying"
             ],
-            next=build_next_step_after_failure(args.name),
+            next=build_next_step_after_failure(args.name, saved_note),
         )
         return print_tool_output(NAMED_AGENT_PARK_TOOL_NAME, output, NAMED_AGENT_PARK_EXIT_CODES)
 
@@ -676,6 +691,25 @@ def find_running_session_note(name: str, paths: NamedAgentParkPaths) -> Path | N
         return None
 
 
+def save_session_handoff_note(name: str, text: str, paths: NamedAgentParkPaths, *, dry_run: bool) -> tuple[Path | None, str]:
+    """Write text as the running session's note; return (its file, or None if nothing was saved, then why not). With dry_run, write nothing."""
+    if not text.strip():
+        return None, "no session handoff note was saved, because standard input was empty"
+    note = find_running_session_note(name, paths)
+    if note is None:
+        return None, f"no session handoff note was saved, because it isn't known which session {name} runs"
+    if not dry_run:
+        try:
+            write_file_atomically(note, text, 0o600)
+        except OSError as error:
+            return None, f"no session handoff note was saved, because {note} can't be written: {error}"
+    return note, ""
+
+
+def describe_saved_note(note: Path) -> str:
+    return f"Your session handoff note is saved in {note}; if what is open changes before your session ends, correct that file."
+
+
 def build_already_runs_reason(name: str, paths: NamedAgentParkPaths) -> str:
     helper = f"{name}{PARK_SESSION_SUFFIX}"
     return (
@@ -685,23 +719,27 @@ def build_already_runs_reason(name: str, paths: NamedAgentParkPaths) -> str:
     )
 
 
-def build_next_step_after_failure(name: str, *, already_runs: bool = False) -> str:
+def build_next_step_after_failure(name: str, saved_note: Path | None, *, already_runs: bool = False) -> str:
     """What the agent must do when no park or hand-off has started now; already_runs: an earlier one is about to end the session."""
+    note_saved = f"{describe_saved_note(saved_note)} " if saved_note else ""
     if already_runs:
         return (
-            "Before your turn ends, fix anything else that reasons names. "
+            f"{note_saved}Before your turn ends, fix anything else that reasons names. "
             "Then do what it says about the park or hand-off that already runs, and don't run the command again unless you have cancelled that one."
         )
     who = "the user" if name == NN_LEADER else NN_LEADER
+    without_note = " without --note, unless the note has to change" if saved_note else ""
     return (
-        "Fix what reasons names, and run the command again. "
+        f"{note_saved}Fix what reasons names, and run the command again{without_note}. "
         f"If you can't fix it, or it fails the same way again, tell {who}, and don't end your turn as if you had parked or handed off."
     )
 
 
-def build_named_agent_park_next_step(name: str, note: Path | None, *, hand_off: bool, quiet_wait_s: int) -> str:
-    """What the agent must do once its park or hand-off has started."""
-    if note:
+def build_named_agent_park_next_step(name: str, note: Path | None, *, is_note_saved: bool, hand_off: bool, quiet_wait_s: int) -> str:
+    """What the agent must do once its park or hand-off has started; is_note_saved: --note has just written note."""
+    if note and is_note_saved:
+        note_step = describe_saved_note(note)
+    elif note:
         note_step = (
             f"write your session handoff note to {note} now, or bring it up to date if it is there already, and then end your turn. "
             "Don't put the note in the chat: end with what the user still needs to hear, or with one short line."
@@ -712,13 +750,16 @@ def build_named_agent_park_next_step(name: str, note: Path | None, *, hand_off: 
         )
     later_turn = " A later turn does not cancel the park: it goes on by itself once you have been quiet long enough again."
     next_step = read_prompt_file(
-        NEXT_PROMPT_FILE,
+        NEXT_NOTE_SAVED_PROMPT_FILE if is_note_saved else NEXT_PROMPT_FILE,
         note_step=note_step,
         park_or_hand_off="hand-off" if hand_off else "park",
         helper=f"{name}{QUIET_PARK_SESSION_SUFFIX if quiet_wait_s else PARK_SESSION_SUFFIX}",
         later_turn=later_turn if quiet_wait_s else "",
     )
-    return f"{next_step} {read_prompt_file(NEXT_HAND_OFF_PROMPT_FILE, name=name)}" if hand_off else next_step
+    if not hand_off:
+        return next_step
+    add_to_note = " Where the next sentences say to write something in the note, add it to the saved file if it isn't there yet." if is_note_saved else ""
+    return f"{next_step}{add_to_note} {read_prompt_file(NEXT_HAND_OFF_PROMPT_FILE, name=name)}"
 
 
 if __name__ == "__main__":

@@ -296,7 +296,7 @@ def validate_merge_gate_agy_sign_in(runner: Runner, home: Path, env: dict[str, s
     if done.returncode == 0:
         state, exit_code, reasons = "signed_in", 0, []  # agy's own line names the account's email address, which nobody needs here
     else:
-        reasons, state, exit_code = (done.stderr or done.stdout).strip().splitlines()[-1:], "no_answer", 2
+        reasons, state, exit_code = (done.stderr or done.stdout).strip().splitlines()[-1:], "step_malfunctioned", 2
         if reasons and reasons[0].startswith(MERGE_GATE_AGY_NOT_SIGNED_IN):
             state, exit_code = "not_signed_in", 1
             reasons.append("this is the merge gate's own agy sign-in, so signing in as yourself doesn't help: tell nn-leader, since only the user can renew it")
