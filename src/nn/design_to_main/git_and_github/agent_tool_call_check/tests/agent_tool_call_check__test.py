@@ -1,5 +1,6 @@
 """Section 3 of git_and_github__contract. Each test names the promise it checks."""
 
+import hashlib
 import json
 import os
 import re
@@ -7,7 +8,8 @@ import shlex
 import shutil
 import subprocess
 import sys
-from datetime import datetime, timedelta
+from concurrent.futures import ThreadPoolExecutor
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import pytest
@@ -612,3 +614,115 @@ def test_claude_codes_first_search_of_past_transcripts_brings_the_tools_command_
     assert f"ssh nedlern@ned-box '{SEARCH_TOOL}'" in text("darwin")
     on_ned_box = text("linux")
     assert SEARCH_TOOL in on_ned_box and "ssh" not in on_ned_box
+
+
+# The reader_report trial, for one week: all of this goes out again with it
+
+REPORT_TOOL = "uv run --project ~/NN python -m nn.pinfo.prose_review.reader_report save"
+OPEN_THREE = ["cat src/a.md", "sed -n 1,5p ~/NN/src/b.py", "nn-gdocs --account claude read c__contract"]
+
+
+def sessions_of_half(half: str) -> list[str]:
+    names = [f"s{number}" for number in range(100)]
+    return [name for name in names if hashlib.sha256(f"reader_report_trial:{name}".encode()).digest()[0] % 2 == "AB".index(half)]
+
+
+SESSION_A = sessions_of_half("A")[0]
+
+
+def set_window(home: Path, start_h: float = -1, end_h: float = 1) -> Path:
+    """Write the settings file of a trial that starts and ends so many hours from now."""
+    path = home / ".config/nn-agents/reader_report_trial.json"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    now = datetime.now(UTC)
+    path.write_text(json.dumps({"start": (now + timedelta(hours=start_h)).isoformat(), "end": (now + timedelta(hours=end_h)).isoformat()}))
+    return path
+
+
+@pytest.fixture
+def trial(home) -> Path:
+    """The settings file of a trial that is running, with the files that the tests open."""
+    for checkout in ("NN", MINE, THEIRS):
+        for name in ("a.md", "b.py", "d.md", "e.sh", "agents_roster.md"):
+            (home / checkout / "src" / name).write_text("x\n")
+    (home / MINE / "src/only_mine.md").write_text("x\n")
+    return set_window(home)
+
+
+@pytest.fixture
+def asked(run_command, home):
+    """Whether each command, run in Claude Code, brought half A's line. Every call must go ahead."""
+
+    def run(commands: list[str], session: str | None = SESSION_A, agent: str | None = ME, project: str | None = MINE, **fields: str) -> list[bool]:
+        environ = {"CLAUDE_PROJECT_DIR": str(home / project)} if project else {}
+        answers = [
+            run_command(bash(home, command) | ({"session_id": session} if session else {}) | fields, agent=agent, environ=environ) for command in commands
+        ]
+        for answer in filter(None, answers):
+            output = answer["hookSpecificOutput"]
+            assert output["hookEventName"] == "PreToolUse" and not {"permissionDecision", "updatedInput"} & set(output)
+            assert all(text in output["additionalContext"] for text in (REPORT_TOOL, "--where", "--quote", "--problem"))
+        return [answer is not None for answer in answers]
+
+    return run
+
+
+def test_a_session_of_half_a_is_asked_once_at_its_third_different_file_and_half_b_never(asked, home, trial):
+    not_counted = [
+        "cat ~/" + THEIRS + "/src/a.md",
+        "nn-gdocs read a",
+        "cat src/agents_roster.md",
+        "nn-gdocs read user_tasks__list",
+        "cat src/only_mine.md",
+        "ls src/d.md",
+    ]
+    first, second, third = OPEN_THREE
+    assert asked([first, *not_counted, second, third, "cat src/d.md", "cat src/e.sh"]) == [False] * 8 + [True, False, False]
+    [line] = log_lines(home)
+    assert_utc(line["at"])
+    assert (line["event"], line["agent"], line["cwd"], line["reason"]) == ("reminded", ME, str(home / MINE), "reader_report")
+    assert asked(["cat src/a.md src/b.py $HOME/NN/src/d.md"], sessions_of_half("A")[1]) == [True]
+    for session in sessions_of_half("B")[:5]:
+        assert asked([*OPEN_THREE, "cat src/d.md"], session) == [False] * 4
+
+
+@pytest.mark.parametrize("window", ["not yet", "over", "no file", "no end", "no zone"])
+def test_outside_the_trials_week_or_without_a_usable_settings_file_nobody_is_asked(asked, home, trial, window):
+    if window in ("not yet", "over"):
+        set_window(home, *{"not yet": (1, 2), "over": (-2, -1)}[window])
+    elif window == "no file":
+        trial.unlink()
+    else:
+        times = json.loads(trial.read_text())
+        trial.write_text(json.dumps({"start": times["start"]} if window == "no end" else {name: time[:19] for name, time in times.items()}))
+    assert asked(OPEN_THREE) == [False] * 3
+    assert {line["event"] for line in log_lines(home)} == ({"failed"} if window in ("no end", "no zone") else set())
+
+
+@pytest.mark.parametrize(
+    "who",
+    [{"agent": None}, {"agent": "nn-lifecycle-trial"}, {"agent_id": "a1"}, {"project": None}, {"session": None}],
+    ids=["no session name", "the test agent", "a subagent", "codex", "no session ID"],
+)
+def test_who_is_left_out_of_the_trial_is_not_asked(asked, home, trial, who):
+    assert asked(OPEN_THREE, **who) == [False] * 3
+    assert log_lines(home) == []
+
+
+def test_when_no_record_can_be_written_nobody_is_asked_and_the_call_goes_ahead(asked, home, trial):
+    (home / ".local/state").mkdir(parents=True, exist_ok=True)
+    (home / ".local/state/agent_tool_call_check").write_text("a file where the folder should be")
+    assert asked(OPEN_THREE) == [False] * 3
+
+
+def test_commands_checked_at_the_same_time_lose_no_file_and_ask_once(home, shfmt, trial):
+    environment = {"HOME": str(home), "PATH": str(Path(shfmt).parent), SESSION_NAME: ME, "CLAUDE_PROJECT_DIR": str(home / MINE)}
+
+    def answer(session: str, command: str) -> str:
+        text = json.dumps(bash(home, command) | {"session_id": session})
+        return subprocess.run([sys.executable, str(SCRIPT)], input=text, cwd=home, env=environment, capture_output=True, text=True, check=True).stdout
+
+    with ThreadPoolExecutor(3) as pool:
+        for session in sessions_of_half("A")[:8]:
+            answers = list(pool.map(answer, [session] * 3, OPEN_THREE))
+            assert sum(REPORT_TOOL in text for text in answers) == 1, answers
