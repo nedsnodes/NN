@@ -6,6 +6,8 @@ OnFailure=nn-job-failure-alert@%N.service
 
 [Service]
 Type=oneshot
+# Python exits 1 when it can't import the command, and here exit 1 counts as a normal run. So load it first.
+ExecStartPre=/bin/sh -c '%h/.local/bin/uv run --project %h/NN python -m nn.operations.maintenance.maintenance_jobs_check --help >/dev/null || exit 2'
 ExecStart=%h/.local/bin/uv run --project %h/NN python -m nn.operations.maintenance.maintenance_jobs_check
 SuccessExitStatus=1
 TimeoutStartSec=15min

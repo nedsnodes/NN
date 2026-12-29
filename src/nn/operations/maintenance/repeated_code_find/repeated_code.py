@@ -1,6 +1,7 @@
 """Find functions that are nearly the same, and runs of statements that stand in several functions, by the shape of their syntax.
 
-Names of variables, constants, docstrings and comments don't count. Names of called functions, attributes and keyword arguments do.
+Names of variables, constants, docstrings and comments don't count. Names of called functions, attributes and keyword arguments count in
+functions, but not in blocks, whose copies may call different functions.
 """
 
 from __future__ import annotations

@@ -115,9 +115,10 @@ class Check:
 
     def find_old_records(self) -> Iterator[Problem]:
         paths = self.paths
+        # The limit of a daily job is below 24 hours plus the time from its run to this check's, so that one missed run shows on the same day.
         records: list[tuple[str, Callable[[], datetime | None], int]] = [
             ("the last run of the transcript sweep (transcript-sweep.jsonl)", lambda: _read_last_time(paths.state / "transcript-sweep.jsonl"), 3),
-            ("the last failed-calls digest (failed-calls-digest.jsonl)", lambda: _read_last_time(paths.state / "failed-calls-digest.jsonl"), 26),
+            ("the last failed-calls digest (failed-calls-digest.jsonl)", lambda: _read_last_time(paths.state / "failed-calls-digest.jsonl"), 24),
             ("the last state that session_state_save_hook saved (moments.jsonl)", self._find_last_moment, 24),
             (f"the last hourly snapshot that succeeded ({paths.btrbk_log})", lambda: _find_time(paths.btrbk_log, r"^(\S+) finished success"), 2),
             (f"the start of Timeshift's newest finished snapshot ({paths.timeshift_logs})", lambda: find_newest_snapshot_start(paths.timeshift_logs), 12),
@@ -126,7 +127,7 @@ class Check:
             (
                 "the Mac's last fetch of ned-box's records (ned-box-records-fetch.log)",
                 lambda: _read_last_time(paths.mac_logs / "ned-box-records-fetch.log"),
-                30,
+                24,
             ),
         ]
         for what, find_time, hours in records:
@@ -153,7 +154,8 @@ class Check:
         failures, errors = self.paths.state / "job-failures.log", self.paths.state / "session_state_save_errors.log"
         for line in _read_lines(failures):
             if "not told" in line and self._is_new(line[:19]):
-                yield Problem(f"not told {line[:80]}", f"An alert reached nobody, so treat it as if it had: {line[:300]}")
+                text = f"An alert may have reached nobody. See whether its cause was dealt with, and if not, treat it as if it had arrived: {line[:300]}"
+                yield Problem(f"not told {line[:80]}", text)
         new = [line for line in _read_lines(errors) if self._is_new(line.split()[0])]
         if new:
             yield Problem(f"state errors {new[-1][:80]}", f"{errors} has {len(new)} lines of the last {REPORTED_KEEP.days} days. The last one: {new[-1][:300]}")
