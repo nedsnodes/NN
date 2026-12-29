@@ -276,6 +276,12 @@ def test_a_new_copy_of_judged_code_is_due(checkout: Checkout) -> None:
     checkout.edit("0.py", "size > 10", "size >= 10")  # two copies are left
     [block] = checkout.blocks()
     assert get_files(block) == ["1.py", "2.py"] and block["why_due"] == "new"
+    checkout.judge_all()
+    for name in ("1.py", "2.py"):
+        checkout.edit(name, "size = 10", "size += 10")
+    [block] = checkout.blocks()
+    assert get_files(block) == ["1.py", "2.py"]
+    assert block["why_due"] == "new" and "earlier_verdict" not in block
 
 
 def test_rounds_and_the_wait_after_them(checkout: Checkout) -> None:
