@@ -137,7 +137,10 @@ class Sending:
 
     def _look_up_doc(self, where: str) -> FoundDoc | None:
         try:
-            doc = run_nn_gdocs(["read", ACCOUNT_IN_URL.sub("document/", where)], account="claude", nn_gdocs=self.home / NN_GDOCS, run=self.runner)
+            # --link_addresses marks a read by a program: another trial counts the reads of the agent that runs this.
+            doc = run_nn_gdocs(
+                ["read", ACCOUNT_IN_URL.sub("document/", where), "--link_addresses"], account="claude", nn_gdocs=self.home / NN_GDOCS, run=self.runner
+            )
         except NnGdocsError as error:
             if error.output is None:
                 raise
