@@ -1,7 +1,7 @@
 """Messages between named agents that can wait until the receiver's next prompt, so that they start no turn of their own.
 
 send_named_agent_message --can_wait keeps them, named_agent_context_handoff_hook gives them to their receiver at a prompt, and
-agent_task_waits_check sends what has waited a day. agent_systems__contract, section 17, has the promises.
+due_agent_messages_send sends what has waited a day. agent_systems__contract, section 17, has the promises.
 
 Each waiting message is one file in ~/.local/state/nn-agents/waiting_messages/NAME/ on ned-box. Whoever delivers it first deletes that
 file: only one of two programs that try at the same moment can, so the message is delivered once. The file that the sender's command

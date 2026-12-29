@@ -984,7 +984,7 @@ def build_parser() -> argparse.ArgumentParser:
     da = sub.add_parser(
         "doc_approval_record",
         help="Record that the user approved a doc, or that they no longer do.",
-        description="Record the user's approval of a doc, only after the user gave it: put #live or #aspirational in the header, in place of #raw or the like, and the time and "
+        description="Record the user's approval of a doc, only after the user gave it: put #live or #aspirational in the header, in place of #not_user_approved or the like, and the time and "
         f"a fingerprint of the text (without pending suggestions) in Drive. #last_user_approval {old_field}. {how_values_end}",
     )
     da.add_argument("doc", help=DOC_HELP)

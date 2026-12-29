@@ -157,7 +157,7 @@ class World:
         Path(command[command.index("--doc_change_list_file") + 1]).write_text(json.dumps([{"op": "comment", "doc": name, **change} for change in changes]))
         output = {
             "unplaced": unplaced,
-            "header": "Parent: tools__AA · Status: #raw",
+            "header": "Parent: tools__AA · Status: #not_user_approved",
             "readers": [{"reader": reader, "output_state": "answered", "cost_usd": 0.2} for reader in answered]
             + [{"reader": reader, "output_state": "error", "cost_usd": None} for reader in failed],
         }
@@ -224,7 +224,7 @@ def test_a_doc_that_is_due_for_a_day_is_read_and_its_owner_gets_the_findings_wor
         [
             comment("New line a__notes 1", "Who does this?", 'Bad name: "line".', "Why?"),
             comment(f"3. {OLD_LINE}", "Which line?", 'Bad name: "old".'),
-            comment("Status: #raw", "What is raw?", 'Bad name: "raw".'),
+            comment("Status: #not_user_approved", "What is not_user_approved?", 'Bad name: "not_user_approved".'),
             comment("Parent: tools__AA", "Missing: the owner.", start="Cold read (writing_guide): "),
             comment(OLD_LINE, "Wrong reader: this is for testers.", start="Cold read (writing_guide): "),
             comment("New line a__notes 2", "b__notes has no link."),
@@ -250,7 +250,7 @@ def test_a_doc_that_is_due_for_a_day_is_read_and_its_owner_gets_the_findings_wor
     assert [finding["text"] for finding in json.loads(findings_file.read_text())] == [
         'Cold read: Who does this?\n\nCold read: Bad name: "line".\n\nCold read: Why?',
         'Cold read: Bad name: "old".',
-        'Cold read: Bad name: "raw".',
+        'Cold read: Bad name: "not_user_approved".',
         "Cold read (writing_guide): Missing: the owner.",
         "Cold read (writing_guide): Wrong reader: this is for testers.",
         "Cold read: Which row?",

@@ -4,7 +4,7 @@ Owner: pinfo_manager
 
 Parent: [pinfo\_\_AA](./pinfo__AA.md) · #live · #suggest
 
-**Related:** [directory\_structure\_\_AA](./directory_structure/directory_structure__AA.md) · [NN\_glossary](./glossaries/docs/NN_glossary.md)
+Read to use: [directory\_structure\_\_AA](./directory_structure/directory_structure__AA.md) · [NN\_glossary](./glossaries/docs/NN_glossary.md)
 
 ---
 
@@ -44,7 +44,7 @@ In code, write a name in one piece. If a program builds it from parts, as in `"c
 
 Use snake\_case, with no spaces or hyphens and with abbreviations in capitals: `parse_JSON_report`, `tools__AA`, `edit_replace --dry_run`. One reason is Python, which can't import a file whose name has spaces or hyphens. A double underscore comes only before a subtype.
 
-There are four exceptions: a name that a language or outside tool requires, such as \_\_init\_\_.py, README.md or nn-disk-space-check.service (systemd gives our shared job settings only to services whose names start with nn-); Python classes, such as PullRequestDiff; Python constants, such as MAX\_RETRIES; and agent names, which are all lower case, such as pinfo\_manager.
+There are six exceptions: a name that a language or outside tool requires, such as \_\_init\_\_.py, README.md or nn-disk-space-check.service (systemd gives our shared job settings only to services whose names start with nn-); Python classes, such as PullRequestDiff; Python constants, such as MAX\_RETRIES; agent names, which are all lower case, such as pinfo\_manager; names of Python files, which are also all lower case, such as google\_api\_errors.py, except for a subtype in capitals, such as `__CPC`; and the IDs in agent\_tasks\_\_list (Drive only), which have hyphens, such as long-page-split-trial.
 
 ## 7. Existing names change too
 

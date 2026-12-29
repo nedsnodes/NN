@@ -1,11 +1,13 @@
 """The real bwrap must keep what runs inside it away from this machine, and stop all of it at the time limit (the contract's sections 4 and 5).
 
 review_pull_request builds its real bwrap command. A harmless shell script takes codex's or agy's place in it, so no model runs and nothing is paid.
+Only the test of codex's connectors starts the real codex, with this machine's login and a small model.
 Run it with: uv run pytest -o addopts="--import-mode=importlib" FILE
 """
 
 from __future__ import annotations
 
+import json
 import os
 import re
 import secrets
@@ -161,6 +163,30 @@ def test_codexs_jail_hides_this_machine_and_keeps_every_write_inside(tmp_path, h
     jailed = check_the_jail("gpt", tmp_path, hidden_folders, [], [])
     if jailed.written != ["the login folder"]:
         raise OutsideDependencyFailed("codex can't write to its login folder")
+
+
+def test_codex_is_offered_no_connector_of_the_chatgpt_account(tmp_path):
+    offered: list[list[str]] = []  # by each run of codex
+
+    def runner(argv, stdin_text, env, cwd, asked_s):
+        argv = ["gpt-6-luna" if arg == "gpt-6.3-astra" else arg for arg in argv if arg != "--ephemeral"]  # so that codex keeps its session file
+        code, out, err = run_reviewer(argv, "Approve, with no findings. Use no tool.", env, cwd, 120)
+        lines = [json.loads(line) for file in (cwd.parent / "codex-home" / "sessions").rglob("*.jsonl") for line in file.read_text().splitlines()]
+        states = [line["payload"].get("state") or {} for line in lines if line.get("type") == "world_state"]
+        if not any("tools" in state for state in states):
+            raise OutsideDependencyStepMalfunctioned(f"codex's session file doesn't list its tools (exit {code}): {err[-500:]}")
+        offered.append([name for state in states for name in state.get("tools") or {} if name.startswith("mcp__")])
+        return code, out, err
+
+    if not (Path.home() / ".codex" / "auth.json").exists():
+        raise OutsideDependencyStepMalfunctioned("codex isn't signed in on this machine")
+    codex = tuple(reviewer for reviewer in REVIEWERS if reviewer.family == "gpt")
+    nn_dir, log = write_nn_files(tmp_path / "NN"), tmp_path / "log.jsonl"
+    done = review_pull_request(REPO, NUMBER, reviewers=codex, nn_dir=nn_dir, gh=FakeGitHub(), runner=runner, environ=dict(os.environ), log_path=log)
+    if not offered:
+        raise OutsideDependencyStepMalfunctioned(f"codex didn't run: {done.reviewers[0].problems}")
+    if names := offered[0]:
+        raise OutsideDependencyFailed(f"codex is offered {len(names)} connectors or MCP servers, such as {names[0]}")
 
 
 def test_agys_jail_shows_only_its_program_and_sign_in_and_keeps_every_write_inside(tmp_path, hidden_folders, agy_program):

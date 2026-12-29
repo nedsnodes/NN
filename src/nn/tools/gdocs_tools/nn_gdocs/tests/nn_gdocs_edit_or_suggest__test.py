@@ -60,27 +60,30 @@ TO_CHANGE = "To change how the Pinfo system itself works (its rules, code or tes
 HEADERS = {
     "first_line": ([("text", SUGGEST_HEADER)], True),
     "index_line": ([("text", "Index: x · #suggest\n")], True),
-    "after_a_title_and_empty_lines": ([("text", "Title\n\n\nParent: x · Status: #raw · #suggest\n")], True),
+    "after_a_title_and_empty_lines": ([("text", "Title\n\n\nParent: x · Status: #not_user_approved · #suggest\n")], True),
     "fifth_line_with_text": ([("text", "One\nTwo\n\nThree\nFour\n" + SUGGEST_HEADER)], True),
     "sixth_line_with_text": ([("text", "One\nTwo\nThree\nFour\nFive\n" + SUGGEST_HEADER)], False),
-    "a_later_header_line": ([("text", "Parent: x · #raw\nOwner: y\nStatus: #live · #suggest\n")], True),
+    "a_later_header_line": ([("text", "Parent: x · #not_user_approved\nOwner: y\nStatus: #live · #suggest\n")], True),
     "both_tags_edit_first": ([("text", "Owner: x · #edit · #suggest\n")], True),
     "both_tags_suggest_first": ([("text", "Owner: x · #suggest · #edit\n")], True),
-    "edit_tag_above_the_suggest_tag": ([("text", "Parent: x · #edit\nStatus: #raw · #suggest\n")], True),
-    "suggest_tag_above_the_edit_tag": ([("text", "Parent: x · #suggest\nStatus: #raw · #edit\n")], True),
+    "edit_tag_above_the_suggest_tag": ([("text", "Parent: x · #edit\nStatus: #not_user_approved · #suggest\n")], True),
+    "suggest_tag_above_the_edit_tag": ([("text", "Parent: x · #suggest\nStatus: #not_user_approved · #edit\n")], True),
     "above_a_horizontal_line": ([("text", "Notes · #suggest\n"), ("line", "")], True),
     "with_a_horizontal_line_below": ([("text", SUGGEST_HEADER), ("line", "")], True),
-    "more_than_five_header_lines": ([("text", "Title\nParent: x · #raw\nIndex: a\nOwner: b\nExports To: c\nStatus: #raw · #suggest\n")], True),
+    "more_than_five_header_lines": (
+        [("text", "Title\nParent: x · #not_user_approved\nIndex: a\nOwner: b\nExports To: c\nStatus: #not_user_approved · #suggest\n")],
+        True,
+    ),
     "below_a_first_line_without_a_tag": ([("text", "Parent: x\nStatus: #suggest\n")], True),
     "below_header_lines_without_a_tag": ([("text", "Parent: x\nStatus: draft\nDocs with #suggest are different.\n")], False),
     "a_header_word_below_a_horizontal_line": ([("text", EDIT_HEADER), ("line", ""), ("text", "Status: waiting on the #suggest docs\n")], False),
     "a_line_like_a_header_below_a_horizontal_line": ([("text", "Parent: x\n"), ("line", ""), ("text", "Owner: bob likes #suggest docs\n")], False),
-    "a_read_to_use_line_above_the_tag": ([("text", "Parent: x · #raw\nRead to use: a\nRelated: b\nStatus: #suggest\n")], True),
-    "a_read_to_change_line_above_the_tag": ([("text", "Parent: x · #raw\nRelated: b\nRead to change: a\nStatus: #suggest\n")], True),
-    "read_to_use_without_its_colon_above_the_tag": ([("text", "Parent: x · #raw\nRead to use a\nStatus: #suggest\n")], False),
-    "a_line_on_what_to_read_to_use_a_system_above_the_tag": ([("text", f"Parent: x · #raw\n{TO_USE} a\nStatus: #suggest\n")], True),
-    "a_line_on_what_to_read_to_change_a_system_above_the_tag": ([("text", f"Parent: x · #raw\n{TO_CHANGE} a\nStatus: #suggest\n")], True),
-    "a_sentence_on_how_to_use_something_above_the_tag": ([("text", "Parent: x · #raw\nTo use this, open the page.\nStatus: #suggest\n")], False),
+    "a_read_to_use_line_above_the_tag": ([("text", "Parent: x · #not_user_approved\nRead to use: a\nRelated: b\nStatus: #suggest\n")], True),
+    "a_read_to_change_line_above_the_tag": ([("text", "Parent: x · #not_user_approved\nRelated: b\nRead to change: a\nStatus: #suggest\n")], True),
+    "read_to_use_without_its_colon_above_the_tag": ([("text", "Parent: x · #not_user_approved\nRead to use a\nStatus: #suggest\n")], False),
+    "a_line_on_what_to_read_to_use_a_system_above_the_tag": ([("text", f"Parent: x · #not_user_approved\n{TO_USE} a\nStatus: #suggest\n")], True),
+    "a_line_on_what_to_read_to_change_a_system_above_the_tag": ([("text", f"Parent: x · #not_user_approved\n{TO_CHANGE} a\nStatus: #suggest\n")], True),
+    "a_sentence_on_how_to_use_something_above_the_tag": ([("text", "Parent: x · #not_user_approved\nTo use this, open the page.\nStatus: #suggest\n")], False),
     "only_a_read_to_use_line": ([("text", "Read to use: a · #suggest\n")], False),
     "only_a_read_to_change_line": ([("text", "Read to change: a · #suggest\n")], False),
     "below_a_title_and_a_horizontal_line": ([("text", "Title\n"), ("line", ""), ("text", "Parent: x · #suggest\n")], True),
@@ -89,21 +92,21 @@ HEADERS = {
     "a_table_above_the_tag": ([("text", "Parent: x\n"), ("table", ""), ("text", "Owner: y · #suggest\n")], False),
     "a_field_with_another_name_above_the_tag": ([("text", UNKNOWN_FIELD_HEADER), ("line", "")], True),
     "a_pending_line_break_above_the_tag": (
-        [("text", "Parent: x · #raw\nStatus: #raw\nRelated: A"), ("inserted", "\n"), ("text", " and B\nOwner: y · #suggest\n")],
+        [("text", "Parent: x · #not_user_approved\nStatus: #not_user_approved\nRelated: A"), ("inserted", "\n"), ("text", " and B\nOwner: y · #suggest\n")],
         True,
     ),
     "a_pending_line_break_above_a_field_with_another_name": (
         [
             ("text", "Parent: x · "),
             ("inserted", "\n"),
-            ("text", "#raw\nBuilds: z\nOwner: y · #suggest\nExports To: a\nRelated: b\n"),
+            ("text", "#not_user_approved\nBuilds: z\nOwner: y · #suggest\nExports To: a\nRelated: b\n"),
             ("line", ""),
         ],
         True,
     ),
-    "a_pending_line_break_in_the_tag": ([("text", "Parent: x · #raw\nOwner: y · #sug"), ("inserted", "\n"), ("text", "gest\n")], True),
+    "a_pending_line_break_in_the_tag": ([("text", "Parent: x · #not_user_approved\nOwner: y · #sug"), ("inserted", "\n"), ("text", "gest\n")], True),
     "a_pending_line_break_in_the_first_lines_tag": ([("text", "Owner: y · #sug"), ("inserted", "\n"), ("text", "gest\n")], True),
-    "a_pending_horizontal_line_above_the_tag": ([("text", "Parent: x · #raw\n"), ("inserted_line", ""), ("text", "Status: #suggest\n")], True),
+    "a_pending_horizontal_line_above_the_tag": ([("text", "Parent: x · #not_user_approved\n"), ("inserted_line", ""), ("text", "Status: #suggest\n")], True),
     "many_pending_lines_above_the_tag": ([("inserted", "New line.\n" * 12), ("text", SUGGEST_HEADER)], True),
     "only_tags": ([("text", "#live · #suggest\n")], True),
     "only_the_tag": ([("text", "#suggest\n")], True),
@@ -120,9 +123,9 @@ HEADERS = {
     "only_tags_below_a_header_line_and_a_title": ([("text", "Parent: x\nTitle\n#suggest\n")], True),
     "the_tag_below_only_tags_and_a_title": ([("text", "#live · #edit\nTitle\n#suggest\n")], True),
     "only_tags_on_the_sixth_line": ([("text", "One\nTwo\nThree\nFour\nFive\n#live · #suggest\n")], False),
-    "only_tags_below_a_tagged_header_and_a_title": ([("text", "Parent: x · #raw\nTitle\n#suggest\n")], False),
+    "only_tags_below_a_tagged_header_and_a_title": ([("text", "Parent: x · #not_user_approved\nTitle\n#suggest\n")], False),
     "only_tags_below_a_header_line_and_a_horizontal_line": ([("text", "Parent: x\n"), ("line", ""), ("text", "#suggest\n")], False),
-    "other_tags_above_a_header_line_with_the_tag": ([("text", "#raw\nWords.\nParent: x · #suggest\n")], True),
+    "other_tags_above_a_header_line_with_the_tag": ([("text", "#not_user_approved\nWords.\nParent: x · #suggest\n")], True),
     "a_line_that_starts_with_the_tag": ([("text", "#suggest docs are different.\n")], False),
     "a_line_that_ends_with_the_tag": ([("text", "Some docs say #live · #suggest\n")], False),
     "only_tags_one_with_an_unknown_name": ([("text", "#nonsuch · #suggest\n")], True),
@@ -375,10 +378,10 @@ def test_entry_post_is_direct_on_a_suggest_doc(google, run_command) -> None:
 
 # Changes to the header of a #suggest doc.
 
-HEADER = "Parent: up · Owner: x · Status: #raw · #suggest\nRelated: other\n"
+HEADER = "Parent: up · Owner: x · Status: #not_user_approved · #suggest\nRelated: other\n"
 
 
-@pytest.mark.parametrize(("find", "new"), [("Owner: x", "Owner: somebody"), ("#raw", "#live"), ("other", "[another](https://example.com/)")])
+@pytest.mark.parametrize(("find", "new"), [("Owner: x", "Owner: somebody"), ("#not_user_approved", "#live"), ("other", "[another](https://example.com/)")])
 def test_a_change_inside_one_header_line_is_direct(google, run_command, find, new) -> None:
     doc = google.add(google.text(HEADER), google.text(BODY))
     result = run_command("edit-replace", google.doc_id, "--find", find, "--replace", new)
@@ -444,7 +447,7 @@ def test_without_the_words_read_to_use_and_their_colon_the_header_ends(google, r
     ("header", "find", "new", "mode"),
     [
         ("#live · #suggest\nRead to use: one\n", "one", "NEW", "EDIT"),
-        ("#live · #suggest\n", "#live", "#raw", "EDIT"),
+        ("#live · #suggest\n", "#live", "#not_user_approved", "EDIT"),
         ("#live · #suggest\n", "#live", "Words", "SUGGEST"),
         ("#live · #suggest\n", "#suggest", "#edit", "SUGGEST"),
         ("#live · #suggest\n", " · #suggest", "", "SUGGEST"),
@@ -472,7 +475,7 @@ def test_in_a_header_of_only_tags_agents_edit_all_but_the_suggest_tag(google, ru
 
 
 def test_a_header_line_below_a_header_of_only_tags_and_a_horizontal_line_is_text(google, run_command) -> None:
-    doc = google.add(google.text("#live · #suggest\n"), google.horizontal_line(), google.text("Parent: example · #raw\n" + BODY))
+    doc = google.add(google.text("#live · #suggest\n"), google.horizontal_line(), google.text("Parent: example · #not_user_approved\n" + BODY))
     for find, new, mode in (("#live", "#aspirational", "EDIT"), ("example", "NEW", "SUGGEST")):
         result = run_command("edit-replace", google.doc_id, "--find", find, "--replace", new)
         assert (result.state, result.out["write_mode"]) == ("ok", mode), result
@@ -492,11 +495,11 @@ def test_edit_link_is_direct_only_for_the_link_in_the_header(google, run_command
 
 
 def test_a_header_change_below_the_docs_fifth_line_is_direct(google, run_command) -> None:
-    header = "Title\nParent: x · #tag\nIndex: a\nOwner: b\nExports To: c\nStatus: #raw · #suggest\n"
+    header = "Title\nParent: x · #tag\nIndex: a\nOwner: b\nExports To: c\nStatus: #not_user_approved · #suggest\n"
     doc = google.add(google.text(header), google.text(BODY))
-    result = run_command("edit-replace", google.doc_id, "--find", "#raw", "--replace", "#live")
+    result = run_command("edit-replace", google.doc_id, "--find", "#not_user_approved", "--replace", "#live")
     assert (result.state, result.out["write_mode"]) == ("ok", "EDIT"), result
-    assert doc.view(accepted=False) == header.replace("#raw", "#live") + BODY and not doc.suggestions
+    assert doc.view(accepted=False) == header.replace("#not_user_approved", "#live") + BODY and not doc.suggestions
 
 
 @pytest.mark.parametrize(
@@ -522,14 +525,18 @@ def test_a_header_below_a_horizontal_line_or_a_table_is_never_edited_directly(go
     first = google.text("Title\n") + google.horizontal_line() if above == "horizontal_line" else google.table(["a", "b"])
     doc = google.add(first, google.text(HEADER), google.text(BODY))
     before = doc.view(accepted=False)
-    result = run_command("edit-replace", google.doc_id, "--find", "#raw", "--replace", "#live")
+    result = run_command("edit-replace", google.doc_id, "--find", "#not_user_approved", "--replace", "#live")
     assert (result.state, result.out["write_mode"]) == ("ok", "SUGGEST"), result
     _assert_only_suggested(doc, before)
 
 
 @pytest.mark.parametrize(("find", "mode"), [("up", "EDIT"), ("first", "SUGGEST"), ("second", "SUGGEST"), ("below", "SUGGEST")])
 def test_a_header_line_that_a_pending_break_splits_and_the_lines_below_are_never_edited_directly(google, run_command, find, mode) -> None:
-    parts = google.text("Parent: up · #raw\nRelated: first"), google.text("\n", inserted_by="suggest.a"), google.text(" second\nOwner: below · #suggest\n")
+    parts = (
+        google.text("Parent: up · #not_user_approved\nRelated: first"),
+        google.text("\n", inserted_by="suggest.a"),
+        google.text(" second\nOwner: below · #suggest\n"),
+    )
     doc = google.add(*parts, google.text(BODY))
     doc.add_thread("suggestion", "suggest.a", "The user")
     before = doc.view(accepted=False)
@@ -540,7 +547,7 @@ def test_a_header_line_that_a_pending_break_splits_and_the_lines_below_are_never
 
 @pytest.mark.parametrize("place", ["above", "after", "after_the_line_break"])
 def test_a_pending_line_beside_a_header_line_leaves_it_editable(google, run_command, place) -> None:
-    line = "Owner: x · Status: #raw · #suggest"
+    line = "Owner: x · Status: #not_user_approved · #suggest"
     parts = {
         "above": [("inserted", "Related: a\n"), ("text", line + "\n")],
         "after": [("text", line), ("inserted", "\nRelated: a"), ("text", "\n")],
@@ -549,9 +556,9 @@ def test_a_pending_line_beside_a_header_line_leaves_it_editable(google, run_comm
     doc = google.add(_tokens(google, parts), google.text(BODY))
     doc.add_thread("suggestion", "suggest.a", "The user")
     assert _replace_beta(run_command, google).out["write_mode"] == "SUGGEST"
-    result = run_command("edit-replace", google.doc_id, "--find", "#raw", "--replace", "#live")
+    result = run_command("edit-replace", google.doc_id, "--find", "#not_user_approved", "--replace", "#live")
     assert (result.state, result.out["write_mode"]) == ("ok", "EDIT"), result
-    assert doc.view(accepted=False) == line.replace("#raw", "#live") + "\n" + BODY and "Related: a\n" in doc.view()
+    assert doc.view(accepted=False) == line.replace("#not_user_approved", "#live") + "\n" + BODY and "Related: a\n" in doc.view()
 
 
 def test_a_header_change_right_beside_a_pending_suggestion_is_a_suggestion(google, run_mcp_tool) -> None:
@@ -591,9 +598,9 @@ def test_a_header_line_below_a_field_with_another_name_is_never_edited_directly(
     _assert_only_suggested(doc, before)
 
 
-@pytest.mark.parametrize(("find", "new"), [("#raw", "#live"), ("Related: example", "Related: NEW"), ("prose", "NEW")])
+@pytest.mark.parametrize(("find", "new"), [("#not_user_approved", "#live"), ("Related: example", "Related: NEW"), ("prose", "NEW")])
 def test_lines_like_a_header_in_the_text_are_never_edited_directly(google, run_command, find, new) -> None:
-    text = "Parent: x\nStatus: #suggest\nAn ordinary line.\nOwner: example · #raw\nRelated: example\nStatus: prose\n"
+    text = "Parent: x\nStatus: #suggest\nAn ordinary line.\nOwner: example · #not_user_approved\nRelated: example\nStatus: prose\n"
     doc = google.add(google.text(text))
     result = run_command("edit-replace", google.doc_id, "--find", find, "--replace", new)
     assert (result.state, result.out["write_mode"]) == ("ok", "SUGGEST"), result
@@ -605,7 +612,7 @@ def test_lines_like_a_header_in_the_text_are_never_edited_directly(google, run_c
     [
         (" · #suggest", ""),
         ("#suggest", "#edit"),
-        ("#raw", "#raw · #edit"),
+        ("#not_user_approved", "#not_user_approved · #edit"),
         ("Owner: x", "Owner: x\nmore"),
         ("other\nSome", "other\nAny"),
         ("Related: other", "See also: other"),
@@ -678,7 +685,7 @@ def test_a_mixed_doc_change_list_edits_the_header_and_suggests_the_rest(google, 
     assert "Why?" in [c["headPost"]["content"] for c in doc.comments] and doc.comments[0]["replies"][0]["content"] == "Done"
 
 
-TWO_PAGES = "Owner: x · #suggest\nRelated: alpha page · #raw\nExports To: alpha page\n"
+TWO_PAGES = "Owner: x · #suggest\nRelated: alpha page · #not_user_approved\nExports To: alpha page\n"
 FIRST_PAGE = {"find": "alpha page", "occurrence": 1}
 TO_BETA = {"op": "replace", **FIRST_PAGE, "text": "beta page"}
 TO_PROSE = {"op": "replace", "find": "Related: alpha page", "text": "Some prose now"}  # a suggestion, because it takes a header line away
@@ -692,7 +699,7 @@ TO_NEW_TAG = {"op": "replace", **FIRST_PAGE, "text": "new · #edit"}  # a sugges
         ([TO_BETA, TO_PROSE], "overlaps_other_change", "Related: beta page", False),
         ([TO_NEW_TAG, FIRST_PAGE | {"op": "insert_before", "text": "see "}], "applied", "Related: see new · #edit", False),
         ([FIRST_PAGE | {"op": "insert_after", "text": " too"}, TO_NEW_TAG], "applied", "Related: new · #edit too", False),
-        ([TO_NEW_TAG, {"op": "insert_before", "find": " · #raw", "text": " too"}], "applied", "Related: new · #edit too", False),
+        ([TO_NEW_TAG, {"op": "insert_before", "find": " · #not_user_approved", "text": " too"}], "applied", "Related: new · #edit too", False),
         ([TO_NEW_TAG, {"op": "insert_after", "find": "Related: ", "text": "see "}], "applied", "Related: see new · #edit", True),
     ],
     ids=["overlap", "overlap_header_change_first", "insert_before_its_words", "insert_after_its_words", "insert_where_it_ends", "insert_where_it_starts"],
@@ -716,9 +723,9 @@ def test_a_header_change_beside_a_suggestion_elsewhere_lands_at_its_occurrence(g
 
 
 def test_header_changes_behind_a_line_break_that_the_same_list_suggests_are_not_written(google, run_command, tmp_path) -> None:
-    header = "Owner: x · #suggest\nRelated: alpha page · #raw\nExports To: gamma page\n"
+    header = "Owner: x · #suggest\nRelated: alpha page · #not_user_approved\nExports To: gamma page\n"
     doc = google.add(google.text(header), google.text(BODY))
-    pairs = [("alpha page", "new page\nsecond line"), ("Owner: x", "Owner: y"), ("#raw", "#live"), ("gamma", "delta")]
+    pairs = [("alpha page", "new page\nsecond line"), ("Owner: x", "Owner: y"), ("#not_user_approved", "#live"), ("gamma", "delta")]
     changes = tmp_path / "changes.json"
     changes.write_text(json.dumps([{"op": "replace", "find": find, "text": text} for find, text in pairs]))
     result = run_command("doc_change_list_apply", google.doc_id, "--changes", str(changes))

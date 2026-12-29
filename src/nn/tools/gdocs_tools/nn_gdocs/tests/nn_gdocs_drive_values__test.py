@@ -14,7 +14,7 @@ import pytest
 OWNER, OTHER = "page_manager", "other_manager"
 OLD, NOW = "2020-01-02T03:04Z", re.compile(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}Z")
 BODY = "Some beta text.\nThe end.\n"
-LONG = f"Parent: NN · Owner: {OWNER} · Status: #raw · #edit · #last_edit: {OLD} · #last_full_review: pending · #last_user_approval: pending\n"
+LONG = f"Parent: NN · Owner: {OWNER} · Status: #not_user_approved · #edit · #last_edit: {OLD} · #last_full_review: pending · #last_user_approval: pending\n"
 LOG = ".local/state/NN_logs/tools/gdocs_tools/doc_drive_values.jsonl"
 SAID = ["--approved_by_user", "Yes, that is fine", "--said_in", "session 1, 10:00Z"]
 LIVE = ["doc_approval_record", "--tag", "live", *SAID]
@@ -143,13 +143,14 @@ def test_a_name_that_is_no_agent_is_an_error(google, add, run) -> None:
 @pytest.mark.parametrize(
     ("before", "live", "withdrawn"),
     [
-        ("Parent: NN · Status: #raw · #suggest", "Parent: NN · Status: #live · #suggest", "Parent: NN · Status: #raw · #suggest"),
+        ("Parent: NN · Status: #not_user_approved · #suggest", "Parent: NN · Status: #live · #suggest", "Parent: NN · Status: #not_user_approved · #suggest"),
         ("Parent: NN · #suggest", "Parent: NN · #live · #suggest", "Parent: NN · #suggest"),
+        ("Parent: NN · #raw · #suggest", "Parent: NN · #live · #suggest", "Parent: NN · #suggest"),  # the old name of #not_user_approved
         ("#suggest", "#live · #suggest", "#suggest"),
         ("#aspirational · #suggest", "#live · #suggest", "#suggest"),
         ("Parent: NN\n#suggest", "Parent: NN\n#live · #suggest", "Parent: NN\n#suggest"),
         ("Parent: NN", "Parent: NN · #live", "Parent: NN"),
-        ("#raw", "#live", "#raw"),
+        ("#not_user_approved", "#live", "#not_user_approved"),
         ("Parent: NN\nRead to use: some_page", "Parent: NN · #live\nRead to use: some_page", "Parent: NN\nRead to use: some_page"),
     ],
 )
@@ -178,7 +179,7 @@ def test_a_new_tag_does_not_become_part_of_the_link_in_front_of_it(google, run) 
     assert "[NN](https://example.com/a) · #live" in run(["read"], "--link_addresses").out["text"]
 
 
-@pytest.mark.parametrize("header", ["", "Parent: NN · #raw\nStatus: #live\n"], ids=["no_header", "two_tags"])
+@pytest.mark.parametrize("header", ["", "Parent: NN · #not_user_approved\nStatus: #live\n"], ids=["no_header", "two_tags"])
 def test_an_approval_without_a_clear_place_for_its_tag_is_refused(google, add, run, header) -> None:
     doc = add(header)
     assert run(LIVE).state == "refused" and google.writes_received == 0 and not _properties(doc)
@@ -188,16 +189,16 @@ def test_an_approval_without_a_clear_place_for_its_tag_is_refused(google, add, r
 def test_an_approval_is_refused_where_a_pending_suggestion_touches_the_tag(google, run, place) -> None:
     new = google.text("words", inserted_by="suggest.a")
     tag = {
-        "on_it": [google.text("#raw", deleted_by="suggest.a")],
-        "behind_it": [google.text("#raw"), new],
-        "in_front_of_it": [new, google.text("#raw")],
+        "on_it": [google.text("#not_user_approved", deleted_by="suggest.a")],
+        "behind_it": [google.text("#not_user_approved"), new],
+        "in_front_of_it": [new, google.text("#not_user_approved")],
         "at_the_end_of_a_line_without_one": [new],
     }[place]
     google.add(google.text("Parent: NN" if place.startswith("at_the_end") else "Parent: NN · "), *tag, google.text(f"\n{BODY}"))
     assert run(LIVE).state == "refused" and google.writes_received == 0
 
 
-@pytest.mark.parametrize("line", ["Parent: NN\vBody text.", "Parent: NN\vStarts as #raw."])
+@pytest.mark.parametrize("line", ["Parent: NN\vBody text.", "Parent: NN\vStarts as #not_user_approved."])
 def test_an_approval_leaves_text_behind_a_soft_line_break_alone(google, add, run, line) -> None:
     add(f"{line}\n")
     assert run(LIVE).state == "refused" and google.writes_received == 0
@@ -273,9 +274,9 @@ def test_the_time_of_a_review_that_has_a_fingerprint_does_not_take_it_away(add, 
 
 @pytest.mark.parametrize(("fast", "after"), [("pending", OLD), ("2020-05-05", "2020-05-05")])
 def test_a_full_review_counts_as_a_fast_one_in_the_header(add, run, fast, after) -> None:
-    doc = add(f"Parent: NN · #raw · #last_fast_review: {fast}\n")
+    doc = add(f"Parent: NN · #not_user_approved · #last_fast_review: {fast}\n")
     run(["doc_full_review_record"], "--time", OLD)
-    assert _header(doc) == f"Parent: NN · #raw · #last_fast_review: {after}"
+    assert _header(doc) == f"Parent: NN · #not_user_approved · #last_fast_review: {after}"
 
 
 @pytest.mark.parametrize("time", ["2999-01-01", "2025-13-01", "yesterday", "2025-01-02T03:04"])
@@ -355,7 +356,7 @@ def test_a_dry_run_says_what_would_change_and_writes_nothing(google, add, run, c
     out = run(command, "--dry-run").out
     assert (out["changed"], out["dry_run"], google.writes_received, _log()) == (True, True, 0, [])
     if command is LIVE:
-        assert {"old": "#raw", "new": "#live"} in out["header_changes"]
+        assert {"old": "#not_user_approved", "new": "#live"} in out["header_changes"]
 
 
 def test_after_a_failure_at_drive_the_same_command_finishes(google, add, run) -> None:
@@ -404,7 +405,7 @@ def test_the_other_properties_of_a_file_stay(add, run) -> None:
 
 
 def test_an_older_approval_leaves_the_tag_of_the_later_one(google, add, run) -> None:
-    header = LONG.replace("#raw", "#aspirational")
+    header = LONG.replace("#not_user_approved", "#aspirational")
     doc = add(header, user_approval="2026-01-01T10:00Z")
     result = run([*LIVE, "--time", OLD])
     assert (result.state, result.out["user_approval"]["time"]) == ("ok", "2026-01-01T10:00Z"), result

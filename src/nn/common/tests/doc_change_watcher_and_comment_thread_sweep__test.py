@@ -96,7 +96,7 @@ def _watcher(tmp_path: Path, capsys: pytest.CaptureFixture[str], *, doc_ids: lis
         path.write_text(json.dumps(content))
     programs.mkdir()
     entry = f"Notified of user edits: {', '.join(notified)} · " if notified else ""
-    header = f"Parent: x · Owner: {OWNER} · {entry}Status: #raw\n\n"
+    header = f"Parent: x · Owner: {OWNER} · {entry}Status: #not_user_approved\n\n"
     values = f"DOC, CHANGED, DOC_IDS, FAILS_FOR, DECIDED, HEADER, NOTIFIED = {(DOC, CHANGED, doc_ids, B, decided, header, list(notified))}"
     for name, program in (("nn-gdocs", FAKE_NN_GDOCS), ("python", FAKE_PYTHON)):
         (programs / name).write_text(f"#!{sys.executable}\n{values}\n{program}")
