@@ -195,7 +195,8 @@ def _home(tmp_path: Path, errors) -> DigestPaths:
     config.parent.mkdir(parents=True)
     config.write_text(json.dumps({"scratchpad_id": "PAD"}))
     (tmp_path / ".local/state/nn-agents/mac-transcripts").mkdir(parents=True)  # a missing one is a warning of its own
-    return DigestPaths(home=tmp_path, signs_file=write_signs(tmp_path / "signs.json"))  # no signs, unless a test writes some
+    signs = write_signs(tmp_path / "signs.json")  # none, unless a test writes some
+    return DigestPaths(home=tmp_path, signs_file=signs, merge_gate_events_folder=tmp_path / "gate")
 
 
 REPEATED = [
@@ -970,7 +971,7 @@ def test_a_forked_call_counts_once_and_a_subagents_calls_count_as_its_agents(tmp
 
 
 def test_missing_transcripts_are_an_error(tmp_path, capsys):
-    code, result = _digest(DigestPaths(home=tmp_path), capsys)
+    code, result = _digest(DigestPaths(home=tmp_path, merge_gate_events_folder=tmp_path / "gate"), capsys)
     assert (code, result["output_state"]) == (2, "error") and result["reasons"]
 
 
@@ -1277,7 +1278,7 @@ def test_a_digest_that_stops_before_the_search_leaves_the_counts_alone(tmp_path,
 # --- the report of unusual events ---
 
 EVENT_FILE = "src/nn/boiler/boiler.py"
-PLACE = {"owner": "boiler_manager", "id": "0a" * 16, "file": EVENT_FILE, "events": 1}
+PLACE = {"owner": "boiler_manager", "id": "0a" * 16, "file": EVENT_FILE, "events": 2}
 
 
 class _EventRunner(_Runner):
@@ -1296,16 +1297,16 @@ class _EventRunner(_Runner):
 
 
 def _with_an_event(tmp_path, capsys):
-    """A home whose digest has just had a round, so that no search is due for an hour, and which then gets an unusual event."""
+    """A home whose digest has just had a round, so that no search is due for an hour, and which then gets an unusual event, as does the merge gate."""
     paths = _home(tmp_path, REPEATED)
     (tmp_path / ".config/nn-agents/nn-agents.json").write_text(json.dumps({"agents": {"boiler_manager": {}, "maintenance_manager": {}}}))
     assert _pace(paths, capsys, NOW)[1]["unusual_events"] == []
     empty = dict.fromkeys(("agent", "session", "run", "program", "error", "error_at"), "")
     event = {"time": f"{NOW:%Y-%m-%dT%H:%M:%SZ}", "kind": "warning", "message": "The boiler is cold", "values": {}, "checkout": str(tmp_path / "NN")}
-    log = tmp_path / f".local/state/NN_logs/tools/unusual_events/{NOW:%Y-%m-%d}.jsonl"
-    log.parent.mkdir(parents=True)
     place = {name: PLACE[name] for name in ("owner", "id", "file")}
-    log.write_text(json.dumps({**empty, **event, **place, "function": "heat", "line": 7}) + "\n")
+    for folder in (tmp_path / ".local/state/NN_logs/tools/unusual_events", paths.merge_gate_events_folder):
+        folder.mkdir(parents=True)
+        (folder / f"{NOW:%Y-%m-%d}.jsonl").write_text(json.dumps({**empty, **event, **place, "function": "heat", "line": 7}) + "\n")
     return paths
 
 
