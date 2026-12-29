@@ -6,8 +6,9 @@ Usage:
 Use it for a word that may be an NN term and isn't in the glossaries you were given, and before you coin a name.
 Upper and lower case, a # or $ or __ or NN_ in front, and a space, - or _ between words make no difference: "cold read" finds cold_read.
 The output is one JSON object. For each term, terms has its entries: the glossary, all the names and the meaning. A term without an entry
-has similar instead: up to 10 names that have all of its words, or else one of them. The glossaries are read live from their Google Docs,
-with every pending suggestion accepted.
+has two lists instead, each of up to 10 names. similar: the names that have all of its words, or else those that have one of them.
+in_meanings: the terms whose meaning has all of its words, so ask with the words that a definition would use to find out whether NN already
+has a name for something. The glossaries are read live from their Google Docs, with every pending suggestion accepted.
 """
 
 from __future__ import annotations
@@ -25,7 +26,7 @@ from nn.pinfo.prose_review.glossary_read__common import Glossary, read_all_gloss
 
 TOOL_NAME = "glossary_term_find"
 NN_GDOCS = Path(".local/share/nn-gdocs-venv/bin/nn-gdocs")  # in the home folder
-SIMILAR_MAX = 10
+NAMES_MAX = 10  # in each list
 EXIT_CODES = {"found": 0, "not_found": 1}
 
 
@@ -47,7 +48,8 @@ def find_term(term: str, glossaries: Sequence[Glossary]) -> dict[str, Any]:
         return {"term": term, "entries": entries}
     names = {row.names[0]: set(split_words(" ".join(row.names))) for glossary in glossaries for row in glossary.rows}
     similar = [name for name, words in names.items() if asked and words.issuperset(asked)] or [name for name, words in names.items() if words & set(asked)]
-    return {"term": term, "entries": [], "similar": similar[:SIMILAR_MAX]}
+    in_meanings = [row.names[0] for glossary in glossaries for row in glossary.rows if asked and set(split_words(row.meaning)).issuperset(asked)]
+    return {"term": term, "entries": [], "similar": similar[:NAMES_MAX], "in_meanings": in_meanings[:NAMES_MAX]}
 
 
 def build_parser() -> ToolArgumentParser:

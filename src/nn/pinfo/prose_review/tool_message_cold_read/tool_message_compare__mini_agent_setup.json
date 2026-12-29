@@ -1,7 +1,14 @@
 {
   "kind": "tool-message-compare",
   "model": "claude-sonnet-5-6",
-  "files": ["AGENTS.md", "src/nn/pinfo/glossaries/docs/NN_glossary.md", "src/nn/pinfo/naming__AA.md"],
+  "files": [
+    "AGENTS.md",
+    "src/nn/pinfo/glossaries/docs/NN_glossary.md",
+    "src/nn/agent_systems/docs/agent_systems__glossary.md",
+    "src/nn/pinfo/docs/pinfo__glossary.md",
+    "src/nn/tools/docs/tools__glossary.md",
+    "src/nn/pinfo/naming__AA.md"
+  ],
   "tools": [],
   "timeout_s": 900
 }

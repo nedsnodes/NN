@@ -35,6 +35,9 @@
  "waits_for_the_user_or_has_its_own_check": [
   "AGENTS",
   "NN_glossary",
+  "agent_systems__glossary",
+  "pinfo__glossary",
+  "tools__glossary",
   "NN_principles",
   "naming__AA",
   "full_cold_read__HLD",
