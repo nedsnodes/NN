@@ -10,6 +10,7 @@ from pathlib import Path
 import pytest
 
 from nn.design_to_main.git_and_github.task_to_pull_request.task_to_pull_request import run_task_to_pull_request_cli
+from nn.design_to_main.git_and_github.tests.missing_message__common import assert_no_message_missing
 from nn.design_to_main.git_and_github.tests.scratch_repo_copy__common import copy_scratch_repos
 
 ME = "tools_manager"
@@ -99,6 +100,7 @@ class Machine:
         environment = self.environment | ({SESSION_NAME: agent} if agent is not None else {})
         code = run_task_to_pull_request_cli(list(arguments), cwd or self.worktree, self.home, environment, self.run)
         printed = self.capsys.readouterr()
+        assert_no_message_missing(printed.out + printed.err)
         result = json.loads(printed.out)
         assert result["dry_run"] is ("--dry-run" in arguments)
         assert "Traceback" not in printed.err

@@ -18,6 +18,7 @@ import sys
 from pathlib import Path
 
 from nn.common.atomic_file_write__common import write_file_atomically
+from nn.design_to_main.git_and_github.git_and_github_messages__common import fill_message
 from nn.design_to_main.git_and_github.git_hooks_install.git_hook_check import REFUSED
 
 TOOL_NAME = "git_hooks_install"
@@ -48,16 +49,14 @@ def install_git_hooks(repo: Path, *, dry_run: bool) -> dict:
         return {**result, "output_state": "error", "reasons": [f"{repo} is not a Git checkout: {common.stderr.strip()}"]}
     hooks_path = git(repo, "config", "--get", "core.hooksPath").stdout.strip()
     if hooks_path:
-        reason = f"core.hooksPath is {hooks_path}, so git ignores .git/hooks. Find out who set it, and unset it before running this again."
+        reason = fill_message("hooks_path_is_set", path=hooks_path)
         return {**result, "output_state": "blocked", "reasons": [reason]}
     folder = Path(common.stdout.strip()) / "hooks"
     texts = {folder / hook: hook_text(hook) for hook in HOOK_NAMES}
     current = {path: path.read_text(encoding="utf-8", errors="replace") if path.exists() else None for path in texts}
     foreign = [str(path) for path, text in current.items() if text is not None and HOOK_MARKER not in text]
     if foreign:
-        reason = (
-            f"another program's hooks are in the way, and nothing was written: {', '.join(foreign)}. Move them away if nothing needs them, then run this again."
-        )
+        reason = fill_message("other_hooks_in_the_way", files=", ".join(foreign))
         return {**result, "output_state": "blocked", "reasons": [reason]}
     for path, text in texts.items():
         if current[path] == text and os.access(path, os.X_OK):

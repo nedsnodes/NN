@@ -8,6 +8,8 @@ from __future__ import annotations
 import re
 from fnmatch import fnmatchcase
 
+from nn.design_to_main.git_and_github.git_and_github_messages__common import fill_message
+
 GIT_DOCS = (  # those that the reviewers accept
     "git_and_github_rules",
     "merge__HLD",
@@ -57,8 +59,4 @@ def find_git_files(changed: list[str], with_git_command: list[str]) -> list[str]
 
 def build_git_doc_step() -> str:
     """What the author does so that the description says it."""
-    return (
-        "If the pull request changes how NN uses Git or GitHub (branches, worktrees, commits, merging, reviews, CI, or GitHub accounts and tokens), update the Google Doc that it makes "
-        f"out of date ({', '.join(GIT_DOCS[:-1])} or {GIT_DOCS[-1]}), and name that doc in the description.\n"
-        f"If it makes none of these docs wrong, put this line in the description, with your reason in place of WHY: {NO_GIT_DOC_LINE}"
-    )
+    return fill_message("git_docs_step", docs=f"{', '.join(GIT_DOCS[:-1])} or {GIT_DOCS[-1]}", line=NO_GIT_DOC_LINE)
