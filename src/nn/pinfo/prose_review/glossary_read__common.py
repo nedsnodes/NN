@@ -61,8 +61,9 @@ class LiveRead:
     problem: str | None = None
 
 
-def read_glossaries_list() -> list[ListedGlossary]:
-    file = REPO_ROOT / GLOSSARIES_LIST
+def read_glossaries_list(repo: Path | None = None) -> list[ListedGlossary]:
+    """repo: the checkout that has the list, by default this one."""
+    file = (repo or REPO_ROOT) / GLOSSARIES_LIST
     try:
         return parse_glossaries_list(file.read_text(encoding="utf-8"))
     except (OSError, ValueError) as error:
@@ -78,17 +79,17 @@ def read_glossary(tool_name: str, *, account: str, nn_gdocs: Path, runner: Runne
     return _build_glossary(read_glossaries_list()[0], live, tool_name, warnings)
 
 
-def read_all_glossaries(tool_name: str, *, account: str, nn_gdocs: Path, home: Path, runner: Runner, warnings: list[str]) -> list[Glossary]:
-    """Every glossary of the list, NN_glossary first. Each that can't be read live comes from its file, with a warning as in read_glossary."""
-    first, *others = read_glossaries_list()
-    if not others:
-        return [read_glossary(tool_name, account=account, nn_gdocs=nn_gdocs, runner=runner, warnings=warnings)]
-    ids, problem = read_more_glossary_ids(home)
+def read_all_glossaries(
+    tool_name: str, *, account: str, nn_gdocs: Path, home: Path, runner: Runner, warnings: list[str], repo: Path | None = None
+) -> list[Glossary]:
+    """Every glossary of the list in repo, NN_glossary first. Each that can't be read live comes from its file there, with a warning as in read_glossary."""
+    first, *others = read_glossaries_list(repo)
+    ids, problem = read_more_glossary_ids(home) if others else ([], None)
     with ThreadPoolExecutor(max_workers=len(ids) + 1) as pool:
         live, *live_others = pool.map(lambda doc_id: read_live_glossary_doc(doc_id, account, nn_gdocs, runner), [GLOSSARY_DOC_ID, *ids])
     return [
-        _build_glossary(first, live, tool_name, warnings),
-        *(_build_glossary(other, find_live_read(other.name, live_others, problem), tool_name, warnings) for other in others),
+        _build_glossary(first, live, tool_name, warnings, repo),
+        *(_build_glossary(other, find_live_read(other.name, live_others, problem), tool_name, warnings, repo) for other in others),
     ]
 
 
@@ -129,10 +130,10 @@ def read_live_glossary_doc(doc_id: str, account: str, nn_gdocs: Path, runner: Ru
     return LiveRead(title, text)
 
 
-def _build_glossary(listed: ListedGlossary, live: LiveRead, tool_name: str, warnings: list[str]) -> Glossary:
+def _build_glossary(listed: ListedGlossary, live: LiveRead, tool_name: str, warnings: list[str], repo: Path | None = None) -> Glossary:
     if live.problem is None:
         return Glossary(live.text, parse_glossary_rows(live.text), listed)
-    file = REPO_ROOT / listed.file
+    file = (repo or REPO_ROOT) / listed.file
     warning = (
         f"can't read {listed.name} live from its Google Doc: {live.problem}. This run uses {file} instead, which can be some days older. "
         "Before you fix a finding about a term, look the term up in the Google Doc."

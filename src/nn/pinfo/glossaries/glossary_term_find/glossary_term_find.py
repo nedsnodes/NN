@@ -56,12 +56,19 @@ def build_parser() -> ToolArgumentParser:
     return parser
 
 
-def main(argv: Sequence[str] | None = None, *, home: Path | None = None, runner: Callable[..., subprocess.CompletedProcess] = subprocess.run) -> int:
+def main(
+    argv: Sequence[str] | None = None,
+    *,
+    home: Path | None = None,
+    repo: Path | None = None,
+    runner: Callable[..., subprocess.CompletedProcess] = subprocess.run,
+) -> int:
+    """repo: the checkout with the list of glossaries and their files, by default this one."""
     args = build_parser().parse_args(argv)
     home = home or Path.home()
     warnings: list[str] = []
     try:
-        glossaries = read_all_glossaries(TOOL_NAME, account="claude", nn_gdocs=home / NN_GDOCS, home=home, runner=runner, warnings=warnings)
+        glossaries = read_all_glossaries(TOOL_NAME, account="claude", nn_gdocs=home / NN_GDOCS, home=home, runner=runner, warnings=warnings, repo=repo)
         terms = [find_term(term, glossaries) for term in args.terms]
         output: dict[str, Any] = {"output_state": "found" if all(term["entries"] for term in terms) else "not_found", "terms": terms, "warnings": warnings}
     except Exception as error:  # noqa: BLE001
