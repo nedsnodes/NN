@@ -13,7 +13,7 @@ from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
 
-from nn_gdocs.cold_read_check import MAX_WORDS_CHANGED, RECORDS_FOLDER
+from nn_gdocs.cold_read_check import MAX_WORDS_CHANGED, MAX_WORDS_UNREAD, RECORDS_FOLDER
 from nn_gdocs.doc_drive_values_change import CHANGES_LOG
 from nn_gdocs.doc_old_versions import add_version_commands
 from nn_gdocs.plan_doc_changes__common import CHANGE_OPS
@@ -249,17 +249,24 @@ def build_parser() -> argparse.ArgumentParser:
         "check_cold_read",
         help="Say whether a doc has changed since its last cold read.",
         description=(
-            f"Compare a doc with the record of its last cold read, kept on ned-box in {RECORDS_FOLDER}. Prints output_state: current, "
-            f"changed (more than {MAX_WORDS_CHANGED} words, counting pending suggestions but not the header), never, exempt (a kind of doc that "
-            "needs no cold read, or one outside the NN folder) or unknown (reasons says why, such as a machine with no records folder). An exempt kind is "
-            "decided first, before the record is read, and the NN folder is looked up only for changed or never. "
+            f"Compare a doc with the record of its last cold read, kept on ned-box in {RECORDS_FOLDER}. Prints output_state: "
+            f"changed (more than {MAX_WORDS_CHANGED} words since the last read of the whole doc: read all of it again), changed_a_little (more than "
+            f"{MAX_WORDS_UNREAD} words that no read has covered, not even a quick read of the changed paragraphs: give those a quick read), current, never (no read is on record), exempt (a kind of doc that "
+            "needs no cold read, one whose header has the line cold_read_frequency: never, or one outside the NN folder) or unknown (reasons says why, such as a machine with no records folder). An exempt kind is "
+            "decided first, before the record is read, and the NN folder is looked up only for changed, changed_a_little or never. Pending suggestions count as accepted, and the header doesn't count. "
             "fingerprint stands for the text that this compares; pass it to doc_full_review_record after a full review of that text. "
-            f"words_changed (which stops counting at {MAX_WORDS_CHANGED + 1}) and read_at are set when there is a record, and line is the reminder reads and edits show, or null. "
-            "Exit 0 if current or exempt, 1 if changed or never (or the doc isn't found), 2 if unknown or on error."
+            f"words_changed (which stops counting at {MAX_WORDS_CHANGED + 1}), words_unread (at {MAX_WORDS_UNREAD + 1}) and read_at, the time of the last read of the whole doc, are set when there is a record, and line is the reminder reads and edits show, or null. "
+            "Exit 0 if current or exempt, 1 if changed, changed_a_little or never (or the doc isn't found), 2 if unknown or on error."
         ),
     )
     crc.add_argument("doc", help=DOC_HELP)
     crc.add_argument("--with_text", action="store_true", help="Add text: what a cold read covers, with suggestions applied and the header left out.")
+    crc.add_argument(
+        "--with_activity",
+        action="store_true",
+        help="Add activity: text_changed_at, user_changed_at and user_commented_at, the times in UTC when the doc last changed, when someone other than our "
+        "agent accounts last changed it, and when such a person last wrote a comment, a reply or a suggestion. null if never, or if Google doesn't say; reasons then says why it doesn't.",
+    )
 
     # read
     rd = sub.add_parser(

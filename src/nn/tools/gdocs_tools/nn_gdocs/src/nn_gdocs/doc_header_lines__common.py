@@ -71,7 +71,7 @@ _HEADER_LINE_START_RE = re.compile(r"^(?:Parent|Index|Owner):")
 _HEADER_TAG_RE = re.compile(r"(?<![\w-])#[a-z]")
 _SYSTEM = r"[^:\n]{1,60}"  # the name of a subsystem or tool, such as "the Pinfo system"
 _FIELD_LINE_RE = re.compile(
-    r"^(?:Parent|Index|Owner|Exports To|Status|Related|Read to use|Read to change"
+    r"^(?:Parent|Index|Owner|Exports To|Status|Related|cold_read_frequency|Read to use|Read to change"
     rf"|To use or change {_SYSTEM}, read|To change how {_SYSTEM} itself works \(its rules, code or tests\), also read):",
     re.IGNORECASE,
 )
@@ -87,10 +87,6 @@ _DOC_TAGS = (
     "#reviewed",
     "#edit",
     "#suggest",
-    "#stable",
-    "#unstable",
-    "#one_shot",
-    "#dynamic",
     "#zero_context",
     "#minimal_context",
     "#normal_context",

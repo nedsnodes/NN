@@ -206,7 +206,7 @@ def _dispatch(args: argparse.Namespace, parser: argparse.ArgumentParser) -> int:
         elif args.command in ("doc_versions_list", "doc_version_read"):
             _print_json(run_version_command(client, args))
         elif args.command == "check_cold_read":
-            checked = client.cold_read_check(args.doc, folder_id_or_url=_default_folder(None), with_text=args.with_text)
+            checked = client.cold_read_check(args.doc, folder_id_or_url=_default_folder(None), with_text=args.with_text, with_activity=args.with_activity)
             _print_json(checked)
             if checked["output_state"] == "unknown":
                 sys.stderr.write(f"nn-gdocs: can't tell whether the doc needs a cold read: {'; '.join(checked['reasons'])}\n")

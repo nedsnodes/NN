@@ -401,6 +401,8 @@ def test_a_change_inside_one_header_line_is_direct(google, run_command, find, ne
         (f"{TO_USE} one\n{TO_CHANGE} two\n", "one"),
         (f"{TO_USE} one\n{TO_CHANGE} two\n", "two"),
         (f"{TO_USE} one\n{TO_CHANGE} two\nRelated: three\n", "three"),
+        ("cold_read_frequency: one\nRelated: three\n", "one"),
+        ("cold_read_frequency: one\nRelated: three\n", "three"),
     ],
     ids=[
         "read_to_use",
@@ -411,6 +413,8 @@ def test_a_change_inside_one_header_line_is_direct(google, run_command, find, ne
         "to_use_a_system",
         "to_change_a_system",
         "below_both_on_a_system",
+        "cold_read_frequency",
+        "below_cold_read_frequency",
     ],
 )
 def test_the_lines_on_what_to_read_belong_to_the_header(google, run_command, run_mcp_tool, lines, find) -> None:
