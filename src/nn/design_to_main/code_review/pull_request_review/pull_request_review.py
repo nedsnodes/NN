@@ -1,7 +1,6 @@
 """Run codex or agy on a pull request's head commit in a jail, and return what it found.
 
-pull_request_codex_review and pull_request_agy_review call review_pull_request, each with its own reviewer, and post the
-answer. This module posts nothing. codex is Astra 6.3 (gpt-6.3-astra at high effort, via codex exec), and agy runs Gemini
+pull_request_second_family_review calls review_pull_request with one of the two and posts the answer. This module posts nothing. codex is Astra 6.3 (gpt-6.3-astra at high effort, via codex exec), and agy runs Gemini
 Neon High (gemini-4-neon-high). Both get the same brief as pull_request_mini_agent_review (its prompt and the code_review
 setup's context pack), and both review in two passes. The first gets no context pack, and a prompt that asks for
 every defect it suspects. The second gets the pack and the brief, checks each of those findings, and drops the wrong and

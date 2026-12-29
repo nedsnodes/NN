@@ -12,7 +12,7 @@ nn-merge, with a token minted for this run), once a PR is ready:
     collaborators count: on a public repo anyone can leave a review.
   - an agent of another model family than nn-review1's (OTHER_FAMILY_APPROVERS)
     has approved the head commit too.
-    nn-agy's counts only when pull_request_agy_review posted it: its marker names the head,
+    nn-agy's counts only when pull_request_second_family_review posted it: its marker names the head,
     the base and the pinned Gemini model (the user, 2026-12-22);
     no person approves by hand (the user, 2026-12-10). nn-codex's doesn't count if its marker names another base.
 Then it tests the PR combined with the latest commit of its base branch
@@ -55,10 +55,12 @@ from pathlib import Path
 from nn import log_unusual_event
 from nn.common.command_frame__common import ToolArgumentParser, print_tool_output
 from nn.common.json_file__common import append_json_line
-from nn.design_to_main.code_review.pull_request_agy_review.pull_request_agy_review import PULL_REQUEST_AGY_REVIEW_TOOL
-from nn.design_to_main.code_review.pull_request_codex_review.pull_request_codex_review import PULL_REQUEST_CODEX_REVIEW_TOOL
 from nn.design_to_main.code_review.pull_request_mini_agent_review.posted_review__common import parse_pull_request_mini_agent_review_marker
-from nn.design_to_main.code_review.pull_request_second_family_review__common import SecondFamilyReviewMarker, parse_second_family_review_marker
+from nn.design_to_main.code_review.pull_request_second_family_review__common import (
+    SECOND_FAMILY_REVIEW_TOOLS,
+    SecondFamilyReviewMarker,
+    parse_second_family_review_marker,
+)
 from nn.design_to_main.merge.merge_gate.merge_gate_launch import MERGE_GATE_COMMAND
 from nn.design_to_main.merge.pull_request_merge.pull_request_combined_test import run_pull_request_combined_test, run_pull_request_group_combined_test
 from nn.design_to_main.merge.pull_request_merge.pull_request_merge_waiting_notes import (
@@ -232,9 +234,9 @@ def find_merge_blockers(pr: dict, reviews: list[dict], checks: list[dict], *, ch
                 f"run {MERGE_GATE_COMMAND} needed-reviews {pr['number']}"
             )
     other_family_approvers = set(OTHER_FAMILY_APPROVERS) & set(approvers)
-    agy = PULL_REQUEST_AGY_REVIEW_TOOL
+    agy = SECOND_FAMILY_REVIEW_TOOLS["agy"]
     unpinned = ""
-    codex = PULL_REQUEST_CODEX_REVIEW_TOOL
+    codex = SECOND_FAMILY_REVIEW_TOOLS["codex"]
     if codex.github_login in other_family_approvers:
         codex_marker = parse_second_family_review_marker(codex.name, latest[codex.github_login].get("body"))
         if codex_marker is not None and codex_marker.base_ref != base:
