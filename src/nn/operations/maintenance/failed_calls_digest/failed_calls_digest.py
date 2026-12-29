@@ -219,13 +219,16 @@ def classify(tool: str, error: str) -> tuple[str, str]:
     if lasts:
         last = lasts[-1]
         return TRACEBACK, normalize(f"{last.group(1)}: {last.group(2) or ''}")
-    if _TIMEOUT.search(error):
-        return TIMEOUT, stable or "timed out"
+    if match := _TIMEOUT.search(error):
+        line = error[error.rfind("⏎", 0, match.start()) + 1 :].split("⏎", 1)[0]
+        return TIMEOUT, stable or normalize(line)
     if tool_error:
         return OTHER, stable
     if code := _EXIT_CODE.match(error):
         body = error[code.end() :].strip(" ⏎")
-        lines = [line for line in body.split("⏎") if line.strip()]
+        # Our tools print "TOOL: STATE: reason" and then a JSON object, whose end is the same for every state.
+        body = re.split(r"⏎ \{ ⏎ +\"output_state\"", body, maxsplit=1)[0]
+        lines = [line for line in body.split("⏎") if re.search(r"\w", line)]
         return EXIT_STATUS, f"exit {code.group(1)}: " + (normalize(lines[-1])[:60] if lines else "no output")
     return OTHER, normalize(error[:_ERROR_START_CHARS])
 
@@ -502,8 +505,9 @@ def search_signs_if_due(paths: DigestPaths, pace: DigestPace, now: datetime, dry
     except Exception as error:  # noqa: BLE001 - the digest must go out without the signs
         problem = f"The search for signs of solved root causes failed: {type(error).__name__}: {error}"
         result["warnings"].append(problem)
-        if problem not in message.known:
-            message.add(f"{problem}\nFind out why. Until it works again, each hourly run tries it.", "report that the search for signs failed", [problem])
+        key = remove_variable_parts(problem)  # an error can name a transcript or a time, which differ each time
+        if key not in message.known:
+            message.add(f"{problem}\nFind out why. Until it works again, each hourly run tries it.", "report that the search for signs failed", [key])
         return
     message.planned.append(f"add this search to {signs.counts_file}")
     if entry:

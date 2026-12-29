@@ -1,7 +1,8 @@
 """Before a call that may change a doc or a pull request, commit or push, save the files that a test needs to reopen the session there.
 
 A PreToolUse hook on Bash and the nn-gdocs tools, and a SessionStart hook in the background, so that no call waits for a session's first save, which
-is the largest. Only for named agents on ned-box. Files saved: the agent's temporary files, also those in its worktree's temp/, and the uncommitted and untracked files of its worktree,
+is the largest. Only for named agents on ned-box. Files saved: the agent's temporary files, also those in its worktree's temp/,
+but not scratch files that are older than the session, and the uncommitted and untracked files of its worktree,
 if they changed since the session's last save. They go to ~/.local/state/nn-agents/agent_temp_files_kept/session_SESSION/TIME.tar.gz, and each
 such call gets a line in moments.jsonl beside it. Everything else can be got from the transcript, Git or Google's versions.
 agent_temp_files_delete deletes both after 90 days. The hook never stops a call: if it fails, it adds a line to
@@ -28,6 +29,7 @@ _MOMENT = re.compile(
     r"|\s-m\s+nn\.|\bnn-merge-gate\b|\bnn-gdocs\b"
 )
 _FILE_MAX_BYTES = 1_000_000
+_SCRATCH_FOLDER = re.compile(r"claude-\d+/s/\d+/")  # Claude Code gives each session a scratch folder of its own, inside the agent's temporary folder
 
 
 def list_uncommitted_files(worktree: Path) -> list[str]:
@@ -39,6 +41,18 @@ def list_uncommitted_files(worktree: Path) -> list[str]:
 
 def read_git(worktree: Path, *arguments: str) -> str:
     return subprocess.run(["git", "-C", str(worktree), *arguments], capture_output=True, text=True, timeout=3, check=False).stdout.strip()
+
+
+def find_session_start(call: dict[str, Any], now: datetime) -> float:
+    """When the session's transcript starts, in seconds since 1970, or now if it has no line with a time yet."""
+    try:
+        with open(call["transcript_path"], encoding="utf-8") as transcript:
+            for line in transcript:
+                if time := json.loads(line).get("timestamp"):
+                    return datetime.fromisoformat(time).timestamp()
+    except (FileNotFoundError, KeyError):
+        pass
+    return now.timestamp()
 
 
 def save_moment(call: dict[str, Any], home: Path, worktree: Path, temp: Path, now: datetime) -> None:
@@ -61,6 +75,9 @@ def save_moment(call: dict[str, Any], home: Path, worktree: Path, temp: Path, no
         temp_paths_file = folder / "temp_paths.json"
         old_temp_paths = set(json.loads(temp_paths_file.read_text(encoding="utf-8"))) if temp_paths_file.exists() else set()
         temp_paths = {path for place in (temp, worktree / "temp") for path in list_files_to_keep(place, _FILE_MAX_BYTES)[0]}
+        # The scratch files of the agent's earlier sessions would be saved again in each new session, and new sessions hardly ever use them.
+        scratch = {path for path in temp_paths if _SCRATCH_FOLDER.match(os.path.relpath(path, temp))}
+        temp_paths -= scratch - set(select_files_to_keep(sorted(scratch), _FILE_MAX_BYTES, find_session_start(call, now))[0])
         files = sorted(temp_paths - old_temp_paths | set(select_files_to_keep(sorted(temp_paths), _FILE_MAX_BYTES, since)[0]))
         already = earlier[-1]["uncommitted"] if earlier else {}
         uncommitted: dict[str, str] = {}  # where each file is: the name of a tar file, "deleted" or "left_out"
