@@ -9,6 +9,7 @@ from nn.pinfo.prose_review.changed_paragraphs_cold_read.tests.changed_paragraphs
     NO_ANSWER,
     answered,
     answered_with,
+    find_paragraphs,
     finding,
     paragraph,
     small_checkout,
@@ -33,23 +34,39 @@ def name_finding(name="walrus_tusk", problem="It says nothing of its size.", bet
         pytest.param("It is #walrus.", None, "The walrus", ["#walrus"], id="a # word, and main has the bare word"),
         pytest.param("It is $walrus.", None, "", ["$walrus"], id="a $ word"),
         pytest.param("It is a __walrus.", None, "", ["__walrus"], id="a __ word"),
-        pytest.param("It has a walrus_tusk.", None, "walrus_tusk_length", ["walrus_tusk"], id="main has only a longer name"),
+        pytest.param(
+            "It has a walrus_tusk.",
+            None,
+            "walrus_tusk_length, sea_walrus_tusk, sea__walrus_tusk, walrus_tusks",
+            ["walrus_tusk"],
+            id="main has only longer names",
+        ),
         pytest.param("It has a walrus_tusk.", "The walrus_tusk_length.", "", ["walrus_tusk"], id="OLD has only a longer name"),
         pytest.param("It has a last_fast.", None, "", ["last_fast"], id="the glossary has only a longer name, #last_fast_review"),
         pytest.param("It has a walrus_draft.", None, "", ["walrus_draft"], id="only in a file that isn't committed"),
         pytest.param("It has a walrus_branch.", None, "", ["walrus_branch"], id="only on another branch"),
+        pytest.param(r"It has a walrus\_tusk.", None, "", ["walrus_tusk"], id="written with a backslash"),
+        pytest.param("It is walrus_tusk-based.", None, "", ["walrus_tusk"], id="before a hyphen"),
+        pytest.param("It is the 2nd_walrus.", None, "", ["2nd_walrus"], id="starts with a digit"),
         pytest.param("Run it with --walrus_tusk 3.", None, "", ["walrus_tusk"], id="an option"),
         pytest.param("It has a walrus_tusk.\n\nWALRUS_TUSK is long.", None, "", ["walrus_tusk"], id="twice, the second time in capitals"),
         pytest.param("A sea_lion is #wet.\n\nIt costs $much with a __tail.", None, "", ["sea_lion", "#wet", "$much", "__tail"], id="several"),
         pytest.param("It has a walrus_tusk.\n\nThe walrus_tusk is old.", "The walrus_tusk is old.", "", [], id="in OLD, in a paragraph that stays"),
+        pytest.param("The walrus_tusk is new.", r"The walrus\_tusk is old.", "", [], id="in OLD with a backslash"),
         pytest.param("It is a zebra_term.", None, "", [], id="in the live glossary"),
+        pytest.param("It is a seal_term.", None, "", [], id="in the live glossary with a backslash"),
         pytest.param("It has a walrus_tusk.", None, "The walrus_tusk.", [], id="on main"),
+        pytest.param("It has a walrus_tusk.", None, "walrus_tusk-based", [], id="on main before a hyphen"),
         pytest.param("It has a sea_lion_photo.", None, "", [], id="in the path of a file on main"),
         pytest.param("It has a Walrus_Tusk.", None, "walrus_tusk", [], id="on main in small letters"),
+        pytest.param("It has a walrus_tusk.", None, r"walrus\_tusk", [], id="on main with a backslash"),
+        pytest.param(r"It has a walrus\_tusk.", None, "walrus_tusk", [], id="with a backslash, and on main without"),
         pytest.param("It has a walrus_tusk.", None, "#walrus_tusk", [], id="on main with #"),
+        pytest.param("It has a walrus_tusk.", None, "$walrus_tusk", [], id="on main with $"),
+        pytest.param("It has a walrus_tusk.", None, "__walrus_tusk", [], id="on main with __"),
         pytest.param("It is #walrus_tusk.", None, "walrus_tusk", [], id="on main without #"),
         pytest.param("It is a __walrus.", None, "sea__walrus", [], id="__ at the end of a longer name on main"),
-        pytest.param("It costs $30 in #1195, a one-minute job.", None, "", [], id="numbers and hyphens"),
+        pytest.param("It cost $30 in 2026_12, in #1195, a one-minute job.", None, "", [], id="numbers and hyphens"),
         pytest.param("Parent: walrus_sea · Status: #wet\n\n---\n\nIt is new.", None, "", [], id="in the header"),
         pytest.param("See docs/walrus_tusk and sea.walrus_tooth here.", None, "", [], id="after a / or a dot"),
     ],
@@ -79,10 +96,25 @@ def test_what_the_name_reader_gets(tool):
     assert sorted((first in other, second in other) for other in ran.calls) == [(False, True), (True, False)]
 
 
+def test_the_name_reader_gets_only_the_part_of_a_split_place_that_has_the_name(tool):
+    """The part's first paragraph is also the last one that the first part shows, so the name stands below it."""
+    text = [paragraph(number, {1: 300, 2: 200}.get(number, 8)) for number in range(6)]
+    text[3] += " It has a walrus_tusk."
+    tool.name_answer = lambda brief, start: answered()
+    ran = tool.run_changes(text, [1, 2, 3])
+    assert ran.code == 0 and ran.counts == (3, 1, 2)
+    [brief], [first, second] = ran.name_calls, ran.place_texts
+    assert second in brief and first not in brief
+    assert find_paragraphs(brief, text) == [1, 2, 3, 4]
+
+
 @pytest.mark.parametrize(
     "failure",
     [
         pytest.param(NO_ANSWER, id="error"),
+        pytest.param(answered_with({"output_state": "error", "findings": []}), id="error in the answer itself"),
+        pytest.param(answered_with({}), id="findings is missing"),
+        pytest.param(answered_with({"findings": "none"}), id="findings is a text"),
         pytest.param(answered(name_finding(), name_finding(name="sea_lion")), id="a name that isn't new"),
         pytest.param(answered(name_finding(problem=" ")), id="a blank problem"),
         pytest.param(answered(name_finding(better_name=" ")), id="a blank better_name"),
@@ -118,21 +150,27 @@ def test_a_finding_stands_where_a_changed_paragraph_has_the_name(tool):
 
 
 def test_findings_on_names_and_the_others_are_in_the_order_of_the_text(tool):
+    text = [*TEXT[:6], "A walrus_tusk is on the #sea_lion.", "A __tail costs $much.", *TEXT[8:]]
+    names = ["walrus_tusk", "#sea_lion", "__tail", "$much"]
     tool.answer = lambda brief, start: answered(finding(LAST), finding(FIRST))
-    tool.name_answer = lambda brief, start: answered(name_finding())
-    ran = tool.run_changes(TEXT, [1, 6, 11])
-    assert ran.code == 1 and ran.counts == (3, 3, 1)
-    assert [found["anchor"] for found in ran["findings"]] == [FIRST, "walrus_tusk", LAST]
+    tool.name_answer = lambda brief, start: answered(*(name_finding(name, f"About {name}.") for name in reversed(names)))
+    ran = tool.run_changes(text, [1, 6, 7, 11])
+    assert ran.code == 1 and ran.counts == (4, 3, 1) and ran["new_names"] == names
+    assert [found["anchor"] for found in ran["findings"]] == [FIRST, *names, LAST]
+    assert all(f"About {name}." in found["problem"] for name, found in zip(names, ran["findings"][1:5], strict=True))
+
+
+NO_ORIGIN_MAIN = subprocess.CompletedProcess(["git"], 128, "", "fatal: unable to resolve revision: origin/main")
 
 
 @pytest.mark.parametrize(
-    "failure", [OSError(2, "No such file or directory"), subprocess.TimeoutExpired(["git"], 5), None], ids=["OSError", "timeout", "exit 128"]
+    "failure", [OSError(2, "No such file or directory"), subprocess.TimeoutExpired(["git"], 5), NO_ORIGIN_MAIN], ids=["OSError", "timeout", "exit 128"]
 )
 def test_when_git_cannot_search_no_name_counts_as_new(tool, failure):
-    """Without a failure to raise, the checkout has no origin/main, so the real git ends with exit code 128."""
-    tool.git_failure, tool.git_can_search = failure, False
-    tool.repo = small_checkout(tool.folder / "repo", {"page.md": "Nothing."})
-    subprocess.run(["git", "-C", str(tool.repo), "update-ref", "-d", "refs/remotes/origin/main"], check=True)
+    """In the last case, main gets no repo, so the fake checks that git is called for the checkout that holds the code."""
+    tool.git_failure = failure
+    if failure is NO_ORIGIN_MAIN:
+        tool.repo = None
     tool.answer = lambda brief, start: answered(finding(FIRST))
     ran = tool.run_changes(TEXT, [1, 6])
     assert ran.code == 1 and ran["new_names"] == [] and [found["anchor"] for found in ran["findings"]] == [FIRST]

@@ -9,7 +9,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from nn.pinfo.prose_review.changed_paragraphs_cold_read.changed_paragraphs_cold_read import main
-from nn.pinfo.prose_review.tests.live_glossary__common import GLOSSARY_CALL, live_glossary, nn_gdocs_result
+from nn.pinfo.prose_review.tests.live_glossary__common import GLOSSARY_CALL, REPO, live_glossary, nn_gdocs_result
 
 STATES = {0: "clean", 1: "findings_listed", 2: "error"}
 PLAN_FIELDS = {"output_state", "title", "model", "changed_paragraphs", "places", "readers", "new_names"}
@@ -123,9 +123,9 @@ def no_name_reader(brief, start):
 
 class Tool:
     """answer(brief, start) is what the fake reader gives, and name_answer what the name reader gives. start is 1 at the first start with a brief, and 2
-    at the second. repo is the checkout in which the command looks for names with the real git."""
+    at the second. repo is the checkout in which the command looks for names with the real git. If a test sets it to None, main gets none."""
 
-    def __init__(self, folder: Path, capsys, repo: Path):
+    def __init__(self, folder: Path, capsys, repo: Path | None):
         self.folder, self.capsys, self.repo = folder, capsys, repo
         self.home = folder / "home"
         self.home.mkdir()
@@ -133,8 +133,7 @@ class Tool:
         self.answer: Callable[[str, int], dict] = lambda brief, start: answered()
         self.name_answer: Callable[[str, int], dict] = no_name_reader
         self.glossary_failure: Exception | None = None  # how the read of the live glossary fails
-        self.git_failure: Exception | None = None  # what each git call raises
-        self.git_can_search = True  # False if a test makes git fail, in whichever way
+        self.git_failure: Exception | subprocess.CompletedProcess | None = None  # what each git call raises or returns, in place of the real git's result
         self.runner_calls: list[list[str]] = []
         self.calls: list[str] = []
         self.contexts: list[str] = []
@@ -146,13 +145,15 @@ class Tool:
     def runner(self, cmd, **kwargs):
         self.runner_calls.append(cmd)
         if cmd[0] == "git":
-            assert [str(arg) for arg in cmd[1:3]] == ["-C", str(self.repo)]
+            assert [str(arg) for arg in cmd[1:3]] == ["-C", str(self.repo or REPO)]
             if self.git_failure:
-                raise self.git_failure
+                return nn_gdocs_result(cmd, self.git_failure)
             check = kwargs.pop("check", False)
             return subprocess.run(cmd, check=check, **kwargs)
         assert cmd[1:] == ["--account", "claude", *GLOSSARY_CALL] and kwargs["timeout"] == 5
-        return nn_gdocs_result(cmd, self.glossary_failure or live_glossary())
+        glossary = live_glossary()
+        glossary["text"] += "| seal\\_term | Live: a term whose name is written with a backslash. |\n"
+        return nn_gdocs_result(cmd, self.glossary_failure or glossary)
 
     def job_runner(self, setup, pack, brief, *, cwd, pack_dir):
         names = setup.kind == NAME_READER
@@ -182,12 +183,12 @@ class Tool:
     def start(self, *argv, stdin=""):
         self.runner_calls, self.calls, self.contexts, self.name_calls, self.name_contexts, self.most_running = [], [], [], [], [], 0
         before = self.log_files()
-        outside = {"home": self.home, "repo": self.repo, "runner": self.runner, "job_runner": self.job_runner}
+        outside = {"home": self.home, "runner": self.runner, "job_runner": self.job_runner} | ({"repo": self.repo} if self.repo else {})
         code = main([str(arg) for arg in argv], stdin=io.StringIO(stdin), **outside)
         shown = self.capsys.readouterr()
         assert "Traceback" not in shown.err
         result = json.loads(shown.out)
-        assert ("warnings" in result) == (self.log_folder.is_file() or self.glossary_failure is not None or not self.git_can_search), result
+        assert ("warnings" in result) == (self.log_folder.is_file() or self.glossary_failure is not None or self.git_failure is not None), result
         assert bool(self.name_calls) == bool(result.get("new_names") and "dry_run" not in result), result
         assert result["output_state"] == STATES[code] and ("reasons" in result) == (code == 2), result
         if code == 2:
