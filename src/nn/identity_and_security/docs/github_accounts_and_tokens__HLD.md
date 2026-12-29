@@ -66,7 +66,7 @@ Accepted risk until then: GitHub's terms allow each person one free personal acc
 | Other tools | each tool's own action | only what that tool needs, for example: docs export pushes a branch and opens a PR; the failed-calls digest files issues; end\_to\_end\_tests read | App nn-tools; each tool mints its own narrowed token | the nedsnodes organization | per tool, never more than Contents write on branches, Pull requests write, Issues write; Workflows write only for pull\_request\_workflow\_push (section 5) |
 | Canary tests | test runs | push branches and open PRs in a throwaway repository, nedsnodes/nn-canary, where nn-review1 reviews them and nn-merge merges them, since GitHub lets nobody approve their own PR; read only on the real ones | App nn-canary | the nedsnodes organization | real repositories: read; canary repository: write and PRs |
 | Spare | nobody yet | nothing until it gets a role | the three dormant spares | the user | none |
-| The user | the user's | everything. Admin actions (rulesets, App permissions, keys, secrets, token scopes) are the user's alone. The `user` approves no PRs, since a reviewed PR merges without asking, except where an emergency merge needs it (claude\_down\_\_runbook (Drive only)) | nedlern | nedlern | admin |
+| The user | the user's | everything. Admin actions (rulesets, App permissions, keys, secrets, token scopes) are the user's alone. The `user` posts no approvals on GitHub, since a reviewed PR merges without asking. In an emergency merge, the `user` merges as admin and gives the reason in a comment, and posts an approval only if GitHub refuses the merge without one (claude\_down\_\_runbook (Drive only)) | nedlern | nedlern | admin |
 
 - One App per named agent lets GitHub show which agent acted.
 - Tools without an App of their own share nn-tools, so each tool writes its own name in what it posts, for example "Filed by failed\_calls\_digest".
@@ -107,7 +107,7 @@ The gate is the Unix user nn-merge-gate on ned-box. merge\_gate\_install sets up
 - What it holds: the nn-merge and `nn-review1` keys, and its own clones of `NN` and nn-gdocs. It runs the review and merge tools. On ned-box it alone holds nn-codex's and nn-agy's tokens, because either account's approval counts as the second approval of any PR.
 - How it is reached: through its root-owned launcher, for which a sudoers rule exists.
 - Each run uses a fresh worktree of origin/main and a clean environment, plus the gate's own claude login.
-- What it shares: its home is private (700). Only its review cost logs and its merge log are shared.
+- What it shares: its home is private (700). Only its review cost logs, its merge log and its log of unusual events are shared.
 - nn-codex's token is read only by the launcher's codex-review and needed-reviews verbs. needed-reviews only reads the PR on GitHub with it.
 
 ### The Reviewers' Jails

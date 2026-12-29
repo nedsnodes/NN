@@ -4,7 +4,7 @@ Parent: [design\_to\_main\_\_AA](../../design_to_main__AA.md) · [git\_and\_gith
 
 Builds: NN's merge subsystem: the local gate script, the merge tool (pull\_request\_merge) and the rulesets on main.
 
-Runbooks: none yet.
+Runbooks: the merge skill (.agents/skills/merge/SKILL.md)
 
 Read to use: [design\_to\_main\_\_AA](../../design_to_main__AA.md)
 
@@ -61,12 +61,12 @@ pull\_request\_merge checks the rules in this table itself, unless the row says 
 
 - Findings that can block a merge: [code\_review\_\_HLD](../../code_review/docs/code_review__HLD.md), section 4, says which findings a reviewer may raise and how it rates them. A missing test counts only if [tests\_worth\_writing\_rules](../../../test_systems/docs/tests_worth_writing_rules.md) asks for it.
 - Main's code: the launcher starts the review and merge tools from a fresh copy of main, never from the PR's branch, so a PR can't change them for its own review or merge. The combined test is the exception: its list of commands, and the programs they run, such as changed\_files\_check and affected\_tests\_run, come from the combined files (§2.5). There, only the reviews guard against a PR that weakens its own check. The launcher uses python -P, which keeps the current folder off Python's import path. A run keeps the rules it started with, even if the tools' code changes on main while it waits its turn.
-- Changes to the checks themselves, meaning the tests on GitHub, the AI review programs with their instructions, and the merge program: they merge once they are reviewed, like any other change. But if one would make us check less, nn-leader must agree before the merge, and asks the user when in doubt. Send nn-leader the PR's name and what it stops checking. No code checks this.
+- Changes to the checks themselves, meaning the tests on GitHub, the AI review programs with their instructions, and the merge program: they merge once they are reviewed, like any other change. But if one would make us check less, nn-leader must agree before the merge, as the merge skill says, and asks the `user` when in doubt. No code checks this.
 - Changes made without a PR: rulesets aren't files, so changing them is an admin action that the user takes. App permissions, keys, secrets and token scopes also need the user's approval. Installing on ned-box exactly what a merged PR contains (merge\_gate\_install) needs no further yes.
 
 ### 2.4 Stacked PRs, recovery and picking up main
 
-A stacked PR waits until its base has merged and it points at main, even if it passed its own review. No code checks this: pull\_request\_merge would merge it into its base branch. A rejected base is normally fixed, not dropped; if it is dropped, the PRs stacked on it are reworked or closed.
+A stacked PR waits until its base has merged and it points at main, as the merge skill says, even if it passed its own review. No code checks this: pull\_request\_merge would merge it into its base branch. A rejected base is normally fixed, not dropped; if it is dropped, the PRs stacked on it are reworked or closed.
 
 Nothing reaches main until the exact combination being merged has passed the tests that the PR can affect, because PRs that each pass alone can still break main together. The combined test (§2.5) enforces it. CI alone doesn't: it tests each PR, but GitHub doesn't require the branch to be up to date with main. In a group of PRs, the rule holds for the last commit only (§2.5).
 

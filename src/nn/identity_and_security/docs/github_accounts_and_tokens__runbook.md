@@ -40,8 +40,10 @@ When the `user` has said that our Claude agents can't work, agy and Codex follow
 
 ## When git push Uses the Wrong Identity
 
+`If NN_GITHUB_APP is set, your session acts as your own App. It has no GH_TOKEN, and doesn't use gh's saved sign-in: named_agent_start has set up gh and git push to get the App's token by themselves. For git push, this too works only over an HTTPS remote.`
+
 - `GH_TOKEN` controls `git push` only over an HTTPS remote (`https://github.com/nedsnodes/NN.git`, not SSH), on a machine where `gh auth setup-git` has run once. Without that setup, `git push` ignores `GH_TOKEN` and can fall back to a sign-in saved on that machine.
-- Without `GH_TOKEN`, `gh` and `git push` both use gh's saved sign-in. On ned-box that is nn-claude's. On the Mac it is the `user`'s own, so agents there get their token in `GH_TOKEN`.
+- In any other session without GH\_TOKEN, gh and git push both use gh's saved sign-in. On ned-box that is nn-claude's. On the Mac it is the `user`'s own, so agents there get their token in `GH_TOKEN`.
 
 Force pushes are blocked on every branch, not only main.
 
@@ -68,7 +70,7 @@ Reviews and merges go through the `merge gate`'s launcher on ned-box. [git\_and\
 
 To measure the gate's reviewer on one commit, use the verb `review-replay NUMBER --head SHA [--effort LEVEL]`. It uses a read-only GitHub token, posts nothing and adds nothing to the review log.
 
-Every agent can read the gate's review cost logs in `/var/lib/nn-merge-gate/code-review` and its merge log in `/var/lib/nn-merge-gate/merge`. Only the gate can write them.
+Every agent can read the gate's review cost logs in /var/lib/nn-merge-gate/code-review, its merge log in /var/lib/nn-merge-gate/merge and its log of unusual events in /var/lib/nn-merge-gate/unusual\_events. Only the gate can write them.
 
 ## When You Want to Know Whether agy Can Review
 
