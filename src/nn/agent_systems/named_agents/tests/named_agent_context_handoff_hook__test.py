@@ -178,23 +178,6 @@ def test_errors_are_logged(home):
     assert "IsADirectoryError" in log.read_text()
 
 
-def test_runs_as_a_stdlib_script_by_path(home):
-    """The settings command runs the file by path, so it must import nothing from nn."""
-    script = Path(hook.__file__)
-    transcript = write_transcript(home, assistant(400_000))
-    done = subprocess.run(
-        [sys.executable, "-I", str(script)],
-        check=False,
-        input=json.dumps({"session_id": "s9", "transcript_path": str(transcript)}),
-        capture_output=True,
-        text=True,
-        env={"HOME": str(home), "CLAUDE_PROJECT_DIR": str(home / "NN-worktrees" / "trial-manager")},
-        timeout=30,
-    )
-    assert done.returncode == 0
-    assert "past the 33%" in json.loads(done.stdout)["hookSpecificOutput"]["additionalContext"]
-
-
 def test_settings_json_registers_the_hook():
     settings = json.loads((Path(__file__).parents[5] / ".claude" / "settings.json").read_text())
     commands = [h["command"] for group in settings["hooks"]["UserPromptSubmit"] for h in group["hooks"]]

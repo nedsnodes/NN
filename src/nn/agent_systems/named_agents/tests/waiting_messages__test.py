@@ -21,7 +21,8 @@ REPOSITORY = Path(__file__).parents[5]
 KEPT_AT = datetime(2027, 1, 3, 18, 5, tzinfo=UTC)  # 10:05 PST
 A_DAY = timedelta(days=1)
 MINUTE = timedelta(minutes=1)
-SESSIONS = {name: f"6fb3c1a2-27f7-4af4-bb26-d7a6bdc4d5d{number}" for number, name in enumerate(("trial", "other", "nn-leader"))}
+NAMES = ("trial", "other", "trial_manager", "other_manager", "nn-leader")  # the hand-off reminder comes only for a name like the last three
+SESSIONS = {name: f"6fb3c1a2-27f7-4af4-bb26-d7a6bdc4d5d{number}" for number, name in enumerate(NAMES)}
 SSH_DESTINATION = "someone@ned-box"
 SEND = [sys.executable, "-m", "nn.agent_systems.named_agents.send_named_agent_message", "--from", "agent_task_waits_check", "--to"]
 TABLE_HEAD = "| ID | Title | Owner | $task_progress | #blocked_by | NN_savings | NN_cost | Next step |\n|" + " --- |" * 8 + "\n"
@@ -39,7 +40,7 @@ class Home:
         self.state = folder / ".local/state/nn-agents"
         self.config = folder / ".config/nn-agents/nn-agents.json"
         self.config.parent.mkdir(parents=True)
-        self.write_config("trial", "other", "agent_systems_manager", agent_tasks_id="DOC")
+        self.write_config("agent_systems_manager", *NAMES[:-1], agent_tasks_id="DOC")
         for name, session in SESSIONS.items():
             (folder / "NN-worktrees" / name).mkdir(parents=True)
             (self.state / name).mkdir(parents=True)
@@ -209,15 +210,16 @@ def test_the_agents_own_next_prompt_gets_its_messages_once_and_logs_them(home, c
 def test_a_long_message_comes_as_a_path_so_that_the_reminder_and_a_short_message_fit(home, capsys):
     home.fill_context()
     long_text = "A long one\n" + "word " * 4_000 + "end"
-    reminder = home.prompt("other")  # the same text, but for the name
+    reminder = home.prompt("other_manager")  # the same text, but for the name and the session
+    reminder = reminder.replace("other_manager", "trial_manager").replace(SESSIONS["other_manager"], SESSIONS["trial_manager"])
     assert "--hand-off" in reminder
     capsys.readouterr()
-    home.keep(long_text)
+    home.keep(long_text, "trial_manager")
     message_file = json.loads(capsys.readouterr().out)["message_file"]
-    home.keep("A short one\nwith two lines", at=KEPT_AT + MINUTE)
-    text = home.prompt()
+    home.keep("A short one\nwith two lines", "trial_manager", at=KEPT_AT + MINUTE)
+    text = home.prompt("trial_manager")
     assert len(text) <= 9_000 and in_order(text, message_file, "A short one\nwith two lines") and "word word" not in text
-    assert re.sub(r"\bother\b", "trial", reminder) in re.sub(r"\bother\b", "trial", text)
+    assert reminder in text
     assert [line["how"] for line in home.log()] == ["path", "prompt"] and Path(message_file).read_text().removesuffix("\n") == long_text
 
 
@@ -265,14 +267,14 @@ sys.exit(hook.main(sys.stdin, sys.stdout, os.environ, Path(sys.argv[1]), no_tmux
 
 
 def test_a_waiting_message_that_cannot_be_read_stays_and_holds_up_no_other(home):
-    home.keep("The first text")
-    broken = home.keep("The second text")
-    home.keep("The third text")
+    home.keep("The first text", "trial_manager")
+    broken = home.keep("The second text", "trial_manager")
+    home.keep("The third text", "trial_manager")
     broken.write_bytes(b"\xff\xfe\x00\xff")
     home.fill_context()
-    text = home.prompt()
+    text = home.prompt("trial_manager")
     assert "--hand-off" in text and "The first text" in text and "The third text" in text and "The second text" not in text
-    assert home.waiting() == [broken] and broken.read_bytes() == b"\xff\xfe\x00\xff"
+    assert home.waiting("trial_manager") == [broken] and broken.read_bytes() == b"\xff\xfe\x00\xff"
     assert home.errors()
 
 
