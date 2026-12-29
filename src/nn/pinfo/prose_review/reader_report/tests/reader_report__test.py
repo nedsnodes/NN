@@ -275,17 +275,26 @@ def test_what_went_out_before_an_interruption_counts_as_sent(trial):
 
 
 NO_JSON = subprocess.CompletedProcess(["nn-gdocs"], 0, "no JSON", "")
+NO_OWNER_GIVEN = {"output_state": "ok", "document_id": GUIDE_ID, "title": GUIDE, "owner": None, "drive_values_error": "Drive is down", "text": ""}
 
 
 @pytest.mark.parametrize(
-    "failure", [{"output_state": "error", "reasons": ["Google is down"]}, NO_JSON, *FAILURES.values()], ids=["error", "no JSON", *FAILURES]
+    "failure",
+    [{"output_state": "error", "reasons": ["Google is down"]}, NO_OWNER_GIVEN, NO_JSON, *FAILURES.values()],
+    ids=["error", "Drive didn't give the owner", "no JSON", *FAILURES],
 )
 def test_a_doc_that_cannot_be_looked_up_waits_for_the_next_run(trial, failure):
+    """The next run must not go by an owner that the failed one saved."""
     on_doc, on_file = trial.save(GUIDE, half="B"), trial.save(CAR)
     trial.doc_failures[GUIDE] = failure
     assert trial.send(code=2, state="error") == [on_file] and trial.count("left_out") == {}
+    [(_, text)] = trial.messages
+    assert on_doc not in text
     trial.doc_failures.clear()
+    trial.messages.clear()
     assert trial.send() == [on_doc]
+    [(owner, text)] = trial.messages
+    assert owner == "sea_manager" and on_doc in text
 
 
 def test_each_owner_gets_one_message_with_its_own_reports(trial):
