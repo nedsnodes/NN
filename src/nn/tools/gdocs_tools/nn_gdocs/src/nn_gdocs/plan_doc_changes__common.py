@@ -77,18 +77,23 @@ class ChangesPlan:
 _OPS_THAT_MERGE = {"replace", "insert_after", "insert_before", "table_cell_set"}  # one of them can say what two would do
 
 
-def _overlap_reason(other: int, *, can_merge: bool) -> str:
-    start = f"overlaps change {other} in this batch (the first change is 0), so this change was not made. "
+def _overlap_reason(other: int, doc_id: str, *, can_merge: bool) -> str:
+    start = f"overlaps change {other} in this batch (the first change is 0), so this change was not made."
+    correct = f"If change {other} was refused, first correct what its own reason names"
     if not can_merge:
         return (
-            f"{start}These two can't be one change: once change {other} is made, send this one in a list of its own, written for the doc's new text. "
-            f"If change {other} was refused, first correct what its own reason names"
+            f"{start} These two can't be one change:\n"
+            f"- Once change {other} is made, send this one in a list of its own, written for the doc's new text.\n"
+            f"- {correct}"
         )
     return (
-        f"{start}In a dry run: merge the two into one change. "
-        f"Otherwise, see what became of change {other}. If it was applied as a direct edit, send only this change again, written for the doc's new text. "
-        "If it was applied as a suggestion, withdraw that with delete-suggestion, and send one change that holds both. "
-        "If it was refused, correct what its own reason names, and then merge the two into one change"
+        f"{start}\n"
+        "- In a dry run, merge the two into one change.\n"
+        f"- If change {other} was applied as a direct edit, send only this change again, written for the doc's new text.\n"
+        f"- If change {other} was applied as a suggestion, look at each of its suggestion_ids in the doc. If they hold only change {other}, withdraw each with "
+        f"nn-gdocs --account NAME delete-suggestion {doc_id} --suggestion-id ID, and send one change that holds both. If any of them also holds other changes, "
+        "leave them all as they are, and say what this change would add with reply --suggestion-id ID.\n"
+        f"- {correct}, and then merge the two into one change"
     )
 
 
@@ -316,7 +321,7 @@ def plan_doc_changes(
         if clash is not None:
             other = index_map[clash.indices[0]] if index_map else clash.indices[0]
             can_merge = {op, changes[clash.indices[0]]["op"]} <= _OPS_THAT_MERGE
-            plan.results.append(_refuse(i, op, "overlaps_other_change", _overlap_reason(other, can_merge=can_merge)))
+            plan.results.append(_refuse(i, op, "overlaps_other_change", _overlap_reason(other, str(raw.get("documentId") or "DOC"), can_merge=can_merge)))
             continue
         if op in ("replace", "insert_after", "insert_before") and verdict and verdict.staying:
             losing_font[verdict.line_start] = verdict.staying
