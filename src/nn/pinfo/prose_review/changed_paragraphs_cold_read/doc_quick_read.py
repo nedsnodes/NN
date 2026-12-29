@@ -55,8 +55,8 @@ def read_doc_change(doc: str, account: str, home: Path, runner: Runner) -> DocCh
         try:
             return run_nn_gdocs(arguments, account=account, nn_gdocs=home / NN_GDOCS, run=runner)
         except NnGdocsError as error:
-            if error.exit_code == 1 and error.output and "output_state" in error.output:  # check_cold_read's answer for a doc that is due
-                return error.output
+            if error.exit_code == 1 and error.output and error.output.get("output_state") in ("never", "changed", "changed_a_little"):
+                return error.output  # check_cold_read's answer for a doc that is due
             raise ValueError(str(error)) from error
 
     fetched_at = datetime.now(UTC).isoformat(timespec="seconds")
@@ -75,7 +75,7 @@ def read_doc_change(doc: str, account: str, home: Path, runner: Runner) -> DocCh
         raise ValueError(f"nn-gdocs check_cold_read says {state} for {doc}: {'; '.join(check.get('reasons') or []) or 'it gave no reason'}")
     snapshot_file = home / SNAPSHOTS_FOLDER / f"{check['doc_id']}.json"
     snapshot = json.loads(snapshot_file.read_text(encoding="utf-8"))
-    page = nn_gdocs("read", doc, "--link_addresses")
+    page = nn_gdocs("read", check["doc_id"], "--link_addresses")  # without the tab of a URL: the text is that of all tabs
     return DocChange(
         title=check["title"],
         text=check["text"],

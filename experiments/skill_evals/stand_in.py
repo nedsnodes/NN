@@ -870,17 +870,19 @@ def nn_gdocs() -> int:
         return say({"output_state": "ok", "changed": True, "header_changes": []}, 0)
     if command == "check_cold_read":
         count = words_changed(body(doc["read_text"]), body(doc["text"]))
+        state = "changed" if count > 100 else "changed_a_little" if count > 10 else "current"  # as in nn-gdocs
         return say(
             {
-                "output_state": "changed" if count > 30 else "current",
-                "words_changed": count,
+                "output_state": state,
+                "words_changed": min(count, 101),
+                "words_unread": min(count, 11),
                 "fingerprint": revision,
                 "reasons": [],
                 "doc_id": doc["document_id"],
                 "title": doc["title"],
                 "revision_id": revision,
             },
-            1 if count > 30 else 0,
+            0 if state == "current" else 1,
         )
     mode = args.mode or "auto"
     if command == "doc_change_list_apply":
