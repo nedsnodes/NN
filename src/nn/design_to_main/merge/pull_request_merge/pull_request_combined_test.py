@@ -21,6 +21,8 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from nn import log_unusual_event
+
 COMBINED_TEST_USER = "nn-merge-test"
 COMBINED_TEST_RUN_PATH = Path(__file__).with_name("pull_request_combined_test_run.py")
 COMBINED_TEST_GIT_TIMEOUT_S = 60
@@ -72,6 +74,10 @@ def run_step(runner: Runner, cmd: list[str], what: str, timeout: float, stdin: b
     return done.stdout
 
 
+def is_command_list(value: object) -> bool:
+    return isinstance(value, list) and all(isinstance(pair, list) and len(pair) == 2 and all(isinstance(part, str) for part in pair) for pair in value)
+
+
 def read_commands(repo: str, runner: Runner, git: list[str], tree_sha: str) -> dict:
     """The repo's entry in COMBINED_TEST_COMMANDS_PATH: for NN, as the combined files have it, unless the PR moves the list."""
     text = COMBINED_TEST_COMMANDS_PATH.read_text(encoding="utf-8")
@@ -79,9 +85,20 @@ def read_commands(repo: str, runner: Runner, git: list[str], tree_sha: str) -> d
         path = COMBINED_TEST_COMMANDS_PATH.relative_to(COMBINED_TEST_COMMANDS_PATH.parents[5]).as_posix()
         try:
             text = run_step(runner, [*git, "show", f"{tree_sha}:{path}"], "read the PR's own test commands", COMBINED_TEST_GIT_TIMEOUT_S).decode()
-        except CombinedTestNotRunError:
-            pass  # The PR moves the list, so the running copy's stands.
-    return json.loads(text)[repo]
+        except CombinedTestNotRunError as exc:
+            # The PR moves the list, so the running copy's stands.
+            log_unusual_event("1858c0e6c7d05ff7f061d08c26aeade7", "program_failed", "Git couldn't give the test commands of a PR", exc, tree=tree_sha[:12])
+    try:
+        lists = json.loads(text)
+    except ValueError as exc:
+        raise CombinedTestNotRunError(f"{COMBINED_TEST_COMMANDS_PATH.name} isn't valid JSON ({exc}); fix it in the PR") from None
+    entry = lists.get(repo) if isinstance(lists, dict) else None
+    if not isinstance(entry, dict) or not all(is_command_list(entry.get(name)) for name in ("sync", "commands")):
+        raise CombinedTestNotRunError(
+            f"{COMBINED_TEST_COMMANDS_PATH.name} must be an object with an entry {repo} that has sync and commands, both lists of [FOLDER, COMMAND]; "
+            "fix it in the PR"
+        )
+    return entry
 
 
 def describe_failure(result: dict) -> str:
@@ -151,8 +168,9 @@ def run_pull_request_group_combined_test(repo: str, heads: dict[int, str], base:
             raise CombinedTestNotRunError(report["reason"])
         failed = [command for command in report["results"] if command["returncode"] != 0]
         failures = [describe_failure(command) for command in failed]
-        if failed and all(command["returncode"] == 2 and COMBINED_TEST_SELECTOR in command["command"] for command in failed):
-            raise CombinedTestNotRunError(failures[0])  # Exit 2 of this tool means that it couldn't tell.
+        # Exit 2 of the selector means that it couldn't tell, and a command that ran out of time (None) can't tell either.
+        if failed and all(command["returncode"] is None or (command["returncode"] == 2 and COMBINED_TEST_SELECTOR in command["command"]) for command in failed):
+            raise CombinedTestNotRunError("\n".join(failures))
     except CombinedTestConflictError as exc:
         result.output_state = "conflict"
         result.reasons = [

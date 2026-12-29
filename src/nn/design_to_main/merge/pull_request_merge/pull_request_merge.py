@@ -52,7 +52,9 @@ from datetime import UTC, datetime
 from itertools import islice
 from pathlib import Path
 
+from nn import log_unusual_event
 from nn.common.command_frame__common import ToolArgumentParser, print_tool_output
+from nn.common.json_file__common import append_json_line
 from nn.design_to_main.code_review.pull_request_agy_review.pull_request_agy_review import PULL_REQUEST_AGY_REVIEW_TOOL
 from nn.design_to_main.code_review.pull_request_codex_review.pull_request_codex_review import PULL_REQUEST_CODEX_REVIEW_TOOL
 from nn.design_to_main.code_review.pull_request_mini_agent_review.posted_review__common import parse_pull_request_mini_agent_review_marker
@@ -130,11 +132,12 @@ class PullRequestMergeResult:
     # "passed"; or why each PR of the group was tested again alone: the test's "failed", "conflict" or "not_run", or
     # "member_not_ready" after it passed. None if this PR was in no group, or in one that didn't pass and that another run tested.
     group_state: str | None = None
+    group_reasons: list[str] = field(default_factory=list)  # Only for the log: why the group's test didn't pass, or a merge after it was refused.
     wait_s: float | None = None  # How long it waited for its turn.
     test_s: float | None = None  # How long its own run's tests took, a group's included.
 
     def to_json(self) -> dict:
-        return self.__dict__.copy()
+        return {name: value for name, value in self.__dict__.items() if name != "group_reasons"}
 
 
 def run_gh(args: list[str], env: dict[str, str]) -> str:
@@ -343,7 +346,17 @@ def merge_group(result: PullRequestMergeResult, own: WaitingNote, others: list[W
     def is_ready(note: WaitingNote) -> bool:
         try:
             pr, blockers = read_pull_request_blockers(repo, note.number, env, gh)
-        except (GhError, json.JSONDecodeError, KeyError):
+        except GhError:  # often ordinary, such as a push while the PR was read
+            return False
+        except (json.JSONDecodeError, KeyError) as exc:
+            log_unusual_event(
+                "a5d70d304f06624b5e47da4cc0e16d6f",
+                "outside_service_failed",
+                "GitHub's answer about a waiting PR can't be used",
+                exc,
+                repo=repo,
+                number=note.number,
+            )
             return False
         return not blockers and pr["head"]["sha"] == note.head and pr["base"]["ref"] == note.base and is_waiting_note_held(folder, note.number)
 
@@ -356,6 +369,17 @@ def merge_group(result: PullRequestMergeResult, own: WaitingNote, others: list[W
     result.test_s = round(time.monotonic() - started, 1)
     result.group = [note.number for note in group]
     result.group_state = tested.output_state
+    result.group_reasons = tested.reasons
+    if tested.output_state == "not_run":
+        # Values of over 30 characters aren't logged; merge_runs.jsonl has the whole group and the reasons.
+        log_unusual_event(
+            "5014f46c2af19f335516388dbb3cda82",
+            "other",
+            "The combined test of a group of PRs didn't run",
+            repo=repo,
+            number=result.number,
+            group_size=len(group),
+        )
     if tested.output_state == "passed" and not all(is_ready(note) for note in others):
         result.group_state = "member_not_ready"
     if result.group_state != "passed":
@@ -377,8 +401,17 @@ def merge_group(result: PullRequestMergeResult, own: WaitingNote, others: list[W
             note.state = "merged"
         except MergeUnknownError as exc:
             note.state, note.problem = "unknown", str(exc)
-        except (GhError, json.JSONDecodeError, KeyError):
-            break  # GitHub refused it. This one and the rest are tested again on their own turn.
+        except (GhError, json.JSONDecodeError, KeyError) as exc:
+            log_unusual_event(
+                "c539a607a6172e8addc6c045f9fe5937",
+                "outside_service_failed",
+                "GitHub refused to merge a PR of a tested group",
+                exc,
+                repo=repo,
+                number=note.number,
+            )
+            result.group_reasons.append(f"GitHub refused to merge PR {note.number}: {exc}")
+            break  # This one and the rest are tested again on their own turn.
         note.group = result.group
         note.write(folder)
         if note.state == "unknown":
@@ -389,12 +422,9 @@ def merge_group(result: PullRequestMergeResult, own: WaitingNote, others: list[W
 def log_merge_run(result: PullRequestMergeResult) -> None:
     """Add a line on this run to merge_runs.jsonl, which shows what testing PRs together saves."""
     line = {"time": datetime.now(UTC).isoformat(timespec="seconds")}
-    line |= {name: getattr(result, name) for name in ("repo", "number", "output_state", "group", "group_state", "wait_s", "test_s")}
-    folder = Path.home() / ".local" / "state" / "NN_logs" / "design_to_main" / "merge"
+    line |= {name: getattr(result, name) for name in ("repo", "number", "output_state", "group", "group_state", "group_reasons", "wait_s", "test_s")}
     try:
-        folder.mkdir(parents=True, exist_ok=True)
-        with (folder / "merge_runs.jsonl").open("a", encoding="utf-8") as log:
-            log.write(json.dumps(line) + "\n")
+        append_json_line(Path.home() / ".local/state/NN_logs/design_to_main/merge/merge_runs.jsonl", line)
     except OSError as exc:
         result.warnings.append(
             f"this run's line in the merge log may be missing or incomplete ({exc}). Only the log is affected: output_state, changed and "
