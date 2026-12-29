@@ -3194,10 +3194,6 @@ def list_another_section(box):
     push_docs(box, {FIRST: "ABOVE\n\n## Here\n\nHERE\n", SECOND: DOCS[SECOND]}, {FIRST: ["Here", "Renamed"]})
 
 
-def list_an_entry_of_no_known_kind(box):
-    box.push_start_docs(DOCS, {kind: [{"file": FIRST}, {"generated": "own_teem"}, {"file": SECOND}] for kind in KINDS})
-
-
 def put_a_file_in_place_of_the_copies(box):
     shutil.rmtree(box.start_docs)
     box.start_docs.write_text("a file")
@@ -3207,7 +3203,6 @@ INCOMPLETE = {  # what breaks, what the prompt then names, and what stands in th
     "no list": (lambda box: box.push_to_main({START_DOCS_LIST: None}), [START_DOCS_LIST, OWNER], []),
     "a list that isn't JSON": (lambda box: box.push_to_main({START_DOCS_LIST: "{"}), [START_DOCS_LIST, OWNER], []),
     "a list without the kind": (lambda box: box.push_start_docs({}, {"coder": [{"file": FIRST}]}), [START_DOCS_LIST, OWNER], []),
-    "an entry of no known kind": (list_an_entry_of_no_known_kind, ["own_teem", OWNER], ["THE FIRST DOC.", "THE SECOND DOC."]),
     "a doc that isn't there": (lambda box: box.push_to_main({SECOND: None}), [SECOND], ["THE FIRST DOC."]),
     "a section that isn't there": (list_another_section, [FIRST, "Renamed", OWNER], ["HERE", "THE SECOND DOC."]),
     "no folder for the copies": (put_a_file_in_place_of_the_copies, [FIRST, SECOND], []),
@@ -3308,7 +3303,8 @@ def test_an_agent_is_told_its_manager_and_its_team_from_the_roster_on_main(box, 
     prompt = start_and_read_prompt()[1]
     first, text, second = box.read_start_docs(prompt)
     assert [first, second] == list(DOCS.values()) and ROSTER_PATH not in prompt  # the prompt gives this path only if the text is missing
-    parts = re.findall(r"\w+", text)
+    assert ROSTER_PATH in text
+    parts = re.findall(r"\w+", text.replace(ROSTER_PATH, ""))
     named = {part for part in parts if re.fullmatch(r"[a-z]+(_[a-z]+)*_(manager|coder)(_\d+)?", part)}
     has_area_of = {}  # each agent whose area is there, and the last agent named before it
     for place, part in enumerate(parts):
@@ -3322,16 +3318,24 @@ def test_an_agent_is_told_its_manager_and_its_team_from_the_roster_on_main(box, 
 
 
 @pytest.mark.parametrize("agent_name", ["trial_test_coder"])
-def test_without_a_usable_roster_the_agent_gets_its_other_start_docs_and_is_told_where_the_roster_is(box, start_and_read_prompt):
+def test_without_a_text_on_its_team_the_agent_gets_its_other_start_docs_and_is_told(box, start_and_read_prompt):
     push_docs_and_own_team(box, make_roster(ROSTER))
     start_and_read_prompt()
     assert len(list(box.start_docs.iterdir())) == 3
-    for roster in (None, "# agents_roster\n\nNo table.\n"):
+
+    def start_again():
         box.tmux.clear()
-        push_docs_and_own_team(box, roster)
         prompt = start_and_read_prompt("--fresh")[1]
-        assert box.read_start_docs(prompt) == list(DOCS.values()) and ROSTER_PATH in prompt
+        assert box.read_start_docs(prompt) == list(DOCS.values())
         assert sorted(box.start_docs.iterdir()) == sorted(box.start_doc_copies(prompt))
+        return prompt
+
+    works_for_no_manager = make_roster(ROSTER | {"trial_test_coder": ("Dates. Works for nn-leader.", "yes")})
+    for roster in (None, "# agents_roster\n\nNo table.\n", works_for_no_manager):
+        push_docs_and_own_team(box, roster)
+        assert ROSTER_PATH in start_again()
+    box.push_start_docs(DOCS, {"test_coder": [{"file": FIRST}, {"generated": "own_teem"}, {"file": SECOND}]})
+    assert any("own_teem" in line and OWNER in line for line in start_again().splitlines())
 
 
 @pytest.mark.parametrize(("agent_name", "leave"), [(NAME, crash), (CODER, park_with_room)], ids=["after a crash", "reopened"])
