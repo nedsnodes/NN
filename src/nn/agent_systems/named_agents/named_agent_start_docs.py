@@ -141,11 +141,12 @@ def parse_start_files_list(text: str, kind: str) -> tuple[list[StartDoc], list[o
     """(the docs that the list gives to kind, the entries that this program doesn't know). Raises ValueError if the list is unusable or has nothing for kind."""
     listed = json.loads(text)
     kinds = listed.get("kinds") if isinstance(listed, dict) else None
-    if not isinstance(kinds, dict) or not isinstance(kinds.get(kind), list):
-        raise ValueError(f'its "kinds" has no list for the kind {kind}')
+    entries = kinds.get(kind) if isinstance(kinds, dict) else None
+    if not isinstance(entries, list):
+        raise ValueError(f'its "kinds" has no list for the kind {kind}')  # noqa: TRY004 - a wrong file, not a wrong argument
     docs = []
     unknown_entries = []
-    for entry in kinds[kind]:
+    for entry in entries:
         if entry == OWN_TEAM_ENTRY:
             docs.append(StartDoc(AGENTS_ROSTER, None, is_own_team=True))
             continue
