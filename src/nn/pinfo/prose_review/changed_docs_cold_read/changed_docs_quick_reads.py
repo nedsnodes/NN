@@ -89,8 +89,8 @@ class RunNotes:
     """What a run notes for report_problems. A doc that is due but waits is in none of these."""
 
     fine: set[str] = field(default_factory=set)  # the docs that were read, or found not due
-    check_problems: dict[str, str] = field(default_factory=dict)  # by doc: why its check failed
-    read_problems: dict[str, str] = field(default_factory=dict)
+    problems: dict[str, str] = field(default_factory=dict)  # by doc: why its check or read failed
+    read_failed_at: dict[str, str] = field(default_factory=dict)  # by doc, if it was the read
 
 
 Look = list[Any]  # a doc's modifiedTime, and when its cold_read_snapshot was last written, or None if there is none
@@ -171,7 +171,7 @@ def find_due_docs(outside: Outside, counted: CountedReads, now: datetime, notes:
             try:
                 has_changed_a_little, doc = check.result()
             except Exception as error:  # noqa: BLE001 - one doc that can't be checked doesn't stop the others
-                notes.check_problems[file["id"]] = f"{file['name']} couldn't be checked: {str(error).rstrip('.')}."
+                notes.problems[file["id"]] = f"{file['name']} couldn't be checked: {str(error).rstrip('.')}."
                 continue
             if not has_changed_a_little:
                 looks[file["id"]] = look
@@ -251,9 +251,9 @@ def read_quickly(outside: Outside, doc: QuickDoc) -> tuple[DocRead | None, list[
 # --- The command ---
 
 
-def note_failed_read(records: Records, now: datetime) -> None:
-    records.failed_quick_reads = [time for time in records.failed_quick_reads if now - datetime.fromisoformat(time) < LIMIT_PERIOD]
-    records.failed_quick_reads.append(now.isoformat())
+def note_failed_read(records: Records, failed_at: datetime) -> None:
+    records.failed_quick_reads = [time for time in records.failed_quick_reads if failed_at - datetime.fromisoformat(time) < LIMIT_PERIOD]
+    records.failed_quick_reads.append(failed_at.isoformat())
 
 
 def is_paused(failing: FailingDoc, now: datetime) -> bool:
@@ -268,11 +268,9 @@ def report_problems(outside: Outside, notes: RunNotes, output: dict[str, Any]) -
     def note(records: Records) -> None:
         now = outside.now()
         records.failing_docs = {doc_id: failing for doc_id, failing in records.failing_docs.items() if doc_id not in notes.fine}
-        for doc_id, problem in (notes.check_problems | notes.read_problems).items():
+        for doc_id, problem in notes.problems.items():
             before = records.failing_docs.get(doc_id, FailingDoc(0, None, None))
-            failing = replace(before, failures=before.failures + 1)
-            if doc_id in notes.read_problems:
-                failing = replace(failing, read_failed_at=now.isoformat())
+            failing = replace(before, failures=before.failures + 1, read_failed_at=notes.read_failed_at.get(doc_id, before.read_failed_at))
             keeps_failing = failing.failures >= DOC_FAILURES_TO_REPORT
             is_reported_now = keeps_failing and (failing.reported_at is None or now - datetime.fromisoformat(failing.reported_at) >= REPORT_AGAIN_AFTER)
             if is_reported_now:
@@ -309,9 +307,11 @@ def run_quick(outside: Outside) -> dict[str, Any]:
                     read, warnings = future.result()
                 except Exception as error:  # noqa: BLE001 - one failed read doesn't lose the others
                     failures_in_a_row += 1
-                    output["changed"] |= outside.change_records(lambda records: note_failed_read(records, outside.now()))
+                    failed_at = outside.now()
+                    output["changed"] |= outside.change_records(lambda records, failed_at=failed_at: note_failed_read(records, failed_at))
+                    notes.read_failed_at[doc.doc_id] = failed_at.isoformat()
                     cause = f"{type(error).__name__}: {str(error).rstrip('.')}"
-                    notes.read_problems[doc.doc_id] = f"{doc.name} got no quick read: {cause}."
+                    notes.problems[doc.doc_id] = f"{doc.name} got no quick read: {cause}."
                     continue
                 failures_in_a_row = 0
                 notes.fine.add(doc.doc_id)
