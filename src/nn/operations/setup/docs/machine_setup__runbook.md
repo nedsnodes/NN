@@ -1,8 +1,8 @@
 Owner: setup_manager
 
-Parent: [operations\_\_AA](../../operations__AA.md)
+Parent: [setup\_\_AA](../setup__AA.md)
 
-Read to use: [setup\_\_AA](../setup__AA.md) · [identity\_and\_security\_manager\_\_runbook](../../../identity_and_security/docs/identity_and_security_manager__runbook.md) · [python\_tooling\_\_HLD](../../../tools/python_tooling/docs/python_tooling__HLD.md) · [named\_agent\_lifecycle\_\_HLD](../../../agent_systems/named_agents/docs/named_agent_lifecycle__HLD.md) · [nn-gdocs README](https://github.com/nedsnodes/NN/tree/main/src/nn/tools/gdocs_tools/nn_gdocs)
+Read to use: [identity\_and\_security\_manager\_\_runbook](../../../identity_and_security/docs/identity_and_security_manager__runbook.md) · [python\_tooling\_\_HLD](../../../tools/python_tooling/docs/python_tooling__HLD.md) · [named\_agent\_lifecycle\_\_HLD](../../../agent_systems/named_agents/docs/named_agent_lifecycle__HLD.md) · [nn-gdocs README](https://github.com/nedsnodes/NN/tree/main/src/nn/tools/gdocs_tools/nn_gdocs)
 
 Read to change: design\_to\_main\_\_contract (Drive only) · git\_and\_github\_\_contract (Drive only) · [test\_systems\_\_AA](../../../test_systems/test_systems__AA.md)
 

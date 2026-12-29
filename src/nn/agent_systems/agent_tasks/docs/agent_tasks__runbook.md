@@ -88,7 +88,7 @@ If you can't tell whether it passes, see When You Aren't Sure.
 
 **Running a realistic test:** typically, test on a fork of a warm agent that already carries a large real context.
 
-- Fork a session with `claude --resume ID --fork-session` or `codex exec fork ID` (measured in [cold\_read\_\_HLD](../../../pinfo/prose_review/cold_read/docs/cold_read__HLD.md)).
+- Fork a Claude session with agent\_session\_fork, as [benchmark\_systems\_\_AA](../../../benchmark_systems/benchmark_systems__AA.md), section 3, says. It runs the fork in a throwaway worktree without a GitHub login. The section also says when you may fork a Codex session.
 - The A/B benchmark program is `src/nn/operations/efficiency/ab_benchmark_run.py`.
 - [benchmark\_systems\_\_AA](../../../benchmark_systems/benchmark_systems__AA.md) says how experiments are run and budgeted. [test\_systems\_\_AA](../../../test_systems/test_systems__AA.md) says where tests run.
 

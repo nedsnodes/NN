@@ -22,7 +22,7 @@ The two machines are on the same LAN, connected over SSH and SMB.
 | **`ned-box`** | Ubuntu Linux | NN's dedicated, always-on, headless server: long-lived named managers and experts, and the review and merge tools | The live named managers and experts in [agents\_roster](../../agent_systems/named_agents/agents_roster.md). Reviews and merges run as the Unix user nn-merge-gate ([github\_accounts\_and\_tokens\_\_runbook](../../identity_and_security/docs/github_accounts_and_tokens__runbook.md) has its commands) |
 
 - From the Mac to ned-box: ssh ned-box works non-interactively.
-- ned-box's files on the Mac: ned-box serves the user's home folder with Samba as the share nedhome. The Mac mounts it in /Volumes, under the name nedhome, so the user can open ned-box's files there.
+- ned-box's files on the Mac: ned-box serves the user's home folder with Samba as the share nedhome. The Mac mounts it, so the user can open ned-box's files there.
 
 ## Paths
 

@@ -26,8 +26,6 @@ For tools\_manager, and for whoever else changes, reviews or tests our own tools
 | **Doc** | **What it covers** |
 | --- | --- |
 | tools\_\_contract (Drive only) | What our tools promise to their callers. Its introduction names the tools that it covers so far |
-| tools\_\_test\_plan (Drive only) | How our tools are tested |
-| tools\_risky\_cases\_\_list (Drive only) | The cases most likely to go wrong, for the tools tester, who reads it only after making its own list of them, so that this one doesn't narrow its view |
 | [meta\_tools\_\_HLD](../meta_tools/docs/meta_tools__HLD.md) | The design of meta-tools |
 | [meta\_tool\_adoption\_\_HLD](../meta_tools/docs/meta_tool_adoption__HLD.md) | How an agent finds and picks a meta-tool when it needs one |
 | [doc\_change\_watcher\_\_HLD](../gdocs_tools/docs/doc_change_watcher__HLD.md) | How our checks run on a Google Doc soon after it changes |
