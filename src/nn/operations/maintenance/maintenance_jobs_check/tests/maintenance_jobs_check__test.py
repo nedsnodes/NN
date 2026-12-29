@@ -246,8 +246,10 @@ class NedBox:
         self.restart_mark_made = self.ago(hours)
         self.write(self.restart_mark, "*** System restart required ***")
         os.utime(self.restart_mark, (self.ago(1).timestamp(),) * 2)
+        package_list = self.restart_mark.with_name("reboot-required.pkgs")
+        package_list.unlink(missing_ok=True)
         if packages:
-            self.write(self.restart_mark.with_name("reboot-required.pkgs"), *packages)
+            self.write(package_list, *packages)
 
     def refresh(self) -> None:
         """Everything has run, each job as long ago as it may."""
@@ -424,6 +426,7 @@ def test_when_every_job_ran_within_its_limit_nothing_is_said(box: NedBox) -> Non
     box.merge(6 - A_BIT, 1)  # the tests of these commits aren't late yet
     (box.own / "job-failures.log").unlink()
     (box.own / "session_state_save_errors.log").unlink()
+    box.restart_pending(1)  # without a list of packages
     box.restart_mark.unlink()
     box.livepatch_exit_code = 2
     box.timers = {"nn-sweep.timer": None}  # systemd gives a timer no next run while its job runs
@@ -602,11 +605,12 @@ def test_what_is_told_together_and_what_apart(box: NedBox) -> None:
     assert sum("session_state_save_errors.log" in problem for problem in problems) == 1
 
 
-def test_a_restart_is_told_to_nn_leader_alone_in_one_message(box: NedBox) -> None:
+@pytest.mark.parametrize("failing", ["maintenance_manager", "nn-leader"])
+def test_a_restart_is_told_to_nn_leader_alone_in_one_message(box: NedBox, failing: str) -> None:
     box.digest(30)
     box.livepatch_exit_code = 0
     box.restart_pending(WEEK_OF_HOURS + 12, "linux-base", "libc6", "linux-base")  # made on the 21st in UTC, and on the 20th in Pacific time
-    box.failures["send to nn-leader"] = (2, "")
+    box.failures[f"send to {failing}"] = (2, "")
     code, output = box.check()
     assert (code, output["output_state"], output["changed"]) == (2, "error", True) and output["reasons"]
     assert set(box.messages) == {"maintenance_manager", "nn-leader"}
@@ -614,8 +618,8 @@ def test_a_restart_is_told_to_nn_leader_alone_in_one_message(box: NedBox) -> Non
     assert [message.count(package) for package in ("linux-base", "libc6")] == [1, 1]
     assert re.search(r"\b20\b", message) and not re.search(r"\b21\b", message), message
     box.failures.clear()
-    assert len(box.new_problems()) == 2
-    assert set(box.messages) == {"nn-leader"}
+    assert len(box.new_problems()) == (2 if failing == "nn-leader" else 1)
+    assert set(box.messages) == {failing}
     box.restart_pending(WEEK_OF_HOURS + 12, "linux-base", "libc6", "linux-base", "dbus")
     assert box.new_problems() == []  # one more package is no new problem
 
