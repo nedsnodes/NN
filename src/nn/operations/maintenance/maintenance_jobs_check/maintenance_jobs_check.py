@@ -15,10 +15,12 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
+from nn.agent_systems.named_agents.named_agent_session_dialog import PACIFIC
 from nn.agent_systems.named_agents.send_named_agent_message import run_send_named_agent_message
 from nn.common.atomic_file_write__common import write_file_atomically
 from nn.common.command_frame__common import ToolArgumentParser, print_tool_output
 from nn.operations.maintenance.agent_temp_files_delete.agent_temp_files_delete import find_newest_snapshot_start
+from nn.operations.maintenance.failed_calls_digest.failed_calls_digest_pace__common import SIGNS_WAIT, DigestPace, DigestPaths
 from nn.operations.maintenance.maintenance_jobs_check.job_records import (
     LogLine,
     read_last_btrbk_success,
@@ -40,6 +42,7 @@ RECIPIENT = "maintenance_manager"
 TESTS_RECIPIENT = "test_systems_manager"  # judges repeated code in tests
 REPORTED_KEEP = timedelta(days=7)  # a problem that is still there is told again after this
 LATE_TIMER = timedelta(hours=1)
+LATE_DIGEST = timedelta(hours=3)  # it looks every hour whether a search is due
 UNTESTED_LIMIT = timedelta(hours=6)  # nn-all-tests waits at most 3 hours after its last run
 COMMAND_TIMEOUT_S = 60
 EXIT_CODES = {"nothing_new": 0, "posted": 1}
@@ -109,6 +112,7 @@ class Check:
             self.find_stopped_timers,
             self.find_uninstalled_files,
             self.find_old_records,
+            self.find_late_digest,
             self.find_untested_main,
             self.find_unconfirmed_alerts,
             self.find_save_errors,
@@ -148,7 +152,6 @@ class Check:
         # One missed run of a daily job must show on the same day, so its limit is below 24 hours plus the time from its run to this check's.
         records: list[tuple[str, Callable[[], datetime | None], int]] = [
             ("the last run of the transcript sweep (transcript-sweep.jsonl)", lambda: read_last_run_time(paths.state / "transcript-sweep.jsonl"), 3),
-            ("the last failed-calls digest (failed-calls-digest.jsonl)", lambda: read_last_run_time(paths.state / "failed-calls-digest.jsonl"), 24),
             ("the last state that session_state_save_hook saved (moments.jsonl)", lambda: read_last_saved_moment(paths.agents / "agent_temp_files_kept"), 24),
             (f"the last hourly snapshot that succeeded ({paths.btrbk_log})", lambda: read_last_btrbk_success(paths.btrbk_log), 2),
             (f"the start of Timeshift's newest finished snapshot ({paths.timeshift_logs})", lambda: find_newest_snapshot_start(paths.timeshift_logs), 12),
@@ -165,6 +168,23 @@ class Check:
             if at is None or self.now - at > timedelta(hours=hours):
                 when = f"is from {at.isoformat(timespec='minutes')}" if at else "wasn't found"
                 yield Problem(f"record {what}", f"{what[0].upper()}{what[1:]} {when}. It should be at most {hours} hours old.")
+
+    def find_late_digest(self) -> Iterator[Problem]:
+        """Its pace changes, so what counts is how long ago it should have searched."""
+        log = DigestPaths(self.paths.home).runs_log
+        pace = DigestPace(DigestPaths(self.paths.home))
+        last = pace.find_last_search()
+        if last is None:
+            yield Problem("failed-calls digest", f"No search of the failed-calls digest was found ({log}).")
+            return
+        due = max(filter(None, (last, pace.find_wait_end())))
+        if self.now - due > LATE_DIGEST:
+            text = f"The failed-calls digest last searched at {last.isoformat(timespec='minutes')} ({log}), and the next search has been due since {due.isoformat(timespec='minutes')}."
+            yield Problem("failed-calls digest", text)
+        signs = pace.find_last_signs_search()
+        if signs is None or self.now - signs > SIGNS_WAIT + LATE_DIGEST:
+            when = f"was at {signs.isoformat(timespec='minutes')}" if signs else "wasn't found"
+            yield Problem("search for signs", f"The digest's last search for signs of solved root causes {when} ({log}). It should come once a day.")
 
     def find_untested_main(self) -> Iterator[Problem]:
         last = read_last_record(self.paths.home / ".local/state/NN_logs/test_systems/all_tests.jsonl")
@@ -211,11 +231,12 @@ class Check:
     def find_due_rounds(self) -> Iterator[Problem]:
         for tests, recipient in ((False, RECIPIENT), (True, TESTS_RECIPIENT)):
             if due := find_due_round(self.paths.home, self.now, tests=tests):
-                last = f"the last round was on {due.last_round_at:%Y-%m-%d}" if due.last_round_at else "there was no round yet"
+                last = f"the last round was on {due.last_round_at.astimezone(PACIFIC):%Y-%m-%d}" if due.last_round_at else "there was no round yet"
                 what = "tests" if tests else "code"
                 text = (
-                    f"A round of the search for repeated {what} is due: {due.due_repeats} repeats have no verdict, and {last}. "
-                    f"List them with {due.command}, judge them, and record all verdicts in one call of record_verdicts."
+                    f"A round of the search for repeated {what} is due: {due.due_repeats} repeats are new, or changed since they were judged, and {last}. "
+                    f"List them, judge them, and record all verdicts in one call (maintenance__contract, section 27):\n"
+                    f"    {due.list_command}\n    {due.record_command}"
                 )
                 # The time makes the next round a new problem, also if no run of this check falls between the two.
                 yield Problem(f"round {what} after {due.last_round_at}", text, recipient)
@@ -260,9 +281,8 @@ def run_maintenance_jobs_check(check: Check, dry_run: bool) -> dict[str, Any]:
         return output
     reasons = []
     for recipient, theirs in group_by_recipient(new).items():
-        text = f"The daily check of the maintenance jobs found {len(theirs)} new problem(s) (maintenance_manager__runbook, section 7):\n" + "".join(
-            f"- {problem.text}\n" for problem in theirs
-        )
+        page = " (maintenance_manager__runbook, section 7)" if recipient == RECIPIENT else ""
+        text = f"The daily check of the maintenance jobs has {len(theirs)} new point(s) for you{page}:\n" + "".join(f"- {problem.text}\n" for problem in theirs)
         outcome = run_send_named_agent_message(SENDER, recipient, text, check.run)
         if outcome.reached:
             remembered |= {problem.key: check.now.isoformat() for problem in theirs}

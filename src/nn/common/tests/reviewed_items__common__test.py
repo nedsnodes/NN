@@ -68,28 +68,45 @@ def test_a_review_is_in_the_file_at_once_and_is_read_back_whole(path: Path) -> N
     assert opened_before.reviews == {}
 
 
-def test_the_wait_doubles_with_each_empty_round_and_starts_again_after_a_find(path: Path) -> None:
+def find_next_day(items: ReviewedItems, **longest: timedelta) -> float | None:
+    """The day of the next round, counted from NOON, when the wait is first 4 days, and at least 1."""
+    next_round = items.find_next_round_time(shortest_wait=DAY, first_wait=4 * DAY, **longest)
+    return None if next_round is None else (next_round - NOON) / DAY
+
+
+def test_the_wait_doubles_with_each_empty_round_and_halves_after_a_find(path: Path) -> None:
     items = ReviewedItems(path)
-    assert items.count_empty_rounds() == 0 and items.find_next_round_time(DAY) is None
+    assert items.count_empty_rounds() == 0 and find_next_day(items) is None
     # each step: the round, its result, the day it is written down, then the empty rounds and the day of the next round
     steps = [
-        ("r1", "empty", 0, 1, 2),
-        ("r2", "found", 2, 0, 3),
-        ("r3", "empty", 3, 1, 5),
-        ("r4", "cut_off", 5, 1, 7),
-        ("r5", "open", 7, 1, 9),
-        ("r6", "empty", 9, 2, 13),
-        ("r5", "found", 12, 1, 11),  # the owners answer later: r5 keeps its place and its time, and r6 is still the newest
-        ("r5", "empty", 13, 3, 17),  # with r3, r5 and r6 empty after the find in r2
-        ("r7", "empty", 8, 4, 25),  # a time before that of r6, which stays the latest
+        ("r1", "empty", 0, 1, 8),
+        ("r2", "empty", 8, 2, 18),  # the longest wait is 10 days
+        ("r3", "found", 18, 0, 23),
+        ("r4", "cut_off", 23, 0, 28),
+        ("r5", "open", 28, 0, 33),
+        ("r6", "empty", 33, 1, 43),
+        ("r5", "found", 36, 1, 38),  # the owners answer later: r5 keeps its place and its time, and r6 is still the newest
+        ("r5", "empty", 37, 2, 43),
+        ("r7", "found", 30, 0, 38),  # a time before that of r6, which stays the latest
+        ("r8", "found", 38, 0, 40.5),
+        ("r9", "found", 41, 0, 42.25),
+        ("r10", "found", 43, 0, 44),  # the shortest wait is 1 day
+        ("r11", "empty", 44, 1, 46),
     ]
     for round_id, result, day, empty_rounds, next_day in steps:
         items.set_round_result(round_id, result, NOON + day * DAY)
         for record in (items, ReviewedItems(path)):
-            assert (record.count_empty_rounds(), record.find_next_round_time(DAY)) == (empty_rounds, NOON + next_day * DAY), (round_id, result)
+            assert (record.count_empty_rounds(), find_next_day(record, longest_wait=10 * DAY)) == (empty_rounds, next_day), (round_id, result)
     lines = [json.loads(line) for line in path.read_text().splitlines()]
     written = [(line["round"], line["result"], datetime.fromisoformat(line["at"])) for line in lines]
     assert written == [(round_id, result, NOON + day * DAY) for round_id, result, day, _, _ in steps]
+
+
+def test_after_many_empty_rounds_the_wait_stays_30_days(path: Path) -> None:
+    items = ReviewedItems(path)
+    for number, wait in enumerate((8, 16, 30, 30, 30, 30, 30)):
+        items.set_round_result(f"r{number}", "empty", NOON)
+        assert find_next_day(items) == wait
 
 
 def test_a_wrong_result_or_a_time_without_a_zone_writes_nothing(path: Path) -> None:
@@ -103,7 +120,7 @@ def test_a_wrong_result_or_a_time_without_a_zone_writes_nothing(path: Path) -> N
         items.set_round_result("r1", "done", NOON)
     assert all(result in str(wrong.value) for result in ("found", "empty", "cut_off", "open"))
     assert not path.exists()
-    assert items.reviews == {} and items.find_next_round_time(DAY) is None
+    assert items.reviews == {} and find_next_day(items) is None
 
 
 def test_what_could_not_be_written_does_not_count(path: Path) -> None:
@@ -114,7 +131,7 @@ def test_what_could_not_be_written_does_not_count(path: Path) -> None:
     with pytest.raises(OSError):
         items.set_round_result("r1", "empty", NOON)
     assert items.why_due("doc", "h", 1) == "new"
-    assert items.count_empty_rounds() == 0 and items.find_next_round_time(DAY) is None
+    assert items.count_empty_rounds() == 0 and find_next_day(items) is None
 
 
 def without(line: dict[str, Any], field: str) -> str:

@@ -18,8 +18,7 @@ from pathlib import Path
 from nn.agent_systems.agent_memory.user_decision_check.user_decision_messages import list_turns_by_time
 from nn.agent_systems.named_agents.named_agent_session_dialog import PACIFIC, QUESTION_PATTERN, SessionDialog, read_session_dialog, read_typed_text
 from nn.common.command_frame__common import ToolArgumentParser
-from nn.common.transcript_read__common import redact
-from nn.operations.maintenance.transcript_search.transcript_search import hide_credentials
+from nn.common.transcript_read__common import hide_secrets
 from nn.pinfo.docs_system.citation_check.citation_check__common import Findings
 from nn.pinfo.docs_system.citation_check.session_search import PASTED_RE, SessionFolders, list_records
 
@@ -60,11 +59,6 @@ class Exchange:
 def build_pattern(topics: list[str]) -> re.Pattern[str]:
     """Any of the topics, with any spaces and line breaks between its words. Case doesn't count."""
     return re.compile("|".join(r"\s+".join(map(re.escape, topic.split())) for topic in topics), re.IGNORECASE)
-
-
-def hide_secrets(text: str) -> str:
-    """Done before the search, because what stands only in a hidden part isn't a hit."""
-    return hide_credentials(redact(text), is_shell_command=False)
 
 
 def shorten(text: str, pattern: re.Pattern[str], length: int) -> str:

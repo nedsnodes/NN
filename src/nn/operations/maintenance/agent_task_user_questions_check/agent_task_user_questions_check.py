@@ -101,10 +101,7 @@ def build_message(tasks: list[AgentTask]) -> str:
 def run_agent_task_user_questions_check(home: Path, docs_account: str, run: Runner, now: datetime, dry_run: bool) -> dict[str, Any]:
     state = home / ".local" / "state" / "nn-agents"
     told_file = state / "maintenance_manager" / "agent_task_user_questions_told.json"
-    nn_gdocs = home / ".local" / "share" / "nn-gdocs-venv" / "bin" / "nn-gdocs"
-    tasks_text, user_tasks_text = (
-        run_nn_gdocs(["read", title], account=docs_account, nn_gdocs=nn_gdocs, run=run)["text"] for title in (AGENT_TASKS_TITLE, USER_TASKS_TITLE)
-    )
+    tasks_text, user_tasks_text = (run_nn_gdocs(["read", title], account=docs_account, run=run)["text"] for title in (AGENT_TASKS_TITLE, USER_TASKS_TITLE))
     found = find_tasks_without_question(parse_agent_tasks_table(tasks_text), user_tasks_text)
     found_ids = {task.task_id for task in found}
     told_before = read_reported_items(told_file, now, SEEN_KEEP)  # without the rows told more than SEEN_KEEP ago

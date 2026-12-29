@@ -193,7 +193,7 @@ def test_the_ordinary_way_from_list_to_verdict(checkout: Checkout) -> None:
     after = checkout.list()
     assert after["groups"] == []
     for result in (recorded, after):
-        assert (datetime.fromisoformat(result["next_round_at"]), result["empty_rounds"]) == (NOW + WEEK, 0)
+        assert (datetime.fromisoformat(result["next_round_at"]), result["empty_rounds"]) == (NOW + WEEK / 2, 0)
 
 
 def test_a_block_is_listed_with_all_its_copies(checkout: Checkout) -> None:
@@ -358,6 +358,11 @@ def test_rounds_and_the_wait_after_them(checkout: Checkout) -> None:
     _, found = checkout.record([judge(groups[0], "merge")])
     assert (found["round_result"], found["groups_left"], found["empty_rounds"]) == ("found", 1, 0)
     assert datetime.fromisoformat(checkout.list()["next_round_at"]) == checkout.now + WEEK
+    waits = [("merge", 3.5), ("merge", 2), ("merge", 2), ("leave_apart", 4), ("leave_apart", 8), ("leave_apart", 16), ("leave_apart", 30)]
+    for number, (verdict, days) in enumerate(waits):
+        checkout.now += timedelta(hours=1)
+        checkout.write(f"copy_{number}.py", FUNCTION.replace("sum_paid_orders", f"copy_{number}"))
+        assert datetime.fromisoformat(checkout.judge_all(verdict)["next_round_at"]) == checkout.now + timedelta(days=days), number
 
 
 def test_verdicts_on_what_is_not_due_now_are_refused_together(checkout: Checkout) -> None:

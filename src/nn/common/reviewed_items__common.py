@@ -20,6 +20,7 @@ WhyDue = Literal["new", "content_changed", "check_changed"]
 # found: something worth fixing, also in a round that was cut off. empty: nothing, in a whole round. cut_off: nothing yet, when the round was cut off.
 # open: not known yet, for example until the owners say which findings they take.
 RoundResult = Literal["found", "empty", "cut_off", "open"]
+LONGEST_WAIT = timedelta(days=30)
 
 
 @dataclass(frozen=True)
@@ -84,11 +85,18 @@ class ReviewedItems:
             count = 0 if past.result == "found" else count + (past.result == "empty")
         return count
 
-    def find_next_round_time(self, shortest_wait: timedelta) -> datetime | None:
-        """When the wait since the last round is over, or None before the first round. Each empty round since the last find doubles the wait."""
+    def find_next_round_time(self, *, shortest_wait: timedelta, first_wait: timedelta, longest_wait: timedelta = LONGEST_WAIT) -> datetime | None:
+        """When the wait since the last round is over, or None before the first round. An empty round doubles the wait, and a find halves it.
+        It goes through all rounds again each time, so a round whose result is settled late still counts at its place."""
         if not self.rounds:
             return None
-        return max(past.ended_at for past in self.rounds.values()) + shortest_wait * 2 ** self.count_empty_rounds()
+        wait = first_wait
+        for past in self.rounds.values():
+            if past.result == "empty":
+                wait = min(wait * 2, longest_wait)
+            elif past.result == "found":
+                wait = max(wait / 2, shortest_wait)
+        return max(past.ended_at for past in self.rounds.values()) + wait
 
     def _add(self, record: dict[str, Any]) -> None:
         append_json_line(self.path, record)
