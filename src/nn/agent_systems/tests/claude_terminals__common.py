@@ -197,6 +197,7 @@ class ClaudeTerminals:
         self.violations: list[str] = []
         self.claude_exit_code = 0
         self.claude_error: Exception | None = None
+        self.while_claude_answers: Callable[[], object] | None = None  # happens during the next claude -p
         self.tmux_exit_code = 0
         self.tmux_error: Exception | None = None
         self.failing_tmux_command: str | None = None  # the only tmux command that fails, such as send-keys
@@ -260,6 +261,9 @@ class ClaudeTerminals:
     def respond(self, command: list[str]):
         program = Path(command[0]).name
         if program == "claude" and "-p" in command:
+            if self.while_claude_answers:
+                self.while_claude_answers()
+                self.while_claude_answers = None
             if self.claude_error:
                 raise self.claude_error
             return subprocess.CompletedProcess(command, self.claude_exit_code, "" if self.claude_exit_code else "OK\n", "")
