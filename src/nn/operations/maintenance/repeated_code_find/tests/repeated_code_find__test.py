@@ -201,6 +201,23 @@ def test_a_block_is_listed_with_all_its_copies(checkout: Checkout) -> None:
     assert len(set(block["places"])) == 5
 
 
+def test_a_block_is_listed_though_a_larger_one_around_it_calls_other_functions(checkout: Checkout) -> None:
+    different_calls = {
+        "a.py": ["open_page", "draw_frame", "paint_border", "add_title", "set_font", "print_footer", "close_page", "send_mail"],
+        "b.py": ["lock_door", "count_guests", "wash_dishes", "feed_cat", "water_plants", "start_car", "pay_bill", "call_taxi"],
+    }
+    ends = {"a.py": "    return middle\n", "b.py": "    print(middle * 2)\n"}
+    for name, functions in different_calls.items():
+        calls = "".join(f"    {function}(rows)\n" for function in functions)
+        checkout.write(name, f"def work(rows):\n{calls}{BLOCK.strip(chr(10)).format(source='rows')}\n{ends[name]}")
+    [block] = checkout.blocks()
+    assert get_files(block) == ["a.py", "b.py"]
+    block_start = (checkout.repo / "a.py").read_text().splitlines().index("    kept = []") + 1
+    for place in block["places"]:
+        start = int(place.split(":")[1].split("-")[0])
+        assert 2 < start <= block_start  # the whole smaller block, but not the larger one, which starts at line 2
+
+
 def test_what_is_no_repeat(checkout: Checkout) -> None:
     checkout.write("a.py", FUNCTION)
     checkout.write("other.py", OTHER_FUNCTION)

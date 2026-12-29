@@ -46,6 +46,9 @@ class NedBox:
         self.failures: dict[str, Exception | tuple[int, str]] = {}  # a program, or systemctl's show, and how it fails
         self.messages: list[str] = []
         self.refresh()
+        link = self.units / "timers.target.wants/nn-sweep.timer"  # as systemctl enable makes it
+        link.parent.mkdir()
+        link.symlink_to(self.units / "nn-sweep.timer")
         shutil.copytree(NN_template, self.repo, dirs_exist_ok=True)
         self.main_sha = run_git(self.repo, "rev-parse", "HEAD").strip()
 
