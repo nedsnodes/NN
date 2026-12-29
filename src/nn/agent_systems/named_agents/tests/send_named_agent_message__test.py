@@ -187,6 +187,24 @@ def test_a_program_learns_that_the_tool_did_not_finish(failure):
     assert not outcome.reached and "failed to finish" in outcome.problem
 
 
+@pytest.mark.parametrize(
+    ("code", "state", "kept"), [(0, "kept", ["a", "b"]), (1, "not_sent", []), (2, "error", ["a"])], ids=["all kept", "none kept", "only a kept"]
+)
+def test_a_program_learns_for_whom_a_message_that_can_wait_was_kept(code, state, kept):
+    commands, reason = [], "b's text couldn't be kept"
+
+    def run_tool(command, **options):
+        commands.append(command)
+        output = {"output_state": state, "message_file": "/a/file" if kept else None, "kept": kept, "reasons": [reason] if code else []}
+        return subprocess.CompletedProcess(command, code, json.dumps(output), f"send_named_agent_message: {state}: {reason}\n" if code else "")
+
+    outcome = run_send_named_agent_message("timer", "a,b", "hi", run_tool, can_wait=True)
+    assert (outcome.sent, outcome.reached) == (tuple(kept), bool(kept))
+    assert reason in outcome.problem if code else outcome.problem is None
+    run_send_named_agent_message("timer", "a,b", "hi", run_tool)
+    assert ["--can_wait" in command for command in commands] == [True, False]
+
+
 def test_the_command_other_tools_run_is_one_this_tool_accepts(tmp_path, capsys, monkeypatch):
     monkeypatch.setattr("sys.stdin", io.StringIO("- text that starts with a dash"))
     command = build_send_named_agent_message_command("timer", "a,b")
