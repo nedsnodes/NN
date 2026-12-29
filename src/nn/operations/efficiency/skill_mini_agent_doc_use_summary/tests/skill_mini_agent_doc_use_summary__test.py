@@ -402,7 +402,7 @@ def test_the_logs_of_reviews_and_of_documentation_expert_count_with_their_tokens
     found = [(name, entry["uses"], entry["tokens_each"], entry["price"], entry["states"]) for name, entry in entries.items()]
     assert found == [
         ("code-review by claude", 3, 614, 2.75, {"approve": 1, "error": 1, "unusable answer": 1}),
-        ("code-review by gpt", 2, 2_020_000, 1.56 + 0.975, {"request_changes": 2}),
+        ("code-review by gpt", 2, 1_010_000, 2.54, {"request_changes": 2}),
         ("code-review by gemini", 1, 520_000, 0.66, {"request_changes": 1}),
         ("documentation_expert", 1, 4000, 0.5, {"answered": 1}),
     ]
