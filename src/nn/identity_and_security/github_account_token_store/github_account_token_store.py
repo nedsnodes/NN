@@ -323,6 +323,7 @@ def build_parser() -> argparse.ArgumentParser:
         description=(
             "Ask for ACCOUNT's new GitHub token without showing it, check with GitHub that it works, and store it on this machine: in "
             "~/.config/nedsnodes/ACCOUNT.token and, if ACCOUNT is signed in to gh here, in gh's saved login. Only the user runs this. "
+            "nn-codex's and nn-agy's tokens belong only in the merge gate, so storing one needs --token_file, which the gate's launcher gives. "
             "Exit 0 if it is stored, 1 if the token was refused and nothing was changed, 2 if the tool could not finish. "
             "With --check, which agents may run: exit 0 if nothing here still uses another token, 1 if something does, 2 if it could not tell."
         ),
@@ -357,6 +358,10 @@ def run_github_account_token_store_cli(
         parser.error("--check looks at this machine only, so leave out --also_on")
     if args.also_on and args.account != "nn-claude":  # every PR needs an approval by one of the others
         parser.error(f"--also_on is only for nn-claude: on ned-box, only the merge gate's user may hold {args.account}'s token")
+    if args.account != "nn-claude" and not (args.check or args.token_file):  # stored elsewhere, the reviews would go on with the old token
+        parser.error(
+            f"only the merge gate may hold {args.account}'s token: store it on ned-box with the launcher's store_{args.account.removeprefix('nn-')}_token"
+        )
     if args.token_file and (args.check or args.also_on):
         parser.error("--token_file goes only with --dry-run or alone")
     environment = os.environ if environment is None else environment
