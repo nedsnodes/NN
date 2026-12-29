@@ -1263,7 +1263,11 @@ def test_a_link_in_the_wrong_header_line_is_told_to_the_docs_owner(sweep: Sweep,
     assert [recipient(message) for message in sweep.messages] == ["writer_manager"] * bool(kinds)
     for message in sweep.messages:
         assert f"[{title}](https://docs.google.com/document/d/id-{title}" in message and "--can_wait" in message
-        assert all(kind.partition(" ")[2] in message for kind in kinds)
+        assert "related_line" not in kinds or ("Related:" in message and "Read to use:" in message)
+        for name in [kind.partition(" ")[2] for kind in kinds if kind != "related_line"]:
+            (line,) = [line for line in message.splitlines() if name in line]
+            must_go = name.endswith(("__test_plan", "_risky_cases__list"))
+            assert ("delete" in line, "move" in line) == (must_go, not must_go)
 
 
 def test_each_owner_is_told_once_of_its_own_docs_and_again_if_the_message_failed_or_the_link_comes_back(sweep: Sweep) -> None:
@@ -1296,6 +1300,37 @@ def test_each_owner_is_told_once_of_its_own_docs_and_again_if_the_message_failed
     assert (("e__runbook", "link_for_changing a__HLD") in problems(sweep.apply()[1]), told()) == (False, {})
     sweep.drive.edit("e__runbook", wrong)
     assert (sweep.apply()[1]["told"], told()) == (1, {"second_manager": {"e__runbook"}})
+
+
+@pytest.mark.parametrize(
+    "values, failure, told",
+    [
+        (in_drive("second_manager"), None, "writer_manager"),  # the run gives the doc its folder's owner
+        (in_drive("second_manager"), REFUSAL, "second_manager"),
+        (in_drive("nn-leader", chosen=True), None, "nn-leader"),  # not in the agents field
+    ],
+)
+def test_the_owner_that_a_doc_has_after_the_run_is_told_of_its_wrong_links(sweep: Sweep, values: dict[str, Any], failure: str | None, told: str) -> None:
+    add_link_targets(sweep.drive)
+    sweep.drive.add("writer__AA", page("writer_manager", parent="NN__AA"), "writer")
+    sweep.drive.add("b__runbook", page("second_manager", parent="writer__AA", more=USERS_LINK), "writer/docs")
+    sweep.drive.drive_values["b__runbook"] = values
+    sweep.drive.failures["write", "b__runbook"] = [failure] if failure else []
+    code, output = sweep.apply()
+    assert (code, problems(output)) == (1 if failure else 0, {("b__runbook", "link_for_changing a__HLD")})
+    assert [recipient(message) for message in sweep.messages] == [told]
+
+
+@pytest.mark.parametrize("wrong", [USERS_LINK, f"\n\nRelated: {links_to('tools__AA')}"])
+def test_a_wrong_link_that_a_pending_suggestion_corrects_is_a_problem_only_if_that_is_rejected(sweep: Sweep, wrong: str) -> None:
+    add_link_targets(sweep.drive)
+    add_owned(sweep.drive, "b__runbook", "writer_manager", page(more=wrong))
+    sweep.drive.with_suggestions["b__runbook"] = page()
+    code, output = sweep.apply()
+    assert (code, output["problems"], sweep.messages) == (0, [], [])
+    del sweep.drive.with_suggestions["b__runbook"]
+    sweep.drive.edit("b__runbook", page(more=wrong))
+    assert (len(problems(sweep.apply()[1])), len(sweep.messages)) == (1, 1)
 
 
 def without_link_problems(value: Any) -> Any:
