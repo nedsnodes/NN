@@ -354,16 +354,16 @@ def run_github_account_token_store_cli(
 ) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
-    if args.check and args.also_on:
-        parser.error("--check looks at this machine only, so leave out --also_on")
+    if args.check and (args.also_on or args.token_file):
+        parser.error("--check looks only at the token stored on this machine, so keep --check and leave out --also_on and --token_file")
     if args.also_on and args.account != "nn-claude":  # every PR needs an approval by one of the others
         parser.error(f"--also_on is only for nn-claude: on ned-box, only the merge gate's user may hold {args.account}'s token")
     if args.account != "nn-claude" and not (args.check or args.token_file):  # stored elsewhere, the reviews would go on with the old token
         parser.error(
             f"only the merge gate may hold {args.account}'s token: store it on ned-box with the launcher's store_{args.account.removeprefix('nn-')}_token"
         )
-    if args.token_file and (args.check or args.also_on):
-        parser.error("--token_file goes only with --dry-run or alone")
+    if args.token_file and args.also_on:
+        parser.error("--token_file stores on this machine only, so leave out --also_on or --token_file")
     environment = os.environ if environment is None else environment
     result: dict[str, Any] = {"output_state": "error", "account": args.account, "reasons": [], "warnings": []}
     if args.dry_run:
@@ -405,5 +405,5 @@ def run_github_account_token_store_cli(
 
 
 if __name__ == "__main__":
-    print(f"Run it as: {COMMAND} ACCOUNT", file=sys.stderr)
+    print(f"Run it as a module: {COMMAND} --check ACCOUNT. Without --check it stores a token, which only the user does.", file=sys.stderr)
     sys.exit(2)
