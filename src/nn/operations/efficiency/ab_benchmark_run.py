@@ -411,6 +411,8 @@ def _run_claude_subprocess(variant: ABVariant, prefix: str, prompt: str, cwd: Pa
 
 def _run_codex_subprocess(variant: ABVariant, prompt: str, cwd: Path, started_at: str) -> ExecutionOutcome:
     cmd = ["codex", "exec", "--json", "--skip-git-repo-check", "-C", str(cwd), "-m", variant.model]
+    # The login brings the ChatGPT account's connectors, such as Gmail and Google Drive: a run could read private data, or find the answers there.
+    cmd += ["--disable", "apps", "--disable", "plugins", "--disable", "remote_plugin"]
     if variant.effort:
         cmd.extend(["-c", f'model_reasoning_effort="{variant.effort}"'])
     cmd.append("-")
