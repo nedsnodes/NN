@@ -86,7 +86,7 @@ def parse_gh_include_output(text: str) -> tuple[int | None, dict[str, str], str]
 def validate_merge_gate_app_mint(role: str, run: Runner) -> None:
     """Ask the merge gate's launcher (the Unix user nn-merge-gate holds the two keys) to mint role's token
     with the permissions it needs, which checks the key, the installation and the permissions at once. Its JSON answer gives the verdict; a launcher that won't run (sudo refused, no JSON) is a failure, since agents can't review or merge."""
-    cmd = ["sudo", "-n", "-u", "nn-merge-gate", "/usr/local/bin/nn-merge-gate", "validate-app-keys", role]
+    cmd = ["sudo", "-n", "-u", "nn-merge-gate", "/usr/local/bin/nn-merge-gate", "validate_app_keys", role]
     try:
         completed = run(cmd, capture_output=True, text=True, timeout=OUTSIDE_DEPENDENCY_GH_TIMEOUT_S * 3)
     except (OSError, subprocess.TimeoutExpired) as error:

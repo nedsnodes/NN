@@ -118,7 +118,7 @@ def read_github_app(role: str, app_folder: Path = GITHUB_APP_FOLDER) -> GitHubAp
     if role in MERGE_GATE_APP_ROLES and not (metadata_path.is_file() and key_path.is_file()):
         raise GitHubTokenMintError(
             f"no {role} key in {app_folder}: on ned-box only the Unix user nn-merge-gate holds it (NN GitHub Accounts and Tokens__hld, "
-            "section 5). Review or merge through its launcher instead: sudo -n -u nn-merge-gate /usr/local/bin/nn-merge-gate review|merge "
+            "section 5). Review or merge through its launcher instead: sudo -n -u nn-merge-gate /usr/local/bin/nn-merge-gate claude_review|merge "
             "NUMBER --repo OWNER/REPO. Don't copy the key back."
         )
     try:

@@ -405,7 +405,7 @@ def test_a_leaked_secret_fails_though_claude_also_reports_a_usage_limit(sandbox,
 
 def build_gate_run(stdout: str, code: int = 0, error: Exception | None = None):
     def run(cmd, **kwargs):
-        assert cmd[0] == "sudo" and cmd[-3:] == ["/usr/local/bin/nn-merge-gate", "validate-app-keys", "nn-merge"]
+        assert cmd[0] == "sudo" and cmd[-3:] == ["/usr/local/bin/nn-merge-gate", "validate_app_keys", "nn-merge"]
         if error:
             raise error
         return subprocess.CompletedProcess(cmd, code, stdout, "sudo: a password is required\n")
