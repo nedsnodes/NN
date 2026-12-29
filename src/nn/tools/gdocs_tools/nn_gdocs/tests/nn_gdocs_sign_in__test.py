@@ -1,4 +1,4 @@
-"""tools__contract, sections 1, 8 and 9: auth status, how a refreshed sign-in is saved, and what a command with a valid sign-in doesn't load."""
+"""tools__contract, sections 1, 8 and 9: auth status, how a refreshed sign-in is saved, two refreshes at the same time, and what a command with a valid sign-in doesn't load."""
 
 from __future__ import annotations
 
@@ -8,6 +8,7 @@ import re
 import resource
 import subprocess
 import sys
+import time
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
@@ -268,6 +269,80 @@ def test_the_old_sign_in_stays_when_the_new_one_can_not_be_had_or_saved(google, 
     assert (result.state, result.exit_code) == ("error", 2), result
     assert (len(sign_in_server.asked), google.waits) == ((3, [1, 3]) if failure == "no_answer" else (1, [])), sign_in_server.asked
     assert expired_token_file.read_bytes() == before and "made-up-" not in json.dumps(result.out) + result.stderr
+
+
+# Runs auth status with the answers of Google that the file ANSWERS holds, by address. It adds a line to the file EVENTS when it asks for a
+# refresh and when it gets the answer, which comes once the file MAY_ANSWER exists. It prints a line just before it starts.
+HELD_REFRESH = """
+import json, socket, sys, time
+from pathlib import Path
+from types import SimpleNamespace
+import cryptography, google_auth_oauthlib.flow, httpx
+from nn_gdocs import agent_oauth_tokens, nn_gdocs__cli, run_auth_status
+name, answers, events, may_answer = sys.argv[1], json.loads(Path(sys.argv[2]).read_text()), Path(sys.argv[3]), Path(sys.argv[4])
+
+def no_network(*_args, **_more):
+    raise OSError("tests may not use the network")
+
+def note(event):
+    with events.open("a") as file:
+        file.write(f"{name} {event}\\n")
+
+def send(*_args, **_more):
+    note("asks")
+    end = time.monotonic() + 60
+    while not may_answer.exists() and time.monotonic() < end:
+        time.sleep(0.02)
+    note("is answered")
+    answer = {"access_token": f"made-up-{name}", "expires_in": 3600, "token_type": "Bearer"}
+    return SimpleNamespace(status=200, headers={}, data=json.dumps(answer).encode())
+
+socket.getaddrinfo = no_network
+httpx.HTTPTransport.handle_request = lambda _transport, request: httpx.Response(200, json=answers[str(request.url)])
+agent_oauth_tokens.make_request_sender = lambda: send
+run_auth_status.refresh_token_expires_in = lambda _account: None
+print("starts", flush=True)
+sys.exit(nn_gdocs__cli.run_nn_gdocs_cli(["auth", "status"]))
+"""
+
+
+def test_a_run_waits_while_another_refreshes_the_same_sign_in(google, run_command, sign_in_server, monkeypatch, tmp_path) -> None:
+    """Both run auth status, which always refreshes. The first gets its answer only after the second has had time to ask too."""
+    answers, answer = {}, google.answer
+
+    def record(request: httpx.Request) -> httpx.Response:
+        response = answer(request)
+        answers[str(request.url)] = response.json()
+        return response
+
+    monkeypatch.setattr(google, "answer", record)
+    assert run_command("auth", "status").state == "ok"
+    script, saved, events, may_answer = (tmp_path / name for name in ("held_refresh.py", "answers.json", "events", "may_answer"))
+    script.write_text(HELD_REFRESH)
+    saved.write_text(json.dumps(answers))
+    events.touch()
+
+    def start(name: str) -> subprocess.Popen:
+        command = [sys.executable, script, name, saved, events, may_answer]
+        process = subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+        assert process.stdout.readline() == "starts\n", process.communicate()
+        return process
+
+    runs = [start("first")]
+    try:
+        end = time.monotonic() + 30
+        while not events.read_text() and time.monotonic() < end:
+            time.sleep(0.02)
+        runs.append(start("second"))
+        time.sleep(1)  # long enough for a run that doesn't wait to ask
+        assert events.read_text() == "first asks\n"
+    finally:
+        may_answer.touch()
+        printed = [run.communicate(timeout=60) for run in runs]
+    assert [run.returncode for run in runs] == [0, 0], printed
+    assert events.read_text().splitlines() == ["first asks", "first is answered", "second asks", "second is answered"]
+    (token_file,) = _tokens_folder().glob("*.json")
+    assert json.loads(token_file.read_text())["token"] == "made-up-second"
 
 
 def test_a_sign_in_whose_account_google_does_not_name_is_unhealthy(google, run_command, sign_in_server) -> None:

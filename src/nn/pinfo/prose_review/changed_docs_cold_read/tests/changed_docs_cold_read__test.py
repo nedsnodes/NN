@@ -858,8 +858,9 @@ def test_the_limit_of_quick_reads_counts_failed_ones_and_puts_the_docs_that_the_
     first = {name for name, _ in world.reads}
     assert code == 2 and failing in " ".join(output["reasons"]) and len(world.reads) == len(first) == QUICK_LIMIT and {failing, *of_user} <= first
     world.failing_quick = set()
-    assert world.run_quick(minutes_later=15)[0] == 0 and world.reads == []
-    assert world.run_quick(minutes_later=25 * 60 - 15)[0] == 0
+    for minutes_later in (15, 12 * 60):  # the second is on the next day, and after a run that read nothing
+        assert world.run_quick(minutes_later=minutes_later)[0] == 0 and world.reads == []
+    assert world.run_quick(minutes_later=13 * 60 - 15)[0] == 0
     assert world.docs_read("quick") == sorted({*names} - first | {failing})
 
 
