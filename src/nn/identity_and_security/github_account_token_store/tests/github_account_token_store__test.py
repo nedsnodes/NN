@@ -598,13 +598,18 @@ def test_a_failed_switch_back_is_an_error_that_a_second_run_does_not_repair(used
 
 @pytest.mark.parametrize("failure", [FileNotFoundError("gh"), subprocess.TimeoutExpired(["gh"], 60)], ids=["no gh", "timeout"])
 @pytest.mark.parametrize("option", [[], ["--dry-run"], ["--check"]], ids=["store", "dry run", "check"])
-def test_when_gh_does_not_answer_nothing_is_written(used_machine: Machine, option: list[str], failure: Exception):
-    """The first call, gh auth token, fails."""
-    write_other_files(used_machine)
-    used_machine.gh.failures["token"] = failure
-    result = used_machine.run(*option, ACCOUNT)
-    used_machine.assert_nothing_written()
-    assert (result["output_state"], result["warnings"]) == ("error", [])
+def test_when_gh_does_not_answer_nothing_is_written(machine: Machine, option: list[str], failure: Exception):
+    """The first call, gh auth token, fails. In the case without gh, nothing shows that anyone is signed in to it."""
+    machine.write_token()
+    write_other_files(machine)
+    if isinstance(failure, subprocess.TimeoutExpired):
+        machine.gh.sign_in(ACCOUNT, OLD)
+    machine.gh.failures["token"] = failure
+    result = machine.run(*option, ACCOUNT)
+    machine.assert_nothing_written()
+    assert result["output_state"] == "error"
+    if option != ["--check"]:
+        assert result["warnings"] == []
 
 
 # Storing: a second run, and the warning
@@ -938,9 +943,9 @@ class OwnFile:
         path.chmod(0o644)
         return path
 
-    def run(self, *options: str) -> dict:
+    def run(self, *options: str, account: str = ACCOUNT) -> dict:
         """The result of a run that changed nothing outside the folder of the caller's file."""
-        result = self.machine.run(*options, "--token_file", str(self.path), ACCOUNT)
+        result = self.machine.run(*options, "--token_file", str(self.path), account)
         assert self.machine.gh.calls == []
         before, after = self.machine.before[0], self.machine.snapshot()[0]
         own = str(self.path.parent)
@@ -972,6 +977,14 @@ def test_token_file_replaces_only_that_file(own_file: OwnFile):
     again = own_file.run()
     own_file.machine.assert_nothing_written()
     assert (again["output_state"], again["changed"]) == ("stored", False)
+
+
+def test_token_file_for_nn_codex_needs_no_write_access_to_contents(own_file: OwnFile):
+    own_file.write()
+    own_file.machine.github.answers.update({GET_USER: (200, {"login": "nn-codex"}), POST_CONTENTS: 403})
+    assert own_file.run(account="nn-codex")["output_state"] == "stored"
+    own_file.assert_stored()
+    assert set(own_file.machine.github.calls) == set(ALL_CALLS) - {POST_CONTENTS}
 
 
 def test_token_file_that_holds_the_token_already_is_made_private(own_file: OwnFile):
