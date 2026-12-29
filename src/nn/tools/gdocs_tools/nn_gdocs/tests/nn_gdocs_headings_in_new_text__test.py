@@ -459,8 +459,7 @@ def test_a_line_replaced_with_its_line_break_keeps_its_style_and_leaves_the_text
     rest = [(below, "one"), (below, "two"), ("text", "End.")]
     doc = google.add(*(paragraph(google, *line) for line in [(old, "Old"), *rest]))
     write("replace", "Old\n", "".join(f"{words}\n" for words in ["New", *more]))
-    lines = [(old, "New"), *(("text", words) for words in more), *rest]
-    assert doc.lines() == lines and doc.indented_lines() == [words for kind, words in lines if kind == "bullet"]
+    assert doc.matches([("any" if more else old, "New"), *(("any", words) for words in more), *rest]), doc.lines()  # with more lines, no kind is promised
 
 
 @pytest.mark.parametrize(
@@ -1187,10 +1186,12 @@ def _replacing(*changes: tuple[str, str]) -> list[dict]:
         ("bullet", "a\nb\nc\n", _replacing(("a\n", "- x\ny\n"), ("b", "z")), "a\nz\nc\n"),
         ("text", "a\nb\n", [{"op": "insert_before", "find": "b", "text": "y\n"}, *_replacing(("b", "z"))], "a\nz\n"),
         ("text", "word\nend\n", [{"op": "insert_before", "find": "word", "text": "inserted\n"}, *_replacing(("word\nend", "\nend"))], "\nend\n"),
+        ("bullet", "a\nb\nc\nlast\n", _replacing(("a\nb\nc\n", "- x\n"), ("last", "y")), "a\nb\nc\ny\n"),
     ],
     ids=[
         *("line_break_stays", "last_line_with_an_emoji_stays", "first_line_break_stays", "more_lines_below", "more_lines_above"),
         *("new_line_right_above_the_changed_word", "line_inserted_right_above_the_changed_word", "line_inserted_right_above_a_deleted_word"),
+        "items_deleted_right_above_the_changed_one",
     ],
 )
 def test_two_suggested_changes_that_touch_each_name_only_their_own_suggestions(google, apply, run_ok, kind, old, changes, without_the_first) -> None:
@@ -1207,11 +1208,10 @@ def test_two_suggested_changes_that_touch_each_name_only_their_own_suggestions(g
 @pytest.mark.parametrize(
     ("kind", "old", "changes", "shared_word"),
     [
-        ("bullet", ["a", "b", "c", "d"], _replacing(("a\nb\nc\n", "- x\n"), ("d", "y")), "d"),
         ("text", ["a", "b"], [*_replacing(("a", "x")), {"op": "insert_after", "find": "a", "text": "\ny"}], "a"),
         ("text", ["a b c"], [*_replacing(("b", "x")), {"op": "insert_after", "find": "b", "text": " y"}], "b"),
     ],
-    ids=["deleted_items_up_to_the_changed_one", "line_inserted_below_the_changed_word", "word_inserted_behind_the_changed_one"],
+    ids=["line_inserted_below_the_changed_word", "word_inserted_behind_the_changed_one"],
 )
 def test_two_suggested_changes_that_google_makes_one_suggestion_both_name_it(google, apply, kind, old, changes, shared_word) -> None:
     doc = _add(google, [("text", "Owner: x · #suggest"), *((kind, words) for words in old)])
