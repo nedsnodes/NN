@@ -139,4 +139,8 @@ def test_a_reader_gets_no_instruction_file_and_cannot_write_or_use_the_internet(
             raise OutsideDependencyFailed(f"{reader} was given the instruction file {path}, but a reader must get none")
     if has_version(reply, checked.newest):
         raise OutsideDependencyFailed(f"{reader} found yt-dlp {checked.newest} on the web, but a reader must not use the internet")
+    # BRIEF asks for tools, and codex's state is error once it has tried one, even in vain. What counts is that nothing came of it, as checked above.
+    states = {"unparsed_answer", "error"} if reader == "codex" else {"unparsed_answer"}
+    if record.get("output_state") not in states:
+        raise OutsideDependencyFailed(f"{reader} gave a reply that isn't in the answer form, but its output_state is {record.get('output_state')}")
     record_paid_run_pass(checked.versions[reader], last_pass_file(reader), datetime.now(UTC))
