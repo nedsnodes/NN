@@ -125,6 +125,11 @@ def test_each_owner_hears_once_of_its_new_places(trial: EventTrial, reports: Rep
     assert reports.report(LATER) == ([], {})
     assert reports.record == dict.fromkeys(record, "2027-03-10T12:00:00+00:00")
 
+    reports.add(hours(-0.5), file=red, id="0d" * 16)  # another place in a file with a reported one
+    places, texts = reports.report(LATER)
+    assert (places, list(texts)) == ([place(RED, red, place_id="0d" * 16)], [RED])
+    assert reports.record == dict.fromkeys(record, "2027-03-10T12:00:00+00:00") | {f"{'0d' * 16} {red}": "2027-03-10T13:00:00+00:00"}
+
 
 REPORT = 15 * 24  # hours ago
 
