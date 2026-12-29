@@ -22,7 +22,6 @@
 "src/nn/PIA/prose_info/documentation_expert/documentation_expert_shared.py",
 "src/nn/PIA/prose_info/plain_text_masters_export/__init__.py",
 "src/nn/PIA/prose_info/plain_text_masters_export/__main__.py",
-"src/nn/__init__.py",
 "src/nn/agent_systems/__init__.py",
 "src/nn/agent_systems/agent_session_fork.py",
 "src/nn/agent_systems/agent_tasks/__init__.py",

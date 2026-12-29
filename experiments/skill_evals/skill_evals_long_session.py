@@ -181,7 +181,10 @@ def build_fork(run: Path, data: Path, day: Path, case: str) -> None:
             steps += [f"cp -r {HOME}/setup/commit{number}/. .", "git add -A", f'GIT_AUTHOR_DATE={date} GIT_COMMITTER_DATE={date} git commit -qm "{message}"']
     else:
         doc = json.loads((data / f"out/docs/{case}.json").read_text(encoding="utf-8"))
-        evals.write(run / "state/doc.json", json.dumps({**doc, "read_text": doc["text"], "suggestions": [], "comments": []}, ensure_ascii=False))
+        evals.write(
+            run / "state/doc.json",
+            json.dumps({**doc, "first_text": doc["text"], "read_text": doc["text"], "suggestions": [], "comments": []}, ensure_ascii=False),
+        )
         evals.write(run / "start.txt", doc["text"])
         shutil.copy(data / "out/findings/C5.json", run / "state/cold_read_findings.json")
         if case == "C7":

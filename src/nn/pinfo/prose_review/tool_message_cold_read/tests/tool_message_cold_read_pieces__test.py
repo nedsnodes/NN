@@ -4,6 +4,8 @@
 import json
 import re
 import subprocess
+import threading
+import time
 from datetime import timedelta
 from pathlib import Path
 
@@ -137,24 +139,25 @@ def test_a_symbolic_link_is_no_program_of_its_own(world):
     assert "link.py" not in json.dumps([ran["warnings"], ran["findings"]])
 
 
-def test_the_second_call_gets_the_message_and_when_it_is_sent_but_no_code_and_no_right_step(world):
-    [text] = texts("a", 1)
-    world.commit({tool_path("a"): source([text]) + "UNUSED_NAME = 1\n"})
+def test_each_second_call_gets_one_message_and_when_it_is_sent_but_no_code_no_right_step_and_no_other_message(world):
+    world.commit({tool_path("a"): source(texts("a", 3)) + "UNUSED_NAME = 1\n"})
     world.run()
-    [brief] = [call.brief for call in world.calls if call.kind == READ]
-    assert f"SHOWN-WHEN {text}" in brief and f'm1: "{text}"' in brief.splitlines()
-    assert "RIGHT-STEP" not in brief and "UNUSED_NAME" not in brief and "def report" not in brief
+    shown = []
+    for brief in (call.brief for call in world.calls if call.kind == READ):
+        [(key, quoted)] = re.findall(r'^(m\d+): (".*")$', brief, flags=re.MULTILINE)
+        text = json.loads(quoted)
+        shown.append((key, text))
+        kept_out = ["RIGHT-STEP", "UNUSED_NAME", "def report", *(other for other in texts("a", 3) if other != text)]
+        assert f"SHOWN-WHEN {text}" in brief and [part for part in kept_out if part in brief] == []
+    assert sorted(shown) == list(zip(("m1", "m2", "m3"), texts("a", 3), strict=True))
 
 
 def test_the_third_call_gets_each_messages_own_text_steps_and_guesses(world):
-    """The second answer has its messages in another order, and the reader guessed nothing for one of them."""
-
-    def turn_around(answer):
-        answer["messages"][1]["guesses"] = None
-        answer["messages"].reverse()
-
+    """The second calls end in the reverse order, and the reader guessed nothing for the second message."""
     world.add(a=3)
-    world.spoil(READ, "a", turn_around)
+    for number in (3, 2):  # the first two messages
+        world.spoil(READ, "a", lambda answer, wait=number / 20: time.sleep(wait), number=number)
+    world.spoil(READ, "a", lambda answer: answer["messages"][0].update(guesses=None), number=2)
     assert world.run().code == 0
     [brief] = [call.brief for call in world.calls if call.kind == COMPARE]
     _, *parts = re.split(r'^(m\d+): (?=")', brief, flags=re.MULTILINE)
@@ -172,7 +175,7 @@ def test_each_call_gets_the_context_files_of_main_and_runs_without_tools_in_its_
     world.commit({name: f"NEW-ON-MAIN {name}\n" for name in names})
     for name in names:
         (world.repo / name).write_text("ONLY-IN-THE-CLONE\n")
-    world.add(a=1)
+    world.add(a=2)
     fake, calls = world.job_runner, []
 
     def job_runner(setup, pack, brief, *, cwd, pack_dir):
@@ -187,38 +190,59 @@ def test_each_call_gets_the_context_files_of_main_and_runs_without_tools_in_its_
 
     monkeypatch.setattr(world, "job_runner", job_runner)
     ran = world.run()
-    assert ran.code == 0 and ran["pieces_read"] == 1 and [kind for kind, *_ in calls] == [LIST, READ, COMPARE]
+    assert ran.code == 0 and ran["pieces_read"] == 2 and [kind for kind, *_ in calls] == [LIST, READ, READ, COMPARE]
     for kind, context, tools, timeout, _, in_directory in calls:
         assert all(f"NEW-ON-MAIN {name}" in context for name in names) and "ONLY-IN-THE-CLONE" not in context
         assert tools == "" and in_directory == []
         [setup_file] = TOOL_FOLDER.glob(f"{kind.replace('-', '_')}__*_setup.json")
         assert timeout == json.loads(setup_file.read_text(encoding="utf-8"))["timeout_s"]
-    assert len({directory for *_, directory, _ in calls}) == 3
+    assert len({directory for *_, directory, _ in calls}) == 4
+
+
+def test_at_most_10_model_calls_of_a_run_are_going_at_any_time(world, monkeypatch):
+    """The run has two batches, which have 20 messages each and are too long to share one."""
+    world.commit({tool_path(name): source(texts(name, 20), lines) for name, lines in {"a": 1000, "b": 3001}.items()})
+    fake, lock, going, counts = world.job_runner, threading.Lock(), set(), []
+
+    def job_runner(setup, pack, brief, *, cwd, pack_dir):
+        with lock:
+            going.add(threading.get_ident())
+            counts.append(len(going))
+        time.sleep(0.05)
+        try:
+            return fake(setup, pack, brief, cwd=cwd, pack_dir=pack_dir)
+        finally:
+            with lock:
+                going.remove(threading.get_ident())
+
+    monkeypatch.setattr(world, "job_runner", job_runner)
+    assert world.run().code == 0 and len(world.batches()) == 2
+    assert len(counts) == 44 and max(counts) <= 10
 
 
 # In what order, and in which batches
 
 
-def test_a_run_reads_10_new_batches_and_3_old_ones(fresh):
-    fresh.add(a=280)
+def test_a_run_reads_8_new_batches_and_2_old_ones(fresh):
+    fresh.add(a=200)
     ran = fresh.run()
-    assert ran["pieces_read"] == 120 and ran["old_pieces_left"] == 160 and ran["new_pieces_left"] == 0
-    fresh.add(b=440)
+    assert ran["pieces_read"] == 80 and ran["old_pieces_left"] == 120 and ran["new_pieces_left"] == 0
+    fresh.add(b=360)
     ran = fresh.run()
-    assert ran["pieces_read"] == 520 and ran["old_pieces_left"] == 40 and ran["new_pieces_left"] == 40
-    assert fresh.batches() == sorted(in_batches(texts("a", 280))[3:6] + in_batches(texts("b", 440))[:10])
+    assert ran["pieces_read"] == 400 and ran["old_pieces_left"] == 40 and ran["new_pieces_left"] == 40
+    assert fresh.batches() == sorted(in_batches(texts("a", 200))[2:4] + in_batches(texts("b", 360))[:8])
     ran = fresh.run()
     assert ran["pieces_read"] == 80 and ran["old_pieces_left"] == ran["new_pieces_left"] == 0
     assert fresh.run().code == 0 and fresh.calls == []
 
 
 def test_new_programs_go_by_how_long_they_waited_and_then_by_path(world):
-    world.add(m=400, z=40)
+    world.add(m=320, z=40)
     assert world.run()["new_pieces_left"] == 40 and read_programs(world) == {tool_path("m")}
-    world.add(**{f"b{number:02}": 40 for number in range(10)})
+    world.add(**{f"b{number:02}": 40 for number in range(8)})
     world.now += timedelta(days=1)
     assert world.run()["new_pieces_left"] == 40
-    assert read_programs(world) == {tool_path("z"), *(tool_path(f"b{number:02}") for number in range(9))}
+    assert read_programs(world) == {tool_path("z"), *(tool_path(f"b{number:02}") for number in range(7))}
 
 
 @pytest.mark.parametrize(

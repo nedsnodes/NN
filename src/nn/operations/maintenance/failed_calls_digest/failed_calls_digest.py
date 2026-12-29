@@ -13,7 +13,8 @@ A known-repeats file (failed-calls-known.json) keeps the model from judging a re
 the signature (build_known_key), so that it stays quiet when its wording drifts; for a result that is no mistake, the signature. One message lists the
 new repeats, and the transcripts with lines that couldn't be read, each once until its count changes or KNOWN_KEEP passes. Once a day, also when no
 search is due, it has what the search for the signs of solved root causes (root_cause_signs) finds. maintenance_manager forwards each repeat to its
-owner, and records with --judged whether one was worth fixing, which sets the pace. Each run that searched for either appends one line to
+owner, and records with --judged whether one was worth fixing, which sets the pace. The message waits for its next prompt. Each start also tells the
+owners of the code about new places in the log of unusual events (unusual_events_report). Each run that searched for failed calls or signs appends one line to
 failed-calls-digest.jsonl.
 """
 
@@ -55,6 +56,8 @@ from nn.operations.maintenance.transcript_sweep.transcript_sweep import (
     strip_heredocs,
     sweep_transcripts,
 )
+from nn.tools.unusual_events.unusual_events__common import UnusualEventPaths
+from nn.tools.unusual_events.unusual_events_report import RECORD_FILE, report_unusual_events
 
 _TOOL_NAME = "failed_calls_digest"
 SENDER = "failed-calls-digest"
@@ -143,10 +146,14 @@ class Failure:
         return {"agent": self.agent, "time": self.time, "input": self.tool_input, "error": self.error}
 
 
-def normalize(text: str) -> str:
+def remove_variable_parts(text: str) -> str:
     for pattern, replacement in _VARIABLE:
         text = pattern.sub(replacement, text)
-    return text.strip()[:120]
+    return text.strip()
+
+
+def normalize(text: str) -> str:
+    return remove_variable_parts(text)[:120]
 
 
 def name_command(tool: str, tool_input: str) -> str:
@@ -474,7 +481,7 @@ class Message:
 
 def send_message(message: Message, paths: DigestPaths, run: Runner, result: dict[str, Any]) -> None:
     text = "\n\n".join(message.parts)
-    outcome = run_send_named_agent_message(SENDER, RECIPIENT, text, run)
+    outcome = run_send_named_agent_message(SENDER, RECIPIENT, text, run, can_wait=True)
     if outcome.reached:
         paths.unsent_file.unlink(missing_ok=True)
         return
@@ -503,6 +510,23 @@ def search_signs_if_due(paths: DigestPaths, pace: DigestPace, now: datetime, dry
         message.add(entry, "report what the signs of solved root causes found")
 
 
+def report_events(paths: DigestPaths, now: datetime, run: Runner, dry_run: bool, message: Message, result: dict[str, Any]) -> None:
+    """Tell the owners of new places in the log of unusual events, each in a message of its own."""
+    try:
+        result["unusual_events"] = report_unusual_events(UnusualEventPaths(paths.home, paths.merge_gate_events_folder), now, run, dry_run)
+    except Exception as error:  # noqa: BLE001 - the digest must go out without the events
+        problem = f"The report of unusual events failed: {type(error).__name__}: {error}"
+        result["warnings"].append(problem)
+        key = remove_variable_parts(problem)  # a failed send can quote IDs and durations, which differ each time
+        if key not in message.known:
+            message.add(f"{problem}\nFind out why. Until it works again, each hourly run tries it.", "say that the report of unusual events failed", [key])
+        return
+    if result["unusual_events"]:
+        message.planned.append(
+            f"tell the owners of {len(result['unusual_events'])} places in the log of unusual events, and record them in {paths.home / RECORD_FILE}"
+        )
+
+
 def run_failed_calls_digest(paths: DigestPaths, now: datetime, hours: int | None, run: Runner, job_runner: JobRunner, dry_run: bool) -> dict[str, Any]:
     """hours: search now and look that far back, whatever the pace says."""
     pace = DigestPace(paths)
@@ -515,6 +539,7 @@ def run_failed_calls_digest(paths: DigestPaths, now: datetime, hours: int | None
     if is_search:
         round_result = search_failed_calls(paths, pace, now, hours, job_runner, dry_run, message, result)
     search_signs_if_due(paths, pace, now, dry_run, message, result)  # whatever the pace says, because it asks no model
+    report_events(paths, now, run, dry_run, message, result)
     is_logged = is_search or "sign_hits" in result
     if is_logged:
         message.planned.append(f"append a run line to {paths.runs_log}")
@@ -523,6 +548,8 @@ def run_failed_calls_digest(paths: DigestPaths, now: datetime, hours: int | None
         message.add(
             f"From an earlier run, whose message failed:\n{unsent}", f"send the message that an earlier run couldn't send, then delete {paths.unsent_file}"
         )
+    if message.keys:
+        message.planned.append(f"record what was judged or reported in {paths.known_file}")
     if message.parts:
         result["output_state"] = "posted"
     elif not is_logged:
@@ -577,7 +604,7 @@ def search_failed_calls(
         message.keys += [f.known_key if repeat.new else f.signature for signature in repeat.signatures for f in groups[signature].failures]
     new = [repeat for repeat in repeats if repeat.new]
     if repeats:
-        message.planned.append(f"record {len(repeats)} judged repeats in {paths.known_file}, and the round in {paths.rounds_file}")
+        message.planned.append(f"record this round, with {len(repeats)} repeats, in {paths.rounds_file}")
     if new:
         stamp = now.isoformat(timespec="seconds")
         message.add(build_entry(repeats, counts, total_calls, since, paths.runs_log, stamp), f"send {len(new)} new repeats to {RECIPIENT}")
@@ -620,10 +647,11 @@ def run_failed_calls_digest_cli(
             "Group the failed tool calls of the last 24 hours, or since the last run if that is longer, in ned-box and Mac NN transcripts, have a "
             "cheap model name the repeats (the same mistake 2+ times or by 2+ agents) that it hasn't judged in the last 14 days, and send those that "
             "need a fix to maintenance_manager. The message also has the number of transcript lines that couldn't be read in each file and, once a "
-            "day, what the search for signs of solved root causes finds (root_cause_signs). It searches the failed calls only when its wait is over: 1 hour at "
+            "day, what the search for signs of solved root causes finds (root_cause_signs). Each run also tells the owners of the code about new places in the "
+            "log of unusual events (unusual_events_report). It searches the failed calls only when its wait is over: 1 hour at "
             "first, twice as long after each round without a real find, half as long after each round with one. "
-            "Exit 0 if there was nothing to send, no search is due, or a round's result was recorded; 1 if something was sent (or, with --dry-run, "
-            "would be), or --judged named an unknown round; 2 if it could not search, send or record."
+            "Exit 0 if there was nothing to send to maintenance_manager, no search is due, or a round's result was recorded; 1 if something was sent "
+            "to maintenance_manager (or, with --dry-run, would be), or --judged named an unknown round; 2 if it could not search, send or record."
         ),
     )
     parser.add_argument("--hours", type=int, help="search now, whatever the wait says, and look this far back")

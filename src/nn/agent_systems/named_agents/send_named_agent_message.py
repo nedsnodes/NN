@@ -71,16 +71,16 @@ EXIT_CODES = {"sent": 0, "kept": 0, "not_sent": 1}
 Runner = Callable[..., subprocess.CompletedProcess]
 
 
-def build_send_named_agent_message_command(sender: str, recipients: str) -> list[str]:
+def build_send_named_agent_message_command(sender: str, recipients: str, *, can_wait: bool = False) -> list[str]:
     """This tool's own command, for a program that sends through its command runner; recipients is comma-separated, and the text goes on stdin."""
-    return [sys.executable, "-m", f"nn.agent_systems.named_agents.{TOOL_NAME}", "--from", sender, "--to", recipients]
+    return [sys.executable, "-m", f"nn.agent_systems.named_agents.{TOOL_NAME}", "--from", sender, "--to", recipients, *(["--can_wait"] if can_wait else [])]
 
 
 @dataclass(frozen=True)
 class SendOutcome:
     """What a program that ran this tool needs to know."""
 
-    sent: tuple[str, ...]  # the recipients that have the message
+    sent: tuple[str, ...]  # the recipients that have the message, or for whom it was kept (can_wait)
     problem: str | None  # why each of the others doesn't
     refused: bool = False  # the others surely don't have it; False with a problem: for at least one of them nobody can tell
 
@@ -89,17 +89,18 @@ class SendOutcome:
         return bool(self.sent)
 
 
-def run_send_named_agent_message(sender: str, recipients: str, text: str, run: Runner) -> SendOutcome:
+def run_send_named_agent_message(sender: str, recipients: str, text: str, run: Runner, *, can_wait: bool = False) -> SendOutcome:
     """Run this tool as a command through the caller's runner; recipients is comma-separated. Never raises for a failed send."""
+    command = build_send_named_agent_message_command(sender, recipients, can_wait=can_wait)
     try:
-        done = run(build_send_named_agent_message_command(sender, recipients), input=text, capture_output=True, text=True, timeout=SEND_COMMAND_TIMEOUT_S)
+        done = run(command, input=text, capture_output=True, text=True, timeout=SEND_COMMAND_TIMEOUT_S)
     except (OSError, subprocess.TimeoutExpired) as error:
         return SendOutcome((), f"{TOOL_NAME} failed to finish: {type(error).__name__}: {error}")
     if done.returncode == 0:
         return SendOutcome(tuple(recipients.split(",")), None)
     try:
         output = json.loads(done.stdout)
-        sent = tuple(output.get("sent", []))
+        sent = tuple(output.get("kept" if can_wait else "sent", []))
         missed = {**output.get("refused", {}), **output.get("unknown", {})}
     except (json.JSONDecodeError, AttributeError):
         sent, missed = (), {}

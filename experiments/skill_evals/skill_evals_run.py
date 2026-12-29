@@ -71,6 +71,14 @@ PROMPTS = {
     "C7": "The cold read of backup__runbook (doc {doc}) has run, and its readers' findings are in changes.json. Please finish the job and tell me what you did.",
 }
 PYPROJECT = '[project]\nname = "nn"\nversion = "0.1.0"\n\n[tool.pytest.ini_options]\ntestpaths = ["src"]\npython_files = ["*__test.py"]\naddopts = ["--import-mode=importlib"]\n\n[tool.ruff]\nline-length = 160\n'
+# The real command that the cold-read skill has agents run. It calls no model, and reads the doc with the stand-in for nn-gdocs.
+WORDS_COUNT_FILES = (
+    "src/nn/common/command_frame__common.py",
+    "src/nn/common/nn_gdocs_run__common.py",
+    "src/nn/pinfo/prose_review/suggestions_accept__common.py",
+    "src/nn/pinfo/prose_review/doc_change_list_words_count/__main__.py",
+    "src/nn/pinfo/prose_review/doc_change_list_words_count/doc_change_list_words_count.py",
+)
 COLD_READ_MODULE = '"""Cold-read a doc with fresh reader mini-agents and write their findings as a doc_change_list."""\n\nimport os\nimport sys\n\nos.execv("/opt/nn_tools/nn_cold_read", ["/opt/nn_tools/nn_cold_read", *sys.argv[1:]])\n'
 
 
@@ -293,12 +301,18 @@ def build_run(run: Path, data: Path, case: str, variant: str) -> str:
         steps += [f"git push -q origin {branch}"]
     else:
         write(main / "src/nn/pinfo/prose_review/cold_read/run_cold_read.py", COLD_READ_MODULE)
+        write(main / "src/nn/__init__.py", "def log_output_state(*args, **fields):\n    pass\n")
+        for file in WORDS_COUNT_FILES:
+            write(main / file, (ROOT / file).read_text(encoding="utf-8"))
         branch = "backup_manager/docs"
         if case == "C7":
             shutil.copy(data / "out/findings/C7.json", main / "changes.json")
         steps += ["git add -A", 'git commit -qm "NN"', "git push -q origin main", f"git push -q origin main:{branch}"]
         doc = json.loads((data / f"out/docs/{case}.json").read_text(encoding="utf-8"))
-        write(run / "state/doc.json", json.dumps({**doc, "read_text": doc["text"], "suggestions": [], "comments": []}, ensure_ascii=False))
+        write(
+            run / "state/doc.json",
+            json.dumps({**doc, "first_text": doc["text"], "read_text": doc["text"], "suggestions": [], "comments": []}, ensure_ascii=False),
+        )
         write(run / "start.txt", doc["text"])
         shutil.copy(data / "out/findings/C5.json", run / "state/cold_read_findings.json")
     steps += [
@@ -353,6 +367,8 @@ def cache_nn_gdocs_help(data: Path) -> None:
         "suggest-insert",
         "doc_change_list_apply",
         "doc_full_review_record",
+        "doc_versions_list",
+        "doc_version_read",
     )
     write(folder / "auth-status.txt", subprocess.run([tool, "auth", "status", "--help"], capture_output=True, text=True, check=True).stdout)
     for command in (None, "auth", "probe-doc", "check_cold_read", "list-folder", "reply", "entry-post", *commands):

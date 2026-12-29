@@ -223,8 +223,8 @@ def test_a_doc_that_is_due_for_a_day_is_read_and_its_owner_gets_the_findings_wor
     world.findings["a__notes"] = (
         [
             comment("New line a__notes 1", "Who does this?", 'Bad name: "line".', "Why?"),
-            comment(f"3. {OLD_LINE}", "Which line?"),
-            comment("Status: #raw", "What is raw?"),
+            comment(f"3. {OLD_LINE}", "Which line?", 'Bad name: "old".'),
+            comment("Status: #raw", "What is raw?", 'Bad name: "raw".'),
             comment("Parent: tools__AA", "Missing: the owner.", start="Cold read (writing_guide): "),
             comment(OLD_LINE, "Wrong reader: this is for testers.", start="Cold read (writing_guide): "),
             comment("New line a__notes 2", "b__notes has no link."),
@@ -241,14 +241,16 @@ def test_a_doc_that_is_due_for_a_day_is_read_and_its_owner_gets_the_findings_wor
 
     code, output = world.run_next_day()
 
-    assert code == 1 and output["sent"] == [{"doc": "a__notes", "owner": "tools_manager", "findings": 8}]
+    assert code == 1 and output["sent"] == [{"doc": "a__notes", "owner": "tools_manager", "findings": 11}]
     assert sorted(world.reads) == [("a__notes", "fast"), ("b__notes", "fast")]
     [(owner, notice)] = world.notices
     assert owner == "tools_manager" and "record_taken ID-a__notes" in notice and "b__notes" not in notice
     [findings_file] = (world.home / ".local/state/changed_docs_cold_read/findings").iterdir()
     assert str(findings_file) in notice
     assert [finding["text"] for finding in json.loads(findings_file.read_text())] == [
-        "Cold read: Who does this?\n\nCold read: Why?",
+        'Cold read: Who does this?\n\nCold read: Bad name: "line".\n\nCold read: Why?',
+        'Cold read: Bad name: "old".',
+        'Cold read: Bad name: "raw".',
         "Cold read (writing_guide): Missing: the owner.",
         "Cold read (writing_guide): Wrong reader: this is for testers.",
         "Cold read: Which row?",

@@ -375,7 +375,8 @@ def test_a_message_that_was_sent_is_not_sent_again_when_its_second_piece_comes_l
     sent = []
     for pieces, whole in zip(([FIRST], [FIRST, second]), wholes, strict=True):
         world.commit({tool_path("a"): source(pieces)})
-        world.spoiled = [(LIST, "it", lambda answer, whole=whole: answer["messages"][0].update(text=whole))]
+        world.spoiled.clear()
+        world.spoil(LIST, "it", lambda answer, whole=whole: answer["messages"][0].update(text=whole))
         world.verdicts = {whole: "misled"}
         ran = world.run()
         assert [list(call.given.values()) for call in world.calls if call.kind == COMPARE] == [[whole]] and len(world.notices) == len(ran["findings"])
@@ -403,7 +404,7 @@ def test_old_programs_go_by_their_most_often_seen_piece_and_then_by_path(fresh, 
     for program, times in {"d": 3, "e": 4, "f": 5}.items():
         transcripts.see(texts(program, 40)[-1], times)
     transcripts.see("\n".join(texts("c", 40)[:9]), 2)  # more in all than any other, but no single piece as often
-    for expected in ("def", "abc", "g"):
+    for expected in ("ef", "cd", "ab", "g"):
         assert fresh.run().code == 0
         assert [programs for programs, _ in fresh.programs_and_sizes()] == [[tool_path(program)] for program in expected]
 
@@ -424,14 +425,15 @@ def test_the_reader_gets_the_newest_case_of_a_message_with_its_command_and_nearb
     transcripts.write(*transcripts.result("PART-BEFORE There was no task called walrus"), days_ago=1)  # the longest part
     world.commit({tool_path("a"): source([TASK if piece == as_piece(TASK) else piece for piece in pieces])})
     world.run()
-    [brief] = [call.brief for call in world.calls if call.kind == READ]
-    starts = [brief.index(f'm{number}: "{piece}"') for number, piece in enumerate(pieces, 1)]
-    command_case, hook_case, tool_case, value_case, no_case = (brief[start:end] for start, end in itertools.zip_longest(starts, starts[1:]))
-    assert "nn-gdocs read NEW-DOC" in command_case and f"NEW-BEFORE {from_command} NEW-AFTER" in command_case and "OLD-" not in brief
+    briefs = {text: call.brief for call in world.calls if call.kind == READ for text in call.given.values()}
+    command_case, hook_case, tool_case, value_case, no_case = (briefs[piece].partition(f': "{piece}"')[2] for piece in pieces)
+    shown_to = {start: [piece for piece in pieces if f"{start}-BEFORE" in briefs[piece]] for start in ("NEW", "HEARD", "READ", "WHOLE", "OLD", "PART", "FAR")}
+    assert shown_to == {"NEW": [from_command], "HEARD": [from_hook], "READ": [from_tool], "WHOLE": [as_piece(TASK)], "OLD": [], "PART": [], "FAR": []}
+    assert "nn-gdocs read NEW-DOC" in command_case and f"NEW-BEFORE {from_command} NEW-AFTER" in command_case
     assert "hook" in hook_case.lower() and f"HEARD-BEFORE {from_hook} HEARD-AFTER" in hook_case and "nn-gdocs" not in hook_case
     assert [part for part in ("mcp__nn-gdocs__gdocs_read", "DOC-OF-THE-TOOL", f"READ-BEFORE {from_tool} READ-AFTER") if part not in tool_case] == []
-    assert f"WHOLE-BEFORE {filled_in(TASK)} WHOLE-AFTER" in value_case and "PART-BEFORE" not in brief and "FAR-BEFORE" not in brief
-    assert no_case.count(never_seen) == 2  # the message, and when it is shown
+    assert f"WHOLE-BEFORE {filled_in(TASK)} WHOLE-AFTER" in value_case
+    assert no_case.count(never_seen) == 1  # when it is shown
 
 
 @pytest.mark.parametrize(

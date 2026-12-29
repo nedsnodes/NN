@@ -63,7 +63,7 @@ def test_with_an_unknown_id_nothing_is_saved(world, ids):
 def test_the_report_counts_the_findings_and_costs_of_its_days(world, ids, days_later, options, counted):
     world.now = NOW + timedelta(days=days_later)
     report = world.command("decisions_report", *options)
-    assert report["undecided"] == counted and report["cost_usd"] == pytest.approx(3 * CALL_COST if counted else 0)
+    assert report["undecided"] == counted and report["cost_usd"] == pytest.approx(6 * CALL_COST if counted else 0)
 
 
 @pytest.mark.parametrize(("arrived", "decided_days_ago", "counted"), [(False, 25, 1), (False, 29, 0), (True, 25, 0)])
@@ -83,13 +83,13 @@ def test_a_finding_whose_notice_failed_has_the_time_of_its_decision(world, arriv
 
 @pytest.mark.parametrize(("change", "paid"), [(give_one_twice, 3), (fail_without_a_folder, 2)], ids=["unusable answer", "no temporary folder"])
 def test_the_cost_includes_failed_batches_and_trials(world, ids, change, paid):
-    """The run before this one and the trial paid for 3 calls each."""
+    """The run before this one and the trial paid for 6 calls each, 4 of them for the 4 messages."""
     world.add(b=1)
     world.spoil(COMPARE, "b", change)
     ran = world.run()
     assert ran.code == 0 and ran["cost_usd"] == pytest.approx(paid * CALL_COST)
     world.run("--program", tool_path("a"))
-    assert world.command("decisions_report")["cost_usd"] == pytest.approx((3 + paid + 3) * CALL_COST)
+    assert world.command("decisions_report")["cost_usd"] == pytest.approx((6 + paid + 6) * CALL_COST)
 
 
 def test_saved_findings_that_cannot_be_read_are_an_error(world, ids):

@@ -320,7 +320,8 @@ def private_project_refusal(commits: list[str], lines: list[tuple[str, str, byte
     if not (Path.home() / PRIVATE_PROJECTS_FILE).exists():
         return None
     commit_of = {}
-    records = [{"place": "the name of the branch or tag", "text": ref} for _, local_sha, ref, _ in updates if local_sha.strip("0")]
+    ref_place = "the name of the branch or tag"
+    records = [{"place": ref_place, "text": ref} for _, local_sha, ref, _ in updates if local_sha.strip("0")]
     if not records:  # the push only deletes, so it publishes nothing
         return None
     for commit, place, line in lines:
@@ -342,7 +343,9 @@ def private_project_refusal(commits: list[str], lines: list[tuple[str, str, byte
     if state != "found":
         return f"the search for text of the user's private projects didn't finish, so nothing was pushed: {reasons}"
     bad_commits = [commit_of[place] for place in places if place in commit_of]
-    steps = f"\nWhen you change it, {steps_to_take_out(bad_commits, updates, 'the text')}" if bad_commits else "\nPush to a branch with another name."
+    steps = "\nPush under another name: the name of the branch or tag gives the project away." if ref_place in places else ""
+    if bad_commits:
+        steps += f"\nWhen you change {'the commits' if steps else 'it'}, {steps_to_take_out(bad_commits, updates, 'the text')}"
     return reasons + steps
 
 

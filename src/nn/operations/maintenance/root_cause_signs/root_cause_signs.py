@@ -180,7 +180,7 @@ def read_counts(path: Path) -> dict[str, dict[str, Any]]:
 
 def build_signs_entry(hits: dict[str, SignHits], counts: dict[str, dict[str, Any]], since: datetime) -> str:
     """The part of the digest's message on signs, or "" if there is nothing to look at."""
-    back = [h for h in hits.values() if h.sign.fixed and h.count and counts[h.sign.id].get("back_after") != h.sign.fixed.isoformat()]
+    back = [h for h in hits.values() if h.sign.fixed and h.count and counts[h.sign.id].get("failed_fix_made_at") != h.sign.fixed.isoformat()]
     costly = [h.sign for h in hits.values() if is_worth_fixing(h.sign, counts[h.sign.id])]
     lines = []
     if back:
@@ -253,7 +253,7 @@ def record_judgment(paths: SignPaths, sign_id: str, judgment: str) -> None:
     count = counts.setdefault(sign_id, {"days": 0, "hits": 0, "right": 0, "false_alarms": 0})
     count["right" if judgment == "right" else "false_alarms"] += 1
     if judgment == "right" and sign.fixed:
-        count["back_after"] = sign.fixed.isoformat()  # quiet until the file has the time of the next fix
+        count["failed_fix_made_at"] = sign.fixed.isoformat()  # quiet until the file has the time of the next fix
     write_file_atomically(paths.counts_file, json.dumps(counts, indent=1), 0o600)
 
 

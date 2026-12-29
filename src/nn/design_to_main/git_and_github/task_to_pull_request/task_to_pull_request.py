@@ -199,7 +199,9 @@ class Task:
         if merge.returncode != 0:
             raise CommandFailed(f"git merge-tree failed: {merge.stderr.strip()}")
         if not draft and merge.stdout.split()[0] == self.git("rev-parse", f"origin/{base}^{{tree}}"):  # already squash-merged; a coder's draft starts empty
-            raise Blocked(f"{base} already has everything {self.branch} changes, so there is nothing to merge. For new work: start TASK.")
+            raise Blocked(
+                f"{base} already has everything {self.branch} changes, so there is nothing to merge and it needs no pull request. For new work: start TASK."
+            )
         remote = f"origin/{self.branch}"
         on_github = self.git_says_yes("rev-parse", "--verify", "--quiet", f"refs/remotes/{remote}")
         if on_github and not self.git_says_yes("merge-base", "--is-ancestor", remote, "HEAD"):

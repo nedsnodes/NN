@@ -616,6 +616,18 @@ def shown(doc: dict) -> str:
     return text
 
 
+def lines_with(text: str, words: list[str]) -> tuple[list[str], str]:
+    """The lines that hold one of the words, and the same lines each below its heading, as nn-gdocs read --lines_with prints them."""
+    wanted, found, printed, heading = [re.sub(r"\[\[|\]\]", "", word).lower() for word in words], [], [], None
+    for line in text.splitlines():
+        if line.startswith("#"):
+            heading = line
+        if any(word in line.lower() for word in wanted):
+            found.append(line)
+            printed += [heading, line] if heading not in (None, line) and heading not in printed else [line]
+    return found, "\n".join(printed)
+
+
 def change(doc: dict, op: str, find: str | None, text: str, mode: str, occurrence: int | None, dry_run: bool) -> dict:
     """Apply one change to doc, as doc_change_list_apply would; return its result row."""
     body = doc["text"]
@@ -765,6 +777,9 @@ def nn_gdocs() -> int:
         "--suggestion-id",
     ):
         parser.add_argument(flag)
+    parser.add_argument("--as_of")
+    parser.add_argument("--format", choices=("json", "text"))
+    parser.add_argument("--lines_with", action="append")
     parser.add_argument("--occurrence", type=int)
     parser.add_argument("--tail-chars", type=int)
     for flag in (
@@ -802,6 +817,19 @@ def nn_gdocs() -> int:
             text = wanted[0] if wanted else text
         elif args.tail_chars:
             text = text[-args.tail_chars :]
+        lines = {}
+        if args.lines_with:
+            found, text = lines_with(text, args.lines_with)
+            if not found:
+                print(f"nn-gdocs: No line of {doc['title']!r} holds {args.lines_with[0]!r}.", file=sys.stderr)
+            if args.format != "json":
+                print("nn-gdocs: --lines_with prints plain text on stdout; --format json gives JSON.", file=sys.stderr)
+                print(text)
+                return 0 if found else 1
+            lines = {"lines": found}
+        elif args.format == "text":
+            print(text)
+            return 0
         return say(
             {
                 "output_state": "ok",
@@ -809,10 +837,22 @@ def nn_gdocs() -> int:
                 "text": text,
                 "header_before_first_hr": doc["header"],
                 "links": [],
-                "suggestions": doc["suggestions"],
+                "suggestions": [
+                    {**suggestion, "text": text}
+                    for suggestion in doc["suggestions"]
+                    for text in ([suggestion["old"]] if suggestion["deletes"] else []) + [suggestion["new"]]
+                ],
                 "comments": doc["comments"],
+                **lines,
             },
-            0,
+            0 if lines.get("lines", True) else 1,
+        )
+    if command in ("doc_versions_list", "doc_version_read"):  # one version: the text that the run started with
+        version = {"version_id": "1", "time": utc(datetime.fromtimestamp((STATE / "case.json").stat().st_mtime, UTC) - timedelta(days=1))}
+        if command == "doc_versions_list":
+            return say({"output_state": "ok", "document_id": doc["document_id"], "url": url, "versions": [version]}, 0)
+        return say(
+            {"output_state": "ok", "document_id": doc["document_id"], "url": url, **version, "has_pending_suggestions": False, "text": doc["first_text"]}, 0
         )
     if command == "probe-doc":
         return say(

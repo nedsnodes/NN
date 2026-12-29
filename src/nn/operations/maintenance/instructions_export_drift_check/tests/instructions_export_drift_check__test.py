@@ -610,7 +610,7 @@ def test_post_new_posts_each_unfixed_finding_once_and_again_after_a_doc_edit(tmp
     fake = _NnGdocs(_files("a"), {"id-a": DOC_TEXT})
     code, out = _run(paths, fake, ["--apply", "--post-new"], capsys)
     (post,) = _posts(fake)
-    assert code == 1 and post[3:7] == ["--from", "instructions-drift-check", "--to", "maintenance_manager"]
+    assert code == 1 and post[3:7] == ["--from", "instructions-drift-check", "--to", "maintenance_manager"] and "--can_wait" in post
     assert "Mac copy of a's instructions" in post[-1] and "ned-box copy" not in post[-1]  # the fixed ned-box copy isn't posted
     assert len(out["posted"]) == 1
     fake = _NnGdocs(_files("a"), {"id-a": DOC_TEXT})
