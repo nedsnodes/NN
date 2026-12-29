@@ -21,6 +21,7 @@ from typing import Any
 
 from nn.common.command_frame__common import ToolArgumentParser, print_tool_output
 from nn.common.nn_gdocs_run__common import NnGdocsError, run_nn_gdocs
+from nn.pinfo.prose_review.suggestions_accept__common import accept_suggestions
 
 TOOL_NAME = "doc_change_list_words_count"
 COMMAND = f"uv run python -m nn.pinfo.prose_review.{TOOL_NAME}"
@@ -116,12 +117,12 @@ def count_words_added(change: dict[str, Any]) -> int:
 
 
 def read_doc(doc: str, account: str, nn_gdocs: Path, runner: Runner) -> tuple[str, str]:
-    """The doc's ID and its text."""
+    """The doc's ID, and its text as if every pending suggestion were accepted, as cold readers get it."""
     answer = run_nn_gdocs(["read", doc], account=account, nn_gdocs=nn_gdocs, run=runner)
     document_id, text = answer.get("document_id"), answer.get("text")
     if not isinstance(document_id, str) or not isinstance(text, str):
         raise NnGdocsError(f"nn-gdocs read {doc} gave no document_id or no text")
-    return document_id, text
+    return document_id, accept_suggestions(text)
 
 
 def count_changes(args: argparse.Namespace, home: Path, runner: Runner) -> dict[str, Any]:
