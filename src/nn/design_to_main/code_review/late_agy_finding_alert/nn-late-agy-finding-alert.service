@@ -1,7 +1,7 @@
 # Install on ned-box, after src/nn/operations/maintenance/NN_job.conf: copy this file and nn-late-agy-finding-alert.timer to ~/.config/systemd/user/, then
 #   systemctl --user daemon-reload && systemctl --user enable --now nn-late-agy-finding-alert.timer
 [Unit]
-Description=NN: tell a pull request's author when agy requests changes after needed-reviews has answered
+Description=NN: tell a pull request's author when agy requests changes after run_reviews has answered
 OnFailure=nn-job-failure-alert@%N.service
 
 [Service]

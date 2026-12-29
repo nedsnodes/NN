@@ -116,7 +116,7 @@
     "kinds": [
       "RUN"
     ],
-    "pattern": "for \\w+ in review codex-review( agy-review)?; do \\(? ?sudo -n -u nn-merge-gate \\S*nn-merge-gate \\$\\{?\\w+\\}? [0-9$]",
+    "pattern": "for \\w+ in (claude_)?review codex[-_]review( agy[-_]review)?; do \\(? ?sudo -n -u nn-merge-gate \\S*nn-merge-gate \\$\\{?\\w+\\}? [0-9$]",
     "but_not": "",
     "known_case": "2026-12-26T21:05:36"
   },
