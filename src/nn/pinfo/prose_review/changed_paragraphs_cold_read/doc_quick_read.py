@@ -19,7 +19,8 @@ from typing import Any
 
 from nn.common.atomic_file_write__common import write_file_atomically
 from nn.common.nn_gdocs_run__common import NnGdocsError, run_nn_gdocs
-from nn.pinfo.prose_review.cold_read.run_cold_read.run_cold_read import FENCED_BLOCK_OR_LINE, HEADING_MARK, accepted_visible_text
+from nn.pinfo.prose_review.cold_read.run_cold_read.message_sections import MESSAGE_HEADING
+from nn.pinfo.prose_review.cold_read.run_cold_read.visible_text import FENCED_BLOCK_OR_LINE, HEADING_MARK, accepted_visible_text
 
 COLD_READ_SNAPSHOTS_FOLDER = Path(".local/state/nn-agents/cold_reads")  # in the home folder, like the next one
 NN_GDOCS = Path(".local/share/nn-gdocs-venv/bin/nn-gdocs")
@@ -38,6 +39,7 @@ class DocChange:
     text: str  # as check_cold_read gives it, and as the cold_read_snapshot keeps it
     old_text: str
     headings: frozenset[str]
+    message_headings: frozenset[str]  # those of them that start a message, if the doc is a file of messages
     owner: str | None
     owner_problem: str | None  # why Drive didn't give the owner
     cold_read_snapshot_file: Path
@@ -81,6 +83,7 @@ def read_doc_change(doc: str, account: str, home: Path, runner: Runner) -> DocCh
         text=check["text"],
         old_text=snapshot.get("quick_read_text", snapshot["text"]),
         headings=find_headings(page),
+        message_headings=find_headings(page, MESSAGE_HEADING),
         owner=page.get("owner"),
         owner_problem=page.get("drive_values_error"),
         cold_read_snapshot_file=cold_read_snapshot_file,
@@ -89,12 +92,12 @@ def read_doc_change(doc: str, account: str, home: Path, runner: Runner) -> DocCh
     )
 
 
-def find_headings(page: dict[str, Any]) -> frozenset[str]:
-    """The headings in what nn-gdocs read gave, as they stand in check_cold_read's text."""
+def find_headings(page: dict[str, Any], mark: str = "") -> frozenset[str]:
+    """The headings in what nn-gdocs read gave, as they stand in check_cold_read's text. mark: only those that start with it, such as "## "."""
     # A code block that Google itself makes has no fence in the text; read gives its place instead.
     code_blocks = page.get("code_blocks") or []
     parts = [part for part in FENCED_BLOCK_OR_LINE.finditer(page["text"]) if not any(start <= part.start() < end for start, end in code_blocks)]
-    lines = [part[0] for part in parts if HEADING_MARK.match(part[0])]
+    lines = [part[0] for part in parts if HEADING_MARK.match(part[0]) and part[0].startswith(mark)]
     shown, _ = accepted_visible_text("\n".join(lines), page.get("suggestions"))
     return frozenset(heading for line in shown.splitlines() if (heading := line.strip()))
 

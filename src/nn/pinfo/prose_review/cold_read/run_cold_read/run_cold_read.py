@@ -83,7 +83,6 @@ from __future__ import annotations
 
 import argparse
 import hashlib
-import itertools
 import json
 import os
 import re
@@ -116,10 +115,22 @@ from nn.pinfo.prose_review.cold_read.run_cold_read.doc_change_list_build import 
     REPEATED_MARK,
     WRITING_GUIDE_READER,
     ColdReadTarget,
+    ReaderFindings,
     build_doc_change_list,
     note_repeated_findings,
 )
 from nn.pinfo.prose_review.cold_read.run_cold_read.doc_header_find import LINK_TARGET, TAG, find_header
+from nn.pinfo.prose_review.cold_read.run_cold_read.message_sections import (
+    NO_MESSAGES,
+    ONE_MESSAGE_FILE,
+    MessageSection,
+    find_held_sections,
+    find_message_headings,
+    is_file_of_messages,
+    split_google_doc,
+    split_into_sections,
+)
+from nn.pinfo.prose_review.cold_read.run_cold_read.visible_text import accepted_visible_text, add_sentence_ids, visible_text_from_gdocs_read
 from nn.pinfo.prose_review.glossary_read__common import (
     GlossaryReadError,
     build_glossary_pack,
@@ -129,7 +140,7 @@ from nn.pinfo.prose_review.glossary_read__common import (
     read_all_glossaries,
     warn_of_unknown_owner,
 )
-from nn.pinfo.prose_review.suggestions_accept__common import accept_suggestions, split_at_suggestions
+from nn.pinfo.prose_review.suggestions_accept__common import accept_suggestions
 
 RUN_COLD_READ_TOOL_NAME = "run_cold_read"
 RUN_COLD_READ_EXIT_CODES = {"clean": 0, "findings_listed": 1, "error": 2}
@@ -161,16 +172,9 @@ COLD_READ_ABOUT_DOCUMENT_FILE = COLD_READ_DIR / "cold_read_about_document__promp
 COLD_READ_SNAPSHOTS_DIR = Path.home() / ".local" / "state" / "nn-agents" / "cold_reads"
 WRITING_GUIDES_DIR = REPO_ROOT / "src/nn/pinfo/docs_system/docs"
 COLD_READ_SENTENCE_ID_READERS = frozenset({"sentence_restater"})
-# A closing quote or bracket after the mark may end only a part of the sentence, as in: ask "why?" until you know; run(now=...) starts it.
-SENTENCE_END = re.compile(r"(?<!\s)(?<!\s\.\.)[.!?](?:(?<!\.\.\.)[\"'”’»)\]}]+\s+(?![a-z])|\s+)(?=\S)")
-FENCED_BLOCK = r"^[ \t]*(?P<fence>`{3,}|~{3,})[^`\n]*\n(?:.*\n)*?[ \t]*(?P=fence)[`~]*[ \t]*$"
-FENCED_BLOCK_OR_LINE = re.compile(rf"{FENCED_BLOCK}|^(?![ \t]*---[ \t]*$).*\S.*$", re.MULTILINE)
-TABLE_ROW = re.compile(r"^[ \t]*\|.*\|[ \t]*$", re.MULTILINE)
-# What stands before a period that ends no sentence: a list item's number (an exported doc has 1\. for it), or an abbreviation.
-NO_SENTENCE_END = re.compile(r"(?:^\W*\d+(?:\.\d+)*\\?|(?<!\w)(?:e\.g|i\.e|etc|vs|cf))\Z", re.IGNORECASE)
-INLINE_LINK = re.compile(r"\[([^\]\n]*)\]\((?:https?://|\.{1,2}/|mailto:)(?:[^()\s]|\([^()\s]*\))*\)")
-HEADING_MARK = re.compile(r"^#{1,6} ", re.MULTILINE)
 SUBTYPE = re.compile(r"__([A-Za-z][A-Za-z0-9_-]*)$")
+READERS_AT_ONCE = 10  # only a file of messages has so many
+TRIES_PER_MESSAGE_READER = 2  # its read has many readers, and one that fails would spoil it all
 LOG_TITLE_MAX_CHARS = 45  # keeps a log file's name under the 255 bytes a file system allows, in any script
 # What a cold_read_snapshot says of the doc's last full read, which may be an earlier read than the one that left it.
 FULL_READ_FIELDS = ("full_read_text", "full_read_at", "full_read_fingerprint", "full_read_session_id")
@@ -192,6 +196,26 @@ class ColdReadAbout:
     subtype_meaning: str | None
     header: str | None
     tag_meanings: dict[str, str | None]
+
+
+@dataclass(frozen=True, eq=False)
+class ReaderJob:
+    """One reader, with what it is given."""
+
+    reader: str
+    setup: MiniAgentSetup
+    pack: MiniAgentContextPack
+    target: ColdReadTarget  # its text is what this reader sees: the whole doc, or one section
+    brief: str
+    section: MessageSection | None  # in a file of messages
+
+    @property
+    def file_label(self) -> str:
+        return f"section_{self.section.number}__{self.reader}" if self.section else self.reader
+
+    @property
+    def description(self) -> str:
+        return f"the {self.reader} reader" + (f" of the section {self.section.name}" if self.section else "")
 
 
 def describe_cold_read_target(target: ColdReadTarget, meanings: dict[str, str]) -> ColdReadAbout:
@@ -217,41 +241,6 @@ def build_about_document(about: ColdReadAbout) -> str:
     kind = f"{about.subtype}: {about.subtype_meaning or unknown}" if about.subtype else "its title names no subtype"
     tags = "\n".join(f"- {tag}: {meaning or unknown}" for tag, meaning in about.tag_meanings.items()) or "- it has no tags"
     return read_prompt_file(COLD_READ_ABOUT_DOCUMENT_FILE, title=about.title, kind=kind, header=about.header or "it has none", tags=tags)
-
-
-def accepted_visible_text(text: str, suggestions: list[dict] | None) -> tuple[str, tuple[tuple[int, int], ...]]:
-    """The visible text with every pending suggestion accepted, and where it is only suggested (ColdReadTarget.suggested).
-
-    suggestions: the field of that name that nn-gdocs read gave, or None if it gave none.
-    """
-    shown, suggested = "", []
-    text = TABLE_ROW.sub(lambda row: row[0].replace(r"\|", "|"), HEADING_MARK.sub("", text))  # read writes a cell's own | as \|
-    for part in split_at_suggestions(text, None if suggestions is None else [suggestion["text"] for suggestion in suggestions]):
-        start = len(shown)
-        shown += INLINE_LINK.sub(r"\1", part.text)
-        if part.is_suggested:
-            suggested.append((start, len(shown)))
-    return shown, tuple(suggested)
-
-
-def visible_text_from_gdocs_read(text: str) -> str:
-    """nn-gdocs read text with inline links reduced to their text and heading marks dropped (what the applier matches)."""
-    return HEADING_MARK.sub("", INLINE_LINK.sub(r"\1", text))
-
-
-def add_sentence_ids(text: str) -> str:
-    """Prefix each sentence with [sN]: each non-blank line starts a sentence, and so does what follows a SENTENCE_END in it. A table row or a fenced code block is one sentence."""
-    ids = itertools.count(1)
-
-    def tag(match: re.Match) -> str:
-        block, starts = match[0], [0]
-        if not match["fence"] and not TABLE_ROW.fullmatch(block):
-            starts += [end.end() for end in SENTENCE_END.finditer(block) if not (end[0][0] == "." and NO_SENTENCE_END.search(block[: end.start()]))]
-        return "".join(f"[s{next(ids)}] {block[start:stop]}" for start, stop in itertools.pairwise([*starts, len(block)]))
-
-    # nn-gdocs read gives a line break in a table cell as \x0b, which splitlines splits at too, so a row is kept whole.
-    lines = [part for line in text.split("\n") for part in ([line] if TABLE_ROW.fullmatch(line) else line.splitlines() or [""])]
-    return FENCED_BLOCK_OR_LINE.sub(tag, "\n".join(lines)) + "\n"
 
 
 def read_reader_prompt(path: Path) -> str:
@@ -289,7 +278,7 @@ def choose_readers(asked: Sequence[str] | None, about: ColdReadAbout, *, zero_co
     return list(dict.fromkeys(asked))
 
 
-def build_cold_read_brief(reader: str, target: ColdReadTarget, about: ColdReadAbout, *, zero_context: bool = False) -> str:
+def build_cold_read_brief(reader: str, target: ColdReadTarget, about: ColdReadAbout, *, zero_context: bool = False, is_one_message: bool = False) -> str:
     if reader == SECOND_FAST_READER:
         reader = FAST_READER
     if reader == WRITING_GUIDE_READER:
@@ -299,7 +288,8 @@ def build_cold_read_brief(reader: str, target: ColdReadTarget, about: ColdReadAb
         prompt = read_reader_prompt((COLD_READ_ZERO_CONTEXT_READERS if zero_context else COLD_READ_READERS)[reader])
     shown = add_sentence_ids(target.text) if reader in COLD_READ_SENTENCE_ID_READERS else target.text
     answer_format = read_reader_prompt(COLD_READ_ANSWER_FORMAT_FILE)
-    return f"{prompt}\n\n{build_about_document(about)}\n\n===== TARGET DOCUMENT: {target.title} =====\n{shown.rstrip()}\n===== END TARGET DOCUMENT =====\n\n{answer_format}\n"
+    facts = build_about_document(about) + (f"\n\n{read_prompt_file(ONE_MESSAGE_FILE)}" if is_one_message else "")
+    return f"{prompt}\n\n{facts}\n\n===== TARGET DOCUMENT: {target.title} =====\n{shown.rstrip()}\n===== END TARGET DOCUMENT =====\n\n{answer_format}\n"
 
 
 def _run_nn_gdocs(command: list[str], needs: str, args: argparse.Namespace, *, runner: Runner, nn_gdocs_bin: Path) -> dict:
@@ -354,16 +344,19 @@ def build_full_read_fields(cold_read_snapshot: dict, session_id: str | None) -> 
 
 def read_cold_read_target(args: argparse.Namespace, *, runner: Runner, nn_gdocs_bin: Path) -> ColdReadTarget:
     if args.file:
-        text = args.file.read_text(encoding="utf-8")
-        return ColdReadTarget(
-            text=text, doc=None, title=args.title or args.file.name.removesuffix(".md"), revision_id=None, owner=find_text_owner(text, os.environ)
-        )
+        text, title = args.file.read_text(encoding="utf-8"), args.title or args.file.name.removesuffix(".md")
+        sections = split_into_sections(text, find_message_headings(text)) if is_file_of_messages(title) else ()
+        return ColdReadTarget(text=text, doc=None, title=title, revision_id=None, owner=find_text_owner(text, os.environ), sections=sections)
     data = _run_nn_gdocs(["read", args.doc, "--link_addresses"], "text", args, runner=runner, nn_gdocs_bin=nn_gdocs_bin)
-    text, suggested = accepted_visible_text(data["text"], data.get("suggestions"))
+    title = str(data.get("title") or args.doc)
+    if is_file_of_messages(title):
+        text, suggested, sections = split_google_doc(data["text"], data.get("suggestions"), data.get("code_blocks") or [])
+    else:
+        (text, suggested), sections = accepted_visible_text(data["text"], data.get("suggestions")), ()
     return ColdReadTarget(
         text=text,
         doc=args.doc,
-        title=str(data.get("title") or args.doc),
+        title=title,
         revision_id=data.get("revision_id"),
         doc_id=data.get("document_id"),
         tab_id=data.get("tab_id"),
@@ -371,31 +364,33 @@ def read_cold_read_target(args: argparse.Namespace, *, runner: Runner, nn_gdocs_
         suggested=suggested,
         owner=str(data.get("owner") or "") or None,
         owner_problem=str(data.get("drive_values_error") or "") or None,
+        sections=sections,
     )
 
 
-def cold_read_report_file(doc_change_list_file: Path, reader: str) -> Path:
+def cold_read_report_file(doc_change_list_file: Path, job: ReaderJob) -> Path:
     """Where a reader's report goes: next to the doc_change_list, named after it."""
     resolved = doc_change_list_file.resolve()
-    return resolved.with_name(f"{resolved.stem}__{reader}__report.md")
+    return resolved.with_name(f"{resolved.stem}__{job.file_label}__report.md")
 
 
-def cold_read_brief_file(doc_change_list_file: Path, reader: str) -> Path:
+def cold_read_brief_file(doc_change_list_file: Path, job: ReaderJob) -> Path:
     """Where a reader's context pack and brief go: next to the doc_change_list, so another company's model can be given both."""
     resolved = doc_change_list_file.resolve()
-    return resolved.with_name(f"{resolved.stem}__{reader}__brief.md")
+    return resolved.with_name(f"{resolved.stem}__{job.file_label}__brief.md")
 
 
-def cold_read_log_file(cold_read_snapshots_dir: Path, read_at: datetime, title: str, reader: str) -> Path:
+def cold_read_log_file(cold_read_snapshots_dir: Path, read_at: datetime, job: ReaderJob) -> Path:
     """Where the log of all cold reads keeps a reader's report: a new file for each read, sorted by time."""
-    name = re.sub(r"[^\w.-]+", "_", title)[:LOG_TITLE_MAX_CHARS]
-    return cold_read_snapshots_dir.with_name("cold_read_reports") / f"{read_at:%Y-%m-%dT%H%M%S.%fZ}__{name}__{reader}.md"
+    name = re.sub(r"[^\w.-]+", "_", job.target.title)[:LOG_TITLE_MAX_CHARS]
+    return cold_read_snapshots_dir.with_name("cold_read_reports") / f"{read_at:%Y-%m-%dT%H%M%S.%fZ}__{name}__{job.file_label}.md"
 
 
-def build_cold_read_report(reader: str, target: ColdReadTarget, reply: str) -> str:
+def build_cold_read_report(job: ReaderJob, reply: str) -> str:
     """The doc's text as the reader saw it (with sentence ids, for readers that get them), then the reader's whole reply."""
-    shown = add_sentence_ids(target.text) if reader in COLD_READ_SENTENCE_ID_READERS else target.text
-    return f"# Cold read ({reader}) of {target.title}\n\n## The doc as the reader saw it\n\n{shown.rstrip()}\n\n## The reader's report\n\n{reply.rstrip()}\n"
+    shown = add_sentence_ids(job.target.text) if job.reader in COLD_READ_SENTENCE_ID_READERS else job.target.text
+    title = f"{job.target.title}, section {job.section.name}" if job.section else job.target.title
+    return f"# Cold read ({job.reader}) of {title}\n\n## The doc as the reader saw it\n\n{shown.rstrip()}\n\n## The reader's report\n\n{reply.rstrip()}\n"
 
 
 def usable_findings(answer: dict) -> list[dict] | None:
@@ -423,6 +418,34 @@ def why_reader_failed(record: dict) -> tuple[str, str] | None:
     if kept_findings(record["answer"]) is None:
         return "unparsed_answer", "its answer has no list of findings that each have a problem"
     return None
+
+
+def describe_failures(jobs: Sequence[ReaderJob], records: dict[ReaderJob, dict]) -> list[str]:
+    """Each reader that failed, and why. A reader that failed for the same reason in several sections is named once, with these sections."""
+    sections: dict[tuple[str, tuple[str, str]], list[str]] = {}
+    for job in jobs:
+        if failure := why_reader_failed(records[job]):
+            sections.setdefault((job.reader, failure), []).extend([job.section.name] if job.section else [])
+    return [
+        f"the {reader} reader failed ({output_state}){f' in the sections {", ".join(names)}' if len(names) > 1 else f' in the section {names[0]}' if names else ''}: {why.rstrip('.')}."
+        for (reader, (output_state, why)), names in sections.items()
+    ]
+
+
+def add_up(values: Sequence[float | None]) -> float | None:
+    """The sum of those that are known, or None if none is."""
+    known = [value for value in values if value is not None]
+    return sum(known) if known else None
+
+
+def read_last_cold_read_snapshot(file: Path) -> dict:
+    return json.loads(file.read_text(encoding="utf-8")) if file.is_file() else {}
+
+
+def find_due_sections(target: ColdReadTarget, text: str | None, old_text: str | None) -> list[MessageSection]:
+    """The sections that no reader has seen as they are now. text and old_text: the whole doc as it is now and as last read, or None if that isn't known or doesn't matter."""
+    held = find_held_sections(target.sections, text, old_text) if text and old_text else set()
+    return [section for section in target.sections if section not in held]
 
 
 def build_run_cold_read_parser() -> ToolArgumentParser:
@@ -481,6 +504,9 @@ def _run(
         setup = codex_setup = replace(codex_setup if args.model.startswith(CODEX_MODEL_START) else setup, model=args.model)
     no_context_pack = build_cold_read_zero_context_pack()
     target = read_cold_read_target(args, runner=runner, nn_gdocs_bin=nn_gdocs_bin)
+    has_messages = is_file_of_messages(target.title)
+    if has_messages and not target.sections:
+        raise RunColdReadError(f"{target.title} {NO_MESSAGES}")
     if target.owner_problem and not target.owner and len(glossaries) > 1 and not args.zero_context:
         warn_of_unknown_owner(RUN_COLD_READ_TOOL_NAME, target.owner_problem, warnings)
     glossary = choose_reader_glossary(glossaries, target.owner)
@@ -488,10 +514,6 @@ def _run(
     about = describe_cold_read_target(target, list_meanings(glossaries))
     readers = choose_readers(args.reader, about, zero_context=args.zero_context, full=args.full)
     has_stand_in = not (args.reader or args.full or args.model)
-    may_run = [*readers, FAST_READER_STAND_IN] if has_stand_in else readers
-    setups = {reader: codex_setup if reader in CODEX_READERS else setup for reader in may_run}
-    packs = {reader: no_context_pack if reader == WRITING_GUIDE_READER else pack for reader in may_run}
-    briefs = {reader: build_cold_read_brief(reader, target, about, zero_context=args.zero_context) for reader in may_run}
     base = {
         "doc": target.doc,
         "file": str(args.file) if args.file else None,
@@ -511,12 +533,33 @@ def _run(
         read_cold_read_snapshot(args, target, runner=runner, nn_gdocs_bin=nn_gdocs_bin) if keeps_snapshot or (args.full and target.doc) else None
     )
     cold_read_snapshot_file = cold_read_snapshots_dir / f"{cold_read_snapshot['doc_id']}.json" if keeps_snapshot and cold_read_snapshot else None
+    due: list[MessageSection | None] = [None]  # what each set of readers gets: one section, or the whole doc
+    if has_messages:
+        compares = cold_read_snapshot_file and not args.reader and not args.zero_context
+        old_text = read_last_cold_read_snapshot(cold_read_snapshot_file).get("full_read_text" if args.full else "text") if compares else None
+        due = [*find_due_sections(target, cold_read_snapshot["text"] if compares else None, old_text)]
+        base["sections_read"] = len(due)
+
+    def build_job(reader: str, section: MessageSection | None) -> ReaderJob:
+        shown = replace(target, text=target.text[section.start : section.end]) if section else target
+        shown_about = replace(about, header=None, tag_meanings={}) if section else about  # an agent that gets a message never sees the file's header
+        return ReaderJob(
+            reader=reader,
+            setup=codex_setup if reader in CODEX_READERS else setup,
+            pack=no_context_pack if reader == WRITING_GUIDE_READER else pack,
+            target=shown,
+            brief=build_cold_read_brief(reader, shown, shown_about, zero_context=args.zero_context, is_one_message=section is not None),
+            section=section,
+        )
+
+    jobs = [build_job(reader, section) for section in due for reader in readers]
+    stand_ins = {section: build_job(FAST_READER_STAND_IN, section) for section in due} if has_stand_in else {}
     agent, session_id = os.environ.get("NN_AGENT_NAME"), os.environ.get("CLAUDE_CODE_SESSION_ID")
-    counts_rounds = cold_read_snapshot_file and not args.zero_context and agent and session_id
+    counts_rounds = cold_read_snapshot_file and not args.zero_context and agent and session_id and jobs
     if args.dry_run:
-        planned = [f"run the {r} reader ({len(briefs[r])} characters of brief)" for r in readers]
-        planned += [f"write the {r} reader's brief to {cold_read_brief_file(args.doc_change_list_file, r)}" for r in readers]
-        planned += [f"write the {r} reader's report to {cold_read_report_file(args.doc_change_list_file, r)}" for r in readers]
+        planned = [f"run {job.description} ({len(job.brief)} characters of brief)" for job in jobs]
+        planned += [f"write the brief of {job.description} to {cold_read_brief_file(args.doc_change_list_file, job)}" for job in jobs]
+        planned += [f"write the report of {job.description} to {cold_read_report_file(args.doc_change_list_file, job)}" for job in jobs]
         planned.append(f"write the doc_change_list to {args.doc_change_list_file}")
         if cold_read_snapshots_dir.is_dir():
             planned.append(f"save a copy of each report in {cold_read_snapshots_dir.with_name('cold_read_reports')}")
@@ -526,71 +569,79 @@ def _run(
             planned.append(f"add a line for this read to {rounds_log}")
         return {**base, "output_state": "clean", "dry_run": True, "changed": True, "planned_actions": planned, "pack_sha256": pack.sha256}
 
-    def run_reader(reader: str) -> dict:
-        with tempfile.TemporaryDirectory(prefix="nn_cold_read_") as empty:
-            return job_runner(setups[reader], packs[reader], briefs[reader], cwd=Path(empty), pack_dir=pack_dir)
+    def run_reader(job: ReaderJob) -> dict:
+        tries: list[dict] = []
+        while not tries or (why_reader_failed(tries[-1]) and job.section and len(tries) < TRIES_PER_MESSAGE_READER):
+            with tempfile.TemporaryDirectory(prefix="nn_cold_read_") as empty:
+                tries.append(job_runner(job.setup, job.pack, job.brief, cwd=Path(empty), pack_dir=pack_dir))
+        return {**tries[-1], "cost_usd": add_up([record.get("cost_usd") for record in tries]), "wall_s": add_up([record.get("wall_s") for record in tries])}
 
-    with ThreadPoolExecutor(max_workers=len(readers)) as pool:
-        records = dict(zip(readers, pool.map(run_reader, readers), strict=True))
-    findings_by_reader, reader_rows, reasons = {}, [], []
-    excused, excuse, excused_failure, dropped = None, "", "", []  # a reader that failed, but without which the read counts, and what the warnings say
-    if has_stand_in and why_reader_failed(records[FAST_READER]):
-        records[FAST_READER_STAND_IN] = run_reader(FAST_READER_STAND_IN)
-        if why_reader_failed(records[FAST_READER_STAND_IN]) is None:
-            excused, excuse = FAST_READER, f"{FAST_READER_STAND_IN} read the doc in its place, and finds fewer problems."
+    # The readers that failed, but without which the read counts, by why it does.
+    excused: dict[str, list[ReaderJob]] = {}
+    with ThreadPoolExecutor(max_workers=READERS_AT_ONCE) as pool:
+        records = dict(zip(jobs, pool.map(run_reader, jobs), strict=True))
+        if has_stand_in:
+            replaced = [job for job in jobs if job.reader == FAST_READER and why_reader_failed(records[job])]
+            started = [stand_ins[job.section] for job in replaced]
+            records |= zip(started, pool.map(run_reader, started), strict=True)
+            why_it_counts = f"{FAST_READER_STAND_IN} read {'the messages there' if has_messages else 'the doc'} in its place, and finds fewer problems."
+            excused[why_it_counts] = [job for job, stand_in in zip(replaced, started, strict=True) if why_reader_failed(records[stand_in]) is None]
     if args.full:
-        failed_runs = [reader for reader in (FAST_READER, SECOND_FAST_READER) if why_reader_failed(records[reader])]
-        if len(failed_runs) == 1:
-            excused, excuse = failed_runs[0], "The other one of the two defect_hunt runs answered."
+        failed_runs = [job for job in jobs if job.reader in (FAST_READER, SECOND_FAST_READER) and why_reader_failed(records[job])]
+        failed_in = [job.section for job in failed_runs]
+        excused["The other one of the two defect_hunt runs answered."] = [job for job in failed_runs if failed_in.count(job.section) == 1]
+    excused_jobs = {job for failed in excused.values() for job in failed}
+    excused_failures = [f"{failure} {why_it_counts}" for why_it_counts, failed in excused.items() for failure in describe_failures(failed, records)]
+    reasons = [
+        f"{failure} Run the tool again once, with another --doc_change_list_file, because a run replaces the files of the last one; "
+        "if it fails the same way, report it to prose_review_system_manager."
+        for failure in describe_failures([job for job in records if job not in excused_jobs], records)
+    ]
+    answers: list[ReaderFindings] = []
+    reader_rows, dropped = [], []
     read_at = datetime.now(UTC)
-    for reader, record in records.items():
+    for job, record in sorted(records.items(), key=lambda item: item[0].section.number if item[0].section else 0):
         failure = why_reader_failed(record)
-        output_state, why = failure or ("answered", "")
         findings = None if failure else kept_findings(record["answer"])
+        brief_file, report_file = cold_read_brief_file(args.doc_change_list_file, job), cold_read_report_file(args.doc_change_list_file, job)
         row = {
-            "reader": reader,
-            "model": setups[reader].model,
-            "output_state": output_state,
+            "reader": job.reader,
+            **({"section": job.section.name} if job.section else {}),
+            "model": job.setup.model,
+            "output_state": failure[0] if failure else "answered",
             "findings": None if findings is None else len(findings),
-            "cost_usd": record.get("cost_usd"),
-            "wall_s": record.get("wall_s"),
-            "brief_file": str(cold_read_brief_file(args.doc_change_list_file, reader)),
+            "cost_usd": record["cost_usd"],
+            "wall_s": record["wall_s"],
+            "brief_file": str(brief_file),
         }
-        write_file_atomically(cold_read_brief_file(args.doc_change_list_file, reader), f"{packs[reader].text.rstrip()}\n\n{briefs[reader]}", 0o600)
-        reply, log_file = record.get("result"), cold_read_log_file(cold_read_snapshots_dir, read_at, target.title, reader)
+        write_file_atomically(brief_file, f"{job.pack.text.rstrip()}\n\n{job.brief}", 0o600)
+        reply, log_file = record.get("result"), cold_read_log_file(cold_read_snapshots_dir, read_at, job)
         if isinstance(reply, str) and reply.strip():
-            report_file, report = cold_read_report_file(args.doc_change_list_file, reader), build_cold_read_report(reader, target, reply)
+            report = build_cold_read_report(job, reply)
             write_file_atomically(report_file, report, 0o600)
             if cold_read_snapshots_dir.is_dir():
                 write_file_atomically(log_file, report, 0o600)
             row["report_file"] = str(report_file)
         reader_rows.append(row)
-        if findings is None and reader == excused:
-            excused_failure = f"the {reader} reader failed ({output_state}): {why.rstrip('.')}. {excuse}"
-            continue
         if findings is None:
-            reasons.append(
-                f"the {reader} reader failed ({output_state}): {why}. Run the tool again once, with another --doc_change_list_file, "
-                "because a run replaces the files of the last one; if it fails the same way, report it to prose_review_system_manager."
+            continue
+        answers.append(ReaderFindings(job.reader, job.section, findings))
+        if blank := len(record["answer"]["findings"]) - len(findings):
+            # A caller such as changed_docs_cold_read deletes the report with its temporary folder, but not the log.
+            lasting_copy = f", or in its lasting copy, {log_file}" if log_file.exists() else ""
+            dropped.append(
+                f"{job.description} gave {blank} of its {blank + len(findings)} findings with an empty problem, so they were dropped: "
+                f"look for them in its report, {report_file}{lasting_copy}."
             )
-        else:
-            findings_by_reader[reader] = findings
-            if blank := len(record["answer"]["findings"]) - len(findings):
-                # A caller such as changed_docs_cold_read deletes the report with its temporary folder, but not the log.
-                lasting_copy = f", or in its lasting copy, {log_file}" if log_file.exists() else ""
-                dropped.append(
-                    f"the {reader} reader gave {blank} of its {blank + len(findings)} findings with an empty problem, so they were dropped: "
-                    f"look for them in its report, {cold_read_report_file(args.doc_change_list_file, reader)}{lasting_copy}."
-                )
     # Read only now: another read of the doc may have ended while these readers ran.
     # writing_guide alone saves none, but its findings can be repeated too
     last_snapshot_file = cold_read_snapshot_file or cold_read_snapshots_dir / f"{target.doc_id}.json"
-    last_snapshot = json.loads(last_snapshot_file.read_text(encoding="utf-8")) if target.doc and last_snapshot_file.is_file() else {}
+    last_snapshot = read_last_cold_read_snapshot(last_snapshot_file) if target.doc else {}
     last_findings = last_snapshot.get("findings", [])
     # Since the last read. An account that may only comment on the doc gets no revision_id, so then nobody can tell.
     is_unedited = target.revision_id is not None and last_snapshot.get("revision_id") == target.revision_id
-    findings_by_reader = {reader: note_repeated_findings(findings, [] if is_unedited else last_findings) for reader, findings in findings_by_reader.items()}
-    changes, unplaced = build_doc_change_list(findings_by_reader, target, zero_context=args.zero_context)
+    answers = [replace(answer, findings=note_repeated_findings(answer.findings, [] if is_unedited else last_findings)) for answer in answers]
+    changes, unplaced = build_doc_change_list(answers, target, zero_context=args.zero_context)
     write_file_atomically(args.doc_change_list_file.resolve(), json.dumps(changes, indent=1, ensure_ascii=False) + "\n", 0o600)
     result = {
         **base,
@@ -602,13 +653,13 @@ def _run(
     output_state = "findings_listed" if changes or unplaced else "clean"
     names_root_cause = False
     if cold_read_snapshot_file and not reasons:  # a read whose findings are lost doesn't count as one
-        new_findings = [{"anchor": f.get("anchor"), "problem": f["problem"]} for findings in findings_by_reader.values() for f in findings]
+        new_findings = [{"anchor": f.get("anchor"), "problem": f["problem"]} for answer in answers for f in answer.findings]
         saved = {
             **cold_read_snapshot,
             **(build_full_read_fields(cold_read_snapshot, session_id) if args.full else find_last_full_read(last_snapshot)),
             "session_id": session_id,
-            "readers": list(findings_by_reader),
-            "models": sorted({setups[reader].model for reader in findings_by_reader}),
+            "readers": list(dict.fromkeys(answer.reader for answer in answers)),
+            "models": sorted({job.setup.model for job, record in records.items() if why_reader_failed(record) is None}),
             "context": base["context"],
             "findings": [*(last_findings if is_unedited else []), *new_findings],
         }
@@ -624,7 +675,9 @@ def _run(
                     tab_id=target.tab_id,
                     title=target.title,
                     revision_id=target.revision_id,
-                    text=target.text.rstrip(),  # as the briefs show it. A suggested deletion of the last paragraph leaves a line break at the end
+                    text="".join(
+                        target.text[section.start : section.end] if section else target.text for section in due
+                    ).rstrip(),  # as the briefs show it. A suggested deletion of the last paragraph leaves a line break at the end
                     found_problems=output_state == "findings_listed",
                 ).root_cause_named
             except OSError as error:
@@ -634,13 +687,14 @@ def _run(
                 )
     # Said only now, when nothing can fail any more: after an error, an agent that read this would skip a read that it needs.
     it_counts = "" if reasons else " The read counts, so don't run it again for this."
-    if excused_failure:
-        warnings.append(excused_failure + it_counts)
-        print(f"{RUN_COLD_READ_TOOL_NAME}: {' '.join(warnings[-1].split())}", file=sys.stderr)
+    if excused_failures:
+        warnings += [failure + it_counts for failure in excused_failures]
+        print(f"{RUN_COLD_READ_TOOL_NAME}: {' '.join(f'{" ".join(excused_failures)}{it_counts}'.split())}", file=sys.stderr)
     warnings += [warning + it_counts for warning in dropped]
     if reasons:
         return {**result, "output_state": "error", "reasons": reasons}
-    finish = "If the undefined list names a tag or a subtype, replace it with one that NN_glossary defines, or ask pinfo_manager to define it."
+    finish = "" if due else "A reader has already seen every message as it is now, so no reader ran. "
+    finish += "If the undefined list names a tag or a subtype, replace it with one that NN_glossary defines, or ask pinfo_manager to define it."
     if is_cold_read:
         kind = "full" if args.full else "fast"
         finish += f" When every read that step 1 of the cold-read skill asks for is done and its findings are settled, a {kind} read is finished."
@@ -665,7 +719,7 @@ def _run(
             "If the file is exported from a Google Doc, change that doc instead."
         )
     pointer = f"{ROOT_CAUSE_POINTER} " if names_root_cause else ""
-    repeated = sum(f["repeated"] for findings in findings_by_reader.values() for f in findings)
+    repeated = sum(f["repeated"] for answer in answers for f in answer.findings)
     about_repeated = (
         f"Findings that end with{REPEATED_MARK}: {repeated}. If you know that the problem in one was left as it is on purpose, drop it without weighing it again. "
         if repeated

@@ -11,7 +11,7 @@ ExecStartPre=/bin/sh -c '%h/.local/bin/uv run --project %h/NN python -m nn.pinfo
 ExecStart=%h/.local/bin/uv run --project %h/NN python -m nn.pinfo.prose_review.changed_docs_cold_read run
 # Exit 1 means that findings were sent: a normal result, not a failed run.
 SuccessExitStatus=1
-# At worst 10 full reads, one at a time, then 10 fast ones, 2 at a time, each of 30 minutes, and then the notices: 7.5 hours of reads.
+# At worst 10 full reads, one at a time, then 10 fast ones, 2 at a time, each of 30 minutes (a file of messages can take 60, but few docs are one), and then the notices: 7.5 hours of reads.
 TimeoutStartSec=8h
 Nice=10
 IOSchedulingClass=idle

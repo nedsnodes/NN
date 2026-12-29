@@ -43,7 +43,7 @@ from nn.pinfo.prose_review.changed_docs_cold_read.changed_docs__common import (
     send_notices,
 )
 from nn.pinfo.prose_review.cold_read.run_cold_read.doc_change_list_build import ColdReadTarget, locate_anchor, touches_suggestion
-from nn.pinfo.prose_review.cold_read.run_cold_read.run_cold_read import accepted_visible_text
+from nn.pinfo.prose_review.cold_read.run_cold_read.visible_text import accepted_visible_text
 
 COUNT_LOG = Path(".local/state/NN_logs/pinfo/prose_review") / TOOL_NAME / "quick_reads_counted.jsonl"  # in the home folder
 QUIET_TIME = timedelta(hours=1)
