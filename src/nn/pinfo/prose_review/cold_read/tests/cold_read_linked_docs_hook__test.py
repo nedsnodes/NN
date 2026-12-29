@@ -270,8 +270,8 @@ def test_only_the_docs_that_are_due_are_named_by_title_and_id(home):
 @pytest.mark.parametrize(("state", "why", "not_why"), [("never", "never|no cold read", "changed"), ("changed", "changed", "never|no cold read")])
 def test_the_text_says_whether_the_doc_was_never_read_or_has_changed(home, state, why, not_why):
     home.docs["DOC1"] = due(state)
-    beside_the_id = re.search(r"DOC1([^)\n]*)", home.stop(link("DOC1")))[1]
-    assert re.search(why, beside_the_id) and not re.search(not_why, beside_the_id)
+    after_the_id = re.search(r"DOC1(.*)", home.stop(link("DOC1")))[1]
+    assert re.search(why, after_the_id) and not re.search(not_why, after_the_id)
 
 
 def test_the_text_gives_the_quick_read_for_a_doc_that_has_changed_a_little(home):
