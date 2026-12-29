@@ -1,6 +1,8 @@
 """The start docs: the pages of NN that a named agent gets with the first prompt of a new session.
 
-agent_start_files.json says which kind of agent gets which docs, and which sections of them. glossaries_list.json adds the glossary of the agent's subsystem. start_docs_agents in nn-agents.json says which agents get any.
+agent_start_files.json says which kind of agent gets which docs, and which sections of them. glossaries_list.json adds the glossary of the agent's subsystem.
+In place of a doc, the list can name the text on the agent's own team, which is made from agents_roster (named_agent_own_team.py).
+start_docs_agents in nn-agents.json says which agents get any.
 Each start of a new session writes a copy of each doc to the agent's state folder, and the first prompt names each copy as @PATH, so that Claude Code
 attaches the whole file. The list and the docs come from origin/main, so that a branch in the agent's worktree doesn't change what it reads.
 
@@ -18,6 +20,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from nn.agent_systems.named_agents.named_agent_instructions_export import MARKDOWN_FENCE_PATTERN
+from nn.agent_systems.named_agents.named_agent_own_team import AGENTS_ROSTER, build_own_team_text
 from nn.agent_systems.named_agents.named_agent_standing_text import MARKDOWN_HEADING_PATTERN, find_agent_kind
 from nn.agent_systems.named_agents.named_agent_start_context import Runner, run_named_agent_start_context_command
 from nn.agent_systems.named_agents.named_agent_start_inputs import read_is_agent_in_config_list
@@ -27,6 +30,8 @@ from nn.pinfo.glossaries.glossaries_list__common import GLOSSARIES_LIST, parse_g
 START_DOCS_AGENTS_KEY = "start_docs_agents"
 START_FILES_LIST = "src/nn/agent_systems/agent_instructions/agent_start_files.json"
 START_DOCS_COMMIT = "origin/main"
+OWN_TEAM_ENTRY = {"generated": "own_team"}
+OWN_TEAM_FILE_NAME = "own_team.md"
 NN_GLOSSARY_FILE_NAME = "NN_glossary.md"
 ALL_GLOSSARIES_AGENTS = ("nn-leader", "pinfo_manager", "glossaries_manager")
 # Claude Code attaches no file of more than about 25,000 tokens, and says so only in a short note.
@@ -48,6 +53,7 @@ class StartDoc:
 
     file: str
     sections: tuple[str, ...] | None
+    is_own_team: bool = False  # not the doc itself, but the text on the agent's own team, made from it
 
 
 @dataclass(frozen=True)
@@ -94,6 +100,13 @@ def build_start_docs_section(name: str, worktree: Path, folder: Path, run: Runne
             f"- The glossaries of single subsystems are missing, because {GLOSSARIES_LIST} couldn't be used: {_describe(error)}. Report this to glossaries_manager."
         )
     for number, doc in enumerate(docs, start=1):
+        if doc.is_own_team:
+            try:
+                text = build_own_team_text(name, shorten_links_and_escapes(read(doc.file)))
+                copies += write_start_doc_copy(folder, number, Path(OWN_TEAM_FILE_NAME), text)
+            except Exception as error:  # noqa: BLE001 - as above
+                problems.append(f"- The text on your team is missing: {_describe(error)}. Read the roster in the repository, at {doc.file}.")
+            continue
         try:
             text, missing_sections = build_start_doc_copy(read(doc.file), doc)
             copies += write_start_doc_copy(folder, number, Path(doc.file), text)
@@ -128,10 +141,14 @@ def parse_start_files_list(text: str, kind: str) -> list[StartDoc]:
         raise ValueError(f'its "kinds" has no entry for the kind {kind}')
     docs = []
     for entry in kinds[kind] if isinstance(kinds[kind], list) else [None]:
+        if entry == OWN_TEAM_ENTRY:
+            docs.append(StartDoc(AGENTS_ROSTER, None, is_own_team=True))
+            continue
         file = entry.get("file") if isinstance(entry, dict) else None
         sections = entry.get("sections") if isinstance(entry, dict) else None
-        if not isinstance(file, str) or not (sections is None or (isinstance(sections, list) and all(isinstance(section, str) for section in sections))):
-            raise ValueError(f'the entry for the kind {kind} is no list of {{"file": PATH, "sections": [HEADING, ...]}}')
+        has_usable_sections = sections is None or (isinstance(sections, list) and all(isinstance(section, str) for section in sections))
+        if not isinstance(file, str) or not has_usable_sections or "generated" in entry:
+            raise ValueError(f'the entry for the kind {kind} is no list of {{"file": PATH, "sections": [HEADING, ...]}} and {json.dumps(OWN_TEAM_ENTRY)}')
         docs.append(StartDoc(file, None if sections is None else tuple(sections)))
     return docs
 
