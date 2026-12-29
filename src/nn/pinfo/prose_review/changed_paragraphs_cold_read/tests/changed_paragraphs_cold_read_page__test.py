@@ -233,6 +233,25 @@ def test_each_changed_message_of_a_file_is_read_whole_by_a_reader_of_its_own(too
     assert ran.code == 2 and ran.calls == ran.page_calls == []
 
 
+@pytest.mark.parametrize(
+    ("old", "read"),
+    [
+        pytest.param([*MESSAGE_FILE[:4], DELETED, *MESSAGE_FILE[4:]], [0], id="deleted inside a message"),
+        pytest.param([*MESSAGE_FILE[:9], DELETED, *MESSAGE_FILE[9:]], [1], id="deleted at the end of a message"),
+        pytest.param([*MESSAGE_FILE[:3], MESSAGE_FILE[4], MESSAGE_FILE[3], *MESSAGE_FILE[5:]], [0], id="moved within a message"),
+        pytest.param([*MESSAGE_FILE[:4], *MESSAGE_FILE[5:], MESSAGE_FILE[4]], [0, 3], id="moved to another message"),
+        pytest.param([*ABOVE, *MESSAGES[3], *MESSAGES[1], *MESSAGES[0], *MESSAGES[2]], [], id="whole messages moved"),
+    ],
+)
+def test_a_message_that_only_lost_or_moved_a_paragraph_is_read_whole(tool, old, read):
+    """None of its paragraphs is changed, so all of them are marked for the reader."""
+    ran = tool.run(join(MESSAGE_FILE), join(old), "--title", "sea__messages")
+    assert ran.code == 0 and ran.counts == (0, len(read), len(read)) and ran.page_calls == []
+    places = [[number for number, text in enumerate(MESSAGE_FILE) if text in MESSAGES[message]] for message in read]
+    assert sorted(shown_in(brief) for brief in ran.calls) == places
+    assert not read or sorted(ran.marked(MESSAGE_FILE)) == sorted(text for message in read for text in MESSAGES[message])
+
+
 def test_a_message_of_a_doc_goes_on_after_a_google_code_block(tool):
     """A line in the block starts with ## and stands above the changed paragraph."""
     code = "lamp --on\n## No message\nlamp --off\n"
