@@ -68,6 +68,11 @@ def write_state(file: Path, state: LookState) -> None:
     write_file_atomically(file, json.dumps(asdict(state)) + "\n", 0o600)
 
 
+def hold_open(state: LookState, now: datetime) -> LookState:
+    """So that the next look shows the alert again: the hour in which this one may have stood there is no sleep of the Mac."""
+    return replace(state, told=False, last_look=(now + timedelta(seconds=ALERT_STAYS_S)).isoformat())
+
+
 def find_router(run: Runner) -> str | None:
     """The hardware address of the router that the Mac uses now, or None without a network. Its IP address is the same in many homes."""
     route = run(["route", "-n", "get", "default"], capture_output=True, text=True, timeout=COMMAND_TIMEOUT_S, check=False)
@@ -121,11 +126,14 @@ def run_ned_box_answer_check(file: Path, now: datetime, run: Runner, dry_run: bo
         if output_state == "told" and state.silent_since:
             try:
                 was_seen = show_alert(datetime.fromisoformat(state.silent_since), run)
-            except (OSError, RuntimeError, subprocess.TimeoutExpired):
-                write_state(file, replace(state, told=False))  # so that the next look tries again
+            except subprocess.TimeoutExpired:
+                write_state(file, hold_open(state, now))
+                raise
+            except (OSError, RuntimeError):
+                write_state(file, replace(state, told=False))
                 raise
             if not was_seen:  # the user may be asleep or away, so the next look shows it again
-                write_state(file, replace(state, told=False, last_look=(now + timedelta(seconds=ALERT_STAYS_S)).isoformat()))
+                write_state(file, hold_open(state, now))
     output = {"output_state": output_state, "dry_run": dry_run, "changed": True, "silent_since": state.silent_since}
     if dry_run:
         output["planned_actions"] = [f"update {file}", *(["show the alert"] if output_state == "told" else [])]

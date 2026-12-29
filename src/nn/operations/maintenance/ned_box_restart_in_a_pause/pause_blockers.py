@@ -103,21 +103,18 @@ class PauseLook:
             yield Blocker("hour_start", f"the first {HOUR_START_MINUTES} minutes of the hour")
 
     def find_working_sessions(self) -> Iterator[Blocker]:
-        agents = read_nn_agents_config(nn_agents_config_path(self.paths.home))["agents"]
         for session in self._open_sessions:
-            name, status = session.get("name"), session.get("status")
-            if name not in agents:
-                yield Blocker("session_of_no_agent", f"{name} ({status})")
+            agent, status = self._find_agent(session), session.get("status")
+            if agent is None:
+                yield Blocker("session_of_no_agent", f"{session.get('name')} ({status})")
             elif status != "idle":
-                yield Blocker(f"session_{status}", str(name))
+                yield Blocker(f"session_{status}", agent)
 
     def find_starting_and_parking_agents(self) -> Iterator[Blocker]:
         """NAME-park closes an agent right now. NAME-quiet-park and NAME-automatic-park only wait until it is quiet."""
-        agents = read_nn_agents_config(nn_agents_config_path(self.paths.home))["agents"]
-        # A session can have been renamed since, and then only its tmux field still says whose it is.
-        answering = {name for session in self._open_sessions for name in (session.get("name"), str(session.get("tmux")).partition(":")[0])}
+        answering = {self._find_agent(session) for session in self._open_sessions}
         for name in self._run("tmux", "list-sessions", "-F", "#{session_name}").splitlines():
-            if name in agents and name not in answering:
+            if name in self._agents and name not in answering:
                 yield Blocker("agent_starts", name)
             if name.endswith("-park") and not name.endswith(("-quiet-park", "-automatic-park")):
                 yield Blocker("agent_parks", name)
@@ -136,14 +133,14 @@ class PauseLook:
                 if any(event.kind is EventKind.USER and event.text.strip() for event in list_record_events(record))
             ]
             if times:
-                yield Blocker("user_writes", f"{session.get('name')} at {max(times).isoformat(timespec='minutes')}")
+                yield Blocker("user_writes", f"{self._find_agent(session) or session.get('name')} at {max(times).isoformat(timespec='minutes')}")
 
     def _list_recent_session_ids(self, session: dict[str, Any], since: datetime) -> list[str]:
         """The open session, and those of the same agent that ended since then. A crashed one has no end, only a successor that names it.
 
         After a /clear, the open session has an ID that isn't in the list, and the newest one there is the talk before it."""
         ids = {session["sessionId"]}
-        session_list = self.paths.agents / str(session.get("name")) / "session_list.jsonl"
+        session_list = self.paths.agents / str(self._find_agent(session)) / "session_list.jsonl"
         events = [json.loads(line) for line in session_list.read_text(encoding="utf-8").splitlines()] if session_list.is_file() else []
         for event in events:
             if event is events[-1] or datetime.fromisoformat(event["at"]) >= since:
@@ -191,7 +188,7 @@ class PauseLook:
                 continue
             for shell in self._children.get(connection.pid, []):
                 names = {name_program(process) for process in self._list_tree(shell)} - SHELLS
-                if names and "tmux" not in names:
+                if names - {"tmux"}:
                     yield Blocker("ssh_command" if "@notty" in connection.argv[0] else "user_shell", ", ".join(sorted(names))[:200])
 
     def find_jobs(self) -> Iterator[Blocker]:
@@ -212,6 +209,16 @@ class PauseLook:
         for what, who, why, mode, *_ in json.loads(self._run(*LIST_INHIBITORS))["data"][0]:
             if mode == "block" and "shutdown" in what.split(":"):
                 yield Blocker("hold", f"{who}: {why}"[:200])
+
+    @cached_property
+    def _agents(self) -> dict[str, Any]:
+        return read_nn_agents_config(nn_agents_config_path(self.paths.home))["agents"]
+
+    def _find_agent(self, session: dict[str, Any]) -> str | None:
+        """The named agent whose session it is. /branch and /rename change the name, and keep the old ones in formerNames."""
+        former = [str(name.get("name")) for name in session.get("formerNames") or []]
+        names = [str(session.get("name")), str(session.get("tmux")).partition(":")[0], *former]
+        return next((name for name in names if name in self._agents), None)
 
     @cached_property
     def _open_sessions(self) -> list[dict[str, Any]]:
