@@ -10,14 +10,15 @@ from __future__ import annotations
 import re
 import sys
 
+from nn.pinfo.doc_header__common import USE_LINE_START
 from nn.pinfo.docs_system.doc_header_sweep.doc_header_sweep import SPECIAL_SUBTYPES, Doc, extract_header_text
 from nn.pinfo.docs_system.doc_header_sweep.new_doc_check import find_linked_doc_ids
 
 RELATED_LINE = "related_line"
 LINK_FOR_CHANGING = "link_for_changing "  # followed by the title of the page that it leads to
 _FOR_CHANGING_ENDS = ("__HLD", "__deferred", "__contract", "__test_plan", "_risky_cases__list")
-_RELATED_RE = re.compile(r"^\W*Related:", re.IGNORECASE | re.MULTILINE)
-_LINE_FOR_USERS_RE = re.compile(r"^\W*(?:Read to use|To use or change [^:\n]{1,80}, read):.*", re.IGNORECASE | re.MULTILINE)
+_RELATED_RE = re.compile(r"(?<!\w)Related:")  # some headers have it on the Parent line
+_LINE_FOR_USERS_RE = re.compile(rf"^\W*(?:{USE_LINE_START}):.*", re.IGNORECASE | re.MULTILINE)
 
 
 def find_link_line_problems(doc: Doc, markdown: str, docs: dict[str, Doc]) -> list[str]:
@@ -52,7 +53,7 @@ def build_link_line_message(problems: list[tuple[Doc, str]]) -> str:
                 "Keep the wording that the page has. If it has neither line yet, use the wording of the system's __AA page."
             ),
             (
-                "Header lines may be edited directly, also on a #suggest page. The rule is in docs_system__AA, section 5. "
+                "Header lines may be edited directly, also on a #suggest page, but on AGENTS only suggest the change. The rule is in docs_system__AA, section 5. "
                 "Each case is reported once. If a page is listed by mistake, tell docs_manager."
             ),
         ]

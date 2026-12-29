@@ -179,6 +179,21 @@ def write_doc_owners(
             owner = doc.drive_owner if doc.drive_owner in config.named_agents else PROBLEM_RECIPIENT
             by_owner.setdefault(owner, []).extend((doc, kind) for kind in link_problems[doc.doc_id] if kind not in told[doc.doc_id])
         messages += [(owner, build_link_line_message(problems), problems) for owner, problems in sorted(by_owner.items()) if problems]
+
+        saved = old
+
+        def save_records() -> None:
+            nonlocal saved
+            new = DocRecords(read, {doc_id: list(kinds) for doc_id, kinds in told.items() if kinds})
+            if dry_run or new == saved:
+                return
+            try:
+                write_file_atomically(state_path, json.dumps(vars(new), indent=1, sort_keys=True) + "\n", 0o600)
+                saved = new
+            except OSError as error:
+                reasons.append(f"Couldn't save {state_path}: {error}. The owners were written; the next run may repeat a message.")
+
+        save_records()
         told_now = 0
         for recipient, text, problems in messages:
             if not dry_run and (failure := send(recipient, text)):
@@ -187,12 +202,7 @@ def write_doc_owners(
             told_now += len(problems)
             for doc, kind in problems:
                 told[doc.doc_id].append(kind)
-        new = DocRecords(read, {doc_id: kinds for doc_id, kinds in told.items() if kinds})
-        if not dry_run and new != old:
-            try:
-                write_file_atomically(state_path, json.dumps(vars(new), indent=1, sort_keys=True) + "\n", 0o600)
-            except OSError as error:
-                reasons.append(f"Couldn't save {state_path}: {error}. The owners were written; the next run may repeat a message.")
+            save_records()  # after each message, so that a run that is stopped repeats at most one
     return {
         "output_state": "error" if reasons else "refused" if output["refused"] else "done",
         "changed": bool(output["written"]) or bool(told_now),

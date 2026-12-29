@@ -29,10 +29,9 @@ DOC_TAGS = (
     "#writers_own_notes",
 )
 # How the two lines of links to other pages may start (docs_system__AA, section 5). While both wordings are tested, each is valid.
-LINK_LINE_STARTS = (
-    r"Read to use|Read to change|To use or change [^:\n]{1,80}, read"
-    r"|To change how [^:\n]{1,80} itself works \(its rules, code or tests\), also read"
-)
+USE_LINE_START = r"Read to use|To use or change [^:\n]{1,60}, read"
+CHANGE_LINE_START = r"Read to change|To change how [^:\n]{1,60} itself works \(its rules, code or tests\), also read"
+LINK_LINE_STARTS = f"{USE_LINE_START}|{CHANGE_LINE_START}"
 _FIELD_LINE_RE = re.compile(rf"^\W*(?:Parent|Index|Owner|Exports To|Status|Related|{LINK_LINE_STARTS}):", re.IGNORECASE)
 _MAX_LINES_BEFORE_RULE = 8
 _MAX_LINES_BEFORE_TAG_LINE = 4  # further down, a line of only tags may belong to a part of the doc

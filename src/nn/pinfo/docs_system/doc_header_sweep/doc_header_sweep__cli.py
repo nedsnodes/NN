@@ -75,8 +75,8 @@ def check_arguments(parser: argparse.ArgumentParser, args: argparse.Namespace) -
         parser.error("--dry_run, --post_problems and --check_new_docs go with --apply; the report never writes")
 
 
-def send_sweep_message(recipient: str, text: str, run_message: Callable[..., subprocess.CompletedProcess]) -> str | None:
-    outcome = run_send_named_agent_message(TOOL_NAME, recipient, text, run_message)
+def send_sweep_message(recipient: str, text: str, run_message: Callable[..., subprocess.CompletedProcess], *, can_wait: bool) -> str | None:
+    outcome = run_send_named_agent_message(TOOL_NAME, recipient, text, run_message, can_wait=can_wait)
     return None if outcome.reached else outcome.problem
 
 
@@ -93,13 +93,16 @@ def run_doc_header_sweep_cli(
     started = now()
 
     def send(recipient: str, text: str) -> str | None:
-        return send_sweep_message(recipient, text, run_message)
+        return send_sweep_message(recipient, text, run_message, can_wait=False)
+
+    def send_can_wait(recipient: str, text: str) -> str | None:
+        return send_sweep_message(recipient, text, run_message, can_wait=True)
 
     try:
         config = load_doc_header_sweep_config(args.agents_config, args.export_config)
         run = wait_out_quota(runner or make_subprocess_runner(resolve_nn_gdocs_bin(args.nn_gdocs_bin), config.export.account), sleep)
         if args.apply:
-            output = write_doc_owners(run, config, args.state, send, dry_run=args.dry_run)
+            output = write_doc_owners(run, config, args.state, send_can_wait, dry_run=args.dry_run)
         else:
             fields = tuple(name for name in HEADER_FIELDS if not args.field or name in args.field)
             output = sweep_doc_headers(run, config, fields)
