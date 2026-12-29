@@ -35,7 +35,7 @@ PROGRAM = "open_doc_on_mac"
 _EXIT_BY_STATE = {"opened": 0, "refused": 1, "not_opened": 2, "error": 2}
 
 
-def open_doc(url: str, dry_run: bool = False) -> dict[str, object]:
+def open_doc_on_mac(url: str, dry_run: bool = False) -> dict[str, object]:
     """Send the document ID in one link; return the JSON result, whose output_state is opened, refused, not_opened or error."""
     # What follows the ID in a link is dropped; anything that isn't a Docs link is left for the check to refuse.
     doc_id = re.sub(r"^https://docs\.google\.com/document/(?:u/\d+/)?d/([^/?#]+)([/?#].*)?", r"\1", url)
@@ -81,7 +81,7 @@ def main(argv: Sequence[str] | None = None, *, out: TextIO = sys.stdout, err: Te
         print(f"{PROGRAM}: usage: {PROGRAM} [--dry-run] URL, one quoted Google Docs link", file=err)
         return 2
     try:
-        result = open_doc(arguments[0], dry_run)
+        result = open_doc_on_mac(arguments[0], dry_run)
     except Exception as exc:  # noqa: BLE001 - top-level CLI boundary (NN Tool Writing__runbook §3)
         result = {"output_state": "error", "url": arguments[0], "reasons": [f"unexpected error ({type(exc).__name__}): {exc}"]}
     if result["output_state"] != "opened":

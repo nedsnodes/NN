@@ -13,6 +13,7 @@ Usage (from any agent session on ned-box):
     sudo -n -u nn-merge-gate /usr/local/bin/nn-merge-gate review_replay NUMBER --head SHA [--effort LEVEL] [--repo OWNER/REPO]
     sudo -n -u nn-merge-gate /usr/local/bin/nn-merge-gate validate_app_keys [ROLE]
     sudo -n -u nn-merge-gate /usr/local/bin/nn-merge-gate validate_agy_sign_in
+    sudo -n -u nn-merge-gate /usr/local/bin/nn-merge-gate store_codex_token [--dry-run] < TOKEN_FILE    (only the user runs this one)
     sudo -n -u nn-merge-gate /usr/local/bin/nn-merge-gate store_agy_token [--dry-run] < TOKEN_FILE    (only the user runs this one)
 Old names still work, because running sessions and some programs use them: review for claude_review, needed-reviews for
 run_reviews, and the other names with - for _.
@@ -31,11 +32,11 @@ Each run:
   4. Runs the tool there with python -P, with a clean environment (HOME, PATH, LANG; no GH_TOKEN, GITHUB_TOKEN or
      GH_HOST, whatever sudo passes): pull_request_mini_agent_review,
      pull_request_merge --app nn-merge, pull_request_mini_agent_review --review_past_commit (review_replay: how deeply the gate's own claude and
-     login review a commit at a given effort; it posts and logs nothing), pull_request_second_family_review (codex_review: with
+     login review a commit at a given effort; it posts nothing and adds nothing to the review log), pull_request_second_family_review (codex_review: with
      the token in MERGE_GATE_CODEX_TOKEN_FILE and the gate's own codex login in ~/.codex; agy_review: with the token in
      MERGE_GATE_AGY_TOKEN_FILE and the gate's own agy sign-in, which agy finds and checks itself), pull_request_needed_reviews (which decides which reviews the PR needs now and
-     starts each by calling this launcher, so each has a run, lock and login of its own), github_account_token_store (which reads nn-agy's new token from the launcher's
-     stdin and writes MERGE_GATE_AGY_TOKEN_FILE), or merge_gate_app_keys_validate. The tool's output and exit code pass through.
+     starts each by calling this launcher, so each has a run, lock and login of its own), github_account_token_store (store_codex_token and store_agy_token: it reads the
+     account's new token from the launcher's stdin and writes MERGE_GATE_CODEX_TOKEN_FILE or MERGE_GATE_AGY_TOKEN_FILE), or merge_gate_app_keys_validate. The tool's output and exit code pass through.
   5. Removes the worktree.
 When an agent stops its merge command, sudo passes the SIGTERM on to this launcher, which passes it on to the merge tool:
 the merge ends if it hasn't begun to merge, and the launcher waits for it. The other commands' tools go on without the
@@ -82,6 +83,7 @@ MERGE_GATE_TIMEOUT_S = {
     "run_reviews": 7500,  # it may run a review twice, each for up to its own limit above
     "validate_app_keys": 300,
     "validate_agy_sign_in": 60,
+    "store_codex_token": 300,
     "store_agy_token": 300,
 }
 MERGE_GATE_SETUP_TIMEOUT_S = 600
@@ -93,6 +95,11 @@ MERGE_GATE_CLAUDE_SIGN_IN_FILE = Path(".claude") / ".credentials.json"
 MERGE_GATE_CODEX_TOKEN_FILE = Path(".config") / "nn-codex" / "github-token"
 # The same for nn-agy's token.
 MERGE_GATE_AGY_TOKEN_FILE = Path(".config") / "nn-agy" / "github-token"
+# Each command that stores a GitHub user's new token: the user and its token's file.
+MERGE_GATE_TOKEN_STORES = {
+    "store_codex_token": ("nn-codex", MERGE_GATE_CODEX_TOKEN_FILE),
+    "store_agy_token": ("nn-agy", MERGE_GATE_AGY_TOKEN_FILE),
+}
 # How agy's last line starts when it has no sign-in or Google rejects it (agy 1.6.4). When it can't reach Google, it says "could not verify" instead.
 MERGE_GATE_AGY_NOT_SIGNED_IN = "Error: not signed in"
 # Each second-family review: its reviewer, the login files it needs (its GitHub token first), and what they are. agy's
@@ -150,7 +157,8 @@ def build_merge_gate_parser() -> MergeGateArgumentParser:
         allow_abbrev=False,
         description="Exit code: the tool's own (claude_review: 0 approve, 1 changes requested or not reviewed; merge: 0 merged, 1 blocked; "
         "codex_review and agy_review: 0 approve, 1 changes requested or not reviewed; run_reviews: 0 all approve or, with --dry-run, planned, 1 changes requested, incomplete, not open or too large; review_replay: 0 answered; validate_app_keys: 0 valid, 1 invalid; "
-        "validate_agy_sign_in: 0 signed in, 1 not signed in; store_agy_token: 0 stored, 1 refused), or 2 on error. " + __doc__.split("\n\n")[0],
+        "validate_agy_sign_in: 0 signed in, 1 not signed in; store_codex_token and store_agy_token: 0 stored, 1 refused), or 2 on error. "
+        + __doc__.split("\n\n")[0],
     )
     sub = parser.add_subparsers(dest="subcommand", required=True, parser_class=MergeGateArgumentParser)
     for name, what in (
@@ -164,7 +172,9 @@ def build_merge_gate_parser() -> MergeGateArgumentParser:
         p.add_argument("number", type=int, help="PR number")
         p.add_argument("--repo", default=MERGE_GATE_REPO, choices=(MERGE_GATE_REPO,), help="the only repo the gate serves")
         p.add_argument("--dry-run", action="store_true", help="say what the tool would do; post and merge nothing")
-    p = sub.add_parser("review_replay", help="review one commit of a PR to measure the reviewer; posts and logs nothing", allow_abbrev=False)
+    p = sub.add_parser(
+        "review_replay", help="review one commit of a PR to measure the reviewer; posts nothing and adds nothing to the review log", allow_abbrev=False
+    )
     p.add_argument("number", type=int, help="PR number, open or merged")
     p.add_argument("--head", required=True, metavar="SHA", help="the commit to review (full SHA)")
     p.add_argument("--effort", choices=MERGE_GATE_EFFORTS, help="claude's effort (default: claude's own default)")
@@ -172,8 +182,9 @@ def build_merge_gate_parser() -> MergeGateArgumentParser:
     p = sub.add_parser("validate_app_keys", help="mint each gate App's token to show its key works (read-only)", allow_abbrev=False)
     p.add_argument("role", nargs="?", choices=MERGE_GATE_ROLES, help="one App (default: both)")
     sub.add_parser("validate_agy_sign_in", help="ask agy whether the gate's agy sign-in still works (read-only)", allow_abbrev=False)
-    p = sub.add_parser("store_agy_token", help="store the nn-agy token given on stdin, once GitHub accepts it; only the user runs this", allow_abbrev=False)
-    p.add_argument("--dry-run", action="store_true", help="check the token with GitHub, but store nothing")
+    for name, (account, _token_file) in MERGE_GATE_TOKEN_STORES.items():
+        p = sub.add_parser(name, help=f"store the {account} token given on stdin, once GitHub accepts it; only the user runs this", allow_abbrev=False)
+        p.add_argument("--dry-run", action="store_true", help="check the token with GitHub, but store nothing")
     return parser
 
 
@@ -216,8 +227,9 @@ def build_merge_gate_tool_command(args: argparse.Namespace, worktree: Path, home
         return [*python, "nn.design_to_main.merge.pull_request_merge", args.repo, str(args.number), "--app", "nn-merge", *dry_run]
     if args.subcommand == "run_reviews":
         return [*python, "nn.design_to_main.code_review.pull_request_needed_reviews", str(args.number), "--repo", args.repo, *dry_run]
-    if args.subcommand == "store_agy_token":
-        return [*python, "nn.identity_and_security.github_account_token_store", *dry_run, "--token_file", str(home / MERGE_GATE_AGY_TOKEN_FILE), "nn-agy"]
+    if args.subcommand in MERGE_GATE_TOKEN_STORES:
+        account, token_file = MERGE_GATE_TOKEN_STORES[args.subcommand]
+        return [*python, "nn.identity_and_security.github_account_token_store", *dry_run, "--token_file", str(home / token_file), account]
     return [*python, "nn.design_to_main.merge.merge_gate.merge_gate_app_keys_validate", *([args.role] if args.role else [])]
 
 
@@ -258,7 +270,7 @@ def build_merge_gate_lock_name(args: argparse.Namespace) -> str:
 
 def run_merge_gate_setup_step(runner: Runner, cmd: list[str], env: dict[str, str], what: str) -> subprocess.CompletedProcess:
     try:
-        # The launcher's stdin is for the tool alone: store_agy_token's holds a token.
+        # The launcher's stdin is for the tool alone: that of store_codex_token and store_agy_token holds a token.
         done = runner(cmd, env=env, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=MERGE_GATE_SETUP_TIMEOUT_S, check=False)
     except (OSError, subprocess.TimeoutExpired) as exc:
         raise MergeGateError(f"couldn't {what}: {type(exc).__name__}: {exc}") from None
@@ -399,7 +411,7 @@ def run_merge_gate_launch(argv: list[str] | None = None, runner: Runner = subpro
 
 
 if __name__ == "__main__":
-    # Only merge: in a new group, store_agy_token couldn't read the token from the user's terminal.
+    # Only merge: in a new group, store_codex_token and store_agy_token couldn't read the token from the user's terminal.
     if sys.argv[1:2] == ["merge"] and os.getpgrp() != os.getpid():
         os.setpgid(0, 0)  # so that pass_merge_stop_on reaches no other launcher that the same shell started
     sys.exit(run_merge_gate_launch())
