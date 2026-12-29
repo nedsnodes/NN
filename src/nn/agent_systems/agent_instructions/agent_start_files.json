@@ -3,8 +3,7 @@
     "nn-leader": [
       {"file": "NN__AA.md"},
       {"file": "src/nn/common/docs/NN_principles.md"},
-      {"file": "src/nn/pinfo/glossaries/docs/NN_glossary.md"},
-      {"file": "src/nn/pinfo/naming__AA.md"}
+      {"file": "src/nn/pinfo/glossaries/docs/NN_glossary.md"}
     ],
     "test_manager": [
       {"file": "NN__AA.md"},
@@ -19,8 +18,7 @@
           "Let agents act, and put right what breaks a rule"
         ]
       },
-      {"file": "src/nn/pinfo/glossaries/docs/NN_glossary.md"},
-      {"file": "src/nn/pinfo/naming__AA.md"}
+      {"file": "src/nn/pinfo/glossaries/docs/NN_glossary.md"}
     ],
     "test_coder": [
       {"file": "NN__AA.md"},
@@ -35,8 +33,7 @@
           "Let agents act, and put right what breaks a rule"
         ]
       },
-      {"file": "src/nn/pinfo/glossaries/docs/NN_glossary.md"},
-      {"file": "src/nn/pinfo/naming__AA.md"}
+      {"file": "src/nn/pinfo/glossaries/docs/NN_glossary.md"}
     ],
     "coder": [
       {"file": "NN__AA.md"},
@@ -52,20 +49,17 @@
           "Let agents act, and put right what breaks a rule"
         ]
       },
-      {"file": "src/nn/pinfo/glossaries/docs/NN_glossary.md"},
-      {"file": "src/nn/pinfo/naming__AA.md"}
+      {"file": "src/nn/pinfo/glossaries/docs/NN_glossary.md"}
     ],
     "manager": [
       {"file": "NN__AA.md"},
       {"file": "src/nn/common/docs/NN_principles.md"},
-      {"file": "src/nn/pinfo/glossaries/docs/NN_glossary.md"},
-      {"file": "src/nn/pinfo/naming__AA.md"}
+      {"file": "src/nn/pinfo/glossaries/docs/NN_glossary.md"}
     ],
     "other": [
       {"file": "NN__AA.md"},
       {"file": "src/nn/common/docs/NN_principles.md"},
-      {"file": "src/nn/pinfo/glossaries/docs/NN_glossary.md"},
-      {"file": "src/nn/pinfo/naming__AA.md"}
+      {"file": "src/nn/pinfo/glossaries/docs/NN_glossary.md"}
     ]
   }
 }
