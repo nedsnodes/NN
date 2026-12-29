@@ -1,5 +1,7 @@
 """Tell the owner of each task in agent_tasks__list when the date, pull request or other task that it waited for is over.
 
+It also sends the messages between agents that have waited a day for a prompt of their receiver.
+
 Usage:
     uv run --project ~/NN python -m nn.agent_systems.agent_tasks.agent_task_waits_check [--dry-run]
 
@@ -8,6 +10,10 @@ in its #blocked_by have come, all its pull requests are merged or closed, all it
 table, and nothing else there blocks it. Its owner then gets a message, which starts a parked agent, and after that the program
 sets the cell to none. An entry that can't be right is reported to the owner once. The promises are in agent_systems__contract,
 section 16, and the design in agent_waits__HLD.
+
+A message that send_named_agent_message --can_wait kept waits for its receiver's next prompt. Once one has waited 24 hours, all of that
+agent's waiting messages go out as one ordinary message (agent_systems__contract, section 17). This works also when the task rows can't be
+read. An agent gets at most one message in a run, and none for an hour after one failed, whichever of the two kinds it was.
 
 ~/.local/state/agent_task_waits_check/state.json holds what one run must tell the next: see WaitsState.
 """
@@ -37,6 +43,16 @@ from nn.agent_systems.agent_tasks.agent_tasks_next_unblocked_find.agent_tasks_ne
 )
 from nn.agent_systems.mini_agents.mini_agent_start.mini_agent_start import NN_GDOCS_DEFAULT_BIN
 from nn.agent_systems.named_agents.send_named_agent_message import run_send_named_agent_message
+from nn.agent_systems.named_agents.waiting_messages__common import (
+    AGENTS_STATE_FOLDER,
+    NN_LEADER,
+    WAITING_MESSAGES_FOLDER_NAME,
+    WaitingMessage,
+    keep_message,
+    log_delivery,
+    read_waiting_messages,
+    take_message,
+)
 from nn.common.atomic_file_write__common import write_file_atomically
 from nn.common.command_frame__common import COULD_NOT_ANSWER_EXIT_CODE, ToolArgumentParser, print_tool_output
 from nn.common.nn_agents_config__common import NnAgentsConfigError, nn_agents_config_path, read_nn_agents_config
@@ -48,6 +64,7 @@ FALLBACK_RECIPIENT = "agent_systems_manager"  # for a row whose owner no program
 REPOSITORY = "nedsnodes/NN"
 GH_TIMEOUT_S = 30
 WAIT_AFTER_FAILED_MESSAGE = timedelta(hours=1)
+LONGEST_WAIT_FOR_A_PROMPT = timedelta(hours=24)
 ROW_IS_GONE = "its row is gone"
 CELL_OVERTAKEN = {  # by nn-gdocs's status: what somebody did between this run's read and its write
     "expect_mismatch": "somebody changed #blocked_by first, so it was left alone",
@@ -61,6 +78,7 @@ Runner = Callable[..., subprocess.CompletedProcess]
 class AgentTaskWaitsCheckPaths:
     config: Path = field(default_factory=nn_agents_config_path)
     state_folder: Path = Path.home() / ".local" / "state" / TOOL_NAME
+    agents_state_folder: Path | None = None  # where messages wait for a prompt; None: leave them alone
 
     @property
     def state_file(self) -> Path:
@@ -138,36 +156,22 @@ def plan_cell_clear(task: AgentTask) -> str:
 
 
 @dataclass
-class WaitsCheck:
-    """One run: the table and the state as they were read, and the output as it grows."""
+class CheckRun:
+    """One run: the config and the state as they were read, the output as it grows, and the messages that go out."""
 
     paths: AgentTaskWaitsCheckPaths
     now: datetime
     dry_run: bool
     run: Runner
     output: dict[str, Any]
-    doc_id: str
     agents: dict[str, Any]
     state: WaitsState
-    table: AgentTasksTable
+    messaged: set[str] = field(default_factory=set)  # who got a message in this run, or would get one, or may have
 
     def __post_init__(self) -> None:
-        self.rows = [*self.table.tasks, *self.table.tasks_with_bad_blockers]
-        self.open_rows = [task for task in self.rows if task.state not in AGENT_TASK_CLOSED_STATES]
-        told_as_wrong = {error for task in self.open_rows for error in task.blocker_errors}
-        self.output["warnings"] += [error for error in self.table.errors if error not in told_as_wrong]
-        self.by_id = {task.task_id: task for task in self.table.tasks}
-
-    def forget_what_is_over(self) -> None:
-        """Drop the state of rows that are gone or whose cell was changed, and of messages that failed long enough ago."""
-        cells = {task.task_id: task.blocked_by_cell for task in self.rows}
-        in_table = cells.keys() | self.table.bad_ids  # the cell of a row that breaks another rule isn't known
-        state = self.state
-        state.cells_to_clear = {task_id: cell for task_id, cell in state.cells_to_clear.items() if task_id in in_table and cells.get(task_id, cell) == cell}
-        state.cells_told_wrong = {task_id: told for task_id, told in state.cells_told_wrong.items() if task_id in in_table}
-        state.failed_messages = {
+        self.state.failed_messages = {
             recipient: failed_at
-            for recipient, failed_at in state.failed_messages.items()
+            for recipient, failed_at in self.state.failed_messages.items()
             if self.now - datetime.fromisoformat(failed_at) < WAIT_AFTER_FAILED_MESSAGE
         }
 
@@ -176,12 +180,63 @@ class WaitsCheck:
         if not self.paths.state_file.exists() or self.paths.state_file.read_text(encoding="utf-8") != text:
             write_file_atomically(self.paths.state_file, text, 0o600)
 
+    def find_recipient(self, name: str) -> str:
+        return name if name in self.agents else FALLBACK_RECIPIENT
+
+    def may_message(self, recipient: str, about: str) -> bool:
+        """Whether no message to recipient failed in the last hour; if one did, warn that what about names waits."""
+        failed_at = self.state.failed_messages.get(recipient)
+        if failed_at:
+            self.output["warnings"].append(f"{about}: a message to {recipient} failed at {failed_at}, so none is sent to it for an hour after that")
+        return not failed_at
+
+    def send(self, recipient: str, about: str, text: str) -> bool:
+        """Message recipient; if it isn't sure that it was sent, note the failure and return False. The caller saves the state."""
+        self.messaged.add(recipient)
+        problem = run_send_named_agent_message(TOOL_NAME, recipient, text, self.run).problem
+        if problem:
+            self.state.failed_messages[recipient] = self.now.isoformat()
+            self.output["reasons"].append(f"{recipient} may not have been told about {about}: {problem}")
+        else:
+            self.output["changed"] = True
+        return not problem
+
+    def plan(self, recipient: str, action: str) -> None:
+        self.messaged.add(recipient)
+        self.output["changed"] = True
+        self.output["planned_actions"].append(action)
+
+
+@dataclass
+class WaitsCheck:
+    """The part of a run that is about the task rows: the table as it was read."""
+
+    check_run: CheckRun
+    doc_id: str
+    table: AgentTasksTable
+
+    def __post_init__(self) -> None:
+        self.output, self.state = self.check_run.output, self.check_run.state
+        self.rows = [*self.table.tasks, *self.table.tasks_with_bad_blockers]
+        self.open_rows = [task for task in self.rows if task.state not in AGENT_TASK_CLOSED_STATES]
+        told_as_wrong = {error for task in self.open_rows for error in task.blocker_errors}
+        self.output["warnings"] += [error for error in self.table.errors if error not in told_as_wrong]
+        self.by_id = {task.task_id: task for task in self.table.tasks}
+
+    def forget_what_is_over(self) -> None:
+        """Drop the state of rows that are gone or whose cell was changed."""
+        cells = {task.task_id: task.blocked_by_cell for task in self.rows}
+        in_table = cells.keys() | self.table.bad_ids  # the cell of a row that breaks another rule isn't known
+        state = self.state
+        state.cells_to_clear = {task_id: cell for task_id, cell in state.cells_to_clear.items() if task_id in in_table and cells.get(task_id, cell) == cell}
+        state.cells_told_wrong = {task_id: told for task_id, told in state.cells_told_wrong.items() if task_id in in_table}
+
     def ask_pull_request_states(self, tasks: list[AgentTask]) -> dict[int, str]:
         """The state of each pull request that these rows wait for, without those that GitHub couldn't be asked about."""
         states = {}
         for number in sorted({number for task in tasks for blocker in task.blocked_by if (number := read_pull_request_blocker(blocker)) is not None}):
             try:
-                states[number] = ask_pull_request_state(number, self.run)
+                states[number] = ask_pull_request_state(number, self.check_run.run)
             except ValueError as error:
                 self.output["reasons"].append(f"GitHub couldn't be asked about PR-{number}, so the rows that wait for it stay as they are: {error}")
         return states
@@ -190,7 +245,7 @@ class WaitsCheck:
         def has_come(blocker: str) -> bool:
             """False for user, event and an open task."""
             date, number = read_date_blocker(blocker), read_pull_request_blocker(blocker)
-            return date <= self.now if date else number is not None and pull_requests[number] != "open"
+            return date <= self.check_run.now if date else number is not None and pull_requests[number] != "open"
 
         return bool(task.blocked_by) and all(map(has_come, find_open_blockers(task, self.by_id, self.table.bad_ids)))
 
@@ -224,49 +279,43 @@ class WaitsCheck:
                     if pull_requests[number] == "unknown"
                 ),
             ]
-            recipient = task.owner if task.owner in self.agents else FALLBACK_RECIPIENT
+            recipient = self.check_run.find_recipient(task.owner)
             if errors:
                 if task.blocked_by_cell not in self.state.cells_told_wrong.get(task.task_id, []):
                     wrong.setdefault(recipient, {})[task.task_id] = errors
             elif self.is_due(task, pull_requests):
                 due.setdefault(recipient, []).append(task)
                 self.output["due"].append(task.task_id)
-        if not self.dry_run:
-            self.save_state()  # before a message goes out, so that a folder that can't be written stops the run first
+        if not self.check_run.dry_run:
+            self.check_run.save_state()  # before a message goes out, so that a folder that can't be written stops the run first
         for recipient in dict.fromkeys([*due, *wrong]):
             self.tell(recipient, due.get(recipient, []), wrong.get(recipient, {}), pull_requests)
         self.clear_cells()
 
     def tell(self, recipient: str, due: list[AgentTask], wrong: dict[str, list[str]], pull_requests: dict[int, str]) -> None:
         task_ids = [*(task.task_id for task in due), *wrong]
-        if failed_at := self.state.failed_messages.get(recipient):
-            self.output["warnings"].append(
-                f"{', '.join(task_ids)}: a message to {recipient} failed at {failed_at}, so none is sent to it for an hour after that"
-            )
+        about = ", ".join(task_ids)
+        if not self.check_run.may_message(recipient, about):
             return
-        if self.dry_run:
-            self.output["changed"] = True
-            self.output["planned_actions"] += [f"message {recipient} about {', '.join(task_ids)}", *map(plan_cell_clear, due)]
+        if self.check_run.dry_run:
+            self.check_run.plan(recipient, f"message {recipient} about {about}")
+            self.output["planned_actions"] += map(plan_cell_clear, due)
             return
         rows = {task.task_id: task for task in self.rows}
         text = build_message(recipient, {task.task_id: self.describe_ended_waits(task, pull_requests) for task in due}, wrong, rows)
-        if problem := run_send_named_agent_message(TOOL_NAME, recipient, text, self.run).problem:
-            self.state.failed_messages[recipient] = self.now.isoformat()
-            self.output["reasons"].append(f"{recipient} may not have been told about {', '.join(task_ids)}: {problem}")
-        else:
+        if self.check_run.send(recipient, about, text):
             self.state.cells_to_clear |= {task.task_id: task.blocked_by_cell for task in due}
             for task_id in wrong:
                 self.state.cells_told_wrong.setdefault(task_id, []).append(rows[task_id].blocked_by_cell)
             self.output["told"] += task_ids
-            self.output["changed"] = True
-        self.save_state()
+        self.check_run.save_state()
 
     def clear_cells(self) -> None:
         for task in self.open_rows:
             cell = self.state.cells_to_clear.get(task.task_id)
             if cell is None:
                 continue
-            if self.dry_run:
+            if self.check_run.dry_run:
                 self.output["changed"] = True
                 self.output["planned_actions"].append(plan_cell_clear(task))
                 continue
@@ -283,8 +332,8 @@ class WaitsCheck:
                 del self.state.cells_to_clear[task.task_id]
                 self.output["cleared"].append(task.task_id)
                 self.output["changed"] = True
-        if not self.dry_run:
-            self.save_state()
+        if not self.check_run.dry_run:
+            self.check_run.save_state()
 
     def set_cell_to_none(self, task_id: str, cell: str) -> None:
         change = {"op": "table_cell_set", "row_key": task_id, "column": "#blocked_by", "text": "none", "expect": cell}
@@ -292,24 +341,99 @@ class WaitsCheck:
             json.dump([change], file)
             file.flush()
             try:
-                run_nn_gdocs(["doc_change_list_apply", self.doc_id, "--changes", file.name], account="claude", nn_gdocs=NN_GDOCS_DEFAULT_BIN, run=self.run)
+                run_nn_gdocs(
+                    ["doc_change_list_apply", self.doc_id, "--changes", file.name], account="claude", nn_gdocs=NN_GDOCS_DEFAULT_BIN, run=self.check_run.run
+                )
             except NnGdocsError as error:
                 if error.exit_code != 0:  # with exit 0 the cell is set, whatever was printed
                     raise
 
 
+def check_task_rows(check_run: CheckRun, doc_id: object) -> None:
+    if not isinstance(doc_id, str):
+        raise NnAgentsConfigError(f"{check_run.paths.config} needs {AGENT_TASKS_CONFIG_KEY}, the ID of agent_tasks__list")
+    text = run_nn_gdocs(["read", doc_id, "--link_addresses"], account="claude", nn_gdocs=NN_GDOCS_DEFAULT_BIN, run=check_run.run)["text"]
+    WaitsCheck(check_run, doc_id, read_agent_tasks_table(text)).check()
+
+
+def build_waiting_messages_text(recipient: str, messages: list[WaitingMessage]) -> str:
+    """messages: by the agent that they were for, oldest first."""
+    lines = ["These messages from other agents could wait for a prompt of their receiver, but none came for a day. The user didn't type them."]
+    if former := sorted({message.recipient for message in messages} - {recipient}):
+        lines.append(
+            f"Those marked as for {' or '.join(former)} come to you because no agent has that name now. "
+            "Pass on what still matters to whoever has that agent's work."
+        )
+    for message in messages:
+        mark = "" if message.recipient == recipient else f"--- For {message.recipient}:\n"
+        lines.append(f"{mark}{message.show_whole()}")
+    return "\n\n".join(lines)
+
+
+def send_waiting_messages(check_run: CheckRun, agents_state_folder: Path) -> None:
+    """Send each agent on ned-box its waiting messages, if one has waited a day."""
+    due: dict[str, list[WaitingMessage]] = {}  # by recipient
+    for folder in sorted((agents_state_folder / WAITING_MESSAGES_FOLDER_NAME).glob("*")):
+        if folder.name == NN_LEADER:  # no program can message it, and it gets prompts all day
+            continue
+        messages, problems = read_waiting_messages(agents_state_folder, folder.name)
+        check_run.output["warnings"] += problems
+        if messages and check_run.now - messages[0].kept_at >= LONGEST_WAIT_FOR_A_PROMPT:
+            due.setdefault(check_run.find_recipient(folder.name), []).extend(messages)
+    if not check_run.dry_run:
+        check_run.save_state()  # before a message goes out, as for the task rows
+    for recipient, messages in due.items():
+        names = list(dict.fromkeys(message.recipient for message in messages))
+        about = f"the waiting messages for {', '.join(names)}"
+        if recipient in check_run.messaged or not check_run.may_message(recipient, about):
+            continue
+        if check_run.dry_run:
+            check_run.plan(recipient, f"message {recipient} with {about}")
+            continue
+        send_to_recipient(check_run, agents_state_folder, recipient, about, messages)
+
+
+def send_to_recipient(check_run: CheckRun, agents_state_folder: Path, recipient: str, about: str, messages: list[WaitingMessage]) -> None:
+    """Take messages out of waiting first, because the send causes a prompt, at which the hook would add them too."""
+    taken: list[WaitingMessage] = []
+    is_sent = False
+    try:
+        for message in messages:
+            if take_message(message):
+                taken.append(message)
+        if not taken:  # a prompt has just delivered them all
+            return
+        is_sent = check_run.send(recipient, about, build_waiting_messages_text(recipient, taken))
+    finally:
+        if not is_sent:
+            for message in taken:
+                keep_message(message)
+    check_run.save_state()
+    if is_sent:
+        check_run.output["waiting_sent"] += dict.fromkeys(message.recipient for message in taken)
+        for message in taken:
+            check_run.output["warnings"] += log_delivery(agents_state_folder, message, "after_a_day", check_run.now)
+
+
 def run_agent_task_waits_check(paths: AgentTaskWaitsCheckPaths, now: datetime, dry_run: bool = False, run: Runner = subprocess.run) -> dict[str, Any]:
-    """Tell the owners of the rows whose wait is over, or with dry_run only find them. Return the output, with the exit code."""
+    """Tell the owners of the rows whose wait is over, and send the messages that waited a day, or with dry_run only find both.
+
+    Return the output, with the exit code.
+    """
     output: dict[str, Any] = {"output_state": "nothing_to_do", "dry_run": dry_run, "changed": False, "due": [], "told": [], "cleared": []}
-    output |= {"reasons": [], "warnings": []} | ({"planned_actions": []} if dry_run else {})
+    output |= {"waiting_sent": [], "reasons": [], "warnings": []} | ({"planned_actions": []} if dry_run else {})
     try:
         config = read_nn_agents_config(paths.config)
-        doc_id, agents = config.get(AGENT_TASKS_CONFIG_KEY), config.get("agents")
-        if not isinstance(doc_id, str) or not isinstance(agents, dict):
-            raise NnAgentsConfigError(f"{paths.config} needs {AGENT_TASKS_CONFIG_KEY}, the ID of agent_tasks__list, and agents, an object")
-        state = read_state(paths.state_file)
-        text = run_nn_gdocs(["read", doc_id, "--link_addresses"], account="claude", nn_gdocs=NN_GDOCS_DEFAULT_BIN, run=run)["text"]
-        WaitsCheck(paths, now, dry_run, run, output, doc_id, agents, state, read_agent_tasks_table(text)).check()
+        agents = config.get("agents")
+        if not isinstance(agents, dict):
+            raise NnAgentsConfigError(f"{paths.config} needs agents, an object")
+        check_run = CheckRun(paths, now, dry_run, run, output, agents, read_state(paths.state_file))
+        try:
+            check_task_rows(check_run, config.get(AGENT_TASKS_CONFIG_KEY))
+        except Exception as error:  # noqa: BLE001 - the waiting messages don't depend on the task rows
+            output["reasons"].append(f"the check of the task rows stopped partway: {type(error).__name__}: {error}")
+        if paths.agents_state_folder:
+            send_waiting_messages(check_run, paths.agents_state_folder)
     except Exception as error:  # noqa: BLE001 - the required top-level catch: JSON error and exit 2
         output["reasons"].append(f"the run stopped partway: {type(error).__name__}: {error}")
     if output["reasons"]:
@@ -324,12 +448,15 @@ def main(arguments: Sequence[str] | None = None, paths: AgentTaskWaitsCheckPaths
         tool_name=TOOL_NAME,
         prog=f"uv run --project ~/NN python -m nn.agent_systems.agent_tasks.{TOOL_NAME}",
         description="Tell the owner of each row of agent_tasks__list whose wait for a date, a pull request or another task is over, and set its #blocked_by to none. "
-        "Exit 0 if every such owner was told, or there was none, or a row only waits out the hour after a message that failed in an earlier run (see warnings); "
+        "Also send an agent the messages that have waited a day for its next prompt. "
+        "Exit 0 if every such agent was told, or there was none, or a row or message only waits out the hour after a message that failed in an earlier run (see warnings); "
         "2 if something failed in this run: see reasons.",
     )
     parser.add_argument("--dry-run", action="store_true", help="only show what is due and what would be done; send and write nothing")
     options = parser.parse_args(arguments)
-    output = run_agent_task_waits_check(paths or AgentTaskWaitsCheckPaths(), datetime.now(UTC), dry_run=options.dry_run, run=run)
+    output = run_agent_task_waits_check(
+        paths or AgentTaskWaitsCheckPaths(agents_state_folder=AGENTS_STATE_FOLDER), datetime.now(UTC), dry_run=options.dry_run, run=run
+    )
     del output["exit_code"]  # print_tool_output takes it from the same table
     return print_tool_output(TOOL_NAME, output, EXIT_CODES)
 
