@@ -290,7 +290,7 @@ def read_agent_tasks_table(text: str) -> AgentTasksTable:
         if reserved in ids:
             errors.append(
                 f'Task ID "{reserved}" in agent_tasks__list is reserved for #blocked_by. '
-                "Give that task another ID in kebab-case (lowercase letters, digits and single hyphens), then run this again."
+                "Give that task another ID in kebab-case (lowercase letters, digits and single hyphens)."
             )
             bad_ids.add(reserved)
     tasks_with_bad_blockers = [task for task in tasks if task.blocker_errors and task.task_id not in bad_ids]

@@ -195,8 +195,8 @@ class CheckRun:
         if problem:
             self.state.failed_messages[recipient] = self.now.isoformat()
             self.output["reasons"].append(
-                f"{recipient} may not have been told about {about}. The send failed with this answer, whose advice is only for whoever sends by hand: "
-                f"{problem.rstrip('.')}. This program tries again after an hour, so send nothing yourself."
+                f"{recipient} may not have been told about {about}. The send failed with this answer: {problem.rstrip('.')}. "
+                "This program tries again after an hour, so send nothing yourself, even if the answer says to send again. Do the rest of what it says."
             )
         else:
             self.output["changed"] = True
