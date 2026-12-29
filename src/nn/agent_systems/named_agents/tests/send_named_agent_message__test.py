@@ -185,6 +185,8 @@ def test_a_program_learns_that_the_tool_did_not_finish(failure):
 
     outcome = run_send_named_agent_message("timer", "a", "hi", broken)
     assert not outcome.reached and "failed to finish" in outcome.problem
+    waiting = run_send_named_agent_message("timer", "a", "hi", broken, can_wait=True)
+    assert (waiting.sent, waiting.reached) == ((), False) and "failed to finish" in waiting.problem
 
 
 @pytest.mark.parametrize(
