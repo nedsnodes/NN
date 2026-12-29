@@ -22,8 +22,13 @@ A_BIT = 0.1  # hours: six minutes inside or outside a limit
 WEEK_OF_HOURS = 7 * 24
 
 
-def run_git(repo: Path, *arguments: str) -> str:
-    return subprocess.run(["git", "-C", str(repo), *arguments], check=True, capture_output=True, text=True).stdout
+# What ssh and rsync print between the JSON lines of the Mac's logs, one line of it not valid UTF-8 (surrogateescape).
+NOISE = ("2026-12-28 08:00:00 rsync exit 255", "\udcff\udcfe")
+
+
+def run_git(repo: Path, *arguments: str, **environment: str) -> str:
+    command = ["git", "-C", str(repo), "-c", "user.name=a", "-c", "user.email=a@example.com", *arguments]
+    return subprocess.run(command, check=True, capture_output=True, text=True, env=os.environ | environment).stdout
 
 
 class NedBox:
@@ -43,19 +48,18 @@ class NedBox:
         self.timers: dict[str, float | None] = {}  # each listed timer, and the hours until its next run
         self.next_run_is_0: set[str] = set()  # the other way in which systemctl says that a timer has no next run
         self.running: set[str] = set()  # the timers whose job is running now
-        self.failures: dict[str, Exception | tuple[int, str]] = {}  # a program, or systemctl's show, and how it fails
+        self.failures: dict[str, Exception | tuple[int, str]] = {}  # a program, systemctl's show or git's prune, and how it fails
         self.messages: list[str] = []
+        shutil.copytree(NN_template, self.repo)
         self.refresh()
         link = self.units / "timers.target.wants/nn-sweep.timer"  # as systemctl enable makes it
         link.parent.mkdir()
         link.symlink_to(self.units / "nn-sweep.timer")
-        shutil.copytree(NN_template, self.repo, dirs_exist_ok=True)
-        self.main_sha = run_git(self.repo, "rev-parse", "HEAD").strip()
 
     @staticmethod
     def write(path: Path, *lines: str) -> None:
         path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text("".join(f"{line}\n" for line in lines))
+        path.write_text("".join(f"{line}\n" for line in lines), errors="surrogateescape")
 
     def ago(self, hours: float) -> datetime:
         return self.now - timedelta(hours=hours)
@@ -66,15 +70,16 @@ class NedBox:
 
     # Each of these writes one record, as the program that keeps it does.
     def sweep(self, hours: float) -> None:
-        self.write(self.own / "transcript-sweep.jsonl", json.dumps({"time": self.ago(hours).isoformat()}), '{"output_state": "error"}')
+        self.write(self.own / "transcript-sweep.jsonl", json.dumps({"time": self.ago(hours).isoformat(), "output_state": "error"}))
 
     def digest(self, hours: float) -> None:
         self.write(self.own / "failed-calls-digest.jsonl", json.dumps({"time": self.ago(hours).isoformat()}))
 
     def moments(self, hours: float) -> None:
-        for session, age in (("session_new", hours), ("session_old", hours + 100)):
+        """The newest file with a moment, an older one, and an empty one, in which nothing was saved yet."""
+        for session, age, lines in (("session_new", hours, ["{}"]), ("session_old", hours + 100, ["{}"]), ("session_empty", 0.5, [])):
             path = self.state / "agent_temp_files_kept" / session / "moments.jsonl"
-            self.write(path, "{}")
+            self.write(path, *lines)
             os.utime(path, (self.ago(age).timestamp(),) * 2)
 
     def btrbk_success(self, hours: float) -> None:
@@ -88,8 +93,13 @@ class NedBox:
             control = f"Created control file: /run/timeshift/1/backup/timeshift/snapshots/{start}/info.json"
             self.write(self.timeshift / f"{start}_backup.log", f"[10:00:02] {control}", f"[10:00:14] {last_line}")
 
-    def mac_status(self, hours: float, exit_code: int = 1, launchctl_works: bool = True) -> None:
-        jobs = [f"-\t{exit_code}\tcom.nedsnodes.nn-mac-programs-update", "-\t2\tcom.example.other", "41707\t0\tcom.nedsnodes.nn-push"]
+    def mac_status(self, hours: float, exit_code: int = 0, drift_check_exit_code: int = 1, launchctl_works: bool = True) -> None:
+        jobs = [
+            f"-\t{exit_code}\tcom.nedsnodes.nn-mac-programs-update",
+            f"-\t{drift_check_exit_code}\tcom.nedsnodes.nn-instructions-drift-check",
+            "-\t2\tcom.example.other",
+            "41707\t0\tcom.nedsnodes.nn-push",
+        ]
         if not launchctl_works:
             jobs = ["unknown (launchctl failed)"]
         self.write(
@@ -102,16 +112,36 @@ class NedBox:
         )
 
     def push(self, hours: float, *reasons: str) -> None:
-        """The Mac's last push, which failed to update NN if there are reasons, and a failed one an hour before."""
-        failed = {"output_state": "error", "nn_update": "failed"}
-        last = failed | {"reasons": list(reasons)} if reasons else {"output_state": "pushed", "nn_update": "up_to_date"}
-        lines = [failed | {"reasons": ["no network"], "time": self.ago(hours + 1).isoformat()}, last | {"time": self.ago(hours).isoformat()}]
-        self.write(self.mac / "logs/mac-transcripts-push.log", *map(json.dumps, lines))
+        """The Mac's last push that worked, and a newer one that failed: at updating NN if there are reasons, otherwise at copying."""
+        no_update = {"output_state": "error", "nn_update": "failed"}
+        lines = [
+            no_update | {"reasons": ["an old reason"], "time": self.ago(hours + 1).isoformat()},
+            {"output_state": "pushed", "nn_update": "up_to_date", "time": self.ago(hours).isoformat()},
+            {"output_state": "error", "nn_update": "up_to_date", "reasons": ["rsync"]} | (no_update | {"reasons": list(reasons)} if reasons else {}),
+        ]
+        lines[-1]["time"] = self.ago(0.5).isoformat()
+        self.write(self.mac / "logs/mac-transcripts-push.log", *map(json.dumps, lines), *NOISE)
+
+    def cut_off_push(self) -> None:
+        with (self.mac / "logs/mac-transcripts-push.log").open("a") as log:
+            log.write('{"output_state": "pu\n')
 
     def fetch(self, hours: float) -> None:
-        self.write(self.mac / "logs/ned-box-records-fetch.log", json.dumps({"output_state": "fetched", "time": self.ago(hours).isoformat()}))
+        """The Mac's last fetch that worked, and a newer one that failed."""
+        lines = [{"output_state": state, "time": self.ago(age).isoformat()} for state, age in (("fetched", hours), ("error", 0.5))]
+        self.write(self.mac / "logs/ned-box-records-fetch.log", *map(json.dumps, lines), *NOISE)
 
-    def tests_run(self, hours: float, sha: str = "0" * 40) -> None:
+    def main_sha(self) -> str:
+        return run_git(self.repo, "rev-parse", "origin/main").strip()
+
+    def merge(self, *hours: float) -> None:
+        """Add commits to origin/main. Each was written long before it was merged."""
+        for age in hours:
+            dates = {"GIT_AUTHOR_DATE": self.ago(age + 100).isoformat(), "GIT_COMMITTER_DATE": self.ago(age).isoformat()}
+            commit = run_git(self.repo, "commit-tree", "-p", "origin/main", "-m", "merged", "origin/main^{tree}", **dates).strip()
+            run_git(self.repo, "update-ref", "refs/remotes/origin/main", commit)
+
+    def tests_run(self, hours: float, sha: str) -> None:
         self.write(self.all_tests, json.dumps({"started_at": self.ago(hours).isoformat(), "main_sha": sha}))
 
     def job_failures(self, *hours: float) -> None:
@@ -119,7 +149,9 @@ class NedBox:
         self.write(self.own / "job-failures.log", *not_told, f"{self.ago_in_local_time(1)} nn-other failed", f"{self.ago_in_local_time(1)} nn-other told")
 
     def save_errors(self, *hours: float) -> None:
-        self.write(self.own / "session_state_save_errors.log", *(f"{self.ago(age).isoformat()} some-session some-call TimeoutExpired" for age in hours))
+        """Errors whose text goes on over more lines."""
+        errors = [f"{self.ago(age).isoformat()} some-session some-call CalledProcessError: git\nfatal: no such commit\n" for age in hours]
+        self.write(self.own / "session_state_save_errors.log", *errors)
 
     def refresh(self) -> None:
         """Everything has run, each job as long ago as it may."""
@@ -131,7 +163,7 @@ class NedBox:
         self.mac_status(24 - A_BIT)
         self.push(24 - A_BIT)
         self.fetch(24 - A_BIT)
-        self.tests_run(24 - A_BIT)
+        self.tests_run(100, self.main_sha())  # main hasn't changed since
         self.job_failures(WEEK_OF_HOURS + A_BIT)
         self.save_errors(WEEK_OF_HOURS + A_BIT)
         self.timers = {"nn-sweep.timer": A_BIT - 1, "nn-digest.timer": 20, "reminder.timer": None, "nn-of-another-repo.timer": None}
@@ -157,7 +189,7 @@ class NedBox:
         if sends:
             assert command[command.index("--from") + 1] == "maintenance-jobs-check" and command[command.index("--to") + 1] == "maintenance_manager"
             self.messages.append(options["input"])
-        failure = self.failures.get(program)
+        failure = self.failures.get("prune" if "prune" in command and "prune" in self.failures else program)
         if isinstance(failure, Exception):
             raise failure
         if failure:
@@ -215,7 +247,7 @@ def NN_template(tmp_path_factory: pytest.TempPathFactory) -> Path:
     """A Git repo whose origin/main is its one commit. Each test gets a copy."""
     repo = tmp_path_factory.mktemp("NN_template")
     run_git(repo, "init", "--quiet")
-    run_git(repo, "-c", "user.name=a", "-c", "user.email=a@example.com", "commit", "--quiet", "--allow-empty", "-m", "first")
+    run_git(repo, "commit", "--quiet", "--allow-empty", "-m", "first")
     run_git(repo, "update-ref", "refs/remotes/origin/main", "HEAD")
     return repo
 
@@ -228,7 +260,7 @@ def box(tmp_path: Path, capsys: pytest.CaptureFixture[str], NN_template: Path) -
 def test_when_every_job_ran_within_its_limit_nothing_is_said(box: NedBox) -> None:
     code, output = box.check()
     assert (code, output) == (0, {"output_state": "nothing_new", "dry_run": False, "changed": False, "problems": [], "new_problems": []})
-    box.tests_run(100, box.main_sha)  # main hasn't changed since
+    box.merge(6 - A_BIT, 1)  # the tests of these commits aren't late yet
     (box.own / "job-failures.log").unlink()
     (box.own / "session_state_save_errors.log").unlink()
     box.timers = {"nn-sweep.timer": None}  # systemd gives a timer no next run while its job runs
@@ -261,10 +293,13 @@ PROBLEMS: dict[str, tuple[Callable[[NedBox], object], str]] = {
     "an old Mac status": (lambda box: box.mac_status(24 + A_BIT), "mac-status.txt"),
     "an old push": (lambda box: box.push(24 + A_BIT), "mac-transcripts-push.log"),
     "an old fetch": (lambda box: box.fetch(24 + A_BIT), "ned-box-records-fetch.log"),
-    "main not tested": (lambda box: box.tests_run(24 + A_BIT), "ests ran last"),
+    "main not tested": (lambda box: box.merge(6 + A_BIT, 1), "test"),
+    "no test log": (lambda box: box.all_tests.unlink(), "test"),
     "a failure not told": (lambda box: box.job_failures(WEEK_OF_HOURS - A_BIT), "nn-job-0"),
     "errors of the hook": (lambda box: box.save_errors(WEEK_OF_HOURS - A_BIT, 1), "session_state_save_errors.log"),
-    "a job of the Mac failed": (lambda box: box.mac_status(1, exit_code=2), "com.nedsnodes.nn-mac-programs-update"),
+    "a job of the Mac failed": (lambda box: box.mac_status(1, exit_code=1), "com.nedsnodes.nn-mac-programs-update"),
+    "a job of the Mac was killed": (lambda box: box.mac_status(1, exit_code=-9), "com.nedsnodes.nn-mac-programs-update"),
+    "the Mac's drift check failed": (lambda box: box.mac_status(1, drift_check_exit_code=2), "com.nedsnodes.nn-instructions-drift-check"),
     "the Mac's launchctl failed": (lambda box: box.mac_status(1, launchctl_works=False), "unknown"),
     "the Mac's NN isn't updated": (lambda box: box.push(1, "a merge conflict"), "a merge conflict"),
     "a worktree is gone": (lambda box: box.add_worktree("gone"), "worktree"),
@@ -286,10 +321,12 @@ UNREADABLE: dict[str, tuple[Callable[[NedBox], object], str]] = {
     "systemctl hangs": (lambda box: box.failures.update({"systemctl": subprocess.TimeoutExpired("systemctl", 60)}), "timer"),
     "systemctl can't show a timer": (lambda box: (box.timers.update({"nn-sweep.timer": None}), box.failures.update({"show": (1, "")})), "timer"),
     "no git": (lambda box: box.failures.update({"git": FileNotFoundError("git")}), "worktree"),
+    "git worktree prune fails": (lambda box: box.failures.update({"prune": (1, "")}), "worktree"),
     "a Mac status without a time": (lambda box: box.write(box.mac / "mac-status.txt", "nothing"), "mac-status.txt"),
     "a test log that isn't JSON": (lambda box: box.write(box.all_tests, "{half"), "test"),
-    "a test log without a time": (lambda box: box.write(box.all_tests, "{}"), "test"),
-    "a push log that isn't UTF-8": (lambda box: (box.mac / "logs/mac-transcripts-push.log").write_bytes(b"\xff\n"), "mac-transcripts-push.log"),
+    "tests of a commit that isn't in NN": (lambda box: box.tests_run(1, "0" * 40), "test"),
+    "a push log without a JSON line": (lambda box: box.write(box.mac / "logs/mac-transcripts-push.log", *NOISE), "mac-transcripts-push.log"),
+    "a push log whose last line is cut off": (lambda box: box.cut_off_push(), "mac-transcripts-push.log"),
     "no push log": (lambda box: (box.mac / "logs/mac-transcripts-push.log").unlink(), "mac-transcripts-push.log"),
     "a sweep that isn't JSON": (lambda box: box.write(box.own / "transcript-sweep.jsonl", "{half"), "transcript-sweep.jsonl"),
 }
@@ -306,19 +343,26 @@ def test_what_cannot_be_looked_at_is_a_problem_and_the_rest_is_still_checked(box
     box.btrbk_success(5)
     box.fetch(50)
     box.add_worktree("gone")
+    if name != "mac-status.txt":
+        box.mac_status(1, exit_code=3)
     together = box.new_problems()
     assert set(alone) <= set(together)
     others = ["btrbk", "ned-box-records-fetch.log"]
     others += ["nn-digest.timer"] if timers_are_readable else []
-    others += [] if "git" in box.failures else ["worktree"]
+    others += [] if {"git", "prune"} & box.failures.keys() else ["worktree"]
+    others += [] if name == "mac-status.txt" else ["nn-mac-programs-update"]
     assert [words for words in others if not any(words in problem for problem in together)] == [], together
 
 
-def test_when_the_macs_launchctl_failed_its_push_log_is_still_looked_at(box: NedBox) -> None:
-    box.mac_status(1, launchctl_works=False)
+@pytest.mark.parametrize(
+    ("status", "name"), [("launchd:\nunknown (launchctl failed)", "unknown"), ("nothing", "mac-status.txt")], ids=["launchctl failed", "no time"]
+)
+def test_when_the_macs_status_is_no_use_its_push_log_is_still_looked_at(box: NedBox, status: str, name: str) -> None:
+    box.write(box.mac / "mac-status.txt", f"time: {box.ago_in_local_time(1)}" if name == "unknown" else "", status)
     box.push(1, "a merge conflict", "no network")
     problems = box.new_problems()
-    assert [sum(words in problem for problem in problems) for words in ("unknown", "a merge conflict", "no network")] == [1, 1, 1]
+    assert any(name in problem for problem in problems)
+    assert [sum(words in problem for problem in problems) for words in ("a merge conflict", "no network", "an old reason")] == [1, 1, 0]
 
 
 def test_for_a_job_of_the_mac_whose_log_is_not_on_ned_box_the_problem_names_nn_leader(box: NedBox) -> None:
