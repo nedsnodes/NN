@@ -2,68 +2,83 @@
   "kinds": {
     "nn-leader": [
       {"file": "NN__AA.md"},
-      {"file": "src/nn/common/docs/NN_principles.md"},
+      {
+        "file": "src/nn/agent_systems/named_agents/agents_roster.md",
+        "sections": ["Subsystems and their managers"]
+      },
       {"file": "src/nn/pinfo/glossaries/docs/NN_glossary.md"},
       {"file": "src/nn/pinfo/naming__AA.md"}
     ],
     "test_manager": [
-      {"file": "NN__AA.md"},
       {
-        "file": "src/nn/common/docs/NN_principles.md",
+        "file": "NN__AA.md",
         "sections": [
+          "What NN is",
           "This project’s goals and principles",
           "Be impossible to misunderstand",
           "Fix the root cause of real problems, and ignore speculative ones",
           "Speak up",
           "Keep designs, code and prose modular and syntactically simple, and pruned.",
+          "Prose requires a canonical location. If prose is in the wrong place, it’s like code being written in the wrong function.",
           "Let agents act, and put right what is wrong."
         ]
       },
+      {"generated": "own_team"},
       {"file": "src/nn/pinfo/glossaries/docs/NN_glossary.md"},
       {"file": "src/nn/pinfo/naming__AA.md"}
     ],
     "test_coder": [
-      {"file": "NN__AA.md"},
       {
-        "file": "src/nn/common/docs/NN_principles.md",
+        "file": "NN__AA.md",
         "sections": [
+          "What NN is",
           "This project’s goals and principles",
           "Be impossible to misunderstand",
           "Fix the root cause of real problems, and ignore speculative ones",
           "Speak up",
           "Keep designs, code and prose modular and syntactically simple, and pruned.",
+          "Prose requires a canonical location. If prose is in the wrong place, it’s like code being written in the wrong function.",
           "Let agents act, and put right what is wrong."
         ]
       },
+      {"generated": "own_team"},
       {"file": "src/nn/pinfo/glossaries/docs/NN_glossary.md"},
       {"file": "src/nn/pinfo/naming__AA.md"}
     ],
     "coder": [
-      {"file": "NN__AA.md"},
       {
-        "file": "src/nn/common/docs/NN_principles.md",
+        "file": "NN__AA.md",
         "sections": [
+          "What NN is",
           "This project’s goals and principles",
           "Be impossible to misunderstand",
           "Fix the root cause of real problems, and ignore speculative ones",
           "Speak up",
           "Give each step to whoever does it best",
           "Keep designs, code and prose modular and syntactically simple, and pruned.",
+          "Prose requires a canonical location. If prose is in the wrong place, it’s like code being written in the wrong function.",
           "Let agents act, and put right what is wrong."
         ]
       },
+      {"generated": "own_team"},
       {"file": "src/nn/pinfo/glossaries/docs/NN_glossary.md"},
       {"file": "src/nn/pinfo/naming__AA.md"}
     ],
     "manager": [
       {"file": "NN__AA.md"},
-      {"file": "src/nn/common/docs/NN_principles.md"},
+      {
+        "file": "src/nn/agent_systems/named_agents/agents_roster.md",
+        "sections": ["Subsystems and their managers"]
+      },
       {"file": "src/nn/pinfo/glossaries/docs/NN_glossary.md"},
       {"file": "src/nn/pinfo/naming__AA.md"}
     ],
     "other": [
       {"file": "NN__AA.md"},
-      {"file": "src/nn/common/docs/NN_principles.md"},
+      {
+        "file": "src/nn/agent_systems/named_agents/agents_roster.md",
+        "sections": ["Subsystems and their managers"]
+      },
       {"file": "src/nn/pinfo/glossaries/docs/NN_glossary.md"},
       {"file": "src/nn/pinfo/naming__AA.md"}
     ]
