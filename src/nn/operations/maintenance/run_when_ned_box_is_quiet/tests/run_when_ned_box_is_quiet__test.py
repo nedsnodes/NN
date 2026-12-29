@@ -256,7 +256,12 @@ def start_really(home: Path, *argv: str) -> subprocess.Popen[str]:
     pipe = subprocess.PIPE
     command = [sys.executable, "-m", f"nn.operations.maintenance.{NAME}", *argv]
     environment = {**os.environ, "HOME": str(home), "MARK": "marked"}
-    return subprocess.Popen(command, stdin=pipe, stdout=pipe, stderr=pipe, text=True, cwd=home, env=environment, start_new_session=True)
+    # A script's "pytest &" ignores SIGINT, and children inherit that. A child of a process that handles it starts with the default.
+    handler_before = signal.signal(signal.SIGINT, signal.default_int_handler)
+    try:
+        return subprocess.Popen(command, stdin=pipe, stdout=pipe, stderr=pipe, text=True, cwd=home, env=environment, start_new_session=True)
+    finally:
+        signal.signal(signal.SIGINT, handler_before)
 
 
 def test_the_real_command_shares_its_streams_folder_and_environment(tmp_path: Path) -> None:
@@ -283,7 +288,7 @@ def test_ctrl_c_stops_both(tmp_path: Path, command_runs: bool) -> None:
 
 
 def test_a_second_ctrl_c_ends_the_wait_but_not_the_command(tmp_path: Path) -> None:
-    script = "trap '' INT; echo ready; read -r line; touch finished"
+    script = "trap '' INT; sleep 0.5; echo ready; read -r line; touch finished"
     process = start_really(tmp_path, "--start_anyway_after", "0", "--", "bash", "-c", script)
     assert process.stdout and process.stdin and process.stdout.readline() == "ready\n"
     os.killpg(process.pid, signal.SIGINT)
