@@ -207,17 +207,17 @@ def run_maintenance_jobs_check(check: Check, dry_run: bool) -> dict[str, Any]:
     problems = list(check.find_problems())
     reported = read_reported_items(check.paths.reported_file, check.now, REPORTED_KEEP)
     new = [problem for problem in problems if problem.key not in reported]
+    keys = {problem.key for problem in problems}
+    remembered = {key: when for key, when in reported.items() if key in keys}  # one that is gone is told at once if it comes back
     output: dict[str, Any] = {
         "output_state": "posted" if new else "nothing_new",
         "dry_run": dry_run,
-        "changed": bool(new) or any(key not in {problem.key for problem in problems} for key in reported),
+        "changed": bool(new) or remembered != reported,
         "problems": [problem.text for problem in problems],
         "new_problems": [problem.text for problem in new],
     }
     if dry_run:
         return output
-    keys = {problem.key for problem in problems}
-    remembered = {key: when for key, when in reported.items() if key in keys}  # one that is gone is told at once if it comes back
     if new:
         text = f"The daily check of the maintenance jobs found {len(new)} new problem(s) (maintenance_manager__runbook, section 7):\n" + "".join(
             f"- {problem.text}\n" for problem in new
