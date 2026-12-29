@@ -2,9 +2,9 @@ Owner: design_to_main_manager
 
 Parent: [design\_to\_main\_\_AA](../design_to_main__AA.md)
 
-Read to use: [design\_to\_main\_\_AA](../design_to_main__AA.md) · [test\_systems\_\_runbook](../../test_systems/docs/test_systems__runbook.md) · [code\_review\_\_runbook](../code_review/docs/code_review__runbook.md)
+To use or change design\_to\_main, read: [design\_to\_main\_\_AA](../design_to_main__AA.md) · [test\_systems\_\_runbook](../../test_systems/docs/test_systems__runbook.md) · [code\_review\_\_runbook](../code_review/docs/code_review__runbook.md)
 
-Read to change: design\_to\_main\_\_contract (Drive only) · coders\_and\_test\_managers\_\_HLD (Drive only) · [merge\_\_HLD](../merge/docs/merge__HLD.md)
+To change how design\_to\_main itself works (its rules, code or tests), also read: design\_to\_main\_\_contract (Drive only) · coders\_and\_test\_managers\_\_HLD (Drive only) · [merge\_\_HLD](../merge/docs/merge__HLD.md)
 
 ---
 

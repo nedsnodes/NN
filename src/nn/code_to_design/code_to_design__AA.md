@@ -2,7 +2,7 @@ Owner: code_to_design_manager
 
 Parent: [NN\_\_AA](../../../NN__AA.md)
 
-Read to change: [code\_to\_design\_\_HLD](./docs/code_to_design__HLD.md)
+To change how code\_to\_design itself works (its rules, code or tests), also read: [code\_to\_design\_\_HLD](./docs/code_to_design__HLD.md)
 
 ---
 

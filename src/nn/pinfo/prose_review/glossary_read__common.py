@@ -66,19 +66,14 @@ def read_glossaries_list(repo: Path | None = None) -> list[ListedGlossary]:
         raise GlossaryReadError(f"can't use the list of glossaries, {file}: {error}. Tell glossaries_manager.") from error
 
 
-def read_glossary(tool_name: str, *, account: str, nn_gdocs: Path, runner: Runner, warnings: list[str]) -> Glossary:
-    """NN_glossary alone.
-
-    If the live read fails, a line on stderr, which starts with tool_name, says so, and the same warning is added to warnings, for the tool's JSON.
-    """
-    live = read_live_glossary_doc(GLOSSARY_DOC_ID, account, nn_gdocs, runner)
-    return _build_glossary(read_glossaries_list()[0], live, tool_name, warnings)
-
-
 def read_all_glossaries(
     tool_name: str, *, account: str, nn_gdocs: Path, home: Path, runner: Runner, warnings: list[str], repo: Path | None = None
 ) -> list[Glossary]:
-    """Every glossary of the list in repo, NN_glossary first. Each that can't be read live comes from its file there, with a warning as in read_glossary."""
+    """Every glossary of the list in repo, NN_glossary first.
+
+    Each that can't be read live comes from its file there. A line on stderr, which starts with tool_name, says so, and the same warning is added to
+    warnings, for the tool's JSON.
+    """
     first, *others = read_glossaries_list(repo)
     ids, problem = read_more_glossary_ids(home) if others else ([], None)
     with ThreadPoolExecutor(max_workers=len(ids) + 1) as pool:

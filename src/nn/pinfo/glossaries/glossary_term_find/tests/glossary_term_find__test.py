@@ -12,16 +12,30 @@ def glossary(*rows):
     return "## Reviews\n| Term | Meaning |\n| --- | --- |\n" + "".join(f"| {names} | {meaning} |\n" for names, meaning in rows)
 
 
+def write_glossaries(repo, texts):
+    """Makes repo a repository whose list of glossaries has just these, and returns their files by name."""
+    folder = repo / "src/nn/pinfo/glossaries"
+    folder.mkdir(parents=True)
+    files = {name: folder / f"{name}.md" for name in texts}
+    for name, file in files.items():
+        file.write_text(texts[name], encoding="utf-8")
+    listed = [{"file": str(file.relative_to(repo)), "agent_name_starts": []} for file in files.values()]
+    (folder / "glossaries_list.json").write_text(json.dumps({"glossaries": listed}), encoding="utf-8")
+    return files
+
+
 @pytest.fixture
 def find(tmp_path, capsys, monkeypatch):
-    """Looks terms up in a live glossary with these rows."""
+    """Looks terms up in a live glossary with these rows, the only one in the list."""
     monkeypatch.setenv("HOME", str(tmp_path / "elsewhere"))  # so that a mistake can't reach the real one
+    repo = tmp_path / "repo"
+    write_glossaries(repo, {"NN_glossary": glossary(("file_only", "From the file."))})
 
     def run(rows, *terms):
         def nn_gdocs(command, **_):
             return subprocess.CompletedProcess(command, 0, json.dumps({"text": glossary(*rows)}), "")
 
-        code = main(list(terms), home=tmp_path, runner=nn_gdocs)
+        code = main(list(terms), home=tmp_path, runner=nn_gdocs, repo=repo)
         return code, json.loads(capsys.readouterr().out)
 
     return run
@@ -95,13 +109,7 @@ def find_in_two(tmp_path, capsys, monkeypatch):
     """Looks a term up in NN_glossary, which has wave, and sea_glossary, which has tide. Only the docs in live can be read live."""
     monkeypatch.setenv("HOME", str(tmp_path / "elsewhere"))
     repo, home = tmp_path / "repo", tmp_path / "home"
-    folder = repo / "src/nn/pinfo/glossaries"
-    folder.mkdir(parents=True)
-    files = {"NN_glossary": folder / "NN_glossary.md", "sea_glossary": folder / "sea_glossary.md"}
-    files["NN_glossary"].write_text(glossary(("wave", "Wave from the file.")), encoding="utf-8")
-    files["sea_glossary"].write_text(glossary(("tide", "Tide from the file.")), encoding="utf-8")
-    listed = [{"file": str(file.relative_to(repo)), "agent_name_starts": []} for file in files.values()]
-    (folder / "glossaries_list.json").write_text(json.dumps({"glossaries": listed}), encoding="utf-8")
+    files = write_glossaries(repo, {"NN_glossary": glossary(("wave", "Wave from the file.")), "sea_glossary": glossary(("tide", "Tide from the file."))})
     config = home / ".config/nn-agents/nn-agents.json"
     config.parent.mkdir(parents=True)
     config.write_text(json.dumps({"more_glossary_ids": ["sea_doc_id"]}), encoding="utf-8")

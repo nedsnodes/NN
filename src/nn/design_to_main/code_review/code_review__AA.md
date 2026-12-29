@@ -2,13 +2,13 @@ Owner: code_review_system_manager
 
 Parent: [design\_to\_main\_\_AA](../design_to_main__AA.md)
 
-Read to use: [code\_review\_\_runbook](./docs/code_review__runbook.md) · [prose\_review\_\_AA](../../pinfo/prose_review/prose_review__AA.md) (how the prose in a change is reviewed)
+To use or change code\_review, read: [code\_review\_\_runbook](./docs/code_review__runbook.md) · [prose\_review\_\_AA](../../pinfo/prose_review/prose_review__AA.md) (how the prose in a change is reviewed)
 
-Read to change: [code\_review\_\_HLD](./docs/code_review__HLD.md)
+To change how code\_review itself works (its rules, code or tests), also read: [code\_review\_\_HLD](./docs/code_review__HLD.md)
 
 ---
 
-# How to get NN code reviewed: the page for users
+# How to get NN code reviewed: the page for each subsystem\_consumer
 
 Every pull request (PR) is reviewed before it reaches main, to catch bugs, security holes, leaked private data and missing tests. No person approves PRs: once one passes review and CI, its author merges it with the merge skill, without asking the user. The review system doesn't merge PRs or cold-read docs ([prose\_review\_\_AA](../../pinfo/prose_review/prose_review__AA.md)).
 
@@ -20,7 +20,7 @@ Three reviewers read a PR: codex (posts as nn-codex) and agy (nn-agy) at the sam
 - A review has findings: fix or decline each one, as step 5 of [code\_review\_\_runbook](./docs/code_review__runbook.md) says. A declined finding needs its reason in the PR description.
 - A reviewer requests changes again over what you declined: step 6 of [code\_review\_\_runbook](./docs/code_review__runbook.md).
 - agy, which the command seldom waits for, requests changes after the command has ended: you get a message with its findings, which says what to do before the merge. After the merge, fix the real bugs in a new PR. If private data or a secret got out, act at once, as the git-and-github skill says.
-- The PR's whole diff is over 200,000 bytes (git diff origin/main...HEAD \| wc -c): split the PR, because it can't be reviewed or merged. Split a docs export by files.
+- The PR's whole diff is over 200,000 bytes (git diff origin/main...HEAD \| wc -c, with the PR's base branch in place of main if it is stacked on another PR): split the PR, because it can't be reviewed or merged. Split a docs export by files.
 - A review ends twice in the same way without a verdict: tell code\_review\_system\_manager.
 - Neither codex nor agy can review: leave the PR open, and tell nn-leader.
 - You want one review only: in the command above, put review (Claude), codex-review or agy-review in place of needed-reviews. It counts like the same review by needed-reviews, which you still run before the merge.
@@ -31,6 +31,6 @@ Three reviewers read a PR: codex (posts as nn-codex) and agy (nn-agy) at the sam
 
 ## Limits
 
-- An approval counts for one commit only. The latest commit needs its own. Before the sixth reviewed commit of a PR, and every third one after it, your manager decides how the PR goes on: next\_step says how to ask.
+- An approval counts for one commit only. The latest commit needs its own. Before the sixth reviewed commit of a PR, and every third one after it, your manager decides how the PR goes on, if a request for changes is still open: next\_step says so, and how to ask.
 - The merge tool, which the merge skill runs, doesn't stop a merge while codex or agy requests changes. You must check that yourself: needed-reviews exits 0 only if no request is open, and a later one by agy comes as a message.
 - The reviewers only read. They never run the code or edit your branch.

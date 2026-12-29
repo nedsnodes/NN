@@ -2,9 +2,9 @@ Owner: tools_manager
 
 Parent: [agent\_instructions\_\_AA](../agent_instructions__AA.md)
 
-Read to use: [agent\_instructions\_\_AA](../agent_instructions__AA.md) · [tools\_\_list](../../../tools/tools__list.md)
+To use or change agent\_instructions, read: [agent\_instructions\_\_AA](../agent_instructions__AA.md) · [tools\_\_list](../../../tools/tools__list.md)
 
-Read to change: [agent\_instructions\_\_HLD](./agent_instructions__HLD.md) · [mini\_agents\_\_HLD](../../mini_agents/docs/mini_agents__HLD.md)
+To change how agent\_instructions itself works (its rules, code or tests), also read: [agent\_instructions\_\_HLD](./agent_instructions__HLD.md) · [mini\_agents\_\_HLD](../../mini_agents/docs/mini_agents__HLD.md)
 
 ## 1. Pick the Strongest Channel That Pays
 
