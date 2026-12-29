@@ -15,7 +15,8 @@ When an agent finishes a reply, it:
      the doc with the snapshot its last cold read left (run_cold_read saves it), and decides which docs
      are exempt;
   4. blocks the reply if any doc has no cold read on record, or changed too much since its last one. The reason tells the agent to
-     cold-read the doc now, or to answer that it isn't ready, or that it is linked only for reference. It leaves out a
+     cold-read the doc now, or to answer that it isn't ready, or that it is linked only for reference. For a doc that changed only
+     a little, it gives the command for a quick read of the changed paragraphs instead. It leaves out a
      __list, which agents link to point at an item, and a doc that already blocked this agent at the same revision.
 
 A streamed reply has reached the user by then, so the block adds a corrected reply; it can't take back the link.
@@ -30,7 +31,8 @@ A block with no ending was interrupted. link_reminders.jsonl, beside it, gets a 
 One cold read covers the fixes made from it before the agent next stops. Each snapshot in
 ~/.local/state/nn-agents/cold_reads/ names the session that ran the read. At that session's first stop after the read,
 the hook replaces the snapshot's text with the doc's text as it is then (if it can't be fetched, the text that was read
-stays), and sets fixes_included. If the doc's last full read was that session's too, its text, full_read_text, moves on
+stays), and sets fixes_included. A quick read, which changed_paragraphs_cold_read --doc notes in the same snapshot, has fields of its
+own for this: quick_read_text, quick_read_session_id and quick_read_fixes_included. If the doc's last full read was that session's too, its text, full_read_text, moves on
 with it, once: the hook then removes full_read_session_id. From then on
 check_cold_read counts every change, whoever makes it. So fixes made after a stop can call for one more cold read, and a
 read run outside a named agent's Claude session has no fixes included. That is on purpose: an extra read costs a few
@@ -67,6 +69,7 @@ ASKS_TO_READ = re.compile(rf"(?<!cold[- ]){READ_WORD}|\bplease review\b", re.IGN
 # "no need to read it", "isn't ready to read". It ends at the first read word, "cold-read" included: "hasn't been cold-read, but is ready" asks.
 SAYS_NOT_TO_READ = re.compile(rf"(?:n't|\b(?:not|no need|never))\b[^,.;:?!]{{0,40}}?{READ_WORD}", re.IGNORECASE)
 LINK_TARGET = re.compile(r"https?://[^\s)>]+")
+QUICK_READ_COMMAND = "uv run --project ~/NN python -m nn.pinfo.prose_review.changed_paragraphs_cold_read --doc"
 LIST_TITLE = re.compile(r"__list\s*$")
 REASON_FILE = Path(__file__).with_name("cold_read_linked_docs_hook__prompt.md")
 MISSING_LINK_REASON_FILE = Path(__file__).with_name("cold_read_linked_docs_hook_missing_link__prompt.md")
@@ -157,8 +160,9 @@ def log_block_ending(hook_input: dict, agent: str, snapshots_folder: Path, state
         snapshot_file = snapshots_folder / f"{doc_id}.json"
         if not snapshot_file.exists():
             return "not_read"
-        read_at = datetime.fromisoformat(json.loads(snapshot_file.read_text(encoding="utf-8"))["read_at"])
-        return "cold_read" if read_at >= blocked_at.replace(microsecond=0) else "not_read"  # read_at has whole seconds
+        snapshot = json.loads(snapshot_file.read_text(encoding="utf-8"))
+        read_at = max(datetime.fromisoformat(snapshot[name]) for name in ("read_at", "quick_read_at") if name in snapshot)
+        return "cold_read" if read_at >= blocked_at.replace(microsecond=0) else "not_read"  # both have whole seconds
 
     docs = {doc_id: ending(doc_id) for doc_id in block["docs"]}
     ending_entry = {"at": utc_now(), "event": "ending", "session_id": hook_input["session_id"], "agent": agent, "docs": docs, "answer": answer[:500]}
@@ -190,18 +194,26 @@ def include_fixes_in_snapshots(session_id: str, snapshots_folder: Path, check: C
     """Move each snapshot of a read this session ran on to the doc's text after the session's fixes, once per read."""
     for snapshot_file in sorted(snapshots_folder.glob("*.json")):
         snapshot = json.loads(snapshot_file.read_text(encoding="utf-8"))
-        if snapshot.get("session_id") != session_id or snapshot.get("fixes_included"):
+        read_whole = snapshot.get("session_id") == session_id and not snapshot.get("fixes_included")
+        read_quickly = snapshot.get("quick_read_session_id") == session_id and not snapshot.get("quick_read_fixes_included")
+        if not (read_whole or read_quickly):
             continue
         result = check(snapshot["doc_id"], ("--with_text",))
         # If the check failed (it is logged), the text that was read stands, so no later change is taken for a fix.
-        has_text = result["output_state"] in ("current", "changed")
-        if has_text:
-            snapshot["text"] = result["text"]
-        if snapshot.get("full_read_session_id") == session_id:
-            del snapshot["full_read_session_id"]
+        has_text = result["output_state"] in ("current", "changed_a_little", "changed")
+        if has_text and "quick_read_text" in snapshot:  # after a read of the whole doc too: what counts as read there counts as read here
+            snapshot["quick_read_text"] = result["text"]
+        if read_quickly:
+            snapshot["quick_read_fixes_included"] = True
+        if read_whole:
+            snapshot["fixes_included"] = True
             if has_text:
-                snapshot |= {"full_read_text": result["text"], "full_read_fingerprint": result.get("fingerprint")}
-        replace_private_file(snapshot_file, json.dumps({**snapshot, "fixes_included": True}, indent=1, ensure_ascii=False) + "\n")
+                snapshot["text"] = result["text"]
+            if snapshot.get("full_read_session_id") == session_id:
+                del snapshot["full_read_session_id"]
+                if has_text:
+                    snapshot |= {"full_read_text": result["text"], "full_read_fingerprint": result.get("fingerprint")}
+        replace_private_file(snapshot_file, json.dumps(snapshot, indent=1, ensure_ascii=False) + "\n")
 
 
 def asks_to_read(line: str) -> bool:
@@ -281,8 +293,12 @@ def is_asked_to_read(reply: str, sentences: list[str]) -> bool:
 
 
 def describe_due_doc(doc_id: str, result: dict) -> str:
-    since = "no cold read on record" if result["output_state"] == "never" else "more than 30 words changed since its last cold read"
-    return f'"{result.get("title") or doc_id}" ({doc_id}: {since})'
+    since = {
+        "never": "no cold read on record",
+        "changed": "more than 100 words changed since its last cold read",
+        "changed_a_little": f"more than 10 words changed that no reader has seen; for this doc, a quick read of the changed paragraphs is enough: {QUICK_READ_COMMAND} {doc_id}",
+    }
+    return f'"{result.get("title") or doc_id}" ({doc_id}: {since[result["output_state"]]})'
 
 
 def block_reason_or_none(
@@ -349,7 +365,7 @@ def find_due_docs(doc_ids: list[str], agent: str, state_folder: Path, check: Cal
     return {
         doc_id: result
         for doc_id, result in checks.items()
-        if result["output_state"] in ("never", "changed")
+        if result["output_state"] in ("never", "changed", "changed_a_little")
         and not LIST_TITLE.search(result.get("title") or "")
         and (doc_id, result.get("revision_id")) not in blocked_before
     }
