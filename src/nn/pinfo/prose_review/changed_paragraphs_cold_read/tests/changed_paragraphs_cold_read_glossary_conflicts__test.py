@@ -79,6 +79,7 @@ def test_the_changed_entries_are_compared_with_all_glossaries_and_each_conflict_
     assert all(meaning(terms[0]) in brief for terms in TERMS["heron__glossary"]) and meaning("heron_nest", "File") not in brief
     assert ran.code == 1 and ran["readers"] == 1 and ran["glossary_conflict_check"] is True and ran["cost_usd"] == pytest.approx(0.6)
     assert [(one["anchor"], one["anchor_found"]) for one in ran["findings"]] == [(text, True) for text in ("long and stiff", *CHANGED[:1] * 2, CHANGED[1])]
+    assert {one["section"] for one in ran["findings"]} == {"Common"}
     problems = [one["problem"] for one in ran["findings"][1:]]
     others = [("heron_leg", "heron__glossary"), ("$walrus_tusk", NAME), ("zebra_term", "NN_glossary")]
     for (one, other, verdict), named in zip(pairs, others, strict=True):
@@ -94,6 +95,18 @@ def test_the_changed_entry_of_a_doc_is_compared_with_its_suggestion_accepted(too
     assert ids_to_compare(brief) == [id_of(brief, "walrus_whisker")] and "SUGGESTED_" not in brief
     assert entries_in(brief)[id_of(brief, "walrus_whisker")]["meaning"] == "It is long and stiff."
     assert ran.code == 1 and [one["anchor"] for one in ran["findings"]] == ["walrus_whisker"] and saved == tool.doc["text"]
+
+
+def test_a_check_that_finds_no_conflict_is_clean(tool):
+    ran = tool.run(NEW, OLD, "--title", NAME)
+    assert ran.code == 0 and ran["findings"] == [] and ran["glossary_conflict_check"] is True and len(ran.conflict_calls) == 1
+
+
+def test_a_conflict_is_kept_when_a_reader_fails(tool):
+    tool.answer = lambda brief, start: NO_ANSWER
+    tool.conflict_answer = lambda brief, start: compared(conflict(brief, "walrus_whisker", "heron_leg"))
+    ran = tool.run(NEW, OLD, "--title", NAME)
+    assert ran.code == 2 and [one["anchor"] for one in ran["findings"]] == ["walrus_whisker"]
 
 
 TWO_ROWS = {**FIRST_TABLE, "walrus_tusk": "It is a big tooth."}
@@ -170,4 +183,4 @@ def test_a_check_that_fails_twice_changes_nothing_but_says_what_was_not_compared
         assert failure is not NO_ANSWER or NO_ANSWER["reasons"][0] in said
         [terms] = re.findall(r"glossary_conflict_check ((?:--term (?:'[^']*'|\"[^\"]*\"|\S+) ?)+)", said)
         split = subprocess.run(["bash", "-c", f"printf '%s\\n' {terms}"], capture_output=True, text=True, check=True).stdout.split()
-        assert split == ["--term", CHANGED[0], "--term", CHANGED[1]]
+        assert split[::2] == ["--term"] * 2 and split[1].lstrip("#") == CHANGED[0] and split[3] == CHANGED[1]  # any name of an entry will do
