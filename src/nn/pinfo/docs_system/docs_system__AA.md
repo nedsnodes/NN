@@ -39,7 +39,7 @@ A design that is still being worked on, or that nobody has built yet, is a plan 
 | --- | --- |
 | temp-docs | Temporary docs including: reviews, message queues, one-off briefs, … |
 | Docs export | The .md files listed in docs\_export\_manifest.json in nedsnodes/NN, each in its subsystem's directory: a periodic snapshot of the publishable docs, with links between them rewritten to relative .md paths, and links to docs that are only in Drive turned into plain text |
-| [NN\_\_AA](../../../../NN__AA.md) | The root of the doc graph and the index of top-level publishable docs |
+| [NN\_\_AA](../../../../NN__AA.md) | The root of the doc graph: what `NN` is, its principles, and links to the other basic pages |
 | nn-gdocs | The CLI and MCP tool agents use to read, edit, suggest, comment on, and export Google Docs |
 | published docs | Docs that have been exported to main, whatever their status. Except for marketing docs, most are published as Markdown, not as Google Docs |
 
@@ -47,7 +47,7 @@ A design that is still being worked on, or that nobody has built yet, is a plan 
 
 - Every publishable doc fits into one graph that ultimately connects to [NN\_\_AA](../../../../NN__AA.md).
 - Every publishable page except [NN\_\_AA](../../../../NN__AA.md) has exactly one parent page, linked in its header (Parent:). Top-level docs have [NN\_\_AA](../../../../NN__AA.md) as their parent; any other doc's parent is its subsystem's page, and that page's parent is the page of the subsystem around it.
-- [NN\_\_AA](../../../../NN__AA.md) lists the top-level subsystems, each with its agent, and the foundational documents. Other docs are linked from their subsystem's page. The exceptions are a system's `__test_plan` and its \_risky\_cases\_\_list, which no page of the system links: the test\_manager's instructions name them, and their own header links to the parent. On every page, links to docs higher in the graph come first: the parent before siblings, and siblings before lower-level docs.
+- "Subsystems and their managers" on [agents\_roster](../../agent_systems/named_agents/agents_roster.md) lists the top-level subsystems, each with its agent and a link to its page. [NN\_\_AA](../../../../NN__AA.md) links to the foundational documents. Other docs are linked from their subsystem's page. The exceptions are a system's `__test_plan` and its \_risky\_cases\_\_list, which no page of the system links: the test\_manager's instructions name them, and their own header links to the parent. On every page, links to docs higher in the graph come first: the parent before siblings, and siblings before lower-level docs.
 - In the header, the two lines of links lead only to the pages that a reader of this page needs next (section 5). In the text, a page on using a system, such as an `__AA` page or a `__runbook`, links only to other pages of that kind. A step may also link to a design, contract or test plan if it tells the reader to open or write that page.
 - A page that defines a kind of page (for example a runbook that says how to write one) links to the pages of that kind, and they link back.
 
@@ -66,7 +66,7 @@ A design that is still being worked on, or that nobody has built yet, is a plan 
 
 ### What is exported
 
-- Only these stay in Drive on purpose: the named agents' own instructions docs (AGENT\_\_instructions), user\_tasks\_\_list (Drive only), archived docs, docs in a temp/ folder and pages with private content, such as models\_\_AA (Drive only) (private benchmark results).
+- Only these stay in Drive on purpose: the named agents' own instructions docs (AGENT\_\_instructions), user\_tasks\_\_list (Drive only), docs in a temp/ folder and pages with private content, such as models\_\_AA (Drive only) (private benchmark results).
 - Any other page may be exported, at any time and at any status. It doesn't have to be finished or approved first.
 - The repo is public. So if you edit or suggest text in an exported page, keep private content out of it: both reach the repo.
 

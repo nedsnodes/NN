@@ -2,7 +2,7 @@ Owner: agent_systems_manager
 
 Parent: [agent\_systems\_\_AA](../../agent_systems__AA.md)
 
-Read to use: agent\_tasks\_\_list (Drive only) · [user\_tasks\_list\_updating\_\_runbook](../../../user_experience/docs/user_tasks_list_updating__runbook.md) · [NN\_glossary](../../../pinfo/glossaries/docs/NN_glossary.md) · [NN\_principles](../../../common/docs/NN_principles.md) · [benchmark\_systems\_\_AA](../../../benchmark_systems/benchmark_systems__AA.md)
+Read to use: agent\_tasks\_\_list (Drive only) · [user\_tasks\_list\_updating\_\_runbook](../../../user_experience/docs/user_tasks_list_updating__runbook.md) · [NN\_glossary](../../../pinfo/glossaries/docs/NN_glossary.md) · [NN\_\_AA](../../../../../NN__AA.md) · [benchmark\_systems\_\_AA](../../../benchmark_systems/benchmark_systems__AA.md)
 
 Read to change: [agent\_tasks\_\_HLD](./agent_tasks__HLD.md)
 
@@ -43,7 +43,13 @@ If you change an ID, change it in the other rows in the same write.
 | `user` | the `user`'s answer | Add the question to user\_tasks\_\_list (Drive only). Begin the next step with `Question:` and the question's heading, in quotes. |
 | `event` | something else outside the table, such as another agent's work | Name it in the next step. |
 | `PR-700` | a pull request of nedsnodes/NN | Nothing. It counts as come when it is merged, or closed without a merge. |
-| `2027-01-02` or `2027-01-02T14:00` | a date, or a time in Pacific time | Nothing. A date without a time means 09:00 Pacific time. |
+| `2027-01-02` or `2027-01-02T14:00` | a date, or a time in Pacific time | Give the reason, as below. A date without a time means 09:00 Pacific time. |
+
+A date needs something real that sets it, such as an expiry, a supplier's switch-off or a job that runs once a week. Next step names it after the words "Date because:". "Later", "when it is calmer" or "after the other trial" is no reason: do the job now. If a date later than tomorrow has no "Date because:", or is moved later for the second time, due\_agent\_messages\_send asks you about it.
+
+A count or a trial waits for a number of cases, not for a round week. Before you look at any result, write down how many cases show a real difference. Set the date to when that number is reached at today's pace, as "Date because: 270 cases, about 90 a day". Don't stop early because the first numbers look good.
+
+Trials run at the same time, with halves that are drawn independently, for example from a different digit of the session ID. One waits for another only if both change the same sentence or the same step.
 
 - `user` and `event` block until the row's owner removes them. If you own the row, do that once the answer or the event is in.
 - The cell clears itself when all its pull requests and dates have come, all the tasks it names are over and nothing else blocks the row. due\_agent\_messages\_send then messages the owner and sets the cell to `none`.
@@ -63,7 +69,7 @@ Example: "`NN_savings`: about 600 (saves two re-reads of [NN\_glossary](../../..
 - If you know only what the agents' work costs in dollars, count $5 as 10 million tokens, so $1 a day is 200 minutes. (Measured on 2026-12-26: about $4.55 per 10 million tokens in the managers' sessions on ned-box.)
 - Estimate again whenever a stage produces new evidence. The order of work follows the latest estimate.
 
-**When it passes:** a task passes if its `NN_value` is clearly more than it costs to build, test and review once, counted in the same minutes ([NN\_principles](../../../common/docs/NN_principles.md), section 10). The programs don't check that, so whoever prices the task does, and writes that one-time cost in Next step. The ratio of `NN_savings` to `NN_cost` must pass too. An estimate must still pass if the savings turn out to be half as large and the cost twice as high. So the ratio must be:
+**When it passes:** a task passes if its `NN_value` is clearly more than it costs to build, test and review once, counted in the same minutes ([NN\_\_AA](../../../../../NN__AA.md), section 10). The programs don't check that, so whoever prices the task does, and writes that one-time cost in Next step. The ratio of `NN_savings` to `NN_cost` must pass too. An estimate must still pass if the savings turn out to be half as large and the cost twice as high. So the ratio must be:
 
 - above 4 when either number is an estimate, marked "about";
 - 1.5 or more when both numbers were measured.
@@ -124,7 +130,7 @@ If you can't tell whether it passes, see When You Aren't Sure.
    - It never returns another agent's row, or an unclaimed row that is still $agent\_task\_proposed. Never take one of those.
    - It never returns a task blocked by `user`, `event`, a date, a pull request or another open task.
    - The highest ratio comes first. Equal ratios are ordered by how many open tasks each one blocks. Tasks without `NN_savings` and `NN_cost` come last.
-2. **Take the task with the highest long-term benefit-to-cost ratio.** Among close ratios, prefer the task that blocks the most others.
+2. **Take the task with the highest long-term benefit-to-cost ratio.** Among close ratios, and among tasks without one, prefer a task that helps `NN` improve itself ([NN\_\_AA](../../../../../NN__AA.md), section 10), then the task that blocks the most others.
 3. **Claim it if it is unclaimed.** Set its Owner cell to your own name with table\_cell\_set, and add `"expect": "unclaimed"`, so that the write is refused if another agent was faster.
 
 **What goes wrong:**
