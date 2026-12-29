@@ -50,6 +50,7 @@ LOGS = {  # from the home folder, with the name of the copy
     ".local/state/nn-agents/ned-box-records-fetch.log": "ned-box-records-fetch.log",
     ".local/state/nn-agents/nn-follow-agent-tabs.log": "nn-follow-agent-tabs.log",
     ".local/state/nn-agents/nn-leader/park.log": "nn-leader-park.log",
+    ".local/state/nn-agents/records-cloud-copy.log": "records-cloud-copy.log",
 }
 TOOL_CALL_LOG = ".local/state/nn-agents/agent_tool_call_check.jsonl"  # only its lines about NN folders are copied
 PROGRAM_RUN_FILE = re.compile(r"\d{4}-\d{2}-\d{2}\.jsonl")
