@@ -334,6 +334,7 @@ ARGV = {
     "review_replay": ["review_replay", "5", "--head", "a" * 40],
     "validate_app_keys": ["validate_app_keys"],
     "store_agy_token": ["store_agy_token"],
+    "store_codex_token": ["store_codex_token"],
 }
 # Every other name that a subcommand still has.
 OLD_NAMES = {
@@ -344,6 +345,7 @@ OLD_NAMES = {
     "review_replay": ["review-replay"],
     "validate_app_keys": ["validate-app-keys"],
     "store_agy_token": ["store-agy-token"],
+    "store_codex_token": ["store-codex-token"],
 }
 
 
@@ -363,8 +365,8 @@ def test_an_old_name_starts_the_same_tool(tmp_path, subcommand, old_name):
 def test_the_same_job_is_refused_while_it_runs_and_others_run_beside_it(tmp_path, capsys, subcommand):
     give_the_gate_review_logins(tmp_path)
     others = [argv for name, argv in ARGV.items() if name != subcommand]
-    if subcommand == "store_agy_token":
-        same_job = [["store_agy_token"]]
+    if subcommand in ("store_agy_token", "store_codex_token"):
+        same_job = [[subcommand]]
     elif subcommand != "validate_app_keys":
         same_job = [ARGV[subcommand], [*ARGV[subcommand], "--repo", "nedsnodes/NN"]]
         others.append([subcommand, "6", *ARGV[subcommand][2:]])
@@ -403,6 +405,7 @@ def test_the_same_job_is_refused_while_it_runs_and_others_run_beside_it(tmp_path
         ("review_replay", 3600),
         ("validate_app_keys", 300),
         ("store_agy_token", 300),
+        ("store_codex_token", 300),
     ],
 )
 def test_each_tool_has_its_time_limit_and_every_other_command_600_seconds(tmp_path, subcommand, limit_s):
@@ -443,7 +446,7 @@ def test_a_tool_that_runs_out_of_time_is_an_error_that_says_to_check(tmp_path, c
     assert run(tmp_path, ARGV[subcommand], runner) == 2
     output = json.loads(capsys.readouterr().out)
     assert output["output_state"] == "error" and output["tool"] == "merge_gate_launch"
-    if subcommand not in ("validate_app_keys", "store_agy_token"):  # these have no PR
+    if subcommand not in ("validate_app_keys", "store_agy_token", "store_codex_token"):  # these have no PR
         assert any(re.search(r"\bcheck\b.*\bPR\b", reason, re.IGNORECASE) for reason in output["reasons"]), output["reasons"]
     assert_checkout_deleted(runner)
 
@@ -506,6 +509,9 @@ def test_two_runs_never_share_a_checkout(tmp_path):
         ["store_agy_token", "--dry"],
         ["store_agy_token", "--token_file", "x"],
         ["store_agy_token", "--repo", "nedsnodes/NN"],
+        ["store_codex_token", "nn-codex"],
+        ["store_codex_token", "--dry"],
+        ["store_codex_token", "--token_file", "x"],
         ["validate_agy_sign_in", "5"],
         ["validate_agy_sign_in", "--dry-run"],
         ["validate_agy_sign_in", "--repo", "nedsnodes/NN"],
@@ -554,7 +560,7 @@ def test_the_help_of_run_reviews_says_that_agys_review_may_outlive_the_command(t
     assert any(re.search(r"\bagy\b.*\bstill\b", sentence) for sentence in sentences), sentences
 
 
-@pytest.mark.parametrize("subcommand", ["merge", "run_reviews", "validate_app_keys", "store_agy_token"])
+@pytest.mark.parametrize("subcommand", ["merge", "run_reviews", "validate_app_keys", "store_agy_token", "store_codex_token"])
 def test_a_job_that_needs_no_login_runs_without_any(tmp_path, subcommand):
     assert run(tmp_path, ARGV[subcommand], FakeRunner(), claude_login=False) == 0
 
@@ -698,7 +704,7 @@ def test_another_user_may_not_check_the_agy_sign_in(tmp_path, capfd):
     assert runner.calls == [] and json.loads(capfd.readouterr().out)["output_state"] == "error"
 
 
-NEW_TOKEN = "fake-token-of-nn-agy"
+NEW_TOKEN = "fake-token-of-a-reviewer"
 
 
 @pytest.fixture
@@ -738,10 +744,19 @@ class StdinReader(FakeRunner):
         return super().__call__(cmd, **kwargs)
 
 
-@pytest.mark.parametrize(("ending", "exit_code"), [("exit 0", 0), ("exit 1", 1), ("time-out", 2), ("sync fails", 2)])
-def test_store_agy_token_gives_the_token_on_stdin_to_the_tool_alone(tmp_path, capfd, token_on_stdin, ending, exit_code):
+@pytest.mark.parametrize(
+    ("subcommand", "ending", "exit_code"),
+    [
+        ("store_agy_token", "exit 0", 0),
+        ("store_agy_token", "exit 1", 1),
+        ("store_agy_token", "time-out", 2),
+        ("store_agy_token", "sync fails", 2),
+        ("store_codex_token", "exit 0", 0),
+    ],
+)
+def test_a_token_on_stdin_goes_to_the_tool_that_stores_it_alone(tmp_path, capfd, token_on_stdin, subcommand, ending, exit_code):
     runner = StdinReader(ending)
-    assert run(tmp_path, ["store_agy_token"], runner, claude_login=False) == exit_code
+    assert run(tmp_path, [subcommand], runner, claude_login=False) == exit_code
     names = [name for name, _ in runner.stdins]
     if ending == "sync fails":
         assert "tool" not in names
@@ -756,17 +771,18 @@ def test_store_agy_token_gives_the_token_on_stdin_to_the_tool_alone(tmp_path, ca
         assert NEW_TOKEN not in " ".join(map(str, cmd)) and not any(NEW_TOKEN in value for value in kwargs["env"].values())
 
 
+@pytest.mark.parametrize(("subcommand", "account"), [("store_agy_token", "nn-agy"), ("store_codex_token", "nn-codex")])
 @pytest.mark.parametrize("options", [[], ["--dry-run"]])
-def test_store_agy_token_runs_mains_tool_for_nn_agys_token_file(tmp_path, options):
+def test_a_token_is_stored_by_mains_tool_in_the_file_of_its_own_account(tmp_path, subcommand, account, options):
     runner = FakeRunner()
-    assert run(tmp_path, ["store_agy_token", *options], runner, claude_login=False) == 0
+    assert run(tmp_path, [subcommand, *options], runner, claude_login=False) == 0
     module, *arguments = tool_args(runner)
     assert module.split(".")[-1] == "github_account_token_store"
     assert [argument for argument in arguments if argument == "--dry-run"] == options
     without_options = [argument for argument in arguments if argument != "--dry-run"]
-    assert without_options == ["--token_file", str(tmp_path / ".config/nn-agy/github-token"), "nn-agy"]
+    assert without_options == ["--token_file", str(tmp_path / f".config/{account}/github-token"), account]
     assert find_tool_call(runner)[1]["timeout"] == 300
-    assert not (tmp_path / ".config" / "nn-agy").exists()  # writing the file is the tool's job
+    assert not (tmp_path / ".config" / account).exists()  # writing the file is the tool's job
 
 
 # Runs the launcher with a tool that is a real process: LAUNCHER_RUN HOME TOOL ENDING SUBCOMMAND ...
