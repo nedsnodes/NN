@@ -201,7 +201,7 @@ def read_quickly(outside: Outside, doc: QuickDoc) -> tuple[DocRead | None, list[
     if due_now is None:  # the doc can have waited long for its turn, and someone can be editing it again
         return None, []
     doc = due_now
-    page = outside.nn_gdocs("read", doc.doc_id)  # first, because a failure after the read would lose its findings
+    page = outside.nn_gdocs("read", doc.doc_id, "--link_addresses")  # first, because a failure after the read would lose its findings
     owner = find_doc_owner(page)
     command = [sys.executable, "-m", "nn.pinfo.prose_review.changed_paragraphs_cold_read", "--doc", doc.doc_id, "--account", ACCOUNT]
     done = outside.run_reader_command(command, READ_TIMEOUT_S)

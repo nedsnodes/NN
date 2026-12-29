@@ -252,7 +252,10 @@ def find_new_names_of(change: Change, old: str | None, glossaries: Sequence[str]
     try:
         return find_new_names(names, [old or "", *glossaries], repo, runner)
     except NamesSearchError as error:
-        warning = f"can't search origin/main for the names in the changed paragraphs: {error}. So no name was checked against naming__AA. The rest of the result is complete."
+        warning = (
+            f"can't search origin/main for the names in the changed paragraphs: {error}. So this run checks no name against naming__AA. "
+            f"If your change has a new name, check it against naming__AA yourself, or run this command again once git works in {repo}."
+        )
         print(f"{TOOL_NAME}: {warning}", file=sys.stderr)
         warnings.append(warning)
         return []
