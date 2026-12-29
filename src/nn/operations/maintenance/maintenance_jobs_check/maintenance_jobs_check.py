@@ -210,22 +210,26 @@ def run_maintenance_jobs_check(check: Check, dry_run: bool) -> dict[str, Any]:
     output: dict[str, Any] = {
         "output_state": "posted" if new else "nothing_new",
         "dry_run": dry_run,
-        "changed": bool(new),
+        "changed": bool(new) or any(key not in {problem.key for problem in problems} for key in reported),
         "problems": [problem.text for problem in problems],
         "new_problems": [problem.text for problem in new],
     }
-    if dry_run or not new:
+    if dry_run:
         return output
-    text = f"The daily check of the maintenance jobs found {len(new)} new problem(s) (maintenance_manager__runbook, section 7):\n" + "".join(
-        f"- {problem.text}\n" for problem in new
-    )
-    outcome = run_send_named_agent_message(SENDER, RECIPIENT, text, check.run)
-    if not outcome.reached:
-        return output | {"output_state": "error", "changed": False, "reasons": [f"couldn't tell {RECIPIENT} ({outcome.problem}); the next run tries again"]}
-    # A problem that is gone is forgotten, so that it is told at once if it comes back.
     keys = {problem.key for problem in problems}
-    kept = {key: when for key, when in reported.items() if key in keys} | {problem.key: check.now.isoformat() for problem in new}
-    write_file_atomically(check.paths.reported_file, json.dumps(kept, indent=1) + "\n", 0o600)
+    remembered = {key: when for key, when in reported.items() if key in keys}  # one that is gone is told at once if it comes back
+    if new:
+        text = f"The daily check of the maintenance jobs found {len(new)} new problem(s) (maintenance_manager__runbook, section 7):\n" + "".join(
+            f"- {problem.text}\n" for problem in new
+        )
+        outcome = run_send_named_agent_message(SENDER, RECIPIENT, text, check.run)
+        if outcome.reached:
+            remembered |= {problem.key: check.now.isoformat() for problem in new}
+        else:
+            reason = f"couldn't tell {RECIPIENT} ({outcome.problem}); the next run tries again"
+            output |= {"output_state": "error", "reasons": [reason]}
+    if output["changed"]:
+        write_file_atomically(check.paths.reported_file, json.dumps(remembered, indent=1) + "\n", 0o600)
     return output
 
 
