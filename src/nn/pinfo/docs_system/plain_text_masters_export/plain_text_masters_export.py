@@ -10,7 +10,8 @@ But someone outside NN could have made the suggestions of a master that anyone w
 refused while it has any. So is a master with a Docs hyperlink in its body: a read renders it as [text](url), which isn't in the source.
 
 A file whose master still has the text of an earlier version of the file in Git was changed only in Git. It isn't rewritten, because that
-would undo the change: the caller puts the file's text into the master instead. The other files are still written.
+would undo the change: the caller puts the file's text into the master instead. The other files are still written. A master can also be
+back at an earlier text because the user rejected a suggestion that was exported before. Then the caller passes --master_is_right FILE.
 
 Run it as uv run --project ~/NN python -m nn.pinfo.docs_system.plain_text_masters_export from the root of an NN worktree (or pass
 --repo-root). Modes:
@@ -121,7 +122,9 @@ def write_atomically(path: Path, text: str) -> None:
         raise
 
 
-def export_plain_text_masters(repo_root: Path, paths: MastersPaths, docs_account: str, run: Runner, check: bool, dry_run: bool = False) -> dict[str, Any]:
+def export_plain_text_masters(
+    repo_root: Path, paths: MastersPaths, docs_account: str, run: Runner, check: bool, dry_run: bool = False, master_is_right: list[str] | None = None
+) -> dict[str, Any]:
     try:
         folder_id = read_nn_agents_config(paths.config)["folder_id"]
     except (NnAgentsConfigError, KeyError) as error:
@@ -143,7 +146,9 @@ def export_plain_text_masters(repo_root: Path, paths: MastersPaths, docs_account
         if target.read_text(encoding="utf-8") != expected:
             staged[relative] = expected
     differing = sorted(staged)
-    changed_only_in_git = [relative for relative in differing if is_earlier_version(repo_root, relative, staged[relative])]
+    changed_only_in_git = [
+        relative for relative in differing if relative not in (master_is_right or []) and is_earlier_version(repo_root, relative, staged[relative])
+    ]
     to_write = [relative for relative in differing if relative not in changed_only_in_git]
     if not (check or dry_run):  # every master was read and checked before any file is written
         written: list[str] = []
@@ -161,9 +166,10 @@ def export_plain_text_masters(repo_root: Path, paths: MastersPaths, docs_account
     titles = {relative: title for title, relative in PLAIN_TEXT_MASTERS.items()}
     reasons = [f"{relative} {verb} its master" for relative in (differing if check else to_write)]
     reasons += [
-        f"{relative} was changed only in Git: its master {titles[relative]} still has the text of an earlier version. "
+        f"{relative} seems to have been changed only in Git: its master {titles[relative]} has the text of an earlier version. "
         + ("" if check else "So the file was left as it is. ")
-        + "If the file is right, put its text into the master, below the horizontal line. If the master is right, copy its text into the file by hand"
+        + "Look at the file's last change in Git. If the file is right, put its text into the master, below the horizontal line. If the master is right, "
+        f"for example because the user rejected a suggestion in it, run this again with --master_is_right {relative}"
         for relative in changed_only_in_git
     ]
     return {
@@ -192,10 +198,17 @@ def run_plain_text_masters_export_cli(argv: list[str] | None = None, paths: Mast
     modes.add_argument("--check", action="store_true", help="write nothing; exit 1 if any file differs from its master")
     modes.add_argument("--dry-run", action="store_true", help="report what a real run would rewrite, without writing")
     parser.add_argument("--repo-root", type=Path, default=Path.cwd(), help="the NN checkout to write into (default: the current folder)")
+    parser.add_argument(
+        "--master_is_right",
+        action="append",
+        choices=sorted(PLAIN_TEXT_MASTERS.values()),
+        metavar="FILE",
+        help="rewrite this file from its master, even if it was changed only in Git (its path from the repo root, as in changed_only_in_git; repeatable)",
+    )
     parser.add_argument("--docs-account", default="claude", help="the Google Docs account that reads (default claude)")
     args = parser.parse_args(argv)
     try:
-        result = export_plain_text_masters(args.repo_root, paths or MastersPaths(), args.docs_account, run, args.check, args.dry_run)
+        result = export_plain_text_masters(args.repo_root, paths or MastersPaths(), args.docs_account, run, args.check, args.dry_run, args.master_is_right)
     except Exception as exc:  # noqa: BLE001
         result = {"output_state": "error", "reasons": [f"{type(exc).__name__}: {exc}"]}
     return print_tool_output(_TOOL_NAME, result, _EXIT_CODES)
