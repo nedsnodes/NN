@@ -103,6 +103,7 @@ def main():
         nn_gdocs_bin=Path("/fake/nn-gdocs"),
         pack_dir=home / "packs",
         snapshots_dir=home / "snapshots",
+        rounds_log=home / "cold_read_rounds.jsonl",
     )
     Path(case["calls_file"]).write_text(json.dumps([calls, nn_gdocs_calls]), encoding="utf-8")
     return code

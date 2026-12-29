@@ -67,7 +67,7 @@ class Tool:
         self.snapshots = tmp_path / "snapshots"
         self.snapshot = self.snapshots / "DOC9.json"
         self.logs = tmp_path / "cold_read_reports"
-        self.rounds = tmp_path / "cold_read_rounds.jsonl"
+        self.rounds = tmp_path / "NN_logs" / "cold_read" / "cold_read_rounds.jsonl"
         self.read = {"text": TEXT, "title": "a__nonsuch", "document_id": "DOC9", "tab_id": "t.0", "revision_id": "REV", "header_before_first_hr": None}
         self.check = {"output_state": "never", "doc_id": "DOC9", "revision_id": "REV", "text": TEXT, "fingerprint": "v1:abc"}
         self.check_exit = 1
@@ -114,6 +114,7 @@ class Tool:
             nn_gdocs_bin=Path("/fake/nn-gdocs"),
             pack_dir=self.tmp_path / "packs",
             snapshots_dir=self.snapshots,
+            rounds_log=self.rounds,
         )
 
     def run(self, *argv, records=None):
@@ -1301,7 +1302,7 @@ def test_the_round_of_each_read_in_a_row(agent):
         pytest.param([round_line(2)], ["--zero_context"], None, "none", id="zero context"),
         pytest.param([round_line(2)], ["--dry_run"], None, "none", id="a dry run"),
         pytest.param([round_line(2)], [], lambda agent, env: agent.rounds.chmod(0o444), "failed", id="the log is read-only"),
-        pytest.param(None, [], lambda agent, env: agent.rounds.mkdir(), "failed", id="a directory has the log's name"),
+        pytest.param(None, [], lambda agent, env: agent.rounds.mkdir(parents=True), "failed", id="a directory has the log's name"),
     ],
 )
 def test_which_reads_have_a_round_and_what_it_depends_on(agent, monkeypatch, log, argv, change, expected):
@@ -1309,6 +1310,7 @@ def test_which_reads_have_a_round_and_what_it_depends_on(agent, monkeypatch, log
         agent.doc(records=FOUND)
         log = [log[0].replace("THE SAME", json.loads(agent.rounds.read_text(encoding="utf-8"))["text_sha256"])]
     if log:
+        agent.rounds.parent.mkdir(parents=True, exist_ok=True)
         agent.rounds.write_text("".join(f"{line}\n" for line in log), encoding="utf-8")
     if change:
         change(agent, monkeypatch)

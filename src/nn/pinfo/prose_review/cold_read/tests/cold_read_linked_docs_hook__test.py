@@ -646,6 +646,7 @@ def test_the_hook_updates_a_snapshot_that_run_cold_read_saved(home, monkeypatch,
         "output_state": "never",
         "doc_id": "DOC1",
         "document_id": "DOC1",
+        "tab_id": "t.0",
         "title": "T",
         "revision_id": "R",
         "text": "Text as read.",
@@ -660,6 +661,7 @@ def test_the_hook_updates_a_snapshot_that_run_cold_read_saved(home, monkeypatch,
             nn_gdocs_bin=Path("/fake/nn-gdocs"),
             pack_dir=home.path / "packs",
             snapshots_dir=home.snapshots,
+            rounds_log=home.path / "cold_read_rounds.jsonl",
         )
         assert code == 0
     before = home.snapshot()
