@@ -122,7 +122,7 @@ class Home:
     def check(self, now: datetime, **options) -> tuple[dict, list[tuple[str, str]]]:
         """One run of due_agent_messages_send: its result, and the messages that it tried to send."""
         self.attempts = []
-        paths = DueAgentMessagesSendPaths(config=self.config, state_folder=self.folder / "waits_check", agents_state_folder=self.state)
+        paths = DueAgentMessagesSendPaths(config=self.config, state_folder=self.folder / "due_agent_messages_send", agents_state_folder=self.state)
         return run_due_agent_messages_send(paths, now, run=self.run, **options), self.attempts
 
 
