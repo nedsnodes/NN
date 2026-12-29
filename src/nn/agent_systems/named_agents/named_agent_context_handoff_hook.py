@@ -82,15 +82,21 @@ def handoff_threshold(name: str) -> float:
     return EXPERT_HANDOFF_THRESHOLD if NAMED_AGENT_EXPERT_PATTERN.fullmatch(name) else HANDOFF_THRESHOLD
 
 
+def add_input_tokens(counts: Mapping[str, Any]) -> int:
+    return sum(counts.get(key) or 0 for key in ("input_tokens", "cache_read_input_tokens", "cache_creation_input_tokens"))
+
+
 def count_context_tokens(usage: Mapping[str, Any]) -> int:
-    """The context of the last request of the main model that a transcript entry's usage covers.
+    """The context of the last request of the main model that a transcript entry's usage covers, or 0 if the entry says nothing about it.
 
     One entry can cover several requests, for example when the agent asked Claude Code's advisor tool. The totals in usage are then their
     sum, about twice the context. usage's iterations list each request: "message" is the main model's, "advisor_message" the advisor's.
+    An entry whose totals are 0, as after an API error, says nothing: after a compaction, its iterations can still hold the old context.
     """
+    if not add_input_tokens(usage):
+        return 0
     requests = [request for request in usage.get("iterations") or [] if request.get("type") == "message"]
-    last_request = requests[-1] if requests else usage
-    return sum(last_request.get(key) or 0 for key in ("input_tokens", "cache_read_input_tokens", "cache_creation_input_tokens"))
+    return add_input_tokens(requests[-1] if requests else usage)
 
 
 def context_tokens_or_none(transcript: Path) -> int | None:
@@ -110,7 +116,7 @@ def context_tokens_or_none(transcript: Path) -> int | None:
         if entry.get("type") != "assistant" or entry.get("isSidechain"):
             continue
         tokens = count_context_tokens((entry.get("message") or {}).get("usage") or {})
-        if tokens:  # an entry of a request that ended in an API error has zeros
+        if tokens:
             return tokens
     return None
 

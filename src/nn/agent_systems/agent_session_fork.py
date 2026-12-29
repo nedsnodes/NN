@@ -102,7 +102,7 @@ def find_newest_agent_transcript(name: str, paths: AgentSessionForkPaths) -> Pat
 
 def measure_transcript_context_tokens(transcript: Path) -> int:
     """The context size at the transcript's last model call."""
-    usage: dict = {}
+    tokens = 0
     with transcript.open(encoding="utf-8") as lines:
         for line in lines:
             try:
@@ -110,8 +110,8 @@ def measure_transcript_context_tokens(transcript: Path) -> int:
             except (json.JSONDecodeError, AttributeError):
                 continue
             if isinstance(message, dict) and isinstance(message.get("usage"), dict):
-                usage = message["usage"]
-    return count_context_tokens(usage)
+                tokens = count_context_tokens(message["usage"]) or tokens
+    return tokens
 
 
 def read_assistant_responses(transcript: Path) -> dict[str, tuple[str | None, dict]]:
