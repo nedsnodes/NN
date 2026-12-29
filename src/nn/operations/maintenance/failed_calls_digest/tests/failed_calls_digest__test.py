@@ -1040,6 +1040,18 @@ def test_a_search_goes_back_to_the_last_run_and_one_that_asks_no_model_is_no_rou
     assert (code, [repeat["count"] for repeat in result["repeats"]]) == (1, [2])
 
 
+def test_a_mistake_made_once_before_and_once_after_the_last_search_is_a_repeat(tmp_path, capsys):
+    paths = _home(tmp_path, [OLD])
+    assert _pace(paths, capsys, NOW)[1]["output_state"] == "nothing_new"
+    (transcript,) = tmp_path.glob(".claude/projects/*/s.jsonl")
+    later = re.sub(r'"([tcmr]\d)"', r'"later-\1"', transcript.read_text()).replace(IN_WINDOW, (NOW + HOUR).isoformat())
+    transcript.with_name("later.jsonl").write_text(later)
+    for path in transcript.parent.glob("*.jsonl"):
+        os.utime(path, ((NOW + HOUR).timestamp(),) * 2)
+    code, result = _pace(paths, capsys, NOW + 2 * HOUR)
+    assert (code, [repeat["count"] for repeat in result["repeats"]]) == (1, [2])
+
+
 def test_a_mistake_made_once_is_given_to_the_model_only_if_it_is_newer_than_the_last_round(tmp_path, capsys):
     paths, model = _home(tmp_path, [OLD, OLD]), _JoinAll()
     _digest(paths, capsys)
