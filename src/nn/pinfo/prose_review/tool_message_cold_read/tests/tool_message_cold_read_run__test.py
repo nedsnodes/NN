@@ -418,7 +418,8 @@ def test_the_run_after_a_killed_one_starts_normally_and_reads_its_pieces(world, 
         "import pathlib, sys; from nn.pinfo.prose_review.tool_message_cold_read.tests.tool_message_cold_read_fakes__common import World; "
         "World(pathlib.Path(sys.argv[1])).run_killed()"
     )
-    killed = subprocess.run([sys.executable, "-c", child, str(tmp_path)], check=False, capture_output=True, text=True, timeout=60)
+    env = os.environ | {"TMPDIR": str(tmp_path)}  # a killed run can't remove its temporary folder, so it goes where pytest removes it
+    killed = subprocess.run([sys.executable, "-c", child, str(tmp_path)], check=False, capture_output=True, text=True, timeout=60, env=env)
     assert killed.returncode == -9, killed.stderr[-300:]
     ran = world.run()
     assert ran.code == 0 and ran["pieces_read"] == 2 and world.batches() == [texts("a", 2)]
