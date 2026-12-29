@@ -1,6 +1,6 @@
 Owner: glossaries_manager
 
-Parent: [glossaries\_\_AA](../glossaries/glossaries__AA.md) · #live · #suggest
+Parent: [glossaries\_\_AA](../glossaries/glossaries__AA.md) · #live
 
 ---
 

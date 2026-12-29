@@ -2,7 +2,7 @@
 
 Owner: pinfo_manager
 
-Parent: [pinfo\_\_AA](./pinfo__AA.md) · #live · #suggest
+Parent: [pinfo\_\_AA](./pinfo__AA.md) · #live
 
 Read to use: [directory\_structure\_\_AA](./directory_structure/directory_structure__AA.md) · [NN\_glossary](./glossaries/docs/NN_glossary.md)
 
@@ -24,7 +24,7 @@ Different things get different names, and the same thing has the same name every
 
 ## 3. Naming rules cover every name
 
-Including directories, files, docs, branches, functions, classes, variables, commands, tags, states, phases, agents, subsystems, and the parts we divide things into. Public or private makes no difference. When a subsystem has its own agent, the subsystem's page and the agent are named after the subsystem, and the worktree and branches after the agent: tools\_\_AA, tools\_manager, \~/NN-worktrees/tools\_manager, tools\_manager/rename\_commands. If the subsystem's name is also the name of a task that other agents do, its own agents add \_system, as in code\_review\_system\_manager, so that nobody takes them for the agents who do the task. An agent that stands for a model is named for its command-line tool: `codex`, `not gpt.`
+Including directories, files, docs, branches, functions, classes, variables, commands, tags, states, phases, agents, subsystems, and the parts we divide things into. Public or private makes no difference. When a subsystem has its own agent, the subsystem's page and the agent are named after the subsystem, and the worktree and branches after the agent: [tools\_\_AA](../tools/tools__AA.md), tools\_manager, \~/NN-worktrees/tools\_manager, tools\_manager/rename\_commands. If the subsystem's name is also the name of a task that other agents do, its own agents add \_system, as in code\_review\_system\_manager, so that nobody takes them for the agents who do the task. An agent that stands for a model is named for its command-line tool: `codex`, `not gpt.`
 
 ## 4. A name is good, plain English
 
