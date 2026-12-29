@@ -5,7 +5,8 @@ Usage:
 
 Fresh AI readers see each changed paragraph with the one above and the one below, its section heading, the page's title and
 NN_glossary (live from its Google Doc if it can be read), and nothing else. They report where a careful reader could take a wrong meaning or do the wrong thing. A
-paragraph is a line with a letter or digit. Without --old_file, every paragraph counts as changed. The page's header is left out.
+paragraph is a line with a letter or digit. If the changed paragraphs hold a name that is nowhere on origin/main, one more reader
+checks the new names against naming__AA. Without --old_file, every paragraph counts as changed. The page's header is left out.
 To compare a file with its version on main:
     git show origin/main:PATH | uv run python -m nn.pinfo.prose_review.changed_paragraphs_cold_read --file PATH --old_file -
 This doesn't replace run_cold_read, which reads a whole page. prose_review__contract, section 5, says the rest.
@@ -30,10 +31,17 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, TextIO
 
-from nn.agent_systems.mini_agents.mini_agent_start.mini_agent_start import read_mini_agent_setup, run_mini_agent_job
+from nn.agent_systems.mini_agents.mini_agent_start.mini_agent_start import (
+    MiniAgentContextPack,
+    MiniAgentSetup,
+    build_mini_agent_context_pack,
+    read_mini_agent_setup,
+    run_mini_agent_job,
+)
 from nn.common.atomic_file_write__common import write_file_atomically
 from nn.common.command_frame__common import ToolArgumentParser, print_tool_output
 from nn.common.prompt_file__common import read_prompt_file
+from nn.pinfo.prose_review.changed_paragraphs_cold_read.new_names_find import NamesSearchError, find_name_key, find_new_names, list_names
 from nn.pinfo.prose_review.cold_read.run_cold_read.doc_change_list_build import ANCHOR_TRIM
 from nn.pinfo.prose_review.cold_read.run_cold_read.doc_header_find import find_header
 from nn.pinfo.prose_review.cold_read.run_cold_read.run_cold_read import FENCED_BLOCK, HEADING_MARK, usable_findings
@@ -43,6 +51,9 @@ TOOL_NAME = "changed_paragraphs_cold_read"
 COMMAND = f"uv run python -m nn.pinfo.prose_review.{TOOL_NAME}"
 SETUP_FILE = Path(__file__).with_name("changed_paragraphs_cold_read__mini_agent_setup.json")
 PROMPT_FILE = Path(__file__).with_name("changed_paragraphs_cold_read__prompt.md")
+NAMES_SETUP_FILE = Path(__file__).with_name("changed_paragraphs_new_names__mini_agent_setup.json")
+NAMES_PROMPT_FILE = Path(__file__).with_name("changed_paragraphs_new_names__prompt.md")
+REPO_ROOT = Path(__file__).resolve().parents[5]
 NN_GDOCS = Path(".local/share/nn-gdocs-venv/bin/nn-gdocs")  # in the home folder
 PACK_FOLDER = Path(".local/state/nn-agents/mini-agent-packs")  # in the home folder
 LOG_FOLDER = Path(".local/state/NN_logs/pinfo/prose_review/changed_paragraphs_cold_read")  # in the home folder
@@ -73,6 +84,16 @@ class Line:
     text: str
     words: str  # what is compared with the old text; empty if the line holds no letter or digit
     heading: str | None  # the nearest one at or above this line
+
+
+@dataclass(frozen=True)
+class Reader:
+    """What one reader is started with. read_findings gives the findings of its answer, or None if they aren't usable."""
+
+    setup: MiniAgentSetup
+    pack: MiniAgentContextPack
+    brief: str
+    read_findings: Callable[[dict[str, Any]], list[dict[str, Any]] | None] = usable_findings
 
 
 @dataclass(frozen=True)
@@ -196,13 +217,69 @@ def show_part(part: range, change: Change) -> str:
     return "\n".join([f"--- Section: {find_first_heading(part, change) or '(top of the page)'} ---", *lines])
 
 
+# --- New names ---
+
+
+def list_names_of(number: int, change: Change) -> list[str]:
+    return list_names(change.paragraph(number).words)
+
+
+def find_new_names_of(change: Change, old: str | None, glossary: str, repo: Path, runner: Runner, warnings: list[str]) -> list[str]:
+    names = [name for number in change.changed for name in list_names_of(number, change)]
+    try:
+        return find_new_names(names, [old or "", glossary], repo, runner)
+    except NamesSearchError as error:
+        warning = f"can't search origin/main for the names in the changed paragraphs: {error}. So no name was checked against naming__AA. The rest of the result is complete."
+        print(f"{TOOL_NAME}: {warning}", file=sys.stderr)
+        warnings.append(warning)
+        return []
+
+
+def build_name_reader(new_names: Sequence[str], title: str, parts: Sequence[range], change: Change) -> Reader:
+    keys = {find_name_key(name) for name in new_names}
+
+    def holds_new_name(part: range) -> bool:
+        return any(find_name_key(name) in keys for number in part if number in change.changed for name in list_names_of(number, change))
+
+    def read_findings(answer: dict[str, Any]) -> list[dict[str, Any]] | None:
+        findings = usable_findings(answer)
+        if findings is None or not all(_is_text(finding.get("name")) and _is_text(finding.get("better_name")) for finding in findings):
+            return None
+        return findings if all(find_name_key(finding["name"].strip()) in keys for finding in findings) else None
+
+    setup = read_mini_agent_setup(NAMES_SETUP_FILE)
+    places = "\n\n".join(show_part(part, change) for part in parts if holds_new_name(part))
+    brief = read_prompt_file(NAMES_PROMPT_FILE, title=title, names=", ".join(new_names), places=places)
+    return Reader(setup, build_mini_agent_context_pack(setup, REPO_ROOT), brief, read_findings)
+
+
+def _is_text(value: Any) -> bool:
+    return isinstance(value, str) and bool(value.strip())
+
+
+def place_name_findings(findings: Sequence[dict[str, Any]], new_names: Sequence[str], change: Change) -> list[tuple[tuple[int, float], dict[str, Any]]]:
+    """Like place_findings, for the name reader: each finding stands where the first changed paragraph with its name holds it."""
+    names = {find_name_key(name): name for name in new_names}
+    placed = []
+    for finding in findings:
+        key = find_name_key(finding["name"].strip())
+        paragraph = next(number for number in change.changed if key in map(find_name_key, list_names_of(number, change)))
+        line = change.paragraph(paragraph)
+        rule = str(finding.get("rule") or "").strip()
+        problem = f"The new name {names[key]} breaks naming__AA{f', section {rule}' if rule else ''}: {finding['problem'].strip()} Better: {finding['better_name'].strip()}"
+        held = re.search(rf"(?<![\w/.]){re.escape(names[key]).replace('_', r'\\?_')}(?!\w)", _plain(line.text))
+        place = (change.paragraphs[paragraph], held.start() if held else 0)
+        placed.append((place, {"section": line.heading, "anchor": names[key], "problem": problem, "anchor_found": True}))
+    return placed
+
+
 # --- The readers ---
 
 
-def ask_reader(ask: Callable[[], dict[str, Any]]) -> ReaderResult:
+def ask_reader(reader: Reader, ask: Callable[[Reader], dict[str, Any]]) -> ReaderResult:
     why, cost_usd = "", 0.0
     for _ in range(TRIES_PER_READER):
-        record = ask()
+        record = ask(reader)
         cost_usd += record.get("cost_usd") or 0.0
         if record.get("output_state") == "unparsed_answer":
             why = "its reply held no JSON object with an output_state"
@@ -210,8 +287,8 @@ def ask_reader(ask: Callable[[], dict[str, Any]]) -> ReaderResult:
             why = "; ".join(record.get("reasons") or []) or f"it ended as {record.get('output_state')}"
         elif record["answer"].get("output_state") != "answered":
             why = f"its answer has output_state {record['answer'].get('output_state')}, not answered"
-        elif (findings := usable_findings(record["answer"])) is None:
-            why = "its answer has no list of findings that each have a problem"
+        elif (findings := reader.read_findings(record["answer"])) is None:
+            why = "its answer has no list of findings that each have what its prompt asks for"
         else:
             return ReaderResult(findings, "", cost_usd)
     return ReaderResult(None, why, cost_usd)
@@ -243,12 +320,6 @@ def place_findings(findings: Sequence[dict[str, Any]], share: Sequence[range], c
     return placed
 
 
-def list_findings(shares: Sequence[Sequence[range]], results: Sequence[ReaderResult], change: Change) -> list[dict[str, Any]]:
-    """The findings of the readers that answered, in the order of the text."""
-    placed = [item for share, result in zip(shares, results, strict=True) for item in place_findings(result.findings or [], share, change)]
-    return [finding for _, finding in sorted(placed, key=lambda item: item[0])]
-
-
 # --- The command ---
 
 
@@ -259,46 +330,72 @@ def read_text(source: str, stdin: TextIO) -> str:
         raise ValueError(f"can't read {'stdin' if source == '-' else source}: {error}. Give a text file in UTF-8.") from error
 
 
-def read_change(args: argparse.Namespace, *, stdin: TextIO, home: Path, runner: Runner, job_runner: JobRunner, warnings: list[str]) -> dict[str, Any]:
+def read_change(
+    args: argparse.Namespace, *, stdin: TextIO, home: Path, repo: Path, runner: Runner, job_runner: JobRunner, warnings: list[str]
+) -> dict[str, Any]:
     started = time.monotonic()
     text = read_text(args.file, stdin)
+    old = read_text(args.old_file, stdin) if args.old_file else None
     if not text.strip():
         raise ValueError(f"{'stdin' if args.file == '-' else args.file} has no text, so there is nothing to read.")
-    change = find_change(text, read_text(args.old_file, stdin) if args.old_file else None)
+    change = find_change(text, old)
     places = group_in_places(change.changed)
     shares = share_out([part for place in places for part in split_place(place, change)], change)
     shown = [[show_part(part, change) for part in share] for share in shares]
     setup = read_mini_agent_setup(SETUP_FILE)
     title = args.title or ("text from stdin" if args.file == "-" else Path(args.file).name.removesuffix(".md"))
     briefs = [read_prompt_file(PROMPT_FILE, n=PROBLEMS_PER_READER, title=title, places="\n\n".join(parts)) for parts in shown]
-    output = {"title": title, "model": setup.model, "changed_paragraphs": len(change.changed), "places": len(places), "readers": len(shares)}
+    readers, name_reader, new_names = [], None, []
     if shares:
-        pack = build_glossary_pack(setup, read_glossary(TOOL_NAME, account="claude", nn_gdocs=home / NN_GDOCS, runner=runner, warnings=warnings))
+        glossary = read_glossary(TOOL_NAME, account="claude", nn_gdocs=home / NN_GDOCS, runner=runner, warnings=warnings)
+        pack = build_glossary_pack(setup, glossary)
+        readers = [Reader(setup, pack, brief) for brief in briefs]
+        if new_names := find_new_names_of(change, old, glossary.text, repo, runner, warnings):
+            name_reader = build_name_reader(new_names, title, [part for share in shares for part in share], change)
+    output = {
+        "title": title,
+        "model": setup.model,
+        "changed_paragraphs": len(change.changed),
+        "places": len(places),
+        "readers": len(shares),
+        "new_names": new_names,
+    }
     if args.dry_run:
         return {"output_state": "clean", "dry_run": True, **output}
 
-    def ask(brief: str) -> dict[str, Any]:
+    def ask(reader: Reader) -> dict[str, Any]:
         try:
             with tempfile.TemporaryDirectory(prefix="nn_changed_paragraphs_cold_read_") as empty:
-                return job_runner(setup, pack, brief, cwd=Path(empty), pack_dir=home / PACK_FOLDER)
+                return job_runner(reader.setup, reader.pack, reader.brief, cwd=Path(empty), pack_dir=home / PACK_FOLDER)
         except OSError as error:  # such as a full /tmp; the other readers' findings must not be lost with this one's
             return {"output_state": "error", "reasons": [f"it couldn't start: {error}"]}
 
     with ThreadPoolExecutor(max_workers=READERS_AT_ONCE) as pool:
-        results = list(pool.map(lambda brief: ask_reader(lambda: ask(brief)), briefs))
-    reasons = [
-        f"reader {number} of {len(results)} failed {TRIES_PER_READER} times: {result.why_failed}. Its places weren't read. Run the same command again once. "
-        "If it fails the same way, tell prose_review_system_manager."
+        # The name reader first, so that it doesn't wait for a thread.
+        name_job = pool.submit(ask_reader, name_reader, ask) if name_reader else None
+        results = list(pool.map(lambda reader: ask_reader(reader, ask), readers))
+    name_result = name_job.result() if name_job else ReaderResult([], "", 0.0)
+    failures = [
+        (f"reader {number} of {len(results)}", result.why_failed, "Its places weren't read.")
         for number, result in enumerate(results, 1)
         if result.findings is None
     ]
-    findings = list_findings(shares, results, change)
+    if name_result.findings is None:
+        failures.append(("the reader for new names", name_result.why_failed, "The new names weren't checked."))
+    reasons = [
+        f"{who} failed {TRIES_PER_READER} times: {why}. {what_is_missing} Run the same command again once. "
+        "If it fails the same way, tell prose_review_system_manager."
+        for who, why, what_is_missing in failures
+    ]
+    placed = [item for share, result in zip(shares, results, strict=True) for item in place_findings(result.findings or [], share, change)]
+    placed += place_name_findings(name_result.findings or [], new_names, change)
+    findings = [finding for _, finding in sorted(placed, key=lambda item: item[0])]
     output = {
         "output_state": "error" if reasons else "findings_listed" if findings else "clean",
         **({"reasons": reasons} if reasons else {}),
         **output,
         "findings": findings,
-        "cost_usd": round(sum((result.cost_usd for result in results), 0.0), 4),
+        "cost_usd": round(sum((result.cost_usd for result in [*results, name_result]), 0.0), 4),
         "wall_s": round(time.monotonic() - started, 1),
     }
     if shares and (warning := write_log(output, [part for parts in shown for part in parts], home)):
@@ -338,6 +435,7 @@ def main(
     *,
     stdin: TextIO | None = None,
     home: Path | None = None,
+    repo: Path = REPO_ROOT,
     runner: Runner = subprocess.run,
     job_runner: JobRunner = run_mini_agent_job,
 ) -> int:
@@ -347,7 +445,7 @@ def main(
         parser.error("--file and --old_file can't both be -, because there is only one stdin")
     warnings: list[str] = []
     try:
-        output = read_change(args, stdin=stdin or sys.stdin, home=home or Path.home(), runner=runner, job_runner=job_runner, warnings=warnings)
+        output = read_change(args, stdin=stdin or sys.stdin, home=home or Path.home(), repo=repo, runner=runner, job_runner=job_runner, warnings=warnings)
     except Exception as error:  # noqa: BLE001 - the required top-level catch: JSON error and exit 2
         output = {"output_state": "error", "reasons": [str(error) if isinstance(error, ValueError) else f"unexpected {type(error).__name__}: {error}"]}
     if warnings:
