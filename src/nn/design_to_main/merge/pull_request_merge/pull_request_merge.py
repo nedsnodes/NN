@@ -132,7 +132,7 @@ class PullRequestMergeResult:
     # "passed"; or why each PR of the group was tested again alone: the test's "failed", "conflict" or "not_run", or
     # "member_not_ready" after it passed. None if this PR was in no group, or in one that didn't pass and that another run tested.
     group_state: str | None = None
-    group_reasons: list[str] = field(default_factory=list)  # Why the group's test didn't pass. Only for the log: this PR is then tested alone.
+    group_reasons: list[str] = field(default_factory=list)  # Only for the log: why the group's test didn't pass, or a merge after it was refused.
     wait_s: float | None = None  # How long it waited for its turn.
     test_s: float | None = None  # How long its own run's tests took, a group's included.
 
@@ -403,7 +403,8 @@ def merge_group(result: PullRequestMergeResult, own: WaitingNote, others: list[W
                 repo=repo,
                 number=note.number,
             )
-            break  # GitHub refused it. This one and the rest are tested again on their own turn.
+            result.group_reasons.append(f"GitHub refused to merge PR {note.number}: {exc}")
+            break  # This one and the rest are tested again on their own turn.
         note.group = result.group
         note.write(folder)
         if note.state == "unknown":
