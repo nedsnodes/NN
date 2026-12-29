@@ -82,7 +82,10 @@
       "applied_suggestion_ids": []
     },
     "src/nn/common/docs/NN_principles.md": {
-      "applied_suggestion_ids": []
+      "applied_suggestion_ids": [
+        "suggest.iz82q3l2d4sn",
+        "suggest.uiuidv1ksh2y"
+      ]
     },
     "src/nn/common/docs/root_cause.md": {
       "applied_suggestion_ids": []
@@ -210,20 +213,20 @@
       "applied_suggestion_ids": []
     },
     "src/nn/pinfo/glossaries/docs/NN_glossary.md": {
-      "applied_suggestion_ids": [
-        "suggest.5ujjgkxk4qa5",
-        "suggest.d2ywiz6w7sxh"
-      ]
+      "applied_suggestion_ids": []
     },
     "src/nn/pinfo/glossaries/glossaries__AA.md": {
       "applied_suggestion_ids": []
     },
     "src/nn/pinfo/naming__AA.md": {
-      "applied_suggestion_ids": []
+      "applied_suggestion_ids": [
+        "suggest.hr96xzl3dpkl"
+      ]
     },
     "src/nn/pinfo/pinfo__AA.md": {
       "applied_suggestion_ids": [
-        "suggest.9yreui1phc88"
+        "suggest.9yreui1phc88",
+        "suggest.l7x1sbhpkhq9"
       ]
     },
     "src/nn/pinfo/prose_review/cold_read/docs/cold_read__HLD.md": {
