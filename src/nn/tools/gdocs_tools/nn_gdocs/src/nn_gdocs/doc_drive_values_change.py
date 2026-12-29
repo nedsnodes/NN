@@ -88,6 +88,16 @@ def _unchanged(state: str, reason: str, found: dict[str, Any], values: DriveValu
     return {"output_state": state, "changed": False, **found, "header_changes": [], **values.as_JSON(), "reasons": [reason], "warnings": []}
 
 
+def _after_conflict(command: str, new: DriveValues) -> str:
+    """The reason when each try met a new version of the doc, and what to do next."""
+    again = "Run the same command again"
+    if command in ("doc_approval_record", "notified_agents_change"):  # the commands with --if_revision_id
+        is_for_this_text = command == "doc_approval_record" and new.user_approval and new.user_approval.fingerprint
+        only_if = ", but only if its text is still what the user approved" if is_for_this_text else ""
+        again = f"Read the doc again. Then run the same command again with --if_revision_id and the revision_id of that read{only_if}"
+    return f"the doc kept changing under the write, so nothing was written. {again}. If it fails the same way, someone may be editing the doc: try once more after some minutes."
+
+
 def _how_to_finish(exc: RuntimeError, has_edits: bool, is_header_done: bool, approved_at: str | None, pinned_at: str | None) -> str:
     """The error for a write that failed: what is written, and how to finish.
 
@@ -184,7 +194,7 @@ def _change(
         except RevisionConflictError:
             if tries_left:
                 continue
-            return _unchanged("conflict", "the doc kept changing under the write", {**found, "revision_id": None}, old)
+            return _unchanged("conflict", _after_conflict(command, new), {**found, "revision_id": None}, old)
         except RuntimeError as exc:
             is_unclear = isinstance(exc, WriteUnconfirmedError)
             _log({**entry, "outcome": "unconfirmed" if is_unclear else "failed"}, client.account)
