@@ -3,14 +3,15 @@
 Usage:
     uv run --project ~/NN python -m nn.pinfo.glossaries.glossary_conflict_check [--file FILE ...] [--term TERM ...] [--dry_run]
 
-Code picks the pairs of entries whose names or words are alike, and a mini-agent judges each pair:
+A mini-agent reads all entries at once and lists the pairs that conflict:
     two_meanings     one word stands for two things
     same_thing       two words stand for one thing
     contradiction    both entries can't be true, or a case fits both although only one may apply
     easily_confused  an agent would take one for the other and do something wrong
 Without --file it reads NN_glossary from its Google Doc, as if every pending suggestion were accepted. With --file it reads
 the files instead, all together, one glossary in each. --term compares only that term, with all others: use it for a term
-that you add or change. The findings are advice: read both entries before you change one.
+that you add or change. The findings are advice: read both entries before you change one. A run takes about a minute and
+costs about $0.20 at list prices.
 """
 
 from __future__ import annotations
@@ -21,9 +22,7 @@ import json
 import subprocess
 import sys
 import tempfile
-from collections import Counter
-from collections.abc import Callable, Sequence
-from concurrent.futures import ThreadPoolExecutor
+from collections.abc import Callable, Collection, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -31,7 +30,6 @@ from typing import Any
 from nn.agent_systems.mini_agents.mini_agent_start.mini_agent_start import MiniAgentContextPack, MiniAgentSetup, read_mini_agent_setup, run_mini_agent_job
 from nn.common.command_frame__common import ToolArgumentParser, print_tool_output
 from nn.common.prompt_file__common import read_prompt_file
-from nn.pinfo.glossaries.glossary_conflict_check.entry_pairs_pick import pick_pairs
 from nn.pinfo.glossaries.glossary_conflict_check.glossary_entries import GlossaryEntry, read_entries
 from nn.pinfo.prose_review.glossary_read__common import read_glossary
 
@@ -42,8 +40,6 @@ PROMPT_FILE = FOLDER / "glossary_conflict_check__prompt.md"
 SYSTEM_PROMPT_FILE = FOLDER / "glossary_conflict_check_judge__prompt.md"
 NN_GDOCS = Path(".local/share/nn-gdocs-venv/bin/nn-gdocs")  # in the home folder
 PACK_FOLDER = Path(".local/state/nn-agents/mini-agent-packs")  # in the home folder
-PAIRS_FOR_ONE_JUDGE = 35
-JUDGES_AT_ONCE = 10
 TRIES = 2
 VERDICTS = ("two_meanings", "same_thing", "contradiction", "easily_confused")
 EXIT_CODES = {"clean": 0, "planned": 0, "conflicts_listed": 1}
@@ -57,7 +53,7 @@ class ConflictCheckError(Exception):
 
 
 class UnusableAnswerError(ValueError):
-    """A judge's answer doesn't have the form that the prompt asks for; the message says where."""
+    """The mini-agent's answer doesn't have the form that the prompt asks for; the message says where."""
 
 
 @dataclass(frozen=True)
@@ -68,13 +64,6 @@ class Conflict:
     fix: str
 
 
-@dataclass(frozen=True)
-class JudgedPart:
-    conflicts: list[Conflict]
-    cost_usd: float
-    failure: str | None = None
-
-
 def find_entries(terms: Sequence[str], entries: Sequence[GlossaryEntry]) -> set[int]:
     """The numbers of all entries with one of these names."""
     if unknown := [term for term in terms if not any(term in entry.names for entry in entries)]:
@@ -82,55 +71,53 @@ def find_entries(terms: Sequence[str], entries: Sequence[GlossaryEntry]) -> set[
     return {entry.number for entry in entries if any(term in entry.names for term in terms)}
 
 
-def split_pairs(pairs: Sequence[Pair]) -> list[list[Pair]]:
-    """Parts for one judge each. Pairs with the same entry stay together, so that a judge gets few entries and sees each one's neighbours."""
-    ordered = sorted(pairs, key=lambda pair: (pair[0].number, pair[1].number))
-    return [ordered[start : start + PAIRS_FOR_ONE_JUDGE] for start in range(0, len(ordered), PAIRS_FOR_ONE_JUDGE)]
-
-
-def build_brief(pairs: Sequence[Pair]) -> str:
-    entries = sorted({entry for pair in pairs for entry in pair}, key=lambda entry: entry.number)
+def build_brief(entries: Sequence[GlossaryEntry], only: Collection[int] | None) -> str:
+    """only: the numbers of the entries whose conflicts are wanted; None for all."""
     shown = [f"e{e.number}: {json.dumps({'names': e.names, 'glossary': e.place, 'meaning': e.meaning}, ensure_ascii=False)}" for e in entries]
-    asked = [f"p{number}: e{a.number} ({a.names[0]}) and e{b.number} ({b.names[0]})" for number, (a, b) in enumerate(pairs, 1)]
-    return read_prompt_file(PROMPT_FILE, entries="\n".join(shown), pairs="\n".join(asked))
+    scope = "Compare each entry with all others."
+    if only is not None:
+        scope = f"Compare {', '.join(f'e{number}' for number in sorted(only))} with every other entry, and report only pairs that hold one of these."
+    return read_prompt_file(PROMPT_FILE, scope=scope, entries="\n".join(shown))
 
 
-def read_answer(record: dict[str, Any], pairs: Sequence[Pair]) -> list[Conflict]:
-    """The conflicts that a judge lists; raise UnusableAnswerError unless it gave each pair one verdict."""
+def read_answer(record: dict[str, Any], entries: Sequence[GlossaryEntry], only: Collection[int] | None) -> list[Conflict]:
+    """The conflicts that the mini-agent lists; raise UnusableAnswerError if one of them hasn't the form that the prompt asks for."""
     answer = record.get("answer")
     if record.get("output_state") != "answered" or not isinstance(answer, dict):
         raise UnusableAnswerError("; ".join(record.get("reasons") or []) or f"it ended as {record.get('output_state')}")
-    fine, conflicts = answer.get("fine"), answer.get("conflicts")
-    if not isinstance(fine, list) or not isinstance(conflicts, list) or not all(isinstance(item, dict) for item in conflicts):
-        raise UnusableAnswerError("its answer has no lists fine and conflicts")
-    by_id = {f"p{number}": pair for number, pair in enumerate(pairs, 1)}
-    counts = Counter(str(id_) for id_ in [*fine, *(item.get("pair") for item in conflicts)])
-    if wrong := [id_ for id_ in dict.fromkeys([*by_id, *counts]) if counts[id_] != 1 or id_ not in by_id]:
-        raise UnusableAnswerError(f"its answer leaves out, repeats or invents {', '.join(wrong)}")
-    for item in conflicts:
+    items = answer.get("conflicts")
+    if not isinstance(items, list):
+        raise UnusableAnswerError("its answer has no list conflicts")
+    by_id = {f"e{entry.number}": entry for entry in entries}
+    conflicts = []
+    for item in items:
+        ids = item.get("pair") if isinstance(item, dict) else None
+        if not isinstance(ids, list) or len(ids) != 2 or ids[0] == ids[1] or not all(isinstance(id_, str) and id_ in by_id for id_ in ids):
+            raise UnusableAnswerError(f"a conflict needs the IDs of two entries in pair, got {ids}")
         if item.get("verdict") not in VERDICTS or not all(isinstance(item.get(field), str) and item[field].strip() for field in ("what_goes_wrong", "fix")):
-            raise UnusableAnswerError(f"its conflict {item['pair']} needs a verdict from {', '.join(VERDICTS)}, and a text in what_goes_wrong and fix")
-    return [Conflict(by_id[item["pair"]], item["verdict"], item["what_goes_wrong"], item["fix"]) for item in conflicts]
+            raise UnusableAnswerError(f"its conflict {ids} needs a verdict from {', '.join(VERDICTS)}, and a text in what_goes_wrong and fix")
+        a, b = by_id[ids[0]], by_id[ids[1]]
+        if only is None or not {a.number, b.number}.isdisjoint(only):
+            conflicts.append(Conflict((a, b), item["verdict"], item["what_goes_wrong"], item["fix"]))
+    return conflicts
 
 
-def judge_pairs(pairs: Sequence[Pair], setup: MiniAgentSetup, home: Path, job_runner: JobRunner) -> list[JudgedPart]:
+def find_conflicts(
+    entries: Sequence[GlossaryEntry], only: Collection[int] | None, setup: MiniAgentSetup, home: Path, job_runner: JobRunner
+) -> tuple[list[Conflict] | None, float, str]:
+    """(the conflicts, or None if no try gave a usable answer; what the tries cost; why the last one failed)."""
     text = read_prompt_file(SYSTEM_PROMPT_FILE) + "\n"
     pack = MiniAgentContextPack(text=text, sha256=hashlib.sha256(text.encode("utf-8")).hexdigest())
-
-    def judge(part: list[Pair]) -> JudgedPart:
-        brief, cost, failure = build_brief(part), 0.0, ""
-        for _ in range(TRIES):
-            with tempfile.TemporaryDirectory(prefix="nn_glossary_conflict_check_") as empty:
-                record = job_runner(setup, pack, brief, cwd=Path(empty), pack_dir=home / PACK_FOLDER)
-            cost += record.get("cost_usd") or 0.0
-            try:
-                return JudgedPart(read_answer(record, part), cost)
-            except UnusableAnswerError as error:
-                failure = str(error)
-        return JudgedPart([], cost, failure)
-
-    with ThreadPoolExecutor(max_workers=JUDGES_AT_ONCE) as pool:
-        return list(pool.map(judge, split_pairs(pairs)))
+    brief, cost, failure = build_brief(entries, only), 0.0, ""
+    for _ in range(TRIES):
+        with tempfile.TemporaryDirectory(prefix="nn_glossary_conflict_check_") as empty:
+            record = job_runner(setup, pack, brief, cwd=Path(empty), pack_dir=home / PACK_FOLDER)
+        cost += record.get("cost_usd") or 0.0
+        try:
+            return read_answer(record, entries, only), cost, ""
+        except UnusableAnswerError as error:
+            failure = str(error)
+    return None, cost, failure
 
 
 def show_conflict(conflict: Conflict) -> dict[str, Any]:
@@ -142,7 +129,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser = ToolArgumentParser(tool_name=TOOL_NAME, description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--file", type=Path, action="append", default=[], help="a glossary to read instead of NN_glossary; repeat for several")
     parser.add_argument("--term", action="append", default=[], help="compare only this term, as its row writes it; repeat for several")
-    parser.add_argument("--dry_run", action="store_true", help="only count the pairs that the judges would get")
+    parser.add_argument("--dry_run", action="store_true", help="only count the entries, and run no mini-agent")
     return parser
 
 
@@ -156,19 +143,16 @@ def _run(args: argparse.Namespace, *, home: Path, runner: Callable[..., subproce
     entries = read_entries(glossaries)
     if empty := [name for name, _ in glossaries if not any(entry.glossary == name for entry in entries)]:
         raise ConflictCheckError(f"no row of a term in {', '.join(empty)}. A row is a line such as | TERM | MEANING |.")
-    pairs = pick_pairs(entries, find_entries(args.term, entries) if args.term else None)
-    base = {"entries": len(entries), "pairs": len(pairs)}
+    only = find_entries(args.term, entries) if args.term else None
     if args.dry_run:
-        return {"output_state": "planned", **base, "dry_run": True, "judges": len(split_pairs(pairs)), "warnings": warnings}
-    parts = judge_pairs(pairs, read_mini_agent_setup(SETUP_FILE), home, job_runner)
-    conflicts = sorted((c for part in parts for c in part.conflicts), key=lambda c: VERDICTS.index(c.verdict))
-    failures = [part.failure for part in parts if part.failure]
-    result = {**base, "cost_usd": round(sum(part.cost_usd for part in parts), 4), "conflicts": [show_conflict(c) for c in conflicts], "warnings": warnings}
-    if failures:
-        reasons = [f"{len(failures)} of {len(parts)} judges gave no usable answer in {TRIES} tries, so their pairs weren't judged: {'; '.join(failures)}"]
-        reasons.append("conflicts holds what the others found. Run the same command again once. If it fails the same way, tell glossaries_manager.")
-        return {"output_state": "error", **result, "reasons": reasons}
-    return {"output_state": "conflicts_listed" if conflicts else "clean", **result}
+        return {"output_state": "planned", "entries": len(entries), "dry_run": True, "warnings": warnings}
+    conflicts, cost, failure = find_conflicts(entries, only, read_mini_agent_setup(SETUP_FILE), home, job_runner)
+    result = {"entries": len(entries), "cost_usd": round(cost, 4), "warnings": warnings}
+    if conflicts is None:
+        reason = f"the mini-agent gave no usable answer in {TRIES} tries: {failure}. Run the same command again once. If it fails the same way, tell glossaries_manager."
+        return {"output_state": "error", **result, "reasons": [reason]}
+    shown = [show_conflict(conflict) for conflict in sorted(conflicts, key=lambda conflict: VERDICTS.index(conflict.verdict))]
+    return {"output_state": "conflicts_listed" if shown else "clean", **result, "conflicts": shown}
 
 
 def main(
