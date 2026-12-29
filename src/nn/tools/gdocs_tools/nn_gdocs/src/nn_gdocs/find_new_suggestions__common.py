@@ -66,6 +66,13 @@ def _suggestion_ids_by_span(
     return runs
 
 
+def suggestion_ids_at(doc_tab: dict[str, Any], *spans: tuple[int, int], kind_of: tuple[int, int] | None = None) -> list[str]:
+    """The IDs of the pending suggestions that insert or delete text in the spans, or change the kind of the paragraph ``kind_of``."""
+    found = [ids for start, end, ids in _suggestion_ids_by_span(doc_tab) if any(_overlaps(span, (start, end)) for span in spans)]
+    found += [ids for start, end, ids in _style_suggestions(doc_tab) if kind_of and _overlaps(kind_of, (start, end))]
+    return sorted(set().union(*found))
+
+
 def _deleted_rows(doc_tab: dict[str, Any]) -> list[tuple[int, int, set[str]]]:
     """Return the start index, end index and suggestion IDs of each table row that a pending suggestion deletes."""
     rows = [row for el in doc_tab.get("body", {}).get("content", []) for row in (el.get("table") or {}).get("tableRows") or []]

@@ -295,19 +295,16 @@ def split_at_line_breaks(
     return ranges
 
 
-def without_outer_lines(
-    doc: dict[str, Any], target: TextRange, above: int, below: int, *, tab_id: str | None = None, tab_id_only: bool = False
-) -> TextRange | None:
-    """``target`` without its first ``above`` lines and its last ``below`` ones. None if nothing is left."""
+def part_of_target(doc: dict[str, Any], target: TextRange, offset: int, length: int, *, tab_id: str | None = None, tab_id_only: bool = False) -> TextRange:
+    """The ``length`` characters from ``offset`` on in the text of ``target``. An empty part at the end of a line stands right behind its words."""
     doc_tab, _ = select_tab(doc, tab_id=tab_id, id_only=tab_id_only)
     body = doc_tab.get("body", {}).get("content", [])
     full_text, starts, ends, _, *char_facts = _build_char_index_map_with_links(body)
-    lines = target.text.split("\n")
-    pos, words = starts.index(target.start_index), "\n".join(lines[above : len(lines) - below])
-    if not words:
-        return None
-    pos += sum(len(line) + 1 for line in lines[:above])
-    return _text_range_at(body, pos, len(words), full_text, starts, ends, *char_facts, tab_id=target.tab_id)
+    pos = starts.index(target.start_index) + offset
+    if length:
+        return _text_range_at(body, pos, length, full_text, starts, ends, *char_facts, tab_id=target.tab_id)
+    index = ends[pos - 1] if offset else target.start_index
+    return TextRange(index, index, tab_id=target.tab_id, ends_in_link=True)
 
 
 _SHOWN_MARK_RE = re.compile(r"^(?:- (?=\S)|\d+\. (?=.*\S))")  # an item's own words can start with a space or a tab

@@ -459,8 +459,7 @@ def test_a_line_replaced_with_its_line_break_keeps_its_style_and_leaves_the_text
     rest = [(below, "one"), (below, "two"), ("text", "End.")]
     doc = google.add(*(paragraph(google, *line) for line in [(old, "Old"), *rest]))
     write("replace", "Old\n", "".join(f"{words}\n" for words in ["New", *more]))
-    lines = [(old, "New"), *(("text", words) for words in more), *rest]
-    assert doc.lines() == lines and doc.indented_lines() == [words for kind, words in lines if kind == "bullet"]
+    assert doc.matches([("any" if more else old, "New"), *(("any", words) for words in more), *rest]), doc.lines()  # with more lines, no kind is promised
 
 
 @pytest.mark.parametrize(
@@ -992,6 +991,154 @@ def test_marked_and_unmarked_lines_when_their_number_changes(google, apply, tag,
     assert bool(made) == (tag == "#suggest") and set(out["changes"][0].get("suggestion_ids", ())) == made, (out, doc.suggestions)
 
 
+# Whole lines that stay the same at the start or the end of the text, while the number of lines changes. Each has: the old lines, the new text, the lines after
+# it, and what is special: a code font for all old lines, in which they have no link, no preserve_link, a second change in the same doc_change_list, which
+# replaces Setup by Install, so that only the word tool stays, only the second line replaced, where all old lines stay, without a link, or one link over all
+# old lines. No other line has a link, but a name of a doc is linked to it.
+NAMED_DOC, NAMED_DOC_ID = "named__page", "1NamedDocForTests-0123456789-abcdefghijklmno"
+LINES_THAT_STAY = {
+    "heading_above": ([("h2", "Setup"), ("text", "old")], "Setup\nnew\nmore", [("h2", "Setup"), ("any", "new"), ("any", "more")], ""),
+    "heading_below": ([("text", "old"), ("h2", "Setup")], "new\nmore\nSetup", [("any", "new"), ("any", "more"), ("h2", "Setup")], ""),
+    "both_ends_and_fewer_lines": (
+        [("text", "first"), ("text", "a"), ("text", "b"), ("text", "last")],
+        "first\n# c\nlast",
+        [("text", "first"), ("h1", "c"), ("text", "last")],
+        "",
+    ),
+    "item_added": ([("text", "uv sync")], "uv sync\n- Run it", [("text", "uv sync"), ("bullet", "Run it")], ""),
+    "line_gone": ([("text", "keep"), ("text", "gone")], "keep", [("text", "keep")], ""),
+    "text_above_a_heading": ([("text", "plain"), ("h1", "alpha")], "plain\nOne.\nTwo.", [("text", "plain"), ("any", "One."), ("any", "Two.")], ""),
+    "text_above_a_heading_in_code": ([("text", "plain"), ("h1", "alpha")], "plain\nOne.\nTwo.", [("text", "plain"), ("any", "One."), ("any", "Two.")], "code"),
+    "item_above_a_nested_one_in_code": (
+        [("bullet", "first cmd"), ("nested bullet", "inner cmd")],
+        "first cmd\nmiddle one\ninner two",
+        [("bullet", "first cmd"), ("any", "middle one"), ("any", "inner two")],
+        "code",
+    ),
+    "link_not_preserved": ([("h2", "Setup"), ("text", "old")], "Setup\nnew\nmore", [("h2", "Setup"), ("any", "new"), ("any", "more")], "no preserve_link"),
+    "word_of_the_line_changed_too": (
+        [("text", "Setup tool")],
+        "Setup tool\nnew\nmore",
+        [("any", "Install tool"), ("any", "new"), ("any", "more")],
+        "second change",
+    ),
+    "word_of_the_line_below_changed_too": (
+        [("text", "Setup tool")],
+        "new\nmore\nSetup tool",
+        [("any", "new"), ("any", "more"), ("any", "Install tool")],
+        "second change",
+    ),
+    "item_in_the_middle_of_a_numbered_list": (
+        [("number", "wash"), ("number", "rinse"), ("number", "dry")],
+        "rinse\n3. soak",
+        [("number", "wash"), ("number", "rinse"), ("number", "soak"), ("number", "dry")],
+        "only the second line",
+    ),
+    "one_link_over_a_line_that_stays_and_one_that_changes": (
+        [("h2", "Setup"), ("text", "old")],
+        f"Setup\n{NAMED_DOC}\nmore",
+        [("h2", "Setup"), ("any", NAMED_DOC), ("any", "more")],
+        "one link",
+    ),
+    "numbered_line_above_a_typed_number": ([("text", "2. old")], "1. new\n2. old", [("number", "new"), ("text", "2. old")], ""),
+}
+
+
+@pytest.mark.parametrize(
+    ("write", "case", "tag", "is_second_first"),
+    [
+        *(
+            (way, case, "#edit", False)
+            for way in ("edit", "suggest")
+            for case, (*_, special) in LINES_THAT_STAY.items()
+            if special in ("", "code", "no preserve_link", "one link")
+        ),
+        ("edit", "item_in_the_middle_of_a_numbered_list", "#edit", False),
+        ("doc_change_list", "heading_above", "#edit", False),
+        *(("doc_change_list", "word_of_the_line_changed_too", tag, is_second_first) for tag in ("#edit", "#suggest") for is_second_first in (False, True)),
+        *(("doc_change_list", "word_of_the_line_below_changed_too", tag, False) for tag in ("#edit", "#suggest")),
+    ],
+    indirect=["write"],
+)
+def test_lines_that_stay_at_either_end_are_not_touched_when_the_number_of_lines_changes(google, write, apply, monkeypatch, case, tag, is_second_first) -> None:
+    monkeypatch.setenv("NN_GDOCS_DEFAULT_FOLDER", google.nn_folder_id)
+    google.add(google.text("Text.\n"), doc_id=NAMED_DOC_ID, title=NAMED_DOC).drive = {"parents": [google.nn_folder_id]}
+    old, new, after, special = LINES_THAT_STAY[case]
+    if special == "second change":
+        stay = ["tool"]
+    else:
+        stay = [words for _, words in old if special == "only the second line" or words in new.splitlines()]
+    link = None if special in ("code", "only the second line") else URL
+    font = "Courier New" if special == "code" else None
+    parts = []
+    for kind, words in old:
+        line = paragraph(google, kind, words)
+        for piece in re.split(f"({'|'.join(stay)})", words):
+            parts.append(google.text(piece, font=font, link=link if piece in stay or special == "one link" else None))
+        parts.append(line[-1:])
+    doc = google.add(google.text(f"Owner: x · {tag}\n"), *parts, google.text("End.\n"))
+    for words in stay:
+        doc.comment_on(words, f"comment on {words}", "The user")
+    before, view_before, fonts_before = doc.lines(), doc.view(accepted=False), doc.fonts()
+    lines_before = {words: copy.deepcopy(doc.tokens[slice(*doc.find(words))]) for words in stay}
+    find = old[1][1] if special == "only the second line" else "\n".join(words for _, words in old)
+    if special == "second change":
+        changes = _replacing((find, new), ("Setup", "Install"))
+        apply(*(reversed(changes) if is_second_first else changes))
+        assert bool(doc.suggestions) == (tag == "#suggest"), doc.suggestions
+    else:
+        write("replace", find, new, preserve_link=special != "no preserve_link")
+    _assert_lines(doc, [before[0], *after, before[-1]], before)
+    links = {words: link for words in stay if link and special != "no preserve_link"} | {NAMED_DOC: f"https://docs.google.com/document/d/{NAMED_DOC_ID}/edit"}
+    in_order = [words for _, line in after for words in links if words in line]
+    assert re.findall(r"\[(.*?)\]\((.*?)\)", doc.view()) == [(words, links[words]) for words in in_order], doc.view()
+    for thread, words in zip(doc.comments, stay, strict=True):
+        commented = [token for token in doc.tokens if thread["anchorId"] in token.get("anchors", [])]
+        wanted = lines_before[words]
+        if special == "no preserve_link":  # only the link goes: at once, or as the one pending change of the line
+            plain = [{name: value for name, value in token["text_style"].items() if name != "link"} for token in wanted]
+            if doc.suggestions:
+                assert [list(token["style_changes"].values()) for token in commented] == [[style] for style in plain], commented
+                commented = [token | {"style_changes": {}} for token in commented]
+            else:
+                wanted = [token | {"text_style": style} for token, style in zip(wanted, plain, strict=True)]
+        assert commented == wanted, (words, doc.view())  # the same words with their comment, link and font, and no pending change
+    if doc.suggestions:
+        assert (doc.view(accepted=False), doc.fonts(accepted=False)) == (view_before, fonts_before)
+
+
+@pytest.mark.parametrize("other", ["", "Other\n"], ids=["alone", "with_a_line_that_another_change_adds"])
+@pytest.mark.parametrize("command", ["accept-suggestion", "reject-suggestion"])
+def test_the_suggestion_ids_name_the_suggestion_that_takes_the_link_off_a_line_that_stays_too(google, run_mcp_tool, run_ok, command, other) -> None:
+    def change(mode: str) -> tuple:
+        words = [google.text("Setup", link=URL), google.text("\n", style="HEADING_2"), google.text("old\nEnd.\n")]
+        doc = google.add(*words)
+        doc.comment_on("Setup", "c1", "The user")
+        before = seen(doc)
+        changes = [{"op": "replace", "find": "Setup\nold", "text": "Setup\nnew\nmore", "preserve_link": False}]
+        changes += [{"op": "insert_before", "find": "old", "text": other}] if other else []
+        out = run_mcp_tool("gdocs_doc_change_list_apply", doc_id_or_url=google.doc_id, changes=changes, mode=mode)
+        assert out["output_state"] == "applied", out
+        return doc, before, [set(change.get("suggestion_ids", [])) for change in out["changes"]]
+
+    def seen(doc) -> tuple:
+        """The words and links, and the words with a comment."""
+        return doc.view(), "".join(token["unit"] for token in doc.tokens if token.get("anchors"))
+
+    edited, _, _ = change("edit")
+    after_the_edit = seen(edited)
+    assert after_the_edit == (f"Setup\n{other}new\nmore\nEnd.\n", "Setup")
+    doc, before, (of_the_replacement, *of_the_insert) = change("suggest")
+    link_taken_off = {suggestion for token in doc.tokens if token.get("anchors") for suggestion in token["style_changes"]}
+    assert link_taken_off and link_taken_off <= of_the_replacement, (link_taken_off, of_the_replacement)
+    assert not link_taken_off & set().union(*of_the_insert), (link_taken_off, of_the_insert)
+    made = of_the_replacement.union(*of_the_insert)
+    assert made == {suggestion["suggestionId"] for suggestion in doc.suggestions}, (made, doc.suggestions)
+    for suggestion in made:
+        run_ok(command, "--suggestion-id", suggestion)
+    assert not doc.suggestions and seen(doc) == (after_the_edit if command == "accept-suggestion" else before), doc.view()
+
+
 @pytest.mark.parametrize("command", ["accept-suggestion", "reject-suggestion"])
 def test_settling_the_suggestions_of_a_change_over_several_lines_leaves_those_of_another_pending(google, run_ok, run_mcp_tool, command) -> None:
     before = [("bullet", "a"), ("nested bullet", "b"), ("text", "Between."), ("text", "Last.")]
@@ -1127,10 +1274,12 @@ def _replacing(*changes: tuple[str, str]) -> list[dict]:
         ("bullet", "a\nb\nc\n", _replacing(("a\n", "- x\ny\n"), ("b", "z")), "a\nz\nc\n"),
         ("text", "a\nb\n", [{"op": "insert_before", "find": "b", "text": "y\n"}, *_replacing(("b", "z"))], "a\nz\n"),
         ("text", "word\nend\n", [{"op": "insert_before", "find": "word", "text": "inserted\n"}, *_replacing(("word\nend", "\nend"))], "\nend\n"),
+        ("bullet", "a\nb\nc\nlast\n", _replacing(("a\nb\nc\n", "- x\n"), ("last", "y")), "a\nb\nc\ny\n"),
     ],
     ids=[
         *("line_break_stays", "last_line_with_an_emoji_stays", "first_line_break_stays", "more_lines_below", "more_lines_above"),
         *("new_line_right_above_the_changed_word", "line_inserted_right_above_the_changed_word", "line_inserted_right_above_a_deleted_word"),
+        "items_deleted_right_above_the_changed_one",
     ],
 )
 def test_two_suggested_changes_that_touch_each_name_only_their_own_suggestions(google, apply, run_ok, kind, old, changes, without_the_first) -> None:
@@ -1147,11 +1296,10 @@ def test_two_suggested_changes_that_touch_each_name_only_their_own_suggestions(g
 @pytest.mark.parametrize(
     ("kind", "old", "changes", "shared_word"),
     [
-        ("bullet", ["a", "b", "c", "d"], _replacing(("a\nb\nc\n", "- x\n"), ("d", "y")), "d"),
         ("text", ["a", "b"], [*_replacing(("a", "x")), {"op": "insert_after", "find": "a", "text": "\ny"}], "a"),
         ("text", ["a b c"], [*_replacing(("b", "x")), {"op": "insert_after", "find": "b", "text": " y"}], "b"),
     ],
-    ids=["deleted_items_up_to_the_changed_one", "line_inserted_below_the_changed_word", "word_inserted_behind_the_changed_one"],
+    ids=["line_inserted_below_the_changed_word", "word_inserted_behind_the_changed_one"],
 )
 def test_two_suggested_changes_that_google_makes_one_suggestion_both_name_it(google, apply, kind, old, changes, shared_word) -> None:
     doc = _add(google, [("text", "Owner: x · #suggest"), *((kind, words) for words in old)])

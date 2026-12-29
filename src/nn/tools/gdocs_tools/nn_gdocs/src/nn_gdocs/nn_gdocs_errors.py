@@ -69,8 +69,14 @@ class ReplyRefusedError(PermissionError):
 class PendingSuggestionRefusedError(PermissionError):
     """A replacement was refused because its text to find holds words that a pending suggestion inserts or deletes (exit 1)."""
 
-    def __init__(self, find: str) -> None:
-        super().__init__(f"find text {find!r} touches a pending suggestion; resolve that suggestion first")
+    def __init__(self, find: str, suggestion_ids: list[str]) -> None:
+        several = len(suggestion_ids) > 1
+        which = f"the pending suggestion{'s' if several else ''} {', '.join(suggestion_ids)}" if suggestion_ids else "a pending suggestion"
+        where = "" if suggestion_ids else " (read DOC --include-suggestions gives the IDs)"
+        super().__init__(
+            f"find text {find!r} touches {which}{where}. If you made it, withdraw it with delete-suggestion and make one change that holds both; "
+            "if not, reply on it with reply --suggestion-id ID, and leave it as it is."
+        )
 
 
 class SuggestTagRefusedError(PermissionError):

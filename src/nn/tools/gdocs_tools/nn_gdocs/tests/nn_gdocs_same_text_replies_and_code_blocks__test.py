@@ -115,6 +115,7 @@ def test_a_single_replacement_of_text_that_holds_a_pending_suggestion_is_refused
     before = doc.snapshot()
     result = run_command(command, google.doc_id, "--find", find, "--replace", "new", *options)
     assert result.state == "refused" and google.writes_received == 0 and doc.snapshot() == before, result
+    assert all(way_on in result.reasons for way_on in ("delete-suggestion", "reply")), result
 
 
 def test_a_word_between_two_pending_insertions_is_replaced_and_both_stay(google, run_command) -> None:

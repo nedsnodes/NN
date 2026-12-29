@@ -54,7 +54,7 @@ from nn_gdocs.doc_paragraph_place__common import ParagraphPlace, TextAround, par
 from nn_gdocs.doc_read_trim import threads_awaiting_agent
 from nn_gdocs.doc_text_index import body_end_index, body_ends_in_link, build_char_index_map, find_text_range
 from nn_gdocs.export_doc_markdown import render_accepted_markdown
-from nn_gdocs.find_new_suggestions__common import _suggestion_spans
+from nn_gdocs.find_new_suggestions__common import _suggestion_spans, suggestion_ids_at
 from nn_gdocs.google_api_errors import (
     _is_precondition_refusal,
     _is_rate_limit,
@@ -1000,7 +1000,7 @@ class GoogleDocsClient:
         )
         doc_tab, _ = select_tab(raw, tab_id=effective_tab, id_only=tab_id_only)
         if any(_overlaps((target.start_index, target.end_index), pending) for pending in _suggestion_spans(doc_tab)):
-            raise PendingSuggestionRefusedError(find)
+            raise PendingSuggestionRefusedError(find, suggestion_ids_at(doc_tab, (target.start_index, target.end_index)))
         names = doc_name_linker(self, doc_id=doc_id, doc_title=str(raw.get("title") or ""))
         replacement = plan_replacement(
             raw, target, find=find, text=replace, preserve_link=preserve_link, names=names, tab_id=effective_tab, tab_id_only=tab_id_only

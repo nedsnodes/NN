@@ -99,7 +99,7 @@ def _lines_are_back(old_text: str, new_text: str, expected: str, after: str) -> 
 def _predict_text(plan: ChangesPlan) -> tuple[str, dict[int, int]]:
     """Apply the plan's text edits to the read's visible text; return it and each change's position in it."""
     # On a tie the insert (old_len 0) comes first: the write order puts an insert at X before a replace starting at X.
-    edits = sorted((o for o in plan.located if o.text_pos is not None), key=lambda o: (o.text_pos or 0, o.old_len, bool(o.kind)))
+    edits = sorted((o for o in plan.located if o.text_pos is not None), key=lambda o: (o.text_pos or 0, o.old_len, bool(o.kind), o.side))
     text, shift, where = plan.visible_text, 0, {}
     for o in edits:
         pos = (o.text_pos or 0) + shift
@@ -108,6 +108,11 @@ def _predict_text(plan: ChangesPlan) -> tuple[str, dict[int, int]]:
             where[i] = pos
         shift += len(o.new_text) - o.old_len
     return text, where
+
+
+def _pos_after(plan: ChangesPlan, pos: int) -> int:
+    """Where the character at pos in the visible text stands after the plan's edits."""
+    return pos + sum(len(o.new_text) - o.old_len for o in plan.located if o.text_pos is not None and o.text_pos + o.old_len <= pos)
 
 
 def _outcome(results: list[dict[str, Any]], *, written: bool) -> tuple[str, list[str]]:
@@ -288,6 +293,12 @@ def _apply_in_one_mode(
                 res["paragraph"] = _paragraph_at(after_text, found + len(loc.new_text) - len(loc.new_text.lstrip("\n")))
             if suggestions and loc.requests and found < len(char_starts) and not loc.kind:
                 ids = suggestions.ids_of(loc, found, char_starts, char_ends)
+                if loc.links_off:
+                    old_body = select_tab(raw, tab_id=tab_id, id_only=tab_id_only)[0].get("body", {}).get("content", [])
+                    _, old_starts, *_ = _build_char_index_map_with_links(old_body)
+                    starts = [old_starts.index(request["updateTextStyle"]["range"]["startIndex"]) for request in loc.links_off]
+                    now = [_pos_after(plan, start) + found - pos for start in starts]  # another writer's edit can have moved the change
+                    ids |= _ids_in(suggestions.text_styles, [(char_starts[at], char_starts[at] + 1) for at in now if 0 <= at < len(char_starts)])
                 verdict = changes[local].get("code_font_verdict")
                 if isinstance(verdict, CodeFontVerdict) and verdict.staying:  # the words that stay are in front of the new text or behind it
                     ends = (char_starts[found], char_starts[min(found + len(loc.new_text), len(char_starts) - 1)])

@@ -413,7 +413,7 @@ def _text_style_requests(
     return requests
 
 
-def _link_request(rng: dict[str, Any], link: dict[str, Any] | None) -> dict[str, Any]:
+def build_link_request(rng: dict[str, Any], link: dict[str, Any] | None) -> dict[str, Any]:
     """Set the link on a range, or take it off with None."""
     return {"updateTextStyle": {"range": rng, "textStyle": {"link": link} if link else {}, "fields": "link"}}
 
@@ -456,12 +456,12 @@ def _build_inline_link_style_requests(
         if is_suggestion and link_goes_on:
             return reqs
         if is_suggestion:
-            reqs.append(_link_request(whole, None))
-        return [*reqs, _link_request(whole, effective_uniform_link)]
+            reqs.append(build_link_request(whole, None))
+        return [*reqs, build_link_request(whole, effective_uniform_link)]
     if boundary_has_link:
-        reqs.append(_link_request(whole, None))
+        reqs.append(build_link_request(whole, None))
     for span in [*inline_links, *names.links]:
-        reqs.append(_link_request(_api_range(base_index + span.utf16_start, base_index + span.utf16_end, tab_id), {"url": span.url}))
+        reqs.append(build_link_request(_api_range(base_index + span.utf16_start, base_index + span.utf16_end, tab_id), {"url": span.url}))
     return reqs
 
 
@@ -549,8 +549,8 @@ def build_link_requests(
     if required_revision_id:
         write_control["requiredRevisionId"] = required_revision_id
     rng = target.to_api_range()
-    take_off = [_link_request(rng, None)] if target.link_starts_before or target.link_goes_on else []
-    return {"requests": [*take_off, _link_request(rng, {"url": url})], "writeControl": write_control}
+    take_off = [build_link_request(rng, None)] if target.link_starts_before or target.link_goes_on else []
+    return {"requests": [*take_off, build_link_request(rng, {"url": url})], "writeControl": write_control}
 
 
 if __name__ == "__main__":
