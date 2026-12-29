@@ -144,7 +144,9 @@ def run_agy_reader(
             return fail(f"could not start agy: {error}; check that agy is on PATH")
         finally:
             for file, before in sign_in.items():
-                save_refreshed_codex_login(before, Path(home) / AGY_SIGN_IN_FOLDER / file.name, file)
+                copy = Path(home) / AGY_SIGN_IN_FOLDER / file.name
+                if copy.read_bytes() != before:  # one of the files is an empty marker, which can't be read as a sign-in
+                    save_refreshed_codex_login(before, copy, file)
     output = read_agy_output(stdout)
     record |= {"cost_usd": price_agy_usage(setup.model, output.usage), **count_agy_tokens(output.usage)}
     if code is None:
