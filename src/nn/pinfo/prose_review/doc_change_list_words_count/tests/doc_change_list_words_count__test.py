@@ -10,6 +10,7 @@ from nn.pinfo.prose_review.doc_change_list_words_count.doc_change_list_words_cou
 from nn.pinfo.prose_review.tests.live_glossary__common import nn_gdocs_result
 
 COMMENT = {"op": "comment", "find": "word", "text": "Cold read: these are five words"}
+NUMBERS = ("words_now", "words_added", "words_limit", "over_limit")
 CELL = {"op": "table_cell_set", "row_key": "Name", "column": "Meaning", "text": "four words are here"}
 
 
@@ -26,20 +27,37 @@ def append(count, **doc):
     return {"op": "append", "text": words(count), **doc}
 
 
+INSERTED, DELETED = " ".join(["new"] * 9), " ".join(["old"] * 20)
+SUGGESTIONS = [
+    {"type": kind, "ids": [f"suggest.{n}"], "text": text, "start": n} for n, (kind, text) in enumerate([("insertion", INSERTED), ("deletion", DELETED)], 1)
+]
+MARKED = f"{words(100)}[+SUGGESTED_INS:{INSERTED}] [-SUGGESTED_DEL:{DELETED}] {words(90)}"
+
+
 class Tool:
-    """Runs the command. docs has each doc's ID and text, by title."""
+    """Runs the command. docs has each doc's ID and text, by title. Page D has pending suggestions, which read marks unless it is told to apply them."""
 
     def __init__(self, folder, capsys):
         self.folder, self.capsys = folder, capsys
         self.list_file = folder / "changes.json"
-        self.docs = {"Page A": ("ID-A", " ".join(FOUND) + "\n" + words(284)), "Page B": ("ID-B", words(100)), "Page C": ("ID-C", words(199))}
+        self.docs = {
+            "Page A": ("ID-A", " ".join(FOUND) + "\n" + words(284)),
+            "Page B": ("ID-B", words(100)),
+            "Page C": ("ID-C", words(199)),
+            "Page D": ("ID-D", MARKED),
+        }
         self.calls = []
 
     def runner(self, cmd, **kwargs):
-        self.calls.append(cmd[1:5])
+        self.calls.append(cmd)
         for title, (doc_id, text) in self.docs.items():
-            if cmd[4] in (title, doc_id, f"https://docs.google.com/document/d/{doc_id}/edit"):
-                return nn_gdocs_result(cmd, {"output_state": "ok", "text": text, "title": title, "document_id": doc_id})
+            if {title, doc_id, f"https://docs.google.com/document/d/{doc_id}/edit"} & set(cmd[4:]):
+                answer = {"output_state": "ok", "text": text, "title": title, "document_id": doc_id}
+                if "--pending_suggestions apply" in " ".join(cmd):
+                    answer["text"] = text.replace(f"[+SUGGESTED_INS:{INSERTED}]", INSERTED).replace(f"[-SUGGESTED_DEL:{DELETED}]", "")
+                elif text == MARKED:
+                    answer["suggestions"] = SUGGESTIONS
+                return nn_gdocs_result(cmd, answer)
         return nn_gdocs_result(cmd, {"output_state": "not_found", "reasons": ["no Google Doc has that title"]}, 1)
 
     def run(self, changes, *argv):
@@ -87,15 +105,16 @@ def test_the_words_of_each_change_that_counts_and_their_sum(tool, options, accou
             "changes": [{"index": index, "words_added": added, "find": find} for index, added, find in counted],
         }
     ]
-    assert tool.calls and all(call == ["--account", account, "read", "Page A"] for call in tool.calls)
+    assert tool.calls and all(call[1:4] == ["--account", account, "read"] and "Page A" in call[4:] for call in tool.calls)
     assert json.loads(tool.list_file.read_bytes()) == changes
 
 
 @pytest.mark.parametrize(
     ("changes", "code", "pages", "not_counted"),
     [
-        pytest.param([append(5, doc="Page C")], 0, [(5, 5, False)], 0, id="at the limit"),
-        pytest.param([append(6, doc="Page C")], 1, [(6, 5, True)], 0, id="over the limit"),
+        pytest.param([append(5, doc="Page C")], 0, [(199, 5, 5, False)], 0, id="at the limit"),
+        pytest.param([append(6, doc="Page C")], 1, [(199, 6, 5, True)], 0, id="over the limit"),
+        pytest.param([append(6, doc="Page D")], 1, [(199, 6, 5, True)], 0, id="over the limit of a page with its suggestions accepted"),
         pytest.param([], 0, [], 0, id="an empty list"),
         pytest.param([COMMENT, CELL], 0, [], 1, id="no change that counts, and none with a doc"),
     ],
@@ -103,7 +122,7 @@ def test_the_words_of_each_change_that_counts_and_their_sum(tool, options, accou
 def test_the_limit_is_3_percent_rounded_down(tool, changes, code, pages, not_counted):
     got, result = tool.run(changes)
     assert got == code and result["output_state"] == ("over_limit" if code else "within_limit")
-    assert [(page["words_added"], page["words_limit"], page["over_limit"]) for page in result["pages"]] == pages
+    assert [tuple(page[field] for field in NUMBERS) for page in result["pages"]] == pages
     assert result["table_changes_not_counted"] == not_counted
 
 
@@ -114,8 +133,7 @@ def test_which_page_each_change_is_for(tool):
     changes = [COMMENT | {"doc": "Page C"}, append(4, doc="Page A"), append(4, doc=url), append(5, doc="ID-A"), append(1)]
     code, result = tool.run(changes, "--file", str(file))
     assert code == 1 and result["output_state"] == "over_limit"
-    fields = ("page", "words_now", "words_added", "words_limit", "over_limit")
-    assert [tuple(page[field] for field in fields) for page in result["pages"]] == [
+    assert [tuple(page[field] for field in ("page", *NUMBERS)) for page in result["pages"]] == [
         ("Page A", 300, 9, 9, False),
         (url, 100, 4, 3, True),
         (str(file), 40, 1, 1, False),
