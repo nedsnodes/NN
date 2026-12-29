@@ -73,6 +73,7 @@ class Records:
     due_since: dict[str, list[str | None]] = field(default_factory=dict)  # by doc: when a run first saw it due, and the read that this counts from
     reads: list[DocRead] = field(default_factory=list)
     failed_full_reads: list[str] = field(default_factory=list)  # when each failed
+    failed_quick_reads: list[str] = field(default_factory=list)
 
 
 @dataclass(frozen=True)

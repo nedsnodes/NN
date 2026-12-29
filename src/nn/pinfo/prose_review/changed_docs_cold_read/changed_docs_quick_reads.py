@@ -17,7 +17,7 @@ from __future__ import annotations
 import json
 import sys
 from collections.abc import Sequence
-from concurrent.futures import ThreadPoolExecutor, as_completed
+from concurrent.futures import FIRST_COMPLETED, Future, ThreadPoolExecutor, as_completed, wait
 from dataclasses import asdict, dataclass, field
 from datetime import datetime, timedelta
 from pathlib import Path
@@ -34,6 +34,7 @@ from nn.pinfo.prose_review.changed_docs_cold_read.changed_docs__common import (
     DocRead,
     KeptText,
     Outside,
+    Records,
     count_words_changed,
     describe_failed_command,
     find_doc_owner,
@@ -44,11 +45,11 @@ from nn.pinfo.prose_review.changed_docs_cold_read.changed_docs__common import (
 
 COUNT_LOG = Path(".local/state/NN_logs/pinfo/prose_review") / TOOL_NAME / "quick_reads_counted.jsonl"  # in the home folder
 QUIET_TIME = timedelta(hours=1)
-MAX_QUICK_READS = 100  # in LIMIT_PERIOD: about $4
+MAX_QUICK_READS = 100  # in LIMIT_PERIOD: about $4 to $8
 LIMIT_PERIOD = timedelta(hours=24)
 MAX_WORDS_UNREAD = 10  # as in nn-gdocs check_cold_read
 CHECKS_AT_ONCE = 2  # of Google Docs, whose quota all Claude agents share
-QUICK_READS_AT_ONCE = 4  # so that even 100 reads end within the 30 minutes that the daily run waits
+FAILURES_TO_STOP = 3  # in a row: then the cause is probably not the doc, as when claude has hit its usage limit
 READ_TIMEOUT_S = 900  # more than a quick read needs if each of its readers times out once
 READER = "changed_paragraphs_cold_read"  # stands for all its readers in taken_report
 
@@ -62,7 +63,7 @@ class QuickDoc:
     text: str
     words: int  # changed, and seen by no reader
     by_user: bool  # whether the user has changed it since its last read
-    last_activity: datetime
+    last_activity: datetime | None  # None if nn-gdocs doesn't know it
 
 
 @dataclass
@@ -108,18 +109,16 @@ def look_at(outside: Outside, file: dict[str, Any]) -> Look:
 def check_doc(outside: Outside, file: dict[str, Any], counted: KeptText | None, now: datetime) -> tuple[bool, QuickDoc | None]:
     """Whether the doc has changed a little, and the doc if it is due now. counted: the last read that was only counted."""
     check = outside.nn_gdocs("check_cold_read", file["id"], "--with_text", "--with_activity")
-    state, reasons = check["output_state"], "; ".join(check.get("reasons") or [])
+    state = check["output_state"]
     if state in ("current", "changed", "never", "exempt"):
         return False, None
     if state != "changed_a_little":
-        raise ChangedDocsColdReadError(f"check_cold_read says {state}: {reasons}")
+        raise ChangedDocsColdReadError(f"check_cold_read says {state}: {'; '.join(check.get('reasons') or [])}")
     changed_at, by_user_at, commented_at = (
         datetime.fromisoformat(time) if (time := check["activity"][name]) else None for name in ("text_changed_at", "user_changed_at", "user_commented_at")
     )
-    if changed_at is None:
-        raise ChangedDocsColdReadError(f"nn-gdocs doesn't say when its text last changed: {reasons or 'it gave no reason'}")
-    last_activity = max(filter(None, (changed_at, by_user_at, commented_at)))
-    if now - last_activity < QUIET_TIME:
+    last_activity = max(filter(None, (changed_at, by_user_at, commented_at)), default=None)
+    if last_activity and now - last_activity < QUIET_TIME:
         return True, None
     snapshot = outside.read_snapshot(file["id"])
     old_text = snapshot.get("quick_read_text", snapshot["text"])
@@ -159,7 +158,7 @@ def find_due_docs(outside: Outside, counted: CountedReads, now: datetime, reason
                 due.append(doc)
     if looks != looks_before:
         save_state(_state_file(outside, "quick_looks.json"), looks)
-    return sorted(due, key=lambda doc: (not doc.by_user, doc.last_activity, doc.name))
+    return sorted(due, key=lambda doc: (not doc.by_user, doc.last_activity or now, doc.name))
 
 
 def count_places(read_times: Sequence[str], now: datetime) -> int:
@@ -169,15 +168,18 @@ def count_places(read_times: Sequence[str], now: datetime) -> int:
 # --- Reading one ---
 
 
-def build_changes(findings: Sequence[dict[str, Any]], doc_id: str) -> list[dict[str, Any]]:
+def build_changes(findings: Sequence[dict[str, Any]], doc: QuickDoc) -> list[dict[str, Any]]:
     """The findings as comments of a doc_change_list."""
 
     def why_not_placed(finding: dict[str, Any]) -> str | None:
         if finding["anchor"] is None:
             return "the reader gave no quote"
-        return None if finding["anchor_found"] else "the quote isn't in the text that the reader saw"
+        if not finding["anchor_found"]:
+            return "the quote isn't in the text that the reader saw"
+        count = doc.text.count(finding["anchor"])
+        return None if count == 1 else "the quote stands in the doc more than once" if count else "the quote isn't in the doc word for word"
 
-    changes = [{"op": "comment", "doc": doc_id, "find": finding["anchor"], "text": finding["problem"]} for finding in findings]
+    changes = [{"op": "comment", "doc": doc.doc_id, "find": finding["anchor"], "text": finding["problem"]} for finding in findings]
     return [change | ({"not_placed_because": why} if (why := why_not_placed(finding)) else {}) for change, finding in zip(changes, findings, strict=True)]
 
 
@@ -191,7 +193,7 @@ def read_quickly(outside: Outside, doc: QuickDoc) -> tuple[DocRead | None, list[
     output = json.loads(done.stdout)
     if output["output_state"] in ("current", "exempt", "whole_read_due"):
         return None, []
-    now, changes = outside.now(), build_changes(output["findings"], doc.doc_id)
+    now, changes = outside.now(), build_changes(output["findings"], doc)
     read = DocRead(
         doc_id=doc.doc_id,
         name=doc.name,
@@ -211,27 +213,43 @@ def read_quickly(outside: Outside, doc: QuickDoc) -> tuple[DocRead | None, list[
 # --- The command ---
 
 
+def note_failed_read(records: Records, now: datetime) -> None:
+    records.failed_quick_reads = [time for time in records.failed_quick_reads if now - datetime.fromisoformat(time) < LIMIT_PERIOD]
+    records.failed_quick_reads.append(now.isoformat())
+
+
 def run_quick(outside: Outside) -> dict[str, Any]:
     """Make the quick reads that are due, and send the findings."""
     output: dict[str, Any] = {"output_state": "error", "changed": False, "reasons": [], "warnings": [], "docs_read": [], "sent": [], "cost_usd": 0.0}
     now = outside.now()
     due = find_due_docs(outside, CountedReads(), now, output["reasons"])
-    places = count_places([read.at for read in outside.read_records().reads if read.kind == "quick"], now)
-    with ThreadPoolExecutor(QUICK_READS_AT_ONCE) as pool:
-        docs = {pool.submit(read_quickly, outside, doc): doc for doc in due[:places]}
-        for future in as_completed(docs):
-            name = docs[future].name
-            try:
-                read, warnings = future.result()
-            except Exception as error:  # noqa: BLE001 - one failed read doesn't lose the others
-                output["reasons"].append(f"{name} got no quick read: {type(error).__name__}: {error}. The next run tries it again if it is still due.")
-                continue
-            if read is None:
-                continue
-            output["changed"] |= outside.change_records(lambda records, read=read: records.reads.append(read))
-            output["warnings"] += [f"{name} was read, but {warning}" for warning in warnings]
-            output["docs_read"].append({"doc": name, "read": read.kind, "found": read.found, "to_send": read.sent})
-            output["cost_usd"] = round(output["cost_usd"] + read.cost_usd, 4)
+    records = outside.read_records()
+    places = count_places([*(read.at for read in records.reads if read.kind == "quick"), *records.failed_quick_reads], now)
+    waiting, failures_in_a_row = due[:places][::-1], 0
+    docs: dict[Future[tuple[DocRead | None, list[str]]], QuickDoc] = {}
+    with ThreadPoolExecutor(FAILURES_TO_STOP) as pool:
+        while docs or (waiting and failures_in_a_row < FAILURES_TO_STOP):
+            while waiting and len(docs) + failures_in_a_row < FAILURES_TO_STOP:  # so that no more start than may fail in a row
+                doc = waiting.pop()
+                docs[pool.submit(read_quickly, outside, doc)] = doc
+            for future in wait(docs, return_when=FIRST_COMPLETED).done:
+                name = docs.pop(future).name
+                try:
+                    read, warnings = future.result()
+                except Exception as error:  # noqa: BLE001 - one failed read doesn't lose the others
+                    failures_in_a_row += 1
+                    output["changed"] |= outside.change_records(lambda records: note_failed_read(records, outside.now()))
+                    output["reasons"].append(f"{name} got no quick read: {type(error).__name__}: {error}. The next run tries it again if it is still due.")
+                    continue
+                failures_in_a_row = 0
+                if read is None:
+                    continue
+                output["changed"] |= outside.change_records(lambda records, read=read: records.reads.append(read))
+                output["warnings"] += [f"{name} was read, but {warning}" for warning in warnings]
+                output["docs_read"].append({"doc": name, "read": read.kind, "found": read.found, "to_send": read.sent})
+                output["cost_usd"] = round(output["cost_usd"] + read.cost_usd, 4)
+    if waiting:
+        output["reasons"].append(f"{FAILURES_TO_STOP} quick reads failed in a row, so this run started no more. {len(waiting)} docs wait for the next run.")
     send_notices(outside, output)
     output["output_state"] = "error" if output["reasons"] else "findings_sent" if output["sent"] else "nothing_sent"
     return output

@@ -12,7 +12,7 @@ ExecStartPre=/bin/sh -c '%h/.local/bin/uv run --project %h/NN python -m nn.pinfo
 ExecStart=%h/.local/bin/uv run --project %h/NN python -m nn.pinfo.prose_review.changed_docs_cold_read run_quick --count_only
 # Exit 1 means that findings were sent: a normal result, not a failed run.
 SuccessExitStatus=1
-# At worst 100 quick reads, 4 at a time, and then the notices.
+# At worst 100 quick reads, 3 at a time, and then the notices.
 TimeoutStartSec=2h
 Nice=10
 IOSchedulingClass=idle
