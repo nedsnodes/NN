@@ -1,0 +1,362 @@
+"""repeated_code_find: which repeats are due, that nothing is judged twice or lost, and when the next round starts."""
+
+from __future__ import annotations
+
+import json
+import subprocess
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from nn.operations.maintenance.repeated_code_find.repeated_code_find import run_repeated_code_find_cli
+
+Json = dict[str, Any]
+NOW = datetime(2026, 12, 28, 12, tzinfo=UTC)
+WEEK = timedelta(days=7)
+
+FUNCTION = """
+def sum_paid_orders(orders, rate):
+    total = 0
+    count = 0
+    for order in orders:
+        if order.paid:
+            total += order.amount * rate
+            count += 1
+        else:
+            report_unpaid(order, level=2)
+    average = total / max(count, 1)
+    if average > 100:
+        average = round(average, 2)
+    save_report(total, average)
+    return total
+"""
+# The same with other variables, constants, docstring, comments and layout.
+FUNCTION_IN_OTHER_WORDS = '''
+def add_up_invoices(invoices, factor):
+    """Add up what was paid."""
+    result = 5
+    number = 7
+
+    for invoice in invoices:  # each of them
+        if invoice.paid:
+            result += (
+                invoice.amount * factor
+            )
+            number += 3
+        else:
+            report_unpaid(invoice, level=9)
+    mean = result / max(number, 8)
+    if mean > 250:
+        mean = round(mean, 4)
+    save_report(result, mean)
+    return result
+'''
+OTHER_FUNCTION = """
+def read_settings(path):
+    settings = {}
+    with path.open() as file:
+        for line in file:
+            name, _, value = line.partition("=")
+            if not value:
+                raise ValueError(line)
+            while name.startswith(" "):
+                name = name[1:]
+            settings[name] = value
+    settings.setdefault("color", "red")
+    del settings["old"]
+    return settings
+"""
+BLOCK = """
+    kept = []
+    for line in {source}:
+        if line and line[0] != "#":
+            kept.append(line.strip())
+    size = len(kept)
+    if size > 10:
+        kept = kept[:10]
+        size = 10
+    middle = kept[size // 2]
+"""
+# Three functions that share only the block: what stands right before and after it differs.
+BLOCK_USERS = [
+    f"def find_middle(text):\n    rows = text.split()\n{BLOCK.format(source='rows')}    return middle\n",
+    f"def show(path, width):\n    with path.open() as file:\n        data = file.readlines()\n{BLOCK.format(source='data')}    print(middle * width)\n",
+    f"def measure(page):\n    names = page.names\n{BLOCK.format(source='names').replace('strip', 'lower')}    page.middle = {{1: middle}}\n    del page.names\n",
+]
+
+
+class Checkout:
+    """A home folder whose NN is a Git repo, and the command run on it."""
+
+    def __init__(self, home: Path, capsys: pytest.CaptureFixture[str]) -> None:
+        self.home, self.repo, self.capsys, self.now = home, home / "NN", capsys, NOW
+        self.records = home / ".local/state/nn-agents/maintenance_manager/repeated_code_find"
+        self.repo.mkdir()
+        self.git("init", "--quiet")
+
+    def git(self, *arguments: str) -> None:
+        subprocess.run(["git", "-C", str(self.repo), *arguments], check=True, capture_output=True)
+
+    def write(self, name: str, text: str) -> None:
+        path = self.repo / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text)
+        self.git("add", name)
+
+    def edit(self, name: str, old: str, new: str) -> None:
+        """Change a file on the disk only."""
+        text = (self.repo / name).read_text()
+        assert old in text
+        (self.repo / name).write_text(text.replace(old, new))
+
+    def files(self) -> dict[Path, bytes]:
+        return {path: path.read_bytes() for path in self.home.rglob("*") if path.is_file()}
+
+    def run(self, *arguments: str) -> tuple[int, Json]:
+        code = run_repeated_code_find_cli(list(arguments), home=self.home, now=lambda: self.now)
+        out, err = self.capsys.readouterr()
+        assert "Traceback" not in err and (code == 0) == (err == "")
+        return code, json.loads(out)
+
+    def list(self, *arguments: str) -> Json:
+        """What list prints, after a check that it writes nothing and prints the same again."""
+        before = self.files()
+        code, listed = self.run("list", *arguments)
+        assert (code, listed["output_state"]) == ((1, "due_listed") if listed["groups"] else (0, "nothing_due"))
+        assert self.run("list", *arguments) == (code, listed)
+        assert self.files() == before
+        return listed
+
+    def repeats(self, *arguments: str) -> list[Json]:
+        return [repeat for group in self.list(*arguments)["groups"] for repeat in group["repeats"]]
+
+    def pairs(self, *arguments: str) -> list[Json]:
+        return [repeat for repeat in self.repeats(*arguments) if repeat["similarity"] is not None]
+
+    def blocks(self) -> list[Json]:
+        return [repeat for repeat in self.repeats() if repeat["similarity"] is None]
+
+    def record(self, verdicts: object, *arguments: str) -> tuple[int, Json]:
+        path = self.home / "verdicts.json"
+        path.write_text(verdicts if isinstance(verdicts, str) else json.dumps(verdicts))
+        return self.run("record_verdicts", str(path), *arguments)
+
+    def judge_all(self, verdict: str = "leave_apart", *arguments: str) -> Json:
+        code, recorded = self.record([judge(group["group"], verdict) for group in self.list(*arguments)["groups"]], *arguments)
+        assert (code, recorded["output_state"], recorded["groups_left"]) == (0, "recorded", 0)
+        assert self.list(*arguments)["groups"] == []
+        return recorded
+
+
+def judge(group: str, verdict: str = "leave_apart") -> Json:
+    return {"group": group, "verdict": verdict, "reason": "They change apart."}
+
+
+def get_files(repeat: Json) -> list[str]:
+    return sorted(place.split(":")[0] for place in repeat["places"])
+
+
+@pytest.fixture
+def checkout(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> Checkout:
+    return Checkout(tmp_path, capsys)
+
+
+def test_the_ordinary_way_from_list_to_verdict(checkout: Checkout) -> None:
+    checkout.write("src/a.py", f"import os\n{FUNCTION}")
+    checkout.write("src/b.py", f"{OTHER_FUNCTION}\n{FUNCTION_IN_OTHER_WORDS}")
+    listed = checkout.list()
+    assert (listed["next_round_at"], listed["empty_rounds"], len(listed["groups"])) == (None, 0, 1)
+    [pair] = checkout.pairs()
+    first, second = sorted(pair["places"])
+    assert first.startswith("src/a.py:3-16") and "sum_paid_orders" in first
+    last_line = len((checkout.repo / "src/b.py").read_text().splitlines())
+    assert second.startswith(f"src/b.py:{last_line - 17}-{last_line}") and "add_up_invoices" in second
+    assert pair["why_due"] == "new" and 0 < pair["similarity"] <= 1 and "earlier_verdict" not in pair
+    group = listed["groups"][0]["group"]
+    code, recorded = checkout.record([judge(group, "merge")])
+    assert (code, recorded["output_state"], recorded["round_result"], recorded["groups_left"]) == (0, "recorded", "found", 0)
+    after = checkout.list()
+    assert after["groups"] == []
+    for result in (recorded, after):
+        assert (datetime.fromisoformat(result["next_round_at"]), result["empty_rounds"]) == (NOW + WEEK, 0)
+
+
+def test_a_block_is_listed_with_all_its_copies(checkout: Checkout) -> None:
+    for number, user in enumerate(BLOCK_USERS):
+        checkout.write(f"{number}.py", user)
+    twice = f"{BLOCK.format(source='a')}    yield middle\n{BLOCK.format(source='b')}    raise ValueError(middle)\n"
+    checkout.write("twice.py", f"def twice(a, b):\n    assert b\n{twice}")
+    [block] = checkout.blocks()
+    assert get_files(block) == ["0.py", "1.py", "2.py", "twice.py", "twice.py"]
+    assert len(set(block["places"])) == 5
+
+
+def test_what_is_no_repeat(checkout: Checkout) -> None:
+    checkout.write("a.py", FUNCTION)
+    checkout.write("other.py", OTHER_FUNCTION)
+    checkout.write("small.py", "def one(a):\n    b = a.c + 1\n    return b\n\n\ndef two(a):\n    b = a.c + 1\n    return b\n")
+    inside = FUNCTION.replace("\n", "\n    ")
+    checkout.write("nested.py", f"def outer(level):{inside.replace('save_report', 'keep').replace('paid', 'sent').replace('amount', 'size')}\n")
+    checkout.write("copy.txt", FUNCTION)
+    (checkout.repo / "not_in_git.py").write_text(FUNCTION)
+    (checkout.repo / "link.py").symlink_to("a.py")
+    checkout.git("add", "link.py")
+    checkout.write("deleted.py", FUNCTION)
+    (checkout.repo / "deleted.py").unlink()
+    assert [repeat for repeat in checkout.repeats() if get_files(repeat) != ["a.py", "nested.py"]] == []
+
+
+def test_tests_and_other_code_are_kept_apart(checkout: Checkout) -> None:
+    tests = ["conftest.py", "src/a__test.py", "src/tests/helper.py"]
+    code = ["src/a.py", "src/tests_of_speed.py"]
+    for name in tests + code:
+        checkout.write(name, FUNCTION)
+    assert {file for repeat in checkout.repeats() for file in get_files(repeat)} == set(code)
+    assert {file for repeat in checkout.repeats("--tests") for file in get_files(repeat)} == set(tests)
+    checkout.judge_all()
+    assert (checkout.records / "code.jsonl").exists() and not (checkout.records / "tests.jsonl").exists()
+    assert len(checkout.pairs("--tests")) == 3
+    checkout.judge_all("leave_apart", "--tests", "--repo", str(checkout.repo))
+    assert (checkout.records / "tests.jsonl").exists()
+
+
+def test_a_judged_pair_is_due_again_only_after_a_change_that_counts(checkout: Checkout) -> None:
+    checkout.write("a.py", FUNCTION)
+    checkout.write("b.py", FUNCTION_IN_OTHER_WORDS)
+    group = checkout.list()["groups"][0]["group"]
+    checkout.edit("a.py", "\ndef", "\nimport os\n\n\ndef")
+    assert checkout.list()["groups"][0]["group"] == group
+    checkout.judge_all()
+    checkout.edit("a.py", "import os", '"""Text."""\nimport os\nimport re')
+    checkout.edit("a.py", "count", "number")
+    checkout.edit("a.py", "100", "300")
+    assert checkout.repeats() == []
+    for old, new in (("save_report", "store_report"), ("order.amount", "order.price"), ("level=", "depth=")):
+        checkout.edit("a.py", old, new)
+        [pair] = checkout.pairs()
+        assert pair["why_due"] == "content_changed"
+        assert pair["earlier_verdict"] == {"verdict": "leave_apart", "reason": "They change apart."}
+        checkout.judge_all()
+    checkout.edit("a.py", "sum_paid_orders", "sum_orders")
+    [pair] = checkout.pairs()
+    assert pair["why_due"] == "new"
+
+
+def test_a_repeat_judged_by_an_older_check_is_due(checkout: Checkout) -> None:
+    checkout.write("a.py", FUNCTION)
+    checkout.write("b.py", FUNCTION_IN_OTHER_WORDS)
+    checkout.judge_all("merge")
+    record = checkout.records / "code.jsonl"
+    lines = [json.loads(line) for line in record.read_text().splitlines()]
+    older = [line | {"check_version": line["check_version"] - 1} if "check_version" in line else line for line in lines]
+    record.write_text("".join(f"{json.dumps(line)}\n" for line in older))
+    repeats = checkout.repeats()
+    assert repeats and {repeat["why_due"] for repeat in repeats} == {"check_changed"}
+    assert all(repeat["earlier_verdict"]["verdict"] == "merge" for repeat in repeats)
+
+
+def test_a_new_copy_of_judged_code_is_due(checkout: Checkout) -> None:
+    checkout.write("a.py", FUNCTION)
+    checkout.write("b.py", FUNCTION_IN_OTHER_WORDS)
+    checkout.write("0.py", BLOCK_USERS[0])
+    checkout.write("1.py", BLOCK_USERS[1])
+    assert len(checkout.list()["groups"]) == 2
+    checkout.judge_all()
+    checkout.write("c.py", FUNCTION.replace("sum_paid_orders", "third"))
+    assert sorted(get_files(pair) for pair in checkout.pairs()) == [["a.py", "c.py"], ["b.py", "c.py"]]
+    assert len(checkout.list()["groups"]) == 1
+    checkout.judge_all()
+    checkout.write("2.py", BLOCK_USERS[2])
+    [block] = checkout.blocks()
+    assert get_files(block) == ["0.py", "1.py", "2.py"]
+    assert block["why_due"] == "new" and "earlier_verdict" not in block
+    checkout.judge_all()
+    checkout.edit("0.py", "size > 10", "size >= 10")  # two copies are left
+    [block] = checkout.blocks()
+    assert get_files(block) == ["1.py", "2.py"] and block["why_due"] == "new"
+
+
+def test_rounds_and_the_wait_after_them(checkout: Checkout) -> None:
+    checkout.write("a.py", FUNCTION + OTHER_FUNCTION + BLOCK_USERS[0])
+    checkout.write("b.py", FUNCTION_IN_OTHER_WORDS + OTHER_FUNCTION.replace("read_settings", "load") + BLOCK_USERS[1])
+    groups = [group["group"] for group in checkout.list()["groups"]]
+    assert len(groups) == 3
+    code, first = checkout.record([judge(groups[0])])
+    assert (code, first["round_result"], first["groups_left"], first["empty_rounds"]) == (0, "cut_off", 2, 0)
+    assert [group["group"] for group in checkout.list()["groups"]] == groups[1:]
+    checkout.now += WEEK
+    empty = checkout.judge_all()
+    assert (empty["round_result"], empty["empty_rounds"], datetime.fromisoformat(empty["next_round_at"])) == ("empty", 1, checkout.now + 2 * WEEK)
+    checkout.now += WEEK
+    checkout.write("c.py", FUNCTION.replace("sum_paid_orders", "third") + BLOCK_USERS[2])
+    groups = [group["group"] for group in checkout.list()["groups"]]
+    assert len(groups) == 2
+    _, found = checkout.record([judge(groups[0], "merge")])
+    assert (found["round_result"], found["groups_left"], found["empty_rounds"]) == ("found", 1, 0)
+    assert datetime.fromisoformat(checkout.list()["next_round_at"]) == checkout.now + WEEK
+
+
+def test_verdicts_on_what_is_not_due_now_are_refused_together(checkout: Checkout) -> None:
+    checkout.write("a.py", FUNCTION + OTHER_FUNCTION)
+    checkout.write("b.py", FUNCTION_IN_OTHER_WORDS + OTHER_FUNCTION.replace("read_settings", "load"))
+    before = [group["group"] for group in checkout.list()["groups"]]
+    checkout.edit("a.py", "save_report", "store_report")
+    now_due = [group["group"] for group in checkout.list()["groups"]]
+    [stale], [good] = set(before) - set(now_due), set(before) & set(now_due)
+    code, refused = checkout.record([judge(good), judge(stale), judge("0123456789")])
+    assert (code, refused["output_state"]) == (1, "refused")
+    reasons = " ".join(refused["reasons"])
+    assert stale in reasons and "0123456789" in reasons and good not in reasons
+    assert not checkout.records.exists()
+    checkout.record([judge(good)])
+    recorded = checkout.files()
+    assert checkout.record([judge(good)])[1]["output_state"] == "refused"
+    assert checkout.files() == recorded
+
+
+WRONG_FORMS: dict[str, Any] = {
+    "not JSON": "[{",
+    "no list": judge("ID"),
+    "an empty list": [],
+    "no object": ["ID"],
+    "a misspelled verdict": [judge("ID", "leave_appart")],
+    "an empty reason": [judge("ID") | {"reason": ""}],
+    "no reason": [{"group": "ID", "verdict": "merge"}],
+    "no group": [{"verdict": "merge", "reason": "They are one."}],
+    "the group twice": [judge("ID")],
+}
+
+
+@pytest.mark.parametrize("form", WRONG_FORMS.values(), ids=WRONG_FORMS.keys())
+def test_a_wrong_form_records_nothing(checkout: Checkout, form: Any) -> None:
+    checkout.write("a.py", FUNCTION + OTHER_FUNCTION)
+    checkout.write("b.py", FUNCTION_IN_OTHER_WORDS + OTHER_FUNCTION.replace("read_settings", "load"))
+    first, second = [group["group"] for group in checkout.list()["groups"]]
+    text = form if isinstance(form, str) else json.dumps(form)
+    if form == [judge("ID")]:
+        text = json.dumps([judge(second), judge(first), judge(second)])
+    elif isinstance(form, list) and form:
+        text = json.dumps([judge(first), *form])  # the good one isn't recorded either
+    code, result = checkout.record(text.replace('"ID"', json.dumps(second)))
+    assert code == 2 and result["reasons"]
+    assert not checkout.records.exists()
+
+
+def test_what_cannot_be_read_is_named(checkout: Checkout, tmp_path: Path) -> None:
+    checkout.write("a.py", FUNCTION)
+    checkout.write("b.py", FUNCTION)
+    no_checkout = tmp_path / "no_checkout"
+    no_checkout.mkdir()
+    code, result = checkout.run("list", "--repo", str(no_checkout))
+    assert code == 2 and str(no_checkout) in " ".join(result["reasons"])
+    checkout.write("broken.py", "def (:\n")
+    code, result = checkout.run("list")
+    assert code == 2 and "broken.py" in " ".join(result["reasons"])
+    checkout.write("broken.py", "")
+    checkout.judge_all()
+    record = checkout.records / "code.jsonl"
+    record.write_text(f"{record.read_text()}{{half\n")
+    code, result = checkout.run("list")
+    assert code == 2 and str(record) in " ".join(result["reasons"])
