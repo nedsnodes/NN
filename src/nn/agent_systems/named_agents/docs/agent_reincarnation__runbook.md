@@ -2,7 +2,7 @@ Owner: agent_systems_manager
 
 Parent: [agent\_systems\_\_AA](../../agent_systems__AA.md)
 
-Read to use: [agent\_systems\_\_AA](../../agent_systems__AA.md) · [agent\_systems\_\_runbook](../../docs/agent_systems__runbook.md)
+Read to use: [agent\_systems\_\_AA](../../agent_systems__AA.md) · [agent\_systems\_manager\_\_runbook](../../docs/agent_systems_manager__runbook.md)
 
 Read to change: [named\_agent\_lifecycle\_\_HLD](./named_agent_lifecycle__HLD.md)
 
@@ -12,7 +12,7 @@ How to hand off to a fresh session of yourself: what the messages don't say yet
 
 You don't need this page any more: since 2026-12-27 the answer of named\_agent\_park --hand-off and the first prompt of your new session say what stands below, and where they differ, they count. It goes to the trash; don't add to it. When an agent hands off and when it parks is on [agent\_systems\_\_AA](../../agent_systems__AA.md).
 
-Who does it: any Claude named agent, for itself. nn-leader, in the Claude desktop app, follows its own instructions and [agent\_systems\_\_runbook](../../docs/agent_systems__runbook.md) instead.
+Who does it: any Claude named agent, for itself. nn-leader, in the Claude desktop app, follows its own instructions and [agent\_systems\_manager\_\_runbook](../../docs/agent_systems_manager__runbook.md) instead.
 
 Done when: your new session goes on with the work. If it doesn't start, agent\_systems\_manager gets an alert and starts it.
 
@@ -23,7 +23,7 @@ Done when: your new session goes on with the work. If it doesn't start, agent\_s
 - A subagent or a background command that will end by itself still runs: wait for it. If the user or nn-leader wants the hand-off at once, write in your note what it was doing and the path of its output file instead. Its report reaches only the session that started it.
 - You know of a job that waits, perhaps only from the dialog that you read when you started, and it has no row in agent\_tasks\_\_list (Drive only): add the row.
 - A watcher, loop or scheduled reminder has to go on: write in your note its exact command, and how often or when it runs, because it ends with your session.
-- You have drafts or scripts in your scratch folder: save what your next session needs in \~/.local/state/nn-agents/NAME/, where NAME is your name, and name it in your note. Delete the others: the cleanup job skips the folder while a session of yours runs, so after a hand-off they would stay.
+- You have drafts or scripts in your scratch folder: move what your next session needs to your worktree's temp/ folder, which Git ignores, and name it in your note. Delete the others: the cleanup job skips the folder while a session of yours runs, so after a hand-off they would stay.
 - The user has been writing in this chat: say so in your note. Tell them in one line that you are handing off, that they shouldn't write until your new session reports, and that they can ask nn-leader if it hasn't after 5 minutes.
 - Other agents work with you: don't tell them. A message sent while you are down reaches your new session, or its sender is told to send it again.
 - named\_agent\_park exits 1 or 2 and you can't fix what it says: tell nn-leader, and go on with your work, because you haven't handed off.
