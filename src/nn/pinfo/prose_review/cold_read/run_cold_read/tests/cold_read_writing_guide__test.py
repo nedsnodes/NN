@@ -28,7 +28,7 @@ OTHER_GUIDE = f"# How to write an __otherkind page\n\nAnother {GUIDE_MARK}, for 
 ONLY = ("--reader", "writing_guide")
 ALL = ("--reader", "sentence_restater", "--reader", "defect_hunt", *ONLY)
 PROMPT = "cold_read_writing_guide__prompt.md"
-EARLIER = "an earlier one"
+EARLIER = json.dumps({"doc_id": "DOC9", "revision_id": "EARLIER", "readers": ["defect_hunt"], "findings": []})  # a snapshot
 
 
 def finding(anchor, problem):
@@ -46,12 +46,12 @@ class Tool:
         path.write_text(text, encoding="utf-8")
         return self.run("--file", str(path), *argv, answers=answers)
 
-    def doc(self, *argv, title=GUIDED, answers=None):
+    def doc(self, *argv, title=GUIDED, answers=None, snapshot_meanwhile=None):
         read = {"text": TEXT, "title": title, "document_id": "DOC9", "tab_id": "t.0", "revision_id": "REV", "header_before_first_hr": None}
-        return self.run("--doc", "DOC9", *argv, read=read, answers=answers)
+        return self.run("--doc", "DOC9", *argv, read=read, answers=answers, snapshot_meanwhile=snapshot_meanwhile)
 
-    def run(self, *argv, read=None, answers=None):
-        return run_on_copy(self.root, self.home, *argv, "--doc_change_list_file", str(self.out), read=read, answers=answers)
+    def run(self, *argv, **fakes):
+        return run_on_copy(self.root, self.home, *argv, "--doc_change_list_file", str(self.out), **fakes)
 
     def beside(self, reader, kind):
         return (self.home / f"cl__{reader}__{kind}.md").read_text(encoding="utf-8")
@@ -272,7 +272,7 @@ def test_when_it_fails_the_others_findings_are_kept_and_no_snapshot_is_saved(too
 # Snapshots, and the fields that describe the setting
 
 
-@pytest.mark.parametrize("earlier", [None, EARLIER])
+@pytest.mark.parametrize("earlier", [None, EARLIER], ids=["no snapshot", "an earlier one"])
 def test_alone_it_saves_no_snapshot_and_leaves_an_earlier_one(tool, earlier):
     tool.snapshot.parent.mkdir()
     if earlier:
@@ -282,6 +282,22 @@ def test_alone_it_saves_no_snapshot_and_leaves_an_earlier_one(tool, earlier):
     assert "undefined" in run.result["next"] and "doc_full_review_record" not in run.result["next"]
     assert run.nn_gdocs_calls == ["glossary", "read"]
     assert (tool.snapshot.read_text(encoding="utf-8") if tool.snapshot.exists() else None) == earlier
+
+
+def test_alone_it_marks_what_is_in_the_snapshot_when_it_has_ended(tool):
+    at_the_start, at_the_end = finding("Alpha beta", "The guide wants one line here."), finding("Kappa", "The last rule is missing.")
+    earlier, meanwhile = (
+        json.dumps({"doc_id": "DOC9", "revision_id": revision, "session_id": "session-0", "readers": ["defect_hunt"], "findings": [found]})
+        for revision, found in (("EARLIER", at_the_start), ("LATER", at_the_end))
+    )
+    tool.snapshot.parent.mkdir()
+    tool.snapshot.write_text(earlier, encoding="utf-8")
+    run = tool.doc(*ONLY, answers={"writing_guide": [at_the_start, at_the_end]}, snapshot_meanwhile=meanwhile)
+    assert run.code == 1 and [change["text"] for change in tool.changes()] == [
+        "Cold read (writing_guide): The guide wants one line here.",
+        "Cold read (writing_guide): The last rule is missing. (The last read reported this too.)",
+    ]
+    assert tool.snapshot.read_text(encoding="utf-8") == meanwhile
 
 
 @pytest.mark.parametrize("beside", ["sentence_restater", "defect_hunt"])

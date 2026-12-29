@@ -58,7 +58,10 @@ left out, as nn-gdocs check_cold_read --with_text gives it. check_cold_read late
 whether a new cold read is due. A doc it calls exempt gets no snapshot. The snapshot names the Claude session that ran
 the tool, so that cold_read_linked_docs_hook knows whose fixes the read covers; that hook later replaces the text with
 the doc's text after those fixes. It also holds the text of the doc's last full read, with that read's time, session and
-fingerprint (FULL_READ_FIELDS): a fast read takes them over from the snapshot that it replaces. Only a machine that has
+fingerprint (FULL_READ_FIELDS): a fast read takes them over from the snapshot that it replaces. Its field findings holds the
+read's findings, so that the next read can mark those that it gives too with "(The last read reported this too.)": the owner
+may have left such a problem as it is on purpose. Nothing is marked if nobody edited the doc between the two reads, because
+their findings are triaged together; then the snapshot keeps the findings of both. Only a machine that has
 COLD_READ_SNAPSHOTS_DIR keeps snapshots, so that no machine starts a partial set of its own; without the folder the tool
 saves none.
 
@@ -108,7 +111,13 @@ from nn.common.nn_gdocs_run__common import NnGdocsError, run_nn_gdocs
 from nn.common.prompt_file__common import read_prompt_file
 from nn.pinfo.prose_review.cold_read.codex_reader_run import CODEX_MODEL_START, run_codex_reader
 from nn.pinfo.prose_review.cold_read.run_cold_read.cold_read_rounds import COLD_READ_ROUNDS_LOG, ROOT_CAUSE_POINTER, add_cold_read_round
-from nn.pinfo.prose_review.cold_read.run_cold_read.doc_change_list_build import WRITING_GUIDE_READER, ColdReadTarget, build_doc_change_list
+from nn.pinfo.prose_review.cold_read.run_cold_read.doc_change_list_build import (
+    REPEATED_MARK,
+    WRITING_GUIDE_READER,
+    ColdReadTarget,
+    build_doc_change_list,
+    note_repeated_findings,
+)
 from nn.pinfo.prose_review.cold_read.run_cold_read.doc_header_find import LINK_TARGET, TAG, find_header
 from nn.pinfo.prose_review.glossary_read__common import GlossaryReadError, build_glossary_pack, read_glossary
 from nn.pinfo.prose_review.suggestions_accept__common import accept_suggestions, split_at_suggestions
@@ -554,6 +563,13 @@ def _run(
                     f"the {reader} reader gave {blank} of its {blank + len(findings)} findings with an empty problem, so they were dropped: "
                     f"look for them in its report, {cold_read_report_file(args.doc_change_list_file, reader)}{lasting_copy}."
                 )
+    # Read only now: another read of the doc may have ended while these readers ran.
+    last_snapshot_file = snapshot_file or snapshots_dir / f"{target.doc_id}.json"  # writing_guide alone saves none, but its findings can be repeated too
+    last_snapshot = json.loads(last_snapshot_file.read_text(encoding="utf-8")) if target.doc and last_snapshot_file.is_file() else {}
+    last_findings = last_snapshot.get("findings", [])
+    # Since the last read. An account that may only comment on the doc gets no revision_id, so then nobody can tell.
+    is_unedited = target.revision_id is not None and last_snapshot.get("revision_id") == target.revision_id
+    findings_by_reader = {reader: note_repeated_findings(findings, [] if is_unedited else last_findings) for reader, findings in findings_by_reader.items()}
     changes, unplaced = build_doc_change_list(findings_by_reader, target, zero_context=args.zero_context)
     write_file_atomically(args.doc_change_list_file.resolve(), json.dumps(changes, indent=1, ensure_ascii=False) + "\n", 0o600)
     result = {
@@ -566,17 +582,15 @@ def _run(
     output_state = "findings_listed" if changes or unplaced else "clean"
     names_root_cause = False
     if snapshot_file and not reasons:  # a read whose findings are lost doesn't count as one
-        if args.full:
-            full_read = build_full_read_fields(cold_read_text_snapshot, session_id)
-        else:
-            full_read = find_last_full_read(json.loads(snapshot_file.read_text(encoding="utf-8"))) if snapshot_file.exists() else {}
+        new_findings = [{"anchor": f.get("anchor"), "problem": f["problem"]} for findings in findings_by_reader.values() for f in findings]
         saved = {
             **cold_read_text_snapshot,
-            **full_read,
+            **(build_full_read_fields(cold_read_text_snapshot, session_id) if args.full else find_last_full_read(last_snapshot)),
             "session_id": session_id,
             "readers": list(findings_by_reader),
             "models": sorted({setups[reader].model for reader in findings_by_reader}),
             "context": base["context"],
+            "findings": [*(last_findings if is_unedited else []), *new_findings],
         }
         write_file_atomically(snapshot_file, json.dumps(saved, indent=1, ensure_ascii=False) + "\n", 0o600)
         result["snapshot_file"] = str(snapshot_file)
@@ -631,9 +645,15 @@ def _run(
             "If the file is exported from a Google Doc, change that doc instead."
         )
     pointer = f"{ROOT_CAUSE_POINTER} " if names_root_cause else ""
+    repeated = sum(f["repeated"] for findings in findings_by_reader.values() for f in findings)
+    about_repeated = (
+        f"Findings that end with{REPEATED_MARK}: {repeated}. If you know that the problem in one was left as it is on purpose, drop it without weighing it again. "
+        if repeated
+        else ""
+    )
     result["next"] = (
         f"{pointer}First triage the doc_change_list and the unplaced findings, which both start with the most harmful, as step 2 of the cold-read skill says: drop wrong, minor and duplicate "
-        f"ones, and turn clear fixes into replace changes. {apply} {finish}"
+        f"ones, and turn clear fixes into replace changes. {about_repeated}{apply} {finish}"
     )
     return {**result, "output_state": output_state}
 

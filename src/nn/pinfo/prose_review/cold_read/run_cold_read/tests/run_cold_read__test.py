@@ -9,6 +9,7 @@ import subprocess
 import sys
 import threading
 import time
+from collections import Counter
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
@@ -33,6 +34,7 @@ BOTH = ("--reader", "sentence_restater", "--reader", "defect_hunt")
 FULL = ["defect_hunt", "defect_hunt_2", "sentence_restater"]
 FAILED = {"output_state": "error", "reasons": ["it broke"]}
 READER_FIELDS = {"readers", "changes", "unplaced", "doc_change_list_file", "snapshot_file", "next"}
+REPEATED = " (The last read reported this too.)"
 
 
 def finding(anchor, problem="p", confidence="sure", **harm):
@@ -43,6 +45,17 @@ def answered(*findings, result="the whole reply"):
     return {"output_state": "answered", "answer": {"findings": list(findings)}, "result": result, "cost_usd": 0.1, "wall_s": 60}
 
 
+def snapshot_of(*findings, revision="EARLIER"):
+    """The snapshot that another session's read left, with other readers."""
+    return {"doc_id": "DOC9", "read_at": "2026-12-01T00:00:00+00:00", "revision_id": revision, "text": "Earlier.", "session_id": "session-0"} | {
+        "readers": ["defect_hunt"],
+        "models": ["another-model"],
+        "context": "minimal",
+        "findings": list(findings),
+    }
+
+
+AN_EARLIER_ONE = json.dumps(snapshot_of())
 MARKER = re.compile(r"\[[+-]SUGGESTED_(INS|DEL|LINK):(?:\[([^]]*)\]\(.*?\)|([^]]*))\](\n?)")
 
 
@@ -309,7 +322,7 @@ def test_no_other_read_counts_without_a_reader_or_has_a_stand_in(tool, argv, fai
     tool.names_a_reader = "--model" not in argv
     tool.expects_warnings = len(failing) > len(named)  # about the one defect_hunt that failed
     tool.snapshots.mkdir()
-    tool.snapshot.write_text("an earlier one", encoding="utf-8")
+    tool.snapshot.write_text(AN_EARLIER_ONE, encoding="utf-8")
     findings = {"defect_hunt": ("Alpha beta", "one"), "second defect_hunt": ("Eta theta", "two"), "sentence_restater": ("Kappa lambda", "three")}
     records = {reader: FAILED if reader in failing else answered(finding(*found)) for reader, found in findings.items()}
     code, result = tool.doc(*argv, records=records)
@@ -318,7 +331,7 @@ def test_no_other_read_counts_without_a_reader_or_has_a_stand_in(tool, argv, fai
         (failed,) = (row["reader"] for row in result["readers"] if row["reader"] in FULL[:2] and row["output_state"] != "answered")
         (warning,) = result["warnings"]
         assert names(failed, warning) and not says_not_to_run_again(warning)
-    assert tool.snapshot.read_text(encoding="utf-8") == "an earlier one"
+    assert tool.snapshot.read_text(encoding="utf-8") == AN_EARLIER_ONE
     assert sorted(change["text"] for change in tool.changes()) == [f"Cold read: {problem}" for problem in kept]
     assert tool.started.count("sentence_restater") == ("--full" in argv)
 
@@ -1105,6 +1118,7 @@ def test_a_snapshot_records_the_read_and_replaces_the_earlier_one(tool, monkeypa
         "session_id": session,
         "models": ["some-model"],
         "context": "zero",
+        "findings": [{"anchor": "Alpha", "problem": "p"}],
     }
 
 
@@ -1160,7 +1174,7 @@ def test_a_snapshot_is_saved_whatever_check_cold_read_says_but_exempt(tool, stat
     assert code == 0 and Path(result["snapshot_file"]) == tool.snapshot and tool.snapshot.exists()
 
 
-@pytest.mark.parametrize("earlier", [None, "an earlier one"])
+@pytest.mark.parametrize("earlier", [None, AN_EARLIER_ONE], ids=["the first read", "an earlier one"])
 def test_no_snapshot_of_an_exempt_doc(tool, earlier):
     tool.snapshots.mkdir()
     if earlier:
@@ -1174,9 +1188,9 @@ def test_no_snapshot_of_an_exempt_doc(tool, earlier):
 
 def test_a_failed_reader_leaves_the_earlier_snapshot(tool):
     tool.snapshots.mkdir()
-    tool.snapshot.write_text("an earlier one", encoding="utf-8")
+    tool.snapshot.write_text(AN_EARLIER_ONE, encoding="utf-8")
     assert tool.doc(*BOTH, records={"defect_hunt": FAILED})[0] == 2
-    assert tool.snapshot.read_text(encoding="utf-8") == "an earlier one"
+    assert tool.snapshot.read_text(encoding="utf-8") == AN_EARLIER_ONE
 
 
 def test_no_snapshot_of_a_file(tool):
@@ -1189,6 +1203,122 @@ def test_a_missing_snapshots_directory_is_not_created_and_nothing_is_logged(tool
     got, result = tool.doc(records=records)
     assert got == code and result.get("snapshot_file") is None
     assert not tool.snapshots.exists() and not tool.logs.exists()
+
+
+# Repeated findings
+
+ALPHA = {"anchor": "Alpha beta", "problem": "Nobody can tell which letters these are."}
+OVERLAPS_ALPHA = {"anchor": "beta gamma", "problem": "Gamma rays aren't explained anywhere."}
+KAPPA = {"anchor": "Kappa lambda", "problem": "Readers would delete their files here."}
+ETA = {"anchor": "Eta theta iota", "problem": "This sentence has no verb."}
+LOST = {"anchor": "not in the doc", "problem": "The example contradicts the rule."}
+
+
+WITHOUT_FINDINGS = {field: value for field, value in snapshot_of().items() if field != "findings"}
+
+
+@pytest.mark.parametrize(
+    ("earlier", "meanwhile", "given", "comments", "unplaced", "marked", "kept"),
+    [
+        (
+            snapshot_of(ALPHA, LOST, ETA),
+            None,
+            [{**ALPHA, "anchor": "[s1] Alpha beta", "confidence": "unsure"}, {**KAPPA, "harm": "wrong_action"}, LOST],
+            [f"Cold read: {KAPPA['problem']}", f"Cold read: {ALPHA['problem']} (the reader was unsure){REPEATED}"],
+            [LOST["problem"] + REPEATED],
+            2,
+            [],
+        ),
+        (
+            snapshot_of(ALPHA),
+            None,
+            [ALPHA, OVERLAPS_ALPHA],
+            [f"Cold read: {ALPHA['problem']}{REPEATED}\n\nCold read: {OVERLAPS_ALPHA['problem']}"],
+            [],
+            1,
+            [],
+        ),
+        (snapshot_of(ALPHA, ETA, revision="REV"), None, [ALPHA, KAPPA], None, [], 0, [ALPHA, ETA]),
+        (snapshot_of(ALPHA, ETA, revision="REV"), None, [], None, [], 0, [ALPHA, ETA]),
+        (snapshot_of(ALPHA), snapshot_of(ETA, KAPPA, revision="REV"), [ALPHA, KAPPA], None, [], 0, [ETA, KAPPA]),
+        (None, None, [ALPHA], None, [], 0, []),
+        (WITHOUT_FINDINGS, None, [ALPHA], None, [], 0, []),
+        (snapshot_of(ALPHA), None, [], None, [], 0, []),
+    ],
+    ids=[
+        "some repeated",
+        "one of two with overlapping quotes",
+        "same revision",
+        "same revision and no finding",
+        "another read of the same revision ends first",
+        "no snapshot",
+        "a snapshot without the field",
+        "no finding",
+    ],
+)
+def test_a_finding_that_the_last_read_gave_too_is_marked(tool, earlier, meanwhile, given, comments, unplaced, marked, kept):
+    """comments is None where each finding is a change without a mark. kept are the earlier findings that stay in the snapshot."""
+    tool.snapshots.mkdir()
+    if earlier:
+        tool.snapshot.write_text(json.dumps(earlier), encoding="utf-8")
+    if meanwhile:
+        tool.while_reading = lambda: tool.snapshot.write_text(json.dumps(meanwhile), encoding="utf-8")
+    code, result = tool.doc(records={"sentence_restater": answered(*given)})
+    assert code == bool(given)
+    assert [change["text"] for change in tool.changes()] == (comments or [f"Cold read: {item['problem']}" for item in given])
+    assert [item["problem"] for item in result["unplaced"]] == unplaced
+    assert ("on purpose" in result["next"]) == bool(marked)
+    findings = json.loads(tool.snapshot.read_text(encoding="utf-8"))["findings"]
+    in_any_order = [sorted(items, key=str) for items in (findings[len(kept) :], [{"anchor": item["anchor"], "problem": item["problem"]} for item in given])]
+    assert findings[: len(kept)] == kept and in_any_order[0] == in_any_order[1]
+    if marked:  # the same read again marks nothing, so only the first next has the number
+        again = tool.doc(records={"sentence_restater": answered(*given)})[1]["next"]
+        numbers, numbers_again = (Counter(re.findall(r"\d+", text)) for text in (result["next"], again))
+        assert "on purpose" not in again and str(marked) in numbers - numbers_again
+
+
+SENTENCE = "Alpha beta gamma"
+FIVE_WORDS = "which owner keeps this page"
+TEN_WORDS = "nobody says where every owner must look when that page"  # owner and page are in both
+ONE_SHARED = "nobody says where every owner must look when that file"
+
+
+@pytest.mark.parametrize(
+    ("earlier", "new", "is_repeated"),
+    [
+        (("Alpha beta", FIVE_WORDS), ('[s1] "Alpha\nbeta".', FIVE_WORDS), True),
+        (("Delta ep", FIVE_WORDS), ("Delta ep", FIVE_WORDS), True),
+        ((SENTENCE[:15], FIVE_WORDS), (SENTENCE, FIVE_WORDS), True),
+        ((SENTENCE, FIVE_WORDS), (SENTENCE[:15], FIVE_WORDS), True),
+        ((SENTENCE, FIVE_WORDS), (SENTENCE, TEN_WORDS), True),
+        ((SENTENCE, TEN_WORDS.upper()), (SENTENCE, FIVE_WORDS), True),
+        ((SENTENCE[:14], FIVE_WORDS), (SENTENCE, FIVE_WORDS), False),
+        (("Delta epsilon", FIVE_WORDS), ("epsilon zeta", FIVE_WORDS), False),
+        ((SENTENCE, FIVE_WORDS), (SENTENCE, ONE_SHARED), False),
+        ((SENTENCE, f"{FIVE_WORDS} owner owner"), (SENTENCE, f"{ONE_SHARED} owner owner"), False),
+        ((SENTENCE, f"{FIVE_WORDS} for the new"), (SENTENCE, f"{ONE_SHARED} for the new"), False),
+    ],
+    ids=[
+        "quotes that differ only at the ends and in a line break",
+        "equal quotes of 8 characters",
+        "a quote that contains one of 15 characters",
+        "a quote of 15 characters inside the earlier one",
+        "2 of 5 words shared",
+        "2 of 5 words shared, in capitals",
+        "a quote that contains one of 14 characters",
+        "two quotes from one sentence",
+        "1 of 5 words shared",
+        "1 of 5 words shared, three times in both",
+        "1 of 5 words shared, and three short words",
+    ],
+)
+def test_two_findings_are_the_same_if_their_quotes_and_problems_agree(tool, earlier, new, is_repeated):
+    (earlier_anchor, earlier_problem), (anchor, problem) = earlier, new
+    tool.snapshots.mkdir()
+    tool.snapshot.write_text(json.dumps(snapshot_of({"anchor": earlier_anchor, "problem": earlier_problem})), encoding="utf-8")
+    _, result = tool.doc(records={"sentence_restater": answered(finding(anchor, problem))})
+    (shown,) = [change["text"].removeprefix("Cold read: ") for change in tool.changes()] + [item["problem"] for item in result["unplaced"]]
+    assert shown == problem + (REPEATED if is_repeated else "")
 
 
 # Rounds

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import re
 import sys
+from collections.abc import Sequence
 from dataclasses import dataclass
 
 WRITING_GUIDE_READER = "writing_guide"
@@ -11,6 +12,9 @@ SENTENCE_ID = re.compile(r"\[s\d+\]\s?")
 HARM_LEVELS = ("wrong_action", "stuck", "lost_time")  # as cold_read_answer_format__prompt.md names them, worst first
 ANCHOR_TRIM = "\"'“”‘’`…. \n\t"
 COMMENT_START = re.compile(r"Cold read(?: \([^)\n]*\))?: ")  # what build_comment_start writes. No group, because re.split would return it too
+REPEATED_MARK = " (The last read reported this too.)"
+SHORTEST_PART_QUOTE = 15  # characters: a shorter quote, such as a single word, stands inside many others by chance
+LONG_WORD = re.compile(r"[^\W\d]{4,}")  # letters and _
 
 
 @dataclass(frozen=True)
@@ -54,8 +58,28 @@ def build_comment_start(reader: str, *, zero_context: bool) -> str:
     return f"Cold read ({', '.join(labels)}): " if labels else "Cold read: "
 
 
+def is_same_finding(finding: dict, other: dict) -> bool:
+    """Whether two reads gave the same finding: one quote holds the other, and the problems share at least 40% of the words of the one with fewer.
+
+    In a sample of 20 such pairs, 2 were different problems on the same passage; with 25% of the words it was 5.
+    """
+    short, long = sorted((" ".join(clean_anchor(f.get("anchor")).split()) for f in (finding, other)), key=len)
+    if short != long and (len(short) < SHORTEST_PART_QUOTE or short not in long):
+        return False
+    words, other_words = (set(LONG_WORD.findall(f["problem"].lower())) for f in (finding, other))
+    return 5 * len(words & other_words) >= 2 * min(len(words), len(other_words))
+
+
+def note_repeated_findings(findings: Sequence[dict], last_findings: Sequence[dict]) -> list[dict]:
+    """The findings, each with a field repeated: whether the last read of the doc gave it too."""
+    return [{**f, "repeated": any(is_same_finding(f, last) for last in last_findings)} for f in findings]
+
+
 def build_doc_change_list(findings_by_reader: dict[str, list[dict]], target: ColdReadTarget, *, zero_context: bool = False) -> tuple[list[dict], list[dict]]:
-    """Comment changes (overlapping spans merged) and the findings that could not be placed, both with the most harmful first."""
+    """Comment changes (overlapping spans merged) and the findings that could not be placed, both with the most harmful first.
+
+    A finding that note_repeated_findings calls repeated ends with REPEATED_MARK.
+    """
     placed, unplaced = [], []
     for reader, findings in findings_by_reader.items():
         for position, f in enumerate(findings):
@@ -64,7 +88,7 @@ def build_doc_change_list(findings_by_reader: dict[str, list[dict]], target: Col
             rank = (HARM_LEVELS.index(harm if harm in HARM_LEVELS else "stuck"), position)
             anchor = clean_anchor(f.get("anchor"))
             unsure = " (the reader was unsure)" if f.get("confidence") == "unsure" else ""
-            problem = f"{f['problem'].strip()}{unsure}"
+            problem = f"{f['problem'].strip()}{unsure}{REPEATED_MARK if f.get('repeated') else ''}"
             where = locate_anchor(anchor, target.text)
             if not isinstance(where, str) and touches_suggestion(*where, target):
                 where = "the quote holds text that is only suggested, or runs across a suggested deletion, and nn-gdocs can't place a comment there"
