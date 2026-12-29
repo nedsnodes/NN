@@ -165,7 +165,7 @@ def write_doc_owners(
         old = load_doc_records(state_path)
         tree = read_doc_tree(run, config)
         docs = sorted((doc for doc in tree.docs.values() if doc.subtype != "handoff"), key=lambda doc: (doc.folder, doc.name))
-        output = write_owners(run, docs, tree, dry_run=dry_run)
+        output, new_owners = write_owners(run, docs, tree, dry_run=dry_run)
         reasons = output["reasons"]
         read, docs_read, read_errors = update_read_records(run, docs, old.read, tree.docs)
         reasons += read_errors
@@ -179,10 +179,11 @@ def write_doc_owners(
             problems = [build_problem_text(doc, kind, read.get(doc.doc_id, {}).get("approval_tag", "")) for doc, kind in news]
             text = "\n".join(["Please settle the owner or the approval of these Google Docs. Each problem is reported to you only once.", "", *problems])
             messages.append((PROBLEM_RECIPIENT, text, news))
-        new_owners = {row["doc_id"]: row["owner"] for row in output["written"]}  # those that this run wrote to Drive
         by_owner: dict[str, list[tuple[Doc, str]]] = {}
         for doc in docs:
             owner = new_owners.get(doc.doc_id, doc.drive_owner)
+            if owner is None:  # the next run reports the links, once Drive shows who owns the doc
+                continue
             if owner != LEADER and owner not in config.named_agents:  # named_agents leaves out nn-leader, whom a message that can wait reaches too
                 owner = PROBLEM_RECIPIENT
             by_owner.setdefault(owner, []).extend((doc, kind) for kind in link_problems[doc.doc_id] if kind not in told[doc.doc_id])
@@ -222,7 +223,9 @@ def write_doc_owners(
     }
 
 
-def write_owners(run: GdocsRunner, docs: list[Doc], tree: DocTree, *, dry_run: bool) -> dict[str, list[Any]]:
+def write_owners(run: GdocsRunner, docs: list[Doc], tree: DocTree, *, dry_run: bool) -> tuple[dict[str, list[Any]], dict[str, str | None]]:
+    """What was done, and the owner that each doc has now, by doc ID: None if a write wasn't confirmed. A doc that needed no write is left out."""
+    owners: dict[str, str | None] = {}
     written, refused, left_over, errors = [], [], [], []
     for doc in docs:
         owner = tree.find_expected_owner(doc)
@@ -235,14 +238,17 @@ def write_owners(run: GdocsRunner, docs: list[Doc], tree: DocTree, *, dry_run: b
         try:
             result = run(["doc_owner_set", doc.doc_id, "--folder_owner", owner, *(["--dry-run"] if dry_run else [])])
             # doc_owner_set keeps an owner that was set on purpose since the folder was listed, and returns the owner that holds.
-            written.append({**row, "owner": result.get("owner") or owner})
+            owners[doc.doc_id] = result["owner"]
+            if result["changed"]:
+                written.append(row)
         except DocsExportError as error:
             why = " ".join(str(error).split())
             if why.startswith("nn-gdocs exited 1 "):  # its code for a change it refuses
                 refused.append({**row, "why": why})
             else:
+                owners[doc.doc_id] = None
                 errors.append(f"Not confirmed as written: {doc.name} ({doc.doc_id}): {why}. The next run tries again if Drive still has another owner.")
-    return {"written": written, "refused": refused, "left_over": left_over, "reasons": errors}
+    return {"written": written, "refused": refused, "left_over": left_over, "reasons": errors}, owners
 
 
 if __name__ == "__main__":
