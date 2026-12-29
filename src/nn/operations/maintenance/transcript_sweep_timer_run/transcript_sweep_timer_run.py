@@ -4,7 +4,8 @@ Each hourly run sweeps the last 190 minutes, so the next two runs still see a fl
 whose costs and flag counts are for that whole window and so overlap the runs before it, to
 ~/.local/state/nn-agents/maintenance_manager/transcript-sweep.jsonl. A seen-flags file keeps each flag from being
 reported twice. When a needs_user_approval or denial flag is new, it sends one message to maintenance_manager, which
-judges it (maintenance_manager__runbook, section 1). It also messages the author of any open NN PR whose latest head has gone 30+ minutes
+judges it (maintenance_manager__runbook, section 1). That message waits for its next prompt, because what it reports has
+already happened. It also messages the author of any open NN PR whose latest head has gone 30+ minutes
 after its last commit without a review from another account. Anything whose message failed stays unseen, so the next run
 retries.
 """
@@ -68,7 +69,7 @@ def flag_key(flag: dict[str, str]) -> str:
     return "|".join((flag["kind"], flag["agent"], flag["time"], flag["what"], flag["excerpt"][:120]))
 
 
-def build_judge_entry(new_flags: list[dict[str, str]], runs_log: Path) -> str:
+def build_judge_entry(new_flags: list[dict[str, str]], runs_log: Path, logged_at: str) -> str:
     lines = [
         f"New flags for denials or for actions that need the user's approval, from the hourly transcript sweep ({len(new_flags)}). Please judge them (maintenance_manager__runbook, section 1):"
     ]
@@ -76,7 +77,7 @@ def build_judge_entry(new_flags: list[dict[str, str]], runs_log: Path) -> str:
         lines.append(f"- {flag['kind']}: {flag['agent']} at {flag['time']}, {flag['what']}: {flag['excerpt'][:160]}")
     if len(new_flags) > MAX_FLAGS_POSTED:
         lines.append(f"- … and {len(new_flags) - MAX_FLAGS_POSTED} more; all are in {runs_log}")
-    lines.append(f"Full run results: {runs_log} (last line).")
+    lines.append(f"Full run results: {runs_log} (the line with time {logged_at}).")
     return "\n".join(lines)
 
 
@@ -166,9 +167,9 @@ def build_stuck_review_message(stuck: list[dict[str, Any]]) -> str:
     return "\n".join(lines)
 
 
-def send_message(body: str, recipient: str, run: Runner) -> str | None:
+def send_message(body: str, recipient: str, run: Runner, *, can_wait: bool = False) -> str | None:
     """Send body to recipient; return a warning if it wasn't delivered."""
-    outcome = run_send_named_agent_message(SENDER, recipient, body, run)
+    outcome = run_send_named_agent_message(SENDER, recipient, body, run, can_wait=can_wait)
     return None if outcome.reached else f"couldn't send to {recipient} ({outcome.problem}); the next run will retry"
 
 
@@ -204,13 +205,13 @@ def run_transcript_sweep_timer(paths: TimerPaths, now: datetime, run: Runner, dr
         if stuck_by_author:
             result["planned"].append(f"send {len(new_stuck)} stuck reviews to {', '.join(stuck_by_author)}")
         return result
+    stamp = now.isoformat(timespec="seconds")
     posted_ok = True
     if to_judge:
-        warning = send_message(build_judge_entry(to_judge, paths.runs_log), RECIPIENT, run)
+        warning = send_message(build_judge_entry(to_judge, paths.runs_log, stamp), RECIPIENT, run, can_wait=True)
         if warning:
             posted_ok = False
             failures.append(warning)
-    stamp = now.isoformat(timespec="seconds")
     for author, prs in stuck_by_author.items():
         warning = send_message(build_stuck_review_message(prs), author, run)
         if warning:

@@ -474,7 +474,7 @@ def post_new_findings(result: dict[str, Any], paths: DriftPaths, run: Runner, no
     new = [(key, reason) for key, reason in keyed if key not in seen]
     if new:
         lines = [f"New instructions drift ({len(new)}); route each to its owner:"] + [f"- {reason}" for _, reason in new]
-        outcome = run_send_named_agent_message(SENDER, RECIPIENT, "\n".join(lines), run)
+        outcome = run_send_named_agent_message(SENDER, RECIPIENT, "\n".join(lines), run, can_wait=True)
         if not outcome.reached:
             raise DriftCheckError(outcome.problem)
     seen.update({key: now.isoformat() for key, _ in new})
