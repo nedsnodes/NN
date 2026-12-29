@@ -43,6 +43,9 @@ from collections.abc import Iterator
 from itertools import chain
 from pathlib import Path
 
+sys.path.append(str(Path(__file__).resolve().parents[1]))  # noqa: TID251 - it runs by its path on the system's python3, without the nn package
+from git_and_github_messages__common import fill_message
+
 AGENT_NAME_VARIABLE = "NN_AGENT_NAME"  # named_agent_start sets it
 BRANCH_REF_PREFIX = "refs/heads/"
 REFUSED = 3  # as in the hooks that git_hooks_install writes
@@ -100,29 +103,15 @@ def commit_refusal(agent_name: str | None, worktrees_folder: Path) -> str | None
     top = git_path("--show-toplevel")
     me = agent_name or "AGENT"
     if git_dir == git_path("--git-common-dir"):
-        return (
-            f"{top} is the shared checkout, which stays on main and is never edited: other agents and running tools use its files.\n"
-            f"Commit in your own worktree, {worktrees_folder}/{me}, on a branch named {me}/TASK.\n"
-            f"To take the changes there: git -C {top} diff HEAD --binary | git -C {worktrees_folder}/{me} apply --index\n"
-            f"Then, once they are in your worktree, clear them here: git -C {top} restore --staged --worktree FILES\n"
-            f"If this is a merge, undo it instead: git -C {top} merge --abort"
-        )
+        return fill_message("commit_in_shared_checkout", top=top, worktrees=worktrees_folder, agent=me)
     is_worktree = worktrees_folder in top.parents
     branch = git("symbolic-ref", "--quiet", "--short", "HEAD").stdout.strip()
     if not branch:
         if not is_worktree:
             return None  # a scratch worktree
-        return (
-            f"{top} is on a detached HEAD, so this commit would be on no branch, and the worktree wouldn't move to the new main.\n"
-            f"Make a branch here, which keeps your changes, then commit again: git switch --create {me}/TASK"
-        )
+        return fill_message("commit_on_no_branch", top=top, agent=me)
     if branch_agent(branch) is None and (agent_name or is_worktree):
-        return (
-            f"the branch {branch} isn't named AGENT/TASK, so nobody can tell whose it is.\n"
-            f"If you or your subagent made it for your own work, rename it, then commit again: git branch --move {branch} {me}/TASK\n"
-            f"Otherwise, as when you checked out a branch that someone else pushed, or if you can't tell, don't rename it, because another agent "
-            f"may need it under that name. Make your own from here, which keeps your changes, then commit again: git switch --create {me}/TASK"
-        )
+        return fill_message("commit_on_badly_named_branch", branch=branch, agent=me)
     return None
 
 
@@ -188,16 +177,18 @@ def push_refusal(agent_name: str | None, remote: str, updates: list[list[str]], 
         elif folder := worktree_folder(worktrees_folder):
             is_own, caller = is_folder_of(folder, agent), f"you are in the worktree {folder}"
         else:
-            sys.stderr.write(
-                f"git_hook_check: didn't check whether the branch {without_tokens(branch)} is yours: "
-                f"{AGENT_NAME_VARIABLE} isn't set, and this isn't a worktree under {worktrees_folder}. Only a branch's own agent pushes to it.\n"
-            )
+            not_checked = fill_message("branch_owner_not_checked", branch=without_tokens(branch), variable=AGENT_NAME_VARIABLE, worktrees=worktrees_folder)
+            sys.stderr.write(f"{not_checked}\n")
             continue
         if not is_own:
-            return (
-                f"the branch {branch} belongs to {agent}, and {caller}. Only a branch's own agent pushes to it.\n"
-                f"Send {agent} the change, as the call-agent skill says, or push it to your own branch: "
-                f"git push {remote} {local_sha}:refs/heads/{agent_name or 'AGENT'}/TASK"
+            return fill_message(
+                "push_to_another_agents_branch",
+                branch=branch,
+                owner=agent,
+                caller=caller,
+                remote=remote,
+                commit=local_sha,
+                agent=agent_name or "AGENT",
             )
     return None
 
@@ -281,18 +272,7 @@ def commit_before(bad_commits: list[str], updates: list[list[str]]) -> str:
 
 def steps_to_take_out(bad_commits: list[str], updates: list[list[str]], what: str) -> str:
     """How to take WHAT out of every commit that this push would publish."""
-    return (
-        "a new commit that removes it isn't enough: take it out of every commit named above. On the branch you are pushing, with no uncommitted changes:\n"
-        f"  git reset --soft {commit_before(list(dict.fromkeys(bad_commits)), updates)}\n"
-        "which undoes the commits after that one and keeps your files as they are, with every change staged. "
-        f"Take {what} out of the files, and rename a file that is named after it. Then\n"
-        "(the second command only for files you renamed):\n"
-        "  git add --update\n"
-        "  git add -- NEW_NAMES\n"
-        "  git commit\n"
-        "with a message that doesn't hold it either. If you had merged origin/main after that commit, merge it again.\n"
-        "Then push again. The git-and-github skill says more."
-    )
+    return fill_message("steps_to_take_out_of_commits", commit=commit_before(list(dict.fromkeys(bad_commits)), updates), what=what)
 
 
 def secret_refusal(lines: list[tuple[str, str, bytes]], updates: list[list[str]]) -> str | None:
@@ -300,12 +280,8 @@ def secret_refusal(lines: list[tuple[str, str, bytes]], updates: list[list[str]]
     found = [(commit, place, kind) for commit, place, line in lines for kind, pattern in SECRET_PATTERNS if pattern.search(line)]
     if not found:
         return None
-    return (
-        "this push would publish what looks like a secret, and GitHub keeps every pushed commit, so it couldn't be taken back:\n"
-        + "\n".join(dict.fromkeys(f"  {kind} in commit {commit[:10]}, {place}" for commit, place, kind in found))
-        + "\nIf it is real, never repeat it anywhere. If it is made up, as in a test, build it from two strings in the code, so that no line holds all of it.\n"
-        "Either way, " + steps_to_take_out([commit for commit, _, _ in found], updates, "the secret")
-    )
+    places = "\n".join(dict.fromkeys(f"  {kind} in commit {commit[:10]}, {place}" for commit, place, kind in found))
+    return fill_message("secret_in_push", places=places, steps=steps_to_take_out([commit for commit, _, _ in found], updates, "the secret"))
 
 
 def published_files(commit: str) -> Iterator[tuple[str, str]]:
@@ -343,7 +319,7 @@ def private_project_refusal(commits: list[str], lines: list[tuple[str, str, byte
     if state != "found":
         return f"the search for text of the user's private projects didn't finish, so nothing was pushed: {reasons}"
     bad_commits = [commit_of[place] for place in places if place in commit_of]
-    steps = "\nPush under another name: the name of the branch or tag gives the project away." if ref_place in places else ""
+    steps = f"\n{fill_message('private_name_in_push')}" if ref_place in places else ""
     if bad_commits:
         steps += f"\nWhen you change {'the commits' if steps else 'it'}, {steps_to_take_out(bad_commits, updates, 'the text')}"
     return reasons + steps
@@ -362,17 +338,12 @@ def main() -> int:
                 lines = list(published_lines(commits))
                 refusal = secret_refusal(lines, updates)
             except Exception as error:  # noqa: BLE001 - fail closed: a published secret can't be taken back
-                refusal = (
-                    f"the search for secrets failed, so nothing was pushed: {error!r}. It needs git 2.36 or newer. If yours is, tell git_and_github_manager."
-                )
+                refusal = fill_message("secret_search_failed", error=repr(error))
             if refusal is None:
                 try:
                     refusal = private_project_refusal(commits, lines, updates)
                 except Exception as error:  # noqa: BLE001 - fail closed, as above; the error's own text could give the project away
-                    refusal = (
-                        f"the search for text of the user's private projects failed ({type(error).__name__}), so nothing was pushed. "
-                        "Run the push again once. If it fails the same way, tell identity_and_security_manager."
-                    )
+                    refusal = fill_message("private_project_search_failed", error_type=type(error).__name__)
             refusal = refusal or push_refusal(agent_name, sys.argv[2], updates, worktrees_folder)
             refusal = refusal and without_tokens(refusal)
         else:

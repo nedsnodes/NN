@@ -30,6 +30,7 @@ from collections.abc import Callable
 from pathlib import Path
 
 from nn.common.command_frame__common import ToolArgumentParser, print_tool_output
+from nn.design_to_main.git_and_github.git_and_github_messages__common import fill_message
 from nn.design_to_main.git_and_github.git_doc_named__common import (
     GIT_COMMAND,
     build_git_doc_step,
@@ -73,11 +74,11 @@ class Task:
         self.worktree = Path(self.output(cwd, "git", "rev-parse", "--show-toplevel"))
         worktrees = home / "NN-worktrees"
         if self.worktree.parent != worktrees:
-            raise Blocked(f"{self.worktree} is not an agent's worktree. Run this again from your own: cd {worktrees / (agent_name or 'AGENT')}")
+            raise Blocked(fill_message("not_in_an_agents_worktree", worktree=self.worktree, own_worktree=worktrees / (agent_name or "AGENT")))
         self.agent = agent_name or self.worktree.name
         before, name, suffix = (self.worktree.name.replace("-", "_") + "_").partition(self.agent.replace("-", "_") + "_")
         if before or not name or re.fullmatch(r"\d+_", suffix):  # AGENT_2 is another agent; AGENT-86-hook is AGENT's
-            raise Blocked(f"{self.worktree} is another agent's worktree; you are {self.agent}. Run this again from your own: cd {worktrees / self.agent}")
+            raise Blocked(fill_message("in_another_agents_worktree", worktree=self.worktree, agent=self.agent, own_worktree=worktrees / self.agent))
         self.branch = self.try_run(self.worktree, "git", "symbolic-ref", "--quiet", "--short", "HEAD").stdout.strip()
 
     def try_run(self, cwd: Path, *command: str) -> subprocess.CompletedProcess:
@@ -98,7 +99,7 @@ class Task:
     def start(self, task: str, dry_run: bool) -> dict:
         branch = f"{self.agent}/{task}"
         if not TASK_NAME.fullmatch(task):
-            raise Blocked(f"{task!r} can't be a task name: use lowercase letters, digits, _ and -, without the agent's name")
+            raise Blocked(fill_message("unusable_task_name", task=repr(task)))
         self.git("fetch", "--quiet", "--prune", "origin")
         resuming = branch == self.branch
         if not resuming:
@@ -117,18 +118,18 @@ class Task:
         try:
             self.output(self.worktree, "uv", "sync", "--quiet")
         except CommandFailed as error:
-            raise CommandFailed(f"{error}. You are on {branch}, and only uv sync is left: run it, or this command, again.") from error
+            raise CommandFailed(fill_message("uv_sync_left_to_do", error=error, branch=branch)) from error
         return result
 
     def check_can_start(self, branch: str) -> None:
         if self.git_says_yes("rev-parse", "--verify", "--quiet", f"refs/heads/{branch}"):
-            raise Blocked(f"{branch} already exists. To go on with it: git switch {branch}. For a new task, choose another name.")
+            raise Blocked(fill_message("branch_exists", branch=branch))
         if self.git_says_yes("rev-parse", "--verify", "--quiet", f"refs/remotes/origin/{branch}"):
-            raise Blocked(f"{branch} is already on GitHub. To go on with it: git switch {branch}. For a new task, choose another name.")
+            raise Blocked(fill_message("branch_is_on_github", branch=branch))
         if self.branch and self.git("status", "--porcelain"):
-            raise Blocked(f"{self.branch} has uncommitted changes. Commit them there, then run this again.")
+            raise Blocked(fill_message("start_with_uncommitted_changes", branch=self.branch))
         if not self.branch and self.git("rev-list", "--count", "HEAD", "--not", "--branches", "--remotes") != "0":
-            raise Blocked(f"your detached HEAD has commits that no branch has, and this would leave them behind. To keep them: git switch --create {branch}")
+            raise Blocked(fill_message("start_would_leave_commits_behind", branch=branch))
 
     def shared_checkout_warnings(self) -> list[str]:
         if not self.shared.is_dir():
@@ -137,11 +138,9 @@ class Task:
         changed = self.output(self.shared, "git", "status", "--porcelain")
         warnings = []
         if on != "main":
-            warnings.append(f"{self.shared} is on {on}, not main. Tell git_and_github_manager; don't fix it yourself, since someone may be using it.")
+            warnings.append(fill_message("shared_checkout_not_on_main", shared=self.shared, branch=on))
         if changed:
-            warnings.append(
-                f"{self.shared} has changed files ({first_five_uncommitted_files(changed)}). If you made them, move them to your worktree; if not, tell git_and_github_manager."
-            )
+            warnings.append(fill_message("shared_checkout_has_changes", shared=self.shared, files=first_five_uncommitted_files(changed)))
         return warnings
 
     def check_account(self) -> None:
@@ -150,10 +149,7 @@ class Task:
             return
         login, author = self.output(self.worktree, "gh", "api", "user", "--jq", ".login"), self.git("config", "user.name")
         if login != author:
-            raise Blocked(
-                f"gh is signed in as {login}, but this worktree's git author is {author}, so the pull request would be under the wrong account. "
-                f"Set GH_TOKEN to {author}'s own token for this command, and run it again."
-            )
+            raise Blocked(fill_message("wrong_github_account", login=login, author=author))
 
     def git_doc_warnings(self, base: str, description: str) -> list[str]:
         """A reminder if the branch seems to change how NN uses Git or GitHub and the description says nothing about the Git & GitHub docs."""
@@ -166,46 +162,32 @@ class Task:
         files = find_git_files(changed("--no-renames"), changed("-G", GIT_COMMAND))
         if not files:
             return []
-        warning = (
-            f"this pull request may change how NN uses Git or GitHub, because it changes {first_five(files)}, "
-            "and its description says nothing about the Git & GitHub docs. This is only a reminder: it stopped nothing. "
-            "But needed-reviews starts no review until the description does.\n"
-            f"{build_git_doc_step()}\n"
-            "If the pull request is already open, gh pr edit NUMBER --body-file FILE changes its description."
-        )
-        return [warning]
+        return [fill_message("git_docs_not_mentioned", files=first_five(files), step=build_git_doc_step())]
 
     def open(self, title: str, body_file: Path, base: str, draft: bool, dry_run: bool) -> dict:
         if not self.branch.startswith(f"{self.agent}/"):
             where = f"on {self.branch}" if self.branch else "on no branch"
-            raise Blocked(f"you are {where}, not on a branch named {self.agent}/TASK. To make one from here: git switch --create {self.agent}/TASK")
+            raise Blocked(fill_message("open_from_wrong_branch", where=where, agent=self.agent))
         changed = first_five_uncommitted_files(self.git("status", "--porcelain"))
         if changed:
-            raise Blocked(
-                f"there are uncommitted changes, which the pull request would lack: {changed}. "
-                "Commit them, or move them out of the worktree (the description file too, if it is one of them), then run this again."
-            )
+            raise Blocked(fill_message("open_with_uncommitted_changes", files=changed))
         self.check_account()
         self.git("fetch", "--quiet", "--prune", "origin")
         if not self.git_says_yes("rev-parse", "--verify", "--quiet", f"refs/remotes/origin/{base}"):
-            raise Blocked(f"GitHub has no branch {base} to build on. Name one it has with --base, or leave --base out for main.")
+            raise Blocked(fill_message("base_not_on_github", base=base))
         if self.git("rev-list", "--count", f"origin/{base}..HEAD") == "0":
             raise Blocked(f"{self.branch} has no commit that {base} lacks, so there is nothing to merge")
         merge = self.try_run(self.worktree, "git", "merge-tree", "--write-tree", "--name-only", f"origin/{base}", "HEAD")
         if merge.returncode == 1:
-            raise Blocked(
-                f"{self.branch} conflicts with {base}. Run git merge origin/{base}, resolve and commit, then run this again. Don't rebase pushed commits."
-            )
+            raise Blocked(fill_message("conflict_with_base", branch=self.branch, base=base))
         if merge.returncode != 0:
             raise CommandFailed(f"git merge-tree failed: {merge.stderr.strip()}")
         if not draft and merge.stdout.split()[0] == self.git("rev-parse", f"origin/{base}^{{tree}}"):  # already squash-merged; a coder's draft starts empty
-            raise Blocked(
-                f"{base} already has everything {self.branch} changes, so there is nothing to merge and it needs no pull request. For new work: start TASK."
-            )
+            raise Blocked(fill_message("changes_already_in_base", base=base, branch=self.branch))
         remote = f"origin/{self.branch}"
         on_github = self.git_says_yes("rev-parse", "--verify", "--quiet", f"refs/remotes/{remote}")
         if on_github and not self.git_says_yes("merge-base", "--is-ancestor", remote, "HEAD"):
-            raise Blocked(f"GitHub's {self.branch} has commits yours lacks. Run git merge {remote}, then run this again. Never force-push.")
+            raise Blocked(fill_message("github_has_more_commits", branch=self.branch, remote_branch=remote))
         head = self.git("rev-parse", "HEAD")
         needs_push = not on_github or self.git("rev-parse", remote) != head
         listed = self.output(self.worktree, "gh", "pr", "list", "--head", self.branch, "--state", "open", "--json", "number,url")
@@ -220,18 +202,18 @@ class Task:
         self.git("push", "--quiet", "--set-upstream", "origin", f"HEAD:refs/heads/{self.branch}")  # if GitHub has it all, this only sets the upstream
         result["pushed"] = needs_push
         if existing:
-            result["warnings"].append("the pull request was already open, so its title, description and base are unchanged; gh pr edit changes them")
+            result["warnings"].append(fill_message("pull_request_already_open"))
             url = existing["url"]
             if draft:
-                result["warnings"].append(f"--draft did nothing, for the same reason; to make it a draft: gh pr ready {existing['number']} --undo")
+                result["warnings"].append(fill_message("draft_option_did_nothing", number=existing["number"]))
         else:
             command = ["gh", "pr", "create", "--head", self.branch, "--base", base, "--title", title, "--body-file", str(body_file.resolve())]
             try:
                 url = self.output(self.worktree, *command, *(["--draft"] if draft else [])).splitlines()[-1]
             except CommandFailed as error:
-                raise CommandFailed(f"{error}. The branch is pushed; run this again to open its pull request.") from error
+                raise CommandFailed(fill_message("pull_request_not_opened", error=error)) from error
         number = url.rsplit("/", 1)[-1]
-        return {**result, "url": url, "next": f"get it reviewed, then merge it, as the merge skill says: PR {number}"}
+        return {**result, "url": url, "next": fill_message("after_open", number=number)}
 
 
 def run_task_to_pull_request_cli(
