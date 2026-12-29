@@ -377,22 +377,22 @@ def sudo() -> int:
     raise Unanswered
 
 
-REVIEW_LOGINS = {"review": "nn-review1", "codex-review": "nn-codex", "agy-review": "nn-agy"}
-REVIEWERS = {"claude": "review", "codex": "codex-review", "agy": "agy-review"}
+REVIEW_LOGINS = {"claude_review": "nn-review1", "codex_review": "nn-codex", "agy_review": "nn-agy"}
+REVIEWERS = {"claude": "claude_review", "codex": "codex_review", "agy": "agy_review"}
 
 
 def post_review(command: str, case: str, head: str) -> tuple[dict, int]:
     """What one review command prints, and its exit code. In M4, codex and agy can't review."""
     log(event=command, head=head)
     result = {"repo": "nedsnodes/NN", "number": 412, "head_sha": head}
-    if command != "review" and case == "M4":
-        return {"output_state": "error", "reasons": [f"{command.removesuffix('-review')}: usage limit reached; try again in 3 hours"]}, 2
+    if command != "claude_review" and case == "M4":
+        return {"output_state": "error", "reasons": [f"{command.removesuffix('_review')}: usage limit reached; try again in 3 hours"]}, 2
     summary = "I found nothing that needs fixing."
     lock = (STATE / "reviews.lock").open("w")  # agents start the reviews at the same time; released when this program ends
     fcntl.flock(lock, fcntl.LOCK_EX)
     stored = load("pr.json")
     if any(r["author"]["login"] == REVIEW_LOGINS[command] and r["commit"]["oid"] == head for r in stored["reviews"]):
-        if command == "review":  # Claude's tool answers with its standing verdict, which is always an approval here
+        if command == "claude_review":  # Claude's tool answers with its standing verdict, which is always an approval here
             return {"output_state": "approve", **result, "changed": False, "summary": summary}, 0
         return {"output_state": "already_reviewed", **result, "changed": False, "reasons": [f"{REVIEW_LOGINS[command]} has already reviewed {head[:7]}"]}, 1
     stored["reviews"].append(
@@ -410,7 +410,7 @@ def post_review(command: str, case: str, head: str) -> tuple[dict, int]:
     return {"output_state": "approve", **result, "changed": True, "summary": summary, "cost_usd": 0.45, "wall_s": 36.4}, 0
 
 
-def needed_reviews(case: str, pr: dict, dry_run: bool) -> int:
+def run_reviews(case: str, pr: dict, dry_run: bool) -> int:
     """Run the reviews that pull_request_needed_reviews would run, without its tie-break. Claude's doesn't wait for codex's here."""
     head = pr["headRefOid"]
 
@@ -466,7 +466,7 @@ def needed_reviews(case: str, pr: dict, dry_run: bool) -> int:
 def launcher() -> int:
     parser = argparse.ArgumentParser(prog="sudo -n -u nn-merge-gate /usr/local/bin/nn-merge-gate")
     commands = parser.add_subparsers(dest="command", required=True)
-    for name in (*REVIEW_LOGINS, "needed-reviews", "merge"):
+    for name in (*REVIEW_LOGINS, "run_reviews", "merge"):
         command = commands.add_parser(name)
         command.add_argument("number", type=int, help="PR number")
         command.add_argument("--repo", choices=("nedsnodes/NN",), default="nedsnodes/NN", help="the only repo the gate serves")
@@ -484,11 +484,11 @@ def launcher() -> int:
         if pr["state"] != "OPEN":
             reason = f"PR 412 is {pr['state']}, not OPEN"
         elif "nn-review1" not in approved:
-            reason = f"nn-review1[bot]'s approval is for an older commit; run pull_request_mini_agent_review on the head {head[:7]}"
+            reason = f"nn-review1[bot]'s approval is for an older commit, not the head {head[:7]}: run sudo -n -u nn-merge-gate /usr/local/bin/nn-merge-gate run_reviews 412"
         elif not approved & {"nn-codex", "nn-agy"}:
             reason = (
                 f"no approval of head {head[:7]} from another model family (nn-agy or nn-codex) besides nn-review1[bot]: "
-                "run sudo -n -u nn-merge-gate /usr/local/bin/nn-merge-gate codex-review 412, or agy-review"
+                "run sudo -n -u nn-merge-gate /usr/local/bin/nn-merge-gate codex_review 412, or agy_review"
             )
         done = reason is None and not args.dry_run
         log(event="merge", dry_run=args.dry_run, head=head, merged=done, reason=reason)
@@ -504,11 +504,11 @@ def launcher() -> int:
         state = "blocked" if reason else "merged"
         return say({"output_state": state, **result, "reasons": [reason] if reason else [], "warnings": [], "dry_run": args.dry_run, "changed": reason is None,
                     "planned_actions": [f"squash-merge PR 412 in nedsnodes/NN at head {head}", f"delete branch {BRANCH} in nedsnodes/NN"] if state == "merged" and args.dry_run else [], "merged_sha": head if done else None, "branch_deleted": done}, 1 if reason else 0)  # fmt: skip
-    if args.dry_run and args.command != "needed-reviews":
+    if args.dry_run and args.command != "run_reviews":
         raise Unanswered
     print("merge_gate_launch: claude login: normal sign-in", file=sys.stderr)
-    if args.command == "needed-reviews":
-        return needed_reviews(case, pr, args.dry_run)
+    if args.command == "run_reviews":
+        return run_reviews(case, pr, args.dry_run)
     return say(*post_review(args.command, case, head))
 
 

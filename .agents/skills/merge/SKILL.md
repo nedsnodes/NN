@@ -15,9 +15,9 @@ All of these hold. "Tool" marks what the merge tool checks itself; check the res
 - Tool: nn-review1, the Claude reviewer's GitHub App, has approved the head (the PR's latest commit). Every PR needs this approval, and no other replaces it.
 - Tool: nn-agy or nn-codex has approved the head too, whichever files the PR changes. There is no exception: if neither can review, or neither approves in the end, the PR waits, and you tell nn-leader.
 - Every request for changes that has arrived is settled. An output_state of incomplete settles nothing: do what next_step says. Settled means one of these:
-  - needed-reviews ended with output_state approve for the head, and you have done what its next_step says, such as answering a late request by agy.
+  - run_reviews ended with output_state approve for the head, and you have done what its next_step says, such as answering a late request by agy.
   - The findings that are left were declined before, and codex's approval, the tie-break or nn-leader has decided on them for you, as next_step and step 4 below say. The head still needs its approvals.
-  - agy requested changes on the head after needed-reviews had ended: you have done what the message with its findings says.
+  - agy requested changes on the head after run_reviews had ended: you have done what the message with its findings says.
 - You don't wait for agy's review. If agy requests changes after the merge, fix a real bug in a new PR.
 - Every review finding is fixed, or declined in one line of the PR description, such as "speculative: <why>" or "costs less than the fix: <why>". Only a finding of the late request by agy above may have a follow-up instead.
 - No agent objects to the merge, on the PR or in a message to you. A finding you declined is not an objection, unless the tie-break or nn-leader decided against you (step 4 below). Tool: nn-review1's latest review doesn't request changes. The tool can't see a request by codex or agy.
@@ -32,7 +32,7 @@ All of these hold. "Tool" marks what the merge tool checks itself; check the res
 1. Start the reviews, in the background:
 
 ```
-sudo -n -u nn-merge-gate /usr/local/bin/nn-merge-gate needed-reviews NUMBER
+sudo -n -u nn-merge-gate /usr/local/bin/nn-merge-gate run_reviews NUMBER
 ```
 
 It works out which reviews the head still needs, runs them, and posts each one on the PR: Claude's as nn-review1, codex's as nn-codex and agy's as nn-agy. For a PR's first commit, those are all three, but codex or agy never reviews a PR that it wrote. Claude's review starts only once codex has approved the head or a tie-break has settled codex's request on it, in the same run, or at once if codex wrote the PR or can't review. So if codex requests changes, the answer comes without Claude's review: settle codex's findings first, and don't start Claude's review yourself unless next_step says so. If codex has approved the head but agy has requested changes on it, Claude's review also waits until you have answered agy, unless agy had already requested changes before that. The command doesn't wait for agy, unless codex wrote the PR or can't review, agy has to break a tie, or agy looks again at the same commit. If a review that it waits for fails, the command runs it once more. If agy requests changes after the command has ended, you get a message with the findings from late_agy_finding_alert. At its end the command prints one JSON object, with every finding of the reviews it waited for, reasons and a next_step. Exit 0 means that the head has the approvals it needs and that no request for changes on it is open. A late request by agy on an earlier commit may still need your answer: next_step says so. Whatever the exit code, do what next_step says, or the reasons if there is no next_step.
