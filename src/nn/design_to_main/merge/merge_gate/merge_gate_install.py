@@ -28,7 +28,7 @@ agent on the box). Without it no PR can be reviewed. Only the user makes it. An 
 The user attaches, opens its URL in a browser signed in to the gate's Claude account and pastes the code back. claude
 writes ~/.claude/.credentials.json (600, owned by nn-merge-gate) and refreshes it. The gate's account is not the agents'
 (since 2026-12-22). Reviews are shallower on some accounts, so after signing the gate in to another one, replay past PRs
-with known bugs through review-replay --effort high before trusting its approvals.
+with known bugs through review_replay --effort high before trusting its approvals.
 
 Stdout is one JSON object; changed says whether anything was (or, with --dry-run, would be) written. Exit 0 on
 success (output_state done, or planned with --dry-run), 2 on error.

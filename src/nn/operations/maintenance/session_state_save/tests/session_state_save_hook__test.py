@@ -174,7 +174,7 @@ MOMENTS = [
     "gh pr \\\n  comment 7 --body hi",
     # Any run of an NN module, the merge gate or nn-gdocs, also one that only reads
     "uv run python -m nn.tools.meta_tools.rename_or_move_everywhere plan names.json --docs_file docs.json --plan_file plan.json",
-    "sudo -n -u nn-merge-gate /usr/local/bin/nn-merge-gate validate-app-keys",
+    "sudo -n -u nn-merge-gate /usr/local/bin/nn-merge-gate validate_app_keys",
     'GATE="/usr/local/bin/nn-merge-gate"; sudo -n -u nn-merge-gate "$GATE" review 7',
     "~/.local/share/nn-gdocs-venv/bin/nn-gdocs --account claude read DOC",
     'G="$HOME/.local/share/nn-gdocs-venv/bin/nn-gdocs --account claude"; $G doc_change_list_apply DOC --changes f',

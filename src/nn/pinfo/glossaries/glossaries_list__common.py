@@ -8,7 +8,6 @@ from __future__ import annotations
 
 import json
 import sys
-from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import PurePosixPath
 
@@ -42,11 +41,6 @@ def parse_glossaries_list(text: str) -> list[ListedGlossary]:
             raise ValueError(f'entry {number} of "glossaries" is no {{"file": PATH, "agent_name_starts": [TEXT, ...]}}')
         glossaries.append(ListedGlossary(file, tuple(starts)))
     return glossaries
-
-
-def find_agent_glossaries(agent: str, glossaries: Sequence[ListedGlossary]) -> list[ListedGlossary]:
-    """The glossaries of the agent's own subsystem."""
-    return [glossary for glossary in glossaries if glossary.belongs_to(agent)]
 
 
 if __name__ == "__main__":

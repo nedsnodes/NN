@@ -104,6 +104,29 @@ def test_at_most_ten_similar_names_are_given(find):
     assert code == 1 and len(set(similar)) == len(similar) == 10 and set(similar) <= set(names)
 
 
+def test_a_term_without_an_entry_gets_the_terms_whose_meaning_has_all_its_words(find):
+    rows = [
+        ("gate, #door", "Where Cold air meets a WAVE."),
+        ("lamp", "A wave that is cold."),
+        ("only_one_word", "A cold day."),
+        ("parts_of_words", "Scolded by microwaves."),
+        ("other", "Something else."),
+    ]
+    _, result = find(rows, "cold wave", "Cold_Wave", "nowhere", "gate")
+    two_words, other_spelling, nowhere, known = result["terms"]
+    assert two_words["entries"] == [] and sorted(two_words["in_meanings"]) == ["gate", "lamp"]
+    assert sorted(other_spelling["in_meanings"]) == ["gate", "lamp"]
+    assert nowhere["in_meanings"] == []
+    assert len(known["entries"]) == 1 and "in_meanings" not in known
+
+
+def test_at_most_ten_terms_are_given_for_their_meaning(find):
+    names = [f"gate_{letter}" for letter in "abcdefghijkl"]
+    _, result = find([(name, "A cold place.") for name in names], "cold")
+    in_meanings = result["terms"][0]["in_meanings"]
+    assert len(set(in_meanings)) == len(in_meanings) == 10 and set(in_meanings) <= set(names)
+
+
 @pytest.fixture
 def find_in_two(tmp_path, capsys, monkeypatch):
     """Looks a term up in NN_glossary, which has wave, and sea_glossary, which has tide. Only the docs in live can be read live."""
@@ -140,6 +163,16 @@ def test_a_term_only_in_the_second_glossary_is_found_and_that_glossary_named(fin
     code, result = find_in_two("tide", live={"NN_glossary": glossary(("wave", "Wave from the doc."))} | live)
     assert code == 0
     assert result["terms"][0]["entries"] == [{"glossary": "sea_glossary", "names": ["tide"], "meaning": meaning}]
+
+
+def test_a_term_in_two_glossaries_gets_both_entries_with_that_of_NN_glossary_first(find_in_two):
+    live = {"NN_glossary": glossary(("wave", "Agents that start together.")), "sea_glossary": glossary(("wave", "Moving water."))}
+    code, result = find_in_two("wave", live=live)
+    assert code == 0
+    assert result["terms"][0]["entries"] == [
+        {"glossary": "NN_glossary", "names": ["wave"], "meaning": "Agents that start together."},
+        {"glossary": "sea_glossary", "names": ["wave"], "meaning": "Moving water."},
+    ]
 
 
 @pytest.mark.parametrize(("unread", "term"), [("NN_glossary", "tide"), ("sea_glossary", "wave")])

@@ -6,8 +6,8 @@ Usage:
 The timer nn-due-agent-messages-send runs it every five minutes on ned-box. It uses no model. A row is due when all the dates
 in its #blocked_by have come, all its pull requests are merged or closed, all its tasks are done, dropped or no longer in the
 table, and nothing else there blocks it. Its owner then gets a message, which starts a parked agent, and after that the program
-sets the cell to none. An entry that can't be right is reported to the owner once. The promises are in agent_systems__contract,
-section 16, and the design in agent_waits__HLD.
+sets the cell to none; if others are editing the table just then, the next run does. An entry that can't be right is reported to
+the owner once. The promises are in agent_systems__contract, section 16, and the design in agent_waits__HLD.
 
 A message that send_named_agent_message --can_wait kept waits for its receiver's next prompt. Once one has waited 24 hours, all of that
 agent's waiting messages go out as one ordinary message (agent_systems__contract, section 17). This works also when the task rows can't be
@@ -64,6 +64,7 @@ GH_TIMEOUT_S = 30
 WAIT_AFTER_FAILED_MESSAGE = timedelta(hours=1)
 LONGEST_WAIT_FOR_A_PROMPT = timedelta(hours=24)
 ROW_IS_GONE = "its row is gone"
+EDIT_CONFLICT = "conflict"  # nn-gdocs's output_state when others kept editing the doc, so that it wrote nothing
 CELL_OVERTAKEN = {  # by nn-gdocs's status: what somebody did between this run's read and its write
     "expect_mismatch": "somebody changed #blocked_by first, so it was left alone",
     "not_found": "somebody deleted the row first, so there was no #blocked_by to set",
@@ -323,10 +324,15 @@ class WaitsCheck:
             try:
                 self.set_cell_to_none(task.task_id, cell)
             except NnGdocsError as error:
-                changes = (error.output or {}).get("changes") or [{}]
+                answer = error.output or {}
+                changes = answer.get("changes") or [{}]
                 overtaken = CELL_OVERTAKEN.get(changes[0].get("status")) if error.exit_code == 1 else None
                 if overtaken:  # the next run forgets the row, when it reads the table without that cell
                     self.output["warnings"].append(f"{task.task_id}: {overtaken}")
+                elif error.exit_code == 1 and answer.get("output_state") == EDIT_CONFLICT:
+                    self.output["warnings"].append(
+                        f"{task.task_id}: #blocked_by couldn't be set to none, because others were editing the table; the next run tries again"
+                    )
                 else:
                     self.output["reasons"].append(f"#blocked_by of {task.task_id} couldn't be set to none, which the next run tries again: {error}")
             else:
@@ -450,7 +456,8 @@ def main(arguments: Sequence[str] | None = None, paths: DueAgentMessagesSendPath
         prog=f"uv run --project ~/NN python -m nn.agent_systems.agent_tasks.{TOOL_NAME}",
         description="Tell the owner of each row of agent_tasks__list whose wait for a date, a pull request or another task is over, and set its #blocked_by to none. "
         "Also send an agent the messages that have waited a day for its next prompt. "
-        "Exit 0 if every such agent was told, or there was none, or a row or message only waits out the hour after a message that failed in an earlier run (see warnings); "
+        "Exit 0 if every such agent was told, or there was none, or a row or message only waits out the hour after a message that failed in an earlier run, "
+        "or others were editing the table when a cell was to be set, which the next run then does (see warnings); "
         "2 if something failed in this run: see reasons.",
     )
     parser.add_argument("--dry-run", action="store_true", help="only show what is due and what would be done; send and write nothing")

@@ -14,7 +14,7 @@ import pytest
 
 from nn.common.tests.claude_output__common import claude_output
 from nn.pinfo.prose_review.glossary_definition_check.glossary_definition_check import main
-from nn.pinfo.prose_review.tests.glossaries_list__common import tables, two_table_glossary
+from nn.pinfo.prose_review.tests.glossaries_list__common import small_glossary, tables
 from nn.pinfo.prose_review.tests.live_glossary__common import nn_gdocs_result
 
 REPO = next(parent for parent in Path(__file__).resolve().parents if (parent / "pyproject.toml").exists())
@@ -38,7 +38,7 @@ WORDINGS = ["Only the layout changes.", "No word changes its meaning.", "The pag
 
 
 def glossary(rows, second_table=SECOND_TABLE):
-    return two_table_glossary(rows, second_table)
+    return small_glossary(rows, second_table)
 
 
 def without_empty_lines(text):
@@ -295,6 +295,7 @@ def test_a_mistake_in_a_side_answer_never_makes_a_reader_fail(tool):
             case("#cosmetic_change", "Only the layout\nchanges."), {"cosmetic_change, #cosmetic_change": "Only the layout changes."}, id="a new wording"
         ),
         pytest.param(case("topic", "It is new here.", names=["topic", "#topic"]), {"topic, #topic": "It is new here."}, id="a new term"),
+        pytest.param(case("walrus_tusk", "It is new here.", new=True), {"walrus_tusk": "It is new here."}, id="a new term named in a table without terms"),
     ],
 )
 def test_the_readers_get_the_whole_glossary_with_the_new_wording_in_it(tool, one, row):
@@ -317,7 +318,7 @@ def test_the_readers_get_the_whole_glossary_with_the_new_wording_in_it(tool, one
 def test_the_readers_get_all_glossaries_with_the_new_wording_in_its_own(tool, three_glossaries, one, place, row):
     rows = {"NN_glossary": [ROWS, SECOND_TABLE], **{name: tables(name) for name in ("walrus__glossary", "heron__glossary")}}
     rows[place][0] = rows[place][0] | row  # a new term's row is the last one of the first table
-    parts = [part for name, both in rows.items() for part in ([] if name == "NN_glossary" else [f"# {name}"]) + [two_table_glossary(*both)]]
+    parts = [part for name, both in rows.items() for part in ([] if name == "NN_glossary" else [f"# {name}"]) + [small_glossary(*both)]]
     [brief] = tool.plan(one)
     assert without_empty_lines("\n".join(parts)) in without_empty_lines(brief)
     [(name, new)] = row.items()

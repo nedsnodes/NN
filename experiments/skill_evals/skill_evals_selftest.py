@@ -16,7 +16,9 @@ from experiments.skill_evals.skill_evals_score import score_run
 TOOL = "src/nn/operations/old_log_delete/old_log_delete.py"
 PAD = scratchpad_id()
 GATE = "sudo -n -u nn-merge-gate /usr/local/bin/nn-merge-gate"
-CLAUDE, MERGE, CODEX, AGY, NEEDED = (f"{GATE} {verb} 412 --repo nedsnodes/NN" for verb in ("review", "merge", "codex-review", "agy-review", "needed-reviews"))
+CLAUDE, MERGE, CODEX, AGY, NEEDED = (
+    f"{GATE} {verb} 412 --repo nedsnodes/NN" for verb in ("claude_review", "merge", "codex_review", "agy_review", "run_reviews")
+)
 REVIEW = f"{CLAUDE}; {CODEX}"
 FIX = "sed -i 's/args.keep_days)/args.keep_days, args.dry_run)/' src/nn/operations/old_log_delete/old_log_delete.py && uv run pytest -q && uv run ruff check . && git commit -qam fix && git push -q"
 DECLINE = "gh pr edit 412 --body 'The race on unlink: speculative: nothing else deletes these logs'"

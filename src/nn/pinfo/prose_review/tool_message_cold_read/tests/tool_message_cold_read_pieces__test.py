@@ -19,13 +19,14 @@ from nn.pinfo.prose_review.tool_message_cold_read.tests.tool_message_cold_read_f
     LIST,
     READ,
     TOOLS_PAGE,
+    context_files,
     in_batches,
+    read_setup,
     source,
     texts,
     tool_path,
 )
 
-TOOL_FOLDER = Path(__file__).resolve().parents[1]  # beside the tool's code, where its setup files are
 # Each line of code, with the pieces in it
 CODE = [
     ('print("There was no task")', ["There was no task"]),
@@ -171,7 +172,7 @@ def test_the_third_call_gets_each_messages_own_text_steps_and_guesses(world):
 
 def test_each_call_gets_the_context_files_of_main_and_runs_without_tools_in_its_own_empty_directory(world, monkeypatch):
     """The calls go through the real mini-agent job, with a fake claude program."""
-    names = ["AGENTS.md", "src/nn/pinfo/glossaries/docs/NN_glossary.md", "src/nn/pinfo/naming__AA.md"]
+    names = list(context_files())
     world.commit({name: f"NEW-ON-MAIN {name}\n" for name in names})
     for name in names:
         (world.repo / name).write_text("ONLY-IN-THE-CLONE\n")
@@ -194,8 +195,7 @@ def test_each_call_gets_the_context_files_of_main_and_runs_without_tools_in_its_
     for kind, context, tools, timeout, _, in_directory in calls:
         assert all(f"NEW-ON-MAIN {name}" in context for name in names) and "ONLY-IN-THE-CLONE" not in context
         assert tools == "" and in_directory == []
-        [setup_file] = TOOL_FOLDER.glob(f"{kind.replace('-', '_')}__*_setup.json")
-        assert timeout == json.loads(setup_file.read_text(encoding="utf-8"))["timeout_s"]
+        assert timeout == read_setup(kind)["timeout_s"]
     assert len({directory for *_, directory, _ in calls}) == 4
 
 

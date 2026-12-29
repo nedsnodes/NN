@@ -16,19 +16,15 @@ Why we have naming rules. To a compiler, a name is an arbitrary string: it knows
 
 Someone who has never seen the thing can guess what it is or does from its name alone.
 
-Name a thing directly, for what it decides or does, not for a reason behind it. For example, #stable and #unstable were meant to set how often a doc is cold-read. But they say only how often the doc changes, so agents missed their purpose and proposed to delete them. A name such as cold\_read\_frequency would have said it directly.
+Name a thing directly, for what it decides or does, not for a reason behind it.
 
 ## 2. One name, one meaning
 
-Different things get different names, and the same thing has the same name everywhere. Two kinds of thing need two names only if we treat them differently. If we plan, use and report on them the same way, one name is enough. Search before you coin a name, and define each new term, a word or phrase with its own meaning in NN, once, in [NN\_glossary](./glossaries/docs/NN_glossary.md).
+Different things get different names, and the same thing has the same name everywhere. Two kinds of things that we plan, use and report on in the same way count as one thing, so one name is enough. Before you coin a name, look for it in all our glossaries at once, with glossary\_term\_find. If a term already means what you need, use it. Define each new term once. A term is a word or phrase with its own meaning in `NN`. If only one subsystem uses it, it goes in that subsystem's glossary, otherwise in [NN\_glossary](./glossaries/docs/NN_glossary.md). [glossaries\_\_AA](./glossaries/glossaries__AA.md) has the details. When a second thing of the same kind appears, check whether the first one's name is still specific enough.
 
-When a second thing of the same kind appears, check whether the first one's name is still specific enough. For example, review was clear while we only reviewed code. Once we also review prose, we need two names: code\_review and prose\_review.
+## 3. Naming rules cover every name
 
-When a subsystem has its own agent, the subsystem's page and the agent are named after the subsystem, and the worktree and branches after the agent: tools\_\_AA, tools\_manager, \~/NN-worktrees/tools\_manager, tools\_manager/rename\_commands. If the subsystem's name is also the name of a task that other agents do, its own agents add \_system, as in code\_review\_system\_manager, so that nobody takes them for the agents who do the task. An agent that stands for a model is named for its command-line tool: `codex`, not `gpt`.
-
-## 3. This covers every name
-
-Directories, files, docs, branches, functions, classes, variables, commands, tags, states, phases, agents, subsystems, and the parts we divide things into. Public or private makes no difference.
+Including directories, files, docs, branches, functions, classes, variables, commands, tags, states, phases, agents, subsystems, and the parts we divide things into. Public or private makes no difference. When a subsystem has its own agent, the subsystem's page and the agent are named after the subsystem, and the worktree and branches after the agent: tools\_\_AA, tools\_manager, \~/NN-worktrees/tools\_manager, tools\_manager/rename\_commands. If the subsystem's name is also the name of a task that other agents do, its own agents add \_system, as in code\_review\_system\_manager, so that nobody takes them for the agents who do the task. An agent that stands for a model is named for its command-line tool: `codex`, `not gpt.`
 
 ## 4. A name is good, plain English
 
@@ -48,4 +44,4 @@ There are six exceptions: a name that a language or outside tool requires, such 
 
 ## 7. Existing names change too
 
-Rename what breaks these rules, carefully and soon: it only gets harder as the project grows. Change a name everywhere in one step, as the rename-or-move-everywhere skill says. We bring names up to these rules one subsystem at a time, and a subsystem's old names stay valid until its turn comes. pinfo\_manager says when that is. Until then, don't rename one yourself. If it misleads you, tell pinfo\_manager.
+Rename what breaks these rules, carefully and soon: it only gets harder as the project grows. Use the rename-or-move-everywhere skill to execute renames. Old names are changed one subsystem at a time, and pinfo\_manager says which subsystem is next. Until then, use the old names as they are. If one misleads you, tell pinfo\_manager.

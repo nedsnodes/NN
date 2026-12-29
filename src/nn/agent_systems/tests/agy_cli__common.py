@@ -21,7 +21,7 @@ from nn.test_systems.outside_dependency_tests.outside_dependency_test__common im
 
 AGY_MODEL = "gemini-4-neon-low"
 AGY_PRINT_TIMEOUT_S = 90
-MERGE_GATE_SIGN_IN_COMMAND = ["sudo", "-n", "-u", "nn-merge-gate", "/usr/local/bin/nn-merge-gate", "validate-agy-sign-in"]
+MERGE_GATE_SIGN_IN_COMMAND = ["sudo", "-n", "-u", "nn-merge-gate", "/usr/local/bin/nn-merge-gate", "validate_agy_sign_in"]
 AGY_UNAVAILABLE_PATTERN = re.compile(
     rf"{OUTSIDE_DEPENDENCY_CLAUDE_UNAVAILABLE_PATTERN.pattern}|no such host|network is unreachable|too many requests|quota|RESOURCE_EXHAUSTED|UNAVAILABLE",
     re.IGNORECASE,

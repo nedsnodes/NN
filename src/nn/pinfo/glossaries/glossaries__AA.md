@@ -2,7 +2,7 @@ Owner: glossaries_manager
 
 Parent: [pinfo\_\_AA](../pinfo__AA.md)
 
-Builds: [NN\_glossary](./docs/NN_glossary.md) · [skills\_\_list](../../tools/skills__list.md) · [tools\_\_list](../../tools/tools__list.md)
+Builds: [NN\_glossary](./docs/NN_glossary.md) · [agent\_systems\_\_glossary](../../agent_systems/docs/agent_systems__glossary.md) · [pinfo\_\_glossary](../docs/pinfo__glossary.md) · [tools\_\_glossary](../../tools/docs/tools__glossary.md) · [skills\_\_list](../../tools/skills__list.md) · [tools\_\_list](../../tools/tools__list.md)
 
 Read to use: [naming\_\_AA](../naming__AA.md)
 
@@ -19,7 +19,7 @@ Each NN term has one full definition, in its glossary entry or on another page t
 | external\_term | A term from an external system (Git, GitHub, Python, Google Docs), kept in its native spelling and meaning. Check our own terms against these so they don't conflict | Not defined by NN; link the external docs when helpful |
 | common\_term | A term shared across subsystems | [NN\_glossary](./docs/NN_glossary.md), in the Project-wide section |
 | SDLC\_term | A standard software-engineering term | Use one only when it is distinctive and NN means exactly what it means; otherwise use plain English ([naming\_\_AA](../naming__AA.md), section 4). Most need no entry, because people and AI models know them. If a reviewer says that readers may not know one, ask a fresh `mini_agent`, which gets nothing of `NN`, what it means. If the answer is close to what `NN` means, add no entry. If it isn't, use plain English instead. List a standard term only if NN also uses other words for it: the entry goes under the standard term, with the other words in its Term cell, and in the section that the next table gives for "any other term" |
-| subsystem\_term | A term used in only one subsystem | That subsystem's section of [NN\_glossary](./docs/NN_glossary.md) |
+| subsystem\_term | A term that mainly one subsystem uses | The subsystem's own glossary if it has one, otherwise its section of [NN\_glossary](./docs/NN_glossary.md) |
 
 ## Which Glossary a Term Goes In
 
@@ -29,22 +29,27 @@ Each NN term has one full definition, in its glossary entry or on another page t
 | file subtype (a \_\_suffix) | [NN\_glossary](./docs/NN_glossary.md): in the Project-wide section if two or more subsystems use it, otherwise in its subsystem's section |
 | named program (a tool, script, hook or CLI) | [tools\_\_list](../../tools/tools__list.md); a named program is a tool, not a glossary term |
 | skill (/\<skill-name\>) | [skills\_\_list](../../tools/skills__list.md) |
-| any other term that NN defines and two or more subsystems use | [NN\_glossary](./docs/NN_glossary.md), in the Project-wide section |
+| any other term that `NN` defines and two or more subsystems use regularly | [NN\_glossary](./docs/NN_glossary.md), in the Project-wide section |
+| any other term that mainly agent\_systems, the `Pinfo system` or tools uses, or a subsystem inside one of them | [agent\_systems\_\_glossary](../../agent_systems/docs/agent_systems__glossary.md), [pinfo\_\_glossary](../docs/pinfo__glossary.md) or [tools\_\_glossary](../../tools/docs/tools__glossary.md) |
 | any other term that NN defines | [NN\_glossary](./docs/NN_glossary.md), in its subsystem's section |
 
-## How NN\_glossary Is Organized
+## How the Glossaries Are Organized
 
-- The Project-wide section, for project-wide terms, comes first.
+- There are four glossaries: [NN\_glossary](./docs/NN_glossary.md), which every agent reads, and [agent\_systems\_\_glossary](../../agent_systems/docs/agent_systems__glossary.md), [pinfo\_\_glossary](../docs/pinfo__glossary.md) and [tools\_\_glossary](../../tools/docs/tools__glossary.md). When an agent starts, it also gets the glossary of its own subsystem, and a cold reader gets the one of the page's owner. glossaries\_list.json (src/nn/pinfo/glossaries) says which agents each one is for. All #tags, $states and \_\_subtypes stay in [NN\_glossary](./docs/NN_glossary.md).
+- To look a term up in all of them: uv run --project \~/NN python -m nn.pinfo.glossaries.glossary\_term\_find TERM
+- A subsystem gets a glossary of its own once it has five or more terms that other subsystems seldom use. Ask glossaries\_manager, who makes it.
+- In [NN\_glossary](./docs/NN_glossary.md), the Project-wide section, for project-wide terms, comes first.
 - Then one section per subsystem, in alphabetical order, except that a subsystem inside another comes right after its parent, as prose\_review comes after the Pinfo system. A parent and the subsystems inside it count as one subsystem when you choose a section: a term that only they share goes in the parent's section, not in Project-wide. A subsystem with no terms yet has no section.
-- When a second subsystem starts to use a term from another subsystem's section, check whether both mean the same by it. If they do, move the entry to Project-wide, with its words unchanged. This is `PAC`, as a `cosmetic_change`. If they don't, suggest a new name for one of the two or both, so that nobody takes one for the other. No program notices such a term, so whoever notices it does this. It matters because [NN\_glossary](./docs/NN_glossary.md) tells each agent to read only Project-wide and its own section, and agents seldom look up other words.
-- Inside a section, terms are in alphabetical order, ignoring #, $ and \_\_. An entry with several spellings is placed by the first one in its Term cell.
+- When a second subsystem starts to use a term from another subsystem's section or glossary regularly, in its own docs, prompts or code and not only when it mentions the other subsystem, check whether both mean the same by it. If they do, move the entry, with its words unchanged, to the Project-wide section of [NN\_glossary](./docs/NN_glossary.md), or to the parent's section or glossary if only a parent and the subsystems inside it use the term. This is `PAC`, as a `cosmetic_change`. If they don't, suggest a new name for one of the two or both, so that nobody takes one for the other. No program notices such a term, so whoever notices it does this. It matters because [NN\_glossary](./docs/NN_glossary.md) tells each agent to read only Project-wide and its own section, and an agent isn't given the glossaries of other subsystems.
+- Inside a section, or a glossary without sections, terms are in alphabetical order, ignoring #, $ and \_\_. An entry with several spellings is placed by the first one in its Term cell.
 - [NN\_glossary](./docs/NN_glossary.md) links the companion lists, [tools\_\_list](../../tools/tools__list.md) and [skills\_\_list](../../tools/skills__list.md), in its header.
 
 ## Writing an Entry
 
-- [NN\_glossary](./docs/NN_glossary.md) is `#suggest`: any agent may add, change, rename or remove an entry with a Suggested Edit. The user accepts or rejects it. Only the header and `PAC` are edited directly, and a change to what a term means is `PAC` only if the user approved it.
-- Name the term by [naming\_\_AA](../naming__AA.md), so it is unique for grep and clear to a fresh reader. Before you add it, look through [NN\_glossary](./docs/NN_glossary.md) for entries that mean nearly the same or are spelled much like it. If one already means what you need, use that term, and add no new one. If a reader could take one for the other, choose another name.
+- All four glossaries are `#suggest`: any agent may add, change, rename or remove an entry with a Suggested Edit. The user accepts or rejects it. Only the header and `PAC` are edited directly, and a change to what a term means is `PAC` only if the user approved it.
+- Name the term by [naming\_\_AA](../naming__AA.md), so it is unique for grep and clear to a fresh reader. Before you add it, run glossary\_term\_find with the name, and again with a few words that its definition would use: it searches the names and the meanings in all glossaries. Look for entries that mean nearly the same or are spelled much like it. If one already means what you need, use that term, and add no new one. If one comes close but doesn't cover your case, suggest a wider meaning for it, unless you really need two terms. If a reader could take one for the other, choose another name.
 - Write and test the definition as "What Makes a Definition Good" says.
+- Then compare the new or changed entry with all others: uv run --project \~/NN python -m nn.pinfo.glossaries.glossary\_conflict\_check --term TERM. It lists the entries that conflict with it or are easily confused with it. For each one, read both entries, and if the finding is right, drop the new entry if the other one already means the same, or else change its name or wording until the two can't be taken for each other. If it finds nothing, go on, but keep what your own search found: it misses about a third of the conflicts.
 - If the full definition or rule is under 250 words, it may sit in the glossary. A longer one goes on the page that [pinfo\_\_runbook](../docs/pinfo__runbook.md) gives for it. If it is kept on another page, whatever its length, the entry gives a correct summary of under 60 words and ends "See \<link\>".
 - List every way the term is written in its Term cell, separated by commas. If an entry tells agents not to use a word, it gives the word to use instead.
 - If you find two full definitions of one term that mean the same, keep the one in the place this page gives, and replace the other with a link. If neither is in that place, move the better one there, and replace both with links. If they differ in meaning, first check whether they describe two different things, which need two names ([naming\_\_AA](../naming__AA.md), section 2). If they describe one thing, suggest the one that `NN` follows in practice.
@@ -59,7 +64,7 @@ A definition is good if an agent that reads it can tell what the term covers and
 - If the term covers a few cases, up to about seven, name them all instead of leaving them to the reader's imagination. Where you can, list them with `one_of`, `any_of` or `ordered_one_of`, which [NN\_glossary](./docs/NN_glossary.md) defines.
 - A list is complete unless the definition says that it isn't, as in the `NN_state` entry: "A step may add its own." So don't end a list with "etc." or "and so on". "Such as" introduces examples, never the whole list.
 - If readers could easily take the term for something else, say what it isn't, as in the `user_task` entry: "Not one of Claude Code's own tasks."
-- Every `one_of` and `ordered_one_of` gives its default or says "No default". Give a default only where forgetting to choose does no harm. For example, a doc without a `doc_readiness` tag counts as `#raw`, so nobody takes it for a doc that the user has approved. Where a forgotten choice would be a mistake that we want to notice, write "No default".
+- Every `one_of` and `ordered_one_of` gives its default or says "No default". Give a default only where forgetting to choose does no harm. For example, a doc without a `doc_readiness` tag counts as #not\_user\_approved, so nobody takes it for a doc that the user has approved. Where a forgotten choice would be a mistake that we want to notice, write "No default".
 
 Test each new definition, and each one whose meaning you change, before you suggest it:
 
@@ -76,4 +81,4 @@ Test each new definition, and each one whose meaning you change, before you sugg
 
 ## Deferred
 
-- A check of all entries against each other, for terms that conflict or are easily confused. Until there is one, whoever adds a term looks for them (see "Writing an Entry"). Build it once a second glossary has 50 entries or [NN\_glossary](./docs/NN_glossary.md) has 300 (it had about 160 on 2026-12-28). Both numbers are guesses.
+- A check of how other subsystems' docs and code use a term, which would notice when a second subsystem starts to use it, or uses it in another sense. Until there is one, whoever notices such a term acts (see "How the Glossaries Are Organized"). It would take about $15 to build and $2 for each run, both estimates.

@@ -479,7 +479,7 @@ def _run(
         setup = codex_setup = replace(codex_setup if args.model.startswith(CODEX_MODEL_START) else setup, model=args.model)
     no_context_pack = build_cold_read_zero_context_pack()
     target = read_cold_read_target(args, runner=runner, nn_gdocs_bin=nn_gdocs_bin)
-    if target.owner_problem and not target.owner and len(glossaries) > 1:
+    if target.owner_problem and not target.owner and len(glossaries) > 1 and not args.zero_context:
         warn_of_unknown_owner(RUN_COLD_READ_TOOL_NAME, target.owner_problem, warnings)
     glossary = choose_reader_glossary(glossaries, target.owner)
     pack = no_context_pack if args.zero_context else build_glossary_pack(setup, glossary)

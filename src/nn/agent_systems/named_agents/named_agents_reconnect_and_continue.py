@@ -323,19 +323,19 @@ class ReconnectAndContinueRun:
 
     def find_quiet(self, sessions: list[AgentSession]) -> list[AgentSession]:
         """Those whose prompt is empty now, after the wait that a second look needs."""
-        quiet = [session for session in sessions if self.may_type(session)]
+        quiet = [session for session in sessions if self.may_type_now(session)]
         hidden = [session for session in sessions if self.output["waiting"].get(session.name) == PROMPT_HIDDEN and self.use_pane(session, self.enlarge_window)]
         if hidden:
             self.sleep(REDRAW_WAIT_S)
             for session in hidden:
                 del self.output["waiting"][session.name]
-            quiet += [session for session in hidden if self.may_type(session)]
+            quiet += [session for session in hidden if self.may_type_now(session)]
         if quiet:
             self.sleep(PROMPT_MUST_STAY_EMPTY_S)
         return quiet
 
-    def look_again(self, session: AgentSession, *, only_disconnected: bool = False) -> bool:
-        """Whether the session may still be typed into, by its file and its screen as they are now."""
+    def may_type_now(self, session: AgentSession, *, only_disconnected: bool = False) -> bool:
+        """Whether the session may be typed into, by its file and its screen as they are now, which a reconnect or a message may have changed."""
         current = read_session(session.name, self.paths.sessions_folder)
         if not current or (current.session_id, current.pane) != (session.session_id, session.pane) or (only_disconnected and current.is_connected):
             return False
@@ -354,7 +354,7 @@ class ReconnectAndContinueRun:
 
         typed = []
         for session in lines:
-            if self.look_again(session, only_disconnected=only_disconnected) and self.use_pane(session, type_line):
+            if self.may_type_now(session, only_disconnected=only_disconnected) and self.use_pane(session, type_line):
                 typed.append(session)
         if not typed:
             return [], []
@@ -446,7 +446,7 @@ class ReconnectAndContinueRun:
             self.output["continued"].append(session.name)
 
     def plan(self, disconnected: list[AgentSession], stopped: list[AgentSession]) -> None:
-        quiet = [session for session in self.find_quiet(list(dict.fromkeys([*disconnected, *stopped]))) if self.look_again(session)]
+        quiet = [session for session in self.find_quiet(list(dict.fromkeys([*disconnected, *stopped]))) if self.may_type_now(session)]
         self.output["planned_actions"] += [f"connect {session.name} to Remote Control again" for session in quiet if session in disconnected]
         to_tell = [session for session in quiet if session in stopped]
         if not self.was_limit_just_checked(to_tell):

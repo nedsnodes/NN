@@ -1,5 +1,5 @@
 [Unit]
-Description=Every 2 minutes, look for requests for changes that agy made after needed-reviews had answered
+Description=Every 2 minutes, look for requests for changes that agy made after run_reviews had answered
 
 [Timer]
 OnCalendar=*:0/2

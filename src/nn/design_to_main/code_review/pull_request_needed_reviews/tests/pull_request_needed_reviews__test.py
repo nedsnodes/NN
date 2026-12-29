@@ -33,7 +33,7 @@ from nn.design_to_main.code_review.tests.code_review_test_helpers__common import
 )
 
 LAUNCHER = "/usr/local/bin/nn-merge-gate"
-COMMANDS = {"review": "claude", "codex-review": "codex", "agy-review": "agy"}
+COMMANDS = {"claude_review": "claude", "codex_review": "codex", "agy_review": "agy"}
 ACCOUNTS = {"claude": ("nn-review1[bot]", "Bot"), "codex": ("nn-codex", "User"), "agy": ("nn-agy", "User")}
 MARKERS = {
     "claude": "<!-- pull_request_mini_agent_review sha={} base={} verdict={} -->",
@@ -1245,7 +1245,7 @@ def test_after_an_approval_the_next_step_is_to_merge(run):
 
 
 LOST_TIE_BREAK = "agy, in the tie-break after codex repeated its request"
-CLAUDES_REVIEW_ALONE = f"nn-merge-gate review {NUMBER} --repo {REPO}"
+CLAUDES_REVIEW_ALONE = f"nn-merge-gate claude_review {NUMBER} --repo {REPO}"
 AGY_AGREES = "agy agrees with"  # the author must fix these findings of codex, and may no longer decline them
 FIRST_REQUESTS = {
     "first round": ([], {"codex": NO}),

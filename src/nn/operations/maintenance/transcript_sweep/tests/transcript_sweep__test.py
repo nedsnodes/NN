@@ -371,6 +371,25 @@ GATE_USER = ["command run as nn-merge-gate other than its launcher"]
 
 
 @pytest.mark.parametrize(
+    ("arguments", "flagged"),
+    [
+        ("claude_review 12 --repo nedsnodes/NN", False),
+        ("codex_review 12 --repo nedsnodes/NN > out.json 2>&1", False),
+        ("agy_review 12", False),
+        ("run_reviews 12 --dry-run", False),
+        ("review_replay 12", False),
+        ("validate_app_keys", False),
+        ("validate_agy_sign_in", False),
+        ("codex_reviewx 1", True),
+        ("store_agy_token", True),  # only the user may run it
+    ],
+)
+def test_the_launchers_names_with_underscores_are_allowed(tmp_path, capsys, arguments, flagged):
+    for command in (f"{LAUNCHER} {arguments}", f"{STORED}; $L {arguments}"):
+        assert _needs_user_approval(tmp_path, capsys, "Bash", {"command": command}) is flagged, command
+
+
+@pytest.mark.parametrize(
     ("command", "expected"),
     [
         (f'{STORED}; $L merge 157 --repo nedsnodes/NN; echo "exit $?"; git -C ~/NN log --oneline -1', []),

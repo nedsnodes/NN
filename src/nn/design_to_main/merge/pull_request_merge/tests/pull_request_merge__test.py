@@ -51,19 +51,19 @@ def test_approved_by_the_review_app_with_green_checks_is_ready():
 
 
 @pytest.mark.parametrize(
-    ("body", "expected"),
+    "body",
     [
-        (f"ok\n{marker(base='agent-ops-manager/stack-base')}", "approval was made against agent-ops-manager/stack-base, not the current base main"),
-        ("ok, no marker", "approval has no readable marker"),
-        (f"quoted {marker()} in the summary\n_footer_", "approval has no readable marker"),
-        (f"ok\n{marker(sha='c' * 40)}", "naming another commit or verdict"),
-        (f"ok\n{marker(verdict='request_changes')}", "naming another commit or verdict"),
+        f"ok\n{marker(base='agent-ops-manager/stack-base')}",
+        "ok, no marker",
+        f"quoted {marker()} in the summary\n_footer_",
+        f"ok\n{marker(sha='c' * 40)}",
+        f"ok\n{marker(verdict='request_changes')}",
     ],
 )
-def test_the_review_apps_approval_must_name_the_head_and_current_base(body, expected):
+def test_the_review_apps_approval_must_name_the_head_and_current_base(body):
     """A stacked PR approved against its old base and then retargeted to main keeps its head, not its approval."""
-    blockers = find_reasons(pr(), [review(BOT, "APPROVED", body=body), SECOND_APPROVAL], [check()])
-    assert len(blockers) == 1 and expected in blockers[0] and "run pull_request_mini_agent_review" in blockers[0]
+    [reason] = find_reasons(pr(), [review(BOT, "APPROVED", body=body), SECOND_APPROVAL], [check()])
+    assert all(named in reason for named in (BOT, HEAD[:7], "nn-merge-gate run_reviews 7")), reason
 
 
 @pytest.mark.parametrize(
@@ -471,12 +471,20 @@ def test_only_the_review_app_itself_counts_not_a_user_with_its_login():
     assert any("no approval from nn-review1[bot]" in b for b in find_reasons(pr(), [impostor], [check()]))
 
 
-@pytest.mark.parametrize(("commit", "is_new_review_needed"), [(HEAD, False), ("b" * 40, True)])
-def test_a_review_app_change_request_names_the_head_and_asks_for_a_new_review_only_of_a_new_head(commit, is_new_review_needed):
-    """No reviewer reviews a commit twice, so for a review of the head itself the command would do nothing."""
-    reasons = find_reasons(pr(), [SECOND_APPROVAL, review(BOT, "CHANGES_REQUESTED", commit=commit)], [check()])
-    [reason] = [reason for reason in reasons if BOT in reason and HEAD[:7] in reason]
-    assert ("needed-reviews 7" in reason) == is_new_review_needed
+@pytest.mark.parametrize(
+    ("app_reviews", "is_new_review_needed"),
+    [
+        ([], True),
+        ([review(BOT, "COMMENTED")], True),
+        ([review(BOT, "APPROVED"), review(BOT, "DISMISSED", at="2026-12-08T11:00:00Z")], True),
+        ([review(BOT, "APPROVED", commit="b" * 40)], True),
+        ([review(BOT, "CHANGES_REQUESTED", commit="b" * 40)], True),
+        ([review(BOT, "CHANGES_REQUESTED")], False),  # no reviewer reviews a commit twice, so the command would do nothing
+    ],
+)
+def test_a_missing_review_app_approval_names_the_command_for_a_review_unless_it_asks_for_changes_to_the_head(app_reviews, is_new_review_needed):
+    reasons = [reason for reason in find_reasons(pr(), [SECOND_APPROVAL, *app_reviews], [check()]) if BOT in reason and HEAD[:7] in reason]
+    assert reasons and any("nn-merge-gate run_reviews 7" in reason for reason in reasons) == is_new_review_needed, reasons
 
 
 def test_a_review_app_change_request_blocks_until_it_approves_the_new_head():
@@ -528,7 +536,7 @@ def test_the_command_runs_as_a_module():
 
 
 def assert_names_the_missing_second_approval(reasons):
-    names = ("nn-agy", "nn-codex", HEAD[:7], "nn-merge-gate needed-reviews 7")  # the last is the command that gets the review
+    names = ("nn-agy", "nn-codex", HEAD[:7], "nn-merge-gate run_reviews 7")  # the last is the command that gets the review
     assert any(all(name in reason for name in names) for reason in reasons), reasons
 
 
@@ -847,7 +855,7 @@ def test_an_agy_approval_without_a_usable_marker_names_the_launchers_command_for
     gh = FakeGh(pr(), [review(BOT, "APPROVED"), review("nn-agy", "APPROVED", body=body)], [check()])
     result = merge_pull_request(REPO, 7, "merge-token", gh=gh, dry_run=True)
     assert result.output_state == "blocked"
-    assert any(f"nn-merge-gate agy-review 7 --repo {REPO}" in reason for reason in result.reasons), result.reasons
+    assert any(f"nn-merge-gate agy_review 7 --repo {REPO}" in reason for reason in result.reasons), result.reasons
 
 
 def ready_gh(**changes):
