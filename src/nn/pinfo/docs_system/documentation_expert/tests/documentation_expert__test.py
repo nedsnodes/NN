@@ -29,12 +29,11 @@ MANIFEST = "src/nn/pinfo/docs_system/docs_export/docs_export_manifest.json"
 RULES = "# Tool rules\n\n## 3. Exit Codes\n\nNo tool uses a **code above** 2,\nand it says \u201cwhy\u201d.\n"
 FILES = {
     "AGENTS.md": "# Agents\n",
-    "README.md": "# Readme\n",
     ".agents/skills/merge/SKILL.md": "# Merge skill\n",
     "docs/rules.md": RULES,
     "docs/glossary.md": "# Glossary\n\n## Terms\n\nA page is a page. A new\\_page is a page.\n",
 }
-OUTSIDE = {"src/unlisted.md": "# Never read by the expert\n"}
+OUTSIDE = {"src/unlisted.md": "# Never read by the expert\n", "README.md": "# Never read by the expert\n"}
 REPO = next(folder for folder in Path(__file__).resolve().parents if (folder / "pyproject.toml").is_file())
 CLOCK = 1_800_000_000.0
 CACHE_LASTS = 55 * 60
@@ -288,7 +287,7 @@ def test_it_fetches_main_unless_told_not_to(expert: World, tmp_path: Path) -> No
     assert expert.ask("--no-refresh", "q")[1]["stale_files"] == [] and expert.git("rev-parse", "origin/main") == seen
     assert expert.refresh("--no-fetch")[1]["output_state"] == "current"
     assert expert.refresh()[1]["changed_files"] == ["M AGENTS.md"]
-    (other / "README.md").write_text("# Readme, from elsewhere\n")
+    (other / ".agents/skills/merge/SKILL.md").write_text("# Merge skill, from elsewhere\n")
     subprocess.run(commit, check=True)
     subprocess.run(push, check=True)
     fetched = expert.git("rev-parse", "origin/main")
@@ -297,7 +296,7 @@ def test_it_fetches_main_unless_told_not_to(expert: World, tmp_path: Path) -> No
         assert expert.git("rev-parse", "origin/main") == fetched
     expert.refresh("--keep_warm")
     assert expert.git("rev-parse", "origin/main") == expert.git("ls-remote", "origin", "refs/heads/main").split()[0] != fetched
-    assert expert.ask("--no-refresh", "q")[1]["stale_files"] == ["README.md"]
+    assert expert.ask("--no-refresh", "q")[1]["stale_files"] == [".agents/skills/merge/SKILL.md"]
     assert (expert.git("rev-parse", "HEAD"), expert.git("status", "--porcelain")) == (head, "")
     assert (expert.repo / "AGENTS.md").read_text() == "# Agents\n"
 
@@ -358,7 +357,7 @@ def test_each_cause_of_a_rebuild(expert: World, cause: Callable[[World], tuple[s
     assert (code, output["output_state"], output["action"]) == (0, "refreshed", "rebuild")
     assert words in planned["why"] and words in output["why"]
     (command,) = expert.commands
-    assert "--resume" not in command and "# Readme" in expert.prompts[0]
+    assert "--resume" not in command and "# Merge skill" in expert.prompts[0]
 
 
 @pytest.mark.parametrize("first", ["refresh", "ask"])
@@ -729,7 +728,7 @@ def test_a_blank_question_is_an_error(expert: World, arguments: tuple[str, ...],
     ],
 )
 def test_a_citation_is_verified_only_if_the_expert_read_it_there(expert: World, citation: dict[str, str], why_not: str | None) -> None:
-    expert.answer = answer("answered", citation, cite("README.md", "Readme"))
+    expert.answer = answer("answered", citation, cite("AGENTS.md", "Agents"))
     code, output = expert.ask("q")
     first, second = output["citations"]
     assert (code, first["verified"], second["verified"]) == (0, why_not is None, True)
@@ -980,7 +979,7 @@ def test_the_cost_is_null_when_the_models_price_is_unknown(expert: World) -> Non
 
 def test_each_question_is_logged_once_and_each_conflict_once(expert: World) -> None:
     both = (cite(), cite("docs/glossary.md", "Terms"))
-    for citations in (both, both, (cite(), cite("README.md", "Readme"))):
+    for citations in (both, both, (cite(), cite("AGENTS.md", "Agents"))):
         expert.answer = answer("docs-conflict", *citations, conflict="They disagree.")
         expert.ask("q")
     expert.answer, expert.asker = {**answer(), "answer": 'Two "lines":\n caf\u00e9'}, "tools_manager"
@@ -1074,4 +1073,4 @@ def test_the_commands_as_real_processes_use_the_promised_places(world: World, tm
 
 
 def test_the_files_that_the_expert_reads_by_name_are_in_the_repo() -> None:
-    assert all((REPO / path).is_file() for path in ("AGENTS.md", "README.md", ".agents/skills/merge/SKILL.md", MANIFEST))
+    assert all((REPO / path).is_file() for path in ("AGENTS.md", ".agents/skills/merge/SKILL.md", MANIFEST))

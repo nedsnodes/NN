@@ -344,6 +344,17 @@ def test_hand_exported_and_never_overwrite_files_are_never_written(setup: Setup)
     assert list(json.loads(setup.file(MANIFEST))["files"]) == ["src/nn/a.md"]
 
 
+def test_a_readme_that_is_a_link_to_an_exported_file_stays_a_link(setup: Setup) -> None:
+    setup.configure({A: "NN__AA.md"})
+    write(setup.repo / "NN__AA.md", "# Old\n")
+    (setup.repo / "README.md").symlink_to("NN__AA.md")
+    code, output = setup.run("--export")
+    assert (code, output["output_state"], output["gate"]["errors"]) == (0, "ok", [])
+    assert (setup.repo / "README.md").readlink() == Path("NN__AA.md")
+    assert not (setup.repo / "NN__AA.md").is_symlink() and setup.file("NN__AA.md") == "# A\n"
+    assert list(json.loads(setup.file(MANIFEST))["files"]) == ["NN__AA.md"]
+
+
 @pytest.mark.parametrize("field", ["hand_exported_files", "never_overwrite_files"])
 def test_a_retired_file_is_deleted_even_if_another_list_has_it(setup: Setup, field: str) -> None:
     setup.configure({A: "src/nn/a.md"}, retired_files=["src/nn/old.md"], **{field: ["src/nn/old.md"]})
