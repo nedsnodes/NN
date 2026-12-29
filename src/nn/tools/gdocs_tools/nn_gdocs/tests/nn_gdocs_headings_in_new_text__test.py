@@ -1107,17 +1107,19 @@ def test_lines_that_stay_at_either_end_are_not_touched_when_the_number_of_lines_
         assert (doc.view(accepted=False), doc.fonts(accepted=False)) == (view_before, fonts_before)
 
 
+@pytest.mark.parametrize("other", ["", "Other\n"], ids=["alone", "with_a_line_that_another_change_adds"])
 @pytest.mark.parametrize("command", ["accept-suggestion", "reject-suggestion"])
-def test_the_suggestion_ids_name_the_suggestion_that_takes_the_link_off_a_line_that_stays_too(google, run_mcp_tool, run_ok, command) -> None:
+def test_the_suggestion_ids_name_the_suggestion_that_takes_the_link_off_a_line_that_stays_too(google, run_mcp_tool, run_ok, command, other) -> None:
     def change(mode: str) -> tuple:
         words = [google.text("Setup", link=URL), google.text("\n", style="HEADING_2"), google.text("old\nEnd.\n")]
         doc = google.add(*words)
         doc.comment_on("Setup", "c1", "The user")
         before = seen(doc)
         changes = [{"op": "replace", "find": "Setup\nold", "text": "Setup\nnew\nmore", "preserve_link": False}]
+        changes += [{"op": "insert_before", "find": "old", "text": other}] if other else []
         out = run_mcp_tool("gdocs_doc_change_list_apply", doc_id_or_url=google.doc_id, changes=changes, mode=mode)
         assert out["output_state"] == "applied", out
-        return doc, before, out["changes"][0].get("suggestion_ids", [])
+        return doc, before, {suggestion for change in out["changes"] for suggestion in change.get("suggestion_ids", [])}
 
     def seen(doc) -> tuple:
         """The words and links, and the words with a comment."""
@@ -1125,9 +1127,9 @@ def test_the_suggestion_ids_name_the_suggestion_that_takes_the_link_off_a_line_t
 
     edited, _, _ = change("edit")
     after_the_edit = seen(edited)
-    assert after_the_edit == ("Setup\nnew\nmore\nEnd.\n", "Setup")
+    assert after_the_edit == (f"Setup\n{other}new\nmore\nEnd.\n", "Setup")
     doc, before, made = change("suggest")
-    assert made and set(made) == {suggestion["suggestionId"] for suggestion in doc.suggestions}, (made, doc.suggestions)
+    assert made and made == {suggestion["suggestionId"] for suggestion in doc.suggestions}, (made, doc.suggestions)
     for suggestion in made:
         run_ok(command, "--suggestion-id", suggestion)
     assert not doc.suggestions and seen(doc) == (after_the_edit if command == "accept-suggestion" else before), doc.view()
