@@ -4,7 +4,8 @@ run_agy_reader takes what run_codex_reader takes, and returns a record with the 
 agy's system prompt. The brief goes into a file in the reader's folder, because agy drops what is past about 191,000
 bytes of one message. agy can read that folder, and can't write, run commands or use the internet. Its home folder is a
 temporary one that holds only a copy of the sign-in and the agent file, so it finds no instructions, settings or MCP
-servers there. A sign-in that agy refreshed is saved back. Start it in a folder outside every Git checkout, or it reads that checkout's AGENTS.md.
+servers there. A sign-in that agy renews there is thrown away with the folder: agy keeps the same refresh token, so the
+real one stays good. Start it in a folder outside every Git checkout, or it reads that checkout's AGENTS.md.
 agy runs on a flat-rate plan, so cost_usd is what its tokens would cost at list prices.
 """
 
@@ -28,7 +29,6 @@ from nn.design_to_main.code_review.pull_request_review.pull_request_review impor
     AGY_SIGN_IN_FILES,
     AGY_SIGN_IN_FOLDER,
     run_reviewer,
-    save_refreshed_codex_login,
 )
 
 AGY_MODEL_START = "gemini-"
@@ -100,17 +100,17 @@ def find_agy_error(output: AgyOutput, stderr: str) -> str:
     return (output.error or (stderr.strip().splitlines() or ["(no stderr)"])[-1])[:300]
 
 
-def fill_agy_home(home: Path, system_prompt: str) -> dict[Path, bytes]:
-    """Copy the sign-in into this home folder and write the agent file. Return the sign-in's files with what they hold; raise OSError if there are none."""
+def fill_agy_home(home: Path, system_prompt: str) -> None:
+    """Copy the sign-in into this home folder and write the agent file; raise OSError if there is no sign-in."""
     sign_in = sorted((Path.home() / AGY_SIGN_IN_FOLDER).glob(AGY_SIGN_IN_FILES))
     if not sign_in:
         raise FileNotFoundError(f"no file {Path('~') / AGY_SIGN_IN_FOLDER / AGY_SIGN_IN_FILES}; the user signs in with: agy login")
     (home / AGY_SIGN_IN_FOLDER).mkdir(parents=True)
-    copies = {file: Path(shutil.copy2(file, home / AGY_SIGN_IN_FOLDER)).read_bytes() for file in sign_in}
+    for file in sign_in:
+        shutil.copy2(file, home / AGY_SIGN_IN_FOLDER)
     agent_file = home / ".gemini" / "config" / "agents" / f"{AGENT_NAME}.md"
     agent_file.parent.mkdir(parents=True)
     agent_file.write_text(_AGENT_FILE_START + system_prompt, encoding="utf-8")
-    return copies
 
 
 @log_mini_agent_run
@@ -134,7 +134,7 @@ def run_agy_reader(
     brief_file.write_text(brief, encoding="utf-8")
     with tempfile.TemporaryDirectory(prefix="nn_agy_reader_home_") as home:
         try:
-            sign_in = fill_agy_home(Path(home), pack.text)
+            fill_agy_home(Path(home), pack.text)
         except OSError as error:
             return fail(f"agy isn't signed in: {error}")
         env = {**build_mini_agent_env(dict(os.environ)), "HOME": home}
@@ -142,11 +142,6 @@ def run_agy_reader(
             code, stdout, stderr = process_runner(build_agy_command(setup, brief_file), "", env, cwd, setup.timeout_s)
         except OSError as error:
             return fail(f"could not start agy: {error}; check that agy is on PATH")
-        finally:
-            for file, before in sign_in.items():
-                copy = Path(home) / AGY_SIGN_IN_FOLDER / file.name
-                if copy.read_bytes() != before:  # one of the files is an empty marker, which can't be read as a sign-in
-                    save_refreshed_codex_login(before, copy, file)
     output = read_agy_output(stdout)
     record |= {"cost_usd": price_agy_usage(setup.model, output.usage), **count_agy_tokens(output.usage)}
     if code is None:
