@@ -13,7 +13,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
-from nn.pinfo.prose_review.cold_read.run_cold_read.visible_text import FENCED_BLOCK_OR_LINE, accepted_visible_text
+from nn.pinfo.prose_review.cold_read.run_cold_read.visible_text import FENCED_BLOCK_OR_LINE, HEADING_MARK, accepted_visible_text
 
 MESSAGES_SUBTYPE = "__messages"
 MESSAGE_HEADING = "## "
@@ -70,10 +70,11 @@ def split_google_doc(
 def find_held_sections(sections: Sequence[MessageSection], text: str, old_text: str) -> set[MessageSection]:
     """The sections that old_text already holds word for word, each followed by a heading that the doc still has, or by nothing.
 
-    text: the whole doc as it is now. Both texts are as nn-gdocs check_cold_read --with_text gives them: without heading marks, each table cell on its own line.
+    text: the whole doc as it is now. Both texts are as nn-gdocs check_cold_read --with_text gives them: each table cell on its own line, and without heading marks,
+    except in a doc of plain text, such as a prompt's master, where "## " is part of the text.
     """
     names = [section.name for section in sections]
-    lines, old_lines = ([line.strip() for line in part.splitlines() if line.strip()] for part in (text, old_text))
+    lines, old_lines = ([line.strip() for line in HEADING_MARK.sub("", part).splitlines() if line.strip()] for part in (text, old_text))
     starts: list[int | None] = []
     search_from = 0
     for name in names:

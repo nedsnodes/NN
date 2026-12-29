@@ -41,6 +41,14 @@ _TOOLS_OFF = (
     "code_mode_host",
     "remote_plugin",
 )
+# OpenAI over plain HTTP. Over its default, a WebSocket, codex got no event before the whole answer was done (0.180.0), and it drops a connection
+# that is silent for 300 seconds and starts the read over, so a read that takes longer never ended.
+_OVER_HTTP = (
+    "-c",
+    'model_providers.openai_over_http={name="OpenAI",requires_openai_auth=true,supports_websockets=false}',
+    "-c",
+    'model_provider="openai_over_http"',
+)
 _ITEMS_WITHOUT_TOOLS = frozenset({"agent_message", "reasoning", "error"})
 # $ per 1M tokens: input, input from the cache, input written to the cache, output.
 _PRICES = {"gpt-6.2-sol": (2, 0.1, 2.5, 10), "gpt-6.3-astra": (8, 0.4, 10, 40)}
@@ -50,7 +58,7 @@ ProcessRunner = Callable[[list[str], str, dict[str, str], Path, float], tuple[in
 
 def build_codex_command(setup: MiniAgentSetup, answer_file: Path) -> list[str]:
     command = ["codex", "exec", "--json", "--skip-git-repo-check", "--ephemeral", "--ignore-user-config", "--ignore-rules", "-s", "read-only"]
-    command += ["-m", setup.model, "-c", 'web_search="disabled"']
+    command += ["-m", setup.model, "-c", 'web_search="disabled"', *_OVER_HTTP]
     for tool in _TOOLS_OFF:
         command += ["--disable", tool]
     if setup.effort:
