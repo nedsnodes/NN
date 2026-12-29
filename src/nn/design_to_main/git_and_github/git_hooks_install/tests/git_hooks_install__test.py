@@ -874,7 +874,7 @@ def test_every_kind_of_file_is_read_whatever_the_git_settings(machine, setting):
 def test_a_secret_in_a_commit_message_is_refused_until_it_is_amended_out(machine):
     commit = commit_files(machine, f"subject\n\nbody\n{SECRET}", a="x\n")
     done = machine.push(f"{ME}/task", check=False)
-    assert refused_for_a_secret(done, commit[:7], "commit message", "two strings")
+    assert refused_for_a_secret(done, commit[:7], "commit message", "two strings", "nn-leader", "identity_and_security_manager")
     take_out_the_secret(machine, done, commit)
 
 
