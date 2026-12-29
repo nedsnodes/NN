@@ -165,17 +165,21 @@ def test_show_alert_only_shows_the_alert(mac: Mac) -> None:
     assert ["trial" in alert.lower() for alert in mac.alerts] == [True, False]  # the user can tell it from a real one
 
 
-@pytest.mark.parametrize("failure", [1, FileNotFoundError("osascript"), subprocess.TimeoutExpired("osascript", 30)], ids=["exit 1", "missing", "hangs"])
-def test_an_alert_that_fails_is_an_error_and_the_next_look_tries_again(mac: Mac, failure: int | Exception) -> None:
+@pytest.mark.parametrize(
+    ("failure", "minutes"),  # an alert that hangs holds up the next look for its hour
+    [(1, 5), (FileNotFoundError("osascript"), 5), (subprocess.TimeoutExpired("osascript", 3700), 63)],
+    ids=["exit 1", "missing", "hangs"],
+)
+def test_an_alert_that_fails_is_an_error_and_the_next_look_tries_again(mac: Mac, failure: int | Exception, minutes: float) -> None:
     mac.ssh = NO_ANSWER
     mac.looks(3)
     mac.alert_failure = failure
-    for _ in range(2):
-        mac.now += timedelta(minutes=5)
+    for wait in (5, minutes):
+        mac.now += timedelta(minutes=wait)
         code, output = mac.check()
         assert (code, output["output_state"]) == (2, "error") and output["reasons"]
     mac.alert_failure = 0
-    assert mac.looks(2) == ["told", "told_before"]
+    assert [mac.look(minutes), mac.look(5)] == ["told", "told_before"]
 
 
 def test_an_alert_that_nobody_clicked_is_shown_again_after_its_hour(mac: Mac) -> None:

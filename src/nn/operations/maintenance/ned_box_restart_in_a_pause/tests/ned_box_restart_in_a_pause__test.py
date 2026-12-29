@@ -65,19 +65,20 @@ class QuietBox:
         self.over_ssh("pts/1", ["-bash"])
         self.over_ssh("pts/2", ["-bash"], ["tmux", "attach", "-t", "=alpha_manager"])
         self.over_ssh("pts/3", ["tmux", "attach", "-t", "=alpha_manager"])
+        self.over_ssh("notty", ["bash", "-c", "tmux attach"], ["tmux", "attach"])
 
     def write(self, path: str, *lines: str) -> None:
         (self.home / path).parent.mkdir(parents=True, exist_ok=True)
         (self.home / path).write_text("".join(f"{line}\n" for line in lines))
 
-    def session(self, name: str, status: str, *, listens: bool = True, session_id: str = "", tmux: str = "") -> None:
+    def session(self, name: str, status: str, *, listens: bool = True, session_id: str = "", **more_fields: object) -> None:
         path = self.sockets_folder / f"{len(self.sockets)}.sock"
         opened = socket.socket(socket.AF_UNIX)
         opened.bind(str(path))
         if listens:
             opened.listen(8)
         self.sockets.append(opened)
-        fields = {"sessionId": session_id or f"id-{name}", "name": name, "status": status, "messagingSocketPath": str(path), "tmux": tmux}
+        fields = {"sessionId": session_id or f"id-{name}", "name": name, "status": status, "messagingSocketPath": str(path)} | more_fields
         self.write(f".claude/sessions/{len(self.sockets)}.json", json.dumps(fields))
 
     def said(self, session: str, minutes: float, *records: Record) -> None:
@@ -130,12 +131,17 @@ class QuietBox:
         self.processes.append(Process(pid=pid, parent=parent, start=str(pid), uid=uid, argv=argv, mb=1.0, age=timedelta(minutes=5), unit="u"))
         return pid
 
-    def over_ssh(self, terminal: str, *programs: list[str]) -> None:
-        """Start programs over ssh, each below the one before it."""
+    def over_ssh(self, terminal: str, *programs: list[str]) -> int:
+        """Start programs over ssh, each below the one before it, and give the pid of the last."""
         parent = self.run_program("sshd-session: u [priv]", uid=ROOT)
         parent = self.run_program(f"sshd-session: u@{terminal}", parent=parent)
         for argv in programs:
             parent = self.run_program(*argv, parent=parent)
+        return parent
+
+    def side_by_side(self, parent: int, *programs: list[str]) -> None:
+        for argv in programs:
+            self.run_program(*argv, parent=parent)
 
     def list_processes(self) -> list[Process]:
         if isinstance(failure := self.failures.get("processes"), Exception):
@@ -242,11 +248,6 @@ BLOCKERS: dict[str, tuple[Change, str, str]] = {
         "agent_starts",
         "",
     ),
-    "another session in an agent's tmux": (
-        lambda box: (box.tmux.append("beta_manager"), box.session("my-own", "idle", tmux="beta_manager:@46.%46")),
-        "session_of_no_agent",
-        "",
-    ),
     "an agent parks": (lambda box: box.tmux.append("beta_manager-park"), "agent_parks", "beta_manager"),
     "the user wrote": (lambda box: box.said("alpha_manager", 29, user_record("Go on.")), "user_writes", "alpha_manager"),
     "the user wrote while it worked": (lambda box: box.said("alpha_manager", 29, queued_record("Go on.")), "user_writes", "alpha_manager"),
@@ -285,6 +286,12 @@ BLOCKERS: dict[str, tuple[Change, str, str]] = {
     "a codex session": (lambda box: box.run_program("codex"), "user_session", ""),
     "a session of the Claude app": (lambda box: box.run_program("/home/u/.claude/remote/ccd-cli/2.1.300", "--resume", "x"), "user_session", ""),
     "an editor in a terminal": (lambda box: box.over_ssh("pts/4", ["-bash"], ["vim", "notes"]), "user_shell", ""),
+    "an editor beside tmux": (lambda box: box.side_by_side(box.over_ssh("pts/4", ["-bash"]), ["vim", "notes"], ["tmux", "attach"]), "user_shell", ""),
+    "a command beside tmux": (
+        lambda box: box.side_by_side(box.over_ssh("notty", ["bash", "-c", "x"]), ["tmux", "attach"], ["rsync", "--server"]),
+        "ssh_command",
+        "",
+    ),
     "a command over ssh": (lambda box: box.over_ssh("notty", ["bash", "-c", "rsync --server"], ["rsync", "--server"]), "ssh_command", ""),
     "a running job": (lambda box: box.units.append(box.unit("nn-records-upload.service")), "nn_job", "nn-records-upload"),
     "a starting job": (lambda box: box.units.append(box.unit("nn-records-upload.service", "activating")), "nn_job", "nn-records-upload"),
@@ -300,6 +307,24 @@ def test_everything_that_a_restart_would_interrupt_is_a_blocker(box: QuietBox, c
     change(box)
     [blocker] = box.blockers()
     assert blocker["kind"] == kind and words in blocker["what"]
+
+
+@pytest.mark.parametrize(
+    "fields",
+    [{"tmux": "beta_manager:@46.%46"}, {"tmux": "main:@1.%1", "formerNames": [{"name": "my-first"}, {"name": "beta_manager"}]}],
+    ids=["by its tmux session", "by a former name"],
+)
+def test_a_renamed_session_is_still_its_agents(box: QuietBox, fields: dict[str, object]) -> None:
+    box.tmux.append("beta_manager")
+    box.session("my-topic", "idle", **fields)
+    assert box.blockers() == []
+    box.list_sessions("beta_manager", 5, {"event": "end", "session_id": "id-before"})
+    box.said("before", 29, user_record("One more thing."))
+    [blocker] = box.blockers()
+    assert blocker["kind"] == "user_writes" and "beta_manager" in blocker["what"]
+    box.session("my-topic-2", "busy", **fields)
+    [busy] = [blocker for blocker in box.blockers() if blocker["kind"] != "user_writes"]
+    assert busy["kind"] == "session_busy" and "beta_manager" in busy["what"]
 
 
 def test_each_session_and_each_container_is_a_blocker_of_its_own(box: QuietBox) -> None:
