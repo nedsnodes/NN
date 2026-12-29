@@ -88,11 +88,15 @@ def build_start_docs_section(name: str, worktree: Path, folder: Path, run: Runne
     kind = find_agent_kind(name)
     shutil.rmtree(folder, ignore_errors=True)  # if it stays, writing the copies fails and says why
     try:
-        docs = parse_start_files_list(read(START_FILES_LIST), kind)
+        docs, unknown_entries = parse_start_files_list(read(START_FILES_LIST), kind)
     except Exception as error:  # noqa: BLE001 - the agent must start all the same
         return f"{heading}They are missing, because {START_FILES_LIST} couldn't be used: {_describe(error)}. Report this to agent_systems_manager."
     copies: list[Path] = []
-    problems: list[str] = []
+    problems = [
+        f"- An entry of {START_FILES_LIST} for the kind {kind} was skipped, because it is neither a doc nor the text on your team: "
+        f"{json.dumps(entry, ensure_ascii=False)}. Report this to agent_systems_manager."
+        for entry in unknown_entries
+    ]
     try:
         docs = add_subsystem_glossaries(docs, name, read(GLOSSARIES_LIST))
     except Exception as error:  # noqa: BLE001 - as above
@@ -133,24 +137,26 @@ def _describe(error: Exception) -> str:
     return " ".join(f"{type(error).__name__}: {error}".split())
 
 
-def parse_start_files_list(text: str, kind: str) -> list[StartDoc]:
-    """The docs that the list gives to kind. Raises ValueError if the list is unusable or has no entry for kind."""
+def parse_start_files_list(text: str, kind: str) -> tuple[list[StartDoc], list[object]]:
+    """(the docs that the list gives to kind, the entries that this program doesn't know). Raises ValueError if the list is unusable or has nothing for kind."""
     listed = json.loads(text)
     kinds = listed.get("kinds") if isinstance(listed, dict) else None
-    if not isinstance(kinds, dict) or kind not in kinds:
-        raise ValueError(f'its "kinds" has no entry for the kind {kind}')
+    if not isinstance(kinds, dict) or not isinstance(kinds.get(kind), list):
+        raise ValueError(f'its "kinds" has no list for the kind {kind}')
     docs = []
-    for entry in kinds[kind] if isinstance(kinds[kind], list) else [None]:
+    unknown_entries = []
+    for entry in kinds[kind]:
         if entry == OWN_TEAM_ENTRY:
             docs.append(StartDoc(AGENTS_ROSTER, None, is_own_team=True))
             continue
         file = entry.get("file") if isinstance(entry, dict) else None
         sections = entry.get("sections") if isinstance(entry, dict) else None
         has_usable_sections = sections is None or (isinstance(sections, list) and all(isinstance(section, str) for section in sections))
-        if not isinstance(file, str) or not has_usable_sections or "generated" in entry:
-            raise ValueError(f'the entry for the kind {kind} is no list of {{"file": PATH, "sections": [HEADING, ...]}} and {json.dumps(OWN_TEAM_ENTRY)}')
-        docs.append(StartDoc(file, None if sections is None else tuple(sections)))
-    return docs
+        if isinstance(file, str) and has_usable_sections and "generated" not in entry:
+            docs.append(StartDoc(file, None if sections is None else tuple(sections)))
+        else:
+            unknown_entries.append(entry)
+    return docs, unknown_entries
 
 
 def add_subsystem_glossaries(docs: list[StartDoc], name: str, glossaries_list: str) -> list[StartDoc]:
