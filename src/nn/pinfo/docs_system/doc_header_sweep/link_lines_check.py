@@ -19,7 +19,7 @@ from nn.pinfo.docs_system.doc_header_sweep.new_doc_check import find_linked_doc_
 RELATED_LINE = "related_line"
 LINK_FOR_CHANGING = "link_for_changing "  # followed by the title of the page that it leads to
 MESSAGE_PROMPT_FILE = Path(__file__).with_name("link_lines_message__prompt.md")
-_NEVER_LINKED_ENDS = ("__test_plan", "_risky_cases__list")  # no page links them: the test_manager's instructions name them
+_NEVER_LINKED_ENDS = ("__test_plan", "_risky_cases__list")  # docs_system__AA, section 3
 _FOR_CHANGING_ENDS = ("__HLD", "__deferred", "__contract", *_NEVER_LINKED_ENDS)
 _RELATED_RE = re.compile(r"(?<!\w)Related:")  # some headers have it on the Parent line
 _LINE_FOR_USERS_RE = re.compile(rf"^\W*(?:{USE_LINE_START}):.*", re.IGNORECASE | re.MULTILINE)
@@ -40,7 +40,7 @@ def describe_problem(problem: str) -> str:
         return 'it still has "Related:". Sort its links into the two lines described below, leave out those that a reader of this page has no need to open, and delete "Related:".'
     linked = problem.removeprefix(LINK_FOR_CHANGING)
     if linked.endswith(_NEVER_LINKED_ENDS):
-        return f"its line for users links to {linked}. Delete that link: only the test_manager needs that page."
+        return f"its line for users links to {linked}. Delete that link: no page links to that one, because the instructions of whoever needs it name it."
     return f"its line for users links to {linked}. Move that link to the line for those who change the system."
 
 
