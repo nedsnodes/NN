@@ -88,7 +88,8 @@ def test_the_wait_doubles_with_each_empty_round_and_starts_again_after_a_find(pa
         for record in (items, ReviewedItems(path)):
             assert (record.count_empty_rounds(), record.find_next_round_time(DAY)) == (empty_rounds, NOON + next_day * DAY), (round_id, result)
     lines = [json.loads(line) for line in path.read_text().splitlines()]
-    assert [(line["round"], line["result"]) for line in lines] == [step[:2] for step in steps]
+    written = [(line["round"], line["result"], datetime.fromisoformat(line["at"])) for line in lines]
+    assert written == [(round_id, result, NOON + day * DAY) for round_id, result, day, _, _ in steps]
 
 
 def test_a_wrong_result_or_a_time_without_a_zone_writes_nothing(path: Path) -> None:

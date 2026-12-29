@@ -36,6 +36,17 @@ def test_append_json_line_adds_one_ASCII_line_that_gives_back_the_record(tmp_pat
     assert [json.loads(line) for line in lines] == [{"text": text, text: [1, None, 2.5]}, {"tuple": [1, 2], "3": True}]
 
 
+@pytest.mark.parametrize("last_line", ['{"a": 1}', '{"text": "cut o'], ids=["whole", "cut off"])
+def test_append_json_line_starts_a_new_line_after_one_without_an_end(tmp_path: Path, last_line: str) -> None:
+    path = tmp_path / "log.jsonl"
+    path.write_text(f'{{"first": 1}}\n{last_line}')
+    append_json_line(path, {"b": 2})
+    append_json_line(path, {"c": 3})
+    lines = path.read_text().splitlines()
+    assert lines[:2] == ['{"first": 1}', last_line]
+    assert [json.loads(line) for line in lines[2:]] == [{"b": 2}, {"c": 3}]
+
+
 def test_append_json_line_that_fails_creates_nothing(tmp_path: Path) -> None:
     with pytest.raises(TypeError):
         append_json_line(tmp_path / "new" / "log.jsonl", {"good": 1, "at": datetime(2026, 12, 28)})
