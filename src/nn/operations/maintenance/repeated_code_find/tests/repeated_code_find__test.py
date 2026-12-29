@@ -218,6 +218,18 @@ def test_a_block_is_listed_though_a_larger_one_around_it_calls_other_functions(c
         assert 2 < start <= block_start  # the whole smaller block, but not the larger one, which starts at line 2
 
 
+def test_a_block_starts_below_the_docstring(checkout: Checkout) -> None:
+    functions = {
+        "a.py": ("Find the middle.", "    return middle\n"),
+        "b.py": ("Find the middle.", "    with open(middle) as file:\n        print(file.read())\n"),
+        "c.py": ("Say what is there.", "    while middle:\n        middle = middle[1:]\n    raise ValueError(size)\n"),
+    }
+    for name, (docstring, end) in functions.items():
+        checkout.write(name, f'def work_{name[0]}(rows):\n    """{docstring}"""{BLOCK.format(source="rows")}{end}')
+    [block] = checkout.blocks()
+    assert sorted(place.split("-")[0] for place in block["places"]) == ["a.py:3", "b.py:3", "c.py:3"]
+
+
 def test_what_is_no_repeat(checkout: Checkout) -> None:
     checkout.write("a.py", FUNCTION)
     checkout.write("other.py", OTHER_FUNCTION)
@@ -235,7 +247,7 @@ def test_what_is_no_repeat(checkout: Checkout) -> None:
 
 def test_tests_and_other_code_are_kept_apart(checkout: Checkout) -> None:
     tests = ["conftest.py", "src/a__test.py", "src/tests/helper.py"]
-    code = ["src/a.py", "src/tests_of_speed.py"]
+    code = ["src/a.py", "src/tests_of_speed.py", "src/run_combined_test.py"]
     for name in tests + code:
         checkout.write(name, FUNCTION)
     assert {file for repeat in checkout.repeats() for file in get_files(repeat)} == set(code)

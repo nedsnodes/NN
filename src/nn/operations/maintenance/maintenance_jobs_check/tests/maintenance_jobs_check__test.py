@@ -89,7 +89,7 @@ class NedBox:
             self.write(self.timeshift / f"{start}_backup.log", f"[10:00:02] {control}", f"[10:00:14] {last_line}")
 
     def mac_status(self, hours: float, exit_code: int = 1, launchctl_works: bool = True) -> None:
-        jobs = [f"-\t{exit_code}\tcom.nedsnodes.nn-drift-check", "-\t2\tcom.example.other", "41707\t0\tcom.nedsnodes.nn-push"]
+        jobs = [f"-\t{exit_code}\tcom.nedsnodes.nn-mac-programs-update", "-\t2\tcom.example.other", "41707\t0\tcom.nedsnodes.nn-push"]
         if not launchctl_works:
             jobs = ["unknown (launchctl failed)"]
         self.write(
@@ -101,8 +101,11 @@ class NedBox:
             "settings_sha256: abc",
         )
 
-    def push(self, hours: float, nn_update: str = "up_to_date") -> None:
-        lines = [{"time": self.ago(hours + 1).isoformat(), "nn_update": "failed: no network"}, {"time": self.ago(hours).isoformat(), "nn_update": nn_update}]
+    def push(self, hours: float, *reasons: str) -> None:
+        """The Mac's last push, which failed to update NN if there are reasons, and a failed one an hour before."""
+        failed = {"output_state": "error", "nn_update": "failed"}
+        last = failed | {"reasons": list(reasons)} if reasons else {"output_state": "pushed", "nn_update": "up_to_date"}
+        lines = [failed | {"reasons": ["no network"], "time": self.ago(hours + 1).isoformat()}, last | {"time": self.ago(hours).isoformat()}]
         self.write(self.mac / "logs/mac-transcripts-push.log", *map(json.dumps, lines))
 
     def fetch(self, hours: float) -> None:
@@ -261,9 +264,9 @@ PROBLEMS: dict[str, tuple[Callable[[NedBox], object], str]] = {
     "main not tested": (lambda box: box.tests_run(24 + A_BIT), "ests ran last"),
     "a failure not told": (lambda box: box.job_failures(WEEK_OF_HOURS - A_BIT), "nn-job-0"),
     "errors of the hook": (lambda box: box.save_errors(WEEK_OF_HOURS - A_BIT, 1), "session_state_save_errors.log"),
-    "a job of the Mac failed": (lambda box: box.mac_status(1, exit_code=2), "com.nedsnodes.nn-drift-check"),
+    "a job of the Mac failed": (lambda box: box.mac_status(1, exit_code=2), "com.nedsnodes.nn-mac-programs-update"),
     "the Mac's launchctl failed": (lambda box: box.mac_status(1, launchctl_works=False), "unknown"),
-    "the Mac's NN isn't updated": (lambda box: box.push(1, "failed: conflict"), "failed: conflict"),
+    "the Mac's NN isn't updated": (lambda box: box.push(1, "a merge conflict"), "a merge conflict"),
     "a worktree is gone": (lambda box: box.add_worktree("gone"), "worktree"),
 }
 
@@ -313,9 +316,15 @@ def test_what_cannot_be_looked_at_is_a_problem_and_the_rest_is_still_checked(box
 
 def test_when_the_macs_launchctl_failed_its_push_log_is_still_looked_at(box: NedBox) -> None:
     box.mac_status(1, launchctl_works=False)
-    box.push(1, "failed: conflict")
+    box.push(1, "a merge conflict", "no network")
     problems = box.new_problems()
-    assert [sum(words in problem for problem in problems) for words in ("unknown", "failed: conflict")] == [1, 1]
+    assert [sum(words in problem for problem in problems) for words in ("unknown", "a merge conflict", "no network")] == [1, 1, 1]
+
+
+def test_for_a_job_of_the_mac_whose_log_is_not_on_ned_box_the_problem_names_nn_leader(box: NedBox) -> None:
+    box.mac_status(1, exit_code=2)
+    [problem] = box.new_problems()
+    assert "nn-leader" in problem
 
 
 def test_a_problem_is_told_again_after_a_week_or_when_it_comes_back(box: NedBox) -> None:
