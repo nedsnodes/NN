@@ -1113,7 +1113,8 @@ def test_a_broken_record_of_rounds_or_runs_stops_the_digest(tmp_path, capsys, na
     broken.write_text("{oops\n")
     code, result = _pace(paths, capsys, NOW, *argv, runner=runner, model=model)
     assert (code, result["output_state"], runner.calls, model.briefs) == (2, "error", [], [])
-    assert name == RUNS or str(broken) in " ".join(result["reasons"])
+    reasons = " ".join(result["reasons"])
+    assert str(broken) in reasons and re.search(r"\bline 1\b", reasons.replace(str(broken), ""))
     assert broken.read_text() == "{oops\n"
 
 
@@ -1183,7 +1184,7 @@ def test_signs_are_searched_for_once_a_day_while_the_digest_waits(tmp_path, caps
     code, result = _pace(paths, capsys, NOW + 48 * HOUR, runner=runner, model=model)
     assert (code, result["output_state"], len(model.briefs), len(runner.calls)) == (0, "nothing_new", 1, 1)
     code, result = _pace(paths, capsys, NOW + 64 * HOUR, runner=runner)  # it goes back to the last search of the failed calls
-    assert (code, [repeat["count"] for repeat in result["repeats"]]) == (1, [2])
+    assert (code, [repeat["count"] for repeat in result["repeats"]]) == (1, [3])  # the model joins all three
 
 
 def test_the_cost_of_an_unfixed_problem_is_sent_once(tmp_path, capsys):
