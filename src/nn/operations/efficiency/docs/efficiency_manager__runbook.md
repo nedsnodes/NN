@@ -38,7 +38,7 @@ Every Monday efficiency\_manager sends nn-leader one text for the `user`, of at 
 - What took the most time or tokens, and what changed since the week before.
 - What no use was found of, and what its owner says about whether it is still needed.
 - What failed often.
-- The three sources come from three jobs of Monday morning: nn-program-run-summary (06:00 Pacific time), nn-use-summary (06:30) and nn-efficiency-issue-report (07:00). If one has sent nothing by 07:10, see why with journalctl --user -u JOB on ned-box, have the cause fixed, and run it again with systemctl --user start JOB. The issue report sends nothing if no issue is open and none is new. If a source is still missing at the end of the day, send the text without it, and say in it what is missing.
+- The three sources come from three jobs of Monday morning: nn-program-run-summary (06:00 Pacific time), nn-use-summary (06:30) and nn-efficiency-issue-report (07:00). If one has sent nothing by 07:10, see why with journalctl --user -u JOB on ned-box, have the cause fixed, and run it again with systemctl --user start JOB. One exception: if nn-program-run-summary ended with partly\_sent, another run sends nothing, so read the summary file that its journal names. The issue report sends nothing if no issue is open and none is new. If a source is still missing at the end of the day, send the text without it, and say in it what is missing.
 
 ## 3. Where the Numbers Come From (Verified 2026-12-08)
 

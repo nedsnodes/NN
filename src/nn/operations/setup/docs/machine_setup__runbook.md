@@ -106,9 +106,9 @@ First read "Google Setup Mistakes to Avoid" below.
 
 1. Run merge\_gate\_install, as the comment at the top of its file in `src/nn/design_to_main/merge/merge_gate` says. It creates the Unix `user` nn-merge-gate, but gives it no keys, tokens or sign-ins.
 2. Put the nn-merge and `nn-review1` keys into the home of nn-merge-gate, readable only by nn-merge-gate. Copy them with a script over SSH from the Mac, so that they never pass through a chat or a model's context. nn-codex's token belongs in nn-merge-gate's \~/.config/nn-codex/github-token. `NN` has no command yet that stores a new one there: ask identity\_and\_security\_manager before this step.
-3. Have the `user` store nn-agy's token in the gate. The `user` runs this in the Mac's Terminal, and it asks for the token: ssh -t nedlern@ned-box 'cd / && sudo -n -u nn-merge-gate /usr/local/bin/nn-merge-gate store-agy-token'
+3. Have the `user` store nn-agy's token in the gate. The `user` runs this in the Mac's Terminal, and it asks for the token: ssh -t nedlern@ned-box 'cd / && sudo -n -u nn-merge-gate /usr/local/bin/nn-merge-gate store\_agy\_token'
 4. Have the `user` sign claude, agy and codex in as nn-merge-gate. [identity\_and\_security\_manager\_\_runbook](../../../identity_and_security/docs/identity_and_security_manager__runbook.md), section "When the Merge Gate's Sign-Ins Need Checking or Renewing", has the commands for all three.
-5. Check: `sudo -n -u nn-merge-gate /usr/local/bin/nn-merge-gate validate-app-keys` must answer valid. That covers only the App keys. Check the sign-ins as the section named in item 4 says.
+5. Check: `sudo -n -u nn-merge-gate /usr/local/bin/nn-merge-gate validate_app_keys` must answer valid. That covers only the App keys. Check the sign-ins as the section named in item 4 says.
 
 ### Step 5. MCP for each AI CLI
 

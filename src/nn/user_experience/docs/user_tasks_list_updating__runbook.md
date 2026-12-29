@@ -26,7 +26,7 @@ Why: the user wants to see what matters most without reading anything else.
 
 4\. No digest of what agents did, and no finished items. Results belong in the doc, PR or task they are about.
 
-5\. When an item is finished, delete it. If its result isn't recorded anywhere yet, record it first in the doc it is about.
+5\. When an item is finished, delete it. If its result isn't recorded anywhere yet, record it first in the doc it is about. If the `user` answered in a doc made only for these questions, save a copy with the answers where the agent that uses them keeps its data, check that it holds every answer, and move the doc to the Drive trash. The `user` has agreed to this for all such docs.
 
 ## 2. Item Format
 
@@ -36,7 +36,7 @@ Why: the user reads each item without any background, so it must make sense to a
 
 2\. Cold-read each new or reworded item before the user sees it: one fast cold read with --zero\_context, as the cold-read skill says, after a batch of changes, and none when an item is only removed. Below the heading, in plain words for someone who knows nothing about it: what it is, why it needs the user, and what to do or decide. Say what each NN name or term means, or leave it out. Leave out what the user doesn't need, but never what they need to understand it.
 
-3\. If the user has to decide something, also say what each choice does, any lasting cost, and our recommendation, and end with "Answer:". Several questions about one thing go in one item, numbered, each with its own "Answer:" line right below it. Always write the label exactly so, because human-edits-watch looks for it. If a question is about another doc, ask it here and link to that doc; put no "Answer:" line there, so that there is one place to type an answer. The user may still answer with a comment in the doc. For a review, link the doc to be reviewed, and say what that doc is for and what has changed or needs a yes. Put a concern as the question it raises.
+3\. If the user has to decide something, also say what each choice does, any lasting cost (in money, only if it is over $200), and our recommendation, and end with "Answer:". Several questions about one thing go in one item, numbered, each with its own "Answer:" line right below it. Always write the label exactly so, because human-edits-watch looks for it. If a question is about another doc, ask it here and link to that doc; put no "Answer:" line there, so that there is one place to type an answer. The user may still answer with a comment in the doc. For a review, link the doc to be reviewed, and say what that doc is for and what has changed or needs a yes. Put a concern as the question it raises.
 
 4\. For a job, give the steps, or a link to the doc that has them. If no doc fits, the item holds the whole task. Give a command whole, ready to copy, and link any doc to edit or trash.
 

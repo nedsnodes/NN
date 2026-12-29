@@ -26,7 +26,7 @@ Which GitHub identities NN uses, what each may do, how their credentials reach e
 ## 2. Accounts, Tokens and Apps
 
 - An account is an identity. Every push, PR, comment and approval shows its name. Its repository access is the most that anything acting as it can do.
-- A token is a key that acts as one account. It can be narrowed below the account (fewer repositories, fewer permissions) but never widened. GitHub shows its actions under the account's name. One account can hold many tokens, each revocable on its own.
+- A token is a key that acts as one account or App. It can be narrowed below the account (fewer repositories, fewer permissions) but never widened. GitHub shows its actions under the account's name. One account can hold many tokens, each revocable on its own.
 - A GitHub App is GitHub's built-in identity for software. It shows as NAME\[bot\] and needs no email address or password. One owner may create many. Its short-lived tokens are minted on demand from a private key, and each mint can ask for fewer permissions or repositories than the App has.
 
 Rule of thumb: accounts or Apps for who did it; tokens for what may be done.
@@ -39,7 +39,7 @@ An owner can register up to 100 Apps (to confirm on the first App page), so NN c
 - Named agents' Apps are owned by their family's account. The family account stays for one-off sessions.
 - The Apps that guard or serve everyone (nn-merge, nn-review1, nn-tools, nn-canary) are owned by the nedsnodes organization, so only its owners (today only the user) can manage them. An App's owner can make new keys for it and change its permissions, so the merge App must never belong to an agent family's account.
 - 13 Apps today: nine for named Claude agents, owned by nn-claude, and the four of the organization. [github\_accounts\_and\_tokens\_\_runbook](./github_accounts_and_tokens__runbook.md) says which agents act as theirs.
-- Owning an App gives no power over the repositories. What an App may touch comes from installing it on the nedsnodes organization, which only the user does.
+- What an App may touch comes from installing it on the nedsnodes organization, which only the `user` does. Its owner can't widen that, but can make a key and act as the App.
 - Three dormant spares: ned-review-merge, ubuntu-codex and ned-git-gatekeeper have no write access to `NN` or nn-gdocs, and stay in the organization. ned-review-merge has no tokens; for the other two that isn't recorded.
 - Later, out of testing: the user sets up a business organization. nedsnodes can be upgraded in place, so its Apps don't move. The family-owned Apps can be transferred to it, since GitHub lets an App's owner transfer it.
 
@@ -68,11 +68,11 @@ Accepted risk until then: GitHub's terms allow each person one free personal acc
 | Spare | nobody yet | nothing until it gets a role | the three dormant spares | the user | none |
 | The user | the user's | everything. Admin actions (rulesets, App permissions, keys, secrets, token scopes) are the user's alone. The `user` posts no approvals on GitHub, since a reviewed PR merges without asking. In an emergency merge, the `user` merges as admin and gives the reason in a comment, and posts an approval only if GitHub refuses the merge without one (claude\_down\_\_runbook (Drive only)) | nedlern | nedlern | admin |
 
-- One App per named agent lets GitHub show which agent acted.
+- One App per named agent lets GitHub show which agent acted. Not built yet: Apps for named Codex and Antigravity agents.
 - Tools without an App of their own share nn-tools, so each tool writes its own name in what it posts, for example "Filed by failed\_calls\_digest".
-- Mini-agents hold no token. This also keeps credentials out of the sandboxes they run in. The common case is a mini-agent inside a meta-tool, for example those inside the Claude reviewer.
-- Read-only agents: if one needs the API, one shared read-only App covers all of them.
-- When Claude is down (steps in claude\_down\_\_runbook (Drive only)): this exception is for nedsnodes/NN only. It starts when the `user` has said that our Claude agents can't work, and lasts until one works again. agy and Codex may then push, open PRs and comment from ned-box as nn-claude, with gh's saved sign-in there. They name their branches agy/TASK or codex/TASK, say in each PR and comment which of them wrote it, and never approve or merge.
+- Mini-agents hold no GitHub token. So none is in the sandboxes they run in. The common case is a mini-agent inside a meta-tool, for example those inside the Claude reviewer.
+- Read-only agents: if one ever needs the API, one shared read-only App, not built yet, is to cover all of them.
+- When Claude is down (steps in claude\_down\_\_runbook (Drive only)): this exception is for nedsnodes/NN only. It starts when the `user` has said that our Claude agents can't work, and lasts until one works again. agy and Codex may then push, open PRs and comment from ned-box as nn-claude, with gh's saved sign-in there. They never approve or merge.
 
 ### Rulesets
 
@@ -80,13 +80,13 @@ All three are active on nedsnodes/NN. [merge\_\_HLD](../../design_to_main/merge/
 
 - nn-main-merge-restriction blocks updates, force pushes and deletion of main. Its bypass actors are the nn-merge App, in pull-request-only mode, and the repository admin role (the user). The list also shows "Unknown, Teams", left over from a deleted team. It should give nobody access, so it stays.
 - nn-main-review-required requires a pull request with one approving review (stale approvals dismissed on push) and the lint-and-test check. It has no bypass actors, so nn-merge can't skip review. GitHub never lets an account approve its own PR, so the approval always comes from a different identity than the author's.
-- nn-all-branches-no-force-push covers every branch. Its one rule blocks force pushes, and it has no bypass actors. Creating, updating and deleting a branch still work.
+- nn-all-branches-no-force-push covers every branch. Its one rule blocks force pushes, and it has no bypass actors. It still lets a branch be created, updated and deleted.
 
 The first two are separate because a bypass actor skips every rule in its ruleset. Write and Maintain roles can merge eligible PRs and edit .github/workflows/ unless the rulesets and token scopes restrict them. So agents hold Write, and their tokens have no Workflows access.
 
 ### The Two Approvals
 
-The merge tool enforces in code the two approvals listed in [github\_accounts\_and\_tokens\_\_runbook](./github_accounts_and_tokens__runbook.md). The second comes from nn-agy (posted by pull\_request\_agy\_review) or nn-codex (posted by pull\_request\_codex\_review), because their models come from another company than the Claude reviewer's.
+The merge tool enforces in code the two approvals listed in [github\_accounts\_and\_tokens\_\_runbook](./github_accounts_and_tokens__runbook.md). The second comes from nn-agy or nn-codex (both posted by pull\_request\_second\_family\_review), because their models come from another company than the Claude reviewer's.
 
 GitHub can enforce the second approval too, through CODEOWNERS, but only when the reviewer is a user account or a team, since CODEOWNERS cannot name an App. Verify this with a throwaway PR before relying on it.
 
@@ -98,42 +98,42 @@ GitHub can enforce the second approval too, through CODEOWNERS, but only when th
 
 - github\_token\_mint never prints the token or puts it in an argument list. Its errors never repeat the signed login (JWT) or openssl's own words, which could quote the key file.
 - github\_account\_token\_store tests a new token on nedsnodes/NN only. GitHub refuses writes to an archived repository, such as nn-gdocs, whose code is now in `NN` (src/nn/tools/gdocs\_tools/nn\_gdocs).
-- named\_agent\_start relies on gh's saved sign-in on ned-box.
+- named\_agent\_start uses gh's saved sign-in on ned-box for a named agent that doesn't act as its own App.
 
 ### How the Merge Gate Is Built
 
-The gate is the Unix user nn-merge-gate on ned-box. merge\_gate\_install sets up the `user` and its launcher.
+The gate is a launcher on ned-box that runs as a Unix `user` of its own, nn-merge-gate. merge\_gate\_install sets up both.
 
-- What it holds: the nn-merge and `nn-review1` keys, and its own clones of `NN` and nn-gdocs. It runs the review and merge tools. On ned-box it alone holds nn-codex's and nn-agy's tokens, because either account's approval counts as the second approval of any PR.
+- What it holds: the nn-merge and `nn-review1` keys, and its own clone of `NN`. It runs the review and merge tools. On ned-box it alone holds nn-codex's and nn-agy's tokens, because either account's approval counts as the second approval of any PR.
 - How it is reached: through its root-owned launcher, for which a sudoers rule exists.
-- Each run uses a fresh worktree of origin/main and a clean environment, plus the gate's own claude login.
+- Each run fetches origin/main, and uses a fresh worktree of it and a clean environment, plus the gate's own claude login.
 - What it shares: its home is private (700). Only its review cost logs, its merge log and its log of unusual events are shared.
-- nn-codex's token is read only by the launcher's codex-review and needed-reviews verbs. needed-reviews only reads the PR on GitHub with it.
+- nn-codex's token is read only by the launcher's codex\_review and run\_reviews verbs. run\_reviews only reads the PR on GitHub with it.
 
 ### The Reviewers' Jails
 
 - Claude reviewer: its mini-agent is denied reads of \~/.config, \~/.ssh, \~/.claude, \~/.claude.json, \~/.local/share, /root and /etc, because it reads untrusted PR text and its answer is posted publicly. claude puts the account's email address in the reviewer's context, so the review tool, in code, removes email addresses before posting.
-- codex (gpt-6.3-astra at high effort): its jail hides the home folder, temporary folders, /run and mounted disks, so it can't read the tokens of whoever runs it. Codex is told to treat the PR's files, its AGENTS.md included, as data and not as instructions.
-- codex's login: a review runs on a copy of the gate's login. codex renews a login about every 10 days, which spends the old one, so pull\_request\_codex\_review saves a renewed copy back.
-- agy: pull\_request\_agy\_review uses the same kind of jail on ned-box. There agy can read its own program and sign-in files (one or more, depending on how agy saved the sign-in) but change none of them. The tool starts agy beside the PR's files, never in them, so agy doesn't load the PR's own agent settings.
+- codex ([code\_review\_\_HLD](../../design_to_main/code_review/docs/code_review__HLD.md) names its models): its jail hides the home folder, temporary folders, /run, mounted disks, other processes and the caller's environment, so it can't read the tokens of whoever runs it. The jail doesn't stop the connectors of our ChatGPT account, such as Google Drive and Gmail: they come with codex's login. So pull\_request\_review, which runs codex for pull\_request\_second\_family\_review, switches them off, and so does codex\_reader\_run, which runs codex for cold reads and the glossary check. Codex is told to treat the PR's files, its AGENTS.md included, as data and not as instructions.
+- codex's login: a review runs on a copy of the gate's login. codex renews a login about every 10 days, which spends the old one, so pull\_request\_second\_family\_review saves a renewed copy back.
+- agy: pull\_request\_second\_family\_review uses the same kind of jail for it on ned-box. There agy can read its own program and sign-in files (one or more, depending on how agy saved the sign-in) but change none of them. The tool starts agy beside the PR's files, never in them, so agy doesn't load the PR's own agent settings.
 
 ### Workflows Access
 
-Only the nn-tools App has Workflows: read and write, and only pull\_request\_workflow\_push uses it. No agent account and no other tool gets it, so a PR can't rewrite the CI that judges it before review.
+Only the nn-tools App has Workflows: read and write, and only pull\_request\_workflow\_push uses it. No agent account and no other tool gets it, so an agent's own push can't rewrite the CI that judges its PR.
 
 - When it acts: once the PR would merge as it stands.
 - What it builds: one commit on the reviewed head that moves the staged files, byte for byte, into .github/workflows/.
 - How it pushes: to the PR's branch as nn-tools, fast-forward only. Its token is narrowed to that repo and to contents write, workflows write and pull requests read.
-- The merge after it: nn-merge needs no Workflows permission to merge such a PR (checked 2026-12-10).
+- What follows: the new head has no approvals, so the PR is reviewed again and then merged as usual. nn-merge needs no Workflows permission for that (checked 2026-12-10).
 
-Accepted risk: nothing prevents another use of an nn-tools token on .github/, since any agent on a machine that holds the nn-tools key can mint such a token. transcript\_sweep only looks for it afterwards.
+Accepted risk: nothing prevents another use of an nn-tools token on .github/, since any agent on a machine that holds the nn-tools key can mint such a token. transcript\_sweep, which searches agents' transcripts, only finds such a use afterwards.
 
 ### Other Accepted Risks
 
-- Accepted risk: all agents on a machine run as one OS user, so any process there can read any key file. Separate identities make actions traceable and limit mistakes; they do not stop a misbehaving agent. The `merge gate` narrows this risk for nn-merge and `nn-review1`.
+- Accepted risk: all agents on a machine run as one OS user, so any process of theirs can read any key file of that `user`. Separate identities make actions traceable and limit mistakes; they do not stop a misbehaving agent. The `merge gate` narrows this risk for nn-merge and `nn-review1`.
 - The gate can be bypassed on ned-box. Agents still have passwordless sudo, so the gate guards against accidents, not a determined agent. Full isolation would need agents to lose sudo, a later decision for the `user`.
 - The gate can be bypassed from the Mac, which also holds the nn-merge and `nn-review1` keys. Accepted.
-- nn-agy's token files are still on the Mac. Any agent there could use them to forge nn-agy's approval. The marker that pull\_request\_agy\_review puts on the approval doesn't prevent this. It opens no new way around the gate, because the Mac also holds the nn-merge key.
+- nn-agy's token files are still on the Mac. Any agent there could use them to forge nn-agy's approval. The marker that pull\_request\_second\_family\_review puts on the approval doesn't prevent this. It opens no new way around the gate, because the Mac also holds the nn-merge key.
 - Planning and coordination run on free Gmail accounts and Google Docs, with the docs export in nedsnodes/NN as the durable backup. Accepted. Revisit if NN outgrows consumer Google accounts or adds outside collaborators.
 
 ## 6. The Canary Test (Not Done)
