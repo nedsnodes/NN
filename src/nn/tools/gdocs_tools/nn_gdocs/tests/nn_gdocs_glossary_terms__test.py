@@ -387,6 +387,7 @@ def test_no_terms_are_colored_in_a_published_doc(google, terms, run_mcp_tool) ->
     keep_terms(["painter"], glossary_id=SECOND_ID)
     google.add(google.text("Text.\n"))
     assert _append_to_both(google, run_mcp_tool, " tester, painter") == "Text. tester, painter\nText. {tester}, {painter}\n"
+    assert not {GLOSSARY_ID, SECOND_ID} & set(google.docs_read)  # each has a kept list of its own
 
 
 def test_a_damaged_list_of_website_docs_stops_all_color(google, terms, run_mcp_tool) -> None:
