@@ -82,7 +82,7 @@ class _Slot:
 class _CountedLine:
     """A new line that becomes a numbered item."""
 
-    line: int  # its 0-based number in the text
+    line: int  # its 0-based number in the text, or -1 for a line beside the text that stays as it is
     text: str  # as typed
     list_id: str  # empty for a new list
     is_new: bool  # and not the new words of an item

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import sys
 from collections.abc import Callable, Collection
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any
 
 from nn_gdocs.build_insertion__common import build_insertion
@@ -57,6 +57,15 @@ class _Located:
     )
     items_gone: Callable[[Collection[ListItem]], list[ListItem]] = lambda items: []  # those that it takes off their list in a direct edit
     is_append: bool = False
+    links_off: list[dict[str, Any]] = field(default_factory=list)  # requests that take the links off lines beside it; they are written before all changes
+    side: float = 0  # for a replacement that only adds lines: -0.25 at the end of a line that stays, 0.25 in front of one
+
+    @property
+    def span_in_order(self) -> tuple[float, float]:
+        """The place among the other changes. A replacement that only adds lines still counts as one of the line beside them, so another
+        change can insert text at the same index: behind the lines that it adds at a line's end, and in front of those above a line."""
+        return self.start + min(self.side, 0), self.end + max(self.side, 0)
+
     leaves_list: bool = False  # a paragraph_kind_set that takes a list item off its list, also to make a numbered one a bullet
     heading_end: ParagraphPlace | None = None  # for new lines that a suggestion puts below a heading: where the heading ends
     build_below_heading: Callable[[ParagraphPlace], list[dict[str, Any]]] | None = None  # their requests, for another paragraph below them, or for none

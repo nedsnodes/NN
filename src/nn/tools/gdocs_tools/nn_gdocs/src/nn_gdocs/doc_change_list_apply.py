@@ -99,7 +99,7 @@ def _lines_are_back(old_text: str, new_text: str, expected: str, after: str) -> 
 def _predict_text(plan: ChangesPlan) -> tuple[str, dict[int, int]]:
     """Apply the plan's text edits to the read's visible text; return it and each change's position in it."""
     # On a tie the insert (old_len 0) comes first: the write order puts an insert at X before a replace starting at X.
-    edits = sorted((o for o in plan.located if o.text_pos is not None), key=lambda o: (o.text_pos or 0, o.old_len, bool(o.kind)))
+    edits = sorted((o for o in plan.located if o.text_pos is not None), key=lambda o: (o.text_pos or 0, o.old_len, bool(o.kind), o.side))
     text, shift, where = plan.visible_text, 0, {}
     for o in edits:
         pos = (o.text_pos or 0) + shift
@@ -281,7 +281,7 @@ def _apply_in_one_mode(
             if items_now is None:
                 items_now = list_items(latest, tab_id=tab_id, tab_id_only=tab_id_only)
             line_starts = [found, *(found + n + 1 for n, char in enumerate(loc.new_text) if char == "\n")]
-            at_lines = {line.line: char_starts[at] for line in loc.settled.counted if (at := line_starts[line.line]) < len(char_starts)}
+            at_lines = {line.line: char_starts[at] for line in loc.settled.counted if line.line >= 0 and (at := line_starts[line.line]) < len(char_starts)}
             numbers_now[loc.indices[0]] = {n: item.number for n, at in at_lines.items() for item in items_now if item.start <= at < item.end and item.number}
         if found is not None:
             if loc.cells is None:  # where a row was deleted, the next row's text would be taken for it
