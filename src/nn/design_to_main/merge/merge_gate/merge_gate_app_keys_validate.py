@@ -8,7 +8,7 @@ Read-only: it mints a token per App, narrowed to NN and the permissions the outs
 merge_gate_install has run.
 
 Stdout is one JSON object. Exit 0 when every App minted (output_state valid), 1 when one couldn't (invalid: its
-key, installation or permissions need the user), 2 when GitHub couldn't be reached (no_answer) or on error.
+key, installation or permissions need the user), 2 when GitHub couldn't be reached (step_malfunctioned) or on error.
 """
 
 from __future__ import annotations
@@ -30,7 +30,7 @@ MERGE_GATE_APP_PERMISSIONS = {
     "nn-review1": {**PULL_REQUEST_MINI_AGENT_REVIEW_TOKEN_PERMISSIONS, "contents": "write"},
 }
 
-MERGE_GATE_APP_KEYS_VALIDATE_EXIT_CODES = {"valid": 0, "invalid": 1, "no_answer": 2, "error": 2}
+MERGE_GATE_APP_KEYS_VALIDATE_EXIT_CODES = {"valid": 0, "invalid": 1, "step_malfunctioned": 2, "error": 2}
 
 
 def run_merge_gate_app_keys_validate_cli(argv: list[str] | None = None, mint: Callable[..., object] = mint_github_token) -> int:
@@ -49,7 +49,7 @@ def run_merge_gate_app_keys_validate_cli(argv: list[str] | None = None, mint: Ca
             mint(role, ["NN"], MERGE_GATE_APP_PERMISSIONS[role])
         except GitHubUnavailableError as exc:
             if result["output_state"] == "valid":
-                result["output_state"] = "no_answer"
+                result["output_state"] = "step_malfunctioned"
             reasons.append(f"couldn't check whether the GitHub App {role} can mint: {exc}")
         except GitHubTokenMintError as exc:
             result["output_state"] = "invalid"
