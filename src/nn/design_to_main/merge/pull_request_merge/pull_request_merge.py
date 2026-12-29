@@ -247,7 +247,7 @@ def find_merge_blockers(pr: dict, reviews: list[dict], checks: list[dict], *, ch
         elif marker != (head, base, "approve"):
             problem = "has a marker naming another commit or verdict"
         if marker != (head, base, "approve"):
-            blockers.append(f"{REVIEW_APPROVER_LOGIN}'s approval {problem}: run pull_request_mini_agent_review on the head {head[:7]}")
+            blockers.append(f"{REVIEW_APPROVER_LOGIN}'s approval of the head {head[:7]} {problem}: run {MERGE_GATE_COMMAND} run_reviews {pr['number']}")
     else:
         review = latest.get(REVIEW_APPROVER_LOGIN)
         if review is not None and review["state"] == "APPROVED":
@@ -257,7 +257,9 @@ def find_merge_blockers(pr: dict, reviews: list[dict], checks: list[dict], *, ch
         elif review is None:
             blockers.append(f"no approval from {REVIEW_APPROVER_LOGIN} of the head {head[:7]}: run {MERGE_GATE_COMMAND} run_reviews {pr['number']}")
         elif review["state"] == "DISMISSED":
-            blockers.append(f"{REVIEW_APPROVER_LOGIN}'s review was dismissed: run pull_request_mini_agent_review on the head {head[:7]}")
+            blockers.append(
+                f"{REVIEW_APPROVER_LOGIN}'s review was dismissed, so the head {head[:7]} has no approval: run {MERGE_GATE_COMMAND} run_reviews {pr['number']}"
+            )
         elif review.get("commit_id") == head:
             blockers.append(f"{REVIEW_APPROVER_LOGIN}'s latest review asks for changes to the head {head[:7]}: settle its findings as the merge skill says")
         else:
@@ -411,6 +413,7 @@ def merge_group(result: PullRequestMergeResult, own: WaitingNote, others: list[W
     group = [own, *others]
     started = time.monotonic()
     tested = run_pull_request_group_combined_test(repo, {note.number: note.head for note in group}, own.base, PULL_REQUEST_MERGE_GROUP_TEST_LIMIT_S)
+    end_if_merge_was_stopped()
     result.test_s = round(time.monotonic() - started, 1)
     result.group = [note.number for note in group]
     result.group_state = tested.output_state
