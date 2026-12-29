@@ -15,6 +15,7 @@ from nn.common.page_owner_find__common import find_header_owner, find_owner
 PAGE, CODE = "page", "code"
 CODE_FOLDER = PurePosixPath("src/nn")
 EXPORT_MANIFEST = "src/nn/pinfo/docs_system/docs_export/docs_export_manifest.json"
+MASTERS_MANIFEST = "src/nn/pinfo/docs_system/plain_text_masters_export/plain_text_masters_export_manifest.json"  # of prompts and skills
 RULES_FILE = "src/nn/design_to_main/git_and_github/task_to_pull_request/code_writer_rules_trial.py"
 RULES_OWNER = "code_review_system_manager"
 MIN_WORDS_IN_RULES = 5  # shorter quotes stand in RULES by chance
@@ -47,10 +48,18 @@ def find_place(where: str, home: Path, cwd: Path) -> Place:
             f"{where} is no file in ~/NN or in a worktree in ~/NN-worktrees. Give --where the file's path without a line number, or a Google Doc's title, ID or URL."
         )
     file, path = found
-    manifest = home / "NN" / EXPORT_MANIFEST
-    if manifest.is_file() and path in json.loads(manifest.read_text(encoding="utf-8"))["files"]:
-        return Place(PurePosixPath(path).name.removesuffix(".md"), None)
-    return Place(path, file)
+    title = _find_doc_title(path, home / "NN")
+    return Place(title, None) if title else Place(path, file)
+
+
+def _find_doc_title(path: str, checkout: Path) -> str | None:
+    """The title of the Google Doc that the file is an export of, if it is one."""
+    exported, masters = (
+        json.loads(manifest.read_text(encoding="utf-8")) if manifest.is_file() else {} for manifest in (checkout / EXPORT_MANIFEST, checkout / MASTERS_MANIFEST)
+    )
+    if path == "AGENTS.md" or path in exported.get("files", {}):
+        return PurePosixPath(path).name.removesuffix(".md")
+    return next((title for title, exported_to in masters.items() if exported_to == path), None)
 
 
 def _find_file(where: str, home: Path, cwd: Path) -> tuple[Path, str] | None:

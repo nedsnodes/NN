@@ -5,6 +5,7 @@ from __future__ import annotations
 import fcntl
 import os
 import random
+import re
 import sys
 from collections import Counter
 from collections.abc import Callable, Iterator
@@ -35,6 +36,8 @@ NOTICE_FILE = Path(__file__).with_name("reader_report_notice__prompt.md")
 SENDER = "reader_report"
 DEFAULT_OWNER = "pinfo_manager"
 MAX_SENT_A_DAY, MAX_SENT = 2, 14  # from each group
+# What a browser signed in to several accounts, or a Workspace domain, adds to a doc's address. nn-gdocs refuses such an address.
+ACCOUNT_IN_URL = re.compile(r"(?<=docs\.google\.com/)(?:a/[^/]+/)?document/(?:u/\d+/)?")
 PACIFIC_TIME = ZoneInfo("America/Los_Angeles")
 
 
@@ -134,7 +137,7 @@ class Sending:
 
     def _look_up_doc(self, where: str) -> FoundDoc | None:
         try:
-            doc = run_nn_gdocs(["read", where], account="claude", nn_gdocs=self.home / NN_GDOCS, run=self.runner)
+            doc = run_nn_gdocs(["read", ACCOUNT_IN_URL.sub("document/", where)], account="claude", nn_gdocs=self.home / NN_GDOCS, run=self.runner)
         except NnGdocsError as error:
             if error.output is None:
                 raise
