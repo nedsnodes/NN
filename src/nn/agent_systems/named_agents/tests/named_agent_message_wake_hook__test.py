@@ -203,10 +203,17 @@ def test_an_agent_that_is_still_starting_is_waited_for(sender):
     assert sender.wake().session and 30 <= sender.box.now <= 35
 
 
-def test_an_agent_that_never_can_receive_is_refused_after_180_seconds(sender):
+WHOM_TO_TELL = pytest.mark.parametrize(  # never the agent that can't be reached
+    ("agent_name", "told"), [(NAME, "agent_systems_manager"), ("agent_systems_manager", "coordination_manager")]
+)
+
+
+@WHOM_TO_TELL
+def test_an_agent_that_never_can_receive_is_refused_after_180_seconds(sender, agent_name, told):
     sender.run_daemon()
-    result = sender.wake()
+    result = sender.wake(agent_name)
     assert result.refusal and 180 <= sender.box.now <= 190 and sender.leftovers() == []
+    assert re.findall(r"\b[Tt]ell (\w+)\b", result.refusal) == [told], result.refusal
 
 
 def test_a_dead_socket_or_an_unreadable_file_is_no_session(sender):
@@ -255,10 +262,12 @@ def test_over_remote_control_it_also_waits_for_the_bridge_within_the_same_180_se
     assert result.session["bridgeSessionId"] == "session_1" and 50 <= sender.box.now <= 55
 
 
-def test_over_remote_control_an_agent_that_never_joins_is_refused_after_180_seconds(sender):
+@WHOM_TO_TELL
+def test_over_remote_control_an_agent_that_never_joins_is_refused_after_180_seconds(sender, agent_name, told):
     sender.run_daemon()
     sender.box.at(100, sender.box.start_session)
-    refusal = sender.wake(over_remote_control=True).refusal
+    refusal = sender.wake(agent_name, over_remote_control=True).refusal
+    assert re.findall(r"\b[Tt]ell (\w+)\b", refusal) == [told], refusal
     assert refusal and 180 <= sender.box.now <= 190
     assert "named_agents_reconnect_and_continue" in refusal and re.search(r"\bagain\b", refusal)
 
