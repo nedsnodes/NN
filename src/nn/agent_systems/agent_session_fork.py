@@ -56,6 +56,7 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
 
+from nn.agent_systems.named_agents.named_agent_context_handoff_hook import count_context_tokens
 from nn.agent_systems.named_agents.named_agent_session_record import find_claude_project_folder, find_newest_session_transcript
 from nn.common.claude_api_price__common import price_turn
 from nn.common.command_frame__common import ToolArgumentParser, print_tool_output
@@ -100,7 +101,7 @@ def find_newest_agent_transcript(name: str, paths: AgentSessionForkPaths) -> Pat
 
 
 def measure_transcript_context_tokens(transcript: Path) -> int:
-    """The context size at the transcript's last model call: input plus cache-read plus cache-write tokens."""
+    """The context size at the transcript's last model call."""
     usage: dict = {}
     with transcript.open(encoding="utf-8") as lines:
         for line in lines:
@@ -110,7 +111,7 @@ def measure_transcript_context_tokens(transcript: Path) -> int:
                 continue
             if isinstance(message, dict) and isinstance(message.get("usage"), dict):
                 usage = message["usage"]
-    return sum(int(usage.get(key) or 0) for key in ("input_tokens", "cache_read_input_tokens", "cache_creation_input_tokens"))
+    return count_context_tokens(usage)
 
 
 def read_assistant_responses(transcript: Path) -> dict[str, tuple[str | None, dict]]:

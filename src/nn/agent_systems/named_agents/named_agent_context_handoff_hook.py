@@ -7,7 +7,7 @@ On each prompt (a user message or a background-task notification) it:
   1. does nothing unless the session's project folder is ~/NN-worktrees/NAME and NAME is a
      roster name (so mini-agent reviews, agent_session_fork forks and test folders stay silent);
   2. reads the context in use from the last main-thread assistant entry of the transcript
-     (input + cache read + cache creation tokens) over a 1M-token window;
+     (input + cache read + cache creation tokens of the last request that the entry covers) over a 1M-token window;
   3. once that passes 33% (30% for a coder or test_coder, 50% for an expert), prints a reminder as additionalContext,
      once per session, and records the session under
      ~/.local/state/nn-agents/context-handoff-hook/ so it isn't repeated;
@@ -33,6 +33,7 @@ from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
+from typing import Any
 
 # Same as named_agent_create.NAMED_AGENT_NAME_PATTERN (a test keeps them equal); copied so the
 # hook imports nothing from nn.
@@ -81,6 +82,17 @@ def handoff_threshold(name: str) -> float:
     return EXPERT_HANDOFF_THRESHOLD if NAMED_AGENT_EXPERT_PATTERN.fullmatch(name) else HANDOFF_THRESHOLD
 
 
+def count_context_tokens(usage: Mapping[str, Any]) -> int:
+    """The context of the last request of the main model that a transcript entry's usage covers.
+
+    One entry can cover several requests, for example when the agent asked Claude Code's advisor tool. The totals in usage are then their
+    sum, about twice the context. usage's iterations list each request: "message" is the main model's, "advisor_message" the advisor's.
+    """
+    requests = [request for request in usage.get("iterations") or [] if request.get("type") == "message"]
+    last_request = requests[-1] if requests else usage
+    return sum(last_request.get(key) or 0 for key in ("input_tokens", "cache_read_input_tokens", "cache_creation_input_tokens"))
+
+
 def context_tokens_or_none(transcript: Path) -> int | None:
     """Context in use at the transcript's last main-thread assistant entry, or None if it has none yet."""
     if not transcript.exists():
@@ -97,9 +109,8 @@ def context_tokens_or_none(transcript: Path) -> int | None:
             continue  # the first line of the tail is usually cut
         if entry.get("type") != "assistant" or entry.get("isSidechain"):
             continue
-        usage = (entry.get("message") or {}).get("usage") or {}
-        tokens = sum(usage.get(key) or 0 for key in ("input_tokens", "cache_read_input_tokens", "cache_creation_input_tokens"))
-        if tokens:
+        tokens = count_context_tokens((entry.get("message") or {}).get("usage") or {})
+        if tokens:  # an entry of a request that ended in an API error has zeros
             return tokens
     return None
 
