@@ -795,26 +795,25 @@ def test_of_two_asks_at_once_only_one_refreshes_and_both_answer_from_the_new_ses
     real_flock = fcntl.flock
 
     def watched_flock(file: Any, operation: int) -> None:
-        """Tells when the second ask finds the lock held: a call that doesn't wait then fails, and one that waits doesn't return."""
-        if threading.current_thread() is second and operation in (fcntl.LOCK_EX, fcntl.LOCK_SH):
-            met_the_lock.set()
+        """Tells when the second ask finds a lock held, whether or not it then waits for it."""
+        if threading.current_thread() is not second or operation & fcntl.LOCK_UN:
+            return real_flock(file, operation)
         try:
-            real_flock(file, operation)
+            real_flock(file, operation | fcntl.LOCK_NB)
         except BlockingIOError:
-            if threading.current_thread() is second:
-                met_the_lock.set()
-            raise
+            met_the_lock.set()
+            real_flock(file, operation)
 
     monkeypatch.setattr(fcntl, "flock", watched_flock)
 
     def ask_again() -> None:
         second.start()
-        assert met_the_lock.wait(timeout=30)
+        met_the_lock.wait(timeout=30)
 
     world.during_call = ask_again  # the first call is the refresh of the first ask
     ask()
     second.join(timeout=30)
-    assert not second.is_alive()
+    assert met_the_lock.is_set() and not second.is_alive()
     logged = [json.loads(line) for line in (world.home / "asks.jsonl").read_text().splitlines()]
     assert [line["output_state"] for line in logged] == ["answered", "answered"]
     assert sorted(line["refresh_action"] or "" for line in logged) == ["", action]
