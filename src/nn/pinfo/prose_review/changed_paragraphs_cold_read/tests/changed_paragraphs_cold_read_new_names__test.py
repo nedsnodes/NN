@@ -21,7 +21,7 @@ from nn.pinfo.prose_review.tests.live_glossary__common import REPO, UNUSED_MEANI
 # Three places, far apart. The name stands only in the one in the middle.
 TEXT = [paragraph(number) for number in range(13)]
 TEXT[6] = "It has a walrus_tusk here."
-FIRST, LAST = "p01w1 p01w2", "p11w1 p11w2"
+FIRST = "p01w1 p01w2"
 
 
 def name_finding(name="walrus_tusk", problem="It says nothing of its size.", better_name="long_walrus_tooth"):
@@ -181,13 +181,20 @@ def test_a_finding_stands_where_a_changed_paragraph_has_the_name(tool, written):
 
 
 def test_findings_on_names_and_the_others_are_in_the_order_of_the_text(tool):
-    text = [*TEXT[:6], "A walrus_tusk is on the #sea_lion.", "A __tail costs $much.", *TEXT[8:]]
+    """The new names stand in two places, and the name reader gets both in one brief."""
+    text = [paragraph(number) for number in range(17)]
+    text[6], text[11] = "A walrus_tusk is on the #sea_lion.", "A __tail costs $much."
+    last = "p15w1 p15w2"
     names = ["walrus_tusk", "#sea_lion", "__tail", "$much"]
-    tool.answer = lambda brief, start: answered(finding(LAST), finding(FIRST))
+    tool.answer = lambda brief, start: answered(finding(last), finding(FIRST))
     tool.name_answer = lambda brief, start: answered(*(name_finding(name, f"About {name}.") for name in reversed(names)))
-    ran = tool.run_changes(text, [1, 6, 7, 11])
-    assert ran.code == 1 and ran.counts == (4, 3, 1) and ran["new_names"] == names
-    assert [found["anchor"] for found in ran["findings"]] == [FIRST, *names, LAST]
+    ran = tool.run_changes(text, [1, 6, 11, 15])
+    assert ran.code == 1 and ran.counts == (4, 4, 1) and ran["new_names"] == names
+    [brief], [other] = ran.name_calls, ran.calls
+    assert [(place in brief, place in other) for place in ran.place_texts] == [(False, True), (True, True), (True, True), (False, True)]
+    listed = brief.replace(ran.place_texts[1], "").replace(ran.place_texts[2], "")
+    assert all(name in listed for name in names)
+    assert [found["anchor"] for found in ran["findings"]] == [FIRST, *names, last]
     assert all(f"About {name}." in found["problem"] for name, found in zip(names, ran["findings"][1:5], strict=True))
 
 
