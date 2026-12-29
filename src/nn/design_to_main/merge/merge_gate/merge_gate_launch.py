@@ -38,7 +38,8 @@ Each run:
      stdin and writes MERGE_GATE_AGY_TOKEN_FILE), or merge_gate_app_keys_validate. The tool's output and exit code pass through.
   5. Removes the worktree.
 When an agent stops its merge command, sudo passes the SIGTERM on to this launcher, which passes it on to the merge tool:
-the merge ends if it hasn't begun to merge, and the launcher waits for it. The other commands' tools go on.
+the merge ends if it hasn't begun to merge, and the launcher waits for it. The other commands' tools go on without the
+launcher, and keep the lock until they end.
 validate_agy_sign_in does only steps 1 and 2. It then asks agy itself whether Google still accepts the gate's sign-in.
 
 claude_review and review_replay need the gate's own claude sign-in, MERGE_GATE_CLAUDE_SIGN_IN_FILE (merge_gate_install says how
@@ -374,7 +375,8 @@ def run_merge_gate_launch(argv: list[str] | None = None, runner: Runner = subpro
             if args.subcommand == "merge":
                 signal.signal(signal.SIGTERM, pass_merge_stop_on)
             try:
-                done = runner(cmd, env=env, cwd=worktree, timeout=MERGE_GATE_TIMEOUT_S[args.subcommand], check=False)
+                # The tool inherits the open lock file, so the lock lasts until the tool ends, even if this launcher is stopped before.
+                done = runner(cmd, env=env, cwd=worktree, timeout=MERGE_GATE_TIMEOUT_S[args.subcommand], check=False, pass_fds=(lock.fileno(),))
             except (OSError, subprocess.TimeoutExpired) as exc:
                 raise MergeGateError(f"{args.subcommand} failed to finish: {type(exc).__name__}; check the PR before running it again") from None
             finally:
