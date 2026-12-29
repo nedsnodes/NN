@@ -11,7 +11,7 @@ import pytest
 ROOT = Path(__file__).parents[5]
 LIST = "src/nn/agent_systems/agent_instructions/agent_start_files.json"
 GLOSSARIES_LIST = "src/nn/pinfo/glossaries/glossaries_list.json"
-DOC_NAMES = {"NN__AA.md", "NN_principles.md", "NN_glossary.md", "naming__AA.md"}
+DOC_NAMES = {"NN__AA.md", "NN_principles.md", "NN_glossary.md", "naming__AA.md", "agent_systems__glossary.md", "pinfo__glossary.md", "tools__glossary.md"}
 AGENTS = {
     "nn-leader": "nn-leader",
     "trial_test_manager": "test_manager",

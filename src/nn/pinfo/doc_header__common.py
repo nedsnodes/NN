@@ -20,10 +20,6 @@ DOC_TAGS = (
     "#reviewed",
     "#edit",
     "#suggest",
-    "#stable",
-    "#unstable",
-    "#one_shot",
-    "#dynamic",
     "#zero_context",
     "#minimal_context",
     "#normal_context",
@@ -33,7 +29,7 @@ DOC_TAGS = (
 USE_LINE_START = r"Read to use|To use or change [^:\n]{1,60}, read"
 CHANGE_LINE_START = r"Read to change|To change how [^:\n]{1,60} itself works \(its rules, code or tests\), also read"
 LINK_LINE_STARTS = f"{USE_LINE_START}|{CHANGE_LINE_START}"
-_FIELD_LINE_RE = re.compile(rf"^\W*(?:Parent|Index|Owner|Exports To|Status|Related|{LINK_LINE_STARTS}):", re.IGNORECASE)
+_FIELD_LINE_RE = re.compile(rf"^\W*(?:Parent|Index|Owner|Exports To|Status|Related|cold_read_frequency|{LINK_LINE_STARTS}):", re.IGNORECASE)
 _MAX_LINES_BEFORE_RULE = 8
 _MAX_LINES_BEFORE_TAG_LINE = 4  # further down, a line of only tags may belong to a part of the doc
 _MARKDOWN_ESCAPE_RE = re.compile(r"\\([^\w\s])|\\(_)")

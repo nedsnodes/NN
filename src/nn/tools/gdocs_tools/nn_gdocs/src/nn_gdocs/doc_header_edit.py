@@ -1,7 +1,7 @@
 """Find a doc's header lines, and decide which changes to them an agent may make directly on a #suggest doc.
 
 On a #suggest doc the text changes only through suggestions the user accepts, but the header (Parent, Index, Owner,
-Exports To, Status, Related, the lines that say what to read to use or change a system, and the #tags on those lines) is
+Exports To, Status, Related, cold_read_frequency, the lines that say what to read to use or change a system, and the #tags on those lines) is
 metadata that agents keep up to date themselves. The exception is the #edit or #suggest tag, which only the user changes. So a change is direct only
 if it lies wholly inside one header line, adds no line break, and leaves a doc that still reads as #suggest with the same header lines.
 Anything this module can't place is treated as text, never as header.
@@ -259,14 +259,17 @@ def _check_place_in_line(line: dict[str, Any], text: str, start: int, end: int) 
         raise HeaderEntryError("a pending suggestion touches the part of the header to change; settle it first")
 
 
-def plan_header_value(raw: dict[str, Any], pattern: re.Pattern[str], new_text: str, *, first_name_only: bool = False) -> HeaderEdit:
-    """The edit that gives the field that pattern finds a new value: its last group, or only the first name in it."""
+def plan_header_value(raw: dict[str, Any], field: str, pattern: re.Pattern[str], new_text: str, *, first_name_only: bool = False) -> HeaderEdit:
+    """The edit that gives the field that pattern finds a new value: its last group, or only the first name in it. field is its name, for a message."""
     found = [(line, m) for line in _own_header_lines(raw) for m in pattern.finditer(_accepted_chars(line)[0])]
     if len(found) != 1:
         raise HeaderEntryError(
-            "the header has the field to change twice; make one of the two first"
+            f"the header has the field to change, {field}, twice; make one of the two first"
             if found
-            else "the field to change isn't in a header line that can be edited directly"
+            else f"the field to change, {field}, isn't in a header line that can be edited directly. If a pending suggestion splits a header line, have it accepted or "
+            "rejected first. Otherwise move the field, with its old value, into a line that can be edited directly: one above any table or horizontal line "
+            "that starts with Parent:, Index: or Owner: and has a #tag. If there is only a line of #tags, put the field at its start. Then run the same "
+            "command again. Don't type the new value by hand: the value in Drive would stay unwritten."
         )
     line, m = found[0]
     first, last = m.span(m.lastindex or 0)
@@ -324,7 +327,10 @@ def plan_status_tag(raw: dict[str, Any], tag: str | None) -> list[HeaderEdit]:
 def check_header_edits(raw: dict[str, Any], edits: list[HeaderEdit], *, may_have_breaks: bool = False) -> None:
     """Raise HeaderEntryError unless these edits may all be made directly. may_have_breaks allows a line with a soft line break in it."""
     if edits and not raw.get("revisionId"):
-        raise HeaderEntryError("Google gave no revision ID, as for an account that may not edit the doc")
+        raise HeaderEntryError(
+            "Google gave no revision ID, as for an account that may not edit the doc. If you "
+            "have an --account of your own that may edit it, run the same command again with that one. Otherwise ask the doc's owner to run it."
+        )
     is_suggest = resolve_write_mode(raw, "auto", None, False)[0] == "SUGGEST"
     if edits and is_suggest and not may_edit_header_directly(_first_tab_body(raw), edits, may_have_breaks=may_have_breaks):
         raise HeaderEntryError("on this #suggest doc, the change can't be made directly in the header")
@@ -383,7 +389,11 @@ def plan_notified_removal(raw: dict[str, Any], *, remove: str = "") -> list[Head
     else:
         edits = [cut(*_entry_span(text, entry))]
     if not may_edit_header_directly(body, edits, may_have_breaks=True):
-        raise HeaderEntryError("the change isn't wholly inside a header line, or a pending suggestion touches the place")
+        raise HeaderEntryError(
+            f"the change isn't wholly inside a header line, or a pending suggestion touches the place. If the line with {NOTIFIED_LABEL!r} has a pending "
+            "suggestion, have it accepted or rejected. Otherwise put the whole entry in one header line, with · between it and what stands before and "
+            "after it; only for this may you edit the entry by hand. Then run the same command again."
+        )
     return edits
 
 

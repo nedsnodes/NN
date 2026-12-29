@@ -1,7 +1,8 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <!--
-Install on the Mac (nn-leader): replace __HOME__ with the Mac's home folder, save it as
+Install on the Mac (nn-leader): replace __HOME__ with the Mac's home folder and __UV__ with the absolute path of uv
+(command -v uv), save it as
 ~/Library/LaunchAgents/com.nedsnodes.nn-named-agents-reconnect-and-continue.plist, then run
   launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/com.nedsnodes.nn-named-agents-reconnect-and-continue.plist
 It must be a LaunchAgent, as this is, because claude's sign-in is in the keychain of the user's desktop session.
@@ -13,7 +14,7 @@ It runs every minute. The log gets a line only when a run fails.
   <string>com.nedsnodes.nn-named-agents-reconnect-and-continue</string>
   <key>ProgramArguments</key>
   <array>
-    <string>__HOME__/.local/bin/uv</string>
+    <string>__UV__</string>
     <string>run</string>
     <string>--frozen</string>
     <string>--quiet</string>

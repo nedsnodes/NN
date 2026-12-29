@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 import os
+import shlex
 import subprocess
 import sys
 from collections.abc import Callable
@@ -23,7 +24,8 @@ from nn.pinfo.prose_review.cold_read.run_cold_read.run_cold_read import FENCED_B
 SNAPSHOTS_FOLDER = Path(".local/state/nn-agents/cold_reads")  # in the home folder, like the next one
 NN_GDOCS = Path(".local/share/nn-gdocs-venv/bin/nn-gdocs")
 FIELDS_OF_A_READ = ("read_at", "text", "quick_read_at", "quick_read_text")  # one differs once another read, or the fixes made from one, came in
-WHOLE_READ_COMMAND = "uv run python -m nn.pinfo.prose_review.cold_read.run_cold_read --doc {doc_id} --account {account} --doc_change_list_file CHANGES.json"
+WHOLE_READ_COMMAND = "uv run python -m nn.pinfo.prose_review.cold_read.run_cold_read --doc {doc} --account {account} --doc_change_list_file CHANGES.json"
+FULL_READ_BEFORE_USE_KINDS = ("__instructions", "__messages", "__path_scoped_rules", "__prompt", "__skills")  # prose_review__AA, step 2
 
 Runner = Callable[..., subprocess.CompletedProcess]
 
@@ -53,8 +55,8 @@ def read_doc_change(doc: str, account: str, home: Path, runner: Runner) -> DocCh
         try:
             return run_nn_gdocs(arguments, account=account, nn_gdocs=home / NN_GDOCS, run=runner)
         except NnGdocsError as error:
-            if error.exit_code == 1 and error.output and "output_state" in error.output:  # check_cold_read's answer for a doc that is due
-                return error.output
+            if error.exit_code == 1 and error.output and error.output.get("output_state") in ("never", "changed", "changed_a_little"):
+                return error.output  # check_cold_read's answer for a doc that is due
             raise ValueError(str(error)) from error
 
     fetched_at = datetime.now(UTC).isoformat(timespec="seconds")
@@ -64,14 +66,16 @@ def read_doc_change(doc: str, account: str, home: Path, runner: Runner) -> DocCh
         return {"output_state": state, "title": check["title"]}
     if state in ("never", "changed"):
         why = "It has had no cold read yet" if state == "never" else "More than 100 of its words have changed since its last read as a whole"
-        command = WHOLE_READ_COMMAND.format(doc_id=check["doc_id"], account=account)
-        reason = f"{check['title']} needs a read of the whole page. {why}, so a quick read of its changed paragraphs isn't enough. Use the cold-read skill, whose command for this doc is: {command}"
+        # run_cold_read reads only the tab that a URL names, or else the first.
+        command = WHOLE_READ_COMMAND.format(doc=shlex.quote(doc) if "tab=" in doc else check["doc_id"], account=account)
+        command += " --full" if check["title"].endswith(FULL_READ_BEFORE_USE_KINDS) else ""
+        reason = f"{check['title']} needs a read of the whole page. {why}, so a quick read of its changed paragraphs isn't enough. Use the cold-read skill. If the doc has several tabs, run its command once for each tab that needs a read, with the tab's URL after --doc. The command for this doc: {command}"
         return {"output_state": "whole_read_due", "title": check["title"], "reasons": [reason]}
     if state != "changed_a_little":
         raise ValueError(f"nn-gdocs check_cold_read says {state} for {doc}: {'; '.join(check.get('reasons') or []) or 'it gave no reason'}")
     snapshot_file = home / SNAPSHOTS_FOLDER / f"{check['doc_id']}.json"
     snapshot = json.loads(snapshot_file.read_text(encoding="utf-8"))
-    page = nn_gdocs("read", doc, "--link_addresses")
+    page = nn_gdocs("read", check["doc_id"], "--link_addresses")  # without the tab of a URL: the text is that of all tabs
     return DocChange(
         title=check["title"],
         text=check["text"],

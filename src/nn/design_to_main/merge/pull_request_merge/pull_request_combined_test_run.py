@@ -13,12 +13,14 @@ its output) or "not_run" (reason says why). Exit 0 either way; anything else mea
 
 import json
 import re
+import signal
 import subprocess
 import sys
 import tarfile
 import tempfile
 import time
 from pathlib import Path
+from types import FrameType
 
 OUTPUT_TAIL_CHARACTERS = 3000
 # Running the merge again helps only when a download failed.
@@ -32,6 +34,12 @@ HIDDEN_FOLDERS = ("/home", "/tmp", "/var/tmp", "/run", "/mnt", "/media")
 RESOLVER_FOLDER = Path("/run/systemd/resolve")
 # nn-merge-test's own uv, which merge_gate_install puts there.
 UV_PATH = Path.home() / ".local" / "bin" / "uv"
+
+
+def end_on_sigterm(_signal_number: int, _frame: FrameType | None) -> None:
+    """By default SIGTERM ends Python at once, which would leave the run's folder behind."""
+    signal.signal(signal.SIGTERM, signal.SIG_IGN)
+    sys.exit(2)
 
 
 def build_jail_command(run_folder: Path, folder: str, command: str) -> list[str]:
@@ -54,23 +62,29 @@ def build_jail_command(run_folder: Path, folder: str, command: str) -> list[str]
 def run_commands(run_folder: Path, commands: list[list[str]], deadline: float) -> list[dict]:
     """Run the commands at the same time; a command still running at the deadline is killed, with returncode None."""
     started = []
-    for number, (folder, command) in enumerate(commands):
-        log = run_folder / "logs" / f"command-{number}.log"
-        with log.open("wb") as output:
-            process = subprocess.Popen(build_jail_command(run_folder, folder, command), stdin=subprocess.DEVNULL, stdout=output, stderr=subprocess.STDOUT)
-        started.append((folder, command, log, process))
-    results = []
-    for folder, command, log, process in started:
-        try:
-            returncode = process.wait(timeout=max(0.0, deadline - time.monotonic()))
-        except subprocess.TimeoutExpired:
+    try:
+        for number, (folder, command) in enumerate(commands):
+            log = run_folder / "logs" / f"command-{number}.log"
+            with log.open("wb") as output:
+                process = subprocess.Popen(build_jail_command(run_folder, folder, command), stdin=subprocess.DEVNULL, stdout=output, stderr=subprocess.STDOUT)
+            started.append((folder, command, log, process))
+        results = []
+        for folder, command, log, process in started:
+            try:
+                returncode = process.wait(timeout=max(0.0, deadline - time.monotonic()))
+            except subprocess.TimeoutExpired:
+                process.kill()
+                process.wait()
+                returncode = None
+            text = log.read_text(encoding="utf-8", errors="replace")
+            failed = re.findall(r"^(?:FAILED|ERROR) (\S+\.py.*?)(?: - .*)?$", text, flags=re.MULTILINE)[:FAILED_TESTS_LISTED]
+            name = f"{command} (in {folder})" if folder else command
+            results.append({"command": name, "returncode": returncode, "failed_tests": failed, "output_tail": text[-OUTPUT_TAIL_CHARACTERS:]})
+    finally:
+        # After a stop, some still run. They must end before the folder that they write to is deleted.
+        for *_rest, process in started:
             process.kill()
             process.wait()
-            returncode = None
-        text = log.read_text(encoding="utf-8", errors="replace")
-        failed = re.findall(r"^(?:FAILED|ERROR) (\S+\.py.*?)(?: - .*)?$", text, flags=re.MULTILINE)[:FAILED_TESTS_LISTED]
-        name = f"{command} (in {folder})" if folder else command
-        results.append({"command": name, "returncode": returncode, "failed_tests": failed, "output_tail": text[-OUTPUT_TAIL_CHARACTERS:]})
     return results
 
 
@@ -96,6 +110,7 @@ if __name__ == "__main__":
     if len(sys.argv) != 2:
         sys.stderr.write("pull_request_combined_test_run: Run the merge tool instead: uv run python -m nn.design_to_main.merge.pull_request_merge\n")
         sys.exit(2)
+    signal.signal(signal.SIGTERM, end_on_sigterm)
     with tempfile.TemporaryDirectory(prefix="run-", dir=Path.home(), ignore_cleanup_errors=True) as folder:
         try:
             report = run_combined_test(json.loads(sys.argv[1]), Path(folder))

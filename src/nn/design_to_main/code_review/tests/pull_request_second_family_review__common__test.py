@@ -5,7 +5,6 @@ from __future__ import annotations
 
 import json
 import subprocess
-import sys
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
@@ -459,9 +458,3 @@ def test_another_users_token_is_an_error_before_the_pr_is_read(setting):
     code, result = setting.run(github)
     assert (code, result["changed"]) == (2, False) and [call[:2] for call in github.calls] == [["api", "user"]]
     assert_reasons_say(result, setting.tool.login)
-
-
-def test_the_installed_launchers_old_module_names_still_start_the_review(setting):
-    old_module = f"nn.design_to_main.code_review.{setting.tool.name}"
-    done = subprocess.run([sys.executable, "-m", old_module, "0", *setting.token_argv[2:]], check=False, capture_output=True, text=True, timeout=60)
-    assert done.returncode == 2 and f"{setting.tool.name}: error: PR number 0" in done.stderr  # so nothing is reviewed

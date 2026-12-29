@@ -330,19 +330,23 @@ def test_rows_whose_owner_is_not_in_the_config_go_to_agent_systems_manager_with_
 
 
 OTHER_STATUS = (1, json.dumps({"output_state": "refused", "changes": [{"status": "row_not_found", "reason": "no such row"}]}), "")
+CONFLICT = (1, json.dumps({"output_state": "conflict", "reasons": ["others kept editing the table"]}), "")  # no failure, because the next run can set the cell
 
 
-@pytest.mark.parametrize("failure", [EXIT_2, HANG, OTHER_STATUS], ids=["exit 2", "hangs", "refused for another reason"])
+@pytest.mark.parametrize("failure", [EXIT_2, HANG, OTHER_STATUS, CONFLICT], ids=["exit 2", "hangs", "refused for another reason", "conflict"])
 def test_a_row_whose_cell_cannot_be_set_gets_no_second_message_and_the_next_runs_try_the_cell_again(machine, failure):
+    is_conflict = failure is CONFLICT
     machine.add(Row("first", COME), Row("second", "2027-01-03T11:08"))
     machine.set_failure = failure
     result = machine.check()
-    assert result.state == ("error", 2) and len(result.sent) == 1
+    assert result.state == (("told", 0) if is_conflict else ("error", 2)) and len(result.sent) == 1
     assert (result.output["due"], result.output["told"], result.output["cleared"]) == (["first"], ["first"], [])
+    assert result.warns_about("first") or not is_conflict
     for minutes in (5, 65):  # also after the hour that follows a failed message
         result = machine.check(after(minutes=minutes))
-        assert result.state == ("error", 2) and result.attempts == []
+        assert result.state == (("nothing_to_do", 0) if is_conflict else ("error", 2)) and result.attempts == []
         assert (result.output["due"], result.output["told"], result.output["cleared"]) == ([], [], [])
+        assert (result.warns_about("first") or not is_conflict) and machine.cell("first") == COME
 
     machine.set_failure = None
     result = machine.check(after(minutes=70))

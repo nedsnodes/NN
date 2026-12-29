@@ -1,5 +1,8 @@
 {
   "glossaries": [
-    {"file": "src/nn/pinfo/glossaries/docs/NN_glossary.md", "agent_name_starts": []}
+    {"file": "src/nn/pinfo/glossaries/docs/NN_glossary.md", "agent_name_starts": []},
+    {"file": "src/nn/agent_systems/docs/agent_systems__glossary.md", "agent_name_starts": ["agent_systems_", "coordination_", "agent_instructions_"]},
+    {"file": "src/nn/pinfo/docs/pinfo__glossary.md", "agent_name_starts": ["pinfo_", "docs_", "prose_review_", "glossaries_", "directory_structure_"]},
+    {"file": "src/nn/tools/docs/tools__glossary.md", "agent_name_starts": ["tools_", "meta_tools_", "gdocs_tools_"]}
   ]
 }

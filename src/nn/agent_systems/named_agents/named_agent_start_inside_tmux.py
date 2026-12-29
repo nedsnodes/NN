@@ -12,7 +12,6 @@ import sys
 from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 
-from nn.agent_systems.named_agents.named_agent_advisor_trial import gets_advisor_trial_line
 from nn.agent_systems.named_agents.named_agent_context_handoff_hook import is_coder
 from nn.agent_systems.named_agents.named_agent_github_app import (
     NAMED_AGENT_GITHUB_APP_VARIABLE,
@@ -27,6 +26,7 @@ from nn.agent_systems.named_agents.named_agent_session_handoff_note import (
 )
 from nn.agent_systems.named_agents.named_agent_session_record import SessionPlan
 from nn.agent_systems.named_agents.named_agent_standing_text import read_at_the_start_part, write_standing_text
+from nn.agent_systems.named_agents.named_agent_standing_text_trials__common import find_trial_texts
 from nn.agent_systems.named_agents.named_agent_start_context import Runner
 from nn.agent_systems.named_agents.named_agent_start_docs import build_start_docs_section, read_gets_start_docs
 from nn.agent_systems.named_agents.named_agent_start_inputs import (
@@ -37,6 +37,7 @@ from nn.agent_systems.named_agents.named_agent_start_inputs import (
     read_is_agent_in_config_list,
     read_named_agent_first_prompt_lines,
 )
+from nn.agent_systems.named_agents.waiting_messages__common import NN_LEADER
 from nn.common.command_frame__common import ToolArgumentParser
 from nn.common.nn_agents_config__common import NnAgentsConfigError, read_nn_agents_config
 from nn.identity_and_security.github_tokens__common import GITHUB_CREDENTIAL_VARIABLES
@@ -59,6 +60,7 @@ def read_inside_tmux_arguments(arguments: Sequence[str]) -> tuple[str, str, Sess
     which.add_argument("--session-id")
     which.add_argument("--resume")
     parser.add_argument("--was_parked", action="store_true")
+    parser.add_argument("--without_prompt", action="store_true")
     parser.add_argument("--crashed_transcript", type=Path)
     parser.add_argument("--previous_transcript", type=Path)
     args = parser.parse_args(arguments)
@@ -68,6 +70,7 @@ def read_inside_tmux_arguments(arguments: Sequence[str]) -> tuple[str, str, Sess
         crashed_transcript=args.crashed_transcript,
         previous_transcript=args.previous_transcript,
         was_parked=args.was_parked,
+        is_without_prompt=args.without_prompt,
     )
     return args.name, args.account, session
 
@@ -92,8 +95,10 @@ def exec_named_agent_claude(
     folder_id = read_nn_agents_folder_id(paths)
     if folder_id:  # so a bare `nn-gdocs list-folder` works; without the config, the agent passes the folder ID itself
         child_environment["NN_GDOCS_DEFAULT_FOLDER"] = folder_id
-    # Without a session, claude makes a new one with an ID of its own.
-    first_prompt = build_named_agent_first_prompt(name, account, paths, session or SessionPlan(""), child_environment, run)
+    if session and session.is_without_prompt:
+        first_prompt = None
+    else:  # without a session, claude makes a new one with an ID of its own
+        first_prompt = build_named_agent_first_prompt(name, account, paths, session or SessionPlan(""), child_environment, run)
     system_prompt_addition = paths.standing_text(name)
     try:
         write_named_agent_standing_text(name, paths, session.session_id if session else "")
@@ -196,8 +201,8 @@ def build_named_agent_first_prompt(
 
 
 def write_named_agent_standing_text(name: str, paths: NamedAgentStartPaths, session_id: str) -> bool:
-    with_advisor_trial_line = gets_advisor_trial_line(name, session_id, paths.nn_agents_config, paths.instructions(name))
-    return write_standing_text(name, paths.instructions(name), paths.shared_texts, paths.standing_text(name), with_advisor_trial_line=with_advisor_trial_line)
+    trial_texts = find_trial_texts(name, session_id, paths)
+    return write_standing_text(name, paths.instructions(name), paths.shared_texts, paths.standing_text(name), trial_texts)
 
 
 def read_keeps_claude_ai_plugins(name: str, config: Path) -> tuple[bool, str]:
@@ -206,7 +211,7 @@ def read_keeps_claude_ai_plugins(name: str, config: Path) -> tuple[bool, str]:
 
 
 def build_named_agent_claude_command(
-    name: str, system_prompt_addition: Path, first_prompt: str, session: SessionPlan | None = None, *, keeps_claude_ai_plugins: bool = False
+    name: str, system_prompt_addition: Path, first_prompt: str | None, session: SessionPlan | None = None, *, keeps_claude_ai_plugins: bool = False
 ) -> list[str]:
     return [
         "claude",
@@ -217,9 +222,9 @@ def build_named_agent_claude_command(
         str(system_prompt_addition),
         f"--autocompact={AUTOCOMPACT_WINDOW_TOKENS}",
         *([] if keeps_claude_ai_plugins else ["--settings", json.dumps(CLAUDE_AI_PLUGINS_OFF_SETTINGS)]),
-        *(["--effort=high"] if is_coder(name) else []),
+        *(["--effort=high"] if is_coder(name) or name == NN_LEADER else []),
         *(session.claude_arguments(will_be_reopened=is_coder(name)) if session else []),
-        first_prompt,
+        *([] if first_prompt is None else [first_prompt]),
     ]
 
 

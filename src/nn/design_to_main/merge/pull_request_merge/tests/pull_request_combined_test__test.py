@@ -1,7 +1,11 @@
+import contextlib
+import inspect
 import json
+import os
 import re
 import shlex
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
@@ -444,6 +448,94 @@ def test_a_run_leaves_nothing_behind_and_pushes_nothing(origin, tmp_path, monkey
     assert run(origin, machine, head=head).output_state == "failed"
     assert git(origin.folder, "for-each-ref") == refs
     assert list(temporary.iterdir()) == [] and list(machine.home.iterdir()) == []
+
+
+@needs_timeout
+@pytest.mark.parametrize("stopped", ["sync", "commands"])
+def test_a_stop_ends_the_running_commands_and_deletes_their_folder(origin, tmp_path, stopped):
+    machine = StandInMachine(origin, tmp_path)
+    machine.stop_once_there = tmp_path / "pid-of-the-command"
+    lists = {"sync": [["", "true"]], "commands": [["", PYTEST]]}
+    pid_file = shlex.quote(str(machine.stop_once_there))
+    lists[stopped].append(["", f"echo $$ > {pid_file}.new; mv {pid_file}.new {pid_file}; exec sleep 60"])
+    run_own(origin, tmp_path, lists["commands"], sync=lists["sync"], machine=machine)
+    assert time.monotonic() - machine.stopped_at < 10
+    with pytest.raises(ProcessLookupError):
+        os.kill(int(machine.stop_once_there.read_text()), 0)
+    assert list(machine.home.iterdir()) == []
+
+
+# Stands in for sudo, which needs a moment to pass a SIGTERM on. After a SIGKILL, the commands would go on without it.
+SLOW_SUDO = """
+import signal, sys, time
+from pathlib import Path
+folder = Path(sys.argv[1])
+
+def stop(*_):
+    signal.signal(signal.SIGTERM, signal.SIG_IGN)
+    time.sleep(1)
+    (folder / "stop-passed-on").touch()
+    sys.exit(1)
+
+signal.signal(signal.SIGTERM, stop)
+(folder / "sudo-started").touch()
+time.sleep(60)
+"""
+
+# Runs the merge tool with its real combined test and the real runner: FOLDER ORIGIN HEAD MAIN. git runs only on ORIGIN, and sudo never.
+STOPPABLE_MERGE = """
+import functools, signal, sys
+from types import SimpleNamespace
+from nn.design_to_main.merge.pull_request_merge import pull_request_combined_test, pull_request_merge as node
+from nn.design_to_main.merge.pull_request_merge.tests.pull_request_merge_fakes__common import REPO, GroupGh
+
+folder, slow_sudo, origin, head, main = sys.argv[1:]
+
+def runner(cmd, **options):
+    if cmd[0] == "sudo":
+        cmd = [sys.executable, "-c", slow_sudo, folder]
+    else:
+        assert cmd[0] == "git", cmd
+        cmd = [origin if part == f"https://github.com/{REPO}.git" else part for part in cmd]
+        assert not any("github.com" in part for part in cmd), cmd
+    return pull_request_combined_test.run_and_end_gently(cmd, **options)
+
+gh = GroupGh()
+gh.put(7, head=head)
+gh.responses[f"repos/{REPO}/git/ref/heads/main"] = {"object": {"sha": main}}
+node.run_pull_request_combined_test = functools.partial(pull_request_combined_test.run_pull_request_combined_test, runner=runner)
+signal.signal(signal.SIGTERM, node.stop_merge_on_sigterm)
+sys.exit(node.run_pull_request_merge_cli([REPO, "7", "--app", "nn-merge"], gh=gh, mint_token=lambda *_: SimpleNamespace(token="t")))
+"""
+
+
+def test_a_stop_during_the_combined_test_gives_sudo_the_time_to_pass_it_on(origin, tmp_path):
+    command = [sys.executable, "-c", STOPPABLE_MERGE, str(tmp_path), SLOW_SUDO, str(origin.folder), origin.head, origin.main]
+    env = os.environ | {"HOME": str(tmp_path)}
+    with subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, start_new_session=True, env=env) as merge:
+        try:
+            deadline = time.monotonic() + 15
+            while not (tmp_path / "sudo-started").exists() and merge.poll() is None and time.monotonic() < deadline:
+                time.sleep(0.02)
+            merge.send_signal(signal.SIGTERM)
+            stdout, stderr = merge.communicate(timeout=10)
+        finally:
+            with contextlib.suppress(ProcessLookupError):
+                os.killpg(merge.pid, signal.SIGKILL)
+    assert (tmp_path / "sudo-started").exists(), (stdout, stderr)
+    output = json.loads(stdout)
+    assert (merge.returncode, output["output_state"], output["changed"]) == (2, "error", False), output
+    assert (tmp_path / "stop-passed-on").exists()
+
+
+def test_the_real_runner_gives_a_program_that_runs_out_of_time_the_time_to_end(tmp_path):
+    options = {"env": dict(os.environ), "cwd": tmp_path, "input": b"", "capture_output": True, "check": False}
+    with pytest.raises(subprocess.TimeoutExpired):
+        node.run_and_end_gently([sys.executable, "-c", SLOW_SUDO, str(tmp_path)], timeout=1, **options)
+    assert (tmp_path / "stop-passed-on").exists()
+    # A test that used the default runner would start the real sudo, so this looks only at which one it is.
+    for function in (node.run_pull_request_combined_test, node.run_pull_request_group_combined_test):
+        assert inspect.signature(function).parameters["runner"].default is node.run_and_end_gently
 
 
 @pytest.mark.parametrize("program", ["git", "sudo"])

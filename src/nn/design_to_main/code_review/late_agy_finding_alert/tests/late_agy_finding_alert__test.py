@@ -41,7 +41,7 @@ WHAT_TO_DO = [
     "follow-up",
     "agent_tasks__list",
     "skip",
-    "needed-reviews",
+    "run_reviews",
     "is merged",
     "new pull request",
     "let it finish before you push",

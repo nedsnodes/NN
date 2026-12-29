@@ -84,12 +84,21 @@ def user_starts_to_write(terminal):
     terminal.after_first_look = write
 
 
+def user_writes_while_claude_answers(terminal):
+    """Only a stopped session waits for claude's answer. In the disconnected one, the user has begun before."""
+    if terminal.record["bridgeSessionId"] is None:
+        terminal.prompt = "Please"
+    else:
+        terminal.trial.while_claude_answers = lambda: setattr(terminal, "prompt", "h")
+
+
 OBSTACLES = {  # what keeps the program from typing, and how it goes away
     "busy": (lambda each: each.change(status="busy"), lambda each: each.change(status="idle")),
     "waiting": (lambda each: each.change(status="waiting"), lambda each: each.change(status="idle")),
     "a tmux mode": (lambda each: setattr(each, "in_mode", True), lambda each: setattr(each, "in_mode", False)),
     "a text": (lambda each: setattr(each, "prompt", "Please"), lambda each: setattr(each, "prompt", "")),
     "a letter a second later": (user_starts_to_write, lambda each: setattr(each, "prompt", "")),
+    "a letter while claude answers": (user_writes_while_claude_answers, lambda each: setattr(each, "prompt", "")),
     "a text in another color": (lambda each: setattr(each, "prompt", "\x1b[38;5;244mPlease\x1b[39m"), lambda each: setattr(each, "prompt", "")),
     "a menu": (lambda each: setattr(each, "menu", MENU), lambda each: setattr(each, "menu", None)),
     "a menu with the prompt's sign": (lambda each: setattr(each, "menu", MENU_WITH_THE_SIGN), lambda each: setattr(each, "menu", None)),
@@ -104,9 +113,11 @@ def test_nothing_is_typed_while_the_user_or_claude_code_needs_the_terminal(trial
     result = trial.check()
     assert trial.sent() == {} and not any(terminal.typed for terminal in trial.terminals) and result["exit_code"] == 0
     if obstruct is not user_starts_to_write:  # the program may ask claude before it looks at the prompt for the last time
-        assert trial.claude_runs() == 0
-    assert result["waiting"].keys() == {"lost", "halted"} and all(result["waiting"].values())
+        assert trial.claude_runs() == (obstruct is user_writes_while_claude_answers)
+    assert result["continued"] == [] and result["waiting"].keys() == {"lost", "halted"} and all(result["waiting"].values())
     assert {terminal.prompt for terminal in trial.terminals} <= {"", "h", "Please", "\x1b[38;5;244mPlease\x1b[39m"}
+    if obstruct in (user_starts_to_write, user_writes_while_claude_answers):
+        assert stopped.prompt == "h"
     for terminal in trial.terminals:
         clear(terminal)
     trial.check(11)

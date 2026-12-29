@@ -1,8 +1,8 @@
 """Review a pull request with codex or agy, and post the verdict on GitHub as nn-codex or nn-agy.
 
 Usage (only through the merge gate's launcher, which alone can read the two tokens):
-    sudo -n -u nn-merge-gate /usr/local/bin/nn-merge-gate codex-review NUMBER [--repo OWNER/REPO] [--dry-run]
-    sudo -n -u nn-merge-gate /usr/local/bin/nn-merge-gate agy-review NUMBER [--repo OWNER/REPO] [--dry-run]
+    sudo -n -u nn-merge-gate /usr/local/bin/nn-merge-gate codex_review NUMBER [--repo OWNER/REPO] [--dry-run]
+    sudo -n -u nn-merge-gate /usr/local/bin/nn-merge-gate agy_review NUMBER [--repo OWNER/REPO] [--dry-run]
 
 --reviewer says who reviews: codex (the gpt model family) or agy (Gemini Neon High). It:
   1. Reads the token from --token-file, does every GitHub call with it alone, and stops unless it is that reviewer's account's.
@@ -72,6 +72,6 @@ def run_pull_request_second_family_review_cli(
 if __name__ == "__main__":
     sys.stderr.write(
         "pull_request_second_family_review: Run it through the launcher instead: "
-        "sudo -n -u nn-merge-gate /usr/local/bin/nn-merge-gate codex-review NUMBER (or agy-review NUMBER)\n"
+        "sudo -n -u nn-merge-gate /usr/local/bin/nn-merge-gate codex_review NUMBER (or agy_review NUMBER)\n"
     )
     sys.exit(2)

@@ -2,7 +2,7 @@
 
 Usage: uv run --project ~/NN python -m nn.design_to_main.code_review.late_agy_finding_alert [--dry-run]
 
-needed-reviews doesn't wait for agy, and logs each commit that agy was still reviewing (AGY_NOT_AWAITED_LOG_PATH). This tool looks for agy's
+run_reviews doesn't wait for agy, and logs each commit that agy was still reviewing (AGY_NOT_AWAITED_LOG_PATH). This tool looks for agy's
 answer on those commits in the review log, and messages the agent that the pull request's branch is named for. It reads only files on ned-box,
 where a systemd timer starts it every 2 minutes.
 """
@@ -30,16 +30,16 @@ AGENTS_FILE = nn_agents_config_path()
 GIVE_UP_AFTER = timedelta(hours=24)  # agy has failed if it hasn't answered by then: a review takes at most 30 minutes
 SERIOUS = ("blocking", "important")
 
-MESSAGE = """agy requests changes on pull request {number} (branch {branch}), commit {head}, which it finished reviewing after needed-reviews had answered.
+MESSAGE = """agy requests changes on pull request {number} (branch {branch}), commit {head}, which it finished reviewing after run_reviews had answered.
 https://github.com/{repo}/pull/{number}
 
 {findings}
 
-Judge each finding by code_review__runbook, step 5. If needed-reviews is running on this pull request, let it finish before you push.
+Judge each finding by code_review__runbook, step 5. If run_reviews is running on this pull request, let it finish before you push.
 - If the pull request is still open, and Claude and codex approve a newer commit than this one, push nothing, unless a finding would do harm once merged: break something that works on main, lose data, or publish a key or private text. In doubt, it is harm.
   Answer each finding in one line of the description before you merge: fixed, declined and why, or follow-up, with a link to its pull request or its row in agent_tasks__list, which must exist before the merge.
 - Otherwise, if the pull request is still open, fix or decline them together with the other reviewers' findings. Skip what a newer commit has already fixed.
-  If you decline all of them, put each finding and your reason in the description, push nothing, and run needed-reviews again: it has a reviewer read your reasons, if none has yet.
+  If you decline all of them, put each finding and your reason in the description, push nothing, and start run_reviews again: it has a reviewer read your reasons, if none has yet.
 - If it is merged, fix a real bug in a new pull request, and leave the rest.
 If the branch is named for another agent, pass this on to that agent. Nobody waits for an answer."""
 
@@ -86,7 +86,7 @@ def alert_late_agy_findings(paths: AlertPaths, run: Runner, now: datetime, *, dr
     answers: dict[str, dict] = {}
     for review in read_log(paths.review_log):
         if review["family"] == "gemini" and review["output_state"] in ("approve", "request_changes"):
-            answers.setdefault(find_commit(review), review)  # its first review of a commit: needed-reviews waits for a second look
+            answers.setdefault(find_commit(review), review)  # its first review of a commit: run_reviews waits for a second look
     for key in waiting.keys() & answers.keys():
         commit, findings = waiting[key], [f for f in answers[key]["findings"] if f["severity"] in SERIOUS]
         if findings:
