@@ -2291,7 +2291,7 @@ ADVISOR_PARAGRAPH = "ASK THE STRONGER MODEL before you begin."
     ],
     ids=["on", "no key", "off", "a text as value", "nn-leader", "no durable part"],
 )
-def test_in_the_advisor_trial_sessions_whose_id_ends_in_an_even_digit_get_one_more_paragraph(box, start, trial_is_on, instructions, has_halves):
+def test_in_the_advisor_trial_sessions_whose_id_ends_in_an_even_digit_get_one_more_paragraph(box, start, read_command, trial_is_on, instructions, has_halves):
     box.instruct(instructions)
     box.write_config(advisor_trial_is_on=trial_is_on)  # None leaves the key out
     (box.start_paths.shared_texts / "advisor_trial_line__prompt.md").write_text(ADVISOR_PARAGRAPH + "\n")
@@ -2312,6 +2312,7 @@ def test_in_the_advisor_trial_sessions_whose_id_ends_in_an_even_digit_get_one_mo
             assert_is_standing_text(box, text, "coder" if box.name == CODER else None, last_paragraphs=paragraphs)
         else:
             assert text.strip() == instructions.strip()
+        assert system_prompt_file(read_command(output["tmux_command"])).read_text() == text  # what claude itself gets
         assert (line["event"], line["session_id"]) == ("start", output["session_id"])
         return output, line, is_even
 

@@ -113,7 +113,7 @@ def test_after_each_compaction_a_changed_shared_text_counts_as_changed_instructi
         assert_replaces(each, text)
 
 
-def test_after_a_compaction_only_a_session_with_the_paragraph_of_the_advisor_trial_sees_that_the_trial_ended(session, hook):
+def test_after_a_compaction_the_text_has_the_paragraph_of_the_advisor_trial_only_while_it_is_on_and_for_an_even_id(session, hook):
     paragraph = "ASK THE STRONGER MODEL before you begin."
     (session.start_paths.shared_texts / "advisor_trial_line__prompt.md").write_text(paragraph + "\n")
     parities = set()
@@ -122,10 +122,14 @@ def test_after_a_compaction_only_a_session_with_the_paragraph_of_the_advisor_tri
         session.tmux.clear()
         session.session_id = start_named_agent(NAME, ACCOUNT, session.start_paths, run=session.run, fresh=True).session.session_id
         is_even = session.session_id[-1] in "02468ace"
-        assert (paragraph in session.standing_text.read_text()) is is_even
+        text = session.standing_text.read_text()
+        assert (paragraph in text) is is_even
         printed = hook(COMPACTED)
         assert_says_unchanged(printed)
         assert paragraph not in printed
+        session.docs[INSTRUCTIONS_ID] = CHANGED
+        assert_replaces(hook(COMPACTED), text.replace("LASTING", "CHANGED"))  # with the paragraph if the session has it
+        session.docs[INSTRUCTIONS_ID] = INSTRUCTIONS
         session.write_config(advisor_trial_is_on=False)
         printed = hook(COMPACTED)
         assert paragraph not in printed
