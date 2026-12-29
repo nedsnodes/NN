@@ -137,21 +137,25 @@ def test_other_commands_lose_nothing_while_send_is_sending(trial):
     assert new not in ids and "A new line." in trial.messages[3][1]
 
 
-def test_a_second_send_at_the_same_time_sends_nothing(trial):
-    ids = [trial.save(CAR), trial.save(RUNBOOK)]
-    codes, results = [], []
+@pytest.mark.parametrize("moment", ["on_lookup", "on_message"], ids=["at the first lookup", "at the first message"])
+def test_a_second_send_at_the_same_time_sends_nothing(trial, moment):
+    ids = [trial.save(CAR), trial.save(GUIDE)]
+    codes, seen = [], []
 
-    def on_message():
-        trial.on_message = lambda: None
-        second = threading.Thread(target=lambda: codes.append(trial.call("send")))
+    def start_another():
+        setattr(trial, moment, lambda: None)
+        second = threading.Thread(target=lambda: codes.append(trial.call("send")), daemon=True)
         second.start()
-        second.join(5)
-        assert codes == [2] and trial.messages == []
-        results.append(json.loads(trial.capsys.readouterr().out))
+        second.join(10)  # if it hasn't ended by then, the first goes on, and the test fails below
+        seen.append((list(codes), len(trial.messages), trial.capsys.readouterr().out))
 
-    trial.on_message = on_message
-    assert sorted(trial.send()) == sorted(ids)
-    assert [result["output_state"] for result in results] == ["error"] and results[0]["reasons"]
+    setattr(trial, moment, start_another)
+    code = trial.call("send")
+    [(ended, sent_by_then, shown)] = seen
+    assert ended == [2] and sent_by_then == 0
+    result = json.loads(shown)
+    assert result["output_state"] == "error" and result["reasons"]
+    assert code == 0 and sorted(json.loads(trial.capsys.readouterr().out)["sent"]) == sorted(ids)
     texts = "".join(text for _, text in trial.messages)
     assert len(trial.messages) == 2 and all(one in texts for one in ids) and trial.send(state="nothing_to_send") == []
 

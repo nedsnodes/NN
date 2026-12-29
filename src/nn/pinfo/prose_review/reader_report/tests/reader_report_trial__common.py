@@ -51,7 +51,8 @@ def utc_text(time):
 
 
 class Trial:
-    """time is the time now. docs has each Google Doc's ID and owner by title. on_message is called at each message, before it goes out or fails."""
+    """time is the time now. docs has each Google Doc's ID and owner by title. on_message is called at each message, before it goes out or fails, and on_lookup at each
+    call of nn-gdocs."""
 
     def __init__(self, folder: Path, capsys):
         self.capsys, self.home, self.time, self.rng = capsys, folder / "home", START, random.Random(1)
@@ -71,6 +72,7 @@ class Trial:
         self.messages: list[tuple[str, str]] = []  # the owner and text of each one that went out
         self.failed_messages: list[tuple[str, str]] = []
         self.on_message: Callable[[], object] = lambda: None
+        self.on_lookup: Callable[[], object] = lambda: None
 
     def write(self, path, text):
         (self.home / path).parent.mkdir(parents=True, exist_ok=True)
@@ -79,6 +81,7 @@ class Trial:
     def runner(self, cmd, **kwargs):
         if str(cmd[0]) == str(self.home / ".local/share/nn-gdocs-venv/bin/nn-gdocs"):
             assert cmd[1:4] == ["--account", "claude", "read"]
+            self.on_lookup()
             for title, (doc_id, owner) in self.docs.items():
                 if {title, doc_id, f"https://docs.google.com/document/d/{doc_id}/edit"} & set(cmd[4:]):
                     answer = {"output_state": "ok", "document_id": doc_id, "title": title, "owner": owner, "text": ""}
