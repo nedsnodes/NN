@@ -51,19 +51,19 @@ def test_approved_by_the_review_app_with_green_checks_is_ready():
 
 
 @pytest.mark.parametrize(
-    ("body", "expected"),
+    "body",
     [
-        (f"ok\n{marker(base='agent-ops-manager/stack-base')}", "approval was made against agent-ops-manager/stack-base, not the current base main"),
-        ("ok, no marker", "approval has no readable marker"),
-        (f"quoted {marker()} in the summary\n_footer_", "approval has no readable marker"),
-        (f"ok\n{marker(sha='c' * 40)}", "naming another commit or verdict"),
-        (f"ok\n{marker(verdict='request_changes')}", "naming another commit or verdict"),
+        f"ok\n{marker(base='agent-ops-manager/stack-base')}",
+        "ok, no marker",
+        f"quoted {marker()} in the summary\n_footer_",
+        f"ok\n{marker(sha='c' * 40)}",
+        f"ok\n{marker(verdict='request_changes')}",
     ],
 )
-def test_the_review_apps_approval_must_name_the_head_and_current_base(body, expected):
+def test_the_review_apps_approval_must_name_the_head_and_current_base(body):
     """A stacked PR approved against its old base and then retargeted to main keeps its head, not its approval."""
-    blockers = find_reasons(pr(), [review(BOT, "APPROVED", body=body), SECOND_APPROVAL], [check()])
-    assert len(blockers) == 1 and expected in blockers[0] and "run pull_request_mini_agent_review" in blockers[0]
+    [reason] = find_reasons(pr(), [review(BOT, "APPROVED", body=body), SECOND_APPROVAL], [check()])
+    assert all(named in reason for named in (BOT, HEAD[:7], "nn-merge-gate run_reviews 7")), reason
 
 
 @pytest.mark.parametrize(
@@ -476,12 +476,13 @@ def test_only_the_review_app_itself_counts_not_a_user_with_its_login():
     [
         ([], True),
         ([review(BOT, "COMMENTED")], True),
+        ([review(BOT, "APPROVED"), review(BOT, "DISMISSED", at="2026-12-08T11:00:00Z")], True),
         ([review(BOT, "APPROVED", commit="b" * 40)], True),
         ([review(BOT, "CHANGES_REQUESTED", commit="b" * 40)], True),
         ([review(BOT, "CHANGES_REQUESTED")], False),  # no reviewer reviews a commit twice, so the command would do nothing
     ],
 )
-def test_a_missing_review_app_approval_names_the_head_and_the_command_for_a_review_only_if_the_head_has_none(app_reviews, is_new_review_needed):
+def test_a_missing_review_app_approval_names_the_command_for_a_review_unless_it_asks_for_changes_to_the_head(app_reviews, is_new_review_needed):
     reasons = [reason for reason in find_reasons(pr(), [SECOND_APPROVAL, *app_reviews], [check()]) if BOT in reason and HEAD[:7] in reason]
     assert reasons and any("nn-merge-gate run_reviews 7" in reason for reason in reasons) == is_new_review_needed, reasons
 

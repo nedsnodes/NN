@@ -946,6 +946,8 @@ def test_a_run_that_is_stopped_before_its_first_merge_call_merges_nothing(tmp_pa
         wait(8)
     with hold(state / "nedsnodes-NN.lock") if stop_at == "the wait" else contextlib.nullcontext():
         code, output, github = run_stopped_merge(tmp_path, stop_at, *options)
+    if stop_at == "the group's test":
+        assert read_note(state, 8)["state"] == "waiting"  # so that it can be in the next run's group
     assert (code, output["output_state"], output["changed"], output["merged_sha"]) == (2, "error", changed, None)
     assert output["reasons"] and (CHECK_PR_7 in " ".join(output["reasons"])) == (changed is None)
     assert github == {"merge_calls": [], "merged": [], "deleted": []}
