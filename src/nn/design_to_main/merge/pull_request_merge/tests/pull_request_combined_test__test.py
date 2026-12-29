@@ -172,6 +172,7 @@ def test_affected_tests_that_could_not_tell_give_not_run_unless_another_command_
         [["", "uv run ruff check . # pytest"]],
         [["", "uv run python -c 'pytest = 1'"]],
         [["src", PYTEST]],
+        [["", f"{PYTEST} --collect-only -q"]],
         [["", f"echo {AFFECTED}"]],
         [["", "uv run python -m nn.test_systems.another_tool"]],
         [["src", AFFECTED]],
