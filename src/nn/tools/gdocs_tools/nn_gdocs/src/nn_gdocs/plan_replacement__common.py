@@ -176,6 +176,13 @@ class Replacement:
         return self.list_lines | self.headings.keys() | self.numbers.lines
 
     @property
+    def kind_of_first_line(self) -> str:
+        """The kind that the first new line's mark gives it, as in ``place_of_kind``."""
+        if 0 in self.headings:
+            return f"h{self.headings[0]}"
+        return "bullet" if 0 in self.list_lines else "number" if 0 in self.numbers.new_lists else ""
+
+    @property
     def is_marked(self) -> bool:
         return bool(self.marked_lines)
 
@@ -273,7 +280,9 @@ class Replacement:
                 return None
             lines = new.plain_text.split("\n")
             lines = {n: line for n, line in enumerate(lines) if new.settled.head <= n < len(lines) - new.settled.tail}  # the others take the font of a list
-            headings = "\n".join(line for n, line in lines.items() if n in new.headings)  # the style of a heading clears the font
+            headings = "\n".join(line for n, line in lines.items() if n in new.headings)
+            if new.first.in_heading:  # a line that isn't a heading too gets another style, which clears the font
+                return CodeFontVerdict("kept", headings) if headings.strip() else None
             verdict = CodeFontVerdict("dropped", headings) if headings else CodeFontVerdict("kept", "\n".join(lines.values()))
             return verdict if verdict.new_text.strip() else None
         if self.narrowed:
@@ -383,22 +392,33 @@ class Replacement:
         return requests + self._numbered_list_requests(requests, [words[0].end_index], write_mode, first_together=1 + joining, together=together)
 
     def links_off(self) -> list[dict[str, Any]]:
-        """The requests that take the links off the lines that ``narrowed`` leaves out, if links aren't to stay.
+        """The requests that take the links off the lines that ``narrowed`` leaves out, if links aren't to stay. One typed as [[TITLE]] is meant to.
 
         Google takes off only a link that the range starts in, so each link gets a request of its own.
         """
         if self.preserve_link or not self.narrowed:
             return []
         changed = self.narrowed.target
-        lines = [words for words in self._words if not changed.start_index <= words.start_index < changed.end_index]
-        links = [(words.start_index + start, words.start_index + end) for words in lines for start, end, _ in words.link_spans]
+        lines = [
+            (words, typed)
+            for words, typed in zip(self._words, self.find.split("\n"), strict=True)
+            if not changed.start_index <= words.start_index < changed.end_index
+        ]
+        links = [
+            (words.start_index + start, words.start_index + end)
+            for words, typed in lines
+            for start, end, _ in words.link_spans
+            if f"[[{words.text.encode('utf-16-le')[2 * start : 2 * end].decode('utf-16-le')}]]" not in typed
+        ]
         return [build_link_request(_api_range(start, end, self.target.tab_id), None) for start, end in links]
 
     def items_gone(self, items: Iterable[ListItem]) -> list[ListItem]:
         """The items that a direct edit takes off their list: their paragraphs go, or become another kind."""
         if self.narrowed:
-            return self.narrowed.items_gone(items)
+            return self.narrowed.items_gone(items) if self.narrowed.find else []
         items = list(items)
+        if self.target.text.startswith("\n") and not self.plain_text and not self.first.at_start:  # the line above stays, with its kind
+            return [item for item in items if self.target.start_index < item.start <= self.target.end_index]
         old_lines, new_lines = self.target.text.count("\n") + 1, self.plain_text.count("\n") + 1
         gone = items_taken(items, self.target.start_index, self.target.end_index, old_lines=old_lines, new_lines=new_lines)
         kinds = self.list_lines | self.headings.keys()

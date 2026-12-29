@@ -298,6 +298,11 @@ def _apply_in_one_mode(
                 res["paragraph"] = _paragraph_at(after_text, found + len(loc.new_text) - len(loc.new_text.lstrip("\n")))
             if suggestions and loc.requests and found < len(char_starts) and not loc.kind:
                 ids = suggestions.ids_of(loc, found, char_starts, char_ends)
+                if loc.links_off and whole_doc_matches:
+                    old_body = select_tab(raw, tab_id=tab_id, id_only=tab_id_only)[0].get("body", {}).get("content", [])
+                    _, old_starts, *_ = _build_char_index_map_with_links(old_body)
+                    starts = [old_starts.index(request["updateTextStyle"]["range"]["startIndex"]) for request in loc.links_off]
+                    ids |= _ids_in(suggestions.text_styles, [(at, at + 1) for at in (char_starts[_pos_after(plan, start)] for start in starts)])
                 verdict = changes[local].get("code_font_verdict")
                 if isinstance(verdict, CodeFontVerdict) and verdict.staying:  # the words that stay are in front of the new text or behind it
                     ends = (char_starts[found], char_starts[min(found + len(loc.new_text), len(char_starts) - 1)])

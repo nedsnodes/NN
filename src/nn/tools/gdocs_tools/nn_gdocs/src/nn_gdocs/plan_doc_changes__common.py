@@ -307,6 +307,9 @@ def plan_doc_changes(
     has_numbered_lines = any(o.settled and (o.settled.counted or o.settled.reasons) for o in plan.located)
     items = list_items(raw, tab_id=tab_id, tab_id_only=tab_id_only) if has_numbered_lines else []
     _settle_beside_other_changes(plan.located, items, full_text)
+    restyled = {o.sets_kind_at for o in plan.located if o.kind and o.requests}
+    for loc in (o for o in plan.located if restyled and o.settled):  # a line that stays, but gets another kind, shows no number to compare
+        loc.settled = replace(loc.settled, counted=[line for line in loc.settled.counted if line.line >= 0 or line.place[0] not in restyled])
     for heading in (o for o in plan.located if o.kind and o.makes_heading):  # a number in one is ordinary text, so nobody has to be told
         for words in (o for o in plan.located if o.settled and "\n" not in o.new_text and heading.start <= o.start < heading.paragraph_end):
             words.settled = None
@@ -542,6 +545,8 @@ def _locate_replacement(
             )
             loc.settled, loc.found_pos = planned.settled, text_pos
             loc.font, loc.links_off, loc.side = asked.font_to_tell, asked.links_off(), -0.25 if asked.narrowed_offset else 0.25
+            if loc.side > 0:  # another change can put text in front of the first new line
+                loc.becomes = planned.kind_of_first_line
             if loc.settle_again:
                 loc.settle_again = lambda starts: _locate_replacement(plan_it, indices, text_pos, old_len, next_char, write_mode, starts)
             return loc
@@ -569,7 +574,7 @@ def _locate_replacement(
         loc.sets_kind_at = first.paragraph_start
         # One suggested line for several paragraphs goes in the last one, so until it is accepted the first one keeps its kind.
         if write_mode == "EDIT" or "\n" not in target.text or "\n" in planned.plain_text:
-            loc.becomes = f"h{headings[0]}" if 0 in headings else "bullet" if 0 in planned.list_lines else "number"
+            loc.becomes = planned.kind_of_first_line
     last_line = planned.plain_text.count("\n")
     if reqs and "\n" in target.text and (last_line in becomes_item or last_line in headings or planned.restyles_last_paragraph):
         loc.sets_last_kind_at = last.paragraph_start
