@@ -8,6 +8,11 @@ def test_price_turn_opus_with_1h_cache_write():
     assert price_turn("claude-opus-5-5", usage) == pytest.approx(4 + 0.20 + 8)
 
 
+def test_price_turn_prices_cache_writes_that_the_split_leaves_out_as_5m_writes():
+    split = {"ephemeral_1h_input_tokens": 1_000_000, "ephemeral_5m_input_tokens": 0}
+    assert price_turn("claude-opus-5-6", {"cache_creation_input_tokens": 3_000_000, "cache_creation": split}) == pytest.approx(8 + 2 * 5)
+
+
 def test_price_turn_unknown_model_is_free():
     assert price_turn("<synthetic>", {"output_tokens": 10}) == 0.0
     assert price_turn(None, {"output_tokens": 10}) == 0.0

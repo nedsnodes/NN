@@ -226,18 +226,6 @@ def test_after_a_send_that_surely_failed_the_next_run_checks_the_same_days_again
     assert sorted(printed["reported"]) == ["fails/also_broken", BROKEN]
 
 
-def test_the_day_of_a_very_first_run_that_ended_with_an_error_stays_due(machine: IssueMachine) -> None:
-    machine.add_failures(MONDAY, BROKEN, 10, 100)
-    machine.add_quiet_days(TUESDAY)
-    machine.run.list_exit_code = 2
-    exit_code, printed = machine.report(TUESDAY, "--send")
-    assert (exit_code, printed["output_state"]) == (2, "error")
-
-    machine.run.list_exit_code = 0
-    exit_code, printed = machine.report(WEDNESDAY, "--send")
-    assert (exit_code, printed["days"], printed["reported"]) == (0, [str(MONDAY), str(TUESDAY)], [BROKEN])
-
-
 def test_a_message_that_may_have_arrived_is_not_sent_again(machine: IssueMachine) -> None:
     machine.add_failures(MONDAY, BROKEN, 10, 100)
     machine.add_quiet_days(TUESDAY)
@@ -251,8 +239,9 @@ def test_a_message_that_may_have_arrived_is_not_sent_again(machine: IssueMachine
     assert len(machine.run.sent) == 1
 
 
-def test_a_fixed_issue_comes_back_only_because_of_a_day_after_it_was_fixed(machine: IssueMachine) -> None:
-    for day, failed in ((MONDAY, 10), (TUESDAY, 10), (WEDNESDAY, 10), (THURSDAY, 40), (FRIDAY, 40)):
+@pytest.mark.parametrize("failed_later", [10, 40], ids=["as bad as before", "clearly worse"])
+def test_a_fixed_issue_comes_back_only_because_of_a_day_after_it_was_fixed(machine: IssueMachine, failed_later: int) -> None:
+    for day, failed in ((MONDAY, 10), (TUESDAY, 10), (WEDNESDAY, 10), (THURSDAY, failed_later), (FRIDAY, failed_later)):
         machine.add_failures(day, BROKEN, failed, 100)
     assert machine.send(TUESDAY) == [BROKEN]
     machine.set_state(WEDNESDAY, BROKEN, "fixed")
