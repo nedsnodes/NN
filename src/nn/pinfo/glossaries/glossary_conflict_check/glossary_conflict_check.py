@@ -14,7 +14,7 @@ that you add or change. A mini-agent that fails or gives no usable answer is sta
 read both entries before you change one. In a test, a run missed about a third of the known conflicts, so clean is no proof. A run takes about a minute and costs about $0.20 at list prices.
 The output is one JSON object. Its conflicts have a verdict, the two entries with their names, place (glossary and
 section) and meaning, what_goes_wrong and fix. own_terms counts the terms of each section, without #tags, $states and
-file subtypes.
+file subtypes. cost_usd is null if the cost of a try isn't known, as after a timeout.
 """
 
 from __future__ import annotations
@@ -112,15 +112,17 @@ def read_answer(record: dict[str, Any], entries: Sequence[GlossaryEntry], only: 
 
 def find_conflicts(
     entries: Sequence[GlossaryEntry], only: Collection[int] | None, setup: MiniAgentSetup, home: Path, job_runner: JobRunner
-) -> tuple[list[Conflict] | None, float, str]:
-    """(the conflicts, or None if no try gave a usable answer; what the tries cost; why the last one failed)."""
+) -> tuple[list[Conflict] | None, float | None, str]:
+    """(the conflicts, or None if no try gave a usable answer; what the tries cost, or None if that isn't known of each; why the last one failed)."""
     text = read_prompt_file(SYSTEM_PROMPT_FILE) + "\n"
     pack = MiniAgentContextPack(text=text, sha256=hashlib.sha256(text.encode("utf-8")).hexdigest())
-    brief, cost, failure = build_brief(entries, only), 0.0, ""
+    brief, failure = build_brief(entries, only), ""
+    cost: float | None = 0.0
     for _ in range(TRIES):
         with tempfile.TemporaryDirectory(prefix="nn_glossary_conflict_check_") as empty:
             record = job_runner(setup, pack, brief, cwd=Path(empty), pack_dir=home / PACK_FOLDER)
-        cost += record.get("cost_usd") or 0.0
+        price = record.get("cost_usd")  # a run that timed out has none
+        cost = None if cost is None or price is None else cost + price
         try:
             return read_answer(record, entries, only), cost, ""
         except UnusableAnswerError as error:
@@ -161,7 +163,7 @@ def _run(
     if args.dry_run:
         return {"output_state": "planned", "entries": len(entries), "own_terms": count_own_terms(entries), "dry_run": True, "warnings": warnings}
     conflicts, cost, failure = find_conflicts(entries, only, read_mini_agent_setup(SETUP_FILE), home, job_runner)
-    result = {"entries": len(entries), "own_terms": count_own_terms(entries), "cost_usd": round(cost, 4), "warnings": warnings}
+    result = {"entries": len(entries), "own_terms": count_own_terms(entries), "cost_usd": None if cost is None else round(cost, 4), "warnings": warnings}
     if conflicts is None:
         reason = f"the mini-agent gave no usable answer in {TRIES} tries: {failure}. Run the same command again once. If it fails the same way, tell glossaries_manager."
         return {"output_state": "error", **result, "reasons": [reason]}
