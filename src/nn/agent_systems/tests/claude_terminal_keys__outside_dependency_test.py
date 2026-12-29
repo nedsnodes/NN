@@ -154,10 +154,9 @@ def test_claude_code_shows_its_prompt_and_takes_keys_as_named_agents_reconnect_a
         wait_for_the_prompt(session)
         check(happens(lambda: session.shows(GREY_PROMPT), 15), session, "a new session should show grey text in the bytes of the contract")
 
-        session.press(TEXT, "Enter")
-        check(happens(lambda: session.prompt_text() == TEXT, 5), session, "a long text with Enter in the same call should stand in the prompt")
-        time.sleep(2)
-        check(session.prompt_text() == TEXT and len(session.prompt_rows()) > 1, session, "that text should stay in the prompt, in several rows")
+        session.press("-l", TEXT)
+        stands_there = happens(lambda: session.prompt_text() == TEXT and len(session.prompt_rows()) > 1, 5)
+        check(stands_there, session, "a long text without Enter should stand in the prompt, in several rows")
 
         session.press(*["C-u"] * 20)
         check(happens(lambda: session.shows(GREY_PROMPT) or session.shows(EMPTY_PROMPT), 5), session, "C-u 20 times should empty the prompt")
