@@ -21,7 +21,7 @@ from nn.common.atomic_file_write__common import write_file_atomically
 from nn.common.nn_gdocs_run__common import NnGdocsError, run_nn_gdocs
 from nn.pinfo.prose_review.cold_read.run_cold_read.run_cold_read import FENCED_BLOCK_OR_LINE, HEADING_MARK, accepted_visible_text
 
-SNAPSHOTS_FOLDER = Path(".local/state/nn-agents/cold_reads")  # in the home folder, like the next one
+COLD_READ_SNAPSHOTS_FOLDER = Path(".local/state/nn-agents/cold_reads")  # in the home folder, like the next one
 NN_GDOCS = Path(".local/share/nn-gdocs-venv/bin/nn-gdocs")
 FIELDS_OF_A_READ = ("read_at", "text", "quick_read_at", "quick_read_text")  # one differs once another read, or the fixes made from one, came in
 WHOLE_READ_COMMAND = "uv run python -m nn.pinfo.prose_review.cold_read.run_cold_read --doc {doc} --account {account} --doc_change_list_file CHANGES.json"
@@ -35,13 +35,13 @@ class DocChange:
     """A doc that has changed a little since a reader last saw it."""
 
     title: str
-    text: str  # as check_cold_read gives it, and as the snapshot keeps it
+    text: str  # as check_cold_read gives it, and as the cold_read_snapshot keeps it
     old_text: str
     headings: frozenset[str]
     owner: str | None
     owner_problem: str | None  # why Drive didn't give the owner
-    snapshot_file: Path
-    snapshot: dict[str, Any]
+    cold_read_snapshot_file: Path
+    cold_read_snapshot: dict[str, Any]
     fetched_at: str
 
     def mark_headings(self, text: str) -> str:
@@ -73,8 +73,8 @@ def read_doc_change(doc: str, account: str, home: Path, runner: Runner) -> DocCh
         return {"output_state": "whole_read_due", "title": check["title"], "reasons": [reason]}
     if state != "changed_a_little":
         raise ValueError(f"nn-gdocs check_cold_read says {state} for {doc}: {'; '.join(check.get('reasons') or []) or 'it gave no reason'}")
-    snapshot_file = home / SNAPSHOTS_FOLDER / f"{check['doc_id']}.json"
-    snapshot = json.loads(snapshot_file.read_text(encoding="utf-8"))
+    cold_read_snapshot_file = home / COLD_READ_SNAPSHOTS_FOLDER / f"{check['doc_id']}.json"
+    snapshot = json.loads(cold_read_snapshot_file.read_text(encoding="utf-8"))
     page = nn_gdocs("read", check["doc_id"], "--link_addresses")  # without the tab of a URL: the text is that of all tabs
     return DocChange(
         title=check["title"],
@@ -83,8 +83,8 @@ def read_doc_change(doc: str, account: str, home: Path, runner: Runner) -> DocCh
         headings=find_headings(page),
         owner=page.get("owner"),
         owner_problem=page.get("drive_values_error"),
-        snapshot_file=snapshot_file,
-        snapshot=snapshot,
+        cold_read_snapshot_file=cold_read_snapshot_file,
+        cold_read_snapshot=snapshot,
         fetched_at=fetched_at,
     )
 
@@ -100,10 +100,10 @@ def find_headings(page: dict[str, Any]) -> frozenset[str]:
 
 
 def note_quick_read(change: DocChange) -> str | None:
-    """Note in the snapshot that a reader has seen the doc's text. Return a warning if that failed."""
+    """Note in the cold_read_snapshot that a reader has seen the doc's text. Return a warning if that failed."""
     try:
-        snapshot = json.loads(change.snapshot_file.read_text(encoding="utf-8"))
-        if any(snapshot.get(name) != change.snapshot.get(name) for name in FIELDS_OF_A_READ):
+        snapshot = json.loads(change.cold_read_snapshot_file.read_text(encoding="utf-8"))
+        if any(snapshot.get(name) != change.cold_read_snapshot.get(name) for name in FIELDS_OF_A_READ):
             return None  # its text is at least as new as ours
         snapshot.pop("quick_read_fixes_included", None)
         snapshot |= {
@@ -111,11 +111,9 @@ def note_quick_read(change: DocChange) -> str | None:
             "quick_read_at": change.fetched_at,
             "quick_read_session_id": os.environ.get("CLAUDE_CODE_SESSION_ID"),
         }
-        write_file_atomically(change.snapshot_file, json.dumps(snapshot, indent=1, ensure_ascii=False) + "\n", 0o600)
+        write_file_atomically(change.cold_read_snapshot_file, json.dumps(snapshot, indent=1, ensure_ascii=False) + "\n", 0o600)
     except (OSError, ValueError) as error:
-        return (
-            f"{change.snapshot_file} couldn't be updated: {error}. The findings are complete, but nn-gdocs check_cold_read will ask for this quick read again."
-        )
+        return f"{change.cold_read_snapshot_file} couldn't be updated: {error}. The findings are complete, but nn-gdocs check_cold_read will ask for this quick read again."
     return None
 
 
