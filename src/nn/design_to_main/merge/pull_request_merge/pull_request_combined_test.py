@@ -38,8 +38,8 @@ COMBINED_TEST_REPORT_GRACE_S = 15
 COMBINED_TEST_COMMANDS_PATH = Path(__file__).resolve().with_name("pull_request_combined_test_commands.json")
 COMBINED_TEST_NN_REPO = "nedsnodes/NN"
 COMBINED_TEST_SELECTOR = "python -m nn.test_systems.affected_tests_run"
-# Some command at the top of the repo must be one of these, or a PR could pass with no tests run.
-COMBINED_TEST_REQUIRED_COMMAND = re.compile(rf"uv run (--\S+ )*(pytest|{re.escape(COMBINED_TEST_SELECTOR)})( |$)")
+# Some command at the top of the repo must be one of these, or a PR could pass with no tests run. pytest --collect-only runs none.
+COMBINED_TEST_REQUIRED_COMMAND = re.compile(rf"uv run (--\S+ )*(pytest(?!.* --collect-only)|{re.escape(COMBINED_TEST_SELECTOR)})( |$)")
 
 Runner = Callable[..., subprocess.CompletedProcess]
 
