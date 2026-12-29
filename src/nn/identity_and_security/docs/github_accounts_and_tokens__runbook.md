@@ -80,7 +80,7 @@ Any agent may run this on ned-box. It asks agy whether Google still accepts the 
 
 - `signed_in`: Google accepts the sign-in.
 - `not_signed_in`: tell nn-leader, who asks the `user` to sign in again. Only the `user` can.
-- `no_answer`: agy couldn't tell, for example because it couldn't reach Google. Try again later.
+- step\_malfunctioned: agy couldn't tell, for example because it couldn't reach Google. Try again later.
 
 ## When You Change .github/workflows/
 

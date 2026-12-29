@@ -23,6 +23,7 @@ from nn.agent_systems.named_agents.named_agent_start import (
     main,
     start_named_agent,
 )
+from nn.agent_systems.tests.claude_terminals__common import RECONNECT_RECORD, api_error, type_line_to_go_on
 from nn.pinfo.prose_review.reader_report.reader_report__common import half_of_session
 
 
@@ -1917,8 +1918,8 @@ USER_TALK = {  # the file holds the texts that begin with KEPT, once each and in
 }  # fmt: skip
 
 
-@pytest.mark.parametrize("records", USER_TALK.values(), ids=USER_TALK)
-def test_after_a_session_with_a_note_the_file_holds_only_the_users_talk(box, start_and_read_prompt, records):
+def assert_the_file_holds_only_the_users_talk(box, start_and_read_prompt, records):
+    """The next start of an agent that left a note, after a session with these records."""
     written = "".join(json.dumps(record) + "\n" for record in records)
     transcript = box.write_transcript(OLD_ID, text=written)
     box.write_note(OLD_ID, NOTE)
@@ -1932,6 +1933,16 @@ def test_after_a_session_with_a_note_the_file_holds_only_the_users_talk(box, sta
     else:
         assert not box.dialog.exists() and str(box.dialog) not in text and str(transcript) in text
         assert any(re.search(r"\bdialog\b", line) and re.search(r"\b(no|not|nothing)\b|n't\b", line) for line in text.splitlines()), text
+
+
+@pytest.mark.parametrize("records", USER_TALK.values(), ids=USER_TALK)
+def test_after_a_session_with_a_note_the_file_holds_only_the_users_talk(box, start_and_read_prompt, records):
+    assert_the_file_holds_only_the_users_talk(box, start_and_read_prompt, records)
+
+
+def test_what_named_agents_reconnect_and_continue_types_is_not_the_users_talk(box, start_and_read_prompt):
+    records = [api_error(), RECONNECT_RECORD, types(type_line_to_go_on()), writes("GONE")]
+    assert_the_file_holds_only_the_users_talk(box, start_and_read_prompt, records)
 
 
 def assert_says_how_much_is_left_out(dialog, kept, gone):

@@ -2,9 +2,9 @@ Owner: agent_instructions_manager
 
 Parent: [agent\_instructions\_\_AA](../agent_instructions__AA.md)
 
-Read to use: [agent\_instructions\_\_AA](../agent_instructions__AA.md) · [agent\_instruction\_masters\_\_list](../agent_instruction_masters__list.md)
+To use or change agent\_instructions, read: [agent\_instructions\_\_AA](../agent_instructions__AA.md) · [agent\_instruction\_masters\_\_list](../agent_instruction_masters__list.md)
 
-Read to change: agent\_start\_docs\_\_HLD (Drive only) · [named\_agent\_lifecycle\_\_HLD](../../named_agents/docs/named_agent_lifecycle__HLD.md) · [merge\_\_HLD](../../../design_to_main/merge/docs/merge__HLD.md)
+To change how agent\_instructions itself works (its rules, code or tests), also read: agent\_start\_docs\_\_HLD (Drive only) · [named\_agent\_lifecycle\_\_HLD](../../named_agents/docs/named_agent_lifecycle__HLD.md) · [merge\_\_HLD](../../../design_to_main/merge/docs/merge__HLD.md)
 
 ---
 

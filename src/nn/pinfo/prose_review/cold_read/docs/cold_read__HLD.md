@@ -2,9 +2,9 @@ Owner: prose_review_system_manager
 
 Parent: [prose\_review\_\_AA](../../prose_review__AA.md)
 
-Read to use: [prose\_review\_\_AA](../../prose_review__AA.md)
+To use or change cold\_read, read: [prose\_review\_\_AA](../../prose_review__AA.md)
 
-Read to change: prose\_review\_\_contract (Drive only) · [mini\_agents\_\_HLD](../../../../agent_systems/mini_agents/docs/mini_agents__HLD.md)
+To change how cold\_read itself works (its rules, code or tests), also read: prose\_review\_\_contract (Drive only) · [mini\_agents\_\_HLD](../../../../agent_systems/mini_agents/docs/mini_agents__HLD.md)
 
 ---
 

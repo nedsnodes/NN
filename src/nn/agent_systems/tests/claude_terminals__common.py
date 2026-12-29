@@ -1,0 +1,341 @@
+"""Fake tmux terminals in which Claude Code sessions run, for the tests of named_agents_reconnect_and_continue and of what it types.
+
+They are built from section 18 of agent_systems__contract. The messaging sockets are real, and a fake answers every other program.
+What the contract forbids, such as keys into a terminal in which the user is writing, fails the test, even if the program catches the exception."""
+
+from __future__ import annotations
+
+import json
+import socket
+import subprocess
+import tempfile
+import uuid
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+
+NOW = datetime(2026, 12, 1, 18, tzinfo=UTC)  # the moment when a test's clock says 0
+MINUTE = 60
+RECONNECT = "/remote-control"
+END_OF_THE_LINE = "the user did not type it."
+NEVER = float("inf")
+EXIT_CODES = {"acted": 0, "would_act": 0, "nothing_to_do": 0, "error": 2}
+FIELDS = {"output_state", "dry_run", "changed", "reconnected", "continued", "waiting", "reasons", "warnings"}
+
+DEFAULT_COLOR, GREY = "\x1b[39m", "\x1b[38;5;240m"
+SIGN = "❯\N{NO-BREAK SPACE}"
+SCREEN_ABOVE = [f"{GREY}❯{DEFAULT_COLOR} An older message of the user's", "", "● An older answer.", "", "─" * 80]
+SCREEN_BELOW = ["─" * 80, "  ⏵⏵ bypass permissions on (shift+tab to cycle)"]
+SMALL_SCREEN = ["  An older answer.", "─" * 36, "  ⏵⏵ bypass permissions on"]  # a window of 36 by 3, which has no room for the prompt
+REDRAWN_AFTER = 0.4  # seconds from a change of the window's size
+MENU = ["● May I run this command?", "", "  1. Yes", "  2. No", "", "  Esc to cancel"]
+MENU_WITH_THE_SIGN = [*SCREEN_ABOVE, "May I run this command?", "", "❯ 1. Yes", "  2. No", "", "  Esc to cancel"]
+
+# What Claude Code writes when somebody types /remote-control
+RECONNECT_RECORD = {
+    "type": "system",
+    "subtype": "local_command",
+    "content": "<command-name>/remote-control</command-name>\n            <command-message>remote-control</command-message>\n            <command-args></command-args>",
+    "level": "info",
+    "isMeta": False,
+    "entrypoint": "cli",
+}
+
+
+def answer(text: str = "Done.", **fields) -> dict:
+    """The last line of a turn that ended in the ordinary way."""
+    message = {"role": "assistant", "model": "claude-opus-5-6", "stop_reason": "end_turn", "content": [{"type": "text", "text": text}]}
+    return {"type": "assistant", "isSidechain": False, "uuid": str(uuid.uuid4()), "message": message, **fields}
+
+
+def api_error(error: str = "rate_limit", **fields) -> dict:
+    """What Claude Code itself writes when a request fails, such as at the usage limit."""
+    usage = {"input_tokens": 0, "output_tokens": 0, "cache_creation_input_tokens": 0, "cache_read_input_tokens": 0}
+    content = [{"type": "text", "text": "You've hit your weekly limit · resets Dec 4, 3am (America/Los_Angeles)" if error == "rate_limit" else "API Error"}]
+    message = {"role": "assistant", "model": "<synthetic>", "stop_reason": "stop_sequence", "usage": usage, "content": content}
+    return {**answer(), "message": message, "error": error, "isApiErrorMessage": True, "apiErrorStatus": 429 if error == "rate_limit" else 500, **fields}
+
+
+def notification() -> dict:
+    content = "<task-notification>\n<task-id>b1</task-id>\n</task-notification>"
+    return {"type": "user", "isSidechain": False, "message": {"role": "user", "content": content}, "origin": {"kind": "task-notification"}}
+
+
+class Terminal:
+    """One session of Claude Code in a tmux session: its file, its transcript, its socket and its screen."""
+
+    def __init__(self, trial: ClaudeTerminals, name: str, number: int, records: list[dict], fields: dict) -> None:
+        self.trial, self.name, self.pane = trial, name, f"%{number}"
+        self.session_id = str(uuid.uuid4())
+        self.file = trial.paths.sessions_folder / f"{1_000 + number}.json"
+        self.transcript = trial.paths.claude_projects_folder / f"-home-someone-NN-worktrees-{name}" / f"{self.session_id}.jsonl"
+        self.transcript.parent.mkdir()
+        self.transcript.touch()
+        self.listener = socket.socket(socket.AF_UNIX)
+        path = trial.sockets / str(number)
+        self.listener.bind(str(path))
+        self.listener.listen(4096)
+        self.listener.setblocking(False)
+        self.record = {
+            "name": name, "sessionId": self.session_id, "status": "idle", "messagingSocketPath": str(path), "tmux": f"{name}:@{number}.{self.pane}",
+            "startedAt": trial.milliseconds(-60 * MINUTE), "bridgeSessionId": f"session_{number}",
+        }  # fmt: skip
+        self.change(**fields)
+        self.write(*(records or [answer()]))
+
+        self.prompt = ""  # the text that stands in the prompt
+        self.placeholder = ""  # the grey text that Claude Code shows while the prompt is empty
+        self.is_the_programs = False  # whether the program typed what stands in the prompt
+        self.menu: list[str] | None = None  # the whole screen while Claude Code asks something
+        self.in_mode = False
+        self.is_small = False  # whether the terminal that shows the window is too small for the prompt
+        self.enlarged_at: float | None = None  # when the program enlarged the window, or None if it has the size of that terminal
+        self.ignored_enters = 0.0
+        self.connects_after: float | None = 0.0  # seconds from the Enter of /remote-control, or None if it fails
+        self.works_on = False  # whether a line that it gets starts a turn, as with the real Claude Code
+        self.after_first_look: Callable[[], object] | None = None  # happens a second after the program first looks at the screen
+        self.typed: list[str] = []
+        self.sent: list[tuple[float, str]] = []
+
+    def change(self, **fields) -> None:
+        """Changes the session's file. A field that is set to ... goes away."""
+        self.record = {key: value for key, value in {**self.record, **fields}.items() if value is not ...}
+        self.file.write_text(json.dumps(self.record))
+
+    def write(self, *records: dict) -> None:
+        """Adds these records to the transcript."""
+        with self.transcript.open("a") as file:
+            file.writelines(json.dumps({"timestamp": self.trial.timestamp(), "sessionId": self.session_id, **record}) + "\n" for record in records)
+
+    def texts(self) -> list[str]:
+        """What was sent to Claude Code, in order."""
+        return [text for _, text in self.sent]
+
+    def rows(self) -> list[str]:
+        """The rows that the prompt takes up. A long line, such as the one to go on, has two."""
+        middle = self.prompt.rfind(" ", 0, len(self.prompt) // 2)
+        return [self.prompt[:middle], self.prompt[middle + 1 :]] if len(self.prompt) > 80 and middle > 0 else [self.prompt]
+
+    def has_room(self) -> bool:
+        return not self.is_small or (self.enlarged_at is not None and self.trial.clock >= self.enlarged_at + REDRAWN_AFTER)
+
+    def screen(self) -> str:
+        if not self.has_room():
+            return "\n".join(SMALL_SCREEN) + "\n"
+        if self.menu is not None:
+            return "\n".join(self.menu) + "\n"
+        color = GREY if self.record["status"] in ("busy", "waiting") else DEFAULT_COLOR
+        first, *more = self.rows()
+        shown = f"{GREY}{self.placeholder}{DEFAULT_COLOR}" if self.placeholder and not self.prompt else first
+        return "\n".join([*SCREEN_ABOVE, f"{color}{SIGN}{shown}", *(f"  {row}" for row in more), *SCREEN_BELOW]) + "\n"
+
+    def press(self, keys: list[str]) -> None:
+        """tmux send-keys with these arguments."""
+        assert self.record["status"] in ("idle", "shell") and not self.in_mode and self.menu is None and self.has_room(), (
+            f"{keys} into {self.name}, which can't take them"
+        )
+        assert not self.prompt or self.is_the_programs, f"{keys} into the prompt of {self.name}, in which the user is writing"
+        if keys[0] == "-l":
+            assert len(keys) == 2, keys
+            self.type(keys[1])
+            return
+        has_text = False
+        for key in keys:
+            if key == "C-u":
+                self.prompt = " ".join(self.rows()[:-1])
+            elif key == "Enter" and has_text:
+                self.prompt += "\n"
+            elif key == "Enter":
+                self.enter()
+            else:
+                self.type(key)
+                has_text = True
+
+    def type(self, text: str) -> None:
+        self.typed.append(text)
+        self.prompt += text
+        self.is_the_programs = True
+
+    def enter(self) -> None:
+        if self.ignored_enters > 0:
+            self.ignored_enters -= 1
+            return
+        if not self.prompt:
+            return
+        text, self.prompt = self.prompt, ""
+        self.sent.append((self.trial.clock, text))
+        if text.split()[0] == RECONNECT:
+            assert not self.record.get("bridgeSessionId"), f"{text} in {self.name}, which is connected"
+            if self.connects_after is not None:
+                self.trial.after(self.connects_after, self.connect)
+        elif self.works_on:
+            self.change(status="busy")
+
+    def connect(self) -> None:
+        self.change(bridgeSessionId=f"session_{uuid.uuid4().hex}")
+
+
+class ClaudeTerminals:
+    """A temporary machine with named agents' sessions. Use it through claude_terminals."""
+
+    def __init__(self, folder: Path, sockets: Path) -> None:
+        from nn.agent_systems.named_agents.named_agents_reconnect_and_continue import NamedAgentsReconnectAndContinuePaths
+
+        self.folder, self.sockets = folder, sockets
+        self.paths = NamedAgentsReconnectAndContinuePaths(
+            config=folder / "nn-agents.json", sessions_folder=folder / "sessions", claude_projects_folder=folder / "projects", state_folder=folder / "state"
+        )
+        self.paths.sessions_folder.mkdir()
+        self.paths.claude_projects_folder.mkdir()
+        self.agents: list[str] = []
+        self.write_config()
+        self.terminals: list[Terminal] = []
+        self.clock = 0.0
+        self.events: list[tuple[float, Callable[[], object]]] = []
+        self.commands: list[list[str]] = []
+        self.violations: list[str] = []
+        self.claude_exit_code = 0
+        self.claude_error: Exception | None = None
+        self.tmux_exit_code = 0
+        self.tmux_error: Exception | None = None
+        self.failing_tmux_command: str | None = None  # the only tmux command that fails, such as send-keys
+        self.enlarged: list[str] = []  # the sessions whose windows the program enlarged
+
+    # --- setting things up
+
+    def write_config(self) -> None:
+        self.paths.config.write_text(json.dumps({"folder_id": "FOLDER", "agents": {name: {"github_account": "nn-claude"} for name in self.agents}}))
+
+    def add(self, name: str, *records: dict, in_config: bool = True, **fields) -> Terminal:
+        """A live session with this name. Its transcript has these records, or else an ordinary answer. fields go into its file."""
+        if in_config:
+            self.agents.append(name)
+            self.write_config()
+        self.terminals.append(Terminal(self, name, len(self.terminals) + 1, list(records), fields))
+        return self.terminals[-1]
+
+    def milliseconds(self, seconds: float) -> int:
+        """Unix time in milliseconds, this long after the test's clock said 0."""
+        return round((NOW.timestamp() + seconds) * 1000)
+
+    def timestamp(self) -> str:
+        moment = NOW + timedelta(seconds=getattr(self, "clock", 0.0))
+        return moment.isoformat(timespec="milliseconds").replace("+00:00", "Z")
+
+    # --- time
+
+    def after(self, seconds: float, event: Callable[[], object]) -> None:
+        if seconds == 0:
+            event()
+        else:
+            self.events.append((self.clock + seconds, event))
+
+    def sleep(self, seconds: float) -> None:
+        end = self.clock + seconds
+        while due := [event for event in self.events if event[0] <= end]:
+            first = min(due, key=lambda event: event[0])
+            self.events.remove(first)
+            self.clock = max(self.clock, first[0])
+            first[1]()
+        self.clock = end
+        for terminal in self.terminals:  # so that no session's queue of connections fills up
+            try:
+                while True:
+                    terminal.listener.accept()[0].close()
+            except OSError:  # nobody is waiting, or a test closed the socket
+                pass
+
+    # --- the programs
+
+    def run(self, command, **_options):
+        command = [str(part) for part in command]
+        self.commands.append(command)
+        try:
+            return self.respond(command)
+        except AssertionError as error:
+            self.violations.append(str(error) or repr(command))
+            raise
+
+    def respond(self, command: list[str]):
+        program = Path(command[0]).name
+        if program == "claude" and "-p" in command:
+            if self.claude_error:
+                raise self.claude_error
+            return subprocess.CompletedProcess(command, self.claude_exit_code, "" if self.claude_exit_code else "OK\n", "")
+        assert program == "tmux", f"the contract lists no such command: {command}"
+        if self.tmux_error:
+            raise self.tmux_error
+        if self.tmux_exit_code or command[1] == self.failing_tmux_command:
+            return subprocess.CompletedProcess(command, self.tmux_exit_code or 1, "", "no server running")
+        return subprocess.CompletedProcess(command, 0, self.tmux(command[1:]), "")
+
+    def tmux(self, arguments: list[str]) -> str:
+        panes = {terminal.pane: terminal for terminal in self.terminals}
+        match arguments:
+            case ["display-message", "-p", "-t", pane, "#{pane_in_mode}"] if pane in panes:
+                return "1\n" if panes[pane].in_mode else "0\n"
+            case ["capture-pane", "-e", "-p", "-t", pane] if pane in panes:
+                terminal = panes[pane]
+                if terminal.after_first_look:
+                    self.after(1, terminal.after_first_look)
+                    terminal.after_first_look = None
+                return terminal.screen()
+            case ["resize-window", "-t", pane, "-x", "160", "-y", "50"] if pane in panes:
+                panes[pane].enlarged_at = self.clock
+                self.enlarged.append(panes[pane].name)
+                return ""
+            case ["set-option", "-w", "-u", "-t", pane, "window-size"] if pane in panes:
+                panes[pane].enlarged_at = None
+                return ""
+            case ["send-keys", "-t", pane, *keys] if pane in panes and keys:
+                panes[pane].press(keys)
+                return ""
+        raise AssertionError(f"the contract lists no such tmux command: {arguments}")
+
+    # --- running it
+
+    def check(self, minute: float | None = None, *, dry_run: bool = False) -> dict:
+        """Runs the program, at this minute of the test's clock or right away. Checks what holds for every run."""
+        from nn.agent_systems.named_agents.named_agents_reconnect_and_continue import run_named_agents_reconnect_and_continue
+
+        if minute is not None:
+            assert minute * MINUTE >= self.clock
+            self.sleep(minute * MINUTE - self.clock)
+        typed_before = sum(len(terminal.typed) for terminal in self.terminals)
+        result = run_named_agents_reconnect_and_continue(self.paths, NOW + timedelta(seconds=self.clock), dry_run=dry_run, run=self.run, sleep=self.sleep)
+        assert self.violations == []
+        assert result.keys() >= FIELDS and result["exit_code"] == EXIT_CODES[result["output_state"]] and result["dry_run"] is dry_run, result
+        typed = sum(len(terminal.typed) for terminal in self.terminals) > typed_before
+        if not dry_run:
+            assert result["changed"] is typed and (result["output_state"] in ("error", "acted" if typed else "nothing_to_do")), result
+        assert [terminal.name for terminal in self.terminals if terminal.is_the_programs and terminal.prompt] == []  # the program left nothing there
+        assert [terminal.name for terminal in self.terminals if terminal.enlarged_at is not None] == []  # each window has its size back
+        return result
+
+    def claude_runs(self) -> int:
+        return sum(Path(command[0]).name == "claude" for command in self.commands)
+
+    def sent(self) -> dict[str, list[str]]:
+        """What each session got, without those that got nothing."""
+        return {terminal.name: terminal.texts() for terminal in self.terminals if terminal.sent}
+
+
+@contextmanager
+def claude_terminals() -> Iterator[ClaudeTerminals]:
+    with tempfile.TemporaryDirectory() as folder, tempfile.TemporaryDirectory() as sockets:  # a socket's path must be short, and pytest's tmp_path may not be
+        trial = ClaudeTerminals(Path(folder), Path(sockets))
+        try:
+            yield trial
+        finally:
+            for terminal in trial.terminals:
+                terminal.listener.close()
+
+
+def type_line_to_go_on() -> str:
+    """The line that named_agents_reconnect_and_continue types into a session that the usage limit stopped, from a run of it."""
+    with claude_terminals() as trial:
+        stopped = trial.add("trial", api_error())
+        trial.check()
+        [line] = stopped.texts()
+        return line

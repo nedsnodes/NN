@@ -11,6 +11,7 @@ It is a helper of named_agent_start and named_agent_park, not a command.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import re
 import sys
@@ -20,12 +21,14 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 
+from nn.agent_systems.named_agents.named_agent_context_handoff_hook import read_assistant_entries_from_end
 from nn.common.atomic_file_write__common import write_file_atomically
 
 # A resumed session that dies this soon would probably die again, so the next start is fresh.
 RESUME_MIN_LIFETIME_S = 600
 # What claude -p writes, as for a mini-agent. A terminal session has "cli", and one in the desktop app "claude-desktop".
 PROGRAM_ENTRYPOINT = "sdk-cli"
+FIRST_TAIL_BYTES = 1 << 18  # of a transcript, which can have tens of megabytes: enough for the last answer, unless long lines follow it
 
 
 class NothingToResumeError(Exception):
@@ -106,6 +109,20 @@ def was_started_by_program(transcript: Path) -> bool:
     except OSError:
         pass
     return False
+
+
+def find_usage_limit_line(transcript: Path) -> str | None:
+    """An ID of the agent's last line in its transcript if that line is the usage limit's error, else None. Raises OSError or ValueError if the file can't be read."""
+    size = transcript.stat().st_size
+    tail_bytes = FIRST_TAIL_BYTES
+    while (entry := next(read_assistant_entries_from_end(transcript, tail_bytes), None)) is None and tail_bytes < size:
+        tail_bytes *= 8
+    if entry is None:
+        with transcript.open("rb") as file:
+            if first_line := file.readline():
+                json.loads(first_line)  # raises if this is no transcript
+        return None
+    return hashlib.sha256(json.dumps(entry, sort_keys=True).encode()).hexdigest() if entry.get("error") == "rate_limit" else None
 
 
 def plan_session(record: Path, claude_projects_folder: Path, *, fresh: bool = False) -> SessionPlan:

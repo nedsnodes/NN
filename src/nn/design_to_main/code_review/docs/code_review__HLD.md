@@ -2,9 +2,9 @@ Owner: code_review_system_manager
 
 Parent: [code\_review\_\_AA](../code_review__AA.md)
 
-Read to use: [code\_review\_\_AA](../code_review__AA.md) · [code\_review\_\_runbook](./code_review__runbook.md)
+To use or change code\_review, read: [code\_review\_\_AA](../code_review__AA.md) · [code\_review\_\_runbook](./code_review__runbook.md)
 
-Read to change: code\_review\_\_contract (Drive only) · [merge\_\_HLD](../../merge/docs/merge__HLD.md) · [mini\_agents\_\_HLD](../../../agent_systems/mini_agents/docs/mini_agents__HLD.md)
+To change how code\_review itself works (its rules, code or tests), also read: code\_review\_\_contract (Drive only) · [merge\_\_HLD](../../merge/docs/merge__HLD.md) · [mini\_agents\_\_HLD](../../../agent_systems/mini_agents/docs/mini_agents__HLD.md)
 
 ---
 
