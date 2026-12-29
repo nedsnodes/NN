@@ -8,6 +8,8 @@ from urllib.parse import urlparse
 
 import httpx
 
+from nn_gdocs import log_unusual_event
+
 _ALLOWLISTED_API_STATUSES: set[str] = {
     "INVALID_ARGUMENT",
     "FAILED_PRECONDITION",
@@ -42,25 +44,32 @@ _ALLOWLISTED_API_REASONS: set[str] = {
 }
 # Drive gives its rate limit as HTTP 403 with one of these reasons. Its limits for a day and for sharing have other reasons.
 _RATE_LIMIT_403_REASONS = frozenset({"rateLimitExceeded", "userRateLimitExceeded", "RATE_LIMIT_EXCEEDED"})
+_IS_LOGGED = "nn_gdocs_is_logged"  # in the extensions of an answer that has its unusual event, because an answer is looked at several times
 
 
 def _api_error(resp: httpx.Response) -> dict[str, Any]:
     """The error object in Google's answer, or an empty dict if the answer holds none."""
     try:
         body = resp.json()
-    except ValueError:
+    except ValueError as error:
+        if _IS_LOGGED not in resp.extensions:
+            resp.extensions[_IS_LOGGED] = True
+            log_unusual_event("7ed1703aa5ffe913c510acc4de942eb4", "warning", "Google's answer to a refused request isn't JSON", error, status=resp.status_code)
         return {}
     err = body.get("error") if isinstance(body, dict) else None
     return err if isinstance(err, dict) else {}
 
 
-def _api_error_reason(resp: httpx.Response) -> str | None:
-    """The first allowlisted reason in Google's answer: Drive's own (errors) before the general one (details)."""
+def _api_error_reasons(resp: httpx.Response) -> list[str]:
+    """The reasons in Google's answer, also those that aren't allowlisted: Drive's own (errors) before the general ones (details)."""
     err = _api_error(resp)
-    for item in [*(err.get("errors") or []), *(err.get("details") or [])]:
-        if isinstance(item, dict) and item.get("reason") in _ALLOWLISTED_API_REASONS:
-            return str(item["reason"])
-    return None
+    items = [*(err.get("errors") or []), *(err.get("details") or [])]
+    return [item["reason"] for item in items if isinstance(item, dict) and isinstance(item.get("reason"), str)]
+
+
+def _api_error_reason(resp: httpx.Response) -> str | None:
+    """The first allowlisted reason in Google's answer."""
+    return next((reason for reason in _api_error_reasons(resp) if reason in _ALLOWLISTED_API_REASONS), None)
 
 
 def _is_rate_limit(resp: httpx.Response) -> bool:

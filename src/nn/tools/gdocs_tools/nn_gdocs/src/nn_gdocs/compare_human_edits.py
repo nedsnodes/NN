@@ -7,6 +7,7 @@ from collections import Counter
 from dataclasses import dataclass
 from typing import Any
 
+from nn_gdocs import log_unusual_event
 from nn_gdocs.human_edits_doc_snapshot__common import AnswerEntry, DocSnapshot
 
 
@@ -39,7 +40,8 @@ def _version_delta(prev_version: str | None, curr_version: str | None) -> int | 
         return None
     try:
         return int(curr_version) - int(prev_version)
-    except ValueError:
+    except ValueError as error:
+        log_unusual_event("f19aede04c168dabdf35e74bd97e5f27", "unexpected", "A version that Drive gives for a doc isn't a number", error)
         return None
 
 

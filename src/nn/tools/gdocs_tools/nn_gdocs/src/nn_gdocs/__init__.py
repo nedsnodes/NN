@@ -3,13 +3,18 @@
 import atexit
 import gc
 
-__all__ = ["__version__"]
+__all__ = ["__version__", "log_unusual_event"]
 __version__ = "0.1.0"
 
 atexit.register(gc.freeze)  # this and the next lines as in nn/__init__.py
 
+
+def log_unusual_event(*_arguments: object, **_values: object) -> None:
+    """Stands in for the real one if the log can't be loaded."""
+
+
 try:
-    from nn_gdocs.program_run_log__common import log_this_run
+    from nn_gdocs.program_run_log__common import log_this_run, log_unusual_event
 
     log_this_run()
 except Exception:  # noqa: BLE001, S110

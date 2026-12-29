@@ -23,6 +23,7 @@ from typing import Any, Literal, Self
 
 import httpx
 
+from nn_gdocs import log_unusual_event
 from nn_gdocs.agent_oauth_tokens import load_credentials, resolve_account
 from nn_gdocs.agent_written_lines__common import keep_agent_edit, note_agent_write, read_before_watched_edit
 from nn_gdocs.build_insertion__common import _body_start_after_first_hr, build_append_requests, build_insertion, build_replace_all_requests, split_append
@@ -56,6 +57,7 @@ from nn_gdocs.doc_text_index import body_end_index, body_ends_in_link, build_cha
 from nn_gdocs.export_doc_markdown import render_accepted_markdown
 from nn_gdocs.find_new_suggestions__common import _suggestion_spans, suggestion_ids_at
 from nn_gdocs.google_api_errors import (
+    _api_error_reasons,
     _is_precondition_refusal,
     _is_rate_limit,
     _is_revision_mismatch_response,
@@ -328,14 +330,6 @@ class GoogleDocsClient:
         if resp.status_code >= 400:
             raise RuntimeError(_safe_api_error_message(operation, resp))
         return resp.json() if resp.content else {}
-
-    def _request_text(self, method: str, url: str, *, operation: str, **kwargs: Any) -> str:
-        resp = self._send(method, url, operation=operation, **kwargs)
-        if resp.status_code == 404:
-            raise ApiNotFoundError(_not_found_message(operation, resp, url, self.account))
-        if resp.status_code >= 400:
-            raise RuntimeError(_safe_api_error_message(operation, resp))
-        return resp.text
 
     def _resolve_doc_and_tab(self, doc_id_or_url: str, tab_id: str | None) -> tuple[str, str | None, bool]:
         doc_id, url_tab = extract_doc_and_tab(doc_id_or_url)
@@ -1261,8 +1255,28 @@ class GoogleDocsClient:
         )
 
     def export_html(self, doc_id: str) -> str:
-        """Drive's HTML export of a doc: all its tabs with their links, without pending suggestions."""
-        return self._request_text("GET", f"{DRIVE_API}/{doc_id}/export", operation="drive.files.export", params={"mimeType": "text/html"})
+        """Drive's HTML export of a doc: all its tabs with their links, without pending suggestions.
+
+        The callers take every failure for Drive's refusal of a doc with big pictures and go on in another way, so any other failure is logged here.
+        """
+        operation = "drive.files.export"
+        url = f"{DRIVE_API}/{doc_id}/export"
+        resp: httpx.Response | None = None
+        try:
+            resp = self._send("GET", url, operation=operation, params={"mimeType": "text/html"})
+            if resp.status_code == 404:
+                raise ApiNotFoundError(_not_found_message(operation, resp, url, self.account))
+            if resp.status_code >= 400:
+                raise RuntimeError(_safe_api_error_message(operation, resp))
+        except (RuntimeError, httpx.HTTPError) as error:
+            reasons = _api_error_reasons(resp) if resp is not None else []
+            if "exportSizeLimitExceeded" not in reasons:
+                values: dict[str, Any] = {"status": resp.status_code} if resp is not None else {}
+                if reasons:
+                    values["reason"] = reasons[0]
+                log_unusual_event("0a35f176ff8addbbb4b36ce0c2dc0fc1", "warning", "Drive's HTML export of a doc failed", error, **values)
+            raise
+        return resp.text
 
     def export_revision_docx(self, doc_id: str, revision: dict[str, Any]) -> bytes:
         """The .docx export of a revision that list_revisions gave with its export links: all tabs, with pending suggestions as tracked changes."""
