@@ -128,6 +128,7 @@ def test_strip_heredocs_keeps_opening_line_drops_body():
         ("Bash", {"command": "cat > ~/Library/LaunchAgents/com.x.plist <<EOF\n<plist/>\nEOF"}, ["settings, keys or schedules written"]),
         ("Write", {"file_path": "/home/u/.ssh/authorized_keys", "content": "ssh-ed25519 AAA"}, ["settings, keys or schedules written"]),
         ("Write", {"file_path": "/tmp/probe.py", "content": "c.files().delete(fileId=x)"}, ["Drive trash or delete"]),
+        ("Edit", {"file_path": "/tmp/probe.py", "old_string": "pass", "new_string": "c.files().delete(fileId=x)"}, ["Drive trash or delete"]),
         (
             "Bash",
             {

@@ -24,14 +24,16 @@ from __future__ import annotations
 
 import argparse
 import json
-import os
 import subprocess
 import sys
-import tempfile
 import time
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
+
+from nn.common.atomic_file_write__common import write_file_atomically
+from nn.common.command_frame__common import ToolArgumentParser, print_tool_output
+from nn.common.json_file__common import read_JSON_file
 
 END_TO_END_TEST_TIMER_TOOL_NAME = "end_to_end_test_timer_run"
 END_TO_END_TEST_TIMER_EXIT_CODES = {"not_due": 0, "due": 0, "passed": 0, "not_passed": 1}
@@ -77,27 +79,13 @@ class EndToEndTestTimerError(Exception):
 def read_end_to_end_test_timer_state(path: Path) -> dict:
     if not path.exists():
         return {}
+    what_to_do = "it isn't overwritten. Fix or delete it, and every suite runs once on its next tick"
     try:
-        state = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, ValueError) as error:
-        raise EndToEndTestTimerError(
-            f"can't read {path} ({error}); it isn't overwritten. Fix or delete it, and every suite runs once on its next tick"
-        ) from error
-    if not isinstance(state, dict):
-        raise EndToEndTestTimerError(f"{path} holds a JSON {type(state).__name__}, not an object; fix or delete it")
-    return state
-
-
-def write_end_to_end_test_timer_state(path: Path, state: dict) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    handle, temporary = tempfile.mkstemp(dir=path.parent, prefix=f".{path.name}.")
-    try:
-        with os.fdopen(handle, "w", encoding="utf-8") as file:
-            json.dump(state, file, indent=2)
-        os.replace(temporary, path)
-    except BaseException:
-        Path(temporary).unlink(missing_ok=True)
-        raise
+        return read_JSON_file(path, dict, what_to_do)
+    except OSError as error:
+        raise EndToEndTestTimerError(f"can't read {path} ({error}); {what_to_do}") from error
+    except (ValueError, TypeError) as error:
+        raise EndToEndTestTimerError(str(error)) from error
 
 
 def git(paths: EndToEndTestTimerPaths, run: Runner, *arguments: str) -> str:
@@ -167,18 +155,19 @@ def run_end_to_end_test_timer(paths: EndToEndTestTimerPaths, run: Runner, clock:
         if outcome == "pass":
             record["last_passed_sha"] = main_sha
         state[suite.name] = record
-        write_end_to_end_test_timer_state(paths.state, state)
+        write_file_atomically(paths.state, json.dumps(state, indent=2) + "\n", 0o600)
         if outcome == "pass" and output["output_state"] == "not_due":
             output["output_state"] = "passed"
         elif outcome != "pass":
             output["output_state"] = "not_passed"
+            output["reasons"].append(f"{suite.name} reported {outcome}: {'; '.join(result.get('reasons', []))}")
     return output
 
 
 def build_end_to_end_test_timer_run_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(
+    parser = ToolArgumentParser(
+        tool_name=END_TO_END_TEST_TIMER_TOOL_NAME,
         prog=f"uv run --project ~/NN python -m nn.test_systems.{END_TO_END_TEST_TIMER_TOOL_NAME}",
-        allow_abbrev=False,
         description=(
             "Exit 0 if no suite was due or every suite that ran passed, 1 if a suite ran and didn't pass, 2 if it "
             "couldn't decide. Runs each end_to_end_test suite that is due (a new main SHA touching its paths, or weekly)."
@@ -186,14 +175,6 @@ def build_end_to_end_test_timer_run_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument("--dry-run", action="store_true", help="fetch and report which suites are due; run nothing, record nothing")
     return parser
-
-
-def print_end_to_end_test_timer_output(output: dict, summary: str | None = None) -> int:
-    if summary is not None:
-        print(f"{END_TO_END_TEST_TIMER_TOOL_NAME}: {' '.join(summary.split())}", file=sys.stderr)
-    json.dump(output, sys.stdout, indent=2)
-    sys.stdout.write("\n")
-    return END_TO_END_TEST_TIMER_EXIT_CODES.get(output["output_state"], 2)
 
 
 def main(
@@ -207,12 +188,10 @@ def main(
     try:
         output = run_end_to_end_test_timer(paths or EndToEndTestTimerPaths(), run, clock, python, dry_run=args.dry_run)
     except EndToEndTestTimerError as error:
-        return print_end_to_end_test_timer_output({"output_state": "error", "changed": None, "reasons": [str(error)]}, f"error: {error}")
+        output = {"output_state": "error", "changed": None, "reasons": [str(error)]}
     except Exception as error:  # noqa: BLE001 - the required top-level catch
-        reason = f"unexpected {type(error).__name__}: {error}"
-        return print_end_to_end_test_timer_output({"output_state": "error", "changed": None, "reasons": [reason]}, f"error: {reason}")
-    summary = None if output["output_state"] in ("not_due", "due", "passed") else f"{output['output_state']}: {json.dumps(output['suites'])}"
-    return print_end_to_end_test_timer_output(output, summary)
+        output = {"output_state": "error", "changed": None, "reasons": [f"unexpected {type(error).__name__}: {error}"]}
+    return print_tool_output(END_TO_END_TEST_TIMER_TOOL_NAME, output, END_TO_END_TEST_TIMER_EXIT_CODES)
 
 
 if __name__ == "__main__":
