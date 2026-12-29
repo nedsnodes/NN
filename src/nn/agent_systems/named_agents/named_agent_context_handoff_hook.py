@@ -118,8 +118,17 @@ def context_tokens_or_none(transcript: Path) -> int | None:
     """Context in use at the transcript's last main-thread assistant entry, or None if it has none yet."""
     if not transcript.exists():
         return None  # a session's first prompt comes before its transcript file
+    for entry in read_assistant_entries_from_end(transcript, TRANSCRIPT_TAIL_BYTES):
+        tokens = count_context_tokens((entry.get("message") or {}).get("usage") or {})
+        if tokens:
+            return tokens
+    return None
+
+
+def read_assistant_entries_from_end(transcript: Path, tail_bytes: int) -> Iterator[dict]:
+    """The main-thread assistant entries in the last tail_bytes of the transcript, last one first."""
     with transcript.open("rb") as file:
-        file.seek(max(0, transcript.stat().st_size - TRANSCRIPT_TAIL_BYTES))
+        file.seek(max(0, transcript.stat().st_size - tail_bytes))
         lines = file.read().splitlines()
     for line in reversed(lines):
         if b'"assistant"' not in line:
@@ -128,12 +137,8 @@ def context_tokens_or_none(transcript: Path) -> int | None:
             entry = json.loads(line)
         except ValueError:
             continue  # the first line of the tail is usually cut
-        if entry.get("type") != "assistant" or entry.get("isSidechain"):
-            continue
-        tokens = count_context_tokens((entry.get("message") or {}).get("usage") or {})
-        if tokens:
-            return tokens
-    return None
+        if isinstance(entry, dict) and entry.get("type") == "assistant" and not entry.get("isSidechain"):
+            yield entry
 
 
 def reminder_or_none(hook_input: dict, project_dir: Path, worktrees_folder: Path, state_folder: Path) -> str | None:

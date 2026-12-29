@@ -27,6 +27,8 @@ class ColdReadTarget:
     tab_id: str | None = None  # the tab of the Google Doc that text is from
     before_rule: str | None = None  # what stands above a Google Doc's first horizontal rule, as nn-gdocs gave it. text has this part too, but not the rule
     suggested: tuple[tuple[int, int], ...] = ()  # where text is only suggested, as (start, end); empty where a deletion is suggested
+    owner: str | None = None  # whose glossary the readers get beside NN_glossary
+    owner_problem: str | None = None  # why nn-gdocs couldn't tell the owner
 
 
 def clean_anchor(anchor: object) -> str:

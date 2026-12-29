@@ -2,7 +2,7 @@ Owner: pinfo_manager
 
 Parent: [docs\_system\_\_AA](../docs_system__AA.md)
 
-Read to use: [pinfo\_\_runbook](../../docs/pinfo__runbook.md) · [AA\_writing\_\_runbook](./AA_writing__runbook.md) · [runbook\_writing\_\_runbook](./runbook_writing__runbook.md)
+To use or change docs\_system, read: [pinfo\_\_runbook](../../docs/pinfo__runbook.md) · [AA\_writing\_\_runbook](./AA_writing__runbook.md) · [runbook\_writing\_\_runbook](./runbook_writing__runbook.md)
 
 ---
 
@@ -20,7 +20,7 @@ A design is read by someone who is about to change the system, or to review or t
 
 1. Choose the place. Look first for a design that covers the system, and extend it. If there is none, make it a section in the `__HLD` of the system above it, up to about 500 words. If it is longer, or grows longer later, or that system has no `__HLD`, make an `__HLD` of its own. To make a new page, create the Google Doc as [gdocs\_tools\_\_runbook](../../../tools/gdocs_tools/docs/gdocs_tools__runbook.md) says, give it the header that [docs\_system\_\_AA](../docs_system__AA.md), section 5, describes, link to it from its parent page, and ask docs\_manager to add it to the export to Git.
 2. Collect what is true today. Read the code, the messages and the pages about the system. Check each statement that you take over from a page against the code. Where pages and code say different things, ask the manager which is meant, because the code may have a bug, and have the other put right. If the code is wrong, the design says what is meant, and under "Not built yet" that the code doesn't do it yet. Reasons and plans can't be checked in the code, so ask whoever wrote them if you doubt them. If the system isn't built yet, collect what it must do from whoever asked for it, and leave out the checks against the code.
-3. Write a title in normal words, then one or two sentences: who should read the page, what is built and what isn't yet, and which page is enough for someone who only uses the system. In the header, the system's `__AA` stands in the line for users, and its contract and the designs it depends on stand in the line for those who change the system ([docs\_system\_\_AA](../docs_system__AA.md), section 5, has the wording of both). Don't link its test plan there: the system's manager and coder never read it. Leave out a header line that would have no links. A section in the design of another system gets a heading, and no title or header lines of its own.
+3. Write a title in normal words, then one or two sentences: who should read the page, what is built and what isn't yet, and which page is enough for someone who only uses the system. In the header, the system's `__AA` stands in the line for each `subsystem_consumer`, and its contract and the designs it depends on stand in the line for those who change the system ([docs\_system\_\_AA](../docs_system__AA.md), section 5, has the wording of both). Don't link its test plan there: the system's manager and coder never read it. Leave out a header line that would have no links. A section in the design of another system gets a heading, and no title or header lines of its own.
 4. Next on the page, before any detail, answer three questions in this order:
    - What is the job, or the rule?
    - What makes it happen without anyone remembering it? Name the hook, timer, check or message. If the answer is "an agent has to remember", the design has a gap: say so on the page, under "Not built yet", with what would close it, if you know.

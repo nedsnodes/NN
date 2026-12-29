@@ -430,6 +430,13 @@ def codex(tmp_path, capsys) -> Setting:
     return Setting(CODEX, tmp_path, capsys)
 
 
+@pytest.mark.parametrize(("answers", "models"), [([answer()], "gpt-6.2-sol"), ([answer("approve", finding()), answer()], "gpt-6.2-sol, then gpt-6.3-astra")])
+def test_the_posted_review_names_only_the_models_that_ran(codex, answers, models):
+    github = codex.github()
+    assert codex.run(github, codex.reviewers(answers))[0] == 0
+    assert f"by codex ({models}) on" in github.posts[0]["body"]
+
+
 def test_codexs_second_answer_is_the_one_posted(codex):
     github = codex.github()
     reviewers = codex.reviewers([answer("request_changes", finding("blocking", summary="A wrong guess.")), answer(summary="Checked.")])

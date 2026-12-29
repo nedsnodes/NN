@@ -17,6 +17,7 @@ import pytest
 
 from nn.pinfo.prose_review.cold_read.run_cold_read.run_cold_read import run_cold_read_cli
 from nn.pinfo.prose_review.cold_read.run_cold_read.tests.repo_copy_run__common import names, says_not_to_run_again
+from nn.pinfo.prose_review.tests.glossaries_list__common import TERMS, meaning
 from nn.pinfo.prose_review.tests.live_glossary__common import (
     DELETED_ROW,
     GLOSSARY_CALL,
@@ -85,6 +86,7 @@ class Tool:
         self.check = {"output_state": "never", "doc_id": "DOC9", "revision_id": "REV", "text": TEXT, "fingerprint": "v1:abc"}
         self.check_exit = 1
         self.glossary_failure = None  # or how the read of the live glossary fails
+        self.more_glossaries = {}  # by ID: what nn-gdocs gives for the glossaries besides NN_glossary
         self.err = ""
         self.commands, self.timeouts, self.cwds, self.started, self.briefs = [], [], [], [], {}
         self.while_reading = lambda: None
@@ -99,6 +101,9 @@ class Tool:
         assert kwargs["capture_output"] and kwargs["text"] and not kwargs["check"]
         if cmd[3:] == GLOSSARY_CALL:
             return nn_gdocs_result(cmd, self.glossary_failure or live_glossary())
+        if cmd[4] in self.more_glossaries:
+            assert cmd[3:] == ["read", cmd[4], "--link_addresses"] and kwargs["timeout"] == 5
+            return nn_gdocs_result(cmd, self.more_glossaries[cmd[4]])
         if "check_cold_read" in cmd:
             return nn_gdocs_result(cmd, self.check, self.check_exit)
         return nn_gdocs_result(cmd, self.read)
@@ -128,6 +133,7 @@ class Tool:
             pack_dir=self.tmp_path / "packs",
             snapshots_dir=self.snapshots,
             rounds_log=self.rounds,
+            home=self.tmp_path / "home",
         )
 
     def run(self, *argv, records=None):
@@ -719,6 +725,62 @@ def test_the_glossary_is_the_live_one_or_else_the_checkouts(tool, failure, optio
     else:
         assert all(meaning in brief for meaning in LIVE_MEANINGS.values()) and checkout_texts_in(brief) == []
         assert not [part for part in (*DELETED_ROW, "SUGGESTED", "example.com", "|  |") if part in brief]
+
+
+NN, WALRUS, HERON = "NN_glossary", "walrus__glossary", "heron__glossary"
+TOO_SLOW = subprocess.TimeoutExpired("nn-gdocs", 5)
+
+
+@pytest.mark.parametrize(
+    ("source", "owner", "argv", "failing", "got"),
+    [
+        pytest.param("doc", "walrus_test_manager", [], {}, {NN: "Live", WALRUS: "Live"}, id="a doc's owner"),
+        pytest.param("doc", "walrus_test_manager", ["--zero_context"], {}, {}, id="zero_context"),
+        pytest.param("doc", None, [], {}, {NN: "Live"}, id="a doc without an owner"),
+        pytest.param("doc", "crab_manager", [], {}, {NN: "Live"}, id="an owner without a glossary"),
+        pytest.param("file", "walrus_manager", [], {}, {NN: "Live", WALRUS: "Live"}, id="a file's Owner line"),
+        pytest.param("file", None, [], {}, {NN: "Live", HERON: "Live"}, id="a file without an Owner line: the agent"),
+        pytest.param("doc", "walrus_manager", [], {WALRUS: TOO_SLOW}, {NN: "Live", WALRUS: "File"}, id="its read is too slow"),
+        pytest.param("doc", "walrus_manager", [], {WALRUS: None}, {NN: "Live", WALRUS: "File"}, id="its ID is missing"),
+        pytest.param("doc", "walrus_manager", [], {NN: TOO_SLOW}, {NN: "File", WALRUS: "Live"}, id="the read of NN_glossary is too slow"),
+    ],
+)
+def test_the_readers_get_NN_glossary_and_the_one_of_the_documents_owner(tool, three_glossaries, monkeypatch, source, owner, argv, failing, got):
+    """The agent is always heron_manager. The header's tag and the title's subtype stand only in heron__glossary, and are defined for every document."""
+    monkeypatch.setenv("NN_AGENT_NAME", "heron_manager")
+    for name, failure in failing.items():
+        if name == NN:
+            tool.glossary_failure = failure
+        else:
+            three_glossaries.fail(name, failure)
+    tool.expects_warnings = bool(failing)
+    header = "Status: draft · #heron_tag"
+    if source == "doc":
+        tool.read |= {"text": f"{header}\n\n---\n{TEXT}", "header_before_first_hr": header, "owner": owner, "title": "a__heron_song"}
+        code, result = tool.doc(*argv)
+    else:
+        code, result = tool.file(*argv, text=f"Owner: {owner} · {header}\n\n---\n{TEXT}" if owner else f"{header}\n\n---\n{TEXT}", name="a__heron_song.md")
+    brief = tool.beside("sentence_restater", "brief").read_text(encoding="utf-8")
+    own = {(name, state): meaning(TERMS[name][0][0], state) for name in (NN, WALRUS, HERON) for state in ("Live", "File")} | {(NN, "Live"): UNUSED_MEANING}
+    assert code == 0 and {key for key, text in own.items() if text in brief} == set(got.items())
+    parts = [part for name, state in got.items() for part in ([] if name == NN else [f"\n# {name}\n"]) + [own[name, state]]]
+    places = [brief.index(part) for part in parts]
+    assert places == sorted(places) and [name for name in (NN, WALRUS, HERON) if f"\n# {name}\n" in brief] == [name for name in got if name != NN]
+    assert result["undefined"] == [] and meaning("#heron_tag") in brief and meaning("__heron_song") in brief
+    warnings = " ".join(result.get("warnings", []))
+    assert [name for name in (NN, WALRUS, HERON) if name in warnings] == list(failing)
+
+
+@pytest.mark.parametrize("glossaries", ["three_glossaries", "one_glossary"])
+def test_a_doc_whose_owner_cannot_be_read_gets_NN_glossary_and_a_warning_if_there_are_others(tool, request, glossaries):
+    request.getfixturevalue(glossaries)
+    tool.expects_warnings = glossaries == "three_glossaries"
+    tool.read |= {"owner": None, "drive_values_error": "Drive is down for walruses"}
+    code, result = tool.doc()
+    brief = tool.beside("sentence_restater", "brief").read_text(encoding="utf-8")
+    assert code == 0 and UNUSED_MEANING in brief and [name for name in (WALRUS, HERON) if name in brief] == []
+    told = [tool.err, " ".join(result.get("warnings", []))]
+    assert ["owner" in text and "Drive is down for walruses" in text for text in told] == [tool.expects_warnings] * 2
 
 
 @pytest.mark.parametrize("reader", ["sentence_restater", "defect_hunt"])

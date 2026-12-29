@@ -2,9 +2,9 @@ Owner: tools_manager
 
 Parent: [agent\_instructions\_\_AA](../agent_instructions__AA.md)
 
-Read to use: [NN\_principles](../../../common/docs/NN_principles.md) · [pinfo\_\_runbook](../../../pinfo/docs/pinfo__runbook.md) · [agent\_context\_loading\_\_best\_practices](./agent_context_loading__best_practices.md)
+To use or change agent\_instructions, read: [NN\_principles](../../../common/docs/NN_principles.md) · [pinfo\_\_runbook](../../../pinfo/docs/pinfo__runbook.md) · [agent\_context\_loading\_\_best\_practices](./agent_context_loading__best_practices.md)
 
-Read to change: [agent\_instructions\_\_HLD](./agent_instructions__HLD.md) · changed\_files\_check\_\_HLD (Drive only)
+To change how agent\_instructions itself works (its rules, code or tests), also read: [agent\_instructions\_\_HLD](./agent_instructions__HLD.md) · changed\_files\_check\_\_HLD (Drive only)
 
 ---
 

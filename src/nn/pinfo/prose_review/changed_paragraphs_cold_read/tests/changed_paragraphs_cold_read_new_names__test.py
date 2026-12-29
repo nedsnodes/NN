@@ -1,5 +1,6 @@
 """New names and the reader that checks them against naming__AA (prose_review__contract, section 5)."""
 
+import json
 import re
 import subprocess
 
@@ -14,6 +15,7 @@ from nn.pinfo.prose_review.changed_paragraphs_cold_read.tests.changed_paragraphs
     paragraph,
     small_checkout,
 )
+from nn.pinfo.prose_review.tests.glossaries_list__common import TERMS, meaning
 from nn.pinfo.prose_review.tests.live_glossary__common import REPO, UNUSED_MEANING, checkout_meanings
 
 # Three places, far apart. The name stands only in the one in the middle.
@@ -76,6 +78,34 @@ def test_the_name_reader_runs_only_for_new_names(tool, new, old, on_main, new_na
     tool.name_answer = lambda brief, start: answered()
     ran = tool.run(new, old)
     assert ran.code == 0 and ran["new_names"] == new_names and len(ran.name_calls) == (1 if new_names else 0)
+
+
+@pytest.mark.parametrize(
+    ("failure", "with_doc"),
+    [(None, False), (subprocess.TimeoutExpired("nn-gdocs", 5), False), (None, True)],
+    ids=["all reads work", "one read is too slow", "--doc"],
+)
+def test_a_name_in_any_glossary_is_not_new_and_the_reader_gets_the_one_of_the_owner(tool, three_glossaries, monkeypatch, failure, with_doc):
+    """With --doc, the owner is the one that nn-gdocs gives, not the agent that runs the command. The page reader gets that glossary too."""
+    if failure:
+        three_glossaries.fail("heron__glossary", failure)  # its file has the name too
+    tool.name_answer = lambda brief, start: answered()
+    text = "It has a heron_leg and a crab_claw.\n"
+    if with_doc:
+        monkeypatch.setenv("NN_AGENT_NAME", "heron_manager")
+        tool.owner, tool.doc["text"] = "walrus_manager", f"It stays.\n\n{text}"
+        tool.snapshot.parent.mkdir(parents=True)
+        tool.snapshot.write_text(json.dumps({"doc_id": "DOC9", "title": "Sea page", "read_at": "2026-12-24T19:00:00+00:00", "text": "It stays.\n"}))
+        ran = tool.run_doc()
+    else:
+        ran = tool.run(f"Owner: walrus_manager · Status: draft\n\n---\n\n{text}")
+    assert ran.code == 0 and ran["new_names"] == ["crab_claw"]
+    [brief], [context] = ran.calls, tool.contexts
+    assert len(ran.page_calls) == int(with_doc)
+    for given in (context + brief, *ran.page_calls):
+        assert UNUSED_MEANING in given and meaning("walrus_whisker") in given
+        assert [term for terms in TERMS["heron__glossary"] for term in terms for source in ("Live", "File") if meaning(term, source) in given] == []
+    assert ("heron__glossary" in " ".join(ran.result.get("warnings", []))) == bool(failure)
 
 
 def test_what_the_name_reader_gets(tool):

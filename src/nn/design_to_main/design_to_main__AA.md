@@ -2,9 +2,9 @@ Owner: design_to_main_manager
 
 Parent: [NN\_\_AA](../../../NN__AA.md)
 
-Read to use: [code\_review\_\_runbook](./code_review/docs/code_review__runbook.md) · [test\_systems\_\_runbook](../test_systems/docs/test_systems__runbook.md)
+To use or change design\_to\_main, read: [code\_review\_\_runbook](./code_review/docs/code_review__runbook.md) · [test\_systems\_\_runbook](../test_systems/docs/test_systems__runbook.md)
 
-Read to change: [design\_to\_main\_\_HLD](./docs/design_to_main__HLD.md) (also before you do your part of a job as manager, coder, test\_manager or test\_coder: who reads what, who may object, who decides, and what to do when a test keeps failing) · [merge\_\_HLD](./merge/docs/merge__HLD.md) · design\_to\_main\_\_contract (Drive only) · design\_to\_main\_risky\_cases\_\_list (Drive only) (the test\_manager opens it only after working out its own cases)
+To change how design\_to\_main itself works (its rules, code or tests), also read: [design\_to\_main\_\_HLD](./docs/design_to_main__HLD.md) (also before you do your part of a job as manager, coder, test\_manager or test\_coder: who reads what, who may object, who decides, and what to do when a test keeps failing) · [merge\_\_HLD](./merge/docs/merge__HLD.md) · design\_to\_main\_\_contract (Drive only) · design\_to\_main\_risky\_cases\_\_list (Drive only) (the test\_manager opens it only after working out its own cases)
 
 ---
 

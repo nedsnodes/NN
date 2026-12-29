@@ -1,6 +1,6 @@
 """The start docs: the pages of NN that a named agent gets with the first prompt of a new session.
 
-agent_start_files.json says which kind of agent gets which docs, and which sections of them. start_docs_agents in nn-agents.json says which agents get any.
+agent_start_files.json says which kind of agent gets which docs, and which sections of them. glossaries_list.json adds the glossary of the agent's subsystem. start_docs_agents in nn-agents.json says which agents get any.
 Each start of a new session writes a copy of each doc to the agent's state folder, and the first prompt names each copy as @PATH, so that Claude Code
 attaches the whole file. The list and the docs come from origin/main, so that a branch in the agent's worktree doesn't change what it reads.
 
@@ -22,10 +22,13 @@ from nn.agent_systems.named_agents.named_agent_standing_text import MARKDOWN_HEA
 from nn.agent_systems.named_agents.named_agent_start_context import Runner, run_named_agent_start_context_command
 from nn.agent_systems.named_agents.named_agent_start_inputs import read_is_agent_in_config_list
 from nn.common.atomic_file_write__common import write_file_atomically
+from nn.pinfo.glossaries.glossaries_list__common import GLOSSARIES_LIST, parse_glossaries_list
 
 START_DOCS_AGENTS_KEY = "start_docs_agents"
 START_FILES_LIST = "src/nn/agent_systems/agent_instructions/agent_start_files.json"
 START_DOCS_COMMIT = "origin/main"
+NN_GLOSSARY_FILE_NAME = "NN_glossary.md"
+ALL_GLOSSARIES_AGENTS = ("nn-leader", "pinfo_manager", "glossaries_manager")
 # Claude Code attaches no file of more than about 25,000 tokens, and says so only in a short note.
 START_DOC_PART_MAX_BYTES = 50_000
 
@@ -84,6 +87,12 @@ def build_start_docs_section(name: str, worktree: Path, folder: Path, run: Runne
         return f"{heading}They are missing, because {START_FILES_LIST} couldn't be used: {_describe(error)}. Report this to agent_systems_manager."
     copies: list[Path] = []
     problems: list[str] = []
+    try:
+        docs = add_subsystem_glossaries(docs, name, read(GLOSSARIES_LIST))
+    except Exception as error:  # noqa: BLE001 - as above
+        problems.append(
+            f"- The glossaries of single subsystems are missing, because {GLOSSARIES_LIST} couldn't be used: {_describe(error)}. Report this to glossaries_manager."
+        )
     for number, doc in enumerate(docs, start=1):
         try:
             text, missing_sections = build_start_doc_copy(read(doc.file), doc)
@@ -125,6 +134,14 @@ def parse_start_files_list(text: str, kind: str) -> list[StartDoc]:
             raise ValueError(f'the entry for the kind {kind} is no list of {{"file": PATH, "sections": [HEADING, ...]}}')
         docs.append(StartDoc(file, None if sections is None else tuple(sections)))
     return docs
+
+
+def add_subsystem_glossaries(docs: list[StartDoc], name: str, glossaries_list: str) -> list[StartDoc]:
+    """docs with the glossaries of NAME's subsystem right after NN_glossary, or last without it. Raises ValueError if the list is unusable."""
+    listed = parse_glossaries_list(glossaries_list)
+    wanted = [glossary for glossary in listed if (glossary.agent_name_starts if name in ALL_GLOSSARIES_AGENTS else glossary.belongs_to(name))]
+    place = next((number for number, doc in enumerate(docs, start=1) if Path(doc.file).name == NN_GLOSSARY_FILE_NAME), len(docs))
+    return [*docs[:place], *(StartDoc(glossary.file, None) for glossary in wanted), *docs[place:]]
 
 
 def build_start_doc_copy(text: str, doc: StartDoc) -> tuple[str, list[str]]:

@@ -21,7 +21,7 @@ How the `user`'s steps are done:
 
 ## When transcript\_sweep Raises a Flag
 
-maintenance\_manager gets the flags and judges them as [maintenance\_\_AA](../../operations/maintenance/maintenance__AA.md), section 3, says: from the transcript, and by whether the `user` had approved the action. If a key or token got out, follow "When a Key Leaks". The sign-in commands and checks on this page run as nn-merge-gate too, so they also raise a flag. This isn't a misuse if the `user` ran the command or had approved it. transcript\_sweep flags these uses of the GitHub keys:
+maintenance\_manager gets the flags and judges them as [maintenance\_\_AA](../../operations/maintenance/maintenance__AA.md), section 3, says: from the transcript, and by whether the `user` had approved the action. If a key or token got out, follow "When a Key Leaks". An agent that runs one of this page's sign-in commands, or the check of claude's or codex's sign-in, runs it directly as nn-merge-gate, so that raises a flag too. It isn't a misuse if the `user` had approved it, and both the commands and these two checks need that approval. agy's check goes through the launcher and raises no flag. transcript\_sweep flags these uses of the GitHub keys:
 
 - any nn-merge or `nn-review1` mint, or read of their keys, outside the merge and review tools
 - any command run as nn-merge-gate other than its launcher
@@ -87,7 +87,7 @@ The `user` makes the new token on GitHub. A browser agent can open the page and 
 **nn-agy:**
 
 1. The `user` stores it in the `merge gate` on ned-box, not on the Mac. The `user` runs in the Mac's Terminal: ssh -t nedlern@ned-box 'cd / && sudo -n -u nn-merge-gate /usr/local/bin/nn-merge-gate store-agy-token'. It asks for the token without showing it, and stores it with github\_account\_token\_store.
-2. `--check` can't answer for a token that only the gate holds. Instead, the launcher's agy-review verb must have posted a review on a PR as nn-agy after the new token was stored. Each run reads the token from its file.
+2. `--check` can't answer for a token that only the gate holds. Instead, a run of the launcher's agy-review verb that started after the new token was stored must have posted a review on a PR as nn-agy. A run that started earlier proves nothing, even if it posts later, because each run reads the token from its file once, at its start.
 3. Then the `user` deletes the old token.
 
 **nn-codex:** a new token can't be stored yet; see "What Isn't Done Yet". The current one has the owner nedsnodes and covers only `NN` and nn-gdocs, with Pull requests read and write, and Contents and Metadata read. The check is the same as step 2 for nn-agy, with codex-review and nn-codex.

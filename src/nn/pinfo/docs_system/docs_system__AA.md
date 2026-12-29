@@ -2,9 +2,9 @@ Owner: docs_manager
 
 Parent: [pinfo\_\_AA](../pinfo__AA.md)
 
-Read to use: [gdocs\_tools\_\_runbook](../../tools/gdocs_tools/docs/gdocs_tools__runbook.md) · [prose\_review\_\_AA](../prose_review/prose_review__AA.md) · [glossaries\_\_AA](../glossaries/glossaries__AA.md) · [citations\_\_best\_practices](./docs/citations__best_practices.md) · [directory\_structure\_\_AA](../directory_structure/directory_structure__AA.md)
+To use or change docs\_system, read: [gdocs\_tools\_\_runbook](../../tools/gdocs_tools/docs/gdocs_tools__runbook.md) · [prose\_review\_\_AA](../prose_review/prose_review__AA.md) · [glossaries\_\_AA](../glossaries/glossaries__AA.md) · [citations\_\_best\_practices](./docs/citations__best_practices.md) · [directory\_structure\_\_AA](../directory_structure/directory_structure__AA.md)
 
-Read to change: [docs\_system\_\_HLD](./docs/docs_system__HLD.md) · [docs\_manager\_\_runbook](./docs/docs_manager__runbook.md) · docs\_system\_\_contract (Drive only) · [documentation\_expert\_\_HLD](./documentation_expert/docs/documentation_expert__HLD.md)
+To change how docs\_system itself works (its rules, code or tests), also read: [docs\_system\_\_HLD](./docs/docs_system__HLD.md) · [docs\_manager\_\_runbook](./docs/docs_manager__runbook.md) · docs\_system\_\_contract (Drive only) · [documentation\_expert\_\_HLD](./documentation_expert/docs/documentation_expert__HLD.md)
 
 ---
 
@@ -74,7 +74,7 @@ A design that is still being worked on, or that nobody has built yet, is a plan 
 
 - docs\_manager runs the export. There is no fixed schedule: it exports when enough docs have changed, or when someone needs a change on main. To have a page added, ask it. If main needs your doc soon, message it with the doc's name and the reason; it can export just that doc.
 - Don't open an export PR of your own, even for one doc, because every export updates the same manifest and rewrites the links between docs, so separate PRs would conflict. AGENTS.md, prompts and skills go another way: section 10.
-- One exception: if a pull request changes code or a skill, and a page that is already exported must change with it, that pull request may carry the page. On your branch in your own worktree, never in \~/NN, run uv run python -m nn.pinfo.docs\_system.docs\_export --export --repo-root . (on ned-box). It takes about a minute, and reads and exports every doc on the export list, so start no other bulk Google Docs reads beside it. Commit only that page's file, undo the export's changes to the other files with git restore, and read your page's diff for private content. If the export's gate reports an error in your page, such as a broken link or a local path, fix the Google Doc, not the exported file, and run it again. If it reports one in another page, leave that page alone and tell docs\_manager: it doesn't hold up your pull request. If the export also changed your page's entry in the manifest, leave the page out of your pull request and ask docs\_manager to export it.
+- One exception: if a pull request changes code or a skill, and a page that is already exported must change with it, that pull request may carry the page. On your branch in your own worktree, never in \~/NN, run uv run python -m nn.pinfo.docs\_system.docs\_export --export --repo-root . (on ned-box). It takes about a minute, and reads and exports every doc on the export list, so start no other bulk Google Docs reads beside it. Commit only that page's file, undo the export's changes to the other files with git restore, and read your page's diff for private content. If the export's gate reports an error in your page, such as a broken link or a local path, fix the Google Doc, not the exported file, and run it again. If it reports one in another page, leave that page alone and tell docs\_manager: it doesn't hold up your pull request. If the export also changed your page's entry in the manifest, leave the page out of your pull request and ask docs\_manager to export it. Do the same if your page links to a page that isn't on main yet: after the git restore, --verify-gate in place of --export shows it as a broken link.
 
 ### Pending suggestions
 
@@ -123,7 +123,7 @@ Every page has exactly one status, which says how ready the page is. From most t
 - `#raw`, the default, which the header doesn't show, when it holds real material that the `user` hasn't approved;
 - `#placeholder` when it says what the page should become but isn't that yet. The header doesn't show it either: the page says so in the first sentence below its title.
 
-Agents may edit a page directly, unless its header has `#suggest`, which only the user sets. On a `#suggest` page, agents still edit the header lines and make `PAC` directly, but only the user adds or removes the tag `#suggest`, and `#live` and `#aspirational` change only as the next paragraph says.
+Agents may edit a page directly, unless its header has `#suggest`, which only the user sets. On a `#suggest` page, agents still edit the header lines and make `PAC` directly (on AGENTS, they only suggest even those), but only the user adds or removes the tag `#suggest`, and `#live` and `#aspirational` change only as the next paragraph says.
 
 Only the user's approval moves a page from `#raw` to `#aspirational` or `#live`. Mark the exceptions, not the rule: in a `#live` doc, tag each part that isn't on main yet with its own status (`#aspirational`, `#raw` or `#placeholder`); in an `#aspirational` doc, tag each part that already runs `#live`. Every untagged part then matches the doc's status. The same goes for an approved page that an agent edits: the page keeps its status, and new text that the user hasn't approved is tagged `#raw` until they do, unless the change is `PAC` ([NN\_glossary](../glossaries/docs/NN_glossary.md)).
 
