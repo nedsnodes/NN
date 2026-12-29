@@ -143,7 +143,7 @@ class Check:
                 yield Problem(f"not told {line[:80]}", f"An alert reached nobody, so treat it as if it had: {line[:300]}")
         new = [line for line in _read_lines(errors) if self._is_new(line.split()[0])]
         if new:
-            yield Problem(f"state errors {new[-1][:80]}", f"{errors} has {len(new)} lines of the last 24 hours. The last one: {new[-1][:300]}")
+            yield Problem(f"state errors {new[-1][:80]}", f"{errors} has {len(new)} lines of the last {REPORTED_KEEP.days} days. The last one: {new[-1][:300]}")
 
     def find_mac_problems(self) -> Iterator[Problem]:
         for line in _read_lines(self.paths.agents / "mac-state/mac-status.txt"):
@@ -163,8 +163,8 @@ class Check:
             yield Problem("stale worktrees", text)
 
     def _is_new(self, time: str) -> bool:
-        """Whether it is from the last 24 hours and a bit, since the timer has a random delay."""
-        return self.now - _read_time(time) < timedelta(hours=25)
+        """Whether a line is recent enough to be told. As long as a told problem is remembered, so that a line is told once, and a failed message again."""
+        return self.now - _read_time(time) < REPORTED_KEEP
 
     def _list_unit_files(self, *patterns: str) -> list[Path]:
         return sorted(file for pattern in patterns for file in (self.paths.repo / "src/nn").rglob(pattern) if file.name.startswith(("nn-", "NN_job")))
