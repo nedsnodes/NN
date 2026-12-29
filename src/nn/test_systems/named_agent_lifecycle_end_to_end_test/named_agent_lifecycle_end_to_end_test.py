@@ -711,18 +711,23 @@ def run_named_agent_lifecycle_end_to_end_test(settings: EndToEndTestSettings, pa
 
 
 def record_end_to_end_test_result(output: dict, paths: EndToEndTestPaths, run: Runner) -> None:
-    where = f"on {output.get('sha', '')[:12] or 'an unknown SHA'}, at step {output.get('failed_step')},"
+    sha = output.get("sha", "")
+    command = f"python -m nn.test_systems.{END_TO_END_TEST_TOOL_NAME} --config {output['config']}"
     details = (
-        f"Park log: {paths.park_log(output['name'])}. "
-        f"Rerun by hand on ned-box: uv run --project ~/NN python -m nn.test_systems.named_agent_lifecycle_end_to_end_test --config {output['config']}. "
-        "If this was the check of a commit before its merge, no timer repeats it: whoever started it runs it again in a worktree at that commit, with --sha."
+        f"Park log: {paths.park_log(output['name'])}.\n"
+        f"To run it again on the newest main, on ned-box:\nuv run --project ~/NN {command}\n"
+        f"To run it again on a commit that isn't merged, on ned-box, in a worktree at that commit:\nuv run {command} --sha {sha or 'COMMIT'}"
     )
     record_test_result(
         output,
         paths.results_folder,
         END_TO_END_TEST_SUITE,
-        subject=f"end_to_end_test {END_TO_END_TEST_SUITE}, {where}",
+        subject=f"end_to_end_test {END_TO_END_TEST_SUITE}, on {sha[:12] or 'an unknown SHA'}, at step {output.get('failed_step')},",
         details=details,
+        next_run=(
+            "The timer runs it again only after a merge that changes what it tests, or 7 days after its last run. "
+            "If that is too late, run it again as soon as what was unavailable is back."
+        ),
         sender=END_TO_END_TEST_SENDER,
         run=run,
     )

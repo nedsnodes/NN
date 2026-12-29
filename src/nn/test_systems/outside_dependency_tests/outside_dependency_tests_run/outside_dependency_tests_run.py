@@ -127,9 +127,16 @@ def run_outside_dependency_tests(paths: OutsideDependencyPaths, run: Runner, pyt
 
 
 def record_outside_dependency_result(output: dict, paths: OutsideDependencyPaths, run: Runner) -> None:
-    rerun = f"Rerun by hand on ned-box: uv run --project ~/NN python -m nn.test_systems.outside_dependency_tests.{OUTSIDE_DEPENDENCY_TOOL_NAME}"
+    rerun = f"To run it again by hand, on ned-box:\nuv run --project ~/NN python -m nn.test_systems.outside_dependency_tests.{OUTSIDE_DEPENDENCY_TOOL_NAME}"
     record_test_result(
-        output, paths.results_folder, OUTSIDE_DEPENDENCY_SUITE, subject=OUTSIDE_DEPENDENCY_SUITE, details=rerun, sender=OUTSIDE_DEPENDENCY_SENDER, run=run
+        output,
+        paths.results_folder,
+        OUTSIDE_DEPENDENCY_SUITE,
+        subject=OUTSIDE_DEPENDENCY_SUITE,
+        details=rerun,
+        next_run="The timer runs it again within a day: act only if that run ends the same way.",
+        sender=OUTSIDE_DEPENDENCY_SENDER,
+        run=run,
     )
 
 
