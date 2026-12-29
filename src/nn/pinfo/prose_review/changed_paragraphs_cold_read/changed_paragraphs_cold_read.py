@@ -34,7 +34,9 @@ from nn.agent_systems.mini_agents.mini_agent_start.mini_agent_start import read_
 from nn.common.atomic_file_write__common import write_file_atomically
 from nn.common.command_frame__common import ToolArgumentParser, print_tool_output
 from nn.common.prompt_file__common import read_prompt_file
-from nn.pinfo.prose_review.cold_read.run_cold_read.run_cold_read import ANCHOR_TRIM, FENCED_BLOCK, HEADING_MARK, find_header, usable_findings
+from nn.pinfo.prose_review.cold_read.run_cold_read.doc_change_list_build import ANCHOR_TRIM
+from nn.pinfo.prose_review.cold_read.run_cold_read.doc_header_find import find_header
+from nn.pinfo.prose_review.cold_read.run_cold_read.run_cold_read import FENCED_BLOCK, HEADING_MARK, usable_findings
 from nn.pinfo.prose_review.glossary_read__common import Runner, build_glossary_pack, read_glossary
 
 TOOL_NAME = "changed_paragraphs_cold_read"
