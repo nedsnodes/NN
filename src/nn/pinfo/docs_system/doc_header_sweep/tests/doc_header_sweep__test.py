@@ -129,10 +129,11 @@ class Drive:
         self._fail_if_told(command, title)
         if title in self.chosen_since_listed:
             self.drive_values[title] = in_drive(self.chosen_since_listed[title], chosen=True)
+        before = self.drive_values.get(title) or in_drive()
         if command == "write":
             self._set_folder_owner(title, arguments[3])
-        values = self.drive_values.get(title) or in_drive()
-        return {"owner": values["owner"] if values["owner_is_chosen"] else arguments[3]}
+        owner = before["owner"] if before["owner_is_chosen"] else arguments[3]
+        return {"owner": owner, "changed": owner != before["owner"]}
 
     def _set_folder_owner(self, title: str, owner: str) -> None:
         """Drive gets the owner, unless one was set on purpose, and an Owner in the header is corrected."""
@@ -1000,15 +1001,29 @@ REFUSAL = "nn-gdocs exited 1 for doc_owner_set: it has a pending suggestion"
 FAILURES = ["nn-gdocs exited 2: HTTP 500", "nn-gdocs ran past 120 seconds", "nn-gdocs exited 1: no space before the colon", "nn-gdocs exited 12 for x"]
 
 
-@pytest.mark.parametrize("refused", [True, False])
-def test_a_write_that_is_not_confirmed_counts_toward_the_20_and_a_refused_one_does_not(sweep: Sweep, refused: bool) -> None:
+@pytest.mark.parametrize("first", ["refused", "not confirmed", "kept"])
+def test_only_a_write_that_landed_or_may_have_counts_toward_the_20(sweep: Sweep, first: str) -> None:
+    """kept: somebody set another owner on purpose after the folder was listed, and doc_owner_set keeps that one."""
     names = [f"doc_{number:02}__HLD" for number in range(21)]
     for name in names:
         sweep.drive.add(name, page())
         sweep.drive.has_wrong_owner(name)
-    sweep.drive.failures["write", names[0]] = [REFUSAL if refused else FAILURES[0]]
+    if first == "kept":
+        sweep.drive.chosen_since_listed[names[0]] = "nn-leader"
+    else:
+        sweep.drive.failures["write", names[0]] = [REFUSAL if first == "refused" else FAILURES[0]]
     code, output = sweep.apply()
-    assert (code, titles(output["written"]), titles(output["left_over"])) == ((1, names[1:], []) if refused else (2, names[1:20], names[20:]))
+    code_expected = {"refused": 1, "not confirmed": 2, "kept": 0}[first]
+    left = names[20:] if first == "not confirmed" else []
+    assert (code, titles(output["written"]), titles(output["left_over"])) == (code_expected, [name for name in names[1:] if name not in left], left)
+
+
+@pytest.mark.parametrize("dry_run", [(), ("--dry_run",)])
+def test_a_run_that_only_met_an_owner_set_on_purpose_since_the_list_changed_nothing(sweep: Sweep, dry_run: tuple[str, ...]) -> None:
+    sweep.drive.has_wrong_owner("a__HLD")
+    sweep.drive.chosen_since_listed["a__HLD"] = "nn-leader"
+    code, output = sweep.apply(*dry_run)
+    assert (code, output["output_state"], output["changed"], output["written"], sweep.messages) == (0, "done", False, [], [])
 
 
 def test_a_refused_write_is_listed_and_tried_again_and_the_others_are_done(sweep: Sweep) -> None:
@@ -1328,7 +1343,25 @@ def test_the_owner_that_a_doc_has_after_the_run_is_told_of_its_wrong_links(
     code, output = sweep.apply()
     assert (code, problems(output)) == (1 if failure else 0, {("b__runbook", "link_for_changing a__HLD")})
     assert [recipient(message) for message in sweep.messages] == [told]
-    assert [entry["owner"] for entry in output["written"]] == ([] if failure or values["owner_is_chosen"] else [told])
+    is_written = not (failure or chosen_since_listed or values["owner_is_chosen"])
+    assert [entry["owner"] for entry in output["written"]] == ([told] if is_written else [])
+
+
+@pytest.mark.parametrize("error, landed", [(FAILURES[0], False), *((error, True) for error in FAILURES)])
+def test_after_a_write_that_is_not_confirmed_the_next_run_tells_the_owner_of_wrong_links(sweep: Sweep, error: str, landed: bool) -> None:
+    add_link_targets(sweep.drive)
+    sweep.drive.add("writer__AA", page("writer_manager", parent="NN__AA"), "writer")
+    sweep.drive.add("b__runbook", page("second_manager", parent="writer__AA", more=USERS_LINK), "writer/docs")
+    sweep.drive.drive_values["b__runbook"] = in_drive("second_manager")
+    sweep.drive.failures["write", "b__runbook"] = [error]
+    code, output = sweep.apply()
+    assert (code, output["told"], sweep.messages) == (2, 0, [])
+    reason_with(output, "Not confirmed as written: b__runbook")
+    if landed:
+        sweep.drive.drive_values["b__runbook"] = in_drive("writer_manager")
+    code, output = sweep.apply()
+    assert (code, output["told"], [recipient(message) for message in sweep.messages]) == (0, 1, ["writer_manager"])
+    assert (sweep.apply()[1]["told"], sweep.messages) == (0, [])
 
 
 @pytest.mark.parametrize("wrong", [USERS_LINK, f"\n\nRelated: {links_to('tools__AA')}"])
