@@ -5,6 +5,7 @@ from __future__ import annotations
 import copy
 import difflib
 import json
+import os
 import re
 import subprocess
 import sys
@@ -28,6 +29,7 @@ LEFT_OUT_FILE = Path(__file__).with_name(f"{TOOL_NAME}_left_out.json")
 NOTICE_FILE = Path(__file__).with_name("changed_docs_notice__prompt.md")
 STATE_FOLDER = Path(".local/state") / TOOL_NAME  # in the home folder, like the next one
 SNAPSHOTS_FOLDER = Path(".local/state/nn-agents/cold_reads")  # run_cold_read keeps each doc's text there as last read
+READ_KINDS = ("quick", "fast", "full")
 RECORDS_LOCK_WAIT_S = 60  # each holds it for less than a second
 _LEFT_OUT_FOLDER = re.compile(r"(?:temp|archived)(?:/|$)")
 _LEFT_OUT_NAME = re.compile(r"trial_.*|.*__(?:prompt|instructions|handoff)|.*\W.*", re.DOTALL)  # NN's own docs have no spaces in their names
@@ -45,7 +47,7 @@ class DocRead:
     name: str
     owner: str
     at: str
-    snapshot_read_at: str  # the read_at of the snapshot that this read left
+    snapshot_read_at: str  # the read_at of the snapshot that this read left, or for a quick read its quick_read_at
     found: int
     sent: int
     cost_usd: float
@@ -54,7 +56,7 @@ class DocRead:
     taken: int | None = None  # null until the owner records it
     real_faults: int | None = None
     readers: list[str] = field(default_factory=list)  # those that gave findings, or found nothing
-    kind: str = "fast"  # or full
+    kind: str = "fast"  # one of READ_KINDS
     is_in_drive: bool = False  # whether a full read needs no record in Drive any more
 
     @property
@@ -142,6 +144,11 @@ class Outside:
 
         return self.change_records(change)
 
+    def run_reader_command(self, command: Sequence[str], timeout_s: float) -> subprocess.CompletedProcess:
+        # Without the session of an agent that starts this job by hand: the fixes are the owner's, not that agent's.
+        env = {name: value for name, value in os.environ.items() if name != "CLAUDE_CODE_SESSION_ID"}
+        return self.runner(command, capture_output=True, text=True, timeout=timeout_s, env=env)
+
     def nn_gdocs(self, *arguments: str) -> dict[str, Any]:
         try:
             return run_nn_gdocs(arguments, account=ACCOUNT, run=self.runner)
@@ -173,6 +180,35 @@ def count_words_changed(old: str, new: str) -> int:
         return 0
     changes = difflib.SequenceMatcher(None, old.split(), new.split(), autojunk=False).get_opcodes()
     return sum(max(old_end - old_start, new_end - new_start) for kind, old_start, old_end, new_start, new_end in changes if kind != "equal")
+
+
+def find_doc_owner(outside: Outside, doc_id: str) -> str:
+    """The doc's owner, or an empty text if it has none."""
+    doc = outside.nn_gdocs("read", doc_id)
+    if doc.get("drive_values_error"):
+        raise ChangedDocsColdReadError(f"its owner is unknown: {doc['drive_values_error']}")
+    return doc["owner"] or ""
+
+
+# --- After a read ---
+
+
+def describe_failed_command(name: str, done: subprocess.CompletedProcess) -> str:
+    """The reasons that the command gave in its JSON, or else the end of its stderr."""
+    try:
+        reasons = "; ".join(json.loads(done.stdout)["reasons"])
+    except (ValueError, LookupError, TypeError):
+        reasons = ""
+    return f"{name} exited {done.returncode}: {reasons or done.stderr.strip()[-300:]}"
+
+
+def save_findings(outside: Outside, changes: Sequence[dict[str, Any]], file_name: str) -> str | None:
+    """Save the findings to send, a doc_change_list, and return the file's path, or None if there are none."""
+    if not changes:
+        return None
+    file = outside.home / STATE_FOLDER / "findings" / file_name
+    write_file_atomically(file, json.dumps(changes, indent=1, ensure_ascii=False) + "\n", 0o600)
+    return str(file)
 
 
 # --- Telling the owners ---
