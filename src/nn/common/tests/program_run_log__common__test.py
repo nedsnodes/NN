@@ -180,7 +180,7 @@ def test_code_without_a_file_is_not_logged(trial: LogTrial, start: str) -> None:
     assert trial.lines == []
 
 
-LOG_AN_EVENT = f"from nn import log_unusual_event\nlog_unusual_event({'0a' * 16!r}, 'warning', 'The red car is late')"
+LOG_AN_EVENT = f"from nn import log_unusual_event\nis_written = log_unusual_event({'0a' * 16!r}, 'warning', 'The red car is late')"
 
 
 def test_what_pytest_starts_is_not_logged(trial: LogTrial) -> None:
@@ -330,14 +330,14 @@ def log_first():
     try:
         read_text()
     except ValueError as error:
-        log_unusual_event("0a" * 16, "unexpected", "The text isn't JSON", error=error, owner="blue_car_manager", **VALUES)
+        assert log_unusual_event("0a" * 16, "unexpected", "The text isn't JSON", error=error, owner="blue_car_manager", texts=TEXTS, **VALUES) is True
 def log_second():
     log_unusual_event("0b" * 16, "warning", "Nothing raised this", error=KeyError(TOKEN))
 log_first()
 log_second()"""
 
 
-def test_an_event_says_where_it_happened_and_holds_no_text(trial: LogTrial) -> None:
+def test_an_event_says_where_it_happened_and_holds_only_the_named_texts(trial: LogTrial) -> None:
     token, token_of_the_error = shortest_tokens()[:2]
     shown = {
         "word": ("red_car", "red_car"),
@@ -352,14 +352,15 @@ def test_an_event_says_where_it_happened_and_holds_no_text(trial: LogTrial) -> N
         "place_id": ("c", "c"),
     }
     values = {name: value for name, (value, _) in shown.items()}
+    texts = {"said": "The red car\nis late", "long": "two words\n" * 50 + "cut off"}
     trial.umask = 0o077
-    body = f"VALUES, TOKEN = {values!r}, {token_of_the_error!r}{TWO_EVENTS}"
+    body = f"VALUES, TEXTS, TOKEN = {values!r}, {texts!r}, {token_of_the_error!r}{TWO_EVENTS}"
     assert trial.run(body, CLAUDE_CODE_SESSION_ID="red_session", NN_AGENT_NAME="red_car_manager") == (0, "", "")
     script = trial.script.read_text().splitlines()
     line_of = {text: number for number, line in enumerate(script, 1) for text in ("json.loads", "error=error", "error=KeyError") if text in line}
     start, _ = trial.lines
     first, second = trial.events
-    order = "time agent session run program kind owner id message values error error_at checkout file function line"
+    order = "time agent session run program kind owner id message values texts error error_at checkout file function line"
     assert [list(event) for event in (first, second)] == [order.split()] * 2
     of_both = {
         "agent": "red_car_manager",
@@ -376,6 +377,7 @@ def test_an_event_says_where_it_happened_and_holds_no_text(trial: LogTrial) -> N
         "id": "0a" * 16,
         "message": "The text isn't JSON",
         "values": {name: text for name, (_, text) in shown.items()},
+        "texts": {"said": "The red car\nis late", "long": "two words\n" * 50},
         "error": "JSONDecodeError",
         "error_at": f"{trial.script}:{line_of['json.loads']}",
         "function": "log_first",
@@ -388,6 +390,7 @@ def test_an_event_says_where_it_happened_and_holds_no_text(trial: LogTrial) -> N
         "id": "0b" * 16,
         "message": "Nothing raised this",
         "values": {},
+        "texts": {},
         "error": "KeyError",
         "error_at": "",
         "function": "log_second",
@@ -463,8 +466,8 @@ def test_an_event_that_cannot_be_written_changes_nothing(trial: LogTrial, hindra
     if hindrance == "file_in_place_of_the_folder":
         trial.event_folder.parent.mkdir(parents=True)
         trial.event_folder.write_text("")
-    call = f"from nn import log_unusual_event\nlog_unusual_event({'0a' * 16!r}, 'warning', 'The red car is late', car=Value())"
-    assert trial.run(f"{HINDRANCES_OF_AN_EVENT[hindrance]}\nprint('before')\n{call}\nprint('after')\nsys.exit(3)") == (3, "before\nafter\n", "")
+    call = f"from nn import log_unusual_event\nprint(log_unusual_event({'0a' * 16!r}, 'warning', 'The red car is late', car=Value()))"
+    assert trial.run(f"{HINDRANCES_OF_AN_EVENT[hindrance]}\nprint('before')\n{call}\nprint('after')\nsys.exit(3)") == (3, "before\nFalse\nafter\n", "")
     assert {path.name for path in trial.folder.iterdir()} == {"home", trial.script.name}  # without a home folder, nothing is written anywhere else
 
 
@@ -489,7 +492,7 @@ def test_a_broken_program_run_log_stops_no_program(trial: LogTrial, broken: str)
     only_the_function = broken == "function_fails"  # the rest of the file is the real one, so that it can be loaded
     rest = (package / "common/program_run_log__common.py").read_text() if only_the_function else ""
     (copy / "common/program_run_log__common.py").write_text(f"{rest}\n{BROKEN[broken]}")
-    code, output, errors = trial.run(f"print(nn.__file__)\n{LOG_AN_EVENT}\n{print_states('red_state')}\nsys.exit(3)", PYTHONPATH=str(copy.parent))
+    code, output, errors = trial.run(f"print(nn.__file__)\n{LOG_AN_EVENT}\nassert is_written is {only_the_function}\n{print_states('red_state')}\nsys.exit(3)", PYTHONPATH=str(copy.parent))
     path, _, state = output.partition("\n")
     assert (code, path, errors) == (3, str(copy / "__init__.py"), "")
     assert json.loads(state) == {"output_state": "red_state"}
