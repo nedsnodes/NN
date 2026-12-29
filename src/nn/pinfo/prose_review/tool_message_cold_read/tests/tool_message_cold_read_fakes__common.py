@@ -1,6 +1,6 @@
 """A temporary NN repo and home directory for the tests of tool_message_cold_read, with the fakes that prose_review__contract, section 3, names.
 
-Git is real. The fake model reads each batch's pieces and messages from the brief that it gets. By default it makes one message of each piece and
+Git is real. The fake model reads the pieces and messages of each call from the brief that it gets. By default it makes one message of each piece and
 calls every message ok. A test changes only the answers that it is about."""
 
 import copy
@@ -114,7 +114,7 @@ class World:
         self.messages: list[tuple[str, ...]] = []  # messages made of these pieces; every other piece is a message of its own
         self.not_for_agents: set[str] = set()
         self.verdicts: dict[str, str] = {}  # by message; ok for every other
-        self.spoiled: list[tuple[str, str, Change]] = []
+        self.spoiled: list[tuple[str, str, Change]] = []  # the kind of call, a text that it shows, and the change
         self.send_failures: dict[str, str] = {}  # the reason, by owner
         self.with_real_sender = False
         self.during_call: Callable[[str], None] | None = None
@@ -160,9 +160,9 @@ class World:
 
     # The fakes
 
-    def spoil(self, kind: str, program: str, change: Change) -> None:
-        """Changes the model's answers of this kind to the batches that hold pieces of this program."""
-        self.spoiled.append((kind, program, change))
+    def spoil(self, kind: str, program: str, change: Change, number: int | None = None) -> None:
+        """Changes the model's answers of this kind to the calls that show pieces of this program, or the one with this number in texts()."""
+        self.spoiled.append((kind, f" of {program} " if number is None else f"Message {number} of {program} ", change))
 
     def job_runner(self, setup, pack, brief, *, cwd, pack_dir) -> dict:
         given = _read_numbered_lines(brief)
@@ -171,8 +171,8 @@ class World:
         if self.during_call:
             self.during_call(setup.kind)
         answer = {LIST: self._list, READ: self._read, COMPARE: self._compare}[setup.kind](given)
-        for kind, program, change in self.spoiled:
-            if kind == setup.kind and any(f" of {program} " in text for text in given.values()):
+        for kind, shown, change in self.spoiled:
+            if kind == setup.kind and any(shown in text for text in given.values()):
                 if isinstance(change, dict):
                     return copy.deepcopy(change)
                 change(answer)

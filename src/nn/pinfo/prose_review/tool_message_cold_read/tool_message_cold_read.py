@@ -5,11 +5,11 @@ Usage:
     uv run --project ~/NN python -m nn.pinfo.prose_review.tool_message_cold_read record_decision ID [ID ...] --decision accepted|declined|mistaken [--reason TEXT]
     uv run --project ~/NN python -m nn.pinfo.prose_review.tool_message_cold_read decisions_report [--days N]
 
-run reads the programs on origin/main, takes the next batches of unread message pieces, and gives each batch to three
-mini-agents in turn: one lists the whole messages and the right next step from the code, one says what it would do after each
-message without the code, and one compares the two. A message that misled its reader goes to the program's owner, and so does
-one that left the reader guessing if agents get it often. With --program it is a trial of those programs, which sends nothing
-and marks nothing as read. The design is tool_message_cold_read__HLD.
+run reads the programs on origin/main and takes the next batches of unread message pieces. For each batch, one mini-agent
+lists the whole messages and the right next step from the code, then one for each message says what it would do after that
+message, without the code or the other messages, and then one compares the two. A message that misled its reader goes to
+the program's owner, and so does one that left the reader guessing if agents get it often. With --program it is a trial of
+those programs, which sends nothing and marks nothing as read. The design is tool_message_cold_read__HLD.
 """
 
 from __future__ import annotations
@@ -60,9 +60,9 @@ REPO_ROOT = Path(__file__).resolve().parents[5]
 PACK_FOLDER = Path(".local/state/nn-agents/mini-agent-packs")  # in the home folder
 NOTICE_FILE = Path(__file__).with_name("tool_message_notice__prompt.md")
 DEFAULT_OWNER = "prose_review_system_manager"
-MAX_NEW_BATCHES, MAX_OLD_BATCHES = 10, 3  # a run
+MAX_NEW_BATCHES, MAX_OLD_BATCHES = 8, 2  # a run
 MIN_TIMES_SEEN = 5  # for a guessed finding to be sent
-BATCHES_AT_ONCE = 4
+MODEL_CALLS_AT_ONCE = 10  # of a run, all its batches together
 SYMBOLIC_LINK_MODE = "120000"  # as git ls-tree shows it
 GIT_TIMEOUT_S = 120
 DECISIONS = ("accepted", "declined", "mistaken")
@@ -397,8 +397,9 @@ def _read_and_send(outside: Outside, folder: RecordsFolder, program_paths: list[
     readings = []
     trial_findings: list[Finding] = []
     next_try = "Run the trial again once." if is_trial else "The next runs try it again by themselves, unless a warning says that its pieces are set aside."
-    with ThreadPoolExecutor(max_workers=BATCHES_AT_ONCE) as pool:
-        for future in as_completed([pool.submit(read_batch, batch, main.programs, sightings, ask) for batch in batches]):
+    # A pool for the batches and one for their model calls: a batch waits for its calls, so in one pool the batches could take every thread.
+    with ThreadPoolExecutor(max_workers=MODEL_CALLS_AT_ONCE) as call_pool, ThreadPoolExecutor(max_workers=MODEL_CALLS_AT_ONCE) as batch_pool:
+        for future in as_completed([batch_pool.submit(read_batch, batch, main.programs, sightings, ask, call_pool) for batch in batches]):
             reading = future.result()
             readings.append(reading)
             output["cost_usd"] += reading.cost_usd

@@ -1,4 +1,5 @@
-"""The three model calls that a batch takes: list the whole messages, read them cold, and compare the steps (tool_message_cold_read__HLD, section 3).
+"""The three steps that a batch takes: one model call lists the whole messages, one call for each message reads it cold, and one compares the steps
+(tool_message_cold_read__HLD, section 3).
 
 An answer is usable only if it has the form that its prompt asks for, and leaves out and invents nothing.
 """
@@ -8,6 +9,7 @@ from __future__ import annotations
 import json
 import sys
 from collections.abc import Callable, Mapping, Sequence
+from concurrent.futures import Executor
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -86,26 +88,32 @@ class BatchReading:
     model_answered: bool = False  # whether any call gave an answer, usable or not
 
 
-def read_batch(batch: Batch, programs: Mapping[str, Program], sightings: Mapping[str, Sighting], ask: AskModel) -> BatchReading:
+def read_batch(batch: Batch, programs: Mapping[str, Program], sightings: Mapping[str, Sighting], ask: AskModel, call_pool: Executor) -> BatchReading:
+    """call_pool runs every model call, so its size limits how many go at a time. This function waits for them, so it must not run in that pool itself."""
     reading = BatchReading(batch)
 
-    def ask_and_note(call: str, **fields: str) -> Any:
-        record = ask(call, read_prompt_file(PROMPT_FILES[call], **fields))
-        reading.cost_usd += record.get("cost_usd") or 0.0
-        reading.model_answered |= record["output_state"] in ("answered", "unparsed_answer")
-        if record["output_state"] != "answered":
-            raise UnusableAnswerError(f"the {call} call failed: {'; '.join(record.get('reasons') or []) or record['output_state']}")
-        return record["answer"]
+    def ask_and_note(call: str, all_fields: Sequence[Mapping[str, str]]) -> list[dict[str, Any]]:
+        """One call for each entry of all_fields, at the same time. The cost of all of them is noted before any answer is checked."""
+        briefs = [read_prompt_file(PROMPT_FILES[call], **fields) for fields in all_fields]
+        records = list(call_pool.map(lambda brief: ask(call, brief), briefs))
+        for record in records:
+            reading.cost_usd += record.get("cost_usd") or 0.0
+            reading.model_answered |= record["output_state"] in ("answered", "unparsed_answer")
+        return records
+
+    def ask_once(call: str, **fields: str) -> Any:
+        return take_answer(ask_and_note(call, [fields])[0], call)
 
     try:
         code = "\n\n".join(f"===== PROGRAM: {path} =====\n{programs[path].code.rstrip()}\n===== END OF PROGRAM =====" for path in batch.programs)
-        messages = check_list_answer(ask_and_note("list", programs=code, pieces=_show_pieces(batch.pieces)), len(batch.pieces))
+        messages = check_list_answer(ask_once("list", programs=code, pieces=_show_pieces(batch.pieces)), len(batch.pieces))
         if not messages:
             return reading
         ids = [message.id for message in messages]
         pieces = {message.id: find_message_pieces(message, batch, programs) for message in messages}
-        steps = check_read_answer(ask_and_note("read", messages=_show_for_reader(messages, pieces, sightings)), ids)
-        judgments = check_compare_answer(ask_and_note("compare", messages=_show_for_judge(messages, steps)), ids)
+        records = ask_and_note("read", [{"messages": _show_for_reader(message, pieces[message.id], sightings)} for message in messages])
+        steps = {message.id: check_read_record(record, message.id) for message, record in zip(messages, records, strict=True)}
+        judgments = check_compare_answer(ask_once("compare", messages=_show_for_judge(messages, steps)), ids)
     except UnusableAnswerError as error:
         reading.problem = str(error)
         return reading
@@ -149,15 +157,13 @@ def _show_pieces(pieces: Sequence[str]) -> str:
     return "\n".join(_show_text(number, piece) for number, piece in enumerate(pieces, 1))
 
 
-def _show_for_reader(messages: Sequence[ListedMessage], pieces: Mapping[str, Sequence[str]], sightings: Mapping[str, Sighting]) -> str:
-    lines = []
-    for message in messages:
-        lines += ["", _show_text(message.id, message.text), _show_line("Situation", message.shown_when)]
-        if rarest := find_rarest_sighting(pieces[message.id], sightings):
-            newest = rarest.newest_case
-            lines.append(_show_line("Real case, what the agent had run", newest.command) if newest.command else "- Real case, from a hook")
-            lines.append(_show_line("Real case, what it saw", newest.excerpt))
-    return "\n".join(lines).strip()
+def _show_for_reader(message: ListedMessage, pieces: Sequence[str], sightings: Mapping[str, Sighting]) -> str:
+    lines = [_show_text(message.id, message.text), _show_line("Situation", message.shown_when)]
+    if rarest := find_rarest_sighting(pieces, sightings):
+        newest = rarest.newest_case
+        lines.append(_show_line("Real case, what the agent had run", newest.command) if newest.command else "- Real case, from a hook")
+        lines.append(_show_line("Real case, what it saw", newest.excerpt))
+    return "\n".join(lines)
 
 
 def _show_for_judge(messages: Sequence[ListedMessage], steps: Mapping[str, ReaderStep]) -> str:
@@ -170,6 +176,12 @@ def _show_for_judge(messages: Sequence[ListedMessage], steps: Mapping[str, Reade
 
 
 # --- The answers ---
+
+
+def take_answer(record: Mapping[str, Any], call: str) -> Any:
+    if record["output_state"] != "answered":
+        raise UnusableAnswerError(f"the {call} call failed: {'; '.join(record.get('reasons') or []) or record['output_state']}")
+    return record["answer"]
 
 
 def check_list_answer(answer: Any, piece_count: int) -> list[ListedMessage]:
@@ -188,9 +200,10 @@ def check_list_answer(answer: Any, piece_count: int) -> list[ListedMessage]:
     return messages
 
 
-def check_read_answer(answer: Any, ids: Sequence[str]) -> dict[str, ReaderStep]:
-    items = _list_expected_messages(answer, "read", ids)
-    return {item["id"]: ReaderStep(_read_text(item, "next_step", "read"), _read_text_or_null(item, "guesses", "read")) for item in items}
+def check_read_record(record: Mapping[str, Any], message_id: str) -> ReaderStep:
+    call = f"read ({message_id})"
+    [item] = _list_expected_messages(take_answer(record, call), call, [message_id])
+    return ReaderStep(_read_text(item, "next_step", call), _read_text_or_null(item, "guesses", call))
 
 
 def check_compare_answer(answer: Any, ids: Sequence[str]) -> dict[str, Judgment]:
