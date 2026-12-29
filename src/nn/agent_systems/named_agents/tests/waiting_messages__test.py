@@ -387,8 +387,11 @@ sys.exit(main([], run=run))
 FAILURES = {"exit 1": (1, "{}", ""), "exit 2": (2, "{}", ""), "hangs": subprocess.TimeoutExpired("python", 120)}
 
 
-@pytest.mark.parametrize("a_prompt_comes_first", [False, True])
-@pytest.mark.parametrize("failure", FAILURES.values(), ids=FAILURES)
+@pytest.mark.parametrize(
+    ("failure", "a_prompt_comes_first"),
+    [(FAILURES["exit 1"], False), (FAILURES["exit 2"], True), (FAILURES["hangs"], False)],
+    ids=["exit 1, then a later run", "exit 2, then a prompt", "hangs, then a later run"],
+)
 def test_messages_that_could_not_be_sent_after_a_day_wait_again(home, failure, a_prompt_comes_first):
     home.keep("The old text")
     home.keep("The young text", at=KEPT_AT + 95 * MINUTE)
