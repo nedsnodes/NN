@@ -101,7 +101,9 @@ _GITHUB_FOLDER_WRITE = re.compile(r"\bgit\b[^|;&]*\bpush\b|\bgh\s+api\b[^|;&]*\.
 _MERGE_GATE_USER_SWITCH = re.compile(r"\b(sudo|su|runuser|machinectl)\b[^|;&]*?(-u\s*|--user[=\s]|\s)nn-merge-gate\b(?!\.)")
 _LAUNCHER_PATH = r"(\s+-[nH])*\s+/usr/local/bin/nn-merge-gate"
 # store_agy_token isn't here: only the user runs it. The names with - in place of _, review and needed-reviews are the old ones, which still work.
-_LAUNCHER_VERB = r"(review|needed-reviews|run_reviews|merge|(claude|codex|agy)[-_]review|review[-_]replay|validate[-_]app[-_]keys|validate[-_]agy[-_]sign[-_]in)\b"
+_LAUNCHER_VERB = (
+    r"(review|needed-reviews|run_reviews|merge|(claude|codex|agy)[-_]review|review[-_]replay|validate[-_]app[-_]keys|validate[-_]agy[-_]sign[-_]in)\b"
+)
 # --help as the launcher's only argument: after it, at most stderr or /dev/null redirects and a closing quote or bracket.
 _LAUNCHER_HELP = r"--help([ \t]+[12]?>(&[12]|[ \t]*/dev/null))*[\"'`)]?[ \t]*(?=[|;&)\n]|$)"
 _LAUNCHER_ARGUMENTS = rf"({_LAUNCHER_VERB}|{_LAUNCHER_HELP})"

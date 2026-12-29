@@ -357,6 +357,7 @@ def run_merge_gate_launch(argv: list[str] | None = None, runner: Runner = subpro
             return 2
     lock_dir = home / ".local" / "state" / "nn-merge-gate"
     worktree: Path | None = None
+    old_handler = signal.getsignal(signal.SIGTERM)
     try:
         lock_dir.mkdir(parents=True, exist_ok=True)
         with (lock_dir / f"{build_merge_gate_lock_name(args)}.lock").open("w") as lock:
@@ -370,16 +371,12 @@ def run_merge_gate_launch(argv: list[str] | None = None, runner: Runner = subpro
                 return validate_merge_gate_agy_sign_in(runner, home, env)
             worktree = add_merge_gate_worktree(runner, home, env)
             cmd = build_merge_gate_tool_command(args, worktree, home)
-            old_handler = signal.getsignal(signal.SIGTERM)
             if args.subcommand == "merge":
                 signal.signal(signal.SIGTERM, pass_merge_stop_on)
             try:
                 done = runner(cmd, env=env, cwd=worktree, timeout=MERGE_GATE_TIMEOUT_S[args.subcommand], check=False)
             except (OSError, subprocess.TimeoutExpired) as exc:
                 raise MergeGateError(f"{args.subcommand} failed to finish: {type(exc).__name__}; check the PR before running it again") from None
-            finally:
-                if args.subcommand == "merge":
-                    signal.signal(signal.SIGTERM, old_handler)
             return done.returncode
     except (MergeGateError, OSError) as exc:
         print_merge_gate_error(str(exc))
@@ -392,7 +389,11 @@ def run_merge_gate_launch(argv: list[str] | None = None, runner: Runner = subpro
             warning = remove_merge_gate_worktree(runner, home, worktree, env)
             if warning:
                 print(f"{MERGE_GATE_TOOL_NAME}: warning: {warning}", file=sys.stderr)
+        if args.subcommand == "merge":
+            signal.signal(signal.SIGTERM, old_handler)
 
 
 if __name__ == "__main__":
+    if os.getpgrp() != os.getpid():
+        os.setpgid(0, 0)  # so that pass_merge_stop_on reaches no other launcher that the same shell started
     sys.exit(run_merge_gate_launch())

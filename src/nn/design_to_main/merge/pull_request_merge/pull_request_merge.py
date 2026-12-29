@@ -32,8 +32,8 @@ GH_TOKEN for this process only and never printed. Output is one JSON object on
 stdout: output_state "merged", "blocked" (with the reasons, nothing changed) or
 "error" (with the reasons), plus "changed", "reasons" and "warnings". Exit 0
 for merged, 1 for blocked, 2 for error. Each failure is also summarized in one
-line on stderr. SIGTERM stops a run that hasn't begun to merge (error, changed false); one that has goes on to its
-end, so that every merge is recorded. --dry-run runs every readiness check and the combined test, and
+line on stderr. SIGTERM stops a run that hasn't begun to merge (error); one that has goes on to its end, so that every
+merge is recorded. --dry-run runs every readiness check and the combined test, and
 reports what it would merge and delete, without calling either.
 """
 
@@ -122,19 +122,25 @@ class MergeStoppedError(Exception):
 
 
 class MergeStop:
-    """This process's answer to SIGTERM: it stops until it has begun to merge, and not after that."""
+    """This process's answer to SIGTERM: it stops until it has begun to merge, or another run has decided on its PR, and not after that."""
 
     requested = False
-    merge_begun = False
+    is_too_late = False
 
 
 def stop_merge_on_sigterm(_signal_number: int, _frame: FrameType | None) -> None:
     """The command's SIGTERM handler."""
-    if MergeStop.merge_begun:
+    if MergeStop.is_too_late:
         return
     signal.signal(signal.SIGTERM, signal.SIG_IGN)  # uv passes on its own SIGTERM, so a second one can come during the cleanup
     MergeStop.requested = True
     raise MergeStoppedError
+
+
+def end_if_merge_was_stopped() -> None:
+    """A stop during the combined test can end as a failed command there, instead of the exception."""
+    if MergeStop.requested:
+        raise MergeStoppedError
 
 
 @dataclass
@@ -347,6 +353,7 @@ def merge_in_turn(result: PullRequestMergeResult, pr: dict, env: dict[str, str],
                 if not (others and merge_group(result, note, others, folder, env, gh)):
                     merge_tested_pull_request(result, pr, env, gh)
                 return
+        MergeStop.is_too_late = True
         result.group = note.group
         result.group_state = "passed" if note.group else None
         if note.state == "merged":
@@ -564,9 +571,8 @@ def describe_unknown_merge(repo: str, number: int, problem: str) -> str:
 
 def call_squash_merge(repo: str, number: int, head: str, env: dict[str, str], gh: GhRunner) -> str | None:
     """Squash-merge the PR at this head and return the new commit; raise MergeUnknownError if it may have merged."""
-    if MergeStop.requested:  # a stop during the combined test can end as a failed command there, instead of the exception
-        raise MergeStoppedError
-    MergeStop.merge_begun = True
+    end_if_merge_was_stopped()
+    MergeStop.is_too_late = True
     tries = 0
     while True:
         try:
@@ -591,8 +597,10 @@ def call_squash_merge(repo: str, number: int, head: str, env: dict[str, str], gh
 def merge_tested_pull_request(result: PullRequestMergeResult, pr: dict, env: dict[str, str], gh: GhRunner) -> PullRequestMergeResult:
     """Under the merge lock: run the combined test on this PR alone, check again that it is ready, and merge it."""
     head, base = pr["head"]["sha"], pr["base"]["ref"]
+    end_if_merge_was_stopped()
     started = time.monotonic()
     tested = run_pull_request_combined_test(result.repo, result.number, head, base, PULL_REQUEST_MERGE_TEST_LIMIT_S)
+    end_if_merge_was_stopped()
     result.test_s = round((result.test_s or 0) + time.monotonic() - started, 1)
     if tested.output_state != "passed":
         result.output_state = "blocked"
