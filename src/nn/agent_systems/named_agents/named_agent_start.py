@@ -19,11 +19,11 @@ of NAME's own on disk, because ned-box keeps /tmp in memory), and replaces itsel
     claude --remote-control=NAME --name=NAME --remote-control-session-name-prefix=NAME
            --append-system-prompt-file STANDING-TEXT --autocompact=645000 --session-id ID "FIRST PROMPT"
 
-and --effort=high for a coder, a test_coder or nn-leader. --settings turns off what the agent doesn't use, because the lists of
-tools and skills fill about 23,000 tokens at every start: the plugins and skills that the user's claude.ai account syncs to Claude Code, unless
-claude_ai_plugins_agents in nn-agents.json names the agent; and, for every agent but nn-leader, the claude.ai connectors, workflows, most of Claude Code's
-bundled skills, the tools ReportFindings and ScheduleWakeup, the subagents Plan and
-statusline-setup, and, unless claude_ai_artifacts_agents names the agent, the tools for claude.ai artifacts.
+and --effort=high for a coder, a test_coder or nn-leader. While the compaction trial runs, half of the sessions get --autocompact=332500
+(named_agent_compaction_trial.py). --settings turns off what the agent doesn't use, because the lists of tools and skills fill about 23,000 tokens at
+every start: the plugins and skills that the user's claude.ai account syncs to Claude Code, unless claude_ai_plugins_agents in nn-agents.json names
+the agent; and, for every agent but nn-leader, the claude.ai connectors, workflows, most of Claude Code's bundled skills, the tools ReportFindings and
+ScheduleWakeup, the subagents Plan and statusline-setup, and, unless claude_ai_artifacts_agents names the agent, the tools for claude.ai artifacts.
 
 If NAME's last session ended without named_agent_park (a crash or a kill), it resumes that session instead, with
 --resume ID and the standing text as it is now, and leaves the worktree where it is (named_agent_session_record.py). --fresh starts a new session anyway.
@@ -81,6 +81,7 @@ from nn.agent_systems.named_agents.claude_json_folder_trust_and_onboarding_prese
     write_claude_json_folder_trust_and_onboarding_presets,
 )
 from nn.agent_systems.named_agents.named_agent_advisor_trial import find_advisor_trial_half, read_is_advisor_trial_on
+from nn.agent_systems.named_agents.named_agent_compaction_trial import COMPACTION_TRIAL_HALF_KEY, find_new_session_half, read_is_compaction_trial_on
 from nn.agent_systems.named_agents.named_agent_github_app import NamedAgentGitHubAppError, named_agent_github_app_role, prepare_named_agent_github_app
 from nn.agent_systems.named_agents.named_agent_instructions_export import InstructionsExportError, export_named_agent_instructions
 from nn.agent_systems.named_agents.named_agent_park_helper_start import (
@@ -203,7 +204,8 @@ def start_named_agent(
     result.gets_start_docs = gets_start_docs and not session.is_resume
     _, claude_settings_warnings = build_named_agent_claude_settings(name, paths.nn_agents_config)
     _, advisor_trial_warning = read_is_advisor_trial_on(paths.nn_agents_config)
-    result.warnings += filter(None, [start_docs_warning, *claude_settings_warnings, advisor_trial_warning])
+    _, compaction_trial_warning = read_is_compaction_trial_on(paths.nn_agents_config)
+    result.warnings += filter(None, [start_docs_warning, *claude_settings_warnings, advisor_trial_warning, compaction_trial_warning])
     try:
         result.automatic_park_wait_s = read_automatic_park_quiet_wait_s(name, session, paths.nn_agents_config)
     except NamedAgentParkError as error:
@@ -270,6 +272,7 @@ def record_named_agent_session(name: str, session: SessionPlan, paths: NamedAgen
         write_session_record(paths.session_record(name), session)
         previous_session_id = session.previous_transcript.stem if session.previous_transcript else None
         half = None if session.is_resume else find_advisor_trial_half(name, session.session_id, paths.nn_agents_config, paths.instructions(name))
+        compaction_half = None if session.is_resume else find_new_session_half(name, session.session_id, paths.nn_agents_config)
         add_session_list_line(
             paths.session_list(name),
             "start",
@@ -277,6 +280,7 @@ def record_named_agent_session(name: str, session: SessionPlan, paths: NamedAgen
             resumed=session.is_resume,
             previous_session_id=previous_session_id,
             **({"advisor_trial_half": half} if half else {}),
+            **({COMPACTION_TRIAL_HALF_KEY: compaction_half} if compaction_half else {}),
         )
     except OSError as error:
         warning = (
