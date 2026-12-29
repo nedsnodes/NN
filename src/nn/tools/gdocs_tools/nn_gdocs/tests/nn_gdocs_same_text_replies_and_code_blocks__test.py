@@ -278,7 +278,7 @@ def test_an_append_that_google_refuses_says_to_move_old_text_out_only_of_a_full_
 def test_a_doc_of_the_writers_own_notes_needs_no_cold_read(google, run_command, monkeypatch) -> None:
     monkeypatch.setenv("NN_GDOCS_DEFAULT_FOLDER", google.nn_folder_id)
     (Path(os.environ["HOME"]) / ".local/state/nn-agents/cold_reads").mkdir(parents=True)
-    for header, state in (("Owner: x · #raw\n", "never"), ("Owner: x · #raw · #writers_own_notes\n", "exempt")):
+    for header, state in (("Owner: x · #not_user_approved\n", "never"), ("Owner: x · #not_user_approved · #writers_own_notes\n", "exempt")):
         google.add(google.text(header + "Text.\n")).drive = {"parents": [google.nn_folder_id]}
         assert run_command("check_cold_read", google.doc_id).state == state
         assert bool(run_command("read", google.doc_id).out["cold_read"]) == (state == "never")

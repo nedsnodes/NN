@@ -456,7 +456,7 @@ def test_when_every_reader_fails_the_doc_change_list_is_empty(tool, argv, record
 
 def test_the_fields_for_a_google_doc(tool):
     tool.snapshots.mkdir()
-    tool.read["header_before_first_hr"] = "Owner: x · Status: #raw #nonsuch\n"
+    tool.read["header_before_first_hr"] = "Owner: x · Status: #not_user_approved #nonsuch\n"
     code, result = tool.doc("--model", "some-model", records={"sentence_restater": answered(finding("Alpha beta"), finding("nowhere", "lost"))})
     assert code == 1
     assert (result["doc"], result["file"], result["title"], result["subtype"]) == ("DOC9", None, "a__nonsuch", "__nonsuch")
@@ -542,23 +542,27 @@ def test_next_says_to_triage_the_unplaced_findings_too(tool, source, findings):
 
 
 def test_a_tag_the_glossary_defines_is_not_undefined_however_it_is_written(tool):
-    header = "Owner: x · Status: #Raw · #last-edit: 2026-12-24 · #LAST_FAST_REVIEW: pending · #nonsuch\n\n---\nBody.\n"
+    header = "Owner: x · Status: #Not_User_Approved · #last-edit: 2026-12-24 · #LAST_FAST_REVIEW: pending · #nonsuch\n\n---\nBody.\n"
     assert tool.file("--zero_context", text=header, name="a__hld.md")[1]["undefined"] == ["#nonsuch"]
 
 
 def test_a_term_that_shares_its_glossary_row_is_defined_and_a_subtype_is_the_last_ending(tool):
-    _, result = tool.file("--zero_context", text=f"Owner: x · Status: #raw · #deferred\n\n---\n{TEXT}", name="some__page__handoff.md")
+    _, result = tool.file("--zero_context", text=f"Owner: x · Status: #not_user_approved · #deferred\n\n---\n{TEXT}", name="some__page__handoff.md")
     assert result["subtype"] == "__handoff" and result["undefined"] == []
 
 
 def test_the_header_and_its_tags_are_as_if_the_pending_suggestions_were_accepted(tool):
-    head = "[+SUGGESTED_INS:Parent: up · ]Owner: x · Status: #raw · [-SUGGESTED_DEL:#suggest][+SUGGESTED_INS:#edit #nonsuch]\n\n"
+    head = "[+SUGGESTED_INS:Parent: up · ]Owner: x · Status: #not_user_approved · [-SUGGESTED_DEL:#suggest][+SUGGESTED_INS:#edit #nonsuch]\n\n"
     tool.read |= {"text": f"{head}{TEXT}", "header_before_first_hr": head, "suggestions": pending(head)}
     _, result = tool.doc("--zero_context")
-    assert result["header"] == "Parent: up · Owner: x · Status: #raw · #edit #nonsuch"
+    assert result["header"] == "Parent: up · Owner: x · Status: #not_user_approved · #edit #nonsuch"
     assert result["undefined"] == ["__nonsuch", "#nonsuch"]
     brief = tool.beside("sentence_restater", "brief").read_text(encoding="utf-8")
-    assert "Parent: up · Owner: x · Status: #raw · #edit #nonsuch\n" in brief and LIVE_MEANINGS["#edit"] in brief and LIVE_MEANINGS["#suggest"] not in brief
+    assert (
+        "Parent: up · Owner: x · Status: #not_user_approved · #edit #nonsuch\n" in brief
+        and LIVE_MEANINGS["#edit"] in brief
+        and LIVE_MEANINGS["#suggest"] not in brief
+    )
 
 
 # The doc_change_list
@@ -701,7 +705,7 @@ def test_the_live_glossary_is_in_the_brief_file_unless_zero_context_and_no_other
 def test_the_glossary_is_the_live_one_or_else_the_checkouts(tool, failure, options):
     """The live one defines #live_only, and only it does. The two give __contract different meanings."""
     tool.glossary_failure = failure
-    text = f"Owner: x · Status: #raw · #live_only\n\n---\n{TEXT}"
+    text = f"Owner: x · Status: #not_user_approved · #live_only\n\n---\n{TEXT}"
     code, result = tool.file(*options, text=text, name="a__contract.md", records={"sentence_restater": answered(finding("Alpha beta"))})
     assert code == (0 if options else 1) and tool.timeouts == [5]
     assert result["undefined"] == (["#live_only"] if failure else [])
@@ -719,9 +723,9 @@ def test_the_glossary_is_the_live_one_or_else_the_checkouts(tool, failure, optio
 
 @pytest.mark.parametrize("reader", ["sentence_restater", "defect_hunt"])
 def test_a_zero_context_brief_has_the_document_its_metadata_and_the_answer_format(tool, reader):
-    tool.file("--reader", reader, "--zero_context", text=f"Owner: someone · Status: #raw\n\n---\n{TEXT}", name="page__HLD.md")
+    tool.file("--reader", reader, "--zero_context", text=f"Owner: someone · Status: #not_user_approved\n\n---\n{TEXT}", name="page__HLD.md")
     brief = tool.beside(reader, "brief").read_text(encoding="utf-8")
-    meanings = [LIVE_MEANINGS[term] for term in ("__HLD", "#raw")]
+    meanings = [LIVE_MEANINGS[term] for term in ("__HLD", "#not_user_approved")]
     for part in ("page__HLD", "Owner: someone", *meanings, "Kappa lambda.", '"findings"', "anchor", "problem", "confidence"):
         assert part in brief
     assert UNUSED_MEANING not in brief
@@ -931,11 +935,11 @@ def test_where_a_sentence_starts(tool, marked):
 @pytest.mark.parametrize(
     ("text", "inside", "outside"),
     [
-        ("Owner: x · Status: #raw\nBuilds: the tool\n\n---\nBody: y · Status: #live\n", ["Owner: x", "Builds: the tool"], ["Body"]),
-        ("Owner: x · Status: #raw\n\nBody text.\n", ["Owner: x · Status: #raw"], ["Body"]),
+        ("Owner: x · Status: #not_user_approved\nBuilds: the tool\n\n---\nBody: y · Status: #live\n", ["Owner: x", "Builds: the tool"], ["Body"]),
+        ("Owner: x · Status: #not_user_approved\n\nBody text.\n", ["Owner: x · Status: #not_user_approved"], ["Body"]),
         ("Owner: x · Exports To: y\n\nBody text.\n", ["Owner: x · Exports To: y"], ["Body"]),
         *(
-            ("\n".join(["Owner: x · Status: #raw", *lines, "", "Body text.\n"]), ["Owner: x · Status: #raw", *lines], ["Body"])
+            ("\n".join(["Owner: x · Status: #not_user_approved", *lines, "", "Body text.\n"]), ["Owner: x · Status: #not_user_approved", *lines], ["Body"])
             for lines in (
                 ["Read to use: the tool, step by step.", "Read to change: any of its parts."],
                 ["Read to use: the tool, step by step."],
@@ -943,7 +947,7 @@ def test_where_a_sentence_starts(tool, marked):
                 ["Related: another__AA"],
             )
         ),
-        ("#live · #suggest\n\nBody text about #raw pages.\n", ["#live · #suggest"], ["Body"]),
+        ("#live · #suggest\n\nBody text about #not_user_approved pages.\n", ["#live · #suggest"], ["Body"]),
         ("The Title\n\n#live\n\n---\nBody text.\n", ["#live"], ["Title", "Body"]),
         (r"**\#live · \#suggest**" + "\n\nBody text.\n", ["live", "suggest"], ["Body"]),
         ("Parent: up__AA\nRead to use: the tool.\n\nBody text.\n", ["Parent: up__AA", "Read to use: the tool."], ["Body"]),
@@ -955,7 +959,7 @@ def test_the_header_of_a_file(tool, text, inside, outside):
 
 
 PROSE = "This page says what to do.\n"
-HEAD = "Owner: x · Status: #raw\n"
+HEAD = "Owner: x · Status: #not_user_approved\n"
 
 
 @pytest.mark.parametrize("source", ["file", "doc"])
@@ -988,7 +992,7 @@ def test_without_lines_above_a_rule_the_header_is_looked_for_in_the_first_5_line
 
 
 def test_a_run_of_header_like_lines_stops_at_the_fifth_line(tool):
-    lines = "".join(f"Owner: agent_{n} · Status: #raw\n" for n in range(1, 8))
+    lines = "".join(f"Owner: agent_{n} · Status: #not_user_approved\n" for n in range(1, 8))
     header = tool.file(text=f"{lines}\n{TEXT}")[1]["header"]
     assert re.findall(r"agent_(\d)", header) == list("12345")
 
@@ -1015,7 +1019,7 @@ def test_first_lines_without_a_tag_an_owner_or_a_status_are_not_a_header(tool, f
 
 def test_the_header_of_a_google_doc_is_what_nn_gdocs_gives(tool):
     head = "Parent: [up](https://example.com/up) · Owner: x\n\nBuilds: the tool\n"
-    tool.read |= {"text": f"{head}\nStatus: #raw · in the body\n", "header_before_first_hr": head}
+    tool.read |= {"text": f"{head}\nStatus: #not_user_approved · in the body\n", "header_before_first_hr": head}
     header = tool.doc()[1]["header"]
     assert "Owner: x" in header and "Builds: the tool" in header and "in the body" not in header
 

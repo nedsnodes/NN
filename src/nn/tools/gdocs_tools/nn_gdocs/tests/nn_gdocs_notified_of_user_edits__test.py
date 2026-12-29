@@ -26,11 +26,11 @@ def _entry(*names: str) -> str:
 
 
 def _header(*names: str, kind: str = "#suggest") -> str:
-    return f"Parent: NN · Owner: {OWNER}{_entry(*names)} · Status: #raw · {kind} · #last_edit: {OLD_TIME}\n"
+    return f"Parent: NN · Owner: {OWNER}{_entry(*names)} · Status: #not_user_approved · {kind} · #last_edit: {OLD_TIME}\n"
 
 
 def _owner_last(*names: str) -> str:
-    return f"Parent: NN · #suggest · #last_edit: {OLD_TIME} · Owner: {OWNER}{_entry(*names)}\nStatus: #raw\n"
+    return f"Parent: NN · #suggest · #last_edit: {OLD_TIME} · Owner: {OWNER}{_entry(*names)}\nStatus: #not_user_approved\n"
 
 
 @pytest.fixture(autouse=True)
@@ -77,7 +77,7 @@ def _changes(tmp_path: Path, *changes: dict) -> list[str]:
 REPLACE = {"op": "replace", "find": "beta", "text": "NEW"}
 MISSING = {"op": "replace", "find": "no such words", "text": "NEW"}
 APPEND = {"op": "append", "text": "LAST"}
-HEADER_CHANGE = {"op": "replace", "find": "#raw", "text": "#done"}
+HEADER_CHANGE = {"op": "replace", "find": "#not_user_approved", "text": "#done"}
 REFUSED_QUESTION = {"op": "reply", "comment_id": "comment.a", "text": "Why?", "resolve": True}  # agents may not close the user's thread
 QUESTION = {"op": "comment", "find": "beta", "text": "Is it?"}
 SUGGEST = ["edit-replace", "--find", "beta", "--replace", "NEW"]
@@ -257,7 +257,7 @@ def test_the_mcp_tools_add_the_agent_too(google, run_mcp_tool, add_page, act_as,
 
 NOT_ADDED = {
     "direct_edit": (_header(kind="#edit"), SUGGEST),
-    "header_change": (_header(), ["edit-replace", "--find", "#raw", "--replace", "#done"]),
+    "header_change": (_header(), ["edit-replace", "--find", "#not_user_approved", "--replace", "#done"]),
     "comment_that_asks_nothing": (_header(), ["comment", "--quote", "beta", "--text", "No question here."]),
     "reply_that_asks_nothing": (_header(), ["reply", "--comment-id", "comment.a", "--text", "Done."]),
     "dry_run": (_header(), [*SUGGEST, "--dry-run"]),
@@ -708,7 +708,7 @@ def test_read_shows_the_entry_and_export_leaves_it_out(google, run, run_mcp_tool
 def test_export_with_the_suggestions_applied_leaves_the_entry_out(google, run, add_page) -> None:
     exported = []
     for entry in ([], [*google.text(_entry(ONE)), *google.text(f", {TWO}", inserted_by="suggest.a")]):
-        status = [*google.text(" · Status: #"), *google.text("raw", deleted_by="suggest.a"), *google.text("done", inserted_by="suggest.a")]
+        status = [*google.text(" · Status: #"), *google.text("not_user_approved", deleted_by="suggest.a"), *google.text("done", inserted_by="suggest.a")]
         add_page([*google.text(f"Parent: NN · Owner: {OWNER}"), *entry, *status, *google.text(" · #suggest\n")])
         exported.append(run(["export", "--pending-suggestions", "apply"]).out["markdown"])
     assert exported[0] == exported[1] and "done" in exported[0], exported
@@ -775,7 +775,7 @@ def test_only_the_first_name_after_owner_is_the_owner(google, run, add_page, act
 
 def test_an_entry_elsewhere_in_the_header_is_changed_where_it_stands(run, add_page) -> None:
     def header(*names: str) -> str:
-        return f"Owner: {OWNER} · #suggest\nStatus: #raw{_entry(*names)} · #last_edit: {OLD_TIME}\n"
+        return f"Owner: {OWNER} · #suggest\nStatus: #not_user_approved{_entry(*names)} · #last_edit: {OLD_TIME}\n"
 
     doc = add_page(header(ONE, TWO, THREE))
     for options, names in ((["--remove", ONE], [TWO, THREE]), (["--remove_all"], [])):
@@ -889,7 +889,7 @@ def test_a_known_agent_is_added_in_another_spelling_too(run, add_page, act_as, a
 
 
 def _twice(google):
-    return google.text(f"Owner: {OWNER}{_entry(ONE)} · #suggest\nStatus: #raw{_entry(TWO)}\n")
+    return google.text(f"Owner: {OWNER}{_entry(ONE)} · #suggest\nStatus: #not_user_approved{_entry(TWO)}\n")
 
 
 def _name_pending(**suggestion):

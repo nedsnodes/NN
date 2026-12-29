@@ -124,7 +124,7 @@ class World:
 
     def add_doc(self, doc_id, name, owner="tools_manager", text="", **fields) -> None:
         self.files.append({"id": doc_id, "name": name, "mimeType": DOC_TYPE, "modifiedTime": "2026-12-01T10:00:00.000Z", **fields})
-        self.texts[doc_id] = f"Parent: agent_systems__AA · Owner: {owner} · Status: #raw · #edit\n\n---\n\nTHE TEXT OF {doc_id}. {text}\n"
+        self.texts[doc_id] = f"Parent: agent_systems__AA · Owner: {owner} · Status: #not_user_approved · #edit\n\n---\n\nTHE TEXT OF {doc_id}. {text}\n"
 
     def edit_doc(self, doc_id, text) -> None:
         [file] = [file for file in self.files if file["id"] == doc_id]
