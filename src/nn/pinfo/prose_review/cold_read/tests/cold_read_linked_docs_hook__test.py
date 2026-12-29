@@ -94,7 +94,7 @@ class Home:
 
     def save_snapshot(self, doc="DOC1", session="s1", read_at=READ_AT, **more):
         record = {"doc_id": doc, "title": "Some page", "read_at": read_at, "revision_id": "R0", "text": "Text as read.", "session_id": session}
-        record |= {"readers": ["defect-hunt"], "models": ["some-model"], "context": "minimal", **more}
+        record |= {"readers": ["defect_hunt"], "models": ["some-model"], "context": "minimal", **more}
         (self.snapshots / f"{doc}.json").write_text(json.dumps(record), encoding="utf-8")
         return record
 

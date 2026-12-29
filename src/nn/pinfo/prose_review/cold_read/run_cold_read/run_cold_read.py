@@ -2,7 +2,7 @@
 
 Usage:
     uv run python -m nn.pinfo.prose_review.cold_read.run_cold_read (--doc DOC | --file PATH) --doc_change_list_file OUT
-        [--full | --reader fast-clarify | --reader defect-hunt | --reader writing-guide] [--title TITLE] [--zero_context]
+        [--full | --reader sentence_restater | --reader defect_hunt | --reader writing_guide] [--title TITLE] [--zero_context]
         [--account claude] [--model MODEL] [--dry_run]
 
 --doc reads a Google Doc through nn-gdocs (as --account) and reviews its visible text, as if every pending suggestion were
@@ -15,22 +15,22 @@ the harm, then by the place in the reader's own list. Findings whose spans overl
 stands where its worst finding would, and findings whose anchor is missing
 from the text, occurs more than once or touches a pending suggestion are listed under unplaced instead.
 
-writing-guide checks a doc whose title ends in __SUBTYPE against the guide for that kind of doc, WRITING_GUIDES_DIR/
+writing_guide checks a doc whose title ends in __SUBTYPE against the guide for that kind of doc, WRITING_GUIDES_DIR/
 SUBTYPE_writing__runbook.md, and gets no context pack.
 
-Without --reader, the tool makes a fast cold read: defect-hunt runs. With --full it makes a full one: defect-hunt runs
-twice, the second time under the name defect-hunt-2, and fast-clarify once, so that models of two companies read the
-doc. In both, writing-guide runs too if the doc has a guide and --zero_context isn't given. defect-hunt runs on a GPT
-model through codex (cold_read_codex__mini_agent_setup.json, codex_reader_run.py), and fast-clarify and writing-guide on a Claude model (cold_read__mini_agent_setup.json). --model puts every reader on that model, so it can't go with --full.
+Without --reader, the tool makes a fast cold read: defect_hunt runs. With --full it makes a full one: defect_hunt runs
+twice, the second time under the name defect_hunt_2, and sentence_restater once, so that models of two companies read the
+doc. In both, writing_guide runs too if the doc has a guide and --zero_context isn't given. defect_hunt runs on a GPT
+model through codex (cold_read_codex__mini_agent_setup.json, codex_reader_run.py), and sentence_restater and writing_guide on a Claude model (cold_read__mini_agent_setup.json). --model puts every reader on that model, so it can't go with --full.
 A read takes about 5 minutes, and up to 12.
 
-If defect-hunt fails in a fast read, for example because codex has no credits left, fast-clarify reads the doc in its
-place, and stderr and the list warnings say so. No other read has a stand-in. If only one of the two defect-hunt runs of a
+If defect_hunt fails in a fast read, for example because codex has no credits left, sentence_restater reads the doc in its
+place, and stderr and the list warnings say so. No other read has a stand-in. If only one of the two defect_hunt runs of a
 full read fails, the read still counts as full, and stderr and the list warnings name the run that failed. Any other
 reader that fails makes the read an error.
 
 A comment starts "Cold read: ", so that whoever sorts the findings doesn't see which reader gave one; the reports show it.
-Only writing-guide's comments name their reader, because they are checked against the guide: "Cold read (writing-guide): ".
+Only writing_guide's comments name their reader, because they are checked against the guide: "Cold read (writing_guide): ".
 With --zero_context, the brackets hold "zero-context" too.
 
 Every brief opens the document with its metadata (cold_read_about_document__prompt.md): its title, what the subtype
@@ -51,7 +51,7 @@ Everything each reader was given (its context pack, then its brief) is written t
 A full cold read gives that one file to another company's model, so that every reader gets the same context.
 
 For --doc, once every file is written, the tool saves a cold_read_text_snapshot if the read counts: every reader has
-answered, or the read can do without the one that failed. A read by writing-guide alone saves none, because writing-guide
+answered, or the read can do without the one that failed. A read by writing_guide alone saves none, because writing_guide
 doesn't check whether the doc can be understood. The snapshot is
 COLD_READ_SNAPSHOTS_DIR/DOC-ID.json (the last read only): the text with every pending suggestion applied and the header
 left out, as nn-gdocs check_cold_read --with_text gives it. check_cold_read later compares the doc with it to say
@@ -121,28 +121,28 @@ COLD_READ_SETUP_FILE = COLD_READ_DIR / "cold_read__mini_agent_setup.json"
 COLD_READ_CODEX_SETUP_FILE = COLD_READ_DIR / "cold_read_codex__mini_agent_setup.json"
 COLD_READ_ANSWER_FORMAT_FILE = COLD_READ_DIR / "cold_read_answer_format__prompt.md"
 COLD_READ_WRITING_GUIDE_FILE = COLD_READ_DIR / "cold_read_writing_guide__prompt.md"
-FAST_READER = "defect-hunt"
-FAST_READER_STAND_IN = "fast-clarify"
-SECOND_FAST_READER = "defect-hunt-2"  # a second run of FAST_READER, with the same prompt, model and brief
-FULL_READERS = (FAST_READER, SECOND_FAST_READER, "fast-clarify")  # models of two companies, as prose_review__AA asks
+FAST_READER = "defect_hunt"
+FAST_READER_STAND_IN = "sentence_restater"
+SECOND_FAST_READER = "defect_hunt_2"  # a second run of FAST_READER, with the same prompt, model and brief
+FULL_READERS = (FAST_READER, SECOND_FAST_READER, "sentence_restater")  # models of two companies, as prose_review__AA asks
 CODEX_READERS = frozenset({FAST_READER, SECOND_FAST_READER})
 COLD_READ_READERS = {
-    "fast-clarify": COLD_READ_DIR / "cold_read_fast_clarify__prompt.md",
-    "defect-hunt": COLD_READ_DIR / "cold_read_defect_hunt__prompt.md",
+    "sentence_restater": COLD_READ_DIR / "cold_read_sentence_restater__prompt.md",
+    "defect_hunt": COLD_READ_DIR / "cold_read_defect_hunt__prompt.md",
     WRITING_GUIDE_READER: COLD_READ_WRITING_GUIDE_FILE,
 }
 # --zero_context readers: each reader's prompt rewritten to say it has no standing context. Each is its own master,
 # so a change to a reader's prompt needs the same change to its zero-context prompt (prose_review_system_manager owns both).
 COLD_READ_ZERO_CONTEXT_READERS = {
-    "fast-clarify": COLD_READ_DIR / "cold_read_fast_clarify_zero_context__prompt.md",
-    "defect-hunt": COLD_READ_DIR / "cold_read_defect_hunt_zero_context__prompt.md",
+    "sentence_restater": COLD_READ_DIR / "cold_read_sentence_restater_zero_context__prompt.md",
+    "defect_hunt": COLD_READ_DIR / "cold_read_defect_hunt_zero_context__prompt.md",
     WRITING_GUIDE_READER: COLD_READ_WRITING_GUIDE_FILE,  # it never has a context pack, so one prompt does for both
 }
 COLD_READ_ZERO_CONTEXT_READER_FILE = COLD_READ_DIR / "cold_read_zero_context_reader__prompt.md"
 COLD_READ_ABOUT_DOCUMENT_FILE = COLD_READ_DIR / "cold_read_about_document__prompt.md"
 COLD_READ_SNAPSHOTS_DIR = Path.home() / ".local" / "state" / "nn-agents" / "cold_reads"
 WRITING_GUIDES_DIR = REPO_ROOT / "src/nn/pinfo/docs_system/docs"
-COLD_READ_SENTENCE_ID_READERS = frozenset({"fast-clarify"})
+COLD_READ_SENTENCE_ID_READERS = frozenset({"sentence_restater"})
 # A closing quote or bracket after the mark may end only a part of the sentence, as in: ask "why?" until you know; run(now=...) starts it.
 SENTENCE_END = re.compile(r"(?<!\s)(?<!\s\.\.)[.!?](?:(?<!\.\.\.)[\"'”’»)\]}]+\s+(?![a-z])|\s+)(?=\S)")
 FENCED_BLOCK = r"^[ \t]*(?P<fence>`{3,}|~{3,})[^`\n]*\n(?:.*\n)*?[ \t]*(?P=fence)[`~]*[ \t]*$"
@@ -179,7 +179,7 @@ class ColdReadAbout:
 def describe_cold_read_target(target: ColdReadTarget, meanings: dict[str, str]) -> ColdReadAbout:
     """The target's metadata, with each subtype and tag looked up in the glossary's meanings."""
     found = SUBTYPE.search(target.title)
-    # Titles join a kind to a name with __, so try the last part only: cold_read_fast_clarify__prompt is a __prompt.
+    # Titles join a kind to a name with __, so try the last part only: cold_read_sentence_restater__prompt is a __prompt.
     subtype = "__" + found[1].rsplit("__", 1)[-1].replace("-", "_") if found else None
     header = find_header(
         visible_text_from_gdocs_read(target.text), None if target.before_rule is None else visible_text_from_gdocs_read(accept_suggestions(target.before_rule))
@@ -324,15 +324,7 @@ def read_cold_read_text_snapshot(args: argparse.Namespace, target: ColdReadTarge
 
 def find_last_full_read(snapshot: dict) -> dict:
     """What a snapshot says of the doc's last full read (FULL_READ_FIELDS), or {} if it doesn't know one."""
-    if "full_read_text" in snapshot:
-        return {name: snapshot[name] for name in FULL_READ_FIELDS if name in snapshot}
-    # A snapshot from before these fields was left by a full read if models of both companies read the doc.
-    readers = set(snapshot.get("readers") or [])
-    if snapshot.get("context") == "minimal" and FAST_READER_STAND_IN in readers and readers & CODEX_READERS:
-        if snapshot.get("fixes_included"):  # then its fingerprint is of the text before the fixes
-            return {"full_read_text": snapshot["text"], "full_read_at": snapshot["read_at"], "full_read_fingerprint": None}
-        return build_full_read_fields(snapshot, snapshot.get("session_id"))
-    return {}
+    return {name: snapshot[name] for name in FULL_READ_FIELDS if name in snapshot}
 
 
 def build_full_read_fields(snapshot: dict, session_id: str | None) -> dict:
@@ -427,14 +419,14 @@ def build_run_cold_read_parser() -> ToolArgumentParser:
     which.add_argument(
         "--full",
         action="store_true",
-        help="make a full cold read: defect-hunt twice (the second run is called defect-hunt-2) and fast-clarify, on models of two companies, and writing-guide "
-        "as without this option. If only one of the two defect-hunt runs fails, the read still counts as full",
+        help="make a full cold read: defect_hunt twice (the second run is called defect_hunt_2) and sentence_restater, on models of two companies, and writing_guide "
+        "as without this option. If only one of the two defect_hunt runs fails, the read still counts as full",
     )
     which.add_argument(
         "--reader",
         action="append",
         choices=sorted(COLD_READ_READERS),
-        help="reader prompt; repeat for several (default: defect-hunt, and writing-guide if the doc's kind has a writing guide and --zero_context isn't given)",
+        help="reader prompt; repeat for several (default: defect_hunt, and writing_guide if the doc's kind has a writing guide and --zero_context isn't given)",
     )
     p.add_argument(
         "--zero_context",
@@ -483,7 +475,7 @@ def _run(
         "full": args.full,
         "context": "zero" if args.zero_context else "minimal",
     }
-    # writing-guide alone doesn't check whether the doc can be understood, so it doesn't count as a cold read.
+    # writing_guide alone doesn't check whether the doc can be understood, so it doesn't count as a cold read.
     is_cold_read = readers != [WRITING_GUIDE_READER]
     keeps_snapshot = target.doc and snapshots_dir.is_dir() and is_cold_read
     # Fetched before the readers run, so that the snapshot holds the text they read, not the author's later fixes.
@@ -521,7 +513,7 @@ def _run(
     if args.full:
         failed_runs = [reader for reader in (FAST_READER, SECOND_FAST_READER) if why_reader_failed(records[reader])]
         if len(failed_runs) == 1:
-            excused, excuse = failed_runs[0], "The other one of the two defect-hunt runs answered."
+            excused, excuse = failed_runs[0], "The other one of the two defect_hunt runs answered."
     read_at = datetime.now(UTC)
     for reader, record in records.items():
         failure = why_reader_failed(record)

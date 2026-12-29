@@ -22,7 +22,7 @@ GUIDE_MARK = "zebra-crossing-rule"  # Every made-up guide holds it, so that the 
 
 
 def names(reader, text):
-    """Whether the text names this reader, and not only defect-hunt-2 where defect-hunt is meant."""
+    """Whether the text names this reader, and not only defect_hunt_2 where defect_hunt is meant."""
     return re.search(rf"{reader}(?![\w-])", text) is not None
 
 
@@ -49,7 +49,7 @@ class CopyRun:
 def run_on_copy(root, home, *argv, read=None, answers=None):
     """read is what the fake nn-gdocs gives for the doc. answers has a reader's findings, or None if it fails; the default is no finding.
 
-    In a full read, "second defect-hunt" is the answer of the later of the two defect-hunt calls, if it differs from the first one's.
+    In a full read, "second defect_hunt" is the answer of the later of the two defect_hunt calls, if it differs from the first one's.
     """
     calls_file = home / "calls.json"
     case = {"argv": argv, "read": read, "answers": answers or {}, "home": str(home), "calls_file": str(calls_file)}
@@ -84,13 +84,13 @@ def main():
         if "--system-prompt-file" in cmd:
             context = Path(cmd[cmd.index("--system-prompt-file") + 1]).read_text(encoding="utf-8")
         given = kwargs["input"]
-        reader = "fast-clarify" if "[s1]" in given else "writing-guide" if GUIDE_MARK in context + given else "defect-hunt"
+        reader = "sentence_restater" if "[s1]" in given else "writing_guide" if GUIDE_MARK in context + given else "defect_hunt"
         with lock:
-            is_second_hunt = reader == "defect-hunt" and any(call["reader"] == reader for call in calls)
+            is_second_hunt = reader == "defect_hunt" and any(call["reader"] == reader for call in calls)
             calls.append({"reader": reader, "context": context, "input": given})
         findings = case["answers"].get(reader, [])
         if is_second_hunt:
-            findings = case["answers"].get("second defect-hunt", findings)
+            findings = case["answers"].get("second defect_hunt", findings)
         if findings is None:
             return subprocess.CompletedProcess(cmd, 1, "", "it broke\n")
         reply = json.dumps({"output_state": "answered", "findings": findings})

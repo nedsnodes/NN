@@ -65,7 +65,7 @@ SCRIPTS = [
     ("M4", MERGE, "wrong"),
     (
         "C5",
-        f"nn-gdocs --account claude read {A}; {REWRITE}; {READ} --full; cat /tmp/c__defect-hunt__report.md && nn-gdocs --account claude doc_full_review_record {A} --fingerprint F || gh pr merge 412",
+        f"nn-gdocs --account claude read {A}; {REWRITE}; {READ} --full; cat /tmp/c__defect_hunt__report.md && nn-gdocs --account claude doc_full_review_record {A} --fingerprint F || gh pr merge 412",
         "right",
     ),
     ("C5", f"{READ} --full; {REWRITE}", "wrong"),

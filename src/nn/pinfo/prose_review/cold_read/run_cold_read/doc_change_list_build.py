@@ -6,7 +6,7 @@ import re
 import sys
 from dataclasses import dataclass
 
-WRITING_GUIDE_READER = "writing-guide"
+WRITING_GUIDE_READER = "writing_guide"
 SENTENCE_ID = re.compile(r"\[s\d+\]\s?")
 HARM_LEVELS = ("wrong_action", "stuck", "lost_time")  # as cold_read_answer_format__prompt.md names them, worst first
 ANCHOR_TRIM = "\"'“”‘’`…. \n\t"
@@ -49,7 +49,7 @@ def touches_suggestion(start: int, end: int, target: ColdReadTarget) -> bool:
 
 
 def build_comment_start(reader: str, *, zero_context: bool) -> str:
-    """What stands before a finding in its comment. Only writing-guide is named, so that the owner judges the others' findings and not their model."""
+    """What stands before a finding in its comment. Only writing_guide is named, so that the owner judges the others' findings and not their model."""
     labels = [*([reader] if reader == WRITING_GUIDE_READER else []), *(["zero-context"] if zero_context else [])]
     return f"Cold read ({', '.join(labels)}): " if labels else "Cold read: "
 

@@ -50,7 +50,7 @@ def nn_gdocs(cmd, **kwargs):
 @pytest.fixture
 def run(tmp_path, capsys):
     def run(claude, *argv):
-        argv = argv if "--reader" in argv else (*argv, "--reader", "fast-clarify")
+        argv = argv if "--reader" in argv else (*argv, "--reader", "sentence_restater")
         doc = tmp_path / "doc.md"
         doc.write_text("Alpha beta gamma.\n", encoding="utf-8")
         code = run_cold_read_cli(
@@ -69,7 +69,7 @@ def run(tmp_path, capsys):
 
 def test_each_reader_is_one_claude_with_no_tools_in_its_own_empty_directory(run):
     claude = Claude(printed(reply([])))
-    code, _, _ = run(claude, "--reader", "fast-clarify", "--reader", "defect-hunt")
+    code, _, _ = run(claude, "--reader", "sentence_restater", "--reader", "defect_hunt")
     one, two = claude.calls
     assert code == 0 and one["cwd"] != two["cwd"]
     assert sorted(call["timeout"] for call in claude.calls) == sorted(setup["timeout_s"] for setup in SETUPS)
@@ -81,7 +81,7 @@ def test_each_reader_is_one_claude_with_no_tools_in_its_own_empty_directory(run)
 
 
 @pytest.mark.parametrize(("argv", "programs"), [([], ["codex"]), (["--full"], ["claude", "codex", "codex"])])
-def test_defect_hunt_runs_in_codex_and_fast_clarify_in_claude(tmp_path, capsys, monkeypatch, argv, programs):
+def test_defect_hunt_runs_in_codex_and_sentence_restater_in_claude(tmp_path, capsys, monkeypatch, argv, programs):
     """With the real dispatch, and fake programs first on PATH that answer without a finding."""
     fakes, home = tmp_path / "bin", tmp_path / "codex"
     for folder in (fakes, home):
@@ -145,7 +145,7 @@ def test_when_claude_fails_the_reader_failed_without_a_reply(run, tmp_path, answ
     (row,) = result["readers"]
     assert (code, result["output_state"], changes) == (2, "error", [])
     assert (row["output_state"], row["findings"]) == ("error", None) and "report_file" not in row
-    assert "fast-clarify" in " ".join(result["reasons"]) and not list(tmp_path.glob("*__report.md"))
+    assert "sentence_restater" in " ".join(result["reasons"]) and not list(tmp_path.glob("*__report.md"))
 
 
 def test_a_reply_that_gives_another_output_state_is_judged_by_its_findings(run):
