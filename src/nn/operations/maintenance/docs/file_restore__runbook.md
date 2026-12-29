@@ -2,7 +2,7 @@ Owner: maintenance_manager
 
 Parent: [maintenance\_\_AA](../maintenance__AA.md)
 
-Read to change: [maintenance\_\_HLD](./maintenance__HLD.md) · maintenance\_\_contract (Drive only) (sections 14 and 19)
+To change how maintenance itself works (its rules, code or tests), also read: [maintenance\_\_HLD](./maintenance__HLD.md) · maintenance\_\_contract (Drive only) (sections 14 and 19)
 
 ---
 
@@ -35,9 +35,9 @@ If you find nothing, section 10 says what isn't backed up.
 This is the quickest way. ned-box takes a snapshot of its whole disk every hour and keeps 48 hours of them in /.snapshots. They hold everything except the swap file, also `~/.cache` and /tmp. They are on ned-box's own disk, so if that breaks, they are lost with it.
 
 1. List the versions, with the file's normal full path: `sudo sh -c 'ls -ld /.snapshots/*/FULL_PATH'`. Each snapshot is named by its start, such as ned-box.20261228T1400.
-2. If you don't know the path: `sudo find /.snapshots/NAME$HOME -name FILE`.
+2. If you don't know the path: `sudo find /.snapshots/NAME$HOME` -name FILE. For a file outside the home folder, such as in /tmp, leave out $HOME.
 3. Copy it: `sudo cp -a /.snapshots/NAME/FULL_PATH NEW_PLACE`.
-4. Check the copy: `sudo diff -r --no-dereference`. Then go on as section 1 says.
+4. Check the copy: sudo diff -r --no-dereference /.snapshots/NAME/FULL\_PATH NEW\_PLACE. Then go on as section 1 says.
 
 This was tested on 2026-12-28 with a file and a folder: contents, rights, owner and times were as before.
 
@@ -48,7 +48,7 @@ Timeshift copies ned-box's system and nedlern's home folder to a USB disk, /mnt/
 1. List the snapshots: `sudo ls /mnt/backup/timeshift/snapshots`. Each is named by its start time. Use only one that has an info.json file; one without it is still being made, or its run failed.
 2. Find the file under SNAPSHOT/localhost, followed by its normal full path. To see every saved version: `sudo sh -c 'ls -l /mnt/backup/timeshift/snapshots/*/localhost/FULL_PATH'`.
 3. Copy it: `sudo cp -a /mnt/backup/timeshift/snapshots/SNAPSHOT/localhost/FULL_PATH NEW_PLACE`.
-4. Check the copy with `sudo cmp`, or a folder with `sudo diff -r --no-dereference`. Then go on as section 1 says.
+4. Check the copy: sudo diff -r --no-dereference /mnt/backup/timeshift/snapshots/SNAPSHOT/localhost/FULL\_PATH NEW\_PLACE. Then go on as section 1 says.
 
 ## 4. A File on ned-box Whose Path or Date You Don't Know
 
@@ -91,14 +91,14 @@ If you find no copy, that doesn't prove that the file wasn't there.
 
 1. Look in Google's version history first, or, if the doc is gone, in its trash, which keeps a doc for 30 days. Only these have the comments and the formatting.
 2. Docs that are exported to Git have a copy there, as old as the last export.
-3. Each `NN` doc, also a Drive-only one, has a daily copy as text on ned-box: `~/.local/state/user_decision_check/docs/TITLE.md`. It has no comments, suggestions or formatting. Handoffs, trial docs and docs in temp or archived folders are left out.
+3. Most `NN` docs, also Drive-only ones, have a daily copy of their first tab as text on ned-box: `~/.local/state/user_decision_check/docs/`TITLE.md, with \_ for each / in the title. It has no comments or formatting. Suggestions that were pending stand in the text as \[+SUGGESTED\_INS:...\], \[-SUGGESTED\_DEL:...\] and the like. Handoffs, trial docs, docs in temp or archived folders, and docs with scratchpad or archive in the title are left out.
 4. For an older version of that text, look in ned-box's snapshots (sections 2 and 3), or in the packs on the Mac. There, `zstd -dc PACK | tar xOf - ./user_decision_check/docs/TITLE.md` prints the doc, where PACK is a file in `~/NN_records_from_ned-box/.local/state`. The Mac fetches these files at 03:30, so its copy is up to a day older. Start with the newest pack from before the change. A pack holds only what was new that night, so if tar finds nothing, go back one pack at a time.
 
-To put the text into a new doc: `nn-gdocs create --title TITLE --from-md FILE`.
+`Before you put the text into a new doc, take out the suggestion marks, or they become part of its text: cd ~/NN && uv run python -c "import sys; from nn.tools.gdocs_tools.remove_suggestion_markers import remove_suggestion_markers as r; print(r(sys.stdin.read()), end='')" < OLD_FILE > FILE gives the text as it was without the suggestions. Then: nn-gdocs create --title TITLE --from-md FILE`.
 
 ## 7. A Session or Record From the Packs on the Mac
 
-Every night at 03:30, a job on the Mac saves what is new in ned-box's durable records as compressed packs in `~/NN_records_from_ned-box` on the Mac. The records are the agents' sessions, the old NedsNodes logs, and `~/.local/state`, which holds `NN`'s logs, what tools remember, and experiments. maintenance\_\_contract (Drive only), section 14, has the exact folders. No pack is ever deleted.
+Every night at 03:30, a job on the Mac saves what is new in ned-box's durable records as compressed packs in `~/NN_records_from_ned-box` on the Mac. The records are the agents' sessions, the old NedsNodes logs, and `~/.local/state`, which holds `NN`'s logs, what tools remember, and experiments. The packs don't hold the copies of section 5, agents' temporary files, sign-in files, or ned-box's copies of the Mac's files. No pack is ever deleted.
 
 Do this on the Mac. It needs zstd: `brew install zstd`.
 
@@ -137,6 +137,6 @@ Don't start this yourself. It would overwrite the running system, so it is the `
 ## 10. What Isn't Backed Up
 
 - **ned-box, on the USB disk** (the hourly snapshots of section 2 do hold these)**:** /root, /tmp, Docker's data (/var/lib/docker), and in nedlern's home folder: .cache, .npm, Downloads, .local/share/Trash, .local/share/claude/versions and some large folders that can be downloaded again. Each snapshot's exclude.list has the full list.
-- **Outside ned-box:** nothing copies the snapshots. An encrypted cloud copy of the records (records\_cloud\_copy\_\_HLD (Drive only)) is approved but not running yet. The durable records are also on the Mac (section 7), and what was pushed to GitHub is safe there. Anything else is lost if both the machine and its USB disk are.
+- **Outside ned-box:** nothing copies the snapshots. An encrypted cloud copy of the records is approved but not running yet. The durable records are also on the Mac (section 7), and what was pushed to GitHub is safe there. Anything else is lost if both the machine and its USB disk are.
 - **Google Docs:** Timeshift doesn't copy them. Section 6 says what copies there are.
 - **The Mac:** Time Machine backs up to one external disk. It covers /private/tmp and, in the `user`'s home folder, .claude, .codex, .config, .local/state, agents, Documents, Downloads, `NN`, NN-worktrees, NN\_records\_from\_ned-box and Projects. For another folder, run `tmutil isexcluded FOLDER` on the Mac.

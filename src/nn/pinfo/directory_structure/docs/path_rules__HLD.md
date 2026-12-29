@@ -2,9 +2,9 @@ Owner: directory_structure_manager
 
 Parent: [directory\_structure\_\_AA](../directory_structure__AA.md)
 
-Read to use: [directory\_structure\_\_AA](../directory_structure__AA.md) · [naming\_\_AA](../../naming__AA.md)
+To use or change path\_rules, read: [directory\_structure\_\_AA](../directory_structure__AA.md) · [naming\_\_AA](../../naming__AA.md)
 
-Read to change: changed\_files\_check\_\_HLD (Drive only) · path\_rules\_\_prompt (Drive only)
+To change how path\_rules itself works (its rules, code or tests), also read: changed\_files\_check\_\_HLD (Drive only) · path\_rules\_\_prompt (Drive only)
 
 ---
 
