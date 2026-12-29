@@ -19,7 +19,8 @@ DELETED = "It was here before."
 
 
 def test_the_page_reader_sees_the_whole_page_and_its_findings_stand_beside_the_others(tool):
-    """Its second finding is about the deletion: no other reader gets the paragraph that no longer fits. The quote of its first one is nowhere."""
+    """Its second finding is about the deletion: no other reader gets the paragraph that no longer fits. The quote of its first one is nowhere.
+    In a second run, paragraphs were only deleted, so such a finding has no section."""
     old = [*PAGE[:6], DELETED, *PAGE[6:]]
     old[2], old[9] = "It had other words.", "It was different too."  # paragraphs 2 and 8 of PAGE
     tool.answer = lambda brief, start: answered(finding("p08w1 p08w2"))
@@ -34,6 +35,9 @@ def test_the_page_reader_sees_the_whole_page_and_its_findings_stand_beside_the_o
     found = [(one["anchor"], one["anchor_found"], one["section"]) for one in ran["findings"]]
     assert found[:3] == [("p02w1 p02w2", True, "Zebra one"), ("p08w1 p08w2", True, "Zebra one"), ("p12w1 p12w2", True, "Zebra two")]
     assert found[3:] == [("p99w1", False, "Zebra one")]
+    tool.page_answer = lambda brief, start: answered(finding("p99w1"))
+    ran = tool.run(join(PAGE), join([*PAGE[:6], DELETED, *PAGE[6:]]))
+    assert ran.code == 1 and ran.calls == [] and [(one["anchor"], one["anchor_found"], one["section"]) for one in ran["findings"]] == [("p99w1", False, None)]
 
 
 @pytest.mark.parametrize(
@@ -74,9 +78,10 @@ def quick_read(text, at="2026-12-25T19:00:00+00:00", session="s1"):
 FIXED = quick_read(FIRST) | {"quick_read_fixes_included": True}
 CODE = "lamp --on\n# Zebra code\nlamp --off\n"  # one of Google's own code blocks, which has no ``` around it
 # As check_cold_read gives it: a heading without its mark, and each cell of a table as a line of its own
-PLAIN = ["Zebra one", CODE.strip(), *BASE[2:7], "Lamp name", "Lamp size", "Small lamp", "Two feet", *BASE[7:]]
-PLAIN_NEW = [*PLAIN[:3], "The change is here.", *PLAIN[4:10], "Three feet", *PLAIN[11:]]
-AS_READ = join(["# Zebra one", CODE.strip(), *PLAIN_NEW[2:7], "| Lamp name | Lamp size |\n| --- | --- |\n| Small lamp | Three feet |", *BASE[7:]])
+PLAIN = ["Zebra one", BASE[1], CODE.strip(), *BASE[3:7], "Lamp name", "Lamp size", "Small lamp", "Two feet", *BASE[7:]]
+PLAIN_NEW = [*PLAIN[:4], "The change is here.", *PLAIN[5:10], "Three feet", *PLAIN[11:]]
+SUGGESTED = BASE[1].replace("p01w3", "[+SUGGESTED_INS:p01w3]")  # so the code block stands further down than in the text without the marker
+AS_READ = join(["# Zebra one", SUGGESTED, CODE.strip(), *PLAIN_NEW[3:7], "| Lamp name | Lamp size |\n| --- | --- |\n| Small lamp | Three feet |", *BASE[7:]])
 FINDS, FAILS = answered(finding("p01w1 p01w2")), NO_ANSWER
 
 
@@ -94,7 +99,7 @@ FINDS, FAILS = answered(finding("p01w1 p01w2")), NO_ANSWER
             ["The change is here.", "Three feet"],
             1,
             True,
-            id="below a heading and a code block, and in a table",
+            id="below a heading, a suggestion and a code block, and in a table",
         ),
         pytest.param(FIRST, {}, {"answer": FINDS}, [], 1, FIRST[2:3], 1, True, id="a finding"),
         pytest.param([*BASE[1:], BASE[0]], {}, {}, [], 0, [], 0, True, id="only moved"),

@@ -63,6 +63,7 @@ class World:
     def __init__(self, home: Path, capsys: pytest.CaptureFixture[str]) -> None:
         self.home, self.capsys, self.now = home, capsys, NOW
         self.texts: dict[str, str] = {}  # by name; a doc's ID is ID-NAME
+        self.marked_texts: dict[str, str] = {}  # the texts with their pending suggestions marked, for the docs that have any
         self.owners: dict[str, str | None] = {}  # tools_manager for every other doc
         self.folders: dict[str, str] = {}  # tools for every other doc
         self.exempt_docs: set[str] = set()
@@ -134,7 +135,7 @@ class World:
         (name,) = (word.removeprefix("ID-") for word in words if word.startswith("ID-"))
         text = self.texts[name]
         if words[0] == "read":
-            return 0, {"output_state": "ok", "title": name, "text": text, "owner": self.owners.get(name, "tools_manager")}
+            return 0, {"output_state": "ok", "title": name, "text": self.marked_texts.get(name, text), "owner": self.owners.get(name, "tools_manager")}
         options = dict(zip(words[2::2], words[3::2], strict=False))
         if words[0] == "doc_full_review_record" and {"--time"} <= set(options) <= {"--time", "--fingerprint"}:
             assert re.fullmatch(r"[\d-]{10}T\d\d:\d\dZ", options["--time"])
@@ -293,7 +294,6 @@ def test_a_doc_that_is_due_for_a_day_is_read_and_its_owner_gets_the_findings_wor
             comment("Status: #not_user_approved", "What is not_user_approved?", 'Bad name: "not_user_approved".'),
             comment("Parent: tools__AA", "Missing: the owner.", start="Cold read (writing_guide): "),
             comment(OLD_LINE, "Wrong reader: this is for testers.", start="Cold read (writing_guide): "),
-            comment("New line a__notes 2", "b__notes has no link."),
             comment(f"| {OLD_LINE} | New line a__notes 0. |", "Which row?"),
         ],
         [
@@ -871,10 +871,11 @@ def test_after_three_failed_quick_reads_in_a_row_the_run_starts_no_more(world):
 
 
 def test_every_finding_of_a_quick_read_is_sent(world):
-    """Also those on unchanged text, about a missing link, or without one place in the doc."""
+    """Also those on unchanged text, about a missing link, without one place in the doc, or where Google Docs takes no comment of their own."""
     world.add_doc("a__notes", 48)
     world.add_doc("b__notes", 48)
     world.texts["a__notes"] += "\nSay it.\nSay it."
+    world.marked_texts["a__notes"] = world.texts["a__notes"].replace("a__notes 7.", "a__notes[+SUGGESTED_INS: 7].")
     world.quick_findings["a__notes"] = [
         quick_finding(OLD_LINE, "It contradicts the change."),
         quick_finding(None, "What is missing?"),
@@ -882,12 +883,14 @@ def test_every_finding_of_a_quick_read_is_sent(world):
         quick_finding("Say it.", "To whom?"),
         quick_finding("New  line a__notes 5.", "Which line?"),  # the reader's quote has other spaces
         quick_finding("New line a__notes 3.", "b__notes has no link."),
+        quick_finding("a__notes 3.", "Why three?"),  # a part of the anchor before it
+        quick_finding("New line a__notes 7.", "Why seven?"),  # a part of it is only suggested
     ]
     code, output = world.run_quick()
     assert (code, output["output_state"]) == (1, "findings_sent")
     read = {doc["doc"]: (doc["read"], doc["found"], doc["to_send"]) for doc in output["docs_read"]}
-    assert read == {"a__notes": ("quick", 6, 6), "b__notes": ("quick", 0, 0)} and output["cost_usd"] == pytest.approx(0.6)
-    assert output["sent"] == [{"doc": "a__notes", "owner": "tools_manager", "findings": 6}]
+    assert read == {"a__notes": ("quick", 8, 8), "b__notes": ("quick", 0, 0)} and output["cost_usd"] == pytest.approx(0.6)
+    assert output["sent"] == [{"doc": "a__notes", "owner": "tools_manager", "findings": 8}]
     [(owner, notice)] = world.notices
     assert owner == "tools_manager" and "record_taken ID-a__notes" in notice and kind_said(notice, "a__notes") == "quick" and "ID-b__notes" not in notice
     [findings_file] = (world.home / ".local/state/changed_docs_cold_read/findings").iterdir()
@@ -895,7 +898,7 @@ def test_every_finding_of_a_quick_read_is_sent(world):
     found = {finding["text"]: finding for finding in json.loads(findings_file.read_text())}
     placed = {text: (finding["op"], finding["find"]) for text, finding in found.items() if not finding.get("not_placed_because")}
     assert placed == {"It contradicts the change.": ("comment", OLD_LINE), "b__notes has no link.": ("comment", "New line a__notes 3.")}
-    assert {*found} - {*placed} == {"What is missing?", "Which one?", "To whom?", "Which line?"}
+    assert {*found} - {*placed} == {"What is missing?", "Which one?", "To whom?", "Which line?", "Why three?", "Why seven?"}
 
 
 @pytest.mark.parametrize(

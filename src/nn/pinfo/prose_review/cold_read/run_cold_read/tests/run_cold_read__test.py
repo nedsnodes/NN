@@ -34,7 +34,7 @@ TEXT = "Alpha beta gamma.\nDelta epsilon zeta. Eta theta iota.\nKappa lambda.\n"
 BOTH = ("--reader", "sentence_restater", "--reader", "defect_hunt")
 FULL = ["defect_hunt", "defect_hunt_2", "sentence_restater"]
 FAILED = {"output_state": "error", "reasons": ["it broke"]}
-READER_FIELDS = {"readers", "changes", "unplaced", "doc_change_list_file", "snapshot_file", "next"}
+READER_FIELDS = {"readers", "changes", "unplaced", "doc_change_list_file", "cold_read_snapshot_file", "next"}
 REPEATED = " (The last read reported this too.)"
 
 
@@ -131,7 +131,7 @@ class Tool:
             job_runner=job_runner,
             nn_gdocs_bin=Path("/fake/nn-gdocs"),
             pack_dir=self.tmp_path / "packs",
-            snapshots_dir=self.snapshots,
+            cold_read_snapshots_dir=self.snapshots,
             rounds_log=self.rounds,
             home=self.tmp_path / "home",
         )
@@ -482,7 +482,7 @@ def test_the_fields_for_a_google_doc(tool):
     }
     (lost,) = result["unplaced"]
     assert lost.pop("reason") and lost == {"anchor": "nowhere", "problem": "lost", "from_writing_guide": False}
-    assert result["doc_change_list_file"] == str(tool.out) and result["snapshot_file"] == str(tool.snapshot)
+    assert result["doc_change_list_file"] == str(tool.out) and result["cold_read_snapshot_file"] == str(tool.snapshot)
     assert "undefined" in result["next"] and "doc_full_review_record" not in result["next"] and "report_file" not in result["next"]
 
 
@@ -502,7 +502,7 @@ def test_the_fields_for_a_file_given_by_a_relative_path(tool, monkeypatch):
     )
     assert (result["undefined"], result["context"], result["unplaced"]) == ([], "zero", [])
     assert result["doc_change_list_file"] == str(tool.tmp_path / "cl.json")
-    assert result.get("snapshot_file") is None
+    assert result.get("cold_read_snapshot_file") is None
     assert "undefined" in result["next"] and "doc_full_review_record" not in result["next"] and "report_file" not in result["next"]
 
 
@@ -511,7 +511,7 @@ def test_only_after_a_full_read_of_a_google_doc_next_says_to_record_it(tool):
     tool.while_reading = lambda: tool.check.update(fingerprint="v1:later")
     code, result = tool.run("--doc", "https://docs.google.com/document/d/DOC9/edit?tab=t.second", "--full")
     assert code == 0 and all(part in result["next"] for part in ("doc_full_review_record DOC9 ", "v1:abc", "check_cold_read DOC9 "))
-    assert "snapshot_file" not in result and not tool.snapshots.exists()
+    assert "cold_read_snapshot_file" not in result and not tool.snapshots.exists()
     tool.check["revision_id"] = "EDITED SINCE THE READ"
     after_an_edit = tool.doc("--full")[1]["next"]
     assert "v1:" not in after_an_edit and "check_cold_read DOC9 " in after_an_edit
@@ -1238,7 +1238,7 @@ def test_a_snapshot_is_saved_whatever_check_cold_read_says_but_exempt(tool, stat
     tool.snapshots.mkdir()
     tool.check["output_state"] = state
     code, result = tool.doc()
-    assert code == 0 and Path(result["snapshot_file"]) == tool.snapshot and tool.snapshot.exists()
+    assert code == 0 and Path(result["cold_read_snapshot_file"]) == tool.snapshot and tool.snapshot.exists()
 
 
 @pytest.mark.parametrize("earlier", [None, AN_EARLIER_ONE], ids=["the first read", "an earlier one"])
@@ -1249,7 +1249,7 @@ def test_no_snapshot_of_an_exempt_doc(tool, earlier):
     before = {path.name: path.read_text(encoding="utf-8") for path in tool.snapshots.iterdir()}
     tool.check["output_state"] = "exempt"
     code, result = tool.doc()
-    assert code == 0 and result.get("snapshot_file") is None
+    assert code == 0 and result.get("cold_read_snapshot_file") is None
     assert {path.name: path.read_text(encoding="utf-8") for path in tool.snapshots.iterdir()} == before
 
 
@@ -1268,7 +1268,7 @@ def test_no_snapshot_of_a_file(tool):
 @pytest.mark.parametrize(("records", "code"), [({}, 0), ({"sentence_restater": answered(finding("Alpha"))}, 1)])
 def test_a_missing_snapshots_directory_is_not_created_and_nothing_is_logged(tool, records, code):
     got, result = tool.doc(records=records)
-    assert got == code and result.get("snapshot_file") is None
+    assert got == code and result.get("cold_read_snapshot_file") is None
     assert not tool.snapshots.exists() and not tool.logs.exists()
 
 
