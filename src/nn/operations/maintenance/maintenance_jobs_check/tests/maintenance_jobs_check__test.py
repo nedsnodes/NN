@@ -618,15 +618,9 @@ def test_a_few_repeats_wait_until_the_ordinary_wait_is_over(box: NedBox) -> None
         check_round(box, 2, is_told=is_told)
 
 
-def test_the_digest_is_late_only_once_its_wait_and_its_spending_limit_have_been_over_for_3_hours(box: NedBox) -> None:
-    box.digest_rounds(27 + A_BIT)  # its wait has been over for a day
-    box.digest_runs((27 - A_BIT, 0.6), (26, 0.4))  # the runs of 24 hours cost $1 until the first of them was that long ago
-    assert box.new_problems() == []
-    box.digest_runs((27 + A_BIT, 0.6), (26, 0.4))
-    [problem] = box.new_problems()
-    assert "failed-calls-digest.jsonl" in problem
+def test_after_a_search_that_asked_no_model_the_digest_is_late_3_hours_later(box: NedBox) -> None:
     box.digest_rounds(32)
-    for last_run, is_late in ((3 - A_BIT, False), (3 + A_BIT, True)):  # it asked no model, so the next search was due at once
+    for last_run, is_late in ((3 - A_BIT, False), (3 + A_BIT, True)):  # the next search was due at once
         box.digest_runs((32, 0.02), (last_run, None))
         assert len(box.check("--dry-run")[1]["problems"]) == is_late
 
@@ -654,9 +648,10 @@ def test_a_due_round_for_tests_goes_to_test_systems_manager_alone(box: NedBox, f
     assert (code, output["output_state"], output["changed"]) == (2, "error", True) and output["reasons"]
     assert set(box.messages) == {"maintenance_manager", "test_systems_manager"}
     for receiver, message in box.messages.items():
-        commands = [line.strip() for line in message.splitlines() if re.search(r"repeated_code_find (list|record_verdicts)", line)]
-        assert ["list" in command for command in commands] == [True, False]
-        assert ["--tests" in command for command in commands] == [receiver == "test_systems_manager"] * 2
+        program = "uv run --project ~/NN python -m nn.operations.maintenance.repeated_code_find"
+        tests = " --tests" if receiver == "test_systems_manager" else ""
+        commands = [line.strip() for line in message.splitlines() if program in line]
+        assert commands == [f"{program} list{tests}", f"{program} record_verdicts FILE{tests}"]
     assert "failed-calls-digest.jsonl" not in box.messages["test_systems_manager"]
     box.failures.clear()
     assert len(box.new_problems()) == (2 if failing == "maintenance_manager" else 1)

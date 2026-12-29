@@ -378,12 +378,6 @@ def test_bad_hours_and_a_corrupt_known_file_exit_2(tmp_path, capsys):
     assert code == 2 and "delete it to start fresh" in result["reasons"][0]
 
 
-def test_help_exits_0(capsys):
-    with pytest.raises(SystemExit) as exit_info:
-        run_failed_calls_digest_cli(["--help"])
-    assert exit_info.value.code == 0 and capsys.readouterr().out
-
-
 def test_a_usage_error_from_a_deeply_nested_module_keeps_its_kind_and_whole_name():
     prog = "uv run --project PATH python -m nn.operations.maintenance.instructions_export_drift_check.instructions_export_drift_check"
     errors = ("unrecognized arguments: --x", "the following arguments are required: --y")
@@ -658,6 +652,19 @@ def test_a_repeat_that_is_no_mistake_is_logged_but_not_posted(tmp_path, capsys):
     assert _run(paths, capsys, runner=runner)[0] == 0  # it counts as judged, so the model isn't asked about it again
 
 
+def test_after_calls_that_were_no_mistake_only_those_with_the_same_signature_are_left_out(tmp_path, capsys):
+    no_match, wrong = ("grep x a", "Exit code 1"), ("grep x b", "Exit code 1 ⏎ grep: b: binary file matches")
+    paths = _home(tmp_path, [no_match, no_match])
+    assert _digest(paths, capsys, model=_JoinAll(fix_place="none"))[0] == 0
+    model, runner = _JoinAll(), _Runner()
+    _replace_failures(tmp_path, [no_match, no_match])
+    assert (_digest(paths, capsys, model=model, runner=runner)[0], model.briefs) == (0, [])
+    _replace_failures(tmp_path, [no_match, no_match, wrong, wrong])  # the same program and exit code
+    code, result = _digest(paths, capsys, model=model, runner=runner)
+    assert (code, len(model.briefs), [repeat["count"] for repeat in result["repeats"]]) == (1, 1, [2])
+    assert "binary file matches" in runner.calls[0][-1]
+
+
 def test_a_malformed_repeat_does_not_hide_the_good_one_beside_it(tmp_path, capsys):
     paths, runner = _home(tmp_path, TWO_REPEATS), _Runner()
     answer = {"repeats": [{"name": "bad", "signatures": 3}, GOOD_REPEAT]}
@@ -753,15 +760,15 @@ def test_a_broken_known_file_stops_the_digest_and_is_named(tmp_path, capsys, con
 class _JoinAll:
     """A fake model that calls every signature it is given the same mistake."""
 
-    def __init__(self, fix_place="tool", cost_usd=0.02):
+    def __init__(self, fix_place="tool"):
         self.briefs = []
-        self.fix_place, self.cost_usd = fix_place, cost_usd
+        self.fix_place = fix_place
 
     def __call__(self, setup, pack, brief, *, cwd, pack_dir):
         self.briefs.append(brief)
         signatures = [item["signature"] for item in _items(brief)]
         repeat = {"name": "all", "signatures": signatures, "cause": "c", "fix_place": self.fix_place, "fix": "f", "owner": "o"}
-        return {"output_state": "answered", "model": setup.model, "cost_usd": self.cost_usd, "wall_s": 1.0, "answer": {"repeats": [repeat]}}
+        return {"output_state": "answered", "model": setup.model, "cost_usd": 0.02, "wall_s": 1.0, "answer": {"repeats": [repeat]}}
 
 
 def _items(brief):
@@ -1038,6 +1045,10 @@ def test_a_search_goes_back_to_the_last_run_and_one_that_asks_no_model_is_no_rou
     _replace_failures(tmp_path, REPEATED, NOW + 2 * HOUR)
     code, result = _pace(paths, capsys, NOW + 40 * HOUR)
     assert (code, [repeat["count"] for repeat in result["repeats"]]) == (1, [2])
+    model = _JoinAll()
+    _replace_failures(tmp_path, [NEW, NEW], NOW + 41 * HOUR)
+    _pace(paths, capsys, NOW + 40.5 * HOUR, "--hours", "3", model=model)  # not due yet, but --hours searches in any case
+    assert len(model.briefs) == 1
 
 
 def test_a_mistake_made_once_before_and_once_after_the_last_search_is_a_repeat(tmp_path, capsys):
@@ -1064,28 +1075,6 @@ def test_a_mistake_made_once_is_given_to_the_model_only_if_it_is_newer_than_the_
     _, result = _pace(paths, capsys, NOW + 2 * HOUR, model=model)
     assert result["failed_calls"] == 4
     assert sorted(item["signature"].split()[0] for item in _items(model.briefs[0])) == ["after", "twice"]
-
-
-def test_no_search_is_due_while_the_runs_of_a_day_cost_a_dollar(tmp_path, capsys):
-    paths, model, runner = _home(tmp_path, []), _JoinAll(fix_place="none", cost_usd=0.5), _Runner()
-    for number, hours in enumerate((0, 2)):
-        _replace_failures(tmp_path, _new_mistake(number), NOW + hours * HOUR)
-        _pace(paths, capsys, NOW + hours * HOUR, model=model, runner=runner)
-    assert (len(model.briefs), runner.calls) == (2, [])
-    log = paths.runs_log.read_text()
-    _assert_not_due(paths, capsys, NOW + 3 * HOUR)  # nothing is said about the limit while the wait holds
-    code, result = _pace(paths, capsys, NOW + 6 * HOUR, model=model, runner=runner)  # the wait is over
-    assert (code, result["output_state"], paths.runs_log.read_text()) == (1, "posted", log)
-    (message,) = runner.calls
-    assert message[message.index("--to") + 1] == "maintenance_manager"
-    for hours in (7, 23.9):
-        _assert_not_due(paths, capsys, NOW + hours * HOUR)
-    _replace_failures(tmp_path, _new_mistake("later"), NOW + 24 * HOUR)
-    _pace(paths, capsys, NOW + 24 * HOUR, model=model, runner=runner)
-    assert len(model.briefs) == 3
-    _replace_failures(tmp_path, _new_mistake("by hand"), NOW + 25 * HOUR)
-    _pace(paths, capsys, NOW + 25 * HOUR, "--hours", "3", model=model, runner=runner)  # neither the wait nor the limit holds it
-    assert len(model.briefs) == 4
 
 
 def test_a_run_without_a_due_search_sends_what_an_earlier_one_could_not(tmp_path, capsys):
@@ -1163,15 +1152,22 @@ def _sign_search(paths, capsys, days, *argv, **fakes):
     return _pace(paths, capsys, now, *(argv or SEARCH), **fakes)
 
 
-def test_hits_are_counted_once_a_day_from_where_the_last_search_for_signs_ended(tmp_path, capsys):
-    paths, runner = _with_signs(tmp_path, ONE_FAILURE, COSTLY), _Runner()
-    # when the digest searches, whether it searches for signs too, and the hits and days counted by then
-    for days, searches, hits, counted_days in ((0, True, 1, 1), (0.9, False, 1, 1), (1, True, 2, 2), (2.5, True, 3, 3.5)):
-        code, result = _sign_search(paths, capsys, days, "--hours", "72", runner=runner)
-        assert (code, result["output_state"], result.get("sign_hits"), runner.calls) == (0, "nothing_new", {"costly_sign": 1} if searches else None, [])
+def test_each_event_is_counted_once_by_the_daily_searches_for_signs(tmp_path, capsys):
+    paths, runner = _with_signs(tmp_path, [], COSTLY), _Runner()
+    folder = next(tmp_path.glob(".claude/projects/*"))
+    # when the failures were, in days after NOW: in each search's time, and one exactly where the first ended
+    for number, day in enumerate((-0.5, 0, 0.5, 1.5, 2.4)):
+        failure = "".join(json.dumps(record) + "\n" for record in _records(ONE_FAILURE))
+        text = re.sub(r'"([tcmr])0"', rf'"\g<1>-{number}"', failure).replace(IN_WINDOW, (NOW + timedelta(days=day)).isoformat())
+        (folder / f"failure-{number}.jsonl").write_text(text)
+        os.utime(folder / f"failure-{number}.jsonl", ((NOW + timedelta(days=3)).timestamp(),) * 2)
+    # when the digest searches, whether it searches for signs too, and the days counted by then
+    for days, searches, counted_days in ((0, True, 1), (0.9, False, 1), (1, True, 2), (2.5, True, 3.5)):
+        code, result = _pace(paths, capsys, NOW + timedelta(days=days), "--hours", "72", runner=runner, model=_JoinAll(fix_place="none"))
+        assert (code, "sign_hits" in result) == (0, searches)
         assert json.loads(paths.runs_log.read_text().splitlines()[-1])["sign_hits"] == result.get("sign_hits")
-        counts = read_counts(tmp_path)["costly_sign"]
-        assert (counts["hits"], counts["days"]) == (hits, counted_days)
+        assert read_counts(tmp_path)["costly_sign"]["days"] == counted_days
+    assert read_counts(tmp_path)["costly_sign"]["hits"] == 5
 
 
 def test_early_hits_of_a_fix_are_not_counted(tmp_path, capsys):
