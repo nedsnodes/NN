@@ -52,6 +52,10 @@ def _assert_reason(out: dict, *, tag_chose_suggest: bool) -> None:
 
 UNKNOWN_FIELD_HEADER = "Parent: x\nStatus: #live\nBuilds: z\nOwner: y · #suggest\nExports To: a\nRelated: b\n"
 
+# The beginnings of two header lines that name a system.
+TO_USE = "To use or change the Pinfo system, read:"
+TO_CHANGE = "To change how the Pinfo system itself works (its rules, code or tests), also read:"
+
 # Which docs are #suggest docs. Each case is the text above the body, and whether the doc is a #suggest doc.
 HEADERS = {
     "first_line": ([("text", SUGGEST_HEADER)], True),
@@ -74,6 +78,9 @@ HEADERS = {
     "a_read_to_use_line_above_the_tag": ([("text", "Parent: x · #raw\nRead to use: a\nRelated: b\nStatus: #suggest\n")], True),
     "a_read_to_change_line_above_the_tag": ([("text", "Parent: x · #raw\nRelated: b\nRead to change: a\nStatus: #suggest\n")], True),
     "read_to_use_without_its_colon_above_the_tag": ([("text", "Parent: x · #raw\nRead to use a\nStatus: #suggest\n")], False),
+    "a_line_on_what_to_read_to_use_a_system_above_the_tag": ([("text", f"Parent: x · #raw\n{TO_USE} a\nStatus: #suggest\n")], True),
+    "a_line_on_what_to_read_to_change_a_system_above_the_tag": ([("text", f"Parent: x · #raw\n{TO_CHANGE} a\nStatus: #suggest\n")], True),
+    "a_sentence_on_how_to_use_something_above_the_tag": ([("text", "Parent: x · #raw\nTo use this, open the page.\nStatus: #suggest\n")], False),
     "only_a_read_to_use_line": ([("text", "Read to use: a · #suggest\n")], False),
     "only_a_read_to_change_line": ([("text", "Read to change: a · #suggest\n")], False),
     "below_a_title_and_a_horizontal_line": ([("text", "Title\n"), ("line", ""), ("text", "Parent: x · #suggest\n")], True),
@@ -388,8 +395,20 @@ def test_a_change_inside_one_header_line_is_direct(google, run_command, find, ne
         ("Read to use: one\nRelated: three\n", "three"),
         ("Read to change: two\nRelated: three\n", "three"),
         ("Related: three\nRead to use: one\n", "one"),
+        (f"{TO_USE} one\n{TO_CHANGE} two\n", "one"),
+        (f"{TO_USE} one\n{TO_CHANGE} two\n", "two"),
+        (f"{TO_USE} one\n{TO_CHANGE} two\nRelated: three\n", "three"),
     ],
-    ids=["read_to_use", "read_to_change", "below_read_to_use", "below_read_to_change", "below_related"],
+    ids=[
+        "read_to_use",
+        "read_to_change",
+        "below_read_to_use",
+        "below_read_to_change",
+        "below_related",
+        "to_use_a_system",
+        "to_change_a_system",
+        "below_both_on_a_system",
+    ],
 )
 def test_the_lines_on_what_to_read_belong_to_the_header(google, run_command, run_mcp_tool, lines, find) -> None:
     header = f"Parent: up · #suggest\n{lines}"
@@ -405,8 +424,13 @@ def test_the_lines_on_what_to_read_belong_to_the_header(google, run_command, run
 
 @pytest.mark.parametrize(
     ("line", "find", "new"),
-    [("Read to use: one", "Read to use: one", "See also: one"), ("Read to use: one", "Read to use:", "Read to use"), ("Read to use one", "two", "NEW")],
-    ids=["drops_the_line", "drops_its_colon", "below_a_line_without_the_colon"],
+    [
+        ("Read to use: one", "Read to use: one", "See also: one"),
+        ("Read to use: one", "Read to use:", "Read to use"),
+        ("Read to use one", "two", "NEW"),
+        ("To use this, open the page.", "two", "NEW"),
+    ],
+    ids=["drops_the_line", "drops_its_colon", "below_a_line_without_the_colon", "below_a_sentence_on_how_to_use_something"],
 )
 def test_without_the_words_read_to_use_and_their_colon_the_header_ends(google, run_command, line, find, new) -> None:
     text = f"Parent: up · #suggest\n{line}\nStatus: two\n{BODY}"
