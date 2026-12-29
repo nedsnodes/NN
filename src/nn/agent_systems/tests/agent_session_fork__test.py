@@ -327,6 +327,12 @@ def test_fork_own_usage_warns_on_a_model_with_no_price(tmp_path):
     usage, warnings = measure_fork_own_usage(fork, source)
     assert (usage["requests"], usage["output_tokens"], usage["cost_usd"]) == (1, 10, 0)
     assert len(warnings) == 1 and "claude-made-up-9" in warnings[0]
+    advisor = {"type": "advisor_message", "model": "claude-made-up-8", "input_tokens": 1_000, "output_tokens": 500}
+    write_transcript(fork, [response("b", output_tokens=40_000, iterations=[{"type": "message", "output_tokens": 40_000}, advisor])])
+    usage, warnings = measure_fork_own_usage(fork, source)
+    assert (usage["requests"], usage["input_tokens"], usage["output_tokens"]) == (1, 1_000, 40_500)
+    assert usage["cost_usd"] == pytest.approx(price_turn("claude-sonnet-5-5", {"output_tokens": 40_000}), abs=1e-4)
+    assert len(warnings) == 1 and "claude-made-up-8" in warnings[0]
 
 
 def test_fork_own_usage_without_a_source_counts_every_response_but_claude_codes_own_placeholders(tmp_path):
