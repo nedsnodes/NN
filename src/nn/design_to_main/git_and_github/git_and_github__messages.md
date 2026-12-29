@@ -4,7 +4,7 @@
 
 this would change {file}. {shared} is the shared checkout, which stays on main and is never edited: other agents and running tools use its files.
 Change your own copy, {own_copy}, on a branch named {agent}/TASK.
-If you are undoing a stray change in {shared}, use git -C {shared} restore FILE, or git -C {shared} clean -f FILE for a new file.
+If you are undoing a stray change of your own in {shared}, use git -C {shared} restore FILE, or git -C {shared} clean -f FILE for a new file. If the change isn't yours, tell git_and_github_manager instead.
 To delete ignored files there, such as a cache: git -C {shared} clean -ndX -- PATH lists them, and -fdX instead of -ndX deletes them.
 
 ## git_command_skips_hooks
@@ -32,7 +32,7 @@ NN's agent_tool_call_check corrected this command and didn't stop it: its rm now
 If such a variable is empty, the shell stopped there with an error, where the rm could have deleted from /: set the variable in the same command when you run it again, because the next call doesn't keep it.
 From now on, write the :? yourself.
 
-## transcript_search_exists
+## transcript_search_reminder
 
 transcript_search finds a word or phrase in past sessions in one call, also in the copies of the Mac's sessions: {command} (raise --days for older sessions; leave out --agent to search all agents; for a pattern, add --regex and write it in place of WORDS). To read what stands around a hit, or a time window of one session, use nn.operations.maintenance.transcript_part_read (see its --help). If you need counts or raw records, go on by hand.
 
@@ -68,7 +68,7 @@ git_hook_check: didn't check whether the branch {branch} is yours: {variable} is
 
 this push would publish what looks like a secret, and GitHub keeps every pushed commit, so it couldn't be taken back:
 {places}
-If it is real, never repeat it anywhere. If it is made up, as in a test, build it from two strings in the code, so that no line holds all of it.
+If it is real, never repeat it anywhere. Nothing was pushed, so nobody needs to be told. If it is made up, as in a test, build it from two strings in the code, so that no line holds all of it.
 Either way, {steps}
 
 ## steps_to_take_out_of_commits
@@ -83,7 +83,7 @@ which undoes the commits after that one and keeps your files as they are, with e
 with a message that doesn't hold it either. If you had merged origin/main after that commit, merge it again.
 Then push again. The git-and-github skill says more.
 
-## private_name_in_push
+## ref_name_reveals_private_project
 
 Push under another name: the name of the branch or tag gives the project away.
 
@@ -119,11 +119,11 @@ the search for text of the user's private projects failed ({error_type}), so not
 
 {branch} is already on GitHub. To go on with it: git switch {branch}. For a new task, choose another name.
 
-## start_with_uncommitted_changes
+## new_task_with_uncommitted_changes
 
 {branch} has uncommitted changes. Commit them there, then run this again.
 
-## start_would_leave_commits_behind
+## new_task_would_leave_commits_behind
 
 your detached HEAD has commits that no branch has, and this would leave them behind. To keep them: git switch --create {branch}, then run this again.
 
@@ -150,11 +150,11 @@ If the pull request is already open, gh pr edit NUMBER --body-file FILE replaces
 If the pull request changes how NN uses Git or GitHub (branches, worktrees, commits, merging, reviews, CI, or GitHub accounts and tokens), update the Google Doc that it makes out of date ({docs}), and name that doc in the description.
 If it makes none of these docs wrong, put this line in the description, with your reason in place of WHY: {line}
 
-## open_from_wrong_branch
+## pull_request_from_wrong_branch
 
 you are {where}, not on a branch named {agent}/TASK. To make one from here: git switch --create {agent}/TASK
 
-## open_with_uncommitted_changes
+## pull_request_with_uncommitted_changes
 
 there are uncommitted changes, which the pull request would lack: {files}. Commit them, or move them out of the worktree (the description file too, if it is one of them), then run this again.
 
@@ -186,11 +186,11 @@ the pull request was already open, so its title, description and base are unchan
 
 {error}. The branch is pushed; run this again to open its pull request.
 
-## after_open
+## after_pull_request_opened
 
 get it reviewed, then merge it, as the merge skill says: PR {number}
 
-## workflow_push_may_have_landed
+## push_may_have_landed
 
 {error}, so {branch} may or may not have moved. Check before running this again: git ls-remote {remote_url} refs/heads/{branch} prints {commit} if the push landed
 

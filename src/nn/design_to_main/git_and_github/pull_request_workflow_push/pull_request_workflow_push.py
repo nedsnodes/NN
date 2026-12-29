@@ -213,7 +213,7 @@ def push_pull_request_workflows(
                 result.output_state, result.changed = "pushed", True
             except GitTimeoutError as exc:
                 result.changed = None
-                result.reasons.append(fill_message("workflow_push_may_have_landed", error=exc, branch=branch, remote_url=remote_url, commit=commit))
+                result.reasons.append(fill_message("push_may_have_landed", error=exc, branch=branch, remote_url=remote_url, commit=commit))
             except GitError as exc:
                 result.reasons.append(f"{exc} (the push only fast-forwards {branch} from {head[:7]}, so it fails if the branch moved)")
             append_workflow_push_log(log_path, result)

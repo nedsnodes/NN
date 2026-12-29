@@ -127,9 +127,9 @@ class Task:
         if self.git_says_yes("rev-parse", "--verify", "--quiet", f"refs/remotes/origin/{branch}"):
             raise Blocked(fill_message("branch_is_on_github", branch=branch))
         if self.branch and self.git("status", "--porcelain"):
-            raise Blocked(fill_message("start_with_uncommitted_changes", branch=self.branch))
+            raise Blocked(fill_message("new_task_with_uncommitted_changes", branch=self.branch))
         if not self.branch and self.git("rev-list", "--count", "HEAD", "--not", "--branches", "--remotes") != "0":
-            raise Blocked(fill_message("start_would_leave_commits_behind", branch=branch))
+            raise Blocked(fill_message("new_task_would_leave_commits_behind", branch=branch))
 
     def shared_checkout_warnings(self) -> list[str]:
         if not self.shared.is_dir():
@@ -167,10 +167,10 @@ class Task:
     def open(self, title: str, body_file: Path, base: str, draft: bool, dry_run: bool) -> dict:
         if not self.branch.startswith(f"{self.agent}/"):
             where = f"on {self.branch}" if self.branch else "on no branch"
-            raise Blocked(fill_message("open_from_wrong_branch", where=where, agent=self.agent))
+            raise Blocked(fill_message("pull_request_from_wrong_branch", where=where, agent=self.agent))
         changed = first_five_uncommitted_files(self.git("status", "--porcelain"))
         if changed:
-            raise Blocked(fill_message("open_with_uncommitted_changes", files=changed))
+            raise Blocked(fill_message("pull_request_with_uncommitted_changes", files=changed))
         self.check_account()
         self.git("fetch", "--quiet", "--prune", "origin")
         if not self.git_says_yes("rev-parse", "--verify", "--quiet", f"refs/remotes/origin/{base}"):
@@ -213,7 +213,7 @@ class Task:
             except CommandFailed as error:
                 raise CommandFailed(fill_message("pull_request_not_opened", error=error)) from error
         number = url.rsplit("/", 1)[-1]
-        return {**result, "url": url, "next": fill_message("after_open", number=number)}
+        return {**result, "url": url, "next": fill_message("after_pull_request_opened", number=number)}
 
 
 def run_task_to_pull_request_cli(

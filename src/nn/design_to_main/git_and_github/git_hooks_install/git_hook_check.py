@@ -319,7 +319,7 @@ def private_project_refusal(commits: list[str], lines: list[tuple[str, str, byte
     if state != "found":
         return f"the search for text of the user's private projects didn't finish, so nothing was pushed: {reasons}"
     bad_commits = [commit_of[place] for place in places if place in commit_of]
-    steps = f"\n{fill_message('private_name_in_push')}" if ref_place in places else ""
+    steps = f"\n{fill_message('ref_name_reveals_private_project')}" if ref_place in places else ""
     if bad_commits:
         steps += f"\nWhen you change {'the commits' if steps else 'it'}, {steps_to_take_out(bad_commits, updates, 'the text')}"
     return reasons + steps

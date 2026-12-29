@@ -466,7 +466,7 @@ def transcript_search_reminder_or_none(call: dict, home: Path, environ, shfmt: s
     if not TranscriptSearchCheck(command, tree).found or not record_session(marker):
         return None
     run = f"ssh nedlern@ned-box '{TRANSCRIPT_SEARCH}'" if platform == "darwin" else TRANSCRIPT_SEARCH
-    return fill_message("transcript_search_exists", command=run)
+    return fill_message("transcript_search_reminder", command=run)
 
 
 def half_of_session(session_id: str) -> str:
