@@ -83,6 +83,7 @@ class World:
         self.checks: set[str] = set()  # the docs for which check_cold_read was called
         self.quick_findings: dict[str, list[dict]] = {}
         self.failing_quick: set[str] = set()  # the docs whose quick read fails
+        self.unreadable: set[str] = set()  # the docs for which nn-gdocs read fails
         self.reads: list[tuple[str, str]] = []  # each doc, and quick, fast or full
         self.notices: list[tuple[str, str]] = []
         self.refused: list[list[str]] = []  # commands that the job must not give nn-gdocs
@@ -135,12 +136,15 @@ class World:
             return 0, {"output_state": "ok", "files": [self._listed(name, "--drive_values" in words) for name in self.texts]}
         (name,) = (word.removeprefix("ID-") for word in words if word.startswith("ID-"))
         text = self.texts[name]
+        if words[0] == "read" and name in self.unreadable:
+            return 2, {"output_state": "error", "reasons": ["Google doesn't answer"]}
         if words[0] == "read":
             marked = self.marked_texts.get(name, text)
             if "--link_addresses" not in words:  # then a link to an NN doc by its title shows only the title
                 marked = re.sub(r"\[(\w+)\]\(https://docs\.google\.com/[^)]*\)", r"[[\1]]", marked)
             answer = {"output_state": "ok", "title": name, "text": marked, "owner": self.owners.get(name, "tools_manager")}
-            return 0, answer | {"suggestions": [{"type": "insertion", "text": suggested} for suggested in self.suggestions.get(name, [])]}
+            kinds = {text: "deletion" if f"[-SUGGESTED_DEL:{text}]" in marked else "insertion" for text in self.suggestions.get(name, [])}
+            return 0, answer | {"suggestions": [{"type": kind, "text": text} for text, kind in kinds.items()]}
         options = dict(zip(words[2::2], words[3::2], strict=False))
         if words[0] == "doc_full_review_record" and {"--time"} <= set(options) <= {"--time", "--fingerprint"}:
             assert re.fullmatch(r"[\d-]{10}T\d\d:\d\dZ", options["--time"])
@@ -882,8 +886,9 @@ def test_every_finding_of_a_quick_read_is_sent(world):
     world.texts["a__notes"] += "\nSay it.\nSay it.\nFirst read b__notes."
     link = "[b__notes](https://docs.google.com/document/d/ID-b__notes/edit)"
     marked = world.texts["a__notes"].replace("a__notes 7.", "a__notes[+SUGGESTED_INS: 7].")
+    marked = marked.replace("line a__notes 9.", "line[-SUGGESTED_DEL: of] a__notes 9.")
     world.marked_texts["a__notes"] = marked.replace("read b__notes.", f"read [+SUGGESTED_INS:{link}].")
-    world.suggestions["a__notes"] = [" 7", "b__notes"]
+    world.suggestions["a__notes"] = [" 7", " of", "b__notes"]
     world.quick_findings["a__notes"] = [
         quick_finding(OLD_LINE, "It contradicts the change."),
         quick_finding(None, "What is missing?"),
@@ -894,12 +899,13 @@ def test_every_finding_of_a_quick_read_is_sent(world):
         quick_finding("a__notes 3.", "Why three?"),  # a part of the anchor before it
         quick_finding("New line a__notes 7.", "Why seven?"),  # a part of it is only suggested
         quick_finding("read b__notes", "Why first?"),  # the link in it is only suggested
+        quick_finding("New line a__notes 9.", "Why nine?"),  # a deletion is suggested inside it
     ]
     code, output = world.run_quick()
     assert (code, output["output_state"]) == (1, "findings_sent")
     read = {doc["doc"]: (doc["read"], doc["found"], doc["to_send"]) for doc in output["docs_read"]}
-    assert read == {"a__notes": ("quick", 9, 9), "b__notes": ("quick", 0, 0)} and output["cost_usd"] == pytest.approx(0.6)
-    assert output["sent"] == [{"doc": "a__notes", "owner": "tools_manager", "findings": 9}]
+    assert read == {"a__notes": ("quick", 10, 10), "b__notes": ("quick", 0, 0)} and output["cost_usd"] == pytest.approx(0.6)
+    assert output["sent"] == [{"doc": "a__notes", "owner": "tools_manager", "findings": 10}]
     [(owner, notice)] = world.notices
     assert owner == "tools_manager" and "record_taken ID-a__notes" in notice and kind_said(notice, "a__notes") == "quick" and "ID-b__notes" not in notice
     [findings_file] = (world.home / ".local/state/changed_docs_cold_read/findings").iterdir()
@@ -907,7 +913,7 @@ def test_every_finding_of_a_quick_read_is_sent(world):
     found = {finding["text"]: finding for finding in json.loads(findings_file.read_text())}
     placed = {text: (finding["op"], finding["find"]) for text, finding in found.items() if not finding.get("not_placed_because")}
     assert placed == {"It contradicts the change.": ("comment", OLD_LINE), "b__notes has no link.": ("comment", "New line a__notes 3.")}
-    assert {*found} - {*placed} == {"What is missing?", "Which one?", "To whom?", "Which line?", "Why three?", "Why seven?", "Why first?"}
+    assert {*found} - {*placed} == {"What is missing?", "Which one?", "To whom?", "Which line?", "Why three?", "Why seven?", "Why first?", "Why nine?"}
 
 
 @pytest.mark.parametrize(
@@ -963,6 +969,18 @@ def test_a_quick_read_that_gives_nothing_does_not_stop_the_next_one(world, probl
     assert problem != "current" or [doc["doc"] for doc in output["docs_read"]] == ["b__notes"]
     world.failing_quick = set()
     assert world.run_quick(minutes_later=120)[0] == 0 and world.reads == ([("a__notes", "quick")] if fails else [])
+
+
+def test_a_doc_that_nn_gdocs_cannot_read_gets_its_quick_read_in_the_next_run(world):
+    world.add_doc("a__notes", 48)
+    world.quick_findings["a__notes"] = [quick_finding("New line a__notes 1.", "Who does this?")]
+    world.unreadable, before = {"a__notes"}, world.read_snapshot("a__notes")
+    code, output = world.run_quick()
+    assert code == 2 and "a__notes" in " ".join(output["reasons"])
+    assert world.reads == world.notices == [] and world.read_snapshot("a__notes") == before
+    world.unreadable = set()
+    assert world.run_quick(minutes_later=120)[0] == 1 and world.reads == [("a__notes", "quick")]
+    assert [owner for owner, _ in world.notices] == ["tools_manager"] and world.sent_findings() == {"a__notes": ["Who does this?"]}
 
 
 def test_while_run_is_going_run_quick_does_nothing(world):

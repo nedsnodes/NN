@@ -226,6 +226,8 @@ def test_each_changed_message_of_a_file_is_read_whole_by_a_reader_of_its_own(too
     ran = run(join(MESSAGE_FILE), edited(MESSAGE_FILE, ABOVE[1], MESSAGES[1][2], MESSAGES[2][3]))
     assert ran.code == 0 and (ran["places"], ran["readers"], ran["page_reader"]) == (2, 2, False) and ran.page_calls == []
     assert sorted(shown_in(brief) for brief in ran.calls) == [[5, 6, 7, 8], [9, 10, 11, 12]]
+    marked = [line for text in ran.place_texts for line in text.splitlines() if line.startswith(">>> ")]
+    assert sorted(marked) == [f">>> {MESSAGES[1][2]}", f">>> {MESSAGES[2][3]}"]
     ran = run(join(MESSAGE_FILE), edited(MESSAGE_FILE, ABOVE[1]))
     assert ran.code == 0 and ran.calls == ran.page_calls == []
     without_message = [*ABOVE, "```\n## No message\n```"]
@@ -252,15 +254,45 @@ def test_a_message_that_only_lost_or_moved_a_paragraph_is_read_whole(tool, old, 
     assert not read or sorted(ran.marked(MESSAGE_FILE)) == sorted(text for message in read for text in MESSAGES[message])
 
 
-def test_a_message_of_a_doc_goes_on_after_a_google_code_block(tool):
-    """A line in the block starts with ## and stands above the changed paragraph."""
+def test_the_result_for_a_message_that_only_lost_a_paragraph_is_what_its_reader_gives(tool, monkeypatch):
+    """Although changed_paragraphs is 0. A doc's old text has its headings without marks."""
+    old, message = [*MESSAGE_FILE[:4], DELETED, *MESSAGE_FILE[4:]], [2, 3, 4]
+    tool.answer = lambda brief, start: answered(finding("p22w1 p22w2"))
+    ran = tool.run(join(MESSAGE_FILE), join(old), "--title", "sea__messages")
+    assert ran.code == 1 and ran["changed_paragraphs"] == 0 and [one["anchor"] for one in ran["findings"]] == ["p22w1 p22w2"]
+    tool.answer = lambda brief, start: NO_ANSWER
+    ran = tool.run(join(MESSAGE_FILE), join(old), "--title", "sea__messages")
+    assert ran.code == 2 and len(ran.calls) == 2
+
+    monkeypatch.setenv("CLAUDE_CODE_SESSION_ID", "s2")
+    tool.answer = lambda brief, start: answered()
+    new_plain, old_plain = ([text.removeprefix("## ") for text in paragraphs] for paragraphs in (MESSAGE_FILE, old))
+    tool.doc |= {"title": "sea__messages", "text": join(new_plain)}
+    tool.read_text = join(MESSAGE_FILE)
+    before = save_snapshot(tool, text=join(old_plain))
+    ran = tool.run_doc()
+    assert (ran.code, ran["output_state"], ran.counts) == (0, "clean", (0, 1, 1)) and [shown_in(brief) for brief in ran.calls] == [message]
+    after = json.loads(tool.snapshot.read_text(encoding="utf-8"))
+    assert after == before | quick_read(new_plain, after["quick_read_at"], "s2")
+
+
+@pytest.mark.parametrize(
+    ("changed", "message"),
+    [
+        pytest.param(2, [1, 2], id="its heading holds a pending suggestion and a link"),
+        pytest.param(6, [3, 4, 5, 6], id="a line in a Google code block above the change starts with ##"),
+    ],
+)
+def test_a_changed_message_of_a_doc_is_read_whole(tool, changed, message):
     code = "lamp --on\n## No message\nlamp --off\n"
-    marked = [paragraph(30), "## Zebra one", paragraph(31), "## Zebra two", paragraph(32), code.strip(), paragraph(33), "## Zebra three", paragraph(34)]
-    plain = [text.removeprefix("## ") for text in marked]
+    heading = "## Zebra [+SUGGESTED_INS:big ][one](https://example.com/one)"
+    marked = [paragraph(30), heading, paragraph(31), "## Zebra two", paragraph(32), code.strip(), paragraph(33), "## Zebra three", paragraph(34)]
+    plain = [text.removeprefix("## ") if text != heading else "Zebra big one" for text in marked]
     tool.doc |= {"title": "sea__messages", "text": join(plain)}
     tool.read_text, tool.code_block = join(marked), code
-    save_snapshot(tool, text=edited(plain, plain[6]))
+    save_snapshot(tool, text=edited(plain, plain[changed]))
     ran = tool.run_doc()
     assert ran.code == 0 and ran.page_calls == []
     [brief] = ran.calls
-    assert [text in brief for text in plain] == [False, False, False, True, True, True, True, False, False]
+    assert [number for number, text in enumerate(plain) if text in brief] == message
+    assert json.loads(tool.snapshot.read_text(encoding="utf-8"))["quick_read_text"] == join(plain)
