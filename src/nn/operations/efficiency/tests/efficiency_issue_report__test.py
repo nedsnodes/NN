@@ -251,8 +251,9 @@ def test_a_message_that_may_have_arrived_is_not_sent_again(machine: IssueMachine
     assert len(machine.run.sent) == 1
 
 
-def test_a_fixed_issue_comes_back_only_because_of_a_day_after_it_was_fixed(machine: IssueMachine) -> None:
-    for day, failed in ((MONDAY, 10), (TUESDAY, 10), (WEDNESDAY, 10), (THURSDAY, 40), (FRIDAY, 40)):
+@pytest.mark.parametrize("failed_later", [10, 40], ids=["as bad as before", "clearly worse"])
+def test_a_fixed_issue_comes_back_only_because_of_a_day_after_it_was_fixed(machine: IssueMachine, failed_later: int) -> None:
+    for day, failed in ((MONDAY, 10), (TUESDAY, 10), (WEDNESDAY, 10), (THURSDAY, failed_later), (FRIDAY, failed_later)):
         machine.add_failures(day, BROKEN, failed, 100)
     assert machine.send(TUESDAY) == [BROKEN]
     machine.set_state(WEDNESDAY, BROKEN, "fixed")
