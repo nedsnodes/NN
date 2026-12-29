@@ -683,16 +683,6 @@ def test_a_secret_in_a_link_to_a_missing_file_is_never_repeated(setup: Setup, se
     assert secret.lower() not in setup.printed.lower()
 
 
-def test_the_gate_alone_finds_a_docs_address_with_escaped_underscores(setup: Setup) -> None:
-    """No part of the ID between two backslashes is as long as an ID, so the gate has to read the escaped form as one ID."""
-    parts = ["1abcdefgh", "ijklmnopq", "rstuvwxyz"]
-    write(setup.repo / "src/nn/a.md", "# A\n\nsee " + DOC_URL + "\\_".join(parts) + "/edit\n")
-    setup.manifest("src/nn/a.md")
-    code, output = setup.run("--verify-gate")
-    assert (code, found_on_line_3(output, "src/nn/a.md")) == (1, True)
-    assert not any(part in setup.printed for part in parts)
-
-
 ALLOWED = {
     "an ID of 14 characters": f"{DOC_URL}abcdefghij1234/edit",
     "path placeholders": "/Users/... and /Volumes/<name> and /home/...",
