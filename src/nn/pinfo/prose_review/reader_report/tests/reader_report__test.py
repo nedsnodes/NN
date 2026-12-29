@@ -338,12 +338,12 @@ def check_messages(trial, reports):
 
 
 def test_each_owner_gets_one_message_with_its_own_reports(trial):
-    trial.docs |= {"Lonely guide": ("1Lonely", None), "Pool guide": ("1Pool", "sea_manager")}
+    trial.docs["Lonely guide"] = ("1Lonely", None)
     reports = [
         ("green_manager", RUNBOOK, "Its header names another agent than the page above.", "A"),
         ("blue_manager", WHEEL, "The nearest of two pages above it counts.", "A"),
         ("sea_manager", GUIDE, "each walrus in its own small pool.", "A"),  # only seven words of the rules
-        ("code_review_system_manager", "Pool guide", "keep  each WALRUS in its own small pool.", "B"),  # eight words, in other capitals and spaces
+        ("code_review_system_manager", "No such guide", "keep  each WALRUS in its own small pool.", "B"),  # eight words, in other capitals and spaces
         ("code_review_system_manager", RULES_FILE, "raise SystemExit", "A"),
         ("pinfo_manager", "Lonely guide", "A doc without an owner.", "B"),
         ("misc_manager", UNOWNED, "The page beside it is above src/nn, so it doesn't count.", "B"),
