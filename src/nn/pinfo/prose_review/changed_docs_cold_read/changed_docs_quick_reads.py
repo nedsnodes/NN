@@ -42,6 +42,8 @@ from nn.pinfo.prose_review.changed_docs_cold_read.changed_docs__common import (
     save_findings,
     send_notices,
 )
+from nn.pinfo.prose_review.cold_read.run_cold_read.doc_change_list_build import ColdReadTarget, locate_anchor, touches_suggestion
+from nn.pinfo.prose_review.cold_read.run_cold_read.run_cold_read import accepted_visible_text
 
 COUNT_LOG = Path(".local/state/NN_logs/pinfo/prose_review") / TOOL_NAME / "quick_reads_counted.jsonl"  # in the home folder
 QUIET_TIME = timedelta(hours=1)
@@ -168,16 +170,26 @@ def count_places(read_times: Sequence[str], now: datetime) -> int:
 # --- Reading one ---
 
 
-def build_changes(findings: Sequence[dict[str, Any]], doc: QuickDoc) -> list[dict[str, Any]]:
-    """The findings as comments of a doc_change_list."""
+def build_changes(findings: Sequence[dict[str, Any]], doc: QuickDoc, page: dict[str, Any]) -> list[dict[str, Any]]:
+    """The findings as comments of a doc_change_list. One that nn-gdocs would refuse to place says why. page: what nn-gdocs read gave for the doc."""
+    shown, suggested = accepted_visible_text(page["text"], page.get("suggestions"))
+    target = ColdReadTarget(text=shown, doc=doc.doc_id, title=doc.name, revision_id=None, suggested=suggested)
+    placed: list[tuple[int, int]] = []  # where the comments so far go in doc.text
 
     def why_not_placed(finding: dict[str, Any]) -> str | None:
         if finding["anchor"] is None:
             return "the reader gave no quote"
         if not finding["anchor_found"]:
             return "the quote isn't in the text that the reader saw"
-        count = doc.text.count(finding["anchor"])
-        return None if count == 1 else "the quote stands in the doc more than once" if count else "the quote isn't in the doc word for word"
+        where, where_shown = locate_anchor(finding["anchor"], doc.text), locate_anchor(finding["anchor"], shown)
+        if isinstance(where, str):
+            return where
+        if not isinstance(where_shown, str) and touches_suggestion(*where_shown, target):
+            return "the quote touches a pending suggestion"
+        if any(where[0] < end and start < where[1] for start, end in placed):
+            return "the quote overlaps the one of another finding above: add this text to that comment"
+        placed.append(where)
+        return None
 
     changes = [{"op": "comment", "doc": doc.doc_id, "find": finding["anchor"], "text": finding["problem"]} for finding in findings]
     return [change | ({"not_placed_because": why} if (why := why_not_placed(finding)) else {}) for change, finding in zip(changes, findings, strict=True)]
@@ -189,7 +201,8 @@ def read_quickly(outside: Outside, doc: QuickDoc) -> tuple[DocRead | None, list[
     if due_now is None:  # the doc can have waited long for its turn, and someone can be editing it again
         return None, []
     doc = due_now
-    owner = find_doc_owner(outside, doc.doc_id)  # first, because a failure after the read would lose its findings
+    page = outside.nn_gdocs("read", doc.doc_id)  # first, because a failure after the read would lose its findings
+    owner = find_doc_owner(page)
     command = [sys.executable, "-m", "nn.pinfo.prose_review.changed_paragraphs_cold_read", "--doc", doc.doc_id, "--account", ACCOUNT]
     done = outside.run_reader_command(command, READ_TIMEOUT_S)
     if done.returncode not in (0, 1):
@@ -197,7 +210,7 @@ def read_quickly(outside: Outside, doc: QuickDoc) -> tuple[DocRead | None, list[
     output = json.loads(done.stdout)
     if output["output_state"] in ("current", "exempt", "whole_read_due"):
         return None, []
-    now, changes = outside.now(), build_changes(output["findings"], doc)
+    now, changes = outside.now(), build_changes(output["findings"], doc, page)
     read = DocRead(
         doc_id=doc.doc_id,
         name=doc.name,

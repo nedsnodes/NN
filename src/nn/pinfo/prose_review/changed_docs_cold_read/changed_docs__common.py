@@ -183,9 +183,8 @@ def count_words_changed(old: str, new: str) -> int:
     return sum(max(old_end - old_start, new_end - new_start) for kind, old_start, old_end, new_start, new_end in changes if kind != "equal")
 
 
-def find_doc_owner(outside: Outside, doc_id: str) -> str:
-    """The doc's owner, or an empty text if it has none."""
-    doc = outside.nn_gdocs("read", doc_id)
+def find_doc_owner(doc: dict[str, Any]) -> str:
+    """The owner of a doc, or an empty text if it has none. doc: what nn-gdocs read gave."""
     if doc.get("drive_values_error"):
         raise ChangedDocsColdReadError(f"its owner is unknown: {doc['drive_values_error']}")
     return doc["owner"] or ""

@@ -241,7 +241,7 @@ def choose_findings(changes: Sequence[dict[str, Any]], unplaced: Sequence[dict[s
 def read_doc(outside: Outside, doc: DueDoc) -> tuple[DocRead, bool, list[str]]:
     """The read, whether another reader stood in for one that failed, and the warnings of run_cold_read."""
     # First, because a failure after the read would lose its findings.
-    owner = find_doc_owner(outside, doc.doc_id)
+    owner = find_doc_owner(outside.nn_gdocs("read", doc.doc_id))
     with tempfile.TemporaryDirectory() as folder:
         changes_file = Path(folder) / "changes.json"
         command = [sys.executable, "-m", "nn.pinfo.prose_review.cold_read.run_cold_read", "--doc", doc.doc_id, "--account", ACCOUNT]
