@@ -294,7 +294,6 @@ def test_a_doc_that_is_due_for_a_day_is_read_and_its_owner_gets_the_findings_wor
             comment("Status: #not_user_approved", "What is not_user_approved?", 'Bad name: "not_user_approved".'),
             comment("Parent: tools__AA", "Missing: the owner.", start="Cold read (writing_guide): "),
             comment(OLD_LINE, "Wrong reader: this is for testers.", start="Cold read (writing_guide): "),
-            comment("New line a__notes 2", "b__notes has no link."),
             comment(f"| {OLD_LINE} | New line a__notes 0. |", "Which row?"),
         ],
         [

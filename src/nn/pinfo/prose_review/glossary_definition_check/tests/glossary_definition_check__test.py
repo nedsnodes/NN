@@ -56,7 +56,7 @@ def case(term, definition=None, *, new=False, examples=2, **more):
 
 
 def fillers(count):
-    return [case(f"filler{n}", f"The meaning of number {n}.", new=True) for n in range(count)]
+    return [case(f"filler_{n}", f"The meaning of number {n}.", new=True) for n in range(count)]
 
 
 def read_examples(brief):
@@ -247,7 +247,7 @@ def test_reasons_says_which_batch_to_run_again(tool):
     tool.changes = {"codex": lambda answer: NO_ANSWER if len(answer["entries"]) == 1 else None}  # only in the second batch
     code, result = tool.run(*fillers(9))
     reasons = " ".join(result["reasons"])
-    assert code == 2 and set(re.findall(r"filler\d", reasons)) == {"filler8"} and "prose_review_system_manager" in reasons
+    assert code == 2 and set(re.findall(r"filler_\d", reasons)) == {"filler_8"} and "prose_review_system_manager" in reasons
 
 
 def test_reasons_says_which_wording_to_run_again(tool):
@@ -335,7 +335,7 @@ def test_both_batches_have_all_new_wordings_and_none_of_the_old_ones(tool):
 
 
 def test_the_readers_get_the_examples_unchanged_and_no_right_answer(tool):
-    cases = [case("#live", examples=6), case("topic", "It is new here.", new=True)]
+    cases = [case("#live", examples=6), case("new_topic", "It is new here.", new=True)]
     cases[0]["examples"][0]["example"] = text = 'It says "done",\nand links to [[some_page]].'
     briefs = tool.plan(*cases)
     assert [shown["example"] for shown in read_examples(briefs[0]).values()].count(text) == 1
