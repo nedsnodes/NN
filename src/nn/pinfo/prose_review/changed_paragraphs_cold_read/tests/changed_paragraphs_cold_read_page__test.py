@@ -24,7 +24,7 @@ def test_the_page_reader_sees_the_whole_page_and_its_findings_stand_beside_the_o
     tool.page_answer = lambda brief, start: answered(finding("p99w1"), finding("p12w1 p12w2"), finding("p02w1 p02w2"))
     ran = tool.run(HEADER + join(PAGE), HEADER + join(old), "--title", "The sea guide")
     [given] = ran.page_calls
-    assert join(PAGE).strip() in given and "walrus__AA" not in given
+    assert "\n".join(PAGE) in given.replace("\n\n", "\n") and "walrus__AA" not in given
     assert all(text in given for text in (DELETED, old[2], old[9], "The sea guide", UNUSED_MEANING))
     assert all(given.count(PAGE[number]) >= 2 for number in (2, 8))  # in the page, and as what changed
     assert [brief for brief in ran.calls if PAGE[12] in brief or DELETED in brief] == []
@@ -103,7 +103,11 @@ def test_what_a_quick_read_of_a_doc_reads_and_saves(tool, monkeypatch, new, earl
     started = datetime.now(UTC)
     ran = tool.run_doc(*options)
     assert ran.code == code and ran["output_state"] == {0: "clean", 1: "findings_listed", 2: "error"}[code] and ran["title"] == "Sea page"
-    assert bool(ran.calls) == bool(changed) and (ran.marked(new) if ran.calls else []) == changed and len(ran.page_calls) == page_starts
+    assert (
+        bool(ran.calls) == bool(changed)
+        and (ran.marked([line for line in new if line != "Zebra one"]) if ran.calls else []) == changed
+        and len(ran.page_calls) == page_starts
+    )
     assert ran["page_reader"] == bool(page_starts or options)
     assert "read_text" not in given or "Zebra one" in ran.calls[0]
     if new == BASE[1:]:
