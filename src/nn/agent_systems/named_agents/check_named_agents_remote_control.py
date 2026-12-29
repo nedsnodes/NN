@@ -74,6 +74,22 @@ def read_connected_tmux_sessions(sessions_folder: Path, proc: Path) -> set[str]:
     return connected
 
 
+def describe_reconnecting(name: str, agents: dict[str, dict[str, Any]]) -> str:
+    """What to do about an agent without Remote Control, the cheapest first."""
+    account = agents.get(name, {}).get("github_account", "GITHUB_ACCOUNT")
+    hand_off = f"{NAMED_AGENT_PARK_COMMAND} {name} {account} --hand-off"
+    steps = [
+        f"type /remote-control in {name}'s terminal: tmux attach -t '={name}'",
+        f"only if that fails, ask {name} to hand off, which turns Remote Control on but costs a whole new start: {hand_off}",
+    ]
+    if name in agents:  # the program looks after no others
+        steps[:0] = [
+            f"wait two minutes and run this check again: {named_agents_reconnect_and_continue.TOOL_NAME} runs every minute and connects it",
+            f"if {name} is still listed, read why in the field waiting of that program's last runs: journalctl --user -u {RECONNECT_UNIT} -n 20 -o cat",
+        ]
+    return "\n".join([f"{name} is running but not on Remote Control. Do these in order until it is:", *(f"{n}. {step}" for n, step in enumerate(steps, 1))])
+
+
 def check_named_agents_remote_control(config: Path, sessions_folder: Path, proc: Path, run: Runner) -> dict[str, Any]:
     if not proc.is_dir():
         raise RuntimeError(f"this check reads {proc}, so run it on ned-box")
@@ -87,15 +103,7 @@ def check_named_agents_remote_control(config: Path, sessions_folder: Path, proc:
         "output_state": "not_connected" if missing else "all_connected",
         "connected": [name for name in running if name in connected],
         "not_connected": missing,
-        "reasons": [
-            f"{name} is running but not on Remote Control.\n"
-            f"1. Wait two minutes and run this check again: {named_agents_reconnect_and_continue.TOOL_NAME} runs every minute and connects it.\n"
-            f"2. If {name} is still listed, read why in the field waiting of that program's last runs: journalctl --user -u {RECONNECT_UNIT} -n 20 -o cat\n"
-            f"3. If that doesn't settle it, type /remote-control in {name}'s terminal: tmux attach -t '={name}'\n"
-            f"4. Only if that fails, ask {name} to hand off, which turns Remote Control on but costs a whole new start: "
-            f"{NAMED_AGENT_PARK_COMMAND} {name} {agents.get(name, {}).get('github_account', 'GITHUB_ACCOUNT')} --hand-off"
-            for name in missing
-        ],
+        "reasons": [describe_reconnecting(name, agents) for name in missing],
     }
 
 
