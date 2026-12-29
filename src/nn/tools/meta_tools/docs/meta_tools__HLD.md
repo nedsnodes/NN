@@ -16,7 +16,7 @@ Scope: what a meta-tool is, when it pays, what the one generic runner must do, w
 
 ## 1. What a Meta-Tool Is
 
-A meta-tool runs a sequence of steps in one call, outside the calling agent's context, and returns one compact result: the answer, or a problem the calling agent must help with. A `meta_tool` doesn't need an AI step: its steps can all be plain code and other tools. A `smart_meta_tool` is a `meta_tool` in which at least one step asks a model for a judgment: a `CPC` step or a mini-agent. In this doc, "meta-tool" means both. The definitions are in [NN\_glossary](../../../pinfo/glossaries/docs/NN_glossary.md) (`meta_tool`, `smart_meta_tool`, `meta_tool_node`). A `CPC` (code-prompt-code) is a different thing, with its own subtype, `__CPC`: it replaces instructions that an agent would follow, where a meta-tool replaces tool calls that an agent would make. The end of this section describes it.
+A meta-tool runs a sequence of steps in one call, outside the calling agent's context, and returns one compact result: the answer, or a problem the calling agent must help with. A `meta_tool` doesn't need an AI step: its steps can all be plain code and other tools. A `smart_meta_tool` is a `meta_tool` in which at least one step asks a model for a judgment: a `CPC` step or a mini-agent. In this doc, "meta-tool" means both. The definitions of `meta_tool` and `smart_meta_tool` are in [NN\_glossary](../../../pinfo/glossaries/docs/NN_glossary.md), and that of `meta_tool_node` is in [tools\_\_glossary](../../docs/tools__glossary.md). A `CPC` (code-prompt-code) is a different thing, with its own subtype, `__CPC`: it replaces instructions that an agent would follow, where a meta-tool replaces tool calls that an agent would make. The end of this section describes it.
 
 The design: one generic meta-tool framework, plus project-specific meta-tools.
 
@@ -120,12 +120,6 @@ A job on agent\_jobs\_\_list (Drive only) that has a meta-tool also gets a skill
 - The job list will get a column that names the skill and the meta-tool that cover each job today, if any.
 - A job gets a skill only when it has a meta-tool, or fixed steps that agents get wrong. Jobs such as think\_with\_user get none. Each description adds about 90 tokens to every session.
 - When a candidate is built, its skill, if it needs one, is part of it. Its trial also counts how often agents use it without being told to.
-
-### 4.2 Small Tools Proposed
-
-This one would extend a program that `NN` has, and needs no model.
-
-- Not now: transcript\_search prints a stretch of a session, between two times or around one tool call. Its ratio is below 3: agents write about 96 such scripts a day, but the command would replace only about half of them, and it would still need a turn of its own, so it saves little more than the script's text. Look again if agents write several times as many. Owner: maintenance\_manager.
 
 ## 5. State Machine Language
 

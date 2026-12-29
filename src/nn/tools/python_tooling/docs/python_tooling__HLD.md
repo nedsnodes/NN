@@ -2,7 +2,7 @@
 
 Owner: tools_manager
 
-**Parent:** [**tools\_\_AA**](../../tools__AA.md) `· #suggest`
+**Parent:** [**tools\_\_AA**](../../tools__AA.md)
 
 Read to use: [setup\_\_AA](../../../operations/setup/setup__AA.md) · [directory\_structure\_\_AA](../../../pinfo/directory_structure/directory_structure__AA.md)
 
@@ -26,13 +26,13 @@ Because `~/NN` and `~/NN-worktrees/<worktree-name>` live on **local disk** (neve
 | **2. Lint** | `uv run ruff check .` | Runs lint + `TID251` (`banned-api` banning `sys.path` mutations) across `src/nn/` and any future `tests/` |
 | **3. Run unit/integration tests** | `uv run python -m nn.test_systems.affected_tests_run` | Runs only the tests that your worktree's changes can affect, or all of them when it can't tell. uv run pytest FILE runs one test file. uv run python -m nn.test\_systems.affected\_tests\_run --then-others runs all the other tests too, those of nn\_gdocs included. [test\_systems\_\_AA](../../../test_systems/test_systems__AA.md) says how to run it if you write the code and may not see its tests. pytest finds \*\_\_test.py files under src/, with --import-mode=importlib, and skips \*\_\_outside\_dependency\_test.py by default |
 | **4. Run outside\_dependency\_tests (explicit)** | `uv run pytest -o addopts="--import-mode=importlib" <path>__outside_dependency_test.py` | Explicit opt-in for \*\_\_outside\_dependency\_test.py contract tests calling real external programs/APIs |
-| **5. Run module** | `uv run python -m nn.<subsystem>.<module>` | `Always run modules through uv run—never bare python src/... The one exception is a daemon that systemd watches: its .service file runs .venv/bin/python -m after a uv sync, because the watchdog needs python as the main process (maintenance__contract, section 23).` |
+| **5. Run module** | `uv run python -m nn.<subsystem>.<module>` | Always run modules through `uv run`—never bare `python src/... There are two exceptions. A daemon that systemd watches: its .service file runs .venv/bin/python -m after a uv sync, because the watchdog needs python as the main process (maintenance__contract, section 23). And a hook: .claude/settings.json runs its file with python3 or ~/NN/.venv/bin/python.` |
 
 - **SMB-mounted repos exception (e.g., `nn-gdocs` on a network drive):** Prefix `UV_PROJECT_ENVIRONMENT="$HOME/.local/share/<repo>-venv"` **only** on that repo's `uv sync` command and invoke its CLI by full venv path—never export `UV_PROJECT_ENVIRONMENT` globally in `~/.zshrc` or `~/.bashrc`.
 
 ## 2. Package, Test & Enforcement Configuration (`pyproject.toml` + CI)
 
-- **Package & test layout (settled):** Single top-level package `src/nn/<subsystem>/<node>/` with \<node\>\_\_prompt.md and \<node\>\_\_schema.json beside each node's code. Tests go in the tests/ directory of their system or subsystem, as directory\_structure\_\_AA says.
+- **Package & test layout (settled):** Single top-level package `src/nn/<subsystem>/<node>/` with \<node\>\_\_prompt.md and \<node\>\_\_schema.json beside each node's code. Tests go in the tests/ directory of their system or subsystem, as [directory\_structure\_\_AA](../../../pinfo/directory_structure/directory_structure__AA.md) says.
 - **Required pyproject.toml settings:**
   - `[tool.pytest.ini_options]`: `testpaths = ["src"]`, `python_files = ["*__test.py"]`, `addopts = ["--import-mode=importlib", "--ignore-glob=*__outside_dependency_test.py"]`.
   - `[tool.ruff.lint]`: enable `TID251` (`flake8-tidy-imports.banned-api`) banning `sys.path.insert` / `sys.path.append`.
