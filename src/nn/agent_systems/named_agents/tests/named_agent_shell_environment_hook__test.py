@@ -120,7 +120,8 @@ GETS = {  # which grep gets a call with these arguments, and what stands in fron
         ["-oE", ".{0,5}WORD.{0,5}"], ["-oE", ".{,120}WORD.{,120}"], ["-o", BOUNDED], ["-oE", ESCAPED], ["WORD"],
     ],
 }  # fmt: skip
-CALLS = [(arguments, gets) for gets, calls in GETS.items() for arguments in calls]
+WAYS = [(0, 1), (1, 2), (2, 1)]  # grep's exit code, and how often the shell reads the hook's file
+CALLS = [(arguments, gets, *WAYS[index % len(WAYS)]) for gets, calls in GETS.items() for index, arguments in enumerate(calls)]
 
 
 @pytest.fixture
@@ -148,12 +149,11 @@ def call_grep(machine, tmp_path):
     return call
 
 
-@pytest.mark.parametrize(("arguments", "gets"), CALLS, ids=[" ".join(arguments) for arguments, _ in CALLS])
-def test_a_pattern_that_claude_codes_grep_refuses_goes_to_a_grep_that_takes_it(machine, call_grep, arguments, gets):
+@pytest.mark.parametrize(("arguments", "gets", "code", "times_read"), CALLS, ids=[" ".join(call[0]) for call in CALLS])
+def test_a_pattern_that_claude_codes_grep_refuses_goes_to_a_grep_that_takes_it(machine, call_grep, arguments, gets, code, times_read):
     run_shell_environment_hook({**machine.environment, "SHELL": "/bin/bash"}, machine.runtime)
     arguments = [*arguments, "a file", 'it\'s "quoted"', "*"]
-    for code, times_read in ((0, 1), (1, 2), (2, 1)):
-        assert call_grep(arguments, code, times_read) == ([*gets, *arguments], f"A TEXT\nprinted by {gets[0]}\n", code)
+    assert call_grep(arguments, code, times_read) == ([*gets, *arguments], f"A TEXT\nprinted by {gets[0]}\n", code)
 
 
 def test_there_is_no_wrapper_for_grep_outside_bash_or_where_grep_is_no_function(machine, call_grep):

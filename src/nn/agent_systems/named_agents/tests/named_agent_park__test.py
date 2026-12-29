@@ -52,6 +52,23 @@ def ends_session(text, session):
     return re.search(rf"\btmux kill-session -t (['\"]?)={session}\1(?![\w-])", text)
 
 
+def sentences(text):
+    return re.split(r"(?<=[.;:])\s+", text)
+
+
+def assert_says_how_to_end_the_turn(said, helper):
+    """After exit 0: the agent ends its turn without the note in the chat. It knows what cancels the park, and that a new turn doesn't."""
+    assert re.search(r"\bend (your|the|this) turn\b", said) and ends_session(said, helper), said
+    parts = sentences(said)
+    assert any(re.search(r"\bchat\b", part) and re.search(r"\b(not|without|never)\b|n't\b", part) for part in parts), said
+    says_that_no_turn_cancels = any(re.search(r"\bturn\b.*(\bnot|n't|\bnever)\b.*\bcancel", part) for part in parts)
+    assert says_that_no_turn_cancels == (helper == QUIET), said
+
+
+def asks_for_a_note(said):
+    return re.search(r"\bwrite (your|the|a)\b[^.;:]*\bnote\b", said)
+
+
 def assert_says_to_leave_it_to_the_running_helper(output, helper):
     """The exception: a park or hand-off is already ending the session. The agent does what its reason says, and only fixes whatever else is wrong."""
     [reason] = [reason.lower() for reason in output["reasons"] if ends_session(reason, helper)]
@@ -90,10 +107,6 @@ def park(ready, capsys):
 def give_stdin(monkeypatch):
     """The command finds this text on standard input."""
     return lambda text: monkeypatch.setattr("sys.stdin", io.TextIOWrapper(io.BytesIO(text.encode()), encoding="utf-8"))
-
-
-def sentences(text):
-    return re.split(r"(?<=[.;:])\s+", text)
 
 
 def fail(match, returncode=1, stdout="", error=None):
@@ -138,12 +151,8 @@ def test_a_ready_agent_gets_a_helper_and_goes_on_running(ready, park, options, s
     assert (code, output["output_state"], output["changed"], output["warnings"]) == (0, output_state, True, [])
     assert helpers(ready) == [helper] and NAME in ready.tmux
     assert state(ready) == before
-    said = output["next"]
-    assert str(ready.note_file(OLD_ID)) in said and re.search(r"\bend (your|the|this) turn\b", said) and ends_session(said, helper)
-    parts = sentences(said)
-    assert any(re.search(r"\bchat\b", part) and re.search(r"\b(not|without|never)\b|n't\b", part) for part in parts)  # the note isn't repeated there
-    says_that_no_turn_cancels = any(re.search(r"\bturn\b.*(\bnot|n't|\bnever)\b.*\bcancel", part) for part in parts)
-    assert says_that_no_turn_cancels == (helper == QUIET)
+    assert str(ready.note_file(OLD_ID)) in output["next"] and asks_for_a_note(output["next"])
+    assert_says_how_to_end_the_turn(output["next"], helper)
 
 
 def assert_only_a_hand_off_is_told_about_work_that_goes_on(of_a_park, of_a_hand_off):
@@ -387,15 +396,16 @@ def test_a_git_fetch_that_a_check_needs_and_that_fails_is_an_error(ready, park, 
     [
         (lambda box: None, [], 0),
         (lambda box: None, ["--hand-off"], 0),
+        (lambda box: shutil.rmtree(box.record.parent), ["--hand-off"], 0),
         (lambda box: (box.worktree / "new").write_text("new"), [], 1),
         (lambda box: box.tmux.add(PARK), [], 1),
         (CANNOT_CHECK["git hangs"], [], 2),
     ],
-    ids=["park", "hand-off", "uncommitted change", "a helper is closing NAME", "git fails"],
+    ids=["park", "hand-off", "hand-off, no folder yet", "uncommitted change", "a helper is closing NAME", "git fails"],
 )
 def test_a_note_on_standard_input_is_never_lost(ready, park, give_stdin, helper, read_prompt, change, options, code):
-    baseline = {kind: park(*kind)[1]["next"] for kind in ((), ("--hand-off",))}  # what next says without --note
-    ready.tmux.discard(PARK)
+    next_of_a_park = park()[1]["next"]  # without --note
+    ready.tmux = {NAME}
     ready.commands.clear()
     ready.write_record("00000000-0000-4000-8000-000000000000")  # not the session that runs
     file = ready.write_note(OLD_ID, "AN OLDER NOTE, which is longer than the new one. " * 20)
@@ -407,13 +417,13 @@ def test_a_note_on_standard_input_is_never_lost(ready, park, give_stdin, helper,
     said = output["next"]
     if code == 0:
         assert str(file) in said and any(re.search(r"\bcorrect\b", part) and re.search(r"\bchang", part) for part in sentences(said)), said
-        asks = [part for part in sentences(baseline[tuple(options)]) if str(file) in part]
-        assert asks and not any(part in said for part in asks) and not re.search(r"\bwrite (your|the|a)\b[^.;:]*\bnote\b", said), said
+        assert not asks_for_a_note(said), said
+        assert_says_how_to_end_the_turn(said, PARK if options else QUIET)
     elif PARK not in ready.tmux:  # the park fixture checks what next says while NAME-park runs
         again = [part for part in sentences(said) if re.search(r"\bagain\b", part) and "without --note" in part]
         assert any(re.search(r"\bunless\b[^.]*\bnote\b", part) for part in again), said
     if options:
-        assert_only_a_hand_off_is_told_about_work_that_goes_on(baseline[()], said)
+        assert_only_a_hand_off_is_told_about_work_that_goes_on(next_of_a_park, said)
         assert any(re.search(r"\badd\b", part) and re.search(r"\b(lacks?|missing|isn't (there|in it))\b", part) for part in sentences(said)), said
         busy(ready, 0, 5)
         assert helper(hand_off=True)[0] == 0
@@ -445,14 +455,17 @@ def lose_the_session(box):
 )
 def test_without_a_note_that_can_be_saved_the_park_goes_on_and_asks_for_one(ready, park, give_stdin, change, text, options):
     change(ready)
-    without_note = park(*options)[1]["next"]
-    ready.tmux = {NAME}
-    ready.commands.clear()
     before = state(ready)
     give_stdin(text)
     code, output = park(*options, "--note", "-")
-    assert (code, output["note_file"], helpers(ready)) == (0, None, [PARK if options else QUIET]) and output["warnings"]
-    assert all(part in output["next"] for part in sentences(without_note)) and state(ready) == before
+    helper = PARK if options else QUIET
+    assert (code, output["note_file"], helpers(ready)) == (0, None, [helper]) and output["warnings"] and state(ready) == before
+    said = output["next"]
+    if change is lose_the_session:
+        assert "session_handoff_notes" not in said and re.search(r"\blast message\b", said), said
+    else:
+        assert str(ready.note_file(OLD_ID)) in said and asks_for_a_note(said), said
+        assert_says_how_to_end_the_turn(said, helper)
 
 
 # --- park_quiet_wait_s, and a helper that can't start
@@ -503,7 +516,7 @@ def test_a_good_quiet_wait_parks(ready, park, value, helper):
     [subprocess.CompletedProcess([], 1, "", "duplicate session"), FileNotFoundError("tmux"), subprocess.TimeoutExpired("tmux", 1)],
     ids=["exits 1", "can't run", "hangs"],
 )
-def test_a_helper_that_cannot_start_is_an_error_that_changed_nothing(ready, park, failure, earlier_helper):
+def test_a_helper_that_cannot_start_is_an_error_that_changed_nothing_but_the_note(ready, park, give_stdin, failure, earlier_helper):
     if earlier_helper:
         ready.tmux.add(QUIET)
 
@@ -517,6 +530,10 @@ def test_a_helper_that_cannot_start_is_an_error_that_changed_nothing(ready, park
     code, output = park()
     assert (code, output["output_state"], output["changed"]) == (2, "error", False) and output["reasons"]
     assert ready.tmux == {NAME} and ready.record.exists()
+    give_stdin(NOTE)
+    code, output = park("--note", "-")
+    assert (code, output["output_state"], output["changed"]) == (2, "error", True) and output["reasons"]
+    assert output["note_file"] == str(ready.note_file(OLD_ID)) and ready.note_file(OLD_ID).read_bytes() == NOTE.encode()
 
 
 @pytest.mark.parametrize(
