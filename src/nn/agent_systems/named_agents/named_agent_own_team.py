@@ -30,13 +30,13 @@ def build_own_team_text(name: str, roster: str) -> str:
     others = [
         agent for agent in areas if agent in live_agents and agent != name and find_agent_kind(agent) in _NAME_ENDS and find_manager(agent, areas) == manager
     ]
+    about_manager = areas.get(manager, "This name was worked out from the names of the agents below it. It isn't in the roster.")
     return "\n".join(
         [
             "# Your team",
             "",
-            f"- You: {_describe_agent(name, areas)}",
-            f"- Your manager: {_describe_agent(manager, areas)}",
-            *(f"- {_describe_agent(agent, areas)}" for agent in others),
+            f"- Your manager: {manager}. {about_manager}",
+            *(f"- {agent}. {areas[agent]}" for agent in others),
             "",
             f"For anyone else, ask {manager} or look in the roster, {AGENTS_ROSTER}.",
             "",
@@ -85,10 +85,6 @@ def _split_row(line: str) -> list[str]:
     """The cells of a table's row; none if the line is no row."""
     line = line.strip()
     return [cell.strip() for cell in _CELL_END_PATTERN.split(line)[1:-1]] if line.startswith("|") else []
-
-
-def _describe_agent(agent: str, areas: dict[str, str]) -> str:
-    return f"{agent}. {areas[agent]}" if areas.get(agent) else agent
 
 
 if __name__ == "__main__":
