@@ -816,6 +816,17 @@ def test_after_a_quick_read_with_findings_every_read_waits_for_record_taken(worl
     assert reads == [("a__notes", "fast")]
 
 
+def test_after_a_fast_read_with_findings_the_quick_one_waits_for_record_taken(world):
+    world.add_doc("a__notes", 120)
+    world.findings["a__notes"] = ([comment("New line a__notes 1.", "Who does this?")], [])
+    world.command("run")
+    assert world.run_next_day()[0] == 1 and world.reads == [("a__notes", "fast")]
+    world.edit("a__notes", "more", 48)
+    assert world.run_quick(minutes_later=120)[0] == 0 and world.reads == []
+    assert record_taken(world, "a__notes", 0) == 0
+    assert world.run_quick(minutes_later=15)[0] == 0 and world.reads == [("a__notes", "quick")]
+
+
 def test_a_doc_is_checked_again_only_after_a_change_or_a_failed_check_and_then_read(world):
     world.add_doc("a__notes", 4)  # current
     world.add_doc("b__notes", 120)  # changed
@@ -929,7 +940,7 @@ def test_a_quick_read_that_gives_nothing_does_not_stop_the_next_one(world, probl
     else:
         world.while_reading["a__notes"] = lambda: world.edit("a__notes", "more", 120)
     code, output = world.run_quick()
-    assert world.reads == [("a__notes", "quick"), ("b__notes", "quick")] and code == (2 if fails else 0)
+    assert world.docs_read("quick") == ["a__notes", "b__notes"] and code == (2 if fails else 0)
     assert [owner for owner, _ in world.notices] == (["tools_manager"] if fails else []) and [sent["doc"] for sent in output["sent"]] == ["b__notes"] * fails
     assert ("a__notes" in " ".join(output["reasons"])) if fails else not output.get("reasons")
     assert problem != "current" or [doc["doc"] for doc in output["docs_read"]] == ["b__notes"]
@@ -969,7 +980,7 @@ def test_run_waits_for_a_run_quick_that_is_going(world):
     world.activity["b__notes"] = activity(180)  # so it is the first
     start("run_quick")
     run.join(60)
-    assert not run.is_alive() and codes == [0, 0] and world.reads == [("b__notes", "quick"), ("c__notes", "quick"), ("a__notes", "fast")]
+    assert not run.is_alive() and codes == [0, 0] and world.docs_read("quick") == ["b__notes", "c__notes"] and world.reads[2:] == [("a__notes", "fast")]
     printed, outputs = world.capsys.readouterr().out.strip(), []
     while printed:
         output, end = json.JSONDecoder().raw_decode(printed)
