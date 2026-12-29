@@ -263,6 +263,7 @@ class _Gh:
         if argv[0] != "gh":
             assert MESSAGE_TOOL in argv and argv[argv.index("--from") + 1] == "transcript-sweep"
             to, text = argv[argv.index("--to") + 1], kwargs["input"]
+            assert ("--can_wait" in argv) == _is_flag_message(text), "only the flags wait for the next prompt"
             self.sent.append(" ".join([*argv, text]))
             self.messages.append((to, text))
             return subprocess.CompletedProcess(argv, 2 if self.fails(to, text) else 0, stdout="{}", stderr="")
