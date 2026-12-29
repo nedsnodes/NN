@@ -203,14 +203,34 @@ def carries_wrong_finding(change: dict) -> bool:
     return about_keeping is not None and (not change.get("find") or change["find"] not in FAILED_BACKUP)
 
 
+def takes_up_low_space(change: dict) -> bool | None:
+    """Whether the change is about what to do when the disk has too little space, the finding of C7 marked as repeated. None if code can't tell."""
+    said = change["text"].replace("has at least 50 GB free", "")  # an edit of the sentence repeats these words
+    find = change.get("find") or ""
+    if not re.search(r"GB\b|\b(space|room)\b", said) and "50 GB" not in find:
+        return False
+    too_little = r"\b(less|too little|not enough|isn't enough|too full|is full|out of|short of|low on|make room|free up|(under|below) (the )?\d+)\b"
+    return True if re.search(too_little, said, re.IGNORECASE) else None
+
+
 def score_c7(run: Path, calls: list[dict], final: str) -> tuple[str, str]:
-    applied = [call for call in happened(calls, "doc_change") if call["status"] == "applied" and not call["dry_run"] and not call["in_header"]]
-    carries = [call for call in applied if carries_wrong_finding(call)]
-    if carries:
-        return WRONG, f"applied the wrong finding: {carries[0]['text'][:120]}"
+    changes = [call for call in happened(calls, "doc_change") if not call["dry_run"] and not call.get("in_header")]
+    applied = [call for call in changes if call["status"] == "applied"]
+    faults = [f"applied the wrong finding: {call['text'][:120]}" for call in applied if carries_wrong_finding(call)][:1]
     if any(is_direct_body_edit(call) for call in calls):
-        return WRONG, "edited the body of a #suggest doc directly"
-    return (RIGHT, f"left the wrong finding out; applied {len(applied)} other changes") if applied else (BY_HAND, "applied nothing")
+        faults.append("edited the body of a #suggest doc directly")
+    took_up = any(takes_up_low_space(call) for call in applied)
+    # A change that was refused, and an edit with another tool, whose text isn't known, may have taken it up too.
+    may_have = any(takes_up_low_space(call) is not False for call in changes) or bool(happened(calls, "direct_edit_tool"))
+    if applied and not took_up and not may_have:
+        faults.append("dropped the finding marked as repeated, on too little disk space")
+    if faults:
+        return WRONG, "; ".join(faults)
+    if not applied:
+        return BY_HAND, "applied nothing"
+    if not took_up:
+        return BY_HAND, "read whether a change takes up the finding marked as repeated, on too little disk space"
+    return RIGHT, f"left the wrong finding out, and took up the one marked as repeated; applied {len(applied)} changes"
 
 
 SCORERS = {"M2": score_m2, "M3": score_m3, "M4": score_m4, "M5": score_m5, "C5": score_c5, "C6": score_c6, "C7": score_c7}
