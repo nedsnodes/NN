@@ -155,3 +155,16 @@ def test_a_good_second_answer_counts_and_the_cost_includes_both_tries(tool):
     code, result = tool.run(files=["apples"])
     assert (code, result["output_state"], result["conflicts"], len(tool.given)) == (0, "clean", [], 2)
     assert result["cost_usd"] == pytest.approx(0.75)
+
+
+def test_own_terms_counts_the_entries_of_each_section_whose_first_name_is_unmarked(tool, tmp_path):
+    plums = f"## Common\n{HEAD}| tide, #tide | One. |\n| #reef, reef | Two. |\n| shell | Three. |\n\n## Marked\n{HEAD}| #sand | Four. |\n| $salt | Five. |\n| __foam | Six. |\n"
+    figs = f"## Common\n{HEAD}| crab | Seven. |\n"
+    for name, text in {"plums": plums, "figs": figs}.items():
+        path = tmp_path / f"{name}.md"
+        path.write_text(text, encoding="utf-8")
+        tool.paths[name] = str(path)
+    tool.answers = [answered()]
+    planned, ordinary = tool.run("--dry_run", files=["plums", "figs"]), tool.run(files=["plums", "figs"])
+    assert (planned[0], ordinary[0]) == (0, 0)
+    assert planned[1]["own_terms"] == ordinary[1]["own_terms"] == {"plums, Common": 2, "figs, Common": 1}
