@@ -20,8 +20,8 @@ changed_docs_cold_read_left_out.json names the docs that it never reads. It also
 folders temp and archived, tests' docs, and each doc whose owner hasn't recorded yet what they took of its last findings.
 
 The owner gets only findings that are worth a look: none on text that hasn't changed since the last read, or for a full read since the last
-full one (except from writing_guide, which looks at the page as a whole), none on its header (with the same exception),
-and none that say a link is missing, because readers see a doc's text without its links. After the fixes the owner runs record_taken. If it
+full one, and none on its header (both except from writing_guide, which looks at the page as a whole, and except "Bad name" findings, because
+pinfo_manager's list gets old names too), and none that say a link is missing, because readers see a doc's text without its links. After the fixes the owner runs record_taken. If it
 took any, that also makes the doc's text as it is then the text that later changes are counted from, so that the fixes don't make the doc due
 again. After a full read it also records the read in Drive. If there was nothing to send, run does that. record_taken also works while a run
 is going: each of them holds the lock on the records only while it changes them (Outside.change_records).
@@ -343,11 +343,12 @@ def choose_findings(changes: Sequence[dict[str, Any]], unplaced: Sequence[dict[s
 
     def is_wanted(quote: str, finding: str, from_writing_guide: bool) -> bool:
         place = _normalize(quote)
-        if not from_writing_guide and place and place not in whole_text and place in _normalize(header):  # changes of the header don't make a doc due
+        on_whole_page = from_writing_guide or finding.startswith("Bad name")  # old names must reach pinfo_manager's list too
+        if not on_whole_page and place and place not in whole_text and place in _normalize(header):  # changes of the header don't make a doc due
             return False
         if _MISSES_LINK.search(finding) and "__" in quote + finding:
             return False
-        return from_writing_guide or is_on_changed_text(quote)
+        return on_whole_page or is_on_changed_text(quote)
 
     def is_wanted_comment(quote: str, comment: str) -> bool:
         start = COMMENT_START.match(comment)[0]
