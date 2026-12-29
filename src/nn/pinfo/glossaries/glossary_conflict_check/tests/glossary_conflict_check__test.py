@@ -110,14 +110,56 @@ def test_a_file_and_stdin_are_compared_together_and_each_conflict_shows_its_two_
     code, result = tool.run("--file", "-", files=["apples"], stdin=SECOND)
     assert (code, result["output_state"], result["cost_usd"]) == (1, "conflicts_listed", 0.25)
     assert pairs_of(result) == [{READ_1, READ_3}, {WAVE_4, READ_1}, {GATE_2, WAVE_4}, {READ_1, GATE_2}]
+    called = {"e1": "cold_read (apples, Reviews)", "e2": "gate", "e3": "cold_read (apples, Kitchen)", "e4": "wave"}
     for shown, one in zip(result["conflicts"], conflicts, strict=True):
-        assert [shown[field] for field in ("verdict", "what_goes_wrong", "fix")] == [one[field] for field in ("verdict", "what_goes_wrong", "fix")]
+        expected = conflict(*(called[entry] for entry in one["pair"]), verdict=one["verdict"])
+        assert [shown[field] for field in ("verdict", "what_goes_wrong", "fix")] == [expected[field] for field in ("verdict", "what_goes_wrong", "fix")]
     places = {entry["meaning"]: entry["place"] for one in result["conflicts"] for entry in one["entries"]}
     for (_, meaning), file, section in ((READ_1, "apples", "Reviews"), (READ_3, "apples", "Kitchen"), (WAVE_4, "stdin", "sea_side")):
         assert file in places[meaning] and section in places[meaning]
     [brief] = tool.briefs
     assert_brief_holds(brief, ROWS)
     assert tool.doc_reads == []
+
+
+# More than ten entries, so that the ID of one starts with the ID of another. Each meaning is the word that stands for the entry's ID in the texts below.
+MANY = (
+    f"## Reviews\n{HEAD}| cold_read | review_read |\n| gate, #gate | merge_gate |\n| halt | review_halt |\n\n"
+    f"## Kitchen\n{HEAD}| cold_read | fridge_read |\n| stove, halt | hot_stove |\n" + "".join(f"| pot_{one} | clay_{one} |\n" for one in "abcdef")
+)
+
+
+@pytest.mark.parametrize(
+    ("written", "shown"),
+    [
+        pytest.param("Takes {merge_gate} for {hot_stove}.", "Takes gate for stove.", id="unique names"),
+        pytest.param("{review_read} or {fridge_read}?", "cold_read (apples, Reviews) or cold_read (apples, Kitchen)?", id="another's first name"),
+        pytest.param("Rename {review_halt}.", "Rename halt (apples, Reviews).", id="another's later name"),
+        pytest.param("{merge_gate} (gate) hides stove ({hot_stove}).", "gate hides stove.", id="ID and name side by side"),
+        pytest.param(
+            "{review_read} (cold_read) or cold_read ({fridge_read})?",
+            "cold_read (apples, Reviews) or cold_read (apples, Kitchen)?",
+            id="ID and shared name side by side",
+        ),
+        pytest.param("e99, the e2e test (gate) and note1  stay.", "e99, the e2e test (gate) and note1  stay.", id="no ID of an entry"),
+        pytest.param(
+            " ".join(f"{{clay_{one}}}" for one in "abcdef") + " {merge_gate} {hot_stove} {review_read} {fridge_read} {review_halt}",
+            "pot_a pot_b pot_c pot_d pot_e pot_f gate stove cold_read (apples, Reviews) cold_read (apples, Kitchen) halt (apples, Reviews)",
+            id="all IDs, also e1 and e10",
+        ),
+    ],
+)
+def test_the_texts_of_a_conflict_call_each_entry_by_its_first_name_and_never_by_its_id(tool, tmp_path, written, shown):
+    (tmp_path / "apples.md").write_text(MANY, encoding="utf-8")
+    tool.answers = [answered()]
+    tool.run(files=["apples"])
+    ids = {meaning: entry for entry, meaning in re.findall(r"^(e\d+):.*\b((?:review|merge|fridge|hot|clay)_\w+)", tool.briefs[0], re.MULTILINE)}
+    assert len(ids) == 11 and {"e1", "e10"} <= set(ids.values())
+    text = written.format(**ids)
+    tool.answers.append(answered(conflict("e1", "e2", what_goes_wrong=text, fix=f"Fix: {text}")))
+    _, result = tool.run(files=["apples"])
+    [one] = result["conflicts"]
+    assert (one["what_goes_wrong"], one["fix"]) == (shown, f"Fix: {shown}")
 
 
 def test_without_a_file_it_reads_the_live_glossary_with_its_suggestions_accepted(tool):
