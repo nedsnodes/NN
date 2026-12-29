@@ -138,9 +138,11 @@ class Tool:
         self.page_answer: Callable[[str, int], dict] = lambda brief, start: answered(cost=0)
         self.doc = {"output_state": "changed_a_little", "doc_id": "DOC9", "title": "Sea page", "revision_id": "R2", "text": "", "reasons": []}
         self.read_text: str | None = None
+        self.owner: str | None = None  # of the Google Doc, as nn-gdocs read gives it
         self.doc_argument = "DOC9"
         self.snapshot = self.home / ".local/state/nn-agents/cold_reads/DOC9.json"
         self.glossary_failure: Exception | None = None  # how the read of the live glossary fails
+        self.more_glossaries: dict[str, object] = {}  # by ID: what nn-gdocs gives for the glossaries besides NN_glossary
         self.git_failure: Exception | subprocess.CompletedProcess | None = None  # what each git call raises or returns, in place of the real git's result
         self.runner_calls: list[list[str]] = []
         self.calls: list[str] = []
@@ -164,8 +166,12 @@ class Tool:
             return nn_gdocs_result(cmd, self.doc, int(self.doc["output_state"] not in ("current", "exempt")))
         if cmd[3] == "read" and cmd[4] in ("DOC9", self.doc["title"]) and cmd[5:] == ["--link_addresses"]:
             text = self.read_text or self.doc["text"]
-            return nn_gdocs_result(cmd, {"output_state": "ok", "document_id": "DOC9", "title": self.doc["title"], "text": text, "owner": None})
-        assert cmd[1:] == ["--account", "claude", *GLOSSARY_CALL] and kwargs["timeout"] == 5
+            return nn_gdocs_result(cmd, {"output_state": "ok", "document_id": "DOC9", "title": self.doc["title"], "text": text, "owner": self.owner})
+        assert kwargs["timeout"] == 5
+        if cmd[4] in self.more_glossaries:
+            assert cmd[1:] == ["--account", "claude", "read", cmd[4], "--link_addresses"]
+            return nn_gdocs_result(cmd, self.more_glossaries[cmd[4]])
+        assert cmd[1:] == ["--account", "claude", *GLOSSARY_CALL]
         glossary = live_glossary()
         glossary["text"] += "| seal\\_term | Live: a term whose name is written with a backslash. |\n"
         return nn_gdocs_result(cmd, self.glossary_failure or glossary)
@@ -210,7 +216,8 @@ class Tool:
         shown = self.capsys.readouterr()
         assert "Traceback" not in shown.err
         result = json.loads(shown.out)
-        assert ("warnings" in result) == (self.log_folder.is_file() or self.glossary_failure is not None or self.git_failure is not None), result
+        failures = [self.glossary_failure, self.git_failure, *(one for one in self.more_glossaries.values() if isinstance(one, Exception))]
+        assert ("warnings" in result) == (self.log_folder.is_file() or any(failure is not None for failure in failures)), result
         assert bool(self.name_calls) == bool(result.get("new_names") and "dry_run" not in result), result
         assert result["output_state"] in STATES[code] and ("reasons" in result) == (code == 2 or result["output_state"] == "whole_read_due"), result
         if "reasons" in result:
