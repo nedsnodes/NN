@@ -20,13 +20,14 @@ from nn_gdocs.build_text_requests__common import (
     _numbered_list_request,
     _text_style_requests,
     _validate_not_protected_boundary,
+    build_link_request,
     build_paragraph_kind_requests,
 )
 from nn_gdocs.doc_body_elements__common import TextRange, _tab_body, utf16_len
 from nn_gdocs.doc_name_links import CodeFontVerdict, DocNameLinker, NameFinder, find_no_names
 from nn_gdocs.doc_paragraph_marks__common import fence_after
 from nn_gdocs.doc_paragraph_place__common import ParagraphPlace, TextAround, paragraph_at, text_around
-from nn_gdocs.doc_text_index import is_item_with_mark, short_links_as_words, split_at_line_breaks, without_outer_lines
+from nn_gdocs.doc_text_index import is_item_with_mark, part_of_target, short_links_as_words, split_at_line_breaks
 from nn_gdocs.doc_text_styles__common import code_look_at, has_code_font, has_words_in_code_font, styles_not_to_take
 from nn_gdocs.numbered_lines import (
     ListItem,
@@ -36,6 +37,7 @@ from nn_gdocs.numbered_lines import (
     has_numbered_line,
     items_taken,
     list_items,
+    settle_insertion,
     settle_replacement,
 )
 from nn_gdocs.parse_new_text__common import _PLAIN_PLACE, _normalize_docs_text, heading_lines_after_write, parse_new_text, replace_changes_nothing
@@ -165,11 +167,8 @@ class Replacement:
     settled: SettledText
     verdict: CodeFontVerdict | None = None  # on the font, if this is one of several changes that replace lines of code together
     narrowed: Replacement | None = None  # the same change without the lines that it leaves as they are, to make instead: see plan_replacement
-    lines_above: int = 0  # how many of those stand above narrowed,
-    lines_below: int = 0  # and below it
-    added_lines: range | None = None  # with a line of code in the target, if all of its lines that have text stay: the numbers of the new ones
-    font_beside: CodeFontVerdict | None = None  # with unchanged lines that can't be left out: what becomes of the font, if code_font can't say it
-    only_takes_lines: bool = False  # with a line of code in the target, and all new lines were there before
+    narrowed_offset: int = 0  # where narrowed starts in the text of target
+    new_lines: str = ""  # with an empty find: the text before its numbered lines were settled, but with its short links written out
 
     @property
     def marked_lines(self) -> frozenset[int]:
@@ -191,7 +190,7 @@ class Replacement:
         if self.narrowed:
             return self.narrowed.code_font
         first, last = self.first, self.last
-        if self.is_same or self.only_takes_lines or not self.plain_text.strip() or first.in_code_block or last.in_code_block:
+        if self.is_same or not self.plain_text.strip() or first.in_code_block or last.in_code_block:
             return None
         if not has_words_in_code_font(_tab_body(self.raw, self.tab_id, self.tab_id_only), self.target):
             return None  # nearly always, and the rest takes time in a long doc
@@ -216,16 +215,15 @@ class Replacement:
             items, headings, replaced = items & were_code, headings & were_code, [words[n] for n in sorted(were_code)]
         places = [self._place_at(w.start_index) for w in replaced if w.text]
         is_new_kind = (items and not any(p.bulleted for p in places)) or (headings and not any(p.in_heading for p in places))
-        if is_new_kind and self.added_lines is None:  # beside code that stays, a new line says nothing about it
+        if is_new_kind:
             return "dropped"
-        fence, is_all_fenced = first.fence, True
-        for line in lines:
-            was_open, fence = fence, fence_after(line, fence)
-            is_all_fenced &= bool(was_open or fence or not line.strip())
-        # New lines between the first and the last one go in at the last paragraph, or below the first one if they join its list.
-        joins_first = self.added_lines is not None and len(lines) > 1 < len(words) and (self._continues_list or bool(self._lines_below_first))
-        landing = landings[0] if joins_first else landings[-1]
-        return "kept" if len(lines) != len(words) and landing in in_code and not is_all_fenced else None
+        return "kept" if len(lines) != len(words) and landings[-1] in in_code and not self._is_all_fenced() else None
+
+    def _is_all_fenced(self) -> bool:
+        """Whether each line of the new text that has words is in or on a code fence."""
+        lines = self.plain_text.split("\n")
+        fences = self._fences(lines)
+        return all(fences[n] or fences[n + 1] or not line.strip() for n, line in enumerate(lines))
 
     @functools.cached_property
     def _words(self) -> list[TextRange]:
@@ -266,13 +264,22 @@ class Replacement:
         """What to tell the caller about the font. With a verdict, only if the text lands in code."""
         if self.verdict:
             return self.verdict if self._lands_in_code(self.target.start_index, self.target.end_index) else None
+        if self.narrowed and not self.narrowed.find:  # new lines go in beside a line that stays, and take its font
+            at, new = self.narrowed.target.end_index, self.narrowed
+            takes_code = any(self._is_code(words) for words in self._words if at in (words.start_index, words.end_index))
+            is_known = new.first.in_code_block or new._is_all_fenced()
+            if not takes_code or is_known:
+                return None
+            lines = new.plain_text.split("\n")
+            lines = {n: line for n, line in enumerate(lines) if new.settled.head <= n < len(lines) - new.settled.tail}  # the others take the font of a list
+            headings = "\n".join(line for n, line in lines.items() if n in new.headings)  # the style of a heading clears the font
+            verdict = CodeFontVerdict("dropped", headings) if headings else CodeFontVerdict("kept", "\n".join(lines.values()))
+            return verdict if verdict.new_text.strip() else None
         if self.narrowed:
             return self.narrowed.font_to_tell
-        if self.font_beside:
-            return self.font_beside if self.font_beside.in_doubt else None
         if not self.code_font:
             return None
-        new = self._replaced_lines if self.added_lines is None else self.added_lines
+        new = self._replaced_lines
         text = "\n".join(line for n, line in enumerate(self.plain_text.split("\n")) if new is None or n in new)
         return CodeFontVerdict(self.code_font, text)
 
@@ -309,7 +316,17 @@ class Replacement:
         if self.is_same:
             return []
         if self.narrowed:
-            return self.narrowed.build_requests(write_mode, leaves_list=leaves_list)
+            return self.links_off() + self.narrowed.build_requests(write_mode, leaves_list=leaves_list)
+        if not self.find:  # only new lines, beside one that stays
+            return build_insertion(
+                self.raw,
+                self.settled,
+                self.target,
+                write_mode=write_mode,
+                find_names_at=lambda index: self._find_names_at(index, index, None),
+                tab_id=self.tab_id,
+                tab_id_only=self.tab_id_only,
+            )
         old_lines, new_lines = self.target.text.split("\n"), _normalize_docs_text(self.text, keeps_number_marks=True).split("\n")
         if len(old_lines) == 1 or len(new_lines) == 1:
             only_link = _changes_only_link(self.find, self.typed_text, preserve_link=self.preserve_link)
@@ -364,6 +381,18 @@ class Replacement:
         )
         return requests + self._numbered_list_requests(requests, [words[0].end_index], write_mode, first_together=1 + joining, together=together)
 
+    def links_off(self) -> list[dict[str, Any]]:
+        """The requests that take the links off the lines that ``narrowed`` leaves out, if links aren't to stay.
+
+        Google takes off only a link that the range starts in, so each link gets a request of its own.
+        """
+        if self.preserve_link or not self.narrowed:
+            return []
+        changed = self.narrowed.target
+        lines = [words for words in self._words if not changed.start_index <= words.start_index < changed.end_index]
+        links = [(words.start_index + start, words.start_index + end) for words in lines for start, end, _ in words.link_spans]
+        return [build_link_request(_api_range(start, end, self.target.tab_id), None) for start, end in links]
+
     def items_gone(self, items: Iterable[ListItem]) -> list[ListItem]:
         """The items that a direct edit takes off their list: their paragraphs go, or become another kind."""
         if self.narrowed:
@@ -394,20 +423,6 @@ class Replacement:
     def _continues_list(self) -> bool:
         """Whether new lines between the first and the last are more items of the list that both are in."""
         return self.first.bulleted and self.last.bulleted and not self.is_marked
-
-    def _can_leave_lines_out(self, new: range) -> bool:
-        """Whether the lines that stay can be left out of the change, so that only the ``new`` ones are written: the simple case of ``plan_replacement``."""
-        kinds = [(place.named_style, place.list_level) for place in (self._place_at(words.end_index) for words in self._words)]
-        ends_with_break = new.stop <= self.plain_text.count("\n") and not self._words[-1].text  # nothing is found of the paragraph behind it
-        has_numbers = self.numbers.lines or has_numbered_line(self.typed_text)
-        if len(set(kinds[:-1] if ends_with_break else kinds)) > 1 or self.target.link_spans or has_numbers:
-            return False
-        place = self._place_at(self._words[0].end_index)
-        if place.kind == "normal_text":
-            return self.marked_lines <= set(new)  # a mark in another line is typed text in the doc, and becomes a real one
-        if place.bulleted and not self.is_marked:
-            return len(set(kinds)) == 1  # all of them go on with the list
-        return not (place.nested or place.numbered or (place.bulleted and place.in_heading)) and self.marked_lines >= set(new)
 
     @property
     def _lines_below_first(self) -> int:
@@ -580,9 +595,35 @@ def _line_stays(find: str, typed: str, line: str, words: TextRange, place: Parag
     return plain == words.text and same_links and kind == place.kind
 
 
+@dataclass(frozen=True)
+class _ChangedPart:
+    """The part of a replacement that isn't the same whole lines at the start or the end of both texts."""
+
+    offset: int  # in the old text as the doc has it, without typed marks such as "2. "
+    length: int
+    find: str
+    text: str
+
+
 def _same_lines(old: list[str], new: list[str]) -> int:
     """How many lines are the same at the start of both."""
     return len(list(itertools.takewhile(lambda pair: pair[0] == pair[1], zip(old, new, strict=False))))
+
+
+def _part_that_changes(find: str, text: str, in_doc: str) -> _ChangedPart | None:
+    """With another number of lines: what to replace so that the same lines at the start and the end stay untouched. None if there are none."""
+    old, new = (words.replace("\r\n", "\n").replace("\r", "\n").split("\n") for words in (find, text))
+    above = _same_lines(old, new)
+    below = _same_lines(old[above:][::-1], new[above:][::-1])
+    if len(old) == len(new) or not above + below:
+        return None
+    lines, old, new = in_doc.split("\n"), old[above : len(old) - below], new[above : len(new) - below]
+    start, length = sum(len(line) + 1 for line in lines[:above]), sum(len(line) + 1 for line in lines[above : len(lines) - below])
+    if old and new:
+        return _ChangedPart(start, length - 1, "\n".join(old), "\n".join(new))
+    if above and (new or not below):  # at the end of the last line that stays
+        return _ChangedPart(start - 1, length, "".join(f"\n{line}" for line in old), "".join(f"\n{line}" for line in new))
+    return _ChangedPart(start, length, "".join(f"{line}\n" for line in old), "".join(f"{line}\n" for line in new))
 
 
 def plan_replacement(
@@ -597,24 +638,22 @@ def plan_replacement(
     tab_id_only: bool = False,
     without_items: Collection[int] = (),
     verdict: CodeFontVerdict | None = None,
+    is_inner: bool = False,
 ) -> Replacement:
     """Plan to replace ``find``, matched at ``target``, with ``text``. ``names`` finds the names of NN docs to link. ``without_items``: see ``settle_insertion``.
 
-    If lines of code are replaced by another number of lines, the lines that are the same at the start and at the end are left out of the change, so
-    that they keep their font. An empty one is there if both texts end with a line break: with it, the last new lines would go in at the start of the
-    next paragraph, and take its font. But only in the simple case, where that can't give a new line another kind of paragraph or another list level:
-
-    - All old paragraphs are normal text, or items of one list at one level, or headings of one level, and have no link. The paragraph behind a last
-      line break that both texts have counts only if new lines without a mark would go on with the list above it.
-    - The new text has no numbered line. In place of items or headings, each new line has its own mark; or no line of the new text has one, and all
-      of them go on with the list.
+    With another number of lines, the whole lines that are the same at the start and at the end of both texts are left out of the change, so that they
+    keep their comments and links: see ``Replacement.narrowed``.
     """
     first, last = (paragraph_at(raw, index, tab_id=tab_id, tab_id_only=tab_id_only) for index in (target.start_index, target.end_index))
     place = replace(last, fence=first.fence)
     if is_item_with_mark(find, target.text):
         first = replace(first, at_start=True)  # also behind words of the item that are pending deletion
     found, find = find, settle_replacement(raw, target, find, find, tab_id=tab_id, tab_id_only=tab_id_only).text
-    typed, settled = text, settle_replacement(raw, target, found, text, tab_id=tab_id, tab_id_only=tab_id_only, without_items=without_items)
+    options = {"tab_id": tab_id, "tab_id_only": tab_id_only, "without_items": without_items}
+    if not found and names:
+        text = names.write_out_short_links(text, around=text_around(_tab_body(raw, tab_id, tab_id_only), target.end_index, target.end_index))
+    typed, settled = text, settle_replacement(raw, target, found, text, **options) if found else settle_insertion(raw, target.end_index, text, **options)
     text = settled.text
     is_same = replace_changes_nothing(find, text, target, at_paragraph_start=first.at_start, preserve_link=preserve_link, place=place)
     plain_text, _, list_lines, headings, numbers = parse_new_text(text, place, at_start=first.at_start)
@@ -638,30 +677,34 @@ def plan_replacement(
         numbers=numbers,
         settled=settled,
         verdict=verdict,
+        new_lines="" if found else typed,
     )
-    old_lines, new_lines = (words.replace("\r\n", "\n").replace("\r", "\n").split("\n") for words in (found, typed))
-    is_code = not is_same and has_words_in_code_font(_tab_body(raw, tab_id, tab_id_only), target) and not target.ends_on_protected_boundary
-    is_code = is_code and any(planned._is_code(words) for words in planned._words)  # not only a green term
-    if is_code and len(old_lines) != len(new_lines):
-        above = _same_lines(old_lines, new_lines)
-        below = _same_lines(old_lines[above:][::-1], new_lines[above:][::-1])
-        old, new = old_lines[above : len(old_lines) - below], new_lines[above : len(new_lines) - below]
-        added = None if "".join(old).strip() else range(above, len(new_lines) - below)
-        planned = replace(planned, added_lines=added, only_takes_lines=not new)
-        inner = without_outer_lines(raw, target, above, below, tab_id=tab_id, tab_id_only=tab_id_only) if old and new and above + below else None
-        if inner:
-            is_simple = planned._can_leave_lines_out(range(above, len(new_lines) - below))
-            options = {"preserve_link": preserve_link, "tab_id": tab_id, "tab_id_only": tab_id_only, "without_items": without_items}
-            options["names"] = names if is_simple else None  # else only its font counts, and an unknown [[TITLE]] in it is no error
-            narrowed = plan_replacement(raw, inner, find="\n".join(old), text="\n".join(new), verdict=verdict, **options)
-            if is_simple:
-                return replace(planned, narrowed=narrowed, lines_above=above, lines_below=below)
-            in_first = not above and planned._is_code(planned._words[0])  # the first new line keeps the font of code there
-            if len(new) == 1 and not above and planned.code_font != "dropped":  # it goes in at the first paragraph alone
-                planned = replace(planned, font_beside=CodeFontVerdict("kept", narrowed.plain_text, in_doubt=in_first))
-            elif narrowed.code_font and not planned.code_font and not planned._lands_in_code(target.end_index, target.end_index):
-                losing = "\n".join(narrowed.plain_text.split("\n")[in_first:])
-                planned = replace(planned, font_beside=CodeFontVerdict("dropped", losing, at_ordinary_line=narrowed.code_font == "kept"))
+    changed = None if is_same or is_inner or target.ends_on_protected_boundary else _part_that_changes(found, typed, target.text)
+    if changed:
+        inner = part_of_target(raw, target, changed.offset, changed.length, tab_id=tab_id, tab_id_only=tab_id_only)
+        narrowed = plan_replacement(
+            raw,
+            inner,
+            find=changed.find,
+            text=changed.text,
+            preserve_link=preserve_link,
+            names=names,
+            tab_id=tab_id,
+            tab_id_only=tab_id_only,
+            without_items=without_items,
+            verdict=verdict,
+            is_inner=True,
+        )
+        # A line that stays can show another number than the one typed in it, because items above it come or go.
+        staying = zip(planned._words, found.split("\n"), strict=True) if has_numbered_line(found) else ()
+        staying = [(words, line) for words, line in staying if words.text and not inner.start_index <= words.start_index < inner.end_index]
+        counted = [
+            replace(item, line=-1)
+            for words, line in staying
+            for item in settle_replacement(raw, words, line, line, tab_id=tab_id, tab_id_only=tab_id_only).counted
+        ]
+        settled = replace(narrowed.settled, counted=sorted([*narrowed.settled.counted, *counted], key=lambda item: item.place))
+        return replace(planned, narrowed=replace(narrowed, settled=settled), narrowed_offset=changed.offset)
     if not names or is_same:
         return planned
     around = planned._around(target.start_index, target.end_index, first.fence)

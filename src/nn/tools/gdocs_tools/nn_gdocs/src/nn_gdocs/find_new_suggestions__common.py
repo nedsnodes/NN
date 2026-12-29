@@ -66,6 +66,13 @@ def _suggestion_ids_by_span(
     return runs
 
 
+def suggestion_ids_at(doc_tab: dict[str, Any], *spans: tuple[int, int], kind_of: tuple[int, int] | None = None) -> list[str]:
+    """The IDs of the pending suggestions that insert or delete text in the spans, or change the kind of the paragraph ``kind_of``."""
+    found = [ids for start, end, ids in _suggestion_ids_by_span(doc_tab) if any(_overlaps(span, (start, end)) for span in spans)]
+    found += [ids for start, end, ids in _style_suggestions(doc_tab) if kind_of and _overlaps(kind_of, (start, end))]
+    return sorted(set().union(*found))
+
+
 def _deleted_rows(doc_tab: dict[str, Any]) -> list[tuple[int, int, set[str]]]:
     """Return the start index, end index and suggestion IDs of each table row that a pending suggestion deletes."""
     rows = [row for el in doc_tab.get("body", {}).get("content", []) for row in (el.get("table") or {}).get("tableRows") or []]
@@ -120,12 +127,20 @@ class _NewSuggestions:
 
     def ids_of(self, loc: _Located, found: int, char_starts: list[int], char_ends: list[int]) -> set[str]:
         """The IDs of the suggestions that a change to text or a table row made. Its new text is at the character ``found`` of the doc's text."""
+        ids = self._ids_of_text(loc, found, char_starts, char_ends)
+        if loc.links_off:
+            _, _, links_off, first_char = _follow_requests(loc)
+            shift = char_starts[found] - first_char
+            ids |= _ids_in(self.text_styles, [(start + shift, end + shift) for start, end in links_off])
+        return ids
+
+    def _ids_of_text(self, loc: _Located, found: int, char_starts: list[int], char_ends: list[int]) -> set[str]:
         if loc.cells is not None or not loc.new_text:  # it only deletes, so all of it is between two characters
             gap = (char_ends[found - 1] if found else 0, char_starts[found])
             return _ids_in(self.runs if loc.cells is None else self.rows, [gap])
         if loc.row_insert:
             return _ids_in(self.runs, [(char_starts[found], char_ends[found + len(loc.new_text) - 1])])
-        written, styled, first_char = _follow_requests(loc)
+        written, styled, _, first_char = _follow_requests(loc)
         shift = char_starts[found] - first_char  # from the changes in front of this one
         written, styled = ([(start + shift, end + shift) for start, end in spans] for spans in (written, styled))
         # In a paragraph of a new kind, a reset text style belongs to the change that gives it that kind.
@@ -142,17 +157,19 @@ def _ids_in(suggestions: list[tuple[int, int, set[str]]], spans: list[tuple[int,
     return {sid for start, end, ids in suggestions if any(_overlaps((start, end), span) for span in spans) for sid in ids}
 
 
-def _follow_requests(loc: _Located) -> tuple[list[tuple[int, int]], list[tuple[int, int]], int]:
-    """Where the text that a suggested change inserts or deletes, the paragraphs that it restyles and the first character of its new text are.
+def _follow_requests(loc: _Located) -> tuple[list[tuple[int, int]], list[tuple[int, int]], list[tuple[int, int]], int]:
+    """Where the text that a suggested change inserts or deletes, the paragraphs that it restyles, its links_off and its new text's first character are.
 
     The indexes are those after its requests alone. Text of the doc that it deletes stays until the suggestion is accepted.
     """
     inserted: list[tuple[int, int]] = []
     deleted: list[tuple[int, int]] = []
     styled: list[tuple[int, int]] = []
+    ranges = [request["updateTextStyle"]["range"] for request in loc.links_off]
+    links_off = [(rng["startIndex"], rng["endIndex"]) for rng in ranges]
 
     def move(index: Callable[[int, bool], int]) -> None:
-        for spans in (inserted, deleted, styled):
+        for spans in (inserted, deleted, styled, links_off):
             spans[:] = [(a, b) for start, end in spans if (a := index(start, True)) < (b := index(end, False))]
 
     for request in loc.requests:
@@ -173,7 +190,7 @@ def _follow_requests(loc: _Located) -> tuple[list[tuple[int, int]], list[tuple[i
     for start, end in sorted(deleted):
         if start <= first_char < end:
             first_char = end
-    return [*inserted, *deleted], styled, first_char
+    return [*inserted, *deleted], styled, links_off, first_char
 
 
 def _size_by_suggestion_id(runs: list[tuple[int, int, set[str]]]) -> Counter[str]:
