@@ -56,6 +56,15 @@ def test_the_findings_of_the_others_are_listed_beside_a_failed_reader(tool, fail
     assert len(ran.calls) == 3 and ran["cost_usd"] == pytest.approx(0.3)
 
 
+@pytest.mark.parametrize(("failures", "code", "found"), [(2, 2, ["p01w1 p01w2"]), (1, 0, [])], ids=["twice", "once, and the others find nothing"])
+def test_a_page_reader_that_fails(tool, failures, code, found):
+    tool.answer = lambda brief, start: answered(*map(finding, found))
+    tool.page_answer = lambda brief, start: NO_ANSWER if start <= failures else answered()
+    ran = tool.run_changes(TWO, [1])
+    assert ran.code == code and [one["anchor"] for one in ran["findings"]] == found
+    assert len(ran.page_calls) == 2 and ran["readers"] == 1
+
+
 def test_a_reader_that_fails_once_counts_by_its_second_answer(tool):
     first_try = answered_with({"findings": None}) | {"cost_usd": 0.4}
     tool.answer = lambda brief, start: first_try if start == 1 else answered(finding("p01w1 p01w2"), cost=0.1)
