@@ -128,7 +128,8 @@ class Check:
             self.find_old_mac_checkout,
             self.find_stale_worktrees,
             self.find_due_rounds,
-            self.find_stopped_updates,
+            self.find_failed_updates,
+            self.find_old_update_stamps,
             self.find_pending_restart,
             self.find_kernel_restart,
         ):
@@ -258,10 +259,12 @@ class Check:
                 # The time makes the next round a new problem, also if no run of this check falls between the two.
                 yield Problem(f"round {what} after {due.last_round_at}", text, recipient)
 
-    def find_stopped_updates(self) -> Iterator[Problem]:
+    def find_failed_updates(self) -> Iterator[Problem]:
         result = self._run("systemctl", "show", "apt-daily-upgrade.service", "--property=Result", "--value").stdout.strip()
         if result != "success":
             yield Problem("updates failed", f"The last run of ned-box's system updates failed ({result}). Read journalctl -u apt-daily-upgrade.service.")
+
+    def find_old_update_stamps(self) -> Iterator[Problem]:
         # upgrade-stamp and not unattended-upgrades-stamp, which is also written after a run in which a package failed.
         for stamp, what in (("update-success-stamp", "fetched the lists of updates"), ("upgrade-stamp", "installed its system updates")):
             file = self.paths.apt_stamps / stamp
