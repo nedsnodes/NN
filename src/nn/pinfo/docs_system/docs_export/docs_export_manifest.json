@@ -33,6 +33,9 @@
     "src/nn/agent_systems/agent_tasks/docs/agent_tasks__HLD.md": {
       "applied_suggestion_ids": []
     },
+    "src/nn/agent_systems/agent_tasks/docs/agent_tasks__runbook.md": {
+      "applied_suggestion_ids": []
+    },
     "src/nn/agent_systems/coordination/agent_messaging/docs/agent_messaging__HLD.md": {
       "applied_suggestion_ids": []
     },
@@ -79,10 +82,7 @@
       "applied_suggestion_ids": []
     },
     "src/nn/common/docs/NN_principles.md": {
-      "applied_suggestion_ids": [
-        "suggest.iz82q3l2d4sn",
-        "suggest.uiuidv1ksh2y"
-      ]
+      "applied_suggestion_ids": []
     },
     "src/nn/common/docs/root_cause.md": {
       "applied_suggestion_ids": []
@@ -104,6 +104,9 @@
     "src/nn/design_to_main/docs/design_to_main__HLD.md": {
       "applied_suggestion_ids": []
     },
+    "src/nn/design_to_main/git_and_github/docs/git_and_github_manager__runbook.md": {
+      "applied_suggestion_ids": []
+    },
     "src/nn/design_to_main/git_and_github/git_and_github__AA.md": {
       "applied_suggestion_ids": []
     },
@@ -122,6 +125,12 @@
     "src/nn/identity_and_security/docs/github_accounts_and_tokens__HLD.md": {
       "applied_suggestion_ids": []
     },
+    "src/nn/identity_and_security/docs/github_accounts_and_tokens__runbook.md": {
+      "applied_suggestion_ids": []
+    },
+    "src/nn/identity_and_security/docs/identity_and_security_manager__runbook.md": {
+      "applied_suggestion_ids": []
+    },
     "src/nn/identity_and_security/identity_and_security__AA.md": {
       "applied_suggestion_ids": []
     },
@@ -134,10 +143,22 @@
     "src/nn/operations/efficiency/docs/efficiency__contract.md": {
       "applied_suggestion_ids": []
     },
+    "src/nn/operations/efficiency/docs/efficiency_manager__runbook.md": {
+      "applied_suggestion_ids": []
+    },
     "src/nn/operations/efficiency/efficiency__AA.md": {
       "applied_suggestion_ids": []
     },
+    "src/nn/operations/maintenance/docs/file_restore__runbook.md": {
+      "applied_suggestion_ids": []
+    },
     "src/nn/operations/maintenance/docs/maintenance__HLD.md": {
+      "applied_suggestion_ids": []
+    },
+    "src/nn/operations/maintenance/docs/maintenance_manager__runbook.md": {
+      "applied_suggestion_ids": []
+    },
+    "src/nn/operations/maintenance/docs/records_cloud_copy_after_a_fire__runbook.md": {
       "applied_suggestion_ids": []
     },
     "src/nn/operations/maintenance/maintenance__AA.md": {
@@ -146,13 +167,14 @@
     "src/nn/operations/operations__AA.md": {
       "applied_suggestion_ids": []
     },
+    "src/nn/operations/setup/docs/machine_setup__runbook.md": {
+      "applied_suggestion_ids": []
+    },
     "src/nn/operations/setup/setup__AA.md": {
       "applied_suggestion_ids": []
     },
     "src/nn/pinfo/directory_structure/directory_structure__AA.md": {
-      "applied_suggestion_ids": [
-        "suggest.tskejq8mkslm"
-      ]
+      "applied_suggestion_ids": []
     },
     "src/nn/pinfo/directory_structure/docs/path_rules__HLD.md": {
       "applied_suggestion_ids": []
@@ -172,7 +194,10 @@
     "src/nn/pinfo/docs_system/docs/citations__best_practices.md": {
       "applied_suggestion_ids": []
     },
-    "src/nn/pinfo/docs_system/docs/prose_code_data__HLD.md": {
+    "src/nn/pinfo/docs_system/docs/docs_manager__runbook.md": {
+      "applied_suggestion_ids": []
+    },
+    "src/nn/pinfo/docs_system/docs/docs_system__HLD.md": {
       "applied_suggestion_ids": []
     },
     "src/nn/pinfo/docs_system/docs/runbook_writing__runbook.md": {
@@ -185,7 +210,10 @@
       "applied_suggestion_ids": []
     },
     "src/nn/pinfo/glossaries/docs/NN_glossary.md": {
-      "applied_suggestion_ids": []
+      "applied_suggestion_ids": [
+        "suggest.5ujjgkxk4qa5",
+        "suggest.d2ywiz6w7sxh"
+      ]
     },
     "src/nn/pinfo/glossaries/glossaries__AA.md": {
       "applied_suggestion_ids": []
@@ -195,7 +223,7 @@
     },
     "src/nn/pinfo/pinfo__AA.md": {
       "applied_suggestion_ids": [
-        "suggest.db1yinppbmug"
+        "suggest.9yreui1phc88"
       ]
     },
     "src/nn/pinfo/prose_review/cold_read/docs/cold_read__HLD.md": {
@@ -246,12 +274,18 @@
     "src/nn/tools/docs/technique_choice__runbook.md": {
       "applied_suggestion_ids": []
     },
+    "src/nn/tools/docs/tools__HLD.md": {
+      "applied_suggestion_ids": []
+    },
+    "src/nn/tools/docs/tools_manager__runbook.md": {
+      "applied_suggestion_ids": []
+    },
     "src/nn/tools/gdocs_tools/docs/doc_change_watcher__HLD.md": {
       "applied_suggestion_ids": []
     },
     "src/nn/tools/gdocs_tools/docs/gdocs_tools__runbook.md": {
       "applied_suggestion_ids": [
-        "suggest.3qj8sa8yd9mm",
+        "suggest.72kt45tbpv3d",
         "suggest.7kvz9d7tqteu",
         "suggest.7m2n6m3h34vo",
         "suggest.cofjqwxhu06j",
@@ -276,7 +310,10 @@
       "applied_suggestion_ids": []
     },
     "src/nn/tools/python_tooling/docs/python_tooling__HLD.md": {
-      "applied_suggestion_ids": []
+      "applied_suggestion_ids": [
+        "suggest.mlz1qmypz05j",
+        "suggest.ngm42x7ks516"
+      ]
     },
     "src/nn/tools/skills__list.md": {
       "applied_suggestion_ids": []
@@ -294,24 +331,6 @@
       "applied_suggestion_ids": []
     },
     "src/nn/user_experience/user_experience__AA.md": {
-      "applied_suggestion_ids": []
-    },
-    "src/nn/identity_and_security/docs/identity_and_security_manager__runbook.md": {
-      "applied_suggestion_ids": []
-    },
-    "src/nn/operations/setup/docs/machine_setup__runbook.md": {
-      "applied_suggestion_ids": []
-    },
-    "src/nn/identity_and_security/docs/github_accounts_and_tokens__runbook.md": {
-      "applied_suggestion_ids": []
-    },
-    "src/nn/agent_systems/agent_tasks/docs/agent_tasks__runbook.md": {
-      "applied_suggestion_ids": []
-    },
-    "src/nn/design_to_main/git_and_github/docs/git_and_github_manager__runbook.md": {
-      "applied_suggestion_ids": []
-    },
-    "src/nn/tools/docs/tools_manager__runbook.md": {
       "applied_suggestion_ids": []
     }
   },
