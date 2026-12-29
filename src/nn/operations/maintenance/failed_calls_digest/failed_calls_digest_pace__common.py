@@ -19,6 +19,7 @@ SHORTEST_WAIT = timedelta(hours=1)  # as often as the timer starts it
 FIRST_WAIT = timedelta(hours=1)
 EARLY_START = timedelta(minutes=5)  # the timer's starts aren't exactly an hour apart, and one that comes a little early shouldn't lose the hour
 SPENDING_LIMIT_USD = 1.0
+SIGNS_WAIT = timedelta(days=1)  # the search for signs has a pace of its own, because it asks no model
 SPENDING_WINDOW = timedelta(days=1)
 
 

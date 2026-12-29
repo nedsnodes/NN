@@ -20,7 +20,7 @@ from nn.agent_systems.named_agents.send_named_agent_message import run_send_name
 from nn.common.atomic_file_write__common import write_file_atomically
 from nn.common.command_frame__common import ToolArgumentParser, print_tool_output
 from nn.operations.maintenance.agent_temp_files_delete.agent_temp_files_delete import find_newest_snapshot_start
-from nn.operations.maintenance.failed_calls_digest.failed_calls_digest_pace__common import DigestPace, DigestPaths
+from nn.operations.maintenance.failed_calls_digest.failed_calls_digest_pace__common import SIGNS_WAIT, DigestPace, DigestPaths
 from nn.operations.maintenance.maintenance_jobs_check.job_records import (
     LogLine,
     read_last_btrbk_success,
@@ -179,8 +179,12 @@ class Check:
             return
         due = max(filter(None, (last, pace.find_next_search())))
         if self.now - due > LATE_DIGEST:
-            text = f"The failed-calls digest last searched at {last.isoformat(timespec='minutes')} ({log}), and should have searched again by {due.isoformat(timespec='minutes')}."
+            text = f"The failed-calls digest last searched at {last.isoformat(timespec='minutes')} ({log}), and the next search has been due since {due.isoformat(timespec='minutes')}."
             yield Problem("failed-calls digest", text)
+        signs = pace.find_last_signs_search()
+        if signs is None or self.now - signs > SIGNS_WAIT + LATE_DIGEST:
+            when = f"was at {signs.isoformat(timespec='minutes')}" if signs else "wasn't found"
+            yield Problem("search for signs", f"The digest's last search for signs of solved root causes {when} ({log}). It should come once a day.")
 
     def find_untested_main(self) -> Iterator[Problem]:
         last = read_last_record(self.paths.home / ".local/state/NN_logs/test_systems/all_tests.jsonl")

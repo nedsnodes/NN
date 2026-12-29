@@ -43,7 +43,7 @@ from nn.common.atomic_file_write__common import write_file_atomically
 from nn.common.command_frame__common import ToolArgumentParser, print_tool_output
 from nn.common.json_file__common import append_json_line
 from nn.common.reviewed_items__common import RoundResult
-from nn.operations.maintenance.failed_calls_digest.failed_calls_digest_pace__common import SPENDING_LIMIT_USD, DigestPace, DigestPaths, is_over
+from nn.operations.maintenance.failed_calls_digest.failed_calls_digest_pace__common import SIGNS_WAIT, SPENDING_LIMIT_USD, DigestPace, DigestPaths, is_over
 from nn.operations.maintenance.reported_items__common import read_reported_items
 from nn.operations.maintenance.root_cause_signs.root_cause_signs import SignPaths, search_and_count
 from nn.operations.maintenance.transcript_sweep.transcript_sweep import (
@@ -63,7 +63,6 @@ REPO_ROOT = Path(__file__).resolve().parents[5]
 SETUP_FILE = Path(__file__).resolve().parent / "failed_calls_digest__mini_agent_setup.json"
 KNOWN_KEEP = timedelta(days=14)  # a repeat still happening two weeks after it was judged is judged again
 SHORTEST_LOOK_BACK = timedelta(days=1)  # a mistake counts as a repeat if it was made twice in this time
-SIGNS_WAIT = timedelta(days=1)
 MAX_REPEATS_POSTED = 12
 MAX_SKIPPED_FILES_POSTED = 12
 MAX_CALLS_PER_SIGNATURE = 3  # examples per signature in the model's brief
