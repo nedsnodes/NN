@@ -20,6 +20,7 @@ READ_1 = ("cold_read", "A review by a new reader.")
 GATE_2 = ("gate, #gate", "A stop before the merge.")
 READ_3 = ("cold_read", "A look into the fridge.")
 WAVE_4 = ("wave", "Agents that start together.")
+ROWS = {"e1": READ_1, "e2": GATE_2, "e3": READ_3, "e4": WAVE_4}
 
 
 def conflict(*pair, verdict="same_thing", **changes):
@@ -34,9 +35,21 @@ def without(one, field):
     return {name: value for name, value in one.items() if name != field}
 
 
+TIMED_OUT = {"output_state": "error", "reasons": ["timed out"]}
+
+
 def pairs_of(result):
     """The two entries of each listed conflict, as names and meaning. No order of the two is promised."""
     return [{(", ".join(entry["names"]), entry["meaning"]) for entry in one["entries"]} for one in result["conflicts"]]
+
+
+def assert_brief_holds(brief, rows):
+    """The brief lists exactly these entries, each with all its names and its meaning."""
+    entries = dict(re.findall(r"^(e\d+):(.*)$", brief, re.MULTILINE))
+    assert set(entries) == set(rows)
+    for entry, (names, meaning) in rows.items():
+        assert meaning in entries[entry]
+        assert set(names.split(", ")) <= set(re.findall(r"[#\w]+", entries[entry].replace(meaning, "")))
 
 
 class Tool:
@@ -89,8 +102,8 @@ def test_a_file_and_stdin_are_compared_together_and_each_conflict_shows_its_two_
     places = {entry["meaning"]: entry["place"] for one in result["conflicts"] for entry in one["entries"]}
     for (_, meaning), file, section in ((READ_1, "apples", "Reviews"), (READ_3, "apples", "Kitchen"), (WAVE_4, "stdin", "sea_side")):
         assert file in places[meaning] and section in places[meaning]
-    [given] = tool.given
-    assert [meaning for _, meaning in (READ_1, GATE_2, READ_3, WAVE_4) if meaning not in given] == []
+    [brief] = tool.briefs
+    assert_brief_holds(brief, ROWS)
     assert tool.doc_reads == []
 
 
@@ -118,12 +131,12 @@ def test_term_compares_the_named_entries_with_all_and_lists_only_their_conflicts
     tool.answers = [answered(conflict("e1", "e2"), conflict("e3", "e4"), conflict("e2", "e4"), conflict("e1", "e3"))]
     code, result = tool.run(*(word for term in terms for word in ("--term", term)), files=["apples", "pears"])
     assert code == 1 and pairs_of(result) == listed
-    [brief] = tool.briefs
-    entries = dict(re.findall(r"^(e\d+):(.*)$", brief, re.MULTILINE))
-    rows = {"e1": READ_1, "e2": GATE_2, "e3": READ_3, "e4": WAVE_4}
-    assert set(entries) == set(rows) and [entry for entry, (_, meaning) in rows.items() if meaning not in entries[entry]] == []
-    [scope] = [line for line in brief.splitlines() if "every other entry" in line and not re.match(r"e\d+:", line)]
-    assert set(re.findall(r"\be\d+\b", scope)) == chosen
+    tool.answers.append(answered())
+    tool.run(files=["apples", "pears"])
+    limited, unlimited = tool.briefs
+    assert_brief_holds(limited, ROWS)
+    only_in_limited = set(limited.splitlines()) - set(unlimited.splitlines())
+    assert set(re.findall(r"\be\d+\b", "\n".join(only_in_limited))) == chosen
 
 
 @pytest.mark.parametrize(
@@ -166,6 +179,32 @@ def test_a_good_second_answer_counts_and_the_cost_includes_both_tries(tool):
     code, result = tool.run(files=["apples"])
     assert (code, result["output_state"], result["conflicts"], len(tool.given)) == (0, "clean", [], 2)
     assert result["cost_usd"] == pytest.approx(0.75)
+
+
+@pytest.mark.parametrize(
+    ("first", "second"),
+    [
+        pytest.param(TIMED_OUT, answered(), id="a good second try after a timeout"),
+        pytest.param(answered(conflict("e1", "e9")), without(answered(), "cost_usd"), id="a good second try of unknown cost"),
+        pytest.param(TIMED_OUT, TIMED_OUT, id="two timeouts"),
+    ],
+)
+def test_the_cost_is_null_if_the_cost_of_any_try_is_unknown(tool, first, second):
+    tool.answers = [first, second]
+    _, result = tool.run(files=["apples"])
+    assert len(tool.given) == 2 and result["cost_usd"] is None
+
+
+def test_a_table_whose_first_column_is_not_term_has_no_entries_but_later_tables_of_terms_count(tool, tmp_path):
+    other = "| Glossary | Contains |\n| --- | --- |\n| fruit_list | Names of fruit. |\n\n"
+    path = tmp_path / "mixed.md"
+    path.write_text(f"## Overview\n{other}{HEAD}| tide | One. |\n\n## Sea\n{HEAD}| reef | Two. |\n", encoding="utf-8")
+    tool.paths["mixed"] = str(path)
+    tool.answers = [answered()]
+    code, result = tool.run(files=["mixed"])
+    assert (code, result["own_terms"]) == (0, {"mixed, Overview": 1, "mixed, Sea": 1})
+    [brief] = tool.briefs
+    assert_brief_holds(brief, {"e1": ("tide", "One."), "e2": ("reef", "Two.")})
 
 
 def test_own_terms_counts_the_entries_of_each_section_whose_first_name_is_unmarked(tool, tmp_path):
