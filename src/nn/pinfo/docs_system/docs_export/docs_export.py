@@ -43,8 +43,8 @@ NON_EXPORT_SUFFIXES = ("__prompt.md", "__instructions.md", "__messages.md")
 _TOOL_NAME = "docs_export"
 _EXIT_CODES = {"ok": 0, "gate_failed": 1}
 
-# An address ends before a space, a bracket, a code mark, a quote mark, a bold mark or a table's |, and before punctuation that ends a sentence.
-_ADDRESS_REST = r"""(?:[^\s)\]>`"*|]*[^\s)\]>`"*|.,;:!?'\\])"""
+# An address ends before a space, a bracket, a < (as of a <br> in a table cell), a code mark, a quote mark, a bold mark or a table's |, and before punctuation that ends a sentence.
+_ADDRESS_REST = r"""(?:[^\s)\]<>`"*|]*[^\s)\]<>`"*|.,;:!?'\\])"""
 # A browser signed in to several accounts adds /u/N/ to a doc's address; a Workspace domain adds /a/DOMAIN/.
 DOC_URL_RE = re.compile(rf"https?://docs\.google\.com/(?:a/[^/\s]+/)?document/(?:u/\d+/)?d/([A-Za-z0-9_-]+)(?:/{_ADDRESS_REST}?)?")
 GOOGLE_REDIRECT_RE = re.compile(rf"https://www\.google\.com/url\?{_ADDRESS_REST}")

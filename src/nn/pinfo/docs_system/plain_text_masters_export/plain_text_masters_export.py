@@ -24,20 +24,21 @@ from __future__ import annotations
 
 import hashlib
 import json
-import os
+import shlex
 import subprocess
 import sys
-import tempfile
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+from nn.common.atomic_file_write__common import write_file_atomically
 from nn.common.command_frame__common import ToolArgumentParser, print_tool_output
 from nn.common.nn_agents_config__common import NnAgentsConfigError, nn_agents_config_path, read_nn_agents_config
 from nn.common.nn_gdocs_run__common import NnGdocsError, run_nn_gdocs
 
 _TOOL_NAME = "plain_text_masters_export"
+_COMMAND = "uv run --project ~/NN python -m nn.pinfo.docs_system.plain_text_masters_export"
 _EXIT_CODES = {"exported": 0, "clean": 0, "differs": 1, "partly_exported": 1}
 
 # Master title -> file path relative to the repo root. The paths stand in JSON, because affected_tests_run follows the file names in Python code:
@@ -111,17 +112,6 @@ def is_earlier_version(repo_root: Path, relative: str, text: str) -> bool:
     return blob in history.stdout.decode().split()  # a folder that isn't in Git has no history, so nothing is found
 
 
-def write_atomically(path: Path, text: str) -> None:
-    with tempfile.NamedTemporaryFile("w", dir=path.parent, delete=False, encoding="utf-8") as tmp:
-        tmp.write(text)
-    try:
-        os.chmod(tmp.name, path.stat().st_mode & 0o777)
-        os.replace(tmp.name, path)
-    except OSError:
-        Path(tmp.name).unlink(missing_ok=True)
-        raise
-
-
 def export_plain_text_masters(
     repo_root: Path, paths: MastersPaths, docs_account: str, run: Runner, check: bool, dry_run: bool = False, master_is_right: list[str] | None = None
 ) -> dict[str, Any]:
@@ -154,7 +144,8 @@ def export_plain_text_masters(
         written: list[str] = []
         for relative in to_write:
             try:
-                write_atomically(repo_root / relative, staged[relative])
+                target = repo_root / relative
+                write_file_atomically(target, staged[relative], target.stat().st_mode & 0o777)
             except OSError as error:
                 unwritten = [r for r in to_write if r not in written]
                 raise PlainTextMastersError(
@@ -167,9 +158,9 @@ def export_plain_text_masters(
     reasons = [f"{relative} {verb} its master" for relative in (differing if check else to_write)]
     reasons += [
         f"{relative} seems to have been changed only in Git: its master {titles[relative]} has the text of an earlier version. "
-        + ("" if check else "So the file was left as it is. ")
+        + ("" if check else "So a real run would leave the file as it is. " if dry_run else "So the file was left as it is. ")
         + "Look at the file's last change in Git. If the file is right, put its text into the master, below the horizontal line. If the master is right, "
-        f"for example because the user rejected a suggestion in it, run this again with --master_is_right {relative}"
+        f"for example because the user rejected a suggestion in it, write it from there: {_COMMAND} --repo-root {shlex.quote(str(repo_root.resolve()))} --master_is_right {relative}"
         for relative in changed_only_in_git
     ]
     return {

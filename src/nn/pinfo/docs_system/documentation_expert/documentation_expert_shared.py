@@ -21,6 +21,7 @@ from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
 from nn.agent_systems.agent_session_fork import AgentSessionForkPaths, build_fork_environment, measure_fork_own_usage
+from nn.common.atomic_file_write__common import write_file_atomically
 from nn.common.prompt_file__common import PromptFileError, read_prompt_file
 from nn.pinfo.docs_system.citation_check.quote_match import find_quote, show_visible_text
 from nn.pinfo.docs_system.docs_export.docs_export import MANIFEST_REL_PATH
@@ -228,15 +229,8 @@ def read_state(paths: DocumentationExpertPaths, config: SystemExpertConfig = DOC
     return state
 
 
-def write_file_atomically(path: Path, text: str) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    with tempfile.NamedTemporaryFile("w", encoding="utf-8", dir=path.parent, prefix=f".{path.name}.", delete=False) as temporary:
-        temporary.write(text)
-    os.replace(temporary.name, path)
-
-
 def write_state(paths: DocumentationExpertPaths, state: dict) -> None:
-    write_file_atomically(paths.state_file, json.dumps(state, indent=2, sort_keys=True) + "\n")
+    write_file_atomically(paths.state_file, json.dumps(state, indent=2, sort_keys=True) + "\n", 0o600)
 
 
 @dataclass(frozen=True)
@@ -255,7 +249,7 @@ def record_last_use(paths: DocumentationExpertPaths, *, cache_used_at: float, as
     last = read_last_use(paths)
     # An ask that began before the newest use may end after it, so never go back in time.
     latest = LastUse(cache_used_at=max(last.cache_used_at, cache_used_at), asked_at=max(last.asked_at, asked_at))
-    write_file_atomically(paths.last_use_file, json.dumps(asdict(latest)) + "\n")
+    write_file_atomically(paths.last_use_file, json.dumps(asdict(latest)) + "\n", 0o600)
 
 
 def is_cache_warm(paths: DocumentationExpertPaths, now: float) -> bool:
@@ -407,7 +401,9 @@ def verify_citation(citation: Mapping, corpus: Path) -> list[str]:
     text = path.read_text(encoding="utf-8")
     quote = str(citation.get("quote", ""))
     if (normalize_for_match(quote) if path.suffix == ".md" else quote).strip(".… \n"):
-        return [] if file_contains_quote(quote, doc, text) else [f"{doc} does not contain the quote {str(citation.get('quote'))[:80]!r}"]
+        if file_contains_quote(quote, doc, text):
+            return []
+        return [f"{doc} does not contain the quote {quote[:80]!r}. The rest of the answer stands, but look in that doc before you rely on this citation"]
     if path.suffix != ".md":
         return [f"the citation of {doc} has no quote to check"]
     section = normalize_for_match(str(citation.get("section", "")))

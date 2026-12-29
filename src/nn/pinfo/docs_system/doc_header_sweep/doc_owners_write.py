@@ -6,8 +6,6 @@ links in a header (link_lines_check) to the doc's owner.
   - Told once each: a doc without an owner, one whose owner isn't a live agent, and one whose #live or #aspirational and whose approval in
     Drive contradict each other.
 
-A handoff is left out: nobody uses the old ones any more.
-
 The owner depends only on Drive's list of the folder and on the roster, so no doc is read for it. The tag and the links are in the doc's header. So the state
 file keeps, per doc, what was found there and Drive's modified time from the list, and a run reads only the docs whose time has changed. The list can lag
 behind a change, but then a later list shows a newer time, and the doc is read again. The file also keeps which problems were reported. One that was
@@ -164,7 +162,7 @@ def write_doc_owners(
     with nullcontext() if dry_run else hold_state_lock(state_path):
         old = load_doc_records(state_path)
         tree = read_doc_tree(run, config)
-        docs = sorted((doc for doc in tree.docs.values() if doc.subtype != "handoff"), key=lambda doc: (doc.folder, doc.name))
+        docs = sorted(tree.docs.values(), key=lambda doc: (doc.folder, doc.name))
         output, new_owners = write_owners(run, docs, tree, dry_run=dry_run)
         reasons = output["reasons"]
         read, docs_read, read_errors = update_read_records(run, docs, old.read, tree.docs)

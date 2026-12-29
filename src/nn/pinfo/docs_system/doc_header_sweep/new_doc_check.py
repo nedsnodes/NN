@@ -128,8 +128,8 @@ def find_parent_difference(doc: Doc, header: DocHeader, tree: DocTree) -> dict[s
     """compare_parent's difference, or None if the Parent is right or may be."""
     difference = compare_parent(doc, header, tree)
     parent = tree.docs.get(header.parent_id)
-    # In a "decide", the parent may be right: as the tool's own best guess, or because the folder has no clear page to compare with.
-    if difference and difference["kind"] == "decide" and parent and parent != doc and difference["best_guess"] in ("", header.parent_title):
+    # In a "needs_decision", the parent may be right: as the tool's own best guess, or because the folder has no clear page to compare with.
+    if difference and difference["kind"] == "needs_decision" and parent and parent != doc and difference["best_guess"] in ("", header.parent_title):
         return None
     return difference
 

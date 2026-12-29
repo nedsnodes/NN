@@ -1,21 +1,21 @@
 """Compare the header of every Google Doc in the NN Drive folder with what its place in the tree says it should be.
 
 Plain code, no model. This module only reads; doc_owners_write.py, run by --apply, writes the owners to Drive. For each doc it lists each field that differs
-from the value below, and whether a pending suggestion already corrects it (suggestion_pending). It leaves out archived/,
+from the value below, and whether a pending suggestion already corrects it (suggestion_pending). It leaves out
 "NN Test —" and trial_ docs, and docs whose export docs_export never overwrites (the manifesto).
-  - Parent: the __AA page of the nearest system folder (for that page itself, the one above it). A named agent's handoff
-    and instructions belong to the roster, which they may name without a link. A parent below that __AA page's folder that isn't an __AA page is
+  - Parent: the __AA page of the nearest system folder (for that page itself, the one above it). A named agent's
+    instructions belong to the roster, which they may name without a link. A parent below that __AA page's folder that isn't an __AA page is
     deliberate, and is kept, as is a second __AA page in the doc's own system folder.
   - Owner: the live named agent of the nearest system folder, SYSTEM_manager or SYSTEM_system_manager (as in code_review_system_manager);
     if neither is live, the manager whose roster row names that folder's __AA page, if only one does;
     for a __test_plan, first the same with _test_manager, if live.
-    A handoff belongs to its agent, and an agent's instructions to nn-leader, as does common/. In a folder of no system, any live agent.
+    An agent's instructions belong to nn-leader, as does common/. In a folder of no system, any live agent.
     The owner in Drive's file properties counts before the header's. A live one that was set on purpose is right, whatever the folder says.
   - The user's approval: #live or #aspirational in the header and an approval in Drive, or neither.
 
 Each difference has a kind:
   - "fix": the right value is certain.
-  - "decide": a person or the doc's owner must choose; best_guess is the tool's suggestion.
+  - "needs_decision": a person or the doc's owner must choose; best_guess is the tool's suggestion.
 
 Run via:
     uv run python -m nn.pinfo.docs_system.doc_header_sweep [--field FIELD ...]
@@ -57,8 +57,12 @@ LEADER = "nn-leader"
 TEST_DOC_PREFIXES = ("NN Test —", "trial_")
 COMMON_FOLDER = "common"  # nn-leader owns it (directory_structure__AA)
 FOLDERS_OF_NO_SYSTEM = ("", "agents", "temp")  # a doc in or below one may belong to any system
-SPECIAL_SUBTYPES = ("handoff", "instructions", "prompt")
+SPECIAL_SUBTYPES = ("instructions", "messages", "prompt")  # texts that code or an agent loads, so their Parent needn't link to them
 
+NEXT_STEP = (
+    "Nothing to do for you: this is only a report. The daily run with --apply sends pinfo_manager the owners and approvals that somebody must settle, "
+    "each once."
+)
 HEADER_SEARCH_CHARS = 1500  # a pending suggestion this near the top may add or change a header line
 _PARENT_PATTERN = r"{label}:[ \t]*(?:\[(?P<title>[^\]]*)\]\((?P<url>[^)]*)\)|(?P<plain>[^·\n(#]+))"
 _PARENT_RE, _INDEX_RE = (re.compile(_PARENT_PATTERN.replace("{label}", label)) for label in ("Parent", "Index"))
@@ -145,14 +149,11 @@ class DocTree:
                 self.unclear_folders[folder] = sorted(doc.name for doc in found)
 
     def agent_of_doc(self, doc: Doc) -> str:
-        """The named agent whose handoff or instructions this doc is, or "". Old names use hyphens."""
-        if doc.subtype not in ("handoff", "instructions"):
-            return ""
-        if doc.subtype == "instructions" and doc.owner_is_chosen:
-            return ""  # a tool-level file such as codex__instructions, whose title looks like an agent's
-        name = doc.name.rpartition("__")[0]
-        agent = normalize_agent_name(name)
-        return agent if agent in self.live_agents or doc.subtype == "handoff" else ""
+        """The named agent whose instructions this doc is, or "". Old names use hyphens."""
+        if doc.subtype != "instructions" or doc.owner_is_chosen:
+            return ""  # with a chosen owner, it is a tool-level file such as codex__instructions, whose title looks like an agent's
+        agent = normalize_agent_name(doc.name.rpartition("__")[0])
+        return agent if agent in self.live_agents else ""
 
     def find_expected_parent(self, doc: Doc) -> Doc | None:
         """None when the tree gives no clear parent, as for the top page."""
@@ -171,9 +172,8 @@ class DocTree:
 
     def find_expected_owner(self, doc: Doc) -> str:
         """ "" when no live agent is named after a folder the doc is in."""
-        agent = self.agent_of_doc(doc)
-        if agent:
-            return agent if doc.subtype == "handoff" else LEADER
+        if self.agent_of_doc(doc):
+            return LEADER
         roles = ("test_manager", "manager") if doc.subtype == "test_plan" else ("manager",)
         folder = doc.system_folder
         while folder:
@@ -238,7 +238,12 @@ def compare_parent(doc: Doc, header: DocHeader, tree: DocTree) -> dict[str, str]
     expected = tree.find_expected_parent(doc)
     now = header.parent_title
     if expected is None:
-        return {"kind": "decide", "now": now, "best_guess": "", "why": "its folder has several __AA pages, none named after it, or no __AA page above it"}
+        return {
+            "kind": "needs_decision",
+            "now": now,
+            "best_guess": "",
+            "why": "its folder has several __AA pages, none named after it, or no __AA page above it",
+        }
     if header.parent_id == expected.doc_id:
         return None
     fix = {"kind": "fix", "now": now, "should_be": expected.name, "should_be_id": expected.doc_id}
@@ -254,9 +259,9 @@ def compare_parent(doc: Doc, header: DocHeader, tree: DocTree) -> dict[str, str]
     if current and current.subtype == "AA" and current.system_folder == doc.system_folder != "":
         return None
     if doc.system_folder.split("/")[0] in FOLDERS_OF_NO_SYSTEM:
-        return None if current else {"kind": "decide", "now": now, "best_guess": expected.name, "why": "its folder belongs to no system"}
+        return None if current else {"kind": "needs_decision", "now": now, "best_guess": expected.name, "why": "its folder belongs to no system"}
     if doc.subtype in SPECIAL_SUBTYPES and current:
-        return {"kind": "decide", "now": now, "best_guess": now, "why": f"a prompt or instructions doc; its folder's page is {expected.name}"}
+        return {"kind": "needs_decision", "now": now, "best_guess": now, "why": f"a doc of the kind __{doc.subtype}; its folder's page is {expected.name}"}
     return fix
 
 
@@ -265,7 +270,12 @@ def compare_owner(doc: Doc, header: DocHeader, tree: DocTree) -> dict[str, str] 
     if doc.owner_is_chosen:
         if now in tree.live_agents:
             return None
-        return {"kind": "decide", "now": now, "best_guess": expected, "why": f"its owner was set on purpose, but {now} is not a live agent on the roster"}
+        return {
+            "kind": "needs_decision",
+            "now": now,
+            "best_guess": expected,
+            "why": f"its owner was set on purpose, but {now} is not a live agent on the roster",
+        }
     if now and now == expected:
         return None
     respelled = normalize_agent_name(now)
@@ -274,17 +284,16 @@ def compare_owner(doc: Doc, header: DocHeader, tree: DocTree) -> dict[str, str] 
     if respelled == expected and now:
         return {"kind": "fix", "now": now, "should_be": expected}
     if not now:
-        return {"kind": "decide", "now": now, "best_guess": expected, "why": "it has no Owner"}
+        return {"kind": "needs_decision", "now": now, "best_guess": expected, "why": "it has no Owner"}
     if tree.agent_of_doc(doc):
-        why = "a handoff belongs to its agent" if doc.subtype == "handoff" else f"an agent's instructions belong to {LEADER}"
-        return {"kind": "decide", "now": now, "best_guess": expected, "why": why}
+        return {"kind": "needs_decision", "now": now, "best_guess": expected, "why": f"an agent's instructions belong to {LEADER}"}
     if respelled not in tree.live_agents:
-        return {"kind": "decide", "now": now, "best_guess": expected, "why": f"{now} is not a live agent on the roster"}
+        return {"kind": "needs_decision", "now": now, "best_guess": expected, "why": f"{now} is not a live agent on the roster"}
     if doc.subtype == "AA":
-        return {"kind": "decide", "now": now, "best_guess": expected, "why": f"a system's own page, and its folder says {expected}"}
+        return {"kind": "needs_decision", "now": now, "best_guess": expected, "why": f"a system's own page, and its folder says {expected}"}
     if respelled == LEADER:
-        return {"kind": "decide", "now": now, "best_guess": expected, "why": "the system has its own manager now"}
-    return {"kind": "decide", "now": now, "best_guess": respelled, "why": f"its folder says {expected}"}
+        return {"kind": "needs_decision", "now": now, "best_guess": expected, "why": "the system has its own manager now"}
+    return {"kind": "needs_decision", "now": now, "best_guess": respelled, "why": f"its folder says {expected}"}
 
 
 def find_approval_problem(doc: Doc, approval_tag: str) -> str:
@@ -302,7 +311,7 @@ def compare_user_approval(doc: Doc, header: DocHeader) -> dict[str, str] | None:
         "tag_without_approval": f"its header says {header.approval_tag}, but there is no approval in Drive",
         "approval_without_tag": f"Drive has the user's approval of {doc.drive_approval_time}, but its header has no #live or #aspirational",
     }[problem]
-    return {"kind": "decide", "now": header.approval_tag, "best_guess": "", "why": why}
+    return {"kind": "needs_decision", "now": header.approval_tag, "best_guess": "", "why": why}
 
 
 def compare_doc_header(doc: Doc, header: DocHeader, tree: DocTree) -> dict[str, dict[str, str]]:
@@ -383,7 +392,6 @@ def read_doc_tree(run: GdocsRunner, config: DocHeaderSweepConfig) -> DocTree:
         file["id"]: build_doc(file)
         for file in run(["list-folder", config.folder_id, "--drive_values"]).get("files", [])
         if file.get("mimeType") == GOOGLE_DOC_MIME_TYPE
-        and (file.get("folder") or "").split("/")[0] != "archived"
         and not file["name"].startswith(TEST_DOC_PREFIXES)
         and export_paths.get(file["id"]) not in config.export.never_overwrite_files
     }
@@ -419,6 +427,7 @@ def sweep_doc_headers(run: GdocsRunner, config: DocHeaderSweepConfig, fields: tu
     unread = [result for result in results if isinstance(result, str)]
     differences = [found for result in results if not isinstance(result, str) for found in result]
     differences.sort(key=lambda found: fields.index(found["field"]))
+    needs_decision = any(found["kind"] == "needs_decision" for found in differences)
     counts = Counter(f"{found['field']}: {found['kind']}" for found in differences)
     return {
         "output_state": "error" if unread else "differences_found" if differences else "clean",
@@ -428,6 +437,7 @@ def sweep_doc_headers(run: GdocsRunner, config: DocHeaderSweepConfig, fields: tu
         "suggestions_pending": sum(found["suggestion_pending"] for found in differences),
         "folders_with_no_main_page": tree.unclear_folders,
         "differences": differences,
+        **({"next_step": NEXT_STEP} if needs_decision else {}),
         "reasons": [f"Not read, so not compared: {line}. Run the tool again once; if it fails the same way, tell docs_manager." for line in unread],
     }
 

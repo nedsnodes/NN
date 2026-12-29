@@ -30,7 +30,6 @@ Output is one JSON object on stdout: output_state "refreshed" (exit 0), "current
 from __future__ import annotations
 
 import argparse
-import json
 import os
 import shutil
 import subprocess
@@ -40,9 +39,10 @@ from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import NoReturn
 
 from nn.agent_systems.agent_session_fork import AgentSessionForkError, fork_agent_session, measure_transcript_context_tokens
+from nn.common.atomic_file_write__common import write_file_atomically
+from nn.common.command_frame__common import ToolArgumentParser, print_tool_output
 from nn.pinfo.docs_system.documentation_expert.documentation_expert_shared import (
     CACHE_LIFETIME_S,
     DOCUMENTATION_EXPERT_CONFIG,
@@ -71,7 +71,6 @@ from nn.pinfo.docs_system.documentation_expert.documentation_expert_shared impor
     record_last_use,
     run_git,
     run_warm_session_build,
-    write_file_atomically,
     write_state,
 )
 
@@ -290,7 +289,9 @@ def refresh_documentation_expert(
     write_state(paths, new_state)
     if state is None or new_state["warm_session_id"] != state["warm_session_id"]:  # a change of only the manifest calls no model
         record_last_use(paths, cache_used_at=started)
-    write_file_atomically(paths.home / "README.txt", f"{config.name}'s home. Do not edit; rebuild with {DOCUMENTATION_EXPERT_REFRESH_COMMAND} --rebuild.\n")
+    write_file_atomically(
+        paths.home / "README.txt", f"{config.name}'s home. Do not edit; rebuild with {DOCUMENTATION_EXPERT_REFRESH_COMMAND} --rebuild.\n", 0o600
+    )
     output.update(
         changed=True, warm_session_id=new_state["warm_session_id"], context_tokens=new_state.get("context_tokens"), cost_usd=new_state.get("cost_usd")
     )
@@ -397,16 +398,10 @@ def renew_expert_cache(
     output.update(action="none", why=why)
 
 
-class DocumentationExpertRefreshArgumentParser(argparse.ArgumentParser):
-    def error(self, message: str) -> NoReturn:
-        self.print_usage(sys.stderr)
-        self.exit(2, f"{DOCUMENTATION_EXPERT_REFRESH_TOOL_NAME}: error: {message}\n")
-
-
 def build_documentation_expert_refresh_parser() -> argparse.ArgumentParser:
-    parser = DocumentationExpertRefreshArgumentParser(
+    parser = ToolArgumentParser(
+        tool_name=DOCUMENTATION_EXPERT_REFRESH_TOOL_NAME,
         prog=DOCUMENTATION_EXPERT_REFRESH_COMMAND,
-        allow_abbrev=False,
         description=(
             "Exit 0 if the expert now holds the newest corpus on origin/main, 1 if another refresh is running, "
             "2 if it could not refresh. Rebuilds the warm session or feeds it the changed docs. "
@@ -435,14 +430,6 @@ def build_documentation_expert_refresh_parser() -> argparse.ArgumentParser:
     return parser
 
 
-def print_refresh_output(output: dict, summary: str | None = None) -> int:
-    if summary is not None:
-        print(f"{DOCUMENTATION_EXPERT_REFRESH_TOOL_NAME}: {' '.join(summary.split())}", file=sys.stderr)
-    json.dump(output, sys.stdout, indent=2, ensure_ascii=False)
-    sys.stdout.write("\n")
-    return DOCUMENTATION_EXPERT_REFRESH_EXIT_CODES.get(output["output_state"], 2)
-
-
 def main(
     arguments: Sequence[str],
     paths: DocumentationExpertPaths | None = None,
@@ -462,7 +449,7 @@ def main(
                 output["reasons"].append(
                     f"another run of this command, or a refresh by an ask, holds {paths.lock_file}. Run the command again in a minute if you still need it"
                 )
-                return print_refresh_output(output)
+                return print_tool_output(DOCUMENTATION_EXPERT_REFRESH_TOOL_NAME, output, DOCUMENTATION_EXPERT_REFRESH_EXIT_CODES)
             try:
                 shared = {"fetch": not args.no_fetch, "dry_run": args.dry_run, "run": run, "environment": environment, "clock": clock}
                 if args.keep_warm:
@@ -471,12 +458,10 @@ def main(
                     output["output_state"] = refresh_documentation_expert(paths, config, args.model, output, rebuild=args.rebuild, **shared)
             except DocumentationExpertError as error:
                 output["reasons"].append(str(error))
-                return print_refresh_output(output, f"error: {error}")
-        return print_refresh_output(output)
     except Exception as error:  # noqa: BLE001 - the required top-level catch: JSON error and exit 2
         reason = f"unexpected {type(error).__name__}: {error}. Run {DOCUMENTATION_EXPERT_REFRESH_COMMAND} --rebuild once; if it fails the same way, tell docs_manager."
         output.update(output_state="error", reasons=[*output["reasons"], reason])
-        return print_refresh_output(output, f"error: {reason}")
+    return print_tool_output(DOCUMENTATION_EXPERT_REFRESH_TOOL_NAME, output, DOCUMENTATION_EXPERT_REFRESH_EXIT_CODES)
 
 
 if __name__ == "__main__":
