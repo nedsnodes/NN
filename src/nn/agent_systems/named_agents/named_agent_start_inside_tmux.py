@@ -37,6 +37,7 @@ from nn.agent_systems.named_agents.named_agent_start_inputs import (
     read_is_agent_in_config_list,
     read_named_agent_first_prompt_lines,
 )
+from nn.agent_systems.named_agents.waiting_messages__common import NN_LEADER
 from nn.common.command_frame__common import ToolArgumentParser
 from nn.common.nn_agents_config__common import NnAgentsConfigError, read_nn_agents_config
 from nn.identity_and_security.github_tokens__common import GITHUB_CREDENTIAL_VARIABLES
@@ -221,7 +222,7 @@ def build_named_agent_claude_command(
         str(system_prompt_addition),
         f"--autocompact={AUTOCOMPACT_WINDOW_TOKENS}",
         *([] if keeps_claude_ai_plugins else ["--settings", json.dumps(CLAUDE_AI_PLUGINS_OFF_SETTINGS)]),
-        *(["--effort=high"] if is_coder(name) else []),
+        *(["--effort=high"] if is_coder(name) or name == NN_LEADER else []),
         *(session.claude_arguments(will_be_reopened=is_coder(name)) if session else []),
         *([] if first_prompt is None else [first_prompt]),
     ]

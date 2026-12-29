@@ -1005,11 +1005,13 @@ def test_claude_gets_its_name_and_session(launch, is_resume, flag):
         (NAME, False, False),
         ("trial_coder_x", False, False),
         ("nn-leader", False, False),
+        ("nn-leader", False, True),
     ],
 )
-def test_claude_gets_the_options_for_a_coder_or_a_resumed_session_and_one_compaction_size_for_all(launch, is_resume, is_coder):
+def test_claude_gets_the_options_for_a_coder_or_a_resumed_session_and_one_compaction_size_for_all(launch, agent_name, is_resume, is_coder):
     command, _ = launch(session=SessionPlan(NEW_ID, is_resume=is_resume))
-    assert [part for part in command[:-1] if part.startswith("--effort")] == ["--effort=high"] * is_coder
+    has_high_effort = is_coder or agent_name == "nn-leader"
+    assert [part for part in command[:-1] if part.startswith("--effort")] == ["--effort=high"] * has_high_effort
     assert [part for part in command[:-1] if part.startswith("--autocompact")] == ["--autocompact=645000"]
     # A resumed session gets the newest standing text with it. A coder's parked session is often reopened, and keeps its prompt cache only if both starts had it.
     has_no_snapshot = is_coder or is_resume
