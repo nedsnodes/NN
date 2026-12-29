@@ -367,6 +367,7 @@ def read_cold_read_target(args: argparse.Namespace, *, runner: Runner, nn_gdocs_
         before_rule=data.get("header_before_first_hr") or None,
         suggested=suggested,
         owner=str(data.get("owner") or "") or None,
+        owner_problem=str(data.get("drive_values_error") or "") or None,
     )
 
 
@@ -477,6 +478,13 @@ def _run(
         setup = codex_setup = replace(codex_setup if args.model.startswith(CODEX_MODEL_START) else setup, model=args.model)
     no_context_pack = build_cold_read_zero_context_pack()
     target = read_cold_read_target(args, runner=runner, nn_gdocs_bin=nn_gdocs_bin)
+    if target.owner_problem and not target.owner and len(glossaries) > 1:
+        warning = (
+            f"nn-gdocs couldn't read who owns this doc: {target.owner_problem}. So the readers got NN_glossary, but not the glossary of the owner's subsystem. "
+            "Before you fix a finding that a term is undefined, look the term up with uv run --project ~/NN python -m nn.pinfo.glossaries.glossary_term_find TERM."
+        )
+        print(f"{RUN_COLD_READ_TOOL_NAME}: {warning}", file=sys.stderr)
+        warnings.append(warning)
     glossary = choose_reader_glossary(glossaries, target.owner)
     pack = no_context_pack if args.zero_context else build_glossary_pack(setup, glossary)
     about = describe_cold_read_target(target, list_meanings(glossaries))
