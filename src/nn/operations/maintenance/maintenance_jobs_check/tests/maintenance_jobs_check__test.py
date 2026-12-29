@@ -365,6 +365,16 @@ def test_when_the_macs_status_is_no_use_its_push_log_is_still_looked_at(box: Ned
     assert [sum(words in problem for problem in problems) for words in ("a merge conflict", "no network", "an old reason")] == [1, 1, 0]
 
 
+@pytest.mark.parametrize(("damaged", "other"), [("job-failures.log", "session_state_save_errors.log"), ("session_state_save_errors.log", "nn-job-0")])
+def test_when_one_log_of_errors_cannot_be_read_the_other_is_still_looked_at(box: NedBox, damaged: str, other: str) -> None:
+    box.job_failures(2)
+    box.save_errors(2)
+    (box.own / damaged).unlink()
+    (box.own / damaged).mkdir()
+    problems = box.new_problems()
+    assert [sum(name in problem for problem in problems) for name in (damaged, other)] == [1, 1]
+
+
 def test_for_a_job_of_the_mac_whose_log_is_not_on_ned_box_the_problem_names_nn_leader(box: NedBox) -> None:
     box.mac_status(1, exit_code=2)
     [problem] = box.new_problems()
