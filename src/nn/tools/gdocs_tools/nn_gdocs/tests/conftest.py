@@ -1391,7 +1391,7 @@ class FakeGoogle:
         self.list_failure: int | type[httpx.TransportError] | None = None
         self.doc_failures: dict[str, int | str | bytes | type[httpx.TransportError]] = {}  # a doc's ID -> how reads of that doc alone fail
         # A doc's ID and what is asked of Drive about it (file, export, revisions, old_version or comments), or "changes" and a page's token -> how that alone fails.
-        self.drive_failures: dict[tuple[str, str], int | type[httpx.TransportError]] = {}
+        self.drive_failures: dict[tuple[str, str], int | bytes | type[httpx.TransportError]] = {}
         self.changes: list[dict[str, Any]] = []  # Drive's list of changes. A token is the number of changes that come before it
         self.users: dict[str, dict[str, str]] = {}  # an account's token -> who Drive says it is
         self.folder_names: dict[str, str] = {}  # a folder's ID -> its name, when that isn't its ID

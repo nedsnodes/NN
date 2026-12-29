@@ -1,4 +1,4 @@
-"""program_run_log__common: which runs are logged, what a line holds and never holds, and that a program behaves the same as without the log."""
+"""program_run_log__common: which runs and unusual events are logged, what a line holds and never holds, and that a program behaves the same as without the log."""
 
 from __future__ import annotations
 
@@ -28,6 +28,7 @@ class LogTrial:
         self.folder, self.home = folder, folder / "home"
         self.home.mkdir()
         self.script = folder / "trial_script.py"
+        self.umask = -1  # that of the tests
 
     def environment(self, **variables: str) -> dict[str, str]:
         return {"PATH": "/usr/bin:/bin", "HOME": str(self.home), "PYTHONDONTWRITEBYTECODE": "1", **variables}
@@ -37,7 +38,13 @@ class LogTrial:
         if not self.script.exists() or self.script.read_text() != text:  # a program that was just started may be reading it
             self.script.write_text(text)
         command = [sys.executable, str(self.script), *arguments]
-        pipes: Json = {"stdout": subprocess.PIPE, "stderr": subprocess.PIPE, "text": True, "start_new_session": True}  # a Ctrl-C in it can't reach pytest
+        pipes: Json = {
+            "stdout": subprocess.PIPE,
+            "stderr": subprocess.PIPE,
+            "text": True,
+            "umask": self.umask,
+            "start_new_session": True,  # a Ctrl-C in it can't reach pytest
+        }
         return subprocess.Popen(command, env=self.environment(**variables), cwd=self.folder, **pipes)
 
     def run(self, body: str, *arguments: str | bytes, **variables: str) -> tuple[int, str, str]:
@@ -51,8 +58,16 @@ class LogTrial:
         return self.home / ".local/state/NN_logs/tools/program_runs"
 
     @property
+    def event_folder(self) -> Path:
+        return self.log_folder.with_name("unusual_events")
+
+    @property
     def lines(self) -> list[Json]:
         return [json.loads(line) for file in sorted(self.log_folder.glob("*")) for line in file.read_text().splitlines()]
+
+    @property
+    def events(self) -> list[Json]:
+        return [json.loads(line) for file in sorted(self.event_folder.glob("*")) for line in file.read_text().splitlines()]
 
 
 @pytest.fixture
@@ -79,8 +94,8 @@ sys.exit(3)"""
         "checkout": str(Path(str(nn.__file__)).parents[2]),
     }
     assert first == expected | {"at": first["at"], "run": first["run"]}
-    assert set(last) == {"at", "run", "seconds", "cpu_seconds", "cpu_seconds_of_children", "exit_code"}
-    assert (last["run"], last["exit_code"]) == (first["run"], 3)
+    assert set(last) == {"at", "run", "seconds", "cpu_seconds", "cpu_seconds_of_children", "exit_code", "output_state"}
+    assert (last["run"], last["exit_code"], last["output_state"]) == (first["run"], 3, None)
     assert last["cpu_seconds"] >= 0.25
     assert last["cpu_seconds_of_children"] >= 0.25
     assert last["seconds"] >= 0.5
@@ -162,14 +177,33 @@ def test_code_without_a_file_is_not_logged(trial: LogTrial, start: str) -> None:
     assert trial.lines == []
 
 
+LOG_AN_EVENT = f"from nn import log_unusual_event\nlog_unusual_event({'0a' * 16!r}, 'warning', 'The red car is late')"
+
+
 def test_what_pytest_starts_is_not_logged(trial: LogTrial) -> None:
-    assert trial.run("print(1)", PYTEST_VERSION="8.0.0") == (0, "1\n", "")
-    assert trial.lines == []
+    assert trial.run(f"{LOG_AN_EVENT}\nprint(1)", PYTEST_VERSION="8.0.0") == (0, "1\n", "")
+    assert (trial.lines, trial.events) == ([], [])
+
+
+def test_an_event_of_code_without_a_file_names_no_run(trial: LogTrial) -> None:
+    body = f"import subprocess\nsubprocess.run([sys.executable, '-c', {LOG_AN_EVENT!r}], check=True)"
+    assert trial.run(body) == (0, "", "")
+    assert len(trial.lines) == 2  # those of the program that started it
+    (event,) = trial.events
+    assert (event["id"], event["message"], event["values"]) == ("0a" * 16, "The red car is late", {})
+    assert {event[name] for name in ("program", "run", "session", "error", "error_at")} == {""}
 
 
 # Presses Ctrl-C, also where whoever started pytest has it ignored.
 CTRL_C = "import signal\nsignal.signal(signal.SIGINT, signal.default_int_handler)\nos.kill(os.getpid(), signal.SIGINT)"
 CAUGHT_CTRL_C = f"try:\n    exec({CTRL_C!r})\n    import time\n    time.sleep(60)\nexcept KeyboardInterrupt:\n    print('caught')"
+
+
+def print_states(*states: str) -> str:
+    """Code that prints these states as a tool does."""
+    calls = [f"print_tool_output('red_car', {{'output_state': {state!r}}}, {{{state!r}: 0}})" for state in states]
+    return "\n".join(["from nn.common.command_frame__common import print_tool_output", *calls])
+
 
 # How a program can end, with the exit_code of its second line.
 ENDS: dict[str, tuple[str, int | None]] = {
@@ -179,6 +213,7 @@ ENDS: dict[str, tuple[str, int | None]] = {
     "none": ("sys.exit()", 0),
     "text": ("sys.exit('it failed')", 1),
     "exception": ("raise ValueError('it failed')", 1),
+    "exception_after_two_states": (f"{print_states('red_state', 'blue_state')}\nraise ValueError('it failed')", 1),
     "own_excepthook": ("sys.excepthook = lambda *_: print('own hook')\nraise ValueError('it failed')", 1),
     "ctrl_c": (f"{CTRL_C}\nimport time\ntime.sleep(60)", 130),
     "caught_ctrl_c": (CAUGHT_CTRL_C, None),
@@ -195,6 +230,7 @@ def test_a_program_ends_as_without_the_log(trial: LogTrial, end: str) -> None:
     assert trial.run(body) == trial.run(body, PYTEST_VERSION="8.0.0")
     assert len(trial.lines) == 2
     assert trial.lines[1]["exit_code"] == exit_code
+    assert trial.lines[1]["output_state"] == ("blue_state" if end == "exception_after_two_states" else None)
 
 
 @pytest.mark.parametrize("body", ["os._exit(5)", "os.execvp('true', ['true'])", "os.kill(os.getpid(), 15)"], ids=["_exit", "exec", "killed"])
@@ -238,13 +274,18 @@ def shortest(parts: Any) -> list[str]:
     return texts
 
 
-def test_no_token_is_in_the_log(trial: LogTrial) -> None:
+def shortest_tokens() -> list[str]:
     tokens = []
     for _, shape in TOKEN_SHAPES:
         found = shortest(re._parser.parse(shape.decode()))  # type: ignore[attr-defined]
         assert found
         assert all(re.fullmatch(shape, token.encode()) for token in found)
         tokens += found
+    return tokens
+
+
+def test_no_token_is_in_the_log(trial: LogTrial) -> None:
+    tokens = shortest_tokens()
     names = [option for token in tokens for option in (f"--{token}", f"--{token}=1")]
     trial.run("", *tokens, *names, *(f"--token={token}" for token in tokens))
     counts = [f"<{len(token)} characters>" for token in tokens]
@@ -267,13 +308,83 @@ def test_long_values_and_texts_are_only_counted(trial: LogTrial) -> None:
         f"--{'a' * 28}=1": f"--{'a' * 28}=1",
         f"--{'a' * 31}=1": "<35 characters>",
     }
-    trial.run("", *shown)
+    trial.run(print_states("a" * 31), *shown)
     assert trial.lines[0]["arguments"] == list(shown.values())
+    assert trial.lines[1]["output_state"] == "<31 characters>"
 
 
 def test_a_text_that_looks_like_an_option_is_not_in_the_log(trial: LogTrial) -> None:
     trial.run("", "--dashes begin this secret sentence=yes", "- a secret sentence", "a secret sentence=yes")
     assert "secret" not in json.dumps(trial.lines)
+
+
+TWO_EVENTS = """
+import json
+from nn import log_unusual_event
+def read_text():
+    return json.loads("red car")
+def log_first():
+    try:
+        read_text()
+    except ValueError as error:
+        log_unusual_event("0a" * 16, "unexpected", "The text isn't JSON", error=error, **VALUES)
+def log_second():
+    log_unusual_event("0b" * 16, "warning", "Nothing raised this", error=KeyError(TOKEN))
+log_first()
+log_second()"""
+
+
+def test_an_event_says_where_it_happened_and_holds_no_text(trial: LogTrial) -> None:
+    token, token_of_the_error = shortest_tokens()[:2]
+    shown = {
+        "word": ("red_car", "red_car"),
+        "number": (403, "403"),
+        "items": ([1], "[1]"),
+        "nothing": (None, "None"),
+        "long": ("a" * 31, "<31 characters>"),
+        "spaced": ("two words", "<9 characters>"),
+        "token": (token, f"<{len(token)} characters>"),
+        "kind": ("a", "a"),
+        "message": ("b", "b"),
+        "place_id": ("c", "c"),
+    }
+    values = {name: value for name, (value, _) in shown.items()}
+    trial.umask = 0o077
+    assert trial.run(f"VALUES, TOKEN = {values!r}, {token_of_the_error!r}{TWO_EVENTS}", CLAUDE_CODE_SESSION_ID="red_session") == (0, "", "")
+    script = trial.script.read_text().splitlines()
+    line_of = {text: number for number, line in enumerate(script, 1) for text in ("json.loads", "error=error", "error=KeyError") if text in line}
+    start, _ = trial.lines
+    first, second = trial.events
+    of_both = {"program": "trial_script.py", "run": start["run"], "session": "red_session", "checkout": start["checkout"], "file": str(trial.script)}
+    assert first == of_both | {
+        "at": first["at"],
+        "id": "0a" * 16,
+        "kind": "unexpected",
+        "message": "The text isn't JSON",
+        "values": {name: text for name, (_, text) in shown.items()},
+        "error": "JSONDecodeError",
+        "error_at": f"{trial.script}:{line_of['json.loads']}",
+        "function": "log_first",
+        "line": line_of["error=error"],
+    }
+    assert second == of_both | {
+        "at": second["at"],
+        "id": "0b" * 16,
+        "kind": "warning",
+        "message": "Nothing raised this",
+        "values": {},
+        "error": "KeyError",
+        "error_at": "",
+        "function": "log_second",
+        "line": line_of["error=KeyError"],
+    }
+    assert all(re.fullmatch(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ", event["at"]) for event in (first, second))
+    files = list(trial.event_folder.iterdir())
+    assert {file.name for file in files} == {f"{event['at'][:10]}.jsonl" for event in (first, second)}
+    assert {stat.S_IMODE(file.stat().st_mode) for file in files} == {0o644}
+    assert stat.S_IMODE(trial.event_folder.stat().st_mode) == 0o755
+    log = "".join(file.read_text() for file in files)
+    assert not [text for text in (token, token_of_the_error, "Expecting value") if text in log]
 
 
 # Whatever goes wrong with the log, the program goes on
@@ -303,6 +414,23 @@ def test_a_log_that_cannot_be_written_changes_nothing(trial: LogTrial, hindrance
     assert trial.run(body) == trial.run(body, PYTEST_VERSION="8.0.0")
 
 
+# What comes before the call. Without HOME, Python looks up the user's real home folder in pwd, which a test must not reach.
+HINDRANCES_OF_AN_EVENT = {
+    "value_without_text": "class Value:\n    def __str__(self):\n        raise RuntimeError('no text')",
+    "file_in_place_of_the_folder": "Value = str",
+    "no_home": "import pwd\ndef getpwuid(_):\n    raise KeyError('no such user')\npwd.getpwuid = getpwuid\ndel os.environ['HOME']\nValue = str",
+}
+
+
+@pytest.mark.parametrize("hindrance", HINDRANCES_OF_AN_EVENT)
+def test_an_event_that_cannot_be_written_changes_nothing(trial: LogTrial, hindrance: str) -> None:
+    if hindrance == "file_in_place_of_the_folder":
+        trial.event_folder.parent.mkdir(parents=True)
+        trial.event_folder.write_text("")
+    call = f"from nn import log_unusual_event\nlog_unusual_event({'0a' * 16!r}, 'warning', 'The red car is late', car=Value())"
+    assert trial.run(f"{HINDRANCES_OF_AN_EVENT[hindrance]}\nprint('before')\n{call}\nprint('after')\nsys.exit(3)") == (3, "before\nafter\n", "")
+
+
 def test_an_argument_that_is_no_text_changes_nothing(trial: LogTrial) -> None:
     body = "print(ascii(sys.argv[1:]))\nsys.exit(3)"
     assert trial.run(body, b"caf\xe9") == trial.run(body, b"caf\xe9", PYTEST_VERSION="8.0.0")
@@ -319,13 +447,14 @@ BROKEN = {
 @pytest.mark.parametrize("broken", BROKEN)
 def test_a_broken_program_run_log_stops_no_program(trial: LogTrial, broken: str) -> None:
     package, copy = Path(str(nn.__file__)).parent, trial.folder / "copy/nn"
-    (copy / "common").mkdir(parents=True)
-    for name in ("__init__.py", "common/__init__.py"):
-        if (package / name).exists():
-            shutil.copy(package / name, copy / name)
+    shutil.copytree(package / "common", copy / "common", ignore=shutil.ignore_patterns("tests", "__pycache__"))
+    shutil.copy(package / "__init__.py", copy / "__init__.py")
     (copy / "common/program_run_log__common.py").write_text(BROKEN[broken])
-    code, output, errors = trial.run("print(nn.__file__)\nsys.exit(3)", PYTHONPATH=str(copy.parent))
-    assert (code, output, errors) == (3, f"{copy / '__init__.py'}\n", "")
+    calls = "" if broken == "function_fails" else f"{LOG_AN_EVENT}\n{print_states('red_state')}\n"  # there, only log_this_run is broken
+    code, output, errors = trial.run(f"print(nn.__file__)\n{calls}sys.exit(3)", PYTHONPATH=str(copy.parent))
+    path, _, state = output.partition("\n")
+    assert (code, path, errors) == (3, str(copy / "__init__.py"), "")
+    assert (json.loads(state) if calls else state) == ({"output_state": "red_state"} if calls else "")
 
 
 def test_lines_of_many_programs_never_mix(trial: LogTrial) -> None:
