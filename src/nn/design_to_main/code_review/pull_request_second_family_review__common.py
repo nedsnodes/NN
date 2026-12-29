@@ -21,18 +21,17 @@ import argparse
 import json
 import re
 import subprocess
-import sys
 from collections.abc import Callable
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
+from nn.common.command_frame__common import print_tool_output
 from nn.design_to_main.code_review.pull_request_mini_agent_review.posted_review__common import (
     PULL_REQUEST_MINI_AGENT_REVIEW_SEVERITIES,
     build_code_fence,
     build_description_line,
     build_severity_heading,
-    hash_description,
-    parse_description_line,
+    find_standing_verdict,
     remove_email_addresses,
 )
 from nn.design_to_main.code_review.pull_request_mini_agent_review.review_answer_check__common import validate_pull_request_mini_agent_review_answer
@@ -150,17 +149,20 @@ def parse_second_family_review_marker(tool_name: str, body: str | None) -> Secon
 def find_second_family_review_verdict(tool: SecondFamilyReviewTool, reviews: list[dict], head_sha: str, base_ref: str, description: str | None) -> str | None:
     """The verdict of the tool's latest standing review of head_sha against base_ref, or None if there is none, or if the
     description has changed since that review. Only the user it posts as counts, so a marker quoted anywhere else can't stop the tool from posting."""
-    verdict = None
-    for review in sorted(reviews, key=lambda r: r.get("submitted_at") or ""):
-        user = review.get("user") or {}
-        if user.get("login") != tool.github_login or user.get("type") != "User":
-            continue
-        if review.get("state") not in SECOND_FAMILY_REVIEW_STANDING_STATES:
-            continue
-        marker = parse_second_family_review_marker(tool.name, review.get("body"))
-        if marker and (marker.head_sha, marker.base_ref) == (head_sha, base_ref):
-            verdict = marker.verdict if parse_description_line(review.get("body")) == hash_description(description) else None
-    return verdict
+
+    def parse_marker(body: str | None) -> tuple[str, str, str] | None:
+        marker = parse_second_family_review_marker(tool.name, body)
+        return (marker.head_sha, marker.base_ref, marker.verdict) if marker else None
+
+    return find_standing_verdict(
+        reviews,
+        head_sha,
+        base_ref,
+        description,
+        account=(tool.github_login, "User"),
+        states=SECOND_FAMILY_REVIEW_STANDING_STATES,
+        parse_marker=parse_marker,
+    )
 
 
 def build_second_family_review_body(tool: SecondFamilyReviewTool, answer: dict, head_sha: str, base_ref: str, description: str | None, *, models: str) -> str:
@@ -289,8 +291,4 @@ def run_second_family_review_cli(
         result.reasons.append(f"{type(exc).__name__}: {exc}")
     except Exception as exc:  # noqa: BLE001 - the required top-level catch: JSON error and exit 2
         result.reasons.append(f"unexpected {type(exc).__name__}: {exc}")
-    if result.output_state not in ("approve", "planned"):
-        print(f"{tool.name}: {result.output_state}: {'; '.join(result.reasons) or 'see the findings'}", file=sys.stderr)
-    json.dump(result.to_json(), sys.stdout, indent=2)
-    sys.stdout.write("\n")
-    return EXIT_CODES.get(result.output_state, 2)
+    return print_tool_output(tool.name, result.to_json(), EXIT_CODES)

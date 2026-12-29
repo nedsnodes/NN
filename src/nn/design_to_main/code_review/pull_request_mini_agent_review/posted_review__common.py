@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import re
 import sys
+from collections.abc import Callable, Container
 
 # The review tool reads PRs and posts its verdict as this GitHub App; pull_request_merge merges no PR without its approval.
 PULL_REQUEST_MINI_AGENT_REVIEW_GITHUB_APP = "nn-review1"
@@ -46,23 +47,48 @@ def parse_description_line(body: str | None) -> str | None:
     return match[1] if match else None
 
 
+def find_standing_verdict(
+    reviews: list[dict],
+    head_sha: str,
+    base_ref: str,
+    description: str | None,
+    *,
+    account: tuple[str, str],
+    states: Container[str | None],
+    parse_marker: Callable[[str | None], tuple[str, str, str] | None],
+) -> str | None:
+    """The verdict of the latest standing review of head_sha against base_ref, or None if there is none, or if the description
+    has changed since that review.
+
+    account: the GitHub login that the tool posts as, and its type: Bot or User. Nobody else's review counts.
+    states: the GitHub review states that count.
+    parse_marker: gives (sha, base, verdict) from a review's body, or None if the tool didn't write it."""
+    verdict = None
+    for review in sorted(reviews, key=lambda r: r.get("submitted_at") or ""):
+        user = review.get("user") or {}
+        if (user.get("login"), user.get("type")) != account or review.get("state") not in states:
+            continue
+        marker = parse_marker(review.get("body"))
+        if marker and marker[:2] == (head_sha, base_ref):
+            verdict = marker[2] if parse_description_line(review.get("body")) == hash_description(description) else None
+    return verdict
+
+
 def find_pull_request_mini_agent_review_verdict(reviews: list[dict], head_sha: str, base_ref: str, description: str | None) -> str | None:
     """The verdict of this tool's latest standing review of head_sha against base_ref, or None if there is none, or if the
     description has changed since that review.
 
     Only nn-review1[bot]'s approvals and change requests count: a marker in anyone else's review, in a comment, or in a
     dismissed review would otherwise stop the tool from posting the approval pull_request_merge needs."""
-    verdict = None
-    for review in sorted(reviews, key=lambda r: r.get("submitted_at") or ""):
-        user = review.get("user") or {}
-        if user.get("login") != f"{PULL_REQUEST_MINI_AGENT_REVIEW_GITHUB_APP}[bot]" or user.get("type") != "Bot":
-            continue
-        if review.get("state") not in ("APPROVED", "CHANGES_REQUESTED"):
-            continue
-        marker = parse_pull_request_mini_agent_review_marker(review.get("body"))
-        if marker and marker[:2] == (head_sha, base_ref):
-            verdict = marker[2] if parse_description_line(review.get("body")) == hash_description(description) else None
-    return verdict
+    return find_standing_verdict(
+        reviews,
+        head_sha,
+        base_ref,
+        description,
+        account=(f"{PULL_REQUEST_MINI_AGENT_REVIEW_GITHUB_APP}[bot]", "Bot"),
+        states=("APPROVED", "CHANGES_REQUESTED"),
+        parse_marker=parse_pull_request_mini_agent_review_marker,
+    )
 
 
 def build_code_fence(text: str) -> str:
