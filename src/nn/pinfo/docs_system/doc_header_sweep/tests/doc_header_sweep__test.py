@@ -1265,7 +1265,7 @@ def test_a_link_in_the_wrong_header_line_is_told_to_the_docs_owner(sweep: Sweep,
         assert f"[{title}](https://docs.google.com/document/d/id-{title}" in message and "--can_wait" in message
         assert "related_line" not in kinds or ("Related:" in message and "Read to use:" in message)
         for name in [kind.partition(" ")[2] for kind in kinds if kind != "related_line"]:
-            (line,) = [line for line in message.splitlines() if name in line]
+            (line,) = [line.lower() for line in message.splitlines() if name in line]
             must_go = name.endswith(("__test_plan", "_risky_cases__list"))
             assert ("delete" in line, "move" in line) == (must_go, not must_go)
 
@@ -1333,6 +1333,23 @@ def test_a_wrong_link_that_a_pending_suggestion_corrects_is_a_problem_only_if_th
     assert (len(problems(sweep.apply()[1])), len(sweep.messages)) == (1, 1)
 
 
+def test_pinfo_manager_is_told_of_wrong_links_in_a_doc_without_an_owner_in_a_message_of_their_own(sweep: Sweep) -> None:
+    add_link_targets(sweep.drive)
+    sweep.drive.add("b__runbook", page("writer_manager", more=USERS_LINK), "agents")
+    sweep.drive.drive_values["b__runbook"] = in_drive(None)
+    code, output = sweep.apply()
+    assert (code, problems(output)) == (0, {("b__runbook", "no_owner"), ("b__runbook", "link_for_changing a__HLD")})
+    assert [recipient(message) for message in sweep.messages] == ["pinfo_manager"] * 2
+
+
+def test_a_wrong_link_that_is_only_suggested_is_no_problem(sweep: Sweep) -> None:
+    add_link_targets(sweep.drive)
+    add_owned(sweep.drive, "b__runbook", "writer_manager", page())
+    sweep.drive.with_suggestions["b__runbook"] = page(more=USERS_LINK)
+    code, output = sweep.apply()
+    assert (code, output["problems"], sweep.messages) == (0, [], [])
+
+
 def without_link_problems(value: Any) -> Any:
     if isinstance(value, dict):
         return {key: without_link_problems(part) for key, part in value.items() if key != "link_problems"}
@@ -1361,7 +1378,7 @@ def test_a_doc_whose_record_is_from_before_links_were_checked_is_read_again(swee
 def test_with_a_state_file_that_cannot_be_used_nothing_is_written_or_sent(sweep: Sweep, damage: bytes | None) -> None:
     """With damage None, the file can't be opened, because it is a folder."""
     sweep.drive.has_wrong_owner("a__HLD")
-    sweep.drive.edit("tools__AA", page(parent="NN__AA").replace("#raw", "#live"))
+    sweep.drive.edit("tools__AA", page(parent="NN__AA", more=USERS_LINK).replace("#raw", "#live"))
     if damage is None:
         sweep.state.mkdir()
     else:
