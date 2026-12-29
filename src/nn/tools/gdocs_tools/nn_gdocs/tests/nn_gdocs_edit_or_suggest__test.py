@@ -424,7 +424,12 @@ def test_the_lines_on_what_to_read_belong_to_the_header(google, run_command, run
 
 @pytest.mark.parametrize(
     ("line", "find", "new"),
-    [("Read to use: one", "Read to use: one", "See also: one"), ("Read to use: one", "Read to use:", "Read to use"), ("Read to use one", "two", "NEW"), ("To use this, open the page.", "two", "NEW")],
+    [
+        ("Read to use: one", "Read to use: one", "See also: one"),
+        ("Read to use: one", "Read to use:", "Read to use"),
+        ("Read to use one", "two", "NEW"),
+        ("To use this, open the page.", "two", "NEW"),
+    ],
     ids=["drops_the_line", "drops_its_colon", "below_a_line_without_the_colon", "below_a_sentence_on_how_to_use_something"],
 )
 def test_without_the_words_read_to_use_and_their_colon_the_header_ends(google, run_command, line, find, new) -> None:

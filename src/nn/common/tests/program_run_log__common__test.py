@@ -492,7 +492,9 @@ def test_a_broken_program_run_log_stops_no_program(trial: LogTrial, broken: str)
     only_the_function = broken == "function_fails"  # the rest of the file is the real one, so that it can be loaded
     rest = (package / "common/program_run_log__common.py").read_text() if only_the_function else ""
     (copy / "common/program_run_log__common.py").write_text(f"{rest}\n{BROKEN[broken]}")
-    code, output, errors = trial.run(f"print(nn.__file__)\n{LOG_AN_EVENT}\nassert is_written is {only_the_function}\n{print_states('red_state')}\nsys.exit(3)", PYTHONPATH=str(copy.parent))
+    code, output, errors = trial.run(
+        f"print(nn.__file__)\n{LOG_AN_EVENT}\nassert is_written is {only_the_function}\n{print_states('red_state')}\nsys.exit(3)", PYTHONPATH=str(copy.parent)
+    )
     path, _, state = output.partition("\n")
     assert (code, path, errors) == (3, str(copy / "__init__.py"), "")
     assert json.loads(state) == {"output_state": "red_state"}
