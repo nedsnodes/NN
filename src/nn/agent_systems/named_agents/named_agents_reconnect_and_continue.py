@@ -49,7 +49,9 @@ STATE_OF_ENDED_SESSION_IS_KEPT = timedelta(days=1)
 
 PROMPT_MUST_STAY_EMPTY_S = 2
 NO_PROMPT = "its screen shows no prompt"
+PROMPT_HIDDEN = "its window is too small to show the prompt"
 # The user's terminal tabs are attached to the agents' windows and can make them only three rows high, too few to show the prompt.
+SMALL_WINDOW_ROWS = 20
 WINDOW_SIZE = ("-x", "160", "-y", "50")
 REDRAW_WAIT_S = 0.5
 PAUSE_BEFORE_ENTER_S = 0.5  # in one tmux call, Claude Code takes the Enter for a part of a long text
@@ -237,26 +239,29 @@ class ReconnectAndContinueRun:
             return False
         return True
 
-    def find_untold_limit_line(self, session: AgentSession) -> str | None:
-        """The line with which the usage limit stopped the session, if it is to be told now that it can go on."""
+    def find_limit_line(self, session: AgentSession) -> str | None:
+        """The line with which the usage limit stopped the session, if that is still its last one."""
         transcript = find_session_transcript(session.session_id, self.paths.claude_projects_folder)
         try:
             if transcript is None:
                 raise FileNotFoundError(f"no transcript of session {session.session_id} in {self.paths.claude_projects_folder}")
-            line = find_usage_limit_line(transcript)
+            return find_usage_limit_line(transcript)
         except (OSError, ValueError) as error:
             self.output["warnings"].append(f"{session.name}: its transcript can't be read, so nobody knows whether the usage limit stopped it: {error}")
             return None
-        state = self.find_state(session)
+
+    def is_to_be_told(self, session: AgentSession) -> bool:
+        """Whether the usage limit stopped the session, and it wasn't told lately to go on."""
+        line, state = self.find_limit_line(session), self.find_state(session)
         if line is None or line == state.told_line:
-            return None
+            return False
         next_time = add_time(state.told_at, WAIT_BEFORE_TELLING_AGAIN)
         if next_time and self.now < next_time:
             self.output["waiting"][session.name] = (
                 f"the usage limit stopped it again after it was told at {state.told_at} to go on, and it is told again an hour after that"
             )
-            return None
-        return line
+            return False
+        return True
 
     def run_tmux(self, *arguments: str) -> str:
         try:
@@ -277,8 +282,8 @@ class ReconnectAndContinueRun:
                 self.output["reasons"].append(f"{session.name}: {error}")
             return None
 
-    def show_prompt(self, session: AgentSession) -> str | None:
-        return read_prompt(self.run_tmux("capture-pane", "-e", "-p", "-t", session.pane))
+    def show_screen(self, session: AgentSession) -> str:
+        return self.run_tmux("capture-pane", "-e", "-p", "-t", session.pane)
 
     def press(self, session: AgentSession, *keys: str) -> bool:
         self.run_tmux("send-keys", "-t", session.pane, *keys)
@@ -292,9 +297,10 @@ class ReconnectAndContinueRun:
                 return f"its status is {session.status}"
             if self.run_tmux("display-message", "-p", "-t", session.pane, "#{pane_in_mode}").strip() != "0":
                 return "its tmux pane is in a mode, such as scrolling back"
-            prompt = self.show_prompt(session)
+            screen = self.show_screen(session)
+            prompt = read_prompt(screen)
             if prompt is None:
-                return NO_PROMPT
+                return PROMPT_HIDDEN if len(screen.splitlines()) < SMALL_WINDOW_ROWS else NO_PROMPT
             return "something stands in its prompt, which the user may be writing" if prompt else ""
 
         obstacle = self.use_pane(session, find_obstacle)
@@ -317,7 +323,7 @@ class ReconnectAndContinueRun:
     def find_quiet(self, sessions: list[AgentSession]) -> list[AgentSession]:
         """Those whose prompt is empty now, after the wait that a second look needs."""
         quiet = [session for session in sessions if self.may_type(session)]
-        hidden = [session for session in sessions if self.output["waiting"].get(session.name) == NO_PROMPT and self.use_pane(session, self.enlarge_window)]
+        hidden = [session for session in sessions if self.output["waiting"].get(session.name) == PROMPT_HIDDEN and self.use_pane(session, self.enlarge_window)]
         if hidden:
             self.sleep(REDRAW_WAIT_S)
             for session in hidden:
@@ -343,7 +349,7 @@ class ReconnectAndContinueRun:
         def still_holds_line(session: AgentSession) -> bool:
             current = read_session(session.name, self.paths.sessions_folder)
             # Without a prompt, as while a menu is open, the line in the conversation above would pass for it.
-            return bool(current and current.status in STATUSES_WITHOUT_A_TURN) and is_same_text(self.show_prompt(session), lines[session])
+            return bool(current and current.status in STATUSES_WITHOUT_A_TURN) and is_same_text(read_prompt(self.show_screen(session)), lines[session])
 
         typed = []
         for session in lines:
@@ -406,45 +412,53 @@ class ReconnectAndContinueRun:
             return False
         return done.returncode == 0 and bool(done.stdout.strip())
 
-    def tell_to_go_on(self, limit_lines: dict[AgentSession, str]) -> None:
-        quiet = self.find_quiet(list(limit_lines))
-        if not quiet:
-            return
+    def was_limit_just_checked(self, sessions: list[AgentSession]) -> bool:
+        """Whether it is too early to ask again; if so, name the sessions in waiting."""
         next_check = add_time(self.state.limit_checked_at, WAIT_BETWEEN_LIMIT_CHECKS)
-        if next_check and self.now < next_check:
-            obstacle = f"the usage limit stopped it, and whether that is over was last checked at {self.state.limit_checked_at}, less than 5 minutes ago"
-        else:
-            obstacle = "" if self.is_limit_over() else "the usage limit stopped it and still holds"
-        if obstacle:
-            for session in quiet:
-                self.output["waiting"].setdefault(session.name, obstacle)
+        if not next_check or self.now >= next_check:
+            return False
+        reason = f"the usage limit stopped it, and whether that is over was last checked at {self.state.limit_checked_at}, less than 5 minutes ago"
+        self.name_waiting(sessions, reason)
+        return True
+
+    def name_waiting(self, sessions: list[AgentSession], reason: str) -> None:
+        for session in sessions:
+            self.output["waiting"].setdefault(session.name, reason)
+
+    def tell_to_go_on(self, stopped: list[AgentSession]) -> None:
+        quiet = self.find_quiet(stopped)
+        if not quiet or self.was_limit_just_checked(quiet):
             return
-        told, _ = self.type_lines(dict.fromkeys(quiet, read_prompt_file(GO_ON_PROMPT_FILE)))
+        if not self.is_limit_over():
+            self.name_waiting(quiet, "the usage limit stopped it and still holds")
+            return
+        # A message that came in meanwhile, as right after the reconnect, may have set the agent going already.
+        limit_lines = {session: line for session in quiet if (line := self.find_limit_line(session))}
+        told, _ = self.type_lines(dict.fromkeys(limit_lines, read_prompt_file(GO_ON_PROMPT_FILE)))
         for session in told:
             state = self.find_state(session)
             state.told_line, state.told_at = limit_lines[session], self.now.isoformat()
             self.output["continued"].append(session.name)
 
-    def plan(self, disconnected: list[AgentSession], limit_lines: dict[AgentSession, str]) -> None:
-        quiet = self.find_quiet(list(dict.fromkeys([*disconnected, *limit_lines])))
-        for session in filter(self.look_again, quiet):
-            if session in disconnected:
-                self.output["planned_actions"].append(f"connect {session.name} to Remote Control again")
-            if session in limit_lines:
-                self.output["planned_actions"].append(f"tell {session.name} to go on, if the usage limit is over")
+    def plan(self, disconnected: list[AgentSession], stopped: list[AgentSession]) -> None:
+        quiet = [session for session in self.find_quiet(list(dict.fromkeys([*disconnected, *stopped]))) if self.look_again(session)]
+        self.output["planned_actions"] += [f"connect {session.name} to Remote Control again" for session in quiet if session in disconnected]
+        to_tell = [session for session in quiet if session in stopped]
+        if not self.was_limit_just_checked(to_tell):
+            self.output["planned_actions"] += [f"tell {session.name} to go on, if the usage limit is over" for session in to_tell]
         self.output["changed"] = bool(self.output["planned_actions"])
 
     def act(self) -> None:
         sessions = self.list_sessions()
         self.forget_ended_sessions(sessions)
         disconnected = [session for session in sessions if self.needs_reconnect(session)]
-        limit_lines = {session: line for session in sessions if (line := self.find_untold_limit_line(session))}
+        stopped = [session for session in sessions if self.is_to_be_told(session)]
         try:
             if self.output["dry_run"]:
-                self.plan(disconnected, limit_lines)
+                self.plan(disconnected, stopped)
             else:
                 self.reconnect(disconnected)
-                self.tell_to_go_on(limit_lines)
+                self.tell_to_go_on(stopped)
         finally:
             self.give_sizes_back()
             if not self.output["dry_run"]:
@@ -497,7 +511,11 @@ def main(
         "Exit 0 if all went well, also if there was nothing to do or a session has to wait (see waiting); "
         "2 if something failed, such as three tries in a row to connect one session: see reasons.",
     )
-    parser.add_argument("--dry-run", action="store_true", help="only show what would be typed; type nothing, ask no model and write nothing")
+    parser.add_argument(
+        "--dry-run",
+        action="store_true",
+        help="only show what would be typed; type nothing, ask no model and write nothing. As in a real run, a window too small to show the prompt is enlarged for a moment",
+    )
     options = parser.parse_args(arguments)
     output = run_named_agents_reconnect_and_continue(
         paths or NamedAgentsReconnectAndContinuePaths(), datetime.now(UTC), dry_run=options.dry_run, run=run, sleep=sleep

@@ -356,7 +356,7 @@ def wait_until_ready_to_close(
         status = read_session_status(name, paths)
         if status in SESSION_BUSY_STATUSES or (status == SESSION_BACKGROUND_COMMAND_STATUS and had_new_turn and not ignores_background_command):
             return False
-        return not is_stopped_by_usage_limit(name, paths, transcripts)
+        return status is None or not is_stopped_by_usage_limit(name, paths, transcripts)  # None: the session is gone, and nothing will tell it to go on
 
     def stays_quiet(seconds: int) -> bool:
         for _ in range(seconds):
