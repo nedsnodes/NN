@@ -12,6 +12,7 @@ import sys
 from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 
+from nn.agent_systems.named_agents.named_agent_advisor_trial import gets_advisor_trial_line
 from nn.agent_systems.named_agents.named_agent_context_handoff_hook import is_coder
 from nn.agent_systems.named_agents.named_agent_github_app import (
     NAMED_AGENT_GITHUB_APP_VARIABLE,
@@ -95,7 +96,7 @@ def exec_named_agent_claude(
     first_prompt = build_named_agent_first_prompt(name, account, paths, session or SessionPlan(""), child_environment, run)
     system_prompt_addition = paths.standing_text(name)
     try:
-        write_named_agent_standing_text(name, paths)
+        write_named_agent_standing_text(name, paths, session.session_id if session else "")
     except (OSError, ValueError) as error:  # start_named_agent has warned its caller
         print_named_agent_start_note(f"standing text not written: {type(error).__name__}: {error}")
         system_prompt_addition = paths.instructions(name)
@@ -194,8 +195,9 @@ def build_named_agent_first_prompt(
         return build_session_handoff_note_fallback_prompt(name, session, note_file, opening, at_the_start, paths.instructions(name), provenance)
 
 
-def write_named_agent_standing_text(name: str, paths: NamedAgentStartPaths) -> bool:
-    return write_standing_text(name, paths.instructions(name), paths.shared_texts, paths.standing_text(name))
+def write_named_agent_standing_text(name: str, paths: NamedAgentStartPaths, session_id: str) -> bool:
+    with_advisor_trial_line = gets_advisor_trial_line(name, session_id, paths.nn_agents_config)
+    return write_standing_text(name, paths.instructions(name), paths.shared_texts, paths.standing_text(name), with_advisor_trial_line=with_advisor_trial_line)
 
 
 def read_keeps_claude_ai_plugins(name: str, config: Path) -> tuple[bool, str]:

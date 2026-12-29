@@ -73,6 +73,7 @@ from nn.agent_systems.named_agents.claude_json_folder_trust_and_onboarding_prese
     ClaudeJsonNotAJsonObjectError,
     write_claude_json_folder_trust_and_onboarding_presets,
 )
+from nn.agent_systems.named_agents.named_agent_advisor_trial import build_advisor_trial_record, read_is_advisor_trial_on
 from nn.agent_systems.named_agents.named_agent_github_app import NamedAgentGitHubAppError, named_agent_github_app_role, prepare_named_agent_github_app
 from nn.agent_systems.named_agents.named_agent_instructions_export import InstructionsExportError, export_named_agent_instructions
 from nn.agent_systems.named_agents.named_agent_park_helper_start import (
@@ -182,7 +183,8 @@ def start_named_agent(
     gets_start_docs, start_docs_warning = read_gets_start_docs(name, paths.nn_agents_config)
     result.gets_start_docs = gets_start_docs and not session.is_resume
     _, claude_ai_plugins_warning = read_keeps_claude_ai_plugins(name, paths.nn_agents_config)
-    result.warnings += filter(None, [start_docs_warning, claude_ai_plugins_warning])
+    _, advisor_trial_warning = read_is_advisor_trial_on(paths.nn_agents_config)
+    result.warnings += filter(None, [start_docs_warning, claude_ai_plugins_warning, advisor_trial_warning])
     try:
         result.automatic_park_wait_s = read_automatic_park_quiet_wait_s(name, session, paths.nn_agents_config)
     except NamedAgentParkError as error:
@@ -195,7 +197,7 @@ def start_named_agent(
     except InstructionsExportError as error:
         result.warnings.append(f"could not export {name}'s instructions doc, so {name} starts with {paths.instructions(name)} as it was: {error}")
     try:
-        result.standing_text_written = write_named_agent_standing_text(name, paths)
+        result.standing_text_written = write_named_agent_standing_text(name, paths, session.session_id)
     except (OSError, ValueError) as error:
         result.warnings.append(
             f"could not write {paths.standing_text(name)}, so {name} starts with {paths.instructions(name)} as its whole instructions: {error}"
@@ -248,8 +250,15 @@ def record_named_agent_session(name: str, session: SessionPlan, paths: NamedAgen
     try:
         write_session_record(paths.session_record(name), session)
         previous_session_id = session.previous_transcript.stem if session.previous_transcript else None
+        instructions, config = paths.instructions(name), paths.nn_agents_config
+        advisor_trial = {} if session.is_resume else build_advisor_trial_record(name, session.session_id, config, instructions)
         add_session_list_line(
-            paths.session_list(name), "start", session_id=session.session_id, resumed=session.is_resume, previous_session_id=previous_session_id
+            paths.session_list(name),
+            "start",
+            session_id=session.session_id,
+            resumed=session.is_resume,
+            previous_session_id=previous_session_id,
+            **advisor_trial,
         )
     except OSError as error:
         warning = (
