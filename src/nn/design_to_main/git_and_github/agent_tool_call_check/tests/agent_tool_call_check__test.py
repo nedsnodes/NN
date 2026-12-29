@@ -16,6 +16,7 @@ import pytest
 
 from nn.design_to_main.git_and_github.agent_tool_call_check import agent_tool_call_check
 from nn.design_to_main.git_and_github.agent_tool_call_check.agent_tool_call_check import check_call, transcript_search_reminder_or_none
+from nn.design_to_main.git_and_github.tests.missing_message__common import MESSAGES_CODE, MISSING, assert_no_message_missing
 
 ME = "tools_manager"
 OTHER = "pinfo_manager"
@@ -54,7 +55,9 @@ def refusal(home, shfmt):
     def check(command: str, cwd: str = MINE, agent: str | None = ME, environ: dict | None = None, hook_folder: str = "") -> str | None:
         environment = ({SESSION_NAME: agent} if agent is not None else {}) | (environ or {})
         call = {"tool_name": "Bash", "cwd": str(home / cwd), "tool_input": {"command": command}}
-        return check_call(call, home, environment, shfmt, hook_folder)
+        said = check_call(call, home, environment, shfmt, hook_folder)
+        assert_no_message_missing(said)
+        return said
 
     return check
 
@@ -397,7 +400,7 @@ def test_every_programs_settings_run_the_check(settings):
 def run_command(home, shfmt, tmp_path):
     """Run the check as an agent's program does: a process of its own, with the call on stdin."""
 
-    def run(call: dict | str, shfmt_program: str | None = shfmt, agent: str | None = ME, environ: dict | None = None) -> dict | None:
+    def run(call: dict | str, shfmt_program: str | None = shfmt, agent: str | None = ME, environ: dict | None = None, script: Path = SCRIPT) -> dict | None:
         programs = home / "programs"
         shutil.rmtree(programs, ignore_errors=True)
         programs.mkdir()
@@ -405,8 +408,10 @@ def run_command(home, shfmt, tmp_path):
             (programs / "shfmt").symlink_to(shfmt_program)
         environment = {"HOME": str(home), "PATH": str(programs)} | ({SESSION_NAME: agent} if agent else {}) | (environ or {})
         text = call if isinstance(call, str) else json.dumps(call)
-        done = subprocess.run([sys.executable, str(SCRIPT)], input=text, cwd=home, env=environment, capture_output=True, text=True, check=False)
+        done = subprocess.run([sys.executable, str(script)], input=text, cwd=home, env=environment, capture_output=True, text=True, check=False)
         assert done.returncode == 0
+        if script == SCRIPT:
+            assert_no_message_missing(done.stdout)
         return json.loads(done.stdout) if done.stdout else None
 
     return run
@@ -445,6 +450,15 @@ def test_agy_gets_a_refusal_it_understands(run_command, home, tool):
     shell = {"toolCall": {"name": tool, "args": {"CommandLine": "rm ~/NN/f", "Cwd": str(home / MINE)}}}
     answer = run_command(shell if tool == "run_command" else edit_call(tool, str(home / "NN/f"), str(home / MINE)))
     assert answer["decision"] == "deny" and answer["reason"]
+
+
+def test_without_the_messages_file_what_is_refused_stays_refused(run_command, home, tmp_path):
+    folder = tmp_path / "git_and_github"
+    shutil.copytree(SCRIPT.parent, folder / SCRIPT.parent.name, ignore=shutil.ignore_patterns("tests", "__pycache__"))
+    shutil.copy(SCRIPT.parents[1] / MESSAGES_CODE, folder)
+    for command in ("rm ~/NN/f", "git commit --no-verify -m x"):
+        answer = run_command(bash(home, command), script=folder / SCRIPT.parent.name / SCRIPT.name)["hookSpecificOutput"]
+        assert answer["permissionDecision"] == "deny" and MISSING in answer["permissionDecisionReason"]
 
 
 def test_an_allowed_call_prints_and_logs_nothing_and_the_check_never_runs_the_call(run_command, home):

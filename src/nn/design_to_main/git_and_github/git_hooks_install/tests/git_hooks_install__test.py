@@ -12,6 +12,7 @@ from pathlib import Path
 import pytest
 
 from nn.design_to_main.git_and_github.git_hooks_install.git_hooks_install import install_git_hooks, run_git_hooks_install_cli
+from nn.design_to_main.git_and_github.tests.missing_message__common import MESSAGES, MESSAGES_CODE, MISSING, assert_no_message_missing
 from nn.design_to_main.git_and_github.tests.scratch_repo_copy__common import copy_scratch_repos
 from nn.pinfo.directory_structure.path_rules.path_rules import GLOSSARY, ROSTER
 
@@ -52,7 +53,10 @@ class Machine:
         self.git(self.nn, "remote", "add", "origin", str(self.origin))
         (self.nn / CHECK).parent.mkdir(parents=True)
         shutil.copy(FOLDER / "git_hook_check.py", self.nn / CHECK)
+        for name in (MESSAGES_CODE, MESSAGES):
+            shutil.copy(FOLDER.parent / name, (self.nn / CHECK).parents[1] / name)
         (self.nn / "f").write_text("0\n")
+        (self.nn / ".gitignore").write_text("__pycache__/\n")  # as in the real repo, because the hooks' Python writes one
         self.git(self.nn, "add", ".")
         self.git(self.nn, "commit", "-qm", "first")
         self.git(self.nn, "push", "-q", "origin", "main")
@@ -62,6 +66,8 @@ class Machine:
         environment = {**os.environ, **environment} | ({SESSION_NAME: agent} if agent is not None else {})
         done = subprocess.run(["git", *arguments], cwd=cwd, env=environment, capture_output=True, text=True, errors="replace", check=False)
         assert done.returncode == 0 or not check, done.stderr
+        if (self.nn / CHECK).parents[1].joinpath(MESSAGES).exists():
+            assert_no_message_missing(done.stderr)
         return done
 
     def add_worktree(self, path: str, branch: str | None, start: str = "main") -> Path:
@@ -114,6 +120,7 @@ def install(capsys, *arguments: str) -> tuple[int, dict]:
     capsys.readouterr()
     code = run_git_hooks_install_cli([str(argument) for argument in arguments])
     printed = capsys.readouterr()
+    assert_no_message_missing(printed.out + printed.err)
     result = json.loads(printed.out)
     assert isinstance(result["reasons"], list) and "Traceback" not in printed.err
     if code:
@@ -1000,6 +1007,16 @@ def test_when_the_search_for_secrets_fails_the_push_is_refused(machine):
     (machine.nn / ".git/objects" / blob[:2] / blob[2:]).unlink()
     done = machine.push(f"{ME}/task", check=False)
     assert refused_for_a_secret(done) and "2.36" in done.stderr
+
+
+def test_without_the_messages_file_what_is_refused_stays_refused_and_no_secret_shows(machine):
+    (machine.nn / CHECK).parents[1].joinpath(MESSAGES).unlink()
+    done = machine.commit(machine.nn, check=False)
+    assert refused(done, "pre-commit") and done.returncode == 1 and MISSING in done.stderr
+    commit_files(machine, **{f"backup{SECRET}.json": SECRET})
+    for branch in (f"{ME}/task", f"{ME}/x{SECRET}", f"{OTHER}/x{SECRET}"):
+        done = machine.push(f"HEAD:refs/heads/{branch}", check=False)
+        assert refused_for_a_secret(done) and MISSING in done.stderr and not machine.remote(branch)
 
 
 def test_with_a_git_older_than_2_36_only_pushes_without_new_commits_go_through(machine, tmp_path):
