@@ -2,7 +2,7 @@ Owner: tools_manager
 
 Parent: [NN\_\_AA](../../../NN__AA.md)
 
-Read to change: [tools\_manager\_\_runbook](./docs/tools_manager__runbook.md)
+Read to change: [tools\_\_HLD](./docs/tools__HLD.md) · [tools\_manager\_\_runbook](./docs/tools_manager__runbook.md)
 
 ---
 
@@ -21,4 +21,4 @@ In the table, [python\_tooling\_\_HLD](./python_tooling/docs/python_tooling__HLD
 | [python\_tooling\_\_HLD](./python_tooling/docs/python_tooling__HLD.md) | uv, ruff, pytest and the hooks |
 | [browser\_use\_\_runbook](./browser_use/docs/browser_use__runbook.md) | How agents use a web browser |
 
-If you change our own tools, or review or test their code, start at [tools\_manager\_\_runbook](./docs/tools_manager__runbook.md): it has the rules for that, and a table of the pages on how our tools work.
+If you change our own tools, or review or test their code, start at [tools\_\_HLD](./docs/tools__HLD.md): it has the rules for that, and a table of the pages on how our tools work.
