@@ -257,7 +257,7 @@ def test_a_file_that_one_rule_moved_is_judged_once_by_a_rule_that_was_skipped(se
     monkeypatch.setattr(judging, "run_rule_set", run_or_skip)
     rule_sets = (later, *RULE_SETS)
     note = session.call(rule_sets=rule_sets)
-    assert "Moved" in note and "didn't judge" in note and not file.exists()
+    assert "Moved" in note and "didn't judge" not in note and not file.exists()
     assert f"{TOOLS}/sort_lines.py breaks a rule. Why later." in session.call(rule_sets=rule_sets) and session.call(rule_sets=rule_sets) == ""
 
 
@@ -311,7 +311,7 @@ def test_a_file_from_before_the_session_is_not_moved_later_either(made_home: Pat
     monkeypatch.setattr(changed_files_check_hook, "TIME_FOR_RULES_S", 0)
     session = Session(_copy_home(made_home, tmp_path))
     older = session.write(f"{TOOLS}/sort-lines.py")
-    assert "skipped" in session.call()
+    assert session.call() == "" and older.exists()
     monkeypatch.setattr(changed_files_check_hook, "TIME_FOR_RULES_S", 4)
     assert "It was not moved" in session.call() and older.exists()
 
@@ -610,7 +610,8 @@ def test_rule_sets_skipped_when_the_time_is_up_judge_the_files_at_the_next_call(
     monkeypatch.setattr(changed_files_check_hook, "TIME_FOR_RULES_S", 0.3)
     file = session.write(f"{TOOLS}/sort-lines.py")
     hanging = make_rule_set("while True:\n    pass")
-    assert "path_rules didn't judge your new files (skipped" in session.call(rule_sets=(hanging, *RULE_SETS)) and file.exists()
+    note = session.call(rule_sets=(hanging, *RULE_SETS))
+    assert f"the rules {hanging.name} didn't judge" in note and "path_rules didn't judge" not in note and file.exists()
     monkeypatch.setattr(changed_files_check_hook, "TIME_FOR_RULES_S", 5)
     assert "Moved" in session.call(rule_sets=(hanging, *RULE_SETS)) and not file.exists()
 
