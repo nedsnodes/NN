@@ -5,6 +5,7 @@ git runs for real on a test repo. claude and tmux are fakes that act as section 
 
 from __future__ import annotations
 
+import fcntl
 import json
 import os
 import re
@@ -12,7 +13,6 @@ import shutil
 import subprocess
 import sys
 import threading
-import time
 from collections.abc import Callable
 from dataclasses import replace
 from datetime import UTC, datetime
@@ -323,8 +323,8 @@ def compacted(world: World) -> tuple[str, ...]:
 
 
 def too_much_changed(world: World) -> tuple[str, ...]:
-    """About 300,000 tokens, which pass the limit only together with the 200,000 that the session holds."""
-    world.commit({"docs/big.md": "word " * 150_000})
+    """About 500,000 tokens, which pass the limit only together with the 200,000 that the session holds."""
+    world.commit({"docs/big.md": "word " * 250_000})
     return ()
 
 
@@ -341,7 +341,7 @@ def expired_cache(world: World) -> tuple[str, ...]:
         (other_instructions, "reading list changed"),
         (asked_to_rebuild, "--rebuild was given"),
         (compacted, "compacted"),
-        (too_much_changed, "past 400000"),
+        (too_much_changed, "past 600000"),
         (expired_cache, "cache of the warm session has expired"),
     ],
 )
@@ -456,10 +456,11 @@ def test_when_the_copy_of_a_diff_is_compacted_the_same_refresh_rebuilds(expert: 
     assert expert.ask("q")[1]["stale_files"] == [] and expert.resumed() == "session-3"
 
 
-def test_a_build_over_the_limit_warns_and_is_not_repeated(world: World) -> None:
-    world.build_tokens = 420_000
+@pytest.mark.parametrize("tokens, warns", [(580_000, False), (620_000, True)])
+def test_a_build_over_the_limit_warns_and_is_not_repeated(world: World, tokens: int, warns: bool) -> None:
+    world.build_tokens = tokens
     code, output = world.refresh()
-    assert code == 0 and any("past the 400000-token rebuild line" in warning for warning in output["warnings"])
+    assert (code, any("past the 600000-token rebuild line" in warning for warning in output["warnings"])) == (0, warns)
     assert world.refresh()[1]["output_state"] == "current" and len(world.commands) == 1
 
 
@@ -521,6 +522,40 @@ def test_keep_warm_calls_claude_only_for_two_hours_after_an_ask_and_never_refres
     expert.commit({"docs/rules.md": RULES + "More.\n"})
     assert keep_warm(239) == ("none", False)  # too late: the cache has expired
     assert ask(239) == "rebuild"
+
+
+def test_keep_warm_fetches_after_any_error_and_a_failed_fetch_changes_nothing_else(expert: World) -> None:
+    newest = expert.commit({"src/unlisted.md": "# Changed\n"})
+
+    def keep_warm(fetch_works: bool) -> tuple[int, dict[str, Any], str]:
+        """The exit code, the output, and all reasons. The clone's origin/main starts one commit behind, and is newest if the fetch worked."""
+        expert.git("update-ref", "refs/remotes/origin/main", "HEAD~1")
+        expert.git("remote", "set-url", "origin", str(expert.origin if fetch_works else expert.folder / "nowhere"))
+        code, output = expert.refresh("--keep_warm")
+        assert (expert.git("rev-parse", "origin/main") == newest) is fetch_works
+        return code, output, " ".join(output["reasons"])
+
+    def result(output: dict[str, Any]) -> list[Any]:
+        return [output[field] for field in ("action", "why", "changed", "cost_usd")]
+
+    expert.ask("q")
+    expert.clock += 45 * 60
+    expert.fails = "copy"
+    for fetch_works in (True, False):
+        code, output, reasons = keep_warm(fetch_works)
+        assert (code, output["changed"], "next ask rebuilds" in reasons, "fetch" in reasons) == (2, False, True, not fetch_works)
+    expert.fails = None
+    code, renewed, reasons = keep_warm(fetch_works=False)
+    assert (code, renewed["action"], renewed["changed"], "fetch" in reasons) == (2, "keep_warm", True, True)
+    code, not_due, _ = keep_warm(fetch_works=False)
+    assert (code, not_due["action"]) == (2, "none")  # the call before renewed the cache, though its fetch failed
+    code, output, _ = keep_warm(fetch_works=True)
+    assert (code, result(output)) == (0, result(not_due))
+    expert.clock += 45 * 60
+    code, output, _ = keep_warm(fetch_works=True)
+    assert (code, output["action"], output["cost_usd"]) == (0, "keep_warm", renewed["cost_usd"])
+    (expert.home / "state.json").write_text("{")
+    assert keep_warm(fetch_works=True)[0] == 2
 
 
 @pytest.mark.parametrize("rebuild", [True, False])
@@ -739,7 +774,9 @@ def test_an_ask_refreshes_first_and_if_that_fails_the_old_session_answers(expert
 
 
 @pytest.mark.parametrize("cause, action", [("no session", "rebuild"), ("changed files", "diff"), ("expired cache", "rebuild")])
-def test_of_two_asks_at_once_only_one_refreshes_and_both_answer_from_the_new_session(world: World, cause: str, action: str) -> None:
+def test_of_two_asks_at_once_only_one_refreshes_and_both_answer_from_the_new_session(
+    world: World, monkeypatch: pytest.MonkeyPatch, cause: str, action: str
+) -> None:
     if cause != "no session":
         world.refresh()
     if cause == "changed files":
@@ -753,11 +790,26 @@ def test_of_two_asks_at_once_only_one_refreshes_and_both_answer_from_the_new_ses
             ["q"], paths=world.paths, run=world.run, environment={}, spawn=world.spawn, now=lambda: datetime.fromtimestamp(world.clock, UTC)
         )
 
-    second = threading.Thread(target=ask)
+    second = threading.Thread(target=ask, daemon=True)
+    met_the_lock = threading.Event()
+    real_flock = fcntl.flock
+
+    def watched_flock(file: Any, operation: int) -> None:
+        """Tells when the second ask finds the lock held: a call that doesn't wait then fails, and one that waits doesn't return."""
+        if threading.current_thread() is second and operation in (fcntl.LOCK_EX, fcntl.LOCK_SH):
+            met_the_lock.set()
+        try:
+            real_flock(file, operation)
+        except BlockingIOError:
+            if threading.current_thread() is second:
+                met_the_lock.set()
+            raise
+
+    monkeypatch.setattr(fcntl, "flock", watched_flock)
 
     def ask_again() -> None:
         second.start()
-        time.sleep(0.5)  # time for the second ask to find that a refresh runs
+        assert met_the_lock.wait(timeout=30)
 
     world.during_call = ask_again  # the first call is the refresh of the first ask
     ask()
