@@ -31,9 +31,10 @@ from typing import Any, Literal
 
 from nn.agent_systems.agent_memory.user_decision_check.user_decision_messages import UserMessage, find_new_user_messages
 from nn.agent_systems.mini_agents.mini_agent_start.mini_agent_start import MINI_AGENT_START_MODULE, NN_GDOCS_DEFAULT_BIN, read_mini_agent_setup
-from nn.agent_systems.named_agents.named_agent_session_dialog import PACIFIC, replace_private_file
+from nn.agent_systems.named_agents.named_agent_session_dialog import PACIFIC
 from nn.agent_systems.named_agents.named_agent_session_record import find_claude_project_folder
 from nn.agent_systems.named_agents.send_named_agent_message import run_send_named_agent_message
+from nn.common.atomic_file_write__common import write_file_atomically
 from nn.common.command_frame__common import COULD_NOT_ANSWER_EXIT_CODE, ToolArgumentParser, print_tool_output
 from nn.common.external_tool_wrapper__common import read_external_tool_input
 from nn.common.json_file__common import append_json_line
@@ -181,7 +182,7 @@ def update_docs_folder(paths: UserDecisionCheckPaths, folder_id: str, run: Runne
         entry = {"file": f"{title.replace('/', '_')}.md", "modified_time": file["modifiedTime"]}
         if old_index.get(doc_id) != entry:
             try:
-                replace_private_file(paths.docs_folder / entry["file"], nn_gdocs("read", doc_id)["text"])
+                write_file_atomically(paths.docs_folder / entry["file"], nn_gdocs("read", doc_id)["text"], 0o600)
             except NnGdocsError as error:
                 warnings.append(f"{title} can't be read, so its old copy, if there is one, was used: {error}")
                 entry = old_index.get(doc_id)
@@ -193,7 +194,7 @@ def update_docs_folder(paths: UserDecisionCheckPaths, folder_id: str, run: Runne
     for doc in paths.docs_folder.iterdir():
         if doc.name not in current:
             doc.unlink()
-    replace_private_file(index_file, json.dumps(index, indent=1) + "\n")
+    write_file_atomically(index_file, json.dumps(index, indent=1) + "\n", 0o600)
     return DocsCopy(paths.docs_folder, drive_owners, warnings)
 
 
@@ -289,7 +290,7 @@ class DailyCheck:
     output: dict[str, Any]
 
     def save_state(self) -> None:
-        replace_private_file(self.paths.state_file, json.dumps(self.state, indent=1) + "\n")
+        write_file_atomically(self.paths.state_file, json.dumps(self.state, indent=1) + "\n", 0o600)
         self.output["changed"] = True
 
     def record_success(self, tried: AgentTry) -> None:

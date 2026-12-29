@@ -1,7 +1,7 @@
 """Store a new personal token of an agent family's GitHub account on this machine, once GitHub shows that it works.
 
 The user makes the token on GitHub and runs this on the Mac with --also_on, which stores it on ned-box too, by running
-this tool there over ssh (github_accounts_and_tokens__HLD, section 5).
+this tool there over ssh (identity_and_security_manager__runbook, "When a Family Account's Token Must Be Replaced").
 No agent runs it, except with --check, which reads no token aloud: it lists what on this machine still uses another
 token of the account, so that the user knows when the old one can be deleted on GitHub.
 
@@ -20,13 +20,13 @@ import re
 import stat
 import subprocess
 import sys
-import tempfile
 import urllib.error
 import urllib.request
 from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
+from nn.common.atomic_file_write__common import write_file_atomically
 from nn.identity_and_security.github_token_mint.github_token_mint import GITHUB_API_TIMEOUT_S, GITHUB_API_URL, GITHUB_ORGANIZATION
 from nn.identity_and_security.github_tokens__common import GITHUB_CREDENTIAL_VARIABLES
 
@@ -142,16 +142,7 @@ def read_token_file(path: Path) -> str | None:
 
 def write_token_file(path: Path, token: str) -> None:
     """Replace the file whole, readable by its owner only. A link stays a link: the file it points to is replaced."""
-    target = path.resolve()
-    target.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
-    descriptor, temporary_name = tempfile.mkstemp(prefix=f".{target.name}.", dir=target.parent)
-    try:
-        with os.fdopen(descriptor, "w", encoding="utf-8") as handle:
-            handle.write(token)
-        os.replace(temporary_name, target)
-    except BaseException:
-        Path(temporary_name).unlink(missing_ok=True)
-        raise
+    write_file_atomically(path.resolve(), token, 0o600)
 
 
 def run_gh(arguments: Sequence[str], run: Runner, environment: Mapping[str, str], token: str | None = None) -> subprocess.CompletedProcess:

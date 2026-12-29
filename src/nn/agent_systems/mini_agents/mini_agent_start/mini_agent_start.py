@@ -45,15 +45,16 @@ import re
 import secrets
 import subprocess
 import sys
-import tempfile
 import time
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, replace
 from datetime import datetime
 from pathlib import Path, PurePosixPath
-from typing import Literal, NoReturn, get_args
+from typing import Literal, get_args
 
 from nn.agent_systems.mini_agents.mini_agent_run_log__common import log_mini_agent_run
+from nn.common.atomic_file_write__common import write_file_atomically
+from nn.common.command_frame__common import ToolArgumentParser
 from nn.common.external_tool_wrapper__common import (
     EXTERNAL_TOOL_EXIT_CODES,
     ExternalToolTypeError,
@@ -67,7 +68,8 @@ MINI_AGENT_START_TOOL_NAME = "mini_agent_start"
 MINI_AGENT_START_MODULE = "nn.agent_systems.mini_agents.mini_agent_start"
 MINI_AGENT_PACK_DIR = Path.home() / ".local" / "state" / "nn-agents" / "mini-agent-packs"
 MINI_AGENT_DEFAULT_TIMEOUT_S = 900
-MINI_AGENT_KIND_PATTERN = re.compile(r"[a-z0-9][a-z0-9-]*")
+# No two underscores in a row and none at the end, because the pack's file is called KIND__SHA256.txt.
+MINI_AGENT_KIND_PATTERN = re.compile(r"[a-z0-9](?:_?[a-z0-9-])*")
 MiniAgentEffort = Literal["low", "medium", "high", "xhigh", "max"]  # claude --effort's levels
 MINI_AGENT_EFFORTS = get_args(MiniAgentEffort)
 CLAUDE_CACHE_TTL_VARIABLE = "CLAUDE_CODE_PROMPT_CACHE_TTL"
@@ -182,7 +184,10 @@ def read_mini_agent_setup(path: Path) -> MiniAgentSetup:
     except ExternalToolTypeError as exc:
         raise MiniAgentStartError(f"setup {path}: {exc}") from exc
     if not MINI_AGENT_KIND_PATTERN.fullmatch(setup.kind):
-        raise MiniAgentStartError(f"setup {path}: kind must be lowercase letters, digits and hyphens, got {setup.kind!r}")
+        raise MiniAgentStartError(
+            f"setup {path}: kind {setup.kind!r} can't be used. Write it in lower-case letters a to z, digits, hyphens and underscores only. "
+            "It must begin with a letter or a digit, must not end with an underscore, and must not have two underscores in a row"
+        )
     model_problem = check_mini_agent_model(setup.model)
     if model_problem:
         raise MiniAgentStartError(f"setup {path}: {model_problem}")
@@ -244,23 +249,6 @@ def build_claude_command(setup: MiniAgentSetup, pack_file: Path) -> list[str]:
     return cmd
 
 
-def _write_mini_agent_file_atomically(path: Path, text: str) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    with tempfile.NamedTemporaryFile("w", dir=path.parent, prefix=f".{path.name}.", delete=False, encoding="utf-8") as tf:
-        temp_path = Path(tf.name)
-        try:
-            tf.write(text)
-        except BaseException:
-            tf.close()
-            temp_path.unlink(missing_ok=True)
-            raise
-    try:
-        os.replace(temp_path, path)
-    except BaseException:
-        temp_path.unlink(missing_ok=True)
-        raise
-
-
 def parse_mini_agent_answer(result_text: str) -> dict | None:
     """Return the answer's JSON object with a non-blank output_state: from the last fenced block that has one, else the whole text."""
     fenced = re.findall(r"```(?:json)?[ \t]*\n(.*?)\n[ \t]*```", result_text, flags=re.DOTALL | re.IGNORECASE)
@@ -288,7 +276,7 @@ def run_mini_agent_job(
     """Run claude once on the pack and brief; return the answer record (never raises for a claude failure)."""
     pack_file = pack_dir / f"{setup.kind}__{pack.sha256}.txt"
     if not pack_file.exists():
-        _write_mini_agent_file_atomically(pack_file, pack.text)
+        write_file_atomically(pack_file, pack.text, 0o600)
     record: dict = {"kind": setup.kind, "model": setup.model, "pack_sha256": pack.sha256, "pack_file": str(pack_file)}
     t0 = clock()
     try:
@@ -389,20 +377,12 @@ def build_mini_agent_tmux_command(args: argparse.Namespace, session: str, python
     ]
 
 
-class MiniAgentStartArgumentParser(argparse.ArgumentParser):
-    """argparse, with its error line starting with the tool's name."""
-
-    def error(self, message: str) -> NoReturn:
-        self.print_usage(sys.stderr)
-        self.exit(2, f"{MINI_AGENT_START_TOOL_NAME}: error: {message}\n")
-
-
 def build_mini_agent_start_parser() -> argparse.ArgumentParser:
-    p = MiniAgentStartArgumentParser(
+    p = ToolArgumentParser(
+        tool_name=MINI_AGENT_START_TOOL_NAME,
         prog=MINI_AGENT_START_TOOL_NAME,
         description="Exit 0 if the mini-agent answered (with --detach: if its job started), 2 if its answer was unparsed or on any error. "
         "Runs one read-only mini-agent job (context pack + task brief) in an isolated headless claude.",
-        allow_abbrev=False,
     )
     p.add_argument("setup", type=Path, help="NODE__mini_agent_setup.json setup")
     p.add_argument("--brief-file", type=Path, required=True, help="the task brief (stdin for claude)")
@@ -450,7 +430,7 @@ def run_mini_agent_start_cli(
 def _write_answer_file(answer_file: Path, result: dict) -> None:
     """Write the answer file, whatever the outcome; if that fails, turn result into an error."""
     try:
-        _write_mini_agent_file_atomically(answer_file, json.dumps(result, indent=2) + "\n")
+        write_file_atomically(answer_file, json.dumps(result, indent=2) + "\n", 0o600)
         result["answer_file"] = str(answer_file)
     except OSError as exc:
         if result["output_state"] != "error":

@@ -2,7 +2,9 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 import subprocess
+from collections.abc import Callable
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -51,7 +53,13 @@ class FakeRunner:
 
 
 def _run(
-    tmp_path: Path, runner: FakeRunner, capsys, *extra: str, setup: Path | None = None, brief: Path | None = None, cwd: Path | None = None
+    tmp_path: Path,
+    runner: Callable[..., subprocess.CompletedProcess],
+    capsys,
+    *extra: str,
+    setup: Path | None = None,
+    brief: Path | None = None,
+    cwd: Path | None = None,
 ) -> tuple[int, dict]:
     setup = setup or _setup(tmp_path)
     brief = brief or _brief(tmp_path)
@@ -89,7 +97,7 @@ def test_pack_is_byte_stable_and_changes_with_its_files(tmp_path: Path) -> None:
 @pytest.mark.parametrize(
     ("over", "needle"),
     [
-        ({"kind": "Code Review"}, "kind must be"),
+        *(({"kind": kind}, rf"(?<![\w-]){kind}(?![\w-])") for kind in ("page__test", "page_", "_page", "Code Review")),
         ({"model": ""}, "model must be"),
         ({"files": ["AGENTS.md", " "]}, "files"),
         ({"model": "--dangerously-skip-permissions"}, "must not start with '-'"),
@@ -105,9 +113,10 @@ def test_pack_is_byte_stable_and_changes_with_its_files(tmp_path: Path) -> None:
         ({"files": ["docs/../../x.md"]}, "with no '..'"),
     ],
 )
-def test_setup_rejects_bad_fields(tmp_path: Path, over: dict, needle: str) -> None:
-    with pytest.raises(MiniAgentStartError, match=needle):
-        read_mini_agent_setup(_setup(tmp_path, **over))
+def test_setup_rejects_bad_fields(tmp_path: Path, capsys, over: dict, needle: str) -> None:
+    runner = FakeRunner()
+    code, out = _run(tmp_path, runner, capsys, setup=_setup(tmp_path, **over))
+    assert code == 2 and re.search(needle, out["reasons"][0]) and runner.calls == []
 
 
 def test_setup_rejects_bad_json_and_missing_file(tmp_path: Path) -> None:
@@ -181,7 +190,7 @@ def test_answered_writes_answer_file_and_feeds_brief_on_stdin(
     if callers_cache_ttl:
         monkeypatch.setenv("CLAUDE_CODE_PROMPT_CACHE_TTL", callers_cache_ttl)
     runner = FakeRunner(stdout=claude_output('{"output_state": "approve", "findings": []}'))
-    code, out = _run(tmp_path, runner, capsys, setup=_setup(tmp_path, files=files, cache_ttl=cache_ttl))
+    code, out = _run(tmp_path, runner, capsys, setup=_setup(tmp_path, kind="cold-read_2", files=files, cache_ttl=cache_ttl))
     assert (code, out["state"], out["output_state"]) == (0, "pass", "answered") and out["answer"]["output_state"] == "approve"
     saved = json.loads((tmp_path / "answer.json").read_text(encoding="utf-8"))
     assert (saved["state"], saved["output_state"]) == ("pass", "answered")
@@ -191,7 +200,7 @@ def test_answered_writes_answer_file_and_feeds_brief_on_stdin(
     assert kwargs["env"]["CLAUDE_CODE_PROMPT_CACHE_TTL"] == (cache_ttl or "5m")
     pack_file = Path(cmd[cmd.index("--system-prompt-file") + 1])
     pack = pack_file.read_text(encoding="utf-8")
-    assert pack.startswith("You are a mini-agent of kind code-review.") and ("Always use worktrees." in pack) is bool(files)
+    assert ("Always use worktrees." in pack) is bool(files)
 
 
 def test_answered_keeps_the_reply_text_before_the_json_block(tmp_path: Path, capsys) -> None:
@@ -347,29 +356,15 @@ def test_detach_reports_tmux_failures(tmp_path: Path, capsys, runner: FakeRunner
     assert code == 2 and needle in out["reasons"][0]
 
 
-def test_answer_file_write_failure_keeps_the_answer(tmp_path: Path, capsys, monkeypatch) -> None:
-    def fail(path: Path, text: str) -> None:
-        if path.name == "answer.json":
-            raise PermissionError("read-only folder")
-        return real(path, text)
+def test_answer_file_write_failure_keeps_the_answer(tmp_path: Path, capsys) -> None:
+    def runner(command: list[str], **_) -> subprocess.CompletedProcess:
+        (tmp_path / "answer.json").mkdir()  # a folder is in the way when the answer is written
+        return subprocess.CompletedProcess(command, 0, claude_output('{"output_state": "approve"}'), "")
 
-    real = mas._write_mini_agent_file_atomically
-    monkeypatch.setattr(mas, "_write_mini_agent_file_atomically", fail)
-    runner = FakeRunner(stdout=claude_output('{"output_state": "approve"}'))
     code, out = _run(tmp_path, runner, capsys)
     assert (code, out["state"], out["output_state"]) == (2, "no_answer", "error") and out["job_output_state"] == "answered"
     assert out["answer"] == {"output_state": "approve"} and out["cost_usd"] == 0.02 and "answer_file" not in out
     assert "could not write answer file" in out["reasons"][0] and "save it from here" in out["reasons"][0]
-
-
-def test_atomic_write_removes_its_temp_file_on_failure(tmp_path: Path, monkeypatch) -> None:
-    def boom(src, dst) -> None:
-        raise OSError("disk full")
-
-    monkeypatch.setattr(mas.os, "replace", boom)
-    with pytest.raises(OSError, match="disk full"):
-        mas._write_mini_agent_file_atomically(tmp_path / "a.json", "{}")
-    assert list(tmp_path.iterdir()) == []
 
 
 def test_every_stderr_line_starts_with_the_tool_name(tmp_path: Path, capsys) -> None:

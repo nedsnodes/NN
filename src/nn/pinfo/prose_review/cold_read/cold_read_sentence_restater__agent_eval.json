@@ -1,7 +1,7 @@
 {
   "setup": "src/nn/pinfo/prose_review/cold_read/cold_read__mini_agent_setup.json",
   "brief_files": [
-    "src/nn/pinfo/prose_review/cold_read/cold_read_fast_clarify__prompt.md"
+    "src/nn/pinfo/prose_review/cold_read/cold_read_sentence_restater__prompt.md"
   ],
   "cases": [
     {

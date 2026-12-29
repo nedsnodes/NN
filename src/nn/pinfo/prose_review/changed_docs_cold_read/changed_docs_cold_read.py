@@ -20,7 +20,7 @@ changed_docs_cold_read_left_out.json names the docs that it never reads. It also
 folders temp and archived, tests' docs, and each doc whose owner hasn't recorded yet what they took of its last findings.
 
 The owner gets only findings that are worth a look: none on text that hasn't changed since the last read, or for a full read since the last
-full one (except from writing-guide, which looks at the page as a whole), none on its header (with the same exception), no "Bad name" findings,
+full one (except from writing_guide, which looks at the page as a whole), none on its header (with the same exception), no "Bad name" findings,
 and none that say a link is missing, because readers see a doc's text without its links. After the fixes the owner runs record_taken. If it
 took any, that also makes the doc's text as it is then the text that later changes are counted from, so that the fixes don't make the doc due
 again. After a full read it also records the read in Drive. If there was nothing to send, run does that. record_taken also works while a run
@@ -53,13 +53,8 @@ from nn.common.nn_gdocs_run__common import NnGdocsError, run_nn_gdocs
 from nn.common.prompt_file__common import read_prompt_file
 from nn.pinfo.docs_system.comment_thread_sweep.unanswered_comments import find_recipient
 from nn.pinfo.docs_system.documentation_expert.documentation_expert_shared import hold_lock
-from nn.pinfo.prose_review.cold_read.run_cold_read.run_cold_read import (
-    COMMENT_START,
-    FAST_READER,
-    SECOND_FAST_READER,
-    WRITING_GUIDE_READER,
-    find_last_full_read,
-)
+from nn.pinfo.prose_review.cold_read.run_cold_read.doc_change_list_build import COMMENT_START, WRITING_GUIDE_READER
+from nn.pinfo.prose_review.cold_read.run_cold_read.run_cold_read import FAST_READER, SECOND_FAST_READER, find_last_full_read
 
 TOOL_NAME = "changed_docs_cold_read"
 COMMAND = f"uv run --project ~/NN python -m nn.pinfo.prose_review.{TOOL_NAME}"

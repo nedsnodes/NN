@@ -1,4 +1,4 @@
-"""Find the open, unblocked tasks in agent_tasks__list, best NN_savings-to-NN_cost ratio first (agent_tasks__HLD §2, §4).
+"""Find the open, unblocked tasks in agent_tasks__list, best NN_savings-to-NN_cost ratio first (agent_tasks__runbook, Picking a Task).
 
 Plain code, no model. It reads the Drive doc agent_tasks__list with `nn-gdocs read`, parses its one task
 table, and prints one JSON object listing the tasks that are open (not $agent_task_done or
@@ -6,7 +6,7 @@ $agent_task_dropped) and unblocked (every #blocked_by task is done or dropped, o
 because the rows of finished tasks are deleted). The reserved blocker IDs user, meaning "waits on the user's answer",
 and event, meaning "waits on what the row's next step names", always block. So do a date and a pull request: once nothing
 in the cell blocks any more, agent_task_waits_check sets it to none. It lists the tasks of every owner, only those of
-one --owner, or only those --pickable-by one named agent may take (agent_tasks__HLD §4: its
+one --owner, or only those --pickable-by one named agent may take (agent_tasks__runbook, Picking a Task: its
 own rows, plus unclaimed rows at $agent_task_priced or later whose ratio passes: above 4 if either price is an
 estimate, marked "about", and at least 1.5 if neither is). Blockers are resolved against the whole table before the
 owner filter, so a task blocked by another owner's task stays blocked. Order: priced tasks by NN_savings/NN_cost ratio descending, ties broken by
@@ -55,10 +55,10 @@ AGENT_TASK_STATES = (
 AGENT_TASK_CLOSED_STATES = ("agent_task_done", "agent_task_dropped")
 AGENT_TASK_MAYBE_UNPRICED_STATES = ("agent_task_proposed", *AGENT_TASK_CLOSED_STATES)  # done: a small job that only waited has no price
 AGENT_TASK_UNCLAIMED_OWNER = "unclaimed"
-# Reserved #blocked_by IDs (agent_tasks__HLD §2), which always block and are never task IDs: "waits on the user's answer",
+# Reserved #blocked_by IDs (agent_tasks__runbook, The Task Record), which always block and are never task IDs: "waits on the user's answer",
 # and "waits on something else outside the table, such as another agent's work".
 AGENT_TASK_RESERVED_BLOCKERS = ("user", "event")
-# The ratio that an unclaimed row needs to be taken unasked (agent_tasks__HLD §2). With an estimate it must be above 4: the
+# The ratio that an unclaimed row needs to be taken unasked (agent_tasks__runbook, The Cost-Benefit Line). With an estimate it must be above 4: the
 # task is then still worth doing if the savings turn out to be half as much and the cost twice as much.
 AGENT_TASK_PICK_ESTIMATE_RATIO_ABOVE = Decimal(4)
 AGENT_TASK_PICK_MEASURED_MIN_RATIO = Decimal("1.5")

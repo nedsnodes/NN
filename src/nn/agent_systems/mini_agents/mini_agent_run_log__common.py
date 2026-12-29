@@ -9,7 +9,6 @@ Claude's code reviews aren't in it: the merge gate's review log has them.
 from __future__ import annotations
 
 import functools
-import json
 import os
 import sys
 import time
@@ -17,6 +16,7 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
+from nn.common.json_file__common import append_json_line
 from nn.common.program_run_log__common import RUN_VARIABLE, SESSION_VARIABLE, checkout_of_the_code, split_command_line, who_started_it
 
 MINI_AGENT_RUNS_FOLDER = ".local/state/NN_logs/agent_systems/mini_agent_runs"
@@ -43,9 +43,7 @@ def write_mini_agent_run(record: dict[str, Any], effort: str | None, seconds: fl
         "checkout": checkout_of_the_code(),
     }
     file = Path.home() / MINI_AGENT_RUNS_FOLDER / time.strftime("%Y-%m-%d.jsonl", now)
-    file.parent.mkdir(parents=True, exist_ok=True)
-    with file.open("a", encoding="utf-8") as log:
-        log.write(json.dumps(line) + "\n")
+    append_json_line(file, line)
 
 
 def log_mini_agent_run[**P](run_job: Callable[P, dict[str, Any]]) -> Callable[P, dict[str, Any]]:

@@ -94,7 +94,7 @@ class Home:
 
     def save_snapshot(self, doc="DOC1", session="s1", read_at=READ_AT, **more):
         record = {"doc_id": doc, "title": "Some page", "read_at": read_at, "revision_id": "R0", "text": "Text as read.", "session_id": session}
-        record |= {"readers": ["defect-hunt"], "models": ["some-model"], "context": "minimal", **more}
+        record |= {"readers": ["defect_hunt"], "models": ["some-model"], "context": "minimal", **more}
         (self.snapshots / f"{doc}.json").write_text(json.dumps(record), encoding="utf-8")
         return record
 
@@ -646,6 +646,7 @@ def test_the_hook_updates_a_snapshot_that_run_cold_read_saved(home, monkeypatch,
         "output_state": "never",
         "doc_id": "DOC1",
         "document_id": "DOC1",
+        "tab_id": "t.0",
         "title": "T",
         "revision_id": "R",
         "text": "Text as read.",
@@ -660,6 +661,7 @@ def test_the_hook_updates_a_snapshot_that_run_cold_read_saved(home, monkeypatch,
             nn_gdocs_bin=Path("/fake/nn-gdocs"),
             pack_dir=home.path / "packs",
             snapshots_dir=home.snapshots,
+            rounds_log=home.path / "cold_read_rounds.jsonl",
         )
         assert code == 0
     before = home.snapshot()
