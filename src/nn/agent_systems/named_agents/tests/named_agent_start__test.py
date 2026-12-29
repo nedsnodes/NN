@@ -1023,7 +1023,7 @@ NO_UNUSED_TOOLS = {
     "disableClaudeAiConnectors": True,
     "disableWorkflows": True,
     "disableBundledSkills": True,
-    "permissions": {"deny": ["ReportFindings", "ScheduleWakeup"]},
+    "permissions": {"deny": ["ReportFindings", "ScheduleWakeup", "Agent(Plan)", "Agent(statusline-setup)"]},
 }
 NO_ARTIFACTS = {"disableArtifact": True}
 
@@ -1066,21 +1066,30 @@ def test_claude_gets_the_token_and_drive_folder_in_its_environment_only(launch):
     assert not any(TOKEN in part for part in command)
 
 
-def test_claude_gets_the_environment_given_and_only_the_promised_changes(box, launch):
+@pytest.mark.parametrize("is_resume", [False, True], ids=["new", "resumed"])
+@pytest.mark.parametrize("agent_name", [NAME, "trial_coder", "nn-leader"])
+def test_claude_gets_the_environment_given_and_only_the_promised_changes(box, launch, agent_name, is_resume):
+    def read_environment(given):
+        return launch(environment=given, session=SessionPlan(NEW_ID, is_resume=is_resume))[1]
+
     given = {"PATH": "/bin", "KEPT": "yes"}
+    state_folder = box.start_paths.state_folder
     promised = {
         **given,
         "GH_TOKEN": TOKEN,
-        "NN_AGENT_NAME": NAME,
+        "NN_AGENT_NAME": agent_name,
         "IS_DEMO": "1",
         "NN_GDOCS_DEFAULT_FOLDER": "FOLDER",
-        "CLAUDE_CODE_TMPDIR": str(box.start_paths.state_folder / "claude_tmp" / NAME),
+        "NN_GDOCS_ACCOUNT": "claude",
+        "AGENT_STATE": str(state_folder / agent_name),
+        "CLAUDE_CODE_TMPDIR": str(state_folder / "claude_tmp" / agent_name),
     }
-    assert launch(environment=given)[1] == promised
-    assert launch(environment={**given, "NN_AGENT_NAME": "another_agent"})[1] == promised
+    assert read_environment(given) == promised
+    of_another_agent = {"NN_AGENT_NAME": "another_agent", "NN_GDOCS_ACCOUNT": "agy", "AGENT_STATE": str(state_folder / "another_agent")}
+    assert read_environment({**given, **of_another_agent}) == promised
     folder = box.start_paths.nn_gdocs_bin_folder
     folder.mkdir()
-    assert launch(environment=given)[1] == {**promised, "PATH": f"{folder}:/bin"}
+    assert read_environment(given) == {**promised, "PATH": f"{folder}:/bin"}
 
 
 GIVEN_TOKENS = {variable: "github_pat_given" for variable in GITHUB_TOKEN_VARIABLES}
