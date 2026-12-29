@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import shutil
 import subprocess
 from collections.abc import Callable
@@ -14,6 +15,7 @@ from typing import Any
 import pytest
 
 from nn.operations.maintenance.maintenance_jobs_check.maintenance_jobs_check import CheckPaths, run_maintenance_jobs_check_cli
+from nn.operations.maintenance.repeated_code_find.repeated_code_find import run_repeated_code_find_cli
 from nn.operations.maintenance.tests.command_output__common import read_command_output
 
 SENDER_MODULE = "nn.agent_systems.named_agents.send_named_agent_message"
@@ -24,7 +26,55 @@ WEEK_OF_HOURS = 7 * 24
 
 # What ssh and rsync print between the JSON lines of the Mac's logs, one line of it not valid UTF-8 (surrogateescape).
 NOISE = ("2026-12-28 08:00:00 rsync exit 255", "\udcff\udcfe")
+ROUND_FOR_TESTS = "repeated_code_find list --tests"  # the command that only the problem for test_systems_manager gives
 CUT_OFF = '{"output_state": "pu'  # half a line, which does harm only after the line that counts
+
+
+# Three functions with nothing in common. Every two copies of one are a repeat, and what all its copies share is one more: a block.
+FUNCTIONS = {
+    "orders": """
+    total = 0
+    count = 0
+    for order in given:
+        if order.paid:
+            total += order.amount
+            count += 1
+        else:
+            report_unpaid(order, level=2)
+    average = total / max(count, 1)
+    if average > 100:
+        average = round(average, 2)
+    save_report(total, average)
+    return total
+""",
+    "settings": """
+    settings = {}
+    with given.open() as file:
+        for line in file:
+            name, _, value = line.partition("=")
+            if not value:
+                raise ValueError(line)
+            while name.startswith(" "):
+                name = name[1:]
+            settings[name] = value
+    settings.setdefault("color", "red")
+    del settings["old"]
+    return settings
+""",
+    "pages": """
+    try:
+        page = fetch_page(given.url, timeout=5)
+    except ConnectionError as error:
+        log_failure(error)
+        return None
+    titles = sorted(page.titles, key=len)
+    assert titles
+    given.cache[page.url] = titles[-1]
+    page.close()
+    print(page.url, titles[0])
+    yield from titles
+""",
+}
 
 
 def run_git(repo: Path, *arguments: str, **environment: str) -> str:
@@ -50,7 +100,7 @@ class NedBox:
         self.next_run_is_0: set[str] = set()  # the other way in which systemctl says that a timer has no next run
         self.running: set[str] = set()  # the timers whose job is running now
         self.failures: dict[str, Exception | tuple[int, str]] = {}  # a program, systemctl's show or git's prune, and how it fails
-        self.messages: list[str] = []
+        self.messages: dict[str, str] = {}  # what each agent was sent, or would have been if sending had worked
         shutil.copytree(NN_template, self.repo)
         self.refresh()
         link = self.units / "timers.target.wants/nn-sweep.timer"  # as systemctl enable makes it
@@ -177,6 +227,39 @@ class NedBox:
         self.write(self.units / "nn-.service.d/NN_job.conf", "[Service]")
         self.write(self.units / "other.service", "[Service]")
 
+    def add_code(self, function: str, *names: str, file: str = "code.py") -> None:
+        """Add copies of a function, each with a name of its own."""
+        path = self.repo / file
+        old = path.read_text() if path.exists() else ""
+        self.write(path, old + "".join(f"\n\ndef {name}(given):{FUNCTIONS[function]}" for name in names))
+        run_git(self.repo, "add", file)
+
+    def add_block(self) -> None:
+        """Add one more repeat: like statements in two functions that are otherwise different."""
+        row = "".join(f'    given.add_argument("--{name}", help="{name}")\n' for name in "abcdefghi")
+        reads = f"def read_options(given):\n{row}    return given.parse_args()\n"
+        prints = f"def print_help(given):\n    with given.path.open() as text:\n        given.epilog = text.read()\n{row}    given.print_help()\n"
+        self.write(self.repo / "block.py", f"{reads}\n\n{prints}")
+        run_git(self.repo, "add", "block.py")
+
+    def find_repeats(self, *arguments: str) -> list[dict[str, Any]]:
+        """The groups that repeated_code_find lists as due."""
+        run_repeated_code_find_cli(["list", *arguments], home=self.home, now=lambda: self.now)
+        groups: list[dict[str, Any]] = json.loads(self.capsys.readouterr().out)["groups"]
+        return groups
+
+    def next_round_at(self) -> datetime:
+        run_repeated_code_find_cli(["list"], home=self.home, now=lambda: self.now)
+        return datetime.fromisoformat(json.loads(self.capsys.readouterr().out)["next_round_at"])
+
+    def judge(self, verdict: str, *arguments: str, groups: int | None = None) -> None:
+        """A round of repeated_code_find: judge the first groups, or all."""
+        verdicts = [{"group": group["group"], "verdict": verdict, "reason": "They change apart."} for group in self.find_repeats(*arguments)[:groups]]
+        self.write(self.home / "verdicts.json", json.dumps(verdicts))
+        code = run_repeated_code_find_cli(["record_verdicts", str(self.home / "verdicts.json"), *arguments], home=self.home, now=lambda: self.now)
+        assert code == 0, self.capsys.readouterr()
+        self.capsys.readouterr()
+
     def add_worktree(self, name: str) -> None:
         """Add a worktree and delete its folder."""
         folder = self.home / name
@@ -188,15 +271,18 @@ class NedBox:
         sends = SENDER_MODULE in command
         program = "send" if sends else Path(command[0]).name
         if sends:
-            assert command[command.index("--from") + 1] == "maintenance-jobs-check" and command[command.index("--to") + 1] == "maintenance_manager"
-            self.messages.append(options["input"])
+            assert command[command.index("--from") + 1] == "maintenance-jobs-check"
+            receiver = command[command.index("--to") + 1]
+            assert receiver not in self.messages
+            self.messages[receiver] = options["input"]
+            program = f"send to {receiver}" if f"send to {receiver}" in self.failures else program
         failure = self.failures.get("prune" if "prune" in command and "prune" in self.failures else program)
         if isinstance(failure, Exception):
             raise failure
         if failure:
             return subprocess.CompletedProcess(command, *failure, "it failed")
         if sends:
-            return subprocess.CompletedProcess(command, 0, '{"sent": ["maintenance_manager"]}', "")
+            return subprocess.CompletedProcess(command, 0, json.dumps({"sent": [receiver]}), "")
         if program == "systemctl":
             assert "--user" in command
             if "show" in command:
@@ -218,8 +304,8 @@ class NedBox:
         return {path: path.read_bytes() for path in self.home.rglob("*") if path.is_file() and path != self.told}
 
     def check(self, *arguments: str) -> tuple[int, dict[str, Any]]:
-        """Run the command. It must mend nothing, and each new problem must be in the one message."""
-        self.messages = []
+        """Run the command. It must mend nothing, and each new problem must be in the one message to the agent that it is for."""
+        self.messages = {}
         before, told = self.files(), self.told.read_bytes() if self.told.exists() else None
         paths = CheckPaths(home=self.home, btrbk_log=self.btrbk, timeshift_logs=self.timeshift)
         code = run_maintenance_jobs_check_cli(list(arguments), paths=paths, now=self.now, run=self.run)
@@ -227,15 +313,20 @@ class NedBox:
         assert self.files() == before
         if "new_problems" in output:
             assert set(output["new_problems"]) <= set(output["problems"])
-            assert len(self.messages) == (1 if output["new_problems"] and not arguments else 0)
-            assert all(problem in self.messages[0] for problem in output["new_problems"] if self.messages)
+            receivers = {problem: "test_systems_manager" if ROUND_FOR_TESTS in problem else "maintenance_manager" for problem in output["new_problems"]}
+            assert set(self.messages) == (set() if arguments else set(receivers.values()))
+            for receiver, message in self.messages.items():
+                assert {problem for problem in receivers if problem in message} == {problem for problem in receivers if receivers[problem] == receiver}
         if code != 2:
             assert ("planned_actions" in output) == bool(arguments)
             assert bool(output.get("planned_actions")) == (bool(arguments) and output["changed"])
             assert all(isinstance(action, str) and action for action in output.get("planned_actions", []))
-        if arguments or code == 2:
+        if arguments or (code == 2 and not self.one_send_fails()):
             assert (self.told.read_bytes() if self.told.exists() else None) == told
         return code, output
+
+    def one_send_fails(self) -> bool:
+        return any(program.startswith("send to ") for program in self.failures)
 
     def new_problems(self) -> list[str]:
         code, output = self.check()
@@ -329,6 +420,7 @@ UNREADABLE: dict[str, tuple[Callable[[NedBox], object], str]] = {
     "a push log without a JSON line": (lambda box: box.write(box.mac / "logs/mac-transcripts-push.log", *NOISE), "mac-transcripts-push.log"),
     "a push log whose last line is cut off": (lambda box: box.cut_off_push(), "mac-transcripts-push.log"),
     "no push log": (lambda box: (box.mac / "logs/mac-transcripts-push.log").unlink(), "mac-transcripts-push.log"),
+    "code that isn't Python": (lambda box: box.add_code("orders", "a", "(", file="broken.py"), "broken.py"),
     "a sweep that isn't JSON": (lambda box: box.write(box.own / "transcript-sweep.jsonl", "{half"), "transcript-sweep.jsonl"),
 }
 
@@ -454,4 +546,67 @@ def test_a_damaged_memory_is_an_error_and_nothing_is_sent(box: NedBox, content: 
     for arguments in ((), ("--dry-run",)):
         code, output = box.check(*arguments)
         assert (code, output["output_state"]) == (2, "error") and str(box.told) in " ".join(output["reasons"])
-        assert box.messages == []
+        assert box.messages == {}
+
+
+def check_round(box: NedBox, due: int, *, is_told: bool) -> None:
+    """How many repeats are due, and whether that makes a round due. Only the problem's count and command are looked at."""
+    assert sum(len(group["repeats"]) for group in box.find_repeats()) == due
+    problems = box.new_problems()
+    assert len(problems) == is_told
+    for problem in problems:
+        assert "repeated_code_find list" in problem and re.search(rf"\b{due}\b", problem), problem
+
+
+def test_a_round_is_due_when_its_time_has_come_or_after_many_new_repeats(box: NedBox) -> None:
+    box.add_code("orders", "a", "b")
+    check_round(box, 2, is_told=True)  # there was no round yet
+    box.judge("merge")
+    box.add_code("orders", "c", "d", "e")
+    box.add_code("settings", "f", "g", "h")
+    check_round(box, 14, is_told=False)
+    box.add_block()
+    check_round(box, 15, is_told=True)
+    box.judge("leave_apart")
+    box.add_code("orders", "l", "m", "n")
+    box.refresh()
+    check_round(box, 19, is_told=False)  # the round before was empty, so its wait holds
+    next_round_at = box.next_round_at()
+    box.now = next_round_at - timedelta(minutes=1)
+    box.refresh()
+    check_round(box, 19, is_told=False)
+    box.now = next_round_at
+    box.refresh()
+    check_round(box, 19, is_told=True)
+
+
+def test_a_due_round_is_told_once_until_there_is_another_round(box: NedBox) -> None:
+    box.add_code("orders", *"abcdef")
+    box.add_code("settings", *"ghijkl")
+    check_round(box, 32, is_told=True)
+    box.add_code("pages", "m", "n")
+    check_round(box, 34, is_told=False)  # another count is no new problem
+    box.judge("merge", groups=1)
+    assert len(box.find_repeats()) == 2
+    [problem] = box.new_problems()
+    assert ROUND_FOR_TESTS not in problem
+
+
+@pytest.mark.parametrize("failing", ["maintenance_manager", "test_systems_manager"])
+def test_a_due_round_for_tests_goes_to_test_systems_manager_alone(box: NedBox, failing: str) -> None:
+    box.add_code("orders", "a", "b", file="tests/a__test.py")
+    box.add_code("settings", "c", "d")
+    box.digest(30)
+    assert box.check("--dry-run")[0] == 1
+    box.failures[f"send to {failing}"] = (2, "")
+    code, output = box.check()
+    assert (code, output["output_state"], output["changed"]) == (2, "error", True) and output["reasons"]
+    assert set(box.messages) == {"maintenance_manager", "test_systems_manager"}
+    assert ROUND_FOR_TESTS in box.messages["test_systems_manager"] and ROUND_FOR_TESTS not in box.messages["maintenance_manager"]
+    assert "failed-calls-digest.jsonl" not in box.messages["test_systems_manager"]
+    box.failures.clear()
+    assert len(box.new_problems()) == (2 if failing == "maintenance_manager" else 1)
+    assert set(box.messages) == {failing}
+    assert box.new_problems() == []
+    box.judge("leave_apart", "--tests")  # a round for tests leaves the one for code as it is
+    assert box.new_problems() == [] and len(box.check()[1]["problems"]) == 2

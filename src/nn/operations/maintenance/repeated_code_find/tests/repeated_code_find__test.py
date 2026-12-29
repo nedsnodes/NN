@@ -158,6 +158,11 @@ def get_files(repeat: Json) -> list[str]:
     return sorted(place.split(":")[0] for place in repeat["places"])
 
 
+def get_lines(place: str) -> range:
+    start, end = place.split(":")[1].split()[0].split("-")
+    return range(int(start), int(end) + 1)
+
+
 @pytest.fixture(scope="module")
 def empty_repo(tmp_path_factory: pytest.TempPathFactory) -> Path:
     """A Git repo without files. Each test gets a copy."""
@@ -199,6 +204,20 @@ def test_a_block_is_listed_with_all_its_copies(checkout: Checkout) -> None:
     [block] = checkout.blocks()
     assert get_files(block) == ["0.py", "1.py", "2.py", "twice.py", "twice.py"]
     assert len(set(block["places"])) == 5
+
+
+def test_a_row_of_like_statements_is_no_copy_of_itself(checkout: Checkout) -> None:
+    row = "".join(
+        f'    parser.add_argument("--{name}", help="{name}")\n' for name in ("color", "width", "speed", "depth", "level", "shape", "title", "style", "order")
+    )
+    checkout.write("a.py", f"def read_options(parser):\n{row}    return parser.parse_args()\n")
+    alone = checkout.repeats()
+    checkout.write("b.py", f"def show_help(parser, file):\n    with file.open() as text:\n        parser.epilog = text.read()\n{row}    parser.print_help()\n")
+    together = checkout.repeats()
+    assert ["a.py", "b.py"] in [sorted(set(get_files(repeat))) for repeat in together]
+    for repeat in alone + together:
+        lines = [(place.split(":")[0], line) for place in repeat["places"] for line in get_lines(place)]
+        assert len(lines) == len(set(lines)), repeat["places"]
 
 
 def test_a_block_is_listed_though_a_larger_one_around_it_calls_other_functions(checkout: Checkout) -> None:
