@@ -222,6 +222,11 @@ def note_docs(records: Records, reports: list[Report], found: dict[str, FoundDoc
             records.left_out.append(report.id)
 
 
+def mark_as_quoted(text: str) -> str:
+    """Each line with a mark, because a quote is often an instruction, which the owner must not take for one of the notice."""
+    return "\n".join(f"> {line}" for line in text.splitlines())
+
+
 def build_notice(reports: list[DistinctReport], command: str) -> str:
     parts = []
     for report in reports:
@@ -229,9 +234,11 @@ def build_notice(reports: list[DistinctReport], command: str) -> str:
         lines = [
             f"## {first.id}",
             f"- Where: {first.where}{' (Google Doc)' if first.is_doc else ''}",
-            f"- Quote: {first.quote}",
-            f"- What the reporter took it to mean, or what is wrong: {first.problem}",
             f"- Reports of the same: {len(report.reports)}",
+            "- Quote:",
+            mark_as_quoted(first.quote),
+            "- What the reporter took it to mean, or what is wrong:",
+            mark_as_quoted(first.problem),
         ]
         parts.append("\n".join(lines))
     ids = " ".join(report.first.id for report in reports)
