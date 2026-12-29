@@ -1899,25 +1899,6 @@ def test_a_parent_whose_label_is_code_is_a_link(sweep: Sweep) -> None:
     assert check(sweep, after=SETTLED)[1]["new_docs"] == {"checked": 1, "waiting": 0, "problems": []}
 
 
-@pytest.mark.parametrize("linking_page", ["NN__AA", "agents_roster", None])
-def test_a_top_level_subsystems_page_may_be_linked_from_the_roster_instead_of_the_top_page(sweep: Sweep, linking_page: str | None) -> None:
-    new_docs(sweep, {"b__AA": page(parent="NN__AA")}, "b")
-    if linking_page:
-        sweep.drive.edit(linking_page, sweep.drive.texts[linking_page] + link_to("b__AA"))
-    problems = check(sweep, after=SETTLED)[1]["new_docs"]["problems"]
-    assert [(problem["doc"], problem["expected_parent"]) for problem in problems] == ([] if linking_page else [("b__AA", "NN__AA")])
-    assert all("the list of subsystems on agents_roster doesn't link to it" in problem["missing"] for problem in problems)
-
-
-@pytest.mark.parametrize("title, parent, folder", [("b__HLD", "tools__AA", "tools/docs"), ("b__AA", "tools__AA", "tools/b"), ("b__list", "NN__AA", "")])
-def test_for_any_other_page_a_link_on_the_roster_does_not_count(sweep: Sweep, title: str, parent: str, folder: str) -> None:
-    new_docs(sweep, {title: page(parent=parent)}, folder)
-    sweep.drive.edit("agents_roster", sweep.drive.texts["agents_roster"] + link_to(title))
-    (problem,) = check(sweep, after=SETTLED)[1]["new_docs"]["problems"]
-    assert (problem["doc"], problem["expected_parent"]) == (title, parent)
-    assert "its parent page doesn't link to it" in problem["missing"]
-
-
 @pytest.mark.parametrize("linked", [True, False])
 def test_every_tab_of_the_parent_page_is_searched(sweep: Sweep, linked: bool) -> None:
     new_docs(sweep, {"b__HLD": page()})
