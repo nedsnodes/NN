@@ -6,18 +6,17 @@ the file reads it again under a lock, so that a run and record_decision never lo
 
 from __future__ import annotations
 
-import fcntl
 import json
 import sys
 import tempfile
 from collections.abc import Callable
-from dataclasses import asdict, dataclass, field
+from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any, TypeVar
 
-from nn.common.atomic_file_write__common import write_file_atomically
 from nn.common.json_file__common import append_json_line
+from nn.pinfo.prose_review.records_file__common import RecordsFile
 
 FAILURES_BEFORE_SET_ASIDE = 3
 RECORDS_FOLDER = Path(".local/state/tool_message_cold_read")  # in the home folder, like the next one
@@ -67,7 +66,7 @@ class RecordsFolder:
         self.records_file = self.folder / "records.json"
         self.runs_file = home / LOG_FOLDER / "runs.jsonl"
         self.run_lock_file = self.folder / "run.lock"
-        self.was_changed = False  # whether change has saved anything new
+        self._file = RecordsFile(self.records_file, self.folder / "records.lock", self.read)
 
     def check_writable(self) -> None:
         for folder in (self.folder, self.runs_file.parent):
@@ -83,16 +82,11 @@ class RecordsFolder:
 
     def change(self, change: Callable[[Records], Changed]) -> Changed:
         """Apply a change to the newest records and save them, or save nothing if it raises or changes nothing."""
-        self.folder.mkdir(parents=True, exist_ok=True)
-        with (self.folder / "records.lock").open("w") as lock:
-            fcntl.flock(lock, fcntl.LOCK_EX)
-            records = self.read()
-            before = asdict(records)
-            result = change(records)
-            if asdict(records) != before:
-                write_file_atomically(self.records_file, json.dumps(asdict(records), indent=1, ensure_ascii=False) + "\n", mode=0o600)
-                self.was_changed = True
-        return result
+        return self._file.change(change)
+
+    @property
+    def was_changed(self) -> bool:
+        return self._file.was_changed
 
     def add_run(self, run: dict[str, Any]) -> None:
         append_json_line(self.runs_file, run)
