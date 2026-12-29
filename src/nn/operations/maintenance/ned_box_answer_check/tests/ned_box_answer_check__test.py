@@ -29,6 +29,7 @@ class Mac:
         self.router: str | None = HOME_ROUTER  # None: no network
         self.alerts: list[str] = []
         self.alert_failure: int | Exception = 0  # the exit code of osascript, or why it gives none
+        self.somebody_clicks = True
         assert self.look() == "answers"
 
     def run(self, command: list[str], **_: Any) -> subprocess.CompletedProcess[str]:
@@ -50,7 +51,8 @@ class Mac:
         if self.alert_failure:
             return subprocess.CompletedProcess(command, self.alert_failure, "", "it failed")
         self.alerts.append(" ".join(command))
-        return subprocess.CompletedProcess(command, 0, "", "")
+        said = "button returned:OK, gave up:false\n" if self.somebody_clicks else "button returned:, gave up:true\n"
+        return subprocess.CompletedProcess(command, 0, said, "")
 
     def check(self, *arguments: str) -> tuple[int, dict[str, Any]]:
         code = run_ned_box_answer_check_cli(list(arguments), home=self.home, now=self.now, run=self.run)
@@ -174,6 +176,15 @@ def test_an_alert_that_fails_is_an_error_and_the_next_look_tries_again(mac: Mac,
         assert (code, output["output_state"]) == (2, "error") and output["reasons"]
     mac.alert_failure = 0
     assert mac.looks(2) == ["told", "told_before"]
+
+
+def test_an_alert_that_nobody_clicked_is_shown_again_after_its_hour(mac: Mac) -> None:
+    mac.ssh = NO_ANSWER
+    mac.looks(3)
+    mac.somebody_clicks = False
+    assert [mac.look(minutes) for minutes in (5, 63, 63)] == ["told"] * 3
+    mac.somebody_clicks = True
+    assert [mac.look(minutes) for minutes in (63, 5)] == ["told", "told_before"]
 
 
 def test_when_ssh_is_missing_it_is_an_error(mac: Mac) -> None:

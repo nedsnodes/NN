@@ -98,6 +98,11 @@ class QuietBox:
         self.list_sessions(agent, minutes, {"event": "start", "previous_session_id": "id-earlier"} | new_session)
         self.said("earlier", user_wrote, user_record("One more thing."))
 
+    def cleared(self, agent: str, user_wrote: float) -> None:
+        """An agent's session, which began long ago and got a new ID by /clear: the list still ends with the old ID."""
+        self.list_sessions(agent, 900, {"event": "start", "session_id": "id-earlier"})
+        self.said("earlier", user_wrote, user_record("One more thing."))
+
     def list_sessions(self, agent: str, minutes: float, last_event: dict[str, str | None]) -> None:
         """Write an agent's session list: a session that began long ago, lines without IDs, and what happened so many minutes ago."""
         events: list[tuple[float, dict[str, str | None]]] = [
@@ -232,6 +237,11 @@ BLOCKERS: dict[str, tuple[Change, str, str]] = {
     "an agent that waits": (lambda box: box.session("beta_manager", "waiting"), "session_waiting", "beta_manager"),
     "an idle session of no agent": (lambda box: box.session("my-own", "idle"), "session_of_no_agent", ""),
     "an agent starts": (lambda box: box.tmux.append("beta_manager"), "agent_starts", "beta_manager"),
+    "an agent's start has no tmux session yet": (
+        lambda box: box.run_program(PYTHON, "-m", "nn.agent_systems.named_agents.named_agent_start", "beta_manager"),
+        "agent_starts",
+        "",
+    ),
     "another session in an agent's tmux": (
         lambda box: (box.tmux.append("beta_manager"), box.session("my-own", "idle", tmux="beta_manager:@46.%46")),
         "session_of_no_agent",
@@ -251,6 +261,7 @@ BLOCKERS: dict[str, tuple[Change, str, str]] = {
         "user_writes",
         "alpha_manager",
     ),
+    "the user wrote before a /clear": (lambda box: box.cleared("alpha_manager", user_wrote=29), "user_writes", "alpha_manager"),
     "the user wrote in two sessions of an agent, one with copies": (the_user_wrote_in_a_session_with_copies, "user_writes", "alpha_manager"),
     "the merge gate": (
         lambda box: (box.run_program("uv", "run", "merge", uid=GATE), box.run_program("codex", "exec", uid=GATE), box.run_program("pytest", uid=GATE)),
