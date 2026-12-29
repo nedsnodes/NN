@@ -23,6 +23,7 @@ from typing import Any
 from nn.agent_systems.named_agents.send_named_agent_message import run_send_named_agent_message
 from nn.common.atomic_file_write__common import write_file_atomically
 from nn.common.command_frame__common import ToolArgumentParser, print_tool_output
+from nn.common.json_file__common import append_json_line
 from nn.common.nn_agents_config__common import find_branch_agent, nn_agents_config_path, read_nn_agents_config
 from nn.operations.maintenance.reported_items__common import read_reported_items
 from nn.operations.maintenance.transcript_sweep.transcript_sweep import JUDGE_KINDS, default_roots, sweep_transcripts
@@ -221,12 +222,8 @@ def run_transcript_sweep_timer(paths: TimerPaths, now: datetime, run: Runner, dr
     for flag in new_flags:
         if posted_ok or flag["kind"] not in JUDGE_KINDS:
             seen[flag_key(flag)] = stamp
-    paths.runs_log.parent.mkdir(parents=True, exist_ok=True)
-    with paths.runs_log.open("a", encoding="utf-8") as log:
-        log.write(
-            json.dumps({"time": stamp, **{k: result[k] for k in ("output_state", "window", "total_cost_usd", "flag_counts", "new_flags", "new_stuck_reviews")}})
-            + "\n"
-        )
+    logged = ("output_state", "window", "total_cost_usd", "flag_counts", "new_flags", "new_stuck_reviews")
+    append_json_line(paths.runs_log, {"time": stamp, **{k: result[k] for k in logged}})
     write_file_atomically(paths.seen_file, json.dumps(seen, indent=1), 0o600)
     return result
 

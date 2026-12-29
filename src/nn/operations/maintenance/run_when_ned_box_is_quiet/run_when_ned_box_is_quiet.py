@@ -20,6 +20,7 @@ from pathlib import Path
 from typing import Any
 
 from nn.common.command_frame__common import COULD_NOT_ANSWER_EXIT_CODE, ToolArgumentParser, print_tool_output
+from nn.common.json_file__common import append_json_line
 
 TOOL_NAME = "run_when_ned_box_is_quiet"
 PROGRAM = f"uv run --project ~/NN python -m nn.operations.maintenance.{TOOL_NAME}"
@@ -108,10 +109,7 @@ def _round(value: float | None) -> float | None:
 
 def _write_log(home: Path, entry: dict[str, Any]) -> None:
     try:
-        path = home / LOG_FILE
-        path.parent.mkdir(parents=True, exist_ok=True)
-        with path.open("a", encoding="utf-8") as log:
-            log.write(json.dumps(entry) + "\n")
+        append_json_line(home / LOG_FILE, entry)
     except OSError as error:
         _say(f"the log of runs couldn't be written, and nothing else is affected: {error}")
 

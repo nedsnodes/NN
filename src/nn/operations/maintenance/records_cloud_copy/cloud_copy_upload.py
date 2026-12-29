@@ -10,6 +10,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
+from nn.common.json_file__common import append_json_line
 from nn.operations.maintenance.records_cloud_copy.backblaze__common import (
     COMMAND,
     SET_UP_TEST_FOLDER,
@@ -58,9 +59,7 @@ class CloudCopyUpload:
         return f"{pack.relative_to(self.files.packs).as_posix()}.age"
 
     def add_line(self, line: dict[str, Any]) -> None:
-        self.files.uploaded_list.parent.mkdir(parents=True, exist_ok=True)
-        with self.files.uploaded_list.open("a", encoding="utf-8") as file:
-            file.write(json.dumps(line, ensure_ascii=False) + "\n")
+        append_json_line(self.files.uploaded_list, line)
         self.lines.append(line)
 
     def upload_pack(self, pack: Path) -> None:

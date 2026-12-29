@@ -41,6 +41,7 @@ from nn.agent_systems.mini_agents.mini_agent_start.mini_agent_start import (
 from nn.agent_systems.named_agents.send_named_agent_message import run_send_named_agent_message
 from nn.common.atomic_file_write__common import write_file_atomically
 from nn.common.command_frame__common import ToolArgumentParser, print_tool_output
+from nn.common.json_file__common import append_json_line
 from nn.operations.maintenance.reported_items__common import read_reported_items
 from nn.operations.maintenance.root_cause_signs.root_cause_signs import SIGNS_FILE, SignPaths, search_and_count
 from nn.operations.maintenance.transcript_sweep.transcript_sweep import (
@@ -524,13 +525,8 @@ def run_failed_calls_digest(paths: DigestPaths, now: datetime, hours: int, run: 
         known.update({f.known_key: stamp for r in new for sig in r.signatures for f in groups[sig].failures})
         known.update({skipped_lines_key(s): stamp for s in new_skipped})
         write_file_atomically(paths.known_file, json.dumps(known, indent=1, ensure_ascii=False), 0o600)
-    paths.runs_log.parent.mkdir(parents=True, exist_ok=True)
-    with paths.runs_log.open("a", encoding="utf-8") as log:
-        logged = {
-            k: result.get(k)
-            for k in ("output_state", "window", "tool_calls", "failed_calls", "by_kind", "by_agent", "model", "repeats", "skipped_lines", "sign_hits")
-        }
-        log.write(json.dumps({"time": stamp, **logged}, ensure_ascii=False) + "\n")
+    logged = ("output_state", "window", "tool_calls", "failed_calls", "by_kind", "by_agent", "model", "repeats", "skipped_lines", "sign_hits")
+    append_json_line(paths.runs_log, {"time": stamp, **{k: result.get(k) for k in logged}})
     return result
 
 

@@ -31,6 +31,7 @@ from typing import Any
 
 from nn.common.atomic_file_write__common import write_file_atomically
 from nn.common.command_frame__common import ToolArgumentParser, print_tool_output
+from nn.common.json_file__common import read_JSON_file
 from nn.common.transcript_read__common import EventKind, TranscriptRoot, default_roots, list_record_events, list_transcripts, read_records, redact
 
 TOOL_NAME = "root_cause_signs"
@@ -88,16 +89,6 @@ class SignPaths:
 def parse_utc(text: str) -> datetime:
     when = datetime.fromisoformat(text)
     return when if when.tzinfo else when.replace(tzinfo=UTC)
-
-
-def read_JSON_file(path: Path, shape: type, what_to_do: str) -> Any:
-    try:
-        data = json.loads(path.read_text(encoding="utf-8"))
-    except ValueError as error:
-        raise ValueError(f"{path} is not valid JSON ({error}); {what_to_do}") from error
-    if not isinstance(data, shape):
-        raise TypeError(f"{path} must hold a JSON {'list' if shape is list else 'object'}; {what_to_do}")
-    return data
 
 
 def read_signs(path: Path) -> list[Sign]:
