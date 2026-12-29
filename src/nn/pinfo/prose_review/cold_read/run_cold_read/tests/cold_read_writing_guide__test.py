@@ -101,7 +101,7 @@ def tool(copy_with_guides, tmp_path):
 )
 def test_which_readers_run(tool, source, argv, title, readers):
     run = getattr(tool, source)(*argv, title=title)
-    assert run.code == 0 and sorted(run.rows) == readers and run.started == [reader.removesuffix("-2") for reader in readers]
+    assert run.code == 0 and sorted(run.rows) == readers and run.started == [reader.removesuffix("_2") for reader in readers]
 
 
 def test_nothing_is_said_about_a_guide_that_is_not_there(tool):
@@ -294,6 +294,6 @@ def test_beside_another_reader_a_snapshot_is_saved(tool, beside):
 
 @pytest.mark.parametrize(("argv", "context"), [([], "minimal"), (["--zero_context"], "zero")])
 def test_context_and_pack_sha256_are_those_of_a_run_of_sentence_restater(tool, argv, context):
-    dry, dry_clarify = (tool.file("--reader", reader, *argv, "--dry_run").result for reader in ("writing_guide", "sentence_restater"))
-    assert dry["output_state"] == "clean" and dry["pack_sha256"] == dry_clarify["pack_sha256"]
+    dry, dry_restater = (tool.file("--reader", reader, *argv, "--dry_run").result for reader in ("writing_guide", "sentence_restater"))
+    assert dry["output_state"] == "clean" and dry["pack_sha256"] == dry_restater["pack_sha256"]
     assert dry["context"] == tool.file(*ONLY, *argv).result["context"] == context

@@ -212,14 +212,14 @@ def test_which_readers_run(tool, argv, readers):
     tool.names_a_reader = False
     code, result = tool.file(*argv)
     assert code == 0 and sorted(row["reader"] for row in result["readers"]) == readers
-    assert sorted(tool.started) == [reader.removesuffix("-2") for reader in readers]
+    assert sorted(tool.started) == [reader.removesuffix("_2") for reader in readers]
 
 
 def test_a_full_read_has_models_of_two_companies_and_model_puts_the_readers_on_one(tool):
     result = tool.file("--full")[1]
-    hunts, clarifies = tool.models["defect_hunt"], tool.models["sentence_restater"]
-    assert hunts.startswith("gpt-") and clarifies.startswith("claude-")
-    assert {row["reader"]: row["model"] for row in result["readers"]} == dict(zip(FULL, (hunts, hunts, clarifies), strict=True))
+    hunts, restates = tool.models["defect_hunt"], tool.models["sentence_restater"]
+    assert hunts.startswith("gpt-") and restates.startswith("claude-")
+    assert {row["reader"]: row["model"] for row in result["readers"]} == dict(zip(FULL, (hunts, hunts, restates), strict=True))
     tool.file(*BOTH, "--model", "some-model")
     assert set(tool.models.values()) == {"some-model"}
 
@@ -280,12 +280,12 @@ def test_when_the_stand_in_fails_too_the_read_is_an_error(tool):
 def test_a_full_read_counts_without_one_of_its_defect_hunts_and_the_output_says_which_failed(tool, failing, record, state, code):
     tool.expects_warnings = True
     tool.snapshots.mkdir()
-    findings = [finding("Alpha beta", "hunted")], [finding("Kappa lambda", "clarified")]
-    hunts, clarifies = (answered(*(found if code else [])) for found in findings)
-    records = {"defect_hunt": hunts, "second defect_hunt": hunts, "sentence_restater": clarifies} | {failing: record}
+    findings = [finding("Alpha beta", "hunted")], [finding("Kappa lambda", "restated")]
+    hunts, restates = (answered(*(found if code else [])) for found in findings)
+    records = {"defect_hunt": hunts, "second defect_hunt": hunts, "sentence_restater": restates} | {failing: record}
     got, result = tool.doc("--full", records=records)
     assert got == code and sorted(tool.started) == ["defect_hunt", "defect_hunt", "sentence_restater"]
-    assert sorted(change["text"] for change in tool.changes()) == ["Cold read: clarified", "Cold read: hunted"][: 2 * code] and result["unplaced"] == []
+    assert sorted(change["text"] for change in tool.changes()) == ["Cold read: hunted", "Cold read: restated"][: 2 * code] and result["unplaced"] == []
     ((failed, row),) = ((row["reader"], row) for row in result["readers"] if row["output_state"] != "answered")
     assert failed in FULL[:2] and (row["output_state"], row["findings"]) == (state, None)
     (warning,) = result["warnings"]
@@ -632,8 +632,8 @@ def test_the_most_harmful_unplaced_finding_comes_first(tool):
 )
 def test_findings_with_overlapping_quotes_become_one_change_that_keeps_every_comment(tool, anchors, find):
     hunts = answered(finding(anchors[0], "p0"))
-    clarifies = answered(*[finding(anchor, f"p{n}") for n, anchor in enumerate(anchors[1:], 1)], finding("Kappa", "apart"))
-    _, result = tool.file(*BOTH, records={"defect_hunt": hunts, "sentence_restater": clarifies})
+    restates = answered(*[finding(anchor, f"p{n}") for n, anchor in enumerate(anchors[1:], 1)], finding("Kappa", "apart"))
+    _, result = tool.file(*BOTH, records={"defect_hunt": hunts, "sentence_restater": restates})
     merged, apart = tool.changes()
     assert merged["find"] == find and apart["find"] == "Kappa" and result["changes"] == 2
     expected = [f"Cold read: p{n}" for n in range(len(anchors))]
@@ -1108,7 +1108,7 @@ def test_a_snapshot_records_the_read_and_replaces_the_earlier_one(tool, monkeypa
     }
 
 
-FULL_READ = {"text": "Earlier.", "readers": ["sentence_restater", "defect_hunt"], "context": "minimal"}  # a snapshot from before there was full_read_text
+FULL_READ = {"text": "Earlier.", "readers": FULL, "context": "minimal"}  # a snapshot from before there was full_read_text
 
 
 LAST_FULL = {
@@ -1125,9 +1125,7 @@ LAST_FULL = {
         (["--full"], {**FULL_READ, **LAST_FULL}, TEXT, "REV"),
         (["--full"], None, TEXT, "EDITED SINCE THE READ"),
         ([], {**FULL_READ, **LAST_FULL}, "The last full one.", "REV"),
-        ([], FULL_READ, "Earlier.", "REV"),
-        ([], {**FULL_READ, "readers": ["defect_hunt"]}, None, "REV"),
-        ([], {**FULL_READ, "context": "zero"}, None, "REV"),
+        ([], FULL_READ, None, "REV"),
         ([], None, None, "REV"),
     ],
     ids=[
@@ -1135,8 +1133,6 @@ LAST_FULL = {
         "full, and edited between the two calls to nn-gdocs",
         "fast",
         "fast after a full one without the field",
-        "fast after a fast one",
-        "fast after one with zero context",
         "fast and the first",
     ],
 )

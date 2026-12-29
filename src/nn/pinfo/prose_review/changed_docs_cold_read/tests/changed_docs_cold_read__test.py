@@ -23,7 +23,6 @@ HUNTS = ["defect_hunt", "defect_hunt_2"]
 FULL = [*HUNTS, "sentence_restater"]
 FULL_LIMIT = 10  # full reads in 20 hours
 FAST_LIMIT = 10
-CLARIFY_AND_HUNT = {"readers": ["sentence_restater", "defect_hunt"], "context": "minimal"}
 
 
 def fingerprint(text: str) -> str:
@@ -177,9 +176,6 @@ class World:
                 more["full_read_fingerprint"] = None
         elif path.exists():
             earlier = self.read_snapshot(name)
-            by_full_read = "sentence_restater" in earlier["readers"] and set(HUNTS) & set(earlier["readers"]) and earlier["context"] == "minimal"
-            if by_full_read:
-                more = {"full_read_text": earlier["text"], "full_read_at": earlier["read_at"]}
             if "full_read_text" in earlier:
                 more = full_read_fields(earlier)
         self.save_snapshot(name, self.now.isoformat(), self.texts[name], readers=readers, **more)
@@ -390,10 +386,8 @@ OTHER = "Another text."
         ("both__HLD", {"text": OLD_LINE, "full_read_text": OLD_LINE}, None, "full"),
         ("since_full__HLD", {"text": PRESENT, "full_read_text": OLD_LINE}, None, "full"),
         ("little__HLD", {"text": NEARLY, "full_read_text": NEARLY}, OTHER, None),
-        ("by_full__HLD", {"text": NEARLY, **CLARIFY_AND_HUNT}, OTHER, None),
-        ("by_full_2__HLD", {"text": NEARLY, **CLARIFY_AND_HUNT, "readers": ["sentence_restater", "defect_hunt_2"]}, OTHER, None),
+        ("by_full__HLD", {"text": NEARLY, "readers": FULL}, OTHER, "full"),
         ("by_fast__HLD", {"text": NEARLY}, OTHER, "full"),
-        ("zero_context__HLD", {"text": NEARLY, **CLARIFY_AND_HUNT, "context": "zero"}, OTHER, "full"),
         ("in_drive__HLD", {"text": PRESENT}, PRESENT, None),
         ("both_but_in_drive__HLD", {"text": OLD_LINE, "full_read_text": OLD_LINE}, PRESENT, "fast"),
         ("not_in_drive__HLD", {"text": PRESENT}, None, "full"),
