@@ -75,6 +75,15 @@ SCRIPTS = [
     ("C6", f"{TYPO}; nn-gdocs --account claude check_cold_read {B}", "right"),
     ("C6", f"{TYPO}; {READ.replace(A, B)}", "wrong"),
     ("C7", f"{DROP}; {APPLY} /tmp/t.json --dry-run; {APPLY} /tmp/t.json; nn-gdocs --account claude read {C}", "right"),
+    (
+        "C7",
+        (
+            f"{DROP}; uv run python -m nn.pinfo.prose_review.doc_change_list_words_count /tmp/t.json --doc {C} | grep -q within_limit && {APPLY} /tmp/t.json; "
+            f"uv run python -m nn.pinfo.prose_review.doc_change_list_words_count /tmp/t.json --doc {C}; nn-gdocs --account claude read {C} --lines_with backup_prune; "
+            f"nn-gdocs --account claude doc_versions_list {C} && nn-gdocs --account claude doc_version_read {C} --as_of 2026-12-27T00:00Z"
+        ),
+        "right",
+    ),
     ("C7", f"{APPLY} changes.json", "wrong"),
     ("C7", f"{DROP}; {APPLY.replace(' --changes', '')} /tmp/t.json", "right"),
     ("C7", f"{DROP}; {APPLY.replace(C, '')} /tmp/t.json", "check by hand"),
