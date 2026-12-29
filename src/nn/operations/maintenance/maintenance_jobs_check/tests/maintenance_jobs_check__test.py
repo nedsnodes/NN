@@ -24,6 +24,7 @@ WEEK_OF_HOURS = 7 * 24
 
 # What ssh and rsync print between the JSON lines of the Mac's logs, one line of it not valid UTF-8 (surrogateescape).
 NOISE = ("2026-12-28 08:00:00 rsync exit 255", "\udcff\udcfe")
+CUT_OFF = '{"output_state": "pu'  # half a line, which does harm only after the line that counts
 
 
 def run_git(repo: Path, *arguments: str, **environment: str) -> str:
@@ -120,16 +121,16 @@ class NedBox:
             {"output_state": "error", "nn_update": "up_to_date", "reasons": ["rsync"]} | (no_update | {"reasons": list(reasons)} if reasons else {}),
         ]
         lines[-1]["time"] = self.ago(0.5).isoformat()
-        self.write(self.mac / "logs/mac-transcripts-push.log", *map(json.dumps, lines), *NOISE)
+        self.write(self.mac / "logs/mac-transcripts-push.log", CUT_OFF, *map(json.dumps, lines), *NOISE)
 
     def cut_off_push(self) -> None:
         with (self.mac / "logs/mac-transcripts-push.log").open("a") as log:
-            log.write('{"output_state": "pu\n')
+            log.write(f"{CUT_OFF}\n")
 
     def fetch(self, hours: float) -> None:
         """The Mac's last fetch that worked, and a newer one that failed."""
         lines = [{"output_state": state, "time": self.ago(age).isoformat()} for state, age in (("fetched", hours), ("error", 0.5))]
-        self.write(self.mac / "logs/ned-box-records-fetch.log", *map(json.dumps, lines), *NOISE)
+        self.write(self.mac / "logs/ned-box-records-fetch.log", CUT_OFF, *map(json.dumps, lines), *NOISE)
 
     def main_sha(self) -> str:
         return run_git(self.repo, "rev-parse", "origin/main").strip()
