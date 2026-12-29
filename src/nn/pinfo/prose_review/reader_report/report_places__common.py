@@ -10,10 +10,14 @@ from dataclasses import dataclass
 from functools import partial
 from pathlib import Path, PurePosixPath
 
+from nn.common.nn_agents_config__common import nn_agents_config_path, read_nn_agents_config
 from nn.common.page_owner_find__common import find_header_owner, find_owner
 
 PAGE, CODE = "page", "code"
 CODE_FOLDER = PurePosixPath("src/nn")
+SHARED_CODE_FOLDER, SHARED_CODE_OWNER = CODE_FOLDER / "common", "nn-leader"
+OWNER_OUTSIDE_SUBSYSTEMS = "misc_manager"
+DEFAULT_TEST_OWNER = "test_systems_manager"
 EXPORT_MANIFEST = "src/nn/pinfo/docs_system/docs_export/docs_export_manifest.json"
 MASTERS_MANIFEST = "src/nn/pinfo/docs_system/plain_text_masters_export/plain_text_masters_export_manifest.json"  # of prompts and skills
 RULES_FILE = "src/nn/design_to_main/git_and_github/task_to_pull_request/code_writer_rules_trial.py"
@@ -90,9 +94,21 @@ def find_place_owner(place: Place, quote: str, home: Path) -> str:
         on_main = checkout / place.where
         if owner := find_header_owner(read_page(on_main if on_main.is_file() else place.file)):
             return owner
-    folders = [folder for folder in PurePosixPath(place.where).parents if folder.is_relative_to(CODE_FOLDER)]
+    path = PurePosixPath(place.where)
+    folders = [folder for folder in path.parents if folder.is_relative_to(CODE_FOLDER)]
     pages = [page.relative_to(checkout).as_posix() for folder in folders for page in (checkout / folder).glob("*__AA.md")]
-    return find_owner(place.where, pages, lambda page: read_page(checkout / page)) or ""
+    if not pages:
+        return SHARED_CODE_OWNER if path.is_relative_to(SHARED_CODE_FOLDER) else OWNER_OUTSIDE_SUBSYSTEMS
+    owners = [find_owner(str(folder / path.name), pages, lambda page: read_page(checkout / page)) or "" for folder in folders]  # the nearest first
+    return _find_test_owner(owners, home) if "tests" in path.parent.parts else owners[0]
+
+
+def _find_test_owner(managers: list[str], home: Path) -> str:
+    """The test manager of the lowest subsystem that has one. The managers themselves may not see tests."""
+    config = nn_agents_config_path(home)
+    agents = read_nn_agents_config(config).get("agents", {}) if config.is_file() else {}
+    test_managers = [f"{manager.removesuffix('_manager')}_test_manager" for manager in managers if manager.endswith("_manager")]
+    return next((test_manager for test_manager in test_managers if test_manager in agents), DEFAULT_TEST_OWNER)
 
 
 def _read_rules(file: Path) -> str:
