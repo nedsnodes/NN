@@ -3195,7 +3195,7 @@ def list_another_section(box):
 
 
 def list_an_entry_of_no_known_kind(box):
-    box.push_start_docs(DOCS, {kind: [{"file": FIRST}, {"generated": "own_teem"}] for kind in KINDS})
+    box.push_start_docs(DOCS, {kind: [{"file": FIRST}, {"generated": "own_teem"}, {"file": SECOND}] for kind in KINDS})
 
 
 def put_a_file_in_place_of_the_copies(box):
@@ -3207,7 +3207,7 @@ INCOMPLETE = {  # what breaks, what the prompt then names, and what stands in th
     "no list": (lambda box: box.push_to_main({START_DOCS_LIST: None}), [START_DOCS_LIST, OWNER], []),
     "a list that isn't JSON": (lambda box: box.push_to_main({START_DOCS_LIST: "{"}), [START_DOCS_LIST, OWNER], []),
     "a list without the kind": (lambda box: box.push_start_docs({}, {"coder": [{"file": FIRST}]}), [START_DOCS_LIST, OWNER], []),
-    "an entry of no known kind": (list_an_entry_of_no_known_kind, [START_DOCS_LIST, OWNER], []),
+    "an entry of no known kind": (list_an_entry_of_no_known_kind, ["own_teem", OWNER], ["THE FIRST DOC.", "THE SECOND DOC."]),
     "a doc that isn't there": (lambda box: box.push_to_main({SECOND: None}), [SECOND], ["THE FIRST DOC."]),
     "a section that isn't there": (list_another_section, [FIRST, "Renamed", OWNER], ["HERE", "THE SECOND DOC."]),
     "no folder for the copies": (put_a_file_in_place_of_the_copies, [FIRST, SECOND], []),
