@@ -111,24 +111,34 @@ class Check:
                     )
 
     def find_old_records(self) -> Iterator[Problem]:
-        state, logs = self.paths.state, self.paths.mac_logs
-        moments = [file.stat().st_mtime for file in self.paths.agents.glob("agent_temp_files_kept/session_*/moments.jsonl")]
-        btrbk_successes = re.findall(r"^(\S+) finished success", self.paths.btrbk_log.read_text(encoding="utf-8"), re.MULTILINE)
-        mac_status = re.search(r"^time: (\S+ \S+)", (self.paths.agents / "mac-state/mac-status.txt").read_text(encoding="utf-8"))
-        records: list[tuple[str, datetime | None, int]] = [
-            ("the last run of the transcript sweep (transcript-sweep.jsonl)", _read_last_time(state / "transcript-sweep.jsonl"), 3),
-            ("the last failed-calls digest (failed-calls-digest.jsonl)", _read_last_time(state / "failed-calls-digest.jsonl"), 26),
-            ("the last state that session_state_save_hook saved (moments.jsonl)", datetime.fromtimestamp(max(moments), UTC) if moments else None, 24),
-            (f"the last hourly snapshot that succeeded ({self.paths.btrbk_log})", _read_time(btrbk_successes[-1]) if btrbk_successes else None, 2),
-            (f"the start of Timeshift's newest finished snapshot ({self.paths.timeshift_logs})", find_newest_snapshot_start(self.paths.timeshift_logs), 12),
-            ("the Mac's status file (mac-state/mac-status.txt)", _read_time(mac_status[1]) if mac_status else None, 24),
-            ("the Mac's last push of its files (mac-state/logs/mac-transcripts-push.log)", _read_last_time(logs / "mac-transcripts-push.log"), 24),
-            ("the Mac's last fetch of ned-box's records (mac-state/logs/ned-box-records-fetch.log)", _read_last_time(logs / "ned-box-records-fetch.log"), 30),
+        paths = self.paths
+        records: list[tuple[str, Callable[[], datetime | None], int]] = [
+            ("the last run of the transcript sweep (transcript-sweep.jsonl)", lambda: _read_last_time(paths.state / "transcript-sweep.jsonl"), 3),
+            ("the last failed-calls digest (failed-calls-digest.jsonl)", lambda: _read_last_time(paths.state / "failed-calls-digest.jsonl"), 26),
+            ("the last state that session_state_save_hook saved (moments.jsonl)", self._find_last_moment, 24),
+            (f"the last hourly snapshot that succeeded ({paths.btrbk_log})", lambda: _find_time(paths.btrbk_log, r"^(\S+) finished success"), 2),
+            (f"the start of Timeshift's newest finished snapshot ({paths.timeshift_logs})", lambda: find_newest_snapshot_start(paths.timeshift_logs), 12),
+            ("the Mac's status file (mac-status.txt)", lambda: _find_time(paths.agents / "mac-state/mac-status.txt", r"^time: (\S+ \S+)"), 24),
+            ("the Mac's last push of its files (mac-transcripts-push.log)", lambda: _read_last_time(paths.mac_logs / "mac-transcripts-push.log"), 24),
+            (
+                "the Mac's last fetch of ned-box's records (ned-box-records-fetch.log)",
+                lambda: _read_last_time(paths.mac_logs / "ned-box-records-fetch.log"),
+                30,
+            ),
         ]
-        for what, at, hours in records:
+        for what, find_time, hours in records:
+            try:
+                at = find_time()
+            except Exception as error:  # noqa: BLE001 - a damaged file mustn't hide the other records
+                yield Problem(f"unreadable {what}", f"The time of {what} couldn't be read ({type(error).__name__}: {error}).")
+                continue
             if at is None or self.now - at > timedelta(hours=hours):
                 when = f"is from {at.isoformat(timespec='minutes')}" if at else "wasn't found"
                 yield Problem(f"record {what}", f"{what[0].upper()}{what[1:]} {when}. It should be at most {hours} hours old.")
+
+    def _find_last_moment(self) -> datetime | None:
+        times = [file.stat().st_mtime for file in self.paths.agents.glob("agent_temp_files_kept/session_*/moments.jsonl")]
+        return datetime.fromtimestamp(max(times), UTC) if times else None
 
     def find_untested_main(self) -> Iterator[Problem]:
         last = _read_last_line(self.paths.home / ".local/state/NN_logs/test_systems/all_tests.jsonl")
@@ -196,6 +206,12 @@ def _read_last_time(file: Path) -> datetime | None:
         if line.startswith("{") and (time := json.loads(line).get("time")):
             return _read_time(time)
     return None
+
+
+def _find_time(file: Path, pattern: str) -> datetime | None:
+    """The time in the last line that the pattern finds."""
+    times = re.findall(pattern, file.read_text(encoding="utf-8"), re.MULTILINE) if file.exists() else []
+    return _read_time(times[-1]) if times else None
 
 
 def _read_time(text: str) -> datetime:
