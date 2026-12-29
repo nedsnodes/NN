@@ -131,12 +131,12 @@ def report_unusual_events(paths: UnusualEventPaths, now: datetime, run: Runner, 
             write_file_atomically(record, json.dumps(reported, indent=2) + "\n", 0o600)
         report += [{"owner": recipient, "id": place.last.fields["id"], "file": place.last.fields["file"], "events": len(place.events)} for place in sent]
     if problems:
-        raise RuntimeError(f"These owners weren't told of their unusual events, which stay due: {'; '.join(problems)}")
+        raise RuntimeError(
+            f"For these owners, no message about their unusual events is confirmed. The next run sends it again, so it can come twice: {'; '.join(problems)}"
+        )
     return report
 
 
 if __name__ == "__main__":
-    sys.stderr.write(
-        "unusual_events_report: failed_calls_digest calls this. To see the events, run uv run python -m nn.tools.unusual_events.unusual_events_read\n"
-    )
+    sys.stderr.write("unusual_events_report: Run the command that shows the events instead: uv run python -m nn.tools.unusual_events.unusual_events_read\n")
     sys.exit(2)
